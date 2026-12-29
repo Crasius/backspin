@@ -54,8 +54,8 @@ pub use kind::column::is_settings_card;
 pub use kind::item::has_carets;
 pub use plain::plain;
 pub use stage::{
-    Color, Is, Letters, Measured, Paint, Piece, Reach, Role, Round, Said, Scrolled, Slide, Stage,
-    Touch, Words,
+    Color, Dropping, Is, Letters, Measured, Paint, Piece, Reach, Role, Round, Said, Scrolled,
+    Slide, Stage, Touch, Words,
 };
 pub use surface::{Along, Filled, Form, Frame, Group, Rgba, Surface};
 pub use view::{View, child_id, children, gap, gives_way, is_control, takes_click};

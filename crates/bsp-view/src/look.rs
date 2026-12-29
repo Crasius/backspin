@@ -50,6 +50,13 @@ pub const LEAST_BLOCK: f32 = 140.0;
 /// How wide a part of the app likes to be: a list, clips, the player.
 pub const APP_PART: f32 = 480.0;
 
+/// The ground of a piece of words reaches so far beside them, and its icon stands so far before them;
+/// both take that room in the line.
+pub const PIECE_PAD: f32 = 4.0;
+pub const PIECE_GAP: f32 = 4.0;
+/// The side of its icon, in shares of the size of its letters.
+pub const PIECE_ICON: f32 = 1.15;
+
 /// How strong quiet words are in an ink of the add-on's own.
 const QUIET: f32 = 0.7;
 

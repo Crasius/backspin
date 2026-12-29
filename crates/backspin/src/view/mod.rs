@@ -57,10 +57,10 @@ pub use menu::{Entry, entry, separator, submenu};
 pub use rich::{IntoPiece, Piece, Words, piece};
 pub use style::{Fills, Painted, Paints, Roomed, Style, share};
 pub use when::{
-    Busy, CanDrop, Checked, Condition, Dark, Disabled, Draft as Unsent, Dragged, DropOver,
-    DropRefused, Empty, Focus, FocusSeen, FocusWithin, GameRuns, HostGone, Hover, Invalid,
-    LessMotion, Light, Mixed, Open, Pressed, ReadOnly, Renaming, Selected, While, WindowBehind,
-    high, low, narrow, wide, within,
+    Busy, CanDrop, Checked, Condition, Dark, Disabled, Dragged, DropOver, DropRefused, Empty,
+    Focus, FocusSeen, FocusWithin, GameRuns, HostGone, Hover, Invalid, LessMotion, Light, Mixed,
+    Open, Pressed, ReadOnly, Renaming, Selected, Unsent, While, WindowBehind, high, low, narrow,
+    wide, within,
 };
 pub use widgets::{
     Shelf, asset, board, board_part, button, card, check, chip, clips, column, columns, display,

@@ -1636,7 +1636,7 @@ State
   | Open
   | Renaming
   | Empty
-  | Draft
+  | Unsent
   | Invalid
   | ReadOnly
   | Disabled

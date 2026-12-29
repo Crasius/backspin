@@ -122,6 +122,9 @@ pub(crate) struct Memory {
     /// When it came.
     came: f64,
     pub states: States,
+    /// Which of them somebody has told ([`Alive::tell`]): what stands on the screen goes before what
+    /// the add-on said, which may be older.
+    told: States,
     look: Option<Run>,
     fold: Option<Fold>,
     /// What the user turned it to ([`Behaviour::Range`], [`Behaviour::Point`]).
@@ -423,6 +426,18 @@ impl<'d> Alive<'d> {
         note(memory);
     }
 
+    /// The entry `at` is in `state` or not, as it stands on the screen now. A look that waits for it
+    /// has it with the next frame.
+    pub fn tell(&mut self, at: usize, state: State, is_so: bool) {
+        let mut has_changed = false;
+        self.note(at, |own| {
+            has_changed = own.states.has(state) != is_so || !own.told.has(state);
+            own.states.put(state, is_so);
+            own.told.put(state, true);
+        });
+        self.is_moving |= has_changed;
+    }
+
     /// The frame is drawn: what was not in it is forgotten.
     pub fn end(&self) {
         let mut kept = self.kept();
@@ -449,6 +464,10 @@ struct Eyes<'a, 'd> {
 impl Around for Eyes<'_, '_> {
     fn is(&self, state: State) -> bool {
         let Some(entry) = self.alive.entry(self.at) else { return false };
+        let memory = self.kept.nodes.get(&entry.id);
+        if let Some(own) = memory.filter(|own| own.told.has(state)) {
+            return own.states.has(state);
+        }
         if let Some(is_so) = entry.what.is_by_itself(state) {
             return is_so;
         }
@@ -464,7 +483,7 @@ impl Around for Eyes<'_, '_> {
                 let flag = self.kept.lives.number(&own.flag, world.now);
                 flag.is_some_and(|now| now > 0.0)
             }),
-            _ => self.kept.nodes.get(&entry.id).is_some_and(|own| own.states.has(state)),
+            _ => memory.is_some_and(|own| own.states.has(state)),
         }
     }
 

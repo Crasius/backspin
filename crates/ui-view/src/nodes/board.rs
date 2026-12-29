@@ -261,11 +261,8 @@ fn paint(
     rect: Rect,
     (is_picked, is_wrong): (bool, bool),
 ) {
-    let mut ink = Ink {
-        palette: &d.stage.palette,
-        addon: &d.stage.added.addon,
-        pictures: &mut *d.stage.painter.pictures,
-    };
+    let (palette, addon) = (&d.stage.palette, &d.stage.added.addon);
+    let mut ink = Ink::new(palette, addon, &mut *d.stage.painter.pictures);
     drawing::paint(ui.painter(), rect, &part.drawing, &mut ink);
     let color = if is_wrong { d.stage.palette.error } else { d.stage.palette.accent };
     if is_picked || is_wrong {

@@ -10,7 +10,7 @@ use crate::repo::Crate;
 /// The crates that are tests' own and stand above what they run: they may turn on `test-support` of
 /// a normal dependency, since no program links them. In [`DIRECTION`] other crates name them only as
 /// a dev-dependency.
-const TESTS_OWN: &[&str] = &["bsp-addon-stage"];
+const TESTS_OWN: &[&str] = &["bsp-addon-stage", "bsp-view-walks"];
 
 /// The direction table (.agents/rules/crates.md, Workspace; keep both in step): each member, the
 /// workspace crates it may depend on as a normal, build or dev dependency, and the ones it may
@@ -39,7 +39,9 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ("backspin-macros", &["backspin-words"], &[]),
     ("backspin", &["backspin-contract", "backspin-macros", "backspin-words"], &[]),
     // Where everything in an add-on's view stands, whatever paints it.
-    ("bsp-view", &["backspin-contract"], &["backspin"]),
+    ("bsp-view", &["backspin-contract"], &["backspin", "bsp-view-walks"]),
+    // What every painter of a view has to hold, played on a screen of its own. No program links it.
+    ("bsp-view-walks", &["backspin", "backspin-contract", "bsp-view"], &[]),
     // Layer 2: the games' integrations and their registry.
     ("game-*", &["bsp-model", "bsp-integration"], &[]),
     (
@@ -164,7 +166,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     (
         "ui-view",
         &["backspin-contract", "bsp-draw", "bsp-view", "ui-theme", "ui-widgets"],
-        &["backspin", "bsp-model"],
+        &["backspin", "bsp-model", "bsp-view-walks"],
     ),
     // An add-on at work inside a test of the app, with the host's own hand on clips and files. No
     // program links it.

@@ -34,7 +34,7 @@ use crate::geometry::{Inset, Rect};
 use crate::id::{Id, Mix};
 use crate::kind::{Gives, Here, Owner, Stands, Widget, column, nature, table, widget};
 use crate::paint::{Ground, Seen};
-use crate::stage::{Color, Paint, Reach, Round, Stage};
+use crate::stage::{Color, Dropping, Paint, Reach, Round, Stage};
 use crate::surface::{Group, Rgba};
 use crate::{look, state};
 
@@ -582,6 +582,17 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let is_clickable = reach.as_ref().is_some_and(|own| own.is_clickable);
         let owner = reach.map(|reach| {
             let touch = self.stage.touch(on, &reach);
+            for (state, is_so) in [
+                (State::Dragged, touch.is_carried),
+                (State::CanDrop, touch.dropping != Dropping::None),
+                (State::DropOver, touch.dropping == Dropping::Over),
+                (State::DropRefused, touch.dropping == Dropping::Refused),
+            ] {
+                // A drag of its own hands is noted before it is drawn.
+                if state != State::Dragged || node.look.drags.is_some() {
+                    self.is_in(node, state, is_so);
+                }
+            }
             match at {
                 // Who a pointer is for is found when all of the view is drawn.
                 Some(at) if self.alive.has_hands => {

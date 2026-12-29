@@ -225,7 +225,10 @@ fn draw_line<'d>(
     }
     focus::ring_inside(ui, &response, rect, tokens::RADIUS_SMALL);
     touched(d, ui, node, id, (&response, is_open, has_lines));
-    controls::attend(&mut d.stage, ui, node, response, false);
+    let own = d.stage.knows(response.id);
+    d.keyed(node, own);
+    let look = &node.look;
+    controls::attend(&mut d.stage, ui, (look, &node.on, &look.hint), response, false);
 }
 
 /// Paints a line's name from `left` to a little before `right`; whether it was cut.

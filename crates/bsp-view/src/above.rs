@@ -71,7 +71,8 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         });
         if takes_hands && self.stage.closes(on, floating) {
             self.does(&[Effect::Set(above.flag.clone(), 0.0)]);
-            self.stage.focus_on(on, entry.id.with("surface"));
+            let opener = self.under.stop_of(at).unwrap_or_else(|| entry.id.with("surface"));
+            self.stage.focus_on(on, opener);
             self.alive.is_moving = true;
         } else if takes_hands && !was_open {
             // The keyboard goes to the first thing in it.

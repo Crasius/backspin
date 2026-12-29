@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use backspin_contract::view::{Node, On, Value};
+use backspin_contract::view::{Node, On, State, Value};
 use bsp_i18n::t;
 use bsp_view::Id;
 use egui::{Context, Response, Sense, Ui, vec2};
@@ -59,6 +59,7 @@ pub(crate) fn secret(
     if typed.text.is_empty() != was_empty {
         d.act(node, On::Change, Value::Bool(was_empty));
     }
+    d.is_in(node, State::Empty, typed.text.is_empty());
     typed.drawn_in = pass;
     ui.data_mut(|data| data.insert_temp(at, typed));
     response

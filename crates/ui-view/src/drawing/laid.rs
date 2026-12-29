@@ -22,7 +22,10 @@ use egui::{Color32, FontId, Galley, Painter, Pos2, Rect, pos2, vec2};
 use ui_theme::text::top_aligned;
 use ui_theme::theme::fonts;
 
-use super::{Hand, Ink, color, family};
+use bsp_view::Frame;
+
+use super::{Hand, Ink, family};
+use crate::stage::area;
 
 /// The most sizes of words whose middles are remembered while a layer is laid out.
 const MIDDLES: usize = 32;
@@ -64,6 +67,11 @@ impl Way {
     }
 }
 
+/// `mesh`, whose pixels count from the point `origin`, as egui's, and empty after it.
+pub(crate) fn mesh(own: &mut mesh::Mesh, origin: Pos2, per_point: f32) -> Mesh {
+    taken(own, Way { origin, per_point })
+}
+
 /// `mesh` as egui's, and empty after it.
 fn taken(mesh: &mut mesh::Mesh, way: Way) -> Mesh {
     let mut own = Mesh::default();
@@ -84,23 +92,27 @@ fn taken(mesh: &mut mesh::Mesh, way: Way) -> Mesh {
 fn straight(own: Color, ink: &Ink<'_>) -> [u8; 4] {
     match own {
         Color::Rgba(red, green, blue, alpha) => [red, green, blue, alpha],
-        own => color(own, ink.palette).to_srgba_unmultiplied(),
+        own => ink.of(own).to_srgba_unmultiplied(),
     }
 }
 
-/// The triangles of one shape egui has no own for, in a drawing `scale` times as large as it says
-/// whose left top corner is at `origin`.
-pub(super) fn triangles(
-    (origin, size, scale): (Pos2, [f32; 2], f32),
-    per_point: f32,
-    shape: &Shape,
-    ink: &Ink<'_>,
-) -> Mesh {
+/// The triangles of one shape egui has no own for, in a drawing that stands in `frame`. In one that is
+/// spread over its room it keeps its proportions where its middle is.
+pub(super) fn triangles(frame: &Frame, per_point: f32, shape: &Shape, ink: &Ink<'_>) -> Mesh {
     let mut mesh = mesh::Mesh::default();
-    let shapes = (size, std::slice::from_ref(shape));
+    let shapes = (frame.size, std::slice::from_ref(shape));
     let colour = |own| straight(own, ink);
-    mesh::walk(&mut mesh, shapes, scale * per_point, &colour, &mut |_, _| {});
-    taken(&mut mesh, Way { origin, per_point })
+    mesh::walk(&mut mesh, shapes, frame.scale * per_point, &colour, &mut |_, _| {});
+    let origin = pos2(frame.rect.min.x, frame.rect.min.y);
+    let mut own = taken(&mut mesh, Way { origin, per_point });
+    if frame.across.to_bits() != frame.scale.to_bits()
+        || frame.down.to_bits() != frame.scale.to_bits()
+    {
+        let around = own.calc_bounds().center();
+        let units = (around - origin) / frame.scale;
+        own.translate(vec2(units.x * frame.across, units.y * frame.down) - (around - origin));
+    }
+    own
 }
 
 impl Laid {
@@ -189,8 +201,10 @@ impl Laid {
                 }
                 Part::Other(shape, clip) => {
                     let painter = painter.with_clip_rect(clip.intersect(painter.clip_rect()));
-                    let size = drawing.size;
-                    Hand { painter, rect, size, scale: rect.width() / size[0] }.shape(shape, ink);
+                    let scale = rect.width() / drawing.size[0];
+                    let (rect, size) = (area(rect), drawing.size);
+                    let frame = Frame { rect, size, across: scale, down: scale, scale };
+                    Hand { painter, frame }.shape(shape, ink);
                 }
             }
         }

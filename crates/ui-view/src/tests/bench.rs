@@ -306,7 +306,7 @@ pub(crate) fn node(kind: Kind, children: Vec<Node>) -> Node {
 }
 
 pub(crate) fn text(style: TextStyle, words: &str) -> Node {
-    node(Kind::Text { text: words.into(), style }, Vec::new())
+    node(Kind::text(words, style), Vec::new())
 }
 
 pub(crate) fn on(mut node: Node, on: On, action: u32) -> Node {

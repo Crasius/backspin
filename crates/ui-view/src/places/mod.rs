@@ -107,6 +107,15 @@ pub struct Places {
     /// The looks of the add-ons' own surfaces ([`crate::looks`]).
     looks: RefCell<Vec<looks::Own>>,
     picked: Cell<Option<Picked>>,
+    around: Cell<Around>,
+}
+
+/// What goes on around the views, as only the app knows it ([`Places::stand_in`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Around {
+    pub game_runs: bool,
+    /// The add-ons are being started again: what is shown is from before.
+    pub is_host_gone: bool,
 }
 
 impl Places {
@@ -137,6 +146,7 @@ impl Places {
             shortcuts: RefCell::default(),
             looks: RefCell::default(),
             picked: Cell::new(None),
+            around: Cell::default(),
         }
     }
 
@@ -545,6 +555,15 @@ impl Places {
         self.act_key(&key, action, value);
     }
 
+    /// [`Self::act`] for what the user decides nothing by: where their pointer is, the middle of a
+    /// drag. What was picked before still counts.
+    pub fn goes_on(&self, added: &Added, about: &About, action: u32, value: Value) {
+        let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
+        let picked = self.picked.get();
+        self.act_key(&key, action, value);
+        self.picked.set(picked);
+    }
+
     pub fn act_in_sheet(&self, addon: &str, id: &str, action: u32, value: Value) {
         self.act_key(&(addon.to_owned(), id.to_owned(), About::None), action, value);
     }
@@ -558,6 +577,15 @@ impl Places {
     /// Has the host keep the secrets the user typed for `addon`, by their names.
     pub fn keep_secrets(&self, addon: &str, values: Vec<(String, String)>) {
         self.link.send(ToHost::SetSecrets { addon: addon.to_owned(), values });
+    }
+
+    /// Says what goes on around the views, for looks that depend on it. Whether it is new.
+    pub fn stand_in(&self, around: Around) -> bool {
+        self.around.replace(around) != around
+    }
+
+    pub(crate) fn around(&self) -> Around {
+        self.around.get()
     }
 
     /// Says where on the screen the last [`Self::run`] or [`Self::act`] was picked, and what gets

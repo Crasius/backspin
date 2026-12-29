@@ -162,6 +162,10 @@ pub(crate) fn is_by_itself(look: &Look, kind: Option<&Kind>, state: State) -> Op
         State::ReadOnly => look.is_read_only,
         State::Disabled => look.disabled_because.is_some(),
         State::Busy => look.is_busy || matches!(kind, Some(Kind::Button { is_busy: true, .. })),
+        State::Empty => match kind {
+            Some(Kind::Field { text, .. } | Kind::Finder { text, .. }) => text.is_empty(),
+            _ => return None,
+        },
         _ => return None,
     })
 }
@@ -203,7 +207,7 @@ pub enum State {
     /// Nothing is typed in it.
     Empty,
     /// What the user made of it is not with the add-on yet.
-    Draft,
+    Unsent,
     Invalid,
     ReadOnly,
     /// Never together with [`State::Hover`], [`State::Pressed`] and [`State::Dragged`].
@@ -244,7 +248,7 @@ impl State {
         Self::Open,
         Self::Renaming,
         Self::Empty,
-        Self::Draft,
+        Self::Unsent,
         Self::Invalid,
         Self::ReadOnly,
         Self::Disabled,

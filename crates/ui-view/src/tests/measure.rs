@@ -23,7 +23,7 @@ fn cost_of_a_frame() -> std::io::Result<()> {
         node(Kind::Column, (0..rows).map(row).collect())
     };
     let names = (0..60).map(|at| text(TextStyle::Label, &format!("Row {at}"))).collect();
-    let list = Kind::List { count: 100_000, row_height: 40.0, first: 0 };
+    let list = Kind::list(100_000, 40.0, 0);
     let cases: [(&str, Node); 5] = [
         ("nothing", node(Kind::Column, Vec::new())),
         ("a page", page(38)),

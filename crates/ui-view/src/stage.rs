@@ -8,17 +8,19 @@
 
 use std::any::Any;
 
+use backspin_contract::drawing;
 use backspin_contract::link::About;
-use backspin_contract::view::{Kind, Node, Shows, Value};
+use backspin_contract::view::{Cursor, Keys, Kind, Node, Shows, Value};
 use bsp_i18n::t;
 use bsp_view::{
-    Color, Id, Measured, Paint, Reach, Rect, Role, Round, Slide, Stage, Touch, View, Words,
-    is_control, look as core,
+    Color, Event, Floating, Group, Id, Measured, Paint, Pos, Reach, Rect, Rgba, Role, Round,
+    Scrolled, Slide, Stage, Touch, View, Words, World, is_control, look as core,
 };
 use egui::{
-    Color32, Layout, Pos2, Rangef, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder,
-    WidgetInfo, accesskit, pos2, vec2,
+    Color32, CornerRadius, Layout, PointerButton, Pos2, Rangef, Stroke, StrokeKind, Ui, UiBuilder,
+    accesskit, pos2,
 };
+use ui_theme::theme::motion;
 use ui_theme::theme::tokens;
 use ui_widgets::controls::splitter::{self, Axis, Bounds};
 use ui_widgets::layout::{page, panel, row};
@@ -27,6 +29,8 @@ use crate::controls::{self, picker, typed};
 use crate::look;
 use crate::nodes::{board, card, found, items, sentence, settings, shelf, shows, words};
 use crate::painter::{self, Hand};
+use crate::places::Around;
+use crate::{floating, group, hands, scrolling, surface};
 
 const fn is(own: f32, theirs: f32) -> bool {
     own.to_bits() == theirs.to_bits()
@@ -76,13 +80,15 @@ pub(crate) const fn area(own: egui::Rect) -> Rect {
     Rect::new(bsp_view::Pos::new(min.x, min.y), bsp_view::Pos::new(max.x, max.y))
 }
 
-pub(crate) const fn round(own: Round) -> u8 {
+pub(crate) const fn round(own: Round) -> CornerRadius {
     match own {
-        Round::Tile => tokens::RADIUS_TILE,
-        Round::Small => tokens::RADIUS_SMALL,
-        Round::Control => tokens::RADIUS_CONTROL,
-        Round::Medium => tokens::RADIUS_MEDIUM,
-        Round::Full => tokens::RADIUS_PILL,
+        Round::None => CornerRadius::ZERO,
+        Round::Tile => CornerRadius::same(tokens::RADIUS_TILE),
+        Round::Small => CornerRadius::same(tokens::RADIUS_SMALL),
+        Round::Control => CornerRadius::same(tokens::RADIUS_CONTROL),
+        Round::Medium => CornerRadius::same(tokens::RADIUS_MEDIUM),
+        Round::Full => CornerRadius::same(tokens::RADIUS_PILL),
+        Round::Own([nw, ne, se, sw]) => CornerRadius { nw, ne, sw, se },
     }
 }
 
@@ -99,6 +105,16 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
 
     fn measure(&mut self, ui: &Ui, own: &Words<'_>, width: f32) -> Measured {
         words::measure(ui, &self.palette, own, width)
+    }
+
+    fn pieces(
+        &mut self,
+        ui: &Ui,
+        own: &Words<'_>,
+        room: Rect,
+        is_centred: bool,
+    ) -> Vec<(usize, Rect)> {
+        words::pieces(ui, &self.palette, own, (room, is_centred))
     }
 
     fn own_wide(view: &mut View<'d, Self>, ui: &Ui, node: &'d Node, id: Id) -> f32 {
@@ -255,13 +271,20 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
                 let own = (rect(own), round(corners));
                 words::picture(self, ui, picture, own, name);
             }
-            Paint::Drawing { drawing, rect: own } => {
+            Paint::Shapes { shapes, frame, ink } => {
                 let mut ink = crate::drawing::Ink {
                     palette: &self.palette,
+                    words: look::rgba(ink),
                     addon: &self.added.addon,
                     pictures: &mut *self.painter.pictures,
                 };
-                crate::drawing::paint(ui.painter(), rect(own), drawing, &mut ink);
+                crate::drawing::shapes(ui.painter(), frame, shapes, &mut ink);
+            }
+            Paint::Surface(own) => surface::paint(self, ui, own),
+            Paint::Felt { rect: own, corners, of, is_felt } => {
+                if let Some(response) = ui.ctx().read_response(eid(of)) {
+                    surface::felt(ui, &self.palette, &response, (rect(own), corners, is_felt));
+                }
             }
             Paint::Chip { text, icon, tone, rect: own, is_marked } => {
                 words::chip(text, icon, tone).show(ui);
@@ -271,12 +294,9 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
                     ui.painter().rect_stroke(rect(own), radius, edge, StrokeKind::Inside);
                 }
             }
-            Paint::Bar { part, rect: own, name } => {
+            Paint::Bar { part, rect: own, name, color } => {
                 let name = if name.is_empty() { t!("progress") } else { name };
-                let own = rect(own);
-                ui_widgets::within(ui, own, |ui| {
-                    ui_widgets::controls::slider::progress_bar(ui, part, own.width(), name)
-                });
+                shows::bar(ui, (part, rect(own)), name, color.map(look::rgba));
             }
             Paint::Skeleton { rect: own, round: corners } => {
                 shows::skeleton(self, ui, rect(own), round(corners));
@@ -285,6 +305,23 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
                 shows::code(ui, (id, name), data, rect(own));
             }
         }
+    }
+
+    fn tint(&self, own: Color) -> Rgba {
+        look::seen(look::color(own, &self.palette))
+    }
+
+    fn color(&self, own: drawing::Color) -> Rgba {
+        look::seen(look::drawn(own, &self.palette, self.palette.text_primary))
+    }
+
+    fn group(
+        view: &mut View<'d, Self>,
+        ui: &mut Ui,
+        own: &Group,
+        then: impl FnOnce(&mut View<'d, Self>, &mut Ui),
+    ) {
+        group::draw(ui, own, |ui| then(view, ui));
     }
 
     fn inside(
@@ -324,56 +361,110 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
     fn scroll(
         view: &mut View<'d, Self>,
         ui: &mut Ui,
-        _: Id,
-        _: Rect,
-        high: impl FnOnce(&mut View<'d, Self>, &Ui, f32) -> f32,
+        own: Scrolled<'_>,
+        long: impl FnOnce(&mut View<'d, Self>, &Ui, f32) -> f32,
         draw: impl FnOnce(&mut View<'d, Self>, &mut Ui, Rect),
     ) {
+        let view = std::cell::RefCell::new(view);
         // The floor is the node's own: its id and its room are.
-        ScrollArea::vertical().id_salt("scroll").auto_shrink(false).show(ui, |ui| {
-            let width = (ui.available_width() - tokens::SCROLL_GUTTER).max(0.0);
-            let height = high(view, ui, width);
-            let (own, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-            draw(view, ui, area(own));
-        });
+        scrolling::show(
+            ui,
+            own,
+            |ui, width| long(&mut view.borrow_mut(), ui, width),
+            |ui, whole| draw(&mut view.borrow_mut(), ui, area(whole)),
+        );
     }
 
     fn seen(&self, ui: &Ui) -> Rect {
         area(ui.clip_rect())
     }
 
-    fn touch(&mut self, ui: &mut Ui, reach: Reach<'d>) -> Touch {
-        let look = &reach.node.look;
-        let is_pressed = reach.is_clickable || !look.menu.is_empty();
-        let sense = if is_pressed { Sense::click() } else { Sense::hover() };
-        let sense = if look.drags.is_some() { sense | Sense::drag() } else { sense };
-        let response = ui.interact(rect(reach.rect), eid(reach.id), sense);
-        if reach.is_clickable {
-            response.widget_info(|| {
-                let (role, is_on) = (accesskit::Role::Button, response.enabled());
-                WidgetInfo::selected(role, is_on, reach.is_selected, reach.name())
-            });
-        }
-        let touch = Touch {
+    fn window(&self, ui: &Ui) -> Rect {
+        area(ui.ctx().content_rect())
+    }
+
+    fn above(
+        view: &mut View<'d, Self>,
+        ui: &mut Ui,
+        own: Floating,
+        then: impl FnOnce(&mut View<'d, Self>, &mut Ui),
+    ) {
+        let palette = view.stage.palette;
+        floating::show(ui, &palette, own, |ui| then(view, ui));
+    }
+
+    fn closes(&mut self, ui: &Ui, own: Floating) -> bool {
+        floating::closes(ui, own)
+    }
+
+    fn touch(&mut self, ui: &mut Ui, reach: &Reach<'d>) -> Touch {
+        let response = hands::touch(ui, reach, self.known(reach.id));
+        let is_mouse = response.clicked_by(PointerButton::Primary);
+        let keys = ui.input(|input| hands::held(input.modifiers));
+        let mut touch = Touch {
             is_hovered: response.hovered(),
             is_clicked: response.clicked(),
             is_double_clicked: response.double_clicked(),
+            by_key: (response.clicked() && !is_mouse).then_some(keys),
+            ..Touch::default()
         };
-        controls::attend(self, ui, reach.node, response, false);
+        let node = (reach.look, reach.on, reach.hint);
+        (touch.is_carried, touch.dropping) = controls::attend(self, ui, node, response, false);
         touch
+    }
+
+    fn events(&mut self, ui: &Ui) -> Vec<Event> {
+        hands::events(ui)
+    }
+
+    fn pointer(&self, ui: &Ui) -> Option<Pos> {
+        hands::pointer(ui)
+    }
+
+    fn is_free(&self, ui: &Ui, at: Pos) -> bool {
+        hands::is_free(ui, at)
+    }
+
+    fn keys(&self, ui: &Ui) -> Keys {
+        ui.input(|input| hands::held(input.modifiers))
+    }
+
+    fn key(&mut self, ui: &Ui, key: &str, takes: &dyn Fn(Keys) -> bool) -> Option<Keys> {
+        hands::key(ui, key, takes)
+    }
+
+    fn focus(&self, ui: &Ui) -> Option<(Rect, bool)> {
+        hands::focused(ui).map(|(own, is_seen)| (area(own), is_seen))
+    }
+
+    fn has_focus(&self, ui: &Ui, id: Id) -> bool {
+        hands::has_focus(ui.ctx(), self.known(id))
+    }
+
+    fn focus_on(&mut self, ui: &Ui, id: Id) {
+        hands::focus_on(ui.ctx(), self.known(id));
+    }
+
+    fn cursor(&mut self, ui: &Ui, own: Cursor) {
+        ui.ctx().set_cursor_icon(hands::cursor(own));
+    }
+
+    fn scroll_to(&mut self, ui: &mut Ui, own: Rect) {
+        ui.scroll_to_rect(rect(own), None);
     }
 
     fn slide(&mut self, ui: &mut Ui, _: Id, slide: Slide) -> f32 {
         let range = Rangef::new(slide.least, slide.most);
         let bounds = Bounds { range, default: slide.usual };
-        let mut width = slide.width;
+        let mut first = slide.first;
+        let axis = if slide.is_down { Axis::Horizontal } else { Axis::Vertical };
         ui_widgets::within(ui, rect(slide.rect), |ui| {
-            splitter::splitter(ui, &mut width, bounds, Axis::Vertical, t!("split.name"))
+            splitter::splitter(ui, &mut first, bounds, axis, t!("split.name"))
         });
-        if (width - slide.width).abs() > f32::EPSILON {
+        if (first - slide.first).abs() > f32::EPSILON {
             ui.ctx().request_repaint();
         }
-        width
+        first
     }
 
     fn came(&mut self, ui: &Ui, id: Id) -> Option<bool> {
@@ -410,8 +501,40 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
         });
     }
 
-    fn send(&mut self, action: u32, value: Value) {
-        self.painter.places.act(self.added, self.about, action, value);
+    fn world(&self, ui: &Ui) -> World {
+        let ctx = ui.ctx();
+        let (now, is_front) = ctx.input(|input| (input.time, input.focused));
+        let Around { game_runs, is_host_gone } = self.painter.places.around();
+        World {
+            now,
+            place: self.place,
+            is_light: !self.palette.is_dark,
+            is_still: !motion::is_on(ctx),
+            is_behind: !is_front,
+            game_runs,
+            is_host_gone,
+        }
+    }
+
+    fn again(&mut self, ui: &Ui, seconds: f64) {
+        if seconds > 0.0 {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(seconds));
+        } else {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn number(&self, own: f64, digits: u8) -> String {
+        bsp_i18n::decimal(own, usize::from(digits))
+    }
+
+    fn send(&mut self, action: u32, value: Value, by_itself: bool) {
+        let places = self.painter.places;
+        if by_itself {
+            places.goes_on(self.added, self.about, action, value);
+        } else {
+            places.act(self.added, self.about, action, value);
+        }
     }
 
     fn keep_typed(&mut self, ui: &Ui, secrets: &[String]) {
@@ -419,7 +542,7 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
     }
 
     fn opens_under(&mut self, id: Id, own: Rect) {
-        self.painter.places.picked_at(rect(own), Some(eid(id)));
+        self.painter.places.picked_at(rect(own), Some(self.known(id)));
     }
 
     fn show(&mut self, shows: &Shows) {

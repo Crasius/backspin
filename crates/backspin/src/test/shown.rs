@@ -235,7 +235,17 @@ impl<T: Addon> Shown<'_, T> {
     /// Does what the tree has this number for, as the app does: for a program that shows the view
     /// itself.
     pub fn act(&mut self, action: u32, value: Value) -> &mut Self {
-        let revision = self.app.shown.get(&self.view).map_or(0, |(revision, _)| *revision);
+        self.act_on(self.revision(), action, value)
+    }
+
+    /// Which of the add-on's answers this is, for [`Self::act_on`].
+    pub fn revision(&self) -> u64 {
+        self.app.shown.get(&self.view).map_or(0, |(revision, _)| *revision)
+    }
+
+    /// The user does something to what the add-on showed as `revision`; it may show something else by
+    /// now.
+    pub fn act_on(&mut self, revision: u64, action: u32, value: Value) -> &mut Self {
         self.app.tell(ToAddon::Act { view: self.view, revision, action, value });
         self
     }

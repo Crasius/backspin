@@ -1,0 +1,19 @@
+[package]
+name = "bsp-view-walks"
+description = "What every painter of an add-on's view has to hold: walks of a hand through a real add-on, played on the painter's own screen. No program links it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+backspin.workspace = true
+backspin-contract.workspace = true
+bsp-view.workspace = true

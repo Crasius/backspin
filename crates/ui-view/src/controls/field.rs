@@ -5,7 +5,7 @@
 //! field while words stand in it: Down goes into it, Enter and a click take one, which changes the
 //! field and submits it.
 
-use backspin_contract::view::{Kind, Node, On, Value};
+use backspin_contract::view::{Kind, Node, On, State, Value};
 use bsp_view::Id;
 use bsp_view::state::Draft;
 use egui::{Area, Key, Modifiers, Order, Rect, Response, Ui, Vec2, pos2, vec2};
@@ -95,6 +95,8 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         // Enter leaves a line; one that takes several things after each other keeps the keyboard.
         response.request_focus();
     }
+    d.is_in(node, State::Empty, draft.text.is_empty());
+    d.is_in(node, State::Unsent, draft.is_on_its_way());
     ui.data_mut(|data| data.insert_temp(draft_id, draft));
     response
 }

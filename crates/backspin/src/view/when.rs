@@ -176,7 +176,7 @@ states! { Style:
     /// Nothing is typed in it.
     Empty
     /// What the user made of it is not with the add-on yet.
-    Draft
+    Unsent
     /// `.invalid(..)`.
     Invalid
     /// `.read_only()`.

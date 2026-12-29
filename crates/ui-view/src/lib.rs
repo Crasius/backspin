@@ -12,7 +12,10 @@
 
 mod controls;
 pub mod drawing;
+mod floating;
 pub mod form;
+mod group;
+mod hands;
 mod limits;
 mod look;
 pub mod looks;
@@ -21,7 +24,9 @@ pub mod painter;
 pub mod parts;
 pub mod places;
 pub mod popup;
+mod scrolling;
 mod stage;
+mod surface;
 #[cfg(test)]
 mod tests;
 
@@ -30,6 +35,6 @@ pub use controls::menus::{KeyTurn, shortcut};
 pub use looks::Looks;
 pub use painter::Painter;
 pub use parts::{Everything, NoParts, NoPictures, Parts, Pictures, Shown};
-pub use places::{Added, Asked, For, Kept, Link, Picked, Places};
+pub use places::{Added, Around, Asked, For, Kept, Link, Picked, Places};
 
 bsp_i18n::catalog!("en", "de", "es");

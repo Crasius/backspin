@@ -5,8 +5,9 @@ use std::sync::Arc;
 use bsp_i18n::t;
 use bsp_view::Id;
 use egui::accesskit::Role;
-use egui::{Color32, Rect, Ui, Vec2, vec2};
-use ui_theme::theme::tokens;
+use egui::{Color32, CornerRadius, Rect, Ui, Vec2, vec2};
+use ui_theme::theme::{self, tokens};
+use ui_widgets::controls::slider;
 use ui_widgets::feedback::skeleton::{self, Loading};
 
 use crate::nodes::words;
@@ -16,8 +17,21 @@ use crate::stage::eid;
 /// The light modules around a code its readers need.
 const QUIET: i32 = 4;
 
-pub(crate) fn skeleton(hand: &Hand<'_, '_>, ui: &Ui, rect: Rect, radius: u8) {
-    skeleton::paint(ui, rect, radius.into(), Loading { id: eid(hand.id), generation: 0 });
+/// How far something is, in the theme's accent or a colour of the add-on's own.
+pub(crate) fn bar(
+    ui: &mut Ui,
+    (part, place): (Option<f32>, Rect),
+    name: &str,
+    own: Option<Color32>,
+) {
+    let ink = own.unwrap_or_else(|| theme::palette(ui.ctx()).accent);
+    ui_widgets::within(ui, place, |ui| {
+        slider::progress_bar_in(ui, part, place.size(), (name, ink));
+    });
+}
+
+pub(crate) fn skeleton(hand: &Hand<'_, '_>, ui: &Ui, rect: Rect, radius: CornerRadius) {
+    skeleton::paint(ui, rect, radius, Loading { id: eid(hand.id), generation: 0 });
 }
 
 /// A QR code's dark modules as runs of a row: the row, where one starts and how long it is.

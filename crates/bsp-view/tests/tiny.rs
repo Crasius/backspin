@@ -124,7 +124,7 @@ fn after(own: &Kind) -> Option<Kind> {
             most: 0,
             is_one: false,
         },
-        Kind::Picker { .. } => list(5),
+        Kind::Picker { .. } => Kind::list(5, 24.0, 0),
         Kind::List { .. } => Kind::Clips { clips: vec![ClipId(1)], in_one_line: true },
         Kind::Clips { .. } => Kind::Player(ClipId(1)),
         Kind::Player(_) => Kind::Region { name: "region".into(), subject: Blob::default() },
@@ -138,12 +138,6 @@ fn after(own: &Kind) -> Option<Kind> {
         Kind::Board { .. } => return None,
     };
     Some(next)
-}
-
-/// So many rows of 24 points.
-fn list(count: u32) -> Kind {
-    let (heights, heads, has_head) = (Vec::new(), Vec::new(), false);
-    Kind::List { count, row_height: 24.0, first: 0, heights, heads, has_head }
 }
 
 /// Whether a kind is there for what stands in it.
@@ -216,7 +210,7 @@ fn a_click_reaches_what_lies_on_top_and_a_change_shows_before_the_answer() {
 
 #[test]
 fn a_long_list_draws_what_shows_and_asks_once_for_the_rows_it_misses() {
-    let list = on(list(1_000), On::Change, 5);
+    let list = on(Kind::list(1_000, 24.0, 0), On::Change, 5);
     let list = with(list, vec![text("the first")]);
     let stage = frame(Tiny::default(), &list, None);
     let rows = stage.drawn.len() + stage.quiet;

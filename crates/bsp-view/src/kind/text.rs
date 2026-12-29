@@ -213,6 +213,7 @@ fn links<'d, S: Stage<'d>>(
             // One that goes on in the next line is one link for the keyboard.
             is_stop: run.action.is_some() && before != Some(*at),
             takes_wheel: false,
+            takes_arrows: false,
             is: Is::Link,
             name: Cow::Borrowed(&run.text),
         };

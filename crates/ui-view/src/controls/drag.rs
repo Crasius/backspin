@@ -10,7 +10,8 @@
 use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::view::{Drop, Node, On, Spot, Takes, Value};
+use backspin_contract::view::{Drop, On, Reaction, Spot, Takes, Value};
+use bsp_view::{Dropping, Stage as _};
 use egui::{
     Align2, Area, Context, DragAndDrop, Id, Order, Pos2, Rect, Response, Sense, Stroke, StrokeKind,
     Ui, vec2,
@@ -41,22 +42,46 @@ impl Carried {
 
 /// The node a drop would go to.
 pub(crate) struct Target<'d> {
-    node: &'d Node,
+    takes: &'d Takes,
+    on: &'d [Reaction],
     rect: Rect,
+    id: Id,
 }
 
-/// A node that can be dragged.
-pub(crate) fn carry(hand: &Hand<'_, '_>, response: &Response, item: &str) {
+/// A node that can be dragged; whether it is what is dragged now.
+pub(crate) fn carry(hand: &Hand<'_, '_>, response: &Response, item: &str) -> bool {
     if response.drag_started() {
         let addon = hand.added.addon.clone();
         Carried::Item { addon, item: item.to_owned() }.carry(&response.ctx);
     }
+    let carried = DragAndDrop::payload::<Carried>(&response.ctx);
+    carried.is_some_and(|own| match &*own {
+        Carried::Item { addon, item: own } => own == item && *addon == hand.added.addon,
+        Carried::Clips(_) => false,
+    })
 }
 
-/// Offers `node` as the place of a drop, when it takes what is dragged and the pointer is on it.
-pub(crate) fn offer<'d>(hand: &mut Hand<'d, '_>, ui: &Ui, node: &'d Node, rect: Rect) {
-    let Some(takes) = &node.look.takes else { return };
-    let Some(carried) = DragAndDrop::payload::<Carried>(ui.ctx()) else { return };
+/// Which node a drop goes to, for the frame after: only when a view is drawn is it known.
+#[derive(Clone, Copy, PartialEq)]
+struct Goes {
+    to: Id,
+    is_refused: bool,
+}
+
+fn goes_id() -> Id {
+    Id::unique("ui-view drop goes to")
+}
+
+/// Offers what takes something as the place of a drop, when it takes what is dragged and the pointer
+/// is on it. What it is to what is dragged, as the last frame found it.
+pub(crate) fn offer<'d>(
+    hand: &mut Hand<'d, '_>,
+    ui: &Ui,
+    (takes, on): (&'d Takes, &'d [Reaction]),
+    response: &Response,
+) -> Dropping {
+    let (rect, id) = (response.rect, response.id);
+    let Some(carried) = DragAndDrop::payload::<Carried>(ui.ctx()) else { return Dropping::None };
     let is_taken = match &*carried {
         Carried::Clips(_) => !takes.clips.is_empty() || !takes.moves.is_empty(),
         Carried::Item { addon, item } => {
@@ -65,22 +90,38 @@ pub(crate) fn offer<'d>(hand: &mut Hand<'d, '_>, ui: &Ui, node: &'d Node, rect: 
                 && !(takes.items.is_empty() && takes.beside.is_empty())
         }
     };
-    if is_taken && ui.rect_contains_pointer(rect) {
-        hand.target = Some(Target { node, rect });
+    if !is_taken {
+        return Dropping::None;
+    }
+    if ui.rect_contains_pointer(rect) {
+        hand.target = Some(Target { takes, on, rect, id });
+    }
+    match ui.data(|data| data.get_temp::<Goes>(goes_id())) {
+        Some(own) if own.to == id && own.is_refused => Dropping::Refused,
+        Some(own) if own.to == id => Dropping::Over,
+        _ => Dropping::Can,
     }
 }
 
 /// Marks the node a drop would go to, says under the pointer what it does, and does it when the
 /// pointer lets go.
 pub(crate) fn land(d: &mut Drawer<'_, '_>, ui: &Ui) {
-    let Some(Target { node, rect }) = d.stage.target.take() else { return };
-    let Some(takes) = &node.look.takes else { return };
+    let Some(Target { takes, on, rect, id }) = d.stage.target.take() else { return };
     let Some(carried) = DragAndDrop::payload::<Carried>(ui.ctx()) else { return };
     let Some(pointer) = ui.ctx().pointer_hover_pos() else { return };
     let (said, drop) = match &*carried {
         Carried::Clips(clips) => clips_on(d, ui, takes, clips),
         Carried::Item { item, .. } => item_on(takes, item, (rect, pointer)),
     };
+    let goes = Goes { to: id, is_refused: said.is_err() };
+    let is_new = ui.data_mut(|data| {
+        let before = data.get_temp::<Goes>(goes_id());
+        data.insert_temp(goes_id(), goes);
+        before != Some(goes)
+    });
+    if is_new {
+        ui.ctx().request_repaint();
+    }
     let palette = d.stage.palette;
     let line = Stroke::new(tokens::RING_WIDTH, palette.accent);
     match drop.spot {
@@ -99,7 +140,10 @@ pub(crate) fn land(d: &mut Drawer<'_, '_>, ui: &Ui) {
     if ui.input(|input| input.pointer.any_released()) {
         let _: Option<Arc<Carried>> = DragAndDrop::take_payload(ui.ctx());
         // One that is refused is told as well: what refused it says so aloud.
-        d.act(node, On::Drop, Value::Drop(drop));
+        let own = on.iter().find(|own| own.on == On::Drop);
+        if let Some(own) = own {
+            d.stage.send(own.action, Value::Drop(drop), false);
+        }
     }
 }
 

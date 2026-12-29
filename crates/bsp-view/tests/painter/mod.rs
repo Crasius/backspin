@@ -42,6 +42,8 @@ pub struct Tiny {
     pub pointer: Option<Pos>,
     pub keys: Vec<(&'static str, Keys)>,
     pub focus: Option<Id>,
+    /// Where Tab stops, in the order it is drawn.
+    stops: Vec<Id>,
     /// What stood over the view in the last frame.
     over: Option<Rect>,
     pub now: f64,
@@ -77,6 +79,12 @@ impl Tiny {
     fn touched(&mut self, id: Id, rect: Rect) -> bool {
         self.reached.push((id, rect));
         self.pressed == Some(id)
+    }
+
+    /// Enter is pressed on it.
+    fn enters(&mut self, id: Id) -> bool {
+        let at = self.keys.iter().position(|(own, _)| *own == "Enter" && self.focus == Some(id));
+        at.map(|at| self.keys.remove(at)).is_some()
     }
 
     fn write(&mut self, text: &str, rect: Rect) {
@@ -127,8 +135,10 @@ impl<'d> Stage<'d> for Tiny {
     /// A line of words that is pressed as one, over whatever lies in it.
     fn own(view: &mut View<'d, Self>, on: &mut Floor, node: &'d Node, id: Id, rect: Rect) {
         let line = rect.with_bottom(rect.max.y.min(rect.min.y + CONTROL));
-        view.keyed(node, id);
-        let is_pressed = view.stage.touched(id, line);
+        if view.keyed(node, id) {
+            view.stage.stops.push(id);
+        }
+        let is_pressed = view.stage.touched(id, line) || view.stage.enters(id);
         if let Kind::Toggle { is_on, .. } = &node.kind {
             if is_pressed {
                 let now = !view.shown(on, id, is_on);
@@ -164,7 +174,11 @@ impl<'d> Stage<'d> for Tiny {
 
     fn paint(&mut self, _: &mut Floor, what: Paint<'_>) {
         match what {
-            Paint::Words { words, rect, .. } => self.write(&read(&words), rect),
+            Paint::Words { words, rect, .. } => {
+                let own = read(&words);
+                let wide = long(&own).min(rect.width());
+                self.write(&own, rect.with_right(rect.min.x + wide));
+            }
             Paint::Title { text, rect } | Paint::Chip { text, rect, .. } => self.write(text, rect),
             Paint::Skeleton { .. } => self.quiet += 1,
             Paint::Surface(own) => self.surfaces.push(own.clone()),
@@ -261,14 +275,20 @@ impl<'d> Stage<'d> for Tiny {
 
     fn closes(&mut self, _: &Floor, floating: Floating) -> bool {
         let is_beside = |at: Pos| !floating.rect.holds(at) && !floating.anchor.holds(at);
-        self.events.iter().any(|own| matches!(own, Event::Pressed(_, at, _) if is_beside(*at)))
+        self.events.iter().any(|own| match own {
+            Event::Pressed(_, at, _) => is_beside(*at),
+            Event::Gone => true,
+            _ => false,
+        })
     }
 
     fn touch(&mut self, _: &mut Floor, reach: &Reach<'d>) -> Touch {
-        let is_clicked = self.touched(reach.id, reach.rect);
-        let is_enter = self.keys.iter().any(|(key, _)| *key == "Enter");
-        let by_key = (is_enter && self.focus == Some(reach.id)).then(Keys::default);
-        Touch { is_hovered: is_clicked, is_clicked, is_double_clicked: false, by_key }
+        if reach.is_stop {
+            self.stops.push(reach.id);
+        }
+        let by_key = self.enters(reach.id).then(Keys::default);
+        let is_clicked = self.touched(reach.id, reach.rect) || by_key.is_some();
+        Touch { is_hovered: is_clicked, is_clicked, by_key, ..Touch::default() }
     }
 
     fn events(&mut self, _: &Floor) -> Vec<Event> {
@@ -381,6 +401,11 @@ impl Tiny {
         let reached = std::mem::take(&mut self.reached);
         let focused = reached.iter().rev().find(|(id, _)| Some(*id) == self.focus).copied();
         self.reached = focused.into_iter().collect();
+        let stops = std::mem::take(&mut self.stops);
+        if self.keys.iter().any(|(key, _)| *key == "Tab") && !stops.is_empty() {
+            let now = stops.iter().position(|own| Some(*own) == self.focus);
+            self.focus = Some(stops[now.map_or(0, |at| (at + 1) % stops.len())]);
+        }
         let had_over = self.over;
         // A control is clicked where the button is let go over it.
         for event in &self.events {

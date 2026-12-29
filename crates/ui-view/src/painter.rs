@@ -12,6 +12,7 @@
 //!   itself. Every other place is as high as its content.
 
 use std::cell::{Cell, OnceCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use backspin_contract::link::About;
@@ -75,6 +76,10 @@ pub(crate) struct Hand<'d, 'a> {
     pub lines: Vec<Line<'d>>,
     /// The innermost node under what is dragged that takes it.
     pub target: Option<Target<'d>>,
+    /// The room of the place the view stands in, as far as it is seen.
+    pub place: bsp_view::Size,
+    /// The ids egui has for the app's own controls ([`Self::knows`]).
+    controls: HashMap<Id, egui::Id>,
 }
 
 /// One view while it is drawn.
@@ -129,6 +134,9 @@ impl Painter<'_> {
         let is_outermost = nest.levels == 0;
         let mut d = Hand::view(self, (added, about, node), (theme::palette(ui.ctx()), id), nest);
         let width = ui.available_width();
+        d.stage.place = seen(ui);
+        d.begin(ui, node, id, width);
+        d.hear(ui);
         let natural = d.high(ui, node, id, width);
         let room = ui.available_height();
         let fills = fills_its_room(&added.contribution.place) && gives_way(node);
@@ -142,6 +150,7 @@ impl Painter<'_> {
             d.stage.nest.left.set(limits::NESTED);
         }
         d.draw(ui, node, id, area(own));
+        d.finish(ui);
         items::keys(&mut d, ui);
         drag::land(&mut d, ui);
     }
@@ -168,6 +177,8 @@ impl Painter<'_> {
         let id = view_id(ui, added, about);
         let look = (theme::palette(ui.ctx()), id);
         let mut d = Hand::view(self, (added, about, node), look, Nest::around(added));
+        d.stage.place = seen(ui);
+        d.begin(ui, node, id, ui.available_width());
         d.wide(ui, node, id)
     }
 
@@ -183,6 +194,8 @@ impl Painter<'_> {
         let id = view_id(ui, added, about);
         let look = (theme::palette(ui.ctx()), id);
         let mut d = Hand::view(self, (added, about, node), look, Nest::around(added));
+        d.stage.place = seen(ui);
+        d.begin(ui, node, id, width);
         d.high(ui, node, id, width)
     }
 
@@ -270,8 +283,22 @@ impl<'d, 'a> Hand<'d, 'a> {
             naming: None,
             lines: Vec::new(),
             target: None,
+            place: bsp_view::Size::default(),
+            controls: HashMap::new(),
         };
         View::new(hand, answers)
+    }
+
+    /// The app's own control `own` was drawn: the core calls it so from now on in this frame.
+    pub fn knows(&mut self, own: egui::Id) -> Id {
+        let id = Id::of(own);
+        self.controls.insert(id, own);
+        id
+    }
+
+    /// The id egui has for the core's.
+    pub fn known(&self, id: Id) -> egui::Id {
+        self.controls.get(&id).copied().unwrap_or_else(|| eid(id))
     }
 
     /// Whether the keys of a menu on this view work now: while something in it has the focus. A
@@ -334,6 +361,8 @@ pub(crate) fn region_height(
                 let mut painter = d.stage.painter.borrowed();
                 let view = (&*added, about, node);
                 let mut inner = Hand::view(&mut painter, view, look, nest.clone());
+                inner.stage.place = seen(ui);
+                inner.begin(ui, node, look.1, width);
                 inner.high(ui, node, look.1, width)
             }
             _ => LINE,
@@ -381,6 +410,12 @@ const fn fills_its_room(place: &Place) -> bool {
             | Place::PlayerDetails
             | Place::Settings
     )
+}
+
+/// The room of a place, as far as it is seen.
+fn seen(ui: &Ui) -> bsp_view::Size {
+    let height = ui.available_height().min(ui.clip_rect().height());
+    bsp_view::Size::new(ui.available_width(), height)
 }
 
 /// What a view's state in egui's memory hangs on.

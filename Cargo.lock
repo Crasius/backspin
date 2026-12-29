@@ -1189,6 +1189,16 @@ version = "0.7.3"
 dependencies = [
  "backspin",
  "backspin-contract",
+ "bsp-view-walks",
+]
+
+[[package]]
+name = "bsp-view-walks"
+version = "0.7.3"
+dependencies = [
+ "backspin",
+ "backspin-contract",
+ "bsp-view",
 ]
 
 [[package]]
@@ -5828,6 +5838,7 @@ dependencies = [
  "bsp-i18n",
  "bsp-model",
  "bsp-view",
+ "bsp-view-walks",
  "egui",
  "egui_kittest",
  "qrcodegen",

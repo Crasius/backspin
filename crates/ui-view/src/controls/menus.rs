@@ -15,7 +15,7 @@ use crate::painter::{Drawer, Hand};
 /// Draws the menu of `owner` while it is open and runs what the user picks.
 pub(crate) fn show(hand: &mut Hand<'_, '_>, ui: &Ui, owner: &Response, entries: &[MenuEntry]) {
     if let Some(action) = pick(ui, owner, entries) {
-        hand.send(action, Value::None);
+        hand.send(action, Value::None, false);
         hand.painter.places.picked_at(owner.rect, Some(owner.id));
     }
 }
@@ -110,7 +110,7 @@ pub(crate) fn keys(hand: &mut Hand<'_, '_>, ui: &Ui, entries: &[MenuEntry], is_l
             && let Some(key) = shortcut(&entry.key)
             && is_pressed(ui.ctx(), key)
         {
-            hand.send(action, Value::None);
+            hand.send(action, Value::None, false);
         }
     }
 }
@@ -130,7 +130,7 @@ pub(crate) fn page_keys<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node) {
             if let Some(action) = entry.action.filter(|_| entry.disabled_because.is_none())
                 && key.is_some_and(|key| is_pressed(ui.ctx(), key))
             {
-                d.stage.send(action, Value::None);
+                d.stage.send(action, Value::None, false);
             }
         }
     }

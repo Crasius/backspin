@@ -78,6 +78,11 @@ impl Under {
     pub fn stop(&self, at: usize) -> Option<Id> {
         self.stops.get(at).map(|(_, id)| *id)
     }
+
+    /// What the keyboard knows the entry `at` by.
+    pub fn stop_of(&self, at: usize) -> Option<Id> {
+        self.stops.iter().find(|(own, _)| *own == at).map(|(_, id)| *id)
+    }
 }
 
 /// What goes on between a start and an end (module doc).
@@ -210,6 +215,14 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         }
     }
 
+    /// A state only the painter knows of a node, for a look that waits for it: that nothing is typed in
+    /// a field of its own, or that the add-on does not know what is.
+    pub fn is_in(&mut self, node: &Node, state: State, is_so: bool) {
+        if let Some(at) = self.alive.find(node) {
+            self.alive.tell(at, state, is_so);
+        }
+    }
+
     /// Whether neither the entry nor anything around it says why it cannot be used.
     pub(crate) fn can_be_used(&self, at: usize) -> bool {
         self.alive.chain(Some(at)).all(|(_, own)| own.what.look().disabled_because.is_none())
@@ -253,6 +266,9 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         has_keyboard |= own.is_clickable;
         own.is_stop = has_keyboard && self.can_be_used(at) && self.stops(at, own.id);
         own.takes_wheel = self.alive.kept().wheel == Some(entry.id);
+        own.takes_arrows = self.walk_of(at).is_some()
+            || turned(look).is_some()
+            || (!look.group.is_empty() && self.has_stops_over(&look.group));
         own
     }
 
@@ -715,8 +731,10 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                 if !turns::walks(*way, key) || self.stage.key(on, key, &any).is_none() {
                     continue;
                 }
-                if let Some(next) = self.next_in(at, *way, key) {
-                    self.stage.focus_on(on, next);
+                if let Some((next, id)) = self.next_in(at, *way, key) {
+                    self.stage.focus_on(on, id);
+                    // Tab stops there from now on: a painter takes the keyboard from what is no stop.
+                    self.under.focus = Some(next);
                 }
                 has_gone = true;
             }
@@ -744,7 +762,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     }
 
     /// Who of the walk `walk` is next to who has the keyboard.
-    fn next_in(&self, walk: usize, way: Walk, key: &str) -> Option<Id> {
+    fn next_in(&self, walk: usize, way: Walk, key: &str) -> Option<(usize, Id)> {
         let is_in = |at: usize| self.walk_of(at).is_some_and(|(own, ..)| own == walk);
         let stops = self.under.stops.iter().filter(|(at, _)| is_in(*at));
         let all: Vec<(Rect, usize, Id)> = stops
@@ -753,7 +771,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let rects: Vec<Rect> = all.iter().map(|(rect, ..)| *rect).collect();
         let now = all.iter().position(|(_, at, _)| Some(*at) == self.under.focus)?;
         let next = turns::next(&rects, now, way, key)?;
-        all.get(next).map(|(.., id)| *id)
+        all.get(next).map(|(_, at, id)| (*at, *id))
     }
 
     /// Where Tab stops in each walk: at who has the keyboard, else at the one that is on, else at

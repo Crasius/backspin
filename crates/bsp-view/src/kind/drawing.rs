@@ -234,6 +234,7 @@ fn touch<'d, S: Stage<'d>>(
         is_under: is_over,
         is_stop: false,
         takes_wheel: false,
+        takes_arrows: false,
         is: Is::Words,
         name: look.said().into(),
     };

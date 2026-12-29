@@ -10,6 +10,10 @@
 //! **Bound**: one entry per control the user is changing, with the changes on their way, at most
 //! [`MOST`]; at idle none. The painter keeps them ([`Stage::keep`]).
 
+use std::any::Any;
+
+use backspin_contract::view::State;
+
 use crate::id::Id;
 use crate::stage::Stage;
 use crate::view::View;
@@ -41,17 +45,29 @@ pub(crate) fn shown<'d, S: Stage<'d>, T>(
 where
     T: Clone + PartialEq + Send + Sync + 'static,
 {
-    let id = pending_id(id);
-    let Some(mut pending) = view.stage.recall::<Pending<T>>(on, id) else {
-        return theirs.clone();
-    };
-    if pending.follow(theirs, view.answers) {
-        let last = pending.sent.last().cloned();
-        view.stage.keep(on, id, Some(pending));
-        return last.unwrap_or_else(|| theirs.clone());
+    let pending = view.stage.recall::<Pending<T>>(on, pending_id(id));
+    let had_pending = pending.is_some();
+    let answers = view.answers;
+    let pending = pending.and_then(|mut own| own.follow(theirs, answers).then_some(own));
+    let last = pending.as_ref().and_then(|own| own.sent.last().cloned());
+    let is_on_its_way = last.is_some();
+    let now = last.unwrap_or_else(|| theirs.clone());
+    if had_pending {
+        view.stage.keep(on, pending_id(id), pending);
     }
-    view.stage.keep::<Pending<T>>(on, id, None);
-    theirs.clone()
+    tell(view, id, &now, is_on_its_way);
+    now
+}
+
+/// The looks that wait for it know what stands on the screen, not what the add-on said last.
+fn tell<'d, S: Stage<'d>>(view: &mut View<'d, S>, id: Id, now: &dyn Any, is_on_its_way: bool) {
+    let Some(at) = view.alive.with_id(id) else { return };
+    let is_on = now.downcast_ref::<bool>().map(|own| Some(*own));
+    if let Some(is_on) = is_on.or_else(|| now.downcast_ref::<Option<bool>>().copied()) {
+        view.alive.tell(at, State::Checked, is_on == Some(true));
+        view.alive.tell(at, State::Mixed, is_on.is_none());
+    }
+    view.alive.tell(at, State::Unsent, is_on_its_way);
 }
 
 /// What the control `id` shows now, for whoever only looks.
@@ -140,6 +156,11 @@ impl Draft {
             self.submitted = None;
             theirs.clone_into(&mut self.text);
         }
+    }
+
+    /// Whether the add-on has not taken all of it over yet.
+    pub const fn is_on_its_way(&self) -> bool {
+        !self.sent.is_empty()
     }
 
     /// The words went to the add-on.

@@ -18,3 +18,4 @@ backspin-contract.workspace = true
 
 [dev-dependencies]
 backspin.workspace = true
+bsp-view-walks.workspace = true

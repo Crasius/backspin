@@ -411,6 +411,12 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// So many rows, all of them as high, of which the node holds those from `first` on.
+    pub const fn list(count: u32, row_height: f32, first: u32) -> Self {
+        let heights = Vec::new();
+        Self::List { count, row_height, first, heights, heads: Vec::new(), has_head: false }
+    }
+
     /// Words in one look.
     pub fn text(text: impl Into<String>, style: TextStyle) -> Self {
         Self::Text { text: text.into(), style, runs: Vec::new() }

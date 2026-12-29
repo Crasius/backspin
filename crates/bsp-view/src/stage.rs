@@ -277,14 +277,15 @@ impl<'a> Words<'a> {
 #[derive(Clone, Debug)]
 pub struct Piece<'a> {
     pub text: Cow<'a, str>,
-    /// Before them, as high as they are.
+    /// Before them ([`look::PIECE_ICON`]).
     pub icon: Option<&'a Icon>,
     pub color: Color,
-    /// Behind them.
+    /// Behind them, with round corners ([`look::PIECE_PAD`]).
     pub fill: Option<Rgba>,
     pub set: Set,
     pub line: Option<WordLine>,
-    /// They have the room of this, the widest they come to while they run; empty for their own.
+    /// They have the room of this, the widest they come to while they run, and stand at its start;
+    /// empty for their own.
     pub widest: String,
 }
 
@@ -505,6 +506,8 @@ pub struct Reach<'d> {
     pub is_stop: bool,
     /// It takes the wheel in this frame, and what scrolls around it does not.
     pub takes_wheel: bool,
+    /// While it has the keyboard the arrows are its own and lead nowhere else.
+    pub takes_arrows: bool,
     pub is: Is,
     /// What a screen reader calls it.
     pub name: Cow<'d, str>,
@@ -556,6 +559,7 @@ impl<'d> Reach<'d> {
             is_under: true,
             is_stop: is_clickable,
             takes_wheel: false,
+            takes_arrows: false,
             is: Is::Button,
             name: look::name_of(node),
         })
@@ -564,6 +568,7 @@ impl<'d> Reach<'d> {
 
 /// What the user did with something in this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "each says something of its own")]
 pub struct Touch {
     pub is_hovered: bool,
     /// Let go over it, or Enter or Space on it.
@@ -572,6 +577,23 @@ pub struct Touch {
     pub is_double_clicked: bool,
     /// Enter or Space on it, or a screen reader, and what is held with it.
     pub by_key: Option<Keys>,
+    /// It is what the hand carries ([`Look::drags`]).
+    pub is_carried: bool,
+    pub dropping: Dropping,
+}
+
+/// What is carried over the app, for a node that takes things ([`Look::takes`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Dropping {
+    /// Nothing, or nothing it takes.
+    #[default]
+    None,
+    /// Something it takes is on its way.
+    Can,
+    /// It would get it if the hand let go now.
+    Over,
+    /// The same, but it says why it does not take it.
+    Refused,
 }
 
 /// A room that scrolls.

@@ -20,7 +20,7 @@ pub(crate) const NESTED: usize = 5 * NODES;
 /// What stands in the place of a view that is not shown.
 pub(crate) fn refused(why: Refused, addon_name: &str) -> Content {
     let text = words(why, addon_name);
-    Content::View(Kind::Text { text, style: TextStyle::Small }.into())
+    Content::View(Kind::text(text, TextStyle::Small).into())
 }
 
 pub(crate) fn words(why: Refused, addon_name: &str) -> String {

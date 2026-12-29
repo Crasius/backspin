@@ -11,16 +11,19 @@
 mod laid;
 
 use backspin_contract::drawing::{Anchor, Color, Drawing, Face, Shape, Stroke as Line};
+use bsp_view::Frame;
 use egui::epaint::{Mesh, PathShape, PathStroke, RectShape};
 use egui::{
     Align2, Color32, Context, FontFamily, FontId, Painter, Pos2, Rect, Stroke, Vec2, pos2, vec2,
 };
-use ui_theme::theme::fonts::{self, TextWeight};
+use ui_theme::theme::fonts;
 use ui_theme::theme::{Palette, icons, tokens::TypeRole};
 
 pub use laid::Laid;
+pub(crate) use laid::mesh;
 
 use crate::parts::{Pictures, Shown};
+use crate::stage::{area, rect};
 use crate::{limits, look};
 
 /// The line that softens the edge of an outline cut into triangles, in points.
@@ -30,14 +33,25 @@ const ARC: u8 = 8;
 
 /// The height of a layer's picture (`bsp_draw::HIGH`).
 const PICTURE: f32 = 360.0;
-/// The largest letters on the screen: larger ones would fill the store of the drawn letters.
-const LETTERS: f32 = 256.0;
 
 /// What a drawing takes from the app: the colours of its theme and the pictures of its add-on.
 pub struct Ink<'a> {
     pub palette: &'a Palette,
+    /// The colour of the words around it (`Hue::Ink`).
+    pub words: Color32,
     pub addon: &'a str,
     pub pictures: &'a mut dyn Pictures,
+}
+
+impl<'a> Ink<'a> {
+    /// In the theme's own ink.
+    pub fn new(palette: &'a Palette, addon: &'a str, pictures: &'a mut dyn Pictures) -> Self {
+        Self { palette, words: palette.text_primary, addon, pictures }
+    }
+
+    fn of(&self, own: Color) -> Color32 {
+        look::drawn(own, self.palette, self.words)
+    }
 }
 
 /// Where a drawing of `size` stands in `room` (module doc), and how much larger than it says.
@@ -52,29 +66,21 @@ pub fn place(size: [f32; 2], room: Rect) -> (Rect, f32) {
 
 /// Paints `drawing` into `room`.
 pub fn paint(painter: &Painter, room: Rect, drawing: &Drawing, ink: &mut Ink<'_>) {
-    let (rect, scale) = place(drawing.size, room);
-    if scale <= 0.0 || !scale.is_finite() || !painter.clip_rect().intersects(rect) {
-        return;
-    }
-    let painter = painter.with_clip_rect(painter.clip_rect().intersect(rect));
-    let hand = Hand { painter, rect, size: drawing.size, scale };
-    for shape in &drawing.shapes {
-        hand.shape(shape, ink);
+    if let Some(frame) = Frame::of(drawing, area(room)) {
+        shapes(painter, frame, &drawing.shapes, ink);
     }
 }
 
-/// The colour of `color` in `palette`.
-fn color(color: Color, palette: &Palette) -> Color32 {
-    match color {
-        Color::Tone(tone) => look::tone(tone, palette).unwrap_or(palette.text_primary),
-        Color::Text => palette.text_primary,
-        Color::Muted => palette.text_secondary,
-        Color::Faint => palette.text_faint,
-        Color::Line => palette.line_strong,
-        Color::Surface => palette.panel,
-        Color::Rgba(red, green, blue, alpha) => {
-            Color32::from_rgba_unmultiplied(red, green, blue, alpha)
-        }
+/// Paints shapes of a drawing that stands in `frame`.
+pub(crate) fn shapes(painter: &Painter, frame: Frame, shapes: &[Shape], ink: &mut Ink<'_>) {
+    let whole = rect(frame.rect);
+    if !painter.clip_rect().intersects(whole) {
+        return;
+    }
+    let painter = painter.with_clip_rect(painter.clip_rect().intersect(whole));
+    let hand = Hand { painter, frame };
+    for shape in shapes {
+        hand.shape(shape, ink);
     }
 }
 
@@ -88,7 +94,9 @@ pub fn settled(drawing: &Drawing, palette: &Palette) -> Drawing {
 fn settle(shape: &mut Shape, palette: &Palette) {
     let fix = |own: &mut Color| {
         if !matches!(own, Color::Rgba(..)) {
-            let [red, green, blue, alpha] = color(*own, palette).to_srgba_unmultiplied();
+            let own_ink = palette.text_primary;
+            let [red, green, blue, alpha] =
+                look::drawn(*own, palette, own_ink).to_srgba_unmultiplied();
             *own = Color::Rgba(red, green, blue, alpha);
         }
     };
@@ -109,6 +117,12 @@ fn settle(shape: &mut Shape, palette: &Palette) {
                 settle(shape, palette);
             }
         }
+        // A part has its look only where hands reach it, in a view.
+        Shape::Part(own) => {
+            for shape in &mut own.shapes {
+                settle(shape, palette);
+            }
+        }
         Shape::Ink { .. } | Shape::Blur { .. } | Shape::Picture { .. } => {}
     }
 }
@@ -116,92 +130,94 @@ fn settle(shape: &mut Shape, palette: &Palette) {
 /// The painter with the way from the drawing's points to the screen's.
 struct Hand {
     painter: Painter,
-    rect: Rect,
-    /// The drawing's own size.
-    size: [f32; 2],
-    scale: f32,
+    frame: Frame,
 }
 
 impl Hand {
-    fn at(&self, [x, y]: [f32; 2]) -> Pos2 {
-        self.rect.min + vec2(x, y) * self.scale
+    fn at(&self, own: [f32; 2]) -> Pos2 {
+        let own = self.frame.at(own);
+        pos2(own.x, own.y)
     }
 
-    fn room(&self, at: [f32; 2], [width, height]: [f32; 2]) -> Rect {
-        Rect::from_min_size(self.at(at), vec2(width, height) * self.scale)
+    fn room(&self, at: [f32; 2], size: [f32; 2]) -> Rect {
+        rect(self.frame.room(at, size))
     }
 
     fn all(&self, points: &[[f32; 2]]) -> Vec<Pos2> {
         points.iter().map(|point| self.at(*point)).collect()
     }
 
-    fn stroke(&self, line: Option<Line>, palette: &Palette) -> Stroke {
+    fn stroke(&self, line: Option<Line>, ink: &Ink<'_>) -> Stroke {
         line.map_or(Stroke::NONE, |own| {
-            Stroke::new(own.width * self.scale, color(own.color, palette))
+            Stroke::new(own.width * self.frame.scale, ink.of(own.color))
         })
     }
 
     fn shape(&self, shape: &Shape, ink: &mut Ink<'_>) {
-        let palette = ink.palette;
-        let filled =
-            |fill: Option<Color>| fill.map_or(Color32::TRANSPARENT, |own| color(own, palette));
+        let scale = self.frame.scale;
+        let filled = |fill: Option<Color>| fill.map_or(Color32::TRANSPARENT, |own| ink.of(own));
         match shape {
             Shape::Line { points, width, color: own } => {
-                let stroke = PathStroke::new(width * self.scale, color(*own, palette));
+                let stroke = PathStroke::new(width * scale, ink.of(*own));
                 self.painter.add(PathShape::line(self.all(points), stroke));
             }
             Shape::Polygon { points, fill } => {
-                self.polygon(&self.all(points), color(*fill, palette));
+                self.polygon(&self.all(points), ink.of(*fill));
             }
             Shape::Rect { at, size, round, fill, line } => {
-                let path = rounded(self.room(*at, *size), round * self.scale);
-                let stroke = self.stroke(*line, palette);
+                let path = rounded(self.room(*at, *size), round * scale);
+                let stroke = self.stroke(*line, ink);
                 self.painter.add(PathShape::convex_polygon(path, filled(*fill), stroke));
             }
             Shape::Circle { at, radius, fill, line, dashes: 0 } => {
-                let stroke = self.stroke(*line, palette);
-                self.painter.circle(self.at(*at), radius * self.scale, filled(*fill), stroke);
+                let stroke = self.stroke(*line, ink);
+                self.painter.circle(self.at(*at), radius * scale, filled(*fill), stroke);
             }
             Shape::Trail { .. }
             | Shape::Circle { .. }
             | Shape::Ink { .. }
             | Shape::Glow { .. }
             | Shape::Blur { .. } => {
-                let room = (self.rect.min, self.size, self.scale);
                 let per_point = self.painter.pixels_per_point();
-                self.painter.add(laid::triangles(room, per_point, shape, ink));
+                self.painter.add(laid::triangles(&self.frame, per_point, shape, ink));
             }
             Shape::Cut { at, size, shapes } => {
                 let clip = self.painter.clip_rect().intersect(self.room(*at, *size));
-                let hand = Hand { painter: self.painter.with_clip_rect(clip), ..*self };
+                let hand = Hand { painter: self.painter.with_clip_rect(clip), frame: self.frame };
                 for shape in shapes {
                     hand.shape(shape, ink);
+                }
+            }
+            // A part has its look only where hands reach it, in a view: there the core draws it.
+            Shape::Part(own) => {
+                for shape in &own.shapes {
+                    self.shape(shape, ink);
                 }
             }
             Shape::Word { center, text, size, most, color: own, face, is_bold, .. } => {
                 let Some(size) = self.letters(*size) else { return };
                 let font = FontId::new(size, family(self.painter.ctx(), *face, *is_bold));
-                self.word(self.at(*center), (text, font), most * self.scale, color(*own, palette));
+                self.word(self.at(*center), (text, font), most * scale, ink.of(*own));
             }
             Shape::Text { at, text, size, color: own, align } => {
                 let Some(size) = self.letters(*size) else { return };
                 // Whole half points: a drawing that is sized needs no new glyphs in every frame.
                 let size = (size * 2.0).round().max(2.0) / 2.0;
                 let font = TypeRole::Body.font_at(size);
-                self.painter.text(self.at(*at), anchor(*align), text, font, color(*own, palette));
+                self.painter.text(self.at(*at), anchor(*align), text, font, ink.of(*own));
             }
             Shape::Icon { at, size, icon, color: own } => {
-                let (icon, size) = (look::icon(icon), size * self.scale);
-                icons::paint(&self.painter, icon, self.at(*at), size, color(*own, palette));
+                let (icon, size) = (look::icon(icon), size * scale);
+                icons::paint(&self.painter, icon, self.at(*at), size, ink.of(*own));
             }
             Shape::Picture { at, size, picture, round } => {
-                let rect = self.room(*at, *size);
+                let room = self.room(*at, *size);
                 let ctx = self.painter.ctx();
-                let shown = ink.pictures.picture(ctx, ink.addon, picture, rect.size());
+                let shown = ink.pictures.picture(ctx, ink.addon, picture, room.size());
                 if let Shown::Ready(texture, size) = shown {
-                    let round = egui::CornerRadius::from(round * self.scale);
-                    let shape = RectShape::filled(rect, round, Color32::WHITE);
-                    self.painter.add(shape.with_texture(texture, cover(size, rect.size())));
+                    let round = egui::CornerRadius::from(round * scale);
+                    let shape = RectShape::filled(room, round, Color32::WHITE);
+                    self.painter.add(shape.with_texture(texture, cover(size, room.size())));
                 }
             }
         }
@@ -210,7 +226,7 @@ impl Hand {
     /// The size of letters on the screen; `None` for what an export does not draw either
     /// (`bsp-draw`): none, or higher than two pictures.
     fn letters(&self, size: f32) -> Option<f32> {
-        (size > 0.0 && size <= 2.0 * PICTURE).then(|| (size * self.scale).min(LETTERS))
+        (size > 0.0 && size <= 2.0 * PICTURE).then(|| (size * self.frame.scale).min(look::LETTERS))
     }
 
     /// `text` with the middle of its capitals at `center`, smaller when it is wider than `most`.
@@ -249,18 +265,9 @@ impl Hand {
     }
 }
 
-/// The letters of a word; the app's where this PC has not the ones asked for.
+/// The letters of a word.
 fn family(ctx: &Context, face: Face, is_bold: bool) -> FontFamily {
-    let (weight, axis) = if is_bold { (TextWeight::Bold, 700) } else { (TextWeight::Medium, 500) };
-    // Segoe UI has no weight between its two files.
-    let file = match face {
-        Face::App => None,
-        Face::Narrow => Some("bahnschrift.ttf"),
-        Face::Plain if is_bold => Some("segoeuib.ttf"),
-        Face::Plain => Some("segoeui.ttf"),
-    };
-    let own = file.and_then(|file| fonts::system_face(ctx, file, axis));
-    own.unwrap_or_else(|| fonts::family(weight))
+    look::letters(ctx, face, if is_bold { 700 } else { 500 })
 }
 
 const fn anchor(align: Anchor) -> Align2 {

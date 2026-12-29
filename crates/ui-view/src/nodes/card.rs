@@ -5,7 +5,6 @@
 use backspin_contract::view::{Figure, Kind, Node, On, Tone, Value};
 use bsp_i18n::t;
 use bsp_view::Id;
-use bsp_view::look::said;
 use egui::accesskit::Role;
 use egui::{Rect, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -50,7 +49,7 @@ pub(crate) fn draw(d: &mut Drawer<'_, '_>, ui: &mut Ui, rows: &mut Rows, node: &
         Kind::Meter { text, detail, part } => meter(d, ui, (text, detail), *part),
         Kind::Level(part) => level(d, ui, node, *part),
         Kind::Progress(part) => {
-            let name = said(node);
+            let name = node.look.said();
             bar(ui, *part, if name.is_empty() { t!("progress") } else { name });
         }
         Kind::Divider => {
@@ -141,7 +140,7 @@ fn bar(ui: &mut Ui, part: Option<f32>, name: &str) {
 fn level(d: &Drawer<'_, '_>, ui: &mut Ui, node: &Node, part: f32) {
     let size = vec2(ui.available_width(), BAR_ROW);
     let (slot, _) = ui.allocate_exact_size(size, Sense::hover());
-    words::name(ui, slot, Role::ProgressIndicator, said(node));
+    words::name(ui, slot, Role::ProgressIndicator, node.look.said());
     let track = Rect::from_min_size(
         slot.min + vec2(tokens::SPACE_L, 0.0),
         vec2((slot.width() - 2.0 * tokens::SPACE_L).max(0.0), BAR),

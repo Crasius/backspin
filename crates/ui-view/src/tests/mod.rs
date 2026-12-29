@@ -6,6 +6,7 @@ mod gallery;
 mod measure;
 mod pages;
 mod sorting;
+mod walks;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
@@ -506,7 +507,7 @@ fn clips_from_the_wall_are_dropped_on_a_line() {
 
 fn rows(first: u32, made: u32) -> Node {
     let row = |at: u32| on(text(TextStyle::Label, &format!("Row {at}")), On::Click, at);
-    let kind = Kind::List { count: 1_000, row_height: 40.0, first };
+    let kind = Kind::list(1_000, 40.0, first);
     on(node(kind, (first..first + made).map(row).collect()), On::Change, 9_000)
 }
 

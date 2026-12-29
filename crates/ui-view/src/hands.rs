@@ -1,0 +1,224 @@
+//! The user's hands as the core asks for them ([`bsp_view::Stage`]): the pointer's way through this
+//! frame, the keys, and who has the keyboard.
+//!
+//! The core finds out itself whom a hand of an add-on's own is for. egui knows only that something
+//! is there ([`touch`]), which keeps what lies under it from answering, and gives the keyboard and a
+//! screen reader their part.
+
+use backspin_contract::view::{Button, Cursor, Keys};
+use bsp_view::{Event, Is, Pos, Reach};
+use egui::accesskit::{Role, Toggled};
+use egui::{
+    Context, CursorIcon, EventFilter, Id, Key, Modifiers, MouseWheelUnit, PointerButton, Rect,
+    Response, Sense, Ui, WidgetInfo,
+};
+use ui_theme::theme::style::WHEEL_LINE;
+use ui_widgets::focus;
+
+use crate::stage::rect;
+
+/// Lines of a page of the wheel.
+const PAGE: f32 = 3.0;
+
+const fn at(own: egui::Pos2) -> Pos {
+    Pos::new(own.x, own.y)
+}
+
+pub(crate) const fn held(own: Modifiers) -> Keys {
+    Keys { ctrl: own.command, shift: own.shift, alt: own.alt }
+}
+
+const fn button(own: PointerButton) -> Button {
+    match own {
+        PointerButton::Primary => Button::Left,
+        PointerButton::Secondary => Button::Right,
+        PointerButton::Middle => Button::Middle,
+        PointerButton::Extra1 => Button::Back,
+        PointerButton::Extra2 => Button::Forward,
+    }
+}
+
+/// What the pointer did since the last frame, in its order. Nothing where the app takes no hand.
+pub(crate) fn events(ui: &Ui) -> Vec<Event> {
+    if !ui.is_enabled() {
+        return Vec::new();
+    }
+    ui.input(|input| {
+        let mut all: Vec<Event> = Vec::new();
+        let pointer = input.pointer.latest_pos();
+        for event in &input.events {
+            let own = match event {
+                egui::Event::PointerMoved(own) => Event::Moved(at(*own)),
+                egui::Event::PointerButton { pos, button: own, pressed, modifiers } => {
+                    let (own, pos, keys) = (button(*own), at(*pos), held(*modifiers));
+                    if *pressed {
+                        Event::Pressed(own, pos, keys)
+                    } else {
+                        Event::Released(own, pos, keys)
+                    }
+                }
+                egui::Event::MouseWheel { unit, delta, modifiers, .. } => {
+                    let notches = match unit {
+                        MouseWheelUnit::Line => 1.0,
+                        MouseWheelUnit::Point => 1.0 / WHEEL_LINE,
+                        MouseWheelUnit::Page => PAGE,
+                    };
+                    // egui says how the content moves, the core how the wheel turns.
+                    let by = [-delta.x * notches, -delta.y * notches];
+                    if let Some(Event::Turned(before, ..)) = all.last_mut() {
+                        *before = [before[0] + by[0], before[1] + by[1]];
+                        continue;
+                    }
+                    let Some(pointer) = pointer else { continue };
+                    Event::Turned(by, at(pointer), held(*modifiers))
+                }
+                egui::Event::WindowFocused(false)
+                | egui::Event::Key { key: Key::Escape, pressed: true, .. } => Event::Gone,
+                _ => continue,
+            };
+            all.push(own);
+        }
+        all
+    })
+}
+
+pub(crate) fn pointer(ui: &Ui) -> Option<Pos> {
+    let own = ui.input(|input| input.pointer.hover_pos());
+    own.filter(|_| ui.is_enabled()).map(at)
+}
+
+/// Whether nothing of another layer lies over this one there.
+pub(crate) fn is_free(ui: &Ui, at: Pos) -> bool {
+    ui.ctx().layer_id_at(egui::pos2(at.x, at.y)) == Some(ui.layer_id())
+}
+
+/// Takes the press of `key` when `takes` says yes to what is held with it. While the user types,
+/// what a field takes itself is the field's.
+pub(crate) fn key(ui: &Ui, key: &str, takes: &dyn Fn(Keys) -> bool) -> Option<Keys> {
+    let key = Key::from_name(key)?;
+    let is_typing = ui_theme::keys::is_typing(ui.ctx());
+    let is_for_words = |keys: Keys| {
+        let edits = [
+            Key::A,
+            Key::C,
+            Key::V,
+            Key::X,
+            Key::Y,
+            Key::Z,
+            Key::Home,
+            Key::End,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::Backspace,
+            Key::Delete,
+        ];
+        let is_named = matches!(key, Key::F1 | Key::F2 | Key::F3 | Key::F4 | Key::F5 | Key::F6)
+            || matches!(key, Key::F7 | Key::F8 | Key::F9 | Key::F10 | Key::F11 | Key::F12);
+        !is_named && (!(keys.ctrl || keys.alt) || edits.contains(&key))
+    };
+    ui.input_mut(|input| {
+        let place = input.events.iter().position(|event| match event {
+            egui::Event::Key { key: own, pressed: true, modifiers, .. } => {
+                let keys = held(*modifiers);
+                *own == key && !(is_typing && is_for_words(keys)) && takes(keys)
+            }
+            _ => false,
+        })?;
+        match input.events.remove(place) {
+            egui::Event::Key { modifiers, .. } => Some(held(modifiers)),
+            _ => None,
+        }
+    })
+}
+
+/// Where what has the keyboard stands on this layer, and whether its ring shows.
+pub(crate) fn focused(ui: &Ui) -> Option<(Rect, bool)> {
+    let ctx = ui.ctx();
+    let own = ctx.read_response(ctx.memory(egui::Memory::focused)?)?;
+    (own.layer_id == ui.layer_id()).then(|| (own.rect, focus::is_visible(ctx)))
+}
+
+pub(crate) fn has_focus(ctx: &Context, id: Id) -> bool {
+    ctx.memory(|memory| memory.has_focus(id))
+}
+
+pub(crate) fn focus_on(ctx: &Context, id: Id) {
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    ctx.request_repaint();
+}
+
+pub(crate) const fn cursor(own: Cursor) -> CursorIcon {
+    match own {
+        Cursor::Arrow => CursorIcon::Default,
+        Cursor::Hand => CursorIcon::PointingHand,
+        Cursor::Grab => CursorIcon::Grab,
+        Cursor::Cross => CursorIcon::Crosshair,
+        Cursor::Text => CursorIcon::Text,
+        Cursor::SizeAcross => CursorIcon::ResizeHorizontal,
+        Cursor::SizeDown => CursorIcon::ResizeVertical,
+        Cursor::Forbidden => CursorIcon::NotAllowed,
+    }
+}
+
+/// Puts what `reach` says into egui as the widget `id`.
+pub(crate) fn touch(ui: &Ui, reach: &Reach<'_>, id: Id) -> Response {
+    let is_pressed = reach.is_clickable || !reach.look.menu.is_empty();
+    // Whoever has a hand of its own takes the pointer from what lies under it.
+    let has_hands = !reach.look.hands.is_empty() || reach.look.does.is_some();
+    let mut sense = if is_pressed || has_hands { Sense::click() } else { Sense::hover() };
+    if reach.look.drags.is_some() || has_hands {
+        sense |= Sense::drag();
+    }
+    sense.set(Sense::FOCUSABLE, reach.is_stop);
+    // One that the pointer does not find is still there for the keyboard.
+    let place = rect(reach.rect);
+    let response = if reach.is_under {
+        ui.interact(place, id, sense)
+    } else {
+        ui.interact(place, id, sense & Sense::FOCUSABLE)
+    };
+    if response.has_focus() && reach.takes_arrows {
+        let all = EventFilter {
+            horizontal_arrows: true,
+            vertical_arrows: true,
+            ..EventFilter::default()
+        };
+        ui.memory_mut(|memory| memory.set_focus_lock_filter(id, all));
+    }
+    if reach.takes_wheel {
+        ui.input_mut(|input| input.smooth_scroll_delta = egui::Vec2::ZERO);
+    }
+    if reach.is_clickable || reach.is_stop {
+        say(ui, reach, &response);
+    }
+    response
+}
+
+/// What a screen reader hears of it.
+fn say(ui: &Ui, reach: &Reach<'_>, response: &Response) {
+    let (name, is_on) = (reach.name.as_ref(), response.enabled());
+    response.widget_info(|| match &reach.is {
+        Is::Button => WidgetInfo::selected(Role::Button, is_on, reach.is_selected, name),
+        Is::Link => WidgetInfo::labeled(Role::Link, is_on, name),
+        Is::Switch(own) => WidgetInfo::selected(Role::Switch, is_on, *own == Some(true), name),
+        Is::Choice(own) => WidgetInfo::selected(Role::RadioButton, is_on, *own, name),
+        Is::Number { at, .. } => WidgetInfo::slider(is_on, *at, name),
+        Is::Words => WidgetInfo::labeled(Role::Group, is_on, name),
+    });
+    match &reach.is {
+        Is::Number { least, most, step, words, .. } => {
+            ui.ctx().accesskit_node_builder(response.id, |own| {
+                own.set_min_numeric_value(*least);
+                own.set_max_numeric_value(*most);
+                if *step > 0.0 {
+                    own.set_numeric_value_step(*step);
+                }
+                own.set_value(words.as_str());
+            });
+        }
+        Is::Switch(None) => {
+            ui.ctx().accesskit_node_builder(response.id, |own| own.set_toggled(Toggled::Mixed));
+        }
+        _ => {}
+    }
+}

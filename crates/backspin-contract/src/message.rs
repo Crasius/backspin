@@ -37,7 +37,8 @@ pub enum ToAddon {
     Act { view: ViewId, revision: u64, action: u32, value: Value },
     /// A contribution that runs was picked: a menu entry, a command, a tool.
     Run { contribution: String, subject: Subject },
-    /// An operation ended.
+    /// An operation ended. Every [`FromAddon::Do`] gets exactly one, also when nobody waits for
+    /// it, unless it was cancelled.
     Done { ticket: Ticket, result: Result<Blob, Fault> },
     /// An operation goes on: how far it is, or a first part of its result.
     Progress { ticket: Ticket, data: Blob },

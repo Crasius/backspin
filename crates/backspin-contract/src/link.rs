@@ -9,11 +9,10 @@ use crate::clip::{ClipId, Span};
 use crate::message::ViewId;
 use crate::op::{Fault, Op};
 use crate::package::Package;
-use crate::place::Subject;
 use crate::view::Value;
 use crate::{Blob, is_default};
 
-/// What a view is about, with clips as ids ([`Subject`] is the same with the clips themselves).
+/// What a view is about, with clips as ids ([`crate::place::Subject`] is the same with the clips themselves).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum About {
     #[default]
@@ -21,6 +20,8 @@ pub enum About {
     Game(String),
     Clip(ClipId),
     Clips(Vec<ClipId>),
+    /// What the wall shows, by the add-on's own key.
+    Shown(String),
     /// A game with all its clips.
     Library(String),
     Frames {

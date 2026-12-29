@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{Clip, ClipId, Span, Time};
 use crate::package::Permission;
-use crate::view::{Node, Picture};
+use crate::view::{Node, Picture, Shows};
 use crate::{Blob, is_default};
 
 /// A fact the add-on needs at once.
@@ -107,7 +107,14 @@ pub enum Op {
     /// `Option<String>`, the folder the user picked.
     PickFolder { title: String },
     /// A dialog of its own; the ticket ends when it closes. The view comes through `Show`.
-    Sheet { id: String, title: String, subject: Blob },
+    Sheet {
+        id: String,
+        title: String,
+        subject: Blob,
+        /// Small, and at what the user just clicked: a list to pick from, one setting.
+        #[serde(default, skip_serializing_if = "is_default")]
+        is_popup: bool,
+    },
     CloseSheet { id: String },
 
     // Work the user can watch.
@@ -133,8 +140,9 @@ pub enum ClipOp {
     Tag { clips: Vec<ClipId>, add: Vec<String>, remove: Vec<String> },
     SetTitle { clip: ClipId, title: String },
     SetFavourite { clips: Vec<ClipId>, is_on: bool },
-    /// Keeps what the add-on knows about a clip, under its own id; an empty blob removes it.
-    SetFact { clip: ClipId, name: String, value: Blob },
+    /// Keeps what the add-on knows about clips, under its own id; an empty blob removes it. One
+    /// change for all of them.
+    SetFacts { name: String, values: Vec<(ClipId, Blob)> },
     /// Uses a picture as the clip's own.
     SetPicture { clip: ClipId, picture: Picture },
     /// Moves clips to the bin after the app asked the user.
@@ -148,8 +156,8 @@ pub enum Target {
     Page(String),
     Settings(String),
     Clip { clip: ClipId, at: Option<Span> },
-    /// The wall with these clips only.
-    Wall { title: String, clips: Vec<ClipId> },
+    /// The wall with these clips only, as a click on a node that shows them does it.
+    Wall(Shows),
     /// An address in the browser.
     Url(String),
     /// A clip's file in Windows' Explorer.
@@ -357,7 +365,7 @@ impl Op {
             }
             Self::Offer { .. } => Some(Permission::HomeNetwork),
             Self::Clips(ClipOp::Delete(_)) => Some(Permission::DeleteClips),
-            Self::Clips(ClipOp::SetFact { .. }) => None,
+            Self::Clips(ClipOp::SetFacts { .. }) => None,
             Self::Clips(_) => Some(Permission::ChangeClips),
             Self::Media(MediaOp::Compose(_) | MediaOp::CopyWithSound { .. }) => {
                 Some(Permission::MakeClips)

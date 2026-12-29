@@ -22,6 +22,9 @@ bsp-i18n.workspace = true
 serde.workspace = true
 # A copy's part that only its add-on reads stays as the JSON it is (src/clip/copy.rs).
 serde_json.workspace = true
+
+# The clock; an add-on's module has its host's.
+[target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_System_Performance", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_Foundation"] }
 
 [dev-dependencies]

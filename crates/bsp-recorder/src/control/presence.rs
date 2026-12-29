@@ -216,7 +216,7 @@ pub(super) fn resume_recording(control: &mut ControlLoop, state: &RecorderState)
     let now = control.clock.now();
     if control.presence.recording_due(state, now) {
         info!("the recording starts again: the user and the game are back");
-        control.run_command(PipelineCommand::ToggleRecording { at: now }, None);
+        control.run_command(PipelineCommand::ToggleRecording { at: now, sees_it: false }, None);
     }
 }
 

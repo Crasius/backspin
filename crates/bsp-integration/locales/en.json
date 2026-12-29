@@ -32,6 +32,9 @@
     "simplified_chinese": "Simplified Chinese",
     "traditional_chinese": "Traditional Chinese"
   },
+  "code": {
+    "none": "{game} has no code for this"
+  },
   "poll": {
     "silent": "the API does not answer",
     "unread": "the API's JSON did not read: {error}"

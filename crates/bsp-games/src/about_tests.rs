@@ -10,7 +10,7 @@ use bsp_integration::{ElementRole, Game, HudElement, HudPart, SourceAbout};
 use bsp_model::event::Role;
 use bsp_model::game::GameSource;
 
-use super::GAMES;
+use super::games;
 
 /// The most words of what a source delivers, an element's name and its place (our own budgets:
 /// one line of a popover).
@@ -20,7 +20,7 @@ const PLACE_WORDS: usize = 4;
 
 /// Fails with every fault `rule` finds in a game, each named with its game.
 fn hold_every_game_to(rule: fn(&Game) -> Vec<String>) {
-    let faults: Vec<String> = GAMES
+    let faults: Vec<String> = games()
         .iter()
         .flat_map(|game| rule(game).into_iter().map(move |fault| format!("{}: {fault}", game.id)))
         .collect();
@@ -190,7 +190,7 @@ fn profile_parts(profile: &Profile) -> Vec<(HudPart, Vec<&'static str>)> {
 /// feed, timed by the marker and the ring), and the dead state's element pauses.
 #[test]
 fn every_section_of_every_shipped_profile_has_its_declared_element() {
-    for game in GAMES {
+    for game in games() {
         for language in game.hud.iter().flat_map(|hud| hud.languages) {
             let what = format!("{} hud/{}", game.id, language.code);
             let profile = Profile::for_game(game, Some(language.code)).expect(&what);

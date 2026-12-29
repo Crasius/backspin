@@ -21,28 +21,22 @@ mod tracker;
 
 bsp_i18n::catalog!("en", "de", "es");
 
-use bsp_i18n::{Text, text};
-use bsp_integration::{Game, PollDef, PollTrackerDef, SourceAbout};
+use bsp_i18n::text;
+use bsp_integration::{Code, Game, PollDef, PollTrackerDef, SourceAbout};
 use bsp_model::game::GameSource;
 
 pub use payload::{LeagueEvent, LeagueEventName, LeagueEvents, LeagueGameStats, LeagueSnapshot};
 pub use round::LeagueRound;
 pub use tracker::{LeagueTracker, MAX_PER_SNAPSHOT};
 
-/// The tile's built-in picture: a crop of Riot's splash art of Ahri, 460 by 215.
-pub const ART_HEADER: &[u8] = include_bytes!("../art/header.jpg");
-/// The banner's built-in picture: a wider crop of the same splash, 1215 wide.
-pub const ART_HERO: &[u8] = include_bytes!("../art/hero.jpg");
-/// The credit of the built-in art: the notice Riot's "Legal Jibber Jabber" policy asks
-/// a fan project that uses its assets to carry.
-pub const ART_CREDIT: Text = text!("credit");
-
 /// League of Legends (crate doc).
 pub const GAME: Game = Game {
+    words: &WORDS,
     id: "league-of-legends",
     name: "League of Legends",
     executables: &["League of Legends.exe"],
     steam_app_id: None,
+    art_credit: Some(text!("credit")),
     modes: &[],
     rounds: false,
     round_ends: &[],
@@ -55,15 +49,12 @@ pub const GAME: Game = Game {
     hud_elements: &[],
     events: events::EVENTS,
     gsi: None,
-    poll: Some(PollDef {
-        port: 2999,
-        root_pem: include_bytes!("riotgames.pem"),
-        tracker: PollTrackerDef::of::<LeagueRound, LeagueTracker>(),
-    }),
+    poll: Some(PollDef { port: 2999, root_pem: include_str!("riotgames.pem") }),
     stats: None,
     log: None,
     report: None,
     hud: None,
+    code: Code { poll: Some(PollTrackerDef::of::<LeagueRound, LeagueTracker>()), ..Code::NONE },
 };
 
 #[cfg(test)]
@@ -85,7 +76,7 @@ mod tests {
         use rustls::pki_types::pem::PemObject;
 
         let pem = GAME.poll.as_ref().unwrap().root_pem;
-        let der = CertificateDer::from_pem_slice(pem).unwrap();
+        let der = CertificateDer::from_pem_slice(pem.as_bytes()).unwrap();
         let digest = ring::digest::digest(&ring::digest::SHA256, der.as_ref());
         assert_eq!(digest.as_ref(), RIOT_ROOT_SHA256);
     }

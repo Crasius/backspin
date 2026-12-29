@@ -1,5 +1,5 @@
 //! Table tests of the games' event declarations (`bsp_model::event`, module `def`): one
-//! test per rule over every game of [`GAMES`], each failure naming its game and its kind.
+//! test per rule over every game of [`games`], each failure naming its game and its kind.
 
 use std::collections::BTreeSet;
 
@@ -8,11 +8,11 @@ use bsp_integration::Game;
 use bsp_model::event::{BOOKMARK, EventDef, Role};
 use bsp_model::settings::version_2_target;
 
-use super::GAMES;
+use super::games;
 
 /// Fails with every fault `rule` finds in a game's kinds, each named with its game.
 fn hold_every_game_to(rule: fn(&[&'static EventDef]) -> Vec<String>) {
-    let faults: Vec<String> = GAMES
+    let faults: Vec<String> = games()
         .iter()
         .flat_map(|game| rule(game.events).into_iter().map(move |fault| (game.id, fault)))
         .map(|(game, fault)| format!("{game}: {fault}"))
@@ -116,7 +116,7 @@ fn a_streaks_tiers_ascend_from_two_and_each_has_a_label() {
 /// names its kinds in code, so nothing lists them here.
 fn named_by_data(game: &Game) -> BTreeSet<String> {
     let mut named: BTreeSet<String> =
-        game.stats.iter().map(|stats| stats.highscore.id.to_owned()).collect();
+        game.stats.iter().map(|stats| stats.highscore.to_owned()).collect();
     for language in game.hud.iter().flat_map(|hud| hud.languages) {
         let what = format!("{} hud/{}", game.id, language.code);
         let profile = Profile::for_game(game, Some(language.code)).expect(&what);
@@ -135,12 +135,11 @@ fn named_by_data(game: &Game) -> BTreeSet<String> {
 /// A game declares what its data names: every kind a stats source or a shipped HUD profile of
 /// it names is declared, and a game that has only those sources declares no other moment. A
 /// streak may be declared alone, for a game whose sources send no count (THE FINALS,
-/// Battlefield 6). The kind a stats source names is the game's own definition, not one of the
-/// same id. A push or poll tracker and a match report's parser name their kinds in code, so
+/// Battlefield 6). A push or poll tracker and a match report's parser name their kinds in code, so
 /// their game's moments are not held to a list here.
 #[test]
 fn a_game_declares_the_kinds_its_data_names_and_without_a_tracker_no_other_moment() {
-    for game in GAMES {
+    for game in games() {
         let named = named_by_data(game);
         let tracked = game.gsi.is_some() || game.poll.is_some() || game.report.is_some();
         let moments = game.events.iter().filter(|def| def.role == Role::Moment);
@@ -148,8 +147,7 @@ fn a_game_declares_the_kinds_its_data_names_and_without_a_tracker_no_other_momen
             assert!(named.contains(def.id), "{}: no source names `{}`", game.id, def.id);
         }
         if let Some(stats) = &game.stats {
-            let declared = game.event(stats.highscore.id);
-            let own = declared.is_some_and(|def| std::ptr::eq(def, stats.highscore));
+            let own = game.event(stats.highscore).is_some();
             assert!(own, "{}: its highscore is not one of its kinds", game.id);
         }
         assert_eq!(game.events.is_empty(), game.sources().is_empty(), "{}", game.id);
@@ -169,7 +167,7 @@ const VERSION_2_GAMES: [&str; 7] =
 /// target and so no shipped values.
 #[test]
 fn a_kinds_shipped_clip_values_are_version_2s_shipped_rule_of_its_id() {
-    let games = GAMES.iter().filter(|game| VERSION_2_GAMES.contains(&game.id));
+    let games = games().into_iter().filter(|game| VERSION_2_GAMES.contains(&game.id));
     let games = games.flat_map(|game| game.events.iter().map(|def| (game.id, *def)));
     for (game, def) in games {
         let Some(shipped) = version_2_target(def.id) else { continue };

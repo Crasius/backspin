@@ -15,31 +15,29 @@
 //!   (module `verify`) trusts one pinned root, the game's (`PollDef::root_pem`; League's is
 //!   Riot's), and checks that the leaf is signed by it and the handshake by the leaf's key; it checks no name and no dates, as
 //!   Riot's own tool does not (the reasons are in that module).
-//! - **The thread** ([`PollThread`]) runs one game's rounds (`bsp_integration::PollRound`) once a
-//!   second and reports what it reads and when the API comes and goes (module `thread`). Before a match loads the API
+//! - **The thread** ([`PollThread`]) runs one game's rounds (`bsp_integration::GameAsk::Round`)
+//!   once a second and reports what the game's code says of them and when the API comes and goes (module `thread`). Before a match loads the API
 //!   refuses connections, which is quiet. Its stop returns at once and lets the round in flight
 //!   end on the thread; the join comes later, when the thread has ended.
-//! - **Per game:** its payload types, its round and its tracker live in its integration crate
-//!   (`bsp_integration::PollDef`); [`PollTrackers`] holds one tracker per poll game.
-//!   Adding a game that serves such an API: its crate's `PollDef`. No code here names a game.
+//! - **Per game:** its payload types, its round and its tracker are its code
+//!   (`bsp_integration::Code::poll`), asked through `bsp_integration::GameCode`.
+//!   Adding a game that serves such an API: its crate's `PollDef` and that code. No code here
+//!   names a game.
 //!
 //! The engine wires them: [`PollThread::start`] for the poll source of each running game with a
-//! sink that stamps each update with the clock and hands it to the bounded control channel, and
-//! a [`PollTrackers`] on the control thread feeding the [`bsp_policy::TriggerPolicy`]. It keeps one
-//! thread per game: a new one starts only after the game's stopped thread ended.
+//! sink that stamps each update with the clock and hands it to the bounded control channel. It
+//! keeps one thread per game: a new one starts only after the game's stopped thread ended.
 
 mod cert;
 mod client;
 mod payload;
 mod response;
 mod thread;
-mod trackers;
 mod verify;
 
 pub use client::GetError;
 pub use payload::PollUpdate;
 pub use thread::{POLL_EVERY, PollError, PollStats, PollThread};
-pub use trackers::PollTrackers;
 
 // The loopback step of a match report dials through the same client (`crate::report::io`).
 #[cfg(test)]

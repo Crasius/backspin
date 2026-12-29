@@ -268,6 +268,11 @@ pub(crate) struct Core {
     is_over: bool,
 }
 
+#[expect(clippy::disallowed_methods, reason = "the core waits for its own times on the real clock")]
+fn clock() -> Instant {
+    Instant::now()
+}
+
 impl Core {
     pub(crate) fn new(parts: Parts) -> Self {
         Self {
@@ -320,7 +325,7 @@ impl Core {
     fn next(&mut self, events: &Receiver<Event>) -> Option<Event> {
         loop {
             let Some(Due(at, _)) = self.due.peek() else { return events.recv().ok() };
-            let left = at.0.saturating_duration_since(Instant::now());
+            let left = at.0.saturating_duration_since(clock());
             match events.recv_timeout(left) {
                 Ok(event) => return Some(event),
                 Err(RecvTimeoutError::Disconnected) => return Some(Event::Stop),
@@ -340,7 +345,7 @@ impl Core {
     fn later(&mut self, after: Duration, then: Then) {
         let number = self.next_number();
         // A time too far away for the clock never comes.
-        if let Some(at) = Instant::now().checked_add(after) {
+        if let Some(at) = clock().checked_add(after) {
             self.due.push(Due(std::cmp::Reverse(at), number));
             self.then.insert(number, then);
         }
@@ -571,7 +576,7 @@ impl Core {
         let why = why.unwrap_or_else(|| "it ended".to_owned());
         tracing::error!("{id} stopped: {why}");
         let Some(own) = self.addons.get_mut(id) else { return };
-        let now = Instant::now();
+        let now = clock();
         own.faults.push_back(now);
         own.faults.retain(|at| now.duration_since(*at) < FAULTS_IN);
         let is_paused = own.faults.len() >= FAULTS;
@@ -825,13 +830,12 @@ impl Core {
     }
 
     fn show(&mut self, client: ClientId, own: ViewId, open: Open) {
-        let view = match self.view_of.get(&(client, own)) {
-            Some(view) => *view,
-            None => {
-                let view = ViewId(self.next_number());
-                self.view_of.insert((client, own), view);
-                view
-            }
+        let view = if let Some(view) = self.view_of.get(&(client, own)) {
+            *view
+        } else {
+            let view = ViewId(self.next_number());
+            self.view_of.insert((client, own), view);
+            view
         };
         let views = &self.parts.shared.views;
         views.lock().unwrap_or_else(PoisonError::into_inner).insert(view, (client, own));
@@ -930,9 +934,10 @@ impl Core {
         let Some(own) = self.addons.get(id) else { return };
         let (folder, is_ours, choice) =
             (own.found.folder.clone(), own.found.is_ours, own.choice.clone());
-        match packages::read(&folder, is_ours) {
-            Some(found) => self.put(found, choice),
-            None => tracing::warn!("{id} has no package any more"),
+        if let Some(found) = packages::read(&folder, is_ours) {
+            self.put(found, choice);
+        } else {
+            tracing::warn!("{id} has no package any more");
         }
         self.start_needed(id);
     }
@@ -1039,25 +1044,7 @@ impl Core {
                 self.changed(&key.addon, Changed::Settings);
                 self.storage_changed(&key.addon);
             }
-            Op::Clips(ClipOp::SetPicture { clip, picture }) => {
-                let (shared, librarian) =
-                    (Arc::clone(&self.parts.shared), self.parts.librarian.clone());
-                self.work(key, move |work| {
-                    shared.pictures.set(work.addon(), clip, &picture)?;
-                    librarian.touched(clip);
-                    Ok(Blob::default())
-                });
-            }
-            // The app deletes with its own question.
-            Op::Clips(ClipOp::Delete(_)) => self.ask_app(key, op),
-            Op::Clips(op) => {
-                self.open.insert(key.clone(), Doing::Work(Arc::default()));
-                let (events, addon) = (self.parts.events.clone(), key.addon.clone());
-                let done = move |result| {
-                    let _ending = events.send(Event::Finished { key, result });
-                };
-                self.parts.librarian.change(&addon, op, done);
-            }
+            Op::Clips(op) => self.start_change(key, op),
             Op::Http(request) => {
                 let own = http::Own {
                     keep: Arc::clone(&own.keep),
@@ -1082,48 +1069,12 @@ impl Core {
                     offer::serve(&http::path_of(&file, &*media, work)?, &title, work)
                 });
             }
-            Op::Job { title } => {
-                let id = self.next_number();
-                let state = JobState { id, addon: key.addon.clone(), title, ..JobState::default() };
-                self.jobs.insert(id, (key.clone(), state));
-                self.open.insert(key, Doing::Job(id));
-                self.is_told_jobs = false;
-            }
-            Op::JobProgress { job, part, text } => {
-                let of = Key { ticket: Ticket(job), ..key.clone() };
-                if let Some(Doing::Job(job)) = self.open.get(&of)
-                    && let Some((_, state)) = self.jobs.get_mut(job)
-                {
-                    state.part = part.or(state.part);
-                    if !text.is_empty() || part.is_none() {
-                        state.text = text;
-                    }
-                    self.is_told_jobs = false;
-                }
-                self.answer(&key, Ok(Blob::default()));
-            }
+            Op::Job { .. } | Op::JobProgress { .. } => self.start_job(key, op),
             Op::Media(op) => {
                 let media = Arc::clone(&self.parts.media);
                 self.work(key, move |work| media.run(op, work));
             }
-            Op::Recorder(
-                op
-                @ (RecorderOp::Now { .. } | RecorderOp::Moments(_) | RecorderOp::Bookmark { .. }),
-            ) => {
-                recorder.push(op);
-                self.answer(&key, Ok(Blob::default()));
-            }
-            Op::Recorder(op) => {
-                let Some(recorder) = self.newest(Who::Recorder) else {
-                    let text = "The recorder does not run";
-                    return self.answer(&key, Err(fault(FaultKind::Unreachable, text)));
-                };
-                let order = format!("{}-{}-{}", key.addon, key.run, key.ticket.0);
-                let addon = key.addon.clone();
-                self.orders.insert(order.clone(), key.clone());
-                self.open.insert(key, Doing::Order(order.clone()));
-                self.send(recorder, &FromHost::Order { order, addon, op });
-            }
+            Op::Recorder(op) => self.start_order(key, op, recorder),
             Op::Storage(op) => self.storage_op(key, op),
             Op::SignIn(service) => {
                 let own = http::Own {
@@ -1161,6 +1112,77 @@ impl Core {
         }
     }
 
+    /// A change of clips goes to the library, a picture through where pictures are decoded.
+    fn start_change(&mut self, key: Key, op: ClipOp) {
+        match op {
+            ClipOp::SetPicture { clip, picture } => {
+                let (shared, librarian) =
+                    (Arc::clone(&self.parts.shared), self.parts.librarian.clone());
+                self.work(key, move |work| {
+                    shared.pictures.set(work.addon(), clip, &picture)?;
+                    librarian.touched(clip);
+                    Ok(Blob::default())
+                });
+            }
+            // The app deletes with its own question.
+            ClipOp::Delete(_) => self.ask_app(key, Op::Clips(op)),
+            op => {
+                self.open.insert(key.clone(), Doing::Work(Arc::default()));
+                let (events, addon) = (self.parts.events.clone(), key.addon.clone());
+                let done = move |result| {
+                    let _ending = events.send(Event::Finished { key, result });
+                };
+                self.parts.librarian.change(&addon, op, done);
+            }
+        }
+    }
+
+    fn start_job(&mut self, key: Key, op: Op) {
+        match op {
+            Op::Job { title } => {
+                let id = self.next_number();
+                let state = JobState { id, addon: key.addon.clone(), title, ..JobState::default() };
+                self.jobs.insert(id, (key.clone(), state));
+                self.open.insert(key, Doing::Job(id));
+                self.is_told_jobs = false;
+            }
+            Op::JobProgress { job, part, text } => {
+                let of = Key { ticket: Ticket(job), ..key.clone() };
+                if let Some(Doing::Job(job)) = self.open.get(&of)
+                    && let Some((_, state)) = self.jobs.get_mut(job)
+                {
+                    state.part = part.or(state.part);
+                    if !text.is_empty() || part.is_none() {
+                        state.text = text;
+                    }
+                    self.is_told_jobs = false;
+                }
+                self.answer(&key, Ok(Blob::default()));
+            }
+            _ => {}
+        }
+    }
+
+    /// What is told of a running game goes to `step`, the rest is an order of its own.
+    fn start_order(&mut self, key: Key, op: RecorderOp, step: &mut Vec<RecorderOp>) {
+        if matches!(
+            op,
+            RecorderOp::Now { .. } | RecorderOp::Moments(_) | RecorderOp::Bookmark { .. }
+        ) {
+            step.push(op);
+            return self.answer(&key, Ok(Blob::default()));
+        }
+        let Some(recorder) = self.newest(Who::Recorder) else {
+            let text = "The recorder does not run";
+            return self.answer(&key, Err(fault(FaultKind::Unreachable, text)));
+        };
+        let order = format!("{}-{}-{}", key.addon, key.run, key.ticket.0);
+        let addon = key.addon.clone();
+        self.orders.insert(order.clone(), key.clone());
+        self.open.insert(key, Doing::Order(order.clone()));
+        self.send(recorder, &FromHost::Order { order, addon, op });
+    }
+
     /// Does something on a thread of its own.
     fn work(&mut self, key: Key, job: impl FnOnce(&Work) -> Result<Blob, Fault> + Send + 'static) {
         let cancel = Arc::new(Cancel::default());
@@ -1174,7 +1196,7 @@ impl Core {
     }
 
     fn call(&mut self, key: Key, interface: String, method: String, args: Blob) {
-        let provides = |own: &Own| own.package.setup.provides.iter().any(|own| *own == interface);
+        let provides = |own: &Own| own.package.setup.provides.contains(&interface);
         let mut all = self.addons.iter().filter(|(_, own)| provides(own));
         let Some(id) = all.find(|(id, _)| self.is_on(id)).map(|(id, _)| id.clone()) else {
             let text = format!("No add-on that is on provides `{interface}`");
@@ -1347,11 +1369,9 @@ impl Core {
                         .iter()
                         .any(|id| library.get(*id).is_none_or(|held| held.clip.game == *game))
             }
-            About::None
-            | About::Whether
-            | About::Game(_)
-            | About::Shown(_)
-            | About::Own(_) => false,
+            About::None | About::Whether | About::Game(_) | About::Shown(_) | About::Own(_) => {
+                false
+            }
         };
         for (view, open) in self.views.iter().filter(|(_, open)| is_about(&open.about)) {
             // One that does not run is asked when it starts.

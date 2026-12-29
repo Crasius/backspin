@@ -208,6 +208,7 @@ impl Run {
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "the clock an add-on asks for the time")]
 pub(crate) fn now() -> Time {
     let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     Time(i64::try_from(since.as_millis()).unwrap_or(i64::MAX))

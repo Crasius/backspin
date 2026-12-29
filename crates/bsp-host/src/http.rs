@@ -122,9 +122,10 @@ fn filled(request: &HttpRequest, keep: &Keep, work: &Work) -> Result<Filled, Fau
         }
         secrets.push(secret);
     }
-    let print = match secrets.is_empty() {
-        true => String::new(),
-        false => print_of(secrets.iter().map(Secret::expose)),
+    let print = if secrets.is_empty() {
+        String::new()
+    } else {
+        print_of(secrets.iter().map(Secret::expose))
     };
     Ok(Filled { method: request.method.to_ascii_uppercase(), url, headers, print })
 }
@@ -401,7 +402,7 @@ pub(crate) fn send(
             filled.headers.retain(|(_, _, is_secret)| !is_secret);
         }
         if reply.status <= 303 && filled.method != "HEAD" {
-            filled.method = "GET".to_owned();
+            "GET".clone_into(&mut filled.method);
             content = Content::of(Body::None, media, work)?;
             filled.headers.retain(|(name, ..)| !name.eq_ignore_ascii_case("content-type"));
         }

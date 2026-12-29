@@ -48,6 +48,8 @@ fn what_is_shown_follows_the_language_and_what_is_kept_has_none() {
     let day = wall[0].key.clone();
     assert_eq!((day.as_str(), wall[0].heading.line.as_str()), ("2023-11-14", "1,234.5"));
 
+    assert_eq!(message!("http.answered"), "{host} answered {status}", "for the app to fill");
+
     app.speaks("de");
     let page = app.page("diary");
     assert!(page.sees("Dezember") && page.sees("example.com hat mit 1234 geantwortet"));

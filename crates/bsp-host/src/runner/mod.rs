@@ -27,7 +27,7 @@ pub(crate) mod window;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{BufReader, Read};
+use std::io::{BufReader, Cursor, Read, Seek};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
@@ -43,7 +43,8 @@ use backspin_contract::message::{
 use backspin_contract::op::{Answer, Op, Question, Words};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Subject};
-use backspin_contract::{Blob, encode};
+use backspin_contract::{Blob, decode, encode};
+use bsp_input::demo;
 use bsp_input::shared::Recorded;
 use bsp_model::time::{WallTime, utc_offset_minutes_at};
 use bsp_store::library::input::input_path;
@@ -63,8 +64,11 @@ use crate::runner::window::Windows;
 /// How many bits of a revision are the add-on's own; the start stands above them.
 const OWN_BITS: u32 = 32;
 
-/// The recorded input of a clip, open to read.
-type Input = Recorded<BufReader<File>>;
+/// The recorded input of a clip, open to read; the made-up clip's is in memory.
+type Input = Recorded<Box<dyn Track>>;
+
+pub(crate) trait Track: Read + Seek + Send {}
+impl<T: Read + Seek + Send> Track for T {}
 /// The largest language file that is read; ours have a few KB, and it lies in the add-on's memory.
 const WORDS: u64 = 1 << 20;
 /// Clips whose input stays open for an add-on: the one that plays, and the one before it.
@@ -205,9 +209,14 @@ impl Run {
         let mut input = if let Some((_, input)) = at.and_then(|at| inputs.remove(at)) {
             input
         } else {
-            let held = self.shared.library.get(clip).filter(|held| held.has_input)?;
-            // Most clips have none.
-            Recorded::open(&input_path(&held.video)).ok()?
+            let track: Box<dyn Track> = if clip == ClipId::SAMPLE {
+                Box::new(Cursor::new(demo::file()?))
+            } else {
+                let held = self.shared.library.get(clip).filter(|held| held.has_input)?;
+                // Most clips have none.
+                Box::new(BufReader::new(File::open(input_path(&held.video)).ok()?))
+            };
+            Recorded::new(track).ok()?
         };
         let said = read(&mut input);
         inputs.truncate(INPUTS - 1);
@@ -583,6 +592,11 @@ fn ahead_of(message: &mut ToAddon) -> Vec<ToAddon> {
     ahead
 }
 
+/// The made-up clip ([`ClipId::SAMPLE`]).
+fn sample() -> Clip {
+    Clip { id: ClipId::SAMPLE, ..Clip::default() }
+}
+
 /// What a letter is about, with the clips filled in; `None` when its one clip is gone.
 fn subject(about: About, clips: &Clips) -> Option<Subject> {
     let clip = |id: ClipId| clips.get(id).map(|held| Box::new(held.clip.clone()));
@@ -599,8 +613,10 @@ fn subject(about: About, clips: &Clips) -> Option<Subject> {
             let clips = clips.of_game(&game).map(|held| held.clip.clone()).collect();
             Subject::Library { game, clips }
         }
-        About::Frames { clip: id, size, from, step_us, count } => {
-            Subject::Frames { clip: clip(id)?, size, from, step_us, count }
+        About::Frames { clip: id, from, step_us, count, drawn, .. } => {
+            let drawn = Box::new(decode(&drawn.0).ok()?);
+            let clip = if id == ClipId::SAMPLE { Box::new(sample()) } else { clip(id)? };
+            Subject::Frames { clip, from, step_us, count, drawn }
         }
         About::Shown(key) => Subject::Shown(key),
         About::Wall { clips, filter } => Subject::Wall { clips: held(&clips), filter },

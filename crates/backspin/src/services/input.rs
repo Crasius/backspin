@@ -4,7 +4,7 @@
 //! app.may(Permission::Input, "to draw your keys over the clip");
 //! app.overlay("keys", "Keys", Self::paint);
 //!
-//! fn paint(&self, clip: &Clip, frame: Frame) -> Drawing {
+//! fn paint(&self, clip: &Clip, frame: &Frame) -> Drawing {
 //!     let Some(input) = input::between(clip, frame.at - secs(1), frame.at) else {
 //!         return Drawing::default();                        // a clip without recorded input
 //!     };

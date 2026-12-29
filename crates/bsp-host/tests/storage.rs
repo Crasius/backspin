@@ -703,7 +703,7 @@ fn the_network_share_works_from_its_settings_to_its_page() {
 
     let values = serde_json::json!({ "folder": nas.display().to_string() });
     let (addon, values) = ("network-share".to_owned(), Blob(encode(&values)));
-    app.send(ToHost::SaveSettings { addon, game: None, clip: None, values });
+    app.send(ToHost::SaveSettings { addon, game: None, values });
     let (ask, _) = asked(&app);
     app.answer(ask, encode(&true));
     // The page may say so before the host does, so one wait takes both.

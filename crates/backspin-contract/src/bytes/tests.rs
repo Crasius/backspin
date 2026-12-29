@@ -94,7 +94,7 @@ fn package() -> Package {
         needs_filter: false,
         one_clip: false,
         does: Does::Shows,
-        stands: Some([1.0, 0.25]),
+        layer: Some(Box::default()),
     };
     let kind = SettingKind::Number { min: -0.5, max: 1e300, step: 0.1, unit: "s".into() };
     let setup = Setup {

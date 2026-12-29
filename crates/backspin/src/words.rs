@@ -20,6 +20,8 @@
 //! - **A message** is written in the ICU format most translation tools know: `{place}` for a
 //!   value, `{count, plural, one {# clip} other {# clips}}` for an amount, `select` for a choice
 //!   ([`message`](backspin_words::message) has it all).
+//! - **A message the app fills** is said with its places in it, `message!("size")`: a layer's words
+//!   ([`crate::layer`]) name a key or a number only the app knows.
 //! - **The language changes at once**: a view that said something is drawn again. So say words
 //!   where they are drawn, and keep an id, a number or a [`Text`], never finished words. What is
 //!   kept with a clip or sent to others has no language; [`in_english`] is for a log or a file.
@@ -45,7 +47,7 @@ use backspin_words::{By, Given, Message, Tongue, rules};
 
 use crate::run;
 
-pub use backspin_macros::{t, text};
+pub use backspin_macros::{message, t, text};
 
 /// Where a message stands; written by [`t!`] and [`text!`].
 #[doc(hidden)]

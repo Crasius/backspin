@@ -4,10 +4,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::is_default;
 
-/// The fact that holds a clip's own values of its add-on's settings, those a game can have too
-/// ([`Setting::is_per_game`]): an encoded map from key to value. They win over the game's.
-pub const CLIP_SETTINGS: &str = "settings";
-
 /// One setting; the app draws it and keeps its value.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

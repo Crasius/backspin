@@ -224,6 +224,14 @@ pub(crate) fn text(key: &LitStr) -> syn::Result<TokenStream> {
     Ok(quote! { ::backspin::words::Text(#source) })
 }
 
+pub(crate) fn message(key: &LitStr) -> syn::Result<TokenStream> {
+    let english = of_this_crate(key.span())?;
+    let key_text = key.value();
+    english.message(&key_text).map_err(|error| syn::Error::new(key.span(), error))?;
+    let source = english.source(&key_text, &english.messages[&key_text]);
+    Ok(quote! { ::backspin::words::say(#source) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

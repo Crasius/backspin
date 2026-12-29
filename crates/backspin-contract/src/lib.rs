@@ -9,6 +9,7 @@
 //! - [`icons`]: the app's icons, a constant each.
 //! - [`keys`]: the keys a command can have.
 //! - [`input`]: what the mouse and the keys did in a clip.
+//! - [`layer`]: a layer over the picture as the app's editor knows it.
 //! - [`place`]: where an add-on can add something, and what it answers there.
 //! - [`storage`]: a place that keeps clips elsewhere.
 //! - [`op`]: what an add-on can ask for: the services.
@@ -45,6 +46,7 @@ pub mod clip;
 pub mod drawing;
 pub mod input;
 pub mod keys;
+pub mod layer;
 pub mod limits;
 pub mod link;
 pub mod message;

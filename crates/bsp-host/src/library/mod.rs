@@ -30,16 +30,14 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 
+use backspin_contract::Blob;
 use backspin_contract::clip::{Clip, ClipId, Moment, Origin, Span, Time};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, Query, Track};
-use backspin_contract::package::CLIP_SETTINGS;
 use backspin_contract::view::Icon;
-use backspin_contract::{Blob, encode};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bsp_i18n::t;
 use bsp_i18n::{Language, set_language};
-use bsp_model::clip::overlay::of_addon;
 use bsp_model::clip::{AudioTrackKind, ClipKind, FacetKind, Sidecar, kinds};
 use bsp_store::library::{self, ClipEntry};
 use bsp_store::{AppPaths, settings_file};
@@ -552,31 +550,12 @@ fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
         tags: own.tags.clone(),
         moments: moments.collect(),
         // What the add-on wrote itself takes the place of what was there before it.
-        facts: takeover::filed(&own.collections)
-            .into_iter()
-            .chain(facts)
-            .chain(old_looks(own))
-            .collect(),
+        facts: takeover::filed(&own.collections).into_iter().chain(facts).collect(),
     }
-}
-
-/// The clip's own look from when the app drew the input overlay itself, as the settings of the
-/// add-ons that draw it now, until the user gives the clip another there. The sidecar keeps it as
-/// it is.
-fn old_looks(own: &Sidecar) -> impl Iterator<Item = (String, Blob)> {
-    of_addon::ALL.iter().filter_map(|addon| {
-        let name = format!("{addon}/{CLIP_SETTINGS}");
-        if own.ext.contains_key(&name) {
-            return None;
-        }
-        let values = of_addon::values(addon, own.overlay.as_ref()?)?;
-        Some((name, Blob(encode(&values))))
-    })
 }
 
 #[cfg(test)]
 mod tests {
-    use backspin_contract::decode;
     use bsp_model::clip::ClipMarker;
     use bsp_model::event::{Confidence, EventSource, Mark};
     use bsp_model::time::TimeSpan;
@@ -650,36 +629,6 @@ mod tests {
         let signs = clip.moments.iter().map(|own| Mark::of_icon(&own.icon.as_ref().unwrap().0));
         let expected = [Mark::RingWithDot, Mark::Plain].map(Some);
         assert_eq!(signs.collect::<Vec<_>>(), expected);
-    }
-
-    /// A clip from when the app drew the overlay looks as it did, until the user gives it a look of
-    /// its own; its file keeps the old one.
-    #[test]
-    fn a_clips_old_look_is_a_fact_of_the_add_ons_until_it_has_one_of_its_own() {
-        let scratch = Scratch::new("old-looks");
-        let mut desk = desk(&scratch, &[1]);
-        let file = scratch.paths.clips_dir().join("cs2/1.json");
-        let mut json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-        json["overlay"] = serde_json::json!({ "mouse": { "style": { "preset": "heat" } } });
-        std::fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
-        desk.scan();
-        let looks = |desk: &Desk| -> Vec<serde_json::Value> {
-            let clip = desk.library.get(ClipId(1)).unwrap().clip.clone();
-            let facts =
-                clip.facts.iter().filter(|(name, _)| name.as_str() == "mouse-overlay/settings");
-            facts.map(|(_, own)| decode(&own.0).unwrap()).collect()
-        };
-        assert_eq!(looks(&desk), [serde_json::json!({ "look": "Heat" })]);
-
-        let own = Blob(encode(&serde_json::json!({ "look": "Ink" })));
-        let values = vec![(ClipId(1), own)];
-        let op = ClipOp::SetFacts { name: CLIP_SETTINGS.to_owned(), values };
-        desk.change("mouse-overlay", &op).1.unwrap();
-        assert_eq!(looks(&desk), [serde_json::json!({ "look": "Ink" })]);
-        let json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-        assert_eq!(json["overlay"]["mouse"]["style"]["preset"], "heat");
     }
 
     #[test]

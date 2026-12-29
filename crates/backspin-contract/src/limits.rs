@@ -194,7 +194,7 @@ fn shapes(
             Shape::Line { points, .. } | Shape::Trail { points, .. } => {
                 size.points += points.len();
             }
-            Shape::Ink { points, .. } => size.points += points.len(),
+            Shape::Ink { points } => size.points += points.len(),
             Shape::Text { text, .. } | Shape::Word { text, .. } => {
                 size.nodes += text.len() / WORDS;
             }
@@ -204,6 +204,7 @@ fn shapes(
             Shape::Rect { .. }
             | Shape::Circle { .. }
             | Shape::Glow { .. }
+            | Shape::Blur { .. }
             | Shape::Icon { .. }
             | Shape::Picture { .. } => {}
         }
@@ -242,7 +243,7 @@ mod tests {
         [
             ("a line", Shape::Line { points: points.clone(), width, color }),
             ("a trail", Shape::Trail { points, width, color, from: 0.0, to: 1.0 }),
-            ("ink", Shape::Ink { points: ink, edge: None }),
+            ("ink", Shape::Ink { points: ink }),
             (
                 "a text",
                 Shape::Text {
@@ -263,6 +264,7 @@ mod tests {
                     color,
                     face: Face::App,
                     is_bold: false,
+                    is_number: false,
                 },
             ),
         ]

@@ -13,6 +13,12 @@ use crate::{Blob, is_default};
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct ClipId(pub u128);
 
+impl ClipId {
+    /// The made-up clip the app shows a layer with while there is none: its input is a few seconds
+    /// that begin again without a seam ([`crate::input`]). It is in no library.
+    pub const SAMPLE: Self = Self(u128::MAX);
+}
+
 impl fmt::Display for ClipId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:032x}", self.0)

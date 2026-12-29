@@ -21,6 +21,7 @@
 //! - `reach`: how far a track's mouse moves, for a drawing that fits a slow hand and a fast one.
 //! - [`keys`]: the keys on a board and what they read.
 //! - [`shared`]: a stretch of the track as add-ons get it.
+//! - [`demo`]: made-up input for a layer that is shown without a clip.
 //!
 //! What is stored and what never is (the capture set, the game-in-front rule, the typing guard)
 //! is decided in [`log`] and [`guard`]; nothing here reads a game (rule `anticheat`).
@@ -30,6 +31,7 @@
 bsp_i18n::catalog!("en", "de", "es");
 
 pub mod analog;
+pub mod demo;
 pub mod file;
 pub mod guard;
 pub mod keys;

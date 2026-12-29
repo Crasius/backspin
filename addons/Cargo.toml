@@ -3,7 +3,20 @@
 [workspace]
 resolver = "3"
 members = ["*/"]
-exclude = ["target", ".cargo"]
+exclude = [
+    "target",
+    ".cargo",
+    # Themes are data.
+    "theme-blueprint",
+    "theme-hearth",
+    # Pictures only until the game's package is here; it takes its line out.
+    "apex-legends",
+    "battlefield-6",
+    "deadlock",
+    "overwatch",
+    "the-finals",
+    "valorant",
+]
 
 [workspace.package]
 version = "0.1.0"

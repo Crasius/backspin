@@ -385,7 +385,7 @@ pub fn draw(
         }
     }
     out.shapes.append(&mut out.words);
-    Drawing { size, shapes: out.shapes }
+    Drawing { size, shapes: out.shapes, ..Drawing::default() }
 }
 
 /// `depth` of `0..=1` as a whole percent.

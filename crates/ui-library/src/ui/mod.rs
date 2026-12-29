@@ -311,6 +311,8 @@ pub(crate) struct ViewState {
     pub selection: Selection,
     /// What add-ons put on the page.
     pub added: added::State,
+    /// [`View::is_covered`] last frame, for the head, which is drawn before the page.
+    pub is_covered: bool,
 }
 
 /// One frame of the page: what the view reads, and the changes it hands back.
@@ -371,6 +373,8 @@ fn side(points: f32) -> i8 {
 
 /// Draws the head's controls into `ui` (module doc, `head`).
 pub(crate) fn show_head(ui: &mut Ui, page: &mut Page<'_>) {
+    page.is_covered = page.state.is_covered;
+    added::menu::keys(ui, page, ui_view::KeyTurn::First);
     head::show(ui, page);
 }
 
@@ -409,13 +413,14 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let full = ui.available_rect_before_wrap();
     page.hand = page.state.grid.hand(ui.ctx(), view.has_pointer_come);
     page.is_covered = view.is_covered;
+    page.state.is_covered = view.is_covered;
     added::walls::take(page);
     page.derive();
     let order = page.order();
     page.state.selection.keep_shown(&order);
     select::keys(ui, page, &order);
     added::rail::keys(ui, page, view);
-    added::menu::keys(ui, page);
+    added::menu::keys(ui, page, ui_view::KeyTurn::Last);
     let panel_width = if page.state.details.is_open() { tokens::DETAILS_WIDTH } else { 0.0 };
     let (rail, full_rest) = added::rail::split(full, page, panel_width);
     if let Some(rail) = rail {

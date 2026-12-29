@@ -17,7 +17,6 @@
 
 use bsp_i18n::t;
 use egui::{Key, Modifiers, Rect, Ui, pos2, vec2};
-use ui_theme::keys::consume_exact;
 use ui_theme::theme::{icons, tokens};
 use ui_widgets::controls::dropdown::HeadButton;
 use ui_widgets::controls::field::{self, SearchLook};
@@ -93,7 +92,7 @@ fn search(ui: &mut Ui, query: &mut String, buttons: f32) {
 
     let width = (ui.available_width() - beside).clamp(SEARCH_MIN, SEARCH_WIDTH);
     let response = field::search_field(ui, query, (t!("head.search"), SearchLook::Header), width);
-    if ui.is_enabled() && ui.input_mut(|input| consume_exact(input, Modifiers::COMMAND, Key::F)) {
+    if ui.is_enabled() && ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::F)) {
         response.request_focus();
     }
     if response.lost_focus() && ui.input(|input| input.key_pressed(Key::Escape)) {

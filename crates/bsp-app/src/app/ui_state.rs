@@ -409,7 +409,8 @@ mod tests {
         saved.library.pick(Pick::Game(GameId::new("cs2")));
         assert!(UiState::default().differs(&saved), "a game");
         let map = Facet { kind: FacetKind::Map, value: "de_nuke".to_owned() };
-        for pick in [Pick::Facet(map), Pick::SavedAs(ClipKind::Auto)] {
+        for pick in [Pick::Facet(map), Pick::SavedAs(ClipKind::Auto), Pick::Tag("funny".to_owned())]
+        {
             let mut narrowed = saved.clone();
             narrowed.library.pick(pick.clone());
             assert!(saved.differs(&narrowed), "{pick:?}");
@@ -489,10 +490,10 @@ mod tests {
             Pick::Facet(map),
             Pick::Moment(triple),
             Pick::SavedAs(ClipKind::Auto),
+            Pick::Tag("scrim".to_owned()),
         ] {
             expected.library.pick(pick);
         }
-        expected.library.tag = Some("scrim".to_owned());
         // Nobody here reads this one; it stays for the add-on that has the collections.
         let subs = serde_json::json!(["01J9ZQK3M7Y8W2X4V6B8N0C1D2"]);
         expected.others.insert("without_sub_collections".to_owned(), subs);

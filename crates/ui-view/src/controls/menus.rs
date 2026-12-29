@@ -160,6 +160,24 @@ pub(crate) fn is_pressed(ctx: &Context, key: KeyboardShortcut) -> bool {
     ctx.input_mut(|input| ui_theme::keys::consume_shortcut(input, key))
 }
 
+/// When an add-on's key is asked. Backspin's own Ctrl+A also takes Ctrl+Shift+A (egui's rule), so
+/// the longer key of an add-on goes before it, and one Backspin has itself stays Backspin's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyTurn {
+    /// Before Backspin's own keys: it has two of Ctrl, Shift and Alt or more.
+    First,
+    /// After them.
+    Last,
+}
+
+impl KeyTurn {
+    pub fn of(key: KeyboardShortcut) -> Self {
+        let Modifiers { alt, shift, command, .. } = key.modifiers;
+        let held = [alt, shift, command].into_iter().filter(|is_held| *is_held).count();
+        if held > 1 { Self::First } else { Self::Last }
+    }
+}
+
 /// A key as an add-on writes it: `F2`, `Del`, `Ctrl+Shift+N`.
 pub fn shortcut(words: &str) -> Option<KeyboardShortcut> {
     let mut modifiers = Modifiers::NONE;

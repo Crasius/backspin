@@ -397,3 +397,47 @@ fn the_plates_star_a_clip_and_open_its_menu() {
     assert!(edits.contains(&Action::RevealInFolder(vec![video])), "{edits:?}");
     assert!(!edits.iter().any(|action| matches!(action, Action::Open(_))), "no open: {edits:?}");
 }
+
+/// Without a rail: what a row of it takes of such a drag is the add-on's walkthrough.
+#[test]
+fn tiles_dragged_out_of_the_window_become_one_file_drag_of_their_videos() {
+    let scratch = Scratch::new("drag-out");
+    support::write_clips(&scratch.paths(), 1..=12);
+    let mut harness = support::harness(plain(&scratch), WINDOW);
+    settle(&mut harness);
+    for id in [9, 7] {
+        harness.get_by_label_contains(&format!("Round {id},")).click_modifiers(Modifiers::COMMAND);
+        harness.run();
+    }
+    harness.get_by_label_contains("Round 7,").focus();
+    harness.run();
+    harness.state_mut().take_actions();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    harness.run();
+    let copied = harness.state_mut().take_edits();
+    let Some(Action::CopyFiles(videos)) = copied.first() else { panic!("{copied:?}") };
+    assert_eq!(videos.len(), 2, "the selection's videos");
+
+    let from = card_rect(&harness, 7).center() + vec2(0.0, 20.0);
+    let outside = Pos2::new(harness.ctx.content_rect().right() + 40.0, from.y);
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.step();
+    for step in 1..=6 {
+        let t = f32::from(u8::try_from(step).unwrap()) / 6.0;
+        harness.hover_at(from + (outside - from) * t);
+        harness.step();
+    }
+    let into = card_rect(&harness, 3).center();
+    harness.hover_at(into);
+    harness.step();
+    harness.drop_at(into);
+    settle(&mut harness);
+    let drags: Vec<Action> = harness
+        .state_mut()
+        .take_edits()
+        .into_iter()
+        .filter(|action| matches!(action, Action::DragFiles(_)))
+        .collect();
+    assert_eq!(drags, [Action::DragFiles(videos.clone())], "one file drag, as Copy file's");
+}

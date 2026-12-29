@@ -52,10 +52,7 @@ pub(in crate::ui) fn keys(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     if !page.state.added.has_rail() || !ui.is_enabled() || ui_theme::keys::is_typing(ui.ctx()) {
         return;
     }
-    let is_pressed = ui.input_mut(|input| {
-        ui_theme::keys::consume_exact(input, egui::Modifiers::COMMAND, egui::Key::B)
-    });
-    if is_pressed {
+    if ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) {
         page.state.added.is_rail_closed = !page.state.added.is_rail_closed;
     }
     for section in page.state.added.lists.read.clone() {

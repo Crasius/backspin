@@ -2,6 +2,8 @@
 //! listener on loopback, the secrets lie in memory. Nothing here meets the user's places, keys or
 //! accounts.
 
+#![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+
 mod support;
 
 use std::collections::VecDeque;
@@ -17,7 +19,7 @@ use backspin_contract::message::{FromAddon, Ticket, ViewId};
 use backspin_contract::op::{HttpRequest, Op, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
-use backspin_contract::storage::{Folder, SignIn, Storage};
+use backspin_contract::storage::{Folder, SignIn, Storage, StorageOp};
 use backspin_contract::{Blob, encode};
 use bsp_addon::message::action::UPLOAD_NOW;
 use bsp_addon_kit::pacing::Pacing;
@@ -88,6 +90,17 @@ fn asked(app: &App) -> (u64, String) {
     })
 }
 
+/// Waits until the storage works with what it was told so far: a check it was asked for after that
+/// came back.
+fn is_there(app: &App) {
+    let (addon, contribution) = ("network-share".to_owned(), "storage".to_owned());
+    app.send(ToHost::Run { addon, contribution, about: About::None });
+    app.until(|notice| match notice {
+        FromHost::Failed { what, .. } => (what == "checked").then_some(()),
+        _ => None,
+    });
+}
+
 #[test]
 fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     let place = Place::new("storage");
@@ -101,7 +114,14 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
         let storage = Contribution::new("storage", Where::Storage, "NAS");
         may(&[Permission::Storage, Permission::SendClips], vec![storage])
     };
-    let module = Module::new(setup()).on("Show", "", shown).made();
+    let check = FromAddon::Do { ticket: Ticket(1), op: Op::Storage(StorageOp::Check) };
+    let [what, text, detail] = ["checked".to_owned(), String::new(), String::new()];
+    let checked = FromAddon::Failed { what, text, detail };
+    let module = Module::new(setup())
+        .on("Show", "", shown)
+        .on("Run", "", vec![check])
+        .on("Done", "", vec![checked])
+        .made();
     place.package("network-share", &module, Some(setup()));
     place.clip(CLIP, include_str!("clip.json"), 5000);
     let (seams, pipe) = storages("folder");
@@ -122,7 +142,7 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     app.switch("network-share", true);
     let ask = asked(&app).0;
     app.answer(ask, encode(&true));
-    app.state("network-share", |own| own.is_on);
+    is_there(&app);
     moves_clip(&pipe).unwrap();
     assert_eq!(fs::read(&videos_in(&nas)[0]).unwrap(), vec![7; 5000]);
     drop(first);
@@ -133,7 +153,7 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     let (seams, pipe) = storages("again");
     let _host = place.host(Limits::default(), seams);
     let app = place.app(Who::App);
-    app.state("network-share", |own| own.is_on);
+    is_there(&app);
     assert!(moves_clip(&pipe).is_ok());
 }
 

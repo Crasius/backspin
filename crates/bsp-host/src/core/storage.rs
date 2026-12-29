@@ -28,6 +28,7 @@ use backspin_contract::storage::{SIGNS, Storage as Said, StorageOp, StorageState
 use backspin_contract::{Blob, decode};
 use bsp_addon_kit::pacing::Pacing;
 use bsp_addon_kit::storage::{Ground, Signs, Storage, name_in_sidecars};
+use bsp_cloud::secret::Secret;
 use bsp_ipc::{addon_instance, addon_pipe_name, default_pipe_name};
 use bsp_model::addon::AddonId;
 use bsp_model::time::{Clock, QpcClock};
@@ -90,7 +91,7 @@ fn place_of(said: &Said, keep: &Keep) -> Option<Where> {
     let print = |names: &[&String]| {
         let secrets = names.iter().map(|name| keep.secret(name).ok().flatten());
         let secrets: Option<Vec<_>> = secrets.collect();
-        Some(print_of(secrets?.iter().map(|secret| secret.expose())))
+        Some(print_of(secrets?.iter().map(Secret::expose)))
     };
     match &said.target {
         Target::S3(own) => {
@@ -107,10 +108,7 @@ fn place_of(said: &Said, keep: &Keep) -> Option<Where> {
         }
         Target::Folder(own) => {
             let path = own.path.trim();
-            let print = match own.user.is_empty() {
-                true => String::new(),
-                false => print(&[&own.password])?,
-            };
+            let print = if own.user.is_empty() { String::new() } else { print(&[&own.password])? };
             let place = Where { key: format!("folder {path}#{print}"), to: path.to_owned() };
             (!path.is_empty()).then_some(place)
         }
@@ -159,6 +157,7 @@ fn nobody(answer: &SyncSender<Result<Blob, Fault>>) {
     let _hung_up = answer.try_send(Err(fault(FaultKind::Unreachable, "Backspin ends")));
 }
 
+#[expect(clippy::multiple_inherent_impl, reason = "the core's part for storages")]
 impl Core {
     /// The question every start of a storage begins with.
     pub(super) fn storage_letter(&self, package: &Package) -> Option<Letter> {

@@ -252,7 +252,6 @@ fn an_add_on_nobody_looks_at_rests_once_nothing_of_it_is_open() {
     app.switch("own", true);
     click(&app, "own");
     let (ask, _) = asked(&app);
-    app.state("own", |own| own.condition == Condition::Working);
 
     app.send(ToHost::Hide(ViewId(1)));
     // The question holds it: were it over by now, the question would be taken back.
@@ -313,11 +312,11 @@ struct Copies {
 impl MediaWork for Copies {
     fn run(&self, op: MediaOp, work: &Work) -> Result<Blob, Fault> {
         let MediaOp::Portable { clip, .. } = op else { return Ok(Blob::default()) };
-        self.began.send(clip).unwrap();
+        assert!(self.began.send(clip).is_ok());
         if clip == ClipId(1) {
             work.await_cancel();
         } else {
-            self.ends.lock().unwrap().recv().unwrap();
+            assert!(self.ends.lock().is_ok_and(|ends| ends.recv().is_ok()));
         }
         Ok(Blob::default())
     }
@@ -421,7 +420,7 @@ fn a_window_that_does_not_read_holds_up_no_game() {
         });
     }
     app.show(1, "game", "page", About::None);
-    app.shown(1);
+    app.shown_raw(1);
     let (game, data) = ("game".to_owned(), Blob::default());
     recorder.send(ToHost::Heard { ask: 1, game, data });
     recorder.until(|notice| matches!(notice, FromHost::Step { answer: Some(_), .. }).then_some(()));

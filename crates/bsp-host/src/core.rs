@@ -302,7 +302,7 @@ pub(crate) struct Core {
 }
 
 #[expect(clippy::disallowed_methods, reason = "the core waits for its own times on the real clock")]
-fn clock() -> Instant {
+pub(crate) fn clock() -> Instant {
     Instant::now()
 }
 
@@ -697,6 +697,7 @@ impl Core {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm for each message")]
     fn told(&mut self, client: ClientId, message: ToHost) {
         // A program says first who it is; one of another contract never gets that far.
         if !self.clients.contains_key(&client) && !matches!(message, ToHost::Hello { .. }) {
@@ -1152,6 +1153,7 @@ impl Core {
 
     /// Starts an operation, or answers it at once. What the recorder is told of a running game
     /// goes to `recorder`, so one step stays together.
+    #[expect(clippy::too_many_lines, reason = "one arm for each operation")]
     fn start_op(&mut self, key: Key, op: Op, recorder: &mut Vec<RecorderOp>) {
         let is_opening = matches!(
             op,
@@ -1176,7 +1178,7 @@ impl Core {
                 match self.times.add(clock(), after, Then::Wake(key.clone())) {
                     Some(due) => self.doing(&key, Doing::Sleep(due)),
                     None => {
-                        self.answer(&key, Err(fault(FaultKind::Failed, "Nobody waits so long")))
+                        self.answer(&key, Err(fault(FaultKind::Failed, "Nobody waits so long")));
                     }
                 }
             }
@@ -1216,13 +1218,13 @@ impl Core {
                     offer::serve(&http::path_of(&file, &*media, work)?, &title, work)
                 });
             }
-            Op::Job { .. } | Op::JobProgress { .. } => self.start_job(key, op),
+            Op::Job { .. } | Op::JobProgress { .. } => self.start_job(&key, op),
             Op::Media(op) if self.behind.is_none() => self.hold(key, op),
             Op::Media(op) => {
                 let media = Arc::clone(&self.parts.media);
                 self.work(key, move |work| media.run(op, work));
             }
-            Op::Recorder(op) => self.start_order(key, op, recorder),
+            Op::Recorder(op) => self.start_order(&key, op, recorder),
             Op::Storage(op) => self.storage_op(key, op),
             Op::SignIn(service) => {
                 let own = http::Own {
@@ -1285,13 +1287,13 @@ impl Core {
         }
     }
 
-    fn start_job(&mut self, key: Key, op: Op) {
+    fn start_job(&mut self, key: &Key, op: Op) {
         match op {
             Op::Job { title } => {
                 let id = self.next_number();
                 let state = JobState { id, addon: key.addon.clone(), title, ..JobState::default() };
                 self.jobs.insert(id, (key.clone(), state));
-                self.doing(&key, Doing::Job(id));
+                self.doing(key, Doing::Job(id));
                 self.is_told_jobs = false;
             }
             Op::JobProgress { job, part, text } => {
@@ -1305,31 +1307,31 @@ impl Core {
                     }
                     self.is_told_jobs = false;
                 }
-                self.answer(&key, Ok(Blob::default()));
+                self.answer(key, Ok(Blob::default()));
             }
             _ => {}
         }
     }
 
     /// What is told of a running game goes to `step`, the rest is an order of its own.
-    fn start_order(&mut self, key: Key, op: RecorderOp, step: &mut Vec<RecorderOp>) {
+    fn start_order(&mut self, key: &Key, op: RecorderOp, step: &mut Vec<RecorderOp>) {
         if matches!(
             op,
             RecorderOp::Now { .. } | RecorderOp::Moments(_) | RecorderOp::Bookmark { .. }
         ) {
             step.push(op);
-            return self.answer(&key, Ok(Blob::default()));
+            return self.answer(key, Ok(Blob::default()));
         }
         let Some(recorder) = self.newest(Who::Recorder) else {
             let text = "The recorder does not run";
-            return self.answer(&key, Err(fault(FaultKind::Unreachable, text)));
+            return self.answer(key, Err(fault(FaultKind::Unreachable, text)));
         };
         // It never passes what was said before it.
         self.step(&key.addon, step);
         let order = format!("{}-{}-{}", key.addon, key.run, key.ticket.0);
         let addon = key.addon.clone();
         self.orders.insert(order.clone(), key.clone());
-        self.doing(&key, Doing::Order(order.clone()));
+        self.doing(key, Doing::Order(order.clone()));
         self.send(recorder, &FromHost::Order { order, addon, op });
     }
 

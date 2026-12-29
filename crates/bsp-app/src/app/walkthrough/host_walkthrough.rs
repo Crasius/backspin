@@ -7,7 +7,7 @@ use std::cell::Cell;
 
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
-use backspin_contract::op::{ClipOp, Op};
+use backspin_contract::op::{ClipOp, Op, Target};
 use backspin_contract::package::{self, Package, Permission};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, Picture, TextStyle, Weight};
@@ -197,6 +197,21 @@ fn a_question_names_who_asks_and_the_answer_goes_back() {
         press(&mut stage, Modifiers::NONE, Key::Escape);
         assert_eq!(answers(&host, ask), Some(false));
     }
+    // With a clip in it the question says both.
+    host.say(FromHost::AskToSend {
+        ask: 13,
+        addon: "discord".to_owned(),
+        clips: vec![host::contract_id(ClipId::from_u128(1))],
+        bytes: 48 << 20,
+        to: "discord.com".to_owned(),
+        knows_user: true,
+    });
+    stage.settle();
+    for line in ["leaves this PC", knows] {
+        assert!(stage.harness.query_by_label_contains(line).is_some(), "{line}");
+    }
+    press(&mut stage, Modifiers::NONE, Key::Escape);
+    assert_eq!(answers(&host, 13), Some(false));
 
     let op = Op::Confirm {
         title: "Delete the film?".to_owned(),
@@ -282,6 +297,53 @@ fn a_new_host_begins_with_an_empty_screen() {
     assert!(!stage.harness.state().host.asks.is_open(), "nobody waits for the answer any more");
     assert_eq!(stage.harness.state().host.places.jobs().len(), 0);
     assert_eq!(answers(&host, 3), None, "and the new host is not told one");
+}
+
+/// Regression: only games counted, so the first add-on that works in the background left the
+/// recorder without its host until the settings were saved.
+#[test]
+fn the_recorder_looks_again_when_an_add_on_without_a_game_needs_its_host() {
+    let mut works = fake::addons().remove(0);
+    works.package.id = "works".to_owned();
+    works.package.has_code = true;
+    works.package.setup.games.clear();
+    works.package.setup.works_in_background = true;
+    works.is_on = false;
+    let host = FakeHost::new(vec![works]);
+    let mut stage = start("host-needs", &host, &UiState::default());
+    stage.until("the recorder", |app| app.link.status().is_some());
+    stage.open(Page::Addons);
+    for times in [1, 2] {
+        // On, then off.
+        switch(&mut stage, "Matches");
+        stage.until_recorder("the recorder looks again", |recorder| {
+            let commands = recorder.commands();
+            commands.iter().filter(|own| **own == bsp_ipc::Command::ReloadSettings).count() == times
+        });
+    }
+}
+
+/// Regression: each name an add-on made up stayed for good, and so did each game it once drew.
+#[test]
+fn what_an_add_on_names_once_is_not_kept_for_good() {
+    let art = |game: &str| Kind::Picture(Picture::Game(game.to_owned())).into();
+    let host = FakeHost::new(fake::addons()).with_view("matches/matches", art("no-such-game"));
+    let mut stage = start("host-names", &host, &UiState::default());
+    let slots = stage.harness.state().host.slots();
+    for ask in 0..3 {
+        let op = Op::Open(Target::Page(format!("matches/none-{ask}")));
+        host.say(FromHost::Ask { ask, addon: "matches".to_owned(), op });
+        stage.settle();
+    }
+    assert_eq!(stage.harness.state().host.slots(), slots, "a page nobody has");
+
+    click(&mut stage, Role::Tab, "Match history");
+    assert_eq!(stage.harness.state().pictures.games(), 1);
+    stage.open(Page::Library);
+    for _ in 0..100 {
+        stage.harness.step();
+    }
+    assert_eq!(stage.harness.state().pictures.games(), 0, "nobody draws it any more");
 }
 
 #[test]
@@ -396,6 +458,23 @@ fn two_add_ons_that_want_one_key_are_told_apart_on_the_page_keys() {
     stage.open(Page::Library);
     press(&mut stage, both, Key::M);
     assert_eq!(ran(&host), ["second"]);
+}
+
+#[test]
+fn a_page_opens_by_its_key() {
+    let mut addons = fake::addons();
+    let page = &mut addons[0].package.setup.contributions[0];
+    assert_eq!((page.title.as_str(), &page.place), ("Match history", &Place::Page));
+    page.key = Some("Ctrl+Shift+A".to_owned());
+    addons[0].is_on = true;
+    let host = FakeHost::new(addons);
+    let mut stage = start("host-page-key", &host, &UiState::default());
+    let both = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::SHIFT;
+    press(&mut stage, both, Key::A);
+    let page = stage.harness.state().history.current();
+    let Page::Own(slot) = page else { panic!("{page:?} is open") };
+    let host = &stage.harness.state().host;
+    assert_eq!(host::pages::added(host, slot).unwrap().contribution.id, "matches");
 }
 
 #[test]

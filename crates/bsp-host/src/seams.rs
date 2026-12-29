@@ -11,8 +11,8 @@ use backspin_contract::op::{Fault, FaultKind, MediaOp};
 use bsp_store::AppPaths;
 
 use crate::core::Storages;
+use crate::library::pictures::Pictures;
 use crate::library::{Librarian, Library, fault};
-use crate::pictures::Pictures;
 use crate::work::Work;
 
 /// What the host is put together from; the default has none of the parts.

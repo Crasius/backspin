@@ -1,0 +1,129 @@
+//! What changes outside of the host: the clips, and the games that run. A video nobody waits for
+//! waits while one does ([`Core::hold`]).
+
+use std::collections::HashSet;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
+
+use backspin_contract::clip::{ClipId, Time};
+use backspin_contract::link::{About, FromHost};
+use backspin_contract::message::{Changed, GameRun, ToAddon, topic};
+use backspin_contract::op::MediaOp;
+use backspin_contract::{Blob, encode};
+
+use super::clients::show;
+use super::operations::Doing;
+use super::{Core, Event};
+use crate::library::ClipsChanged;
+use crate::runner::mail::Letter;
+use crate::work::{Cancel, Key};
+
+impl Core {
+    /// Whether a game runs; one that closed only has its last clips written.
+    fn is_playing(&self) -> bool {
+        self.games.iter().any(|run| run.ended == Time::default())
+    }
+
+    /// Makes a video nobody waits for, once no game runs.
+    pub(super) fn hold(&mut self, key: Key, op: MediaOp) {
+        if self.is_playing() {
+            return self.doing(&key, Doing::Held(op));
+        }
+        let cancel = Arc::new(Cancel::default());
+        self.doing(&key, Doing::Media(Arc::clone(&cancel), op.clone()));
+        self.make(key, cancel, op);
+    }
+
+    /// A game began: videos nobody waits for stop, and begin again after it; or it ended.
+    fn hold_all(&mut self) {
+        let is_held = self.is_playing();
+        let mut goes_on = Vec::new();
+        for (key, own) in &mut self.open {
+            match &own.doing {
+                Doing::Media(cancel, op) if is_held => {
+                    cancel.set();
+                    own.doing = Doing::Held(op.clone());
+                }
+                Doing::Held(op) if !is_held => goes_on.push((key.clone(), op.clone())),
+                _ => {}
+            }
+        }
+        for (key, op) in goes_on {
+            self.hold(key, op);
+        }
+    }
+
+    pub(super) fn clips_changed(&mut self, changed: ClipsChanged) {
+        let ClipsChanged { clips, is_ours, saved } = changed;
+        if is_ours {
+            self.everyone(&FromHost::ClipsChanged(clips.clone()));
+        }
+        // A view about one of them is asked again with the clips as they are now.
+        let library = self.parts.shared.library.clips();
+        let ids: HashSet<&ClipId> = clips.iter().collect();
+        let has = |own: &[ClipId]| ids.is_empty() || own.iter().any(|id| ids.contains(id));
+        let is_about = |about: &About| match about {
+            About::Clip(id) | About::Frames { clip: id, .. } => has(&[*id]),
+            About::Clips(ids) | About::Wall { clips: ids, .. } => has(ids),
+            About::Library(game) => {
+                clips.is_empty()
+                    || clips
+                        .iter()
+                        .any(|id| library.get(*id).is_none_or(|held| held.clip.game == *game))
+            }
+            About::None | About::Whether | About::Game(_) | About::Shown(_) | About::Own(_) => {
+                false
+            }
+        };
+        for (view, open) in self.views.iter().filter(|(_, open)| is_about(&open.about)) {
+            // One that does not run is asked when it starts.
+            if let Some(up) = self.addons.get(&open.addon).and_then(|own| own.up.as_ref()) {
+                up.mail.send(show(*view, open, true));
+            }
+        }
+        for up in self.addons.values().filter_map(|own| own.up.as_ref()) {
+            if up.has_clips.load(Ordering::SeqCst) {
+                up.mail.send(Letter::Message(ToAddon::Changed(Changed::Clips(clips.clone()))));
+            }
+        }
+        if let Some(id) = saved {
+            self.publish(topic::CLIP_SAVED, &Blob(encode(&id)));
+        }
+    }
+
+    /// A run is over when it leaves the list; what the recorder tells of one that goes on changes
+    /// nothing but who is in front. Its end is told once the library has the clips it was told of
+    /// before.
+    pub(super) fn games_changed(&mut self, runs: Vec<GameRun>) {
+        let is_in = |runs: &[GameRun], own: &GameRun| runs.iter().any(|run| run.id == own.id);
+        let before = std::mem::replace(&mut self.games, runs);
+        if before == self.games {
+            return;
+        }
+        let shared = &self.parts.shared.running;
+        shared.write().unwrap_or_else(PoisonError::into_inner).clone_from(&self.games);
+        for mut run in before.iter().filter(|run| !is_in(&self.games, run)).cloned() {
+            if run.ended == Time::default() {
+                run.ended = crate::runner::now();
+            }
+            self.ending.push(run.clone());
+            let events = self.parts.events.clone();
+            self.parts.librarian.after(move || {
+                let _ending = events.send(Event::Over(run));
+            });
+        }
+        let new = self.games.iter().filter(|run| !is_in(&before, run));
+        let started: Vec<GameRun> = new.cloned().collect();
+        for run in started {
+            self.publish(topic::GAME_STARTED, &Blob(encode(&run)));
+        }
+        self.hold_all();
+        self.everybody_hears(&ToAddon::Changed(Changed::Running));
+    }
+
+    /// The clips of a run are in the library.
+    pub(super) fn over(&mut self, run: &GameRun) {
+        self.publish(topic::GAME_ENDED, &Blob(encode(run)));
+        self.ending.retain(|own| own.id != run.id);
+    }
+}

@@ -102,7 +102,7 @@ pub(crate) fn is_pressed(ctx: &Context, key: KeyboardShortcut) -> bool {
     if is_plain && ui_theme::keys::is_typing(ctx) {
         return false;
     }
-    ctx.input_mut(|input| input.consume_shortcut(&key))
+    ctx.input_mut(|input| ui_theme::keys::consume_shortcut(input, key))
 }
 
 /// A key as an add-on writes it: `F2`, `Del`, `Ctrl+Shift+N`.

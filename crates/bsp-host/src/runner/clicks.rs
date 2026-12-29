@@ -12,15 +12,15 @@
 //!   time. **An answer of the user is a new click**: they said yes, or picked a folder.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 use backspin_contract::message::{Ticket, ToAddon};
 use backspin_contract::op::Op;
 use bsp_ipc::ClientId;
+use bsp_model::time::{TimeSpan, Timestamp};
 
 /// How long after a click, or after the answer to what it began, the user still waits. Our own
 /// bound: a request or two fit in, as in a browser, which gives a click a few seconds.
-const FRESH: Duration = Duration::from_secs(10);
+const FRESH: TimeSpan = TimeSpan::from_secs(10);
 
 /// Something the user did, as it stands behind what an add-on says in one turn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,7 +37,7 @@ pub(crate) struct Click {
 pub(crate) struct Turn {
     pub(crate) click: Click,
     /// Until when the user waits for what begins here.
-    until: Instant,
+    until: Timestamp,
     /// The user did something right before it.
     is_first: bool,
 }
@@ -61,12 +61,12 @@ pub(crate) struct Clicks(HashMap<Ticket, (Turn, Answer)>);
 
 impl Turn {
     /// The turn of the click itself.
-    pub(crate) fn of(click: Click, now: Instant) -> Self {
+    pub(crate) fn of(click: Click, now: Timestamp) -> Self {
         let click = Click { is_waited_for: true, ..click };
         Self { click, until: now + FRESH, is_first: true }
     }
 
-    fn after(self, until: Instant, now: Instant) -> Self {
+    fn after(self, until: Timestamp, now: Timestamp) -> Self {
         let click = Click { is_waited_for: now < until, ..self.click };
         Self { click, until, is_first: false }
     }
@@ -77,9 +77,7 @@ impl Clicks {
     pub(crate) fn begins(&mut self, ticket: Ticket, op: &Op, turn: Turn) {
         let answer = match op {
             Op::Sleep(_) => Answer::Late,
-            Op::Confirm { .. } | Op::PickFolder { .. } | Op::SetSecret { value: None, .. } => {
-                Answer::OfUser
-            }
+            Op::Confirm { .. } | Op::PickFolder { .. } | Op::AskSecret { .. } => Answer::OfUser,
             _ if turn.is_first => Answer::Awaited,
             _ => Answer::Passed,
         };
@@ -92,7 +90,7 @@ impl Clicks {
     }
 
     /// The turn in which an add-on hears `message`; none for one that no click is behind.
-    pub(crate) fn turn(&mut self, message: &ToAddon, now: Instant) -> Option<Turn> {
+    pub(crate) fn turn(&mut self, message: &ToAddon, now: Timestamp) -> Option<Turn> {
         match message {
             ToAddon::Done { ticket, result } => {
                 let (turn, answer) = self.0.remove(ticket)?;
@@ -112,7 +110,6 @@ impl Clicks {
 }
 
 #[cfg(test)]
-#[expect(clippy::disallowed_methods, reason = "a time to count from; the test never waits")]
 mod tests {
     use backspin_contract::Blob;
     use backspin_contract::clip::Span;
@@ -120,27 +117,29 @@ mod tests {
 
     use super::*;
 
-    const LONG: Duration = Duration::from_secs(600);
+    const LONG: TimeSpan = TimeSpan::from_secs(600);
+    /// More than half of the time a user waits.
+    const SOME: TimeSpan = TimeSpan::from_secs(6);
 
     /// An add-on that begins one thing after the other, each in the turn of the answer before.
     struct Chain {
         clicks: Clicks,
         turn: Turn,
-        now: Instant,
+        now: Timestamp,
     }
 
     impl Chain {
         fn new() -> Self {
-            let now = Instant::now();
+            let now = Timestamp::from_hns(1);
             let click = Click { window: ClientId::default(), number: 7, is_waited_for: false };
             Self { clicks: Clicks::default(), turn: Turn::of(click, now), now }
         }
 
         /// Whether the user waits after `op`, which took `took`.
-        fn then(&mut self, op: &Op, took: Duration, result: Result<Blob, Fault>) -> bool {
+        fn then(&mut self, op: &Op, took: TimeSpan, result: Result<Blob, Fault>) -> bool {
             let ticket = Ticket(1);
             self.clicks.begins(ticket, op, self.turn);
-            self.now += took;
+            self.now = self.now + took;
             self.turn = self.clicks.turn(&ToAddon::Done { ticket, result }, self.now).unwrap();
             assert_eq!(self.turn.click.number, 7, "the window is known all the way");
             self.turn.click.is_waited_for
@@ -161,17 +160,17 @@ mod tests {
         let ok = || Ok(Blob::default());
         let mut own = Chain::new();
         assert!(own.then(&video(), LONG, ok()), "a video they asked for takes its time");
-        assert!(own.then(&video(), FRESH / 2, ok()), "what comes right after it");
-        assert!(!own.then(&video(), FRESH / 2, ok()), "and no further");
-        assert!(!own.then(&video(), Duration::ZERO, ok()));
+        assert!(own.then(&video(), SOME, ok()), "what comes right after it");
+        assert!(!own.then(&video(), SOME, ok()), "and no further");
+        assert!(!own.then(&video(), TimeSpan::ZERO, ok()));
     }
 
     #[test]
     fn a_pause_ends_the_waiting_and_an_answer_of_the_user_begins_it_anew() {
         let ok = || Ok(Blob::default());
         let mut own = Chain::new();
-        assert!(!own.then(&Op::Sleep(Span(0)), Duration::ZERO, ok()));
-        assert!(!own.then(&video(), Duration::ZERO, ok()));
+        assert!(!own.then(&Op::Sleep(Span(0)), TimeSpan::ZERO, ok()));
+        assert!(!own.then(&video(), TimeSpan::ZERO, ok()));
         assert!(!own.then(&sure(), LONG, Err(Fault::default())), "nobody was there to ask");
         assert!(own.then(&sure(), LONG, ok()));
         assert!(own.then(&video(), LONG, ok()), "it is as good as a click");

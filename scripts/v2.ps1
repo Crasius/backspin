@@ -65,7 +65,7 @@ function Invoke-Build([string]$folder, [string[]]$command) {
             Where-Object { $_ -match 'WAIT|PAUSE|KILL' } | ForEach-Object { Write-Host "  $_" }
         $code = $LASTEXITCODE
         # A package says in a few lines what it is; of a build only a failure is worth reading.
-        $lines = Get-Content $log | Where-Object { $code -ne 0 -or $_ -match '^(\S.* \d+\.\d+\.\d+  \(|  (adds|may ) |The library )' }
+        $lines = Get-Content $log | Where-Object { $code -ne 0 -or $_ -match '^(\S.* \d+\.\d+\.\d+  \(|  (adds|may |gone) |The library )' }
         $lines | Select-Object -Last 200 | ForEach-Object { Write-Host $_ }
     } else {
         Push-Location $folder

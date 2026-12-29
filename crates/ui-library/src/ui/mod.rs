@@ -155,8 +155,6 @@ pub enum Action {
     },
     /// Open a folder in Explorer: the folder of a clip that cannot play.
     OpenFolder(PathBuf),
-    /// Open a web page: a link in an add-on's view was clicked.
-    OpenLink(String),
     OpenSettings(SettingsSection),
     /// The page wrote these to disk; the app updates what else shows the clip.
     Favourite(ClipId, bool),

@@ -19,6 +19,8 @@ use bsp_store::packages::{CODE_FILE, COMPILED_FILE};
 use bsp_wasm::{Code, Engine};
 use ring::digest;
 
+use crate::platform;
+
 /// The engine whose files the cache holds; a new one gets a new word.
 const ENGINE: &str = "wasmtime48";
 /// `CREATE_NO_WINDOW`: the compiler never flashes a console.
@@ -93,14 +95,11 @@ impl Codes {
         self.open(&file)
     }
 
-    #[expect(unsafe_code, reason = "loads machine code; which files, says the module doc")]
     fn open(&self, file: &Path) -> Result<Code, String> {
         if !file.exists() {
             return Err("no compiled file".to_owned());
         }
-        // SAFETY: the file is our own compiler's, from the program folder or our cache (module
-        // doc), both of which only this user writes; a new version gets a new name.
-        unsafe { self.engine.load(file) }.map_err(|error| error.to_string())
+        platform::load(&self.engine, file)
     }
 
     /// Removes the compiled files of an add-on that is gone.

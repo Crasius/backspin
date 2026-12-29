@@ -21,7 +21,7 @@ base64.workspace = true
 bsp-cloud.workspace = true
 # Steam's libraries, and a server on this PC that signs its own certificate.
 bsp-events.workspace = true
-# The names of the moments, in the user's language (src/library.rs).
+# The names of the moments, in the user's language (src/library).
 bsp-games.workspace = true
 bsp-i18n.workspace = true
 # What was recorded of the mouse and the keys in a clip.
@@ -39,7 +39,7 @@ ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
-# The requests of a sign-in (src/sign_in.rs); it has no HTTP client of its own here.
+# The requests of a sign-in (src/net/sign_in.rs); it has no HTTP client of its own here.
 oauth2.workspace = true
 ureq.workspace = true
 
@@ -52,4 +52,8 @@ bsp-model = { workspace = true, features = ["test-support"] }
 bsp-store = { workspace = true, features = ["test-support"] }
 # The tests compile their modules themselves.
 bsp-wasm = { workspace = true, features = ["compile"] }
-wat = "1"
+wat.workspace = true
+
+[build-dependencies]
+# The icon and the version details of Backspin Host.exe (build.rs).
+winresource.workspace = true

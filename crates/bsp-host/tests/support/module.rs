@@ -80,12 +80,27 @@ impl Module {
         }
         wat::parse_str(format!(
             r#"(module
+              (import "backspin" "ask" (func $ask (param i32 i32) (result i32)))
               (memory (export "memory") {pages})
               {data}
               (func (export "backspin_room") (param i32) (result i32) (i32.const {room}))
               (func $answer (param $at i32) (param $length i32) (result i64)
                 (i64.or (i64.shl (i64.extend_i32_u (local.get $at)) (i64.const 32))
                         (i64.extend_i32_u (local.get $length))))
+              ;; Whether the host's answer to a question of eight bytes holds these seven bytes. It
+              ;; takes the room of the message, whose number is gone then.
+              (func $says (param $question i64) (param $seven i64) (result i32)
+                (local $at i32) (local $end i32)
+                (i64.store (i32.const 16) (local.get $question))
+                (local.set $at (i32.const {room}))
+                (local.set $end (i32.add (local.get $at) (call $ask (i32.const 16) (i32.const 8))))
+                (loop $next
+                  (if (i64.eq (local.get $seven)
+                        (i64.and (i64.load (local.get $at)) (i64.const 0xFFFFFFFFFFFFFF)))
+                    (then (return (i32.const 1))))
+                  (local.set $at (i32.add (local.get $at) (i32.const 1)))
+                  (br_if $next (i32.lt_u (local.get $at) (local.get $end))))
+                (i32.const 0))
               ;; Puts the number at `from`, of one, two or three bytes, into the two at `to`.
               (func $number (param $from i32) (param $to i32) (local $first i32)
                 (local.set $first (i32.load8_u (local.get $from)))

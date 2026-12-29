@@ -120,8 +120,12 @@ fn messages<'f>(
         match Message::parse(words) {
             Ok(message) => {
                 let own = |by| forms(tag, by).unwrap_or_default();
-                if let Some(form) = message.missing_form(own) {
-                    faults.push(format!("{tag}: `{key}` has an amount without `{form}`"));
+                if let Some((by, form)) = message.missing_form(own) {
+                    let all: Vec<_> = own(by).iter().map(|own| format!("{own} {{..}}")).collect();
+                    faults.push(format!(
+                        "{tag}: `{key}` has an amount without `{form}`; `{tag}` needs {}",
+                        all.join(" ")
+                    ));
                 }
                 read.insert(key.as_str(), message);
             }

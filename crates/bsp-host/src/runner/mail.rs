@@ -23,7 +23,7 @@ use backspin_contract::link::{About, GAME_INTERFACE};
 use backspin_contract::message::{Changed, ToAddon, ViewId};
 use backspin_contract::view::Value;
 
-use crate::clicks::Click;
+use crate::runner::clicks::Click;
 
 /// Events, or questions of games, that may wait for one add-on.
 const MOST: usize = 1024;

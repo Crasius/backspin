@@ -1,7 +1,10 @@
 //! What a user already had before the storages were add-ons of the host: the settings, the keys and
-//! the sign-in of the three programs that kept clips elsewhere until version 0.7. It is read once,
-//! at the first start that finds the add-on and no choice about it, so the user's clips go on to
-//! where they went, under the same rules, and nobody is asked anything again.
+//! the sign-in of the three programs that kept clips elsewhere until version 0.7. The user's clips
+//! go on to where they went, under the same rules, and nobody is asked anything again.
+//!
+//! **Each add-on is taken over once** (`Choices::taken_over`). One whose old files or secrets did
+//! not read, or whose new ones were not written, is tried again at every start, until it worked or
+//! the user has set it up anew: what they typed since counts.
 //!
 //! | Add-on | Its settings lay in | Its secret, in the user's own store |
 //! |---|---|---|
@@ -39,6 +42,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::keep::{By, Keep};
+
+/// The add-ons that go on from a program before them.
+pub(crate) const STORAGES: [&str; 3] = ["s3-storage", "network-share", "backspin-cloud"];
 
 /// What the refresh token of Backspin Cloud was kept as.
 const SESSION: &str = "backspin-cloud.sign-in";
@@ -230,8 +236,8 @@ fn bucket(paths: &AppPaths, store: &KeyStore, keep: &Keep) -> io::Result<Known> 
     };
     let TargetKind::S3(own) = target.kind;
     if let Some(keys) = store.load(&target.id)? {
-        keep.set_secret("key_id", keys.access_key_id().to_owned(), By::User)?;
-        keep.set_secret("key", keys.secret_key().to_owned(), By::User)?;
+        keep.set_secret("key_id", keys.access_key_id().to_owned())?;
+        keep.set_secret("key", keys.secret_key().to_owned())?;
     }
     put(
         &mut values,
@@ -272,7 +278,7 @@ fn folder(paths: &AppPaths, store: &KeyStore, keep: &Keep) -> io::Result<Known> 
         && let Some((user, password)) = login.expose().split_once('\n')
     {
         (folder.user, folder.password) = (user.to_owned(), "password".to_owned());
-        keep.set_secret("password", password.to_owned(), By::User)?;
+        keep.set_secret("password", password.to_owned())?;
         entry = Some(SHARE.to_owned());
     }
     put(
@@ -298,7 +304,10 @@ fn cloud(paths: &AppPaths, store: &KeyStore, keep: &Keep) -> io::Result<Known> {
     put(&mut values, json!({ "frees_space": old.after_upload == AfterUpload::Remove }));
     let mut entry = None;
     if let Some(refresh) = store.load_secret(SESSION)? {
-        keep.sign_ins().take_over(&sign_in(), &refresh)?;
+        // An attempt before this one gave it the token, which is spent by now.
+        if !keep.sign_ins().is_one("account") {
+            keep.sign_ins().take_over(&sign_in(), &refresh)?;
+        }
         entry = Some(SESSION.to_owned());
     }
     links(paths, &id, keep)?;
@@ -314,7 +323,8 @@ fn cloud(paths: &AppPaths, store: &KeyStore, keep: &Keep) -> io::Result<Known> {
 /// The public links (module doc).
 fn links(paths: &AppPaths, id: &AddonId, keep: &Keep) -> io::Result<()> {
     let file = paths.addon_dir(id).join("shares.json");
-    if !file.exists() {
+    // An attempt before this one may have got as far as here, and the user made links since.
+    if !file.exists() || keep.saved(LINKS).is_some() {
         return Ok(());
     }
     let Shares { links, leftovers } = json_file::load_json::<Shares>(&file).value;
@@ -512,6 +522,10 @@ mod tests {
         assert_eq!((&**video, made.bytes, made.published.is_encoded), ("video", 9, true));
         let files = std::fs::read_to_string(folder.join("links.json")).unwrap();
         assert!(["old", "video", "strip"].iter().all(|own| files.contains(own)), "{files}");
+        // Were it tried again, what the user did since would stay.
+        own.save(LINKS, &Blob(vec![1])).unwrap();
+        take_over("backspin-cloud", &scratch.paths, &store, &own).unwrap().unwrap();
+        assert_eq!(own.saved(LINKS), Some(Blob(vec![1])));
         let account = Signed { account: "account-0123".to_owned() };
         assert_eq!(taken.target, Some(Target::Signed(account)));
         assert!(own.has_secret("account") && own.sign_ins().is_one("account"));

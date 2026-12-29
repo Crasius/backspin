@@ -1,0 +1,438 @@
+//! The host's state and the one thread that changes it ([`Core`]). Everything that happens is an
+//! [`Event`] in one queue: a message of the app, something an add-on said, work that ended. So no
+//! state needs a lock, and what comes first is done first.
+//!
+//! The state stands here; what is done with it, by topic, in the modules: [`packages`] and their
+//! [`starts`], the [`clients`], the [`operations`] of add-ons with their [`interfaces`] and what
+//! they ask the user ([`asks`]), the [`storage`] of those that keep clips elsewhere, and what
+//! changes [`outside`].
+
+mod asks;
+mod clients;
+mod interfaces;
+mod operations;
+mod outside;
+mod packages;
+mod starts;
+mod storage;
+mod times;
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::{Arc, RwLock};
+
+use backspin_contract::Blob;
+use backspin_contract::clip::ClipId;
+use backspin_contract::link::{Condition, FromHost, JobState, ToHost, Who};
+use backspin_contract::message::{Changed, FromAddon, GameRun, ToAddon, ViewId};
+use backspin_contract::op::{Fault, Op};
+use backspin_contract::package::{Package, Permission};
+use bsp_ipc::{ClientId, FromClient};
+use bsp_model::time::{Clock as _, QpcClock, Timestamp};
+use bsp_store::AppPaths;
+use bsp_store::packages::{Choice, Found};
+
+use crate::Secrets;
+use crate::keep::Keep;
+use crate::library::{ClipsChanged, Librarian};
+use crate::net::http;
+use crate::net::places::Places;
+use crate::permission::Hosts;
+use crate::runner::clicks::Click;
+use crate::runner::mail::Mail;
+use crate::runner::{Life, Shared, Usage};
+use crate::seams::MediaWork;
+use crate::takeover::Taken;
+use crate::work::{Key, Lanes};
+
+use asks::Ask;
+use clients::Open;
+use interfaces::Call;
+use operations::Opened;
+use packages::clear_folder;
+pub use storage::Storages;
+pub(crate) use storage::{STORAGE, Stored};
+use times::{Due, Times};
+
+/// Events done before the clients hear how things stand and the core looks at its times.
+const TURN: usize = 256;
+
+/// Something that happened.
+pub(crate) enum Event {
+    Client(ClientId, FromClient<ToHost>),
+    /// An add-on is up and has said what it adds.
+    Began {
+        addon: String,
+        run: u64,
+    },
+    /// What an add-on wants, apart from what it shows and keeps.
+    Said {
+        addon: String,
+        run: u64,
+        /// The click behind it.
+        by: Option<Click>,
+        said: Vec<FromAddon>,
+    },
+    /// An add-on shows nothing and is done with every letter up to this one.
+    Quiet {
+        addon: String,
+        run: u64,
+        until: u64,
+    },
+    /// A start of an add-on is over; without a reason because the host closed it.
+    Ended {
+        addon: String,
+        run: u64,
+        why: Option<String>,
+    },
+    /// Work for an add-on ended or goes on.
+    Finished {
+        key: Key,
+        result: Result<Blob, Fault>,
+    },
+    Progress {
+        key: Key,
+        data: Blob,
+    },
+    /// An add-on's own picture is another one now, or gone.
+    PictureKept {
+        addon: String,
+        name: String,
+    },
+    /// Work needs the user's word.
+    AskToSend {
+        key: Key,
+        clips: Vec<ClipId>,
+        bytes: u64,
+        to: String,
+        answer: Sender<Result<Blob, Fault>>,
+    },
+    /// Work needs the app.
+    AskApp {
+        key: Key,
+        op: Op,
+        answer: Sender<Result<Blob, Fault>>,
+    },
+    /// A sign-in of the add-on began or ended.
+    SecretChanged(String),
+    /// A storage said where its clips go (`storage`).
+    Declared {
+        addon: String,
+        run: u64,
+        content: Blob,
+    },
+    /// A storage does something else now, or (not `is_up`) its engine ended.
+    Stored {
+        addon: String,
+        is_up: bool,
+    },
+    /// The storage of a removed add-on ended.
+    StorageGone(String),
+    /// A storage needs an address its add-on signs.
+    Sign {
+        addon: String,
+        method: String,
+        args: Blob,
+        answer: SyncSender<Result<Blob, Fault>>,
+    },
+    /// A storage needs what add-ons draw over a clip, in this file.
+    Draw {
+        clip: ClipId,
+        file: PathBuf,
+        answer: SyncSender<Result<Blob, Fault>>,
+    },
+    /// It waits for that file no longer.
+    DrawNoMore(PathBuf),
+    /// The user let the add-on send clips there (`http`, Where clips go).
+    Destination {
+        addon: String,
+        place: String,
+    },
+    Clips(ClipsChanged),
+    /// What the user set for a clip did not get into its file.
+    NotKept {
+        addon: String,
+        text: String,
+    },
+    /// A package the client asked for lies in its place, or why it does not.
+    Installed {
+        client: ClientId,
+        result: Result<Box<Found>, String>,
+    },
+    /// A run of a game is over, and its clips are in the library.
+    Over(GameRun),
+    /// The host shall end.
+    Stop,
+}
+
+/// An add-on as the host has it.
+struct Own {
+    found: Found,
+    package: Arc<Package>,
+    /// The ids of the games it brings.
+    games: Vec<String>,
+    choice: Choice,
+    /// The permissions the user took back, for its thread.
+    refused: Arc<RwLock<Vec<Permission>>>,
+    places: Arc<Places>,
+    keep: Arc<Keep>,
+    usage: Arc<Usage>,
+    /// What its storage does.
+    stored: Stored,
+    /// Its start, while it runs.
+    up: Option<Up>,
+    condition: Condition,
+    /// When it ended by itself.
+    faults: VecDeque<Timestamp>,
+}
+
+impl Own {
+    /// What its requests go by.
+    fn for_requests(&self) -> http::Own {
+        http::Own {
+            keep: Arc::clone(&self.keep),
+            hosts: Hosts::of(&self.package, &self.choice.refused),
+            places: Arc::clone(&self.places),
+        }
+    }
+}
+
+struct Up {
+    run: u64,
+    mail: Arc<Mail>,
+    life: Arc<Life>,
+    has_clips: Arc<AtomicBool>,
+    /// The clicks it has opened nothing for yet.
+    openings: VecDeque<u64>,
+}
+
+enum Then {
+    Wake(Key),
+    /// Ends the host if nobody came back since.
+    Leave,
+}
+
+/// What the core is made of.
+pub(crate) struct Parts {
+    pub(crate) paths: AppPaths,
+    pub(crate) programs: PathBuf,
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) librarian: Librarian,
+    pub(crate) events: Sender<Event>,
+    pub(crate) secrets: Secrets,
+    pub(crate) media: Arc<dyn MediaWork>,
+    pub(crate) storages: Option<Storages>,
+    /// Whether the host stays although nobody is there.
+    pub(crate) stays: bool,
+}
+
+pub(crate) struct Core {
+    parts: Parts,
+    lanes: Lanes,
+    addons: BTreeMap<String, Own>,
+    clients: HashMap<ClientId, Option<Who>>,
+    /// By the host's own number.
+    views: HashMap<ViewId, Open>,
+    /// The host's number of a client's view.
+    view_of: HashMap<(ClientId, ViewId), ViewId>,
+    open: HashMap<Key, Opened>,
+    asks: HashMap<u64, Ask>,
+    jobs: BTreeMap<u64, (Key, JobState)>,
+    calls: HashMap<u64, Call>,
+    /// What the recorder does right now, by the orders' names.
+    orders: HashMap<String, Key>,
+    /// The storages of add-ons, by the add-on.
+    storages: HashMap<String, storage::Kept>,
+    /// The storages of removed add-ons that have not ended yet.
+    going: HashSet<String>,
+    /// The storages taken over from the programs before them, until the choices with them are on
+    /// the disk; `None` where nothing was.
+    taken: BTreeMap<String, Option<Taken>>,
+    /// The sign-in each add-on waits for.
+    signing: HashMap<String, Key>,
+    /// The host ends: a storage gets no more addresses.
+    is_ending: Arc<AtomicBool>,
+    times: Times<Then>,
+    /// When the host ends, while nobody is there.
+    leaves: Option<Due>,
+    /// Every game that runs, the one in front first.
+    games: Vec<GameRun>,
+    /// Runs that are over, until their last clips are in the library.
+    ending: Vec<GameRun>,
+    /// The click behind what an add-on says, while it is read ([`Core::said`]).
+    behind: Option<Click>,
+    /// Starts that were closed and whose threads have not ended yet.
+    leaving: HashSet<(String, u64)>,
+    /// The folders of removed add-ons, until nothing of them runs ([`Core::clear_away`]).
+    removed: HashMap<String, PathBuf>,
+    /// Packages on their way into the user's folder.
+    installing: usize,
+    /// The last number given: a start, a view, a question, a job, a call.
+    number: u64,
+    is_told_addons: bool,
+    is_told_jobs: bool,
+    is_over: bool,
+}
+
+pub(crate) fn clock() -> Timestamp {
+    QpcClock.now()
+}
+
+impl Core {
+    pub(crate) fn new(parts: Parts) -> Self {
+        Self {
+            parts,
+            lanes: Lanes::default(),
+            addons: BTreeMap::new(),
+            clients: HashMap::new(),
+            views: HashMap::new(),
+            view_of: HashMap::new(),
+            open: HashMap::new(),
+            asks: HashMap::new(),
+            jobs: BTreeMap::new(),
+            calls: HashMap::new(),
+            orders: HashMap::new(),
+            storages: HashMap::new(),
+            going: HashSet::new(),
+            taken: BTreeMap::new(),
+            signing: HashMap::new(),
+            is_ending: Arc::default(),
+            times: Times::default(),
+            leaves: None,
+            games: Vec::new(),
+            ending: Vec::new(),
+            behind: None,
+            leaving: HashSet::new(),
+            removed: HashMap::new(),
+            installing: 0,
+            number: 0,
+            is_told_addons: true,
+            is_told_jobs: true,
+            is_over: false,
+        }
+    }
+
+    /// Runs until the host shall end.
+    pub(crate) fn run(mut self, events: &Receiver<Event>) {
+        self.find_addons();
+        self.start_background();
+        self.leave_later();
+        while !self.is_over {
+            let Some(event) = self.next(events) else { continue };
+            self.take(event);
+            // What waits already is done before anybody is told how things stand.
+            for event in events.try_iter().take(TURN) {
+                self.take(event);
+            }
+            self.tell();
+        }
+        let ids: Vec<String> = self.addons.keys().cloned().collect();
+        for id in ids {
+            self.close(&id);
+        }
+        self.end_storages(events);
+        // Whatever still runs ends with this program.
+        for (id, folder) in std::mem::take(&mut self.removed) {
+            clear_folder(&id, &folder);
+        }
+    }
+
+    /// The next event; `None` when a time came first, whose work is done then.
+    fn next(&mut self, events: &Receiver<Event>) -> Option<Event> {
+        let Some(left) = self.times.wait(clock()) else { return events.recv().ok() };
+        if !left.is_zero() {
+            match events.recv_timeout(left) {
+                Ok(event) => return Some(event),
+                Err(RecvTimeoutError::Disconnected) => return Some(Event::Stop),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+        match self.times.take(clock()) {
+            Some(Then::Wake(key)) => self.finish(&key, Ok(Blob::default())),
+            Some(Then::Leave) => self.leave(),
+            None => {}
+        }
+        None
+    }
+
+    fn next_number(&mut self) -> u64 {
+        self.number += 1;
+        self.number
+    }
+
+    fn take(&mut self, event: Event) {
+        match event {
+            Event::Client(client, FromClient::Command(message)) => self.told(client, message),
+            Event::Client(client, FromClient::Gone) => self.gone(client),
+            Event::Began { addon, run } => {
+                if let Some(own) = self.current(&addon, run) {
+                    own.condition = Condition::Working;
+                    self.is_told_addons = false;
+                }
+            }
+            Event::Said { addon, run, by, said } => self.said(&addon, run, by, said),
+            Event::Quiet { addon, run, until } => {
+                if self.may_rest(&addon, run, until) {
+                    self.close(&addon);
+                }
+            }
+            Event::Ended { addon, run, why } => {
+                let start = (addon, run);
+                if self.leaving.remove(&start) {
+                    self.clear_away(&start.0);
+                } else {
+                    self.ended(&start.0, run, why, true);
+                }
+            }
+            Event::Finished { key, result } => self.finish(&key, result),
+            Event::NotKept { addon, text } => self.not_kept(&addon, &io::Error::other(text)),
+            Event::Progress { key, data } => {
+                if self.open.contains_key(&key) {
+                    self.mail(&key, ToAddon::Progress { ticket: key.ticket, data });
+                }
+            }
+            Event::PictureKept { addon, name } => {
+                self.everyone(&FromHost::PictureKept { addon, name });
+            }
+            Event::AskToSend { key, clips, bytes, to, answer } => {
+                if self.open.contains_key(&key) {
+                    self.ask_to_send(key, clips, bytes, to, answer);
+                }
+            }
+            Event::AskApp { key, op, answer } => {
+                if self.open.contains_key(&key) {
+                    self.ask_for_work(key, op, answer);
+                }
+            }
+            Event::SecretChanged(addon) => {
+                self.changed(&addon, Changed::Settings);
+                self.storage_changed(&addon);
+            }
+            Event::Declared { addon, run, content } => {
+                if self.current(&addon, run).is_some() {
+                    self.declared(&addon, &content);
+                }
+            }
+            Event::Stored { addon, is_up } => self.stored(&addon, is_up),
+            Event::StorageGone(addon) => self.storage_gone(&addon),
+            Event::Sign { addon, method, args, answer } => {
+                self.sign(&addon, method, args, answer);
+            }
+            Event::Draw { clip, file, answer } => self.draw(clip, file, answer),
+            Event::DrawNoMore(file) => self.draw_no_more(&file),
+            Event::Destination { addon, place } => {
+                if let Some(own) = self.addons.get_mut(&addon) {
+                    own.choice.destinations.insert(place);
+                    self.save_choices();
+                }
+            }
+            Event::Clips(changed) => self.clips_changed(changed),
+            Event::Installed { client, result } => self.installed(client, result),
+            Event::Over(run) => self.over(&run),
+            Event::Stop => self.is_over = true,
+        }
+    }
+}

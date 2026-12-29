@@ -17,6 +17,8 @@
 //!   switched off, [`Work::is_cancelled`] turns true and the functions of [`Work::on_cancel`]
 //!   run, which is where a blocked read is torn down. What it answers then is thrown away.
 
+pub(crate) mod studio;
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};

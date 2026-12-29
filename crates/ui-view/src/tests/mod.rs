@@ -575,6 +575,16 @@ fn a_click_that_shows_clips_needs_no_answer_and_stays_lit() {
     assert_eq!(is_lit, Some(true));
 }
 
+/// The app opens nothing by itself: the add-on asks the host for it.
+#[test]
+fn a_click_on_a_link_goes_to_the_add_on() {
+    let link = on(node(Kind::Link { label: "The site".into() }, Vec::new()), On::Click, 7);
+    let mut harness = Bench::harness(link, Place::Page, Theme::Dark, vec2(380.0, 300.0));
+    harness.get_by_label("The site").click();
+    harness.run();
+    assert_eq!(done(&harness), [(7, Value::None)]);
+}
+
 #[test]
 fn a_row_without_room_goes_on_in_the_next_line_and_every_button_can_be_pressed() {
     let names = ["Export the whole film", "Send it to a friend", "Put it on the wall"];

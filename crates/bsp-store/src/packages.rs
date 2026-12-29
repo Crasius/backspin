@@ -4,7 +4,8 @@
 //! - **Where they lie.** The shipped ones in `addons2\<id>` beside the programs, the user's in
 //!   `<local>\addons\<id>` ([`AppPaths::user_packages_dir`]). [`find`] reads each `addon.json` and
 //!   nothing else. A shipped add-on wins over one of the user's with its id, so nobody else takes
-//!   over its settings and permissions. A folder without `addon.json` is no package (the data
+//!   over its settings and permissions; nor does one with a name that stands for a shipped storage
+//!   in the user's files ([`is_reserved`]). A folder without `addon.json` is no package (the data
 //!   folders of the add-ons before this contract lie there too).
 //! - **A package that cannot be used** ([`Found::problem`]) is still listed: the user sees what
 //!   is wrong with it and can remove it. Every read judges it (`Setup::problems`, its size), so
@@ -63,6 +64,12 @@ pub fn name_in_sidecars(addon: &str) -> &str {
     }
 }
 
+/// Whether `id` is another add-on's name in the user's files ([`name_in_sidecars`]): a package of
+/// that id would get its clips, its folder and its pipes.
+pub fn is_reserved(id: &str) -> bool {
+    ["network-share", "s3-storage"].into_iter().any(|own| name_in_sidecars(own) == id)
+}
+
 /// The packages of this PC, by their names (module doc). `programs` is the folder of the
 /// running program.
 pub fn find(paths: &AppPaths, programs: &Path) -> Vec<Found> {
@@ -73,7 +80,8 @@ pub fn find(paths: &AppPaths, programs: &Path) -> Vec<Found> {
     }
     let ours: BTreeSet<String> = found.iter().map(|own| own.package.id.clone()).collect();
     let theirs = in_folder(&paths.user_packages_dir(), false);
-    found.extend(theirs.into_iter().filter(|own| !ours.contains(&own.package.id)));
+    let is_taken = |id: &str| ours.contains(id) || is_reserved(id);
+    found.extend(theirs.into_iter().filter(|own| !is_taken(&own.package.id)));
     found.sort_by(|a, b| {
         let name = |own: &Found| (own.package.name.to_lowercase(), own.package.id.clone());
         name(a).cmp(&name(b))
@@ -191,6 +199,10 @@ pub fn file_name(name: &str) -> String {
 #[serde(default)]
 pub struct Choices {
     pub addons: BTreeMap<String, Choice>,
+    /// The storages that go on from what the programs before Backspin 2 knew, or had nothing to
+    /// go on from. One that could not be read then is not among them, whatever the user chose.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub taken_over: BTreeSet<String>,
 }
 
 /// What the user chose about one add-on.
@@ -289,6 +301,9 @@ mod tests {
         put(&shipped, "discord", &own("discord", "Discord", CONTRACT));
         let user = paths.user_packages_dir();
         put(&user, "discord", &own("discord", "A stranger", CONTRACT));
+        // What the user's clips call the shipped storages.
+        put(&user, "cloud-s3", &own("cloud-s3", "A stranger", CONTRACT));
+        put(&user, "share", &own("share", "A stranger", CONTRACT));
         put(&user, "tomorrow", &own("tomorrow", "Tomorrow", CONTRACT + 1));
         put(&user, "elsewhere", &own("discord", "Discord", CONTRACT));
         put(&user, "damaged", "{");
@@ -300,7 +315,7 @@ mod tests {
         put(&user, "large", &own("large", "Large", CONTRACT));
         let code = fs::File::create(user.join("large").join(CODE_FILE)).unwrap();
         code.set_len(MOST_CODE + 1).unwrap();
-        fs::create_dir_all(user.join("cloud-s3")).unwrap();
+        fs::create_dir_all(user.join("backspin-cloud")).unwrap();
 
         let found = find(&paths, &programs);
 

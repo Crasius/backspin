@@ -1,5 +1,6 @@
 //! What is known of a match: plain data, its words in English (crate doc, In every language).
 
+use backspin::contract::message::RunId;
 use backspin::prelude::*;
 
 /// Something with a face: a champion, an item, a map.
@@ -295,6 +296,11 @@ pub struct InMatch {
 #[event("matches/started")]
 pub struct MatchStarted {
     pub game: String,
+    /// The run of the game it is played in; `None` when Backspin knew of none yet. The user can
+    /// close a game and start it again before the end of the first run is told, so what belongs
+    /// to a match is kept by this and never by the game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<RunId>,
     pub of: Match,
 }
 
@@ -302,5 +308,8 @@ pub struct MatchStarted {
 #[event("matches/ended")]
 pub struct MatchEnded {
     pub game: String,
+    /// The run it was played in, as [`MatchStarted::run`] says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<RunId>,
     pub of: Match,
 }

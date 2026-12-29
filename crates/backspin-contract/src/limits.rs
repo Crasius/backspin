@@ -20,6 +20,9 @@ pub const LEVELS: usize = 64;
 /// so all outlines of a drawing together may take as much as four of the largest.
 pub const OUTLINE: usize = 512;
 const OUTLINES: usize = 4;
+/// The most points of all lines and outlines of a view together. The longest trail the mouse
+/// overlay can be set to has 5,600, one with a setting that makes no sense 10,000 (our own bound).
+pub const POINTS: usize = 50_000;
 /// No side, gap or number of a view is larger, in points.
 const FAR: f32 = 1e6;
 
@@ -31,11 +34,13 @@ pub enum Refused {
     Broken,
 }
 
-/// What a tree takes: its nodes and how deep it is.
+/// What a tree takes: its nodes, how deep it is, and what its drawings have.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Size {
     pub nodes: usize,
     pub levels: usize,
+    /// The points of its lines and outlines.
+    pub points: usize,
 }
 
 /// Whether everything in `content` can be drawn. Each view and each drawing of it has the limits for
@@ -87,7 +92,8 @@ pub fn size(own: &Node) -> Size {
 }
 
 const fn fits(size: Size) -> Result<(), Refused> {
-    if size.nodes > NODES || size.levels > LEVELS { Err(Refused::Large) } else { Ok(()) }
+    let is_large = size.nodes > NODES || size.levels > LEVELS || size.points > POINTS;
+    if is_large { Err(Refused::Large) } else { Ok(()) }
 }
 
 fn node(own: &Node, level: usize, size: &mut Size) -> Result<(), Refused> {
@@ -183,11 +189,23 @@ fn shapes(
                     return Err(Refused::Large);
                 }
                 *work += points.len() * points.len();
+                size.points += points.len();
+            }
+            Shape::Line { points, .. } | Shape::Trail { points, .. } => {
+                size.points += points.len();
+            }
+            Shape::Ink { points, .. } => size.points += points.len(),
+            Shape::Text { text, .. } | Shape::Word { text, .. } => {
+                size.nodes += text.len() / WORDS;
             }
             Shape::Cut { shapes: inside, .. } => {
                 shapes(inside, level + 1, (&mut *size, &mut *work))?;
             }
-            _ => {}
+            Shape::Rect { .. }
+            | Shape::Circle { .. }
+            | Shape::Glow { .. }
+            | Shape::Icon { .. }
+            | Shape::Picture { .. } => {}
         }
     }
     Ok(())
@@ -196,6 +214,7 @@ fn shapes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drawing::{Anchor, Color, Dot, Face};
     use crate::view::{TextStyle, Tone};
 
     fn deep(levels: usize) -> Node {
@@ -213,6 +232,57 @@ mod tests {
     fn outlines(count: usize, points: usize) -> Kind {
         let one = Shape::Polygon { points: vec![[0.0, 0.0]; points], fill: Tone::Good.into() };
         Kind::Drawing(Drawing { size: [10.0, 10.0], shapes: vec![one; count] })
+    }
+
+    /// Each shape that is as large as what an add-on puts into it, with `count` points or bytes.
+    fn long(count: usize) -> [(&'static str, Shape); 5] {
+        let (points, color, width) = (vec![[0.0; 2]; count], Color::Text, 1.0);
+        let text = "a".repeat(count);
+        let ink = vec![Dot::default(); count].into();
+        [
+            ("a line", Shape::Line { points: points.clone(), width, color }),
+            ("a trail", Shape::Trail { points, width, color, from: 0.0, to: 1.0 }),
+            ("ink", Shape::Ink { points: ink, edge: None }),
+            (
+                "a text",
+                Shape::Text {
+                    at: [0.0; 2],
+                    text: text.clone(),
+                    size: 9.0,
+                    color,
+                    align: Anchor::Center,
+                },
+            ),
+            (
+                "a word",
+                Shape::Word {
+                    center: [0.0; 2],
+                    text,
+                    size: 9.0,
+                    most: 9.0,
+                    color,
+                    face: Face::App,
+                    is_bold: false,
+                },
+            ),
+        ]
+    }
+
+    #[test]
+    fn what_one_shape_holds_counts_wherever_a_drawing_stands() {
+        let drawn = |shapes: Vec<Shape>| Drawing { size: [9.0; 2], shapes };
+        for ((name, small), (_, large)) in long(POINTS / 2).into_iter().zip(long(NODES * WORDS)) {
+            let two = drawn(vec![small.clone(), small.clone()]);
+            assert_eq!(content(&Content::Frames(vec![two.clone(), two])), Ok(()), "{name}");
+            let inside = Shape::Cut { at: [0.0; 2], size: [9.0; 2], shapes: vec![large] };
+            let layer = Content::Frames(vec![drawn(vec![inside.clone()])]);
+            assert_eq!(content(&layer), Err(Refused::Large), "{name}");
+            let own = Node::from(Kind::Drawing(drawn(vec![inside])));
+            assert_eq!(content(&Content::View(own)), Err(Refused::Large), "{name}");
+        }
+        let [(_, line), ..] = long(POINTS / 2);
+        let three = Content::Frames(vec![drawn(vec![line.clone(), line.clone(), line])]);
+        assert_eq!(content(&three), Err(Refused::Large), "many that are not long");
     }
 
     fn cut(times: usize) -> Kind {

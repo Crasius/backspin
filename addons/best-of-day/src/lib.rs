@@ -60,7 +60,7 @@ impl BestOfDay {
         self.make(clips_of(evening(app::now()), app::now())).await
     }
 
-    async fn match_ended(&self, MatchEnded { game, of }: MatchEnded) -> Result {
+    async fn match_ended(&self, MatchEnded { game, of, .. }: MatchEnded) -> Result {
         let prefs = settings::<Prefs>();
         let clips = kit_matches::clips_of(&game, &of);
         // A match without a clip of a kill is no reason to disturb.
@@ -191,7 +191,7 @@ mod tests {
             app.settings(&Prefs { after_match, ..Prefs::default() });
             app.clip(kills(mins(5), &[9, 10, 11, 12]));
             app.clip(in_match(kills(mins(20), &[9, 11]), &of));
-            app.event(&MatchEnded { game: "cs2".into(), of: of.clone() });
+            app.event(&MatchEnded { game: "cs2".into(), run: None, of: of.clone() });
             app.videos().iter().map(|video| video.title.clone()).collect::<Vec<_>>()
         });
         assert_eq!(made[0], [""; 0]);

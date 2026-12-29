@@ -23,8 +23,9 @@ use ui_theme::theme::tokens::{self, TypeRole};
 use ui_widgets::controls::{field, menu};
 use ui_widgets::{elide, focus, glyph};
 
+use crate::controls::{self, menus, state};
 use crate::painter::Drawer;
-use crate::{controls, layout, look, menus, state};
+use crate::{layout, look};
 
 /// A line's height.
 pub(crate) const ROW: f32 = 34.0;

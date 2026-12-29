@@ -2,12 +2,7 @@
 //! each test runs a module of a few lines that asks for one thing when its page is shown, and
 //! writes a line to its log once that is done.
 
-#![expect(
-    clippy::unwrap_used,
-    clippy::unwrap_in_result,
-    clippy::panic,
-    reason = "a test fails by panicking"
-)]
+#![expect(clippy::unwrap_used, clippy::panic, reason = "a test fails by panicking")]
 
 mod support;
 
@@ -72,6 +67,12 @@ fn a_picture_an_add_on_draws_is_kept_for_it() {
     let view = Box::new(Node::from(words));
     let op = MediaOp::Draw { name: "cover".to_owned(), view, size: [640, 360] };
     let (_host, app) = started(&place, op);
+    app.until(|notice| match notice {
+        FromHost::PictureKept { addon, name } => {
+            (addon == "maker" && name == "cover").then_some(())
+        }
+        _ => None,
+    });
     app.until(is_done);
     let file = place.paths.kept_picture_file("maker", "cover");
     let picture = picture::decode(&std::fs::read(file).unwrap(), 640).unwrap();
@@ -117,7 +118,7 @@ struct Endless(Sender<()>);
 impl MediaWork for Endless {
     fn run(&self, op: MediaOp, work: &Work) -> Result<Blob, Fault> {
         if matches!(op, MediaOp::Compose(_)) {
-            self.0.send(()).unwrap();
+            let _heard = self.0.send(());
             work.await_cancel();
         }
         Ok(Blob::default())

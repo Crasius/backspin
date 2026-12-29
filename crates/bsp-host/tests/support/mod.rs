@@ -167,6 +167,7 @@ impl App {
         Some(app)
     }
 
+    #[expect(clippy::needless_pass_by_value, reason = "a test makes what it sends on the spot")]
     pub fn send(&self, message: ToHost) {
         self.client.send(&message).unwrap();
     }
@@ -177,8 +178,8 @@ impl App {
         loop {
             let notice = self.notices.recv().expect("the host is there");
             let failed = match &notice {
-                FromHost::Failed { addon, what, text, .. } => {
-                    Some(format!("{addon}, {what}: {text}"))
+                FromHost::Failed { addon, what, text, detail } => {
+                    Some(format!("{addon}, {what}: {text} ({detail})"))
                 }
                 _ => None,
             };

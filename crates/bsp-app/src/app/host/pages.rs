@@ -5,6 +5,9 @@
 //! - **The navigation is the library's head.** A Backspin without add-on pages has none. With one,
 //!   "Clips" and the pages stand as tabs after the app's mark; the search and the filter are the
 //!   Clips tab's own.
+//! - **The settings' sidebar names whose page it is**, as "Uploads" among Backspin's own pages says
+//!   nobody's: the add-on's name, and the page's after it only where an add-on has several. The page
+//!   itself has its own title.
 //! - A page whose add-on was switched off or taken out is gone ([`is_gone`]); the shell goes home.
 
 use std::rc::Rc;
@@ -63,7 +66,13 @@ pub fn tabs(host: &mut Host, place: &Place) -> Vec<Tab> {
             let slot = host.slot(&added.addon, &added.contribution.id);
             let page =
                 if *place == Place::Page { Page::Own(slot) } else { Page::OwnSettings(slot) };
-            Tab { page, title: title(added) }
+            let has_one = all.iter().filter(|other| other.addon == added.addon).count() == 1;
+            let title = match title(added) {
+                title if *place != Place::Settings || title == added.addon_name => title,
+                _ if has_one => added.addon_name.clone(),
+                title => format!("{}: {title}", added.addon_name),
+            };
+            Tab { page, title }
         })
         .collect()
 }

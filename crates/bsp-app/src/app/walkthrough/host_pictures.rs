@@ -128,11 +128,11 @@ fn the_prototype_with_its_library_and_every_add_on() {
 #[test]
 #[ignore = "needs the built host, a filled profile and BSP_SHOTS"]
 fn the_prototype_in_german() {
-    let mut state = UiState { library_rail: true, ..UiState::default() };
+    let mut left = UiState { library_rail: true, ..UiState::default() };
     for (game, page) in [("cs2", "CS2-Matches"), ("league-of-legends", "League-Matches")] {
-        state.library.clear();
-        state.library.pick(Pick::Game(GameId::new(game)));
-        let mut stage = start(&format!("german-{game}"), &state, real);
+        left.library.clear();
+        left.library.pick(Pick::Game(GameId::new(game)));
+        let mut stage = start(&format!("german-{game}"), &left, real);
         choose(&mut stage, "de");
         let is_there =
             |stage: &Stage| stage.harness.query_by_role_and_label(Role::Tab, page).is_some();
@@ -141,7 +141,7 @@ fn the_prototype_in_german() {
         shoot(&mut stage, &format!("german-{game}"));
         stage.harness.get_by_role_and_label(Role::Tab, page).click();
         stage.until_drawn("the matches", |stage| {
-            stage.harness.query_by_label_contains(" gewonnen").is_some()
+            stage.harness.query_all_by_label_contains(" % gewonnen").next().is_some()
         });
         stage.settle();
         shoot(&mut stage, &format!("german-{game}-page"));

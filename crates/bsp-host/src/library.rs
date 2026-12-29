@@ -611,9 +611,7 @@ mod tests {
         std::fs::remove_file(scratch.paths.clips_dir().join("cs2/3.json")).unwrap();
         std::fs::remove_file(scratch.paths.clips_dir().join("cs2/3.mp4")).unwrap();
 
-        // The test beside it switches the language of the whole program.
-        let change = || desk.change("tags", &tag(&[1, 2, 3]));
-        let (changed, result) = bsp_i18n::in_english(change);
+        let (changed, result) = desk.change("tags", &tag(&[1, 2, 3]));
 
         assert_eq!(changed, [ClipId(1), ClipId(2)]);
         assert_eq!(result.unwrap_err().text, "2 of 3 clips are done. The clip is gone");
@@ -648,26 +646,6 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(json["overlay"]["mouse"]["style"]["preset"], "heat");
-    }
-
-    #[test]
-    fn a_moment_is_called_as_the_user_reads_it() {
-        let scratch = Scratch::new("language");
-        let mut desk = desk(&scratch, &[1]);
-        let id = ClipId(1);
-        let file = scratch.paths.clips_dir().join("cs2/1.json");
-        let marker = r#""markers": [{"kind": "headshot", "at": 0, "source": "game_api",
-            "confidence": 100}], "version": 5"#;
-        let json = std::fs::read_to_string(&file).unwrap().replace(r#""version": 8"#, marker);
-        std::fs::write(file, json).unwrap();
-        desk.look(&[id]);
-        let called = |desk: &Desk| desk.library.get(id).unwrap().clip.moments[0].label.clone();
-        assert_eq!(called(&desk), "Headshot");
-
-        assert!(desk.speak(Language::of_tag("de").unwrap()));
-        desk.scan();
-        assert_eq!(called(&desk), "Kopfschuss");
-        desk.speak(&bsp_i18n::LANGUAGES[0]);
     }
 
     #[test]

@@ -552,7 +552,7 @@ mod tests {
         assert_eq!(loaded.note, None);
         let mut expected = Settings::default();
         expected.recording.frame_rate = 60;
-        assert_eq!(loaded.settings, expected.normalized());
+        assert_eq!(loaded.settings, expected);
     }
 
     #[test]

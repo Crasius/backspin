@@ -142,7 +142,7 @@ impl Default for Settings {
             general: GeneralSettings::default(),
             library: LibrarySettings::default(),
             overlay: OverlaySettings::default(),
-            layers: LayerSettings::default(),
+            layers: LayerSettings::at_first(),
             playback: Vec::new(),
             addons: AddonSettings::default(),
             export: ExportSettings::default(),

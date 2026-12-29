@@ -23,8 +23,8 @@ use backspin_contract::place::Place;
 use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{
-    Align, Align2, Color32, Layout, Painter as Paint, Rect, ScrollArea, Sense, Stroke,
-    StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+    Align, Align2, Color32, Layout, Painter as Paint, Rect, ScrollArea, Sense, Stroke, StrokeKind,
+    Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 use ui_settings::first::{self, Step};
 use ui_theme::text;
@@ -341,7 +341,12 @@ fn draw(paint: &Paint, ui: &Ui, stage: Rect, choice: Choice, (palette, ink): (&P
                 vec2(half * 0.64, half * 0.36),
             );
             paint.rect_filled(clip, tokens::RADIUS_SMALL, ink.gamma_multiply(0.22));
-            paint.rect_stroke(clip, tokens::RADIUS_SMALL, Stroke::new(1.5, ink), StrokeKind::Inside);
+            paint.rect_stroke(
+                clip,
+                tokens::RADIUS_SMALL,
+                Stroke::new(1.5, ink),
+                StrokeKind::Inside,
+            );
             icon(icons::PLAY, clip.center(), tokens::ICON, ink);
             let dot = pos2(middle.x - half + 5.0, y - 38.0);
             paint.circle_filled(dot, 5.0, palette.danger);

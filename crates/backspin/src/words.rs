@@ -193,6 +193,11 @@ impl Text {
     pub fn get(self) -> &'static str {
         say(self.0)
     }
+
+    /// Its words in English, whatever the user reads: for what is kept with a clip or sent on.
+    pub const fn in_english(self) -> &'static str {
+        self.0.english
+    }
 }
 
 impl PartialEq for Text {

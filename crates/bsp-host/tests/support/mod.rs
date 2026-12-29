@@ -90,6 +90,7 @@ impl Place {
             secrets: Box::new(move |_| keys.clone()),
             limits,
             seams,
+            language: &bsp_i18n::LANGUAGES[0],
             stays: true,
         })
         .unwrap()

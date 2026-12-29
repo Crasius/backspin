@@ -34,7 +34,7 @@ use bsp_model::control::{
     AnalogKeyboard, DeviceInfo, GpuInfo, MicLevel, PipelineCommand, RunningGame,
 };
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
-use bsp_model::ids::ClipId;
+use bsp_model::ids::{ClipId, RecordingId};
 use bsp_model::settings::{GpuChoice, HotkeyAction};
 use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
 use bsp_model::time::TimeSpan;
@@ -86,7 +86,14 @@ pub enum Command {
         length: Option<TimeSpan>,
     },
     ToggleReplayBuffer,
-    ToggleRecording,
+    /// Start a recording; nothing while one runs. The app sends what the user meant and never a
+    /// toggle, which would do the opposite when the recorder is a step ahead.
+    StartRecording,
+    /// End this recording, the one the status showed ([`RecorderState::Recording`]); nothing when it
+    /// is over already.
+    StopRecording {
+        id: RecordingId,
+    },
     Bookmark,
     /// `settings.json` changed; read it again and apply it.
     ReloadSettings,
@@ -168,7 +175,9 @@ impl Command {
         match self {
             Self::SaveClip { .. } => HotkeyAction::SaveClip.text(),
             Self::ToggleReplayBuffer => HotkeyAction::ToggleReplayBuffer.text(),
-            Self::ToggleRecording => HotkeyAction::ToggleRecording.text(),
+            Self::StartRecording | Self::StopRecording { .. } => {
+                HotkeyAction::ToggleRecording.text()
+            }
             Self::Bookmark => HotkeyAction::Bookmark.text(),
             Self::ReloadSettings => Self::APPLY_SETTINGS,
             Self::QueryStatus => text!("command.status"),

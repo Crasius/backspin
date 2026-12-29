@@ -370,6 +370,7 @@ fn record(harness: &mut Harness, secs: i64) -> Feeds {
         markers,
         rate_changed: Arc::default(),
         facets: Arc::default(),
+        known: Arc::default(),
         input: None,
     };
     let (recording, feeds) = RecordingRun::start(1 << 16, 1 << 16, build, drop).unwrap();

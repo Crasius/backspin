@@ -20,10 +20,12 @@ pub(crate) struct English {
     messages: BTreeMap<String, String>,
 }
 
+/// A file as it was read, with the time it was changed last.
+type Read = (Option<SystemTime>, Rc<English>);
+
 thread_local! {
     /// The file as it was read last, so that a hundred calls read it once.
-    static READ: RefCell<Option<(PathBuf, Option<SystemTime>, Rc<English>)>> =
-        const { RefCell::new(None) };
+    static READ: RefCell<Option<Read>> = const { RefCell::new(None) };
 }
 
 fn env(name: &str) -> String {
@@ -37,8 +39,8 @@ pub(crate) fn english() -> Result<Option<Rc<English>>, String> {
     let Ok(about) = std::fs::metadata(&file) else { return Ok(None) };
     let changed = about.modified().ok();
     READ.with_borrow_mut(|read| {
-        if let Some((of, at, english)) = read
-            && *of == file
+        if let Some((at, english)) = read
+            && english.file == file
             && *at == changed
         {
             return Ok(Some(Rc::clone(english)));
@@ -47,8 +49,8 @@ pub(crate) fn english() -> Result<Option<Rc<English>>, String> {
             .map_err(|error| format!("locales/en.json does not read: {error}"))?;
         let messages = backspin_words::read(&text)
             .map_err(|error| format!("locales/en.json is no JSON: {error}"))?;
-        let english = Rc::new(English { file: file.clone(), messages });
-        *read = Some((file, changed, Rc::clone(&english)));
+        let english = Rc::new(English { file, messages });
+        *read = Some((changed, Rc::clone(&english)));
         Ok(Some(english))
     })
 }
@@ -190,9 +192,10 @@ fn said(english: &English, call: &Call) -> syn::Result<TokenStream> {
         None => wrong = Some(error),
     };
     for (name, _) in call.values.iter().filter(|(own, _)| !names.contains(&*own.to_string())) {
-        let text = match names.is_empty() {
-            true => format!("`{key}` takes no values"),
-            false => format!("`{key}` takes no `{name}`; it takes {}", list(names.clone())),
+        let text = if names.is_empty() {
+            format!("`{key}` takes no values")
+        } else {
+            format!("`{key}` takes no `{name}`; it takes {}", list(names.clone()))
         };
         says(syn::Error::new(name.span(), text));
     }

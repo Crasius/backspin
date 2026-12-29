@@ -17,5 +17,9 @@
     "search": "Buscar"
   },
   "progress": "Progreso",
-  "qr": "Código QR"
+  "qr": "Código QR",
+  "refused": {
+    "large": "{name}: esta vista es demasiado grande",
+    "broken": "{name}: esta vista no se puede mostrar"
+  }
 }

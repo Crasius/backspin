@@ -101,7 +101,10 @@ fn wrong(folder: &Path) -> Result<Vec<String>> {
     let mut wrong = faults(&files, &calls, &forms, &|key| is_said_elsewhere(key, &code));
     let has_settings = backspin_words::read(english)
         .is_ok_and(|own| own.keys().any(|key| key.starts_with("settings.")));
-    if code.contains("derive(Settings") && !has_settings {
+    // Not where a comment shows how it is done.
+    let mut lines = code.lines().map(str::trim_start);
+    if lines.any(|line| line.starts_with("#[derive(") && line.contains("Settings")) && !has_settings
+    {
         wrong.push("en: the settings are said by comments in the code, in English only".to_owned());
     }
     Ok(wrong)

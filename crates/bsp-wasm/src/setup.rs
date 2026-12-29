@@ -8,7 +8,7 @@
 //! writes where it may only read, is found before anybody has the package.
 
 use backspin_contract::clip::{Clip, ClipId, Span, Time};
-use backspin_contract::message::{FromAddon, Level, ToAddon, ViewId};
+use backspin_contract::message::{FromAddon, GameRun, Level, RunId, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Question, Words};
 use backspin_contract::package::Setup;
 use backspin_contract::place::{Contribution, Place, Subject};
@@ -33,7 +33,10 @@ fn in_use(question: Question) -> Answer {
         Question::Clip(id) => Answer::Clip(Some(Box::new(clip(id, GAME)))),
         Question::Clips(_) => Answer::Clips(vec![clip(ClipId(1), GAME)]),
         Question::HasSecret(_) => Answer::HasSecret(true),
-        Question::Running => Answer::Running(Some(GAME.to_owned())),
+        Question::Running => {
+            let (id, game, game_name) = (RunId(1), GAME.to_owned(), "Counter-Strike 2".to_owned());
+            Answer::Running(vec![GameRun { id, game, game_name, ..GameRun::default() }])
+        }
         other => other.unanswered(),
     }
 }
@@ -70,7 +73,11 @@ fn asked_twice(engine: &Engine, code: &Code) -> Result<Setup> {
     if problems.is_empty() { Ok(setup) } else { Err(problems.join("\n       ")) }
 }
 
-fn said(engine: &Engine, code: &Code, pc: impl Fn(Question) -> Answer + Send + 'static) -> Result<Setup> {
+fn said(
+    engine: &Engine,
+    code: &Code,
+    pc: impl Fn(Question) -> Answer + Send + 'static,
+) -> Result<Setup> {
     let made = Instance::new(engine, code, Limits::default(), pc);
     let mut addon = made.map_err(|error| format!("it does not start: {error}"))?;
     let answers =

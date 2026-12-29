@@ -108,6 +108,7 @@ fn overlay_job(source: &Path, destination: PathBuf) -> Job {
         video: Video::AsSource,
         sound: Sound::Copy { keep: Vec::new() },
         overlay: Some(overlay()),
+        layers: None,
         adapter: None,
     }
 }
@@ -824,6 +825,7 @@ fn preset_job(
         },
         sound: Sound::Mix { bitrate: preset.sound_bitrate, gains: Vec::new() },
         overlay: preset.overlay.then_some(overlay),
+        layers: None,
         adapter: None,
     }
 }
@@ -949,6 +951,7 @@ fn a_re_encode_keeps_every_sound_track_and_cuts_the_picture_to_the_template() {
                 video: Video::Recode { codec, rate, lines: Some(1080), fps },
                 sound: Sound::Copy { keep: Vec::new() },
                 overlay: None,
+                layers: None,
                 adapter: None,
             };
             let report = match run(&job, &still(), &Control::new(), &mut |_| {}) {
@@ -988,6 +991,7 @@ fn a_re_encode_keeps_every_sound_track_and_cuts_the_picture_to_the_template() {
         },
         sound: Sound::Copy { keep: Vec::new() },
         overlay: None,
+        layers: None,
         adapter: None,
     };
     let refused = run(&job, &still(), &Control::new(), &mut |_| {});

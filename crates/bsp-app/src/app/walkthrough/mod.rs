@@ -193,6 +193,7 @@ impl World {
             pictures: clips::plain_pictures(),
             writes: Arc::new(DiskWrites),
             editor_files: Arc::new(DiskFiles { export: no_worker() }),
+            layers: crate::app::exports::layers::Layers::default(),
             delete: super::retention::delete_for_good,
             addons: super::parts::AddonParts::none(),
             host: super::host::HostParts::none(),

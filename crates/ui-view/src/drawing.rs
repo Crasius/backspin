@@ -68,6 +68,40 @@ fn color(color: Color, palette: &Palette) -> Color32 {
     }
 }
 
+/// `drawing` with every colour as `palette` has it, for where no theme is: an export.
+pub fn settled(drawing: &Drawing, palette: &Palette) -> Drawing {
+    let mut own = drawing.clone();
+    own.shapes.iter_mut().for_each(|shape| settle(shape, palette));
+    own
+}
+
+fn settle(shape: &mut Shape, palette: &Palette) {
+    let fix = |own: &mut Color| {
+        if !matches!(own, Color::Rgba(..)) {
+            let [red, green, blue, alpha] = color(*own, palette).to_srgba_unmultiplied();
+            *own = Color::Rgba(red, green, blue, alpha);
+        }
+    };
+    match shape {
+        Shape::Line { color, .. }
+        | Shape::Trail { color, .. }
+        | Shape::Polygon { fill: color, .. }
+        | Shape::Glow { color, .. }
+        | Shape::Word { color, .. }
+        | Shape::Text { color, .. }
+        | Shape::Icon { color, .. } => fix(color),
+        Shape::Rect { fill, line, .. } | Shape::Circle { fill, line, .. } => {
+            fill.iter_mut().for_each(fix);
+            line.iter_mut().for_each(|(_, color)| fix(color));
+        }
+        Shape::Ink { edge, .. } => edge.iter_mut().for_each(|(_, color)| fix(color)),
+        Shape::Cut { shapes, .. } => {
+            shapes.iter_mut().for_each(|shape| settle(shape, palette));
+        }
+        Shape::Picture { .. } => {}
+    }
+}
+
 /// The painter with the way from the drawing's points to the screen's.
 struct Hand {
     painter: Painter,

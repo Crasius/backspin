@@ -14,6 +14,8 @@
 //!   without it, so the side panel still shows the Details. It is greyed while there is nothing
 //!   to export or the export cannot start, and its tooltip says why: the layer is off, no part
 //!   is on, the track is still read, a clip is being exported, the clip is being cut or deleted.
+//!   Where add-ons draw over the clip, theirs is enough: they are burnt in too, whatever the
+//!   overlay shows.
 //! - **It says that it re-encodes** before it runs (rule `ui`, Player and editor): its tooltip,
 //!   and the line under the bar while it runs.
 //! - **What is exported** is the overlay the clip shows by itself (its own, else its game's,
@@ -160,6 +162,7 @@ impl Exports {
         &self,
         session: &Session,
         defaults: &OverlaySettings,
+        has_layers: bool,
         now: f64,
     ) -> Option<Row> {
         let overlay = session.overlay.as_ref()?;
@@ -176,6 +179,8 @@ impl Exports {
             Some(t!("overlay.save.other_busy"))
         } else if session.delete == Delete::Writing || session.cut == Cut::Writing {
             Some(t!("overlay.save.changing"))
+        } else if has_layers && !shown.on {
+            None
         } else if !shown.on {
             Some(t!("overlay.save.is_off"))
         } else if !shown.mouse.on && !shown.keys.on {
@@ -198,7 +203,10 @@ impl Exports {
 pub(in crate::stage) fn start(editor: &mut Editor, ctx: &Context) {
     let Some(session) = editor.session.as_ref() else { return };
     let now = ctx.input(|input| input.time);
-    let row = editor.exports.row(session, &editor.overlay_defaults, now);
+    let row = {
+        let has_layers = editor.layers.is_there;
+        editor.exports.row(session, &editor.overlay_defaults, has_layers, now)
+    };
     let is_free = row.is_some_and(|row| row.blocker.is_none());
     let Some(overlay) = session.overlay.as_ref().filter(|_| is_free) else { return };
     let sidecar = &session.entry.sidecar;

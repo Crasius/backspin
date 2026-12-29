@@ -24,6 +24,8 @@ bsp-capture.workspace = true
 # The export's decoder: the GPU's own, on the adapter the export encodes on.
 bsp-decode.workspace = true
 bsp-detect.workspace = true
+# The layers add-ons draw over a clip, on the frames of an export.
+bsp-draw.workspace = true
 bsp-encode.workspace = true
 bsp-events.workspace = true
 # The clip trigger policy each run decides its auto clips with.

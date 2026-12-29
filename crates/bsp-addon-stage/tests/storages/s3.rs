@@ -231,6 +231,7 @@ fn remove_after_upload_is_explained_before_it_is_set() {
     click(&mut page, "Older", None);
     let after = Age { count: 2, unit: AgeUnit::Months };
     assert_eq!(page.state().storage().rules.after, after);
+    click(&mut page, "Younger", None);
     click(&mut page, "The video on this PC", Some(Role::ComboBox));
     click(&mut page, "Remove from this PC", None);
     assert!(!page.state().storage().rules.frees_space, "nothing is set yet");

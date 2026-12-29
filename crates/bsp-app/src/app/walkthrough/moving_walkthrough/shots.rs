@@ -15,6 +15,7 @@ use ui_theme::test_support::shots;
 
 use super::hard::{MINIMUM, NORMAL, card_states, window_states};
 use super::yard::*;
+use crate::app::host::fake::FakeHost;
 use crate::app::walkthrough::{Clip, Stage, World, shots_on};
 
 const LOOKS: [(Theme, &str); 2] = [(Theme::Dark, "dark"), (Theme::Light, "light")];
@@ -50,7 +51,7 @@ fn german(name: &str, bytes: u64, free: fn(&Path) -> io::Result<ByteSize>) -> (S
     let folder = world.scratch.paths().local_dir().with_file_name("nas-clips");
     std::fs::create_dir_all(&folder).unwrap();
     yard.off.lock().unwrap().push(SHARE);
-    let (mut stage, dials) = start_with(world, &yard, &[S3, CLOUD, SHARE], |parts| {
+    let (mut stage, dials, host) = start_beside(world, &yard, &[S3, CLOUD, SHARE], |parts| {
         picks(parts, &folder);
         parts.free_space = free;
     });
@@ -59,12 +60,13 @@ fn german(name: &str, bytes: u64, free: fn(&Path) -> io::Result<ByteSize>) -> (S
     let status = Status { activity: Activity::Waiting, space, ..Status::default() };
     dials.of(CLOUD).push(FromStorage::Status(status));
     stage.settle();
-    (stage, Kept { yard, dials })
+    (stage, Kept { yard, dials, host })
 }
 
 struct Kept {
     yard: std::sync::Arc<Yard>,
     dials: std::sync::Arc<Dials>,
+    host: FakeHost,
 }
 
 #[expect(clippy::unnecessary_wraps, reason = "the seam's type")]
@@ -185,6 +187,7 @@ fn the_storage_target_shots() {
     stage.harness.state_mut().history.open(page);
     stage.settle();
     shoot(&mut stage, "progress-target");
+    kept.host.stop(CLOUD, "killed");
     kept.dials.of(CLOUD).kill();
     until_says(&mut stage, "wurde beendet");
     shoot(&mut stage, "progress-ended");

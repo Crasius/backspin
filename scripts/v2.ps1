@@ -16,7 +16,7 @@
 # recorder a game would be recorded twice, so quit that one before you play.
 #
 # The library is invented (tools/demo-library): videos a program draws and matches nobody played.
-# The first start draws it, which takes about a minute; later ones leave it alone. Which add-ons are
+# The first start draws it, which takes some minutes; later ones leave it alone. Which add-ons are
 # on is asked by the first screen of the app.
 
 [CmdletBinding()]

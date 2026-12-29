@@ -353,23 +353,10 @@ fn a_selected_clips_menu_acts_on_every_selected_clip_and_greys_the_rest() {
         assert_eq!(is_favourite, matches!(id, 1 | 3 | 4), "clip {id}");
     }
     assert_eq!(selected(&harness), [1, 3, 4], "the selection stays");
-    // Add tag: one popover for the three, the typed tag on each.
     menu_on(&mut harness, 4);
     assert!(harness.query_by_role_and_label(Role::MenuItem, "Unfavourite 3 clips").is_some());
-    harness.get_by_role_and_label(Role::MenuItem, "Add tag to 3 clips").click();
+    harness.key_press(Key::Escape);
     harness.run();
-    let field = harness.get_by_label("Add a tag to 3 clips");
-    assert!(field.is_focused(), "the field has the keyboard");
-    field.type_text("clutch");
-    harness.run();
-    harness.key_press(Key::Enter);
-    harness.run();
-    settle(&mut harness);
-    for id in 1..=6 {
-        let tags = &support::shown(harness.state(), id).sidecar.tags;
-        assert_eq!(tags.iter().any(|tag| tag == "clutch"), matches!(id, 1 | 3 | 4), "clip {id}");
-    }
-    assert!(harness.query_by_label("Add a tag to 3 clips").is_none(), "Enter closes it");
     harness.state_mut().take_edits();
     menu_on(&mut harness, 1);
     harness.get_by_role_and_label(Role::MenuItem, "Copy 3 files").click();

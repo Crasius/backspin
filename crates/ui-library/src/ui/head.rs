@@ -10,8 +10,8 @@
 //! Ctrl+F goes to the search; Escape in it clears it. The search and the filter narrow the wall
 //! (`crate::logic::filter`); with no clip at all they rest disabled.
 //!
-//! While the collections rail is closed, or the window leaves it no room, a button after the filter
-//! opens it (`super::collections`); with no room it closes the details panel for the rail. The
+//! While the add-ons' rail is closed, or the window leaves it no room, a button after the filter
+//! opens it (`super::added::rail`); with no room it closes the details panel for the rail. The
 //! filter and this button are the head's square buttons, as the gear is
 //! (`ui_widgets::controls::dropdown::HeadButton`).
 
@@ -73,11 +73,11 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>) {
     ui.advance_cursor_after_rect(used);
 }
 
-/// Opens the collections rail; without room for it beside the details panel, that closes.
+/// Opens the rail; without room for it beside the details panel, that closes.
 fn rail_button(ui: &mut Ui, page: &mut Page<'_>) {
     let tip = t!("head.show_rail");
     if HeadButton::new(icons::SIDEBAR_SIMPLE, (tip, tip)).show(ui).clicked() {
-        page.state.collections.is_closed = false;
+        page.state.added.is_rail_closed = false;
         if super::rail_is_hidden(ui, page.state) {
             super::set_details(page.state, false);
         }

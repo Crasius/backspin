@@ -259,6 +259,11 @@ impl Places {
         self.link.send(ToHost::Switch { addon: id.to_owned(), is_on });
     }
 
+    /// Whether the host has not confirmed a switch yet.
+    pub fn is_switching(&self) -> bool {
+        !self.switched.borrow().is_empty()
+    }
+
     /// Takes a permission back from an add-on, or gives it again.
     pub fn allow(&self, id: &str, permission: &Permission, is_allowed: bool) {
         self.change(id, |addon| {
@@ -394,6 +399,13 @@ impl Places {
         self.show_key(key)
     }
 
+    /// Whether a contribution is there now: one that decides it itself is asked, and is not there
+    /// until it has said so.
+    pub fn stands(&self, added: &Added) -> bool {
+        !added.contribution.asks
+            || self.show(added, About::Whether).is_some_and(|said| *said != Content::Nothing)
+    }
+
     /// What an open sheet shows.
     pub fn show_sheet(&self, addon: &str, id: &str) -> Option<Rc<Content>> {
         self.show_key((addon.to_owned(), id.to_owned(), About::None))
@@ -517,6 +529,7 @@ impl Places {
 fn kept_name((addon, contribution, about): &Key) -> Option<String> {
     let about = match about {
         About::None => String::new(),
+        About::Whether => "?".to_owned(),
         About::Game(game) | About::Library(game) => game.clone(),
         About::Clip(_)
         | About::Clips(_)
@@ -613,6 +626,25 @@ mod tests {
         places.act(&added, &About::None, 7, Value::None);
         let act = ToHost::Act { view, revision: 2, action: 7, value: Value::None };
         assert_eq!(host.said.borrow().last(), Some(&act));
+    }
+
+    #[test]
+    fn a_page_that_decides_whether_it_is_there_stands_once_it_said_so() {
+        let (host, places, added, _) = page();
+        assert!(places.stands(&added), "one that never said it would decide");
+        let mut contribution = added.contribution.clone();
+        contribution.asks = true;
+        let added = Added { contribution, ..added.as_ref().clone() };
+        assert!(!places.stands(&added));
+        let asked = host.said.borrow().last().cloned();
+        let Some(ToHost::Show { view, about, .. }) = asked else { panic!("it is asked") };
+        assert_eq!(about, About::Whether);
+        host.shows(view, 1, encode(&Content::View(Node::default())));
+        places.begin_frame();
+        assert!(places.stands(&added));
+        host.shows(view, 2, encode(&Content::Nothing));
+        places.begin_frame();
+        assert!(!places.stands(&added), "its last match was deleted");
     }
 
     #[test]

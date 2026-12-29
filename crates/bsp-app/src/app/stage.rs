@@ -360,19 +360,6 @@ impl Stage {
         }
     }
 
-    /// The open clip's collections by hand, for the Viewer's side panel.
-    pub fn set_collections(&mut self, library: &Library) {
-        let Some(id) = self.editor.clip().map(|entry| entry.id) else { return };
-        if let Some(entry) = library.entry(id) {
-            self.editor.set_organizer(
-                library.viewer_tags(),
-                library.viewer_collections(),
-                entry,
-                library.is_here(id),
-            );
-        }
-    }
-
     /// What the open clip's copies do now, for the Viewer's header (`addons::ui::copy_line`),
     /// and the app's trim of its copy, for the line over the picture (`addons::trim`).
     pub fn set_copy_lines(

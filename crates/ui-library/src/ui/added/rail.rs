@@ -55,8 +55,20 @@ pub(in crate::ui) fn has_room(full: Rect, panel: f32) -> bool {
     full.width() - panel - WIDTH >= WALL_LEAST
 }
 
+/// Ctrl+B closes and opens the rail, while there is one.
+pub(in crate::ui) fn keys(ui: &Ui, page: &mut Page<'_>) {
+    page.state.added.has_rail = has_any(page);
+    let is_free = page.state.added.has_rail && ui.is_enabled();
+    if is_free
+        && !ui_theme::keys::is_typing(ui.ctx())
+        && ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::B))
+    {
+        page.state.added.is_rail_closed = !page.state.added.is_rail_closed;
+    }
+}
+
 /// Whether an add-on puts something into the rail.
-pub(in crate::ui) fn has_any(page: &Page<'_>) -> bool {
+fn has_any(page: &Page<'_>) -> bool {
     page.places.is_some_and(|places| !places.at(&Place::Rail, None).is_empty())
 }
 

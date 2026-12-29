@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use backspin_contract::view::Tone;
 use resvg::tiny_skia::{
-    Color, FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pattern, Pixmap,
-    Rect as SkRect, Shader, SpreadMode, Stroke, Transform,
+    Color, FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pattern,
+    Pixmap, Rect as SkRect, Shader, SpreadMode, Stroke, Transform,
 };
 use resvg::usvg;
 
@@ -133,6 +133,24 @@ impl Canvas {
     pub(crate) fn finish(self) -> Image {
         let (width, height) = (self.pixels.width(), self.pixels.height());
         Image { width, height, pixels: self.pixels.take_demultiplied() }
+    }
+
+    /// Nothing, until a [`Canvas::restart`]; its points are pixels.
+    pub(crate) fn empty() -> Self {
+        let pixels = Pixmap::new(1, 1).expect("a picture of one pixel");
+        Self { pixels, scale: 1.0, icons: HashMap::new(), window: None }
+    }
+
+    /// Starts a clear picture of `size` pixels, with the icons read before.
+    pub(crate) fn restart(&mut self, size: [u32; 2]) -> Option<()> {
+        self.pixels = Pixmap::new(size[0], size[1])?;
+        Some(())
+    }
+
+    /// The picture as it is, its colours multiplied with their alpha.
+    pub(crate) fn premultiplied(&self) -> Image {
+        let (width, height) = (self.pixels.width(), self.pixels.height());
+        Image { width, height, pixels: self.pixels.data().to_vec() }
     }
 
     /// From here on only what lies in `rect` shows; gives back what showed before.

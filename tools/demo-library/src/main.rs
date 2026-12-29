@@ -107,8 +107,8 @@ fn save(paths: &AppPaths, addon: &str, name: &str, value: &Blob) -> Done {
 fn switch_on(paths: &AppPaths, programs: &Path) -> Done {
     let (mut choices, _) = Choices::load(paths, false);
     for found in packages::find(paths, programs) {
-        if found.is_ours && !choices.addons.contains_key(&found.package.id) {
-            choices.addons.entry(found.package.id).or_default().is_on = true;
+        if found.is_ours {
+            choices.addons.entry(found.package.id).or_default().is_on.get_or_insert(true);
         }
     }
     Ok(choices.save(paths)?)

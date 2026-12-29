@@ -170,6 +170,7 @@ pub fn run_library_actions(
             Action::CopyFiles(videos) => copy_files(&mut app.toasts, (now, window), &videos),
             Action::DragFiles(videos) => drag_out::run(app, (ctx, window), &videos),
             Action::OpenFolder(folder) => open_folder(&mut app.toasts, ctx, &folder),
+            Action::OpenLink(address) => open_link(&mut app.toasts, ctx, &address),
             Action::OpenSettings(SettingsSection::Hotkeys) => open_settings(app, Section::Hotkeys),
             Action::OpenSettings(SettingsSection::ClipFolder) => {
                 open_settings(app, Section::Storage);
@@ -415,16 +416,6 @@ pub fn run_editor_actions(
             EditorAction::StopCopyTrim(clip) => trim::stop(app, ctx, clip),
             EditorAction::CopyTrimAgain(clip) => trim::again(app, clip),
             EditorAction::TryUploadAgain(id) => try_upload_again(app, ctx, id),
-            EditorAction::Membership { clip, edit } => {
-                if let Err(why) = app.library.collect_clip(clip, edit) {
-                    app.toasts.warning(now, why, None);
-                }
-            }
-            EditorAction::CreateCollection { clip, path } => {
-                if let Err(why) = app.library.collect_new(clip, &path) {
-                    app.toasts.warning(now, why, None);
-                }
-            }
             EditorAction::Export { clip, range, preset, gains } => {
                 exports::entries::from_editor(app, clip, (range, gains), &preset);
             }

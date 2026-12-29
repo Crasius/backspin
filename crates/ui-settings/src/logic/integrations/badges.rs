@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn the_language_badge_names_the_hud_languages_checks_a_match_and_warns_of_another() {
-        let one = HudDef { languages: &[EN] };
+        let one = HudDef { languages: &[EN], needs: NO_HUE };
         let badge = |hud: &HudDef, code: Option<&str>| {
             needs("THE FINALS", hud, &NO_HUE, &found(code, None)).remove(0)
         };
@@ -226,15 +226,15 @@ mod tests {
         assert_eq!(&*brazil.label, "Game in PT-BR", "a name of two words by its code");
         assert!(brazil.hint.contains("Brazilian Portuguese"), "{}", brazil.hint);
         assert_eq!(&*badge(&one, Some("tlh")).label, "Game in TLH", "a language without a name");
-        let three = HudDef { languages: &[EN, DE, FR] };
+        let three = HudDef { languages: &[EN, DE, FR], needs: NO_HUE };
         assert_eq!(&*badge(&three, None).label, "EN · DE · FR");
         assert_eq!(
             &*badge(&three, None).hint,
             "Auto clips need the game in English, German or French."
         );
-        let five = HudDef { languages: &[EN, DE, FR, EN, DE] };
+        let five = HudDef { languages: &[EN, DE, FR, EN, DE], needs: NO_HUE };
         assert_eq!(&*badge(&five, None).label, "EN · DE +3");
-        let any = HudDef { languages: &[ANY_LANGUAGE] };
+        let any = HudDef { languages: &[ANY_LANGUAGE], needs: NO_HUE };
         assert_eq!(
             read(&[badge(&any, Some("de"))]),
             [("Any language", "Auto clips work in every game language.", Mark::Plain)],
@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn the_colour_badge_shows_for_a_hue_reading_profile_and_warns_of_a_colour_blind_mode() {
-        let one = HudDef { languages: &[EN] };
+        let one = HudDef { languages: &[EN], needs: NO_HUE };
         let blind = |name: &str| Some(ColourMode::ColourBlind(name.to_owned()));
         let colours = |needs: &HudNeeds, mode: Option<ColourMode>| {
             let mut all = super::needs("THE FINALS", &one, needs, &found(None, mode));

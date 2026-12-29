@@ -1,4 +1,4 @@
-//! The Viewer's Overlay section appears above Tags for clips with input data.
+//! The Viewer's Overlay section stands first in the side panel for clips with input data.
 //!
 //! ```text
 //! Overlay  Save with overlay  Reset  [switch]

@@ -3,9 +3,11 @@
 
 use std::fmt::Write as _;
 
-use backspin_contract::encode;
-use backspin_contract::message::FromAddon;
+use backspin_contract::message::{FromAddon, ViewId};
 use backspin_contract::package::Setup;
+use backspin_contract::place::{Content, Contribution, Place as Where};
+use backspin_contract::view::{Kind, Node, TextStyle};
+use backspin_contract::{Blob, encode};
 
 /// Stands in a prepared answer for the number of the view, or of the call, that was asked: the
 /// module puts that one there. An answer names it once.
@@ -104,4 +106,22 @@ fn spelled(bytes: &[u8]) -> String {
         write!(text, "\\{byte:02x}").unwrap();
         text
     })
+}
+
+/// A module that shows `size` bytes of text in every view, and at an `Act` runs `act` and shows
+/// it again.
+pub fn showing(size: usize, act: &str) -> Vec<u8> {
+    let kind = Kind::Text { text: "x".repeat(size), style: TextStyle::default() };
+    let content = Blob(encode(&Content::View(Node { kind, ..Node::default() })));
+    let shown = || {
+        let content = content.clone();
+        vec![FromAddon::Shown { view: ViewId(ASKED), revision: 1, content }]
+    };
+    Module::new(page()).on("Show", "", shown()).on("Act", act, shown()).made()
+}
+
+/// One page.
+pub fn page() -> Setup {
+    let contributions = vec![Contribution::new("page", Where::Page, "Page")];
+    Setup { contributions, ..Setup::default() }
 }

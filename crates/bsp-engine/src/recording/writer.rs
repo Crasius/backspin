@@ -52,6 +52,7 @@ use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_store::AppPaths;
 use bsp_store::library::{self, ClipEntry};
 
+use crate::clips::known::Ext;
 use crate::clips::platform;
 use crate::clips::sidecar::{self, Draft, Written};
 use crate::clips::timeline::{SessionSpecs, TrackTimeline, Tracks, sample_duration};

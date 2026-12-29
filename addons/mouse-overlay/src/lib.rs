@@ -119,8 +119,10 @@ impl Pad {
             let color = rgba(color, byte((1.0 - ring.age) * look.opacity));
             let (at, width) = (self.on(ring.at), RING_LINE * scale);
             if ring.is_right {
-                drawing.shapes.extend(dashes(at, radius).map(|points| {
-                    Shape::Line { points, width, color }
+                drawing.shapes.extend(dashes(at, radius).map(|points| Shape::Line {
+                    points,
+                    width,
+                    color,
                 }));
             } else {
                 let line = Some((width, color));

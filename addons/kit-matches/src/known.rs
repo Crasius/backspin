@@ -245,12 +245,46 @@ pub struct Kill {
     pub run: String,
 }
 
+/// How a match stood at a moment of it.
+#[data]
+#[derive(Default)]
+#[serde(default)]
+pub struct Standing {
+    pub kda: Kda,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rounds: Option<(u32, u32)>,
+    /// How long it had been running.
+    pub length: Span,
+}
+
+impl Standing {
+    pub fn of(of: &Match) -> Self {
+        Self { kda: of.kda, rounds: of.rounds, length: of.length }
+    }
+
+    /// `5/2/3 after 14 min`, `14/9/2 at 8-6`.
+    pub fn in_words(&self) -> String {
+        match (self.rounds, self.length.millis() / 60_000) {
+            (Some((won, lost)), _) => format!("{} at {won}-{lost}", self.kda),
+            (None, 0) => self.kda.to_string(),
+            (None, minutes) => format!("{} after {minutes} min", self.kda),
+        }
+    }
+}
+
 /// What a clip knows of its match. Any add-on reads it with
 /// `clip.fact_from::<InMatch>("league-of-legends")`.
+///
+/// Two times stand in it: `cut` is how the match stood when the clip was cut and never changes, a
+/// kill at 5/2/3 says 5/2/3 for good; `of` is the match as it is known now, with its result and
+/// last numbers once it is over.
 #[fact("match")]
 #[derive(Default)]
 pub struct InMatch {
     pub of: Match,
+    /// `None` where nobody saw it: the clip was cut while the add-on was off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut: Option<Standing>,
     /// The kills around this clip, also those of a run that began before it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kills: Vec<Kill>,

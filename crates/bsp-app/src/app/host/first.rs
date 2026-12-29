@@ -30,12 +30,13 @@ use ui_settings::first::{self, Step};
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, Palette, icons, motion};
-use ui_view::{NoParts, Painter};
+use ui_view::Painter;
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::layout::panel;
 use ui_widgets::{focus, glyph};
 
 use super::list::Shelf;
+use super::parts::AppParts;
 use crate::app::{App, frame};
 
 /// The question's width and a step's.
@@ -188,13 +189,13 @@ pub fn show(app: &mut App, ui: &mut Ui, rect: Rect) {
     } else if let Some(added) = steps.get(at - 1 - Step::ALL.len()) {
         let own = &added.contribution.title;
         words(&mut content, if own.is_empty() { &added.addon_name } else { own }, "");
-        let mut painter = Painter {
-            places: &app.host.places,
-            pictures: &mut app.pictures,
-            parts: &mut NoParts,
-        };
+        let mut parts = AppParts::new(&app.library, &app.pictures);
+        let mut painter =
+            Painter { places: &app.host.places, pictures: &mut app.pictures, parts: &mut parts };
         let area = ScrollArea::vertical().id_salt(salt).auto_shrink([false, true]);
         area.show(&mut content, |ui| painter.view(ui, added, &About::None));
+        let done = parts.done();
+        super::parts::run(app, ui.ctx(), done);
     } else {
         // The add-on whose step it was is off.
         end(app);
@@ -375,7 +376,8 @@ fn draw(paint: &Paint, ui: &Ui, stage: Rect, choice: Choice, (palette, ink): (&P
                 icons::STACK,
                 icons::USERS,
             ];
-            let size = vec2(((2.0 * half - 24.0) / 4.0).min(48.0), 40.0);
+            let tall = (stage.height() - 8.0 - 2.0 * tokens::SPACE_M) / 2.0;
+            let size = vec2(((2.0 * half - 24.0) / 4.0).min(48.0), tall.min(40.0));
             let step = size + Vec2::splat(8.0);
             let first = middle - vec2(1.5 * step.x, 0.5 * step.y);
             for (index, mark) in (0_u8..).zip(all) {

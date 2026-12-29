@@ -16,7 +16,6 @@ use bsp_model::clip::preview::PreviewPiece;
 use bsp_model::clip::{
     ClipKind, ClipMarker, Facet, FacetKind, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
 };
-use bsp_model::collection::CollectionId;
 use bsp_model::event::{Confidence, EventSource};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
@@ -25,9 +24,9 @@ use bsp_model::settings::{
 };
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::{Bitrate, FrameRate};
+use bsp_store::AppPaths;
 use bsp_store::library::picture::{self, Moment, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry};
-use bsp_store::{AppPaths, collections};
 use egui::accesskit::Role;
 use egui::{
     Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Rect, TouchPhase, Ui, UiBuilder, Vec2,
@@ -109,8 +108,6 @@ pub struct Clip {
     pub facets: Vec<Facet>,
     /// Its video stops early: the clip cannot play.
     pub is_cut_short: bool,
-    /// The collections it is in by hand.
-    pub collections: Vec<CollectionId>,
 }
 
 impl Clip {
@@ -128,14 +125,7 @@ impl Clip {
             tags: Vec::new(),
             facets: Vec::new(),
             is_cut_short: false,
-            collections: Vec::new(),
         }
-    }
-
-    /// In the collection `raw` by hand.
-    pub fn in_collection(mut self, raw: u128) -> Self {
-        self.collections.push(CollectionId::from_u128(raw));
-        self
     }
 
     /// The clip's session had this facet (a map, a mode, a scenario).
@@ -237,7 +227,7 @@ impl Clip {
             moved_from: Vec::new(),
             input_removed: false,
             ext: std::collections::BTreeMap::new(),
-            collections: self.collections.clone(),
+            collections: Vec::new(),
             rounds: Vec::new(),
             matches: Vec::new(),
         };
@@ -433,7 +423,6 @@ impl App {
         let mut app = Self::new(scratch, HeldWrites::open());
         let paths = scratch.paths();
         let sources = Sources {
-            collections: Arc::new(collections::DiskWrites::new(&paths)),
             paths,
             clock: Arc::new(ManualClock::new(
                 Timestamp::from_hns(0),
@@ -443,7 +432,7 @@ impl App {
             pictures: plain_pictures(),
             writes: HeldWrites::open(),
         };
-        app.library = Library::new(sources, filter).with_rail(false, Vec::new());
+        app.library = Library::new(sources, filter);
         app
     }
 
@@ -461,19 +450,10 @@ impl App {
     ) -> Self {
         let paths = scratch.paths();
         let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(NOW_MS));
-        let collections = Arc::new(collections::DiskWrites::new(&paths));
-        let sources = Sources {
-            paths,
-            clock: Arc::new(clock),
-            utc_offset_minutes: || 0,
-            pictures,
-            writes,
-            collections,
-        };
+        let sources =
+            Sources { paths, clock: Arc::new(clock), utc_offset_minutes: || 0, pictures, writes };
         Self {
-            // Closed as a kept state: the wall's walkthroughs measure the wall alone; the
-            // collections' walkthroughs open the rail (`collections`).
-            library: Library::new(sources, filter).with_rail(false, Vec::new()),
+            library: Library::new(sources, filter),
             background: None,
             wakes: Wakes::new(),
             toasts: Toasts::default(),

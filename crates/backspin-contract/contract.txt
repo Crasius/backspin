@@ -506,6 +506,7 @@ Contribution
   icon?: Option<Icon>
   game?: Option<String>
   submenu?: Option<String>
+  action?: Option<String>
   key?: Option<String>
   order?: i32
   needs_video?: bool

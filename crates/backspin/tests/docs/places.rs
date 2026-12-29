@@ -91,3 +91,29 @@ mod tips {
         }
     }
 }
+
+mod one_key {
+    use backspin::prelude::*;
+
+    #[derive(Default)]
+    struct Sender;
+
+    impl Addon for Sender {
+        fn setup(app: &mut Setup<Self>) {
+            app.clip_menu("Send", Self::send).action("send").key("Ctrl+Shift+D");
+            app.command("Send the last clip", Self::send_last).action("send");
+        }
+    }
+
+    impl Sender {
+        fn send(&self, clip: Clip) {
+            app::open_clip(clip.id);
+        }
+
+        fn send_last(&self) {
+            if let Some(clip) = clips::find().all().first() {
+                app::open_clip(clip.id);
+            }
+        }
+    }
+}

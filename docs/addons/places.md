@@ -8,11 +8,13 @@ fn setup(app: &mut Setup<Self>) {
     app.clip_menu("Send to Discord", Self::send).needs_video();
 ```
 
+What can follow such a line, `.icon(..)`, `.key(..)`, `.game(..)`, `.needs_video()` and more, stands in the [reference](reference.md#a-place-after-the-line-that-adds-it).
+
 ## The window
 
 | Line | What the user sees | Your method |
 |---|---|---|
-| `app.page("id", "Title", Self::page)` | A page with an entry in the navigation | `fn page(&self) -> View` |
+| `app.page("id", "Title", Self::page).key("Ctrl+Shift+A")` | A page with an entry in the navigation, and a key that opens it | `fn page(&self) -> View` |
 | `app.command("New collection", Self::create).key("Ctrl+N")` | An entry in the command search, and a key | `fn create(&self)` |
 | `app.status(Self::status)` | A word or an icon in the head of the window | `fn status(&self) -> View` |
 | `app.first_start("Title", Self::step)` | A step when Backspin starts for the first time | `fn step(&self) -> View` |
@@ -123,4 +125,11 @@ fn tips(&self, id: MatchId) -> View {
 
 ## Names that stay
 
-What the user moves, hides or gives a key is kept under the id of the place, your method and the game if you named one: `clip-menu-send`, `wall-key-cs2`. The words can change at any time. Before you rename the method, keep the old id: `app.clip_menu("Send", Self::post).id("clip-menu-send")`.
+What the user moves, hides or gives a key is kept under the id of the place, your method and the game if you named one: `clip-menu-send`, `wall-key-cs2`. The words can change at any time. When you rename the method, keep the old id; `backspin pack` tells you when one is gone: `app.clip_menu("Send", Self::post).id("clip-menu-send")`.
+
+Entries that do the same share one key when they say so; one of them asks for it, and the user sees one row for both in the settings:
+
+```rust
+app.clip_menu("Send", Self::send).action("send").key("Ctrl+Shift+D");
+app.command("Send the last clip", Self::send_last).action("send");
+```

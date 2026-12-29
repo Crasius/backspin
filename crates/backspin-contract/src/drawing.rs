@@ -14,10 +14,13 @@ pub enum Color {
     /// The theme's words, from strong to faint.
     #[default]
     Text,
+    /// Words that explain.
     Muted,
+    /// Words that hardly matter.
     Faint,
-    /// The theme's lines and surfaces.
+    /// The theme's lines.
     Line,
+    /// The theme's cards.
     Surface,
     /// Red, green, blue, alpha.
     Rgba(u8, u8, u8, u8),
@@ -32,23 +35,13 @@ impl From<Tone> for Color {
 /// One shape. Points are logical points from the drawing's top left.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Shape {
-    Line {
-        points: Vec<[f32; 2]>,
-        width: f32,
-        color: Color,
-    },
+    /// A line through points.
+    Line { points: Vec<[f32; 2]>, width: f32, color: Color },
     /// A line whose strength runs from its first point to its last, for a trail that fades.
-    Trail {
-        points: Vec<[f32; 2]>,
-        width: f32,
-        color: Color,
-        from: f32,
-        to: f32,
-    },
-    Polygon {
-        points: Vec<[f32; 2]>,
-        fill: Color,
-    },
+    Trail { points: Vec<[f32; 2]>, width: f32, color: Color, from: f32, to: f32 },
+    /// A filled area whose corners are the points.
+    Polygon { points: Vec<[f32; 2]>, fill: Color },
+    /// A rectangle, filled, with a line around it, or both.
     Rect {
         at: [f32; 2],
         size: [f32; 2],
@@ -56,32 +49,15 @@ pub enum Shape {
         fill: Option<Color>,
         line: Option<(f32, Color)>,
     },
-    Circle {
-        at: [f32; 2],
-        radius: f32,
-        fill: Option<Color>,
-        line: Option<(f32, Color)>,
-    },
+    /// The same as a circle.
+    Circle { at: [f32; 2], radius: f32, fill: Option<Color>, line: Option<(f32, Color)> },
     /// A smooth line whose width and colour change from point to point: ink, the trail of a mouse.
     /// The edge reaches so far beyond it on both sides and fades with it.
-    Ink {
-        points: Packed<Dot>,
-        edge: Option<(f32, Color)>,
-    },
+    Ink { points: Packed<Dot>, edge: Option<(f32, Color)> },
     /// Light around a rectangle: `color` at its edge, gone `reach` points outside it.
-    Glow {
-        at: [f32; 2],
-        size: [f32; 2],
-        round: f32,
-        reach: f32,
-        color: Color,
-    },
+    Glow { at: [f32; 2], size: [f32; 2], round: f32, reach: f32, color: Color },
     /// Shapes of which only what lies in a rectangle shows: a glass filled half way.
-    Cut {
-        at: [f32; 2],
-        size: [f32; 2],
-        shapes: Vec<Shape>,
-    },
+    Cut { at: [f32; 2], size: [f32; 2], shapes: Vec<Shape> },
     /// What stands on a key or a badge: the middle of its capitals is `center`, and it is drawn
     /// smaller when it is wider than `most`.
     Word {
@@ -95,25 +71,12 @@ pub enum Shape {
         #[serde(default, skip_serializing_if = "is_default")]
         is_bold: bool,
     },
-    Text {
-        at: [f32; 2],
-        text: String,
-        size: f32,
-        color: Color,
-        align: Anchor,
-    },
-    Icon {
-        at: [f32; 2],
-        size: f32,
-        icon: Icon,
-        color: Color,
-    },
-    Picture {
-        at: [f32; 2],
-        size: [f32; 2],
-        picture: Picture,
-        round: f32,
-    },
+    /// Words; `align` says which point of them stands at `at`.
+    Text { at: [f32; 2], text: String, size: f32, color: Color, align: Anchor },
+    /// One of the app's icons.
+    Icon { at: [f32; 2], size: f32, icon: Icon, color: Color },
+    /// A picture that fills the rectangle.
+    Picture { at: [f32; 2], size: [f32; 2], picture: Picture, round: f32 },
 }
 
 /// The letters of a [`Shape::Word`], by how they look. A PC without such letters draws the app's
@@ -228,26 +191,31 @@ pub struct Drawing {
 }
 
 impl Drawing {
+    /// An empty one of this size; the points of its shapes begin at its top left.
     pub fn new(width: f32, height: f32) -> Self {
         Self { size: [width, height], shapes: Vec::new() }
     }
 
+    /// Any [`Shape`], for what has no method here.
     #[must_use]
     pub fn shape(mut self, shape: Shape) -> Self {
         self.shapes.push(shape);
         self
     }
 
+    /// A line through these points.
     #[must_use]
     pub fn line(self, points: Vec<[f32; 2]>, width: f32, color: impl Into<Color>) -> Self {
         self.shape(Shape::Line { points, width, color: color.into() })
     }
 
+    /// A filled rectangle: its top left, its size, how round its corners are.
     #[must_use]
     pub fn rect(self, at: [f32; 2], size: [f32; 2], round: f32, fill: impl Into<Color>) -> Self {
         self.shape(Shape::Rect { at, size, round, fill: Some(fill.into()), line: None })
     }
 
+    /// A filled circle around `at`.
     #[must_use]
     pub fn circle(self, at: [f32; 2], radius: f32, fill: impl Into<Color>) -> Self {
         self.shape(Shape::Circle { at, radius, fill: Some(fill.into()), line: None })
@@ -272,6 +240,7 @@ impl Drawing {
         })
     }
 
+    /// Words whose top left is `at`.
     #[must_use]
     pub fn text(
         self,

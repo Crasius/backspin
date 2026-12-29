@@ -7,6 +7,7 @@ use crate::project::{Code, Project};
 use crate::{Result, complain, say};
 
 const TARGET: &str = "wasm32-wasip1";
+const NO_BUILD: &str = "it does not build; it says above where";
 
 /// The stack is memory an add-on holds from its start, a megabyte by default for each one that
 /// runs. An eighth is far more than any of ours uses; one that overflows it stops with a trap.
@@ -53,7 +54,7 @@ pub(crate) fn modules(projects: &[&Project], speed: Speed) -> Result {
         return Ok(());
     }
     Err(if has_target() {
-        "it does not build; the compiler says above where".to_owned()
+        NO_BUILD.to_owned()
     } else {
         format!("add-ons are built for {TARGET}; get it once: rustup target add {TARGET}")
     })
@@ -87,29 +88,43 @@ pub(crate) fn test(projects: &[Project]) -> Result {
         if faults.is_empty() {
             say("Nothing to test: it has no code.");
         }
-        return verdict(true, faults.len());
+        return match faults.len() {
+            0 => Ok(()),
+            _ => Err("there is no package before the above is right".to_owned()),
+        };
     };
-    let mut cargo = cargo(first, "test");
-    for own in projects.iter().filter(|own| own.code.is_some()) {
-        cargo.args(["-p", &own.package.id]);
+    let names = projects.iter().filter(|own| own.code.is_some()).map(|own| &*own.package.id);
+    run_tests(first, &names.collect::<Vec<_>>(), None)?;
+    match faults.len() {
+        0 => Ok(()),
+        _ => Err("there is no package before the above is right".to_owned()),
     }
-    verdict(succeeds(&mut cargo)?, faults.len())
 }
 
-fn verdict(is_green: bool, faults: usize) -> Result {
-    match (is_green, faults) {
-        (false, _) => Err("a test failed; it says above which".to_owned()),
-        (true, 0) => Ok(()),
-        (true, _) => Err("there is no package before the above is right".to_owned()),
+/// Builds the tests of `names`, then runs them: a line that does not compile is no failed test.
+fn run_tests(code: &Code, names: &[&str], shots: Option<&Path>) -> Result {
+    let test = || {
+        let mut cargo = cargo(code, "test");
+        cargo.args(names.iter().flat_map(|name| ["-p", name]));
+        cargo
+    };
+    if !succeeds(test().arg("--no-run"))? {
+        return Err(NO_BUILD.to_owned());
     }
+    let mut cargo = test();
+    if let Some(folder) = shots {
+        cargo.env(backspin::test::SHOTS, folder);
+    }
+    if succeeds(&mut cargo)? {
+        return Ok(());
+    }
+    Err("a test failed; it says above which".to_owned())
 }
 
 /// Runs the tests of `own`, which leave the views they show in `folder`.
 pub(crate) fn test_with_shots(own: &Project, folder: &Path) -> Result {
     let Some(code) = &own.code else { return Ok(()) };
-    let mut cargo = cargo(code, "test");
-    cargo.args(["-p", &own.package.id]).env(backspin::test::SHOTS, folder);
-    verdict(succeeds(&mut cargo)?, 0)
+    run_tests(code, &[&own.package.id], Some(folder))
 }
 
 /// `cargo <verb>` in the workspace of `code`, where its settings hold.

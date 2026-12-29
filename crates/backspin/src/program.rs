@@ -57,6 +57,11 @@ impl<T: Addon> Program for Runs<T> {
         Rc::clone(&self.this) as Rc<dyn Any>
     }
 
+    fn method(&self, contribution: &str) -> Option<String> {
+        let added = self.setup.added.iter().find(|added| added.contribution.id == contribution)?;
+        Some(added.method.clone())
+    }
+
     fn draw(&self, contribution: &str) -> Option<Draw> {
         let added = self.setup.added.iter().find(|added| added.contribution.id == contribution)?;
         let (this, drawn) = (Rc::clone(&self.this), Rc::clone(added.drawn.as_ref()?));

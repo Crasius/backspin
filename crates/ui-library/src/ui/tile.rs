@@ -582,7 +582,7 @@ fn keys(ui: &Ui, tile: &Tile<'_>, response: &Response, has_keyboard: bool) -> Op
         return None;
     }
     let facts = facts(tile);
-    if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::C)) {
+    if ui.input_mut(|input| keys::consume_exact(input, Modifiers::COMMAND, Key::C)) {
         return menu::allows(&facts, Ask::CopyFile).then_some(Ask::CopyFile);
     }
     // X: the menu with Export's presets open, where Export does not rest.

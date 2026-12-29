@@ -30,12 +30,12 @@ Backspin speaks English, German and Spanish, and an add-on brings its own words 
 
 - A key or a value that `en.json` does not have is a compile error at its line, with the one you may have meant.
 - A user who switches the language sees it at once, on every open view.
-- What a translation lacks is said in English, and `backspin test` names it. An add-on in one language is a whole add-on.
+- What a translation lacks is said in English. `backspin test` names the file and the key, and fails until it is there. An add-on in one language is a whole add-on: a file that is not there lacks nothing.
 - To be sure of yours, name the languages in the `Cargo.toml` of the workspace: with `languages = ["de", "es"]` under `[workspace.metadata.backspin]`, `backspin pack` refuses an add-on that lacks a word in one of them. Backspin's own are packed that way.
 
 ## A message
 
-It is the ICU format most translation tools know: `{place}` for a value, `{count, plural, one {# clip} other {# clips}}` for an amount, and a few more; [localization.md](../localization.md#the-files) has the table. Write whole sentences; one put together from parts cannot be translated.
+It is the ICU format most translation tools know: `{place}` for a value, `{count, plural, one {# clip} other {# clips}}` for an amount, and a few more. Spanish has a third form for amounts, for a million and its like: `{count, plural, one {# clip} many {# de clips} other {# clips}}`. The rest: [localization.md](../localization.md#the-files) has the table. Write whole sentences; one put together from parts cannot be translated.
 
 Numbers in a message follow the language with `{size, number}`. Days and times come from `time`, which writes them as the user does.
 

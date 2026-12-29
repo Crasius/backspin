@@ -20,13 +20,15 @@ A session's values are the game's own words: `clip.session("map")` is `de_dust2`
 
 ## Facts
 
-A fact is a type both sides know. Name its package in your `Cargo.toml` and ask with the id of the game:
+A fact is a type both sides know. Name its package under `[dependencies]` in your `Cargo.toml`, `kit-runs.workspace = true` in this repository, and ask with the id of the game:
 
 | Fact | Package | What is in it | How you read it |
 |---|---|---|---|
-| `Run` | `kit-runs` | `series`, `scenario`, `score` | `clip.fact_from::<Run>("kovaaks")` |
+| `Run` | `kit-runs` | `series: String`, `scenario: String`, `score: f64`; higher is better | `clip.fact_from::<Run>("kovaaks")` |
 | `InMatch` | `kit-matches` | `of`, the match with its result and numbers; `cut`, how it stood when the clip was cut; `kills` | `clip.fact_from::<InMatch>("cs2")` |
 
 Read the score from `Run`, not from the title: the title is rounded, and the user can rename the clip. Two scores compare only when their `series` are equal; `scenario` is the name the user reads. A clip that shows several runs carries the one it shows the longest part of.
 
 A clip without the fact is normal: it was cut outside a match, or while the game's add-on was off.
+
+In an add-on that brings a game of its own, new code is in at once after a reload; the rules of the game, what the recorder looks for, only when the recorder starts anew.

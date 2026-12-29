@@ -104,10 +104,9 @@ pub(crate) fn try_places(
     for (own, view) in setup.contributions.iter().zip(1..) {
         let Some(subject) = subject_for(own) else { continue };
         let show = ToAddon::Show { view: ViewId(view), contribution: own.id.clone(), subject };
-        let name = format!("`{}`", own.id);
-        // What the SDK says of a view that does more than read names it already.
+        // What the SDK says of a view that does more than read begins with its method.
         let refused = |text: String| {
-            Unusable(if text.starts_with(&name) { text } else { format!("{name}: {text}") })
+            Unusable(if text.starts_with('`') { text } else { format!("`{}`: {text}", own.id) })
         };
         let answers = addon.handle(&show).map_err(|trap| refused(format!("it stopped: {trap}")))?;
         for answer in answers {

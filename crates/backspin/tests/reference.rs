@@ -11,8 +11,13 @@ use syn::{Attribute, FnArg, Item, ItemImpl, Signature, TraitItem, Type, Visibili
 
 /// What a beginner meets, in the order they meet it: the heading, the type, and the traits whose
 /// methods it has besides its own.
-const TYPES: [(&str, &str, &[&str]); 19] = [
+const TYPES: [(&str, &str, &[&str]); 24] = [
     ("A place, after the line that adds it", "More", &[]),
+    ("A page, after `app.page(..)`", "AddedPage", &[]),
+    ("What follows a widget", "View", &[]),
+    ("A drawing: `drawing(..)`", "Drawing", &[]),
+    ("A colour in it", "Color", &[]),
+    ("A shape in it: `.shape(..)`", "Shape", &[]),
     ("A clip", "Clip", &["ClipExt"]),
     ("Finding clips: `clips::find()`", "Find", &[]),
     ("A point in time", "Time", &["TimeExt"]),
@@ -34,7 +39,8 @@ const TYPES: [(&str, &str, &[&str]); 19] = [
 ];
 
 /// The modules whose functions an add-on calls; what each is for.
-const MODULES: [(&str, &str); 9] = [
+const MODULES: [(&str, &str); 10] = [
+    ("view", "Widgets"),
     ("app", "The app and the PC"),
     ("clips", "Clips"),
     ("recorder", "The recorder"),
@@ -50,8 +56,7 @@ const HEAD: &str = "\
 # Reference
 
 What you can call and the types you meet first, written from the code by a test. The editor shows \
-the same words, and more: every place is a method of `Setup` (type `app.`), every widget a \
-function of the prelude.
+the same words. Every place is a method of `Setup`: [places.md](places.md), or type `app.`.
 
 Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 ";
@@ -121,7 +126,9 @@ fn functions(root: &Path, module: &str) -> Vec<(String, String)> {
     let rows = items.iter().filter_map(|item| match item {
         Item::Fn(own) if is_open(&own.vis) && !is_hidden(&own.attrs) => {
             // The prelude has these by their own names.
-            let code = called(&own.sig, module).replace("settings::", "");
+            let code = called(&own.sig, module);
+            let code = code.replace("settings::", "").replace("view::clips(", "clip_grid(");
+            let code = code.replace("view::", "");
             Some((code, first(&own.attrs)))
         }
         _ => None,
@@ -147,10 +154,15 @@ fn described(items: &[Item], name: &str, traits: &[&str]) -> (String, Vec<(Strin
                 about = whole(&own.attrs);
                 let variants = own.variants.iter().filter(|variant| variant.ident != "Newer");
                 rows.extend(variants.map(|variant| {
-                    let inside: Vec<_> =
-                        variant.fields.iter().map(|field| plain(&field.ty)).collect();
+                    let is_named = matches!(variant.fields, syn::Fields::Named(_));
+                    let field = |field: &syn::Field| match &field.ident {
+                        Some(name) => format!("{name}: {}", plain(&field.ty)),
+                        None => plain(&field.ty),
+                    };
+                    let inside: Vec<_> = variant.fields.iter().map(field).collect();
                     let inside = match inside.join(", ") {
                         none if none.is_empty() => none,
+                        inside if is_named => format!(" {{ {inside} }}"),
                         inside => format!("({inside})"),
                     };
                     (format!("{name}::{}{inside}", variant.ident), first(&variant.attrs))

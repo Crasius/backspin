@@ -15,6 +15,21 @@ struct Prefs {
     webhook: Secret,
 }
 
+#[derive(Settings)]
+struct Film {
+    /// Order
+    order: Order,
+}
+
+#[derive(Choices, Clone, Copy, Default)]
+enum Order {
+    /// The best last
+    #[default]
+    Best,
+    /// As they happened
+    Time,
+}
+
 #[fact]
 struct Sent {
     at: Time,

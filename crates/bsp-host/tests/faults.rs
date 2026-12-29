@@ -122,7 +122,7 @@ fn a_package_is_not_made_when_one_of_its_views_stops_or_writes() {
     assert!(stops.contains("`page`: it stopped"), "{stops}");
     let line = FromAddon::Log { level: Level::Error, text: "a view only reads".to_owned() };
     assert_eq!(made("", vec![line]), Err("`page`: a view only reads".to_owned()));
-    let named = "`page` changed a `Saved` while it was being drawn.".to_owned();
+    let named = "`Glow::page` changed a `Saved` while it was being drawn.".to_owned();
     let line = FromAddon::Log { level: Level::Error, text: named.clone() };
-    assert_eq!(made("", vec![line]), Err(named), "the place is named once");
+    assert_eq!(made("", vec![line]), Err(named), "the method names the place");
 }

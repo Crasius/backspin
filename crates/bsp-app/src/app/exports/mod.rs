@@ -185,6 +185,12 @@ impl Exports {
         self.gatherer.wait_for_drawing();
     }
 
+    /// The clips whose layers were asked for so far.
+    #[cfg(test)]
+    pub(super) const fn layers_taken(&self) -> usize {
+        self.gatherer.taken
+    }
+
     /// How a thread asks for the layers of add-ons.
     #[cfg(test)]
     pub(super) fn layers(&self) -> layers::Layers {

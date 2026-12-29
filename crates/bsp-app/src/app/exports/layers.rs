@@ -210,6 +210,9 @@ pub(super) struct Gatherer {
     pub layers: Layers,
     runs: Vec<Run>,
     for_host: Vec<ForHost>,
+    /// The clips taken from the exports' threads so far.
+    #[cfg(test)]
+    pub taken: usize,
 }
 
 /// A file the host there is asked for (module doc). Dropped, it is cancelled, and what its thread
@@ -230,7 +233,13 @@ impl Drop for ForHost {
 
 impl Gatherer {
     pub fn new(layers: Layers) -> Self {
-        Self { layers, runs: Vec::new(), for_host: Vec::new() }
+        Self {
+            layers,
+            runs: Vec::new(),
+            for_host: Vec::new(),
+            #[cfg(test)]
+            taken: 0,
+        }
     }
 
     /// The host waits no longer for the answer to `ask`.
@@ -322,6 +331,10 @@ pub(super) fn follow(app: &mut App, ctx: &Context) {
         let shared = Arc::clone(&app.exports.gatherer.layers.0);
         let wanted =
             std::mem::take(&mut *shared.wanted.lock().unwrap_or_else(PoisonError::into_inner));
+        #[cfg(test)]
+        {
+            app.exports.gatherer.taken += wanted.len();
+        }
         for wanted in wanted {
             let to = wanted.to.clone();
             match begin(app, wanted) {

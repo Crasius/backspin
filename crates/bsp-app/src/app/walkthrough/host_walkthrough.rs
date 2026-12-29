@@ -1052,7 +1052,7 @@ fn a_drawing_for_a_lost_host_never_answers_the_next_one() {
     stage.harness.state().host.places.switch(&id, false);
     stage.settle();
     host.say(draw(old, "none.bin"));
-    stage.harness.step();
+    stage.run_just_until(|stage| stage.harness.state().exports.layers_taken() == 1);
     stage.harness.state_mut().exports.wait_for_drawing();
     next_host_gets_its_own(&mut stage, "first.bin");
 

@@ -151,12 +151,12 @@ impl Drawn {
         let Scene { source, layer, look, board, surface, scale } = scene;
         let per_point = ui.ctx().pixels_per_point();
         let [width, height, pixel] =
-            [rect.width(), rect.height(), scale].map(|points| points * per_point);
+            [rect.width(), rect.height(), scale].map(|points| rounded(points * per_point));
         let size = [width, height, pixel].map(f32::to_bits);
         let is_still = !motion::is_on(ui.ctx());
         let is_same = self.asks.as_ref().is_some_and(|(asks, _)| {
             (asks.clip, asks.size, asks.is_still) == (source.clip, size, is_still)
-                && asks.look == *look
+                && is_drawn_alike(&asks.look, look)
         });
         if !is_same {
             let drawn = asked(
@@ -266,6 +266,17 @@ impl Drawn {
 /// What the add-on of `layer` is told to draw in `look`, with the pieces that show and what
 /// `board` says they read: where, how large in pixels, a pixel of the look in them, and whether it
 /// stands still.
+/// `pixels` to a 64th: the same box measures a hair more or less at another place.
+fn rounded(pixels: f32) -> f32 {
+    (pixels * 64.0).round() / 64.0
+}
+
+/// Whether an add-on draws the same for both looks: a layer that only moved is asked for no more.
+fn is_drawn_alike(own: &LayerLook, look: &LayerLook) -> bool {
+    (&own.style, &own.set, &own.pieces, &own.places)
+        == (&look.style, &look.set, &look.pieces, &look.places)
+}
+
 fn asked(
     (layer, look, board): (&LayerOf, &LayerLook, Option<&Board>),
     (user, layout): (&Shows, &Layout),

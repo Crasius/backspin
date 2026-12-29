@@ -167,6 +167,10 @@ fn depth_in(own: (&Drawing, Rect), room: Rect) -> f32 {
             continue;
         }
         let Shape::Rect { at, size, .. } = plate else { continue };
+        // A sign on the cap, such as the bar of Space, is no plate.
+        if size[1] / own.0.size[1] * own.1.height() < room.height() / 2.0 {
+            continue;
+        }
         return top.map_or(1.0, |top| (at[1] + size[1] - top) / size[1]);
     }
     0.0

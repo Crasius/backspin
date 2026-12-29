@@ -73,7 +73,8 @@ mod tests {
         let reel = Reel { size: [160.0, 90.0], rate: [50, 1], layers: 1 };
         let mut writer = Writer::new(File::create(&file).unwrap(), &reel).unwrap();
         let frames = vec![Drawing::new(160.0, 90.0), white.clone(), white];
-        writer.add(&Stretch { layer: 0, stands: Stands::default(), first: 0, frames }).unwrap();
+        let stands = Stands { middle: [0.5, 0.5], size: [160.0, 90.0] };
+        writer.add(&Stretch { layer: 0, stands, first: 0, frames }).unwrap();
         writer.finish().unwrap();
 
         let mut layers = Layers::open(&file).unwrap();

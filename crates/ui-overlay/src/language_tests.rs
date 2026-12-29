@@ -22,7 +22,7 @@ fn kept_words_follow_a_switch_and_come_back() {
         let (clip, moment) = (ClipId::SAMPLE, Demo::moment(0.0, true));
         let source = Source { clip, input: &input, moment, places: &desk.places };
         let board = texts.board(layer, source).expect("a layer of pieces");
-        let shown = board.shown_text(support::board(), 7).to_owned();
+        let shown = board.shown_text(layer.pieces().expect("its keys"), 7).to_owned();
         let value = memo.of(15, |tenths: u32| decimal(f64::from(tenths) / 10.0, 1)).to_owned();
         let mouse = layers.get(support::mouse()).expect("the mouse's layer");
         (shown, value, mouse.title().to_owned())

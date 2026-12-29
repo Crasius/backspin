@@ -16,6 +16,7 @@ use backspin_contract::{Blob, decode, encode};
 use bsp_model::clip::InputOverlay;
 use bsp_model::settings::OverlaySettings;
 use bsp_model::time::TimeSpan;
+use bsp_store::library::ClipEntry;
 use egui::accesskit::Role;
 use egui::{Key, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -24,7 +25,7 @@ use ui_theme::test_support::shots;
 use ui_view::{Kept, Link, Places};
 
 use crate::fixture::{BOARD_KINDS, BOARD_MOMENTS};
-use crate::overlay::{click, drag};
+use crate::overlay::{click, drag, written};
 use crate::rig::Rig;
 use crate::shots::board;
 
@@ -466,15 +467,20 @@ fn the_user_moves_a_layer_and_the_add_on_paints_nothing_again() {
     assert!((after.center() - before.center() - way).length() < 12.0, "{after:?}");
     assert!((after.size() - before.size()).length() < 1.0, "moved, not sized");
     assert_eq!(stretches(&host).len(), asked, "the add-on heard nothing of it");
-    let kept = rig.last_update().and_then(|clip| clip.sidecar.overlay).expect("the clip's own");
-    assert_eq!(kept.layers.keys().collect::<Vec<_>>(), ["matches/score"]);
+    written(&mut rig);
+    let clip = rig.shell().editor().clip().expect("the clip as its file holds it");
+    let is_kept = |clip: &ClipEntry| {
+        let own = clip.sidecar.overlay.as_ref();
+        own.is_some_and(|own| own.layers.contains_key("matches/score"))
+    };
+    assert!(is_kept(clip), "the clip's own look");
 
     // The add-on is switched off: its layer is gone, the place stays for the next time.
     host.say(Vec::new());
     rig.harness.run_steps(2);
     assert_eq!(score_rect(&rig), None);
-    let clip = bsp_store::library::read_entry(rig.clip_path());
-    assert!(clip.is_ok());
+    let clip = rig.shell().editor().clip().expect("the clip as its file holds it");
+    assert!(is_kept(clip));
 }
 
 /// A part of the clip's details: a heading, a field that opens its list, and a tool for the head.

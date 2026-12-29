@@ -6,6 +6,8 @@
 //!   questions to the user close. When a view of it is open it starts again at once, since the
 //!   view is a need; three ends by itself within [`FAULTS_IN`] pause it until the user switches it
 //!   on again.
+//! - **How it stands is told before it starts**, so the app hears of a stop and of a switch before
+//!   it sees what the new start shows ([`Core::start`]).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,15 +56,19 @@ impl Core {
     /// Its mail, once it runs; `None` for one that is off, paused, or has no code.
     pub(super) fn start(&mut self, id: &str) -> Option<Arc<Mail>> {
         let is_on = self.is_on(id);
-        let own = self.addons.get_mut(id)?;
+        let own = self.addons.get(id)?;
         if let Some(up) = &own.up {
             return Some(Arc::clone(&up.mail));
         }
         if !is_on || !own.package.has_code || matches!(own.condition, Condition::Paused(_)) {
             return None;
         }
+        // Before it runs: what it shows goes straight to the window, and once it is up nobody hears
+        // any more why the last one ended.
+        self.tell();
         self.number += 1;
         let run = self.number;
+        let own = self.addons.get_mut(id)?;
         let mail = Arc::new(Mail::default());
         let (life, has_clips) = (Arc::<Life>::default(), Arc::<AtomicBool>::default());
         let storage = Arc::clone(&own.package);
@@ -196,3 +202,7 @@ impl Core {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "starts_tests.rs"]
+mod tests;

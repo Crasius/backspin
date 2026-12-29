@@ -449,11 +449,12 @@ impl Core {
         self.settle(id);
     }
 
-    /// The window that was asked is gone: the next one is asked again.
+    /// The window that was asked is gone: another one is asked, or the next that comes.
     pub(super) fn unasked(&mut self, id: &str) {
         if let Some(kept) = self.storages.get_mut(id) {
             kept.asked = None;
         }
+        self.settle(id);
     }
 
     /// A window is there: it is asked what waited for one.

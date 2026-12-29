@@ -441,7 +441,8 @@ impl<T: 'static> Setup<T> {
 
     /// Listens to an event; its type says to which: `fn saved(&self, ClipSaved(clip): ClipSaved)`.
     pub fn on<E: Event, M>(&mut self, action: impl Action<T, E, M>) {
-        if !self.says.listens.iter().any(|own| own == E::TOPIC) {
+        let is_told_here = E::TOPIC.starts_with(crate::event::OWN);
+        if !is_told_here && !self.says.listens.iter().any(|own| own == E::TOPIC) {
             self.says.listens.push(E::TOPIC.to_owned());
         }
         let heard: Heard<T> = Rc::new(move |this, data| {

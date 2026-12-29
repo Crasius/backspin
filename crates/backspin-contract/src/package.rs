@@ -82,8 +82,8 @@ pub enum Permission {
     Internet(String),
     /// Send a clip's video or picture to the hosts it may reach.
     SendClips,
-    /// Read a folder: `steam:730/game/csgo` for a game's install, `appdata:Name` for a
-    /// program's data. Never written.
+    /// Read a folder: `steam:730/game/csgo` for a game's install, `riot:league_of_legends` for
+    /// one of Riot's by its product name, `appdata:Name` for a program's data. Never written.
     Files(String),
     /// Offer a clip to other devices at home.
     HomeNetwork,

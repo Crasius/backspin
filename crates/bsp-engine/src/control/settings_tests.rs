@@ -410,7 +410,7 @@ fn a_version_2_file_without_games_gives_its_global_rule_to_the_games_that_follow
     let auto = &settings.auto_clips;
     let entries: Vec<&str> = auto.games.keys().map(GameId::as_str).collect();
     assert_eq!(entries, VERSION_2_GAMES, "an entry per game that followed the global level");
-    for game in bsp_games::GAMES {
+    for game in bsp_games::games() {
         let mut before = RuleTable::shipped(game.events);
         let followed = VERSION_2_GAMES.contains(&game.id);
         if let Some(kill) = before.target_mut("kill").filter(|_| followed) {

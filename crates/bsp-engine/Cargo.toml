@@ -11,6 +11,10 @@ publish = false
 workspace = true
 
 [dependencies]
+# What the add-on host says to a recorder, and hears of it.
+backspin-contract.workspace = true
+# The facts of add-ons in a sidecar.
+base64.workspace = true
 bsp-audio.workspace = true
 bsp-capture.workspace = true
 # The export's decoder: the GPU's own, on the adapter the export encodes on.
@@ -47,6 +51,7 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 # The session memory measurement waits on the audio queue's pushes (`e2e_memory_tests`).
 bsp-audio = { workspace = true, features = ["test-support"] }

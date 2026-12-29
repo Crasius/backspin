@@ -33,5 +33,7 @@ fn nobody(question: Question) -> Answer {
         Question::HasSecret(_) => Answer::HasSecret(false),
         Question::Running => Answer::Running(None),
         Question::Words => Answer::Words(None),
+        Question::AboutInput(_) => Answer::AboutInput(None),
+        Question::Input { .. } => Answer::Input(None),
     }
 }

@@ -14,7 +14,7 @@ workspace = true
 bsp-model.workspace = true
 bsp-detect.workspace = true
 # The games' shipped HUD profiles, by game id and language.
-bsp-games.workspace = true
+bsp-games = { workspace = true, features = ["from-crates"] }
 serde.workspace = true
 serde_json.workspace = true
 image.workspace = true

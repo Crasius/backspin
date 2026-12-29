@@ -133,6 +133,9 @@ impl Run {
                 Answer::Running(running.clone())
             }
             Question::Words => Answer::Words(self.words()),
+            // Lane host answers these from the clip's companion file.
+            Question::AboutInput(_) => Answer::AboutInput(None),
+            Question::Input { .. } => Answer::Input(None),
         }
     }
 

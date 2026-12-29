@@ -12,6 +12,7 @@ use bsp_model::game::{Detection, Discovery, GameProfile, GameStore};
 use bsp_model::time::{ManualClock, WallTime};
 
 use super::*;
+use crate::test_kinds::no_host;
 
 const AIM_EXE: &str = "FPSAimTrainer-Win64-Shipping.exe";
 const WALL_MS: i64 = 1_762_500_000_000;
@@ -42,7 +43,8 @@ impl Harness {
         });
         let shared = Arc::new(Shared::new());
         let clock_handle = SharedClock::new(Arc::new(clock.clone()));
-        let mut control = Control::new(paths, clock_handle, sink, shared, sender, disk);
+        let mut control =
+            Control::new(paths, clock_handle, sink, shared, sender, (disk, no_host()));
         let mut settings = Settings::default();
         settings.recording.buffer_with_game = false;
         super::settings::set_sent(&mut control, settings);

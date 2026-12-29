@@ -69,7 +69,7 @@ windows = { workspace = true, features = [
 # Its own kept-session test (tests/session_restarts.rs) waits on the parked callback.
 bsp-capture = { workspace = true, features = ["test-support"] }
 # The app's catalog of games, which the tests choose windows against.
-bsp-games.workspace = true
+bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-testkit.workspace = true
 # The walkthrough's own window and swap chain (src/platform/walkthrough_tests.rs).
 windows = { workspace = true, features = ["Win32_System_LibraryLoader"] }

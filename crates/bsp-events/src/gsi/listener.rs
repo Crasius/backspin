@@ -9,8 +9,8 @@
 //!   at most 8 KiB, body at most 1 MiB) and the body with `super::payload::read`: a payload whose
 //!   `auth.token` is not ours is answered 401 and dropped, one of a game it does not serve (the
 //!   push games the engine hands it, `bsp_integration::Game::gsi`) or not of its game's shape
-//!   400. The sink runs on the listener thread before the 200 goes out, so it
-//!   must be quick (hand the payload to a bounded queue).
+//!   400. The sink runs on the listener thread before the answer goes out and says whether the
+//!   body had that shape: it asks the game's code, which holds up nothing but this thread.
 //! - Two games at once (CS2 and Dota 2 both running) take turns: each posts within its timeout
 //!   (5 s in our config) and the other's new connection replaces a silent one (below), so neither
 //!   holds the listener; a payload that waits the turn arrives late by the other's request.
@@ -35,7 +35,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use bsp_i18n::t;
-use bsp_integration::{Game, GsiPayload};
+use bsp_integration::Game;
 
 use crate::gsi::http::{self, HeadError, Method, Persistence, RequestHead, Status};
 use crate::gsi::payload::{self, Body};
@@ -110,13 +110,13 @@ pub struct GsiListener {
 }
 
 impl GsiListener {
-    /// Listens on `127.0.0.1:port` (0 picks a free port, for tests) and hands every payload of
-    /// one of `games` with our `token` to `sink`.
+    /// Listens on `127.0.0.1:port` (0 picks a free port, for tests) and hands every body of one
+    /// of `games` with our `token` to `sink`, which says whether it is a payload of that game.
     pub fn start(
         port: u16,
         token: &str,
         games: Vec<&'static Game>,
-        sink: impl FnMut(GsiPayload) + Send + 'static,
+        sink: impl FnMut(&'static Game, &str) -> bool + Send + 'static,
     ) -> Result<Self, GsiError> {
         let listener =
             TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|source| {
@@ -184,7 +184,11 @@ impl Drop for GsiListener {
     }
 }
 
-fn accept_loop(listener: &TcpListener, shared: &Shared, mut sink: impl FnMut(GsiPayload)) {
+fn accept_loop(
+    listener: &TcpListener,
+    shared: &Shared,
+    mut sink: impl FnMut(&'static Game, &str) -> bool,
+) {
     let mut buf = Vec::with_capacity(16 * 1024);
     let mut failures = 0;
     for incoming in listener.incoming() {
@@ -215,7 +219,7 @@ struct Connection<'a> {
 impl Connection<'_> {
     /// Serves requests until the connection closes, fails, idles, gives way to a new client or
     /// the listener stops.
-    fn serve(&mut self, buf: &mut Vec<u8>, sink: &mut impl FnMut(GsiPayload)) {
+    fn serve(&mut self, buf: &mut Vec<u8>, sink: &mut impl FnMut(&'static Game, &str) -> bool) {
         if self.stream.set_write_timeout(Some(WRITE_TIMEOUT)).is_err() {
             return;
         }
@@ -231,7 +235,7 @@ impl Connection<'_> {
     fn serve_request(
         &mut self,
         buf: &mut Vec<u8>,
-        sink: &mut impl FnMut(GsiPayload),
+        sink: &mut impl FnMut(&'static Game, &str) -> bool,
     ) -> Persistence {
         let shared = self.shared;
         let counters = &shared.counters;
@@ -262,9 +266,8 @@ impl Connection<'_> {
             .get(head.len..total)
             .map(|body| payload::read(body, &shared.token, &shared.games))
         {
-            Some(Body::Payload(payload)) => {
+            Some(Body::Of(game, body)) if sink(game, body) => {
                 Counters::bump(&counters.payloads);
-                sink(payload);
                 Status::Ok
             }
             Some(Body::WrongToken) => {
@@ -275,7 +278,7 @@ impl Connection<'_> {
                 Counters::bump(&counters.unknown_game);
                 Status::BadRequest
             }
-            Some(Body::Malformed) | None => {
+            Some(Body::Of(..) | Body::Malformed) | None => {
                 Counters::bump(&counters.malformed);
                 Status::BadRequest
             }

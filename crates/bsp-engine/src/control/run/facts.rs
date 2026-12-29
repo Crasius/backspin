@@ -228,7 +228,7 @@ mod tests {
         facts.next_round = Some(at(100));
         facts.match_ended(at(90));
         assert_eq!((facts.ended, facts.next_round), (Some(at(90)), None));
-        facts.report = Some(LogQuery::new(1_u8));
+        facts.report = Some(LogQuery::new(&1_u8));
         facts.left();
         assert!(facts.report.is_some() && facts.key.is_some(), "kept until the next match");
         let (game, settings) = (GameId::new("test"), IntegrationSettings::default());

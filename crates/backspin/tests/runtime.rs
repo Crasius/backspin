@@ -214,7 +214,7 @@ fn a_saved_value_nobody_can_read_is_kept_aside_and_said() {
     let old = OldNotes { lines: 7 };
     let mut app = TestApp::<Keeper>::before(|app| app.saved_before("Notes", &old));
     // It is read for the first time while a view is being drawn.
-    assert!(app.page("notes").tree().words().is_empty());
+    assert_eq!(app.page("notes").tree().words(), [] as [&str; 0]);
     app.pick("Note", []);
     assert_eq!(app.saved::<OldNotes>("Notes.unreadable"), Some(old));
     assert_eq!(app.saved::<Notes>("Notes").unwrap().lines, ["new"]);
@@ -228,7 +228,7 @@ fn a_view_that_does_more_than_read_is_refused_with_a_line_that_names_it() {
     let clip = app.clip(clip("cs2"));
     assert!(app.page("naughty").sees("0"));
     assert!(app.did().is_empty());
-    assert!(app.clip_now(clip).tags.is_empty());
+    assert_eq!(app.clip_now(clip).tags, [] as [std::string::String; 0]);
     let said: Vec<_> = app.logged().iter().map(|(_, text)| text.as_str()).collect();
     assert_eq!(
         said,

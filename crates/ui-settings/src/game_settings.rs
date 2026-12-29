@@ -131,7 +131,11 @@ impl GameSettings {
             let mut texts = Texts { roots: &roots, app, read: HashMap::new() };
             let found = Found {
                 language: needs.language.and_then(|setting| texts.value(setting)),
-                colours: needs.colours.setting().and_then(|setting| texts.value(setting)),
+                colours: needs
+                    .colours
+                    .setting()
+                    .and_then(|setting| texts.value(setting))
+                    .map(ColourMode::named),
             };
             // The page went away when nobody receives; nothing waits for the read then.
             let _gone = send.send((game, found));
@@ -162,13 +166,13 @@ struct Texts<'a> {
 
 impl Texts<'_> {
     /// The value of `setting` from its file's text, the file read once per job.
-    fn value<T>(&mut self, setting: Setting<T>) -> Option<T> {
+    fn value(&mut self, setting: Setting) -> Option<String> {
         let (roots, app) = (self.roots, self.app);
         let text = self
             .read
             .entry(setting.file)
             .or_insert_with(|| file_of(setting.file, roots, app).and_then(|file| text_of(&file)));
-        text.as_deref().and_then(setting.read)
+        text.as_deref().and_then(|text| setting.value(text))
     }
 }
 

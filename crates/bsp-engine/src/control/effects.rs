@@ -77,7 +77,7 @@ use super::live::{Live, LiveStart, feeds};
 use super::run::Run;
 use super::run::front::MAX_RUNS;
 use super::session::{Effect, Input};
-use super::{Control, ControlMessage, clips, games, report, ticks};
+use super::{Control, ControlMessage, addons, clips, games, report, ticks};
 
 const RECORDING: Text = HotkeyAction::ToggleRecording.text();
 const BUFFER: Text = HotkeyAction::ToggleReplayBuffer.text();
@@ -104,9 +104,11 @@ pub(super) fn apply_input(
     let run = &mut control.runs[at];
     if let Some(gone) = run.session.game().filter(|game| next.game() != Some(*game)) {
         control.facets.end(gone, now);
+        control.known.ended(now, gone);
     }
     run.session = next;
     carry_out(control, at, effects, what);
+    addons::follow_lease(control);
     Ok(())
 }
 
@@ -138,6 +140,7 @@ pub(super) fn begin_run(
     let game = sighting.game.clone();
     let run = Run::new(sighting, control.sent.as_ref()?, now);
     control.runs.push(run);
+    control.addons.opened();
     let at = control.runs.len() - 1;
     clips::name_game(control, at);
     if let Err(reason) =
@@ -383,11 +386,15 @@ fn start_recording(control: &mut Control, at: usize) -> Result<(), String> {
     let settings = &run.settings;
     let now = control.clock.now();
     let facets = control.facets.within(game, now, now);
-    let draft =
-        Draft { facets: facets.clone(), ..control.draft(game, settings, ClipKind::Recording) };
+    let known = control.known.now(game);
+    let draft = Draft {
+        facets: facets.clone(),
+        title: control.addons.title(),
+        ..control.draft(game, settings, ClipKind::Recording)
+    };
     // The match the recording starts in opens its course.
     let opened = (!facets.is_empty()).then(|| facets.clone());
-    let facets = Arc::new(Mutex::new(facets));
+    let (facets, known) = (Arc::new(Mutex::new(facets)), Arc::new(Mutex::new(known)));
     let number = control.last_recording + 1;
     let specs = Arc::clone(live.specs());
     let paths = control.paths.clone();
@@ -403,6 +410,7 @@ fn start_recording(control: &mut Control, at: usize) -> Result<(), String> {
         markers,
         rate_changed: Arc::default(),
         facets,
+        known,
         input,
     };
     let report = move |outcome| {

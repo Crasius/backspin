@@ -48,9 +48,10 @@ use serde::de::DeserializeOwned;
 
 use crate::clips::Fact;
 use crate::event::Event;
+use crate::input::Input;
 use crate::run::Runtime;
 use crate::settings::Settings;
-use crate::{Addon, program, run};
+use crate::{Addon, input, program, run};
 
 /// A clip of a game, ready to be filled: `Clip { title: "Ace".into(), ..clip("cs2") }`.
 pub fn clip(game: &str) -> Clip {
@@ -91,8 +92,12 @@ struct Library {
     written: RefCell<Vec<f32>>,
     /// What the game says now (`recorder::now`).
     said: RefCell<BTreeMap<String, Blob>>,
+    /// The mouse and the keys of clips, whole.
+    inputs: RefCell<BTreeMap<ClipId, (input::About, Input)>>,
     /// By folder and path.
     files: RefCell<BTreeMap<(String, String), Vec<u8>>>,
+    /// What `setup` asks for.
+    may: RefCell<Vec<Permission>>,
 }
 
 impl Library {
@@ -103,6 +108,11 @@ impl Library {
     }
 
     fn answer(&self, question: Question) -> Answer {
+        if let Some(lacks) = question.needs().filter(|own| !self.may.borrow().contains(own)) {
+            let asks = format!("needs `app.may(Permission::{lacks:?}, \"..\")` in `setup`");
+            run::warn_once(&backspin_contract::name_of(&question), &asks);
+            return run::nothing(&question);
+        }
         match question {
             Question::Now => Answer::Now(self.world.now.get()),
             Question::Offset(_) => Answer::Offset(self.world.offset.get()),
@@ -119,6 +129,14 @@ impl Library {
             Question::HasSecret(name) => Answer::HasSecret(self.secrets.borrow().contains(&name)),
             Question::Running => Answer::Running(self.world.running.borrow().clone()),
             Question::Words => Answer::Words(None),
+            Question::AboutInput(clip) => {
+                let inputs = self.inputs.borrow();
+                Answer::AboutInput(inputs.get(&clip).map(|(about, _)| Box::new(about.clone())))
+            }
+            Question::Input { clip, from, to } => {
+                let inputs = self.inputs.borrow();
+                Answer::Input(inputs.get(&clip).map(|(_, all)| Box::new(part_of(all, from, to))))
+            }
         }
     }
 
@@ -182,6 +200,44 @@ impl World {
         self.clips.borrow_mut().push(Clip { id, created, origin, is_here: true, ..clip });
         self.changed();
         id
+    }
+}
+
+/// The stretch from `from` to before `to` of `all`, with what is true at its start.
+fn part_of(all: &Input, from: Span, to: Span) -> Input {
+    let mut start = all.start.clone();
+    for moved in all.mouse.iter().filter(|own| i64::from(own.at) < from.0) {
+        start.mouse[0] += i64::from(moved.x);
+        start.mouse[1] += i64::from(moved.y);
+        start.buttons = moved.buttons;
+    }
+    for own in all.keys.iter().filter(|own| i64::from(own.at) < from.0) {
+        start.down.retain(|key| *key != own.key);
+        match own.press {
+            input::Press::Up => {}
+            input::Press::Down => start.down.push(own.key),
+            input::Press::Hidden => start.is_hidden = true,
+            input::Press::Shown => start.is_hidden = false,
+        }
+    }
+    for own in all.depth.iter().filter(|own| i64::from(own.at) < from.0) {
+        if own.key == input::Depth::LIVE {
+            start.is_deep = own.depth != 0;
+            continue;
+        }
+        start.depth.retain(|(key, _)| *key != own.key);
+        if own.depth != 0 {
+            start.depth.push((own.key, own.depth));
+        }
+    }
+    let is_in = |at: i32| (from.0..to.0).contains(&i64::from(at));
+    Input {
+        from,
+        to,
+        start,
+        mouse: all.mouse.iter().filter(|own| is_in(own.at)).copied().collect(),
+        keys: all.keys.iter().filter(|own| is_in(own.at)).copied().collect(),
+        depth: all.depth.iter().filter(|own| is_in(own.at)).copied().collect(),
     }
 }
 
@@ -357,6 +413,8 @@ impl<T: Addon> TestApp<T> {
         program::begin::<T>(id, Rc::new(move |question| answers.answer(question)));
         own.setup = program::setup_of::<T>();
         drop(entered);
+        let wishes = own.setup.permissions.iter().map(|wish| wish.permission.clone());
+        own.library.may.replace(wishes.collect());
         let problems = own.setup.problems();
         assert!(problems.is_empty(), "`setup` cannot be like this: {}", problems.join("; "));
         own.library.world.provided.borrow_mut().extend(own.setup.provides.iter().cloned());
@@ -479,6 +537,14 @@ impl<T: Addon> TestApp<T> {
     pub fn file(&mut self, root: &str, path: &str, content: impl Into<Vec<u8>>) {
         let place = (root.to_owned(), path.to_owned());
         self.library.files.borrow_mut().insert(place, content.into());
+    }
+
+    /// What was recorded of the mouse and the keys in a clip, from its first to its last
+    /// millisecond. The add-on finds it only with [`Permission::Input`].
+    ///
+    /// [`Permission::Input`]: backspin_contract::package::Permission::Input
+    pub fn input(&mut self, clip: ClipId, about: input::About, whole: Input) {
+        self.library.inputs.borrow_mut().insert(clip, (about, whole));
     }
 
     /// The sound of a clip's track, at 48,000 samples a second.

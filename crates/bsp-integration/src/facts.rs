@@ -12,9 +12,10 @@
 //! - **No hedges.** A fact says what holds, not how often detection misses.
 
 use bsp_i18n::Text;
+use serde::{Deserialize, Serialize};
 
 /// One fact of a game's auto clips (module doc).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fact {
     pub kind: FactKind,
     /// What the badge says: at most three words.
@@ -24,7 +25,8 @@ pub struct Fact {
 }
 
 /// What a fact is about (module doc, The kind picks the sign).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FactKind {
     /// The screen shape the rules need.
     Screen,

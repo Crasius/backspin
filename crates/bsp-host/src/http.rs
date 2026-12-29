@@ -193,7 +193,7 @@ impl Address {
 struct Content {
     pieces: Vec<Piece>,
     length: u64,
-    /// Its `Content-Type`, when the request itself does not say one.
+    /// Its content type, where it has one of its own.
     kind: Option<String>,
     /// The clips in it, and how many bytes of them.
     clips: Vec<ClipId>,

@@ -98,9 +98,6 @@ mod tests {
     use super::*;
     use crate::scratch::Scratch;
 
-    /// A way to know something of the user, and whether it was open.
-    type Learns<'a> = &'a dyn Fn(&Package, &Keep) -> bool;
-
     fn package(permissions: &[Permission]) -> Package {
         let wish = |own: &Permission| Wish { permission: own.clone(), reason: String::new() };
         let permissions = permissions.iter().map(wish).collect();
@@ -143,6 +140,8 @@ mod tests {
 
     #[test]
     fn who_heard_the_sound_or_saw_the_keys_sends_nothing_without_leave_to_send_clips() {
+        type Learn<'a> = &'a dyn Fn(&Package, &Keep) -> bool;
+
         let scratch = Scratch::new("knows");
         let sound = || {
             let (clip, track) = (ClipId(1), Track::Microphone);
@@ -153,7 +152,7 @@ mod tests {
             let keys = Question::Input { clip: ClipId(1), from: Span(0), to: Span(1) };
             may_ask(own, &[], keep, &keys)
         };
-        let ways: [(&str, Permission, Learns<'_>); 2] =
+        let ways: [(&str, Permission, Learn<'_>); 2] =
             [("hears", Permission::Sound, &hear), ("sees", Permission::Input, &see)];
         for (id, permission, learn) in ways {
             let internet = || Permission::Internet("a.net".into());

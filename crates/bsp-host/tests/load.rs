@@ -71,6 +71,16 @@ impl Window<'_> {
     }
 }
 
+/// Waits for what `pick` takes. An add-on may say meanwhile that something failed: here none may go
+/// to the internet or read files of others.
+fn next<T>(app: &App, mut pick: impl FnMut(FromHost) -> Option<T>) -> T {
+    loop {
+        if let Some(found) = pick(app.notices.recv().expect("the host is there")) {
+            return found;
+        }
+    }
+}
+
 #[test]
 #[ignore = "needs the packages of scripts/v2.ps1"]
 fn every_shipped_add_on_goes_on_answering_beside_bad_ones() {
@@ -124,7 +134,7 @@ fn every_shipped_add_on_goes_on_answering_beside_bad_ones() {
 
         let mut asked: BTreeSet<u64> = (first..).zip(&read).map(|(ask, _)| ask).collect();
         while !asked.is_empty() {
-            let (ask, result) = recorder.until(|notice| match notice {
+            let (ask, result) = next(&recorder, |notice| match notice {
                 FromHost::Step { answer, .. } => answer.map(|own| (own.ask, own.result)),
                 _ => None,
             });
@@ -139,12 +149,16 @@ fn every_shipped_add_on_goes_on_answering_beside_bad_ones() {
     }
 
     let tool = place.app(Who::Tool);
-    for (id, ..) in BAD.iter().zip(0..FLOOD).map(|(own, _)| own) {
-        tool.state(id, |own| matches!(own.condition, Condition::Paused(_)));
-    }
-    let now = place.app(Who::Tool).until(|notice| match notice {
-        FromHost::Welcome { addons, .. } => Some(addons),
-        _ => None,
+    let now = next(&tool, |notice| {
+        let (FromHost::Welcome { addons, .. } | FromHost::Addons(addons)) = notice else {
+            return None;
+        };
+        let is_paused = |id: &str| {
+            let own = addons.iter().find(|own| own.package.id == id);
+            own.is_some_and(|own| matches!(own.condition, Condition::Paused(_)))
+        };
+        let are_paused = BAD.iter().zip(0..FLOOD).all(|((id, ..), _)| is_paused(id));
+        are_paused.then_some(addons)
     });
     let ended = now.iter().filter(|own| {
         let is_well = matches!(own.condition, Condition::Working | Condition::Resting);

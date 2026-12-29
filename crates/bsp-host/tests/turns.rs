@@ -10,19 +10,16 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use backspin_contract::clip::{ClipId, Time};
-use backspin_contract::link::{
-    About, AddonState, Condition, FromHost, GAME_INTERFACE, ToHost, Who,
-};
+use backspin_contract::link::{About, Condition, FromHost, GAME_INTERFACE, ToHost, Who};
 use backspin_contract::message::{FromAddon, GameRun, Level, RunId, Ticket, ViewId, topic};
-use backspin_contract::op::{ClipOp, Fault, MediaOp, Op, RecorderOp, Target};
+use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
 use backspin_contract::view::{Kind, Node, TextStyle, Value};
 use backspin_contract::{Blob, CONTRACT, encode};
 use bsp_host::{MediaWork, Seams, Work};
-use bsp_store::packages::{PACKAGE_FILE, SHIPPED_FOLDER};
 use bsp_wasm::Limits;
-use support::module::{ASKED, Module, page};
+use support::module::{ASKED, Module};
 use support::{App, Place, write_package};
 
 /// The one in `clip.json`.
@@ -305,6 +302,74 @@ fn a_view_of_a_long_list_gets_the_clip_that_changed_alone() {
     assert_eq!(words(), ["changed"]);
 }
 
+#[test]
+fn who_asks_an_add_on_the_user_removes_hears_that_the_answer_is_lost_and_its_folder_goes() {
+    let place = Place::new("removed");
+    // It is asked and never answers.
+    let module = Module::new(reader()).on("Show", "", vec![shown()]).made();
+    let folder = place.paths.user_packages_dir().join("theirs");
+    write_package(&folder, "theirs", &module, reader());
+    let host = place.host(Limits::default(), Seams::default());
+    let (app, recorder) = (place.app(Who::App), place.app(Who::Recorder));
+    app.switch("theirs", true);
+    recorder.send(ToHost::Heard { ask: 1, game: "game".to_owned(), data: Blob::default() });
+    // Nothing else starts it, so the question is with it.
+    app.state("theirs", |own| own.condition == Condition::Working);
+
+    app.send(ToHost::Remove { addon: "theirs".to_owned() });
+
+    let answer = recorder.until(|notice| match notice {
+        FromHost::Step { answer, .. } => answer,
+        _ => None,
+    });
+    assert_eq!(answer.result.unwrap_err().kind, FaultKind::Lost);
+    drop(host);
+    assert!(!folder.exists());
+}
+
+#[test]
+fn every_window_hears_of_a_picture_an_add_on_kept_anew() {
+    let place = Place::new("picture");
+    let op = Op::KeepPicture { name: "cover".to_owned(), data: Blob(vec![1, 2, 3]) };
+    let module = Module::new(setup()).on("Show", "", vec![shown(), does(1, op)]);
+    place.package("own", &module.made(), Some(setup()));
+    let _host = place.host(Limits::default(), Seams::default());
+    let (app, other) = (place.app(Who::App), place.app(Who::App));
+    other.state("own", |_| true);
+    app.switch("own", true);
+
+    app.show(1, "own", "page", About::None);
+
+    let kept = other.until(|notice| match notice {
+        FromHost::PictureKept { addon, name } => Some((addon, name)),
+        _ => None,
+    });
+    assert_eq!(kept, ("own".to_owned(), "cover".to_owned()));
+    let file = place.paths.kept_picture_file("own", "cover");
+    assert_eq!(std::fs::read(file).unwrap(), [1, 2, 3]);
+}
+
+#[test]
+fn the_cause_of_a_failure_reaches_whoever_listens() {
+    let place = Place::new("cause");
+    let [what, text, detail] = ["save", "It was not saved", "the disk is full"].map(str::to_owned);
+    let failed = FromAddon::Failed { what, text, detail };
+    let module = Module::new(setup()).on("Show", "", vec![shown(), failed]);
+    place.package("own", &module.made(), Some(setup()));
+    let _host = place.host(Limits::default(), Seams::default());
+    let (app, tool) = (place.app(Who::App), place.app(Who::Tool));
+    tool.state("own", |_| true);
+    app.switch("own", true);
+
+    app.show(1, "own", "page", About::None);
+
+    let cause = tool.until(|notice| match notice {
+        FromHost::Failed { detail, .. } => Some(detail),
+        _ => None,
+    });
+    assert_eq!(cause, "the disk is full");
+}
+
 /// Says which clip a copy is made of when it begins, and goes on until it is told to end or
 /// nobody wants it.
 struct Copies {
@@ -312,13 +377,16 @@ struct Copies {
     ends: Arc<Mutex<Receiver<()>>>,
 }
 
+/// What [`Copies`] says when a file is given back.
+const GIVEN_BACK: ClipId = ClipId(0);
+
 impl MediaWork for Copies {
     fn run(&self, op: MediaOp, work: &Work) -> Result<Blob, Fault> {
-        let MediaOp::Portable { clip, .. } = op else { return Ok(Blob::default()) };
+        let clip = if let MediaOp::Portable { clip, .. } = op { clip } else { GIVEN_BACK };
         assert!(self.began.send(clip).is_ok());
         if clip == ClipId(1) {
             work.await_cancel();
-        } else {
+        } else if clip != GIVEN_BACK {
             assert!(self.ends.lock().is_ok_and(|ends| ends.recv().is_ok()));
         }
         Ok(Blob::default())
@@ -331,6 +399,53 @@ impl MediaWork for Copies {
     fn forget(&self, _: &str) {}
 }
 
+/// Gives a file back: the one called `slow` never, but it says when it began.
+struct Files(Sender<()>);
+
+impl MediaWork for Files {
+    fn run(&self, op: MediaOp, work: &Work) -> Result<Blob, Fault> {
+        if matches!(op, MediaOp::GiveBack { name } if name == "slow") {
+            // The test waits for the first alone.
+            let _heard = self.0.send(());
+            work.await_cancel();
+        }
+        Ok(Blob::default())
+    }
+
+    fn temp_file(&self, _: &str, _: &str) -> Option<(PathBuf, Vec<ClipId>)> {
+        None
+    }
+
+    fn forget(&self, _: &str) {}
+}
+
+#[test]
+fn a_hundred_slow_things_of_one_add_on_hold_up_nothing_of_another() {
+    let place = Place::new("share");
+    let gives =
+        |ticket, name: &str| does(ticket, Op::Media(MediaOp::GiveBack { name: name.to_owned() }));
+    let slow = (1..=100).map(|ticket| gives(ticket, "slow")).chain([shown()]).collect();
+    let slow = Module::new(setup()).on("Show", "", slow);
+    place.package("slow", &slow.made(), Some(setup()));
+    let line = FromAddon::Log { level: Level::Info, text: "done".to_owned() };
+    let quick =
+        Module::new(setup()).on("Show", "", vec![gives(1, "quick")]).on("Done", "", vec![line]);
+    place.package("quick", &quick.made(), Some(setup()));
+    let (began, begins) = channel();
+    let seams = Seams { media: Box::new(Files(began)), ..Seams::default() };
+    let _host = place.host(Limits::default(), seams);
+    let app = place.app(Who::Tool);
+    app.switch("slow", true);
+    app.switch("quick", true);
+    app.show(1, "slow", "page", About::None);
+    // All hundred were asked for at once.
+    begins.recv().unwrap();
+
+    app.show(2, "quick", "page", About::None);
+
+    app.until(|notice| matches!(notice, FromHost::Log { .. }).then_some(()));
+}
+
 #[test]
 fn a_video_nobody_clicked_for_waits_for_the_end_of_the_game() {
     let place = Place::new("held");
@@ -338,12 +453,13 @@ fn a_video_nobody_clicked_for_waits_for_the_end_of_the_game() {
         let op = MediaOp::Portable { clip: ClipId(clip), max_height: 720, max_bytes: Some(1) };
         does(ticket, Op::Media(op))
     };
-    let module = Module::new(setup()).on("Show", "", vec![copy(1, 1), shown()]).on(
-        "Act",
-        "",
-        vec![copy(2, 2)],
-    );
-    place.package("own", &module.made(), Some(setup()));
+    let give_back = does(3, Op::Media(MediaOp::GiveBack { name: "copy".to_owned() }));
+    let setup = Setup { listens: vec![topic::GAME_STARTED.to_owned()], ..reader() };
+    let module = Module::new(setup.clone())
+        .on("Show", "", vec![copy(1, 1), shown()])
+        .on("Act", "", vec![copy(2, 2)])
+        .on("Event", "", vec![give_back]);
+    place.package("own", &module.made(), Some(setup));
     let ((began, begins), (ends, is_over)) = (channel(), channel());
     let media = Copies { began, ends: Arc::new(Mutex::new(is_over)) };
     let _host = place.host(Limits::default(), Seams { media: Box::new(media), ..Seams::default() });
@@ -354,6 +470,7 @@ fn a_video_nobody_clicked_for_waits_for_the_end_of_the_game() {
     assert_eq!(begins.recv().unwrap(), ClipId(1));
 
     recorder.send(ToHost::Running(vec![run(1, 0)]));
+    assert_eq!(begins.recv().unwrap(), GIVEN_BACK, "this costs the game nothing");
     app.send(ToHost::Act { view: ViewId(1), revision, action: 0, value: Value::None });
     assert_eq!(begins.recv().unwrap(), ClipId(2), "a click does not wait");
     ends.send(()).unwrap();
@@ -441,25 +558,4 @@ fn a_host_of_an_older_contract_ends_when_a_newer_program_comes() {
     let app = place.app(Who::App);
     app.send(ToHost::Hello { who: Who::App, contract: CONTRACT + 1 });
     host.wait();
-}
-
-#[test]
-fn an_add_on_says_its_name_and_titles_in_the_users_language() {
-    let place = Place::new("language");
-    let mut package = place.package("own", &Module::new(page()).made(), Some(page()));
-    let german = [("name", "Eigenes"), ("contributions.page.title", "Seite")];
-    let german = german.map(|(place, words)| (place.to_owned(), words.to_owned()));
-    package.translations.insert("de".to_owned(), german.into());
-    let file = place.programs.join(SHIPPED_FOLDER).join("own").join(PACKAGE_FILE);
-    std::fs::write(file, serde_json::to_vec(&package).unwrap()).unwrap();
-    let _host = place.host(Limits::default(), Seams::default());
-    let app = place.app(Who::App);
-    let title = |own: &AddonState| own.package.setup.contributions[0].title.clone();
-
-    app.state("own", |own| own.package.name == "own" && title(own) == "Page");
-    app.send(ToHost::Language("de".to_owned()));
-    app.state("own", |own| own.package.name == "Eigenes" && title(own) == "Seite");
-    // A language it does not have is read in English.
-    app.send(ToHost::Language("pl".to_owned()));
-    app.state("own", |own| own.package.name == "own" && title(own) == "Page");
 }

@@ -8,6 +8,8 @@
 //!   which only a game with rules of its own can press; for Recording and Audio "Use the defaults
 //!   again", which takes the game's entry with all its own values away, or "Remove from Games" for
 //!   a game that only its entry keeps on the gallery.
+//! - **An add-on's part** is a tab of its own after them ([`Tab::Own`]): the head stays, and the
+//!   shell draws the part under it (`SettingsPage::shown_part`).
 //! - **Recording and Audio**: the rows of the Recording and Audio pages, bound to this game
 //!   (`super::bind`, `SettingsPage::in_game`). The banner's state then says whether the game runs
 //!   and has values of its own.
@@ -60,6 +62,7 @@ use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons, style};
 use ui_widgets::controls::toggles;
 use ui_widgets::focus;
+use ui_widgets::layout::page as layout;
 
 use super::art::{self, Kind};
 use super::card::{self, Words};
@@ -77,22 +80,33 @@ pub enum Tab {
     AutoClips,
     Recording,
     Audio,
+    /// An add-on's part, by its place in what the shell gave ([`crate::GamePart`]); the shell
+    /// draws it.
+    Own(usize),
 }
 
 impl Tab {
-    const ALL: [Self; 3] = [Self::AutoClips, Self::Recording, Self::Audio];
-
-    pub(crate) fn label(self) -> &'static str {
+    pub(crate) fn label(self, page: &SettingsPage) -> &str {
         match self {
             Self::AutoClips => t!("tab.auto_clips"),
             Self::Recording => t!("page.recording"),
             Self::Audio => t!("page.audio"),
+            Self::Own(at) => page.parts.get(at).map_or("", |part| part.title.as_str()),
         }
     }
 
-    /// The tabs of a game with auto clips, or without.
-    fn of(has_auto_clips: bool) -> &'static [Self] {
-        if has_auto_clips { &Self::ALL } else { &Self::ALL[1..] }
+    /// The tabs of `game`'s page, and the one that shows.
+    pub(crate) fn of(page: &SettingsPage, game: &GameId) -> (Vec<Self>, Self) {
+        let mut tabs = Vec::with_capacity(3 + page.parts.len());
+        if page.texts.game(game).is_some() {
+            tabs.push(Self::AutoClips);
+        }
+        tabs.extend([Self::Recording, Self::Audio]);
+        let is_its = |part: &crate::GamePart| part.game.as_ref().is_none_or(|own| own == game);
+        let parts = page.parts.iter().enumerate().filter(|(_, part)| is_its(part));
+        tabs.extend(parts.map(|(at, _)| Self::Own(at)));
+        let shown = if tabs.contains(&page.view.tab) { page.view.tab } else { Self::Recording };
+        (tabs, shown)
     }
 }
 /// The banner's `height: 120px` inside its 1 px line (`box-sizing` is the browser's `content-box`,
@@ -109,9 +123,25 @@ const POPOVER_WIDTH: f32 = 440.0;
 /// The page head's row of `game`'s page (module doc, The head).
 pub(crate) fn head(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, now: f64) {
     let Some(tile) = page.texts.tile(game).cloned() else { return };
-    let tabs = Tab::of(page.texts.game(game).is_some());
-    let tab = if tabs.contains(&page.view.tab) { page.view.tab } else { Tab::Recording };
-    head::show(ui, page, &tile, (tabs, tab), now);
+    let (tabs, tab) = Tab::of(page, game);
+    head::show(ui, page, &tile, (&tabs, tab), now);
+}
+
+/// While the page shows an add-on's part: the tabs where they stand under the head, and the part
+/// with the room left for it.
+pub(crate) fn part(ui: &mut Ui, page: &mut SettingsPage) -> Option<(GameId, usize, Rect)> {
+    let game = page.view.game.clone()?;
+    page.texts.tile(&game)?;
+    let (tabs, tab) = Tab::of(page, &game);
+    let Tab::Own(at) = tab else { return None };
+    page.show_game(&game);
+    let mut rest = ui.max_rect();
+    if page.view.tabs_below {
+        let row = rest.shrink2(vec2(f32::from(layout::PAD_SIDE), tokens::SPACE_S));
+        ui_widgets::within(ui, row, |ui| head::tabs_below(ui, page, (&tabs, tab)));
+        rest.min.y = row.top() + ui_widgets::controls::tabs::TAB_HEIGHT;
+    }
+    Some((game, at, rest))
 }
 
 pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, now: f64) {
@@ -121,10 +151,9 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, now: f64
         return;
     };
     let text = page.texts.game(game).cloned();
-    let tabs = Tab::of(text.is_some());
-    let tab = if tabs.contains(&page.view.tab) { page.view.tab } else { Tab::Recording };
+    let (tabs, tab) = Tab::of(page, game);
     page.show_game(game);
-    if head::tabs_below(ui, page, (tabs, tab)) {
+    if head::tabs_below(ui, page, (&tabs, tab)) {
         ui.add_space(super::LINE_GAP);
     }
     banner(ui, page, &tile, text.as_ref().map(|text| (text, tab)), now);

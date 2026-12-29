@@ -102,6 +102,8 @@ struct Library {
     storage: RefCell<Option<Box<StorageState>>>,
     /// What `setup` asks for.
     may: RefCell<Vec<Permission>>,
+    /// Whether the add-on heard or saw something of the user ([`Op::needs`]).
+    knows_user: Cell<bool>,
 }
 
 impl Library {
@@ -116,6 +118,9 @@ impl Library {
             let asks = format!("needs `app.may(Permission::{lacks:?}, \"..\")` in `setup`");
             run::warn_once(&backspin_contract::name_of(&question), &asks);
             return question.unanswered();
+        }
+        if question.needs().is_some_and(|own| own.tells_of_user()) {
+            self.knows_user.set(true);
         }
         match question {
             Question::Now => Answer::Now(self.world.now.get()),
@@ -1215,11 +1220,12 @@ impl<T: Addon> TestApp<T> {
         }
         let wishes = &self.setup.permissions;
         let may = |asked: &Permission| wishes.iter().any(|wish| wish.permission.covers(asked));
-        // An address that is a secret is known only to the app.
-        let is_secret = matches!(op, Op::Http(own) if own.url.starts_with('{'));
-        let sends = op.sends_clips().then_some(Permission::SendClips);
-        let lacks =
-            op.needs().filter(|_| !is_secret).into_iter().chain(sends).find(|own| !may(own))?;
+        let knows_user = &self.library.knows_user;
+        let needs = op.needs(knows_user.get());
+        let Some(lacks) = needs.iter().find(|own| !may(own)) else {
+            knows_user.set(knows_user.get() || needs.iter().any(Permission::tells_of_user));
+            return None;
+        };
         let text = format!("`setup` does not ask for it: app.may(Permission::{lacks:?}, \"..\")");
         Some(Fault { kind: FaultKind::NotAllowed, text })
     }

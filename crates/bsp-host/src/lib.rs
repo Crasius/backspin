@@ -18,6 +18,8 @@
 //!   [`permission`]: the one place that says no.
 //! - [`code`]: from `addon.wasm` to machine code, by our own compiler only.
 //! - [`seams`]: where the making of videos is put in, and [`studio`], which makes them.
+//! - `core::storage`: where an add-on's clips go besides this PC; the engine behind it is
+//!   `bsp_addon_kit::storage`. [`sign_in`]: the user's sign-in at an add-on's service.
 //!
 //! **What an add-on can break.** Its own instance, nothing else: it has no pointer into this
 //! process and no call but the contract's; it gets so much memory and processor time
@@ -38,6 +40,7 @@ mod runner;
 #[cfg(test)]
 mod scratch;
 mod seams;
+mod sign_in;
 mod studio;
 mod work;
 
@@ -53,6 +56,7 @@ use bsp_store::AppPaths;
 use bsp_wasm::{Engine, Limits};
 
 pub use code::{Compile, Compiler};
+pub use crate::core::Storages;
 pub use library::{Clips, Held, Librarian, Library};
 pub use pictures::Pictures;
 pub use seams::{MediaWork, Seams, answer};
@@ -110,7 +114,7 @@ pub struct Host {
 impl Host {
     pub fn start(launch: Launch) -> Result<Self, IpcError> {
         let Launch { paths, programs, pipe, compiler, secrets, limits, seams, stays } = launch;
-        let Seams { mut media } = seams;
+        let Seams { mut media, storages } = seams;
         let engine = Engine::new().map_err(|error| io::Error::other(error.to_string()))?;
         let (events, arrived) = channel();
         let heard = events.clone();
@@ -144,6 +148,7 @@ impl Host {
             events: events.clone(),
             secrets,
             media: Arc::from(media),
+            storages,
             stays,
         });
         let core =

@@ -232,9 +232,9 @@ fn what_may_have_arrived_is_called_lost_and_a_question_is_not() {
     let (port, serving) = server(vec![String::new(), String::new()]);
     let url = format!("http://127.0.0.1:{port}/{{token}}");
     let secrets = vec!["token".to_owned()];
-    let post = HttpRequest { method: "POST".into(), secrets: secrets.clone(), ..get(url.clone()) };
+    let order = HttpRequest { method: "POST".into(), secrets: secrets.clone(), ..get(url.clone()) };
 
-    let lost = setting.send(post).unwrap_err();
+    let lost = setting.send(order).unwrap_err();
     let broken = setting.send(HttpRequest { secrets, ..get(url) }).unwrap_err();
     serving.join().unwrap();
     // Bound and not listening: nobody else can take the port, and nobody answers there.

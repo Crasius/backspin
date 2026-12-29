@@ -281,7 +281,9 @@ fn shape_run(
     let mut buffer = UnicodeBuffer::new();
     buffer.push_str(run);
     buffer.guess_segment_properties();
-    let figures = [Feature::new(FIGURES, 1, ..)];
+    // The figures alone: the same feature sets signs beside them, a hyphen too, as wide as one.
+    let digits = run.char_indices().filter(|(_, letter)| letter.is_ascii_digit());
+    let figures: Vec<Feature> = digits.map(|(at, _)| Feature::new(FIGURES, 1, at..=at)).collect();
     let line = shaper.shape(buffer, ShapeOptions::new().features(&figures));
     for (info, place) in line.glyph_infos().iter().zip(line.glyph_positions()) {
         glyphs.push(Glyph {

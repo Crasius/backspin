@@ -6,6 +6,9 @@
 //! - **Discovery** (`bsp_store::addons::discover`) beside the app, once at the start: every
 //!   package is listed, and only one of a contract this build speaks and switched on gets a link
 //!   ([`Addons::follow`]). An add-on with a wrong contract is listed and never started.
+//! - **Storages of the add-on host** ([`Addons::host_runs`]) stand among them under the same ids
+//!   and speak the same pipe, so cards, menus, streams and moves know no difference. The host
+//!   starts them; the Add-ons page lists them with the host's.
 //! - **Links** (`link`, `dial`): one per usable add-on, each reached and greeted on a thread of
 //!   its own; the frame reads what they pushed and never a pipe.
 //! - **Jobs**: the app's actions on a clip's copy (`upload_now`, `bring_back`, `remove_from_pc`,
@@ -62,7 +65,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 
-use bsp_addon::manifest::ViewKind;
+use bsp_addon::manifest::{Manifest, ViewKind};
 use bsp_addon::message::action::{Action, MAX_ASKED, UPLOAD_EDITED, UPLOAD_NOW};
 use bsp_addon::message::{ClipSlot, Phase, Progress, Status, ToAddon};
 use bsp_i18n::{Kept, kept, language, text};
@@ -79,7 +82,11 @@ use self::view::platform::Hosted;
 
 /// The shell's add-on host (module doc).
 pub struct Addons {
+    /// The programs, and the storages the add-on host runs in the place of those of their ids.
     found: Vec<Discovered>,
+    hosted: Vec<Manifest>,
+    /// The programs whose place a hosted storage has.
+    replaced: Vec<Discovered>,
     links: Vec<Arc<Link>>,
     dial: Arc<dyn Dial>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -142,6 +149,8 @@ impl Addons {
     ) -> Self {
         Self {
             found,
+            hosted: Vec::new(),
+            replaced: Vec::new(),
             links: Vec::new(),
             dial,
             wake,
@@ -163,7 +172,47 @@ impl Addons {
 
     /// The installed, accepted add-ons of a spoken contract that `switches` turn on.
     pub fn usable(&self, switches: &AddonSettings) -> UsableAddons {
-        UsableAddons::of(&self.found, switches)
+        let on = self.found.iter().filter(|found| found.runs_here()).filter_map(Discovered::id);
+        UsableAddons::from_ids(on.filter(|id| self.is_hosted(id) || switches.enabled(id)))
+    }
+
+    /// Whether the add-on host runs the storage `id`: its switch and its settings are the host's
+    /// (`crate::app::host`).
+    pub fn is_hosted(&self, id: &str) -> bool {
+        self.hosted.iter().any(|own| own.id == id)
+    }
+
+    /// The storages the add-on host runs now (module doc); whether they are others than before.
+    pub fn host_runs(&mut self, storages: Vec<Manifest>) -> bool {
+        if storages == self.hosted {
+            return false;
+        }
+        let was = std::mem::replace(&mut self.hosted, storages);
+        self.found.retain(|found| !was.iter().any(|own| Some(own.id.as_str()) == found.id()));
+        self.found.append(&mut self.replaced);
+        let hosted = &self.hosted;
+        let is_new = |id: &str| {
+            hosted.iter().any(|own| own.id == id) && !was.iter().any(|own| own.id == id)
+        };
+        // The program of its id ends: one of them looks after the place.
+        self.links.retain(|link| {
+            let goes = is_new(&link.addon.id);
+            if goes {
+                link.close(true);
+            }
+            !goes
+        });
+        let has_place = |found: &mut Discovered| {
+            found.id().is_some_and(|id| hosted.iter().any(|own| own.id == id))
+        };
+        self.replaced = self.found.extract_if(.., has_place).collect();
+        let own = |manifest: &Manifest| Discovered {
+            folder: std::path::PathBuf::new(),
+            manifest: Ok(manifest.clone()),
+        };
+        self.found.extend(self.hosted.iter().map(own));
+        self.usable = None;
+        true
     }
 
     /// Uninstalls the add-on at `at` of the list (`bsp_store::addons::uninstall`) and takes it off

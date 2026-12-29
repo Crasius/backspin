@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{Clip, ClipId, Span, Time};
 use crate::message::Ticket;
-use crate::package::Permission;
+use crate::package::{Permission, is_host};
 use crate::storage::{SignIn, StorageOp, StorageState};
 use crate::view::{Node, Picture, Shows};
 use crate::{Blob, input, is_default};
@@ -509,8 +509,8 @@ impl std::fmt::Display for Fault {
 impl std::error::Error for Fault {}
 
 impl Op {
-    /// Whether it sends a clip's video or picture off this PC ([`Permission::SendClips`]).
-    pub fn sends_clips(&self) -> bool {
+    /// Whether it sends a clip's video or picture off this PC.
+    fn sends_clips(&self) -> bool {
         let request = match self {
             Self::Http(request) => request,
             Self::Storage(StorageOp::Send(_)) => return true,
@@ -523,10 +523,30 @@ impl Op {
         }
     }
 
-    /// The permission it needs, beside [`Op::sends_clips`]; `None` for what every add-on may do.
-    pub fn needs(&self) -> Option<Permission> {
+    /// Every permission it needs; none for what each add-on may do.
+    ///
+    /// `knows_user`: whether the add-on ever used a permission that
+    /// [tells of the user](Permission::tells_of_user). Whatever it sends then may hold their voice
+    /// or their keys, so each request needs what sending a clip needs.
+    pub fn needs(&self, knows_user: bool) -> Vec<Permission> {
+        let mut needs = match self {
+            // An address that is a secret, or has its host in one, is checked when it is whole.
+            Self::Http(own) if host_of(&own.url).is_none() && own.url.contains('{') => Vec::new(),
+            Self::Http(own) => vec![internet(&own.url)],
+            Self::SignIn(own) => {
+                vec![internet(&own.page), internet(&own.tokens), internet(&own.ends)]
+            }
+            _ => self.needs_one().into_iter().collect(),
+        };
+        let goes_out = matches!(self, Self::Http(_) | Self::SignIn(_));
+        if self.sends_clips() || goes_out && knows_user {
+            needs.push(Permission::SendClips);
+        }
+        needs
+    }
+
+    fn needs_one(&self) -> Option<Permission> {
         match self {
-            Self::Http(request) => Some(Permission::Internet(host_of(&request.url).to_owned())),
             Self::ReadFile { root, .. } | Self::ListFiles { root, .. } => {
                 Some(Permission::Files(root.clone()))
             }
@@ -537,21 +557,79 @@ impl Op {
             Self::Media(MediaOp::Compose(_) | MediaOp::CopyWithSound { .. }) => {
                 Some(Permission::MakeClips)
             }
+            Self::Media(MediaOp::ReadSound { .. } | MediaOp::WriteSound { .. }) => {
+                Some(Permission::Sound)
+            }
             Self::Recorder(RecorderOp::Now { .. } | RecorderOp::Moments(_)) => {
                 Some(Permission::Game)
             }
             Self::Recorder(_) => Some(Permission::Record),
             Self::Storage(_) => Some(Permission::Storage),
-            Self::SignIn(own) => Some(Permission::Internet(host_of(&own.tokens).to_owned())),
             _ => None,
         }
     }
 }
 
-/// The host of an address, without its port; the whole text when it is no address.
-pub fn host_of(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
-    host.split_once(':').map_or(host, |(host, _)| host)
+/// The permission to reach the host of `url`; for what is no address, one nobody has.
+fn internet(url: &str) -> Permission {
+    Permission::Internet(host_of(url).unwrap_or_default())
+}
+
+/// The host of a whole address in small letters, without its port. `None` for a text that two
+/// programs could read as two hosts, and for an address whose host is still a secret's name.
+pub fn host_of(url: &str) -> Option<String> {
+    let (_, rest) = url.split_once("://")?;
+    let place = rest.split(['/', '?', '#']).next()?;
+    let (host, port) = place.split_once(':').unwrap_or((place, "443"));
+    let host = host.to_ascii_lowercase();
+    (is_host(&host) && port.parse::<u16>().is_ok()).then_some(host)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_host_is_read_only_where_nobody_could_read_another() {
+        for (url, host) in [
+            ("https://Discord.com/api?x=1", Some("discord.com")),
+            ("https://127.0.0.1:2999/x", Some("127.0.0.1")),
+            ("https://a.net?@evil.net", Some("a.net")),
+            (r"https://evil.net\@discord.com", None),
+            ("https://discord.com@evil.net/", None),
+            ("https://discord.com./", None),
+            ("https://[::1]:8080/", None),
+            ("{webhook}", None),
+            ("discord.com", None),
+        ] {
+            assert_eq!(host_of(url).as_deref(), host, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_sign_in_needs_the_host_of_each_of_its_addresses() {
+        let sign_in = Op::SignIn(SignIn {
+            page: "https://a.net/in".to_owned(),
+            tokens: "https://b.net/token".to_owned(),
+            ends: "https://c.net/out".to_owned(),
+            ..SignIn::default()
+        });
+        let hosts = ["a.net", "b.net", "c.net"];
+        assert_eq!(sign_in.needs(false), hosts.map(|host| Permission::Internet(host.to_owned())));
+    }
+
+    #[test]
+    fn an_add_on_that_heard_the_user_needs_for_every_request_what_a_clip_needs() {
+        let (clip, track) = (ClipId(1), Track::Microphone);
+        let sound = Op::Media(MediaOp::ReadSound { clip, track, from: 0, count: 1 });
+        assert_eq!(sound.needs(false), [Permission::Sound]);
+        assert!(Permission::Sound.tells_of_user() && Permission::Input.tells_of_user());
+
+        let url = "https://a.net/{token}?said=hello".to_owned();
+        let request = Op::Http(HttpRequest { url, ..HttpRequest::default() });
+        let internet = Permission::Internet("a.net".to_owned());
+        assert_eq!(request.needs(false), std::slice::from_ref(&internet));
+        assert_eq!(request.needs(true), [internet, Permission::SendClips]);
+        assert_eq!(Op::Sleep(Span(1)).needs(true), []);
+    }
 }

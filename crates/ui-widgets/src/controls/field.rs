@@ -20,7 +20,8 @@
 //! screen readers. The accent ring is the field's focus ring (`focus::drew_own_ring`).
 
 use egui::{
-    Color32, FontId, Id, Rect, Response, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
+    Align, Color32, FontId, Id, Layout, Rect, Response, Stroke, StrokeKind, TextEdit, Ui,
+    UiBuilder, Vec2, pos2, vec2,
 };
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
@@ -157,11 +158,23 @@ pub fn text_area(
     let edge = frame_edge(has_focus, palette.line_strong, palette.accent);
     ui.painter().rect(rect, tokens::RADIUS_CONTROL, palette.field, edge, StrokeKind::Inside);
     let inner = rect.shrink2(vec2(PAD, tokens::SPACE_S));
-    let response = crate::within(ui, inner, |ui| {
+    // Its words start at the top, whatever way the row it stands in is laid out.
+    let builder = UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min));
+    let mut inside = ui.new_child(builder);
+    let response = {
+        let ui = &mut inside;
         ui.visuals_mut().weak_text_color = Some(palette.text_secondary);
         let area = egui::ScrollArea::vertical().id_salt(id).auto_shrink(false);
         area.show(ui, |ui| {
             let font = TypeRole::Field.font();
+            // As many lines as fit: the words start at its top.
+            let line = ui.ctx().fonts_mut(|fonts| fonts.row_height(&font));
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a few lines"
+            )]
+            let rows = (inner.height() / line).round().max(1.0) as usize;
             ui.add(
                 TextEdit::multiline(text)
                     .id(id)
@@ -171,12 +184,11 @@ pub fn text_area(
                     .text_color(palette.text_primary)
                     .hint_text(egui::RichText::new(hint).font(font))
                     .desired_width(ui.available_width())
-                    .desired_rows(1)
-                    .min_size(inner.size()),
+                    .desired_rows(rows),
             )
         })
         .inner
-    });
+    };
     if response.has_focus() {
         crate::focus::drew_own_ring(ui.ctx(), response.id);
     }

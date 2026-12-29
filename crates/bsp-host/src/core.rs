@@ -1019,7 +1019,7 @@ impl Core {
     /// goes to `recorder`, so one step stays together.
     fn start_op(&mut self, key: Key, op: Op, recorder: &mut Vec<RecorderOp>) {
         let Some(own) = self.addons.get(&key.addon) else { return };
-        if let Err(refused) = permission::check(&own.package, &own.choice.refused, &op) {
+        if let Err(refused) = permission::check(&own.package, &own.choice.refused, &own.keep, &op) {
             tracing::warn!("{}: {refused}", key.addon);
             return self.answer(&key, Err(refused));
         }

@@ -188,9 +188,8 @@ impl Run {
 
     /// Whether the package asked for what a question needs and the user lets it.
     fn may_ask(&self, question: &Question) -> bool {
-        let Some(asked) = question.needs() else { return true };
         let refused = self.refused.read().unwrap_or_else(PoisonError::into_inner);
-        permission::is_allowed(&self.package, &refused, &asked)
+        permission::may_ask(&self.package, &refused, &self.keep, question)
     }
 
     /// Its own words in the user's language (`words/de.json`), else the English ones.

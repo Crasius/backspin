@@ -68,6 +68,39 @@ pub struct Setup {
     pub games: Vec<String>,
 }
 
+impl Setup {
+    /// What is wrong with it, a sentence for each; `pack` and a test refuse it with these.
+    pub fn problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut ids = std::collections::BTreeSet::new();
+        for own in &self.contributions {
+            let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+            if own.id.is_empty() || !own.id.chars().all(is_plain) {
+                problems.push(format!(
+                    "`{}` is no id: letters without accents, digits, `-`, `_` and `.`",
+                    own.id
+                ));
+            }
+            if !ids.insert(&own.id) {
+                problems.push(format!(
+                    "two things are called `{}`: give one of them another name with `.id(\"..\")`",
+                    own.id
+                ));
+            }
+        }
+        let keys: std::collections::BTreeSet<_> = self.settings.iter().map(|own| &own.key).collect();
+        for own in &self.settings {
+            if own.needs.as_ref().is_some_and(|needs| !keys.contains(needs)) {
+                problems.push(format!("the setting `{}` needs one that does not exist", own.key));
+            }
+        }
+        for wish in self.permissions.iter().filter(|wish| wish.reason.trim().is_empty()) {
+            problems.push(format!("the user is not told why it wants {:?}", wish.permission));
+        }
+        problems
+    }
+}
+
 /// A permission with the reason the user reads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wish {

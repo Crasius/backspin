@@ -8,6 +8,7 @@ use std::thread::{self, JoinHandle};
 use backspin_contract::message::Ticket;
 use backspin_contract::op::MediaOp;
 use backspin_contract::package::{Package, Permission, Setup, Wish};
+use backspin_contract::storage::SignIn;
 use backspin_contract::{decode, encode};
 use bsp_cloud::KeyStore;
 
@@ -221,6 +222,34 @@ fn another_path_or_secret_is_another_place_and_a_copy_is_the_clip_it_shows() {
     serving.join().unwrap();
 }
 
+/// Regression: the token of a sign-in is another one every hour, and the user was asked each time.
+#[test]
+fn a_place_with_a_sign_in_stays_the_same_when_its_token_changes() {
+    let setting = Setting::new("http-sign-in");
+    let (port, serving) = server(vec![ok("one"), ok("two")]);
+    let mut asked = Vec::new();
+    for token in ["one", "two"] {
+        let tokens = format!(
+            r#"{{"access_token":"{token}","refresh_token":"r","token_type":"bearer","expires_in":3600}}"#
+        );
+        let service = SignIn {
+            secret: "account".into(),
+            tokens: "https://a.net/token".into(),
+            ..SignIn::default()
+        };
+        setting.own.keep.signed_in(service, &serde_json::from_str(&tokens).unwrap()).unwrap();
+        let mut request = form(format!("http://127.0.0.1:{port}/x"));
+        request.headers = vec![("Authorization".into(), "Bearer {account}".into())];
+        request.secrets = vec!["account".into()];
+        let (reply, heard) = setting.send_asked(request, &Ok(Blob::default()));
+        assert_eq!(reply.unwrap().body, Blob(token.into()));
+        asked.push(heard.len());
+    }
+    // The question and the place the first time, nothing the second.
+    assert_eq!(asked, [2, 0]);
+    assert!(serving.join().unwrap()[1].contains("Bearer two"));
+}
+
 #[test]
 fn an_add_on_that_knows_the_user_asks_for_every_place_it_talks_to() {
     let setting = Setting::new("http-knows");
@@ -286,9 +315,9 @@ fn what_may_have_arrived_is_called_lost_and_a_question_is_not() {
     let (port, serving) = server(vec![String::new(), String::new()]);
     let url = format!("http://127.0.0.1:{port}/{{token}}");
     let secrets = vec!["token".to_owned()];
-    let post = HttpRequest { method: "POST".into(), secrets: secrets.clone(), ..get(url.clone()) };
+    let order = HttpRequest { method: "POST".into(), secrets: secrets.clone(), ..get(url.clone()) };
 
-    let lost = setting.send(post).unwrap_err();
+    let lost = setting.send(order).unwrap_err();
     let broken = setting.send(HttpRequest { secrets, ..get(url) }).unwrap_err();
     serving.join().unwrap();
     // Bound and not listening: nobody else can take the port, and nobody answers there.

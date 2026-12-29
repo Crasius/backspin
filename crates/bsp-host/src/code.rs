@@ -43,6 +43,7 @@ impl Compiler {
 }
 
 impl Compile for Compiler {
+    #[expect(clippy::disallowed_methods, reason = "a thread of its own waits for the compiler")]
     fn compile(&self, wasm: &Path, code: &Path) -> Result<(), String> {
         let mut command = Command::new(&self.0);
         command.arg(wasm).arg(code).creation_flags(NO_WINDOW);

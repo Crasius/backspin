@@ -486,8 +486,6 @@
     "needs_exe": "it names no program but needs one"
   },
   "addon": {
-    "look": "Use the add-on's own colours",
-    "look_where": "On its pages, dialogs and panels",
     "title": "Add-ons",
     "about": "About {name}",
     "start_again": "Start again",
@@ -569,6 +567,13 @@
     "jobs": "Add-ons at work"
   },
   "ask": {
+    "from": "From the add-on {name}",
+    "delete": {
+      "one": "Delete “{title}”?",
+      "many": "Delete {count} clips?",
+      "why": "This can't be undone. Copies elsewhere stay.",
+      "yes": "Delete"
+    },
     "failed": "{name} could not do that.",
     "no_picker": "The folder window did not open: {why}",
     "send": {
@@ -576,6 +581,7 @@
       "clip": "“{clip}”, {size}, leaves this PC.",
       "clips": "{count, plural, one {{count} clip} other {{count} clips}}, {size}, will leave this PC.",
       "knows": "It has heard your clips or seen your keys, and may send some of that.",
+      "as_set_up": "Clips go there as you set it up.",
       "from_now_on": "After this, {name} sends to {to} without asking.",
       "yes": "Send"
     },

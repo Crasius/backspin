@@ -486,8 +486,6 @@
     "needs_exe": "es nennt kein Programm, braucht aber eins"
   },
   "addon": {
-    "look": "Eigene Farben des Add-ons verwenden",
-    "look_where": "Auf seinen Seiten, Dialogen und Leisten",
     "title": "Add-ons",
     "about": "Über {name}",
     "start_again": "Neu starten",
@@ -569,6 +567,13 @@
     "jobs": "Add-ons bei der Arbeit"
   },
   "ask": {
+    "from": "Vom Add-on {name}",
+    "delete": {
+      "one": "„{title}“ löschen?",
+      "many": "{count} Clips löschen?",
+      "why": "Das lässt sich nicht rückgängig machen. Kopien an anderen Orten bleiben.",
+      "yes": "Löschen"
+    },
     "failed": "{name} konnte das nicht tun.",
     "no_picker": "Das Ordnerfenster ging nicht auf: {why}",
     "send": {
@@ -576,6 +581,7 @@
       "clip": "„{clip}“, {size}, verlässt diesen PC.",
       "clips": "{count, plural, one {{count} Clip, {size}, verlässt} other {{count} Clips, {size}, verlassen}} diesen PC.",
       "knows": "Es hat deine Clips gehört oder deine Tasten gesehen und kann etwas davon senden.",
+      "as_set_up": "Clips gehen dorthin, wie du es eingestellt hast.",
       "from_now_on": "Danach sendet {name} an {to}, ohne zu fragen.",
       "yes": "Senden"
     },

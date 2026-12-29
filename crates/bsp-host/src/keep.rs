@@ -8,6 +8,7 @@
 //!   written whole or not at all. An empty one is no value.
 //! - **A secret** lies in Windows' Credential Manager under the add-on's own name. The add-on
 //!   learns whether it is set; the value goes into a request at the moment it is sent (`http`).
+//!   What a sign-in left is a secret too, but nothing here gives it out ([`crate::sign_in`]).
 //! - **That it knows something of the user** ([`Keep::knows_user`]) is an empty file beside its
 //!   data: what it saved of it is there after the next start, and goes when the data goes.
 
@@ -18,14 +19,20 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use backspin_contract::op::{Fault, FaultKind};
 use backspin_contract::package::{Package, SettingKind};
+use backspin_contract::storage::SignIn;
 use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
 use bsp_store::packages::file_name;
 use bsp_store::{AppPaths, atomic, json_file};
+use oauth2::basic::BasicTokenResponse;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+use crate::library::fault;
+use crate::sign_in::{SignIns, Token};
 
 type Values = Map<String, Value>;
 
@@ -47,6 +54,7 @@ pub(crate) struct Keep {
     settings: Mutex<Settings>,
     /// Which secrets are set, as far as anybody asked.
     known: Mutex<BTreeMap<String, bool>>,
+    sign_ins: SignIns,
     knows_user: AtomicBool,
 }
 
@@ -69,6 +77,7 @@ impl Keep {
         let data = paths.addon_data_dir(&package.id);
         Self {
             file,
+            sign_ins: SignIns::new(&data, secrets.clone()),
             knows_user: AtomicBool::new(data.join(KNOWS_USER).exists()),
             data,
             secrets,
@@ -154,13 +163,62 @@ impl Keep {
         })
     }
 
+    /// The secret `name`; none for a sign-in, whose token goes to its service alone.
     pub(crate) fn secret(&self, name: &str) -> io::Result<Option<Secret>> {
+        if self.sign_ins.is_one(name) {
+            return Ok(None);
+        }
         self.secrets.load_secret(&file_name(name))
+    }
+
+    /// What a request gets for the secret `name`: the secret, or the token of the hour of a
+    /// sign-in. `ended` hears that the service ended the sign-in.
+    pub(crate) fn for_request(
+        &self,
+        name: &str,
+        ended: impl FnOnce(),
+    ) -> Result<Option<Secret>, Fault> {
+        match self.sign_ins.token(name)? {
+            Token::Is(token) => Ok(Some(token)),
+            Token::Ended => {
+                held(&self.known).insert(name.to_owned(), false);
+                ended();
+                Err(fault(FaultKind::NotAllowed, "The sign-in ended. Sign in again"))
+            }
+            Token::None => self.secret(name).map_err(|error| {
+                let why = format!("Windows did not give `{name}`: {}", error.kind());
+                fault(FaultKind::Failed, why)
+            }),
+        }
+    }
+
+    pub(crate) fn sign_ins(&self) -> &SignIns {
+        &self.sign_ins
+    }
+
+    /// Keeps a sign-in that just worked.
+    pub(crate) fn signed_in(
+        &self,
+        service: SignIn,
+        tokens: &BasicTokenResponse,
+    ) -> Result<(), Fault> {
+        let name = service.secret.clone();
+        self.sign_ins.begin(service, tokens)?;
+        held(&self.known).insert(name, true);
+        Ok(())
+    }
+
+    pub(crate) fn sign_out(&self, name: &str) {
+        self.sign_ins.sign_out(name);
+        held(&self.known).insert(name.to_owned(), false);
     }
 
     /// Keeps a secret, or removes it when it is empty.
     pub(crate) fn set_secret(&self, name: &str, value: String) -> io::Result<()> {
         let is_set = !value.is_empty();
+        if self.sign_ins.is_one(name) {
+            self.sign_ins.forget(name);
+        }
         if is_set {
             self.secrets.store_secret(&file_name(name), &Secret::new(value))?;
         } else {
@@ -240,7 +298,7 @@ mod tests {
         own.save("Rounds/ü", &Blob::default()).unwrap();
         assert_eq!(own.saved("Rounds/ü"), None);
 
-        assert!(own.secrets_set().is_empty());
+        assert_eq!(own.secrets_set(), Vec::<String>::new());
         own.set_secret("webhook", "https://x".into()).unwrap();
         assert_eq!(own.secrets_set(), ["webhook"]);
         own.set_secret("webhook", String::new()).unwrap();

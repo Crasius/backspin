@@ -17,19 +17,20 @@ How Backspin is built. The crate table and its dependency direction are in rule 
                                                    │
  ┌────────────────────── Backspin.exe (library and editor, on demand) ───────────────┐
  │ library (sidecars, thumbnails) · player (decode thread, YUV renderer, audio clock)    │
- │ editor (trim, remux, smart cut) · settings · add-on host (app::addons) ─────────────────────┐
- └──────────────────────────────────────────────────────────────────────────────────────┘      │
-                         │ named pipe (bsp-ipc): status, commands, streams, views                ▼
- ┌──────── addons\cloud-s3\Backspin S3 Storage.exe (no window, only while on) ───┐   the user's
- │ plan (which clips are due) ─► gates (no game, quiet line, hours) ─► upload in parts ─────► bucket
- │ journal on disk ─► verify ─► copy recorded in the sidecar ─► keep or remove the video │   (S3 API)
- │ stream server: a clip in the bucket read in ranges for the app's player               │
- └──── named pipe (bsp-ipc) to the recorder: is a game running ──────────────────────────┘
+ │ editor (trim, remux, smart cut) · settings · places for add-ons (ui-view)              │
+ └────────────────────────────────────────────────────────────────────────────────────────┘
+        ▲ views and answers                         ▲ facts, moments, orders to record
+        │ named pipe (backspin-contract::link)      │ the recorder's own pipe to the host
+ ┌──────┴──────────── Backspin Host.exe (on demand, one for all add-ons) ──┴───────────────┐
+ │ core (all state, who may do what) ─► one thread and one WebAssembly instance per add-on │
+ │ library · files · internet · kept values and secrets · videos (through the export worker) │
+ │ storages: plan ─► gates ─► upload ─► verify ─► keep or remove (bsp-cloud)               │
+ └─────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 - The recorder holds everything that must never stop: capture, encode, the replay buffer, events, auto clipping. It has no UI toolkit; its idle footprint is a tray icon and a game watcher (PL-07).
 - The recorder's own threads beside the pipeline's are the control thread, the window thread `bsp-shell` (hotkeys, Raw Input, tray; while a session records input and its game is in front it reads its Raw Input queue every 2 ms in place of waking for each report), `bsp-analog` (the press depth of a keyboard with analog keys from its own HID collection, opened for reading only and only while a session records it), the IPC threads, the sound thread and the log thread (`crates/bsp-recorder/src/lib.rs`, Threads).
-- The base is the recorder and the app. Every add-on is a program of its own in `addons\<id>\`, running only while the user has it switched on: `cloud-s3` and `share`, which connect through `bsp-cloud` (Add-ons and Cloud, below). The recorder links no add-on code and only starts the enabled background add-ons. A game integration in the recorder may call its publisher's services (rule `desktop`, Network).
+- The base is the recorder, the app and the host. What a player can leave out is an add-on: a small WebAssembly module that runs in the host while it is on (Add-ons, below). Neither the recorder nor the app ever runs an add-on's code: the recorder sends the host what a game says and takes facts, moments and orders back; the app draws what the host sends. With every add-on off there is no host.
 - The app is started by the user, reads the clips folder directly through `bsp-store`, and sends commands (save, toggle, settings changed, list requests) to the recorder over `bsp-ipc`. The recorder answers with notices: its status once a second, its microphones, GPUs and detected games when asked, and each game integration's status when asked and when it changes. Closing the app changes nothing in the recorder. No `ui-*` crate links the engine (RL005/RL006).
 
 ## Recording pipeline (`bsp-engine`)
@@ -107,39 +108,29 @@ Rule `detect` holds the rules. The detectors are hand-written rules over colours
 - **Settings (`ui-settings`):** writes settings through `bsp-store`, notifies the recorder over `bsp-ipc`. Shown in two parts (`ui_settings::Part`), each with its own scroll, behind the six sections of the shell's settings sidebar: Games (Auto clips, Games and integrations) and Recording (Recording, Audio, Hotkeys, Storage, General, Activity). The Games section shows each game's integration status from the recorder and, on a game's page, the card "Clip targets": one row per kind the game declares in declared order, read from `bsp_games` without waiting for the recorder; the condition column only for a streak (its tiers where the game reports rounds, else the least count; `ui_settings::logic::rules`). Recording and audio settings per game: `bsp_model::settings` holds a game's own values in `Settings.per_game` and gives its effective settings with `Settings::for_game`; a game's page under Games draws the default pages' rows bound to that game. The engine applies a change to the running game by its class (`ChangeClass`: from the next use, live through an encoder reconfigure, the ring's limits and the capture's cursor switch, or with a restart of the pipeline). The settings hold a change that restarts, or may restart, the replay buffer of a running game, the holder or a parked one whose buffer is live (`PipelineStatus::running`), until the user applies it, and the bar names whose buffers Apply restarts (`ui_settings::logic::live`, The games).
 
 ## Add-ons
-The layer table is rule `crates`, Workspace; the boundary is rule `desktop`, Network; the checks are repo-lint RL018 and RL019 (`tools/repo-lint/README.md`).
+Most of what Backspin shows beyond recording, the wall of clips and the player is an add-on, ours too: every game, collections and tags, the input overlays, the storages, sending a clip somewhere. How to write one: `docs/addons/README.md`. The layer table is rule `crates`, Workspace; the boundary is rule `desktop`, Network.
 
 ```text
- ┌─ add-ons: one folder each in addons\, every one optional ───────────────────────────┐
- │ backspin-cloud, cloud-s3, share                                                      │
- │ Backspin Cloud Storage.exe                                                           │
- │ Backspin S3 Storage.exe                                                              │
- │ Backspin Share.exe                                                                   │
- │ may link: the SDK, bsp-cloud, a network client, a web view, a script engine           │
- └──────────▲─────────────────────────────────────▲────────────────────────────────────┘
-            │ built on                              │ pipes; one shared section per open view
- ┌─ SDK ────┴────────────────────────────┐  ┌─ add-on host: modules inside the base ────┐
- │ bsp-addon-kit  the process frame, the  │  │ bsp-store      finds add-ons, reads their   │
- │               view runner (egui with  │  │               manifests                    │
- │               our theme and widgets,  │  │ bsp-app        app::addons: links, jobs,    │
- │               no window), the sidecar │  │               the byte source, the view    │
- │               patch                   │  │               host                         │
- │ bsp-addon      the contract as plain   │◄─┤ ui-library,   slots and the add-ons list,  │
- │               data, compiled into     │  │ ui-settings   drawn from contract data     │
- │               both sides              │  │ bsp-recorder   starts background add-ons    │
- └───────────────────────────────────────┘  └──────────────────────▲────────────────────┘
-                                                                    │ part of
- ┌─ core ───────────────────────────────────────────────────────────┴────────────────────┐
- │ Backspin Recorder.exe   capture, encode, ring, detection, events   (no UI, no add-on code) │
- │ Backspin.exe      library, player, editor, settings          (no add-on code)        │
- └─────────────────────────────────────────────────────────────────────────────────────────┘
+   an add-on (Rust, wasm32-wasip1)              Backspin Host.exe                    Backspin.exe, Backspin Recorder.exe
+ ┌────────────────────────────────┐   bytes   ┌─────────────────────────┐   pipe   ┌──────────────────────────────────┐
+ │ one struct, plain methods      │ handle ◄──┤ runner: thread, instance│          │ Places: who added something here, │
+ │ backspin: Setup, State, View,  │           │ core: state, tickets    ├─────────►│   and its view now               │
+ │   clips, http, media, jobs     ├─► ask     │ permission: one place   │          │ Painter: the view with the app's │
+ │ backspin-contract: the data    │           │   that says no          │◄─────────┤   own widgets                    │
+ └────────────────────────────────┘           └─────────────────────────┘          └──────────────────────────────────┘
 ```
 
-- **An add-on is a folder beside the base** with a manifest and at most one program; everything it does, its UI too, runs in that program. The base loads no add-on library; with an empty `addons\` folder the product starts no third process. The ship lays each add-on out as a package of its own (`scripts/ship.ps1`; rule `crates`, Ship).
-- **The uploader** is the add-on `cloud-s3` (`crates/addon-cloud-s3`), which also serves the app the bytes of a clip in the bucket. The app's side is the host's `app::addons`; the app does not link `bsp-cloud`.
-- **What stays the app's:** the player, for a local file and a clip in a bucket or on a share alike; an add-on hands it bytes. The app's frame never calls a pipe and never waits for an add-on's view.
-- **Where a player meets a storage add-on outside its page:** both surfaces are the app's own drawing from contract data, for any add-on, none by its id. *Settings, Storage, "Where clips go"* lists the installed add-ons with the `target` capability: `app::addons::ui::places` in `bsp-app` turns manifests, links and pushed statuses into plain `ui_settings::Place` data and carries out a pick, `ui-settings` draws the card and knows no add-on. A pick never switches off an add-on that alone holds a clip. *The quick settings'* storage row (`app::quick::space`) shows the pushed `Status.space` of each add-on that is on and sends one.
-- **What the host draws around an add-on's page:** the page head with the manifest's title and, for an add-on with the `target` capability, what the clips' copies use on each of its targets (clips, size, and what lives only there), counted from the sidecars when the library changes (`bsp_store::library::view::storage_by_target`, `app::addons::ui::storage`); nothing asks the add-on.
+- **An add-on** is a folder with `addon.json`, `addon.wasm` and its pictures. `addon.json` is what is known of it before any of its code runs: what it adds, what it may do, its settings. The tool writes it from the add-on's `setup`, so there is no second list. A theme and a game that only brings a HUD profile are an `addon.json` alone.
+- **One contract (`backspin-contract`)**, plain data as MessagePack in both directions, compiled into the host, the app, the recorder and every add-on. `contract.txt` shows all of it on one page and a test compares it, so no change of the wire goes unseen.
+- **A view is data.** An add-on says what it shows as a tree of the app's own widgets; the app draws it with its theme, keeps focus, scroll and what is typed, and sends back what the user did. An add-on never draws a pixel of the window, never holds up a frame and looks like the rest without a line about looks. Free shapes (a chart, a layer over the video) are a list of drawing commands, asked for ahead while a video plays.
+- **Places.** An add-on adds to the app's places (navigation, wall, card, menus, player, timeline, settings, tray, first start; `backspin_contract::place`) and to places other add-ons open (`region`). The app asks `ui_view::Places` who added something and names no add-on anywhere.
+- **The wall is the game's.** The core knows clips and what an add-on said about them, no match, no score. A game's add-on says how its clips are grouped and what a group's heading says. With several games shown each heading is one line; with one game picked, the game may draw the whole heading.
+- **Games.** What hears a game stays in the recorder (its local API, its log, its files, the frames), because it must be there when the kill happens. What it means is the game's add-on: the recorder sends the payload to the host, the add-on answers with facts, moments and the state of the round. A clip keeps the facts of the moment it was cut.
+- **What it may do.** An add-on has no file, no socket and no environment. It asks for each kind of access in `setup` with a reason the user reads and can take back; `bsp_host::permission` is the one place that decides. A secret goes into a request without the add-on seeing it. Before a clip goes to a new destination, Backspin itself asks.
+- **What it can break:** its own instance. Memory, processor time and stack are bounded (`bsp-wasm`); a fault ends the instance, its recordings, jobs and offers, and it starts again with what it had saved. Its machine code is made by our own compiler only (`bsp-addon-compile`, a process of its own, so the host carries no compiler); a compiled file that comes with a package is never loaded.
+- **Videos** (`bsp-studio`): joining, cutting, title cards and other sound are jobs of the export worker, one at a time, and those nobody asked for with a click wait while a game runs.
+- **Storages** (`backspin_contract::storage`): an add-on that keeps clips elsewhere names its place (a folder, an S3 bucket, addresses it signs) and its page. The plan, the gates, the upload, the check and the stream back are the host's, the same for all.
+- **What it costs.** An add-on at rest has no instance. At work it takes about 200 KB and no processor time while nothing happens; an empty call takes 26 ns. The app shows the memory and processor time of each.
 
 ## Cloud (`bsp-cloud`, the add-on `cloud-s3`)
 The boundary is rule `desktop`, Network. `bsp-cloud` holds the upload engine, the gates, the streaming source and the line's measurement; the add-on `cloud-s3` (`crates/addon-cloud-s3`, `Backspin S3 Storage.exe`) runs them and draws its settings page in the app through its view (Add-ons, above). Every number here is our own.

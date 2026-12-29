@@ -134,7 +134,7 @@ impl<D: Desk> Control<D> {
             words: setup.words,
             post: setup.post,
             facts: setup.facts,
-            board: Board::new(setup.notices),
+            board: Board::new(setup.notices, Arc::clone(&setup.shows)),
             paused: false,
             entries: Vec::new(),
             scanned: None,

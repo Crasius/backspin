@@ -1,4 +1,4 @@
-//! Where the part of the host that makes videos is put in.
+//! Where the parts of the host that make videos and move clips elsewhere are put in.
 //!
 //! The host checks the permission, gives the work a thread and takes the answer; a part does the
 //! work and knows nothing of tickets, add-ons that stop, or the pipe.
@@ -10,6 +10,7 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Fault, FaultKind, MediaOp};
 use bsp_store::AppPaths;
 
+use crate::core::Storages;
 use crate::library::{Librarian, Library, fault};
 use crate::pictures::Pictures;
 use crate::work::Work;
@@ -17,11 +18,13 @@ use crate::work::Work;
 /// What the host is put together from; the default has none of the parts.
 pub struct Seams {
     pub media: Box<dyn MediaWork>,
+    /// What the add-ons that keep clips elsewhere run on; without it they keep none.
+    pub storages: Option<Storages>,
 }
 
 impl Default for Seams {
     fn default() -> Self {
-        Self { media: Box::new(NoMedia) }
+        Self { media: Box::new(NoMedia), storages: None }
     }
 }
 

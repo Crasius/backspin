@@ -108,6 +108,7 @@ fn by_name(addons: &Addons) -> Vec<Shown<'_>> {
         .listed()
         .iter()
         .enumerate()
+        .filter(|(_, found)| !found.id().is_some_and(|id| addons.is_hosted(id)))
         .map(|(at, found)| {
             let has_page = pages.iter().any(|(place, ..)| *place == at);
             let manifest = found.manifest.as_ref().ok();

@@ -5,12 +5,16 @@
 //! job.part(0.5);
 //! // the job ends when the last `job` is dropped, however the handler ends
 //! ```
+//!
+//! Whatever takes long takes `.progress(..)`: a job, or a `State<f32>` that a view of the add-on
+//! shows itself.
 
 use std::rc::Rc;
 
 use backspin_contract::op::Op;
 
 use crate::run::{self, Ask};
+use crate::state::State;
 
 /// A job; it goes on until it is dropped.
 #[derive(Clone)]
@@ -38,5 +42,28 @@ impl Job {
     pub(crate) fn say(&self, part: Option<f32>, text: &str) {
         let job = self.0.number();
         run::order(Op::JobProgress { job, part, text: text.to_owned() });
+    }
+}
+
+/// Where the parts of long work are shown: `&job`, or a `&State<f32>` with 0 to 1.
+pub struct Progress(Box<dyn Fn(f32)>);
+
+impl From<&Job> for Progress {
+    fn from(job: &Job) -> Self {
+        let job = job.clone();
+        Self(Box::new(move |part| job.part(part)))
+    }
+}
+
+impl From<&State<f32>> for Progress {
+    fn from(shown: &State<f32>) -> Self {
+        let shown = shown.clone();
+        Self(Box::new(move |part| shown.set(part)))
+    }
+}
+
+impl Progress {
+    pub(crate) fn part(&self, part: f32) {
+        (self.0)(part);
     }
 }

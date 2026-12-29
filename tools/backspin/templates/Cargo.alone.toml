@@ -1,0 +1,27 @@
+[package]
+name = "my-addon"
+description = "What it is good for, in one sentence."
+authors = ["You"]
+version = "0.1.0"
+edition = "2024"
+
+[package.metadata.backspin]
+name = "My addon"
+icon = "star"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+backspin = { git = "https://github.com/Crasius/backspin" }
+
+# Small files that load fast.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# It stands on its own, whatever folder it lies in.
+[workspace]

@@ -1,9 +1,8 @@
 //! What waits for an add-on ([`Mail`]): the core puts it in, the add-on's thread takes it out one
 //! at a time.
 //!
-//! - **What a game says goes first**: a source's word ([`topic::FED`]) is handled before a view
-//!   that waits, since the moment it tells of must reach the recorder while its clip can still
-//!   be cut. Both kinds keep their own order.
+//! - **What a game says goes first** ([`GAME_INTERFACE`]): it is handled before a view that waits,
+//!   since the moment it tells of must reach the recorder while its clip can still be cut. Both kinds keep their own order.
 //! - **What is outdated is dropped before it starts**: a view shown again replaces its question
 //!   that still waits, a hidden one takes its question and its clicks along, and changes of clips
 //!   that nobody has heard yet become one.
@@ -11,8 +10,8 @@
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
-use backspin_contract::link::About;
-use backspin_contract::message::{Changed, ToAddon, ViewId, topic};
+use backspin_contract::link::{About, GAME_INTERFACE};
+use backspin_contract::message::{Changed, ToAddon, ViewId};
 
 /// Something for an add-on. Its clips are filled in when it is its turn, as they are then.
 #[derive(Debug)]
@@ -55,7 +54,7 @@ impl Mail {
             return;
         }
         match letter {
-            Letter::Message(ToAddon::Event { ref topic, .. }) if topic == topic::FED => {
+            Letter::Message(ToAddon::Call { ref interface, .. }) if interface == GAME_INTERFACE => {
                 queue.feeds.push_back(letter);
             }
             Letter::Message(ToAddon::Changed(Changed::Clips(clips))) => {
@@ -128,6 +127,7 @@ fn merge_clips(waiting: &mut VecDeque<Letter>, clips: Vec<backspin_contract::cli
 mod tests {
     use backspin_contract::Blob;
     use backspin_contract::clip::ClipId;
+    use backspin_contract::link::GAME_ASK;
     use backspin_contract::view::Value;
 
     use super::*;
@@ -142,9 +142,9 @@ mod tests {
         Letter::Message(ToAddon::Act { view: ViewId(view), revision, action, value })
     }
 
-    fn fed() -> Letter {
-        let (topic, data) = (topic::FED.to_owned(), Blob::default());
-        Letter::Message(ToAddon::Event { topic, data })
+    fn heard() -> Letter {
+        let (interface, method) = (GAME_INTERFACE.to_owned(), GAME_ASK.to_owned());
+        Letter::Message(ToAddon::Call { call: 1, interface, method, args: Blob::default() })
     }
 
     fn all(mail: &Mail) -> Vec<String> {
@@ -156,7 +156,7 @@ mod tests {
                 Letter::Show { view, about, .. } => format!("show {} {about:?}", view.0),
                 Letter::Message(ToAddon::Act { view, .. }) => format!("act {}", view.0),
                 Letter::Message(ToAddon::Hide(view)) => format!("hide {}", view.0),
-                Letter::Message(ToAddon::Event { .. }) => "fed".to_owned(),
+                Letter::Message(ToAddon::Call { .. }) => "heard".to_owned(),
                 Letter::Message(ToAddon::Changed(Changed::Clips(clips))) => {
                     format!("clips {}", clips.len())
                 }
@@ -173,8 +173,8 @@ mod tests {
         mail.send(act(2));
         mail.send(show(1, "dota2"));
         mail.send(Letter::Message(ToAddon::Hide(ViewId(2))));
-        mail.send(fed());
-        assert_eq!(all(&mail), ["fed", r#"show 1 Game("dota2")"#, "hide 2"]);
+        mail.send(heard());
+        assert_eq!(all(&mail), ["heard", r#"show 1 Game("dota2")"#, "hide 2"]);
     }
 
     #[test]

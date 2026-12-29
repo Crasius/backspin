@@ -132,7 +132,7 @@ pub fn library_head(
         }
         let used = controls.min_rect().right();
         let status = Rect::from_min_max(
-            pos2((used + HEAD_DRAG_ROOM).min(free_right), row.top()),
+            pos2((used + tokens::HEAD_GAP).min(free_right), row.top()),
             pos2(free_right, row.bottom()),
         );
         let room = (free_right - used - tokens::HEAD_GAP).max(0.0);

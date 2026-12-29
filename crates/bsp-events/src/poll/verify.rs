@@ -58,8 +58,8 @@ pub(crate) struct PinnedRoot {
 
 impl PinnedRoot {
     /// A game's root from its PEM (module doc, The root).
-    pub(crate) fn from_pem(pem: &str) -> Result<Self, Error> {
-        let der = CertificateDer::from_pem_slice(pem.as_bytes())
+    pub(crate) fn from_pem(pem: impl AsRef<[u8]>) -> Result<Self, Error> {
+        let der = CertificateDer::from_pem_slice(pem.as_ref())
             .map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))?;
         Self::from_der(der.as_ref())
     }

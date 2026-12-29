@@ -10,19 +10,36 @@
 
 #[cfg(test)]
 mod bench;
+mod columns;
 mod controls;
+mod drag;
 pub mod drawing;
+mod field;
+#[cfg(test)]
+mod gallery;
+mod items;
 mod layout;
+mod list;
 mod look;
 pub mod looks;
+mod menus;
 pub mod painter;
 pub mod parts;
+mod picker;
 pub mod places;
+mod settings;
+mod shows;
+mod split;
+mod state;
 #[cfg(test)]
 mod tests;
 mod words;
 
+pub use drag::Carried;
 pub use looks::Looks;
+pub use menus::shortcut;
 pub use painter::Painter;
 pub use parts::{NoParts, NoPictures, Parts, Pictures, Shown};
 pub use places::{Added, Asked, Kept, Link, Places};
+
+bsp_i18n::catalog!("en", "de", "es");

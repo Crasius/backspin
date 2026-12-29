@@ -17,16 +17,18 @@ use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{About, AddonState, Condition, FromHost, JobState, ToHost, Who};
+use backspin_contract::link::{
+    About, AddonState, Condition, FromHost, GAME_ASK, GAME_INTERFACE, JobState, ToHost, Who,
+};
 use backspin_contract::message::{
-    Changed, Fed, FromAddon, GameRun, Level, Ticket, ToAddon, ViewId, topic,
+    Changed, FromAddon, GameRun, Level, Ticket, ToAddon, ViewId, topic,
 };
 use backspin_contract::op::{ClipOp, Fault, FaultKind, Op, RecorderOp};
-use backspin_contract::package::Package;
+use backspin_contract::package::{Package, Permission};
 use backspin_contract::{Blob, CONTRACT, decode, encode};
 use bsp_ipc::{ClientId, FromClient};
 use bsp_store::AppPaths;
@@ -41,7 +43,7 @@ use crate::mail::{Letter, Mail};
 use crate::offer;
 use crate::permission::{self, Hosts};
 use crate::runner::{Run, Shared, Usage};
-use crate::seams::{Feed, MediaWork, RecorderWork, Sources};
+use crate::seams::MediaWork;
 use crate::work::{Cancel, Key, Pool, Work};
 
 /// So many ends by itself within [`FAULTS_IN`] pause an add-on.
@@ -101,13 +103,6 @@ pub(crate) enum Event {
         place: String,
     },
     Clips(ClipsChanged),
-    /// The recorder wrote a clip.
-    Saved(PathBuf),
-    Game(Option<GameRun>),
-    Fed {
-        addon: String,
-        fed: Fed,
-    },
     /// The host shall end.
     Stop,
 }
@@ -116,7 +111,11 @@ pub(crate) enum Event {
 struct Own {
     found: Found,
     package: Arc<Package>,
+    /// The ids of the games it brings.
+    games: Vec<String>,
     choice: Choice,
+    /// The permissions the user took back, for its thread.
+    refused: Arc<RwLock<Vec<Permission>>>,
     keep: Arc<Keep>,
     usage: Arc<Usage>,
     /// Its start, while it runs.
@@ -150,6 +149,8 @@ enum Doing {
     Job(u64),
     /// Another add-on answers it.
     Call(u64),
+    /// The recorder does it, under this name (`FromHost::Order`).
+    Order(String),
 }
 
 /// Who waits for the app's answer.
@@ -164,9 +165,16 @@ struct Ask {
     client: ClientId,
 }
 
-/// A call from one add-on to another.
+/// Who waits for the answer of an add-on.
+enum Caller {
+    Addon(Key),
+    /// The recorder, with its number for the question.
+    Recorder(ClientId, u64),
+}
+
+/// A call of an add-on's interface.
 struct Call {
-    caller: Key,
+    caller: Caller,
     provider: String,
 }
 
@@ -189,8 +197,6 @@ pub(crate) struct Parts {
     pub(crate) events: Sender<Event>,
     pub(crate) secrets: Secrets,
     pub(crate) media: Arc<dyn MediaWork>,
-    pub(crate) recorder: Arc<dyn RecorderWork>,
-    pub(crate) sources: Box<dyn Sources>,
     /// Whether the host stays although nobody is there.
     pub(crate) stays: bool,
 }
@@ -208,6 +214,8 @@ pub(crate) struct Core {
     asks: HashMap<u64, Ask>,
     jobs: BTreeMap<u64, (Key, JobState)>,
     calls: HashMap<u64, Call>,
+    /// What the recorder does right now, by the orders' names.
+    orders: HashMap<String, Key>,
     due: BinaryHeap<Due>,
     then: HashMap<u64, Then>,
     game: Option<GameRun>,
@@ -231,6 +239,7 @@ impl Core {
             asks: HashMap::new(),
             jobs: BTreeMap::new(),
             calls: HashMap::new(),
+            orders: HashMap::new(),
             due: BinaryHeap::new(),
             then: HashMap::new(),
             game: None,
@@ -244,7 +253,6 @@ impl Core {
     /// Runs until the host shall end.
     pub(crate) fn run(mut self, events: &Receiver<Event>) {
         self.find_addons();
-        self.follow_games();
         self.start_background();
         self.leave_later();
         while !self.is_over {
@@ -334,12 +342,6 @@ impl Core {
                 }
             }
             Event::Clips(changed) => self.clips_changed(changed),
-            Event::Saved(video) => self.parts.librarian.saved(video),
-            Event::Game(run) => self.game_changed(run),
-            Event::Fed { addon, fed } => {
-                let (topic, data) = (topic::FED.to_owned(), Blob(encode(&fed)));
-                self.wake(&addon, Letter::Message(ToAddon::Event { topic, data }));
-            }
             Event::Stop => self.is_over = true,
         }
     }
@@ -369,6 +371,8 @@ impl Core {
             None => Condition::Resting,
         };
         let own = Own {
+            games: found.package.setup.games.iter().filter_map(|game| game_id(game)).collect(),
+            refused: Arc::new(RwLock::new(choice.refused.clone())),
             package: Arc::new(found.package.clone()),
             found,
             choice,
@@ -396,16 +400,7 @@ impl Core {
 
     /// Whether the user wants it and it can run.
     fn is_on(&self, id: &str) -> bool {
-        self.addons.get(id).is_some_and(|own| own.choice.is_on && own.found.problem.is_none())
-    }
-
-    fn follow_games(&mut self) {
-        let brings = |own: &&Own| {
-            own.choice.is_on && own.found.problem.is_none() && !own.package.setup.games.is_empty()
-        };
-        let games: Vec<Package> =
-            self.addons.values().filter(brings).map(|own| (*own.package).clone()).collect();
-        self.parts.sources.follow(&games, &Feed(self.parts.events.clone()));
+        self.addons.get(id).is_some_and(|own| own.choice.is_on(&own.found) && own.found.problem.is_none())
     }
 
     fn start_background(&mut self) {
@@ -449,6 +444,8 @@ impl Core {
             folder: own.found.folder.clone(),
             is_ours: own.found.is_ours,
             keep: Arc::clone(&own.keep),
+            refused: Arc::clone(&own.refused),
+            inputs: Mutex::default(),
             usage: Arc::clone(&own.usage),
             mail: Arc::clone(&mail),
             shared: Arc::clone(&self.parts.shared),
@@ -487,10 +484,10 @@ impl Core {
             self.calls.extract_if(|_, call| call.provider == id).collect();
         for (_, call) in calls {
             let text = "The add-on that does this stopped";
-            self.finish(&call.caller, Err(fault(FaultKind::Failed, text)));
+            self.returned(call.caller, Err(fault(FaultKind::Failed, text)));
         }
         self.parts.media.forget(id);
-        self.parts.recorder.forget(id);
+        self.to_recorder(&FromHost::Silent(id.to_owned()));
     }
 
     fn ended(&mut self, id: &str, run: u64, why: Option<String>) {
@@ -552,9 +549,19 @@ impl Core {
     }
 
     fn app(&self) -> Option<ClientId> {
-        // The newest one: an app that was started again is there before the old one is gone.
-        let apps = self.clients.iter().filter(|(_, who)| **who == Some(Who::App));
-        apps.map(|(client, _)| *client).max()
+        self.newest(Who::App)
+    }
+
+    /// The newest one: a program that was started again is there before the old one is gone.
+    fn newest(&self, who: Who) -> Option<ClientId> {
+        let own = self.clients.iter().filter(|(_, own)| **own == Some(who));
+        own.map(|(client, _)| *client).max()
+    }
+
+    fn to_recorder(&self, message: &FromHost) {
+        if let Some(recorder) = self.newest(Who::Recorder) {
+            self.send(recorder, message);
+        }
     }
 
     fn told(&mut self, client: ClientId, message: ToHost) {
@@ -594,7 +601,10 @@ impl Core {
                     if !is_allowed {
                         own.choice.refused.push(permission);
                     }
+                    let refused = own.choice.refused.clone();
+                    *own.refused.write().unwrap_or_else(PoisonError::into_inner) = refused;
                     self.save_choices();
+                    self.show_again(&addon);
                 }
             }
             ToHost::SaveSettings { addon, game, values } => {
@@ -615,12 +625,63 @@ impl Core {
             ToHost::Install { path } => self.install(client, Path::new(&path)),
             ToHost::Remove { addon } => self.remove(&addon),
             ToHost::Reload { addon } => self.reload(&addon),
+            ToHost::Running(run) => self.game_changed(run),
+            ToHost::Heard { ask, game, data } => self.heard(client, ask, &game, data),
+            ToHost::Saved(video) => self.parts.librarian.saved(video.into()),
+            ToHost::Began(order) => {
+                if let Some(key) = self.orders.get(&order) {
+                    let data = Blob(encode(&true));
+                    self.mail(key, ToAddon::Progress { ticket: key.ticket, data });
+                }
+            }
+            ToHost::Ended { order, result } => {
+                if let Some(key) = self.orders.get(&order).cloned() {
+                    self.finish(&key, result);
+                }
+            }
             ToHost::Language(language) => {
                 let own = &self.parts.shared.language;
                 *own.write().unwrap_or_else(PoisonError::into_inner) = language;
                 self.everybody_hears(&ToAddon::Changed(Changed::Language));
             }
         }
+    }
+
+    /// The game's add-on says what the recorder heard means.
+    fn heard(&mut self, client: ClientId, ask: u64, game: &str, data: Blob) {
+        let caller = Caller::Recorder(client, ask);
+        let brings = |own: &Own| {
+            own.games.iter().any(|own| own == game)
+                && own.package.setup.provides.iter().any(|own| own == GAME_INTERFACE)
+        };
+        let mut own = self.addons.iter().filter(|(_, own)| brings(own));
+        let Some(id) = own.find(|(id, _)| self.is_on(id)).map(|(id, _)| id.clone()) else {
+            let text = format!("No add-on that is on reads `{game}`");
+            return self.returned(caller, Err(fault(FaultKind::Missing, text)));
+        };
+        let (interface, method) = (GAME_INTERFACE.to_owned(), GAME_ASK.to_owned());
+        self.ask_addon(caller, &id, interface, method, data);
+    }
+
+    /// Calls a method of the add-on `id`, which is started for it.
+    fn ask_addon(
+        &mut self,
+        caller: Caller,
+        id: &str,
+        interface: String,
+        method: String,
+        args: Blob,
+    ) {
+        let Some(mail) = self.start(id) else {
+            let text = format!("The add-on that provides `{interface}` does not run");
+            return self.returned(caller, Err(fault(FaultKind::Missing, text)));
+        };
+        let call = self.next_number();
+        if let Caller::Addon(key) = &caller {
+            self.open.insert(key.clone(), Doing::Call(call));
+        }
+        self.calls.insert(call, Call { caller, provider: id.to_owned() });
+        mail.send(Letter::Message(ToAddon::Call { call, interface, method, args }));
     }
 
     fn hello(&mut self, client: ClientId, who: Who, contract: u32) {
@@ -636,7 +697,10 @@ impl Core {
     }
 
     fn gone(&mut self, client: ClientId) {
-        self.clients.remove(&client);
+        let was = self.clients.remove(&client).flatten();
+        if was == Some(Who::Recorder) && self.newest(Who::Recorder).is_none() {
+            self.recorder_gone();
+        }
         let views: Vec<ViewId> =
             self.views.iter().filter(|(_, open)| open.client == client).map(|(v, _)| *v).collect();
         for view in views {
@@ -650,6 +714,15 @@ impl Core {
             self.answered(client, ask, Err(fault(FaultKind::Declined, text)));
         }
         self.leave_later();
+    }
+
+    /// What it did for add-ons ended with it, and nobody says any more which game runs.
+    fn recorder_gone(&mut self) {
+        let keys: Vec<Key> = self.orders.values().cloned().collect();
+        for key in keys {
+            self.finish(&key, Err(fault(FaultKind::Unreachable, "The recorder ended")));
+        }
+        self.game_changed(None);
     }
 
     fn leave_later(&mut self) {
@@ -699,7 +772,7 @@ impl Core {
 
     fn switch(&mut self, id: &str, is_on: bool) {
         let Some(own) = self.addons.get_mut(id) else { return };
-        own.choice.is_on = is_on;
+        own.choice.is_on = Some(is_on);
         // "Start again" is the same switch.
         own.faults.clear();
         if !matches!(own.condition, Condition::Cannot(_)) {
@@ -711,7 +784,6 @@ impl Core {
         } else {
             self.close(id);
         }
-        self.follow_games();
     }
 
     fn not_kept(&mut self, id: &str, error: &std::io::Error) {
@@ -747,7 +819,6 @@ impl Core {
                 tracing::info!("{id} {} was installed.", found.package.version);
                 self.put(found, choice);
                 self.start_needed(&id);
-                self.follow_games();
             }
             Err(text) => {
                 let (addon, what) = (String::new(), "install".to_owned());
@@ -779,7 +850,6 @@ impl Core {
             None => tracing::warn!("{id} has no package any more"),
         }
         self.start_needed(id);
-        self.follow_games();
     }
 
     // What add-ons want.
@@ -808,7 +878,9 @@ impl Core {
                 FromAddon::Returned { call, result } => {
                     let is_its = self.calls.get(&call).is_some_and(|own| own.provider == id);
                     if let Some(own) = is_its.then(|| self.calls.remove(&call)).flatten() {
-                        self.finish(&own.caller, result);
+                        // What it said in this step the recorder has before the answer.
+                        self.step(id, &mut recorder);
+                        self.returned(own.caller, result);
                     }
                 }
                 FromAddon::Failed { what, text, detail } => {
@@ -819,8 +891,22 @@ impl Core {
                 FromAddon::Setup(_) | FromAddon::Shown { .. } | FromAddon::Log { .. } => {}
             }
         }
-        if !recorder.is_empty() {
-            self.parts.recorder.step(id, recorder);
+        self.step(id, &mut recorder);
+    }
+
+    /// Gives the recorder what one step of an add-on said, as one.
+    fn step(&self, id: &str, ops: &mut Vec<RecorderOp>) {
+        if !ops.is_empty() {
+            let (addon, ops) = (id.to_owned(), std::mem::take(ops));
+            self.to_recorder(&FromHost::Step { addon, ops });
+        }
+    }
+
+    /// Hands the answer of a call to whoever waits for it.
+    fn returned(&mut self, caller: Caller, result: Result<Blob, Fault>) {
+        match caller {
+            Caller::Addon(key) => self.finish(&key, result),
+            Caller::Recorder(client, ask) => self.send(client, &FromHost::Read { ask, result }),
         }
     }
 
@@ -938,8 +1024,19 @@ impl Core {
                 self.answer(&key, Ok(Blob::default()));
             }
             Op::Recorder(op) => {
-                let recorder = Arc::clone(&self.parts.recorder);
-                self.work(key, move |work| recorder.run(op, work));
+                let Some(recorder) = self.newest(Who::Recorder) else {
+                    let text = "The recorder does not run";
+                    return self.answer(&key, Err(fault(FaultKind::Unreachable, text)));
+                };
+                let order = format!("{}-{}-{}", key.addon, key.run, key.ticket.0);
+                let addon = key.addon.clone();
+                self.orders.insert(order.clone(), key.clone());
+                self.open.insert(key, Doing::Order(order.clone()));
+                self.send(recorder, &FromHost::Order { order, addon, op });
+            }
+            Op::Storage(_) | Op::SignIn(_) | Op::SignOut { .. } => {
+                let text = "This Backspin keeps no clips elsewhere for add-ons";
+                self.answer(&key, Err(fault(FaultKind::Failed, text)));
             }
             Op::Call { interface, method, args } => self.call(key, interface, method, args),
             // Its thread kept them already.
@@ -974,19 +1071,7 @@ impl Core {
             let text = format!("No add-on that is on provides `{interface}`");
             return self.answer(&key, Err(fault(FaultKind::Missing, text)));
         };
-        let call = self.next_number();
-        self.open.insert(key.clone(), Doing::Call(call));
-        self.calls.insert(call, Call { caller: key.clone(), provider: id.clone() });
-        match self.start(&id) {
-            Some(mail) => {
-                mail.send(Letter::Message(ToAddon::Call { call, interface, method, args }));
-            }
-            None => {
-                self.calls.remove(&call);
-                let text = format!("The add-on that provides `{interface}` does not run");
-                self.finish(&key, Err(fault(FaultKind::Missing, text)));
-            }
-        }
+        self.ask_addon(Caller::Addon(key), &id, interface, method, args);
     }
 
     /// The app does something for an add-on.
@@ -1068,9 +1153,13 @@ impl Core {
         if let Err(fault) = &result {
             tracing::info!("{}: an operation did not work: {fault}", key.addon);
         }
-        if let Doing::Job(job) = doing {
-            self.jobs.remove(&job);
-            self.is_told_jobs = false;
+        match doing {
+            Doing::Job(job) => {
+                self.jobs.remove(&job);
+                self.is_told_jobs = false;
+            }
+            Doing::Order(order) => drop(self.orders.remove(&order)),
+            _ => {}
         }
         self.answer(key, result);
     }
@@ -1094,6 +1183,10 @@ impl Core {
             }
             Some(Doing::Call(call)) => {
                 self.calls.remove(&call);
+            }
+            Some(Doing::Order(order)) => {
+                self.orders.remove(&order);
+                self.to_recorder(&FromHost::Release(order));
             }
             // Its time comes and finds nobody.
             Some(Doing::Sleep) | None => {}
@@ -1191,7 +1284,7 @@ impl Core {
         let state = |own: &Own| AddonState {
             package: (*own.package).clone(),
             folder: own.found.folder.display().to_string(),
-            is_on: own.choice.is_on,
+            is_on: own.choice.is_on(&own.found),
             condition: self.condition(own),
             refused: own.choice.refused.clone(),
             settings: own.keep.settings(None).unwrap_or_default(),
@@ -1213,12 +1306,21 @@ impl Core {
         };
         let lacks = own.package.setup.needs.iter().find(|interface| !is_there(interface));
         match lacks {
-            Some(interface) if own.choice.is_on && own.found.problem.is_none() => {
+            Some(interface) if own.choice.is_on(&own.found) && own.found.problem.is_none() => {
                 Condition::Cannot(format!("It needs an add-on that provides `{interface}`"))
             }
             _ => own.condition.clone(),
         }
     }
+}
+
+/// The id in a game's description (`Setup::games`).
+fn game_id(game: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Game {
+        id: String,
+    }
+    serde_json::from_str::<Game>(game).ok().map(|game| game.id)
 }
 
 fn show(view: ViewId, open: &Open, is_again: bool) -> Letter {

@@ -161,7 +161,7 @@ pub(crate) enum ControlMessage {
     },
     /// A level of the microphone meter ([`meter`]).
     MicLevel(MicLevel),
-    /// The add-on host said something, or the games changed; only a wake-up ([`addons`]).
+    /// The add-on host said something; only a wake-up ([`addons`]).
     Addons,
     /// Windows said the colour of the holder's display changed; only a wake-up, the colour
     /// watch holds the news ([`ticks`], Display colour).
@@ -178,8 +178,6 @@ pub(crate) struct Shared {
     pub(crate) input: Mutex<Option<InputHandOver>>,
     /// What the add-on host said and the control thread has not taken yet ([`addons`]).
     pub(crate) addons: Mutex<Mailbox>,
-    /// Whether the games changed since the control thread last looked (`bsp_games::load`).
-    pub(crate) games_changed: Mutex<bool>,
     pub(crate) devices: Devices,
     /// Rung after each write of `status`, for the e2e tests' wait (`Engine::await_status`).
     #[cfg(test)]
@@ -196,7 +194,6 @@ impl Shared {
             settings: Mutex::new(None),
             input: Mutex::new(None),
             addons: Mutex::default(),
-            games_changed: Mutex::default(),
             devices: Devices::default(),
             #[cfg(test)]
             published: std::sync::Condvar::new(),
@@ -252,6 +249,8 @@ struct Control {
     scope: Scope,
     /// The listed and the recorded detected games ([`games::rebuild_catalog`]).
     catalog: GameCatalog,
+    /// Which games it was made of (`bsp_games::generation`).
+    games: u64,
     /// Every detected game the engine and the recorder know, with the user's switches.
     detected: Vec<DetectedGame>,
     /// Made with the first settings, which follow the recorder's detected games, so the first
@@ -327,6 +326,7 @@ impl Control {
             sent: None,
             input: None,
             scope: Scope::default(),
+            games: bsp_games::generation(),
             catalog: bsp_games::catalog(),
             detected: Vec::new(),
             watcher: None,
@@ -377,7 +377,7 @@ impl Control {
             self.take_settings();
             ticks::tick(&mut self);
             effects::follow_device(&mut self);
-            addons::follow_game(&mut self);
+            addons::follow_games(&mut self);
         }
         self.shutdown(receiver);
     }

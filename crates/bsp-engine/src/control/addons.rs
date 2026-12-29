@@ -17,10 +17,14 @@
 //!   - The switch in the app and the tray's entry show that something is recorded, so there the
 //!     user means "stop": it ends, and the add-on is refused until the next match or run of the
 //!     game ([`Addons::opened`]).
+//!   - The user goes away (sleep, lock): the engine stops, which ends the order. Only a recording
+//!     of the user's starts again when they are back (`PipelineStatus::is_recording_lent`); the
+//!     add-on orders anew if it still wants one.
 //!   - A restart of the pipeline splits a recording into files, which are one recording of the
 //!     order.
 //! - **Bound** (our own): [`MOST_WAITING`] messages wait at most. The control thread takes them
-//!   within milliseconds; one more is dropped and logged, an order among them is refused.
+//!   within milliseconds; one more is dropped and logged, an order among them is refused. What
+//!   ends something is never dropped: it waits beyond the bound, once per order and add-on.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
@@ -38,8 +42,9 @@ use bsp_model::game::{GameId, GameSource};
 use bsp_model::settings::HotkeyAction;
 use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 
+use super::run::Run;
 use super::session::{Input, no_game};
-use super::{Control, ControlMessage, Shared, clips, effects};
+use super::{Control, ControlMessage, Shared, clips, effects, ticks};
 use crate::clock::SharedClock;
 
 const MOST_WAITING: usize = 1024;
@@ -63,8 +68,14 @@ impl AddonDoor {
     /// Hands the engine what the host says to a recorder; anything else is ignored.
     pub fn say(&self, said: FromHost) {
         let mut mail = self.shared.addons.lock().unwrap_or_else(PoisonError::into_inner);
+        let ends = matches!(said, FromHost::Release(_) | FromHost::Silent(_));
+        let is_there = || mail.iter().rev().any(|(waits, _)| *waits == said);
         if mail.len() < MOST_WAITING {
             mail.push_back((said, self.clock.now()));
+        } else if ends {
+            if !is_there() {
+                mail.push_back((said, self.clock.now()));
+            }
         } else if let FromHost::Order { order, .. } = said {
             let result = Err(fault(FaultKind::Busy, "The recorder has too much to do"));
             (self.tell)(ToHost::Ended { order, result });
@@ -79,12 +90,6 @@ impl AddonDoor {
     /// The host is gone, and with it every add-on.
     pub fn lost(&self) {
         self.say(FromHost::Silent(String::new()));
-    }
-
-    /// The games changed (`bsp_games::load`): an add-on was switched on or off.
-    pub fn games_changed(&self) {
-        *self.shared.games_changed.lock().unwrap_or_else(PoisonError::into_inner) = true;
-        let _woken = self.sender.try_send(ControlMessage::Addons);
     }
 }
 
@@ -102,13 +107,19 @@ pub(super) struct Addons {
     lease: Option<Lease>,
     /// The add-ons whose recording the user stopped (module doc).
     refused: BTreeSet<String>,
-    /// The game the host was told that runs.
-    running: Option<GameId>,
+    /// The games the host was told that run; none before the first word, which a recorder that
+    /// starts anew says in any case: a game may have ended while none ran.
+    running: Option<Vec<GameId>>,
 }
 
 impl Addons {
     pub(super) const fn new(tell: TellHost) -> Self {
         Self { tell, lease: None, refused: BTreeSet::new(), running: None }
+    }
+
+    /// Whether the recording that runs is an add-on's.
+    pub(super) const fn is_recording(&self) -> bool {
+        self.lease.is_some()
     }
 
     /// The title of the recording that starts now, when an add-on wants it.
@@ -140,13 +151,18 @@ impl Addons {
 
 /// Takes everything that waits (module doc).
 pub(super) fn take(control: &mut Control) {
+    let was_recording = control.addons.is_recording();
     loop {
         let next = {
             let mut mail = control.shared.addons.lock().unwrap_or_else(PoisonError::into_inner);
             mail.pop_front()
         };
-        let Some((said, at)) = next else { return };
+        let Some((said, at)) = next else { break };
         heard(control, said, at);
+    }
+    if control.addons.is_recording() != was_recording {
+        let now = control.clock.now();
+        ticks::publish_status(control, now, false);
     }
 }
 
@@ -243,7 +259,8 @@ fn ordered(control: &mut Control, Order { order, addon }: Order, op: RecorderOp,
     let result = match op {
         RecorderOp::SaveClip { length } => {
             let length = length.map(|length| TimeSpan::from_millis(length.millis()));
-            clips::save_manual(control, length, at).map_err(|reason| fault(FaultKind::Failed, reason))
+            clips::save_manual(control, length, at)
+                .map_err(|reason| fault(FaultKind::Failed, reason))
         }
         RecorderOp::Record { title } => {
             let lease = Lease { order: order.clone(), addon, title };
@@ -295,7 +312,12 @@ fn stop(control: &mut Control, at: Timestamp) {
 }
 
 fn toggle(control: &mut Control, run: usize, at: Timestamp) -> Result<(), String> {
-    effects::apply_input(control, run, Input::ToggleRecording { at }, HotkeyAction::ToggleRecording.text().get())
+    effects::apply_input(
+        control,
+        run,
+        Input::ToggleRecording { at },
+        HotkeyAction::ToggleRecording.text().get(),
+    )
 }
 
 /// The user asks for a recording or its end; whether that is done with it because the recording of
@@ -324,24 +346,28 @@ pub(super) fn follow_lease(control: &mut Control) {
     }
 }
 
-/// Tells the host which game runs, once per change: the game in front, or none.
-pub(super) fn follow_game(control: &mut Control) {
-    let holder = control.front.holder().cloned();
-    if holder == control.addons.running {
+/// Tells the host which games run, once per change: the one in front first. A game that lost the
+/// front only waits behind it (`super::run`); its run is over when it leaves the list.
+pub(super) fn follow_games(control: &mut Control) {
+    if control.sent.is_none() {
         return;
     }
-    let run = holder.as_ref().map(|game| {
-        let began = control.run_of(game).map(|at| control.runs[at].began);
-        let started = began.map_or_else(|| control.clock.wall_now(), |at| control.wall_at(at));
-        GameRun {
-            game: game.as_str().to_owned(),
-            game_name: control.catalog.name_of(game).to_owned(),
-            started: time(started),
-            ended: Time::default(),
-        }
+    let holder = control.front.holder();
+    let mut runs: Vec<&Run> = control.runs.iter().collect();
+    runs.sort_by_key(|run| Some(run.game()) != holder);
+    let games: Vec<GameId> = runs.iter().map(|run| run.game().clone()).collect();
+    if control.addons.running.as_ref() == Some(&games) {
+        return;
+    }
+    let open = runs.iter().map(|run| GameRun {
+        game: run.game().as_str().to_owned(),
+        game_name: control.catalog.name_of(run.game()).to_owned(),
+        started: time(control.wall_at(run.began)),
+        ended: Time::default(),
     });
-    control.addons.running = holder;
-    (control.addons.tell)(ToHost::Running(run));
+    let open = open.collect();
+    control.addons.running = Some(games);
+    (control.addons.tell)(ToHost::Running(open));
 }
 
 const fn time(wall: WallTime) -> Time {
@@ -351,3 +377,7 @@ const fn time(wall: WallTime) -> Time {
 fn fault(kind: FaultKind, text: impl Into<String>) -> Fault {
     Fault { kind, text: text.into() }
 }
+
+#[cfg(test)]
+#[path = "addons_tests.rs"]
+mod tests;

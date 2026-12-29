@@ -251,6 +251,8 @@ pub struct PipelineStatus {
     /// input capture follow the holder; the tray's tooltip names the others. Empty while no game
     /// runs.
     pub running: Vec<RunningGame>,
+    /// The recording that runs was started by an add-on and is not the user's.
+    pub is_recording_lent: bool,
 }
 
 /// One running game in [`PipelineStatus::running`] and in the recorder's status notice.

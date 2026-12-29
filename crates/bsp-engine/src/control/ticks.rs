@@ -418,6 +418,7 @@ pub(super) fn publish_status(control: &mut Control, now: Timestamp, changed: boo
         switched_off: control.switched_off.clone(),
         game_pid,
         running,
+        is_recording_lent: control.addons.is_recording(),
     };
     drop(shared);
     #[cfg(test)]

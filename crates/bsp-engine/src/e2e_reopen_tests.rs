@@ -385,6 +385,7 @@ impl FramePath {
             markers,
             rate_changed: Arc::default(),
             facets: Arc::default(),
+            known: Arc::default(),
             input: None,
         };
         let report = move |result| {
@@ -436,6 +437,7 @@ fn draft(kind: ClipKind) -> Draft {
         bitrate: None,
         title: None,
         facets: Vec::new(),
+        known: crate::clips::known::Ext::new(),
         events: &[],
     }
 }

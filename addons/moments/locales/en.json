@@ -1,0 +1,13 @@
+{
+  "addon": {
+    "name": "Moments",
+    "description": "Lists what happens in a clip beside the player. A click jumps there."
+  },
+  "settings": {
+    "ahead": {
+      "name": "Jump ahead of the moment",
+      "hint": "So you see how it began."
+    },
+    "deaths": "Show deaths"
+  }
+}

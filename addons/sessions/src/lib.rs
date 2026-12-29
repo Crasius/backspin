@@ -7,8 +7,6 @@ struct Sessions;
 
 #[derive(Settings)]
 struct Prefs {
-    /// A new evening starts at
-    /// What you play after midnight still belongs to the evening before.
     #[setting(range = 0..=12, default = 5, unit = "h")]
     turns_at: u8,
 }
@@ -16,9 +14,9 @@ struct Prefs {
 impl Addon for Sessions {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.every_wall("By evening", Self::evening_of, Self::evening);
-        app.wall("kovaaks", "By scenario", Self::scenario_of, Self::scenario);
-        app.wall("aimlab", "By scenario", Self::scenario_of, Self::scenario);
+        app.every_wall(t!("by_evening"), Self::evening_of, Self::evening);
+        app.wall("kovaaks", t!("by_scenario"), Self::scenario_of, Self::scenario);
+        app.wall("aimlab", t!("by_scenario"), Self::scenario_of, Self::scenario);
     }
 }
 
@@ -33,11 +31,11 @@ impl Sessions {
         let (Some(last), Some(first)) = (clips.first(), clips.last()) else {
             return Heading::default();
         };
-        let mut line = vec![format!("{} to {}", first.created.clock(), last.ends().clock())];
-        line.push(counted(clips.len(), "clip"));
-        let kills = clips.iter().map(|clip| clip.moments_of("kill").count()).sum();
+        let mut line = vec![t!("from_to", from = first.created.clock(), to = last.ends().clock())];
+        line.push(t!("clips", count = clips.len()));
+        let kills: usize = clips.iter().map(|clip| clip.moments_of("kill").count()).sum();
         if kills > 0 {
-            line.push(counted(kills, "kill"));
+            line.push(t!("kills", count = kills));
         }
         Heading::new(evening(first).name()).line(line.join(" · "))
     }
@@ -50,17 +48,16 @@ impl Sessions {
     fn scenario(&self, clips: &[&Clip]) -> Heading {
         let Some(last) = clips.first() else { return Heading::default() };
         let day = last.created.day().name();
-        Heading::new(last.session("scenario").unwrap_or_default())
-            .line(format!("{} · last on {day}", counted(clips.len(), "clip")))
+        Heading::new(last.session("scenario").unwrap_or_default()).line(t!(
+            "last_on",
+            count = clips.len(),
+            day
+        ))
     }
 }
 
 fn evening(clip: &Clip) -> Day {
     (clip.created - hours(settings::<Prefs>().turns_at.into())).day()
-}
-
-fn counted(count: usize, what: &str) -> String {
-    format!("{count} {what}{}", if count == 1 { "" } else { "s" })
 }
 
 backspin::export!(Sessions);

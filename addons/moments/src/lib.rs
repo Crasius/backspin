@@ -7,11 +7,8 @@ struct Moments;
 
 #[derive(Settings)]
 struct Prefs {
-    /// Jump ahead of the moment
-    /// So you see how it began.
     #[setting(range = 0..=10, default = 2, unit = "s")]
     ahead: u8,
-    /// Show deaths
     #[setting(default = true)]
     deaths: bool,
 }
@@ -19,7 +16,7 @@ struct Prefs {
 impl Addon for Moments {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.player_panel("Moments", Self::panel).icon(Icon::MOMENTS);
+        app.player_panel(t!("addon.name"), Self::panel).icon(Icon::MOMENTS);
     }
 }
 

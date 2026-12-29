@@ -1,0 +1,18 @@
+{
+  "addon": {
+    "name": "Sesiones",
+    "description": "Agrupa tus clips por la noche en que jugaste, y el entrenamiento de puntería por escenario."
+  },
+  "settings": {
+    "turns_at": {
+      "name": "Una nueva noche empieza a las",
+      "hint": "Lo que juegas después de medianoche todavía es de la noche anterior."
+    }
+  },
+  "by_evening": "Por noche",
+  "by_scenario": "Por escenario",
+  "from_to": "{from} a {to}",
+  "clips": "{count, plural, one {# clip} many {# clips} other {# clips}}",
+  "kills": "{count, plural, one {# kill} many {# kills} other {# kills}}",
+  "last_on": "{count, plural, one {# clip} many {# clips} other {# clips}} · último: {day}"
+}

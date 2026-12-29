@@ -17,7 +17,7 @@ use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
 use backspin_contract::view::{Kind, Node, TextStyle, Value};
 use backspin_contract::{Blob, CONTRACT, encode};
-use bsp_host::{MediaWork, Seams, Work};
+use bsp_host::{Host, MediaWork, Seams, Work};
 use bsp_wasm::Limits;
 use support::module::{ASKED, Module};
 use support::{App, Place, write_package};
@@ -175,41 +175,91 @@ fn an_add_on_that_knows_the_user_asks_before_it_opens_a_page_or_a_sign_in() {
     }
 }
 
-/// Regression: the button of a notice opened an address of an add-on that knows the user, and
-/// nobody was asked. After a no the notice says its words and has no button.
-#[test]
-fn a_notice_offers_an_address_of_who_knows_the_user_only_after_a_yes() {
-    let place = Place::new("knows-notice");
+/// An add-on that knows something of the user, switched on in the window it gives back. A click has
+/// it say "Done" with a button to one address, and any change the same with one to another, by
+/// itself.
+fn notices(place: &Place) -> (Host, App) {
     let wish = |permission| Wish { permission, reason: "for the test".to_owned() };
     let own = Setup { permissions: vec![wish(Permission::SendClips)], ..setup() };
-    let opens = Some(Target::Url("https://one.example/?said=hello".to_owned()));
-    let notice = Op::Tell { text: "Done".to_owned(), is_error: false, opens: opens.clone() };
+    let notice = |host: &str| Op::Tell {
+        text: "Done".to_owned(),
+        is_error: false,
+        opens: Some(Target::Url(format!("https://{host}/?said=hello"))),
+    };
     let module = Module::new(own.clone()).on("Show", "", vec![shown()]);
-    let module = module.on("Act", "", vec![does(1, notice)]).made();
+    let module = module.on("Act", "", vec![does(1, notice("one.example"))]);
+    let module = module.on("Changed", "", vec![does(2, notice("two.example"))]).made();
     place.package("own", &module, Some(own));
     let data = place.paths.addon_data_dir("own");
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("knows-user"), "").unwrap();
-    let _host = place.host(Limits::default(), Seams::default());
+    let host = place.host(Limits::default(), Seams::default());
     let app = place.app(Who::App);
     app.switch("own", true);
-    let no = Fault { kind: FaultKind::Declined, text: "No".to_owned() };
-    for (word, button) in [(Err(no), None), (Ok(Blob(encode(&true))), opens)] {
-        click(&app, "own");
-        let ask = app.until(|notice| match notice {
-            FromHost::AskToSend { ask, to, .. } => {
-                assert_eq!(to, "one.example");
-                Some(ask)
-            }
-            FromHost::Ask { op, .. } => panic!("nobody was asked: {op:?}"),
-            _ => None,
-        });
-        app.send(ToHost::Answer { ask, result: word });
-        let (ask, op) = asked(&app);
-        let Op::Tell { text, opens, .. } = op else { panic!("it says something: {op:?}") };
-        assert_eq!((text.as_str(), opens), ("Done", button));
+    (host, app)
+}
+
+/// What comes up next in the window: a question about a host, or the notice.
+fn comes_up(app: &App) -> (u64, String) {
+    app.until(|notice| match notice {
+        FromHost::AskToSend { ask, to, .. } => Some((ask, format!("{to}?"))),
+        FromHost::Ask { ask, op: Op::Tell { text, opens, .. }, .. } => {
+            Some((ask, if opens.is_some() { format!("{text}, with a button") } else { text }))
+        }
+        _ => None,
+    })
+}
+
+/// Regressions: the button of a notice opened an address of an add-on that knows the user, and
+/// nobody was asked; and after a no an add-on brought the next question up by itself, as often as
+/// it liked. After a no the notice says its words and has no button.
+#[test]
+fn after_a_no_only_a_click_brings_up_the_next_question() {
+    let place = Place::new("knows-notice");
+    let (_host, app) = notices(&place);
+    let shows = |notice: &str| {
+        let (ask, what) = comes_up(&app);
+        assert_eq!(what, notice);
         app.answer(ask, encode(&()));
-    }
+    };
+
+    click(&app, "own");
+    let (ask, what) = comes_up(&app);
+    assert_eq!(what, "one.example?");
+    let no = Fault { kind: FaultKind::Declined, text: "No".to_owned() };
+    app.send(ToHost::Answer { ask, result: Err(no) });
+    shows("Done");
+
+    // It does something by itself.
+    app.send(ToHost::Language("en".to_owned()));
+    shows("Done");
+
+    click(&app, "own");
+    let (ask, what) = comes_up(&app);
+    assert_eq!(what, "one.example?");
+    app.answer(ask, encode(&true));
+    shows("Done, with a button");
+
+    app.send(ToHost::Language("en".to_owned()));
+    assert_eq!(comes_up(&app).1, "two.example?", "their last word was a yes");
+}
+
+#[test]
+fn a_window_that_closes_with_a_question_is_no_no() {
+    let place = Place::new("knows-closed");
+    let (_host, app) = notices(&place);
+    let other = place.app(Who::App);
+    other.state("own", |own| own.is_on);
+
+    click(&app, "own");
+    assert_eq!(comes_up(&app).1, "one.example?");
+    drop(app);
+    let (ask, what) = comes_up(&other);
+    assert_eq!(what, "Done");
+    other.answer(ask, encode(&()));
+
+    other.send(ToHost::Language("en".to_owned()));
+    assert_eq!(comes_up(&other).1, "two.example?");
 }
 
 #[test]

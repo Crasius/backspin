@@ -508,7 +508,7 @@ impl App {
                 .max_rect(head)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        app.library.show_head(&mut controls);
+        app.library.show_head(&mut controls, 0.0);
         app.page = Rect::from_min_max(pos2(window.left(), window.top() + HEAD), window.max);
         let mut sheet = ui.new_child(UiBuilder::new().max_rect(app.page));
         sheet.set_clip_rect(app.page);

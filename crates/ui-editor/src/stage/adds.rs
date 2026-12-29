@@ -1,0 +1,102 @@
+//! What add-ons add to the open clip: moments on its time ([`crate::logic::moments`], What add-ons
+//! tell), lanes under the filmstrip ([`super::lanes`]), panels beside the player
+//! ([`super::viewer`]) and layers over the picture ([`super::layers`]).
+//!
+//! The stage asks for all of it in every frame it draws, which is what keeps it open at the host
+//! (`ui_view::places`, Asking is showing). Nothing here waits, and nothing makes room for a thing
+//! that is not there: a lane and a panel stand once they have content. While the answer about the
+//! next clip is on its way they stand if they stood for the clip before, so that going from clip to
+//! clip moves nothing.
+
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use backspin_contract::clip;
+use backspin_contract::link::About;
+use backspin_contract::place::{Content, Place};
+use backspin_contract::view::Kind;
+use bsp_model::ids::ClipId;
+use ui_view::{Added, Places};
+
+use super::Mode;
+use super::session::Session;
+use crate::logic::moments::Tells;
+
+/// The most lanes of add-ons under the filmstrip.
+pub(super) const MOST_LANES: usize = 3;
+
+/// One contribution's name over restarts: its add-on and its own id.
+pub(super) type Name = (String, String);
+
+pub(super) fn name_of(added: &Added) -> Name {
+    (added.addon.clone(), added.contribution.id.clone())
+}
+
+/// The clip `id` as a subject at the host.
+pub(super) fn about(id: ClipId) -> About {
+    About::Clip(clip::ClipId(id.as_u128()))
+}
+
+/// Something of an add-on that has a room of its own here.
+pub(super) struct Stands {
+    pub added: Rc<Added>,
+    /// What it shows; `None` while the answer is on its way.
+    pub content: Option<Rc<Content>>,
+}
+
+/// What stands around the open clip this frame.
+#[derive(Default)]
+pub(super) struct Here {
+    pub lanes: Vec<Stands>,
+    pub panels: Vec<Stands>,
+}
+
+/// What the stage remembers of them.
+#[derive(Default)]
+pub(super) struct Adds {
+    /// Those that had content when they answered last.
+    stood: HashSet<Name>,
+    /// The panel the user chose; `None` is the clip's own details.
+    pub panel: Option<Name>,
+}
+
+impl Adds {
+    /// Asks for everything add-ons add to the clip of `session` on `mode`'s page.
+    pub fn ask(&mut self, places: &Places, session: &mut Session, mode: Mode) -> Here {
+        let id = session.entry.id;
+        let game = session.entry.sidecar.game.as_str().to_owned();
+        let told = places.at(&Place::Moments, Some(&game)).into_iter().filter_map(|added| {
+            let content = places.show(&added, about(id))?;
+            Some(Tells { added, content })
+        });
+        session.hear(told.collect());
+        let mut standing = |place: &Place| -> Vec<Stands> {
+            let all = places.at(place, Some(&game)).into_iter();
+            all.filter_map(|added| self.stands(added.clone(), places.show(&added, about(id))))
+                .collect()
+        };
+        let mut lanes = standing(&Place::Lane);
+        lanes.truncate(MOST_LANES);
+        let panels = if mode == Mode::Viewer { standing(&Place::PlayerPanel) } else { Vec::new() };
+        Here { lanes, panels }
+    }
+
+    /// `added` with what it shows, while it has a room (module doc).
+    fn stands(&mut self, added: Rc<Added>, content: Option<Rc<Content>>) -> Option<Stands> {
+        let name = name_of(&added);
+        let has_room = match content.as_deref() {
+            None => self.stood.contains(&name),
+            Some(Content::Marks(marks)) => !marks.is_empty(),
+            Some(Content::View(node)) => node.kind != Kind::Nothing,
+            Some(_) => false,
+        };
+        if content.is_some() {
+            if has_room {
+                self.stood.insert(name);
+            } else {
+                self.stood.remove(&name);
+            }
+        }
+        has_room.then_some(Stands { added, content })
+    }
+}

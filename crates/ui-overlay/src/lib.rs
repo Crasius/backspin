@@ -30,6 +30,7 @@ pub mod canvas;
 pub mod demo;
 pub mod history;
 pub mod keys;
+pub mod layer;
 pub mod pad;
 pub mod panel;
 pub mod part;

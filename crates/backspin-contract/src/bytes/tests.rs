@@ -90,6 +90,7 @@ fn package() -> Package {
         one_clip: false,
         asks: false,
         runs: true,
+        stands: Some([1.0, 0.25]),
     };
     let kind = SettingKind::Number { min: -0.5, max: 1e300, step: 0.1, unit: "s".into() };
     let setup = Setup {
@@ -226,17 +227,21 @@ fn broken_bytes_are_an_error_with_a_reason() {
 
 #[test]
 fn a_view_as_deep_as_people_build_them_is_read_and_a_bottomless_one_refused() {
-    let nested = |depth| {
+    fn nested(depth: u32) -> Node {
         (0..depth).fold(text("in the middle"), |inner, _| Node {
             kind: Kind::Column,
             children: vec![inner],
             ..Node::default()
         })
-    };
-    let deep = nested(60);
-    assert!(decode::<Node>(&encode(&deep)).unwrap() == deep);
-    let error = decode::<Node>(&encode(&nested(400))).unwrap_err();
-    assert!(error.to_string().ends_with("too much in itself"), "{error}");
+    }
+    // An unoptimized build takes four times the stack of the one that ships.
+    let read = std::thread::Builder::new().stack_size(4 << 20);
+    let read = read.spawn(|| {
+        assert_eq!(decode::<Node>(&encode(&nested(200))).unwrap(), nested(200));
+        let error = decode::<Node>(&encode(&nested(400))).unwrap_err();
+        assert!(error.to_string().ends_with("too much in itself"), "{error}");
+    });
+    read.unwrap().join().unwrap();
     // Passing over something deep needs no stack at all.
     let mut bytes = vec![0x82, 0xa1, b'x'];
     bytes.extend(vec![0x91; 1_000_000]);

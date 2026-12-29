@@ -20,6 +20,7 @@ pub fn thread_time() -> Duration {
     if asked.is_err() {
         return Duration::ZERO;
     }
-    let ticks = |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+    let ticks =
+        |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
     Duration::from_nanos((ticks(kernel) + ticks(user)).saturating_mul(100))
 }

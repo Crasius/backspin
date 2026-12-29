@@ -16,6 +16,8 @@ doctest = false
 [dependencies]
 backspin-contract.workspace = true
 egui.workspace = true
+# The user's look in the app's UI state.
+serde.workspace = true
 tracing.workspace = true
 ui-theme.workspace = true
 ui-widgets.workspace = true
@@ -23,4 +25,5 @@ ui-widgets.workspace = true
 [dev-dependencies]
 bsp-model = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true
+serde_json.workspace = true
 ui-theme = { workspace = true, features = ["test-support"] }

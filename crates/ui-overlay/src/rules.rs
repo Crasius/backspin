@@ -144,6 +144,15 @@ impl Extent {
         default: MousePart::DEFAULT_HEIGHT,
     };
 
+    /// A layer of an add-on whose drawing takes `size` of a picture of `picture`, both as the
+    /// add-on says them; its unit is its height. The user sizes it from a quarter to four times.
+    pub fn layer(size: Vec2, picture: Vec2) -> Self {
+        let default = units(size.y / picture.y.max(1.0)).max(1);
+        let most = default.saturating_mul(4).min(PLACE_UNIT);
+        let heights = ((default / 4).max(1), most);
+        Self { across: size.x / size.y.max(1.0), down: 1.0, heights, default }
+    }
+
     /// A keyboard whose caps take a box `width` and `height` quarter key units large.
     pub fn keys(width: u16, height: u16) -> Self {
         Self {
@@ -189,6 +198,15 @@ fn place_of(centre: Pos2, unit: f32, extent: Extent, picture: Rect) -> Place {
         height: units(unit / height),
     }
     .normalized(extent.heights)
+}
+
+/// Where a part of `extent` stands by itself: `stands` across and down (0 left and top, 1 right and
+/// bottom) in what the safe margin of `picture` leaves free.
+pub fn standing(stands: [f32; 2], extent: Extent, picture: Rect) -> Place {
+    let unit = share(extent.default) * picture.height();
+    let free = picture.shrink(snap::MARGIN_SHARE * picture.height()).size() - extent.size(unit);
+    let off = vec2(stands[0].clamp(0.0, 1.0) - 0.5, stands[1].clamp(0.0, 1.0) - 0.5);
+    place_of(picture.center() + off * free.max(Vec2::ZERO), unit, extent, picture)
 }
 
 /// One axis of a move: the centre `at` of a part `half` wide to each side, kept between `low`

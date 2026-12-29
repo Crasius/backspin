@@ -19,7 +19,7 @@ use backspin_contract::clip::{Clip, ClipId, Moment, Span};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::message::topic;
 use backspin_contract::op::Track;
-use backspin_contract::package::{Permission, Wish};
+use backspin_contract::package::{Permission, Theme, Wish};
 use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject};
 use backspin_contract::view::{Icon, Picture, Tone};
 use backspin_contract::{Blob, decode, name_of, package};
@@ -93,6 +93,13 @@ impl<'a> More<'a> {
     /// Before others when lower; zero says nothing.
     pub fn order(self, order: i32) -> Self {
         self.0.order = order;
+        self
+    }
+
+    /// Where a layer smaller than the picture stands until the user moves it: across and down, from
+    /// 0 (left, top) to 1 (right, bottom). `stands(1.0, 0.0)` is the top right corner.
+    pub fn stands(self, across: f32, down: f32) -> Self {
+        self.0.stands = Some([across, down]);
         self
     }
 
@@ -225,7 +232,8 @@ impl<T: 'static> Setup<T> {
     // The wall.
 
     /// Puts the clips of a game into groups on the wall: `key` says where a clip belongs, or
-    /// nowhere, `heading` what stands over the clips of one key, the newest first.
+    /// nowhere, `heading` what stands over the clips of one key, the newest first. It gets the
+    /// clips that really stand under it: fewer than the group has while a filter is on.
     ///
     /// ```ignore
     /// app.wall("league-of-legends", "By match", Self::match_of, Self::heading);
@@ -243,7 +251,9 @@ impl<T: 'static> Setup<T> {
         heading: impl Fn(&T, &[&Clip]) -> Heading + 'static,
     ) -> More<'_> {
         self.show(named(&key), Place::Wall, title, move |this, subject, handlers| {
-            let Subject::Library { clips, .. } = subject else { return Content::Nothing };
+            let (Subject::Library { clips, .. } | Subject::Clips(clips)) = subject else {
+                return Content::Nothing;
+            };
             let groups = grouped(clips, |clip| key(this, clip).map(|key| key.to_string()));
             let groups = groups.into_iter().map(|(key, clips)| {
                 let heading = heading(this, &clips);
@@ -257,11 +267,9 @@ impl<T: 'static> Setup<T> {
 
     /// Above the wall while its game is picked: `.game("..")` says which.
     pub fn wall_head(&mut self, view: impl Fn(&T, &str) -> View + 'static) -> More<'_> {
-        self.show(named(&view), Place::WallHead, "", move |this, subject, handlers| {
-            match subject {
-                Subject::Game(game) => Content::View(view(this, game).into_node(handlers)),
-                _ => Content::Nothing,
-            }
+        self.show(named(&view), Place::WallHead, "", move |this, subject, handlers| match subject {
+            Subject::Game(game) => Content::View(view(this, game).into_node(handlers)),
+            _ => Content::Nothing,
         })
     }
 
@@ -319,12 +327,13 @@ impl<T: 'static> Setup<T> {
         title: &str,
         make: impl Fn(&T, &[Clip]) -> Vec<Entry> + 'static,
     ) -> More<'_> {
-        let more = self.show(named(&make), Place::ClipMenu, title, move |this, subject, handlers| {
-            match subject {
-                Subject::Clips(clips) => Content::Menu(entries(make(this, clips), handlers)),
-                _ => Content::Nothing,
-            }
-        });
+        let more =
+            self.show(named(&make), Place::ClipMenu, title, move |this, subject, handlers| {
+                match subject {
+                    Subject::Clips(clips) => Content::Menu(entries(make(this, clips), handlers)),
+                    _ => Content::Nothing,
+                }
+            });
         more.0.asks = true;
         more
     }
@@ -416,7 +425,9 @@ impl<T: 'static> Setup<T> {
     }
 
     /// A layer over the picture, in the player and in an export. The method paints one frame;
-    /// it is called ahead of time, never while the app draws.
+    /// it is called ahead of time, never while the app draws. A drawing as large as the frame
+    /// covers the picture; the user moves and sizes a smaller one, which first stands where
+    /// `.stands(1.0, 0.0)` says.
     pub fn overlay(
         &mut self,
         id: &str,
@@ -511,6 +522,15 @@ impl<T: 'static> Setup<T> {
             action.start(this, event)
         });
         self.heard.push((E::TOPIC, heard));
+    }
+
+    /// Colours of its own for its pages; the user can pick them for the whole app too.
+    ///
+    /// ```ignore
+    /// app.theme(Theme::dark([("frame", "#0a1420"), ("text_primary", "#f0e6d2"), ("accent", "#c8aa6e")]));
+    /// ```
+    pub fn theme(&mut self, theme: Theme) {
+        self.says.theme = Some(theme);
     }
 
     /// Goes on working while no window is open and none of its games runs. An add-on that does
@@ -619,10 +639,7 @@ pub struct Frame {
 }
 
 /// The clips of each key, in the order of its first clip.
-fn grouped(
-    clips: &[Clip],
-    key: impl Fn(&Clip) -> Option<String>,
-) -> Vec<(String, Vec<&Clip>)> {
+fn grouped(clips: &[Clip], key: impl Fn(&Clip) -> Option<String>) -> Vec<(String, Vec<&Clip>)> {
     let mut groups: Vec<(String, Vec<&Clip>)> = Vec::new();
     let mut places: BTreeMap<String, usize> = BTreeMap::new();
     for clip in clips {
@@ -648,7 +665,7 @@ fn grouped(
 /// ```
 #[derive(Default)]
 pub struct Heading {
-    heading: backspin_contract::place::Heading,
+    drawn: backspin_contract::place::Heading,
     alone: Option<View>,
     menu: Vec<Entry>,
     in_one_line: bool,
@@ -657,35 +674,35 @@ pub struct Heading {
 impl Heading {
     pub fn new(title: impl Into<String>) -> Self {
         let mut own = Self::default();
-        own.heading.title = title.into();
+        own.drawn.title = title.into();
         own
     }
 
     /// Before the title.
     #[must_use]
     pub fn picture(mut self, picture: Picture) -> Self {
-        self.heading.picture = Some(picture);
+        self.drawn.picture = Some(picture);
         self
     }
 
     /// Quieter words behind the title.
     #[must_use]
     pub fn line(mut self, line: impl Into<String>) -> Self {
-        self.heading.line = line.into();
+        self.drawn.line = line.into();
         self
     }
 
     /// A short word with a tone.
     #[must_use]
     pub fn chip(mut self, text: impl Into<String>, tone: Tone) -> Self {
-        self.heading.chips.push(Badge { text: text.into(), tone, ..Badge::default() });
+        self.drawn.chips.push(Badge { text: text.into(), tone, ..Badge::default() });
         self
     }
 
     /// A small picture at the end, with its name.
     #[must_use]
     pub fn small_picture(mut self, picture: Picture, name: impl Into<String>) -> Self {
-        self.heading.pictures.push((picture, name.into()));
+        self.drawn.pictures.push((picture, name.into()));
         self
     }
 
@@ -716,7 +733,7 @@ impl Heading {
         clips: Vec<ClipId>,
         handlers: &mut Vec<Handler>,
     ) -> backspin_contract::place::Group {
-        let mut heading = self.heading;
+        let mut heading = self.drawn;
         heading.alone = self.alone.map(|view| Box::new(view.into_node(handlers)));
         let menu = entries(self.menu, handlers);
         backspin_contract::place::Group { key, clips, heading, in_one_line: self.in_one_line, menu }
@@ -856,6 +873,9 @@ mod tests {
         for (name, id) in cases {
             assert_eq!(joined(&Place::ClipMenu, &handler_name(name)), id, "{name}");
         }
-        assert_eq!(joined(&Place::Region("league/match".into()), "view"), "region-league-match-view");
+        assert_eq!(
+            joined(&Place::Region("league/match".into()), "view"),
+            "region-league-match-view"
+        );
     }
 }

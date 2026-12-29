@@ -80,6 +80,10 @@
 //!    everything ends with the add-on.
 
 #![forbid(unsafe_op_in_unsafe_fn)]
+#![expect(
+    clippy::needless_pass_by_value,
+    reason = "an add-on writes `.key(id)` and `publish(Saved { .. })` without a thought to borrows"
+)]
 
 pub mod action;
 pub mod app;
@@ -115,9 +119,9 @@ use backspin_contract::message::Level;
 pub use backspin_contract as contract;
 pub use backspin_macros::data;
 pub use error::{Context, Error, Result};
-pub use setup::Setup;
 #[doc(hidden)]
 pub use serde;
+pub use setup::Setup;
 pub use state::{Saved, SavedMap, State};
 
 /// An add-on: one struct, made once, that lives while the add-on is switched on.
@@ -204,7 +208,7 @@ pub mod prelude {
     pub use crate::contract::drawing::{Anchor, Color, Dot, Drawing, Face, Shape};
     pub use crate::contract::message::GameRun;
     pub use crate::contract::op::{FaultKind, Media, Target, Track};
-    pub use crate::contract::package::Permission;
+    pub use crate::contract::package::{Permission, Theme};
     pub use crate::contract::place::Badge;
     pub use crate::contract::view::{Align, Choice, Icon, PickRow, Picture, Space, Spot, Tone};
     pub use crate::event::{
@@ -218,13 +222,13 @@ pub mod prelude {
     pub use crate::view::{
         Entry, IntoView, Picked, View, asset, button, card, check, chip, clips as clip_grid,
         column, display, divider, drawing, empty, entry, field, grid, heading, icon, item,
-        keyed_list, label, letters, link, list, menu, number, pick_row, picker, picture, player, progress,
-        qr, region, row, scroll, section, segments, select, setting, skeleton, slider, small,
-        spacer, split, stack, stat, submenu, switch, tabs, text, text_field, title, toggle, wrap,
+        keyed_list, label, letters, link, list, menu, number, pick_row, picker, picture, player,
+        progress, qr, region, row, scroll, section, segments, select, separator, setting, skeleton,
+        slider, small, spacer, split, stack, stat, submenu, switch, table, tabs, text, text_field,
+        title, toggle, wrap,
     };
     pub use crate::{
-        data,
-        Addon, Context, Error, Result, Saved, SavedMap, State, app, bail, clips, files, http, info, inject, input,
-        jobs, media, recorder, sheet, spawn, warn,
+        Addon, Context, Error, Result, Saved, SavedMap, State, app, bail, clips, data, files, http,
+        info, inject, input, jobs, media, recorder, sheet, spawn, warn,
     };
 }

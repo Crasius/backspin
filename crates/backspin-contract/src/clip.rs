@@ -44,10 +44,6 @@ impl Serialize for ClipId {
 
 impl<'de> Deserialize<'de> for ClipId {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        if deserializer.is_human_readable() {
-            let text = String::deserialize(deserializer)?;
-            return text.parse().map_err(serde::de::Error::custom);
-        }
         struct Read;
         impl serde::de::Visitor<'_> for Read {
             type Value = ClipId;
@@ -58,6 +54,10 @@ impl<'de> Deserialize<'de> for ClipId {
                 let id = bytes.try_into().map_err(|_| E::invalid_length(bytes.len(), &self))?;
                 Ok(ClipId(u128::from_be_bytes(id)))
             }
+        }
+        if deserializer.is_human_readable() {
+            let text = String::deserialize(deserializer)?;
+            return text.parse().map_err(serde::de::Error::custom);
         }
         deserializer.deserialize_bytes(Read)
     }

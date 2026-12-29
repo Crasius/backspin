@@ -14,7 +14,8 @@
 //! - the kept part's border: 3 px at its top and bottom in the panel, a 2 px white ring on the
 //!   picture;
 //! - the moments: each one a [`LINE`] wide line in its kind's colour down the strip with a 1 px
-//!   dark halo, so it reads on bright frames, under its plate ([`plates`](mod@plates));
+//!   dark halo, so it reads on bright frames, under its plate ([`plates`](mod@plates)); one that
+//!   goes on also has a [`SPAN`] high bar along the strip's top to where it ends;
 //! - the hover line and the playhead. The Viewer uses a white line with a dark edge in both
 //!   looks so the boundary stays visible over bright and dark frames.
 //! - the moment plates above the playhead, then the handles outside the kept part. The Viewer
@@ -30,12 +31,13 @@ use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, Textu
 use ui_theme::theme::tokens::{self, full};
 use ui_theme::theme::{self, Palette};
 
-use crate::markers;
-pub use plates::{PLATE, Plate, Tick, plates};
+pub use plates::{PLATE, Plate, Sign, Tick, plates};
 pub use preview::preview_popup;
 
 /// A moment's line down the strip, in points (our own number).
 pub const LINE: f32 = 2.0;
+/// The height of the bar of a moment that goes on (our own number).
+pub const SPAN: f32 = 3.0;
 /// The moments' lines' dark halo (`0 0 0 1px rgba(0,0,0,.5)`).
 const HALO: Color32 = Color32::from_black_alpha(128);
 /// The ink of what stands on the picture: the dark palette's inverse (`#f1f1f3`) in both themes.
@@ -187,13 +189,19 @@ impl Strip<'_> {
 
     fn paint_moment_lines(&self, painter: &Painter, rect: Rect) {
         let line_top = rect.top() - tokens::PLAYHEAD_OVERHANG + PLATE;
+        let palette = theme::on_picture(painter.ctx());
         for tick in self.ticks {
             let x = x_at(rect, tick.at);
+            let color = tick.sign.color(&palette);
+            if let Some(until) = tick.until {
+                let end = pos2(x_at(rect, until), rect.top() + SPAN);
+                let bar = Rect::from_min_max(pos2(x, rect.top()), end);
+                painter.rect(bar, 0, color, Stroke::new(1.0, HALO), StrokeKind::Outside);
+            }
             let line = Rect::from_min_max(
                 pos2(x - LINE / 2.0, line_top.min(rect.bottom())),
                 pos2(x + LINE / 2.0, rect.bottom()),
             );
-            let color = markers::color(tick.marker, &theme::DARK);
             painter.rect(line, 0, color, Stroke::new(1.0, HALO), StrokeKind::Outside);
         }
     }
@@ -404,7 +412,7 @@ mod tests {
             })
             .expect("playhead at the first event");
         for plate in plates(strip, &MOMENTS) {
-            let marker = plate.marker().expect("a marker");
+            let Some(super::Sign::Mark(marker)) = plate.sign() else { panic!("a marker") };
             // The dark palette's colour in the light theme too: it stands on the dark plate.
             let color = markers::color(marker, &theme::DARK);
             let mark = markers::shapes(plate.center, MARK, marker, color);
@@ -433,7 +441,7 @@ mod tests {
             .collect();
         let expected: Vec<(f32, egui::Color32)> = MOMENTS
             .iter()
-            .map(|tick| (x_at(strip, tick.at), markers::color(tick.marker, &theme::DARK)))
+            .map(|tick| (x_at(strip, tick.at), tick.sign.color(&theme::DARK)))
             .collect();
         assert_eq!(lines, expected);
     }

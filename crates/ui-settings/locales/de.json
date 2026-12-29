@@ -118,6 +118,8 @@
     "start_with_windows_also": "autostart",
     "theme": "Design",
     "theme_also": "dunkel hell",
+    "look": "Farben",
+    "look_also": "aussehen design",
     "clip_sound": "Ton beim Speichern eines Clips",
     "clip_sound_hint": "Die einzige Rückmeldung, während du spielst.",
     "best_clip": "Besten Clip jedes Tages groß zeigen",

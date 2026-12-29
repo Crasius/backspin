@@ -122,7 +122,12 @@ fn strip_image(frames: &[image::RgbaImage]) -> StripImage {
 /// (game 80 %, microphone 55 %, listening 70 %), the strip from the stand-in frames. The second
 /// value holds the strip's disk tier for the test's length; the moments are of `moments`' kinds at
 /// the sample clip's times.
-fn board(name: &str, mode: Mode, trim: Option<Trim>, moments: [&str; 5]) -> (Rig, TempDir) {
+pub(crate) fn board(
+    name: &str,
+    mode: Mode,
+    trim: Option<Trim>,
+    moments: [&str; 5],
+) -> (Rig, TempDir) {
     board_at(name, (mode, trim), moments, (BOARD, CAPTION))
 }
 

@@ -8,8 +8,9 @@ use serde::de::{
 
 use super::Fail;
 
-/// How deep lists, maps and variants may lie in each other. A view in a view takes two.
-const DEEPEST: u32 = 200;
+/// How deep lists, maps and variants may lie in each other: 200 views in each other, two for each.
+/// To read them takes 600 KB of stack in a release build, so a thread with 1 MB never runs out.
+const DEEPEST: u32 = 410;
 
 pub(crate) fn read<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, Fail> {
     let mut reader = Reader { rest: bytes, depth: 0 };

@@ -39,6 +39,7 @@ pub fn status<T: 'static>(place: &str, has_line: bool) -> View {
                 ))
             }),
         )),
+        has_line.then(|| missing::<T>(&own, place)).flatten(),
         card(row((
             column((text(format!("The way to {place}")), found(&own))),
             spacer(),
@@ -46,6 +47,39 @@ pub fn status<T: 'static>(place: &str, has_line: bool) -> View {
             button("Check again").busy(own.check == Check::Running).on_click(look::<T>),
         ))),
     ))
+}
+
+/// The clips that lie at `place` and are not in this library.
+fn missing<T: 'static>(own: &StorageState, place: &str) -> Option<View> {
+    let words = match own.bringing {
+        Some(way) if way.total == 0 => format!("Looking which clips lie in {place}"),
+        Some(way) => format!("Bringing back {} of {}", way.done, way.total),
+        None => match own.missing {
+            0 => format!("Clips that only lie in {place} can come back into your library"),
+            clips => format!("{} in {place} not in your library", are(clips)),
+        },
+    };
+    Some(card(row((
+        column((text(words), small("Their videos stay there and play from there"))),
+        spacer(),
+        button("Bring them back").busy(own.bringing.is_some()).on_click(bring_back::<T>),
+    ))))
+}
+
+fn are(clips: u32) -> String {
+    match clips {
+        1 => "1 clip is".to_owned(),
+        clips => format!("{clips} clips are"),
+    }
+}
+
+async fn bring_back<T>(_: &T) -> Result {
+    let words = match storage::bring_back().await? {
+        0 => "Your library has them all".to_owned(),
+        clips => format!("{} in your library again", are(clips)),
+    };
+    app::tell(words);
+    Ok(())
 }
 
 fn hold<T: 'static>(is_paused: bool) -> View {

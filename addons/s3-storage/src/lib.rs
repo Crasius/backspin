@@ -32,7 +32,7 @@ struct Prefs {
     region: String,
 
     /// Clips go after
-    #[setting(range = 0..=365, default = 30, unit = "days", group = "Which clips")]
+    #[setting(range = 0..=3650, default = 30, unit = "days", group = "Which clips")]
     after_days: u32,
     /// Clips Backspin made
     #[setting(default = true, group = "Which clips")]
@@ -55,6 +55,10 @@ struct Prefs {
     /// At most
     #[setting(range = 1..=4000, default = 20, unit = "Mbit/s", group = "Your line", needs = "is_limited")]
     most: u32,
+    /// Your upload speed
+    /// 0: what the speed test finds.
+    #[setting(range = 0..=4000, unit = "Mbit/s", group = "Your line")]
+    speed: u32,
     /// Only at certain hours
     #[setting(group = "Your line")]
     has_hours: bool,
@@ -101,9 +105,9 @@ impl S3Storage {
         let hours = prefs.has_hours.then(|| kit_storage::between(prefs.from, prefs.until));
         let line = Line {
             most: prefs.is_limited.then_some(prefs.most),
+            speed: (prefs.speed > 0).then_some(prefs.speed),
             metered: prefs.metered,
             hours: hours.flatten(),
-            ..Line::default()
         };
         let rules = Rules {
             after_days: prefs.after_days,

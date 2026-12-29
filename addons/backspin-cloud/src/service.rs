@@ -6,7 +6,9 @@
 
 use backspin::http::Request;
 use backspin::prelude::*;
-use backspin::storage::{Begin, Begun, HeldPart, PartAddress, ReadAddress, SignIn, Stored};
+use backspin::storage::{
+    Begin, Begun, HeldPart, ObjectAddress, PartAddress, ReadAddress, SignIn, Stored,
+};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -63,6 +65,9 @@ pub struct Plan {
     pub gigabytes: u64,
     /// `Active`, `PaymentFailed` (it still runs) or `Ended`.
     pub status: String,
+    /// Whether it includes public links.
+    #[serde(default)]
+    pub can_share: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -187,6 +192,32 @@ pub async fn read(object: &str) -> Result<ReadAddress> {
     Ok(ReadAddress { url: own.url, bytes: own.size, etag: own.etag, holds: READ_HOLDS })
 }
 
+/// Where many small files are read from; the service leaves the larger ones out.
+pub async fn reads(objects: &[String]) -> Result<Vec<ObjectAddress>> {
+    #[derive(Deserialize)]
+    struct Address {
+        id: String,
+        url: String,
+        size: u64,
+    }
+    #[derive(Deserialize)]
+    struct Addresses {
+        objects: Vec<Address>,
+    }
+    let asked = json!({ "ids": objects });
+    let list: Addresses = ask(http::post(at("storage/read-urls")).json(&asked)).await?;
+    let address = |own: Address| ObjectAddress {
+        object: own.id,
+        address: ReadAddress {
+            url: own.url,
+            bytes: own.size,
+            holds: READ_HOLDS,
+            ..ReadAddress::default()
+        },
+    };
+    Ok(list.objects.into_iter().map(address).collect())
+}
+
 pub async fn list() -> Result<Vec<Stored>> {
     #[derive(Deserialize)]
     struct Page {
@@ -205,6 +236,58 @@ pub async fn list() -> Result<Vec<Stored>> {
 
 pub async fn delete(object: &str) -> Result {
     ask(http::delete(of_object(object, "")?)).await
+}
+
+/// A link of the account, as the list of them names it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Share {
+    pub id: String,
+    /// The file it plays.
+    #[serde(rename = "objectId")]
+    pub video: String,
+    pub url: String,
+    #[serde(default, rename = "blocked")]
+    pub is_blocked: bool,
+}
+
+/// A link the service just made or changed.
+#[derive(Deserialize)]
+pub struct Shared {
+    pub id: String,
+    pub url: String,
+}
+
+pub async fn shares() -> Result<Vec<Share>> {
+    #[derive(Deserialize)]
+    struct Shares {
+        shares: Vec<Share>,
+    }
+    let list: Shares = ask(http::get(at("shares"))).await?;
+    Ok(list.shares)
+}
+
+/// Makes the link that `page` describes, or gives the one of the same file its words.
+pub async fn share(page: Value) -> Result<Shared> {
+    let shared: Shared = ask(http::post(at("shares")).json(&page)).await?;
+    // The clipboard gets a page of the service and nothing else.
+    if !is_own_page(&shared.url) {
+        return Err(Error::new("Backspin Cloud answered with a link that is not its own"));
+    }
+    Ok(shared)
+}
+
+/// Ends the link; what it played stays.
+pub async fn unshare(share: &str) -> Result {
+    ask(http::delete(at(&format!("shares/{}", id(share)?)))).await
+}
+
+/// Whether `address` is a page of the service itself.
+pub fn is_own_page(address: &str) -> bool {
+    address
+        .strip_prefix("https://")
+        .and_then(|own| own.strip_prefix(HOST)?.strip_prefix('/'))
+        .is_some()
 }
 
 fn at(path: &str) -> String {
@@ -247,6 +330,9 @@ fn refusal(status: u16, body: &str) -> Error {
     let (kind, why) = match (name, status) {
         ("not-enough-space", _) => (FaultKind::Full, "Your storage is full"),
         ("no-plan", _) => (FaultKind::NotAllowed, "No plan runs"),
+        ("sharing-not-allowed", _) => {
+            (FaultKind::NotAllowed, "Your plan does not include sharing links")
+        }
         ("upload-expired" | "parts-missing" | "parts-mismatch" | "upload-discarded", _) => {
             (FaultKind::Missing, "The upload is not there any more")
         }

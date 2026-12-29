@@ -118,8 +118,12 @@ impl MatchDay {
                 note[0] = (beat + step).clamp(0, 16 - length);
                 note[1] = (key + whole_steps(y, 34.)).clamp(0, 7);
             }
+            if hand.phase == Phase::Cancel {
+                // Escape, or the view went away: it is where it was.
+                *note = [beat, key, length];
+            }
             m.picked = Some(id);
-            if hand.phase == Phase::End {
+            if matches!(hand.phase, Phase::End | Phase::Cancel) {
                 m.origin = None;
             }
         });
@@ -149,6 +153,10 @@ mod tests {
         assert!(p.sees("D4   ·   Step 2"));
         p.by_hand_at("edge0", Drag, drag([131., 280.]));
         assert!(p.sees("Length 5"));
+        for phase in [Phase::Start, Phase::Move, Phase::Cancel] {
+            p.by_hand_at("note0", Drag, HandAt { phase, ..drag([300., 100.]) });
+        }
+        assert!(p.sees("D4   ·   Step 2"), "what is let go of with Escape goes back");
         shots(&mut p, "score");
         p.focuses("Piano roll").by_hand("Piano roll", Key::DELETE);
         assert!(p.sees("10 notes"));

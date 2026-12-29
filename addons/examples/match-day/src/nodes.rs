@@ -16,6 +16,8 @@ pub struct Patch {
     boxes: [Point; 4],
     links: Vec<(usize, usize)>,
     selected: Option<(usize, usize)>,
+    /// Where the box in the hand stood before.
+    origin: Option<Point>,
     cable: Option<(usize, Point)>,
 }
 
@@ -25,6 +27,7 @@ impl Default for Patch {
             boxes: [[24., 48.], [24., 202.], [221., 124.], [418., 124.]],
             links: vec![(0, 2), (2, 3)],
             selected: None,
+            origin: None,
             cable: None,
         }
     }
@@ -102,8 +105,15 @@ impl MatchDay {
 
     fn move_box(&self, i: usize, hand: HandAt) {
         self.patch.update(|p| {
-            let [x, y] = p.boxes[i];
-            p.boxes[i] = [(x + hand.by[0]).clamp(10., 432.), (y + hand.by[1]).clamp(8., 238.)];
+            let [x, y] = *p.origin.get_or_insert(p.boxes[i]);
+            let [across, down] = hand.total();
+            p.boxes[i] = [(x + across).clamp(10., 432.), (y + down).clamp(8., 238.)];
+            if hand.phase == Phase::Cancel {
+                p.boxes[i] = [x, y];
+            }
+            if matches!(hand.phase, Phase::End | Phase::Cancel) {
+                p.origin = None;
+            }
         });
     }
     fn select_link(&self, link: (usize, usize)) {
@@ -118,11 +128,11 @@ impl MatchDay {
     }
     fn connect(&self, i: usize, hand: HandAt) {
         self.patch.update(|p| {
-            p.cable = Some((i, hand.at));
+            let is_held = matches!(hand.phase, Phase::Start | Phase::Move);
+            p.cable = is_held.then_some((i, hand.at));
             if hand.phase != Phase::End {
                 return;
             }
-            p.cable = None;
             let port = hand.over.strip_prefix("in").and_then(|own| own.parse().ok());
             if let Some(j) = port.filter(|&j| i != j && !p.links.contains(&(i, j))) {
                 p.links.push((i, j));
@@ -146,10 +156,13 @@ mod tests {
         p.by_hand_at(
             "Mix",
             Drag,
-            HandAt { by: [20., -22.], phase: Phase::End, ..Default::default() },
+            HandAt { at: [20., -22.], phase: Phase::End, ..Default::default() },
         );
-        p.by_hand_at("out1", Drag, HandAt { at: [185., 183.], ..Default::default() })
-            .shot("wiring");
+        let pull = HandAt { at: [185., 183.], phase: Phase::Move, ..Default::default() };
+        p.by_hand_at("out1", Drag, pull.clone()).shot("wiring");
+        let gone = HandAt { over: "in2".into(), phase: Phase::Cancel, ..pull };
+        p.by_hand_at("out1", Drag, gone);
+        assert!(p.sees("2 cables"), "nothing comes of a drag that is cancelled");
         let drop = HandAt { over: "in2".into(), phase: Phase::End, ..Default::default() };
         p.by_hand_at("out1", Drag, drop);
         assert!(p.sees("3 cables"));

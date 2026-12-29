@@ -4,7 +4,7 @@
 //! | Messages | Served by |
 //! |---|---|
 //! | `OpenStream`, `CloseStream` | a thread per open (`super::clip::stream`), the kit's pipes |
-//! | `OpenView`, `CloseView` | the kit's view thread with the settings page (`super::Pages`) |
+//! | `OpenView`, `CloseView` | what shows the add-on's settings page (`super::Shows`) |
 //! | `ClipActions` | a thread per ask, for all its clips (`super::clip::actions`, `offered`) |
 //! | `Invoke` of an action on a clip's copy (a fetch and a Bring back say how far they are with `Progress`), `Cancel` | a thread per job (`super::clip::actions`); a Bring back beyond the places waits its turn (`super::places`) |
 //! | `Invoke` of one of the add-on's own actions on a clip, `Cancel` | a thread per job (`super::own`) |
@@ -46,7 +46,7 @@ use bsp_i18n::{Kept, t};
 use bsp_ipc::{AddonPipe, ClientId, FromClient, PipeSender};
 use bsp_model::ids::ClipId;
 
-use super::Pages;
+use super::Shows;
 use super::asked::{Asked, OnCopy, asked, not_offered};
 use super::clip::stream::Opened;
 use super::clip::{Site, actions, stream};
@@ -56,7 +56,6 @@ use super::places::Places;
 use super::sends;
 use crate::export::InFront;
 use crate::threads::NetworkThreads;
-use crate::view::OpenView;
 
 /// The settings page's view id, the one view such an add-on has.
 pub const SETTINGS_VIEW: &str = "settings";
@@ -125,7 +124,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Default)]
 struct Open {
     streams: HashMap<(ClientId, u32), Opened>,
-    views: HashMap<(ClientId, u32), OpenView>,
     jobs: HashMap<(ClientId, u64), Arc<StopSignal>>,
     /// The Bring backs that run and those that wait (module doc).
     backs: Places<CopyJob>,
@@ -161,18 +159,23 @@ pub(super) struct Front<M> {
     /// The add-on id the data pipes are named by.
     data_pipes: String,
     post: Post<M>,
-    pages: Pages,
+    shows: Arc<dyn Shows>,
     notices: OnceLock<PipeSender<AddonPipe>>,
     open: Mutex<Open>,
 }
 
 impl<M: Send + 'static> Front<M> {
-    pub(super) fn new(site: Site, data_pipes: String, post: Post<M>, pages: Pages) -> Self {
+    pub(super) fn new(
+        site: Site,
+        data_pipes: String,
+        post: Post<M>,
+        shows: Arc<dyn Shows>,
+    ) -> Self {
         Self {
             site: Arc::new(site),
             data_pipes,
             post,
-            pages,
+            shows,
             notices: OnceLock::new(),
             open: Mutex::new(Open::default()),
         }
@@ -191,11 +194,6 @@ impl<M: Send + 'static> Front<M> {
         }
     }
 
-    /// Has every open view drawn again (`crate::language`).
-    pub(crate) fn draw_again(&self) {
-        lock(&self.open).views.values().for_each(OpenView::draw_again);
-    }
-
     /// What the pipe hands over from `client`: a message, or that it left.
     pub(crate) fn hear(self: &Arc<Self>, client: ClientId, heard: FromClient<ToAddon>) {
         match heard {
@@ -207,12 +205,7 @@ impl<M: Send + 'static> Front<M> {
     /// `client` left, with nothing of it still to come: its views end, and the control thread
     /// hears of it.
     fn gone(&self, client: ClientId) {
-        let mut open = lock(&self.open);
-        let left: Vec<_> = open.views.extract_if(|(of, _), _| *of == client).collect();
-        drop(open);
-        for (_, view) in left {
-            view.close();
-        }
+        self.shows.gone(client);
         self.post.send(Mail::Gone { client });
     }
 
@@ -232,12 +225,7 @@ impl<M: Send + 'static> Front<M> {
             ToAddon::OpenView { open, view, section, .. } => {
                 self.open_view(client, open, &view, &section);
             }
-            ToAddon::CloseView { open } => {
-                let view = lock(&self.open).views.remove(&(client, open));
-                if let Some(view) = view {
-                    view.close();
-                }
-            }
+            ToAddon::CloseView { open } => self.shows.close((client, open)),
             ToAddon::ClipActions { ask, clips, copies_text, video } => {
                 self.site.facts.learn(clips.first(), video);
                 let front = Arc::clone(self);
@@ -307,11 +295,8 @@ impl<M: Send + 'static> Front<M> {
             let sentence = t!("view.unknown", addon, view);
             return self.send(client, &FromAddon::ViewFailed { open, sentence });
         }
-        match OpenView::open(section, format!("copy-view-{open}"), (self.pages)()) {
-            Ok(view) => {
-                lock(&self.open).views.insert((client, open), view);
-                self.send(client, &FromAddon::ViewOpened { open });
-            }
+        match self.shows.open((client, open), section) {
+            Ok(()) => self.send(client, &FromAddon::ViewOpened { open }),
             Err(error) => {
                 let sentence = t!("view.not_opened", error = error.to_string());
                 self.send(client, &FromAddon::ViewFailed { open, sentence });
@@ -454,7 +439,7 @@ impl<M: Send + 'static> Front<M> {
         let open = std::mem::take(&mut *lock(&self.open));
         open.jobs.values().for_each(|stop| stop.stop());
         open.streams.into_values().for_each(Opened::close);
-        open.views.into_values().for_each(OpenView::close);
+        self.shows.close_all();
     }
 }
 

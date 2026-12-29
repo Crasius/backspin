@@ -11,7 +11,7 @@ use bsp_cloud::TargetId;
 use bsp_cloud::plan::{FailedUpload, Plan, PlanInput, plan_of};
 use bsp_cloud::target::Target;
 use bsp_cloud::wait::Timing;
-use bsp_i18n::{Kept, Text};
+use bsp_i18n::Kept;
 use bsp_ipc::ClientId;
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
@@ -42,6 +42,7 @@ pub struct Moves<M> {
     pub(super) clock: Arc<dyn Clock>,
     pub(super) timing: Timing,
     pub(super) addon: AddonId,
+    pub(super) has_switch: bool,
     pub(super) words: &'static Words,
     pub(super) post: Post<M>,
     pub(super) facts: Arc<Facts>,
@@ -142,8 +143,8 @@ impl<M: Send + 'static> Moves<M> {
         self.counting.tried();
     }
 
-    /// The user asks for `clip`.
-    fn ask(&mut self, clip: ClipId) {
+    /// The user asks for `clip`: it goes next, whatever its age.
+    pub fn ask(&mut self, clip: ClipId) {
         self.held_back.retain(|held| *held != clip);
         self.skipped.retain(|skipped| skipped.clip != clip);
         if !self.asked.contains(&clip) {
@@ -240,7 +241,7 @@ impl<M: Send + 'static> Moves<M> {
                 desk.reload();
                 self.scanned = None;
                 let switches = settings_file::load(&self.paths).settings.addons;
-                if !switches.enabled(self.addon.as_str()) {
+                if self.has_switch && !switches.enabled(self.addon.as_str()) {
                     tracing::info!("The add-on is switched off.");
                     return Ok(true);
                 }
@@ -290,7 +291,7 @@ impl<M: Send + 'static> Moves<M> {
 
     /// Tells the jobs that wait for a clip what became of it (`super::sends`); `gate` says why no
     /// clip may go now.
-    pub(super) fn answer_sends(&mut self, gate: Option<Text>) {
+    pub(super) fn answer_sends(&mut self, gate: Option<Kept>) {
         for clip in self.sends.clips() {
             if self.row.flies(clip) {
                 continue;
@@ -300,7 +301,7 @@ impl<M: Send + 'static> Moves<M> {
                 Err(skipped.reason.clone())
             } else if self.asked.contains(&clip) {
                 let halted = self.halted.clone();
-                let Some(why) = halted.or_else(|| gate.map(Kept::from)) else { continue };
+                let Some(why) = halted.or_else(|| gate.clone()) else { continue };
                 self.settled(clip);
                 Err(why)
             } else {
@@ -502,7 +503,7 @@ impl<M: Send + 'static> Moves<M> {
             target_id: desk.target_id(),
             label,
             after_upload: desk.after_upload(),
-            checksum: D::CHECKSUM,
+            checksum: desk.checksum(),
             stays_in_use: desk.stays_in_use(),
             seat: seat.clone(),
         };

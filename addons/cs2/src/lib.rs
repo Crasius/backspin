@@ -29,6 +29,7 @@ pub struct Cs2 {
 impl Addon for Cs2 {
     fn setup(app: &mut Setup<Self>) {
         kit_matches::install(app);
+        kit_game::install(app, &game_cs2::GAME).seen(|own, seen| own.said(seen.body, seen.at));
     }
 }
 

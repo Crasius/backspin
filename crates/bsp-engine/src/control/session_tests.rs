@@ -9,6 +9,11 @@ fn t(s: i64) -> Timestamp {
     Timestamp::from_hns(s * 10_000_000)
 }
 
+/// The recording that began at `s`: a new file of it keeps the id.
+fn id(s: i64) -> RecordingId {
+    RecordingId(t(s).as_hns().cast_unsigned())
+}
+
 fn seen(game: &GameId) -> Input {
     Input::GameSeen { game: game.clone(), restart: false }
 }
@@ -48,6 +53,7 @@ fn toggles_without_a_game_fail_and_with_a_game_move_between_the_phases() {
         session.state(t(12)),
         RecorderState::Recording {
             game: game.clone(),
+            id: id(2),
             buffering: true,
             elapsed: TimeSpan::from_secs(10)
         }
@@ -66,7 +72,12 @@ fn toggles_without_a_game_fail_and_with_a_game_move_between_the_phases() {
         session.apply(Input::ToggleRecording { at: t(15) }, false, t(15)),
         Ok(vec![StartPipeline, StartRecording])
     );
-    let since_15 = RecorderState::Recording { game, buffering: false, elapsed: t(16).since(t(15)) };
+    let since_15 = RecorderState::Recording {
+        game,
+        id: id(15),
+        buffering: false,
+        elapsed: t(16).since(t(15)),
+    };
     assert_eq!(session.state(t(16)), since_15);
 }
 
@@ -106,8 +117,12 @@ fn a_restart_starts_the_pipeline_anew_and_continues_a_recording_in_a_new_file() 
         session.apply(restart, true, t(9)),
         Ok(vec![StopRecording, StopPipeline, StartPipeline, StartRecording])
     );
-    let new_file =
-        RecorderState::Recording { game, buffering: true, elapsed: TimeSpan::from_secs(1) };
+    let new_file = RecorderState::Recording {
+        game,
+        id: id(2),
+        buffering: true,
+        elapsed: TimeSpan::from_secs(1),
+    };
     assert_eq!(session.state(t(10)), new_file, "the recording restarted at the restart");
 }
 
@@ -126,8 +141,12 @@ fn a_new_target_moves_the_stages_and_continues_a_recording_in_a_new_file() {
         session.apply(Input::NewTarget, true, t(9)),
         Ok(vec![StopRecording, Retarget, StartRecording])
     );
-    let new_file =
-        RecorderState::Recording { game, buffering: true, elapsed: TimeSpan::from_secs(1) };
+    let new_file = RecorderState::Recording {
+        game,
+        id: id(3),
+        buffering: true,
+        elapsed: TimeSpan::from_secs(1),
+    };
     assert_eq!(session.state(t(10)), new_file, "the recording restarted at the new target");
 }
 

@@ -138,9 +138,10 @@ pub(super) fn begin_run(
     }
     games::remember(control, &sighting);
     let game = sighting.game.clone();
-    let run = Run::new(sighting, control.sent.as_ref()?, now);
+    let told = addons::began(control, &sighting, now);
+    let run = Run::new(sighting, control.sent.as_ref()?, (told, now));
     control.runs.push(run);
-    control.addons.opened();
+    control.addons.opened(&game);
     let at = control.runs.len() - 1;
     clips::name_game(control, at);
     if let Err(reason) =
@@ -159,6 +160,7 @@ pub(super) fn end_run(control: &mut Control, at: usize) {
     }
     let run = control.runs.remove(at);
     control.front.forget(run.game());
+    addons::closed(control, run.told);
 }
 
 /// Ends every run: the engine stops.

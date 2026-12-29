@@ -72,7 +72,12 @@ impl FakeHost {
     pub fn parts(&self) -> HostParts {
         let host = self.clone();
         let starts = self.0.addons.borrow().iter().any(|addon| addon.is_on);
-        HostParts { line: Box::new(move |_| Box::new(host)), kept: Box::new(kept::Nothing), starts }
+        HostParts {
+            line: Box::new(move |_| Box::new(host)),
+            kept: Box::new(kept::Nothing),
+            starts,
+            programs: None,
+        }
     }
 
     /// Whether the host runs.

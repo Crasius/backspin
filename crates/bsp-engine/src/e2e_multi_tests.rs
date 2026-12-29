@@ -399,9 +399,9 @@ fn after_switches(multi: &mut Multi, first: &FirstHold, buffers: &Buffers, opens
     let at = first.end - TimeSpan::from_millis(500);
     let length = Some(TimeSpan::from_secs(2));
     multi.engine.command(PipelineCommand::SaveClip { length, at });
-    multi.engine.command(PipelineCommand::ToggleRecording { at: seam::last_pts(), sees_it: false });
+    multi.engine.command(PipelineCommand::ToggleRecording { at: seam::last_pts() });
     let at = seam::await_recorded(frames(3));
-    multi.engine.command(PipelineCommand::ToggleRecording { at, sees_it: false });
+    multi.engine.command(PipelineCommand::ToggleRecording { at });
 }
 
 /// The AV1 level and tier of a buffer's kept sequence header.

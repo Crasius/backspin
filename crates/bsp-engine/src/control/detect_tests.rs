@@ -121,9 +121,11 @@ impl Harness {
     /// clock start here so they never fill and discard a second ring of 9,000 frames.
     pub(super) fn session(name: &str, game: &str, settings: Settings) -> Self {
         let game = GameId::new(game);
-        let run = Run::new(sighting_of(&game, 1), &settings, at(0));
-        let mut harness = Self::with_runs(name, Scope::default(), settings);
+        let sighting = sighting_of(&game, 1);
+        let mut harness = Self::with_runs(name, Scope::default(), settings.clone());
         let control = &mut harness.control;
+        let told = addons::began(control, &sighting, at(0));
+        let run = Run::new(sighting, &settings, (told, at(0)));
         control.runs.push(run);
         control.front.hand_to(Some(game.clone()));
         clips::name_game(control, 0);
@@ -313,6 +315,12 @@ impl Harness {
     pub(super) fn take_next(&mut self) {
         let message = self.reports.recv().expect("the harness holds a sender");
         self.take(message);
+    }
+
+    /// How many wakes of the add-ons' door wait for the control thread; takes what waits.
+    pub(super) fn wakes(&self) -> usize {
+        let is_wake = |message: &ControlMessage| matches!(message, ControlMessage::Addons);
+        self.reports.try_iter().filter(is_wake).count()
     }
 
     /// How many reports of the disk thread the control thread took so far.

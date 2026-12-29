@@ -32,6 +32,7 @@ use std::io;
 use bsp_i18n::t;
 use bsp_model::control::PipelineStatus;
 use bsp_model::game::{DetectedGame, GameCatalog, GameId};
+use bsp_model::ids::RecordingId;
 use bsp_model::settings::{Hotkey, HotkeyAction, Settings};
 use bsp_model::stats::{FullChromaBlock, HealthIssue, RecorderState};
 
@@ -131,7 +132,10 @@ pub fn issue_text(issue: &HealthIssue, catalog: &GameCatalog) -> String {
 pub enum MenuCommand {
     SaveClip,
     ToggleReplayBuffer,
-    ToggleRecording,
+    /// The recording entry says what the menu showed and never toggles: the recording may have
+    /// ended, or another one begun, while the menu was open.
+    StartRecording,
+    StopRecording(RecordingId),
     OpenApp,
     Quit,
     /// Switch the recording of a detected game ([`TrayView::game_switch`]).
@@ -144,7 +148,7 @@ impl MenuCommand {
         match self {
             Self::SaveClip => Some(HotkeyAction::SaveClip),
             Self::ToggleReplayBuffer => Some(HotkeyAction::ToggleReplayBuffer),
-            Self::ToggleRecording => Some(HotkeyAction::ToggleRecording),
+            Self::StartRecording | Self::StopRecording(_) => Some(HotkeyAction::ToggleRecording),
             Self::OpenApp | Self::Quit | Self::GameSwitch => None,
         }
     }
@@ -359,10 +363,12 @@ fn menu(status: &PipelineStatus, running: bool, settings: &Settings) -> Vec<Menu
         enabled: game,
         ..item(MenuCommand::ToggleReplayBuffer, t!("tray.buffer"), MenuIcon::Replay)
     };
+    let record = status.state.recording();
+    let record = record.map_or(MenuCommand::StartRecording, MenuCommand::StopRecording);
     let record = MenuItem {
         switch: Some(recording),
         enabled: game,
-        ..item(MenuCommand::ToggleRecording, t!("tray.recording"), MenuIcon::Record)
+        ..item(record, t!("tray.recording"), MenuIcon::Record)
     };
     vec![
         MenuEntry::Item(item(MenuCommand::OpenApp, t!("tray.open"), MenuIcon::Open)),
@@ -566,6 +572,7 @@ mod tests {
     #[test]
     fn the_icon_follows_state_and_health() {
         let recording = RecorderState::Recording {
+            id: RecordingId(7),
             game: cs2(),
             buffering: true,
             elapsed: TimeSpan::from_secs(5),
@@ -622,8 +629,12 @@ mod tests {
             parked,
         };
         let finals = || run("the-finals", true, true);
-        let recording =
-            RecorderState::Recording { game: cs2(), buffering: true, elapsed: TimeSpan::ZERO };
+        let recording = RecorderState::Recording {
+            game: cs2(),
+            id: RecordingId(7),
+            buffering: true,
+            elapsed: TimeSpan::ZERO,
+        };
         let disk = HealthIssue::DiskLow { free: ByteSize::from_bytes(820_000_000) };
         let cs2_line = "Backspin\nCounter-Strike 2 \u{b7} Replay buffer on";
         let cases: [(RecorderState, Vec<RunningGame>, Vec<HealthIssue>, String); 6] = [
@@ -723,8 +734,12 @@ mod tests {
     /// as switches, the hotkeys from the settings as key caps.
     #[test]
     fn the_menu_opens_with_the_app_and_shows_the_modes_as_switches_with_their_hotkeys() {
-        let recording =
-            RecorderState::Recording { game: cs2(), buffering: true, elapsed: TimeSpan::ZERO };
+        let recording = RecorderState::Recording {
+            game: cs2(),
+            id: RecordingId(7),
+            buffering: true,
+            elapsed: TimeSpan::ZERO,
+        };
         let cases = [
             (RecorderState::Buffering { game: cs2() }, true, (Some(true), Some(false))),
             (recording, true, (Some(true), Some(true))),

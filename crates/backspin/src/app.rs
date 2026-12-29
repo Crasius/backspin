@@ -1,6 +1,7 @@
 //! The app and the user: say something, ask something, open something, wait.
 
 use backspin_contract::clip::{ClipId, Span, Time};
+use backspin_contract::message::GameRun;
 use backspin_contract::op::{Answer, Op, Question, Target};
 use backspin_contract::view::Shows;
 
@@ -95,10 +96,20 @@ pub fn now() -> Time {
     }
 }
 
-/// The game that runs, by its id.
+/// The game that runs, by its id; the one in front when several do.
 pub fn running_game() -> Option<String> {
+    running_games().into_iter().next().map(|run| run.game)
+}
+
+/// Every game that runs, the one in front first.
+pub fn running_games() -> Vec<GameRun> {
     match run::ask(Question::Running) {
-        Answer::Running(game) => game,
-        _ => None,
+        Answer::Running(runs) => runs.into_iter().filter(|run| run.ended.0 == 0).collect(),
+        _ => Vec::new(),
     }
+}
+
+/// The run of `game`, while it runs.
+pub fn run_of(game: &str) -> Option<GameRun> {
+    running_games().into_iter().find(|run| run.game == game)
 }

@@ -29,7 +29,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ("bsp-integration", &["bsp-model"], &[]),
     // Layer 2: the games' integrations and their registry.
     ("game-*", &["bsp-model", "bsp-integration"], &[]),
-    ("bsp-games", &["bsp-model", "bsp-integration", "game-*"], &["bsp-detect"]),
+    ("bsp-games", &["bsp-model", "bsp-integration", "bsp-store", "game-*"], &["bsp-detect"]),
     // The clip trigger policy, pure: the engine's runs, the match report's replay and the app's
     // split of a long recording decide by it.
     ("bsp-policy", &["bsp-model"], &[]),
@@ -77,7 +77,15 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // Layer 6: the recorder process (bin backspin-recorder, shipped as Backspin Recorder.exe).
     (
         "bsp-recorder",
-        &["bsp-model", "bsp-store", "bsp-ipc", "bsp-games", "bsp-engine", "bsp-input"],
+        &[
+            "bsp-model",
+            "bsp-store",
+            "bsp-ipc",
+            "bsp-integration",
+            "bsp-games",
+            "bsp-engine",
+            "bsp-input",
+        ],
         &["bsp-testkit", "bsp-addon"],
     ),
     // Layers 7 to 9: the UI crates.

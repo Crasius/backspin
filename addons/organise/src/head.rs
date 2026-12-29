@@ -1,179 +1,90 @@
-//! What stands above the wall while it shows a collection: where it is, how many clips, and its
-//! rules as one sentence whose values are clicked to change them.
+//! What stands above the wall while it shows a collection: where it is, its name and how many
+//! clips, whether those of the collections in it are among them, and its rules as one sentence
+//! whose values are clicked to change them ([`crate::rule`]).
 
 use backspin::prelude::*;
 
-use crate::rail::Key;
-use crate::rules::{Known, Offer, Part, Rules};
+use crate::Organise;
+use crate::index::Index;
+use crate::rule::EditRule;
+use crate::rules::Rules;
+use crate::sentence::Part;
 use crate::tree::Id;
-use crate::{Organise, count_of};
+
+/// The heights of the two lines, and the room at the first one's end: for the switch with its
+/// words, or for the button alone.
+const TITLE: f32 = 56.0;
+const LINE: f32 = 40.0;
+const WITH_SWITCH: f32 = 260.0;
+const BUTTON_ALONE: f32 = 48.0;
 
 impl Organise {
     pub(crate) fn head(&self, key: &str) -> Option<View> {
-        let Some(Key::Collection(id)) = Key::read(key) else { return None };
-        let clips = clips::find().all();
-        let shown = self.shown();
+        let id: Id = key.parse().ok()?;
+        let index = self.index();
         let tree = self.shelf.read(|shelf| shelf.tree.clone());
         let own = tree.get(id)?;
-        let count = shown.clips(id).len();
+        let mut around: Vec<&str> = tree.up_from(id).skip(1).map(|own| &*own.name).collect();
+        around.reverse();
+        let around =
+            (!around.is_empty()).then(|| heading(format!("{} /", around.join(" / "))).muted());
+        let name = (around, title(&own.name).strong(), shown_count().muted());
+        let name = row(name).align(Align::Baseline).gap(Space::Medium).grow();
 
-        let path = tree.path(id);
-        let around = path.strip_suffix(&own.name).filter(|around| !around.is_empty());
         let has_inside = tree.children(Some(id)).next().is_some();
-        let inside = has_inside.then(|| {
-            let switch = toggle(&!own.only_own).hint(t!("head.include"));
-            row((small(t!("head.include")), switch.on_change(Self::include.with(id))))
+        let switch = has_inside.then(|| {
+            let label = t!("collections.with_subs");
+            let switch = switch(self.has_inside(id)).named(label).on_change(Self::include.with(id));
+            row((text(label), switch)).gap(Space::Small)
         });
-        let name = row((
-            around.map(|around| text(around.trim_end()).muted()),
-            title(&own.name).one_line(),
-            text(count_of(count)).muted(),
-            spacer(),
-            inside,
-            menu("", Self::entries(id)).icon(Icon::DOTS_THREE).hint(t!("collection.actions")),
-        ));
+        let more = menu("", Self::entries(id)).icon(Icon::DOTS_THREE);
+        let more = more.hint(t!("collections.actions")).size(HEAD_BUTTON);
+        let end = if has_inside { WITH_SWITCH } else { BUTTON_ALONE };
+        let end = row((spacer(), switch, more)).gap(Space::Medium).width(end);
+        let first = row((name, end)).gap(Space::None).height(TITLE);
 
-        let rules = own.rules.clone().unwrap_or_default();
-        let nothing = (count == 0).then(|| {
-            empty(Icon::STACK, t!("head.empty.title", name = &own.name), t!("head.empty.how"))
+        let sentence = self.sentence(id, own.rules.as_ref(), &index).height(LINE);
+        Some(column((first, sentence)).gap(Space::None))
+    }
+
+    /// `Clips from Counter-Strike 2 with an ace`, at its end `and 1 added by hand` and the button
+    /// for one rule more.
+    fn sentence(&self, id: Id, rules: Option<&Rules>, index: &Index) -> View<Picked> {
+        let start = if rules.is_some() { t!("rule.clips") } else { t!("collections.only_by_hand") };
+        let phrases = rules.into_iter().flat_map(|rules| {
+            Part::of(rules).map(|part| {
+                let words = (part.lead(), part.value(rules, index));
+                let hint = t!("collections.change_rule", rule = part.name());
+                Phrase { hint, ..phrase(part.key(), words, part.name()) }
+            })
         });
-        Some(column((name, sentence(id, &rules, &Known::of(&clips), shown.by_hand(id)), nothing)))
+        let by_hand = Some(index.by_hand(id)).filter(|count| *count > 0 && rules.is_some());
+        let by_hand = by_hand.map(|count| text(t!("collections.by_hand", count)).muted());
+        let add = button(t!("collections.add_rule")).icon(Icon::PLUS).quiet();
+        let add = add.on_click(Self::add_rule.with(id));
+        let can_change = self.can_change();
+        let add = if can_change { add } else { add.disabled("") };
+        let line = sentence(start, phrases, (by_hand, add)).icon(Icon::FUNNEL_SIMPLE);
+        if can_change { line.on_pick(Self::open_rule.with(id)) } else { line }
     }
 
-    fn include(&self, id: Id, is_on: bool) -> Result {
-        self.change(|tree| tree.set_only_own(id, !is_on))
-    }
-
-    fn change_rules(&self, id: Id, change: impl FnOnce(&mut Rules)) -> Result {
-        self.change(|tree| {
-            let own = tree.get(id).and_then(|own| own.rules.clone());
-            let mut rules = own.unwrap_or_default();
-            change(&mut rules);
-            tree.set_rules(id, rules)
-        })
-    }
-
-    /// Starts a rule with the value that is used most, and opens its list.
-    fn add_rule(&self, (id, part): (Id, Part)) -> Result {
-        let known = Known::of(&clips::find().all());
-        self.change_rules(id, |rules| {
-            if let Some(first) = rules.offers(part, &known).first() {
-                rules.switch(part, &first.key);
+    fn include(&self, id: Id, is_on: bool) {
+        self.alone.update(|own| {
+            own.0.retain(|own| *own != id);
+            if !is_on {
+                own.0.push(id);
             }
-        })?;
-        self.edit_rule((id, part));
-        Ok(())
-    }
-
-    fn edit_rule(&self, (id, part): (Id, Part)) {
-        sheet::popup(part.name(), EditRule { id, part });
-    }
-}
-
-/// `Clips from Counter-Strike 2 with an ace` · `and 1 added by hand` · `Rule`
-fn sentence(id: Id, rules: &Rules, known: &Known, by_hand: usize) -> View {
-    let parts = rules.sentence(known);
-    let words = if parts.is_empty() { t!("head.only_by_hand") } else { t!("head.clips") };
-    let parts: Vec<View> = parts
-        .iter()
-        .flat_map(|(part, lead, value)| {
-            let value = button(value).quiet().hint(t!("rule.change", rule = part.name()));
-            let edit = Organise::edit_rule.with((id, *part));
-            [text(*lead).muted(), value.on_click(edit)]
-        })
-        .collect();
-    let by_hand = (by_hand > 0 && !parts.is_empty())
-        .then(|| text(t!("head.by_hand", count = by_hand)).muted());
-    let add = rules.free(known);
-    let add = add.into_iter().map(|part| entry(part.name(), Organise::add_rule.with((id, part))));
-    let add = menu(t!("rule.new"), add).icon(Icon::PLUS).hint(t!("rule.add"));
-    row((
-        icon(Icon::FUNNEL_SIMPLE).muted(),
-        wrap((text(words).muted(), parts, by_hand)).gap(Space::Tiny),
-        spacer(),
-        add,
-    ))
-}
-
-/// One rule of a collection, in a small sheet at its value.
-struct EditRule {
-    id: Id,
-    part: Part,
-}
-
-impl Sheet for EditRule {
-    fn view(&self) -> View {
-        let organise = inject::<Organise>();
-        let tree = organise.shelf.read(|shelf| shelf.tree.clone());
-        let rules = tree.get(self.id).and_then(|own| own.rules.clone()).unwrap_or_default();
-        let known = Known::of(&clips::find().all());
-        let offers = rules.offers(self.part, &known);
-        let remove = button(t!("rule.remove")).icon(Icon::TRASH).quiet().on_click(Self::remove);
-        column((self.values(offers), self.more(&rules, &known), remove))
-    }
-}
-
-impl EditRule {
-    /// What can be many has a field to find it; of a few each has its box.
-    fn values(&self, offers: Vec<Offer>) -> Vec<View> {
-        if matches!(self.part, Part::Games | Part::Moments | Part::Tags) {
-            let rows = offers.into_iter().map(|own| pick_row(own.key, own.label, own.is_on));
-            return vec![picker(t!("rule.find"), rows).on_pick(Self::picked).into_view()];
-        }
-        let boxes = offers.into_iter().map(|own| {
-            check(own.label, &own.is_on).on_change(Self::checked.with(own.key)).into_view()
         });
-        boxes.collect()
     }
 
-    /// How many of a moment, and whether a clip needs all of the tags.
-    fn more(&self, rules: &Rules, known: &Known) -> Vec<View> {
-        match self.part {
-            Part::Moments => {
-                let named = rules.offers(Part::Moments, known);
-                let line = |rule: &crate::rules::MomentRule| {
-                    let own = named.iter().find(|own| own.key == rule.kind);
-                    let label = own.map_or(&rule.kind, |own| &own.label);
-                    let count = f64::from(rule.at_least.max(1));
-                    let least = number(&count, 1.0..=99.0);
-                    let least = least.on_change(Self::at_least.with(rule.kind.clone()));
-                    setting(t!("rule.at_least", moment = label), least)
-                };
-                rules.events.iter().map(line).collect()
-            }
-            Part::Tags if rules.has(Part::Tags) => {
-                let chosen = usize::from(rules.asks_all_tags());
-                let all = segments([t!("rule.any_tag"), t!("rule.all_tags")], &chosen);
-                vec![all.on_change(Self::all_tags).into_view()]
-            }
-            _ => Vec::new(),
-        }
+    fn add_rule(&self, id: Id) {
+        sheet::popup("", EditRule::new(id, None));
     }
 
-    fn change(&self, change: impl FnOnce(&mut Rules)) -> Result {
-        inject::<Organise>().change_rules(self.id, change)
-    }
-
-    fn picked(&self, row: Picked) -> Result {
-        self.change(|rules| rules.switch(self.part, &row.key))
-    }
-
-    fn checked(&self, key: String, _: bool) -> Result {
-        self.change(|rules| rules.switch(self.part, &key))
-    }
-
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "1 to 99")]
-    fn at_least(&self, kind: String, count: f64) -> Result {
-        self.change(|rules| rules.set_at_least(&kind, count as u32))
-    }
-
-    fn all_tags(&self, chosen: usize) -> Result {
-        self.change(|rules| rules.ask_all_tags(chosen == 1))
-    }
-
-    fn remove(&self) -> Result {
-        self.change(|rules| rules.clear(self.part))?;
-        sheet::close();
-        Ok(())
+    fn open_rule(&self, id: Id, picked: Picked) {
+        sheet::popup("", EditRule::new(id, Part::read(&picked.key)));
     }
 }
+
+/// The square of a button in the head.
+const HEAD_BUTTON: f32 = 34.0;

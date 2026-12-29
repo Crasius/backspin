@@ -1,40 +1,61 @@
 //! Collections and tags: the user's own order in their clips.
 //!
 //! - **A collection** shows the clips put into it by hand, those its rules match, and those of the
-//!   collections in it ([`shown::Shown`]). Which ones exist is one saved value ([`Shelf`]); in which a
-//!   clip was put is a fact of the clip ([`Filed`]), so it moves with the clip.
+//!   collections in it ([`index::Index`]). Which ones exist is one saved value ([`Shelf`]); in which
+//!   a clip was put is a fact of the clip ([`Filed`]), so it moves with the clip. Backspin keeps
+//!   both where it had them before this was an add-on: in `collections.json` and the clip's file.
 //! - **Deleting one** touches no clip. An id no collection has is passed over, and drops out of a
 //!   clip when that is filed the next time.
-//! - **What the user had before** this was an add-on is Backspin's to bring: it lies in the saved
-//!   shelf and in the clips' facts before the first start.
+//! - **A file that cannot be read** is never written over: there are no collections then, and none
+//!   can be made ([`Organise::change`]).
 
 mod head;
+mod index;
 mod quick;
 mod rail;
+mod rule;
 mod rules;
-mod shown;
+mod sentence;
 mod tags;
 mod tree;
+mod viewer;
 
+use backspin::contract::op::Target;
 use backspin::prelude::*;
 
+use index::Index;
 use rules::Rules;
-use tree::{Collection, Id, Refusal, Tree};
+use tree::{Id, Refusal, Tree};
 
 #[derive(Default)]
-struct Organise {
+pub struct Organise {
     shelf: Saved<Shelf>,
+    /// The collections whose wall leaves out the clips of those in them.
+    alone: Saved<Alone>,
+    index: Memo<Index>,
     /// The collection whose name is being typed.
     naming: State<Option<Id>>,
-    typed_tag: State<String>,
+    details: tags::Details,
+    viewer: viewer::Viewer,
 }
 
-/// What is saved.
+/// What is saved: the file with the collections, or why there is none.
 #[data]
 #[derive(Default)]
 struct Shelf {
+    #[serde(default)]
     tree: Tree,
+    /// Why the file could not be read.
+    #[serde(default, skip_serializing)]
+    unread: Option<String>,
+    /// The file was no list of collections and was put aside.
+    #[serde(default, skip_serializing)]
+    is_damaged: bool,
 }
+
+#[data]
+#[derive(Default)]
+struct Alone(Vec<Id>);
 
 /// The collections the user put a clip into by hand.
 #[fact]
@@ -46,39 +67,76 @@ impl Addon for Organise {
     fn setup(app: &mut Setup<Self>) {
         // Collections and tags were a part of Backspin.
         app.enabled_by_default();
-        app.rail(t!("rail.title"), Self::rail).icon(Icon::STACK);
+        app.on(Self::started);
+        app.rail(t!("collections.title"), Self::rail).icon(Icon::STACK);
         app.shown_head(Self::head);
-        let new = app.command(t!("collection.new"), Self::create.with(None));
-        new.id("new-collection").key("Ctrl+N").icon(Icon::PLUS);
-        app.clip_menu(t!("pick.menu"), Self::pick_collections).key("C").group(Topic::Organise);
-        app.clip_menu(t!("tags.menu"), Self::pick_tags).key("T").group(Topic::Organise);
-        app.clip_details(t!("tags.title"), Self::tags);
-        let save = app.wall_tool(t!("collection.save_filter"), Self::save_filter);
-        save.needs_filter().icon(Icon::FUNNEL_SIMPLE);
+        let tag = app.clip_menu(t!("menu.tag"), Self::pick_tags).key("T").group(Topic::Organise);
+        tag.for_many(|count| t!("menu.many.tag", count));
+        let collect = app.clip_menu(t!("menu.collect"), Self::pick_collections).key("C");
+        let collect = collect.group(Topic::Organise);
+        collect.for_many(|count| t!("menu.many.collect", count)).on_selection(
+            t!("select.collect"),
+            t!("select.collect_tip"),
+            |count| t!("select.collect_name", count),
+        );
+        app.clip_details(t!("details.tags"), Self::tags).group(Topic::Organise);
+        app.player_details(t!("organize.tags"), Self::viewer_tags);
+        app.player_details(t!("organize.collections"), Self::viewer_collections);
+        app.wall_tool(t!("filters.save"), Self::save_filter).needs_filter();
         app.may(Permission::ChangeClips, t!("may.change_clips"));
     }
 }
 
+/// Which clips move with a change: into the one, out of the other.
+#[derive(Clone, Copy)]
+struct Filing {
+    into: Option<Id>,
+    out_of: Option<Id>,
+}
+
+impl Filing {
+    fn into(id: Id) -> Self {
+        Self { into: Some(id), out_of: None }
+    }
+
+    fn out_of(id: Id) -> Self {
+        Self { into: None, out_of: Some(id) }
+    }
+}
+
 impl Organise {
+    /// Says once what became of the file.
+    fn started(&self, _: Started) -> Result {
+        self.shelf.read(|shelf| match (&shelf.unread, shelf.is_damaged) {
+            (Some(error), _) => bail!(t!("shelf.not_read", error)),
+            (None, true) => bail!(t!("shelf.damaged")),
+            (None, false) => Ok(()),
+        })
+    }
+
+    fn can_change(&self) -> bool {
+        self.shelf.read(|shelf| shelf.unread.is_none())
+    }
+
     /// Changes the collections, or says why not and leaves them.
     fn change<R>(&self, change: impl FnOnce(&mut Tree) -> Result<R, Refusal>) -> Result<R> {
+        if !self.can_change() {
+            bail!(t!("shelf.locked"));
+        }
         Ok(self.shelf.try_update(|shelf| change(&mut shelf.tree))?)
     }
 
     /// Makes one, shows it and asks for its name.
     fn create(&self, parent: Option<Id>) -> Result {
-        self.create_with(parent, None)
+        let id = self.change(|tree| tree.create_numbered(parent, t!("collections.new_name")))?;
+        self.name_new(id, false);
+        Ok(())
     }
 
-    fn create_with(&self, parent: Option<Id>, rules: Option<Rules>) -> Result {
-        let id = self.change(|tree| {
-            let id = tree.create_numbered(parent, t!("collection.new"))?;
-            tree.set_rules(id, rules.unwrap_or_default())?;
-            Ok(id)
-        })?;
+    fn name_new(&self, id: Id, clears_filter: bool) {
         self.naming.set(Some(id));
-        self.show(id);
-        Ok(())
+        let shows = Shows { clears_filter, ..self.shows(id) };
+        app::open(Target::Wall(shows));
     }
 
     fn rename(&self, id: Id, name: String) -> Result {
@@ -93,67 +151,75 @@ impl Organise {
     }
 
     async fn delete(&self, id: Id) -> Result {
-        let shown = self.shown();
+        let index = self.index();
         let tree = self.shelf.read(|shelf| shelf.tree.clone());
         let own = tree.get(id).ok_or(Refusal::Gone)?;
-        let inside: Vec<String> = tree.below(id).iter().map(|own| own.name.clone()).collect();
-        let mut text = t!("delete.clips", count = shown.clips(id).len());
-        if !inside.is_empty() {
-            let (count, names) = (inside.len(), rules::all_of(inside.into_iter()));
-            text = format!("{} {text}", t!("delete.inside", count, names));
+        let inside: Vec<&str> = tree.below(id).iter().map(|own| own.name.as_str()).collect();
+        let inside = match inside.as_slice() {
+            [] => String::new(),
+            [one] => t!("collections.remove.one_sub", name = *one) + "\n",
+            [rest @ .., last] => {
+                let (count, names) = (inside.len(), rest.join(", "));
+                t!("collections.remove.subs", count, names, last = *last) + "\n"
+            }
+        };
+        let clips = t!("collections.remove.clips", count = index.clips(id, true).len());
+        let title = t!("collections.remove.title", name = &own.name);
+        let text = format!("{inside}{clips}");
+        app::confirm_danger(title, text, t!("collections.remove.yes")).await?;
+        let gone = self.change(|tree| tree.delete(id))?;
+        if self.alone.read(|own| own.0.iter().any(|id| gone.contains(id))) {
+            self.alone.update(|own| own.0.retain(|id| !gone.contains(id)));
         }
-        let title = t!("delete.title", name = &own.name);
-        app::confirm_danger(title, text, t!("delete.yes")).await?;
-        self.change(|tree| tree.delete(id))
+        Ok(())
     }
 
-    /// "Save as collection": the filter of the wall as rules.
+    /// "Save as collection": the filter of the wall as rules, in the collection the wall shows.
     fn save_filter(&self, wall: OnWall) -> Result {
-        self.create_with(None, Some(Rules::of_wall(wall.filter)))
+        let parent = wall.filter.shown.as_deref().and_then(|key| key.parse().ok());
+        let rules = Rules::of_wall(wall.filter);
+        let id = self.change(|tree| {
+            let id = tree.create_numbered(parent, t!("collections.new_name"))?;
+            tree.set_rules(id, rules)?;
+            Ok(id)
+        })?;
+        self.name_new(id, true);
+        Ok(())
     }
 
-    /// Puts clips into a collection by hand, out of one, or both.
-    fn file(&self, ids: &[ClipId], into: Option<Id>, out_of: Option<Id>) -> Result {
-        if let Some(id) = into {
+    /// Puts clips into a collection by hand, out of one, or both. One a clip was put into counts as
+    /// used.
+    fn file(&self, ids: &[ClipId], filing: Filing) -> Result {
+        if let Some(id) = filing.into {
             self.change(|tree| tree.mark_used(id, app::now()))?;
         }
         let filed = self.shelf.read(|shelf| {
-            let clips = ids.iter().filter_map(|id| clips::get(*id));
-            let filed = clips.filter_map(|clip| {
-                let old = filed(&clip);
-                let mut new = old.clone();
-                new.retain(|own| Some(*own) != out_of);
-                if let Some(into) = into.filter(|into| !new.contains(into)) {
-                    new.push(into);
-                }
-                if new == old {
-                    return None;
-                }
-                new.retain(|own| shelf.tree.get(*own).is_some());
-                Some((clip.id, Filed { collections: new }))
+            let filed = ids.iter().filter_map(|id| {
+                let old = filed(&clips::get(*id)?);
+                let mut new = shelf.tree.known(&old);
+                new.retain(|own| Some(*own) != filing.out_of);
+                new.extend(filing.into.filter(|into| !new.contains(into)));
+                let is_moved = filing.into.is_some_and(|id| !old.contains(&id))
+                    || filing.out_of.is_some_and(|id| old.contains(&id));
+                is_moved.then_some((*id, Filed { collections: new }))
             });
             filed.collect::<Vec<_>>()
         });
-        clips::set_facts(filed);
+        if !filed.is_empty() {
+            clips::set_facts(filed);
+        }
         Ok(())
+    }
+
+    /// Whether the wall of `id` has the clips of the collections in it.
+    fn has_inside(&self, id: Id) -> bool {
+        self.alone.read(|own| !own.0.contains(&id))
     }
 }
 
 /// Where the user put a clip by hand.
 fn filed(clip: &Clip) -> Vec<Id> {
     clip.fact::<Filed>().map(|own| own.collections).unwrap_or_default()
-}
-
-/// `1 clip`, `3 clips`
-fn count_of(clips: usize) -> String {
-    t!("clips", count = clips)
-}
-
-/// A row to pick from that holds for `held` of `all` clips.
-fn share_row(key: &str, label: &str, held: usize, all: usize) -> PickRow {
-    let is_mixed = held > 0 && held < all;
-    let row = pick_row(key, label, (!is_mixed).then_some(held > 0));
-    if is_mixed { row.detail(t!("share", held, all)) } else { row }
 }
 
 backspin::export!(Organise);

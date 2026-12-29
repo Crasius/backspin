@@ -2,12 +2,14 @@
 
 use backspin_contract::view::{Node, On, Value};
 use bsp_i18n::t;
+use bsp_view::Id;
 use egui::text::{CCursor, CCursorRange};
-use egui::{Id, Key, Rect, Response, TextEdit, Ui};
+use egui::{Key, Rect, Response, TextEdit, Ui};
 use ui_widgets::controls::field;
 
 use super::{focus_line, own};
 use crate::painter::Drawer;
+use crate::stage::eid;
 
 /// What a user types over a line's name.
 #[derive(Clone, Debug)]
@@ -29,8 +31,8 @@ pub(super) struct Sent {
     is_asked: bool,
 }
 
-fn kept_id(id: Id) -> Id {
-    id.with("naming")
+fn kept_id(id: Id) -> egui::Id {
+    eid(id.with("naming"))
 }
 
 /// Opens the name of the line `id` for typing.
@@ -71,13 +73,13 @@ pub(super) fn naming(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, id: Id) -> Option
 
 /// The field over a line's name.
 pub(super) fn type_name(
-    d: &Drawer<'_, '_>,
+    d: &mut Drawer<'_, '_>,
     ui: &mut Ui,
     node: &Node,
     id: Id,
     (mut naming, place): (Naming, Rect),
 ) {
-    let words = (t!("item.name_hint"), d.naming.unwrap_or(t!("item.name")));
+    let words = (t!("item.name_hint"), d.stage.naming.unwrap_or(t!("item.name")));
     let response = ui_widgets::within(ui, place, |ui| {
         field::text_field(ui, &mut naming.text, words, place.size())
     });

@@ -111,6 +111,7 @@ bsp-cloud = { path = "crates/bsp-cloud" }
 bsp-storage = { path = "crates/bsp-storage" }
 bsp-input = { path = "crates/bsp-input" }
 bsp-draw = { path = "crates/bsp-draw" }
+bsp-view = { path = "crates/bsp-view" }
 bsp-studio = { path = "crates/bsp-studio" }
 # The add-on platform: the contract, the SDK add-ons are written with, and its macros.
 backspin-contract = { path = "crates/backspin-contract" }

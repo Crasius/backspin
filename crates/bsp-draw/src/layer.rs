@@ -23,8 +23,8 @@ use backspin_contract::drawing::{Color, Drawing};
 use backspin_contract::view::Picture;
 
 use crate::canvas;
-use crate::layout::Drawer;
 use crate::mesh::{Between, Mesh, Word, walk};
+use crate::painter::Drawer;
 use crate::raster::glyph::Label;
 use crate::raster::{Canvas, GlyphCache};
 use crate::reel::Stands;

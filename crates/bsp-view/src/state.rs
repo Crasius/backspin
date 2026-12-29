@@ -1,16 +1,18 @@
 //! What a control shows between the user's hand and the add-on's answer.
 //!
 //! An add-on answers a change by showing its view again, a few milliseconds later or, when it is
-//! busy, much later. Until then the control shows what the user made of it ([`shown`]). Several
+//! busy, much later. Until then the control shows what the user made of it ([`View::shown`]). Several
 //! changes can be on their way (a dragged slider, a typed word): an answer that is one of them is
 //! an echo of an earlier one and changes nothing, any other value is the add-on's own word and is
 //! shown. An add-on that answers without taking the change over keeps its value, and so does one
 //! whose handler failed.
 //!
 //! **Bound**: one entry per control the user is changing, with the changes on their way, at most
-//! [`MOST`]; at idle none.
+//! [`MOST`]; at idle none. The painter keeps them ([`Stage::keep`]).
 
-use egui::{Id, Ui};
+use crate::id::Id;
+use crate::stage::Stage;
+use crate::view::View;
 
 /// The most changes remembered of one control; an echo of an older one counts as the add-on's word.
 const MOST: usize = 256;
@@ -21,7 +23,7 @@ struct Pending<T> {
     /// The add-on's value when the last echo came.
     theirs: T,
     sent: Vec<T>,
-    /// `Places::answers` when the last change was sent or the last echo came.
+    /// [`View::answers`] when the last change was sent or the last echo came.
     answers: u64,
 }
 
@@ -29,38 +31,48 @@ fn pending_id(id: Id) -> Id {
     id.with("pending")
 }
 
-/// The value the control `id` shows now while the add-on says `theirs`, after `answers` answers.
-pub(crate) fn shown<T>(ui: &Ui, id: Id, theirs: &T, answers: u64) -> T
+/// What [`View::shown`] says.
+pub(crate) fn shown<'d, S: Stage<'d>, T>(
+    view: &mut View<'d, S>,
+    on: &S::Floor,
+    id: Id,
+    theirs: &T,
+) -> T
 where
     T: Clone + PartialEq + Send + Sync + 'static,
 {
     let id = pending_id(id);
-    let Some(mut pending) = ui.data(|data| data.get_temp::<Pending<T>>(id)) else {
+    let Some(mut pending) = view.stage.recall::<Pending<T>>(on, id) else {
         return theirs.clone();
     };
-    if pending.follow(theirs, answers) {
+    if pending.follow(theirs, view.answers) {
         let last = pending.sent.last().cloned();
-        ui.data_mut(|data| data.insert_temp(id, pending));
+        view.stage.keep(on, id, Some(pending));
         return last.unwrap_or_else(|| theirs.clone());
     }
-    ui.data_mut(|data| data.remove::<Pending<T>>(id));
+    view.stage.keep::<Pending<T>>(on, id, None);
     theirs.clone()
 }
 
-/// The user made `mine` of the control `id`.
-pub(crate) fn changed<T>(ui: &Ui, id: Id, (theirs, mine): (&T, T), answers: u64)
-where
+/// What [`View::changed`] does.
+pub(crate) fn changed<'d, S: Stage<'d>, T>(
+    view: &mut View<'d, S>,
+    on: &S::Floor,
+    id: Id,
+    (theirs, mine): (&T, T),
+) where
     T: Clone + PartialEq + Send + Sync + 'static,
 {
-    ui.data_mut(|data| {
-        let fresh = || Pending { theirs: theirs.clone(), sent: Vec::new(), answers };
-        let pending = data.get_temp_mut_or_insert_with(pending_id(id), fresh);
-        if pending.sent.len() == MOST {
-            pending.sent.remove(0);
-        }
-        pending.sent.push(mine);
-        pending.answers = answers;
-    });
+    let id = pending_id(id);
+    let answers = view.answers;
+    let fresh = || Pending { theirs: theirs.clone(), sent: Vec::new(), answers };
+    let mut pending = view.stage.recall::<Pending<T>>(on, id).unwrap_or_else(fresh);
+    if pending.sent.len() == MOST {
+        pending.sent.remove(0);
+    }
+    pending.sent.push(mine);
+    pending.answers = answers;
+    view.stage.keep(on, id, Some(pending));
 }
 
 impl<T: Clone + PartialEq> Pending<T> {
@@ -80,11 +92,11 @@ impl<T: Clone + PartialEq> Pending<T> {
 
 /// The words of a field while the user types: they stay the user's until the add-on says others.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Draft {
+pub struct Draft {
     pub text: String,
     theirs: String,
     sent: Vec<String>,
-    /// `Places::answers` when Enter was pressed: the next answer decides what stands here.
+    /// [`View::answers`] when Enter was pressed: the next answer decides what stands here.
     submitted: Option<u64>,
     /// The pass that drew it last.
     drawn_in: u64,

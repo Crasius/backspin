@@ -1,61 +1,34 @@
 //! A board ([`Kind::Board`]): parts the user takes, moves and sizes.
 //!
 //! - **The app does the moving**, the add-on hears where a part ends: once, when the drag ends or
-//!   an arrow was pressed. Until it answers the part stands where the user put it (`state`).
-//! - **Landing.** An edge or the middle of a moved part lands on the edges and the middle of the
-//!   board and of the other parts within [`NEAR`] points, and a line shows the stop. Else it lands
-//!   on the board's step. Alt lands on the step alone.
+//!   an arrow was pressed. Until it answers the part stands where the user put it.
+//! - **Landing.** Where a part lands is the core's arithmetic ([`bsp_view::board`]); a line shows
+//!   the stop it landed on. Alt lands on the board's step alone.
 //! - **Sizing.** The picked part has handles at its right, its bottom and the corner between them;
 //!   one that keeps its shape only the corner.
 //! - **Room that is taken.** Where parts may not overlap, one that would is drawn in the colour of
 //!   an error with a word about it, and goes back when it is dropped there.
 //! - **Keys.** Every part is a tab stop, in the order the add-on gives them, and the focus picks it.
 //!   The arrows move it by a step, with Shift they size it. Escape gives a drag up.
-//! - **What an add-on sends is checked** ([`Cell::checked`]): a part outside the board stands at
-//!   its edge, and one without a size has the least.
 
 use backspin_contract::view::{BoardPart, Kind, Node, On, Sizing, Value};
 use bsp_i18n::t;
+use bsp_view::Id;
+use bsp_view::board::{Cell, Field, NEAR, Stops, least};
 use egui::accesskit::Role;
 use egui::{
-    Align2, CursorIcon, EventFilter, Id, Key, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+    Align2, CursorIcon, EventFilter, Key, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
     WidgetInfo, pos2, vec2,
 };
 use ui_theme::theme::tokens::{self, TypeRole};
 
-use crate::controls::state;
 use crate::drawing::{self, Ink};
 use crate::painter::Drawer;
+use crate::stage::eid;
 
-/// How near a stop an edge lands on it, in points: as the player's layers do.
-const NEAR: f32 = 8.0;
 /// The room of a handle for the pointer, and what is drawn of it, in points.
 const REACH: f32 = 18.0;
 const KNOB: f32 = 8.0;
-/// A step of the arrows on a board without one, as a share of its width.
-const SHARE: f32 = 0.01;
-/// Two places nearer than this are one.
-const SAME: f32 = 1e-3;
-
-/// Where a part stands, in the board's units.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Cell {
-    at: [f32; 2],
-    size: [f32; 2],
-}
-
-/// The board a part moves on, in its units.
-#[derive(Clone, Copy, Debug)]
-struct Field {
-    size: [f32; 2],
-    /// Zero for none.
-    step: f32,
-    /// [`NEAR`] in units; zero while Alt is held.
-    near: f32,
-}
-
-/// The stops a part landed on: across and down.
-type Stops = [Option<f32>; 2];
 
 /// What a press holds of a part.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,120 +45,6 @@ struct Held {
     key: String,
     grip: Grip,
     from: Cell,
-}
-
-fn finite(own: f32, other: f32) -> f32 {
-    if own.is_finite() { own } else { other }
-}
-
-fn least(part: &BoardPart) -> [f32; 2] {
-    part.least.map(|own| if own.is_finite() && own > 0.0 { own } else { 1.0 })
-}
-
-impl Cell {
-    /// Where the part stands on a board of `size`, whatever the add-on says (module doc).
-    fn checked(part: &BoardPart, size: [f32; 2]) -> Self {
-        let least = least(part);
-        let mut own = Self { at: part.at, size: part.size };
-        for axis in 0..2 {
-            let low = least[axis].min(size[axis]);
-            own.size[axis] = finite(own.size[axis], low).clamp(low, size[axis]);
-            own.at[axis] = finite(own.at[axis], 0.0).clamp(0.0, size[axis] - own.size[axis]);
-        }
-        own
-    }
-
-    fn span(&self, axis: usize) -> [f32; 3] {
-        let (low, size) = (self.at[axis], self.size[axis]);
-        [low, low + size / 2.0, low + size]
-    }
-
-    fn overlaps(&self, other: &Self) -> bool {
-        (0..2).all(|axis| {
-            let ([low, _, high], [start, _, end]) = (self.span(axis), other.span(axis));
-            low + SAME < end && start + SAME < high
-        })
-    }
-}
-
-impl Field {
-    /// The nearest step to `own` that is at most `most`.
-    fn on_step(&self, own: f32, most: f32) -> f32 {
-        if self.step <= 0.0 {
-            return own.clamp(0.0, most);
-        }
-        let last = ((most + SAME) / self.step).floor() * self.step;
-        ((own / self.step).round() * self.step).clamp(0.0, last.max(0.0))
-    }
-
-    fn is_on_step(&self, own: f32) -> bool {
-        self.step <= 0.0 || (own - (own / self.step).round() * self.step).abs() < SAME
-    }
-
-    /// The place nearest `own` in `least..=most` that puts one of `points` (as far from it) on a
-    /// stop of this axis, and the stop.
-    fn land(
-        &self,
-        (own, axis): (f32, usize),
-        points: &[f32],
-        (least, most): (f32, f32),
-        others: &[Cell],
-    ) -> Option<(f32, f32)> {
-        if self.near <= 0.0 {
-            return None;
-        }
-        let whole = Cell { at: [0.0; 2], size: self.size };
-        let stops = std::iter::once(&whole).chain(others).flat_map(|cell| cell.span(axis));
-        let places = stops.flat_map(|stop| points.iter().map(move |point| (stop - point, stop)));
-        let fitting = places.filter(|(place, _)| {
-            (place - own).abs() <= self.near
-                && (least - SAME..=most + SAME).contains(place)
-                && self.is_on_step(*place)
-        });
-        fitting.min_by(|a, b| (a.0 - own).abs().total_cmp(&(b.0 - own).abs()))
-    }
-
-    /// `cell` with its corner moved to `to`.
-    fn moved(&self, cell: Cell, to: [f32; 2], others: &[Cell]) -> (Cell, Stops) {
-        let (mut moved, mut stops) = (cell, Stops::default());
-        for axis in 0..2 {
-            let (size, most) = (cell.size[axis], self.size[axis] - cell.size[axis]);
-            let own = to[axis].clamp(0.0, most);
-            let landed = self.land((own, axis), &[0.0, size / 2.0, size], (0.0, most), others);
-            moved.at[axis] = landed.map_or_else(|| self.on_step(own, most), |landed| landed.0);
-            stops[axis] = landed.map(|landed| landed.1);
-        }
-        (moved, stops)
-    }
-
-    /// `cell` with the edges `which` (right, bottom) moved to `to`.
-    fn sized(
-        &self,
-        cell: Cell,
-        (which, to): ([bool; 2], [f32; 2]),
-        (least, sizing): ([f32; 2], Sizing),
-        others: &[Cell],
-    ) -> (Cell, Stops) {
-        let (mut sized, mut stops) = (cell, Stops::default());
-        if sizing == Sizing::Shape {
-            let parts = [0, 1].map(|axis| (to[axis] - cell.at[axis]) / cell.size[axis]);
-            let low = (least[0] / cell.size[0]).max(least[1] / cell.size[1]);
-            let room = [0, 1].map(|axis| (self.size[axis] - cell.at[axis]) / cell.size[axis]);
-            let high = room[0].min(room[1]);
-            let scale = parts[0].max(parts[1]).clamp(low.min(high), high);
-            sized.size = cell.size.map(|own| own * scale);
-            return (sized, stops);
-        }
-        for axis in (0..2).filter(|axis| which[*axis]) {
-            let low = cell.at[axis] + least[axis];
-            let own = to[axis].clamp(low.min(self.size[axis]), self.size[axis]);
-            let landed = self.land((own, axis), &[0.0], (low, self.size[axis]), others);
-            let edge = landed.map_or_else(|| self.on_step(own, self.size[axis]), |at| at.0);
-            sized.size[axis] = edge.max(low) - cell.at[axis];
-            stops[axis] = landed.map(|landed| landed.1);
-        }
-        (sized, stops)
-    }
 }
 
 /// Where the board stands on the screen.
@@ -217,7 +76,7 @@ struct Turn {
     is_done: bool,
 }
 
-pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, room: Rect) {
+pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id, room: Rect) {
     let Kind::Board { size, step, parts, picked, may_overlap } = &node.kind else { return };
     let (rect, scale) = drawing::place(*size, room);
     if !scale.is_finite() || scale <= 0.0 {
@@ -225,14 +84,12 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
     }
     let parts = &parts[..parts.len().min(BoardPart::MOST)];
     let ground = Ground { rect, scale };
-    let line = Stroke::new(1.0, d.palette.line);
-    ui.painter().rect(rect, tokens::RADIUS_MEDIUM, d.palette.field, line, StrokeKind::Inside);
+    let line = Stroke::new(1.0, d.stage.palette.line);
+    ui.painter().rect(rect, tokens::RADIUS_MEDIUM, d.stage.palette.field, line, StrokeKind::Inside);
 
     let part_id = |part: &BoardPart| id.with(&part.key);
-    let cells: Vec<Cell> = parts
-        .iter()
-        .map(|part| state::shown(ui, part_id(part), &Cell::checked(part, *size), d.answers))
-        .collect();
+    let cells: Vec<Cell> =
+        parts.iter().map(|part| d.shown(ui, part_id(part), &Cell::checked(part, *size))).collect();
     let is_free = ui.input(|input| input.modifiers.alt);
     let step = if step.is_finite() { step.max(0.0) } else { 0.0 };
     let field = Field { size: *size, step, near: if is_free { 0.0 } else { NEAR / scale } };
@@ -248,7 +105,8 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         };
         let is_picked = part.key == *picked;
         let place = (part, before, is_picked);
-        let (turn, response) = handled(ui, (id, part_id(part)), place, (&field, &ground), &others);
+        let (turn, response) =
+            handled(ui, (eid(id), eid(part_id(part))), place, (&field, &ground), &others);
         // The arrows go on where the pointer left off.
         if response.clicked() || response.drag_started() {
             response.request_focus();
@@ -262,7 +120,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
             && others().iter().any(|other| turn.cell.overlaps(other));
         if turn.is_done && turn.cell != before && !is_taken {
             let theirs = Cell::checked(part, *size);
-            state::changed(ui, part_id(part), (&theirs, turn.cell), d.answers);
+            d.changed(ui, part_id(part), (&theirs, turn.cell));
             let Cell { at, size } = turn.cell;
             d.act(node, On::Change, Value::Placed { key: part.key.clone(), at, size });
         }
@@ -279,7 +137,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
                 Align2::CENTER_BOTTOM,
                 t!("board.taken"),
                 font,
-                d.palette.error,
+                d.stage.palette.error,
             );
         }
     }
@@ -288,7 +146,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
 /// The pointer and the keys on `part`, which stood at `before`.
 fn handled(
     ui: &Ui,
-    (board, id): (Id, Id),
+    (board, id): (egui::Id, egui::Id),
     (part, before, is_picked): (&BoardPart, Cell, bool),
     (field, ground): (&Field, &Ground),
     others: &dyn Fn() -> Vec<Cell>,
@@ -376,27 +234,7 @@ fn keys(ui: &Ui, response: &Response, part: &BoardPart, field: &Field, still: Tu
     if across == 0.0 && down == 0.0 {
         return still;
     }
-    let step = if field.step > 0.0 { field.step } else { field.size[0] * SHARE };
-    let by = [across * step, down * step];
-    // A step lands on no stop, or it would be swallowed.
-    let field = Field { near: 0.0, ..*field };
-    let from = still.cell;
-    let cell = if !sizes {
-        field.moved(from, [from.at[0] + by[0], from.at[1] + by[1]], &[]).0
-    } else if part.sizing == Sizing::No {
-        from
-    } else {
-        let to = [0, 1].map(|axis| from.at[axis] + from.size[axis] + by[axis]);
-        let which = by.map(|own| own != 0.0);
-        if part.sizing == Sizing::Shape && by[0].min(by[1]) < 0.0 {
-            // The larger share counts for a part that keeps its shape: one step less on both.
-            let to =
-                [to[0] - step * f32::from(by[0] == 0.0), to[1] - step * f32::from(by[1] == 0.0)];
-            field.sized(from, (which, to), (least(part), part.sizing), &[]).0
-        } else {
-            field.sized(from, (which, to), (least(part), part.sizing), &[]).0
-        }
-    };
+    let cell = field.stepped(still.cell, part, ([across, down], sizes));
     Turn { cell, is_done: true, ..still }
 }
 
@@ -423,10 +261,13 @@ fn paint(
     rect: Rect,
     (is_picked, is_wrong): (bool, bool),
 ) {
-    let mut ink =
-        Ink { palette: &d.palette, addon: &d.added.addon, pictures: &mut *d.painter.pictures };
+    let mut ink = Ink {
+        palette: &d.stage.palette,
+        addon: &d.stage.added.addon,
+        pictures: &mut *d.stage.painter.pictures,
+    };
     drawing::paint(ui.painter(), rect, &part.drawing, &mut ink);
-    let color = if is_wrong { d.palette.error } else { d.palette.accent };
+    let color = if is_wrong { d.stage.palette.error } else { d.stage.palette.accent };
     if is_picked || is_wrong {
         let line = Stroke::new(tokens::PART_OUTLINE, color);
         ui.painter().rect_stroke(rect, 0, line, StrokeKind::Outside);
@@ -435,7 +276,7 @@ fn paint(
             ui.painter().rect(knob, 2, egui::Color32::WHITE, line, StrokeKind::Inside);
         }
     } else if response.hovered() {
-        let line = Stroke::new(tokens::PART_OUTLINE, d.palette.line_strong);
+        let line = Stroke::new(tokens::PART_OUTLINE, d.stage.palette.line_strong);
         ui.painter().rect_stroke(rect, 0, line, StrokeKind::Outside);
     }
     ui_widgets::focus::ring_inside(ui, response, rect, 0);
@@ -443,59 +284,12 @@ fn paint(
 
 /// The lines of the stops a part landed on.
 fn guides(d: &Drawer<'_, '_>, ui: &Ui, ground: &Ground, stops: Stops) {
-    let line = Stroke::new(1.0, d.palette.accent);
+    let line = Stroke::new(1.0, d.stage.palette.accent);
     let Ground { rect, scale } = *ground;
     if let Some(x) = stops[0] {
         ui.painter().vline(rect.left() + x * scale, rect.y_range(), line);
     }
     if let Some(y) = stops[1] {
         ui.painter().hline(rect.x_range(), rect.top() + y * scale, line);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const BOARD: Field = Field { size: [200.0, 100.0], step: 0.0, near: 5.0 };
-
-    fn cell(at: [f32; 2], size: [f32; 2]) -> Cell {
-        Cell { at, size }
-    }
-
-    #[test]
-    fn whatever_an_add_on_says_the_part_stands_on_the_board() {
-        let part = |at, size, least| {
-            let part = BoardPart { at, size, least, ..BoardPart::default() };
-            Cell::checked(&part, BOARD.size)
-        };
-        assert_eq!(part([190.0, -4.0], [20.0, 20.0], [5.0; 2]), cell([180.0, 0.0], [20.0; 2]));
-        let odd = part([f32::NAN, f32::INFINITY], [f32::NAN, 900.0], [0.0, -1.0]);
-        assert_eq!(odd, cell([0.0, 0.0], [1.0, 100.0]));
-    }
-
-    #[test]
-    fn a_moved_part_lands_on_what_is_near_else_on_the_step_and_stays_on_the_board() {
-        let own = cell([0.0; 2], [20.0, 10.0]);
-        let other = cell([100.0, 40.0], [20.0, 10.0]);
-        let (moved, stops) = BOARD.moved(own, [77.0, 62.0], &[other]);
-        assert_eq!(moved.at, [80.0, 62.0], "its right edge on the other's left one");
-        assert_eq!(stops, [Some(100.0), None]);
-        let free = Field { near: 0.0, ..BOARD };
-        assert_eq!(free.moved(own, [77.0, 62.0], &[other]).0.at, [77.0, 62.0]);
-        let grid = Field { step: 11.0, ..free };
-        assert_eq!(grid.moved(own, [30.0, 999.0], &[]).0.at, [33.0, 88.0]);
-        assert!(moved.overlaps(&cell([90.0, 60.0], [20.0, 20.0])));
-        assert!(!moved.overlaps(&cell([100.0, 60.0], [20.0, 20.0])), "side by side");
-    }
-
-    #[test]
-    fn a_sized_part_keeps_its_corner_its_least_and_its_shape_when_it_has_to() {
-        let own = cell([10.0, 10.0], [40.0, 20.0]);
-        let to = |which, to, sizing| BOARD.sized(own, (which, to), ([8.0; 2], sizing), &[]).0;
-        assert_eq!(to([true, false], [70.0, 90.0], Sizing::Free), cell([10.0; 2], [60.0, 20.0]));
-        assert_eq!(to([true, true], [0.0, 0.0], Sizing::Free).size, [8.0; 2]);
-        assert_eq!(to([true, true], [90.0, 20.0], Sizing::Shape).size, [80.0, 40.0]);
-        assert_eq!(to([true, true], [999.0, 999.0], Sizing::Shape).size, [180.0, 90.0]);
     }
 }

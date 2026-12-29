@@ -1,26 +1,134 @@
 //! Children below each other: how wide each one is, the gaps between them, and who gets the height.
+//! A card is a column on a surface.
 
-use backspin_contract::view::{Align, Kind, Node, TextStyle};
-use egui::{Id, Rect, Ui, pos2, vec2};
-use ui_theme::theme::tokens;
+use backspin_contract::view::{Align, Kind, Look, Node, TextStyle};
 
-use super::{children, draw, gives_way, grows, high, wide};
-use crate::nodes::{card, items, settings, words};
-use crate::painter::Drawer;
-use crate::{controls, look};
+use super::{Here, InCard, Nature, Stands, Widget, item, least_of_widest, nature, row, widest};
+use crate::geometry::{Pos, Rect, Size};
+use crate::id::Id;
+use crate::look;
+use crate::plain::Parts;
+use crate::stage::Stage;
+use crate::view::{View, children, gap, gives_way, grows, is_block};
 
 /// The parts of a view that are not one group: the sections of a page.
 const SECTIONS: f32 = 20.0;
-
 /// Between a paragraph and the next, and between a name and what is said about it.
-const PARAGRAPHS: f32 = tokens::SPACE_S;
+const PARAGRAPHS: f32 = look::SMALL;
+const LINES: f32 = look::TINY;
 
-const LINES: f32 = tokens::SPACE_XS;
+pub(crate) struct Column;
+
+impl Widget for Column {
+    fn nature(&self, node: &Node) -> Nature {
+        Nature { pad: row::plate_pad(node), ..Nature::BLOCK }
+    }
+
+    fn wide<'d, S: Stage<'d>>(
+        &self,
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        at: (&'d Node, Id),
+        _: bool,
+    ) -> f32 {
+        widest(view, on, at)
+    }
+
+    fn least<'d, S: Stage<'d>>(
+        &self,
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        at: (&'d Node, Id),
+    ) -> f32 {
+        least_of_widest(view, on, at)
+    }
+
+    fn high<'d, S: Stage<'d>>(
+        &self,
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        at: (&'d Node, Id),
+        width: f32,
+    ) -> f32 {
+        stacked(view, on, at, width)
+    }
+
+    fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
+        column(view, on, (here.node, here.id), here.rect);
+    }
+
+    fn plain(&self, _: &mut Look, parts: Parts<'_>) -> Option<(Kind, Vec<Node>)> {
+        Some((Kind::Column, parts.read()))
+    }
+}
+
+pub(crate) struct Card;
+
+impl Widget for Card {
+    fn nature(&self, node: &Node) -> Nature {
+        if is_settings_card(node) {
+            return Nature::BLOCK;
+        }
+        Nature { pad: look::CARD, stands: Stands::Card, ..Nature::BLOCK }
+    }
+
+    fn wide<'d, S: Stage<'d>>(
+        &self,
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        at: (&'d Node, Id),
+        _: bool,
+    ) -> f32 {
+        widest(view, on, at)
+    }
+
+    fn least<'d, S: Stage<'d>>(
+        &self,
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        at: (&'d Node, Id),
+    ) -> f32 {
+        least_of_widest(view, on, at)
+    }
+
+    fn high<'d, S: Stage<'d>>(
+        &self,
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        at: (&'d Node, Id),
+        width: f32,
+    ) -> f32 {
+        stacked(view, on, at, width)
+    }
+
+    fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
+        column(view, on, (here.node, here.id), here.rect);
+    }
+
+    fn plain(&self, _: &mut Look, parts: Parts<'_>) -> Option<(Kind, Vec<Node>)> {
+        Some((Kind::Card, parts.read()))
+    }
+}
+
+/// Whether a node is a row of a card of settings wherever it stands.
+pub(crate) fn is_row(node: &Node) -> bool {
+    matches!(nature(node).in_card, InCard::Row)
+}
+
+/// Whether a card holds settings alone, and what may stand between them: they bring the card of
+/// the settings pages with them.
+pub fn is_settings_card(node: &Node) -> bool {
+    let is_own =
+        |child: &Node| is_row(child) || matches!(child.kind, Kind::Message { .. } | Kind::Nothing);
+    matches!(node.kind, Kind::Card)
+        && node.children.iter().any(is_own)
+        && node.children.iter().all(|child| !matches!(nature(child).in_card, InCard::Never))
+}
 
 /// Where a child of a column stands across it: its offset and its width.
-pub(super) fn across<'d>(
-    d: &mut Drawer<'d, '_>,
-    ui: &Ui,
+pub(crate) fn across<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    on: &S::Floor,
     align: Align,
     (node, id): (&'d Node, Id),
     room: f32,
@@ -29,7 +137,7 @@ pub(super) fn across<'d>(
     if align == Align::Stretch || (align == Align::Auto && is_block(node)) {
         return (0.0, most);
     }
-    let width = wide(d, ui, node, id).min(most);
+    let width = view.wide(on, node, id).min(most);
     let offset = match align {
         Align::Center => ((room - width) / 2.0).floor(),
         Align::End => room - width,
@@ -38,30 +146,10 @@ pub(super) fn across<'d>(
     (offset, width)
 }
 
-/// Whether a node is as wide as the column it stands in; a control is as wide as it likes, and so
-/// is what has a size of its own.
-pub(super) fn is_block(node: &Node) -> bool {
-    if node.look.grow > 0.0 {
-        return true;
-    }
-    match &node.kind {
-        Kind::Icon(_)
-        | Kind::Chip { .. }
-        | Kind::Qr(_)
-        | Kind::Stat { .. }
-        | Kind::Drawing(_)
-        | Kind::Board { .. } => false,
-        Kind::Picture(picture) => words::is_wide_picture(node, picture),
-        Kind::Tabs { .. } => true,
-        Kind::Field { lines, .. } => *lines > 1,
-        _ => !controls::is_control(node),
-    }
-}
-
 /// What stands as one in a column: a node, or the rows of a card of settings, which are the
 /// settings that follow each other and all that a card with them holds.
-pub(crate) struct Part<'n> {
-    pub nodes: Vec<(&'n Node, Id)>,
+struct Part<'n> {
+    nodes: Vec<(&'n Node, Id)>,
     is_card: bool,
 }
 
@@ -73,12 +161,12 @@ impl<'n> Part<'n> {
 }
 
 fn parts(node: &Node, id: Id) -> Vec<Part<'_>> {
-    if look::is_settings_card(node) {
+    if is_settings_card(node) {
         return vec![Part { nodes: children(node, id).collect(), is_card: true }];
     }
     let mut parts: Vec<Part<'_>> = Vec::new();
     for child in children(node, id) {
-        let is_card = card::is_row(&child.0.kind);
+        let is_card = is_row(child.0);
         match parts.last_mut() {
             Some(last) if is_card && last.is_card => last.nodes.push(child),
             _ => parts.push(Part { nodes: vec![child], is_card }),
@@ -118,7 +206,7 @@ fn between(before: &Part<'_>, after: &Part<'_>, rest: f32) -> f32 {
 
 /// The parts of a column with the gap before each.
 fn spaced(node: &Node, id: Id) -> Vec<(f32, Part<'_>)> {
-    let rest = look::gap(node);
+    let rest = gap(node);
     let mut spaced: Vec<(f32, Part<'_>)> = Vec::new();
     for part in parts(node, id) {
         let gap = match spaced.last() {
@@ -131,70 +219,78 @@ fn spaced(node: &Node, id: Id) -> Vec<(f32, Part<'_>)> {
     spaced
 }
 
-fn part_high<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, part: &Part<'d>, width: f32) -> f32 {
+fn part_high<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    on: &S::Floor,
+    part: &Part<'d>,
+    width: f32,
+) -> f32 {
     match part.single() {
-        Some((node, id)) => high(d, ui, node, id, width),
-        None => settings::high(d, ui, &part.nodes, width),
+        Some((node, id)) => view.high(on, node, id, width),
+        None => S::settings_high(view, on, &part.nodes, width),
     }
 }
 
-fn part_across<'d>(
-    d: &mut Drawer<'d, '_>,
-    ui: &Ui,
+fn part_across<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    on: &S::Floor,
     align: Align,
     part: &Part<'d>,
     room: f32,
 ) -> (f32, f32) {
-    part.single().map_or((0.0, room), |child| across(d, ui, align, child, room))
+    part.single().map_or((0.0, room), |child| across(view, on, align, child, room))
 }
 
 /// The height the children of `node` take below each other at `width`.
-pub(crate) fn stacked<'d>(
-    d: &mut Drawer<'d, '_>,
-    ui: &Ui,
-    node: &'d Node,
-    id: Id,
+pub(crate) fn stacked<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    on: &S::Floor,
+    (node, id): (&'d Node, Id),
     width: f32,
 ) -> f32 {
     let mut height = 0.0;
     for (gap, part) in spaced(node, id) {
-        let own = part_across(d, ui, node.look.align, &part, width).1;
-        height += gap + part_high(d, ui, &part, own);
+        let own = part_across(view, on, node.look.align, &part, width).1;
+        height += gap + part_high(view, on, &part, own);
     }
     height
 }
 
 /// Children below each other in `rect`, those that grow taking what is left of its height.
-pub(crate) fn column<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect: Rect) {
+pub(crate) fn column<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    on: &mut S::Floor,
+    (node, id): (&'d Node, Id),
+    rect: Rect,
+) {
     let align = node.look.align;
     let all = spaced(node, id);
-    let places: Vec<(f32, f32)> =
-        all.iter().map(|(_, part)| part_across(d, ui, align, part, rect.width())).collect();
-    let mut heights: Vec<f32> = all
-        .iter()
-        .zip(&places)
-        .map(|((_, part), (_, width))| part_high(d, ui, part, *width))
-        .collect();
+    let across = |(_, part): &(f32, Part<'d>)| part_across(view, on, align, part, rect.width());
+    let places: Vec<(f32, f32)> = all.iter().map(across).collect();
+    let high = |((_, part), (_, width)): (&(f32, Part<'d>), &(f32, f32))| {
+        part_high(view, on, part, *width)
+    };
+    let mut heights: Vec<f32> = all.iter().zip(&places).map(high).collect();
     let taken = all.iter().map(|(gap, _)| gap).sum::<f32>() + heights.iter().sum::<f32>();
     settle(&all, &mut heights, rect.height() - taken);
-    let was_centred = std::mem::replace(&mut d.is_centred, align == Align::Center);
-    let had_carets = d.has_carets;
+    let was_centred = std::mem::replace(&mut view.is_centred, align == Align::Center);
+    let had_carets = view.has_carets;
     if !matches!(node.kind, Kind::Item { .. }) {
         // The list beside the wall keeps their room, so its lines stand still when one gets lines.
-        d.has_carets = matches!(node.kind, Kind::Shelf { .. }) || items::has_carets(node);
+        view.has_carets = matches!(node.kind, Kind::Shelf { .. }) || item::has_carets(node);
     }
-    let mut top = rect.top();
+    let mut top = rect.min.y;
     for (((gap, part), (left, width)), height) in all.into_iter().zip(places).zip(heights) {
         top += gap;
-        let own = Rect::from_min_size(pos2(rect.left() + left, top), vec2(width, height));
+        let own = Rect::sized(Pos::new(rect.min.x + left, top), Size::new(width, height));
         match part.single() {
-            Some((child, id)) => draw(d, ui, child, id, own),
-            None => settings::draw(d, ui, &part.nodes, own),
+            Some((child, id)) => view.draw(on, child, id, own),
+            None => S::settings(view, on, &part.nodes, own),
         }
         top += height;
     }
-    d.is_centred = was_centred;
-    d.has_carets = had_carets;
+    view.is_centred = was_centred;
+    view.has_carets = had_carets;
 }
 
 /// Hands out `extra` height: more to those that grow, less for those that give way.

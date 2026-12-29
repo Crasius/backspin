@@ -4,8 +4,10 @@
 
 use backspin_contract::view::{Figure, Kind, Node, On, Tone, Value};
 use bsp_i18n::t;
+use bsp_view::Id;
+use bsp_view::look::said;
 use egui::accesskit::Role;
-use egui::{Id, Rect, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
+use egui::{Rect, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_widgets::controls::slider::progress_bar;
@@ -14,23 +16,13 @@ use ui_widgets::layout::panel::{self, ROW_PAD_X, Rows};
 use crate::look;
 use crate::nodes::words;
 use crate::painter::Drawer;
+use crate::stage::eid;
 
 /// A bar, and the room below it before the card goes on.
 const BAR: f32 = 6.0;
 const BAR_ROW: f32 = BAR + tokens::SPACE_M;
 /// Between the words of a bar and the bar.
 const CAPTION_GAP: f32 = tokens::GAP_6;
-
-/// Whether a node is a row of a card of settings wherever it stands.
-pub(crate) const fn is_row(kind: &Kind) -> bool {
-    matches!(kind, Kind::Setting { .. } | Kind::Figures(_) | Kind::Meter { .. } | Kind::Level(_))
-}
-
-/// Whether a node can stand between the rows of a card of settings.
-pub(crate) const fn joins(kind: &Kind) -> bool {
-    is_row(kind)
-        || matches!(kind, Kind::Message { .. } | Kind::Divider | Kind::Progress(_) | Kind::Nothing)
-}
 
 /// The height of a row that is no setting, `width` wide.
 pub(crate) fn high(ui: &Ui, node: &Node, width: f32) -> f32 {
@@ -58,7 +50,8 @@ pub(crate) fn draw(d: &mut Drawer<'_, '_>, ui: &mut Ui, rows: &mut Rows, node: &
         Kind::Meter { text, detail, part } => meter(d, ui, (text, detail), *part),
         Kind::Level(part) => level(d, ui, node, *part),
         Kind::Progress(part) => {
-            bar(ui, *part, said(node).unwrap_or(t!("progress")));
+            let name = said(node);
+            bar(ui, *part, if name.is_empty() { t!("progress") } else { name });
         }
         Kind::Divider => {
             rows.part(ui, node.look.height.unwrap_or(0.0));
@@ -96,7 +89,7 @@ pub(crate) fn message(d: &mut Drawer<'_, '_>, ui: &mut Ui, node: &Node, text: &s
 #[expect(clippy::cast_precision_loss, reason = "a few numbers side by side")]
 fn figures(d: &Drawer<'_, '_>, ui: &Ui, all: &[Figure], id: Id, rect: Rect) {
     let (number, name) = (TypeRole::Title, TypeRole::Small);
-    let palette = &d.palette;
+    let palette = &d.stage.palette;
     let inner = rect.shrink2(vec2(ROW_PAD_X, tokens::SPACE_M));
     let width = inner.width() / all.len().max(1) as f32;
     let mut left = inner.left();
@@ -104,7 +97,7 @@ fn figures(d: &Drawer<'_, '_>, ui: &Ui, all: &[Figure], id: Id, rect: Rect) {
         let column = Rect::from_min_size(pos2(left, inner.top()), vec2(width, inner.height()));
         left += width;
         let said = value.as_deref().unwrap_or("\u{2013}");
-        let response = ui.interact(column, id.with(("figure", at)), Sense::hover());
+        let response = ui.interact(column, eid(id.with(("figure", at))), Sense::hover());
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{label}: {said}")));
         let room = (width - tokens::SPACE_S).max(0.0);
         let ink = if value.is_some() { palette.text_primary } else { palette.text_secondary };
@@ -117,7 +110,7 @@ fn figures(d: &Drawer<'_, '_>, ui: &Ui, all: &[Figure], id: Id, rect: Rect) {
 }
 
 fn meter(d: &Drawer<'_, '_>, ui: &mut Ui, (words, end): (&str, &str), part: f32) {
-    let palette = &d.palette;
+    let palette = &d.stage.palette;
     let height = TypeRole::Body.line_height() + CAPTION_GAP;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let inner = rect.shrink2(vec2(ROW_PAD_X, 0.0));
@@ -135,12 +128,6 @@ fn meter(d: &Drawer<'_, '_>, ui: &mut Ui, (words, end): (&str, &str), part: f32)
     bar(ui, Some(part), &name);
 }
 
-/// What a bar is called: its name, or what the pointer reads there.
-pub(crate) fn said(node: &Node) -> Option<&str> {
-    let names = [&node.look.name, &node.look.hint];
-    names.into_iter().map(String::as_str).find(|name| !name.is_empty())
-}
-
 /// A bar on the columns of the rows above it.
 fn bar(ui: &mut Ui, part: Option<f32>, name: &str) {
     // As high as the bar and the room under it, not as a row of controls.
@@ -154,16 +141,16 @@ fn bar(ui: &mut Ui, part: Option<f32>, name: &str) {
 fn level(d: &Drawer<'_, '_>, ui: &mut Ui, node: &Node, part: f32) {
     let size = vec2(ui.available_width(), BAR_ROW);
     let (slot, _) = ui.allocate_exact_size(size, Sense::hover());
-    words::name(ui, slot, Role::ProgressIndicator, said(node).unwrap_or_default());
+    words::name(ui, slot, Role::ProgressIndicator, said(node));
     let track = Rect::from_min_size(
         slot.min + vec2(tokens::SPACE_L, 0.0),
         vec2((slot.width() - 2.0 * tokens::SPACE_L).max(0.0), BAR),
     );
     let ink = match node.look.tone {
-        Tone::Neutral => d.palette.accent,
-        own => look::tone(own, &d.palette).unwrap_or(d.palette.accent),
+        Tone::Neutral => d.stage.palette.accent,
+        own => look::tone(own, &d.stage.palette).unwrap_or(d.stage.palette.accent),
     };
-    ui.painter().rect_filled(track, BAR / 2.0, d.palette.control);
+    ui.painter().rect_filled(track, BAR / 2.0, d.stage.palette.control);
     // A little is visible as something: never narrower than round.
     let width = if part <= 0.0 { 0.0 } else { (track.width() * part.min(1.0)).max(BAR) };
     let filled = Rect::from_min_size(track.min, vec2(width, BAR));

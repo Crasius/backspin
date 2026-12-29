@@ -9,11 +9,11 @@ use crate::painter::Drawer;
 
 /// The keys of the line with the focus (module doc), once the whole view is drawn.
 pub(crate) fn keys(d: &mut Drawer<'_, '_>, ui: &Ui) {
-    if d.lines.is_empty() {
+    if d.stage.lines.is_empty() {
         return;
     }
     let focused = ui.memory(egui::Memory::focused);
-    let Some(at) = d.lines.iter().position(|line| Some(focus_id(line.id)) == focused) else {
+    let Some(at) = d.stage.lines.iter().position(|line| Some(focus_id(line.id)) == focused) else {
         return;
     };
     let pressed =
@@ -21,7 +21,7 @@ pub(crate) fn keys(d: &mut Drawer<'_, '_>, ui: &Ui) {
     if move_line(d, ui, at, &pressed) {
         return;
     }
-    let Some(line) = d.lines.get(at) else { return };
+    let Some(line) = d.stage.lines.get(at) else { return };
     let mut next = None;
     if pressed(Modifiers::NONE, Key::ArrowDown) {
         next = Some(at + 1);
@@ -33,7 +33,7 @@ pub(crate) fn keys(d: &mut Drawer<'_, '_>, ui: &Ui) {
         if line.has_lines && line.is_open {
             set_open(ui, line.id, false);
         } else {
-            next = parent(&d.lines, at);
+            next = parent(&d.stage.lines, at);
         }
     }
     if pressed(Modifiers::NONE, Key::ArrowRight) {
@@ -48,7 +48,7 @@ pub(crate) fn keys(d: &mut Drawer<'_, '_>, ui: &Ui) {
     {
         naming::start(ui, line.id, own(node).label);
     }
-    if let Some(next) = next.and_then(|next| d.lines.get(next)) {
+    if let Some(next) = next.and_then(|next| d.stage.lines.get(next)) {
         let id = focus_id(next.id);
         ui.memory_mut(|memory| memory.request_focus(id));
         if let Some(response) = ui.ctx().read_response(id) {
@@ -77,12 +77,12 @@ fn sibling(lines: &[Line<'_>], at: usize, is_before: bool) -> Option<usize> {
 
 /// Alt and an arrow on the line `at`: the drop that does the same with the pointer.
 fn move_line(
-    d: &Drawer<'_, '_>,
+    d: &mut Drawer<'_, '_>,
     ui: &Ui,
     at: usize,
     pressed: &impl Fn(Modifiers, Key) -> bool,
 ) -> bool {
-    let lines = &d.lines;
+    let lines = &d.stage.lines;
     let Some(item) = lines.get(at).and_then(|line| line.node?.look.drags.as_ref()) else {
         return false;
     };
@@ -101,10 +101,10 @@ fn move_line(
         let says = if spot == Spot::On { &takes.items } else { &takes.beside };
         if !says.is_empty() && pressed(Modifiers::ALT, key) {
             let drop = Drop { item: Some(item.clone()), spot, ..Drop::default() };
-            d.act(node, On::Drop, Value::Drop(drop));
             if spot == Spot::On {
                 set_open(ui, to.id, true);
             }
+            d.act(node, On::Drop, Value::Drop(drop));
             return true;
         }
     }

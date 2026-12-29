@@ -4,15 +4,16 @@
 //! ends in "…" and says itself under the pointer.
 
 use backspin_contract::view::{Kind, Node, On, Phrase, Value};
+use bsp_view::{Id, children, is_control};
 use egui::accesskit::Role;
-use egui::{Color32, Id, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use egui::{Color32, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_widgets::{elide, focus, glyph};
 
-use crate::layout::{self, children, high};
+use crate::look;
 use crate::painter::Drawer;
-use crate::{controls, look};
+use crate::stage::{area, eid};
 
 pub(crate) const HEIGHT: f32 = 40.0;
 const ICON: f32 = tokens::GAP_14;
@@ -44,17 +45,17 @@ pub(crate) fn wide<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) 
 }
 
 fn end_width<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) -> f32 {
-    let own = layout::exactly_wide(d, ui, node, id);
-    if controls::is_control(node) { own.max(BUTTON) } else { own.min(NOTE) }
+    let own = d.exactly_wide(ui, node, id);
+    if is_control(node) { own.max(BUTTON) } else { own.min(NOTE) }
 }
 
 pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect: Rect) {
     let Kind::Sentence { icon, start, phrases } = &node.kind else { return };
-    let (panel, line) = (d.palette.panel, Stroke::new(1.0, d.palette.line));
+    let (panel, line) = (d.stage.palette.panel, Stroke::new(1.0, d.stage.palette.line));
     ui.painter().rect(rect, tokens::RADIUS_CONTROL, panel, line, StrokeKind::Inside);
     let middle = rect.center().y;
     let mut x = rect.left() + tokens::SPACE_M;
-    let ink = d.palette.text_secondary;
+    let ink = d.stage.palette.text_secondary;
     if let Some(icon) = icon {
         glyph::paint(ui, look::icon(icon), pos2(x + ICON / 2.0, middle), ICON, ink);
         x += ICON + PART_GAP;
@@ -72,7 +73,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
             word(ui, (x, middle), "\u{2026}", ink, f32::INFINITY);
             let cut = Rect::from_min_max(pos2(x, rect.top()), pos2(right, rect.bottom()));
             let whole = said(start, phrases);
-            ui.interact(cut, id.with("rest"), Sense::hover()).on_hover_text(whole);
+            ui.interact(cut, eid(id.with("rest")), Sense::hover()).on_hover_text(whole);
             break;
         }
         x = word(ui, (x, middle), &phrase.lead, ink, f32::INFINITY) + WORD_GAP;
@@ -82,7 +83,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         if response.clicked() {
             let picked = Value::Picked { key: phrase.key.clone(), is_on: true };
             d.act(node, On::Pick, picked);
-            d.painter.places.picked_at(response.rect, Some(response.id));
+            d.stage.painter.places.picked_at(response.rect, Some(response.id));
         }
     }
 }
@@ -93,10 +94,10 @@ fn end<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect: Re
     for (child, id) in children(node, id).rev() {
         let width = end_width(d, ui, child, id);
         let room = rect.height() - 2.0 * END;
-        let is_control = controls::is_control(child);
-        let height = if is_control { room } else { high(d, ui, child, id, width).min(room) };
+        let is_control = is_control(child);
+        let height = if is_control { room } else { d.high(ui, child, id, width).min(room) };
         let at = pos2(right - width, rect.center().y - height / 2.0);
-        layout::draw(d, ui, child, id, Rect::from_min_size(at, vec2(width, height)));
+        d.draw(ui, child, id, area(Rect::from_min_size(at, vec2(width, height))));
         right -= width + PART_GAP;
     }
     right
@@ -124,13 +125,13 @@ fn value_button(
     (x, middle): (f32, f32),
     phrase: &Phrase,
 ) -> Response {
-    let palette = &d.palette;
+    let palette = d.stage.palette;
     let ink = palette.text_strong;
     let galley = text::line(ui, &phrase.value, TypeRole::Control.font(), ink, f32::INFINITY);
     let size = galley.size() + vec2(2.0 * VALUE_PAD, VALUE_HIGH);
     let rect = Rect::from_min_size(pos2(x - VALUE_PAD, middle - size.y / 2.0), size);
     let sense = if can_open { Sense::click() } else { Sense::hover() };
-    let response = ui.interact(rect, id.with(("phrase", &phrase.key)), sense);
+    let response = ui.interact(rect, eid(id.with(("phrase", &phrase.key))), sense);
     response.widget_info(|| {
         let mut info = WidgetInfo::labeled(Role::Button, can_open, &phrase.name);
         info.current_text_value = Some(phrase.value.clone());

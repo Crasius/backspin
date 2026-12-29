@@ -10,13 +10,15 @@ use std::time::Duration;
 
 use backspin_contract::view::{Node, On, Value};
 use bsp_i18n::t;
-use egui::{Context, Id, Response, Sense, Ui, vec2};
+use bsp_view::Id;
+use egui::{Context, Response, Sense, Ui, vec2};
 use ui_theme::theme::{icons, motion, tokens};
 use ui_widgets::controls::number;
 use ui_widgets::controls::stepper::stepper;
 
-use crate::controls::{field, name, state};
-use crate::painter::Drawer;
+use crate::controls::{field, name};
+use crate::painter::{Drawer, Hand};
+use crate::stage::eid;
 
 /// How long a [`flash`] stands before it is gone (the library's own moment).
 const MOMENT: f64 = 2.4;
@@ -32,18 +34,18 @@ struct Typed {
     drawn_in: u64,
 }
 
-fn typed_id(view: Id, secret: &str) -> Id {
-    view.with(("secret", secret))
+fn typed_id(view: Id, secret: &str) -> egui::Id {
+    eid(view.with(("secret", secret)))
 }
 
 /// The field of the secret `own`: its name, its placeholder and whether its letters show.
 pub(crate) fn secret(
-    d: &Drawer<'_, '_>,
+    d: &mut Drawer<'_, '_>,
     ui: &mut Ui,
     node: &Node,
     (own, placeholder, is_shown): (&str, &str, bool),
 ) -> Response {
-    let (at, pass) = (typed_id(d.id, own), ui.ctx().cumulative_pass_nr());
+    let (at, pass) = (typed_id(d.stage.id, own), ui.ctx().cumulative_pass_nr());
     let typed = ui.data_mut(|data| data.remove_temp::<Typed>(at));
     let mut typed = typed.filter(|typed| typed.drawn_in + 1 >= pass).unwrap_or_default();
     let was_empty = typed.text.is_empty();
@@ -64,16 +66,17 @@ pub(crate) fn secret(
 
 /// Has the host keep what is typed into the fields of `secrets`, all of them or, while one is
 /// empty, none, and empties them.
-pub(crate) fn keep(d: &Drawer<'_, '_>, ctx: &Context, secrets: &[String]) {
+pub(crate) fn keep(hand: &Hand<'_, '_>, ctx: &Context, secrets: &[String]) {
     let take = |own: &String| {
-        let typed = ctx.data_mut(|data| data.remove_temp::<Typed>(typed_id(d.id, own)));
+        let typed = ctx.data_mut(|data| data.remove_temp::<Typed>(typed_id(hand.id, own)));
         typed.unwrap_or_default().text
     };
     let all: Vec<String> = secrets.iter().map(take).collect();
     if all.iter().any(|text| text.is_empty() || text.contains(['\n', '\r'])) {
         return;
     }
-    d.painter.places.keep_secrets(&d.added.addon, secrets.iter().cloned().zip(all).collect());
+    let values = secrets.iter().cloned().zip(all).collect();
+    hand.painter.places.keep_secrets(&hand.added.addon, values);
 }
 
 /// What the signs of the number `node` are called.
@@ -87,24 +90,24 @@ pub(crate) fn signs(d: &Drawer<'_, '_>, node: &Node) -> [String; 2] {
 
 /// A rate in bits a second and the unit it is shown in, from the right end of a settings row.
 pub(crate) fn rate(
-    d: &Drawer<'_, '_>,
+    d: &mut Drawer<'_, '_>,
     ui: &mut Ui,
     node: &Node,
     id: Id,
     (theirs, min, max): (f64, f64, f64),
 ) {
-    let shown = state::shown(ui, id, &theirs, d.answers);
+    let shown = d.shown(ui, id, &theirs);
     let [less, more] = signs(d, node);
     let names = (name(d, node), (less.as_str(), more.as_str()));
     if let Some(now) = number::bits(ui, shown, (min, max), names) {
-        state::changed(ui, id, (&theirs, now), d.answers);
+        d.changed(ui, id, (&theirs, now));
         d.act(node, On::Change, Value::Number(now));
     }
 }
 
 /// A time of the day whose signs go by whole hours, around midnight too.
-pub(crate) fn hour(d: &Drawer<'_, '_>, ui: &mut Ui, node: &Node, id: Id, theirs: u16) {
-    let minute = state::shown(ui, id, &theirs, d.answers);
+pub(crate) fn hour(d: &mut Drawer<'_, '_>, ui: &mut Ui, node: &Node, id: Id, theirs: u16) {
+    let minute = d.shown(ui, id, &theirs);
     let (hour, rest) = (minute / HOUR % DAY, minute % HOUR);
     let [less, more] = signs(d, node);
     let shown = format!("{hour:02}:{rest:02}");
@@ -116,7 +119,7 @@ pub(crate) fn hour(d: &Drawer<'_, '_>, ui: &mut Ui, node: &Node, id: Id, theirs:
     } else {
         return;
     };
-    state::changed(ui, id, (&theirs, moved * HOUR), d.answers);
+    d.changed(ui, id, (&theirs, moved * HOUR));
     d.act(node, On::Change, Value::Number(f64::from(moved * HOUR)));
 }
 
@@ -130,7 +133,7 @@ struct Seen {
 
 /// `text` and a check mark for a moment, once `times` has risen since it was first drawn.
 pub(crate) fn flash(ui: &mut Ui, id: Id, (text, times): (&str, u32)) {
-    let (at, now) = (id.with("flash"), ui.input(|input| input.time));
+    let (at, now) = (eid(id.with("flash")), ui.input(|input| input.time));
     let known = ui.data(|data| data.get_temp::<Seen>(at));
     let mut seen = known.unwrap_or(Seen { times, since: None });
     if times > seen.times {

@@ -2,11 +2,12 @@
 //! and in the middle. Its triangles are the app's ([`crate::mesh`]).
 
 use backspin_contract::drawing::{Anchor, Color, Drawing, Shape};
+use backspin_contract::view::Picture;
 use resvg::tiny_skia::{Path, PathBuilder};
 
 use crate::canvas::{Ink, Rect, dark, tone};
-use crate::layout::Drawer;
 use crate::mesh::{Between, Cut, Mesh, Word, walk};
+use crate::painter::Drawer;
 use crate::text::{self, Set, Words};
 
 /// The height of a drawing's line of words, in shares of its size.
@@ -18,7 +19,7 @@ pub(crate) fn ink(color: Color) -> Ink {
         Color::Text => dark::TEXT,
         Color::Muted => dark::MUTED,
         Color::Faint => dark::FAINT,
-        Color::Line => dark::LINE,
+        Color::Line => dark::LINE_STRONG,
         Color::Surface => dark::PANEL,
         Color::Rgba(red, green, blue, alpha) => [red, green, blue, alpha],
     }
@@ -108,7 +109,8 @@ impl Drawer<'_> {
                 self.canvas.icon(&icon.0, place.rect(*at, [*size; 2]), ink(*color));
             }
             Shape::Picture { at, size, picture, round } => {
-                self.placed((picture, ""), place.rect(*at, *size), round * scale);
+                let name = if let Picture::Letters(name) = picture { name } else { "" };
+                self.placed((picture, name), place.rect(*at, *size), round * scale);
             }
             _ => {}
         }

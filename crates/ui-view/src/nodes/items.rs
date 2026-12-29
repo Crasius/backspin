@@ -17,10 +17,9 @@ mod naming;
 
 use backspin_contract::view::{Kind, Node, On, Value};
 use bsp_i18n::t;
+use bsp_view::{Id, takes_click};
 use egui::accesskit::Role;
-use egui::{
-    Color32, DragAndDrop, EventFilter, Id, Rect, Response, Sense, Ui, WidgetInfo, pos2, vec2,
-};
+use egui::{Color32, DragAndDrop, EventFilter, Rect, Response, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::icons;
 use ui_theme::theme::tokens::{self, TypeRole};
@@ -30,8 +29,9 @@ use ui_widgets::{elide, focus, glyph};
 pub(crate) use self::keys::keys;
 use self::naming::Naming;
 use crate::controls::{self, menus};
+use crate::look;
 use crate::painter::Drawer;
-use crate::{layout, look};
+use crate::stage::{area, eid};
 
 /// A line's height.
 pub(crate) const ROW: f32 = 34.0;
@@ -66,8 +66,8 @@ impl Line<'_> {
 }
 
 /// What has the keyboard while the line `id` has it.
-pub(crate) fn focus_id(id: Id) -> Id {
-    id.with("line")
+pub(crate) fn focus_id(id: Id) -> egui::Id {
+    eid(id.with("line"))
 }
 
 struct Own<'d> {
@@ -85,25 +85,16 @@ fn own(node: &Node) -> Own<'_> {
     Own { label, icon, trailing, starts_closed: *starts_closed }
 }
 
-const fn is_item(node: &Node) -> bool {
-    matches!(node.kind, Kind::Item { .. })
-}
-
 fn has_lines(node: &Node) -> bool {
     node.children.iter().any(|child| child.kind != Kind::Nothing)
-}
-
-/// Whether one of the lines in `parent` has something to fold.
-pub(crate) fn has_carets(parent: &Node) -> bool {
-    parent.children.iter().any(|child| is_item(child) && has_lines(child))
 }
 
 fn is_naming_below(node: &Node) -> bool {
     node.children.iter().any(|child| child.look.is_renaming || is_naming_below(child))
 }
 
-fn open_id(id: Id) -> Id {
-    id.with("open")
+fn open_id(id: Id) -> egui::Id {
+    eid(id.with("open"))
 }
 
 fn is_open(ui: &Ui, node: &Node, id: Id) -> bool {
@@ -118,7 +109,7 @@ fn set_open(ui: &Ui, id: Id, is_open: bool) {
 
 /// What the state of a line hangs on (module doc).
 fn line_id(d: &Drawer<'_, '_>, node: &Node, id: Id) -> Id {
-    if node.key.is_empty() { id } else { d.id.with(("line", &node.key)) }
+    if node.key.is_empty() { id } else { d.stage.id.with(("line", &node.key)) }
 }
 
 /// Puts the keyboard on the line `id` when it is drawn next.
@@ -132,7 +123,7 @@ const fn name_x(has_icon: bool, has_carets: bool) -> f32 {
     if has_carets { own } else { own - NO_CARET }
 }
 
-pub(crate) fn wide(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, _: Id) -> f32 {
+pub(crate) fn wide(d: &Drawer<'_, '_>, ui: &Ui, node: &Node) -> f32 {
     let own = own(node);
     let end = elide::width(ui, own.trailing, TypeRole::Small.font());
     let name = elide::width(ui, own.label, TypeRole::Field.font());
@@ -141,7 +132,7 @@ pub(crate) fn wide(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, _: Id) -> f32 {
 
 pub(crate) fn high<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id, width: f32) -> f32 {
     let id = line_id(d, node, id);
-    if is_open(ui, node, id) { ROW + layout::stacked(d, ui, node, id, width) } else { ROW }
+    if is_open(ui, node, id) { ROW + d.stacked(ui, node, id, width) } else { ROW }
 }
 
 pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect: Rect) {
@@ -154,9 +145,9 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
     }
     draw_line(d, ui, node, id, (line, is_open));
     if is_open {
-        d.level += 1;
-        layout::column(d, ui, node, id, rect.with_min_y(line.bottom()));
-        d.level -= 1;
+        d.stage.level += 1;
+        d.column(ui, node, id, area(rect.with_min_y(line.bottom())));
+        d.stage.level -= 1;
     }
 }
 
@@ -187,7 +178,7 @@ fn draw_line<'d>(
         node.look.name.clone()
     };
     describe(d, ui, &response, &name, (is_selected, has_lines.then_some(is_open)));
-    d.lines.push(Line { node: Some(node), id, level: d.level, is_open, has_lines });
+    d.stage.lines.push(Line { node: Some(node), id, level: d.stage.level, is_open, has_lines });
     lock_arrows(ui, &response);
     let is_under = is_under_pointer(ui, rect);
     let is_lit = is_under
@@ -196,7 +187,7 @@ fn draw_line<'d>(
         || (!node.look.menu.is_empty() && menu::is_open(ui, &response));
     let has_tools = is_lit && naming.is_none() && !node.tools.is_empty() && ui.is_enabled();
     #[expect(clippy::cast_precision_loss, reason = "a tree's depth")]
-    let indent = INDENT * d.level as f32;
+    let indent = INDENT * d.stage.level as f32;
     let name_left = rect.left() + indent + name_x(own.icon.is_some(), d.has_carets);
     paint_plate(d, ui, &response, (is_selected, is_under));
     if has_lines {
@@ -204,7 +195,8 @@ fn draw_line<'d>(
     }
     if let Some(icon) = own.icon {
         let left = if d.has_carets { ICON_X } else { ICON_X - NO_CARET };
-        let ink = look::tone(node.look.tone, &d.palette).unwrap_or(d.palette.text_secondary);
+        let ink =
+            look::tone(node.look.tone, &d.stage.palette).unwrap_or(d.stage.palette.text_secondary);
         glyph::paint(ui, icon, pos2(rect.left() + indent + left, rect.center().y), ICON, ink);
     }
     let right = if has_tools {
@@ -222,9 +214,9 @@ fn draw_line<'d>(
         naming::type_name(d, ui, node, id, (naming, place));
     } else {
         let ink = match (node.look.is_muted, is_selected) {
-            (true, _) => d.palette.text_secondary,
-            (false, true) => d.palette.text_strong,
-            (false, false) => d.palette.text_primary,
+            (true, _) => d.stage.palette.text_secondary,
+            (false, true) => d.stage.palette.text_strong,
+            (false, false) => d.stage.palette.text_primary,
         };
         let is_cut = paint_name(ui, label, ink, (name_left, right), rect);
         if is_cut && node.look.hint.is_empty() {
@@ -233,7 +225,7 @@ fn draw_line<'d>(
     }
     focus::ring_inside(ui, &response, rect, tokens::RADIUS_SMALL);
     touched(d, ui, node, id, (&response, is_open, has_lines));
-    controls::attend(d, ui, node, response, false);
+    controls::attend(&mut d.stage, ui, node, response, false);
 }
 
 /// Paints a line's name from `left` to a little before `right`; whether it was cut.
@@ -265,7 +257,8 @@ pub(crate) fn plain_row(
     lock_arrows(ui, response);
     paint_plate(d, ui, response, (own.is_selected, is_under_pointer(ui, rect)));
     let right = trailing(d, ui, own.trailing, rect);
-    let ink = if own.is_selected { d.palette.text_strong } else { d.palette.text_primary };
+    let ink =
+        if own.is_selected { d.stage.palette.text_strong } else { d.stage.palette.text_primary };
     let is_cut = paint_name(ui, own.label, ink, (rect.left() + left, right), rect);
     focus::ring_inside(ui, response, rect, tokens::RADIUS_SMALL);
     if is_cut {
@@ -285,8 +278,8 @@ fn touched<'d>(
         naming::start(ui, id, own(node).label);
     } else if response.double_clicked() && d.act(node, On::Open, Value::None) {
     } else if response.clicked() {
-        if controls::takes_click(node) {
-            controls::clicked(d, node, response);
+        if takes_click(node) {
+            controls::clicked(d, ui, node, response);
         } else if has_lines {
             set_open(ui, id, !is_open);
         }
@@ -303,7 +296,7 @@ fn describe(
     response.widget_info(|| {
         WidgetInfo::selected(Role::TreeItem, response.enabled(), is_selected, name)
     });
-    let level = d.level + 1;
+    let level = d.stage.level + 1;
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_level(level);
         node.set_selected(is_selected);
@@ -342,9 +335,9 @@ fn paint_plate(
     (is_selected, is_under): (bool, bool),
 ) {
     let fill = if is_selected {
-        d.palette.raise
+        d.stage.palette.raise
     } else if response.enabled() && is_under {
-        d.palette.hover
+        d.stage.palette.hover
     } else {
         Color32::TRANSPARENT
     };
@@ -354,11 +347,11 @@ fn paint_plate(
 fn caret(d: &Drawer<'_, '_>, ui: &Ui, id: Id, x: f32, (rect, is_open): (Rect, bool)) {
     let at = pos2(x, rect.center().y);
     let hit = Rect::from_center_size(at, vec2(INDENT, ROW));
-    let toggle = ui.interact(hit, id.with("caret"), Sense::CLICK);
+    let toggle = ui.interact(hit, eid(id.with("caret")), Sense::CLICK);
     let name = if is_open { t!("item.fold") } else { t!("item.unfold") };
     toggle.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     let icon = if is_open { icons::CARET_DOWN } else { icons::CARET_RIGHT };
-    glyph::paint(ui, icon, at, tokens::ICON_SMALL, d.palette.text_secondary);
+    glyph::paint(ui, icon, at, tokens::ICON_SMALL, d.stage.palette.text_secondary);
     if toggle.clicked() {
         set_open(ui, id, !is_open);
     }
@@ -370,7 +363,7 @@ fn trailing(d: &Drawer<'_, '_>, ui: &Ui, words: &str, rect: Rect) -> f32 {
     if words.is_empty() {
         return right;
     }
-    let ink = d.palette.text_secondary;
+    let ink = d.stage.palette.text_secondary;
     let galley = text::line(ui, words, TypeRole::Small.font(), ink, rect.width() / 2.0);
     let left = right - galley.size().x;
     ui.painter().galley(pos2(left, rect.center().y - galley.size().y / 2.0), galley, ink);
@@ -378,7 +371,7 @@ fn trailing(d: &Drawer<'_, '_>, ui: &Ui, words: &str, rect: Rect) -> f32 {
 }
 
 fn is_tool_open(ui: &Ui, id: Id) -> bool {
-    ui.data(|data| data.get_temp::<bool>(id.with("tool open"))).unwrap_or(false)
+    ui.data(|data| data.get_temp::<bool>(eid(id.with("tool open")))).unwrap_or(false)
 }
 
 /// The tools of a lit line from its end, small squares that take no Tab stop: the line's menu and
@@ -400,10 +393,10 @@ fn tools<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, line: 
             _ => None,
         };
         let Some(icon) = icon else {
-            let width = layout::wide(d, ui, tool, tool_id);
-            let height = layout::high(d, ui, tool, tool_id, width).min(ROW);
+            let width = d.wide(ui, tool, tool_id);
+            let height = d.high(ui, tool, tool_id, width).min(ROW);
             let at = pos2(right - width, rect.center().y - height / 2.0);
-            layout::draw(d, ui, tool, tool_id, Rect::from_min_size(at, vec2(width, height)));
+            d.draw(ui, tool, tool_id, area(Rect::from_min_size(at, vec2(width, height))));
             right -= width + tokens::SPACE_XS;
             continue;
         };
@@ -416,15 +409,15 @@ fn tools<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, line: 
                 menu::toggle_below(ui, owner);
             }
             if !entries.is_empty() {
-                menus::show(d, ui, owner, entries);
+                menus::show(&mut d.stage, ui, owner, entries);
                 is_open |= menu::is_open(ui, owner);
             }
         } else if response.clicked() {
-            controls::clicked(d, tool, &response);
+            controls::clicked(d, ui, tool, &response);
         }
         right -= TOOL;
     }
-    ui.data_mut(|data| data.insert_temp(id.with("tool open"), is_open));
+    ui.data_mut(|data| data.insert_temp(eid(id.with("tool open")), is_open));
     right
 }
 
@@ -437,11 +430,11 @@ pub(crate) fn small_tool(
     tool: &Node,
 ) -> Response {
     let hint = &tool.look.hint;
-    let response = ui.interact(rect, id, Sense::CLICK);
+    let response = ui.interact(rect, eid(id), Sense::CLICK);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, response.enabled(), hint));
     if response.hovered() {
-        ui.painter().rect_filled(rect, tokens::RADIUS_SMALL, d.palette.pressed);
+        ui.painter().rect_filled(rect, tokens::RADIUS_SMALL, d.stage.palette.pressed);
     }
-    glyph::paint(ui, icon, rect.center(), tokens::ICON_SMALL, d.palette.text_control);
+    glyph::paint(ui, icon, rect.center(), tokens::ICON_SMALL, d.stage.palette.text_control);
     if hint.is_empty() { response } else { response.on_hover_text(hint) }
 }

@@ -8,7 +8,7 @@
 //! puts the entries into a clip's menu.
 //!
 //! **Never a byte, never a key.** The add-on names its secrets, which Windows keeps
-//! ([`crate::op::Op::SetSecret`], [`crate::op::Op::SignIn`]), and what it can do is a
+//! ([`crate::op::Op::AskSecret`], [`crate::op::Op::SignIn`]), and what it can do is a
 //! [`StorageOp`]: to look, to pause, to try again. How it goes is the answer to
 //! [`crate::op::Question::Storage`], a [`StorageState`].
 //!

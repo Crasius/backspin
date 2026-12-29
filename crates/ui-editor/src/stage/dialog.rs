@@ -9,9 +9,6 @@
 //!   sound track switched off is named, since it goes too. "Trim clip" has the focus, as "Delete
 //!   clip" has.
 //!
-//! - **Remove input data**: that the recorded mouse movement and key presses are deleted for good
-//!   and that the video stays. "Remove input data" has the focus.
-//!
 //! Escape, a click on the scrim and Cancel leave the clip as it is.
 
 use bsp_i18n::t;
@@ -21,7 +18,6 @@ use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
 
 use super::Stage;
 use super::act::Intent;
-use super::overlay::Removal;
 use super::session::{Cut, Delete};
 
 /// A question's words.
@@ -36,7 +32,6 @@ struct Words<'a> {
 pub(super) fn show(ui: &Ui, stage: &mut Stage<'_>) {
     delete(ui, stage);
     cut(ui, stage);
-    remove_input(ui, stage);
 }
 
 fn delete(ui: &Ui, stage: &mut Stage<'_>) {
@@ -75,26 +70,6 @@ fn cut(ui: &Ui, stage: &mut Stage<'_>) {
         Answer::Yes => stage.intents.push(Intent::ConfirmCut),
         Answer::No => stage.intents.push(Intent::CancelCut),
         Answer::Open => stage.session.cut = Cut::Asking { is_new: false },
-    }
-}
-
-/// "Remove input data": the companion file goes for good, the clip stays.
-fn remove_input(ui: &Ui, stage: &mut Stage<'_>) {
-    let Some(overlay) = stage.session.overlay.as_ref() else { return };
-    let Removal::Asking { is_new } = overlay.removal else { return };
-    let heading = t!("remove_input.title", title = stage.session.shown_title());
-    let words = Words {
-        id: "editor remove input",
-        heading: &heading,
-        body: t!("remove_input.body"),
-        yes: t!("remove_input.yes"),
-    };
-    let answer = ask(ui, &words, is_new);
-    let Some(overlay) = stage.session.overlay.as_mut() else { return };
-    match answer {
-        Answer::Yes => stage.intents.push(Intent::RemoveInput),
-        Answer::No => overlay.removal = Removal::Idle,
-        Answer::Open => overlay.removal = Removal::Asking { is_new: false },
     }
 }
 

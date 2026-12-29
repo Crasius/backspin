@@ -35,7 +35,6 @@ pub fn order(clip: &str) -> Order {
                 frame_rate: RateCap::AsItFits,
             },
             sound: SoundAsk::Mix { bitrate: Bitrate::from_kbps(128), gains: Vec::new() },
-            overlay: None,
             has_layers: false,
         }),
     }

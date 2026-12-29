@@ -77,7 +77,10 @@ fn whatever_an_add_on_is_told_can_grow() {
         let inside: Vec<&Type> = match types[&own] {
             Item::Struct(item) => item.fields.iter().map(|field| &field.ty).collect(),
             Item::Enum(item) => {
-                if !item.variants.iter().any(|own| says(&own.attrs, "other")) {
+                // One that lies in packed rows has its own way to refuse.
+                if crosses(&item.attrs)
+                    && !item.variants.iter().any(|own| says(&own.attrs, "other"))
+                {
                     stuck.push(own.1.clone());
                 }
                 item.variants.iter().flat_map(|own| &own.fields).map(|field| &field.ty).collect()

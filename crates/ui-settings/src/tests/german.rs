@@ -1,5 +1,5 @@
 //! The pages in German: the same clip audit, labels, keyboard reach and widths as in English
-//! (`super::audit`, `super::widths`), the dialogs, the overlay page and the search, and everything
+//! (`super::audit`, `super::widths`), the dialogs and the search, and everything
 //! the page keeps in words following a switch of the language and back. With `BSP_SHOTS` set each
 //! page and dialog is shot as `settings-german-<name>`.
 
@@ -20,7 +20,7 @@ use super::{
 };
 use crate::logic::fields::{Field, FieldMessage};
 use crate::ui::about::activity::Dialog;
-use crate::ui::bind::{input, overlay, regions};
+use crate::ui::bind::{input, regions};
 use crate::ui::games::add;
 use crate::{Level, Page};
 
@@ -85,7 +85,7 @@ fn long(scratch: &Scratch) -> Harness<'static, State> {
 /// Brings one screen up over the page.
 type Open = fn(&mut Harness<'_, State>);
 
-const SCREENS: [(&str, Page, Open); 9] = [
+const SCREENS: [(&str, Page, Open); 8] = [
     ("activity", Page::About, |harness| {
         harness.state_mut().page_mut().view.activity = Dialog::Opening;
     }),
@@ -103,7 +103,6 @@ const SCREENS: [(&str, Page, Open); 9] = [
     ("keys-to-record", Page::Recording, |harness| {
         press(harness, Role::Button, input::EDIT.get());
     }),
-    ("overlay", Page::Recording, |harness| press(harness, Role::Button, overlay::EDIT.get())),
     ("search", Page::Recording, |harness| search(harness, "aufnahme")),
     ("search-without-a-hit", Page::Recording, |harness| search(harness, "zzz")),
 ];
@@ -123,7 +122,7 @@ fn screen((name, page, open): (&str, Page, Open)) -> Vec<String> {
 }
 
 #[test]
-fn every_dialog_and_the_overlay_page_fit_in_german() {
+fn every_dialog_fits_in_german() {
     speak_german();
     let findings: Vec<String> = std::thread::scope(|scope| {
         let screens = SCREENS.map(|shown| scope.spawn(move || screen(shown)));
@@ -167,26 +166,20 @@ fn everything_the_page_keeps_in_words_follows_a_switch_and_back() {
     harness.run_settled();
     let page = harness.state_mut().page_mut();
     page.on_notice(&Notice::Integrations(vec![screen_problem("the-finals", "no profile")]));
-    page.messages.refuse(REFUSED, || FieldMessage::error(overlay::ALL_GAMES.get()));
+    page.messages.refuse(REFUSED, || FieldMessage::error(input::TITLE.get()));
     page.log(Level::Warning, kept!("folder.no_picker", why = "0x80004005"));
     settle(&mut harness);
     let pages = read(&mut harness);
     let english = kept_words(&harness);
-    // The overlay page stays open over the switch.
     show_page(&mut harness, Page::Recording);
-    press(&mut harness, Role::Button, overlay::EDIT.get());
     harness.run_settled();
-    assert!(harness.query_by_role_and_label(Role::Link, "Back to Recording").is_some());
 
     speak_german();
     harness.run_settled();
-    let back = harness.query_by_role_and_label(Role::Link, "Zurück zu Aufnahme");
-    back.expect("the way back in German").click();
-    harness.run_settled();
-    assert!(shows(&harness, "Replay-Puffer"), "the page it opened from, in German");
+    assert!(shows(&harness, "Replay-Puffer"), "the open page, in German");
     let german = kept_words(&harness);
     assert!(german[0].starts_with("Die Ordnerauswahl"), "the log: {}", german[0]);
-    assert_eq!(german[2], "Alle Spiele", "the refusal of a key");
+    assert_ne!(german[2], english[2], "the refusal of a key");
     assert_ne!(german[3], english[3], "the microphone list");
     assert_ne!(read(&mut harness), pages);
 

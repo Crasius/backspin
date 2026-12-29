@@ -339,9 +339,6 @@ impl Setup {
             _ => None,
         });
         match op {
-            Op::SetSecret { name, value: Some(value) } if !value.is_empty() => {
-                entered.find(|key| key == name)
-            }
             Op::SignIn(SignIn { secret, .. }) => entered.find(|key| key == secret),
             Op::SaveSettings { value, .. } => {
                 let read = |own: &Blob| decode::<Texts>(&own.0).ok();
@@ -807,14 +804,11 @@ mod tests {
         assert_eq!(changes(Blob(vec![0xc1]), Some(&now)), refused, "nobody can read it");
 
         let own = entered("lamp", vec![setting("lamp", secret())]);
-        let set = |name: &str, value: Option<&str>| {
-            let value = value.map(str::to_owned);
-            let op = Op::SetSecret { name: name.to_owned(), value };
+        let signs_in = |name: &str| {
+            let op = Op::SignIn(SignIn { secret: name.to_owned(), ..SignIn::default() });
             own.changes_entered(&op, None).is_some()
         };
-        assert!(set("lamp", Some("https://b.net")));
-        assert!(!set("lamp", None), "the user is asked");
-        assert!(!set("token", Some("x")));
+        assert!(signs_in("lamp") && !signs_in("token"));
     }
 
     #[test]
@@ -865,7 +859,8 @@ mod tests {
         let [first, second] = two.try_into().expect("two of them");
         let second = Contribution { action: Some("a".to_owned()), ..second };
         assert_eq!(problems(vec![first, second]), [""; 0], "they do the same");
-        let page = Contribution { place: Place::Page, ..command("page", "Ctrl+M") };
+        let page = Contribution::new("page", Place::Page, "Page");
+        let page = Contribution { key: Some("Ctrl+M".to_owned()), ..page };
         assert_eq!(problems(vec![page, command("b", "Ctrl+M")]).len(), 1);
     }
 

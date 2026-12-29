@@ -19,9 +19,8 @@
 //! `Page::Settings(ui_settings::open_export(..))`, Export with that preset chosen, as a history
 //! entry like a sidebar item.
 //!
-//! A game's page on Games and the overlay editor stand in a section's place and are no history
-//! entries either: Back leaves them first, the editor for the page it opened from and a game's
-//! page for the gallery, as their ways back do (`ui_settings::SettingsPage::back`).
+//! A game's page on Games stands in a section's place and is no history entry either: Back leaves
+//! it first, for the gallery, as its way back does (`ui_settings::SettingsPage::back`).
 //!
 //! Each page is one object for the app's lifetime and is drawn in a part of the frame of its own,
 //! so it keeps its scroll offset while another shows. Moving through the history moves no

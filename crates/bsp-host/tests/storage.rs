@@ -17,12 +17,14 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use backspin_contract::link::{About, FromHost, ToHost, Who};
 use backspin_contract::message::{FromAddon, Ticket, ViewId};
-use backspin_contract::op::{Fault, HttpRequest, Op, SignIn, Target};
+use backspin_contract::op::{Fault, HttpRequest, Op, Question, SignIn, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
-use backspin_contract::storage::{Folder, STORAGE, Storage};
+use backspin_contract::storage::{Folder, STORAGE, Signed, Storage, StorageOp};
 use backspin_contract::{Blob, encode};
 use bsp_cloud::KeyStore;
+use bsp_cloud::secret::S3Keys;
+use bsp_cloud::settings::TargetId;
 use bsp_host::{Host, Seams, Storages};
 use bsp_ipc::storage::message::action::{
     CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, UPLOAD_NOW,
@@ -30,13 +32,15 @@ use bsp_ipc::storage::message::action::{
 use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage};
 use bsp_ipc::{StorageClient, StorageEvent, storage_pipe_name};
 use bsp_model::addon::AddonId;
-use bsp_model::time::QpcClock;
+use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_storage::export::Program;
 use bsp_storage::pacing::Pacing;
 use bsp_wasm::Limits;
 use support::module::{ASKED, Module};
-use support::{App, Place};
+use support::{App, Place, write_package};
 
+/// Months after the clip in `clip.json`.
+const NOW: WallTime = WallTime::from_unix_millis(1_800_000_000_000);
 const CLIP: u128 = 0x0a1b_2c3d_4e5f_4a6b_8c7d_9e0f_1a2b_3c4d;
 
 /// Asked for all of these, on this PC.
@@ -58,7 +62,7 @@ fn may(permissions: &[Permission], contributions: Vec<Contribution>) -> Setup {
 fn storages(name: &str, before: KeyStore) -> (Seams, String) {
     let named = format!("-{name}-{}", std::process::id());
     let storages = Storages {
-        clock: Arc::new(QpcClock),
+        clock: Arc::new(ManualClock::new(Timestamp::from_hns(1), NOW)),
         pacing: Pacing::real(),
         recorder_pipe: format!(r"\\.\pipe\Backspin.test.host.recorder{named}"),
         named: named.clone(),
@@ -169,6 +173,56 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     assert_eq!(videos_in(&nas).len(), 2);
 }
 
+/// Regression: a stranger's storage was asked about by the name it gave itself, and a timer of it
+/// brought the question back as often as the user said no.
+#[test]
+fn a_strangers_storage_is_asked_about_by_its_host_and_after_a_no_only_by_a_click() {
+    let place = Place::new("signed");
+    let signed = Signed { account: "a".to_owned() };
+    let content = Content::Storage(Box::new(Storage::new("Backspin Cloud", signed)));
+    let (view, content) = (ViewId(ASKED), Blob(encode(&content)));
+    let does = |ticket, op| FromAddon::Do { ticket: Ticket(ticket), op };
+    let tell = Op::Tell { text: "looked".to_owned(), is_error: false, opens: None };
+    let by_itself = vec![does(1, Op::Storage(StorageOp::Check)), does(2, tell)];
+    let setup = may(
+        &[
+            Permission::Storage,
+            Permission::SendClips,
+            Permission::Internet("store.example".to_owned()),
+        ],
+        vec![
+            Contribution::new("storage", Where::Storage, "Backspin Cloud"),
+            Contribution::new("again", Where::Command, "Try again"),
+        ],
+    );
+    let module = Module::new(setup.clone())
+        .on("Show", "", vec![FromAddon::Shown { view, revision: 1, content }])
+        .on("Changed", "", by_itself)
+        .on("Run", "", vec![does(3, Op::Storage(StorageOp::TryAgain))])
+        .made();
+    write_package(&place.paths.user_packages_dir().join("cloudy"), "cloudy", &module, setup);
+    let (seams, _pipe) = storages("signed", KeyStore::in_memory());
+    let _host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    app.switch("cloudy", true);
+
+    let (ask, to) = asked(&app);
+    assert_eq!(to, "store.example");
+    app.send(ToHost::Answer { ask, result: Err(Fault::default()) });
+
+    // Nobody clicks: the add-on looks because something changed.
+    app.send(ToHost::Language("en".to_owned()));
+    app.until(|notice| match notice {
+        FromHost::AskToSend { .. } => panic!("the user said no"),
+        FromHost::Ask { op: Op::Tell { .. }, .. } => Some(()),
+        _ => None,
+    });
+
+    let (addon, contribution) = ("cloudy".to_owned(), "again".to_owned());
+    app.send(ToHost::Run { addon, contribution, about: About::None });
+    assert_eq!(asked(&app).1, "store.example");
+}
+
 /// What an add-on heard or saw may go along with the clips, so the question says it.
 #[test]
 fn the_question_says_whether_the_add_on_heard_or_saw_the_user() {
@@ -218,6 +272,150 @@ fn a_place_from_before_the_host_goes_on_without_a_question() {
     assert!(own.is_on, "it was on before");
     moves_clip(&pipe, CLIP);
     assert_eq!(videos_in(&nas).len(), 1);
+}
+
+/// Two places were set up before the host, and the settings of one cannot be written at the first
+/// start: the next one tries again, and until then its keys stay where they were.
+#[test]
+fn an_old_place_that_was_not_taken_over_is_there_after_the_next_start() {
+    let place = Place::new("again");
+    let nas = place.paths.local_dir().join("nas");
+    fs::create_dir_all(&nas).unwrap();
+    let wrote = |name: &str, settings: serde_json::Value| {
+        let folder = place.paths.addon_dir(&AddonId::new(name).unwrap());
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("settings.json"), settings.to_string()).unwrap();
+    };
+    wrote("share", serde_json::json!({ "place": { "folder": nas.display().to_string() } }));
+    let kind = serde_json::json!({ "type": "s3", "endpoint": "s3.test", "bucket": "clips" });
+    let target = serde_json::json!({ "id": "main", "name": "B2", "kind": kind });
+    wrote("cloud-s3", serde_json::json!({ "targets": [target] }));
+    let on = r#"{"addons":{"share":{"enabled":true},"cloud-s3":{"enabled":true}}}"#;
+    fs::write(place.paths.settings_file(), on).unwrap();
+    let (old, main) = (KeyStore::in_memory(), TargetId::new("main").unwrap());
+    old.store(&main, &S3Keys::new("test-id".into(), "test-key".into()).unwrap()).unwrap();
+    for id in ["network-share", "s3-storage"] {
+        share(&place, id, &nas);
+    }
+    let settings = |app: &App, id: &str| {
+        let own = app.state(id, |_| true);
+        assert!(own.is_on, "it was on before");
+        String::from_utf8_lossy(&own.settings.0).into_owned()
+    };
+    // Nothing is written where a folder lies.
+    let in_the_way = place.paths.addon_settings_file("s3-storage");
+    fs::create_dir_all(&in_the_way).unwrap();
+    {
+        let (seams, _pipe) = storages("again-first", old.clone());
+        let _host = place.host(Limits::default(), seams);
+        assert!(settings(&place.app(Who::App), "network-share").contains("nas"));
+        assert!(!settings(&place.app(Who::App), "s3-storage").contains("clips"));
+        assert!(old.load(&main).unwrap().is_some(), "the next start needs its keys");
+    }
+    fs::remove_dir(&in_the_way).unwrap();
+
+    let (seams, _pipe) = storages("again-second", old.clone());
+    let _host = place.host(Limits::default(), seams);
+    assert!(settings(&place.app(Who::App), "network-share").contains("nas"));
+    assert!(settings(&place.app(Who::App), "s3-storage").contains("clips"));
+    assert!(old.load(&main).unwrap().is_none(), "the add-on has them now");
+}
+
+/// The page is open while its add-on is loaded again, and then a clip arrives.
+#[test]
+fn an_add_on_that_was_loaded_again_hears_how_its_storage_goes() {
+    let place = Place::new("reload");
+    let nas = place.paths.local_dir().join("nas");
+    fs::create_dir_all(&nas).unwrap();
+    let setup = || Setup {
+        contributions: vec![
+            Contribution::new("storage", Where::Storage, "NAS"),
+            Contribution::new("page", Where::Page, "Page"),
+        ],
+        ..may(&[Permission::Storage, Permission::SendClips], Vec::new())
+    };
+    let number = |bytes: &[u8]| {
+        let mut own = [0; 8];
+        own[..bytes.len()].copy_from_slice(bytes);
+        i64::from_le_bytes(own)
+    };
+    // Says so as soon as its storage has one clip.
+    let (question, one) = (number(&encode(&Question::Storage)), number(b"stored\x01"));
+    let unless = format!(
+        "(if (i32.eqz (call $says (i64.const {question}) (i64.const {one})))
+           (then (return (call $answer (i32.const 0) (i32.const 0)))))"
+    );
+    let [what, text, detail] = ["stored", "One clip is there", ""].map(str::to_owned);
+    let module = Module::new(setup()).on("Show", "", vec![to_folder(&nas)]).on(
+        "Changed",
+        &unless,
+        vec![FromAddon::Failed { what, text, detail }],
+    );
+    place.package("network-share", &module.made(), Some(setup()));
+    old_clip(&place, CLIP, include_str!("clip.json"), 5000);
+    let (seams, pipe) = storages("reload", KeyStore::in_memory());
+    let _host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    app.switch("network-share", true);
+    let ask = asked(&app).0;
+    app.answer(ask, encode(&true));
+    app.state("network-share", |own| own.storage.is_some());
+    app.show(1, "network-share", "page", About::None);
+    app.shown_raw(1);
+
+    app.send(ToHost::Reload { addon: "network-share".to_owned() });
+    app.shown_raw(1);
+    moves_clip(&pipe, CLIP);
+
+    let heard = app.until(|notice| match notice {
+        FromHost::Failed { text, .. } => Some(text),
+        _ => None,
+    });
+    assert_eq!(heard, "One clip is there");
+}
+
+/// The user removes an add-on that keeps clips elsewhere: its engine ends with it, and the one
+/// they install after that has an engine of its own.
+#[test]
+fn a_removed_storage_ends_and_can_be_installed_again() {
+    let place = Place::new("removed");
+    let nas = place.paths.local_dir().join("nas");
+    fs::create_dir_all(&nas).unwrap();
+    let write = |folder: &Path| {
+        let setup = one_storage();
+        let module = Module::new(one_storage()).on("Show", "", vec![to_folder(&nas)]).made();
+        write_package(folder, "theirs", &module, setup);
+    };
+    write(&place.paths.user_packages_dir().join("theirs"));
+    let (seams, _pipe) = storages("removed", KeyStore::in_memory());
+    // Every engine holds one.
+    let exporter = Arc::clone(&seams.storages.as_ref().unwrap().exporter);
+    let _host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    app.state("theirs", |own| !own.is_on);
+    let without = Arc::strong_count(&exporter);
+    app.switch("theirs", true);
+    let ask = asked(&app).0;
+    app.answer(ask, encode(&true));
+    app.state("theirs", |own| own.storage.is_some());
+    assert!(Arc::strong_count(&exporter) > without);
+
+    app.send(ToHost::Remove { addon: "theirs".to_owned() });
+    app.until(|notice| match notice {
+        FromHost::Addons(addons) if addons.is_empty() => {
+            (Arc::strong_count(&exporter) == without).then_some(())
+        }
+        _ => None,
+    });
+
+    let from = place.paths.local_dir().join("theirs");
+    write(&from);
+    app.send(ToHost::Install { path: from.display().to_string() });
+    app.state("theirs", |_| true);
+    app.send(ToHost::Switch { addon: "theirs".to_owned(), is_on: true });
+    let ask = asked(&app).0;
+    app.answer(ask, encode(&true));
+    app.state("theirs", |own| own.storage.is_some());
 }
 
 /// A clip goes from one place to another as the app moves it, and Backspin ends after every step.
@@ -286,16 +484,20 @@ fn a_clip_moves_to_another_place_whole_whenever_backspin_ends() {
 
 /// Puts an add-on there that keeps clips in `nas`.
 fn share(place: &Place, id: &str, nas: &Path) {
+    let module = Module::new(one_storage()).on("Show", "", vec![to_folder(nas)]).made();
+    place.package(id, &module, Some(one_storage()));
+}
+
+fn one_storage() -> Setup {
+    let storage = Contribution::new("storage", Where::Storage, "NAS");
+    may(&[Permission::Storage, Permission::SendClips], vec![storage])
+}
+
+/// The answer that clips go to `nas`.
+fn to_folder(nas: &Path) -> FromAddon {
     let folder = Folder { path: nas.display().to_string(), ..Folder::default() };
     let content = Content::Storage(Box::new(Storage::new("NAS", folder)));
-    let (view, content) = (ViewId(ASKED), Blob(encode(&content)));
-    let shown = vec![FromAddon::Shown { view, revision: 1, content }];
-    let setup = || {
-        let storage = Contribution::new("storage", Where::Storage, "NAS");
-        may(&[Permission::Storage, Permission::SendClips], vec![storage])
-    };
-    let module = Module::new(setup()).on("Show", "", shown).made();
-    place.package(id, &module, Some(setup()));
+    FromAddon::Shown { view: ViewId(ASKED), revision: 1, content: Blob(encode(&content)) }
 }
 
 /// A service that signs users in and answers a page, each request with the next prepared answer.
@@ -459,6 +661,10 @@ fn the_network_share_works_from_its_settings_to_its_page() {
     let state = app.state("network-share", |own| own.storage.is_some());
     assert_eq!(state.storage.as_deref(), Some("share"));
     page(&app, "It works");
+    // It is loaded again under its open page, which goes on.
+    app.send(ToHost::Reload { addon: "network-share".to_owned() });
+    page(&app, "It works");
     moves_clip(&pipe, CLIP);
     assert_eq!(videos_in(&nas).len(), 1);
+    page(&app, r#"value: "1", label: "copied""#);
 }

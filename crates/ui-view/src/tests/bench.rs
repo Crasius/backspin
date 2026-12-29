@@ -110,7 +110,6 @@ impl Pictures for Painted {
 #[derive(Default)]
 pub(crate) struct Stage {
     pub wall: Vec<Shows>,
-    pub opened: Vec<String>,
     pub is_closed: bool,
     scenes: Painted,
 }
@@ -141,10 +140,6 @@ impl Parts for Stage {
 
     fn on_wall(&self, _: &str) -> Option<String> {
         self.wall.last().map(|shows| shows.key.clone())
-    }
-
-    fn open_url(&mut self, url: &str) {
-        self.opened.push(url.to_owned());
     }
 
     fn close(&mut self) {

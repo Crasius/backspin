@@ -14,6 +14,7 @@
 //! - Colours are tones and spaces are names, so every view fits the app and its themes.
 
 use std::marker::PhantomData;
+use std::rc::Rc;
 
 use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::drawing::Drawing;
@@ -956,7 +957,12 @@ pub fn button(label: impl Into<String>) -> View {
 
 /// Opens an address in the browser.
 pub fn link(label: impl Into<String>, url: impl Into<String>) -> View {
-    View::of(Kind::Link { label: label.into(), url: url.into() })
+    let url = url.into();
+    let open: Handler = Rc::new(move |_, _| {
+        crate::app::open_url(url.as_str());
+        None
+    });
+    View::of(Kind::Link { label: label.into() }).handled(On::Click, open)
 }
 
 /// A switch that follows a value of the add-on. This and every control below also takes a plain

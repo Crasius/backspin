@@ -18,7 +18,7 @@ use egui::Id;
 use super::choice::Choice;
 use super::jobs::OpKind;
 use super::layer_look::Looks;
-use super::overlay::Overlay;
+use super::recorded::Recorded;
 use super::{Neighbour, Shows};
 use crate::logic::frames::Grid;
 use crate::logic::moments::{self, Group, Moment, Tells};
@@ -268,8 +268,8 @@ pub(super) struct Session {
     /// The user's track levels were applied to the player's tracks.
     pub has_levels: bool,
     pub texts: Texts,
-    /// The clip's input overlay; `None` for a clip without input data (`super::overlay`).
-    pub overlay: Option<Overlay>,
+    /// What was recorded of the user's mouse and keys; `None` for a clip without input data.
+    pub recorded: Option<Recorded>,
     /// Which layers of add-ons stand over the clip.
     pub choice: Choice,
     /// The look of a layer, set beside the clip.
@@ -314,7 +314,7 @@ impl Session {
             reveal: Reveal::Waiting { since: None },
             has_levels: false,
             texts: Texts::default(),
-            overlay: None,
+            recorded: None,
             choice: Choice::of(&entry.sidecar),
             looks: Looks::default(),
             neighbour_tips: Default::default(),
@@ -356,9 +356,6 @@ impl Session {
         self.neighbour_tips = [tip(Step::Previous), tip(Step::Next)];
         self.neighbour_meta = [around(Step::Previous), around(Step::Next)];
         self.texts = Texts::default();
-        if let Some(overlay) = &mut self.overlay {
-            overlay.write_words();
-        }
     }
 
     /// The strip's length: the presented video.
@@ -453,11 +450,7 @@ impl Session {
             OpKind::Rename => self.pending_title = None,
             OpKind::Favourite => self.pending_favourite = None,
             OpKind::Cut => self.cut = Cut::Idle,
-            OpKind::Label
-            | OpKind::Delete
-            | OpKind::Overlay
-            | OpKind::Layers
-            | OpKind::RemoveInput => {}
+            OpKind::Label | OpKind::Delete | OpKind::Layers => {}
         }
     }
 

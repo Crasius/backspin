@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use backspin_contract::clip::{ClipId, Span, Time};
 use backspin_contract::link::{About, Condition, FromHost, GAME_INTERFACE, ToHost, Who};
 use backspin_contract::message::{FromAddon, GameRun, Level, RunId, Ticket, ViewId, topic};
-use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, Target};
+use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, SignIn, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
 use backspin_contract::view::{Kind, Node, TextStyle, Value};
@@ -131,6 +131,50 @@ fn a_click_opens_one_thing_and_nothing_is_opened_without_one() {
     assert!(matches!(asked(&app).1, Op::Confirm { .. }));
 }
 
+/// Regression: what an add-on had heard of the user went out in the address of a page it opened or
+/// of a sign-in, and nobody was asked.
+#[test]
+fn an_add_on_that_knows_the_user_asks_before_it_opens_a_page_or_a_sign_in() {
+    let sign_in = Op::SignIn(SignIn {
+        secret: "account".to_owned(),
+        page: "https://one.example/in?said=hello".to_owned(),
+        tokens: "https://one.example/token".to_owned(),
+        ends: "https://one.example/out".to_owned(),
+        ..SignIn::default()
+    });
+    let page = Op::Open(Target::Url("https://one.example/?said=hello".to_owned()));
+    for (name, op) in [("knows-page", page), ("knows-sign-in", sign_in)] {
+        let place = Place::new(name);
+        let wish = |permission| Wish { permission, reason: "for the test".to_owned() };
+        let permissions =
+            vec![wish(Permission::Internet("one.example".to_owned())), wish(Permission::SendClips)];
+        let own = Setup { permissions, ..setup() };
+        let module = Module::new(own.clone()).on("Show", "", vec![shown()]);
+        let module = module.on("Act", "", vec![does(1, op)]).made();
+        place.package("own", &module, Some(own));
+        let data = place.paths.addon_data_dir("own");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("knows-user"), "").unwrap();
+        let _host = place.host(Limits::default(), Seams::default());
+        let app = place.app(Who::App);
+        app.switch("own", true);
+
+        click(&app, "own");
+
+        let ask = app.until(|notice| match notice {
+            FromHost::AskToSend { ask, to, knows_user, .. } => {
+                assert_eq!((to.as_str(), knows_user), ("one.example", true));
+                Some(ask)
+            }
+            FromHost::Ask { op, .. } => panic!("nobody was asked: {op:?}"),
+            _ => None,
+        });
+        app.answer(ask, encode(&true));
+        let Op::Open(Target::Url(address)) = asked(&app).1 else { panic!("it opens the page") };
+        assert!(address.starts_with("https://one.example/"), "{address}");
+    }
+}
+
 #[test]
 fn a_question_comes_up_where_the_click_was() {
     let place = Place::new("window");
@@ -185,21 +229,23 @@ fn stranger(place: &Place, id: &str, module: &[u8], setup: Setup) {
 }
 
 #[test]
-fn a_strangers_add_on_reads_a_game_only_while_none_of_ours_does() {
+fn a_strangers_add_on_reads_its_own_game_and_never_one_of_ours() {
     let place = Place::new("reader");
+    let both = [reader().games.remove(0), r#"{"id":"theirs","name":"Theirs"}"#.to_owned()];
+    let theirs = || Setup { games: both.to_vec(), ..reader() };
     place.package("game", &answers(&reader(), 1), Some(reader()));
-    let silent = Setup { permissions: Vec::new(), ..reader() };
+    let silent = Setup { permissions: Vec::new(), ..theirs() };
     stranger(&place, "a-without-the-permission", &answers(&silent, 2), silent.clone());
-    stranger(&place, "later", &answers(&reader(), 3), reader());
-    stranger(&place, "sooner", &answers(&reader(), 4), reader());
+    stranger(&place, "later", &answers(&theirs(), 3), theirs());
+    stranger(&place, "sooner", &answers(&theirs(), 4), theirs());
     let _host = place.host(Limits::default(), Seams::default());
     let (app, recorder) = (place.app(Who::App), place.app(Who::Recorder));
-    let reads = |ask: u64| {
-        let (game, data) = ("game".to_owned(), Blob::default());
+    let reads = |ask: u64, game: &str| {
+        let (game, data) = (game.to_owned(), Blob::default());
         recorder.send(ToHost::Heard { ask, game, data });
         recorder.until(|notice| match notice {
             FromHost::Step { answer: Some(own), .. } if own.ask == ask => {
-                Some(own.result.unwrap().0)
+                Some(own.result.map(|own| own.0).map_err(|fault| fault.kind))
             }
             _ => None,
         })
@@ -209,9 +255,11 @@ fn a_strangers_add_on_reads_a_game_only_while_none_of_ours_does() {
     // The clock counts in milliseconds, and the second is a switch later.
     app.switch("later", true);
     app.switch("game", true);
-    assert_eq!(reads(1), [1]);
+    assert_eq!(reads(1, "game"), Ok(vec![1]));
+    assert_eq!(reads(2, "theirs"), Ok(vec![4]));
+    // What our game says may hold a session of the user: with ours off nobody hears it.
     app.switch("game", false);
-    assert_eq!(reads(2), [4]);
+    assert_eq!(reads(3, "game"), Err(FaultKind::Missing));
 }
 
 #[test]

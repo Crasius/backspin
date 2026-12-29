@@ -168,11 +168,6 @@
     "body": "Everything outside the kept part is removed from its file. This cannot be undone.",
     "yes": "Trim clip"
   },
-  "remove_input": {
-    "title": "Remove the input data of “{title}”?",
-    "body": "The mouse movement and key presses recorded with this clip are deleted, and its overlay with them. The video stays. This cannot be undone.",
-    "yes": "Remove data"
-  },
   "copy": {
     "busy": "This clip is being trimmed. Wait for it or stop it.",
     "stop": "Stop",
@@ -239,7 +234,6 @@
   },
   "changed": {
     "trimmed": "{open, select, true {Trimmed “{title}”.} other {Trimmed the clip.}}",
-    "input_removed": "{open, select, true {Removed the input data of “{title}”.} other {Removed the input data of the clip.}}",
     "deleted": "{open, select, true {Deleted “{title}” permanently.} other {Deleted the clip permanently.}}",
     "kept": "{open, select, true {Windows kept “{title}”. Another program may have its files open.} other {Windows kept the clip. Another program may have its files open.}}"
   },
@@ -249,8 +243,7 @@
     "trim": "{open, select, true {Could not trim “{title}”; it is as it was.} other {Could not trim the clip; it is as it was.}} {reason}",
     "label": "{open, select, true {Could not label “{title}”.} other {Could not label the clip.}} {reason}",
     "delete": "{open, select, true {Could not delete “{title}”.} other {Could not delete the clip.}} {reason}",
-    "overlay": "{open, select, true {Could not save the overlay of “{title}”.} other {Could not save the overlay of the clip.}} {reason}",
-    "input": "{open, select, true {Could not remove the input data of “{title}”.} other {Could not remove the input data of the clip.}} {reason}"
+    "overlay": "{open, select, true {Could not save the overlay of “{title}”.} other {Could not save the overlay of the clip.}} {reason}"
   },
   "remote": {
     "unread": "The copy could not be read.",
@@ -280,9 +273,6 @@
       "other_busy": "Another clip is being saved with the overlay.",
       "changing": "The clip is being changed.",
       "is_off": "Switch the overlay on to save it.",
-      "no_part": "Switch Mouse or Keys on to save it.",
-      "loading": "The input data is still loading.",
-      "unreadable": "The input data cannot be read.",
       "saved": "Saved with the overlay as a new clip.",
       "failed_why": "The clip was not saved with the overlay. {reason}",
       "name": "Save with overlay",
@@ -292,25 +282,12 @@
       "percent": "{part}%",
       "cancel_tip": "Stop the save. Nothing is kept of it."
     },
-    "look_of": "Look of",
     "this_clip": "This clip",
     "all_games": "All games",
-    "follows_all": "Follows All games",
-    "reset_all": "Reset to All games",
     "reset": "Reset",
-    "remove": "Remove input data",
     "switch": "Input overlay",
     "switch_key": "Input overlay (T)",
-    "picture": "Clip picture with the overlay",
-    "name": "Overlay",
-    "show": "Show the input overlay on this clip",
-    "mouse": "Mouse",
-    "mouse_look": "Mouse look",
-    "mouse_customize": "Customize the mouse overlay",
-    "keys": "Keys",
-    "keys_look": "Keys look",
-    "keys_customize": "Customize the keys overlay",
-    "no_keys": "No key data for this clip"
+    "name": "Overlay"
   },
   "menu": {
     "rename": "Rename",

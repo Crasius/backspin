@@ -1,12 +1,16 @@
 //! The games the add-ons bring (`bsp_games`): switched on or off, installed or removed, an add-on
 //! changes what the settings, the words and the recorder know of its game.
 //!
+//! It is the same for the recorder's line to the host: an add-on that works in the background needs
+//! it without any game ([`Needs`]).
+//!
 //! The packages are read on a worker; every surface sees the new games in the frame after
 //! (`bsp_games::generation`). The recorder reads the packages itself when it is told to look at
 //! the settings again.
 
 use std::path::PathBuf;
 
+use bsp_games::Needs;
 use bsp_ipc::Command;
 use egui::Context;
 use ui_settings::RecorderLink;
@@ -19,8 +23,9 @@ pub struct Brought {
     /// The folder of the programs, where the shipped packages lie; none in a test, whose games are
     /// its own.
     programs: Option<PathBuf>,
-    /// The add-ons with a game that are on, each with its version, as the host said last.
-    on: Option<Vec<(String, String)>>,
+    /// The add-ons with a game that are on, each with its version, and what the recorder needs of
+    /// the host for all that are, as the host said last.
+    on: Option<(Vec<(String, String)>, Needs)>,
     generation: u64,
 }
 
@@ -35,8 +40,9 @@ pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
     if is_new && app.host.places.is_known() {
         let addons = app.host.places.addons();
         let brings = addons.iter().filter(|own| own.is_on && !own.package.setup.games.is_empty());
-        let on: Vec<_> =
-            brings.map(|own| (own.package.id.clone(), own.package.version.clone())).collect();
+        let games = brings.map(|own| (own.package.id.clone(), own.package.version.clone()));
+        let is_on = addons.iter().filter(|own| own.is_on);
+        let on = (games.collect(), Needs::of(is_on.map(|own| &own.package)));
         if app.host.brought.on.as_ref() != Some(&on) {
             let has_changed = app.host.brought.on.replace(on).is_some();
             read(app, ctx);

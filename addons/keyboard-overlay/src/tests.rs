@@ -135,7 +135,8 @@ fn a_key_the_user_moves_and_names_stands_and_reads_so_over_the_clip() {
     let mut board = Board::with(pressing());
     board.wears(|prefs| prefs.keys = Keys::Minimal);
     let before = board.at(0).size;
-    let mut page = board.app.settings_page("Arrange keys");
+    board.app.addon(|own| own.view.set(1));
+    let mut page = board.app.settings_page("Key overlay");
     let at = page.parts().iter().find(|part| part.key == "k17").expect("W on the board").at;
     page.places("W", [at[0], 0.0], [8.0, 4.0]);
     let part = page.parts().into_iter().find(|part| part.key == "k17").expect("W still there");

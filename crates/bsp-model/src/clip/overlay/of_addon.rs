@@ -46,7 +46,7 @@ pub fn places(overlay: &InputOverlay) -> Vec<((String, String), Place)> {
     }
     if keys.place != KeysPart::default().place {
         let cells = keys.shown().into_iter().map(|cap| match keys.place_of(cap.key) {
-            Some(cell) => (cell.y, cell.y + cell.h),
+            Some(cell) => (cell.y, cell.y + u16::from(cell.h)),
             None => (4 * line(cap.key), 4 * line(cap.key) + 4),
         });
         let (top, end) = cells.fold((u16::MAX, 0), |(a, b), (top, end)| (a.min(top), b.max(end)));

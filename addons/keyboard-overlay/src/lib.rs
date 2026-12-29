@@ -44,6 +44,8 @@ const SIGN: (f32, f32, f32) = (0.3, 0.6, 1.6);
 const ON_PAGE: f32 = 36.0;
 const GAP: f32 = 4.0;
 const BUTTON: f32 = 88.0;
+/// The views of its page.
+const VIEWS: [&str; 2] = ["Which keys", "Arrange them"];
 /// The mouse on the page.
 const MOUSE: [(Cap, &str); 7] = [
     (Cap::Button(Buttons::LEFT.0), "Left"),
@@ -57,15 +59,16 @@ const MOUSE: [(Cap, &str); 7] = [
 
 #[derive(Default)]
 struct KeyboardOverlay {
-    /// The key picked on the page Arrange keys, by its code.
+    /// The view of its page that shows, by its place in [`VIEWS`].
+    view: State<usize>,
+    /// The key picked to be arranged, by its code.
     picked: State<String>,
 }
 
 impl Addon for KeyboardOverlay {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.settings_page("Which keys", Self::page);
-        app.settings_page("Arrange keys", Self::arrange);
+        app.settings_page("Key overlay", Self::page);
         app.overlay("keys", "Keys", Self::paint)
             .icon(Icon::KEYBOARD)
             .stands(0.0, 0.93)
@@ -97,6 +100,11 @@ impl KeyboardOverlay {
     // The page.
 
     fn page(&self) -> View {
+        let view = if self.view.get() == 0 { self.choose() } else { self.arrange() };
+        column((tabs(VIEWS, &self.view), view))
+    }
+
+    fn choose(&self) -> View {
         let shown = shown(&settings::<Prefs>());
         let is_shown = |cap: Cap| shown.iter().any(|own| own.cap == cap);
         let all = board::all();

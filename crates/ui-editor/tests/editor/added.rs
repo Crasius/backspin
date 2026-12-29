@@ -517,7 +517,7 @@ fn the_look_of_a_layer_is_set_beside_the_clip_for_it_and_for_its_game() {
     let mut addon = host.said();
     addon.package.setup.settings =
         vec![look, switch("own", "Your own look", None), switch("bold", "Bold", Some("own"))];
-    addon.package.setup.contributions.push(contribution("names", Place::Settings, "Names"));
+    addon.package.setup.contributions.push(contribution("names", &Place::Settings, "Names"));
     host.say(vec![addon]);
     let (mut rig, _dir) = open("layer-look", Mode::Viewer, &host);
     rig.press(Key::T);

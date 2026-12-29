@@ -7,7 +7,7 @@
 //! Look                             [ Plate    v ]
 //! Your own look                          [switch]
 //! ...
-//! [ Which keys ]
+//! [ Key overlay ]
 //! ```
 //!
 //! - **For whom** is the Overlay section's list (`super::choice`): this clip, its game or all games.

@@ -704,6 +704,7 @@ fn show_overlay(
         is_here: true,
         is_blocked: false,
         is_recording: entry.sidecar.kind == ClipKind::Recording,
+        has_input: page.state.input.found == Some(clip) && !entry.sidecar.input_removed,
         is_selected: page.state.selection.contains(clip),
         many,
         copies: view.copies,

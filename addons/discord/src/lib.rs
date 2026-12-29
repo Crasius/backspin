@@ -156,8 +156,7 @@ mod tests {
             let own = app.clip(Clip { bytes: 40_000_000, ..clip("cs2") });
             app.pick("Send to Discord", [own]);
             app.assert_no_failure();
-            let is_the_clip = app.requests()[0].file("file") == Some(&Media::Clip(own));
-            is_the_clip
+            app.requests()[0].file("file") == Some(&Media::Clip(own))
         };
         assert!(!sends(Largest::Any), "a smaller copy");
         assert!(sends(Largest::Level2), "the clip itself");

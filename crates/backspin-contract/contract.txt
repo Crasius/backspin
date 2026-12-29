@@ -518,6 +518,13 @@ Place
   | Tray
   | Storage
   | Region (String)
+Topic
+  | About
+  | Organise
+  | Make
+  | Share
+  | Named (String)
+  | Newer (and whatever is newer)
 Does
   | Shows
   | Runs
@@ -528,6 +535,7 @@ Contribution
   title?: String
   icon?: Option<Icon>
   game?: Option<String>
+  group?: Option<Topic>
   submenu?: Option<String>
   action?: Option<String>
   key?: Option<String>

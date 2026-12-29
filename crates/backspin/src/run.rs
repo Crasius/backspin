@@ -401,9 +401,7 @@ pub(crate) fn order(op: Op) {
 }
 
 fn is_refused(op: &Op) -> bool {
-    let words = format!("{op:?}");
-    let words = words.split([' ', '(', '{']).next().unwrap_or_default();
-    only_reads(&format!("asked for `{words}`"))
+    drawing().is_some() && only_reads(&format!("asked for `{}`", backspin_contract::name_of(op)))
 }
 
 /// Whether a view is being drawn, which may only read; then `what` it did instead is said to the

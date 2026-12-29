@@ -3,7 +3,7 @@
   "name": "Deadlock",
   "version": "1.0.0",
   "contract": 3,
-  "description": "Auto clips of your kills, read from the badges at the top of the screen.",
+  "description": "Auto clips of your kills.",
   "author": "Northbyte",
   "has_code": false,
   "contributions": [],

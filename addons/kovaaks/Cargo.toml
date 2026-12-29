@@ -1,6 +1,6 @@
 [package]
 name = "kovaaks"
-description = "Highscore clips of your runs, from the stats files KovaaK's writes."
+description = "Auto clips of your highscores."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -39,7 +39,7 @@ impl Sessions {
         if kills > 0 {
             line.push(counted(kills, "kill"));
         }
-        Heading::new(evening(first).name()).line(line.join(" · "))
+        Heading::new(name(first)).line(line.join(" · "))
     }
 
     fn scenario_of(&self, clip: &Clip) -> Option<String> {
@@ -57,6 +57,13 @@ impl Sessions {
 
 fn evening(clip: &Clip) -> Day {
     (clip.created - hours(settings::<Prefs>().turns_at.into())).day()
+}
+
+/// The evening whose first clip is `first`: `Monday, 28 December`. When all of it was played after
+/// midnight, that name over clips from 01:30 reads as a mistake, so it is a night.
+fn name(first: &Clip) -> String {
+    let (day, evening) = (first.created.day(), evening(first));
+    if day == evening { evening.name() } else { format!("Night to {}", day.name()) }
 }
 
 fn counted(count: usize, what: &str) -> String {
@@ -94,8 +101,16 @@ mod tests {
         assert_eq!(wall[1].heading.line, "18:14 to 02:00 · 2 clips · 1 kill");
 
         app.settings(&Prefs { turns_at: 0 });
+        assert_eq!(app.wall("cs2")[0].heading.title, "Wednesday, 15 November");
         let wall = app.wall("cs2");
         assert_eq!((&wall[0].clips, &wall[1].clips), (&vec![next, late], &vec![first]));
+    }
+
+    #[test]
+    fn what_was_played_only_after_midnight_is_called_a_night() {
+        let mut app = TestApp::<Sessions>::new();
+        app.clip(at(hours(8)));
+        assert_eq!(app.wall("cs2")[0].heading.title, "Night to Wednesday, 15 November");
     }
 
     #[test]

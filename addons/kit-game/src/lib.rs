@@ -3,7 +3,8 @@
 //! ```ignore
 //! impl Addon for Kovaaks {
 //!     fn setup(app: &mut Setup<Self>) {
-//!         kit_game::install(app, &game_kovaaks::GAME);
+//!         kit_game::install(app, &game_kovaaks::GAME).done();
+//!         app.may(Permission::Game, "to notice your highscores");
 //!     }
 //! }
 //! ```

@@ -1,6 +1,6 @@
 [package]
 name = "dota-2"
-description = "Auto clips of your kills, from what the game posts to this PC by itself."
+description = "Auto clips of your multi-kills."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

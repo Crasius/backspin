@@ -344,8 +344,7 @@ impl Board {
 
     /// Blocks until `pick` finds something, looking after everything that comes.
     pub fn until<T>(&self, what: &str, mut pick: impl FnMut(&mut Now) -> Option<T>) -> T {
-        // A test that hangs says what never came.
-        eprintln!("waits for: {what}");
+        crate::rig::waits_for(what);
         let mut now = self.now();
         loop {
             if let Some(found) = pick(&mut now) {

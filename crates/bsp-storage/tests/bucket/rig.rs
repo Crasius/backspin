@@ -110,11 +110,11 @@ impl Serving {
 
     /// The next word on how it goes that is `wanted`; `None` in it once no place is looked after.
     #[track_caller]
+    #[expect(clippy::print_stderr, reason = "a test that hangs says what never came")]
     pub(crate) fn until(
         &self,
         wanted: impl Fn(Option<&StorageState>) -> bool,
     ) -> Option<StorageState> {
-        // A test that hangs says what never came.
         eprintln!("waits for: the page at {}", std::panic::Location::caller());
         loop {
             let state = self.states.recv().expect("the storage tells how it goes");

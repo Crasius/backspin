@@ -168,8 +168,8 @@ impl Rig {
 
     /// Waits for a state that is `right`.
     #[track_caller]
+    #[expect(clippy::print_stderr, reason = "a test that hangs says what never came")]
     pub(crate) fn until(&self, right: impl Fn(&StorageState) -> bool) -> StorageState {
-        // A test that hangs says what never came.
         eprintln!("waits for: a state at {}", std::panic::Location::caller());
         let mut last = StorageState::default();
         loop {

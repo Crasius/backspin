@@ -392,6 +392,39 @@ impl SignedTarget {
         error.retry_after = retry_after(wait);
         Err((status.as_u16(), error))
     }
+
+    fn read_range(
+        &self,
+        remote: &RemoteRef,
+        range: ByteRange,
+        into: &mut [u8],
+    ) -> Result<usize, TargetError> {
+        const WHAT: Text = text!("storage.call.read");
+        let room = usize::try_from(range.len).unwrap_or(usize::MAX).min(into.len());
+        let Some(into) = into.get_mut(..room).filter(|into| !into.is_empty()) else {
+            return Ok(0);
+        };
+        let last = range.start.saturating_add(u64::try_from(room).unwrap_or(u64::MAX)) - 1;
+        let get = |url: &str| {
+            let mut request =
+                Request::get(url).header("range", format!("bytes={}-{last}", range.start));
+            if let Some(etag) = &remote.etag {
+                request = request.header("if-match", format!("\"{}\"", bare_etag(etag)));
+            }
+            self.store(WHAT, request, SendBody::none())
+        };
+        let answer = match get(&self.read_address(&remote.object, false)?.url) {
+            // The address ran out before its time: a new one, once.
+            Err((401 | 403, _refused)) => get(&self.read_address(&remote.object, true)?.url),
+            answer => answer,
+        };
+        let answer = answer.map_err(|(_status, error)| error)?;
+        if answer.status() != StatusCode::PARTIAL_CONTENT && range.start > 0 {
+            let why = text!("storage.store.whole_file");
+            return Err(TargetError::of_call(Problem::Unsupported, WHAT, why));
+        }
+        read_into(WHAT, answer.into_body(), into)
+    }
 }
 
 /// What an answer of the add-on means to a transfer. Its words are the add-on's own.
@@ -593,41 +626,6 @@ impl Target for SignedTarget {
             // The add-on's answer may be there already: then it counts.
             let _answered = answer.try_send(Err(stopped));
         }
-    }
-}
-
-impl SignedTarget {
-    fn read_range(
-        &self,
-        remote: &RemoteRef,
-        range: ByteRange,
-        into: &mut [u8],
-    ) -> Result<usize, TargetError> {
-        const WHAT: Text = text!("storage.call.read");
-        let room = usize::try_from(range.len).unwrap_or(usize::MAX).min(into.len());
-        let Some(into) = into.get_mut(..room).filter(|into| !into.is_empty()) else {
-            return Ok(0);
-        };
-        let last = range.start.saturating_add(u64::try_from(room).unwrap_or(u64::MAX)) - 1;
-        let get = |url: &str| {
-            let mut request =
-                Request::get(url).header("range", format!("bytes={}-{last}", range.start));
-            if let Some(etag) = &remote.etag {
-                request = request.header("if-match", format!("\"{}\"", bare_etag(etag)));
-            }
-            self.store(WHAT, request, SendBody::none())
-        };
-        let answer = match get(&self.read_address(&remote.object, false)?.url) {
-            // The address ran out before its time: a new one, once.
-            Err((401 | 403, _refused)) => get(&self.read_address(&remote.object, true)?.url),
-            answer => answer,
-        };
-        let answer = answer.map_err(|(_status, error)| error)?;
-        if answer.status() != StatusCode::PARTIAL_CONTENT && range.start > 0 {
-            let why = text!("storage.store.whole_file");
-            return Err(TargetError::of_call(Problem::Unsupported, WHAT, why));
-        }
-        read_into(WHAT, answer.into_body(), into)
     }
 }
 

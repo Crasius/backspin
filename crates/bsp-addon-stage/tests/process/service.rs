@@ -120,7 +120,7 @@ impl State {
     }
 
     /// The address of the link `id`; none may reach a log.
-    pub fn link(&self, id: &str) -> String {
+    pub fn link(id: &str) -> String {
         format!("https://cloud.backspin-clips.com/s/veiled-{id}")
     }
 
@@ -553,7 +553,7 @@ fn shares(state: &mut State, call: (&str, &[&str]), body: Value) -> Reply {
     match call {
         ("GET", []) => {
             let row = |(id, share): (&String, &Value)| {
-                json!({ "id": id, "objectId": share["objectId"], "url": state.link(id),
+                json!({ "id": id, "objectId": share["objectId"], "url": State::link(id),
                         "title": share["title"], "quality": share["quality"],
                         "createdAt": "2027-01-18T10:00:00+00:00", "views": 3,
                         "blocked": state.blocked })
@@ -579,7 +579,7 @@ fn shares(state: &mut State, call: (&str, &[&str]), body: Value) -> Reply {
             let id = held.unwrap_or_else(|| state.id());
             state.shares.insert(id.clone(), body);
             let created = "2027-01-18T10:00:00+00:00";
-            reply(status, &json!({ "id": id, "url": state.link(&id), "createdAt": created }))
+            reply(status, &json!({ "id": id, "url": State::link(&id), "createdAt": created }))
         }
         ("DELETE", [id]) => {
             state.shares.remove(*id).map_or_else(missing, |_| reply(204, &Value::Null))

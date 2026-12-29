@@ -3,7 +3,7 @@
 //! test's own on this PC (`service`). What `rig` drives is what a player does: a click on the page
 //! or in a clip's menu.
 
-#![expect(clippy::unwrap_used, clippy::panic, reason = "tests fail loudly")]
+#![expect(clippy::panic, reason = "tests fail loudly")]
 
 mod moves;
 mod network;

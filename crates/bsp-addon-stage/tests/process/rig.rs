@@ -61,6 +61,7 @@ const SESSION: &str = "backspin-cloud.sign-in";
 const HOST: &str = "cloud.backspin-clips.com";
 
 /// Names the event a test waits for next, so a test that hangs says what never came.
+#[expect(clippy::print_stderr, reason = "a test that hangs says what never came")]
 pub fn waits_for(what: &str) {
     eprintln!("waits for: {what}");
 }
@@ -76,7 +77,7 @@ pub fn addon_id() -> AddonId {
 pub fn account_id(email: &str) -> TargetId {
     use sha2::{Digest as _, Sha256};
     let digest = Sha256::digest(email.trim().to_lowercase().as_bytes());
-    let hex: String = digest[..16].iter().map(|byte| format!("{byte:02x}")).collect();
+    let hex = digest.iter().take(16).fold(String::new(), |hex, byte| hex + &format!("{byte:02x}"));
     TargetId::new(&format!("account-{hex}")).expect(OWN)
 }
 

@@ -71,7 +71,7 @@ fn held(rig: &Rig) -> (String, Value) {
     let state = rig.service.now();
     assert_eq!(state.shares.len(), 1, "{:?}", state.shares);
     let (id, share) = state.shares.first_key_value().expect("counted");
-    (state.link(id), share.clone())
+    (crate::service::State::link(id), share.clone())
 }
 
 /// The bytes of the object `share` names as `name`.

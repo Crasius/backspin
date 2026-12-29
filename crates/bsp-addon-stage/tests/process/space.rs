@@ -120,7 +120,7 @@ fn net_an_ended_plan_keeps_the_copies_until_the_clips_are_deleted() {
     running.ask(&Ask::Opened);
     running.pass(1);
     let page = running.until(|page| matches!(page.stand, Stand::Ended { .. }));
-    assert!(matches!(page.stand, Stand::Ended { until: Some(_), is_due: false }));
+    assert!(matches!(page.stand, Stand::Ended { until: Some(()), is_due: false }));
     assert_eq!(is_full(&running), None);
     let started = rig.service.calls("POST /api/v1/storage/uploads");
     running.pass(400);

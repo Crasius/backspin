@@ -1,4 +1,8 @@
 {
+  "board": {
+    "size": "Größe von {part}",
+    "taken": "Dieser Platz ist belegt"
+  },
   "number": {
     "less": "{name} verringern",
     "more": "{name} erhöhen"

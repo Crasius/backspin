@@ -1,4 +1,8 @@
 {
+  "board": {
+    "size": "Tamaño de {part}",
+    "taken": "Ese sitio está ocupado"
+  },
   "number": {
     "less": "Bajar {name}",
     "more": "Subir {name}"

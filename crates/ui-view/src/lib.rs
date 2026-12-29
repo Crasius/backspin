@@ -10,6 +10,7 @@
 
 #[cfg(test)]
 mod bench;
+mod board;
 mod columns;
 mod controls;
 mod drag;

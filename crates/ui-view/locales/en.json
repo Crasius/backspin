@@ -1,4 +1,8 @@
 {
+  "board": {
+    "size": "Size {part}",
+    "taken": "That room is taken"
+  },
   "number": {
     "less": "Lower {name}",
     "more": "Raise {name}"

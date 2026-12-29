@@ -2,10 +2,11 @@
 //! people look at.
 
 use backspin_contract::clip::ClipId;
+use backspin_contract::drawing::Drawing;
 use backspin_contract::place::Place;
 use backspin_contract::view::{
-    Drop, Icon, Kind, MenuEntry, Node, On, PickRow, Picture, Shows, Spot, Takes, TextStyle, Tone,
-    Value, Weight,
+    BoardPart, Drop, Icon, Kind, MenuEntry, Node, On, PickRow, Picture, Shows, Sizing, Spot, Takes,
+    TextStyle, Tone, Value, Weight,
 };
 use bsp_model::settings::Theme;
 use egui::accesskit::{Role, Toggled};
@@ -508,4 +509,61 @@ fn a_table_lines_its_rows_up() {
     let left = |name: &str| harness.get_by_label(name).rect().left();
     assert!((left("one") - left("two")).abs() < 0.5, "{} and {}", left("one"), left("two"));
     assert!(left("MVP") > left("Miss Fortune") + 60.0, "past the longest name");
+}
+
+fn shelf(picked: &str) -> Node {
+    let part = |key: &str, x: f32| BoardPart {
+        key: key.into(),
+        label: key.into(),
+        at: [x, 0.0],
+        size: [100.0, 50.0],
+        least: [20.0, 20.0],
+        sizing: Sizing::Free,
+        drawing: Drawing::new(100.0, 50.0).rect([0.0; 2], [100.0, 50.0], 8.0, Tone::Accent),
+    };
+    let parts = vec![part("cup", 0.0), part("book", 300.0)];
+    let picked = picked.into();
+    let kind = Kind::Board { size: [600.0, 300.0], step: 10.0, parts, picked, may_overlap: false };
+    on(on(node(kind, Vec::new()), On::Pick, 1), On::Change, 2)
+}
+
+fn drag_and_drop(harness: &mut Harness<'_, Bench>, from: egui::Pos2, to: egui::Pos2) {
+    harness.drag_at(from);
+    harness.run();
+    harness.hover_at(from.lerp(to, 0.5));
+    harness.run();
+    harness.hover_at(to);
+    harness.run();
+    harness.drop_at(to);
+    harness.run();
+}
+
+#[test]
+fn a_part_of_a_board_is_dragged_to_a_free_place_and_goes_back_from_a_taken_one() {
+    let mut harness = bench(shelf("cup"));
+    let placed = |at: [f32; 2], size: [f32; 2]| Value::Placed { key: "cup".into(), at, size };
+    let (cup, book) = (harness.get_by_label("cup").rect(), harness.get_by_label("book").rect());
+    let scale = cup.width() / 100.0;
+    drag_and_drop(&mut harness, cup.center(), book.center());
+    assert_eq!(done(&harness), [], "the room is taken");
+    assert_eq!(harness.get_by_label("cup").rect(), cup, "it stands where it stood");
+
+    drag_and_drop(&mut harness, cup.center(), cup.center() + vec2(141.0, 128.0) * scale);
+    assert_eq!(done(&harness), [(2, placed([140.0, 130.0], [100.0, 50.0]))], "on the step");
+    let moved = harness.get_by_label("cup").rect();
+    assert!((moved.min - cup.min - vec2(140.0, 130.0) * scale).length() < 1.0, "before an answer");
+
+    harness.get_by_label("cup").focus();
+    harness.run();
+    done(&harness);
+    press(&mut harness, Key::ArrowRight);
+    assert_eq!(done(&harness), [(2, placed([150.0, 130.0], [100.0, 50.0]))]);
+
+    let corner = harness.get_by_label("cup").rect().right_bottom();
+    drag_and_drop(&mut harness, corner, corner + vec2(30.0, -20.0) * scale);
+    assert_eq!(done(&harness), [(2, placed([150.0, 130.0], [130.0, 30.0]))], "sized");
+
+    harness.get_by_label("book").click();
+    harness.run();
+    assert_eq!(done(&harness), [(1, Value::Picked("book".into(), true))]);
 }

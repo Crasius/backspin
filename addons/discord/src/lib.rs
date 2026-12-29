@@ -133,7 +133,7 @@ mod tests {
             app.pick("Send to Discord", [own]);
             assert_eq!(app.failed(), [""; 0]);
             match &app.requests()[0].body {
-                Body::Form { files, .. } => files[0].2 != Media::Clip(own),
+                Body::Form { files, .. } => files[0].file != Media::Clip(own),
                 other => panic!("no form: {other:?}"),
             }
         };

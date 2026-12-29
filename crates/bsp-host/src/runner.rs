@@ -370,9 +370,7 @@ fn subject(about: About, library: &Library) -> Option<Subject> {
             let clips = library.clips().of_game(&game);
             Subject::Library { game, clips }
         }
-        #[expect(clippy::cast_precision_loss, reason = "a picture's size in points")]
         About::Frames { clip: id, size, from, step_us, count } => {
-            let size = size.map(|own| own as f32);
             Subject::Frames { clip: clip(id)?, size, from, step_us, count }
         }
         About::Shown(key) => Subject::Shown(key),

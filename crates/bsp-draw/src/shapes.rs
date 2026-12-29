@@ -204,9 +204,9 @@ impl Drawer<'_> {
 const fn file_of(face: Face, is_bold: bool) -> Option<&'static str> {
     match face {
         Face::App => None,
-        Face::Bahnschrift => Some("bahnschrift.ttf"),
-        Face::SegoeUi if is_bold => Some("segoeuib.ttf"),
-        Face::SegoeUi => Some("segoeui.ttf"),
+        Face::Narrow => Some("bahnschrift.ttf"),
+        Face::Plain if is_bold => Some("segoeuib.ttf"),
+        Face::Plain => Some("segoeui.ttf"),
     }
 }
 

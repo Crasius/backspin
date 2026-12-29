@@ -226,18 +226,18 @@ const LAST_DAYS: [u32; 4] = [7, 30, 90, 365];
 impl Rules {
     /// What the user narrowed the wall by.
     pub fn of_wall(filter: WallFilter) -> Self {
-        let kept = filter.kept.map(|(is_here, has_copy)| match (is_here, has_copy) {
+        let kept = filter.kept.map(|kept| match (kept.is_here, kept.has_copy) {
             (true, false) => Kept::ThisPcOnly,
             (true, true) => Kept::AlsoCopied,
             (false, _) => Kept::OnlyCopy,
         });
         let facets = filter.session.into_iter().map(|(kind, value)| Facet { kind, value });
-        let moment = filter.moment.map(|(kind, at_least)| MomentRule { kind, at_least });
+        let moment = filter.moment.map(|own| MomentRule { kind: own.kind, at_least: own.at_least });
         Self {
             games: filter.game.into_iter().collect(),
             events: moment.into_iter().collect(),
             tags: filter.tag.map(|tag| TagRule::AnyOf(vec![tag])),
-            saved_as: filter.origin.map(saved_as).into_iter().collect(),
+            saved_as: filter.origin.and_then(saved_as).into_iter().collect(),
             favourite: filter.only_favourites.then_some(true),
             facets: facets.collect(),
             places: kept.into_iter().collect(),
@@ -248,7 +248,10 @@ impl Rules {
     pub fn fits(&self, clip: &Clip, now: Time) -> bool {
         let any = |is_free: bool, fits: bool| is_free || fits;
         any(self.games.is_empty(), self.games.contains(&clip.game))
-            && any(self.saved_as.is_empty(), self.saved_as.contains(&saved_as(clip.origin)))
+            && any(
+                self.saved_as.is_empty(),
+                saved_as(clip.origin).is_some_and(|own| self.saved_as.contains(&own)),
+            )
             && any(self.places.is_empty(), self.places.contains(&kept(clip)))
             && any(self.events.is_empty(), self.events.iter().any(|rule| rule.fits(clip)))
             && self.favourite.is_none_or(|wanted| wanted == clip.favourite)
@@ -482,13 +485,14 @@ impl Length {
     }
 }
 
-fn saved_as(origin: Origin) -> SavedAs {
-    match origin {
+fn saved_as(origin: Origin) -> Option<SavedAs> {
+    Some(match origin {
         Origin::Hotkey => SavedAs::Manual,
         Origin::Auto => SavedAs::Auto,
         Origin::Recording => SavedAs::Recording,
         Origin::Export => SavedAs::Export,
-    }
+        Origin::Newer => return None,
+    })
 }
 
 fn kept(clip: &Clip) -> Kept {

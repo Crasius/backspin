@@ -1002,7 +1002,7 @@ impl Core {
                 self.is_told_jobs = false;
             }
             Op::JobProgress { job, part, text } => {
-                let of = Key { ticket: Ticket(job), ..key.clone() };
+                let of = Key { ticket: job, ..key.clone() };
                 if let Some(Doing::Job(job)) = self.open.get(&of)
                     && let Some((_, state)) = self.jobs.get_mut(job)
                 {
@@ -1227,11 +1227,9 @@ impl Core {
                         .iter()
                         .any(|id| library.get(*id).is_none_or(|held| held.clip.game == *game))
             }
-            About::None
-            | About::Whether
-            | About::Game(_)
-            | About::Shown(_)
-            | About::Own(_) => false,
+            About::None | About::Whether | About::Game(_) | About::Shown(_) | About::Own(_) => {
+                false
+            }
         };
         for (view, open) in self.views.iter().filter(|(_, open)| is_about(&open.about)) {
             // One that does not run is asked when it starts.

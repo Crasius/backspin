@@ -65,6 +65,8 @@ pub(crate) struct Runtime {
     tasks: RefCell<BTreeMap<u64, Job>>,
     /// The task that runs right now.
     polling: Cell<Option<u64>>,
+    /// What runs right now, by the name of the contribution or the sheet it belongs to.
+    at_work: RefCell<String>,
     /// The task behind a line of the activity list, which the user can stop there.
     watched: RefCell<BTreeMap<Ticket, u64>>,
     awake: Arc<Awake>,
@@ -216,9 +218,16 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
                 tell_own(&program, SettingsChanged);
             }
         }
+        ToAddon::Newer => passed_over("a message"),
     }
     settle();
     with(|own| own.out.take())
+}
+
+/// Says that the app, which is newer than this add-on, spoke of something the add-on cannot know.
+fn passed_over(what: &str) {
+    let text = "of a newer Backspin was passed over: build the add-on again to know it";
+    say_once(Level::Info, what, text);
 }
 
 /// Tells the add-on something of its own.
@@ -229,6 +238,9 @@ pub(crate) fn tell_own<E: Event>(program: &Rc<dyn Program>, event: E) {
 }
 
 fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: Subject) {
+    if subject == Subject::Newer {
+        passed_over(&contribution);
+    }
     let sheet = with(|own| own.sheets.borrow().get(&contribution).cloned());
     let (draw, owner) = match sheet {
         Some(sheet) => (Rc::clone(&sheet.draw), Rc::clone(&sheet.owner)),
@@ -271,8 +283,21 @@ fn act(view: ViewId, revision: u64, action: u32, value: Value) {
     });
     // A click on something that was drawn over twice since: what it meant is gone.
     let Some((handler, owner, name)) = found else { return };
-    let task = handler(&owner, value);
+    let task = working_at(&name, || handler(&owner, value));
     spawn(name, task);
+}
+
+/// Runs `work` as a part of the contribution or the sheet `name`.
+fn working_at<R>(name: &str, work: impl FnOnce() -> R) -> R {
+    let before = with(|own| own.at_work.replace(name.to_owned()));
+    let result = work();
+    with(|own| own.at_work.replace(before));
+    result
+}
+
+/// What is at work right now, by the name of its contribution or its sheet.
+pub(crate) fn at_work() -> String {
+    with(|own| own.at_work.borrow().clone())
 }
 
 /// Draws what is stale and runs what is awake until nothing is left to do.
@@ -293,7 +318,7 @@ fn poll(id: u64) {
     let Some(mut job) = with(|own| own.tasks.borrow_mut().remove(&id)) else { return };
     let waker = Waker::from(Arc::new(Wakes(id, with(|own| Arc::clone(&own.awake)))));
     with(|own| own.polling.set(Some(id)));
-    let polled = job.work.as_mut().poll(&mut Context::from_waker(&waker));
+    let polled = working_at(&job.what, || job.work.as_mut().poll(&mut Context::from_waker(&waker)));
     with(|own| own.polling.set(None));
     match polled {
         Poll::Pending => with(|own| {
@@ -362,10 +387,10 @@ fn draw(view: ViewId) {
 }
 
 /// The task that runs right now ends when the user stops the job `ticket`.
-pub(crate) fn watch(ticket: u64) {
+pub(crate) fn watch(ticket: Ticket) {
     with(|own| {
         if let Some(task) = own.polling.get() {
-            own.watched.borrow_mut().insert(Ticket(ticket), task);
+            own.watched.borrow_mut().insert(ticket, task);
         }
     });
 }
@@ -429,6 +454,7 @@ fn outside_changed(changed: &Changed) {
         Changed::Storage => Outside::Storage,
         // Only this add-on writes what it saved, and it tells its readers itself.
         Changed::Saved(_) => return,
+        Changed::Newer => return passed_over("a change"),
     };
     let readers = with(|own| own.readers.borrow_mut().remove(&outside)).unwrap_or_default();
     redraw(readers);
@@ -613,8 +639,8 @@ impl<R> Ask<R> {
         self.await
     }
 
-    pub(crate) fn number(&self) -> u64 {
-        self.ticket.0
+    pub(crate) fn ticket(&self) -> Ticket {
+        self.ticket
     }
 }
 

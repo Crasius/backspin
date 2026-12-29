@@ -394,8 +394,8 @@ impl Pen<'_> {
             color,
             face: match self.look.font {
                 Font::Inter => Face::App,
-                Font::Bahnschrift => Face::Bahnschrift,
-                Font::SegoeUi => Face::SegoeUi,
+                Font::Bahnschrift => Face::Narrow,
+                Font::SegoeUi => Face::Plain,
             },
             is_bold: self.look.is_bold,
         })

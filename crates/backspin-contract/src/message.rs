@@ -50,6 +50,9 @@ pub enum ToAddon {
     Call { call: u64, interface: String, method: String, args: Blob },
     /// What the add-on may have read has changed.
     Changed(Changed),
+    /// A message this version does not know yet; it is passed over.
+    #[serde(other)]
+    Newer,
 }
 
 /// What changed outside the add-on.
@@ -63,6 +66,9 @@ pub enum Changed {
     Language,
     /// How its storage does; while clips go up at most once a second.
     Storage,
+    /// Something this version does not know yet, so nothing here has read it.
+    #[serde(other)]
+    Newer,
 }
 
 /// What an add-on wants done.

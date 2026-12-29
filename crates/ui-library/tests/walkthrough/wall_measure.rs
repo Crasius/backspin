@@ -45,7 +45,8 @@ fn groups() -> Vec<Group> {
             pictures: (0..6)
                 .map(|item| (Picture::Asset(format!("item {item}")), format!("Item {item}")))
                 .collect(),
-            alone: None,
+            single_game_view: None,
+            drawing: None,
         };
         let clips = (from..from + 7).map(Id).collect();
         Group { key: at.to_string(), clips, heading, ..Group::default() }

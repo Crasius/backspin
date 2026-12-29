@@ -22,7 +22,9 @@ use backspin_contract::clip::{Clip, ClipId, Moment, Span};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::op::Track;
 use backspin_contract::package::{Permission, Theme, Wish};
-use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject, WallFilter};
+use backspin_contract::place::{
+    Badge, Card, Content, Contribution, NamedPicture, Place, Subject, WallFilter,
+};
 use backspin_contract::view::{Icon, Kind, Node, Picture, Tone};
 use backspin_contract::{Blob, decode, name_of, package};
 
@@ -123,7 +125,7 @@ impl<'a> More<'a> {
     }
 
     /// The name the app keeps the user's choices about it under. Without one it is made from the
-    /// place and the method, `clip-menu-send`; give it one before you rename the method, or when
+    /// place, the method and the game if it has one, `clip-menu-send`; give it one before you rename the method, or when
     /// the handler is a closure.
     pub fn id(self, id: &str) -> Self {
         id.clone_into(&mut self.0.id);
@@ -206,15 +208,12 @@ impl<T: 'static> Setup<T> {
         Self { added, heard, served, says: package::Setup::default() }
     }
 
-    /// The same method in the same place for several games: each is called after its game too.
-    pub(crate) fn tell_apart(&mut self) {
-        let mut counts = BTreeMap::<String, u32>::new();
-        for added in &self.added {
-            *counts.entry(added.contribution.id.clone()).or_default() += 1;
-        }
+    /// What is for one game is called after it too, from the first game on: when the same method
+    /// serves a second one, the user's choices about the first still hold.
+    pub(crate) fn name_by_game(&mut self) {
         for added in self.added.iter_mut().filter(|added| !added.has_own_id) {
             let own = &mut added.contribution;
-            if let (Some(2..), Some(game)) = (counts.get(&own.id), &own.game) {
+            if let Some(game) = &own.game {
                 own.id = format!("{}-{game}", own.id);
             }
         }
@@ -252,9 +251,7 @@ impl<T: 'static> Setup<T> {
         title: impl Into<String>,
         view: impl Fn(&T) -> V + 'static,
     ) -> More<'_> {
-        self.show(name, place, title, move |this, _, handlers| {
-            shown(view(this), handlers)
-        })
+        self.show(name, place, title, move |this, _, handlers| shown(view(this), handlers))
     }
 
     // The window.
@@ -467,9 +464,7 @@ impl<T: 'static> Setup<T> {
         view: impl Fn(&T, &Clip) -> V + 'static,
     ) -> More<'_> {
         self.show(named(&view), place, title, move |this, subject, handlers| {
-            clip_of(subject).map_or(Content::Nothing, |clip| {
-                shown(view(this, clip), handlers)
-            })
+            clip_of(subject).map_or(Content::Nothing, |clip| shown(view(this, clip), handlers))
         })
     }
 
@@ -518,9 +513,11 @@ impl<T: 'static> Setup<T> {
                 return Content::Nothing;
             };
             let step = i64::from(*step_us);
+            #[expect(clippy::cast_precision_loss, reason = "a picture's size in points")]
+            let [width, height] = size.map(|own| own as f32);
             let frames = (0..i64::from(*count)).map(|at| {
                 let at = Span(from.0 + at * step / 1000);
-                paint(this, clip, Frame { at, width: size[0], height: size[1] })
+                paint(this, clip, Frame { at, width, height })
             });
             Content::Frames(frames.collect())
         })
@@ -799,7 +796,7 @@ fn grouped(clips: &[Clip], key: impl Fn(&Clip) -> Option<String>) -> Vec<(String
 #[derive(Default)]
 pub struct Heading {
     drawn: backspin_contract::place::Heading,
-    alone: Option<View>,
+    single_game_view: Option<View>,
     menu: Vec<Entry>,
     in_one_line: bool,
 }
@@ -835,14 +832,23 @@ impl Heading {
     /// A small picture at the end, with its name.
     #[must_use]
     pub fn small_picture(mut self, picture: Picture, name: impl Into<String>) -> Self {
-        self.drawn.pictures.push((picture, name.into()));
+        self.drawn.pictures.push(NamedPicture { picture, name: name.into() });
         self
     }
 
-    /// A view of its own in place of all that, while only this game is on the wall.
+    /// A small drawing at the end, 96 by 24 points: how a score went, how close a match was.
+    /// `Drawing::new(96.0, 24.0).line(points, 2.0, Tone::Accent)`
     #[must_use]
-    pub fn alone(mut self, view: impl crate::view::IntoView) -> Self {
-        self.alone = Some(view.into_view());
+    pub fn drawing(mut self, drawing: Drawing) -> Self {
+        self.drawn.drawing = Some(drawing);
+        self
+    }
+
+    /// A view of your own in place of the whole heading, while only this game is on the wall.
+    /// Among other games the title and what stands beside it are shown all the same.
+    #[must_use]
+    pub fn single_game_view(mut self, view: impl IntoView) -> Self {
+        self.single_game_view = Some(view.into_view());
         self
     }
 
@@ -867,7 +873,8 @@ impl Heading {
         handlers: &mut Vec<Handler>,
     ) -> backspin_contract::place::Group {
         let mut heading = self.drawn;
-        heading.alone = self.alone.map(|view| Box::new(view.into_node(handlers)));
+        heading.single_game_view =
+            self.single_game_view.map(|view| Box::new(view.into_node(handlers)));
         let menu = entries(self.menu, handlers);
         backspin_contract::place::Group { key, clips, heading, in_one_line: self.in_one_line, menu }
     }

@@ -78,7 +78,8 @@ fn match_of(champion: &str, line: &str, is_won: bool) -> Heading {
         line: line.to_owned(),
         chips: vec![chip],
         pictures: items.map(|item| (Picture::Asset(item.to_owned()), item.to_owned())).into(),
-        alone: None,
+        single_game_view: None,
+        drawing: None,
     }
 }
 

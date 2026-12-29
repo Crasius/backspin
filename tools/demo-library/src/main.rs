@@ -170,6 +170,7 @@ fn sidecar(id: u128, clip: &Clip, video: &Drawn) -> Done<Sidecar> {
         Origin::Auto => ("auto", true),
         Origin::Recording => ("recording", false),
         Origin::Export => ("export", false),
+        Origin::Newer => return Err("a clip of an unknown origin".into()),
     };
     // The recorder writes down when it saved such a clip, which is its end.
     let created = clip.created.0 + if ends { video.duration_ms } else { 0 };

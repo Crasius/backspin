@@ -175,16 +175,20 @@ pub enum Subject {
         game: String,
         clips: Vec<Clip>,
     },
-    /// Frames to paint ahead: `count` of them, from `from`, `step` apart.
+    /// Frames to paint ahead: `count` of them, from `from`, `step_us` apart.
     Frames {
         clip: Box<Clip>,
-        size: [f32; 2],
+        /// The picture's size in points.
+        size: [u32; 2],
         from: Span,
         step_us: u32,
         count: u32,
     },
     /// What a sheet or a region was opened with; the add-on's own data.
     Own(Blob),
+    /// Something this version does not know yet, so it has nothing to show for it.
+    #[serde(other)]
+    Newer,
 }
 
 /// How the user narrowed the wall with the app's own filter; nothing set is the whole library.
@@ -193,21 +197,38 @@ pub enum Subject {
 pub struct WallFilter {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub game: Option<String>,
-    /// The kind of a moment, and how many of it at least.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub moment: Option<(String, u32)>,
+    pub moment: Option<MomentFilter>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
     #[serde(skip_serializing_if = "is_default")]
     pub only_favourites: bool,
-    /// [`Clip::is_here`] and [`Clip::has_copy`], when the user asked where a clip is.
+    /// When the user asked where a clip is.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub kept: Option<(bool, bool)>,
+    pub kept: Option<Kept>,
     /// [`Clip::session`]
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub session: BTreeMap<String, String>,
+}
+
+/// Only clips with enough moments of one kind.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MomentFilter {
+    pub kind: String,
+    pub at_least: u32,
+}
+
+/// Where a clip is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    /// [`Clip::is_here`]
+    pub is_here: bool,
+    /// [`Clip::has_copy`]
+    pub has_copy: bool,
 }
 
 /// What an add-on answers for a place.
@@ -271,12 +292,23 @@ pub struct Heading {
     /// Short words with a tone: `Victory`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub chips: Vec<Badge>,
-    /// Small pictures at the end with their names: the items of a build.
+    /// Small ones at the end: the items of a build.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub pictures: Vec<(Picture, String)>,
-    /// A view of its own in place of all that, on a wall of this game alone.
+    pub pictures: Vec<NamedPicture>,
+    /// Behind them, 96 by 24 points: how a score went, how close a match was.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub alone: Option<Box<Node>>,
+    pub drawing: Option<Drawing>,
+    /// A view of its own in place of all that, on the wall of this game alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub single_game_view: Option<Box<Node>>,
+}
+
+/// A picture and what it shows, for the user who does not know it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NamedPicture {
+    pub picture: Picture,
+    #[serde(default)]
+    pub name: String,
 }
 
 /// What an add-on says on a clip's card. The picture, the length and the moments stay the app's.

@@ -154,10 +154,17 @@ pub struct Line {
     /// Also over a connection that is paid by the megabyte.
     #[serde(skip_serializing_if = "is_default")]
     pub metered: bool,
-    /// The minutes of the day they may go in, from and to; an end before the start is the next
-    /// morning. None is always.
+    /// The time of day they may go in. None is always.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hours: Option<(u16, u16)>,
+    pub hours: Option<Hours>,
+}
+
+/// A stretch of the day, in minutes from midnight; an end before the start is the next morning.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hours {
+    pub from: u16,
+    pub to: u16,
 }
 
 /// How much is used, in bytes.
@@ -191,12 +198,20 @@ pub struct StorageState {
     /// The stretch of uploads that runs now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run: Option<Upload>,
-    /// Clips that did not go and rest for a while, and why the last one did not.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub failed: Option<(u32, String)>,
+    pub failed: Option<Failed>,
     /// What the test of the line found, in Mbit/s.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<u32>,
+}
+
+/// Clips that did not go and rest for a while.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Failed {
+    pub clips: u32,
+    /// Why the last one did not, in the user's words.
+    pub because: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

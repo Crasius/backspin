@@ -723,6 +723,16 @@ fn a_page_opens_by_its_key() {
     assert_eq!(host::pages::added(host, slot).unwrap().contribution.id, "matches");
 }
 
+/// Main's rule: Shift held beside one of Backspin's keys changes nothing where no add-on has it.
+#[test]
+fn backspins_own_keys_work_with_shift_held_too() {
+    let mut stage = start("host-shift-held", &host(), &UiState::default());
+    press(&mut stage, Modifiers::COMMAND | Modifiers::SHIFT, Key::Comma);
+    assert!(matches!(stage.page(), Page::Settings(_)), "{:?}", stage.page());
+    press(&mut stage, Modifiers::ALT | Modifiers::SHIFT, Key::ArrowLeft);
+    assert_eq!(stage.page(), Page::Library);
+}
+
 #[test]
 fn ctrl_k_finds_an_action_and_a_page_and_enter_takes_the_first() {
     // Without an add-on from elsewhere that has something to find there is no search.

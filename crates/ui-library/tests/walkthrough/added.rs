@@ -637,28 +637,47 @@ const SCENES: [(&str, Option<&str>, Scene); 13] = [
     }),
 ];
 
-#[test]
-#[ignore = "shots: only writes its shots with BSP_SHOTS set; run with --ignored"]
-fn the_wall_with_add_ons_in_both_themes_at_two_windows() {
+/// Draws every scene in `theme` in a window of `size`.
+fn draw((theme, look): (Theme, &str), (size, window): (Vec2, &str)) {
     assert!(std::env::var_os(shots::VAR).is_some(), "set {} to a folder for the shots", shots::VAR);
     // `BSP_SCENES`: the scenes to draw, by a part of their names; all without it.
     let wanted = std::env::var("BSP_SCENES").unwrap_or_default();
     let is_wanted = |scene: &str| wanted.split(',').any(|part| scene.contains(part));
     for (scene, game, set_up) in SCENES.into_iter().filter(|(scene, ..)| is_wanted(scene)) {
-        for (theme, look) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
-            for (size, window) in [(BOARD, "1440"), (SMALLEST, "960")] {
-                let added = match scene {
-                    _ if scene.contains("rail") => with_rail(host()),
-                    _ if scene.contains("own") => with_own(host()),
-                    _ => host(),
-                };
-                let (mut harness, _host, _scratch) =
-                    stage_of(added, game.map(only).unwrap_or_default(), theme, size);
-                set_up(&mut harness);
-                shots::save(&mut harness, &format!("wall-{scene}-{look}-{window}")).unwrap();
-            }
-        }
+        let added = match scene {
+            _ if scene.contains("rail") => with_rail(host()),
+            _ if scene.contains("own") => with_own(host()),
+            _ => host(),
+        };
+        let (mut harness, _host, _scratch) =
+            stage_of(added, game.map(only).unwrap_or_default(), theme, size);
+        set_up(&mut harness);
+        shots::save(&mut harness, &format!("wall-{scene}-{look}-{window}")).unwrap();
     }
+}
+
+#[test]
+#[ignore = "shots: only writes its shots with BSP_SHOTS set; run with --ignored"]
+fn the_wall_with_add_ons_in_the_dark() {
+    draw((Theme::Dark, "dark"), (BOARD, "1440"));
+}
+
+#[test]
+#[ignore = "shots: only writes its shots with BSP_SHOTS set; run with --ignored"]
+fn the_wall_with_add_ons_in_the_light() {
+    draw((Theme::Light, "light"), (BOARD, "1440"));
+}
+
+#[test]
+#[ignore = "shots: only writes its shots with BSP_SHOTS set; run with --ignored"]
+fn the_smallest_wall_with_add_ons_in_the_dark() {
+    draw((Theme::Dark, "dark"), (SMALLEST, "960"));
+}
+
+#[test]
+#[ignore = "shots: only writes its shots with BSP_SHOTS set; run with --ignored"]
+fn the_smallest_wall_with_add_ons_in_the_light() {
+    draw((Theme::Light, "light"), (SMALLEST, "960"));
 }
 
 #[test]

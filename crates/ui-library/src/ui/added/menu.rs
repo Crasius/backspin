@@ -36,7 +36,7 @@ use bsp_i18n::{Text, t, text};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::ids::ClipId;
 use egui::{Id, Rect, Response, Ui, Vec2};
-use ui_view::{Added, Places};
+use ui_view::{Added, KeyTurn, Places};
 use ui_widgets::controls::menu::{self, Entry};
 
 use super::heading::Said;
@@ -373,8 +373,8 @@ impl Buttons {
     }
 }
 
-/// The keys of the add-ons' entries (module doc).
-pub(in crate::ui) fn keys(ui: &Ui, page: &Page<'_>) {
+/// The keys of the add-ons' entries (module doc) that are `asked` now.
+pub(in crate::ui) fn keys(ui: &Ui, page: &Page<'_>, asked: KeyTurn) {
     let Some(places) = page.places else { return };
     let ctx = ui.ctx();
     let is_busy = page.is_covered || page.state.confirming.is_some() || page.state.grid.has_menu;
@@ -411,7 +411,9 @@ pub(in crate::ui) fn keys(ui: &Ui, page: &Page<'_>) {
         else {
             continue;
         };
-        if ctx.input_mut(|input| ui_theme::keys::consume_shortcut(input, key)) {
+        if KeyTurn::of(key) == asked
+            && ctx.input_mut(|input| ui_theme::keys::consume_shortcut(input, key))
+        {
             run(places, does, owner);
             return;
         }

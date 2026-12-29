@@ -32,17 +32,24 @@ impl Sessions {
         let (Some(last), Some(first)) = (clips.first(), clips.last()) else {
             return Heading::default();
         };
-        let (from, to) = (first.created.clock(), last.ends().clock());
-        let mut line = vec![t!("clips", count = clips.len())];
         let kills: usize = clips.iter().map(|clip| clip.moments_of("kill").count()).sum();
-        if kills > 0 {
-            line.push(t!("kills", count = kills));
-        }
-        let line = line.join(" · ");
-        let when = t!("from_to", from = &from, to = &to);
-        let alone = row((heading(name(first)), text(format!("{when} · {line}")).muted()));
-        let when = if is_night(first) { t!("night_from_to", from, to) } else { when };
-        Heading::new(&first.game_name).line(format!("{when} · {line}")).single_game_view(alone)
+        let kills = (kills > 0).then(|| t!("kills", count = kills));
+        let (from, to) = (first.created.clock(), last.ends().clock());
+        // The words of one clip stand on its card, where only the start has room.
+        let (when, count) = match clips.len() {
+            1 => (from.clone(), None),
+            count => (t!("from_to", from = &from, to = &to), Some(t!("clips", count))),
+        };
+        let says = |when: &str| {
+            let words = [Some(when.to_owned()), count.clone(), kills.clone()];
+            words.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+        };
+        let alone = row((heading(name(first)), text(says(&when)).muted()));
+        let when = match count.is_some() && is_night(first) {
+            true => t!("night_from_to", from, to),
+            false => when,
+        };
+        Heading::new(&first.game_name).line(says(&when)).single_game_view(alone)
     }
 
     fn scenario_of(&self, clip: &Clip) -> Option<String> {
@@ -124,10 +131,18 @@ mod tests {
     fn what_was_played_only_after_midnight_is_called_a_night() {
         let mut app = TestApp::<Sessions>::new();
         app.clip(at(hours(8)));
-        let heading = &app.wall("cs2")[0].heading;
-        let alone = heading.single_game_view.as_ref().unwrap().words();
-        assert_eq!(alone, ["Night to Wednesday, 15 November", "02:00 to 02:00 · 1 clip"]);
-        assert_eq!(heading.line, "Night, 02:00 to 02:00 · 1 clip");
+        let says = |app: &mut TestApp<Sessions>| {
+            let heading = app.wall("cs2").remove(0).heading;
+            let alone = heading.single_game_view.as_ref().unwrap().words().join(", ");
+            (heading.line.clone(), alone)
+        };
+        let of_one = ("02:00".to_owned(), "Night to Wednesday, 15 November, 02:00".to_owned());
+        assert_eq!(says(&mut app), of_one, "there is no more room on its card");
+
+        app.clip(at(hours(9)));
+        let (line, alone) = says(&mut app);
+        assert_eq!(line, "Night, 02:00 to 03:00 · 2 clips");
+        assert_eq!(alone, "Night to Wednesday, 15 November, 02:00 to 03:00 · 2 clips");
     }
 
     #[test]

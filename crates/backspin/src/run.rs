@@ -85,6 +85,7 @@ enum Outside {
     Settings,
     Running,
     Words,
+    Storage,
 }
 
 /// A view on the screen.
@@ -425,6 +426,7 @@ fn outside_changed(changed: &Changed) {
         Changed::Settings => Outside::Settings,
         Changed::Running => Outside::Running,
         Changed::Language => Outside::Words,
+        Changed::Storage => Outside::Storage,
         // Only this add-on writes what it saved, and it tells its readers itself.
         Changed::Saved(_) => return,
     };
@@ -457,9 +459,13 @@ pub(crate) fn ask(question: Question) -> Answer {
         Question::Settings { .. } | Question::HasSecret(_) => Some(Outside::Settings),
         Question::Running => Some(Outside::Running),
         Question::Words => Some(Outside::Words),
-        Question::Now | Question::Offset(_) | Question::Saved(_) => None,
+        Question::Storage => Some(Outside::Storage),
         // What was recorded changes only with its clip, and the view is about that.
-        Question::AboutInput(_) | Question::Input { .. } => None,
+        Question::Now
+        | Question::Offset(_)
+        | Question::Saved(_)
+        | Question::AboutInput(_)
+        | Question::Input { .. } => None,
     };
     if let (Some(view), Some(outside)) = (drawing(), outside) {
         with(|own| own.readers.borrow_mut().entry(outside).or_default().insert(view));
@@ -467,24 +473,7 @@ pub(crate) fn ask(question: Question) -> Answer {
     let host = with(|own| own.host.borrow().clone());
     match host {
         Some(host) => host(question),
-        None => nothing(&question),
-    }
-}
-
-/// The answer when nobody is there to ask.
-pub(crate) fn nothing(question: &Question) -> Answer {
-    match question {
-        Question::Now => Answer::Now(backspin_contract::clip::Time(0)),
-        Question::Offset(_) => Answer::Offset(0),
-        Question::Clip(_) => Answer::Clip(None),
-        Question::Clips(_) => Answer::Clips(Vec::new()),
-        Question::Settings { .. } => Answer::Settings(None),
-        Question::Saved(_) => Answer::Saved(None),
-        Question::HasSecret(_) => Answer::HasSecret(false),
-        Question::Running => Answer::Running(None),
-        Question::Words => Answer::Words(None),
-        Question::AboutInput(_) => Answer::AboutInput(None),
-        Question::Input { .. } => Answer::Input(None),
+        None => question.unanswered(),
     }
 }
 
@@ -648,6 +637,7 @@ impl<R> Drop for Ask<R> {
     fn drop(&mut self) {
         let Some(own) = self.runtime.upgrade() else { return };
         own.waiting.borrow_mut().remove(&self.ticket);
+        own.watched.borrow_mut().remove(&self.ticket);
         if self.waiting.borrow().result.is_none() {
             own.out.borrow_mut().push(FromAddon::Cancel(self.ticket));
         }
@@ -680,8 +670,12 @@ fn start<R>(op: Op, read: fn(Blob) -> Result<R>) -> Ask<R> {
 
 /// A warning about `what`, the first time only.
 pub(crate) fn warn_once(what: &str, text: &str) {
+    say_once(Level::Warning, what, text);
+}
+
+pub(crate) fn say_once(level: Level, what: &str, text: &str) {
     if with(|own| own.warned.borrow_mut().insert(what.to_owned())) {
-        log(Level::Warning, format!("`{what}` {text}"));
+        log(level, format!("`{what}` {text}"));
     }
 }
 

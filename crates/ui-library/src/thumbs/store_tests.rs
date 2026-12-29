@@ -23,7 +23,6 @@ fn sources(scratch: &Scratch, pictures: PictureSource) -> Sources {
     let root = &scratch.0;
     let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
     Sources {
-        collections: Arc::new(bsp_store::collections::DiskWrites::new(&paths)),
         paths,
         clock: Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0))),
         utc_offset_minutes: || 0,

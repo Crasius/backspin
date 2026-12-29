@@ -55,15 +55,7 @@ impl Day {
 pub fn rail_label(day: Day, today: Day) -> &'static str {
     match today.number() - day.number() {
         0 => t!("day.today"),
-        1..WEEK => match day.weekday() {
-            0 => t!("weekday_short.monday"),
-            1 => t!("weekday_short.tuesday"),
-            2 => t!("weekday_short.wednesday"),
-            3 => t!("weekday_short.thursday"),
-            4 => t!("weekday_short.friday"),
-            5 => t!("weekday_short.saturday"),
-            _ => t!("weekday_short.sunday"),
-        },
+        1..WEEK => weekday_short(day),
         _ => match day.month {
             1 => t!("month_short.january"),
             2 => t!("month_short.february"),
@@ -84,6 +76,23 @@ pub fn rail_label(day: Day, today: Day) -> &'static str {
 /// Whether `day` gets a rail mark of its own (within the last week) or shares its month's.
 pub fn is_recent(day: Day, today: Day) -> bool {
     (0..WEEK).contains(&(today.number() - day.number()))
+}
+
+fn weekday_short(day: Day) -> &'static str {
+    match day.weekday() {
+        0 => t!("weekday_short.monday"),
+        1 => t!("weekday_short.tuesday"),
+        2 => t!("weekday_short.wednesday"),
+        3 => t!("weekday_short.thursday"),
+        4 => t!("weekday_short.friday"),
+        5 => t!("weekday_short.saturday"),
+        _ => t!("weekday_short.sunday"),
+    }
+}
+
+/// "Thu to Fri": the days of a group over midnight. The day it stands under says the date.
+pub fn both_days(first: Day, last: Day) -> String {
+    t!("day.both", first = weekday_short(first), last = weekday_short(last))
 }
 
 /// "1 clip", "23 clips".

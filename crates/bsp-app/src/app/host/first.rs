@@ -48,7 +48,8 @@ const CARD_PAD: f32 = tokens::SPACE_L;
 /// A picture's height at the card's top.
 const PICTURE: f32 = 148.0;
 /// Where the title stands: this share of the free height above it, at most this much.
-const ABOVE: f32 = 0.16;
+const ABOVE: f32 = 0.24;
+const ABOVE_LESS: f32 = 40.0;
 const FOOT: f32 = 72.0;
 const DOT: f32 = 6.0;
 const DOT_GAP: f32 = 8.0;
@@ -165,9 +166,9 @@ pub fn show(app: &mut App, ui: &mut Ui, rect: Rect) {
     let foot = body.with_min_y(body.bottom() - FOOT);
     let room = body.with_max_y(foot.top());
     let width = if at == 0 { WIDE } else { NARROW }.min(body.width() - 2.0 * SIDE);
-    let top = room.top() + (room.height() * ABOVE).min(120.0);
+    let top = room.top() + (room.height() * ABOVE - ABOVE_LESS).clamp(0.0, 120.0);
     let left = body.center().x - width / 2.0;
-    let column = Rect::from_min_max(pos2(left, top), pos2(left + width, room.bottom()));
+    let column = Rect::from_min_max(pos2(left, top), pos2(left + width, room.bottom() - SIDE));
     let salt = ("first start", at);
     let mut content = ui.new_child(UiBuilder::new().id_salt(salt).max_rect(column));
     content.spacing_mut().item_spacing = Vec2::ZERO;

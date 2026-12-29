@@ -183,7 +183,7 @@ pub(super) fn publish<D: Desk>(
     let waits_for = match reason {
         _ if in_flight.is_some() || moves.halted.is_some() => None,
         Some(reason) if waiting > 0 || !place || reason != WaitReason::NoRecorder => {
-            Some(desk.waits_text(reason).get().to_owned())
+            Some(desk.waits_text(reason).said())
         }
         None if is_measuring => Some(MEASURING.get().to_owned()),
         _ => None,
@@ -232,7 +232,7 @@ fn overview<D: Desk>(desk: &D, moves: &mut Moves<D::Mail>, reason: Option<WaitRe
         failed: (moves.skipped.len(), why),
         halted: moves.halted.as_ref().map(Kept::said),
         is_paused: moves.paused,
-        reason: reason.map(|reason| (reason, desk.waits_text(reason).get().to_owned())),
+        reason: reason.map(|reason| (reason, desk.waits_text(reason).said())),
     })
 }
 
@@ -293,7 +293,7 @@ fn slots<D: Desk>(
                 ..ClipSlot::upload(
                     clip,
                     Phase::Waiting,
-                    desk.waits_text(reason).get().to_owned(),
+                    desk.waits_text(reason).said(),
                     Tone::Neutral,
                 )
             },

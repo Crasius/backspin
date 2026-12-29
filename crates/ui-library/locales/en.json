@@ -4,7 +4,13 @@
     "yesterday": "Yesterday",
     "this_year": "{weekday}, {day} {month}",
     "earlier": "{day} {month} {year}",
-    "at": "{day} {time}"
+    "at": "{day} {time}",
+    "both": "{first} to {last}"
+  },
+  "group": {
+    "slide_left": "Earlier clips",
+    "slide_right": "More clips",
+    "more": "More for this group"
   },
   "weekday": {
     "monday": "Monday",
@@ -54,21 +60,17 @@
   },
   "clips": "{count, plural, one {1 clip} other {{count} clips}}",
   "field": {
-    "collection": "Collection",
     "game": "Game",
     "moment": "Moment",
     "saved_as": "Saved as",
-    "tag": "Tag",
     "place": "Where",
     "favourites": "Favourites"
   },
   "any": {
-    "collection": "All clips",
     "game": "All games",
     "facet": "All {kinds}",
     "moment": "All moments",
     "saved_as": "All kinds",
-    "tag": "All tags",
     "place": "Anywhere",
     "favourites": "Not only favourites"
   },
@@ -80,76 +82,10 @@
     "this_pc": "Only on this PC",
     "also_copied": "Also in the cloud",
     "only_copy": "Only in the cloud",
-    "inside": {
-      "this_pc": "only on this pc",
-      "also_copied": "also in the cloud",
-      "only_copy": "only in the cloud"
-    },
     "also_on": "Also on {place}",
     "only_on": "Only on {place}"
   },
-  "rule": {
-    "name": {
-      "games": "Game",
-      "moments": "Moment",
-      "tags": "Tag",
-      "saved_as": "Saved as",
-      "favourite": "Favourite",
-      "created": "Date",
-      "places": "Where",
-      "facets": "Session",
-      "duration": "Length",
-      "title": "Title"
-    },
-    "lead": {
-      "games": "from",
-      "moments": "with",
-      "tags": "tagged",
-      "saved_as": "saved as",
-      "favourite": "that are",
-      "created": "in the",
-      "places": "kept",
-      "facets": "on",
-      "duration": "lasting",
-      "title": "named"
-    },
-    "clips": "Clips",
-    "one": "{article, select, an {an {kind}} other {a {kind}}}",
-    "starred": "starred",
-    "not_starred": "not starred",
-    "last_days": "{days, plural, one {last day} other {last {days} days}}",
-    "set_dates": "set dates",
-    "kind": {
-      "manual": "a clip",
-      "auto": "an auto clip",
-      "recording": "a recording",
-      "edit": "an edit"
-    },
-    "seconds": "{seconds} s",
-    "between": "{least} to {most}",
-    "at_least": "at least {least}",
-    "at_most": "at most {most}",
-    "quoted": "“{title}”",
-    "edit": {
-      "add": "Add a rule",
-      "remove": "Remove this rule",
-      "needs": "A clip needs",
-      "all": "All",
-      "any": "Any",
-      "at_least": "at least",
-      "fewer": "Fewer {kind}",
-      "more": "More {kind}",
-      "starred": "Starred",
-      "not_starred": "Not starred",
-      "last_days": "Last {days} days",
-      "games": "Games",
-      "moments": "Moments",
-      "tags": "Tags",
-      "favourites": "Favourites"
-    }
-  },
   "list": {
-    "or": "{left} or {right}",
     "and": "{left} and {right}"
   },
   "upload": {
@@ -191,8 +127,6 @@
     "star": "Could not add {named, select, true {“{title}”} other {the clip}} to favourites: {reason}",
     "unstar": "Could not remove {named, select, true {“{title}”} other {the clip}} from favourites: {reason}",
     "rename": "Could not rename {named, select, true {“{title}”} other {the clip}}: {reason}",
-    "tags": "Could not change the tags of {named, select, true {“{title}”} other {the clip}}: {reason}",
-    "collections": "Could not change the collections of {named, select, true {“{title}”} other {the clip}}: {reason}",
     "delete": "Could not delete {named, select, true {“{title}”} other {the clip}}: {reason}"
   },
   "why": {
@@ -203,27 +137,14 @@
     "no_copy": "No copy stands for its video, so it stays.",
     "kept": "Windows kept its files; another program may have them open.",
     "lost": "The write stopped unexpectedly.",
-    "other": "Windows reported: {detail}.",
-    "not_read": "the collections are not read yet"
+    "other": "Windows reported: {detail}."
   },
   "scan": {
     "lost": "Could not read the clips folder. {why}"
   },
-  "collect": {
-    "no_target": "Choose an existing collection or enter a new name.",
-    "no_parent": "Choose an existing parent collection before the slash."
-  },
   "deleted": {
     "one": "Deleted {named, select, true {“{title}”} other {the clip}} permanently.",
     "many": "Deleted {count, plural, one {1 clip} other {{count} clips}} permanently."
-  },
-  "shelf": {
-    "locked": "Your collections cannot change until they are read.",
-    "lost": "Could not read your collections. Restart the app to try again.",
-    "save_stopped": "the save stopped",
-    "not_saved": "Could not save your collections: {error}",
-    "not_read": "Could not read your collections, so they cannot change now: {error}",
-    "damaged": "Your collections file was damaged and was set aside; you start with none."
   },
   "unplayable": {
     "missing": "File missing",
@@ -240,57 +161,10 @@
     "not_found_in": "Not found in {folder}",
     "lies_in": "In {folder}"
   },
-  "collections": {
-    "title": "Collections",
-    "all": "All clips",
-    "all_count": "All clips, {count}",
-    "new_name": "New collection",
-    "new_tip": "New collection (Ctrl+N)",
-    "hide_tip": "Hide collections (Ctrl+B)",
-    "sub_tip": "New sub-collection (Ctrl+Shift+N)",
-    "more_tip": "More (Shift+F10)",
-    "actions": "Collection actions",
-    "rename": "Rename",
-    "new_sub": "New sub-collection",
-    "delete": "Delete",
-    "fold": "Fold",
-    "unfold": "Unfold",
-    "name_hint": "Name",
-    "name": "Collection name",
-    "with_subs": "Include sub-collections",
-    "only_by_hand": "Only clips you add",
-    "add_rule": "Rule",
-    "by_hand": "and {count} added by hand",
-    "change_rule": "Change the rule “{rule}”",
-    "empty": {
-      "title": "{name} has no clips yet",
-      "detail": "Select clips in All clips and press C, or drag them onto {name} in the list. A rule fills it by itself.",
-      "way": "Go to all clips"
-    },
-    "drop": {
-      "clips": "{moving, select, true {Move} other {Add}} {count, plural, one {1 clip} other {{count} clips}} to {path}",
-      "into": "Move into {path}",
-      "here": "Move here"
-    },
-    "remove": {
-      "title": "Delete “{name}”?",
-      "one_sub": "Its sub-collection, {name}, goes with it.",
-      "subs": "Its {count} sub-collections, {names} and {last}, go with it.",
-      "clips": "{count, plural, =0 {No clip is in it; your library stays as it is.} one {The 1 clip stays in your library.} other {The {count} clips stay in your library.}}",
-      "yes": "Delete collection",
-      "no": "Cancel",
-      "no_tip": "Keep it (Esc)"
-    },
-    "quick": {
-      "hint": "Add {count, plural, one {1 clip} other {{count} clips}} to…",
-      "recent": "Recent",
-      "create": "Create “{name}”",
-      "create_tip": "Create it and add the clips (Enter in the field)",
-      "by_rule": "Some of these clips are in it by its rule already",
-      "held": "{held} of {count}"
-    }
-  },
   "wall": {
+    "all_clips": "All clips",
+    "by_day": "By day",
+    "grouping": "Group clips",
     "name": "Clips",
     "loading": "Loading clips…"
   },
@@ -299,8 +173,6 @@
     "close": "Close details",
     "name_label": "Name",
     "name": "Clip name",
-    "tags": "Tags",
-    "add_tag": "Add a tag",
     "game": "Game",
     "recorded": "Recorded",
     "length": "Length",
@@ -339,13 +211,12 @@
     "button_name": "Filter clips",
     "active": "{count} active",
     "find": "Find in list",
-    "save": "Save as collection",
     "no_match": "No match"
   },
   "head": {
     "search": "Search clips or tags",
     "search_tip": "Search clips or tags (Ctrl+F)",
-    "show_rail": "Show collections (Ctrl+B)"
+    "show_rail": "Show the sidebar (Ctrl+B)"
   },
   "hover": {
     "preview": "Preview of {title}",
@@ -381,12 +252,7 @@
     "delete": "Delete",
     "delete_name": "Delete the {count, plural, one {1 clip} other {{count} clips}} selected",
     "star_name": "Add the {count, plural, one {1 clip} other {{count} clips}} selected to favourites",
-    "unstar_name": "Remove the {count, plural, one {1 clip} other {{count} clips}} selected from favourites",
-    "collect": "Add to collection",
-    "collect_tip": "Add to a collection (C)",
-    "collect_name": "Add the {count, plural, one {1 clip} other {{count} clips}} selected to a collection",
-    "tag_hint": "Add a tag to {count, plural, one {1 clip} other {{count} clips}}",
-    "held": "{held} of {count}"
+    "unstar_name": "Remove the {count, plural, one {1 clip} other {{count} clips}} selected from favourites"
   },
   "empty": {
     "show_all": "Show all clips",
@@ -411,8 +277,6 @@
   "menu": {
     "star": "Favourite",
     "unstar": "Unfavourite",
-    "tag": "Add tag",
-    "collect": "Add to collection…",
     "copy": "Copy file",
     "export": "Export",
     "recode": "Re-encode",
@@ -430,8 +294,6 @@
     "many": {
       "star": "Favourite {count} clips",
       "unstar": "Unfavourite {count} clips",
-      "tag": "Add tag to {count} clips",
-      "collect": "Add {count} clips to collection…",
       "copy": "Copy {count} files",
       "export": "Export {count} clips",
       "recode": "Re-encode {count} clips",
@@ -439,6 +301,7 @@
     },
     "why": {
       "small_already": "The clip is already this small.",
+      "no_track": "The clip has no such sound track.",
       "not_here": "The video is not on this PC.",
       "one_at_a_time": "One clip at a time.",
       "not_all_here": "A selected clip's video is not on this PC.",

@@ -20,7 +20,6 @@ use std::rc::Rc;
 
 use backspin_contract::clip::{Clip, ClipId, Moment, Span};
 use backspin_contract::drawing::Drawing;
-use backspin_contract::message::topic;
 use backspin_contract::op::Track;
 use backspin_contract::package::{Permission, Theme, Wish};
 use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject, WallFilter};
@@ -31,11 +30,14 @@ use crate::action::{Action, Handler, Task};
 use crate::error::{Error, Result};
 use crate::event::Event;
 use crate::interface::Provide;
+use crate::region::{self, Fills};
 use crate::run::Calling;
 use crate::settings::Settings;
+use crate::storage::Storage;
 use crate::view::{Entry, IntoView, View, clip_of, entries};
 
 type Drawn<T> = Rc<dyn Fn(&Rc<T>, &Subject, &mut Vec<Handler>) -> Content>;
+type Stands<T> = Rc<dyn Fn(&T) -> bool>;
 type Runs<T> = Rc<dyn Fn(Rc<T>, Subject) -> Option<Task>>;
 type Heard<T> = Rc<dyn Fn(Rc<T>, &Blob) -> Option<Task>>;
 type Served<T> = Rc<dyn Fn(Rc<T>, &str, Blob) -> Option<Calling>>;
@@ -46,6 +48,8 @@ pub(crate) struct Added<T> {
     /// Whether its id was made from its handler.
     has_own_id: bool,
     pub(crate) drawn: Option<Drawn<T>>,
+    /// Whether it is there now ([`AddedPage::when`]).
+    pub(crate) stands: Option<Stands<T>>,
     pub(crate) runs: Option<Runs<T>>,
 }
 
@@ -124,6 +128,35 @@ impl<'a> More<'a> {
     pub fn id(self, id: &str) -> Self {
         id.clone_into(&mut self.0.id);
         *self.1 = true;
+        self
+    }
+}
+
+/// A page that was just added, to say more about it.
+pub struct AddedPage<'a, T>(&'a mut Added<T>);
+
+#[expect(clippy::return_self_not_must_use, reason = "each says its word on the page itself")]
+impl<T> AddedPage<'_, T> {
+    pub fn icon(self, icon: Icon) -> Self {
+        self.0.contribution.icon = Some(icon);
+        self
+    }
+
+    /// Before others when lower; zero says nothing.
+    pub fn order(self, order: i32) -> Self {
+        self.0.contribution.order = order;
+        self
+    }
+
+    /// Only in the navigation while this is so, for a page that has nothing to show at first. It
+    /// is asked again when something it read changes: a value of the add-on, clips, settings.
+    ///
+    /// ```ignore
+    /// app.page("matches", "Matches", Self::page).when(Self::has_matches);
+    /// ```
+    pub fn when(self, stands: impl Fn(&T) -> bool + 'static) -> Self {
+        self.0.contribution.asks = true;
+        self.0.stands = Some(Rc::new(stands));
         self
     }
 }
@@ -232,8 +265,11 @@ impl<T: 'static> Setup<T> {
         id: &str,
         title: &str,
         view: impl Fn(&T) -> V + 'static,
-    ) -> More<'_> {
-        self.view(Name::Given(id.to_owned()), Place::Page, title, view)
+    ) -> AddedPage<'_, T> {
+        let at = self.added.len();
+        self.view(Name::Given(id.to_owned()), Place::Page, title, view);
+        #[expect(clippy::indexing_slicing, reason = "the page added a line above")]
+        AddedPage(&mut self.added[at])
     }
 
     /// Something to do from the command search, and by a key: `.key("Ctrl+M")`.
@@ -534,20 +570,35 @@ impl<T: 'static> Setup<T> {
         self.do_it(named(&action), Place::Tray, title, move |this, _| action.start(this, ()))
     }
 
-    // Other add-ons.
-
-    /// Adds to a place another add-on opened: `app.region("league/match", Self::view)`.
-    pub fn region<V: IntoView>(
+    /// A place that keeps clips elsewhere ([`crate::storage`]), one for each add-on. The method says
+    /// where it is, or `None` while the user has not set it up, and is asked again when a setting
+    /// changes. Clips go there while no window is open, so the add-on works in the background.
+    pub fn storage(
         &mut self,
-        name: &str,
-        view: impl Fn(&T) -> V + 'static,
+        title: &str,
+        place: impl Fn(&T) -> Option<Storage> + 'static,
     ) -> More<'_> {
-        self.view(named(&view), Place::Region(name.to_owned()), "", view)
+        self.works_in_background();
+        self.show(Name::Given("storage".to_owned()), Place::Storage, title, move |this, _, _| {
+            place(this).map_or(Content::Nothing, |own| Content::Storage(Box::new(own)))
+        })
     }
 
-    /// Opens a place to others; [`crate::view::region`] puts it into a view.
+    // Other add-ons.
+
+    /// Adds to a place another add-on opened: `app.region("league-of-legends/match", Self::tips)`.
+    /// The method can take what the place is about ([`crate::region`]).
+    pub fn region<M>(&mut self, name: &str, view: impl Fills<T, M>) -> More<'_> {
+        let region = name.to_owned();
+        self.show(named(&view), Place::Region(name.to_owned()), "", move |this, about, handlers| {
+            let view = view.view(this, &region, about);
+            view.map_or(Content::Nothing, |view| Content::View(view.into_node(handlers)))
+        })
+    }
+
+    /// Opens a place to others by its short name; [`crate::region::region`] puts it into a view.
     pub fn opens(&mut self, region: &str) {
-        self.says.regions.push(region.to_owned());
+        self.says.regions.extend(region::full_name(region));
     }
 
     /// Provides an interface to other add-ons ([`crate::interface`]).
@@ -580,19 +631,38 @@ impl<T: 'static> Setup<T> {
         self.heard.push((E::TOPIC, heard));
     }
 
-    /// Colours of its own for its pages; the user can pick them for the whole app too.
+    /// Colours the user can pick for the whole app, in the settings.
     ///
     /// ```ignore
     /// app.theme(Theme::dark([("frame", "#0a1420"), ("text_primary", "#f0e6d2"), ("accent", "#c8aa6e")]));
     /// ```
+    ///
+    /// Three colours are enough: the others follow them, and one that would not read is moved until
+    /// it does.
     pub fn theme(&mut self, theme: Theme) {
         self.says.theme = Some(theme);
+    }
+
+    /// Colours of its own for what is the add-on's alone: its pages, its sheets and its panels
+    /// beside the player. The rest of the app stays as it is, and the user can switch it off.
+    ///
+    /// ```ignore
+    /// app.look(Theme::dark([("frame", "#0a1420"), ("text_primary", "#f0e6d2"), ("accent", "#c8aa6e")]));
+    /// ```
+    pub fn look(&mut self, look: Theme) {
+        self.says.look = Some(look);
     }
 
     /// Goes on working while no window is open and none of its games runs. An add-on that does
     /// not say so rests then.
     pub fn works_in_background(&mut self) {
         self.says.works_in_background = true;
+    }
+
+    /// Is on until the user says otherwise, for an add-on that ships with Backspin and brings
+    /// something Backspin did before; for any other it says nothing.
+    pub fn on_at_first(&mut self) {
+        self.says.on_at_first = true;
     }
 
     /// Asks for a permission, with the reason the user reads. Asked for twice, by the add-on and a
@@ -609,12 +679,11 @@ impl<T: 'static> Setup<T> {
         self.may(Permission::Internet(host.to_owned()), reason);
     }
 
-    /// Brings a game: what `bsp-integration` knows of it.
+    /// Brings a game: what `bsp-integration` knows of it. Backspin's own games are on until the
+    /// user says otherwise.
     pub fn brings_game(&mut self, game: String) {
         self.says.games.push(game);
-        if !self.says.listens.iter().any(|own| own == topic::FED) {
-            self.says.listens.push(topic::FED.to_owned());
-        }
+        self.on_at_first();
     }
 }
 
@@ -633,7 +702,7 @@ impl<T> Added<T> {
             Name::Handler(own) => (joined(&place, &own), false),
         };
         let contribution = Contribution::new(id, place, title);
-        Self { contribution, has_own_id, drawn: None, runs: None }
+        Self { contribution, has_own_id, drawn: None, stands: None, runs: None }
     }
 }
 

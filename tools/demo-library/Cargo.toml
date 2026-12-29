@@ -1,0 +1,25 @@
+[package]
+name = "demo-library"
+description = "Fills an empty Backspin of another profile with an invented library: videos drawn by a program, matches nobody played, and every add-on switched on."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# What the contract says of a clip and of an add-on's saved values.
+backspin.workspace = true
+backspin-contract.workspace = true
+base64.workspace = true
+bsp-model.workspace = true
+bsp-store.workspace = true
+# The add-ons play their invented matches through themselves, so the library holds what they would
+# have made of real ones.
+cs2 = { path = "../../addons/cs2" }
+league-of-legends = { path = "../../addons/league-of-legends" }
+serde.workspace = true
+serde_json.workspace = true

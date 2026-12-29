@@ -23,15 +23,13 @@
 //! - `card`: where a card's clip is (its mark), what the add-ons offer for it ([`Copies`]), and
 //!   what the user asked of a card.
 //! - `select`: the multi-selection's keys (Ctrl+A, Escape) and the selection bar the head shows
-//!   while any clip is selected; a selected clip's menu and keys act on the selection (`menu`), its
-//!   Add tag through `select::tagging`.
-//! - `collections`: the user's collections: the rail at the wall's left, the picked collection's
-//!   title and rule line over the wall, the quick add (C), the drops on the rail, the delete
-//!   question, and the tiles' drag out of the window as files.
+//!   while any clip is selected; a selected clip's menu and keys act on the selection (`menu`).
+//! - `added`: what add-ons put on the page.
+//! - `drag_out`: the drag of tiles, and its way out of the window as files.
 //!
 //! Keyboard: Tab and the arrow keys move between the head's controls and the tiles, a tile being
 //! one stop. The filter's popover has its own keys (`filters::popover`). On a tile Enter plays, I
-//! opens the details, F2 renames, T adds a tag, F stars, Ctrl+C copies the file, X opens its menu
+//! opens the details, F2 renames, F stars, Ctrl+C copies the file, X opens its menu
 //! at Export's presets, Delete asks to delete, and Shift+F10 or the Menu key opens its menu; Space
 //! selects it and Shift+arrows extend the selection. On a clip of a selection of two or more the
 //! keys of its menu's entries act on every selected clip as the entries do, or rest where they rest
@@ -44,10 +42,11 @@
 //! Under the Viewer the app draws the page in a disabled `Ui`: it keeps its scroll and its state
 //! but takes no pointer, no focus and none of these keys.
 
+mod added;
 mod card;
-mod collections;
 mod details;
 mod dialog;
+mod drag_out;
 mod filters;
 mod grid;
 mod head;
@@ -63,32 +62,32 @@ mod tile;
 use std::path::{Path, PathBuf};
 
 use bsp_model::clip::preview::PreviewPiece;
-use bsp_model::clip::tags::TagIndex;
-use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{
     ExportPreset, HotkeySettings, LibrarySettings, PresetId, RecordingSettings, Template, TileSize,
 };
-use bsp_model::time::{Clock, TimeSpan, WallTime};
+use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
 use egui::{Rect, Ui};
 use ui_base::runtime::Background;
 use ui_theme::theme::tokens;
 use ui_theme::toasts::Toasts;
+use ui_view::{Pictures, Places};
 
 use crate::logic::derived::Derived;
 use crate::logic::filter::Filter;
 use crate::logic::selection::Selection;
 use crate::logic::words::Day;
 use crate::logic::{Change, Model};
-use crate::shelf::Shelf;
 use crate::thumbs::ThumbStore;
 
+pub use self::added::Choices;
 pub use self::card::{
     Answer, Confirm, Copies, DELETE_REMOTE, Live, Offer, SharedClip, Upload, Variant,
     icon_of as upload_icon,
 };
 pub use self::grid::DrawnCard;
+pub(crate) use self::grid::Hand;
 pub use self::head::HEAD_DRAG_ROOM;
 pub use self::rail::RailDrawn;
 
@@ -224,6 +223,10 @@ pub struct View<'a> {
     /// The recording settings a game runs on now: the clip menu's Re-encode; without them Re-encode
     /// is not offered.
     pub recordings: Option<menu::Recordings<'a>>,
+    /// What add-ons add to the page, and the pictures they name; a page without them is the plain
+    /// library.
+    pub places: Option<&'a Places>,
+    pub pictures: Option<&'a mut dyn Pictures>,
     /// The app carries these out after the frame, in order.
     pub actions: Vec<Action>,
 }
@@ -246,6 +249,8 @@ impl<'a> View<'a> {
             has_pointer_come: true,
             exports: &[],
             recordings: None,
+            places: None,
+            pictures: None,
             actions: Vec::new(),
         }
     }
@@ -254,6 +259,14 @@ impl<'a> View<'a> {
     #[must_use]
     pub fn with_recordings(mut self, recordings: menu::Recordings<'a>) -> Self {
         self.recordings = Some(recordings);
+        self
+    }
+
+    /// What add-ons add to the page, with the pictures they name.
+    #[must_use]
+    pub fn with_places(mut self, places: &'a Places, pictures: &'a mut dyn Pictures) -> Self {
+        self.places = Some(places);
+        self.pictures = Some(pictures);
         self
     }
 
@@ -308,9 +321,8 @@ pub(crate) struct ViewState {
     pub opened: Option<ClipId>,
     /// The user's multi-selection (`select`).
     pub selection: Selection,
-    pub collections: collections::State,
-    /// The tag add of a selection while it is open (`tagging`).
-    pub tagging: Option<select::tagging::Open>,
+    /// What add-ons put on the page.
+    pub added: added::State,
 }
 
 /// One frame of the page: what the view reads, and the changes it hands back.
@@ -320,8 +332,6 @@ pub(crate) struct Page<'p> {
     pub filter: &'p mut Filter,
     pub thumbs: &'p mut ThumbStore,
     pub state: &'p mut ViewState,
-    /// The library's tags by use: the details panel's suggestions.
-    pub tags: &'p TagIndex,
     pub clips_dir: &'p Path,
     pub today: Day,
     pub offset_minutes: i32,
@@ -329,30 +339,16 @@ pub(crate) struct Page<'p> {
     pub changes: Vec<(ClipId, Change)>,
     /// The clips of a delete of several confirmed this frame: the page reports them as one.
     pub batch: Vec<ClipId>,
-    /// The user's collections and what each shows (`crate::shelf`).
-    pub shelf: &'p mut Shelf,
-    pub clock: &'p dyn Clock,
-    /// The wall clock's now: a hand add notes it (`Collections::mark_used`).
-    pub now: WallTime,
+    /// The add-ons' places while the page itself is drawn ([`View::places`]).
+    pub places: Option<&'p Places>,
+    /// Where the user's hand is on the wall this frame.
+    pub hand: Hand,
 }
 
 impl Page<'_> {
-    /// The derived view again after the user changed the filter in this frame. The picked
-    /// collection's clips come from the collections' index (`Derived::scope`); a collection that is
-    /// gone is picked no longer.
+    /// The derived view again after the user changed the filter in this frame.
     fn derive(&mut self) {
-        let collections = self.shelf.collections();
-        let is_known = |id: &CollectionId| collections.contains(*id);
-        if !self.shelf.is_loading() && self.filter.collection.is_some_and(|id| !is_known(&id)) {
-            self.filter.collection = None;
-        }
-        let picked = self.filter.collection.filter(is_known);
-        let with_subs = picked.is_none_or(|id| self.state.collections.with_subs(id));
-        let index = &self.shelf.index;
-        let key = (index.version(), picked, with_subs);
-        let members = || picked.map(|id| index.members(id, with_subs));
-        self.derived.scope(key, members, || index.options(collections));
-        let hold = self.state.grid.hold();
+        let hold = self.state.grid.hold(self.hand);
         self.derived.update(self.model, self.filter, (self.today, self.offset_minutes), hold);
     }
 
@@ -405,63 +401,53 @@ pub(crate) fn set_details(state: &mut ViewState, is_open: bool) {
     state.details.set_open(is_open);
 }
 
-/// Whether the collections rail is open, and the collections whose switch is off.
-pub(crate) fn rail_state(state: &ViewState) -> (bool, Vec<CollectionId>) {
-    (!state.collections.is_closed, state.collections.without_subs.clone())
-}
-
-/// The rail and the switches as the app kept them.
-pub(crate) fn set_rail(state: &mut ViewState, is_open: bool, without_subs: Vec<CollectionId>) {
-    state.collections.is_closed = !is_open;
-    state.collections.without_subs = without_subs;
-}
-
-/// Draws what stands over another view: the quick add over the Viewer.
-pub(crate) fn show_over(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
-    collections::show_over(ui, page, view);
-}
-
 /// Draws the page into the rest of `ui`.
 pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let full = ui.available_rect_before_wrap();
+    page.hand = page.state.grid.hand(ui.ctx(), view.has_pointer_come);
+    added::walls::take(page);
     page.derive();
     let order = page.order();
     page.state.selection.keep_shown(&order);
     select::keys(ui, page, &order);
-    collections::keys(ui, page, view, &order);
+    added::rail::keys(ui, page);
+    added::menu::keys(ui, page);
+    added::scope::keys(ui, page);
     let panel_width = if page.state.details.is_open() { tokens::DETAILS_WIDTH } else { 0.0 };
-    let (rail, rest) = collections::split(full, &page.state.collections, panel_width);
-    let (wall, panel) = details::split(rest, page.state.details.is_open());
+    let (rail, full_rest) = added::rail::split(full, page, panel_width);
     if let Some(rail) = rail {
-        collections::show_rail(ui, rail, page, view);
+        added::rail::show(ui, rail, page, view);
+        // What was picked there stands on the wall in this frame.
+        page.derive();
     }
+    let (wall, panel) = details::split(full_rest, page.state.details.is_open());
     let mut wall = wall;
-    if page.filter.collection.is_some() {
-        let (head, below) = wall.split_top_bottom_at_y(wall.top() + collections::HEAD_HEIGHT);
-        collections::show_head(ui, head, page, view);
+    if page.state.added.scope.is_some() {
+        let (head, below) = wall.split_top_bottom_at_y(wall.top() + added::scope::HEAD_HEIGHT);
+        added::scope::head(ui, head, page);
         wall = below;
     }
     let wall = filters::chips(ui, wall, page);
     let hovered = ui_widgets::within(ui, wall, |ui| grid::show(ui, page, view));
     if let Some(panel) = panel {
-        details::show(ui, panel, page);
+        details::show(ui, panel, page, view);
     }
     // Also when no tile shows, so a preview that played lets go.
     let rested = hovered.filter(|_| view.has_pointer_come);
     hover::rest::update(ui.ctx(), &mut page.state.rest, rested, view);
     dialog::show(ui, page, view);
-    // Drawn behind another view (the Viewer), the page leaves its popovers to `show_over`.
     if ui.is_enabled() {
-        collections::hand_over(ui.ctx(), page, view);
-        collections::show_over(ui, page, view);
-        select::tagging::show(ui, page);
+        drag_out::hand_over(ui.ctx(), page, view);
+        drag_out::badge(ui);
     }
     ui.advance_cursor_after_rect(full);
 }
 
-/// Whether the rail stands closed or has no room: the head shows its button then.
+/// Whether add-ons have sections for a rail that stands closed or has no room: the head shows its
+/// button then.
 pub(crate) fn rail_is_hidden(ui: &Ui, state: &ViewState) -> bool {
     let full = ui.ctx().content_rect();
     let panel = if state.details.is_open() { tokens::DETAILS_WIDTH } else { 0.0 };
-    state.collections.is_closed || !collections::has_room(full, panel)
+    let has_room = added::rail::has_room(full, panel);
+    state.added.has_rail && (state.added.is_rail_closed || !has_room)
 }

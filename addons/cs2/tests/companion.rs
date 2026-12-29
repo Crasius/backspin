@@ -45,6 +45,7 @@ fn app() -> TestApp<Cs2> {
 fn a_match_has_its_map_its_score_and_the_users_own_numbers() {
     let mut app = app();
     post(&mut app, 0, "warmup", ("me", "CT"), [9, 9, 9], (0, 0));
+    assert!(!app.has_page("matches"), "nothing to look back at");
     post(&mut app, 1, "live", ("me", "CT"), [0, 0, 0], (0, 0));
     let first = cut(&mut app, 5);
     post(&mut app, 10, "live", ("me", "CT"), [11, 7, 2], (7, 5));
@@ -56,6 +57,7 @@ fn a_match_has_its_map_its_score_and_the_users_own_numbers() {
     // The last screen stays for a while.
     post(&mut app, 25, "gameover", ("me", "T"), [21, 13, 4], (8, 13));
 
+    assert!(app.has_page("matches"));
     let wall = app.wall(GAME);
     assert_eq!(wall.len(), 1);
     assert_eq!(wall[0].clips, [second, first]);

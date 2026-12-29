@@ -503,7 +503,7 @@ fn on_this_pc(filled: &Filled, root: &str, own: &Own) -> Result<Blob, Fault> {
     let path = address.uri.path_and_query().map_or("/", |own| own.as_str());
     let headers: Vec<(&str, &str)> =
         filled.headers.iter().map(|(name, value, _)| (name.as_str(), value.as_str())).collect();
-    let got = bsp_events::poll::get_pinned((port, root.as_bytes()), path, &headers);
+    let got = bsp_events::poll::get_pinned((port, root), path, &headers);
     let (status, body) = match got {
         Ok(body) => (200, body),
         Err(GetError::Status(status)) => (status, Vec::new()),

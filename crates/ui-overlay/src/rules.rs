@@ -145,12 +145,16 @@ impl Extent {
     };
 
     /// A layer of an add-on whose drawing takes `size` of a picture of `picture`, both as the
-    /// add-on says them; its unit is its height. The user sizes it from a quarter to four times.
+    /// add-on says them. Its unit is 100 of the drawing's points, so a drawing that becomes
+    /// larger (other keys, another line of text) keeps the size of what is in it. The user sizes
+    /// it from a quarter to four times, and never larger than the picture.
     pub fn layer(size: Vec2, picture: Vec2) -> Self {
-        let default = units(size.y / picture.y.max(1.0)).max(1);
-        let most = default.saturating_mul(4).min(PLACE_UNIT);
+        let size = size.max(Vec2::splat(1.0));
+        let default = units(100.0 / picture.y.max(1.0)).max(1);
+        let room = (picture / size).min_elem().clamp(1.0, 4.0);
+        let most = units(share(default) * room).max(default);
         let heights = ((default / 4).max(1), most);
-        Self { across: size.x / size.y.max(1.0), down: 1.0, heights, default }
+        Self { across: size.x / 100.0, down: size.y / 100.0, heights, default }
     }
 
     /// A keyboard whose caps take a box `width` and `height` quarter key units large.
@@ -372,6 +376,16 @@ mod tests {
         assert!((minimal.height() / 2.0 - keys.height() / 5.0).abs() < 0.01);
         assert!((pad.width() - 238.0).abs() < 0.1 && (pad.height() - 238.0).abs() < 0.1);
         assert!((pad.center() - pos2(1828.0, 924.8)).length() < 0.01);
+    }
+
+    #[test]
+    fn a_layer_that_draws_more_keeps_the_size_of_what_is_in_it() {
+        let whole = picture().size();
+        let (few, many) = (vec2(132.0, 88.0), vec2(440.0, 220.0));
+        let place = standing([0.0, 1.0], Extent::layer(few, whole), picture());
+        let at = |own| part_rect(place, Extent::layer(own, whole), picture()).size();
+        assert!((at(few) - few).length() < 0.2, "as large as the add-on draws it");
+        assert!((at(many) - many).length() < 0.2, "and so with other keys");
     }
 
     fn on() -> Snap {

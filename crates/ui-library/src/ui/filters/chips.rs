@@ -2,8 +2,10 @@
 //! its name, each other filter by its field and value ("Map `de_nuke`"), Favourites; each with
 //! a remove cross named "Remove filter …", and Clear all after them once there are two.
 //!
-//! The row stands only while a filter is on and wraps where the wall is narrow; the wall takes
-//! what it leaves. While the first scan runs the game's name is not known yet, so its chip is a
+//! What add-ons add over the wall stands at the row's right end (`crate::ui::added::tools`).
+//!
+//! The row stands only while a filter is on or an add-on adds something, and wraps where the wall
+//! is narrow; the wall takes what it leaves. While the first scan runs the game's name is not known yet, so its chip is a
 //! placeholder, not the game's id.
 
 use bsp_i18n::t;
@@ -18,6 +20,7 @@ use ui_widgets::{focus, glyph};
 
 use crate::logic::derived::Chip;
 use crate::logic::filter::Field;
+use crate::ui::added::tools;
 use crate::ui::{PAGE_PADDING, Page};
 
 /// Above the row, and between its chips and its lines.
@@ -35,23 +38,28 @@ const CROSS: f32 = 14.0;
 /// (our own numbers).
 const PREFIX_GAP: f32 = 5.0;
 const VALUE_MAX: f32 = 240.0;
+/// Between the chips and what add-ons put at the row's end.
+const TOOLS_GAP: f32 = tokens::SPACE_L;
 /// Beside the words of Clear all, and the game chip's placeholder while the library loads.
 const CLEAR_PAD: f32 = tokens::SPACE_S;
 const LOADING_WIDTH: f32 = 132.0;
 
 /// Draws the chips at the top of `wall`; the part of `wall` under them.
 pub(in crate::ui) fn show(ui: &mut Ui, wall: Rect, page: &mut Page<'_>) -> Rect {
-    if page.derived.chips().is_empty() {
+    let tools = tools::of(page);
+    if page.derived.chips().is_empty() && tools.is_none() {
         return wall;
     }
     let band = Rect::from_min_max(
         pos2(wall.left() + PAGE_PADDING, wall.top() + TOP),
         pos2(wall.right() - PAGE_PADDING, wall.bottom()),
     );
+    let beside = tools.as_ref().map_or(0.0, |tools| tools.width(ui) + TOOLS_GAP);
     let is_loading = !page.model.is_scanned();
     let mut dropped = None;
     let mut cleared = false;
-    let used = ui_widgets::within(ui, band, |ui| {
+    let chips_band = band.with_max_x((band.right() - beside).max(band.left()));
+    let used = ui_widgets::within(ui, chips_band, |ui| {
         ui.spacing_mut().item_spacing = vec2(GAP, GAP);
         let chips = page.derived.chips();
         let row = ui.horizontal_wrapped(|ui| {
@@ -69,6 +77,13 @@ pub(in crate::ui) fn show(ui: &mut Ui, wall: Rect, page: &mut Page<'_>) -> Rect 
         });
         row.response.rect
     });
+    let used = if let Some(tools) = tools {
+        let row = Rect::from_min_size(band.min, vec2(band.width(), HEIGHT));
+        tools::show(ui, row, page, &tools);
+        used.union(row)
+    } else {
+        used
+    };
     if cleared {
         page.filter.clear();
     } else if let Some(field) = dropped {

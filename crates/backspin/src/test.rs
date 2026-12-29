@@ -42,6 +42,7 @@ use backspin_contract::package::{Permission, Setup};
 use backspin_contract::place::{
     Card, Content, Contribution, Group, Mark, Place, Subject, WallFilter,
 };
+use backspin_contract::storage::{SignIn, Storage, StorageState};
 use backspin_contract::view::{self, Kind, Node, On, PickRow, Spot, Value};
 use backspin_contract::{Blob, decode, encode};
 use serde::Serialize;
@@ -97,6 +98,8 @@ struct Library {
     inputs: RefCell<BTreeMap<ClipId, (input::About, Input)>>,
     /// By folder and path.
     files: RefCell<BTreeMap<(String, String), Vec<u8>>>,
+    /// How its storage does.
+    storage: RefCell<Option<Box<StorageState>>>,
     /// What `setup` asks for.
     may: RefCell<Vec<Permission>>,
 }
@@ -112,7 +115,7 @@ impl Library {
         if let Some(lacks) = question.needs().filter(|own| !self.may.borrow().contains(own)) {
             let asks = format!("needs `app.may(Permission::{lacks:?}, \"..\")` in `setup`");
             run::warn_once(&backspin_contract::name_of(&question), &asks);
-            return run::nothing(&question);
+            return question.unanswered();
         }
         match question {
             Question::Now => Answer::Now(self.world.now.get()),
@@ -130,6 +133,7 @@ impl Library {
             Question::HasSecret(name) => Answer::HasSecret(self.secrets.borrow().contains(&name)),
             Question::Running => Answer::Running(self.world.running.borrow().clone()),
             Question::Words => Answer::Words(None),
+            Question::Storage => Answer::Storage(self.storage.borrow().clone()),
             Question::AboutInput(clip) => {
                 let inputs = self.inputs.borrow();
                 Answer::AboutInput(inputs.get(&clip).map(|(about, _)| Box::new(about.clone())))
@@ -620,6 +624,20 @@ impl<T: Addon> TestApp<T> {
         self.says_no = true;
     }
 
+    /// How the add-on's storage does, as [`crate::storage::state`] says it.
+    pub fn storage_does(&mut self, state: StorageState) {
+        *self.library.storage.borrow_mut() = Some(Box::new(state));
+        self.tell(ToAddon::Changed(Changed::Storage));
+    }
+
+    /// Where the add-on's clips go; `None` while it is not set up.
+    pub fn storage(&mut self) -> Option<Storage> {
+        match self.look(&Place::Storage, Subject::None) {
+            Content::Storage(own) => Some(*own),
+            _ => None,
+        }
+    }
+
     // What happens.
 
     pub fn event(&mut self, event: &impl Event) {
@@ -829,10 +847,35 @@ impl<T: Addon> TestApp<T> {
         self.place(&Place::PlayerPanel, Subject::Clip(clip))
     }
 
+    /// Whether the page is in the navigation now ([`crate::setup::AddedPage::when`]).
+    pub fn has_page(&mut self, id: &str) -> bool {
+        let view = self.show(&Place::Page, Some(id), Subject::Whether);
+        !matches!(self.shown.get(&view), Some((_, Content::Nothing)))
+    }
+
     /// Any other place that shows a view.
     pub fn place(&mut self, place: &Place, subject: Subject) -> Shown<'_, T> {
         let view = self.show(place, None, subject);
         Shown { app: self, view }
+    }
+
+    /// What this add-on puts into the places that `view` of another one opens; `None` where it
+    /// draws nothing.
+    ///
+    /// ```ignore
+    /// let page = league.page("matches").tree().clone();
+    /// assert!(tips.fills(&page).unwrap().sees("Buy boots"));
+    /// ```
+    pub fn fills(&mut self, view: &Node) -> Option<Shown<'_, T>> {
+        let setup = self.setup();
+        let filled = regions(view).into_iter().find(|(name, _)| {
+            setup.contributions.iter().any(|own| own.place == Place::Region((*name).clone()))
+        });
+        let (name, about) = filled?;
+        let (place, about) = (Place::Region(name.clone()), Subject::Own(about.clone()));
+        let view = self.show(&place, None, about);
+        let draws = matches!(self.shown.get(&view), Some((_, Content::View(_))));
+        draws.then_some(Shown { app: self, view })
     }
 
     /// The sheet that is open.
@@ -1044,7 +1087,7 @@ impl<T: Addon> TestApp<T> {
                 self.asleep.push((self.library.world.now.get() + *span, ticket));
                 return self.open.push((ticket, op));
             }
-            Op::Confirm { .. } | Op::SetSecret { value: None, .. } if self.says_no => {
+            Op::Confirm { .. } | Op::SignIn(_) | Op::SetSecret { value: None, .. } if self.says_no => {
                 let text = "The user said no".to_owned();
                 Err(Fault { kind: FaultKind::Declined, text })
             }
@@ -1146,7 +1189,14 @@ impl<T: Addon> TestApp<T> {
                 library.settings.borrow_mut().insert(game.clone(), value.clone());
                 next.push_back(ToAddon::Changed(Changed::Settings));
             }
-            Op::SetSecret { name, .. } => library.secrets.borrow_mut().push(name.clone()),
+            Op::SetSecret { name, .. } | Op::SignIn(SignIn { secret: name, .. }) => {
+                library.secrets.borrow_mut().push(name.clone());
+                next.push_back(ToAddon::Changed(Changed::Settings));
+            }
+            Op::SignOut { secret } => {
+                library.secrets.borrow_mut().retain(|own| own != secret);
+                next.push_back(ToAddon::Changed(Changed::Settings));
+            }
             Op::Clips(op) => {
                 match op {
                     ClipOp::Tag { clips, add, remove } => library.change(clips, |clip| {
@@ -1405,6 +1455,15 @@ fn rows(node: &Node) -> Vec<&PickRow> {
         _ => &[],
     };
     own.iter().chain(node.children.iter().flat_map(rows)).collect()
+}
+
+/// The places a view opens to others, with what each is about.
+fn regions(node: &Node) -> Vec<(&String, &Blob)> {
+    let own = match &node.kind {
+        Kind::Region { name, subject } => Some((name, subject)),
+        _ => None,
+    };
+    own.into_iter().chain(node.children.iter().flat_map(regions)).collect()
 }
 
 /// An empty value takes the old one away, as everywhere in the contract.

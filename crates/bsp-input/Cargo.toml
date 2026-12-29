@@ -15,6 +15,8 @@ workspace = true
 test-support = []
 
 [dependencies]
+# The types add-ons get a clip's input in (`shared`).
+backspin-contract.workspace = true
 bsp-i18n.workspace = true
 bsp-model.workspace = true
 thiserror.workspace = true

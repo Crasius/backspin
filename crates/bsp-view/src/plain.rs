@@ -59,6 +59,9 @@ fn still(look: &Look) -> Box<Look> {
         is_selected: look.is_selected,
         // What stands for a picture that is missing is made of it.
         hint: look.hint.clone(),
+        paint: look.paint.clone(),
+        room: look.room.clone(),
+        when: look.when.clone(),
         ..Look::default()
     })
 }

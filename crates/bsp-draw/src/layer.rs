@@ -23,7 +23,7 @@ use backspin_contract::drawing::{Color, Drawing};
 use backspin_contract::view::Picture;
 
 use crate::canvas;
-use crate::mesh::{Between, Mesh, Word, walk};
+use crate::mesh::{Between, Mesh, Scales, Word, walk};
 use crate::painter::Drawer;
 use crate::raster::glyph::Label;
 use crate::raster::{Canvas, GlyphCache};
@@ -179,7 +179,8 @@ impl Painter {
                         .drawer
                         .get_or_insert_with(|| Drawer::new(canvas::Canvas::empty(), &NoPictures));
                     if drawer.canvas.restart(placed.canvas).is_some() {
-                        drawer.other((shape, cut), shapes::Place { at: offset, scale });
+                        let place = shapes::Place { at: offset, scales: Scales::from(scale) };
+                        drawer.other((shape, cut), place, canvas::dark::TEXT);
                         self.canvas.lay(drawer.canvas.premultiplied());
                     }
                 }
@@ -232,7 +233,7 @@ impl Painter {
 
 /// A colour of a drawing in an export: the app's dark ones, unless the app settled it before.
 fn color(color: Color) -> [u8; 4] {
-    shapes::ink(color)
+    shapes::ink(color, canvas::dark::TEXT)
 }
 
 /// The most a drawing is followed past its room: all of the frame, wherever it stands.

@@ -18,6 +18,7 @@ mod canvas;
 pub mod layer;
 pub mod mesh;
 mod painter;
+mod pieces;
 pub mod raster;
 pub mod reel;
 mod shapes;
@@ -63,7 +64,11 @@ pub fn draw(view: &Node, size: [u32; 2], pictures: &dyn Pictures) -> Option<Imag
     let drawer = Drawer::new(canvas, pictures);
     let Some(plain) = bsp_view::plain(view) else { return Some(drawer.finish()) };
     let mut view = View::new(drawer, 0);
-    let page = view.stage.seen(&());
-    view.draw(&mut (), &plain, Id::of("page"), page);
+    let (page, id) = (view.stage.seen(&()), Id::of("page"));
+    // A frame as the app has them, only that no hand is there and none follows.
+    view.begin(&(), &plain, id, page.width());
+    view.hear(&());
+    view.draw(&mut (), &plain, id, page);
+    view.finish(&mut ());
     Some(view.stage.finish())
 }

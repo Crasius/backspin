@@ -1,16 +1,20 @@
 //! The picture while it is painted: shapes, icons and pictures in points onto pixels.
+//!
+//! What is drawn in a group ([`Canvas::group`]) is turned, sized and faded on its way to the pixels:
+//! nothing is drawn first and turned later, so its edges stay as sharp as those around it.
 
 use std::collections::HashMap;
 
-use backspin_contract::view::Tone;
+use backspin_contract::view::{Fit, Tone};
+use bsp_view::Group;
 use resvg::tiny_skia::{
     Color, FillRule, FilterQuality, IntSize, LineCap, LineJoin, Mask, Paint, Path, PathBuilder,
-    Pattern, Pixmap, Rect as SkRect, Shader, SpreadMode, Stroke, Transform,
+    Pattern, Pixmap, Point as SkPoint, Rect as SkRect, Shader, SpreadMode, Stroke, Transform,
 };
 use resvg::usvg;
 
 use crate::Image;
-use crate::mesh::Mesh;
+use crate::mesh::{Mesh, Pictured};
 use crate::raster;
 
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
@@ -48,6 +52,14 @@ pub(crate) mod dark {
     pub(crate) const GOOD: Ink = hex(0x3F_B9_50);
     pub(crate) const WARNING: Ink = hex(0xE0_A4_3A);
     pub(crate) const BAD: Ink = hex(0xFF_6B_70);
+    pub(crate) const EDGE: Ink = hex(0x3A_3A_40);
+    /// A button at rest: `Palette::control`, where [`CONTROL`] is the ink of what is on one.
+    pub(crate) const BUTTON: Ink = hex(0x1F_1F_23);
+    pub(crate) const HOVER: Ink = [255, 255, 255, 10];
+    pub(crate) const PRESSED: Ink = [255, 255, 255, 18];
+    pub(crate) const ON_ACCENT: Ink = hex(0xFF_FF_FF);
+    pub(crate) const SCRIM: Ink = [0, 0, 0, 140];
+    pub(crate) const SHADOW: Ink = [0, 0, 0, 140];
 }
 
 pub(crate) const fn tone(tone: Tone) -> Option<Ink> {
@@ -88,6 +100,30 @@ impl Rect {
     }
 }
 
+/// How round the corners of a rectangle are, from the left top one on the way a clock runs.
+#[derive(Clone, Copy)]
+pub(crate) struct Corners([f32; 4]);
+
+impl From<f32> for Corners {
+    fn from(own: f32) -> Self {
+        Self([own; 4])
+    }
+}
+
+impl From<[f32; 4]> for Corners {
+    fn from(own: [f32; 4]) -> Self {
+        Self(own)
+    }
+}
+
+/// What a group does to all that is drawn in it, with the groups around it.
+#[derive(Clone, Copy)]
+pub(crate) struct Grouped {
+    way: Transform,
+    scale: f32,
+    strength: f32,
+}
+
 /// The picture (module doc). A shape with a number that is none, or without an area, is left out.
 pub(crate) struct Canvas {
     pixels: Pixmap,
@@ -96,6 +132,7 @@ pub(crate) struct Canvas {
     icons: HashMap<String, usvg::Tree>,
     /// What shows of the shapes that follow; all of them without one.
     window: Option<Mask>,
+    group: Option<Grouped>,
 }
 
 fn paint(ink: Ink) -> Paint<'static> {
@@ -105,23 +142,25 @@ fn paint(ink: Ink) -> Paint<'static> {
 }
 
 /// The outline of `rect` with corners of `round` points.
-fn rounded(rect: Rect, round: f32) -> Option<Path> {
+fn rounded(rect: Rect, Corners(round): Corners) -> Option<Path> {
     let ([left, top], [width, height]) = (rect.at, rect.size);
-    let round = round.clamp(0.0, width.min(height) / 2.0);
-    if round <= 0.0 {
+    let round = round.map(|own| own.min(width.min(height) / 2.0).max(0.0));
+    if round.iter().all(|own| *own <= 0.0) {
         return SkRect::from_xywh(left, top, width, height).map(PathBuilder::from_rect);
     }
-    let (right, bottom, handle) = (left + width, top + height, round * (1.0 - QUARTER));
+    let (right, bottom) = (left + width, top + height);
+    let [one, two, three, four] = round;
+    let [first, second, third, fourth] = round.map(|own| own * (1.0 - QUARTER));
     let mut path = PathBuilder::new();
-    path.move_to(left + round, top);
-    path.line_to(right - round, top);
-    path.cubic_to(right - handle, top, right, top + handle, right, top + round);
-    path.line_to(right, bottom - round);
-    path.cubic_to(right, bottom - handle, right - handle, bottom, right - round, bottom);
-    path.line_to(left + round, bottom);
-    path.cubic_to(left + handle, bottom, left, bottom - handle, left, bottom - round);
-    path.line_to(left, top + round);
-    path.cubic_to(left, top + handle, left + handle, top, left + round, top);
+    path.move_to(left + one, top);
+    path.line_to(right - two, top);
+    path.cubic_to(right - second, top, right, top + second, right, top + two);
+    path.line_to(right, bottom - three);
+    path.cubic_to(right, bottom - third, right - third, bottom, right - three, bottom);
+    path.line_to(left + four, bottom);
+    path.cubic_to(left + fourth, bottom, left, bottom - fourth, left, bottom - four);
+    path.line_to(left, top + one);
+    path.cubic_to(left, top + first, left + first, top, left + one, top);
     path.close();
     path.finish()
 }
@@ -132,7 +171,7 @@ impl Canvas {
         let mut pixels = Pixmap::new(size[0], size[1])?;
         let [red, green, blue, alpha] = dark::GROUND;
         pixels.fill(Color::from_rgba8(red, green, blue, alpha));
-        Some(Self { pixels, scale, icons: HashMap::new(), window: None })
+        Some(Self { pixels, scale, icons: HashMap::new(), window: None, group: None })
     }
 
     /// The finished picture. Nothing of it is clear, so its colours are as they are.
@@ -144,7 +183,7 @@ impl Canvas {
     /// Nothing, until a [`Canvas::restart`]; its points are pixels.
     pub(crate) fn empty() -> Self {
         let pixels = Pixmap::new(1, 1).expect("a picture of one pixel");
-        Self { pixels, scale: 1.0, icons: HashMap::new(), window: None }
+        Self { pixels, scale: 1.0, icons: HashMap::new(), window: None, group: None }
     }
 
     /// Starts a clear picture of `size` pixels, with the icons read before.
@@ -162,7 +201,7 @@ impl Canvas {
     pub(crate) fn window(&mut self, rect: Rect) -> Option<Mask> {
         let to_pixels = self.to_pixels();
         let mut window = Mask::new(self.pixels.width(), self.pixels.height())?;
-        if let Some(path) = rounded(rect, 0.0) {
+        if let Some(path) = rounded(rect, 0.0.into()) {
             window.fill_path(&path, FillRule::Winding, true, to_pixels);
             if let Some(outer) = &self.window {
                 window = outer.clone();
@@ -178,19 +217,58 @@ impl Canvas {
     }
 
     fn to_pixels(&self) -> Transform {
-        Transform::from_scale(self.scale, self.scale)
+        let own = Transform::from_scale(self.scale, self.scale);
+        self.group.map_or(own, |group| own.pre_concat(group.way))
+    }
+
+    /// From here on all is drawn as `group` has it, but for its cut; gives back what was before.
+    pub(crate) fn group(&mut self, own: &Group) -> Option<Grouped> {
+        let ([x, y], [right, down]) = ([own.around.x, own.around.y], own.shift);
+        let outer =
+            self.group.unwrap_or(Grouped { way: Transform::identity(), scale: 1.0, strength: 1.0 });
+        let still = Group { opacity: 1.0, cut: None, ..*own };
+        let way = if still.is_none() {
+            outer.way
+        } else {
+            let to = Transform::from_translate(x + right, y + down);
+            let turned =
+                to.pre_concat(Transform::from_rotate(own.turn)).pre_scale(own.scale, own.scale);
+            outer.way.pre_concat(turned.pre_translate(-x, -y))
+        };
+        let (scale, strength) = (outer.scale * own.scale, outer.strength * own.opacity);
+        self.group.replace(Grouped { way, scale, strength })
+    }
+
+    /// Ends a [`Canvas::group`] with what it gave.
+    pub(crate) fn group_ends(&mut self, before: Option<Grouped>) {
+        self.group = before;
+    }
+
+    /// How strong all is that is drawn now.
+    fn strength(&self) -> f32 {
+        self.group.map_or(1.0, |own| own.strength)
+    }
+
+    fn seen(&self, ink: Ink) -> Ink {
+        if self.strength() < 1.0 { faded(ink, self.strength()) } else { ink }
+    }
+
+    /// Whether what is drawn now is turned, sized or moved.
+    fn is_turned(&self) -> bool {
+        self.group.is_some_and(|own| !own.way.is_identity())
     }
 
     pub(crate) fn fill(&mut self, path: Option<&Path>, ink: Ink) {
         if let Some(path) = path {
+            let ink = self.seen(ink);
             let to_pixels = self.to_pixels();
             let window = self.window.as_ref();
             self.pixels.fill_path(path, &paint(ink), FillRule::Winding, to_pixels, window);
         }
     }
 
-    pub(crate) fn rect(&mut self, rect: Rect, round: f32, ink: Ink) {
-        self.fill(rounded(rect, round).as_ref(), ink);
+    pub(crate) fn rect(&mut self, rect: Rect, round: impl Into<Corners>, ink: Ink) {
+        self.fill(rounded(rect, round.into()).as_ref(), ink);
     }
 
     pub(crate) fn stroke(
@@ -200,13 +278,15 @@ impl Canvas {
         ink: Ink,
     ) {
         let Some(path) = path else { return };
+        let ink = self.seen(ink);
         let stroke = Stroke { width, line_cap, line_join: LineJoin::Round, ..Stroke::default() };
         let to_pixels = self.to_pixels();
         self.pixels.stroke_path(path, &paint(ink), &stroke, to_pixels, self.window.as_ref());
     }
 
-    pub(crate) const fn scale(&self) -> f32 {
-        self.scale
+    /// The pixels of a point, as large as it is drawn now.
+    pub(crate) fn per_point(&self) -> f32 {
+        self.group.map_or(self.scale, |own| self.scale * own.scale)
     }
 
     /// Its sides in points.
@@ -215,9 +295,29 @@ impl Canvas {
         [self.pixels.width(), self.pixels.height()].map(|side| side as f32 / self.scale)
     }
 
-    /// `mesh`, in pixels, with its origin at the point `at`.
+    /// `mesh`, in pixels as large as [`Self::per_point`] says, with its origin at the point `at`.
     pub(crate) fn mesh(&mut self, mesh: &Mesh, at: [f32; 2]) {
-        let at = at.map(|at| at * self.scale);
+        if self.group.is_none() {
+            return self.triangles(mesh, at.map(|at| at * self.scale));
+        }
+        self.triangles(&self.grouped(mesh, at), [0.0; 2]);
+    }
+
+    /// The same where the group has it, from the corner of the picture on.
+    fn grouped(&self, mesh: &Mesh, at: [f32; 2]) -> Mesh {
+        let (mut own, way) = (mesh.clone(), self.to_pixels());
+        let (per_point, strength) = (self.per_point().max(f32::EPSILON), self.strength());
+        for vertex in &mut own.vertices {
+            let [x, y] = vertex.pos;
+            let mut place = SkPoint::from_xy(x / per_point + at[0], y / per_point + at[1]);
+            way.map_point(&mut place);
+            (vertex.pos, vertex.colour) = ([place.x, place.y], faded(vertex.colour, strength));
+        }
+        own
+    }
+
+    /// The room `mesh` takes on the picture, in whole pixels: its corner and its size.
+    fn room(&self, mesh: &Mesh, at: [f32; 2]) -> Option<([f32; 2], [u32; 2])> {
         let mut low = [f32::INFINITY; 2];
         let mut high = [0.0_f32; 2];
         for vertex in &mesh.vertices {
@@ -230,7 +330,13 @@ impl Canvas {
         let sides = [self.pixels.width() as f32, self.pixels.height() as f32];
         let low = low.map(|at| at.max(0.0).floor());
         let size = [0, 1].map(|axis| whole(high[axis].min(sides[axis]).ceil() - low[axis]));
-        let [Some(width), Some(height)] = size else { return };
+        let [Some(width), Some(height)] = size else { return None };
+        Some((low, [width, height]))
+    }
+
+    /// `mesh` with its origin at the pixel `at`.
+    fn triangles(&mut self, mesh: &Mesh, at: [f32; 2]) {
+        let Some((low, [width, height])) = self.room(mesh, at) else { return };
         let mut drawn = raster::Canvas::new(width, height);
         drawn.draw(mesh, [at[0] - low[0], at[1] - low[1]]);
         let size = IntSize::from_wh(width, height);
@@ -241,9 +347,67 @@ impl Canvas {
         self.pixels.draw_pixmap(0, 0, drawn.as_ref(), &plain, place, self.window.as_ref());
     }
 
+    /// A ground that is a picture: `image` as `own` has it, cut to its form.
+    pub(crate) fn pictured(&mut self, own: &Pictured<'_>, image: &Image) {
+        let form = self.group.map(|_| self.grouped(&own.mesh, [0.0; 2]));
+        let form = form.as_ref().unwrap_or(&own.mesh);
+        let Some((low, size)) = self.room(form, [0.0; 2]) else { return };
+        let Some(mut drawn) = self.sampled(own, image, (low, size)) else { return };
+        let mut cover = raster::Canvas::new(size[0], size[1]);
+        cover.draw(form, low.map(|own| -own));
+        let covers = cover.pixels().as_chunks::<4>().0;
+        for (pixel, [.., cover]) in drawn.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(covers) {
+            let part = |own| (u32::from(own) * u32::from(*cover) + 127) / 255;
+            *pixel = pixel.map(|own| u8::try_from(part(own)).unwrap_or(u8::MAX));
+        }
+        let place = Transform::from_translate(low[0], low[1]);
+        let plain = resvg::tiny_skia::PixmapPaint::default();
+        self.pixels.draw_pixmap(0, 0, drawn.as_ref(), &plain, place, self.window.as_ref());
+    }
+
+    /// The part of `image` that lies on `size` pixels of the picture from `low` on.
+    fn sampled(
+        &self,
+        own: &Pictured<'_>,
+        image: &Image,
+        (low, size): ([f32; 2], [u32; 2]),
+    ) -> Option<Pixmap> {
+        #[expect(clippy::cast_precision_loss, reason = "a picture's sides")]
+        let sides = |sides: [u32; 2]| sides.map(|side| side as f32);
+        let [from, to] = own.shares(sides([image.width, image.height]));
+        // All of the picture, in pixels of the form.
+        let corner = [own.around.min.x, own.around.min.y];
+        let room = [own.around.width(), own.around.height()];
+        let whole = [0, 1].map(|axis| room[axis] / (to[axis] - from[axis]));
+        let at = [0, 1].map(|axis| corner[axis] - from[axis] * whole[axis]);
+        let source = shrunk(image, whole)?;
+        let small = sides([source.width(), source.height()]);
+        let mut place = Transform::from_translate(at[0], at[1])
+            .pre_scale(whole[0] / small[0], whole[1] / small[1]);
+        if self.group.is_some() {
+            let point = 1.0 / self.per_point().max(f32::EPSILON);
+            place = place.post_scale(point, point).post_concat(self.to_pixels());
+        }
+        let place = place.post_translate(-low[0], -low[1]);
+        let mut drawn = Pixmap::new(size[0], size[1])?;
+        // One that is there whole leaves the rest free: then only it is filled.
+        let is_whole = own.fit == Fit::Whole;
+        let (room, on, of) = if is_whole {
+            (small, place, Transform::identity())
+        } else {
+            (sides(size), Transform::identity(), place)
+        };
+        let quality = FilterQuality::Bicubic;
+        let shader = Pattern::new(source.as_ref(), SpreadMode::Pad, quality, 1.0, of);
+        let paint = Paint { shader, anti_alias: true, ..Paint::default() };
+        drawn.fill_rect(SkRect::from_xywh(0.0, 0.0, room[0], room[1])?, &paint, on, None);
+        Some(drawn)
+    }
+
     /// The line around `rect`, inside it.
-    pub(crate) fn edge(&mut self, rect: Rect, round: f32, (width, ink): (f32, Ink)) {
-        let inside = rounded(rect.shrunk(width / 2.0), round - width / 2.0);
+    pub(crate) fn edge(&mut self, rect: Rect, round: impl Into<Corners>, (width, ink): (f32, Ink)) {
+        let Corners(round) = round.into();
+        let inside = rounded(rect.shrunk(width / 2.0), round.map(|own| own - width / 2.0).into());
         self.stroke(inside.as_ref(), (width, LineCap::Butt), ink);
     }
 
@@ -259,28 +423,43 @@ impl Canvas {
                 }
             }
         }
-        let side = rect.size[0].min(rect.size[1]) * self.scale;
-        let Some(mut drawn) = whole(side).and_then(|side| Pixmap::new(side, side)) else { return };
+        let side = rect.size[0].min(rect.size[1]) * self.per_point();
+        // A turned one has room for its corners, and stands between two pixels.
+        let corner = rect.centre().map(|own| own - rect.size[0].min(rect.size[1]) / 2.0);
+        let (room, grid, place) = if self.is_turned() {
+            let room = (side * std::f32::consts::SQRT_2).ceil() + 2.0;
+            let mut centre = SkPoint::from_xy(rect.centre()[0], rect.centre()[1]);
+            let way = self.to_pixels();
+            way.map_point(&mut centre);
+            let place = [centre.x, centre.y].map(|own| (own - room / 2.0).floor());
+            let points = rect.size[0].min(rect.size[1]) / GRID;
+            let grid = way.post_translate(-place[0], -place[1]);
+            let grid = grid.pre_translate(corner[0], corner[1]).pre_scale(points, points);
+            (room, grid, place)
+        } else {
+            let place = rect.centre().map(|at| (at * self.scale - side / 2.0).round());
+            (side, Transform::from_scale(side / GRID, side / GRID), place)
+        };
+        let Some(mut drawn) = whole(room).and_then(|side| Pixmap::new(side, side)) else { return };
         let Some(tree) = self.icons.get(name) else { return };
-        let grid = Transform::from_scale(side / GRID, side / GRID);
         resvg::render(tree, grid, &mut drawn.as_mut());
         // The drawing is white: its coverage takes the colour.
-        let [red, green, blue, alpha] = ink.map(u32::from);
+        let [red, green, blue, alpha] = self.seen(ink).map(u32::from);
         for pixel in drawn.data_mut().as_chunks_mut::<4>().0 {
             let cover = u32::from(pixel[3]) * alpha / 255;
             let over = |value: u32| u8::try_from(value * cover / 255).unwrap_or(u8::MAX);
             *pixel = [over(red), over(green), over(blue), over(255)];
         }
-        let centre = rect.centre().map(|at| (at * self.scale - side / 2.0).round());
-        let place = Transform::from_translate(centre[0], centre[1]);
+        let place = Transform::from_translate(place[0], place[1]);
         let plain = resvg::tiny_skia::PixmapPaint::default();
         self.pixels.draw_pixmap(0, 0, drawn.as_ref(), &plain, place, self.window.as_ref());
     }
 
     /// `image` over all of `rect`, what does not fit cut at both sides alike.
-    pub(crate) fn picture(&mut self, image: &Image, rect: Rect, round: f32) {
+    pub(crate) fn picture(&mut self, image: &Image, rect: Rect, round: impl Into<Corners>) {
         let room = rect.size.map(|side| side * self.scale);
-        let Some(source) = shrunk(image, room) else { return };
+        let seen = rect.size.map(|side| side * self.per_point());
+        let Some(source) = shrunk(image, seen) else { return };
         #[expect(clippy::cast_precision_loss, reason = "a picture's sides")]
         let own = [source.width() as f32, source.height() as f32];
         let scale = (room[0] / own[0]).max(room[1] / own[1]);
@@ -293,11 +472,11 @@ impl Canvas {
             source.as_ref(),
             SpreadMode::Pad,
             FilterQuality::Bicubic,
-            1.0,
+            self.strength(),
             place.post_concat(to_points),
         );
         let paint = Paint { shader, anti_alias: true, ..Paint::default() };
-        if let Some(path) = rounded(rect, round) {
+        if let Some(path) = rounded(rect, round.into()) {
             let to_pixels = self.to_pixels();
             let window = self.window.as_ref();
             self.pixels.fill_path(&path, &paint, FillRule::Winding, to_pixels, window);

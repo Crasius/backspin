@@ -54,6 +54,39 @@ fn owns(a: [f32; 2], b: [f32; 2]) -> bool {
     (dy == 0.0 && dx > 0.0) || dy < 0.0
 }
 
+/// The pixels of row `y` a triangle can have among `columns`: a little more than it has, for whether
+/// one is in it the edge functions say. A long thin one has few in its box.
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "pixel coordinates of a canvas"
+)]
+fn within(corners: [[f32; 2]; 3], y: u32, columns: Range<u32>) -> Range<u32> {
+    let (y, [a, b, c]) = (y as f32 + 0.5, corners);
+    let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
+    for (from, to) in [(a, b), (b, c), (c, a)] {
+        let (from, to) = if from[1] <= to[1] { (from, to) } else { (to, from) };
+        if y < from[1] - 0.01 || y > to[1] + 0.01 {
+            continue;
+        }
+        let (across, down) = (to[0] - from[0], to[1] - from[1]);
+        if down < 0.01 {
+            (low, high) = (low.min(from[0]).min(to[0]), high.max(from[0]).max(to[0]));
+            continue;
+        }
+        let at = from[0] + across * ((y - from[1]) / down).clamp(0.0, 1.0);
+        // The flatter an edge the further beside it rounding finds a pixel.
+        let off = (across / down).abs() * 1e-3;
+        (low, high) = (low.min(at - off), high.max(at + off));
+    }
+    if low > high {
+        return 0..0;
+    }
+    let start = ((low - 1.0).max(0.0) as u32).max(columns.start);
+    start..((high + 2.0).max(0.0) as u32).min(columns.end).max(start)
+}
+
 impl Canvas {
     /// A clear canvas of `width` by `height` pixels.
     pub fn new(width: u32, height: u32) -> Self {
@@ -177,7 +210,7 @@ impl Canvas {
         let (columns, rows) = (bound(0, self.width), bound(1, self.height));
         let sides = [(b, c), (c, a), (a, b)];
         for y in rows {
-            for x in columns.clone() {
+            for x in within([a.pos, b.pos, c.pos], y, columns.clone()) {
                 #[expect(
                     clippy::cast_precision_loss,
                     reason = "pixel coordinates of a small canvas"

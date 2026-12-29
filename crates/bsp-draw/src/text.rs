@@ -38,24 +38,36 @@ const SHAPED: usize = 512;
 /// Figures of one width, as the app shows all of them: a score's columns stand below each other.
 const FIGURES: harfrust::Tag = harfrust::Tag::new(b"tnum");
 
+/// How far letters lean over that are slanted, in shares of their height: as egui slants them.
+const LEANS: f32 = 0.25;
+
 /// How a text is set: its size and its line's height in points, and its weight.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Set {
     pub size: f32,
     pub line: f32,
     pub weight: u16,
+    /// Between two letters, in shares of the size.
+    pub spacing: f32,
+    pub is_slanted: bool,
+}
+
+impl Set {
+    /// Plain letters, of no size yet.
+    pub(crate) const PLAIN: Self =
+        Self { size: 0.0, line: 0.0, weight: 400, spacing: 0.0, is_slanted: false };
 }
 
 /// One letter of a shaped text, in shares of the size.
 #[derive(Clone, Copy, Debug)]
-struct Glyph {
+pub(crate) struct Glyph {
     face: usize,
     id: u32,
     /// Where it stands beside its pen.
     offset: [f32; 2],
-    advance: f32,
+    pub(crate) advance: f32,
     /// The byte of the text it stands for.
-    byte: usize,
+    pub(crate) byte: usize,
 }
 
 struct Face {
@@ -174,6 +186,16 @@ impl Words {
         None
     }
 
+    /// `text` as letters in one line, with the room `set` leaves between them.
+    pub(crate) fn spaced(&mut self, text: &str, set: Set) -> Rc<Vec<Glyph>> {
+        let shaped = self.shape(text, set.weight);
+        if set.spacing == 0.0 {
+            return shaped;
+        }
+        let further = |own: &Glyph| Glyph { advance: own.advance + set.spacing, ..*own };
+        Rc::new(shaped.iter().map(further).collect())
+    }
+
     /// `text` as letters in one line, whatever breaks it holds.
     fn shape(&mut self, text: &str, weight: u16) -> Rc<Vec<Glyph>> {
         let key = (text.to_owned(), weight, self.first.0);
@@ -215,7 +237,7 @@ impl Words {
         let room = room / set.size.max(1.0);
         let mut lines = Vec::new();
         for paragraph in text.lines() {
-            let glyphs = self.shape(paragraph, set.weight);
+            let glyphs = self.spaced(paragraph, set);
             if is_one {
                 let whole = Line::of(glyphs.to_vec());
                 let line = if whole.width <= room { whole } else { self.cut(&glyphs, set, room) };
@@ -226,9 +248,19 @@ impl Words {
         lines
     }
 
+    /// The first `most` of `lines`, the last of them with an ellipsis where there were more.
+    pub(crate) fn at_most(&mut self, lines: &mut Vec<Line>, most: usize, set: Set, room: f32) {
+        if lines.len() > most.max(1) {
+            lines.truncate(most.max(1));
+            if let Some(last) = lines.last_mut() {
+                *last = self.cut(&last.glyphs, set, room / set.size.max(1.0));
+            }
+        }
+    }
+
     /// As many of `glyphs` as fit into `room` before an ellipsis.
     fn cut(&mut self, glyphs: &[Glyph], set: Set, room: f32) -> Line {
-        let dots = self.shape("…", set.weight);
+        let dots = self.spaced("…", set);
         let left = room - dots.iter().map(|glyph| glyph.advance).sum::<f32>();
         let mut width = 0.0;
         let fits = glyphs.iter().take_while(|glyph| {
@@ -264,22 +296,33 @@ impl Words {
             let left = at[0] + (width - line.width * set.size) * beside;
             let top = at[1] + number as f32 * set.line;
             let base = top + self.baseline(set);
-            let mut pen = left;
-            for glyph in &line.glyphs {
-                let origin = [pen + glyph.offset[0] * set.size, base - glyph.offset[1] * set.size];
-                self.letter(glyph, set, origin, &mut path);
-                pen += glyph.advance * set.size;
-            }
+            self.write(&line.glyphs, set, [left, base], &mut path);
         }
         path.finish()
+    }
+
+    /// Adds letters to `path`, the first one with its foot at a place.
+    pub(crate) fn write<'g>(
+        &self,
+        glyphs: impl IntoIterator<Item = &'g Glyph>,
+        set: Set,
+        [mut pen, base]: [f32; 2],
+        path: &mut PathBuilder,
+    ) {
+        for glyph in glyphs {
+            let origin = [pen + glyph.offset[0] * set.size, base - glyph.offset[1] * set.size];
+            self.letter(glyph, set, origin, path);
+            pen += glyph.advance * set.size;
+        }
     }
 
     fn letter(&self, glyph: &Glyph, set: Set, origin: [f32; 2], path: &mut PathBuilder) {
         let Some(font) = self.faces.get(glyph.face).and_then(Face::font) else { return };
         let location = font.axes().location([("wght", f32::from(set.weight))]);
         let Some(shape) = font.outline_glyphs().get(GlyphId::new(glyph.id)) else { return };
+        let leans = if set.is_slanted { LEANS } else { 0.0 };
         let settings = DrawSettings::unhinted(Size::new(set.size), &location);
-        if let Err(error) = shape.draw(settings, &mut Pen { path, origin }) {
+        if let Err(error) = shape.draw(settings, &mut Pen { path, origin, leans }) {
             tracing::debug!("draw: a letter has no outline: {error}");
         }
     }
@@ -354,11 +397,12 @@ impl Line {
 struct Pen<'a> {
     path: &'a mut PathBuilder,
     origin: [f32; 2],
+    leans: f32,
 }
 
 impl Pen<'_> {
     fn at(&self, x: f32, y: f32) -> (f32, f32) {
-        (self.origin[0] + x, self.origin[1] - y)
+        (self.origin[0] + x + y * self.leans, self.origin[1] - y)
     }
 }
 
@@ -392,7 +436,7 @@ impl OutlinePen for Pen<'_> {
 mod tests {
     use super::*;
 
-    const SET: Set = Set { size: 20.0, line: 26.0, weight: 400 };
+    const SET: Set = Set { size: 20.0, line: 26.0, ..Set::PLAIN };
 
     #[test]
     fn a_text_breaks_at_its_spaces_and_one_line_is_cut_with_an_ellipsis() {

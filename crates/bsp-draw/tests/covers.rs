@@ -22,11 +22,11 @@ impl Pictures for Clips {
 }
 
 fn text(text: &str, style: TextStyle) -> Node {
-    Kind::Text { text: text.to_owned(), style }.into()
+    Kind::text(text, style).into()
 }
 
 fn with(kind: Kind, children: Vec<Node>, look: Look) -> Node {
-    Node { kind, look, children, ..Node::default() }
+    Node { kind, look: Box::new(look), children, ..Node::default() }
 }
 
 fn chip(text: &str, icon: &'static str, tone: Tone) -> Node {
@@ -140,7 +140,7 @@ fn a_summary_stands_in_rows_and_columns_and_its_controls_are_left_out() {
                 text(name, TextStyle::Label),
                 Kind::Spacer.into(),
                 with(
-                    Kind::Text { text: score.to_owned(), style: TextStyle::Body },
+                    Kind::text(score, TextStyle::Body),
                     Vec::new(),
                     Look { is_number: true, ..Look::default() },
                 ),

@@ -1,0 +1,29 @@
+{
+  "addon": {
+    "name": "Record matches",
+    "description": "Records whole matches from start to end, beside your clips."
+  },
+  "settings": {
+    "what": {
+      "name": "Record",
+      "hint": "Long recordings take several GB an hour. Your own recording always goes first."
+    }
+  },
+  "choices": {
+    "what": {
+      "matches": {
+        "name": "Whole matches",
+        "hint": "In games that tell when a match begins."
+      },
+      "game": {
+        "name": "The whole game",
+        "hint": "From its start until you close it."
+      },
+      "nothing": "Nothing"
+    }
+  },
+  "whole_match": "Whole match",
+  "may": {
+    "record": "to start and stop a recording with your match"
+  }
+}

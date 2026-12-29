@@ -1,0 +1,29 @@
+{
+  "addon": {
+    "name": "Grabar partidas",
+    "description": "Graba partidas enteras de principio a fin, además de tus clips."
+  },
+  "settings": {
+    "what": {
+      "name": "Grabar",
+      "hint": "Las grabaciones largas ocupan varios GB por hora. Tu propia grabación siempre va primero."
+    }
+  },
+  "choices": {
+    "what": {
+      "matches": {
+        "name": "Partidas enteras",
+        "hint": "En los juegos que dicen cuándo empieza una partida."
+      },
+      "game": {
+        "name": "Todo el juego",
+        "hint": "Desde que lo abres hasta que lo cierras."
+      },
+      "nothing": "Nada"
+    }
+  },
+  "whole_match": "Partida entera",
+  "may": {
+    "record": "para iniciar y detener una grabación con tu partida"
+  }
+}

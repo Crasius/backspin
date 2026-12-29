@@ -1,0 +1,38 @@
+{
+  "addon": {
+    "name": "Best of the day",
+    "description": "Marks the best clip of each day and makes a play of the day from it."
+  },
+  "groups": {
+    "video": "The video"
+  },
+  "settings": {
+    "marks": {
+      "name": "Mark the best clip of each day",
+      "hint": "With a small trophy on its picture."
+    },
+    "title": {
+      "name": "Title",
+      "placeholder": "Play of the day"
+    },
+    "title_length": "Title length",
+    "before": "Before the play",
+    "after": "After the play",
+    "with_voice": {
+      "name": "Keep my voice",
+      "hint": "Without it the video has the sound of the game alone."
+    }
+  },
+  "make": "Make the play of the day",
+  "make_today": "Make the play of today",
+  "best_of_day": "The best of this day",
+  "nothing": "Nothing happens in these clips",
+  "gone": "The clip is gone",
+  "making": "Making the play of the day",
+  "video_title": "{title}, {day}",
+  "ready": "The play of the day is ready",
+  "play_of_the_day": "Play of the day",
+  "may": {
+    "make_clips": "to put the finished video into your library"
+  }
+}

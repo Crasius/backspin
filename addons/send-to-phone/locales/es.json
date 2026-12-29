@@ -1,0 +1,23 @@
+{
+  "addon": {
+    "name": "Enviar al teléfono",
+    "description": "Pasa un clip a tu teléfono en casa con un código para escanear."
+  },
+  "settings": {
+    "quality": "Calidad"
+  },
+  "choices": {
+    "quality": {
+      "full": "1080p",
+      "small": "720p, se envía más rápido"
+    }
+  },
+  "copying": "Creando una copia que tu teléfono puede reproducir",
+  "scan": "Escanea esto con la cámara de tu teléfono.",
+  "network": "Tu teléfono tiene que estar en la misma red que esta PC.",
+  "fetched": "El video está en tu teléfono.",
+  "close": "Cerrar",
+  "may": {
+    "home_network": "para pasar el clip a tu teléfono mientras el código está abierto"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "addon": {
+    "name": "Clean microphone",
+    "description": "Takes fans, keys and hum out of your voice, in a copy of the clip."
+  },
+  "settings": {
+    "strength": {
+      "name": "Strength",
+      "hint": "Less keeps some of the room around you."
+    }
+  },
+  "clean": "Clean the microphone in a copy",
+  "silent": "The microphone is silent in this clip",
+  "cleaning": "Cleaning the microphone",
+  "copy_title": "{title} (clean microphone)",
+  "ready": "The copy is ready",
+  "may": {
+    "sound": "to take the noise out of your voice, on this PC",
+    "make_clips": "to put the copy beside the clip"
+  }
+}

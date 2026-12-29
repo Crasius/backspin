@@ -1,0 +1,34 @@
+{
+  "addon": {
+    "name": "Highlights",
+    "description": "Joins the best moments of an evening or a match into one video."
+  },
+  "settings": {
+    "by_itself": {
+      "name": "Make one when the game closes",
+      "hint": "From everything you clipped since the game started."
+    },
+    "fewest": {
+      "name": "Fewest kills",
+      "hint": "With fewer you get no video by itself. From a menu you can always make one."
+    },
+    "longest": {
+      "name": "Longest video",
+      "hint": "The best moments go in first."
+    },
+    "before": "Before each moment",
+    "after": "After each moment",
+    "with_title": "Start with a title"
+  },
+  "make": "Make a highlights video",
+  "nothing": "Nothing happens in these clips",
+  "gone": "The clip is gone",
+  "making": "Making your highlights",
+  "video_title": "Highlights, {day}",
+  "ready": "Your highlights are ready",
+  "title": "Highlights",
+  "moments": "{day} · {count, plural, one {# moment} other {# moments}}",
+  "may": {
+    "make_clips": "to put the finished video into your library"
+  }
+}

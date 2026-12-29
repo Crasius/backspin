@@ -1,0 +1,38 @@
+{
+  "addon": {
+    "name": "Lo mejor del día",
+    "description": "Marca el mejor clip de cada día y hace con él la jugada del día."
+  },
+  "groups": {
+    "video": "El video"
+  },
+  "settings": {
+    "marks": {
+      "name": "Marcar el mejor clip de cada día",
+      "hint": "Con un pequeño trofeo en su imagen."
+    },
+    "title": {
+      "name": "Título",
+      "placeholder": "Jugada del día"
+    },
+    "title_length": "Duración del título",
+    "before": "Antes de la jugada",
+    "after": "Después de la jugada",
+    "with_voice": {
+      "name": "Conservar mi voz",
+      "hint": "Sin ella, el video solo tiene el sonido del juego."
+    }
+  },
+  "make": "Crear la jugada del día",
+  "make_today": "Crear la jugada de hoy",
+  "best_of_day": "El mejor de este día",
+  "nothing": "En estos clips no pasa nada",
+  "gone": "El clip ya no existe",
+  "making": "Creando la jugada del día",
+  "video_title": "{title}, {day}",
+  "ready": "La jugada del día está lista",
+  "play_of_the_day": "Jugada del día",
+  "may": {
+    "make_clips": "para poner el video terminado en tu biblioteca"
+  }
+}

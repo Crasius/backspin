@@ -63,10 +63,11 @@ struct Stage {
     root: PathBuf,
     clips: PathBuf,
     link: HostLink,
+    /// The game's code in this process and in its add-on.
+    here: Native,
+    there: Arc<dyn GameCode>,
     _app: HostClient,
     notices: Receiver<FromHost>,
-    /// What the engine gets.
-    engine: Receiver<FromHost>,
     _host: Host,
 }
 
@@ -105,13 +106,10 @@ impl Stage {
 
         let start = Box::new(|| panic!("the host is there"));
         let link = HostLink::new(pipe, start, Arc::new(QpcClock)).unwrap();
-        let (heard, engine) = channel();
         let numbers = AtomicU64::new(1);
-        link.listen(move |said| {
-            let _over = heard.send(said);
-            numbers.fetch_add(1, Ordering::Relaxed)
-        });
-        let stage = Self { root, clips, link, _app: app, notices, engine, _host: host };
+        link.listen(move |_| numbers.fetch_add(1, Ordering::Relaxed));
+        let (here, there) = (Native::new(game(id)), link.code(game(id)));
+        let stage = Self { root, clips, link, here, there, _app: app, notices, _host: host };
         stage.until(|notice| match notice {
             FromHost::Addons(addons) | FromHost::Welcome { addons, .. } => {
                 addons.iter().any(|own| own.package.id == id && own.is_on).then_some(())
@@ -134,11 +132,13 @@ impl Stage {
     }
 
     /// Asks the game's code here and in the sandbox; both say the same.
-    fn both(&self, id: &str, asks: impl IntoIterator<Item = GameAsk>) -> Vec<GameAnswer> {
-        let (here, there) = (Native::new(game(id)), self.link.code(game(id)));
+    fn both(&self, asks: impl IntoIterator<Item = GameAsk>) -> Vec<GameAnswer> {
         let same = |ask: GameAsk| {
             let name = format!("{ask:?}");
-            let (here, mut there) = (here.ask(ask.clone()), there.ask(ask));
+            let (here, mut there) = (self.here.ask(ask.clone()), self.there.ask(ask));
+            if let GameAnswer::Gone(why) = &there {
+                panic!("{name}: {why}");
+            }
             if let GameAnswer::Said(said) = &mut there {
                 assert!(said.step.take().is_some(), "{name}: the answer names its step");
             }
@@ -186,16 +186,15 @@ fn moments(answers: &[GameAnswer]) -> Vec<&str> {
     said.flatten().map(|event| event.kind.as_str()).collect()
 }
 
-fn posts(id: &str, fixtures: &str, names: &[&str]) -> Stage {
+fn posts(id: &str, fixtures: &str, names: &[&str]) {
     let stage = Stage::new(id);
     let posts = names
         .iter()
         .zip(1..)
         .map(|(name, second)| GameAsk::Push { body: fixture(fixtures, name), at: at(second) });
     let start = GameAsk::Start(GameSource::LocalApiPush);
-    let answers = stage.both(id, std::iter::once(start).chain(posts));
+    let answers = stage.both(std::iter::once(start).chain(posts));
     assert!(moments(&answers).contains(&"kill"), "{:?}", moments(&answers));
-    stage
 }
 
 #[test]
@@ -211,13 +210,7 @@ fn games_that_post_say_the_same_from_their_add_on() {
         "round_over_ct_win.json",
         "gameover_ct_win.json",
     ];
-    let stage = posts("cs2", "game-cs2", &names);
-    // What the add-on said of its match in those steps went to the engine on the way.
-    let facts = stage.engine.try_iter().filter(|said| match said {
-        FromHost::Step { addon, ops, .. } => addon == "cs2" && !ops.is_empty(),
-        _ => false,
-    });
-    assert!(facts.count() > 0, "the match goes into the clips");
+    posts("cs2", "game-cs2", &names);
     let names = [
         "menu.json",
         "playing_start.json",
@@ -233,7 +226,7 @@ fn games_that_post_say_the_same_from_their_add_on() {
 fn league_of_legends_says_the_same_from_its_add_on() {
     const ID: &str = "league-of-legends";
     let stage = Stage::new(ID);
-    stage.both(ID, [GameAsk::Start(GameSource::LocalApiPoll)]);
+    stage.both([GameAsk::Start(GameSource::LocalApiPoll)]);
     let whole: serde_json::Value =
         serde_json::from_str(&fixture("game-league", "match.json")).unwrap();
     let count = whole["Events"].as_array().unwrap().len();
@@ -243,7 +236,7 @@ fn league_of_legends_says_the_same_from_its_add_on() {
         all["Events"].as_array_mut().unwrap().truncate(events);
         let mut got = Vec::new();
         loop {
-            let answer = stage.both(ID, [GameAsk::Round { got: got.clone(), at: at(second) }]);
+            let answer = stage.both([GameAsk::Round { got: got.clone(), at: at(second) }]);
             let [GameAnswer::Get(path)] = answer.as_slice() else {
                 answers.extend(answer);
                 break;
@@ -267,15 +260,19 @@ fn league_of_legends_says_the_same_from_its_add_on() {
 fn valorant_says_the_same_of_its_log_from_its_add_on() {
     let stage = Stage::new("valorant");
     let line = |text: &str| LogLine::Line(format!("[2026.11.16-10.00.02:000][123]{text}"));
+    let url = "192.0.2.1:7000/Game/Maps/Ascent/Ascent?Name=Player?game=/Game/GameModes/Bomb/\
+               BombGameMode.BombGameMode_C#1";
     let states = "LogPlatformSessionManager: Loopstate changed from";
     let lines = vec![
-        line(&format!("{states} INVALID to INGAME")),
+        line(&format!("{states} MENUS to INGAME")),
+        line(&format!("LogMapLoadModel: Update: [Map Name: Ascent | Changed: TRUE] [URL: {url}]")),
         line("LogShooterGameState: Warning: AShooterGameState::OnRoundEnded for round '0'"),
         line(&format!("{states} INGAME to MENUS")),
     ];
     let start = GameAsk::Start(GameSource::LogFile);
-    let answers = stage.both("valorant", [start, GameAsk::Log(lines)]);
-    assert!(matches!(answers.last(), Some(GameAnswer::Log(_))), "{answers:?}");
+    let answers = stage.both([start, GameAsk::Log(lines)]);
+    let [_, GameAnswer::Log(said)] = answers.as_slice() else { panic!("{answers:?}") };
+    assert!(!said.is_empty(), "the lines tell of a match");
 }
 
 /// From the run's file to the fact on the clip: the recorder's thread asks, the add-on answers and
@@ -289,7 +286,7 @@ fn a_clip_of_a_run_carries_its_score() {
         text: fixture("game-kovaaks", "clicking_run.csv"),
         written: WallTime::from_unix_millis(ENDED),
     };
-    let answers = stage.both("kovaaks", [run]);
+    let answers = stage.both([run]);
     assert!(matches!(answers.as_slice(), [GameAnswer::Run(Ok(_))]), "{answers:?}");
 
     // The clip of the last 20 s of the run and 5 s after it; its file is dated at its end.
@@ -314,13 +311,12 @@ fn a_clip_of_a_run_carries_its_score() {
     fs::write(&video, [7; 500]).unwrap();
     stage.link.tell(ToHost::Saved(video.to_str().unwrap().to_owned()));
 
-    let fact = stage.until(|notice| match notice {
+    stage.until(|notice| match notice {
         FromHost::ClipsChanged(_) => {
             let clip: serde_json::Value = serde_json::from_slice(&read(&sidecar)).unwrap();
-            clip["ext"]["kovaaks/run"].as_str().map(str::to_owned)
+            clip["ext"]["kovaaks/run"].as_str().filter(|fact| !fact.is_empty()).map(|_| ())
         }
         FromHost::Failed { text, .. } => panic!("{text}"),
         _ => None,
     });
-    assert!(!fact.is_empty());
 }

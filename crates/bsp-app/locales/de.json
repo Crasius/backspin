@@ -530,17 +530,18 @@
       "title": "Was es darf",
       "internet": "Mit {host} verbinden",
       "send_clips": "Clips von diesem PC wegschicken",
+      "storage": "Clips an den Ort kopieren, den du einrichtest",
       "files_of": "Dateien von {name} lesen",
       "files": "Dateien des Spiels lesen",
+      "files_earlier": "Deine früheren Sammlungen lesen",
       "home_network": "Clips für Geräte zu Hause anbieten",
       "change_clips": "Deine Clips ändern",
       "make_clips": "Neue Clips hinzufügen",
       "delete_clips": "Clips löschen",
       "record": "Aufnahmen starten und beenden",
       "game": "Merken, was im Spiel passiert",
-      "storage": "Clips an den Ort kopieren, den du einrichtest",
       "input": "Deine aufgenommenen Tasten und Mausbewegungen sehen",
-      "files_own": "Lesen, was Backspin früher gespeichert hat"
+      "sound": "Den Ton deiner Clips hören, auch dein Mikrofon"
     },
     "stopped": "Angehalten. Es startet wieder, wenn du es brauchst.",
     "paused": "Mehrmals ausgefallen und pausiert.",
@@ -584,9 +585,9 @@
       "title": "An {to} senden?",
       "clip": "„{clip}“, {size}, verlässt diesen PC.",
       "clips": "{count, plural, one {{count} Clip, {size}, verlässt} other {{count} Clips, {size}, verlassen}} diesen PC.",
+      "as_set_up": "Clips gehen dorthin, wie du es eingestellt hast.",
       "from_now_on": "Danach sendet {name} an {to}, ohne zu fragen.",
-      "yes": "Senden",
-      "as_set_up": "Clips gehen dorthin, wie du es eingestellt hast."
+      "yes": "Senden"
     },
     "secret": {
       "title": "{name} braucht: {what}",

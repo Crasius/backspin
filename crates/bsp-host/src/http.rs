@@ -6,6 +6,8 @@
 //!   the address is whole, and its host is checked against the package's permissions; so is each
 //!   one a server sends the request on to. On the way to another place the headers that held a
 //!   secret stay behind.
+//! - **A sign-in** (`sign_in`) is such a secret, whose value is the token of the hour. One the
+//!   server refuses with 401 is renewed and the request sent once more.
 //! - **`https` only**, but for this PC itself (`127.0.0.1`, `localhost`). A program on this PC that
 //!   signs its own certificate is reached through the root the add-on names, for that alone.
 //! - **Where clips go.** A clip leaves this PC only for a place the user said yes to, once per
@@ -34,6 +36,7 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Body, Fault, FaultKind, HttpReply, HttpRequest, Media};
 use backspin_contract::{Blob, encode};
 use bsp_cloud::http::{Line, Timeouts};
+use bsp_cloud::secret::Secret;
 use bsp_events::poll::GetError;
 use ring::digest;
 use ureq::http::Uri;
@@ -91,15 +94,24 @@ struct Filled {
     print: String,
 }
 
-fn filled(request: &HttpRequest, keep: &Keep) -> Result<Filled, Fault> {
+/// The fingerprint of secrets, for a place that is known by them.
+pub(crate) fn print_of<'a>(secrets: impl Iterator<Item = &'a str>) -> String {
+    let mut sum = digest::Context::new(&digest::SHA256);
+    for value in secrets {
+        sum.update(value.trim().as_bytes());
+        sum.update(&[0]);
+    }
+    hex(sum.finish().as_ref().get(..8).unwrap_or_default())
+}
+
+fn filled(request: &HttpRequest, keep: &Keep, work: &Work) -> Result<Filled, Fault> {
     let mut url = request.url.clone();
     let own = request.headers.iter().map(|(name, value)| (name.clone(), value.clone(), false));
     let mut headers: Vec<_> = own.collect();
-    let mut sum = digest::Context::new(&digest::SHA256);
+    let mut secrets = Vec::new();
     for name in &request.secrets {
-        let secret = keep.secret(name).map_err(|error| {
-            fault(FaultKind::Failed, format!("Windows did not give `{name}`: {}", error.kind()))
-        })?;
+        let ended = || work.send(Event::SecretChanged(work.addon().to_owned()));
+        let secret = keep.for_request(name, ended)?;
         let secret =
             secret.ok_or_else(|| fault(FaultKind::Missing, format!("`{name}` is not set yet")))?;
         let (hole, value) = (format!("{{{name}}}"), secret.expose().trim());
@@ -108,26 +120,26 @@ fn filled(request: &HttpRequest, keep: &Keep) -> Result<Filled, Fault> {
             *own = own.replace(&hole, value);
             *is_secret = true;
         }
-        sum.update(value.as_bytes());
-        sum.update(&[0]);
+        secrets.push(secret);
     }
-    let print = match request.secrets.is_empty() {
-        true => String::new(),
-        false => hex(sum.finish().as_ref().get(..8).unwrap_or_default()),
+    let print = if secrets.is_empty() {
+        String::new()
+    } else {
+        print_of(secrets.iter().map(Secret::expose))
     };
     Ok(Filled { method: request.method.to_ascii_uppercase(), url, headers, print })
 }
 
 /// A whole address that may be dialled.
-struct Address {
+pub(crate) struct Address {
     uri: Uri,
-    host: String,
+    pub(crate) host: String,
     is_here: bool,
 }
 
 impl Address {
     /// The text of an address may hold a secret, so no fault repeats it.
-    fn read(url: &str) -> Result<Self, Fault> {
+    pub(crate) fn read(url: &str) -> Result<Self, Fault> {
         let refused = |why: &str| fault(FaultKind::NotAllowed, why.to_owned());
         let uri: Uri = url.parse().map_err(|_| refused("The address is none"))?;
         let host = uri.host().filter(|host| !host.is_empty());
@@ -350,17 +362,19 @@ impl Read for Reader<'_> {
 
 /// Sends a request of an add-on and gives its answer, an encoded [`HttpReply`].
 pub(crate) fn send(
-    request: HttpRequest,
+    mut request: HttpRequest,
     own: &Own,
     lines: &Lines,
     media: &dyn MediaWork,
     work: &Work,
 ) -> Result<Blob, Fault> {
-    let mut filled = filled(&request, &own.keep)?;
+    let mut filled = filled(&request, &own.keep, work)?;
     if let Some(root) = &request.root {
         return on_this_pc(&filled, root, own);
     }
-    let mut content = Content::of(request.body, media, work)?;
+    let mut content = Content::of(std::mem::take(&mut request.body), media, work)?;
+    // The token of a sign-in may end before its time: a new one, once, where it was refused.
+    let mut may_renew = true;
     for _ in 0..=MOST_REDIRECTS {
         let address = Address::read(&filled.url)?;
         own.hosts.check(&address.host)?;
@@ -368,6 +382,15 @@ pub(crate) fn send(
             may_go(&address, &filled, &content, own, work)?;
         }
         let reply = once(&filled, &address, &content, lines, work)?;
+        let refused = |name: &String| own.keep.sign_ins().refused(name);
+        if reply.status == 401
+            && std::mem::take(&mut may_renew)
+            && request.secrets.iter().any(refused)
+        {
+            filled = self::filled(&request, &own.keep, work)?;
+            continue;
+        }
+        may_renew = false;
         let location = reply.headers.iter().find(|(name, _)| name == "location");
         let Some((_, location)) =
             location.filter(|_| matches!(reply.status, 301..=303 | 307 | 308))
@@ -379,7 +402,7 @@ pub(crate) fn send(
             filled.headers.retain(|(_, _, is_secret)| !is_secret);
         }
         if reply.status <= 303 && filled.method != "HEAD" {
-            filled.method = "GET".to_owned();
+            "GET".clone_into(&mut filled.method);
             content = Content::of(Body::None, media, work)?;
             filled.headers.retain(|(name, ..)| !name.eq_ignore_ascii_case("content-type"));
         }

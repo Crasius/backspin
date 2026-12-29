@@ -59,8 +59,7 @@ pub(crate) fn run<B: AsRef<[u8]>>(
             match pipe.write_all(frame.as_ref(), &stops, on_data) {
                 Ok(WriteEnd::Written) => {}
                 Ok(WriteEnd::Stopped) if signals.stop.is_set() => return SessionEnd::Stopped,
-                Ok(WriteEnd::Stopped) => return SessionEnd::Closed,
-                Ok(WriteEnd::Closed) => return SessionEnd::Closed,
+                Ok(WriteEnd::Stopped | WriteEnd::Closed) => return SessionEnd::Closed,
                 Err(e) => return SessionEnd::Io(e),
             }
             if arrived && let Err(e) = on_input(&mut decoder) {

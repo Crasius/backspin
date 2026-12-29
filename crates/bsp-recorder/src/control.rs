@@ -43,7 +43,7 @@
 //! once, for the longest replay buffer the settings held at the recorder's start; settings
 //! that ask for a longer one afterwards are named in the log file ([`input_log_covers`]).
 //!
-//! Keyboards with analog keys (`crate::analog`): the `bsp-analog` thread sends its list
+//! Keyboards with analog keys (`crate::input::analog`): the `bsp-analog` thread sends its list
 //! whenever it changed ([`ControlMsg::AnalogKeyboards`]); the control thread keeps the last one
 //! and sends it to every app (`Notice::AnalogKeyboards`). `ListAnalogKeyboards` is answered
 //! with the kept list and makes the thread look again ([`Desktop::find_keyboards`]), as does

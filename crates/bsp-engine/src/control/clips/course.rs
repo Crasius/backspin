@@ -45,7 +45,7 @@ pub(in crate::control) fn match_stated(
 
 /// The add-ons hear in which match `game` is after its source stated it at `at`: one whose
 /// recording the user stopped may record the next one (`crate::control::addons`).
-pub(super) fn follow_opening(control: &Control, game: &GameId, at: Timestamp) {
+pub(in crate::control) fn follow_opening(control: &Control, game: &GameId, at: Timestamp) {
     if let Some(run) = control.run_of(game) {
         control.addons.stated(control.runs[run].told.id, at, control.facets.open(game));
     }
@@ -54,7 +54,7 @@ pub(super) fn follow_opening(control: &Control, game: &GameId, at: Timestamp) {
 /// A stretch of `game`'s facets `began` at `at`: a running recording of that game, the
 /// holder's, is filed under it from now on (`crate::clips::facets`, A recording's facets) and
 /// logs it as a match of its course.
-pub(super) fn tell_recording(
+pub(in crate::control) fn tell_recording(
     recording: Option<&(u64, RecordingRun)>,
     holder: Option<&GameId>,
     (game, at): (&GameId, Timestamp),

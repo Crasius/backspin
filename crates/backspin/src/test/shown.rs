@@ -1,0 +1,292 @@
+//! A view that is open: reading it, and hands to click with.
+
+use std::sync::LazyLock;
+
+use backspin_contract::clip::ClipId;
+use backspin_contract::message::{ToAddon, ViewId};
+use backspin_contract::place::Content;
+use backspin_contract::view::{self, BoardPart, Kind, MenuEntry, Node, On, PickRow, Spot, Value};
+use backspin_contract::{Blob, encode};
+
+use super::{Place, SHOTS, Shot, TestApp};
+use crate::Addon;
+
+/// What an empty place shows.
+pub(super) static NOTHING: LazyLock<Node> = LazyLock::new(Node::default);
+
+/// A view that is open.
+pub struct Shown<'a, T> {
+    pub(super) app: &'a mut TestApp<T>,
+    pub(super) view: ViewId,
+}
+
+impl<T: Addon> Shown<'_, T> {
+    /// The tree as the app has it now.
+    ///
+    /// # Panics
+    /// When the place shows no view.
+    pub fn tree(&self) -> &Node {
+        match self.app.shown.get(&self.view) {
+            Some((_, Content::View(node))) => node,
+            Some((_, Content::Nothing)) => &NOTHING,
+            other => panic!("no view is shown here: {other:?}"),
+        }
+    }
+
+    /// Its words from top to bottom, one text to a line.
+    pub fn text(&self) -> String {
+        self.tree().words().join("\n")
+    }
+
+    /// Whether the add-on shows nothing here.
+    pub fn is_empty(&self) -> bool {
+        matches!(self.app.shown.get(&self.view), Some((_, Content::Nothing)))
+    }
+
+    /// Hands the view over to `backspin shot`, which makes a picture of it; in any other test run
+    /// this does nothing.
+    ///
+    /// ```ignore
+    /// app.page("week").shot("a full week");
+    /// ```
+    ///
+    /// # Panics
+    /// When the picture's place cannot be written.
+    pub fn shot(&self, name: &str) -> &Self {
+        if let Some(folder) = std::env::var_os(SHOTS) {
+            let folder = std::path::PathBuf::from(folder);
+            let contribution = self.app.subjects.get(&self.view).map(|(own, _)| own);
+            let mut added = self.app.setup.contributions.iter();
+            let own = added.find(|own| Some(&own.id) == contribution);
+            let place = own.map_or(Place::Page, |own| own.place.clone());
+            let shot = Shot { place, content: Content::View(self.tree().clone()) };
+            let written = std::fs::create_dir_all(&folder)
+                .and_then(|()| std::fs::write(folder.join(format!("{name}.view")), encode(&shot)));
+            written.unwrap_or_else(|error| panic!("{}: {error}", folder.display()));
+        }
+        self
+    }
+
+    /// Something happens elsewhere while the view stays open.
+    pub fn outside(&mut self, happens: impl FnOnce(&mut TestApp<T>)) -> &mut Self {
+        happens(self.app);
+        self
+    }
+
+    /// Whether these words stand in it.
+    pub fn sees(&self, words: &str) -> bool {
+        self.tree().words().iter().any(|own| own.contains(words))
+    }
+
+    /// What is called so: a line, a button, a text; its hint counts as its name too.
+    ///
+    /// # Panics
+    /// When nothing is.
+    pub fn node(&self, name: &str) -> &Node {
+        named(self.tree(), name).unwrap_or_else(|| panic!("nothing is called `{name}`"))
+    }
+
+    /// Clicks what is called so, a button, a line, an entry.
+    ///
+    /// # Panics
+    /// When nothing of that name can be clicked.
+    pub fn click(&mut self, name: &str) -> &mut Self {
+        self.does(name, On::Click, Value::None)
+    }
+
+    /// Clicks an entry or a button that belongs to what is called `name`: `Delete` of a line.
+    ///
+    /// # Panics
+    /// When it has none.
+    pub fn click_in(&mut self, name: &str, what: &str) -> &mut Self {
+        let action = find(self.node(name), what, On::Click);
+        let action = action.unwrap_or_else(|| panic!("`{name}` has no `{what}` to click"));
+        self.act(action, Value::None)
+    }
+
+    /// Does anything a user can do to what is called so.
+    ///
+    /// # Panics
+    /// When it cannot be done to it.
+    pub fn does(&mut self, name: &str, on: On, value: Value) -> &mut Self {
+        let action = find(self.tree(), name, on);
+        let action = action.unwrap_or_else(|| panic!("nothing called `{name}` answers {on:?}"));
+        self.act(action, value)
+    }
+
+    /// Drops clips on what is called so.
+    ///
+    /// # Panics
+    /// When it takes none.
+    pub fn drop_clips(&mut self, name: &str, clips: impl IntoIterator<Item = ClipId>) -> &mut Self {
+        let takes = self.node(name).look.takes.as_ref();
+        assert!(takes.is_some_and(|own| !own.clips.is_empty()), "`{name}` takes no clips");
+        let dropped = view::Drop { clips: clips.into_iter().collect(), ..view::Drop::default() };
+        self.does(name, On::Drop, Value::Drop(dropped))
+    }
+
+    /// Drags what is called `item` onto, before or after what is called `name`. When that refuses
+    /// it, nothing happens and why comes back.
+    ///
+    /// # Panics
+    /// When the one cannot be dragged or the other takes nothing there.
+    pub fn drag(&mut self, item: &str, spot: Spot, name: &str) -> Result<(), String> {
+        let item = self.node(item).look.drags.clone();
+        let item = item.unwrap_or_else(|| panic!("it cannot be dragged"));
+        let takes = self.node(name).look.takes.clone().unwrap_or_default();
+        let says = if spot == Spot::On { &takes.items } else { &takes.beside };
+        assert!(!says.is_empty(), "`{name}` takes nothing there");
+        if takes.refuses.contains(&item) {
+            return Err(takes.because);
+        }
+        let dropped = view::Drop { item: Some(item), spot, ..view::Drop::default() };
+        self.does(name, On::Drop, Value::Drop(dropped));
+        Ok(())
+    }
+
+    /// Types another name over what is called so.
+    pub fn renames(&mut self, name: &str, to: &str) -> &mut Self {
+        self.does(name, On::Rename, Value::Text(to.to_owned()))
+    }
+
+    /// Switches a row of a picker by what it is called.
+    ///
+    /// # Panics
+    /// When there is none.
+    pub fn picks(&mut self, row: &str, is_on: bool) -> &mut Self {
+        let row = rows(self.tree()).into_iter().find(|own| own.label == row);
+        let key = row.unwrap_or_else(|| panic!("there is no such row to pick")).key.clone();
+        self.change(On::Pick, Value::Picked { key, is_on })
+    }
+
+    /// Moves or sizes a part of a board, by what it is called, to `at` and `size`.
+    ///
+    /// # Panics
+    /// When there is none.
+    pub fn places(&mut self, part: &str, at: [f32; 2], size: [f32; 2]) -> &mut Self {
+        let own = parts(self.tree()).into_iter().find(|own| own.label == part);
+        let key =
+            own.unwrap_or_else(|| panic!("no part of a board is called `{part}`")).key.clone();
+        let action = board(self.tree()).and_then(|own| own.action(On::Change));
+        let action = action.expect("the board answers when a part was placed");
+        self.act(action, Value::Placed { key, at, size })
+    }
+
+    /// The parts of the board.
+    pub fn parts(&self) -> Vec<&BoardPart> {
+        parts(self.tree())
+    }
+
+    /// The rows there are to pick from.
+    pub fn rows(&self) -> Vec<&PickRow> {
+        rows(self.tree())
+    }
+
+    /// Changes the first control of this kind: `change(On::Change, Value::Bool(true))`.
+    ///
+    /// # Panics
+    /// When there is none.
+    pub fn change(&mut self, on: On, value: Value) -> &mut Self {
+        let action = first(self.tree(), on);
+        let action = action.unwrap_or_else(|| panic!("nothing here answers {on:?}"));
+        self.act(action, value)
+    }
+
+    /// Switches the control with this tooltip or name: a select, a toggle.
+    ///
+    /// # Panics
+    /// When nothing of that name can be changed.
+    pub fn set(&mut self, name: &str, value: Value) -> &mut Self {
+        let action = find(self.tree(), name, On::Change);
+        let action = action.unwrap_or_else(|| panic!("nothing called `{name}` can be changed"));
+        self.act(action, value)
+    }
+
+    /// Types into the first field.
+    pub fn types(&mut self, text: &str) -> &mut Self {
+        self.change(On::Change, Value::Text(text.to_owned()))
+    }
+
+    fn act(&mut self, action: u32, value: Value) -> &mut Self {
+        let revision = self.app.shown.get(&self.view).map_or(0, |(revision, _)| *revision);
+        self.app.tell(ToAddon::Act { view: self.view, revision, action, value });
+        self
+    }
+}
+
+fn find(node: &Node, name: &str, on: On) -> Option<u32> {
+    let is_named = node.look.hint == name || node.words().first() == Some(&name);
+    if let (true, Some(action)) = (is_named, node.action(on)) {
+        return Some(action);
+    }
+    let in_menu = (on == On::Click).then(|| {
+        entry(&node.look.menu, name).or_else(|| match &node.kind {
+            Kind::Menu { entries, .. } => entry(entries, name),
+            _ => None,
+        })
+    });
+    let in_menu = in_menu.flatten();
+    in_menu
+        .or_else(|| node.children.iter().chain(&node.tools).find_map(|child| find(child, name, on)))
+}
+
+/// The first node, from the top, that has this name itself and not by something in it.
+fn named<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
+    let own = match &node.kind {
+        Kind::Item { label, .. }
+        | Kind::Setting { label }
+        | Kind::Button { label, .. }
+        | Kind::Link { label }
+        | Kind::Toggle { label, .. }
+        | Kind::Check { label, .. }
+        | Kind::Menu { label, .. } => label,
+        Kind::Text { text, .. } | Kind::Chip { text, .. } => text,
+        Kind::Section { title } | Kind::Empty { title, .. } => title,
+        _ => "",
+    };
+    if own == name || node.look.hint == name {
+        return Some(node);
+    }
+    node.children.iter().chain(&node.tools).find_map(|child| named(child, name))
+}
+
+fn parts(node: &Node) -> Vec<&BoardPart> {
+    match &node.kind {
+        Kind::Board { parts, .. } => parts.iter().collect(),
+        _ => node.children.iter().flat_map(parts).collect(),
+    }
+}
+
+/// The first board: other things that change may stand above it.
+fn board(node: &Node) -> Option<&Node> {
+    let is_it = matches!(node.kind, Kind::Board { .. });
+    if is_it { Some(node) } else { node.children.iter().find_map(board) }
+}
+
+fn rows(node: &Node) -> Vec<&PickRow> {
+    let own = match &node.kind {
+        Kind::Picker { rows, .. } => rows.as_slice(),
+        _ => &[],
+    };
+    own.iter().chain(node.children.iter().flat_map(rows)).collect()
+}
+
+/// The places a view opens to others, with what each is about.
+pub(super) fn regions(node: &Node) -> Vec<(&String, &Blob)> {
+    let own = match &node.kind {
+        Kind::Region { name, subject } => Some((name, subject)),
+        _ => None,
+    };
+    own.into_iter().chain(node.children.iter().flat_map(regions)).collect()
+}
+
+pub(super) fn entry(entries: &[MenuEntry], name: &str) -> Option<u32> {
+    let of = |own: &MenuEntry| {
+        if own.label == name { own.action } else { entry(&own.entries, name) }
+    };
+    entries.iter().find_map(of)
+}
+
+pub(super) fn first(node: &Node, on: On) -> Option<u32> {
+    node.action(on).or_else(|| node.children.iter().find_map(|child| first(child, on)))
+}

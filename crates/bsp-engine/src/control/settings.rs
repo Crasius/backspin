@@ -50,9 +50,7 @@ use crate::platform;
 
 use super::live::changes;
 use super::session::Input;
-use super::{
-    Control, ControlMessage, GSI_RETRY_EVERY, clips, effects, log_tail, report, stats, ticks,
-};
+use super::{Control, ControlMessage, GSI_RETRY_EVERY, clips, effects, report, sources, ticks};
 
 const BUFFER: Text = HotkeyAction::ToggleReplayBuffer.text();
 
@@ -67,9 +65,7 @@ pub(super) fn apply(control: &mut Control, new: &Settings) {
     apply_gsi(control, new);
     take_sent(control, new);
     clips::follow_detector(control);
-    clips::follow_polls(control);
-    stats::follow(control);
-    log_tail::follow(control);
+    sources::follow(control);
     if first {
         start_up(control);
     }

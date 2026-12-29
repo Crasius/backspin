@@ -6,7 +6,7 @@
 //! calls [`run`](fn@run).
 //!
 //! The same binary is also the export worker: started with `--export <job file>` it runs one
-//! "Export with overlay" and ends, without any of the parts below ([`export`]). Started with
+//! "Export with overlay" and ends, without any of the parts below ([`worker::export`]). Started with
 //! `--check-codec` it tries one codec and ends ([`control::codecs::check`]).
 //!
 //! # Threads
@@ -27,7 +27,7 @@
 //!   action has a key or its session records input, a 100 ms foreground poll (`WM_TIMER`) lets
 //!   the game hotkeys hold their keys, and the input log keep reports, only while the game is
 //!   in front.
-//! - **Analog thread** (`bsp-analog`, [`analog`]): reads the press depth of a keyboard with analog
+//! - **Analog thread** (`bsp-analog`, [`input::analog`]): reads the press depth of a keyboard with analog
 //!   keys from its own vendor-defined HID collection, opened for reading only (AC-03),
 //!   and pushes it into the input log's depth ring. It holds a keyboard handle only while a
 //!   session records the press depth and sleeps in a wait without a timeout otherwise; it wakes
@@ -86,17 +86,14 @@
 
 bsp_i18n::catalog!("en", "de", "es");
 
-pub mod analog;
 pub mod autostart;
 mod beside;
 pub mod control;
 #[cfg(test)]
 mod control_tests;
-pub mod export;
 pub mod host;
 pub mod hotkeys;
 pub mod input;
-pub mod media;
 mod platform;
 pub mod process;
 pub mod queue;
@@ -106,6 +103,7 @@ mod scratch;
 pub mod shell;
 pub mod sound;
 pub mod tray;
+pub mod worker;
 
 pub use control::{ListPrograms, PipelineStart, StartPipeline};
 pub use run::{Launch, run};

@@ -1,0 +1,182 @@
+//! How a widget stands and looks: what follows any of them.
+
+use backspin_contract::view::{Align, Icon, Kind, Space, Tone, Weight};
+
+use super::View;
+
+impl<V> View<V> {
+    /// Between its children.
+    #[must_use]
+    pub fn gap(mut self, gap: Space) -> Self {
+        self.look.gap = Some(gap);
+        self
+    }
+
+    /// Around its children.
+    #[must_use]
+    pub fn pad(mut self, pad: Space) -> Self {
+        self.look.pad = Some(pad);
+        self
+    }
+
+    /// Where its children stand across the direction they run in.
+    #[must_use]
+    pub fn align(mut self, align: Align) -> Self {
+        self.look.align = align;
+        self
+    }
+
+    /// Takes the space left over.
+    #[must_use]
+    pub fn grow(mut self) -> Self {
+        self.look.grow = 1.0;
+        self
+    }
+
+    /// In points.
+    #[must_use]
+    pub fn width(mut self, width: f32) -> Self {
+        self.look.width = Some(width);
+        self
+    }
+
+    /// In points.
+    #[must_use]
+    pub fn height(mut self, height: f32) -> Self {
+        self.look.height = Some(height);
+        self
+    }
+
+    /// No wider than this, in points.
+    #[must_use]
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.look.max_width = Some(width);
+        self
+    }
+
+    /// A square of this side, for a picture or an icon.
+    #[must_use]
+    pub fn size(self, side: f32) -> Self {
+        self.width(side).height(side)
+    }
+
+    /// What its colour says: `.tone(Tone::Good)`.
+    #[must_use]
+    pub fn tone(mut self, tone: Tone) -> Self {
+        self.look.tone = tone;
+        self
+    }
+
+    /// Bolder.
+    #[must_use]
+    pub fn strong(mut self) -> Self {
+        self.look.is_strong = true;
+        self
+    }
+
+    /// One step back, for words that matter less.
+    #[must_use]
+    pub fn muted(mut self) -> Self {
+        self.look.is_muted = true;
+        self
+    }
+
+    /// Digits of one width, for numbers that stand below each other.
+    #[must_use]
+    pub fn number(mut self) -> Self {
+        self.look.is_number = true;
+        self
+    }
+
+    /// A picture as a circle.
+    #[must_use]
+    pub fn round(mut self) -> Self {
+        self.look.is_round = true;
+        self
+    }
+
+    /// One line, cut with an ellipsis when it is too long.
+    #[must_use]
+    pub fn one_line(mut self) -> Self {
+        self.look.is_one_line = true;
+        self
+    }
+
+    /// Looks picked, for a row or a card among others.
+    #[must_use]
+    pub fn selected(mut self, is_selected: bool) -> Self {
+        self.look.is_selected = is_selected;
+        self
+    }
+
+    /// Cannot be used, and says why.
+    #[must_use]
+    pub fn disabled(mut self, because: impl Into<String>) -> Self {
+        self.look.disabled_because = Some(because.into());
+        self
+    }
+
+    /// Its tooltip; what a screen reader says of an icon or a picture.
+    #[must_use]
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.look.hint = hint.into();
+        self
+    }
+
+    /// The icon of a button, a chip, a menu, an item or a field.
+    #[must_use]
+    pub fn icon(mut self, own: Icon) -> Self {
+        if let Kind::Button { icon, .. }
+        | Kind::Chip { icon, .. }
+        | Kind::Menu { icon, .. }
+        | Kind::Item { icon, .. }
+        | Kind::Field { icon, .. } = &mut self.kind
+        {
+            *icon = Some(own);
+        }
+        self
+    }
+
+    /// The one button that matters here.
+    #[must_use]
+    pub fn primary(self) -> Self {
+        self.weight(Weight::Primary)
+    }
+
+    /// A button without a surface until the pointer is over it.
+    #[must_use]
+    pub fn quiet(self) -> Self {
+        self.weight(Weight::Quiet)
+    }
+
+    /// A button that takes something away for good.
+    #[must_use]
+    pub fn danger(self) -> Self {
+        self.weight(Weight::Danger)
+    }
+
+    fn weight(mut self, own: Weight) -> Self {
+        if let Kind::Button { weight, .. } = &mut self.kind {
+            *weight = own;
+        }
+        self
+    }
+
+    /// A button that is at work.
+    #[must_use]
+    pub fn busy(mut self, own: bool) -> Self {
+        if let Kind::Button { is_busy, .. } = &mut self.kind {
+            *is_busy = own;
+        }
+        self
+    }
+
+    /// Clips in one line that scrolls sideways.
+    #[must_use]
+    pub fn in_one_line(mut self) -> Self {
+        if let Kind::Clips { in_one_line, .. } = &mut self.kind {
+            *in_one_line = true;
+        }
+        self
+    }
+}

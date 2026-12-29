@@ -70,7 +70,7 @@
 //! (Microsoft's `RegisterDeviceNotificationW` page: "any application with a top-level window
 //! can receive basic notifications by processing the `WM_DEVICECHANGE` message"). It carries no
 //! device, so the window queues [`WindowEvent::Devices`] and the `bsp-analog` thread looks for
-//! its keyboard again (`crate::analog`). That it arrives at this hidden window when a keyboard
+//! its keyboard again (`crate::input::analog`). That it arrives at this hidden window when a keyboard
 //! is plugged in is \[untested\].
 
 use std::cell::{Cell, OnceCell, RefCell};

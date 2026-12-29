@@ -10,6 +10,7 @@
 //! enum with data a map of one entry, `None` is nil and `Some` the value itself, a number takes
 //! the shortest form. This is what other libraries write too, so any tool can read a message.
 
+pub mod packed;
 mod read;
 #[cfg(test)]
 mod tests;

@@ -81,14 +81,7 @@ fn the_reference_says_what_the_code_says() {
 fn written(root: &Path) -> String {
     let mut items = Vec::new();
     for folder in ["../backspin-contract/src", "src"] {
-        let files = std::fs::read_dir(root.join(folder)).expect("the source is there");
-        let mut files: Vec<_> = files.map(|own| own.expect("it can be read").path()).collect();
-        files.retain(|file| file.extension().is_some_and(|ending| ending == "rs"));
-        files.sort();
-        for file in files {
-            let source = std::fs::read_to_string(file).expect("it is text");
-            items.extend(syn::parse_file(&source).expect("it compiles").items);
-        }
+        items.extend(items_in(&root.join(folder)));
     }
     let mut page = HEAD.to_owned();
     for (module, heading) in MODULES {
@@ -112,6 +105,19 @@ fn written(root: &Path) -> String {
     page
 }
 
+/// Everything a file declares, or a folder with those in it: `mod.rs` first, the others by name.
+fn items_in(place: &Path) -> Vec<Item> {
+    if place.is_file() {
+        let source = std::fs::read_to_string(place).expect("it is text");
+        return syn::parse_file(&source).expect("it compiles").items;
+    }
+    let inside = std::fs::read_dir(place).expect("the source is there");
+    let mut inside: Vec<_> = inside.map(|own| own.expect("it can be read").path()).collect();
+    inside.retain(|own| own.is_dir() || own.extension().is_some_and(|ending| ending == "rs"));
+    inside.sort_by_key(|own| (!own.ends_with("mod.rs"), own.clone()));
+    inside.iter().flat_map(|own| items_in(own)).collect()
+}
+
 fn table(page: &mut String, rows: Vec<(String, String)>) {
     page.push_str("\n| | |\n|---|---|\n");
     for (code, words) in rows {
@@ -122,8 +128,10 @@ fn table(page: &mut String, rows: Vec<(String, String)>) {
 
 /// A row for each function of a module.
 fn functions(root: &Path, module: &str) -> Vec<(String, String)> {
-    let source = std::fs::read_to_string(root.join(format!("src/{module}.rs"))).unwrap();
-    let items = syn::parse_file(&source).expect("it compiles").items;
+    let places = ["src", "src/services"].map(|folder| root.join(folder).join(module));
+    let place = places.into_iter().find(|own| own.is_dir() || own.with_extension("rs").is_file());
+    let place = place.expect("the module is there");
+    let items = items_in(&if place.is_dir() { place } else { place.with_extension("rs") });
     let rows = items.iter().filter_map(|item| match item {
         Item::Fn(own) if is_open(&own.vis) && !is_hidden(&own.attrs) => {
             // The prelude has these by their own names.

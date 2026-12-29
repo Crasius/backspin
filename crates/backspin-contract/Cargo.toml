@@ -17,6 +17,6 @@ serde.workspace = true
 # A second opinion on our own bytes.
 rmp-serde.workspace = true
 # Read the contract from its source for `contract.txt`.
-quote = "1"
+quote.workspace = true
 serde_json.workspace = true
-syn = { version = "2", features = ["full"] }
+syn.workspace = true

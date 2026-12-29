@@ -7,7 +7,7 @@
 //!   have.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::Rc;
 
 use backspin_contract::drawing::Drawing;
@@ -19,7 +19,7 @@ use backspin_contract::package::{
 };
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::{Icon, Node};
-use backspin_contract::{Blob, encode};
+use backspin_contract::{Blob, decode, encode};
 use ui_view::Link;
 
 use super::line::{Line, State, needs_host};
@@ -157,8 +157,14 @@ impl Link for FakeHost {
                     addon.secrets.push(name.clone());
                 }
             }),
-            ToHost::SaveSettings { addon, values, .. } => {
-                self.change(addon, |addon| addon.settings = values.clone());
+            ToHost::SaveSettings { addon, game: None, clip: None, values } => {
+                type Changed = BTreeMap<String, Option<SettingValue>>;
+                self.change(addon, |addon| {
+                    let mut all: Changed = decode(&addon.settings.0).unwrap_or_default();
+                    all.extend(decode::<Changed>(&values.0).unwrap_or_default());
+                    all.retain(|_, value| value.is_some());
+                    addon.settings = Blob(encode(&all));
+                });
             }
             _ => {}
         }

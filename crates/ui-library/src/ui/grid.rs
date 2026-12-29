@@ -572,6 +572,7 @@ fn draw(
                 many: card::answer::many_of(page, entry.id, many),
                 joined: card::answer::joined(page, entry.id, &selected),
                 offered: (view.exports, view.recordings),
+                has_input: page.state.input.found == Some(entry.id),
                 added: page.places.map(|places| menu::Added { places, model: page.model }),
                 face: page.state.added.cards.face(entry, over.as_deref()),
                 single: single.as_ref(),
@@ -584,9 +585,7 @@ fn draw(
                 is_blurred: super::picture::is_blurred(thumb, rect),
                 is_opened: tile.is_opened,
             });
-            if out.is_hovered {
-                hovered = Some(entry.id);
-            }
+            hovered = out.is_hovered.then_some(entry.id).or(hovered);
             if is_long && !out.is_menu_open {
                 overlay_tile = Some((place, rect, thumb));
             }
@@ -703,6 +702,7 @@ fn show_overlay(
         is_here: true,
         is_blocked: false,
         is_recording: entry.sidecar.kind == ClipKind::Recording,
+        has_input: page.state.input.found == Some(clip) && !entry.sidecar.input_removed,
         is_selected: page.state.selection.contains(clip),
         many,
         copies: view.copies,
@@ -714,7 +714,12 @@ fn show_overlay(
         card::answer::drag(ui.ctx(), page, clip);
     }
     let has_panel = page.state.details.is_open();
-    if let Some(ask) = tile::on_overlay(ui, &response, &about, (chosen(page, clip), has_panel)) {
+    let (ask, has_opened) =
+        tile::on_overlay(ui, &response, &about, (chosen(page, clip), has_panel));
+    if has_opened {
+        card::answer::opened(ui.ctx(), page, view, clip);
+    }
+    if let Some(ask) = ask {
         answer(ui.ctx(), page, view, (clip, place), ask, layout);
     }
 }

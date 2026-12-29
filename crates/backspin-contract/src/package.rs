@@ -385,6 +385,10 @@ impl Permission {
     }
 }
 
+/// The fact that holds a clip's own values of its add-on's settings, those a game can have too
+/// ([`Setting::is_per_game`]): an encoded map from key to value. They win over the game's.
+pub const CLIP_SETTINGS: &str = "settings";
+
 /// One setting; the app draws it and keeps its value.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -403,6 +407,10 @@ pub struct Setting {
     /// Whether a game can have a value of its own.
     #[serde(skip_serializing_if = "is_default")]
     pub is_per_game: bool,
+    /// Kept like every other and shown on no page of the app: the add-on has a page of its own for
+    /// it.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_hidden: bool,
     /// The key of a switch that must be on for this one to matter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs: Option<String>,

@@ -12,7 +12,7 @@
   "settings": {
     "keys": {
       "name": "Tasten",
-      "hint": "Eigene wählst du auf der Seite „Tasten-Overlay“."
+      "hint": "Eigene wählst, verschiebst und beschriftest du auf der Seite „Tasten-Overlay“."
     },
     "look": "Aussehen",
     "percent": {
@@ -95,7 +95,12 @@
   },
   "page": {
     "how": "Klick auf eine Taste blendet sie ein oder aus.",
-    "mouse": "Maus"
+    "mouse": "Maus",
+    "which": "Welche Tasten",
+    "arrange": "Anordnen",
+    "how_to_arrange": "Klick auf eine Taste, um sie zu verschieben, ihre Größe zu ändern oder sie zu beschriften.",
+    "words": "Eigene Beschriftung",
+    "put_back": "Zurücksetzen"
   },
   "mouse": {
     "left": "Links",

@@ -21,8 +21,10 @@
 //!
 //! - [`export`]: what the app and an export worker tell each other, over the worker's standard
 //!   streams, not this pipe.
+//! - [`media`]: the same between the add-on host and a worker that makes something from clips.
 
 pub mod export;
+pub mod media;
 
 use std::fmt;
 use std::path::PathBuf;

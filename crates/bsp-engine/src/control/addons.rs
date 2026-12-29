@@ -395,8 +395,9 @@ fn step(control: &mut Control, addon: &str, ops: Vec<RecorderOp>, (number, came)
                     happened(control, (addon, &games), moment, came);
                 }
             }
-            RecorderOp::Bookmark { .. } => {
-                if let Err(reason) = clips::bookmark(control, came.at) {
+            RecorderOp::Bookmark { label } => {
+                let label = Some(label.trim().to_owned()).filter(|label| !label.is_empty());
+                if let Err(reason) = clips::bookmark(control, came.at, label) {
                     tracing::debug!("{addon} set a mark: {reason}");
                 }
             }

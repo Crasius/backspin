@@ -214,12 +214,21 @@ fn previous_holder(control: &Control, holder: usize) -> Option<(Timestamp, usize
     control.runs.iter().enumerate().filter_map(parked).max()
 }
 
-/// The holder's bookmark at `at`: a marker, never its policy's event (module doc, Events).
-pub(super) fn bookmark(control: &mut Control, at: Timestamp) -> Result<(), String> {
+/// The holder's bookmark at `at`: a marker, never its policy's event (module doc, Events),
+/// with the words of the add-on that set it.
+pub(super) fn bookmark(
+    control: &mut Control,
+    at: Timestamp,
+    label: Option<String>,
+) -> Result<(), String> {
     let holder = control.holder().ok_or_else(no_game)?;
     let event = Event::new(&BOOKMARK, at, EventSource::Hotkey);
     control.runs[holder].events.push(event);
     control.recording.iter().for_each(|(_, recording)| recording.mark(event));
+    if let Some(label) = label {
+        control.recording.iter().for_each(|(_, recording)| recording.label(at, label.clone()));
+        control.runs[holder].events.label(at, label);
+    }
     Ok(())
 }
 
@@ -555,7 +564,7 @@ fn save(control: &Control, run: usize, source: ClipSource<'_>, cut: Cut) -> Resu
         }
         ClipSource::Manual { .. } => (None, None),
     };
-    let ClipPlan { start, end, kind, events, title } =
+    let ClipPlan { start, end, kind, events, labels, title } =
         plan_clip(source, &settings.recording, &held.events);
     // One read of the tracks and the packets, so a size change between them cannot pair the
     // old video spec with the new packets (`crate::ring`, Generations).
@@ -611,6 +620,7 @@ fn save(control: &Control, run: usize, source: ClipSource<'_>, cut: Cut) -> Resu
         tracks,
         draft,
         events,
+        labels,
         input,
         paths: control.paths.clone(),
         utc_offset_minutes: platform::utc_offset_minutes(),

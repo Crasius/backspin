@@ -8,7 +8,7 @@
 //!   before that hold a streak's count as a marker (`multi_kill` with its `value`), which no
 //!   surface shows as a second moment (`kinds::is_moment`).
 //! - **Stored shape** (sidecar version 6): `kind` (the id), `value` and `lead` where they are
-//!   not zero, `at`, `source`, `confidence`. The key `kind` is the one every version wrote, so
+//!   not zero, `at`, `source`, `confidence`, and `label` where it has words of its own. The key `kind` is the one every version wrote, so
 //!   a plain kind (`{"kind":"assist", ...}`) reads the same in every version.
 //! - **Reading** takes that shape and the one before it in any file (`super::legacy`).
 
@@ -32,6 +32,10 @@ pub struct ClipMarker {
     pub at: TimeSpan,
     pub source: EventSource,
     pub confidence: Confidence,
+    /// What an add-on named it as it set it, a bookmark's own words; else its kind says what it
+    /// is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 impl ClipMarker {
@@ -45,6 +49,7 @@ impl ClipMarker {
             at,
             source: event.source,
             confidence: event.confidence,
+            label: None,
         }
     }
 }
@@ -90,7 +95,10 @@ mod tests {
         );
         let run = ClipMarker { lead: TimeSpan::from_secs(60), ..marker("highscore") };
         assert_eq!(json(&run), format!(r#"{{"kind":"highscore","lead":600000000,{rest}"#));
-        for marker in [marker("assist"), valued("multi_kill", 3), run] {
+        let named = ClipMarker { label: Some("Ward down".to_owned()), ..marker("bookmark") };
+        let rest = rest.replace('}', r#","label":"Ward down"}"#);
+        assert_eq!(json(&named), format!(r#"{{"kind":"bookmark",{rest}"#));
+        for marker in [marker("assist"), valued("multi_kill", 3), run, named] {
             assert_eq!(serde_json::from_str::<ClipMarker>(&json(&marker)).unwrap(), marker);
         }
     }

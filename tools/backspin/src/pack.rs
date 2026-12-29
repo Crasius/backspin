@@ -215,6 +215,7 @@ fn added(own: &Contribution) -> String {
 fn may(own: &Permission) -> String {
     match own {
         Permission::Internet(host) => format!("reach {host}"),
+        Permission::Entered(key) => format!("reach the address the user enters as `{key}`"),
         Permission::Files(root) => format!("read {root}"),
         other => words(&name_of(other)),
     }

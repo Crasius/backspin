@@ -26,7 +26,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use backspin_contract::link::About;
 use backspin_contract::message::{Changed, ToAddon, ViewId};
 use backspin_contract::op::{Fault, FaultKind, host_of};
-use backspin_contract::package::{Package, Permission};
+use backspin_contract::package::{Entered, Package, Permission};
 use backspin_contract::place::{Content, Place};
 use backspin_contract::storage::{SIGNS, Storage as Said, StorageOp, StorageState, Target};
 use backspin_contract::{Blob, answer, decode};
@@ -182,7 +182,8 @@ impl Signs for Signer {
     fn may_reach(&self, host: &str) -> bool {
         let own = self.ties.read().unwrap_or_else(PoisonError::into_inner);
         let refused = own.refused.read().unwrap_or_else(PoisonError::into_inner);
-        Hosts::of(&own.package, &refused).check(host).is_ok()
+        let address = format!("https://{host}");
+        Hosts::of(&own.package, &refused).check(&Entered::new(), &address).is_ok()
     }
 
     fn home(&self) -> String {

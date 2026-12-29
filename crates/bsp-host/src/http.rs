@@ -3,12 +3,14 @@
 //!
 //! # What goes where
 //! - **A secret** (`{name}` in the address or a header) is put in at the moment of sending. Then
-//!   the address is whole, and its host is checked against the package's permissions; so is each
-//!   one a server sends the request on to. On the way to another place the headers that held a
+//!   the address is whole, and where it leads is checked against the package's permissions and what
+//!   the user entered ([`Hosts::check`]); so is each one a server sends the request on to. On the way to another place the headers that held a
 //!   secret stay behind.
 //! - **A sign-in** (`sign_in`) is such a secret, whose value is the token of the hour. One the
 //!   server refuses with 401 is renewed and the request sent once more.
-//! - **`https` only**, but for this PC itself (`127.0.0.1`, `localhost`). A program on this PC that
+//! - **`https` only**, but for this PC itself (`127.0.0.1`, `localhost`) and for an address at home
+//!   the user entered (`Permission::Entered`): that its name leads home is checked when it is dialled
+//!   ([`Line::for_add_ons`]), and no server there sends the request on to another. A program on this PC that
 //!   signs its own certificate is reached through the root the add-on names, for that alone.
 //! - **Where clips go.** A clip leaves this PC only for a place the user said yes to, once per
 //!   add-on and place ([`Places`]). A place is the origin with a fingerprint of the path and of the
@@ -41,8 +43,9 @@ use std::time::Duration;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Body, Fault, FaultKind, FormFile, HttpReply, HttpRequest, Media};
+use backspin_contract::package::is_this_pc;
 use backspin_contract::{Blob, answer};
-use bsp_cloud::http::{Line, PER_IO, Timeouts};
+use bsp_cloud::http::{Line, PER_IO, Shut};
 use bsp_cloud::secret::Secret;
 use bsp_events::poll::GetError;
 use bsp_i18n::t;
@@ -73,6 +76,21 @@ pub(crate) struct Own {
     pub(crate) places: Arc<Places>,
 }
 
+impl Own {
+    pub(crate) fn check(&self, address: &Address) -> Result<(), Fault> {
+        self.hosts.check(&self.keep.entered(), &address.uri.to_string())
+    }
+
+    /// Whether the server at `from` may send a request on to `to`, another origin.
+    fn goes_on(&self, from: &Address, to: &Address) -> Result<(), Fault> {
+        if !from.is_plain() && self.check(to).is_ok() {
+            return Ok(());
+        }
+        let text = t!("net.sent_on", host = &from.host, to = &to.host);
+        Err(fault(FaultKind::NotAllowed, text))
+    }
+}
+
 /// The lines nobody uses at the moment (module doc).
 #[derive(Default)]
 pub(crate) struct Lines(Mutex<Vec<Arc<Line>>>);
@@ -82,7 +100,7 @@ impl Lines {
     /// again; what changes something goes out on a new one.
     fn take(&self, may_be_used: bool) -> Arc<Line> {
         let kept = may_be_used.then(|| self.0.lock().unwrap_or_else(PoisonError::into_inner).pop());
-        kept.flatten().unwrap_or_else(|| Arc::new(Line::new(false, Timeouts::PRODUCT)))
+        kept.flatten().unwrap_or_else(|| Arc::new(Line::for_add_ons()))
     }
 
     fn give_back(&self, line: Arc<Line>) {
@@ -141,7 +159,7 @@ fn filled(request: &HttpRequest, keep: &Keep, work: &Work) -> Result<Filled, Fau
     Ok(Filled { method: request.method.to_ascii_uppercase(), url, headers, print })
 }
 
-/// A whole address that may be dialled.
+/// A whole address. Whether the add-on may go there says [`Own::check`].
 pub(crate) struct Address {
     uri: Uri,
     pub(crate) host: String,
@@ -158,13 +176,15 @@ impl Address {
         if uri.authority().is_some_and(|own| own.as_str().contains('@')) {
             return Err(refused("An address with a name before an @ is not dialled"));
         }
-        let is_here = matches!(host.as_str(), "127.0.0.1" | "localhost");
-        match uri.scheme_str() {
-            Some("https") => {}
-            Some("http") if is_here => {}
-            _ => return Err(refused("Only an https address is dialled")),
+        if !matches!(uri.scheme_str(), Some("https" | "http")) {
+            return Err(refused("An address begins with https://"));
         }
-        Ok(Self { uri, host, is_here })
+        Ok(Self { uri, is_here: is_this_pc(&host), host })
+    }
+
+    /// Whether what goes there can be read on the way.
+    fn is_plain(&self) -> bool {
+        self.uri.scheme_str() == Some("http") && !self.is_here
     }
 
     fn origin(&self) -> String {
@@ -398,7 +418,7 @@ pub(crate) fn send(
     let mut may_renew = true;
     for _ in 0..=MOST_REDIRECTS {
         let address = Address::read(&filled.url)?;
-        own.hosts.check(&address.host)?;
+        own.check(&address)?;
         may_go(&address, &filled, (&content.clips, content.of_clips), own, work)?;
         let reply = once(&filled, &address, &content, (lines, wait), work)?;
         let refused = |name: &String| own.keep.sign_ins().refused(name);
@@ -418,6 +438,7 @@ pub(crate) fn send(
         };
         let next = Address::read(&address.on(location))?;
         if next.origin() != address.origin() {
+            own.goes_on(&address, &next)?;
             filled.headers.retain(|(_, _, is_secret)| !is_secret);
             filled.print.clear();
         }
@@ -534,6 +555,9 @@ fn broken(error: &ureq::Error, host: &str, changes: bool) -> Fault {
         {
             never_left(t!("net.silent", host))
         }
+        ureq::Error::Other(why) if why.is::<Shut>() => {
+            fault(FaultKind::NotAllowed, t!("net.not_at_home", host))
+        }
         ureq::Error::BadUri(_) | ureq::Error::Http(_) | ureq::Error::RequireHttpsOnly(_) => {
             fault(FaultKind::Failed, "The request is not one that can be sent")
         }
@@ -551,7 +575,7 @@ fn on_this_pc(
     work: &Work,
 ) -> Result<Blob, Fault> {
     let address = Address::read(&filled.url)?;
-    own.hosts.check(&address.host)?;
+    own.check(&address)?;
     may_go(&address, filled, (&[], 0), own, work)?;
     let port = address.uri.port_u16();
     let (true, true, Some(port)) = (address.is_here, filled.method == "GET", port) else {
@@ -590,11 +614,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_address_is_dialled_only_over_https_or_on_this_pc_and_never_repeated_in_a_fault() {
+    fn what_is_no_address_is_never_repeated_in_a_fault() {
         assert!(Address::read("https://discord.com/api/x?y").is_ok());
         assert!(Address::read("http://127.0.0.1:8080/x").unwrap().is_here);
         for url in [
-            "http://discord.com/secret",
             "https://discord.com@evil.net/secret",
             "file:///secret",
             "ftp://discord.com/secret",

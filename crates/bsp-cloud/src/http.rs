@@ -37,12 +37,18 @@
 //! Every agent's resolver ([`Ipv4First`]) therefore puts a host's IPv4 addresses first, in the
 //! system's order; IPv6 is still tried after them, so a network without IPv4 connects as before.
 //!
+//! # Where an add-on's request may end
+//! A name says nothing about where it leads. So the line of the add-ons ([`Line::for_add_ons`]) looks
+//! at the addresses a name has when it is dialled ([`may_be_dialled`]): never one that is valid on
+//! this cable alone (link-local, where a cloud keeps the keys of its machines), and over plain `http`
+//! only one at home ([`is_at_home`]).
+//!
 //! # No secret in an error
 //! `ureq`'s own error texts can hold the request's URL, which may carry a signature or a
 //! session. So [`transport_error`] builds the text from the error's kind alone.
 
 use std::io::{ErrorKind, Read};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -119,19 +125,48 @@ pub fn agent_bounded(https_only: bool, timeouts: Timeouts) -> Agent {
 #[derive(Debug)]
 pub struct Line {
     agent: Mutex<Agent>,
-    https_only: bool,
-    timeouts: Timeouts,
+    /// Makes the next one when this one is hung up.
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    Ours { https_only: bool, timeouts: Timeouts },
+    ForAddOns,
+}
+
+impl Kind {
+    fn agent(self) -> Agent {
+        match self {
+            Self::Ours { https_only, timeouts } => agent_bounded(https_only, timeouts),
+            Self::ForAddOns => Agent::with_parts(
+                config(false, Timeouts::PRODUCT),
+                DefaultConnector::default(),
+                Guarded(Ipv4First(DefaultResolver::default())),
+            ),
+        }
+    }
 }
 
 impl Line {
     pub fn new(https_only: bool, timeouts: Timeouts) -> Self {
-        Self { agent: Mutex::new(agent_bounded(https_only, timeouts)), https_only, timeouts }
+        Self::of(Kind::Ours { https_only, timeouts })
+    }
+
+    /// A line for the requests of add-ons (module doc, Where an add-on's request may end).
+    pub fn for_add_ons() -> Self {
+        Self::of(Kind::ForAddOns)
+    }
+
+    fn of(kind: Kind) -> Self {
+        Self { agent: Mutex::new(kind.agent()), kind }
     }
 
     /// The line whose first calls go through `agent`, until it is hung up.
     #[cfg(test)]
     pub(crate) fn over(agent: Agent) -> Self {
-        Self { agent: Mutex::new(agent), https_only: false, timeouts: Timeouts::PRODUCT }
+        let kind = Kind::Ours { https_only: false, timeouts: Timeouts::PRODUCT };
+        Self { agent: Mutex::new(agent), kind }
     }
 
     /// The agent for a call that starts now.
@@ -141,7 +176,7 @@ impl Line {
 
     /// Closes every connection and fails the calls in flight (module doc, Hanging up).
     pub fn hang_up(&self) {
-        let fresh = agent_bounded(self.https_only, self.timeouts);
+        let fresh = self.kind.agent();
         let old = {
             let mut agent = self.agent.lock().unwrap_or_else(PoisonError::into_inner);
             std::mem::replace(&mut *agent, fresh)
@@ -165,6 +200,57 @@ impl<R: Resolver> Resolver for Ipv4First<R> {
         // A stable sort: each family keeps the system's order.
         addresses.sort_by_key(SocketAddr::is_ipv6);
         Ok(addresses)
+    }
+}
+
+/// Whether an address is one of the home network or this PC itself.
+pub fn is_at_home(address: IpAddr) -> bool {
+    match address.to_canonical() {
+        IpAddr::V4(own) => own.is_private() || own.is_loopback(),
+        IpAddr::V6(own) => own.is_unique_local() || own.is_loopback(),
+    }
+}
+
+/// Whether an add-on's request may go there, `is_plain` over `http` (module doc).
+fn may_be_dialled(address: IpAddr, is_plain: bool) -> bool {
+    let address = address.to_canonical();
+    let is_near = match address {
+        IpAddr::V4(own) => own.is_link_local() || own.is_broadcast(),
+        IpAddr::V6(own) => own.is_unicast_link_local(),
+    };
+    !is_near
+        && !address.is_unspecified()
+        && !address.is_multicast()
+        && (!is_plain || is_at_home(address))
+}
+
+/// What a request says whose host has no address it may go to, inside `ureq::Error::Other`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the host has no address an add-on may reach")]
+pub struct Shut;
+
+/// The addresses of a host an add-on may reach (module doc).
+#[derive(Debug)]
+struct Guarded<R>(R);
+
+impl<R: Resolver> Resolver for Guarded<R> {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let is_plain = uri.scheme_str() != Some("https");
+        let mut open = self.empty();
+        for address in &self.0.resolve(uri, config, timeout)? {
+            if may_be_dialled(address.ip(), is_plain) {
+                open.push(*address);
+            }
+        }
+        if open.is_empty() {
+            return Err(ureq::Error::Other(Box::new(Shut)));
+        }
+        Ok(open)
     }
 }
 
@@ -298,6 +384,42 @@ mod tests {
         let config = config(true, Timeouts::PRODUCT);
         let answer = Ipv4First(Fixed(system)).resolve(&uri, &config, NextTimeout::default());
         answer.unwrap().to_vec()
+    }
+
+    /// Where an add-on's request to a name with these addresses goes, in the order they are tried.
+    fn dialled(url: &str, addresses: &[&str]) -> Vec<String> {
+        let uri: Uri = url.parse().unwrap();
+        let system = addresses.iter().map(|own| addr(own)).collect();
+        let config = config(false, Timeouts::PRODUCT);
+        match Guarded(Fixed(system)).resolve(&uri, &config, NextTimeout::default()) {
+            Ok(open) => open.iter().map(ToString::to_string).collect(),
+            Err(ureq::Error::Other(why)) if why.is::<Shut>() => Vec::new(),
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    #[test]
+    fn a_name_leads_an_add_on_over_http_only_home_and_never_to_a_link_local_address() {
+        let home = ["192.168.0.7:80", "10.0.0.7:80", "127.0.0.1:80", "[fd00::7]:80", "[::1]:80"];
+        assert_eq!(dialled("http://lamp.local/", &home), home);
+        let outside = ["203.0.113.7:80", "[2001:db8::7]:80", "[::ffff:203.0.113.7]:80"];
+        assert_eq!(dialled("http://lamp.local/", &outside), [""; 0]);
+        assert_eq!(dialled("https://lamp.example.com/", &outside), outside);
+        // A name that leads to both is dialled at home alone.
+        assert_eq!(dialled("http://lamp.local/", &[outside[0], home[0]]), [home[0]]);
+        for shut in [
+            "169.254.169.254:80",
+            "[fe80::1]:80",
+            "[::ffff:169.254.169.254]:80",
+            "0.0.0.0:80",
+            "[::]:80",
+            "224.0.0.1:80",
+            "255.255.255.255:80",
+        ] {
+            for url in ["http://lamp.local/", "https://lamp.local/"] {
+                assert_eq!(dialled(url, &[shut]), [""; 0], "{url} {shut}");
+            }
+        }
     }
 
     /// The kinds with a message of ours say in English what the standard library says.

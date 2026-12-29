@@ -24,8 +24,11 @@ bsp-games.workspace = true
 # The auto clip rules a recording is split into clips by (src/app/split.rs).
 bsp-policy.workspace = true
 bsp-store.workspace = true
-# The file with the layers of add-ons for an export (its writer; nothing is drawn here).
+# The file with the layers of add-ons for an export (its writer; nothing is drawn here), what the
+# clip's track holds for them, and the editor's rules for where they stand.
 bsp-draw.workspace = true
+bsp-input.workspace = true
+ui-overlay.workspace = true
 bsp-ipc.workspace = true
 # The byte source a clip an add-on serves is read through, and its stored layout.
 bsp-media.workspace = true
@@ -65,6 +68,10 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+# The add-ons of the input overlay, at work in the app (`overlay_walkthrough`).
+bsp-addon-stage.workspace = true
+keyboard-overlay = { path = "../../addons/keyboard-overlay" }
+mouse-overlay = { path = "../../addons/mouse-overlay" }
 bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 # A made-up companion file of recorded input (`host_circle`, `overlay_circle`).

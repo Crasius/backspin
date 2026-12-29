@@ -7,7 +7,7 @@ use egui::{CentralPanel, Frame, Rect, Ui, UiBuilder, Vec2, pos2};
 use ui_editor::EditorAction;
 use ui_library::View;
 use ui_theme::theme::{self, tokens};
-use ui_view::Painter;
+use ui_view::{NoParts, Painter};
 use ui_widgets::layout::{self, settle};
 
 use super::nav::{Move, Page, Section};
@@ -202,8 +202,14 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
     match current {
         Page::Settings(section) => {
             host::games::follow(app);
+            let mut painter = Painter {
+                places: &app.host.places,
+                pictures: &mut app.pictures,
+                parts: &mut NoParts,
+            };
             let (settings, link) = (&mut app.settings, &app.link);
-            out.settings = settings.show(&mut page, section, &app.settings_query, link);
+            out.settings =
+                settings.show(&mut page, section, &app.settings_query, link, &mut painter);
             host::games::show(app, &mut page);
             host::keys::take(app);
         }

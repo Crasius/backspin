@@ -342,7 +342,8 @@ pub fn run_editor_actions(
                 app.host.clips_changed(&[entry.id]);
                 app.library.put(entry);
             }
-            EditorAction::LayerDefaults(layers) => app.settings.set_layers(*layers, now),
+            // "Applies to" a game or all games: the settings hold those overlays.
+            EditorAction::OverlayDefaults(overlay) => app.settings.set_overlay(*overlay, now),
             EditorAction::Deleted(id) => {
                 app.host.clips_changed(&[id]);
                 app.stage.deleted(ctx, &app.library, id);
@@ -362,10 +363,6 @@ pub fn run_editor_actions(
             EditorAction::StopCopyTrim(clip) => trim::stop(app, ctx, clip),
             EditorAction::CopyTrimAgain(clip) => trim::again(app, clip),
             EditorAction::TryUploadAgain(id) => try_upload_again(app, ctx, id),
-            EditorAction::OpenPage(addon, page) => {
-                let slot = app.host.slot(&addon, &page);
-                navigate(app, ctx, Move::Open(Page::OwnSettings(slot)));
-            }
             EditorAction::Export { clip, range, preset, gains } => {
                 exports::entries::from_editor(app, clip, (range, gains), &preset);
             }

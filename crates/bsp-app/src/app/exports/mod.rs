@@ -273,6 +273,7 @@ fn entry_of<'a>(library: &'a Library, source: &Path) -> Option<&'a ClipEntry> {
 fn order(ask: ExportAsk, settings: &Settings, library: &Library, folder: &Path) -> Order {
     let entry = entry_of(library, &ask.source);
     let preset = settings.export.presets.iter().find(|preset| preset.id == ask.preset);
+    let overlay = entry.map(|entry| settings.overlay.of_clip(&entry.sidecar));
     let make = preset.map(|preset| Make {
         video: VideoAsk::Preset {
             codec: preset.codec,
@@ -281,7 +282,7 @@ fn order(ask: ExportAsk, settings: &Settings, library: &Library, folder: &Path) 
             frame_rate: preset.frame_rate,
         },
         sound: ask.sound,
-        has_layers: preset.overlay,
+        overlay: overlay.filter(|overlay| preset.overlay && overlay.on).cloned(),
     });
     let whole = entry.map(|entry| entry.sidecar.duration);
     Order {

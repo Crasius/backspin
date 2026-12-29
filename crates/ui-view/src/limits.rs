@@ -50,20 +50,25 @@ pub(crate) fn content(content: &Content) -> Result<(), Refused> {
     match content {
         Content::View(node) => view(node),
         Content::Groups(groups) => groups.iter().try_for_each(|group| {
-            group.heading.alone.as_deref().map_or(Ok(()), view)?;
+            let heading = &group.heading;
+            heading.single_game_view.as_deref().map_or(Ok(()), view)?;
+            heading.drawing.as_ref().map_or(Ok(()), alone)?;
             menu(&group.menu)
         }),
         Content::Marks(marks) => {
             marks.iter().filter_map(|mark| mark.detail.as_ref()).try_for_each(view)
         }
-        Content::Frames(drawings) => drawings.iter().try_for_each(|own| {
-            let mut size = Size::default();
-            drawing(own, 1, &mut size)?;
-            fits(size)
-        }),
+        Content::Frames(drawings) => drawings.iter().try_for_each(alone),
         Content::Menu(all) => menu(all),
         Content::Nothing | Content::Cards(_) | Content::Storage(_) => Ok(()),
     }
+}
+
+/// A drawing that stands for itself.
+fn alone(own: &Drawing) -> Result<(), Refused> {
+    let mut size = Size::default();
+    drawing(own, 1, &mut size)?;
+    fits(size)
 }
 
 fn menu(all: &[MenuEntry]) -> Result<(), Refused> {

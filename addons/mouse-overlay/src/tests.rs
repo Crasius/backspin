@@ -1,3 +1,4 @@
+use backspin::contract::limits;
 use backspin::contract::place::Subject;
 use backspin::input::{About, Buttons, Input, Moved};
 use backspin::test::{TestApp, clip};
@@ -150,4 +151,22 @@ fn a_look_has_its_own_colours_and_the_users_details_replace_it() {
     assert!(matches!(ink.shapes[0], Shape::Ink { edge: Some(_), .. }), "no plate, so an edge");
     pads.wears(|prefs| prefs.is_own = true);
     assert!(matches!(pads.at(300).shapes[0], Shape::Rect { .. }));
+}
+
+#[test]
+fn the_longest_line_is_far_below_what_a_layer_may_hold() {
+    // Round and round for as long as a line can be: every millisecond is a point of its own.
+    let row = |at: i32| {
+        let turn = f64::from(at) / 40.0;
+        #[expect(clippy::cast_possible_truncation, reason = "20 steps at most")]
+        let [x, y] = [turn.cos(), turn.sin()].map(|own| (own * 20.0) as i16);
+        Moved { at, x, y, ..Moved::default() }
+    };
+    let mouse = (0..6_000).map(row).collect();
+    let mut pads = Pads::with((moving().0, Input { mouse, ..moving().1 }));
+    pads.wears(|prefs| (prefs.is_own, prefs.mode, prefs.trail) = (true, Mode::Spring, 5_000));
+
+    let points = line(&pads.at(5_500)).len();
+
+    assert!((4_000..limits::POINTS / 5).contains(&points), "{points}");
 }

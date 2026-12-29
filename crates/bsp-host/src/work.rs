@@ -7,6 +7,8 @@
 //! - **No add-on takes them all**: at most [`EACH`] pieces of one run at once, and what it asks for
 //!   beyond that waits for its own work alone, so a hundred slow requests of one hold up nothing
 //!   of the others.
+//! - **They take turns**: a free thread takes work of the add-on that had its last turn the longest
+//!   ago, not the oldest piece, so twenty films of one are not twenty films before another's.
 //! - **What takes long waits in a line of its own** ([`Lanes`]), so it never takes the threads of
 //!   requests and files: one video at a time, whoever asks, since the graphics card has few encoder
 //!   sessions and the recorder needs one; and beside it one drawn picture at a time, so a title
@@ -199,6 +201,9 @@ struct Queue {
     jobs: VecDeque<(String, Job)>,
     /// How many pieces of an add-on run now.
     busy: HashMap<String, usize>,
+    /// When each add-on had its last turn, counted in `turn`; empty again when all is done.
+    served: HashMap<String, u64>,
+    turn: u64,
     threads: usize,
     idle: usize,
     /// No more threads than this.
@@ -208,15 +213,38 @@ struct Queue {
 }
 
 impl Queue {
-    /// The first piece whose add-on has room for one more.
+    fn new(most: usize, each: usize) -> Self {
+        let (jobs, busy, served) = (VecDeque::new(), HashMap::new(), HashMap::new());
+        Self { jobs, busy, served, turn: 0, threads: 0, idle: 0, most, each }
+    }
+
+    /// How many more pieces of `own` may run.
+    fn room(&self, own: &str) -> usize {
+        self.each - self.busy.get(own).copied().unwrap_or_default().min(self.each)
+    }
+
+    /// The oldest piece of the add-on whose turn it is, of those with room for one more.
     fn next(&self) -> Option<usize> {
-        let has_room = |own: &str| self.busy.get(own).is_none_or(|busy| *busy < self.each);
-        self.jobs.iter().position(|(own, _)| has_room(own))
+        let jobs = self.jobs.iter().enumerate().filter(|(_, (own, _))| self.room(own) > 0);
+        let turn = |own: &str| self.served.get(own).copied().unwrap_or_default();
+        jobs.min_by_key(|(at, (own, _))| (turn(own), *at)).map(|(at, _)| at)
+    }
+
+    /// Whether more may run at once than threads wait for something to do.
+    fn needs_thread(&self) -> bool {
+        let mut waiting = HashMap::<&str, usize>::new();
+        for (own, _) in &self.jobs {
+            *waiting.entry(own).or_default() += 1;
+        }
+        let may_run = waiting.iter().map(|(own, count)| self.room(own).min(*count)).sum::<usize>();
+        may_run > self.idle && self.threads < self.most
     }
 
     fn take(&mut self) -> Option<(String, Job)> {
         let (own, job) = self.next().and_then(|at| self.jobs.remove(at))?;
         *self.busy.entry(own.clone()).or_default() += 1;
+        self.turn += 1;
+        self.served.insert(own.clone(), self.turn);
         Some((own, job))
     }
 
@@ -227,6 +255,9 @@ impl Queue {
                 self.busy.remove(own);
             }
         }
+        if self.busy.is_empty() && self.jobs.is_empty() {
+            self.served.clear();
+        }
     }
 }
 
@@ -236,9 +267,7 @@ pub(crate) struct Pool(Arc<(Mutex<Queue>, Condvar)>);
 
 impl Pool {
     fn of(most: usize, each: usize) -> Self {
-        let (jobs, busy) = (VecDeque::new(), HashMap::new());
-        let queue = Queue { jobs, busy, threads: 0, idle: 0, most, each };
-        Self(Arc::new((Mutex::new(queue), Condvar::new())))
+        Self(Arc::new((Mutex::new(Queue::new(most, each)), Condvar::new())))
     }
 
     /// Runs `job` for the add-on `own` when it is its turn.
@@ -246,11 +275,8 @@ impl Pool {
         let (queue, arrived) = &*self.0;
         let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
         queue.jobs.push_back((own.to_owned(), Box::new(job)));
-        if queue.next().is_none() {
-            // The thread that is done with a piece of the same add-on takes it.
-            return;
-        }
-        if queue.idle >= queue.jobs.len() || queue.threads >= queue.most {
+        if !queue.needs_thread() {
+            // One that is idle takes it, or one that is done with something else.
             drop(queue);
             arrived.notify_one();
             return;
@@ -325,5 +351,43 @@ mod tests {
         let mut all: Vec<i32> = running.into_iter().chain(begins).collect();
         all.sort_unstable();
         assert!(all.into_iter().eq(0..100));
+    }
+
+    #[test]
+    fn a_queue_of_films_of_one_add_on_is_not_before_the_film_of_another() {
+        let pool = Pool::of(1, 1);
+        let (does, did) = channel();
+        let (ends, may_end) = channel::<()>();
+        pool.run("many", move || may_end.recv().unwrap());
+        for (own, count) in [("many", 3), ("second", 2), ("third", 1)] {
+            for _ in 0..count {
+                let does = does.clone();
+                pool.run(own, move || does.send(own).unwrap());
+            }
+        }
+        drop(does);
+
+        ends.send(()).unwrap();
+
+        let order: Vec<&str> = did.iter().collect();
+        assert_eq!(order, ["second", "third", "many", "second", "many", "many"]);
+    }
+
+    #[test]
+    fn no_thread_is_made_for_what_has_to_wait_anyway() {
+        let mut queue = Queue::new(MOST, EACH);
+        let job = |own: &str| (own.to_owned(), Box::new(|| ()) as Job);
+        queue.jobs.extend((0..100).map(|_| job("slow")));
+        for _ in 0..EACH {
+            assert!(queue.needs_thread());
+            queue.threads += 1;
+            assert!(queue.take().is_some());
+        }
+        assert!(!queue.needs_thread(), "the rest waits for its own");
+
+        queue.jobs.push_back(job("another"));
+        assert!(queue.needs_thread());
+        (queue.threads, queue.idle) = (queue.threads + 1, 1);
+        assert!(!queue.needs_thread(), "one has nothing to do");
     }
 }

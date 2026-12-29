@@ -585,7 +585,8 @@ mod tests {
     fn a_list_from_before_a_switch_does_not_turn_it_back_and_a_failure_does() {
         let (host, places, ..) = page();
         let says = |is_on| {
-            let addons = places.addons().iter().map(|addon| AddonState { is_on, ..addon.clone() });
+            let known = places.addons();
+            let addons = known.iter().map(|addon| AddonState { is_on, ..addon.clone() });
             host.next.borrow_mut().push_back(FromHost::Addons(addons.collect()));
             places.begin_frame();
             places.addons()[0].is_on

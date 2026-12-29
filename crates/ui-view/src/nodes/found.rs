@@ -27,6 +27,7 @@ use ui_widgets::controls::field::{self, SearchLook};
 use ui_widgets::layout::row::state_fill;
 use ui_widgets::{focus, glyph};
 
+use crate::controls::field::changes;
 use crate::look;
 use crate::painter::Drawer;
 use crate::stage::{area, eid};
@@ -238,8 +239,7 @@ pub(crate) fn finder<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id
         field.scroll_to_me(None);
     }
     if found.draft.text != typed {
-        found.draft.sent();
-        d.act(node, On::Change, Value::Text(found.draft.text.clone()));
+        changes(d, node, &mut found.draft);
         is_reset = true;
     }
     if is_reset {
@@ -287,8 +287,7 @@ fn keys(
         }
         *found = Found { draft: std::mem::take(&mut found.draft), ..Found::default() };
         found.draft.text.clear();
-        found.draft.sent();
-        d.act(node, On::Change, Value::Text(String::new()));
+        changes(d, node, &mut found.draft);
         field.request_focus();
         return false;
     }

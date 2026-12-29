@@ -30,15 +30,27 @@ pub(crate) struct Windows {
 #[derive(Default)]
 struct Waiting {
     order: VecDeque<ViewId>,
-    shown: HashMap<ViewId, Vec<(u64, Blob)>>,
+    news: HashMap<ViewId, News>,
+}
+
+/// What a window has not heard of one of its views.
+#[derive(Default)]
+struct News {
+    shown: Vec<(u64, Blob)>,
+    /// The add-on is done with what the user did in it.
+    is_done: bool,
 }
 
 impl Waiting {
-    fn put(&mut self, view: ViewId, revision: u64, content: Blob) {
-        let own = self.shown.entry(view).or_default();
-        if own.is_empty() {
+    fn of(&mut self, view: ViewId) -> &mut News {
+        self.news.entry(view).or_insert_with(|| {
             self.order.push_back(view);
-        }
+            News::default()
+        })
+    }
+
+    fn put(&mut self, view: ViewId, revision: u64, content: Blob) {
+        let own = &mut self.of(view).shown;
         match own.last_mut() {
             // The whole content waits, and what is new is only what a click on it means.
             Some((last, whole)) if content.0.is_empty() && !whole.0.is_empty() => *last = revision,
@@ -51,10 +63,10 @@ impl Waiting {
         }
     }
 
-    fn take(&mut self) -> Option<(ViewId, Vec<(u64, Blob)>)> {
+    fn take(&mut self) -> Option<(ViewId, News)> {
         loop {
             let view = self.order.pop_front()?;
-            if let Some(own) = self.shown.remove(&view) {
+            if let Some(own) = self.news.remove(&view) {
                 return Some((view, own));
             }
         }
@@ -87,7 +99,7 @@ impl Windows {
     /// What a start of an add-on that is over showed in `view` and nobody has seen yet goes.
     pub(crate) fn forget(&self, client: ClientId, view: ViewId) {
         if let Some(waiting) = self.waiting().get_mut(&client) {
-            waiting.shown.remove(&view);
+            waiting.news.remove(&view);
             waiting.order.retain(|own| *own != view);
         }
     }
@@ -99,18 +111,30 @@ impl Windows {
 
     /// Hands on what a view shows. It never waits for the window.
     pub(crate) fn show(self: &Arc<Self>, view: ViewId, revision: u64, content: Blob) {
+        self.tell(view, News { shown: vec![(revision, content)], is_done: false });
+    }
+
+    /// The add-on is done with something the user did in a view ([`FromHost::Done`]).
+    pub(crate) fn done(self: &Arc<Self>, view: ViewId) {
+        self.tell(view, News { shown: Vec::new(), is_done: true });
+    }
+
+    fn tell(self: &Arc<Self>, view: ViewId, news: News) {
         let Some((client, own)) = self.views().get(&view).copied() else { return };
         // Held over the sending, so nothing newer of the view passes this.
         let mut waiting = self.waiting();
-        if let Some(waiting) = waiting.get_mut(&client) {
-            return waiting.put(view, revision, content);
+        if !waiting.contains_key(&client) && self.app.has_room(client) {
+            return self.send(client, own, news);
         }
-        if self.app.has_room(client) {
-            return self.send(client, own, revision, content);
+        let is_first = !waiting.contains_key(&client);
+        let behind = waiting.entry(client).or_default();
+        behind.of(view).is_done |= news.is_done;
+        for (revision, content) in news.shown {
+            behind.put(view, revision, content);
         }
-        let mut first = Waiting::default();
-        first.put(view, revision, content);
-        waiting.insert(client, first);
+        if !is_first {
+            return;
+        }
         drop(waiting);
         let windows = Arc::clone(self);
         let started = thread::Builder::new()
@@ -127,20 +151,25 @@ impl Windows {
         loop {
             self.app.await_room(client);
             let mut waiting = self.waiting();
-            let Some((view, shown)) = waiting.get_mut(&client).and_then(Waiting::take) else {
+            let Some((view, news)) = waiting.get_mut(&client).and_then(Waiting::take) else {
                 waiting.remove(&client);
                 return;
             };
             let Some(own) = self.own(view) else { continue };
-            for (revision, content) in shown {
-                self.send(client, own, revision, content);
-            }
+            self.send(client, own, news);
         }
     }
 
-    fn send(&self, client: ClientId, view: ViewId, revision: u64, content: Blob) {
-        if let Err(error) = self.app.send(client, &FromHost::Shown { view, revision, content }) {
-            tracing::debug!("a view had nobody to go to: {error}");
+    fn send(&self, client: ClientId, view: ViewId, News { shown, is_done }: News) {
+        let shown = shown.into_iter().map(|(revision, content)| FromHost::Shown {
+            view,
+            revision,
+            content,
+        });
+        for message in shown.chain(is_done.then_some(FromHost::Done(view))) {
+            if let Err(error) = self.app.send(client, &message) {
+                tracing::debug!("a view had nobody to go to: {error}");
+            }
         }
     }
 }
@@ -151,8 +180,8 @@ mod tests {
 
     fn all(waiting: &mut Waiting) -> Vec<(u64, u64, usize)> {
         let mut all = Vec::new();
-        while let Some((view, shown)) = waiting.take() {
-            all.extend(shown.iter().map(|(revision, own)| (view.0, *revision, own.0.len())));
+        while let Some((view, news)) = waiting.take() {
+            all.extend(news.shown.iter().map(|(revision, own)| (view.0, *revision, own.0.len())));
         }
         all
     }

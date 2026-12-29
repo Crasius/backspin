@@ -73,7 +73,7 @@ impl<T: Addon> TestApp<T> {
             FromAddon::Returned { call, result } => {
                 next.push_back(ToAddon::Done { ticket: Ticket(call), result });
             }
-            FromAddon::Setup(_) => {}
+            FromAddon::Setup { .. } => {}
         }
     }
 

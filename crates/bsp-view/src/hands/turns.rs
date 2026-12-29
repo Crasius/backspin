@@ -71,7 +71,16 @@ fn range(own: &Range, before: f64, hand: &Hand) -> f64 {
 
 /// How many digits behind the point its steps have.
 pub(crate) fn digits(own: &Range) -> u8 {
-    let step = if own.step > 0.0 { own.step } else { (own.most - own.least) / STEPS };
+    digits_between((own.least, own.most), own.step)
+}
+
+/// The same across and down.
+pub(crate) fn digits_of(own: &Point) -> [u8; 2] {
+    [0, 1].map(|axis| digits_between((own.least[axis], own.most[axis]), own.step[axis]))
+}
+
+fn digits_between((least, most): (f64, f64), step: f64) -> u8 {
+    let step = if step > 0.0 { step } else { (most - least) / STEPS };
     let is_whole = |digits: &u8| {
         let own = step * 10.0_f64.powi((*digits).into());
         (own - own.round()).abs() < 1e-6

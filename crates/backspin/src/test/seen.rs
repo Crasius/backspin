@@ -446,6 +446,7 @@ impl<T: Addon> Shown<'_, T> {
     /// the add-on hears of its end. The test itself waits for nothing.
     pub fn passes(&mut self, time: Span) -> &mut Self {
         let eyes = self.eyes();
+        eyes.lives.stands_still(eyes.is_still);
         eyes.now += time.secs();
         let heard = eyes.lives.tick(eyes.now).heard;
         self.hears(heard);

@@ -189,6 +189,9 @@ pub enum FromHost {
         revision: u64,
         content: Blob,
     },
+    /// The add-on is done with something the user did in this view ([`ToHost::Act`]), whether it
+    /// shows it anew or not. What goes on, as a drag does, is told no faster.
+    Done(ViewId),
     /// The add-on behind a view stopped; its last content may stay until it is back.
     Resting(ViewId),
     /// Something only the app can do for an add-on: ask the user, open a page or a sheet, tell.

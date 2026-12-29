@@ -75,11 +75,16 @@ pub(super) fn end_names(view: ViewId, content: &mut Content, handlers: &mut Vec<
     node.look.lives = lives.collect();
 }
 
+/// The whole name of what is called so in the scope the view stands in.
+pub(crate) fn name_here(name: &str) -> String {
+    with(|own| format!("{}{name}", own.scope.borrow()))
+}
+
 /// The value in the app that is called so in the scope the view stands in; `make` gets its whole
 /// name.
 pub(crate) fn live(name: &str, make: impl FnOnce(String) -> Draft) -> Rc<RefCell<Draft>> {
+    let key = name_here(name);
     with(|own| {
-        let key = format!("{}{name}", own.scope.borrow());
         let mut lives = own.lives.borrow_mut();
         if let Some(same) = lives.iter().find(|own| own.borrow().live.key == key) {
             return Rc::clone(same);
@@ -95,8 +100,8 @@ pub(crate) fn live(name: &str, make: impl FnOnce(String) -> Draft) -> Rc<RefCell
 /// new there.
 pub(crate) fn local<T: 'static>(name: &str, start: T) -> State<T> {
     let Some(view) = drawing() else { return State::new(start) };
+    let key = name_here(name);
     with(|own| {
-        let key = format!("{}{name}", own.scope.borrow());
         let mut views = own.views.borrow_mut();
         let Some(live) = views.get_mut(&view) else { return State::new(start) };
         if let Some(own) = live.locals.get_mut(&key)

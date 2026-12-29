@@ -196,6 +196,7 @@ impl Places {
             FromHost::Shown { view, revision, content } => {
                 return self.shown(view, revision, &content.0);
             }
+            FromHost::Done(view) => return self.is_done(view),
             FromHost::Resting(_)
             | FromHost::Log { .. }
             // The recorder's own; the app has another pipe.

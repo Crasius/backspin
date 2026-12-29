@@ -173,7 +173,7 @@ fn parts_of<'d, S: Stage<'d>>(view: &mut View<'d, S>, row: &'d Node, id: Id) -> 
         }
         let own = view.own(node);
         if own.presence > 0.0 {
-            all.push(Part { node, id: child_id(node, id, index), own });
+            all.push(Part { node, id: child_id((row, id), node, index), own });
         }
     }
     all

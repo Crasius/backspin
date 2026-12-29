@@ -5,7 +5,7 @@ use backspin_contract::view::{Button, Keys, Node};
 use bsp_view::{Event, Pos, Rect};
 
 use crate::board::{Board, Page};
-use crate::{Hand, Screen};
+use crate::{Hand, Said, Screen};
 
 pub(crate) const NONE: Keys = Keys { ctrl: false, shift: false, alt: false };
 pub(crate) const CTRL: Keys = Keys { ctrl: true, ..NONE };
@@ -32,12 +32,15 @@ pub(crate) struct Walk<'a, S> {
     shown: Option<(u64, Node)>,
     /// The add-on answers what it hears.
     pub answers: bool,
+    /// It has heard something and not said so yet.
+    has_heard: bool,
 }
 
 impl<'a, S: Screen> Walk<'a, S> {
     pub fn on(app: &'a mut TestApp<Board>) -> Self {
         let page = app.page("board");
-        let mut own = Self { screen: S::new(), page, shown: None, answers: true };
+        let (shown, has_heard) = (None, false);
+        let mut own = Self { screen: S::new(), page, shown, answers: true, has_heard };
         own.passes(1.0);
         own
     }
@@ -46,10 +49,17 @@ impl<'a, S: Screen> Walk<'a, S> {
         let now = (self.page.revision(), self.page.tree().clone());
         let is_new = self.shown.as_ref() != Some(&now);
         let is_here = is_new && (self.answers || self.shown.is_none());
-        let said = self.screen.frame(is_here.then_some(&now.1), hands, seconds);
+        let is_done = self.answers && std::mem::take(&mut self.has_heard);
+        let answer = match (is_here, is_done) {
+            (true, _) => Said::Shows(&now.1),
+            (false, true) => Said::Done,
+            (false, false) => Said::Nothing,
+        };
+        let said = self.screen.frame(answer, hands, seconds);
         if is_here {
             self.shown = Some(now);
         }
+        self.has_heard |= !said.is_empty();
         // What the hand did is meant for what it saw, whatever the add-on shows by then.
         let seen = self.shown.as_ref().map_or(0, |(revision, _)| *revision);
         for (action, value) in said {

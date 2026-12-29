@@ -147,8 +147,7 @@ fn turns(look: &Look) -> bool {
 
 fn ask<'d>(own: &Taker<'d>, want: Want, keys: Keys) -> Answer<'d> {
     let (look, is_control) = (own.what.look(), own.what.is_control());
-    let hand = answering(&look.hands, |gesture| want.is(gesture), keys);
-    let hand = hand.and_then(|at| look.hands.get(at));
+    let hand = hand_of(own, want, keys);
     let plain = match want {
         // One of the app's own is clicked by the app.
         Want::Click(Button::Left) if is_control => return Answer::Keeps,
@@ -176,6 +175,12 @@ fn ask<'d>(own: &Taker<'d>, want: Want, keys: Keys) -> Answer<'d> {
     }
 }
 
+/// The hand of its own that `own` has for it, whether it can be used now or not.
+fn hand_of<'d>(own: &Taker<'d>, want: Want, keys: Keys) -> Option<&'d Hand> {
+    let hands = &own.what.look().hands;
+    hands.get(answering(hands, |gesture| want.is(gesture), keys)?)
+}
+
 /// Who of `chain`, from the innermost, hears it.
 fn hears<'d>(chain: &[Taker<'d>], want: Want, keys: Keys) -> Option<(Taker<'d>, Answer<'d>)> {
     let found = chain.iter().map(|own| (*own, ask(own, want, keys)));
@@ -184,13 +189,17 @@ fn hears<'d>(chain: &[Taker<'d>], want: Want, keys: Keys) -> Option<(Taker<'d>, 
 
 /// What the hand is in the middle of.
 ///
+/// An add-on numbers its actions anew in each view it shows. So what is told in a later frame than
+/// it was done in, a click that waits for a second one or the pointer that leaves, is looked up
+/// again by who it was for; the end of a drag finds its handler by its grip.
+///
 /// **Bound**: one press, one click a second one could follow, one hover.
 #[derive(Debug, Default)]
 pub(crate) struct Hands {
     down: Option<Down>,
     clicked: Option<Clicked>,
     waiting: Option<(f64, Act)>,
-    over: Option<(Id, Heard)>,
+    over: Option<Id>,
     grips: u32,
 }
 
@@ -204,7 +213,8 @@ struct Down {
     /// Who was under the press, from the innermost.
     who: Vec<Id>,
     is_still: bool,
-    is_held: bool,
+    /// It was a hold, or something is carried away with it: letting go is no click.
+    is_spent: bool,
     drag: Option<Drag>,
 }
 
@@ -286,7 +296,9 @@ impl Hands {
     /// Takes in one event and who is under it.
     pub fn take(&mut self, event: Event, whom: Whom<'_, '_>, now: f64, done: &mut Done) {
         // A single click that no second one followed was before this.
-        done.acts.extend(self.waiting.take_if(|(due, _)| *due < now).map(|(_, act)| act));
+        if self.waiting.as_ref().is_some_and(|(due, _)| *due < now) {
+            done.acts.extend(self.waited(whom));
+        }
         match event {
             Event::Pressed(button, at, keys) => {
                 self.press((button, at, keys), whom.under, now, done);
@@ -307,6 +319,14 @@ impl Hands {
             }
             Event::Gone => self.cancel(done),
         }
+    }
+
+    /// The click that waited for a second one, for who was clicked.
+    fn waited(&mut self, whom: Whom<'_, '_>) -> Option<Act> {
+        let (_, act) = self.waiting.take()?;
+        let own = (whom.find)(act.who).filter(|own| own.can_be_used)?;
+        let hand = hand_of(&own, Want::Single(act.button), act.keys)?;
+        Some(Act { did: Did::Hand(Heard::of(hand), Phase::Whole), ..act })
     }
 
     fn act((own, answer): (Taker<'_>, Answer<'_>), like: &Down) -> Option<Act> {
@@ -331,9 +351,9 @@ impl Hands {
             return;
         }
         let who = chain.iter().map(|own| own.id).collect();
-        let (is_still, is_held) = (true, false);
+        let (is_still, is_spent) = (true, false);
         let mut down =
-            Down { button, keys, from: at, at, since: now, who, is_still, is_held, drag: None };
+            Down { button, keys, from: at, at, since: now, who, is_still, is_spent, drag: None };
         if let Some(own) = hears(chain, Want::Press(button), keys) {
             done.acts.extend(Self::act(own, &down));
         }
@@ -362,12 +382,13 @@ impl Hands {
             return;
         }
         down.is_still = false;
-        if down.is_held {
+        if down.is_spent {
             return;
         }
         // A quick hand has left whom the press was for by now.
         let pressed = whom.of(&down.who);
-        if let Some((own, Answer::Hand(hand))) = hears(&pressed, Want::Drag(button), keys) {
+        let heard = hears(&pressed, Want::Drag(button), keys);
+        if let Some((own, Answer::Hand(hand))) = heard {
             self.grips = self.grips.wrapping_add(1).max(1);
             let heard = Heard { grip: self.grips, ..Heard::of(hand) };
             let start = Act {
@@ -381,6 +402,8 @@ impl Hands {
             let did = Did::Hand(heard.clone(), Phase::Move);
             done.acts.extend([start, Act { who: own.id, did, at, from, button, keys }]);
             down.drag = Some(Drag { who: own.id, heard: Some(heard) });
+        } else if let Some((own, Answer::Keeps)) = heard {
+            down.is_spent = own.can_be_used && own.what.look().drags.is_some();
         }
     }
 
@@ -393,18 +416,20 @@ impl Hands {
                 None => Did::Turn(Phase::End),
             };
             done.acts.push(Act { who: *who, did, at, from, button, keys });
-        } else if !down.is_held && !whom.is_kept {
+        } else if !down.is_spent && !whom.is_kept {
             let is_pressed = |own: &&Taker<'_>| down.who.contains(&own.id);
             let both: Vec<Taker<'_>> = whom.under.iter().filter(is_pressed).copied().collect();
-            self.click(&down, &both, now, done);
+            self.click(&down, Whom { under: &both, ..whom }, now, done);
         }
         if let Some(own) = hears(&whom.of(&down.who), Want::Release(button), down.keys) {
             done.acts.extend(Self::act(own, &down));
         }
     }
 
-    fn click(&mut self, down: &Down, chain: &[Taker<'_>], now: f64, done: &mut Done) {
+    /// A click on those of `whom` that were under the press too.
+    fn click(&mut self, down: &Down, whom: Whom<'_, '_>, now: f64, done: &mut Done) {
         let Down { button, keys, at, .. } = *down;
+        let chain = whom.under;
         let who = chain.first().map(|own| own.id);
         let before = self.clicked.take().filter(|own| {
             own.button == button
@@ -412,9 +437,10 @@ impl Hands {
                 && now - own.since <= AGAIN
                 && far(own.at, at) <= 2.0 * MOVED
         });
-        if before.is_some()
-            && let Some(own) = hears(chain, Want::Double(button), keys)
-        {
+        if before.is_none() {
+            // This one is no second one: the one before it stays single.
+            done.acts.extend(self.waited(whom));
+        } else if let Some(own) = hears(chain, Want::Double(button), keys) {
             self.waiting = None;
             done.acts.extend(Self::act(own, down));
             return;
@@ -448,7 +474,7 @@ impl Hands {
         {
             self.cancel(done);
         }
-        let held = self.down.as_ref().filter(|own| own.is_still && !own.is_held);
+        let held = self.down.as_ref().filter(|own| own.is_still && !own.is_spent);
         let held = held.filter(|own| own.drag.is_none()).and_then(|down| {
             let (own, answer) = hears(&pressed, Want::Hold(down.button), down.keys)?;
             let Answer::Hand(hand) = answer else { return None };
@@ -460,46 +486,38 @@ impl Hands {
                 done.due_in(left);
             } else if let Some(mut down) = self.down.take() {
                 done.acts.extend(Self::act((own, Answer::Hand(hand)), &down));
-                down.is_held = true;
+                down.is_spent = true;
                 self.down = Some(down);
             }
         }
-        match self.waiting.take() {
-            Some((due, act)) if due <= now => done.acts.push(act),
-            Some((due, act)) => {
-                done.due_in(due - now);
-                self.waiting = Some((due, act));
-            }
+        match self.waiting.as_ref().map(|(due, _)| due - now) {
+            Some(left) if left > 0.0 => done.due_in(left),
+            Some(_) => done.acts.extend(self.waited(whom)),
             None => {}
         }
-        self.hover(whom.under, at, done);
+        self.hover(whom, at, done);
     }
 
-    fn hover(&mut self, over: &[Taker<'_>], at: Option<Pos>, done: &mut Done) {
-        let own = match hears(over, Want::Hover, Keys::default()) {
-            Some((own, Answer::Hand(hand))) => Some((own.id, Heard::of(hand))),
+    fn hover(&mut self, whom: Whom<'_, '_>, at: Option<Pos>, done: &mut Done) {
+        let none = Keys::default();
+        let own = match hears(whom.under, Want::Hover, none) {
+            Some((own, Answer::Hand(_))) => Some(own),
             _ => None,
         };
-        let is_same = match (&self.over, &own) {
-            (Some((before, _)), Some((now, _))) => before == now,
-            (None, None) => true,
-            _ => false,
-        };
-        let at = at.unwrap_or_default();
-        let mut say = |(who, heard): (Id, Heard), is_over| {
-            let did = Did::Over(heard, is_over);
-            let (button, keys) = Default::default();
-            done.acts.push(Act { who, did, at, from: at, button, keys });
-        };
-        if !is_same {
-            if let Some(before) = self.over.take() {
-                say(before, false);
-            }
-            if let Some(own) = &own {
-                say(own.clone(), true);
-            }
+        let now = own.map(|own| own.id);
+        let before = std::mem::replace(&mut self.over, now);
+        if before == now {
+            return;
         }
-        self.over = own;
+        let at = at.unwrap_or_default();
+        let left = before.and_then(|before| (whom.find)(before));
+        for (own, is_over) in [(left, false), (own, true)] {
+            let Some(own) = own else { continue };
+            let Some(hand) = hand_of(&own, Want::Hover, none) else { continue };
+            let did = Did::Over(Heard::of(hand), is_over);
+            let button = Button::default();
+            done.acts.push(Act { who: own.id, did, at, from: at, button, keys: none });
+        }
     }
 }
 
@@ -676,6 +694,14 @@ mod tests {
         let steps =
             [(0.0, Some(Event::Pressed(LEFT, at(0.0), ctrl))), go(0.1, 30.0), release(0.2, 30.0)];
         assert_eq!(heard(&[&own], &steps), ["2"]);
+    }
+
+    #[test]
+    fn what_is_carried_and_put_back_is_not_clicked() {
+        let mut own = node(vec![hand(Gesture::Click(LEFT), 1)]);
+        own.look.drags = Some("a clip".to_owned());
+        assert_eq!(heard(&[&own], &[press(0.0, 0.0), go(0.1, 30.0), release(0.2, 1.0)]), [""; 0]);
+        assert_eq!(heard(&[&own], &[press(0.0, 0.0), go(0.1, 3.0), release(0.2, 3.0)]), ["1"]);
     }
 
     #[test]

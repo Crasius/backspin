@@ -7,7 +7,7 @@ use backspin_contract::message::{FromAddon, ViewId};
 use backspin_contract::package::Setup;
 use backspin_contract::place::{Content, Contribution, Place as Where};
 use backspin_contract::view::{Kind, Node, TextStyle};
-use backspin_contract::{Blob, encode};
+use backspin_contract::{Blob, CONTRACT, encode};
 
 /// Stands in a prepared answer for the number of the view, or of the call, that was asked: the
 /// module puts that one there. An answer names it once. It takes two bytes, as every number does
@@ -59,7 +59,8 @@ impl Module {
             (place, length, number.map(|own| place + own))
         };
         let nothing = put(&Vec::new());
-        let setup = put(&vec![FromAddon::Setup(Box::new(self.setup))]);
+        let setup =
+            put(&vec![FromAddon::Setup { contract: CONTRACT, setup: Box::new(self.setup) }]);
         let placed: Vec<_> = self.reactions.iter().map(|own| put(&own.answer)).collect();
         let room = at.div_ceil(65_536) * 65_536;
         let pages = room / 65_536 + 1;

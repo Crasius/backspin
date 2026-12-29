@@ -23,6 +23,10 @@ pub(crate) fn draw(ui: &mut Ui, group: &Group, then: impl FnOnce(&mut Ui)) {
     if let Some(cut) = group.cut {
         ui.shrink_clip_rect(rect(cut));
     }
+    if group.opacity <= 0.0 {
+        // The keyboard finds one of the app's controls in it, and the pointer finds what it sees.
+        ui.set_clip_rect(Rect::NOTHING);
+    }
     then(ui);
     ui.set_opacity(opacity);
     ui.set_clip_rect(clip);

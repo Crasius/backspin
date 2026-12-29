@@ -351,6 +351,7 @@ FromHost
   | Welcome contract: u32 addons: Vec<AddonState>
   | Addons (Vec<AddonState>)
   | Shown view: ViewId revision: u64 content: Blob
+  | Done (ViewId)
   | Resting (ViewId)
   | Ask ask: u64 addon: String op: Op
   | AskToSend ask: u64 addon: String clips: Vec<ClipId> bytes: u64 to: String knows_user?: bool
@@ -424,7 +425,7 @@ Changed
   | Storage
   | Newer (and whatever is newer)
 FromAddon
-  | Setup (Box<Setup>)
+  | Setup contract: u32 setup: Box<Setup>
   | Shown view: ViewId revision: u64 content: Blob
   | Do ticket: Ticket op: Op
   | Cancel (Ticket)

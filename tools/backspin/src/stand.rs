@@ -172,7 +172,10 @@ impl Link for Line {
                 self.0.open.set(Some(view));
                 self.0.tells(view);
             }
-            ToHost::Act { action, value, .. } => self.0.heard.borrow_mut().push((action, value)),
+            ToHost::Act { view, action, value, .. } => {
+                self.0.heard.borrow_mut().push((action, value));
+                self.0.waiting.borrow_mut().push_back(FromHost::Done(view));
+            }
             _ => {}
         }
     }

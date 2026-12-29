@@ -7,6 +7,7 @@
 //! Then every place is shown once ([`crate::Engine::try_out`]), so a view that stops, or that
 //! writes where it may only read, is found before anybody has the package.
 
+use backspin_contract::CONTRACT;
 use backspin_contract::clip::{Clip, ClipId, Span, Time};
 use backspin_contract::message::{FromAddon, GameRun, Level, RunId, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Question, Words};
@@ -85,7 +86,14 @@ fn said(
     let mut setup = None;
     for answer in answers {
         match answer {
-            FromAddon::Setup(own) => setup = Some(*own),
+            FromAddon::Setup { contract, .. } if contract != CONTRACT => {
+                return Err(format!(
+                    "it is built with generation {contract} of the contract, and this tool makes \
+                     packages of generation {CONTRACT}. Take the crate `backspin` and the tool \
+                     `backspin` of the same version."
+                ));
+            }
+            FromAddon::Setup { setup: own, .. } => setup = Some(*own),
             FromAddon::Log { level: Level::Error, text } => return Err(format!("`setup`: {text}")),
             _ => {}
         }

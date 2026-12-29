@@ -186,12 +186,6 @@ impl<V> View<V> {
         self.handled(On::Arrive, erase(action))
     }
 
-    /// What a double click does.
-    #[must_use]
-    pub fn on_open<T: 'static, M: 'static>(self, action: impl Action<T, (), M>) -> Self {
-        alive::with(self, (On::Open, DoubleClick), action)
-    }
-
     /// What the `×` does that stands on a chip then; for [`tokens`] the handler gets the word.
     #[must_use]
     pub fn on_remove<T: 'static, A: FromValue, M: 'static>(

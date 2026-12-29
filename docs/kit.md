@@ -51,8 +51,8 @@ crates/backspin/src/view/kit/mod.rs
 
 ## What a change must not break
 
-- **An older add-on.** A field of the contract is new with a default, and nothing that is there changes its meaning. A test compares the contract with `contract.txt` and prints what changed; when it is meant, `BACKSPIN_WRITE_CONTRACT=1` writes it.
-- **An older app.** A package names the contract it was made for, and an app that is older says "It needs a newer Backspin" in place of starting it. A new kind raises `CONTRACT`; a new state or gesture reads as `Newer` and holds never.
+- **An older add-on.** A field of the contract is new with a default, and nothing that is there changes its meaning, so an app runs the add-ons of every generation from `OLDEST` to `CONTRACT`. What takes something away raises both. A test compares the contract with `contract.txt` and prints what changed; when it is meant, `BACKSPIN_WRITE_CONTRACT=1` writes it.
+- **An older app.** A package names the contract its code was built with, and an app that is older says "It needs a newer Backspin" in place of starting it. A new kind raises `CONTRACT`; a new state or gesture reads as `Newer` and holds never.
 - **What ships.** Without a new word a view looks as it did, to the pixel.
 - **The frame.** The core works out a view in every frame it is drawn in. `cargo test -p ui-view --release measure -- --ignored --nocapture` says what one costs.
 - **The hand.** What the pointer or the keyboard changes never moves anything. The types of the SDK see to that: a `when(Hover, ..)` has no word for a size.
@@ -62,7 +62,7 @@ crates/backspin/src/view/kit/mod.rs
 A painter answers the trait `Stage`: letters, surfaces, groups, scrolling, the hand, the keys, and the app's own controls. Sizes, places, states, motion and whose click it is come from the core.
 
 1. Start from `crates/bsp-view/tests/painter/mod.rs`, which answers everything in the plainest way.
-2. Write `bsp_view_walks::walks!(MyScreen);` in its tests. That is one test for each walk of a hand through a real add-on: clicks told apart, drags, the wheel, Tab and arrows, popups, less motion.
+2. Write `bsp_view_walks::walks!(MyScreen);` in its tests. That is one test for each walk of a hand through a real add-on: clicks told apart, drags, the wheel, the keys and Tab, popups, what nobody sees.
 3. Drag and drop: hold a `bsp_view::Carried` while the hand has something and give it to the core (`Stage::carried`). When the view is drawn, ask `View::lands(..)` and show the mark and the words of the answer; then draw what is in the hand, `View::in_hand()` or the node itself, under the pointer. `scrolls_at(..)` says how fast a room goes on near its edge. Who takes what, before or after, the neighbours that make room and the keyboard are the core's.
 4. Take `bsp_draw::mesh` for surfaces: gradients, uneven edges, corners and shadows as triangles, which any framework can draw.
 5. Compare with pictures of the app's painter for the kit (`BSP_SHOTS=<folder> cargo test -p ui-view kit`).

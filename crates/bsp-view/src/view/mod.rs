@@ -36,7 +36,7 @@ use crate::hands::ahead::{Drag, makes_room};
 use crate::hands::drops::{Among, Beside, Ordered};
 use crate::hands::under::Under;
 use crate::id::{Id, Mix};
-use crate::kind::{Gives, Stands, Widget, column, nature, table, widget};
+use crate::kind::{Gives, Stands, Widget, column, list, nature, table, widget};
 use crate::paint::surface::{Group, Rgba};
 use crate::probe::Probe;
 use crate::stage::Stage;
@@ -53,6 +53,9 @@ pub struct View<'d, S> {
     /// How often the add-on has answered: tells an echo of a change from a refusal
     /// ([`crate::state`]).
     pub answers: u64,
+    /// How much of what the user did it is done with, whether it showed something then or not: what
+    /// goes on is told no faster ([`crate::hands::acts`]).
+    pub heard: u64,
     /// Whether the texts being drawn stand in the middle.
     pub is_centred: bool,
     /// Whether the tree being drawn has lines to fold, which keep room for a caret.
@@ -160,12 +163,13 @@ impl Own {
 pub fn children(node: &Node, id: Id) -> impl DoubleEndedIterator<Item = (&Node, Id)> {
     let all = node.children.iter().enumerate();
     all.filter(|(_, child)| !matches!(child.kind, Kind::Nothing))
-        .map(move |(index, child)| (child, child_id(child, id, index)))
+        .map(move |(index, child)| (child, child_id((node, id), child, index)))
 }
 
-/// Where the state of the child at `index` hangs: on its key, or on its place.
-pub fn child_id(child: &Node, id: Id, index: usize) -> Id {
-    if child.key.is_empty() { id.with(index) } else { id.with(&child.key) }
+/// Where the state of the child at `index` of a node hangs: on its key, or on its place. For a row
+/// of a long list that is its number in the list, which stays while other rows are made around it.
+pub fn child_id((node, id): (&Node, Id), child: &Node, index: usize) -> Id {
+    if child.key.is_empty() { id.with(list::number(node, index)) } else { id.with(&child.key) }
 }
 
 #[expect(clippy::cast_precision_loss, reason = "a view's children")]
@@ -237,10 +241,12 @@ pub fn gap(node: &Node) -> f32 {
 
 #[expect(clippy::multiple_inherent_impl, reason = "how large a node is and who gets the room")]
 impl<'d, S: Stage<'d>> View<'d, S> {
-    pub fn new(stage: S, answers: u64) -> Self {
+    /// A frame of a view the add-on has answered in so often, and is so far with what it `heard`.
+    pub fn new(stage: S, answers: u64, heard: u64) -> Self {
         Self {
             stage,
             answers,
+            heard,
             is_centred: false,
             has_carets: false,
             widths: ByNode::default(),
@@ -529,19 +535,20 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     /// under it ([`Stage::opens_under`]). For the painter's own controls: a hand of the node's own
     /// ([`backspin_contract::view::Hand`]) answers in place of its action.
     pub fn clicked(&mut self, on: &S::Floor, node: &Node) -> bool {
+        self.keeps_and_shows(on, node);
+        let keys = self.stage.keys(on);
+        let its_own = self.alive.find(node).and_then(|at| self.click_of_its_own(at, keys));
+        its_own.unwrap_or_else(|| self.act(node, On::Click, Value::None))
+    }
+
+    /// What a click on a node does in the app, whoever hears of it.
+    pub(crate) fn keeps_and_shows(&mut self, on: &S::Floor, node: &Node) {
         if !node.look.keeps.is_empty() {
             self.stage.keep_typed(on, &node.look.keeps);
         }
         if let Some(shows) = &node.look.shows {
             self.stage.show(shows);
         }
-        if !node.look.hands.is_empty()
-            && let Some(at) = self.alive.find(node)
-        {
-            let keys = self.stage.keys(on);
-            return self.click_on(on, at, keys);
-        }
-        self.act(node, On::Click, Value::None)
     }
 
     /// Whether the wall shows what a click on `node` puts there.

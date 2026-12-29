@@ -13,7 +13,11 @@ pub type Heard = (u32, Value);
 ///
 /// **Bound**: one for each the view names; what it names no more is gone.
 #[derive(Clone, Debug, Default)]
-pub struct Lives(Vec<Held>);
+pub struct Lives {
+    all: Vec<Held>,
+    /// The user wants less motion: a clock is seen at its end while its time goes by.
+    is_still: bool,
+}
 
 #[derive(Clone, Debug)]
 struct Held {
@@ -51,12 +55,23 @@ impl Held {
         Some((f64::from(ms.max(1)) / 1000.0, repeats))
     }
 
-    /// Where a clock is, and whether it is at its end.
-    fn clock(&self, now: f64) -> Option<(f64, bool)> {
+    /// Where a clock is, and in so many seconds it is at its end; `None` for one that has none or
+    /// stands.
+    fn clock(&self, now: f64) -> Option<(f64, Option<f64>)> {
         let (length, repeats) = self.length()?;
-        let Some(since) = self.runs_since else { return Some((self.at[0], false)) };
+        let Some(since) = self.runs_since else { return Some((self.at[0], None)) };
         let at = self.at[0] + (now - since) / length;
-        Some(if repeats { (at.rem_euclid(1.0), false) } else { (at.min(1.0), at >= 1.0) })
+        Some(if repeats {
+            (at.rem_euclid(1.0), None)
+        } else {
+            (at.min(1.0), Some((1.0 - at).max(0.0) * length))
+        })
+    }
+
+    /// What is seen of it: of a clock without motion the end it goes to.
+    fn seen(&self, now: f64, is_still: bool) -> [f64; 2] {
+        let is_on_its_way = is_still && self.clock(now).is_some_and(|(_, left)| left.is_some());
+        if is_on_its_way { [1.0, 0.0] } else { self.now(now) }
     }
 
     fn now(&self, now: f64) -> [f64; 2] {
@@ -127,17 +142,19 @@ pub struct Ticked {
     pub heard: Vec<Heard>,
     /// Something moves: draw the next frame.
     pub is_moving: bool,
+    /// Nothing moves, and in so many seconds a clock is at its end.
+    pub due: Option<f64>,
 }
 
 impl Lives {
     /// The view says what it has. Another start than before takes the place of what the user made
     /// of a value; the same one again changes nothing.
     pub fn follow(&mut self, said: &[Live], now: f64) {
-        if said.is_empty() && self.0.is_empty() {
+        if said.is_empty() && self.all.is_empty() {
             return;
         }
-        let mut before = std::mem::take(&mut self.0);
-        self.0 = said
+        let mut before = std::mem::take(&mut self.all);
+        self.all = said
             .iter()
             .map(|live| {
                 let kept = before.iter().position(|own| own.live.key == live.key);
@@ -169,26 +186,26 @@ impl Lives {
     }
 
     fn find(&mut self, key: &str) -> Option<&mut Held> {
-        self.0.iter_mut().find(|own| own.live.key == key)
+        self.all.iter_mut().find(|own| own.live.key == key)
     }
 
     /// What the value of this name is, across and down for a pointer.
     #[expect(clippy::cast_possible_truncation, reason = "a look is drawn with these")]
     pub fn get(&self, key: &str, now: f64) -> Option<[f32; 2]> {
-        let own = self.0.iter().find(|own| own.live.key == key)?;
-        Some(own.now(now).map(|own| own as f32))
+        let own = self.all.iter().find(|own| own.live.key == key)?;
+        Some(own.seen(now, self.is_still).map(|own| own as f32))
     }
 
     /// The same, as exactly as it is kept.
     pub fn place(&self, key: &str, now: f64) -> Option<[f64; 2]> {
-        let own = self.0.iter().find(|own| own.live.key == key)?;
-        Some(own.now(now))
+        let own = self.all.iter().find(|own| own.live.key == key)?;
+        Some(own.seen(now, self.is_still))
     }
 
     /// What the number of this name is.
     pub fn number(&self, key: &str, now: f64) -> Option<f64> {
-        let own = self.0.iter().find(|own| own.live.key == key)?;
-        Some(own.now(now)[0])
+        let own = self.all.iter().find(|own| own.live.key == key)?;
+        Some(own.seen(now, self.is_still)[0])
     }
 
     /// Does it, and says what the add-on hears of it.
@@ -228,7 +245,7 @@ impl Lives {
     /// somewhere else.
     pub fn point(&mut self, group: &str, at: [f32; 2]) -> bool {
         let mut is_new = false;
-        for own in &mut self.0 {
+        for own in &mut self.all {
             let LiveValue::Pointer { over, stops } = &own.live.value else { continue };
             if over != group {
                 continue;
@@ -245,7 +262,7 @@ impl Lives {
     /// The arrows walk the stops of a pointer over the group of this name: so many further.
     pub fn step(&mut self, group: &str, by: isize) -> bool {
         let mut is_new = false;
-        for own in &mut self.0 {
+        for own in &mut self.all {
             let LiveValue::Pointer { over, stops } = &own.live.value else { continue };
             if over != group || stops.is_empty() {
                 continue;
@@ -262,7 +279,7 @@ impl Lives {
     /// How far across the pointer over the group of this name stands, for one that has stops.
     #[expect(clippy::cast_possible_truncation, reason = "a share is no finer than this")]
     pub fn stop(&self, group: &str, now: f64) -> Option<f32> {
-        let own = self.0.iter().find(|own| {
+        let own = self.all.iter().find(|own| {
             let LiveValue::Pointer { over, stops } = &own.live.value else { return false };
             over == group && !stops.is_empty()
         })?;
@@ -272,13 +289,18 @@ impl Lives {
     /// Lets time pass, once a frame.
     pub fn tick(&mut self, now: f64) -> Ticked {
         let mut ticked = Ticked::default();
-        for own in &mut self.0 {
-            if let Some((at, is_over)) = own.clock(now) {
-                if is_over {
-                    (own.at[0], own.runs_since) = (at, None);
-                    ticked.heard.extend(own.heard());
+        for own in &mut self.all {
+            if let Some((at, left)) = own.clock(now) {
+                match left {
+                    Some(left) if left <= 0.0 => {
+                        (own.at[0], own.runs_since) = (at, None);
+                        ticked.heard.extend(own.heard());
+                    }
+                    Some(left) if self.is_still => {
+                        ticked.due = Some(ticked.due.map_or(left, |due| due.min(left)));
+                    }
+                    _ => ticked.is_moving |= own.runs_since.is_some(),
                 }
-                ticked.is_moving |= own.runs_since.is_some();
             } else if let Some(((_, since), ease)) = own.from.zip(own.live.ease) {
                 if eased(ease, now - since).1 {
                     ticked.is_moving = true;
@@ -290,14 +312,18 @@ impl Lives {
         ticked
     }
 
-    /// Without motion everything is where it goes to, and what repeats stands at its start.
-    pub fn stand_still(&mut self) {
-        for own in &mut self.0 {
+    /// Whether the user wants less motion: then everything is where it goes to, and what repeats
+    /// stands at its start. Time goes by all the same, so the end of a clock comes when it does
+    /// for everybody.
+    pub fn stands_still(&mut self, is_still: bool) {
+        self.is_still = is_still;
+        if !is_still {
+            return;
+        }
+        for own in &mut self.all {
             own.from = None;
-            if let Some((_, repeats)) = own.length()
-                && own.runs_since.take().is_some()
-            {
-                own.at[0] = if repeats { 0.0 } else { 1.0 };
+            if own.length().is_some_and(|(_, repeats)| repeats) && own.runs_since.take().is_some() {
+                own.at[0] = 0.0;
             }
         }
     }
@@ -361,7 +387,7 @@ mod tests {
         assert_eq!(lives.tick(99.0), Ticked::default(), "and wants no frame");
         lives.does(&Effect::Flip("title".into()), 100.0);
         assert!(lives.tick(100.5).is_moving);
-        let end = Ticked { heard: vec![(1, Value::Number(1.0))], is_moving: false };
+        let end = Ticked { heard: vec![(1, Value::Number(1.0))], ..Ticked::default() };
         assert_eq!(lives.tick(101.5), end);
         assert_eq!(lives.tick(102.0), Ticked::default());
 
@@ -385,8 +411,21 @@ mod tests {
         assert!(lives.tick(1.0).is_moving);
         assert!(!lives.tick(1.6).is_moving);
         lives.follow(&said(10.0), 2.0);
-        lives.stand_still();
+        lives.stands_still(true);
         assert_eq!(lives.number("part", 2.0), Some(10.0));
+    }
+
+    /// Regression: with less motion a clock was at its end at once and nobody heard of it.
+    #[test]
+    fn without_motion_a_clock_is_seen_at_its_end_and_says_so_when_its_time_is_over() {
+        let mut lives = Lives::default();
+        lives.follow(&[live("title", clock(true, false)), live("turn", clock(true, true))], 10.0);
+        lives.stands_still(true);
+        let seen = |lives: &Lives| ["title", "turn"].map(|own| lives.number(own, 10.5));
+        assert_eq!(seen(&lives), [Some(1.0), Some(0.0)]);
+        assert_eq!(lives.tick(10.5), Ticked { due: Some(1.5), ..Ticked::default() });
+        let end = Ticked { heard: vec![(1, Value::Number(1.0))], ..Ticked::default() };
+        assert_eq!((lives.tick(12.0), lives.tick(13.0)), (end, Ticked::default()));
     }
 
     #[test]

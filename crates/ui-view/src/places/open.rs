@@ -23,6 +23,8 @@ pub(super) struct Open {
     pub(super) is_asked_again: bool,
     /// How often the add-on answered ([`super::Places::answers`]).
     pub(super) answers: u64,
+    /// How much of what the user did in it the add-on is done with ([`super::Places::done_with`]).
+    pub(super) done: u64,
     /// Something was done in it that the add-on has not answered.
     pub(super) has_acted: bool,
 }

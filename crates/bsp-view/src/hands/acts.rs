@@ -5,8 +5,8 @@
 //! So a click never depends on who was asked first, and works the same whatever paints the view.
 //!
 //! **What goes on is told as fast as the add-on listens** ([`Flow`]): the middle of a drag waits
-//! until the add-on has answered to the one before, and then only the newest is sent. Its start and
-//! its end are always sent.
+//! until the add-on is done with the one before ([`View::heard`]), whether it shows something new
+//! then or not, and only the newest is sent. Its start and its end are always sent.
 
 use backspin_contract::packed::Packed;
 use backspin_contract::view::{
@@ -26,17 +26,20 @@ use crate::view::View;
 #[derive(Debug)]
 pub(crate) struct Flow {
     pub(super) who: Id,
-    pub(super) action: Option<u32>,
-    /// [`View::answers`] when it was sent last.
-    pub(super) sent_at: u64,
+    /// [`View::heard`] when it was sent last.
+    pub(super) sent_at: Option<u64>,
     pub(super) is_new: bool,
+    /// Nothing is told before the hand lets go.
+    pub(super) waits_for_the_end: bool,
     pub(super) what: Goes,
 }
 
 #[derive(Debug)]
 pub(super) enum Goes {
-    /// The newest place, where it was when it was sent last, and all places since.
+    /// The newest place, where it was when it was sent last, and all places since. The add-on finds
+    /// who hears it by the grip, whatever number `action` has in the view it shows by then.
     Drag {
+        action: u32,
         hand: Box<HandAt>,
         sent: [f32; 2],
         path: Vec<[f32; 2]>,
@@ -50,7 +53,7 @@ impl Flow {
         self.is_new = false;
         match &mut self.what {
             Goes::Turn(value) => value.clone(),
-            Goes::Drag { hand, sent, path } => {
+            Goes::Drag { hand, sent, path, .. } => {
                 let by = [hand.at[0] - sent[0], hand.at[1] - sent[1]];
                 *sent = hand.at;
                 let path = thinned(std::mem::take(path));
@@ -58,6 +61,19 @@ impl Flow {
             }
         }
     }
+}
+
+/// One more place of a drag. While the add-on is busy they add up: then every second one goes, so
+/// there are never more than two messages of them.
+fn goes_to(path: &mut Vec<[f32; 2]>, at: [f32; 2]) {
+    if path.len() >= 2 * HandAt::PLACES {
+        let mut is_kept = false;
+        path.retain(|_| {
+            is_kept = !is_kept;
+            is_kept
+        });
+    }
+    path.push(at);
 }
 
 /// At most as many places as a message holds, the last one always.
@@ -118,16 +134,15 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         self.walks();
         let ticked = {
             let mut kept = self.alive.kept();
-            if self.alive.world.is_still {
-                kept.lives.stand_still();
-            }
+            // What a hand just started moves no more than what was there.
+            kept.lives.stands_still(self.alive.world.is_still);
             kept.lives.tick(now)
         };
         for told in ticked.heard {
             self.tell(told);
         }
         self.alive.end();
-        let due = done.due.into_iter().chain(self.due.take());
+        let due = done.due.into_iter().chain(self.due.take()).chain(ticked.due);
         let is_moving = is_new || has_typed || ticked.is_moving || self.alive.is_moving;
         let due = if is_moving { Some(0.0) } else { due.reduce(f64::min) };
         if let Some(due) = due {
@@ -218,6 +233,8 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             Did::Turn(phase) => {
                 if let Some(at) = at {
                     self.turn(on, at, act, *phase);
+                } else {
+                    self.alive.kept().flow.take_if(|own| own.who == act.who);
                 }
             }
         }
@@ -230,16 +247,21 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         }
         let Some(action) = heard.action else { return };
         match phase {
-            Phase::Whole => self.stage.send(action, Value::Hand(hand), false),
+            Phase::Whole => {
+                self.stage.send(action, Value::Hand(hand), false);
+                if let Some(at) = self.alive.with_id(act.who) {
+                    self.may_open_under(at);
+                }
+            }
             Phase::Start => {
                 self.stage.send(action, Value::Hand(hand.clone()), false);
                 let (sent, path) = (hand.at, Vec::new());
                 let flow = Flow {
                     who: act.who,
-                    action: Some(action),
-                    sent_at: self.answers,
+                    sent_at: Some(self.heard),
                     is_new: false,
-                    what: Goes::Drag { hand: Box::new(hand), sent, path },
+                    waits_for_the_end: false,
+                    what: Goes::Drag { action, hand: Box::new(hand), sent, path },
                 };
                 self.alive.kept().flow = Some(flow);
             }
@@ -250,7 +272,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                     let Some(flow) = &mut kept.flow else { return };
                     if let Goes::Drag { hand: newest, path, .. } = &mut flow.what {
                         if has_path && newest.at.map(f32::to_bits) != hand.at.map(f32::to_bits) {
-                            path.push(hand.at);
+                            goes_to(path, hand.at);
                         }
                         // It keeps where the drag began by the node as it stood then.
                         let from = newest.from;
@@ -271,60 +293,83 @@ impl<'d, S: Stage<'d>> View<'d, S> {
 
     /// Sends what goes on when the add-on is done with what it heard before.
     fn flows(&mut self) {
-        let answers = self.answers;
-        let next = self.alive.kept().flow.as_mut().and_then(|flow| {
-            let is_due = flow.is_new && flow.sent_at != answers;
-            is_due.then(|| {
-                flow.sent_at = answers;
-                Some((flow.action?, flow.says(Phase::Move)))
+        let heard = Some(self.heard);
+        let next = {
+            let mut kept = self.alive.kept();
+            let is_due =
+                |own: &&mut Flow| own.is_new && !own.waits_for_the_end && own.sent_at != heard;
+            kept.flow.as_mut().filter(is_due).map(|flow| {
+                flow.sent_at = heard;
+                let action = match &flow.what {
+                    Goes::Drag { action, .. } => Some(*action),
+                    Goes::Turn(_) => None,
+                };
+                (flow.who, action, flow.says(Phase::Move))
             })
-        });
-        if let Some((action, value)) = next.flatten() {
+        };
+        let Some((who, action, value)) = next else { return };
+        // The add-on may have shown the view anew since, with other numbers.
+        let turns = || self.alive.entry(self.alive.with_id(who)?)?.what.action(On::Change);
+        if let Some(action) = action.or_else(turns) {
             self.stage.send(action, value, true);
         }
     }
 
-    /// A click with the left button, or Enter or Space, on the entry `at`.
-    /// Whether the add-on hears of it.
-    pub(crate) fn click_on(&mut self, on: &S::Floor, at: usize, keys: Keys) -> bool {
-        let Some(Entry { id, what, .. }) = self.alive.entry(at) else { return false };
-        if !self.can_be_used(at) {
-            return false;
+    /// What opens because of a click on the entry `at` stands under it.
+    fn may_open_under(&mut self, at: usize) {
+        let place = self.under.places.get(&at).map(|own| self.seen_at(own.rect));
+        if let Some((entry, rect)) = self.alive.entry(at).zip(place) {
+            self.stage.opens_under(entry.id.with("surface"), rect);
         }
+    }
+
+    /// Has the hand that `at` has for a click with these keys do what it does; whether the add-on
+    /// hears of it. `None` for one without.
+    pub(crate) fn click_of_its_own(&mut self, at: usize, keys: Keys) -> Option<bool> {
+        let Entry { id, what, .. } = self.alive.entry(at)?;
         let look = what.look();
-        let hand = answering(&look.hands, |own| *own == Gesture::Click(Button::Left), keys);
-        if let Some(hand) = hand.and_then(|at| look.hands.get(at)) {
-            self.does(&hand.does);
-            let Some(action) = hand.action else { return false };
-            let middle = self.clicked_at(at, look);
-            let did = Did::Click;
-            let act = Act { who: id, did, at: middle, from: middle, button: Button::Left, keys };
-            let hand = self.hand_at(&act, Phase::Whole, 0);
-            self.stage.send(action, Value::Hand(hand), false);
-            return true;
+        let is_it = |own: &Gesture| *own == Gesture::Click(Button::Left);
+        let hand = look.hands.get(answering(&look.hands, is_it, keys)?)?;
+        if !self.can_be_used(at) {
+            return Some(false);
         }
-        match look.does.as_deref() {
-            Some(Behaviour::Toggle { is_on }) => {
+        self.does(&hand.does);
+        let Some(action) = hand.action else { return Some(false) };
+        let middle = self.clicked_at(at, look);
+        let did = Did::Click;
+        let act = Act { who: id, did, at: middle, from: middle, button: Button::Left, keys };
+        let hand = self.hand_at(&act, Phase::Whole, 0);
+        self.stage.send(action, Value::Hand(hand), false);
+        Some(true)
+    }
+
+    /// A click with the left button, or Enter or Space, on the entry `at`.
+    pub(crate) fn click_on(&mut self, on: &S::Floor, at: usize, keys: Keys) {
+        let Some(Entry { id, what, .. }) = self.alive.entry(at) else { return };
+        if !self.can_be_used(at) {
+            return;
+        }
+        let is_heard = match (self.click_of_its_own(at, keys), what.look().does.as_deref(), what) {
+            (Some(is_heard), ..) => is_heard,
+            (None, Some(Behaviour::Toggle { is_on }), _) => {
                 let theirs = *is_on;
                 let now = Some(self.shown(on, id, &theirs) != Some(true));
                 self.changed(on, id, (&theirs, now));
                 self.sends(what, On::Change, Value::Bool(now == Some(true)))
             }
-            _ => match what {
-                What::Node(node) => {
-                    let is_heard = self.clicked(on, node);
-                    if let Some(place) = self.under.places.get(&at).filter(|_| is_heard) {
-                        self.stage.opens_under(id, place.rect);
-                    }
-                    is_heard
-                }
-                What::Part(_) => self.sends(what, On::Click, Value::None),
-            },
+            (None, _, What::Node(node)) => {
+                self.keeps_and_shows(on, node);
+                self.sends(what, On::Click, Value::None)
+            }
+            (None, _, What::Part(_)) => self.sends(what, On::Click, Value::None),
+        };
+        if is_heard {
+            self.may_open_under(at);
         }
     }
 
     /// Sends what an entry has for `on`; whether it has something.
-    fn sends(&mut self, what: What<'d>, on: On, value: Value) -> bool {
+    pub(super) fn sends(&mut self, what: What<'d>, on: On, value: Value) -> bool {
         let Some(action) = what.action(on) else { return false };
         self.stage.send(action, value, false);
         true
@@ -352,6 +397,16 @@ impl<'d, S: Stage<'d>> View<'d, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_that_nobody_fetches_stays_short_and_spans_the_whole_way() {
+        let mut path = Vec::new();
+        for at in 0..10_000_u16 {
+            goes_to(&mut path, [f32::from(at), 0.0]);
+        }
+        assert!(path.len() <= 2 * HandAt::PLACES, "{}", path.len());
+        assert_eq!((path.first(), path.last()), (Some(&[0.0; 2]), Some(&[9_999.0, 0.0])));
+    }
 
     #[test]
     fn a_long_path_is_thinned_and_keeps_its_end() {

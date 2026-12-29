@@ -1,4 +1,9 @@
 //! Whom the keyboard reaches, where Tab stops in a walk, and what the keys do.
+//!
+//! **Enter and Space** click what has the keyboard, unless it has a hand of its own for the key.
+//! That is found here and not by the painter, so it holds for whatever has a hand, a part of a
+//! drawing too, wherever the pointer is. A key is heard once: one of the app's own controls has
+//! answered by the time the view is drawn, and what is around it does not hear the key again.
 
 use backspin_contract::view::{
     Behaviour, Button, Gesture, Keys, Node, Phase, Value, Walk, answering,
@@ -11,6 +16,9 @@ use crate::geometry::Rect;
 use crate::id::Id;
 use crate::stage::Stage;
 use crate::view::View;
+
+/// The keys that do what a click does.
+const PRESSES: [&str; 2] = ["Enter", "Space"];
 
 #[expect(clippy::multiple_inherent_impl, reason = "what the hands do stands in files of its own")]
 impl<'d, S: Stage<'d>> View<'d, S> {
@@ -52,6 +60,10 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             if !self.can_be_used(at) {
                 continue;
             }
+            let is_it = self.under.focus == Some(at);
+            if is_it && own.what.is_control() {
+                has_typed |= self.presses(on).is_some();
+            }
             let look = own.what.look();
             for hand in &look.hands {
                 let Gesture::Key(key) = &hand.what else { continue };
@@ -71,9 +83,21 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                     self.stage.send(action, Value::Hand(hand), false);
                 }
             }
+            if is_it
+                && Self::is_pressed(own.what)
+                && let Some(keys) = self.presses(on)
+            {
+                self.click_on(on, at, keys);
+                has_typed = true;
+            }
             has_typed |= self.arrows(on, (at, own));
         }
         has_typed
+    }
+
+    /// Takes the keys that press what has the keyboard, with what is held.
+    fn presses(&mut self, on: &S::Floor) -> Option<Keys> {
+        PRESSES.into_iter().filter_map(|key| self.stage.key(on, key, &|_| true)).last()
     }
 
     /// The arrows on what is turned, walked, or has a pointer of its own.

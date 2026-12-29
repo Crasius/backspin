@@ -7,7 +7,7 @@
 
 use backspin_contract::view::{Button, Cursor, Keys};
 use bsp_view::{Event, Is, Pos, Reach};
-use egui::accesskit::{Role, Toggled};
+use egui::accesskit::{Action, Role, Toggled};
 use egui::{
     Context, CursorIcon, EventFilter, Id, Key, Modifiers, MouseWheelUnit, PointerButton, Rect,
     Response, Sense, Ui, WidgetInfo,
@@ -160,6 +160,11 @@ pub(crate) const fn cursor(own: Cursor) -> CursorIcon {
     }
 }
 
+/// Whether a screen reader clicks the widget `id`. egui says so only of one the pointer finds.
+pub(crate) fn is_asked(ui: &Ui, id: Id) -> bool {
+    ui.is_enabled() && ui.input(|input| input.has_accesskit_action_request(id, Action::Click))
+}
+
 /// Puts what `reach` says into egui as the widget `id`.
 pub(crate) fn touch(ui: &Ui, reach: &Reach<'_>, id: Id) -> Response {
     let is_pressed = reach.is_clickable || !reach.look.menu.is_empty();
@@ -203,6 +208,7 @@ fn say(ui: &Ui, reach: &Reach<'_>, response: &Response) {
         Is::Switch(own) => WidgetInfo::selected(Role::Switch, is_on, *own == Some(true), name),
         Is::Choice(own) => WidgetInfo::selected(Role::RadioButton, is_on, *own, name),
         Is::Number { at, .. } => WidgetInfo::slider(is_on, *at, name),
+        Is::Place { .. } => WidgetInfo::labeled(Role::Slider, is_on, name),
         Is::Words => WidgetInfo::labeled(Role::Group, is_on, name),
     });
     match &reach.is {
@@ -216,9 +222,15 @@ fn say(ui: &Ui, reach: &Reach<'_>, response: &Response) {
                 own.set_value(words.as_str());
             });
         }
+        Is::Place { words } => {
+            ui.ctx().accesskit_node_builder(response.id, |own| own.set_value(words.as_str()));
+        }
         Is::Switch(None) => {
             ui.ctx().accesskit_node_builder(response.id, |own| own.set_toggled(Toggled::Mixed));
         }
         _ => {}
+    }
+    if reach.is_clickable && is_on {
+        ui.ctx().accesskit_node_builder(response.id, |own| own.add_action(Action::Click));
     }
 }

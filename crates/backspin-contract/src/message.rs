@@ -91,7 +91,12 @@ pub enum Changed {
 /// What an add-on wants done.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FromAddon {
-    Setup(Box<Setup>),
+    /// What it adds, and with which generation of the contract it was made
+    /// ([`crate::CONTRACT`]): only the module itself knows that.
+    Setup {
+        contract: u32,
+        setup: Box<Setup>,
+    },
     /// What a view shows, the whole of it: an encoded [`crate::place::Content`]. The host passes
     /// it on to the app without opening it. Empty when it looks as before and only a click on it
     /// may mean something newer.

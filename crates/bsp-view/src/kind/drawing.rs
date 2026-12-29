@@ -5,7 +5,7 @@
 //! it.
 
 use backspin_contract::drawing::{Drawing as Shapes, Part, Shape};
-use backspin_contract::view::{Kind, Look, Node, State};
+use backspin_contract::view::{Keys, Kind, Look, Node, State};
 
 use super::{Here, Nature, Widget};
 use crate::geometry::{Rect, Size};
@@ -138,15 +138,17 @@ fn part<'d, S: Stage<'d>>(view: &mut View<'d, S>, on: &mut S::Floor, part: &'d P
     let traced = trace([0.0; 4]);
     let around = traced.as_ref().map_or(frame.rect, |own| own.around);
     let holds = |pos| traced.as_ref().is_some_and(|own| own.holds(pos));
-    let is_over = view.reached(on, at, (around, Some(frame)), holds);
+    let found = view.reached(on, at, (around, Some(frame)), holds);
     let listed = view.list_part(on, (at, &part.key), around);
-    view.feel(on, at, Some(id), is_over);
+    view.feel(on, at, Some(id), found.is_over());
     let (seen, rests) = view.paint_of(at);
-    if is_over && let Some(cursor) = seen.cursor {
-        view.stage.cursor(on, cursor);
-    }
     let shows = !seen.is_hidden || view.is(at, State::FocusWithin);
-    if !shows && !part.look.can_be_revealed() {
+    if shows {
+        view.lies_on_top(at, &found);
+        if let Some(cursor) = seen.cursor.filter(|_| found.is_over()) {
+            view.stage.cursor(on, cursor);
+        }
+    } else if !part.look.can_be_revealed() {
         return;
     }
     let center = part.around.map_or(around.center(), |own| frame.at(own));
@@ -183,11 +185,15 @@ fn part<'d, S: Stage<'d>>(view: &mut View<'d, S>, on: &mut S::Floor, part: &'d P
         draw(view, on);
     } else {
         view.groups.push(still);
-        S::group(view, on, &now, draw);
+        if shows {
+            S::group(view, on, &now, draw);
+        } else {
+            view.unseen(|view| S::group(view, on, &now, draw));
+        }
         view.groups.pop();
     }
     if part.outline.is_some() {
-        touch(view, on, (at, id), part, (around, is_over));
+        touch(view, on, (at, id), part, (around, shows && found.is_over()));
     }
     view.list_part_as_drawn(listed, at);
     view.given = before;
@@ -244,14 +250,14 @@ fn touch<'d, S: Stage<'d>>(
         is_stop: false,
         takes_wheel: false,
         takes_arrows: false,
-        is: Is::Words,
+        is: Is::Button,
         name: look.said().into(),
     };
     let reach = view.reach(on, at, reach);
     let touch = view.stage.touch(on, &reach);
     view.offer(on, (look, &part.on), id, (reach.rect, Beside::default()));
     view.told_of_drops(at, look, id);
-    if let Some(keys) = touch.by_key {
-        view.click_on(on, at, keys);
+    if touch.is_asked {
+        view.click_on(on, at, Keys::default());
     }
 }

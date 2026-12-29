@@ -293,7 +293,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.key(key: impl ToString)` | Keeps its state (what is typed, how far it is scrolled) when its neighbours change. |
 | `.on_click(action: impl Action<T,(), M>)` | What a click does. |
 | `.on_arrive(action: impl Action<T, bool, M>)` | What happens when the user comes to it: `true` once it is on the screen, `false` when the pointer is back in the window, as after a look at the browser. |
-| `.on_open(action: impl Action<T,(), M>)` | What a double click does. |
 | `.on_remove(action: impl Action<T, A, M>)` | What the `×` does that stands on a chip then; for `tokens` the handler gets the word. |
 | `.shows(key: impl ToString, title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>)` | Puts these clips on the wall when it is clicked, at once and without asking the add-on. |
 | `.showing(shows: Shows)` | `View::shows` with what your handlers open too: `app::open(Target::Wall(shows))`. |

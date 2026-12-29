@@ -125,10 +125,20 @@ pub struct Draft {
     pub text: String,
     theirs: String,
     sent: Vec<String>,
-    /// [`View::answers`] when Enter was pressed: the next answer decides what stands here.
-    submitted: Option<u64>,
+    submitted: Option<Submitted>,
     /// The pass that drew it last.
     drawn_in: u64,
+}
+
+/// Enter was pressed: the next answer decides what becomes of these words, and leaves what was typed
+/// since.
+#[derive(Clone, Debug)]
+struct Submitted {
+    text: String,
+    /// [`View::answers`] then.
+    answers: u64,
+    /// How many of [`Draft::sent`] were on their way before it.
+    before: usize,
 }
 
 impl Draft {
@@ -143,19 +153,26 @@ impl Draft {
 
     /// Takes the add-on's words in, after `answers` answers.
     pub fn follow(&mut self, theirs: &str, answers: u64) {
-        if self.theirs != theirs {
+        let is_new = self.theirs != theirs;
+        if is_new {
             theirs.clone_into(&mut self.theirs);
             if let Some(at) = self.sent.iter().position(|sent| sent == theirs) {
                 self.sent.drain(..=at);
-            } else {
-                self.sent.clear();
-                theirs.clone_into(&mut self.text);
+                // An echo of what was typed before Enter: that one's answer is still to come.
+                self.submitted.take_if(|own| own.before <= at);
+                if let Some(own) = &mut self.submitted {
+                    own.before -= at + 1;
+                }
+                return;
             }
-            self.submitted = None;
-        } else if self.submitted.is_some_and(|submitted| submitted < answers) {
-            self.submitted = None;
-            theirs.clone_into(&mut self.text);
         }
+        let answered = self.submitted.take_if(|own| own.answers < answers);
+        let has_typed_since = answered.as_ref().is_some_and(|own| own.text != self.text);
+        if has_typed_since || !(is_new || answered.is_some()) {
+            return;
+        }
+        self.sent.clear();
+        theirs.clone_into(&mut self.text);
     }
 
     /// Whether the add-on has not taken all of it over yet.
@@ -172,7 +189,8 @@ impl Draft {
     }
 
     pub fn submitted(&mut self, answers: u64) {
-        self.submitted = Some(answers);
+        let (text, before) = (self.text.clone(), self.sent.len());
+        self.submitted = Some(Submitted { text, answers, before });
     }
 }
 
@@ -212,5 +230,39 @@ mod tests {
         assert_eq!(draft.text, "ace", "Enter alone empties nothing");
         draft.follow("", 4);
         assert_eq!(draft.text, "", "the answer to Enter does, where the field follows no value");
+    }
+
+    /// Regression: the answer to Enter took away what the user had typed meanwhile.
+    #[test]
+    fn what_is_typed_after_enter_stands_when_the_answer_comes() {
+        let mut draft = Draft::new("");
+        let types = |draft: &mut Draft, text: &str| {
+            draft.text = text.to_owned();
+            draft.sent();
+        };
+        types(&mut draft, "ace");
+        draft.submitted(1);
+        types(&mut draft, "ace r");
+        draft.follow("ace", 2);
+        draft.follow("", 3);
+        assert_eq!(draft.text, "ace r", "the add-on emptied what was submitted");
+        draft.follow("ace r", 4);
+        assert!(!draft.is_on_its_way());
+        draft.follow("clutch", 5);
+        assert_eq!(draft.text, "clutch", "its own word later on counts");
+
+        draft.submitted(5);
+        types(&mut draft, "clutches");
+        draft.follow("clutches", 6);
+        types(&mut draft, "clutch");
+        draft.follow("clutches", 7);
+        assert_eq!(draft.text, "clutch", "Enter has long been answered");
+
+        let mut unbound = Draft::new("");
+        "ace".clone_into(&mut unbound.text);
+        unbound.submitted(1);
+        "ace r".clone_into(&mut unbound.text);
+        unbound.follow("", 2);
+        assert_eq!(unbound.text, "ace r");
     }
 }

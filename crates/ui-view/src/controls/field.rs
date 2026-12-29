@@ -77,16 +77,14 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         response.request_focus();
     }
     if draft.text != before {
-        draft.sent();
-        d.act(node, On::Change, Value::Text(draft.text.clone()));
+        changes(d, node, &mut draft);
     }
     let mut is_submitted = is_entered(ui, &response, own.lines > 1);
     if !own.suggestions.is_empty()
         && let Some(taken) = offer(ui, &response, id, (&draft.text, own.suggestions))
     {
         draft.text = taken;
-        draft.sent();
-        d.act(node, On::Change, Value::Text(draft.text.clone()));
+        changes(d, node, &mut draft);
         response.request_focus();
         is_submitted = true;
     }
@@ -99,6 +97,13 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
     d.is_in(node, State::Unsent, draft.is_on_its_way());
     ui.data_mut(|data| data.insert_temp(draft_id, draft));
     response
+}
+
+/// Tells the add-on what stands in the field now, if it wants to know: only then it says it back.
+pub(crate) fn changes(d: &mut Drawer<'_, '_>, node: &Node, draft: &mut Draft) {
+    if d.act(node, On::Change, Value::Text(draft.text.clone())) {
+        draft.sent();
+    }
 }
 
 /// Whether Enter was pressed in the field; in an area it takes Ctrl too.

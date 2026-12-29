@@ -196,10 +196,8 @@ pub(crate) struct Alive<'d> {
     kept: Arc<Mutex<Kept>>,
     pub world: World,
     /// Whether any node has more than what every view has always had. Without it nothing here is
-    /// asked.
+    /// asked. With it the core finds out who a hand and a key are for.
     pub is_on: bool,
-    /// Whether any has hands of its own: then the core finds out who a hand is for.
-    pub has_hands: bool,
     pub is_moving: bool,
     /// The tool that watches the view.
     probe: Option<Rc<Probe>>,
@@ -241,17 +239,17 @@ impl<'d> Alive<'d> {
         kept: Arc<Mutex<Kept>>,
         (world, probe): (World, Option<Rc<Probe>>),
     ) -> Self {
-        // Whoever watches a view asks for the states of all of it.
-        let is_on = !root.look.lives.is_empty() || probe.is_some();
+        // Whoever watches a view asks for the states of all of it, and whoever heard the start of a
+        // drag hears its end, also when nothing in the view answers a hand any more.
+        let is_dragged = kept.lock().is_ok_and(|own| own.hands.dragged().is_some());
+        let is_on = !root.look.lives.is_empty() || probe.is_some() || is_dragged;
         let mut own = Self { kept, world, is_on, probe, ..Self::default() };
         own.enter(root, id, None);
         if own.is_on {
             let (now, is_still) = (world.now, world.is_still);
             let mut kept = own.kept();
             kept.lives.follow(&root.look.lives, now);
-            if is_still {
-                kept.lives.stand_still();
-            }
+            kept.lives.stands_still(is_still);
         } else {
             own.entries.clear();
             own.groups.clear();
@@ -264,17 +262,18 @@ impl<'d> Alive<'d> {
         let look = &node.look;
         let is_said = is_said(look) || has_live_words(node);
         self.is_on |= is_said;
-        self.has_hands |= has_hands(look);
         // Whoever takes a click by itself keeps it from what is around it.
         let takes = !node.on.is_empty() || !look.menu.is_empty() || look.shows.is_some();
-        let around = if is_said || takes || is_control(node) {
+        // What cannot be used takes everything in it along.
+        let is_disabled = look.disabled_because.is_some();
+        let around = if is_said || takes || is_disabled || is_control(node) {
             let entry = Entry { what: What::Node(node), id, source: &node.source, around };
             Some(self.put(entry, address(node)))
         } else {
             around
         };
         for (at, child) in node.children.iter().enumerate() {
-            self.enter(child, child_id(child, id, at), around);
+            self.enter(child, child_id((node, id), child, at), around);
         }
         for (at, tool) in node.tools.iter().enumerate() {
             self.enter(tool, id.with(("tool", at)), around);
@@ -297,7 +296,6 @@ impl<'d> Alive<'d> {
                 Shape::Part(part) => {
                     let id = if part.key.is_empty() { id.with(at) } else { id.with(&part.key) };
                     self.is_on = true;
-                    self.has_hands |= has_hands(&part.look) || !part.on.is_empty();
                     let address = std::ptr::from_ref::<Part>(part).addr();
                     let entry = Entry { what: What::Part(part), id, source, around };
                     let around = Some(self.put(entry, address));

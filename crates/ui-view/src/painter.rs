@@ -267,7 +267,8 @@ impl<'d, 'a> Hand<'d, 'a> {
         (palette, id): (Palette, Id),
         nest: Nest,
     ) -> Drawer<'d, 'a> {
-        let answers = painter.places.answers(added, about);
+        let (answers, heard) =
+            (painter.places.answers(added, about), painter.places.done_with(added, about));
         let probe = painter.places.probe();
         let hand = Self {
             root,
@@ -287,7 +288,7 @@ impl<'d, 'a> Hand<'d, 'a> {
             place: bsp_view::Size::default(),
             controls: HashMap::new(),
         };
-        View::new(hand, answers).watched(probe)
+        View::new(hand, answers, heard).watched(probe)
     }
 
     /// The app's own control `own` was drawn: the core calls it so from now on in this frame.

@@ -296,6 +296,9 @@ impl Runner {
                             self.give(&ahead, by)?;
                         }
                         self.give(&message, by)?;
+                        if let ToAddon::Act { view, .. } = message {
+                            self.run.shared.windows.done(view);
+                        }
                     }
                 }
                 // With a view open it stays, so nobody has to think about it.

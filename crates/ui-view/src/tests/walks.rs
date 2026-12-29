@@ -4,10 +4,10 @@
 use std::time::Duration;
 
 use backspin_contract::place::Place;
-use backspin_contract::view::{Button, Keys, Node, Value};
+use backspin_contract::view::{Button, Keys, Value};
 use bsp_model::settings::Theme;
 use bsp_view::{Event, Pos, Rect};
-use bsp_view_walks::{Hand, Screen, walks};
+use bsp_view_walks::{Hand, Said, Screen, walks};
 use egui::epaint::{ClippedShape, Shape};
 use egui::{
     Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, TouchPhase, ViewportId, pos2,
@@ -87,12 +87,17 @@ impl Screen for Window {
         Self(None)
     }
 
-    fn frame(&mut self, answer: Option<&Node>, hands: &[Hand], seconds: f64) -> Vec<(u32, Value)> {
-        if let (Some(harness), Some(own)) = (&mut self.0, answer) {
-            harness.state_mut().show(own.clone());
+    fn frame(&mut self, said: Said<'_>, hands: &[Hand], seconds: f64) -> Vec<(u32, Value)> {
+        if let Some(harness) = &mut self.0 {
+            match said {
+                Said::Nothing => {}
+                Said::Done => harness.state().is_done(),
+                Said::Shows(own) => harness.state_mut().show(own.clone()),
+            }
         }
         let harness = self.0.get_or_insert_with(|| {
-            let first = answer.expect("the add-on shows something").clone();
+            let Said::Shows(first) = said else { panic!("the add-on shows something first") };
+            let first = first.clone();
             let harness = Bench::harness(first, Place::Page, Theme::Dark, vec2(640.0, 480.0));
             motion::set_reduced(&harness.ctx, false);
             harness

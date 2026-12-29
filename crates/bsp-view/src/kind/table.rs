@@ -85,9 +85,9 @@ pub(crate) fn line_up<'d, S: Stage<'d>>(
         columns = vec![(0.0, 0.0); parts];
     }
     for (index, row) in rows() {
-        let row_id = child_id(row, id, index);
+        let row_id = child_id((node, id), row, index);
         for (at, (part, column)) in row.children.iter().zip(&mut columns).enumerate() {
-            let id = child_id(part, row_id, at);
+            let id = child_id((row, row_id), part, at);
             // One that grows starts from its least width; it does not widen the others.
             let least = view.least(on, part, id);
             let own = if view.grows(part) > 0.0 { least } else { view.wide(on, part, id) };

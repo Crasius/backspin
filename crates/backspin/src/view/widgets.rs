@@ -429,11 +429,13 @@ pub fn keyed_list<I: IntoView>(
     row_height: f32,
     make: impl Fn(usize) -> I,
 ) -> View {
-    let (first, wanted) = run::rows_of(key);
+    // What a row remembers and what the app asked for are this list's own.
+    let asked = run::name_here(key);
+    let (first, wanted) = run::rows_of(&asked);
     let first = (first as usize).min(count);
-    let rows: Vec<View> = (first..count.min(first + wanted as usize))
-        .map(|at| scope(at, || make(at).into_view()))
-        .collect();
+    let rows = first..count.min(first + wanted as usize);
+    let row = |at| scope(at, || make(at).into_view());
+    let rows: Vec<View> = scope(key, || rows.map(row).collect());
     let kind = Kind::List {
         count: place(count),
         row_height,
@@ -442,7 +444,7 @@ pub fn keyed_list<I: IntoView>(
         heads: Vec::new(),
         has_head: false,
     };
-    parent(kind, rows).key(key).grow().handled(On::Change, run::rows_handler(key.to_owned()))
+    parent(kind, rows).key(key).grow().handled(On::Change, run::rows_handler(asked))
 }
 
 impl View {

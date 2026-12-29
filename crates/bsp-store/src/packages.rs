@@ -22,10 +22,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use backspin_contract::CONTRACT;
 pub use backspin_contract::package::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE};
 use backspin_contract::package::{Package, Permission, is_id};
 use backspin_contract::storage::STORAGE;
+use backspin_contract::{CONTRACT, is_known};
 use bsp_i18n::t;
 use bsp_integration::Description;
 use bsp_model::addon::{AddonId, AddonSettings};
@@ -167,15 +167,32 @@ pub fn described(folder: &Path) -> Option<Result<Package, String>> {
         let is_small = own.len() <= MOST_DESCRIPTION;
         is_small.then(|| fs::read(&file)).ok_or(io::ErrorKind::FileTooLarge)?
     });
-    let read = match read {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
-        Err(error) => Err(error.to_string()),
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string()),
-    };
-    Some(read.map_err(|error| {
+    let damaged = |error: &dyn std::error::Error| {
         tracing::warn!("{} does not read: {error}", file.display());
         t!("package.damaged").to_owned()
+    };
+    let bytes = match read {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        Err(error) => return Some(Err(damaged(&error))),
+        Ok(bytes) => bytes,
+    };
+    Some(serde_json::from_slice(&bytes).map_err(|error| {
+        // One of another generation may say things nobody knows here.
+        let own = serde_json::from_slice::<Generation>(&bytes).ok();
+        own.and_then(|own| stranger(own.contract)).unwrap_or_else(|| damaged(&error))
     }))
+}
+
+/// What every description says, whatever else is in it.
+#[derive(Deserialize)]
+struct Generation {
+    contract: u32,
+}
+
+/// Why a package of this generation of the contract does not run here, for the user.
+fn stranger(contract: u32) -> Option<String> {
+    let text = if contract > CONTRACT { t!("package.newer") } else { t!("package.older") };
+    (!is_known(contract)).then(|| text.to_owned())
 }
 
 /// The package in `folder`; `None` for a folder that is none.
@@ -200,10 +217,8 @@ fn problem_of(package: &Package, folder: &Path, name: &str, is_ours: bool) -> Op
     if !is_id(&package.id) || package.id != name {
         return Some(t!("package.folder", name = package.id.as_str()));
     }
-    if package.contract != CONTRACT {
-        let is_newer = package.contract > CONTRACT;
-        let text = if is_newer { t!("package.newer") } else { t!("package.older") };
-        return Some(text.to_owned());
+    if let Some(text) = stranger(package.contract) {
+        return Some(text);
     }
     let (own, setup) = (package.setup.storage, &package.setup);
     if setup.is_storage() && own != STORAGE {
@@ -367,6 +382,27 @@ mod tests {
     fn put(folder: &Path, id: &str, json: &str) {
         fs::create_dir_all(folder.join(id)).unwrap();
         fs::write(folder.join(id).join(PACKAGE_FILE), json).unwrap();
+    }
+
+    /// Regression: a package with a place only a newer Backspin knows was called damaged.
+    #[test]
+    fn a_package_of_another_generation_says_so_whatever_is_in_it() {
+        let scratch = Scratch::new("generations");
+        let user = scratch.paths().user_packages_dir();
+        let own = |id: &str, contract: u32| {
+            let place = r#"[{"id":"a","place":"OnTheMoon","does":"Shows","title":"A"}]"#;
+            format!(r#"{{"id":"{id}","name":"A","contract":{contract},"contributions":{place}}}"#)
+        };
+        let all = [
+            ("newer", CONTRACT + 1, t!("package.newer")),
+            ("older", 0, t!("package.older")),
+            ("today", CONTRACT, t!("package.damaged")),
+        ];
+        for (id, contract, expected) in all {
+            put(&user, id, &own(id, contract));
+            let found = read(&user.join(id), false).unwrap();
+            assert_eq!((found.package.id.as_str(), found.problem.as_deref()), (id, Some(expected)));
+        }
     }
 
     #[test]

@@ -19,7 +19,7 @@ pub(crate) struct Columns {
 fn halves(node: &Node, id: Id) -> [Option<(&Node, Id)>; 2] {
     [0, 1].map(|at| {
         let half = node.children.get(at).filter(|half| !matches!(half.kind, Kind::Nothing));
-        half.map(|half| (half, child_id(half, id, at)))
+        half.map(|half| (half, child_id((node, id), half, at)))
     })
 }
 

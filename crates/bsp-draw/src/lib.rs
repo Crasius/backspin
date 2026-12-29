@@ -63,7 +63,7 @@ pub fn draw(view: &Node, size: [u32; 2], pictures: &dyn Pictures) -> Option<Imag
     let canvas = Canvas::new(size, scale)?;
     let drawer = Drawer::new(canvas, pictures);
     let Some(plain) = bsp_view::plain(view) else { return Some(drawer.finish()) };
-    let mut view = View::new(drawer, 0);
+    let mut view = View::new(drawer, 0, 0);
     let (page, id) = (view.stage.seen(&()), Id::of("page"));
     // A frame as the app has them, only that no hand is there and none follows.
     view.begin(&(), &plain, id, page.width());

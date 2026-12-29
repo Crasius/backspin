@@ -35,6 +35,14 @@ pub(crate) enum Page {
     Chart,
     /// Many rows with the names of their columns.
     Rounds,
+    /// What is only clicked, in a view where nothing has a hand of its own.
+    Plain,
+    /// What is clicked and hears a key too, in something that hears the same key.
+    Enter,
+    /// Two that wait whether a second click comes, below something that may come.
+    Singles,
+    /// What nobody sees, and what nobody can use because of what it stands in.
+    Unseen,
 }
 
 #[derive(Default)]
@@ -76,7 +84,43 @@ impl Board {
                 column(plot.on(Click, over.picks(Self::minute)))
             }
             Page::Rounds => list(200, 20.0, |at| text(format!("round {at}"))).head(text("Round")),
+            Page::Plain => column((
+                text("one")
+                    .when(Hover, |own| own.edge(1.0, Color::Text))
+                    .on_click(Self::said.with("one")),
+                text("two").on_double_click(Self::said.with("two")),
+            )),
+            Page::Enter => Self::enter(),
+            Page::Singles => self.singles(),
+            Page::Unseen => Self::unseen(),
         }
+    }
+
+    fn enter() -> View {
+        let both = text("both").on_click(Self::said.with("click"));
+        column((
+            both.on(Key::ENTER, Self::said.with("enter")),
+            text("plain").on(Click, Self::said.with("plain")),
+            button("Save").on_click(Self::said.with("save")),
+            text("card").on(Key::DELETE, Self::said.with("delete")),
+        ))
+        .on(Key::ENTER, Self::said.with("around"))
+    }
+
+    fn singles(&self) -> View {
+        let is_more = self.gain.get() > 50.0;
+        let more = is_more.then(|| button("More").on_click(Self::said.with("more")));
+        let single = |name: &'static str| text(name).on(SingleClick, Self::said.with(name));
+        column((more, single("a"), single("b")))
+    }
+
+    fn unseen() -> View {
+        column((
+            text("over it"),
+            text("ghost").hidden().on(Click, Self::said.with("ghost")),
+            text("under it"),
+            column(text("inside").on(Click, Self::said.with("inside"))).disabled("Not now"),
+        ))
     }
 
     fn rows(&self) -> View {
@@ -123,9 +167,12 @@ impl Board {
             text("over it"),
             map.area("a", |own| {
                 own.rect([0.0, 0.0], [60.0, 60.0])
+                    .named("Site A")
                     .on(Click, Self::placed.with("site a"))
                     .area("chest", |own| {
-                        own.circle([20.0, 20.0], 10.0).on_click(Self::said.with("chest"))
+                        own.circle([20.0, 20.0], 10.0)
+                            .named("Chest")
+                            .on_click(Self::said.with("chest"))
                     })
             }),
             text("under it"),

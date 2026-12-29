@@ -114,7 +114,7 @@ impl Core {
                     }
                 }
                 // The first says nothing the package does not; the other never comes this far.
-                FromAddon::Setup(_) | FromAddon::Shown { .. } => {}
+                FromAddon::Setup { .. } | FromAddon::Shown { .. } => {}
             }
         }
         self.step(id, &mut recorder);

@@ -62,8 +62,18 @@ pub use view::icons;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// The generation of this contract. The host serves this one and says so to an add-on of another.
+/// The generation of this contract. A package says with which one it was made.
 pub const CONTRACT: u32 = 4;
+
+/// The oldest generation this one still reads. What a later one only added to it is unknown to its
+/// add-ons and harms none of them; one that takes something away or changes what it means raises
+/// this too.
+pub const OLDEST: u32 = 4;
+
+/// Whether an add-on that was made with this generation runs here.
+pub const fn is_known(contract: u32) -> bool {
+    contract >= OLDEST && contract <= CONTRACT
+}
 
 /// Bytes on their own, written as one block and not as a list of numbers. Its `Debug` says only
 /// how many: what a game's add-on is sent may hold a credential (a match report's session), and

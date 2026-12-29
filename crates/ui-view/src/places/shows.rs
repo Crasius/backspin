@@ -160,6 +160,7 @@ impl Places {
             content: content.clone(),
             is_asked_again: false,
             answers: 0,
+            done: 0,
             has_acted: false,
         };
         self.ask_for(&key, &open);
@@ -209,6 +210,21 @@ impl Places {
         let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
         let answers = self.open.borrow().get(&key).map_or(0, |open| open.answers);
         answers + self.failures.borrow().get(&added.addon).copied().unwrap_or(0)
+    }
+
+    /// The add-on is done with something the user did in a view; whether that is one of ours.
+    pub(super) fn is_done(&self, view: ViewId) -> bool {
+        let keys = self.keys.borrow();
+        let mut open = self.open.borrow_mut();
+        let own = keys.get(&view).and_then(|key| open.get_mut(key));
+        own.map(|own| own.done += 1).is_some()
+    }
+
+    /// A number that rises whenever the add-on is done with something the user did in a view: until
+    /// then the middle of a drag waits.
+    pub fn done_with(&self, added: &Added, about: &About) -> u64 {
+        let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
+        self.open.borrow().get(&key).map_or(0, |open| open.done)
     }
 
     /// Picks a contribution that runs: a menu entry, a command, a tool.

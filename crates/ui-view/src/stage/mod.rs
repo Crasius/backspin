@@ -25,8 +25,8 @@ use bsp_view::{
     Round, Scrolled, Slide, Stage, Touch, View, Words, World, is_control, look as core,
 };
 use egui::{
-    Color32, CornerRadius, DragAndDrop, Layout, PointerButton, Pos2, Rangef, Stroke, StrokeKind,
-    Ui, UiBuilder, accesskit, pos2,
+    Color32, CornerRadius, DragAndDrop, Layout, Pos2, Rangef, Stroke, StrokeKind, Ui, UiBuilder,
+    accesskit, pos2,
 };
 use ui_theme::theme::motion;
 use ui_theme::theme::tokens;
@@ -411,15 +411,14 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
     }
 
     fn touch(&mut self, ui: &mut Ui, reach: &Reach<'d>) -> Touch {
-        let response = hands::touch(ui, reach, self.known(reach.id));
-        let is_mouse = response.clicked_by(PointerButton::Primary);
-        let keys = ui.input(|input| hands::held(input.modifiers));
+        let id = self.known(reach.id);
+        let response = hands::touch(ui, reach, id);
         controls::attend(self, ui, (reach.look, reach.hint), response.clone(), false);
         Touch {
             is_hovered: response.hovered(),
             is_clicked: response.clicked(),
             is_double_clicked: response.double_clicked(),
-            by_key: (response.clicked() && !is_mouse).then_some(keys),
+            is_asked: hands::is_asked(ui, id),
         }
     }
 

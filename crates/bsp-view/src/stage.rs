@@ -92,7 +92,9 @@ pub trait Stage<'d>: Sized {
     fn color(&self, own: backspin_contract::drawing::Color) -> Rgba;
 
     /// Calls `then` once with a floor on which all that is drawn turns, grows, moves and fades as one
-    /// ([`Group`]). What stands there is touched where the core says, whatever is done to it.
+    /// ([`Group`]). What stands there is touched where the core says, whatever is done to it. While
+    /// its opacity is zero the pointer finds none of the painter's own controls in it either, and
+    /// the keyboard still does.
     fn group(
         view: &mut View<'d, Self>,
         on: &mut Self::Floor,
@@ -539,6 +541,10 @@ pub enum Is {
         step: f64,
         words: String,
     },
+    /// A place on a surface, in the words a user reads.
+    Place {
+        words: String,
+    },
     /// Something with a name that does nothing by itself.
     Words,
 }
@@ -577,14 +583,15 @@ impl<'d> Reach<'d> {
 
 /// What the user did with something in this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "each says something of its own")]
 pub struct Touch {
     pub is_hovered: bool,
     /// Let go over it, or Enter or Space on it.
     pub is_clicked: bool,
     /// The second of two clicks.
     pub is_double_clicked: bool,
-    /// Enter or Space on it, or a screen reader, and what is held with it.
-    pub by_key: Option<Keys>,
+    /// Somebody clicks it without a hand and a key: a screen reader.
+    pub is_asked: bool,
 }
 
 /// A room that scrolls.

@@ -11,11 +11,12 @@ mod sorting;
 mod walks;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::drawing::Drawing;
+use backspin_contract::drawing::{Drawing, Outline, Part, Shape};
 use backspin_contract::place::Place;
 use backspin_contract::view::{
-    Axis, BoardPart, Counted, Drop, Icon, Kind, MenuEntry, Node, On, Picture, Reaction, Refuses,
-    Room, Scrolls, Shows, Sizing, Spot, Takes, TextStyle, Tone, Value, Weight,
+    Axis, Behaviour, BoardPart, Counted, Drop, Icon, Kind, Look, MenuEntry, Node, On, Picture,
+    Point, Reaction, Refuses, Room, Scrolls, Shows, Sizing, Spot, Takes, TextStyle, Tone, Value,
+    Weight,
 };
 use bsp_model::settings::Theme;
 use egui::accesskit::{Role, Toggled};
@@ -103,6 +104,35 @@ fn shoot(name: &str, make: impl Fn() -> Node, size: egui::Vec2) {
         let mut harness = Bench::harness(make(), Place::Page, theme, size);
         shots::save(&mut harness, &format!("{name}-{suffix}")).expect("the shot is written");
     }
+}
+
+/// Regression: a part of a drawing was a group to a screen reader, which could not click it, and a
+/// place on a surface had no value.
+#[test]
+fn a_screen_reader_clicks_a_part_of_a_drawing_and_reads_a_place() {
+    let part = Part {
+        key: "chest".into(),
+        outline: Some(Outline::Circle { at: [20.0, 20.0], radius: 10.0 }),
+        look: Look { name: "Chest".into(), ..Look::default() },
+        on: vec![Reaction { on: On::Click, action: 5 }],
+        ..Part::default()
+    };
+    let shapes = vec![Shape::Part(Box::new(part))];
+    let map = node(
+        Kind::Drawing(Drawing { size: [100.0, 60.0], shapes, ..Drawing::default() }),
+        Vec::new(),
+    );
+    let mut target = text(TextStyle::Body, "a target");
+    target.look.name = "Aim".into();
+    let point =
+        Point { at: [40.0, 7.5], most: [100.0, 10.0], step: [1.0, 0.5], ..Point::default() };
+    target.look.does = Some(Box::new(Behaviour::Point(point)));
+    let mut harness = bench(node(Kind::Column, vec![map, target]));
+    harness.get_by_role_and_label(Role::Button, "Chest").click_accesskit();
+    harness.run();
+    assert_eq!(done(&harness), [(5, Value::None)]);
+    let aim = harness.get_by_role_and_label(Role::Slider, "Aim").value();
+    assert_eq!(aim.as_deref(), Some("x 40, y 7.5"));
 }
 
 #[test]

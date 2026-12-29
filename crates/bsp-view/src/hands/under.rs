@@ -6,7 +6,7 @@
 use backspin_contract::view::{Behaviour, Button, Gesture, Hand, Node, On, State};
 
 use super::{Event, Taker, turns};
-use crate::alive::{Entry, turned};
+use crate::alive::{Entry, What, turned};
 use crate::geometry::{Pos, Rect};
 use crate::id::Id;
 use crate::paint::surface::{Frame, Group};
@@ -63,6 +63,18 @@ pub(crate) struct Under {
     /// by.
     pub(super) stops: Vec<(usize, Id)>,
     pub(super) focus: Option<usize>,
+    /// What is drawn now is there for the keyboard alone: nobody sees it, so no pointer finds it.
+    pub is_unseen: bool,
+}
+
+/// Where the places of the events, and at last the pointer, are on something ([`View::reached`]).
+pub(crate) struct Found(Vec<bool>);
+
+impl Found {
+    /// Whether the pointer is on it.
+    pub fn is_over(&self) -> bool {
+        self.0.last().copied().unwrap_or_default()
+    }
 }
 
 impl Under {
@@ -91,36 +103,49 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         self.under = Under { events, pointer, tops, ..Under::default() };
     }
 
-    /// Notes that the entry `at` stands in `rect`, over all that was drawn before it; `holds` says
-    /// whether a point of `rect` is on it. Whether the pointer is.
+    /// Notes that the entry `at` stands in `rect`; `holds` says whether a point of `rect` is on it.
+    /// It takes a hand once it is known to be seen ([`Self::lies_on_top`]): how it looks may depend
+    /// on the pointer.
     pub(crate) fn reached(
         &mut self,
         on: &S::Floor,
         at: usize,
         (rect, frame): (Rect, Option<Frame>),
         holds: impl Fn(Pos) -> bool,
-    ) -> bool {
-        let is_on = self.found(on, rect, holds);
-        for (top, is_on) in self.under.tops.iter_mut().zip(&is_on) {
+    ) -> Found {
+        let found = Found(self.found(on, rect, holds));
+        let groups = self.groups.clone();
+        self.under.places.insert(at, Place { rect, frame, groups });
+        found
+    }
+
+    /// The entry `at` is seen: it lies over all that was drawn before it.
+    pub(crate) fn lies_on_top(&mut self, at: usize, found: &Found) {
+        for (top, is_on) in self.under.tops.iter_mut().zip(&found.0) {
             if *is_on {
                 *top = (Some(at), false);
             }
         }
-        let groups = self.groups.clone();
-        self.under.places.insert(at, Place { rect, frame, groups });
-        let is_over = is_on.last().copied().unwrap_or_default();
-        if is_over {
+        if found.is_over() {
             self.under.over.push(at);
         }
-        is_over
+    }
+
+    /// Draws what nobody sees and the keyboard finds.
+    pub(crate) fn unseen(&mut self, draw: impl FnOnce(&mut Self)) {
+        let before = std::mem::replace(&mut self.under.is_unseen, true);
+        draw(self);
+        self.under.is_unseen = before;
     }
 
     /// Whether the place of each event lies in `rect`, and at last the pointer.
     fn found(&self, on: &S::Floor, rect: Rect, holds: impl Fn(Pos) -> bool) -> Vec<bool> {
         let seen = self.seen_at(rect).cut(self.stage.seen(on));
         let places = self.under.events.iter().map(|own| own.at()).chain([self.under.pointer]);
-        let is_on =
-            |own: Pos| seen.holds(own) && holds(self.under(own)) && self.stage.is_free(on, own);
+        let is_seen = !self.under.is_unseen;
+        let is_on = |own: Pos| {
+            is_seen && seen.holds(own) && holds(self.under(own)) && self.stage.is_free(on, own)
+        };
         places.map(|own| own.is_some_and(is_on)).collect()
     }
 
@@ -183,26 +208,33 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         !self.alive.is_disabled(at)
     }
 
+    /// Whether a click with the left button on the entry does something: then so do Enter and Space
+    /// while it has the keyboard.
+    pub(super) fn is_pressed(what: What<'_>) -> bool {
+        let look = what.look();
+        let is_click = |hand: &Hand| hand.what == Gesture::Click(Button::Left);
+        let is_face = matches!(
+            look.does.as_deref(),
+            Some(Behaviour::Press | Behaviour::Toggle { .. } | Behaviour::Pick { .. })
+        );
+        let is_plain = what.action(On::Click).is_some() || look.shows.is_some();
+        is_face || is_plain || look.hands.iter().any(is_click)
+    }
+
     /// How the entry `at` answers beyond what every node can.
     pub(crate) fn reach(&mut self, on: &S::Floor, at: usize, mut own: Reach<'d>) -> Reach<'d> {
         let Some(entry) = self.alive.entry(at) else { return own };
         let look = entry.what.look();
-        let is_pressed = |hand: &Hand| hand.what == Gesture::Click(Button::Left);
-        let is_clicked = look.hands.iter().any(is_pressed)
-            || entry.what.action(On::Click).is_some()
-            || look.shows.is_some();
         let has_keys = look.hands.iter().any(|own| matches!(own.what, Gesture::Key(_)));
-        let mut has_keyboard = own.is_clickable || is_clicked || has_keys;
-        own.is_clickable |= is_clicked;
+        // The keyboard moves what can be taken in the hand, so that has a stop already.
+        let mut has_keyboard = own.is_stop || has_keys;
+        own.is_clickable |= Self::is_pressed(entry.what);
         match look.does.as_deref() {
-            Some(Behaviour::Press) => (own.is, own.is_clickable) = (Is::Button, true),
+            Some(Behaviour::Press) => own.is = Is::Button,
             Some(Behaviour::Toggle { is_on }) => {
-                let is_on = self.shown(on, entry.id, is_on);
-                (own.is, own.is_clickable) = (Is::Switch(is_on), true);
+                own.is = Is::Switch(self.shown(on, entry.id, is_on));
             }
-            Some(Behaviour::Pick { is_on }) => {
-                (own.is, own.is_clickable) = (Is::Choice(*is_on), true);
-            }
+            Some(Behaviour::Pick { is_on }) => own.is = Is::Choice(*is_on),
             Some(Behaviour::Range(range)) => {
                 let at = self.turned_to(on, at).map_or(range.at, |own| own[0]);
                 let digits = turns::digits(range);
@@ -210,9 +242,16 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                 let (least, most, step) = (range.least, range.most, range.step);
                 (own.is, has_keyboard) = (Is::Number { at, least, most, step, words }, true);
             }
-            Some(Behaviour::Point(_)) => has_keyboard = true,
+            Some(Behaviour::Point(point)) => {
+                let at = self.turned_to(on, at).unwrap_or(point.at);
+                let digits = turns::digits_of(point);
+                let [across, down] = [0, 1].map(|own| self.stage.number(at[own], digits[own]));
+                let words = format!("x {across}, y {down}");
+                (own.is, has_keyboard) = (Is::Place { words }, true);
+            }
             Some(Behaviour::Walk { .. }) | None => {
-                if !own.is_clickable {
+                // What can be taken in the hand is a button to a screen reader, as what is clicked.
+                if !own.is_clickable && look.drags.is_none() {
                     own.is = Is::Words;
                 }
                 has_keyboard |= !look.group.is_empty() && self.has_stops_over(&look.group);

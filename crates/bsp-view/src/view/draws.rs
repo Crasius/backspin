@@ -1,6 +1,6 @@
 //! A node in its rect: what the hand on it changes, its surface, itself, and what lies over it.
 
-use backspin_contract::view::{Node, On, State, Value};
+use backspin_contract::view::{Keys, Node, On, State, Value};
 
 use super::{View, parts_beside, takes_click};
 use crate::alive::turned;
@@ -60,25 +60,25 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         rect: Rect,
         pad: Inset,
     ) {
-        let is_over = self.reached(on, at, (rect, None), |_| true);
+        let found = self.reached(on, at, (rect, None), |_| true);
         let surface = (!is_answering(node)).then(|| id.with("surface"));
-        self.feel(on, at, surface, is_over);
+        self.feel(on, at, surface, found.is_over());
         if let Some(now) = self.turned_to(on, at) {
             self.alive.note(at, |own| own.turned = Some(now));
         }
         let (seen, rests) = self.paint_of(at);
-        if is_over && let Some(cursor) = seen.cursor {
-            self.stage.cursor(on, cursor);
-        }
         let mut group = seen.group(rect);
-        if seen.is_hidden {
+        if seen.is_hidden && !node.look.can_be_revealed() {
+            return;
+        }
+        let is_unseen = seen.is_hidden && !self.is(at, State::FocusWithin);
+        if is_unseen {
             // The keyboard reaches one that it would show, so that one is there without being seen.
-            if !node.look.can_be_revealed() {
-                return;
-            }
             group.opacity = 0.0;
-            if self.is(at, State::FocusWithin) {
-                group.opacity = 1.0;
+        } else {
+            self.lies_on_top(at, &found);
+            if let Some(cursor) = seen.cursor.filter(|_| found.is_over()) {
+                self.stage.cursor(on, cursor);
             }
         }
         self.given.ink = seen.ink.or(self.given.ink);
@@ -100,7 +100,11 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         } else {
             let still = rests.map_or(group, |own| Group { opacity: 1.0, ..own.group(rect) });
             self.groups.push(still);
-            S::group(self, on, &group, draw);
+            if is_unseen {
+                self.unseen(|view| S::group(view, on, &group, draw));
+            } else {
+                S::group(self, on, &group, draw);
+            }
             self.groups.pop();
         }
         self.comes(on, at, rect);
@@ -159,9 +163,10 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let own_id = id.with("surface");
         let at = self.alive.find(node);
         let reach = Reach::of(node, own_id, self.seen_at(rect), is_selected);
-        let reach = reach.map(|reach| match at {
-            Some(at) if self.alive.has_hands => self.reach(on, at, reach),
-            _ => reach,
+        let is_under = !self.under.is_unseen;
+        let reach = reach.map(|reach| Reach { is_under, ..reach }).map(|reach| match at {
+            Some(at) => self.reach(on, at, reach),
+            None => reach,
         });
         // What can be taken in the hand answers it as what can be clicked does.
         let is_used = |own: &Reach<'_>| own.is_clickable || own.look.drags.is_some();
@@ -171,10 +176,10 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             let touch = self.stage.touch(on, &reach);
             self.offered(on, node, id, reach.rect);
             match at {
-                // Who a pointer is for is found when all of the view is drawn.
-                Some(at) if self.alive.has_hands => {
-                    if let Some(keys) = touch.by_key {
-                        self.click_on(on, at, keys);
+                // Whom the pointer and the keys are for is found when all of the view is drawn.
+                Some(at) => {
+                    if touch.is_asked {
+                        self.click_on(on, at, Keys::default());
                     }
                 }
                 _ if touch.is_double_clicked && node.action(On::Open).is_some() => {

@@ -87,6 +87,19 @@ impl Heights {
     }
 }
 
+/// What tells the child at `index` of `node` apart from the others: the number of the row in a long
+/// list, whatever window of the rows is made, and its place in any other node.
+pub(crate) fn number(node: &Node, index: usize) -> usize {
+    let Kind::List { first, heads, has_head, .. } = &node.kind else { return index };
+    match index.checked_sub(usize::from(*has_head)) {
+        Some(at) => *first as usize + at,
+        // The head of the rows that are made.
+        None => {
+            heads.iter().rev().find(|head| *head < first).map_or(usize::MAX, |own| *own as usize)
+        }
+    }
+}
+
 impl List<'_> {
     /// The node of a row, and its place among the children.
     fn row<'d>(&self, node: &'d Node, row: u32) -> Option<(&'d Node, usize)> {
@@ -126,7 +139,8 @@ impl List<'_> {
             let (top, height) = heights.place(at);
             let rect = stands(top, height);
             if let Some((row, at)) = self.row(node, at) {
-                view.in_room(rect.width(), |view| view.draw(on, row, child_id(row, id, at), rect));
+                let id = child_id((node, id), row, at);
+                view.in_room(rect.width(), |view| view.draw(on, row, id, rect));
             } else {
                 view.stage.paint(on, Paint::Skeleton { rect: quiet(rect), round: Round::Small });
             }
@@ -138,7 +152,8 @@ impl List<'_> {
             let (round, fill) = (Round::None, Color::Ground);
             S::cut(view, on, screen, |view, on| {
                 view.stage.paint(on, Paint::Plate { rect, round, fill, of: None, edge: None });
-                view.in_room(rect.width(), |view| view.draw(on, row, child_id(row, id, at), rect));
+                let id = child_id((node, id), row, at);
+                view.in_room(rect.width(), |view| view.draw(on, row, id, rect));
             });
         }
         let made = node.children.len().saturating_sub(usize::from(self.has_head));
@@ -268,10 +283,24 @@ fn ask<'d, S: Stage<'d>>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Heights, List, wanted};
+    use backspin_contract::view::{Kind, Node};
+
+    use super::{Heights, List, number, wanted};
 
     const EVEN: List<'_> =
         List { count: 100, row_height: 24.0, first: 0, heights: &[], heads: &[], has_head: false };
+
+    #[test]
+    fn a_row_is_the_same_one_whatever_window_of_the_rows_is_made() {
+        let list = |first, has_head| -> Node {
+            let (heights, heads) = (Vec::new(), vec![0, 50]);
+            Kind::List { count: 100, row_height: 24.0, first, heights, heads, has_head }.into()
+        };
+        assert_eq!([0, 7].map(|at| number(&list(10, false), at)), [10, 17]);
+        assert_eq!([0, 1, 5].map(|at| number(&list(13, true), at)), [0, 13, 17]);
+        assert_eq!(number(&list(60, true), 0), 50);
+        assert_eq!(number(&Kind::Row.into(), 7), 7);
+    }
 
     #[test]
     fn rows_in_view_are_those_the_window_cuts_or_holds() {

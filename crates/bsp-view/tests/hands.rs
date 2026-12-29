@@ -4,7 +4,7 @@ mod painter;
 
 use backspin_contract::view::{Node, Value};
 use bsp_view::{Event, Rect};
-use bsp_view_walks::{Hand, Screen, walks};
+use bsp_view_walks::{Hand, Said, Screen, walks};
 use painter::Tiny;
 
 #[derive(Default)]
@@ -18,12 +18,13 @@ impl Screen for Window {
         Self::default()
     }
 
-    fn frame(&mut self, answer: Option<&Node>, hands: &[Hand], seconds: f64) -> Vec<(u32, Value)> {
+    fn frame(&mut self, said: Said<'_>, hands: &[Hand], seconds: f64) -> Vec<(u32, Value)> {
         let mut stage = std::mem::take(&mut self.stage);
-        if let Some(own) = answer {
+        if let Said::Shows(own) = said {
             self.shown = own.clone();
             stage.answers += 1;
         }
+        stage.heard += u64::from(!matches!(said, Said::Nothing));
         stage.now += seconds;
         for hand in hands {
             match hand {

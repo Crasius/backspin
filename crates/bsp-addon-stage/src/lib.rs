@@ -363,7 +363,7 @@ impl Stage {
                 FromAddon::Returned { result, .. } => {
                     self.0.returned.borrow_mut().push(result);
                 }
-                FromAddon::Setup(_) | FromAddon::Log { .. } | FromAddon::Publish { .. } => {}
+                FromAddon::Setup { .. } | FromAddon::Log { .. } | FromAddon::Publish { .. } => {}
             }
         }
     }
@@ -529,6 +529,7 @@ impl Link for Stage {
                 let addon = self.0.views.borrow().get(&view).map(|open| open.addon.clone());
                 if let Some(addon) = addon {
                     self.tell(&addon, ToAddon::Act { view, revision, action, value });
+                    self.say(FromHost::Done(view));
                 }
             }
             ToHost::Run { addon, contribution, about } => {

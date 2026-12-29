@@ -204,7 +204,17 @@ impl Bench {
         let view = shown.expect("the view was asked for");
         let content = Blob(encode(&Content::View(node)));
         let message = FromHost::Shown { view, revision: self.revision, content };
-        self.host.to_app.borrow_mut().push_back(message);
+        self.host.to_app.borrow_mut().extend([message, FromHost::Done(view)]);
+    }
+
+    /// The add-on is done with what it heard and shows nothing new.
+    pub fn is_done(&self) {
+        let open = |message: &ToHost| match message {
+            ToHost::Show { view, .. } => Some(FromHost::Done(*view)),
+            _ => None,
+        };
+        let done = self.host.said.borrow().iter().find_map(open);
+        self.host.to_app.borrow_mut().extend(done);
     }
 
     /// What the user did since the last call.

@@ -155,6 +155,8 @@ fn clicks(&self, own: &Match) -> View {
 
 One of these lines answers, never two: a click with Ctrl runs `add` alone. A drag is no click any more, and neither is a hold.
 
+Enter and Space click what has the keyboard, unless it has a line of its own for the key. A key is heard once, by the innermost that has it.
+
 | Gesture | Also |
 |---|---|
 | `Click`, `DoubleClick`, `Press`, `Release` | `.right()`, `.middle()`, `.back()`, `.forward()`, each with `.ctrl()`, `.shift()`, `.alt()`, or `.alone()` for none of them |
@@ -182,6 +184,8 @@ fn scrub(&self, hand: HandAt) {
 ```
 
 A drag tells you its start, its end, and of what is between them as much as you keep up with. It never floods your add-on.
+
+It ends with `Phase::Cancel` when nothing is meant by it: the user pressed Escape, or what they held is gone. Put back what you moved, and drop what you kept for the drag.
 
 ## Drag and drop
 

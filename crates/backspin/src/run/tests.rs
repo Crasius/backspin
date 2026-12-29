@@ -263,6 +263,71 @@ fn a_list_asks_for_the_rows_in_view() {
     assert_eq!((shown(&further)[0].1[0].as_str(), shown(&further)[0].1.len()), ("2990", 10));
 }
 
+/// Regression: two lists of a view shared what their rows remember and which rows the app wants.
+#[test]
+fn the_lists_of_a_view_have_nothing_in_common() {
+    #[derive(Default)]
+    struct Lists;
+    impl Addon for Lists {
+        fn setup(app: &mut Setup<Self>) {
+            let row = |list: &'static str| {
+                move |at: usize| text(format!("{list} {}", local("name", at + list.len()).get()))
+            };
+            app.page("count", "Count", move |_| {
+                let of = |name: &'static str| keyed_list(name, 300, 20.0, row(name));
+                column((of("one"), of("three"), scope("inside", || of("one"))))
+            });
+        }
+    }
+    program::begin::<Lists>("lists", std::rc::Rc::new(|question| question.unanswered()));
+    let first = shown(&show(VIEW));
+    let begin = |all: &[String]| [0, 40, 80].map(|at| all[at].clone());
+    assert_eq!(begin(&first[0].1), ["one 3", "three 5", "one 3"]);
+    let value = Value::Range { first: 100, count: 40 };
+    let further = run::handle(ToAddon::Act { view: VIEW, revision: 1, action: 0, value });
+    assert_eq!(begin(&shown(&further)[0].1), ["one 103", "three 5", "one 3"]);
+}
+
+/// Regression: a drag whose view went away never ended for who heard its start, and the next one
+/// with the same number went to that one.
+#[test]
+fn whoever_hears_the_start_of_a_drag_hears_its_end() {
+    #[derive(Default)]
+    struct Drags {
+        heard: State<Vec<(&'static str, Phase)>>,
+    }
+    impl Addon for Drags {
+        fn setup(app: &mut Setup<Self>) {
+            app.page("count", "Count", |_| {
+                let card = |name: &'static str| text(name).on(Drag, Self::dragged.with(name));
+                column((card("one"), card("two")))
+            });
+        }
+    }
+    impl Drags {
+        fn dragged(&self, name: &'static str, hand: HandAt) {
+            self.heard.update(|own| own.push((name, hand.phase)));
+        }
+    }
+    program::begin::<Drags>("drags", std::rc::Rc::new(|question| question.unanswered()));
+    let act = |action, phase| {
+        let value = Value::Hand(HandAt { grip: 1, phase, ..HandAt::default() });
+        run::handle(ToAddon::Act { view: VIEW, revision: 1, action, value });
+    };
+    show(VIEW);
+    act(0, Phase::Start);
+    act(1, Phase::Start);
+    act(0, Phase::Move);
+    run::handle(ToAddon::Hide(VIEW));
+    let expected = [
+        ("one", Phase::Start),
+        ("two", Phase::Start),
+        ("two", Phase::Move),
+        ("two", Phase::Cancel),
+    ];
+    assert_eq!(inject::<Drags>().heard.get(), expected);
+}
+
 #[test]
 fn what_one_app_drops_while_another_is_at_work_is_its_own() {
     let mut one = TestApp::<Counter>::new();

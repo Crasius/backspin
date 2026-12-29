@@ -34,6 +34,38 @@ pub fn a_button_in_a_row_keeps_its_click<S: Screen>() {
     assert_eq!(walk.heard(), [""; 0]);
 }
 
+/// Regression: a view in which something changed under the pointer and nothing had a hand sent a click twice, once for the painter
+/// and once for the core.
+pub fn a_click_is_heard_once_whatever_else_there_is_to_hear<S: Screen>() {
+    let mut app = board(Page::Plain);
+    let mut walk = Walk::<S>::on(&mut app);
+    walk.clicks(walk.at("one")).passes(1.0);
+    assert_eq!(walk.heard(), ["one"]);
+    let two = walk.at("two");
+    walk.clicks(two).clicks(two).passes(1.0);
+    assert_eq!(walk.heard(), ["two"]);
+    drop(walk);
+    let mut app = board(Page::Enter);
+    let mut walk = Walk::<S>::on(&mut app);
+    walk.clicks(walk.at("both")).passes(1.0);
+    assert_eq!(walk.heard(), ["click"]);
+}
+
+/// Regression: a click that waited for a second one kept its number while the add-on showed another
+/// view, and was lost when something else was clicked meanwhile.
+pub fn a_click_that_waits_is_heard_by_who_was_clicked<S: Screen>() {
+    let mut app = board(Page::Singles);
+    let mut walk = Walk::<S>::on(&mut app);
+    walk.clicks(walk.at("a"));
+    walk.addon(|own| own.gain.set(60.0));
+    walk.passes(1.0);
+    assert!(walk.sees("More"));
+    assert_eq!(walk.heard(), ["a"]);
+    let (a, b) = (walk.at("a"), walk.at("b"));
+    walk.clicks(a).clicks(b).passes(1.0);
+    assert_eq!(walk.heard(), ["a", "b"]);
+}
+
 /// Regression: a drag stayed at the row's place, and another row heard its end as soon as the add-on
 /// had put the rows into another order.
 pub fn a_drag_is_the_rows_it_began_on_wherever_that_goes<S: Screen>() {
@@ -55,6 +87,38 @@ pub fn the_middle_of_a_drag_waits_until_the_add_on_has_answered<S: Screen>() {
     let way: Vec<Pos> = (1..=20_u8).map(|own| beside(row, 5.0 * f32::from(own), 0.0)).collect();
     walk.drags(row, &way).rests();
     assert_eq!(walk.heard(), ["2 Start [0.0, 0.0]", "2 End [100.0, 0.0]"], "it was busy");
+}
+
+/// Regression: the middle of a drag waited for a view that never came when what it changed was seen
+/// somewhere else, or nowhere.
+pub fn the_middle_of_a_drag_comes_also_when_nothing_looks_new<S: Screen>() {
+    let mut app = board(Page::Rows);
+    let mut walk = Walk::<S>::on(&mut app);
+    let row = walk.at("row 2");
+    walk.presses(row);
+    for step in 1..=5_u8 {
+        walk.points(beside(row, 10.0 * f32::from(step), 0.0)).rests();
+    }
+    let heard = walk.heard();
+    let expected = [10, 20, 30, 40, 50].map(|own| format!("2 Move [{own}.0, 0.0]"));
+    assert_eq!(heard.first().map(String::as_str), Some("2 Start [0.0, 0.0]"));
+    assert_eq!(heard.get(1..), Some(expected.as_slice()));
+}
+
+/// Regression: when the last thing with a hand went while it was dragged, nobody heard the end.
+pub fn a_drag_is_cancelled_when_nothing_is_left_that_hears_it<S: Screen>() {
+    let mut app = board(Page::Rows);
+    let mut walk = Walk::<S>::on(&mut app);
+    let row = walk.at("row 2");
+    walk.presses(row).points(beside(row, 20.0, 0.0)).rests();
+    walk.heard();
+    walk.addon(|own| own.order.set(Vec::new()));
+    walk.rests();
+    assert_eq!(walk.heard(), ["2 Cancel [20.0, 0.0]"]);
+    walk.addon(|own| own.order.set(vec![1, 2, 3]));
+    walk.lets_go(row).passes(1.0);
+    walk.clicks(walk.at("row 3")).passes(1.0);
+    assert_eq!(walk.heard(), ["open"], "the hand is free again");
 }
 
 pub fn what_the_pointer_shows_moves_nothing<S: Screen>() {
@@ -125,6 +189,17 @@ pub fn a_part_of_a_drawing_is_pressed_where_it_is_drawn<S: Screen>() {
     assert_eq!(walk.heard(), ["chest", "site a at [50.0, 20.0]"]);
 }
 
+/// Regression: a part of a drawing answered Enter only while the pointer was on it.
+pub fn a_part_of_a_drawing_is_pressed_by_a_key_wherever_the_pointer_is<S: Screen>() {
+    let mut app = board(Page::Map);
+    let mut walk = Walk::<S>::on(&mut app);
+    walk.points(Pos::new(630.0, 470.0));
+    walk.key("Tab").key("Enter");
+    assert_eq!(walk.heard(), ["chest"]);
+    walk.key("Tab").key("Space");
+    assert_eq!(walk.heard(), ["site a at [30.0, 30.0]"], "in its middle");
+}
+
 pub fn a_link_among_words_is_pressed_alone<S: Screen>() {
     let mut app = board(Page::Words);
     let mut walk = Walk::<S>::on(&mut app);
@@ -171,6 +246,24 @@ pub fn the_keyboard_reaches_what_only_shows_for_it<S: Screen>() {
     assert_eq!(walk.heard(), ["card 2"]);
 }
 
+/// Regression: Enter clicked what had the keyboard and was then heard once more, by its own hand
+/// for the key or by what is around it.
+pub fn a_key_is_heard_once_by_the_innermost_that_has_it<S: Screen>() {
+    let mut app = board(Page::Enter);
+    let mut walk = Walk::<S>::on(&mut app);
+    // The first stop is what is around them all, which has a hand for the key too.
+    walk.key("Tab").key("Tab").key("Enter");
+    assert_eq!(walk.heard(), ["enter"], "its own hand for the key goes before a click");
+    walk.key("Space");
+    assert_eq!(walk.heard(), ["click"]);
+    walk.key("Tab").key("Enter");
+    assert_eq!(walk.heard(), ["plain"], "what is around it does not hear it");
+    walk.key("Tab").key("Enter");
+    assert_eq!(walk.heard(), ["save"], "nor for one of the app's own");
+    walk.key("Tab").key("Enter");
+    assert_eq!(walk.heard(), ["around"], "it has nothing for the key");
+}
+
 pub fn tab_stops_once_at_the_tiles_and_the_arrows_go_on_from_there<S: Screen>() {
     let mut app = board(Page::Tiles);
     let mut walk = Walk::<S>::on(&mut app);
@@ -189,6 +282,30 @@ pub fn what_cannot_be_used_hears_no_hand<S: Screen>() {
     assert_eq!(walk.heard(), [""; 0]);
     walk.clicks(walk.at("high")).rests();
     assert_eq!(walk.heard(), ["tile 2"]);
+    drop(walk);
+    let mut app = board(Page::Unseen);
+    let mut walk = Walk::<S>::on(&mut app);
+    walk.clicks(walk.at("inside")).rests();
+    assert_eq!(walk.heard(), [""; 0], "all in it cannot be used either");
+}
+
+/// Regression: what was hidden, or waited unseen for the keyboard, took the click of whoever stands
+/// there.
+pub fn what_nobody_sees_hears_no_hand<S: Screen>() {
+    let mut app = board(Page::Unseen);
+    let mut walk = Walk::<S>::on(&mut app);
+    let (over, under) = (walk.find("over it"), walk.find("under it"));
+    walk.clicks(Pos::new(over.min.x + 5.0, f32::midpoint(over.max.y, under.min.y))).rests();
+    assert_eq!(walk.heard(), [""; 0]);
+    drop(walk);
+    let mut app = board(Page::Keys);
+    let mut walk = Walk::<S>::on(&mut app);
+    walk.key("Tab").passes(0.5);
+    let share = walk.at("Share");
+    walk.key("Tab").key("Tab").passes(0.5);
+    // The keyboard is on the second card: that one shows its own.
+    walk.clicks(share).rests();
+    assert_eq!(walk.heard(), ["card 1"], "nobody saw a button there");
 }
 
 pub fn a_tip_comes_when_the_pointer_rests_and_goes_with_it<S: Screen>() {

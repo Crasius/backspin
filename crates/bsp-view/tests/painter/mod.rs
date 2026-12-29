@@ -56,6 +56,8 @@ pub struct Tiny {
     /// When it wants to be drawn again.
     pub due: Option<f64>,
     pub answers: u64,
+    /// How much of what the user did the add-on is done with.
+    pub heard: u64,
     /// The tool that watches, for the tests of one: a painter has no part in it.
     pub probe: Option<Rc<Probe>>,
 }
@@ -88,10 +90,9 @@ impl Tiny {
         self.pressed == Some(id)
     }
 
-    /// Enter is pressed on it.
-    fn enters(&mut self, id: Id) -> bool {
-        let at = self.keys.iter().position(|(own, _)| *own == "Enter" && self.focus == Some(id));
-        at.map(|at| self.keys.remove(at)).is_some()
+    /// Enter is pressed on it. Who else hears the key is the core's to say.
+    fn enters(&self, id: Id) -> bool {
+        self.focus == Some(id) && self.keys.iter().any(|(own, _)| *own == "Enter")
     }
 
     fn write(&mut self, text: &str, rect: Rect) {
@@ -219,10 +220,11 @@ impl<'d> Stage<'d> for Tiny {
         then: impl FnOnce(&mut View<'d, Self>, &mut Floor),
     ) {
         view.stage.groups.push(*group);
-        let before = view.stage.drawn.len();
+        let (drawn, reached) = (view.stage.drawn.len(), view.stage.reached.len());
         then(view, on);
         if group.opacity <= 0.0 {
-            view.stage.drawn.truncate(before);
+            view.stage.drawn.truncate(drawn);
+            view.stage.reached.truncate(reached);
         }
     }
 
@@ -293,9 +295,8 @@ impl<'d> Stage<'d> for Tiny {
         if reach.is_stop {
             self.stops.push(reach.id);
         }
-        let by_key = self.enters(reach.id).then(Keys::default);
-        let is_clicked = self.touched(reach.id, reach.rect) || by_key.is_some();
-        Touch { is_hovered: is_clicked, is_clicked, by_key, ..Touch::default() }
+        let is_clicked = self.touched(reach.id, reach.rect) || self.enters(reach.id);
+        Touch { is_hovered: is_clicked, is_clicked, ..Touch::default() }
     }
 
     fn carried(&self, _: &Floor) -> Option<Arc<Carried>> {
@@ -425,9 +426,9 @@ impl Tiny {
                 self.pressed = on_top.map(|(id, _)| *id);
             }
         }
-        let answers = self.answers;
+        let (answers, heard) = (self.answers, self.heard);
         let probe = self.probe.clone();
-        let mut view = View::new(self, answers).watched(probe);
+        let mut view = View::new(self, answers, heard).watched(probe);
         let id = Id::of("view");
         let page = PAGE.with_right(width);
         let mut floor = Floor { seen: page, is_over: false };

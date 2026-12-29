@@ -77,34 +77,18 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                 self.alive.note(at, |own| own.turned = Some(to));
             }
             let value = if is_point { Value::Point(to) } else { Value::Number(to[0]) };
-            let (action, answers) = (what.action(On::Change), self.answers);
             let mut kept = self.alive.kept();
-            let is_same = kept.flow.as_ref().is_some_and(|own| own.who == id);
-            let sent_at = kept.flow.as_ref().filter(|_| is_same).map(|own| own.sent_at);
             // The first change is told at once.
-            let sent_at = sent_at.unwrap_or(answers.wrapping_sub(1));
-            let what = Goes::Turn(value);
-            kept.flow = Some(Flow { who: id, action, sent_at, is_new: true, what });
+            let before = kept.flow.as_ref().filter(|own| own.who == id);
+            let sent_at = before.and_then(|own| own.sent_at);
+            let (what, waits_for_the_end) = (Goes::Turn(value), is_told_at_the_end);
+            kept.flow = Some(Flow { who: id, sent_at, is_new: true, waits_for_the_end, what });
         }
-        let last = {
-            let mut kept = self.alive.kept();
-            let is_same = kept.flow.as_ref().is_some_and(|own| own.who == id);
-            match &mut kept.flow {
-                Some(flow) if is_same && is_over => {
-                    let last = flow.is_new.then(|| flow.action.zip(Some(flow.says(Phase::End))));
-                    kept.flow = None;
-                    last.flatten()
-                }
-                Some(flow) if is_same && is_told_at_the_end => {
-                    // It waits for the end.
-                    flow.sent_at = self.answers;
-                    None
-                }
-                _ => None,
+        if is_over {
+            let last = self.alive.kept().flow.take_if(|own| own.who == id);
+            if let Some(mut last) = last.filter(|own| own.is_new) {
+                self.sends(what, On::Change, last.says(Phase::End));
             }
-        };
-        if let Some((action, value)) = last {
-            self.stage.send(action, value, false);
         }
     }
 

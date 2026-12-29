@@ -155,6 +155,25 @@ fn a_passing_pointer_opens_nothing_and_a_question_comes_up_where_it_was() {
     assert!(matches!(asked(&app).1, Op::Confirm { .. }), "nothing was opened before it");
 }
 
+/// Regression: the middle of a drag waited for a view the add-on had no reason to show.
+#[test]
+fn an_add_on_that_shows_nothing_new_is_said_to_be_done_all_the_same() {
+    let place = Place::new("done");
+    let module = Module::new(setup()).on("Show", "", vec![shown()]).on("Act", "", Vec::new());
+    place.package("own", &module.made(), Some(setup()));
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.switch("own", true);
+
+    click(&app, "own");
+
+    let done = app.until(|notice| match notice {
+        FromHost::Done(view) => Some(view),
+        _ => None,
+    });
+    assert_eq!(done, ViewId(1), "by the app's own number");
+}
+
 /// Regression: what an add-on had heard of the user went out in the address of a page it opened or
 /// of a sign-in, and nobody was asked.
 #[test]

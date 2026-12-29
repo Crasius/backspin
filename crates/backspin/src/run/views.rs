@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use backspin_contract::message::{FromAddon, ViewId};
 use backspin_contract::place::Subject;
-use backspin_contract::view::{Phase, Value};
+use backspin_contract::view::{HandAt, Phase, Value};
 use backspin_contract::{Blob, encode};
 
 use super::held::{self, Local};
@@ -94,6 +94,20 @@ pub(super) fn show(
     });
 }
 
+/// The place is gone. Whoever heard the start of a drag in it hears that nothing comes of it.
+pub(super) fn hide(view: ViewId) {
+    let gone = with(|own| {
+        own.ahead.borrow_mut().remove(&view);
+        own.views.borrow_mut().remove(&view)
+    });
+    let Some(Live { grips, owner, name, .. }) = gone else { return };
+    for (grip, handler) in grips {
+        let hand = HandAt { grip, phase: Phase::Cancel, ..HandAt::default() };
+        let task = working_at(&name, || handler(&owner, Value::Hand(hand)));
+        spawn(name.clone(), task);
+    }
+}
+
 pub(super) fn act(view: ViewId, revision: u64, action: u32, value: Value) {
     let found = with(|own| {
         let mut views = own.views.borrow_mut();
@@ -114,7 +128,8 @@ fn gripped(live: &mut Live, (revision, action): (u64, u32), value: &Value) -> Op
         Value::Hand(hand) if hand.grip != 0 => Some((hand.grip, hand.phase)),
         _ => None,
     };
-    if let Some((grip, phase)) = grip {
+    // A start is a hand of its own, whatever the app counted before.
+    if let Some((grip, phase)) = grip.filter(|(_, phase)| *phase != Phase::Start) {
         let is_over = matches!(phase, Phase::End | Phase::Cancel);
         let own = if is_over { live.grips.remove(&grip) } else { live.grips.get(&grip).cloned() };
         if own.is_some() {

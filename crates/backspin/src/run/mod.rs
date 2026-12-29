@@ -28,7 +28,7 @@ use backspin_contract::clip::Clip;
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
 use backspin_contract::place::{Content, Subject};
-use backspin_contract::{Blob, name_of, try_encode};
+use backspin_contract::{Blob, CONTRACT, name_of, try_encode};
 use serde::Serialize;
 
 use crate::action::{Handler, Task};
@@ -41,13 +41,13 @@ use crate::words::Learned;
 pub use ask::Ask;
 pub(crate) use ask::{call, work, work_only};
 pub(crate) use held::{
-    close_sheet, injected, keep_instance, live, local, only_reads, open_sheet, rows_handler,
-    rows_of, scoped,
+    close_sheet, injected, keep_instance, live, local, name_here, only_reads, open_sheet,
+    rows_handler, rows_of, scoped,
 };
 pub(crate) use notes::{log, misused, out_of_place, say_once, warn_once};
 use tasks::{Awake, Job, Waiting, done, poll, progress};
 pub(crate) use tasks::{cancel, spawn, watch};
-use views::{Live, act, draw, show};
+use views::{Live, act, draw, hide, show};
 pub(crate) use words::words;
 
 /// Draws a place for its subject; the handlers of what it drew go into the list.
@@ -209,7 +209,9 @@ pub(crate) fn id() -> String {
 pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
     let Some(program) = with(|own| own.program.borrow().clone()) else { return Vec::new() };
     match message {
-        ToAddon::Setup => say(FromAddon::Setup(Box::new(program.setup()))),
+        ToAddon::Setup => {
+            say(FromAddon::Setup { contract: CONTRACT, setup: Box::new(program.setup()) });
+        }
         ToAddon::Ahead { view, clips } => with(|own| {
             own.ahead.borrow_mut().entry(view).or_default().extend(clips);
         }),
@@ -229,10 +231,7 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
                 own.stale.borrow_mut().insert(view);
             }
         }),
-        ToAddon::Hide(view) => with(|own| {
-            own.views.borrow_mut().remove(&view);
-            own.ahead.borrow_mut().remove(&view);
-        }),
+        ToAddon::Hide(view) => hide(view),
         ToAddon::Act { view, revision, action, value } => act(view, revision, action, value),
         ToAddon::Run { contribution, subject } => {
             let task = program.run(&contribution, subject);

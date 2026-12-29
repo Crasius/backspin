@@ -5,6 +5,7 @@
 //! - [`Runner`] (`runner`): one egui pass per frame-in, the tessellated meshes out as a paint
 //!   list. It knows no section, so a test runs it in memory.
 //! - [`OpenView`] (`thread`): the runner on a thread of its own against a section.
+//! - [`Pages`]: the open settings pages of a program that keeps copies (`crate::copies::Shows`).
 //! - [`dressed`]: a context with the app's fonts, styles and focus rings, so a view looks like
 //!   the app's own page; the theme and reduced motion then follow every frame-in.
 //! - [`progress`](mod@progress): the bar of work that goes on, on a settings card.
@@ -20,9 +21,11 @@ pub mod rules;
 pub mod speed;
 pub mod uploads;
 
+mod pages;
 mod runner;
 mod thread;
 
+pub use pages::Pages;
 pub use runner::Runner;
 pub use thread::{Draw, OpenView};
 

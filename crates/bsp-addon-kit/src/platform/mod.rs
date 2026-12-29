@@ -8,6 +8,7 @@
 )]
 
 pub mod cpu;
+#[cfg(feature = "pages")]
 pub mod section;
 pub mod window;
 pub mod worker;

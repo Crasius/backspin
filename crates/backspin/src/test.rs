@@ -42,7 +42,7 @@ use backspin_contract::package::{Permission, Setup};
 use backspin_contract::place::{
     Card, Content, Contribution, Group, Mark, Place, Subject, WallFilter,
 };
-use backspin_contract::storage::{SignIn, Storage, StorageOp, StorageState};
+use backspin_contract::storage::{SignIn, Storage, StorageState};
 use backspin_contract::view::{self, Kind, Node, On, PickRow, Spot, Value};
 use backspin_contract::{Blob, decode, encode};
 use serde::Serialize;
@@ -1191,8 +1191,6 @@ impl<T: Addon> TestApp<T> {
                 library.secrets.borrow_mut().retain(|own| own != secret);
                 next.push_back(ToAddon::Changed(Changed::Settings));
             }
-            // Its name there.
-            Op::Storage(StorageOp::Put { name, .. }) => return encode(name),
             Op::Clips(op) => {
                 match op {
                     ClipOp::Tag { clips, add, remove } => library.change(clips, |clip| {

@@ -133,8 +133,9 @@ pub enum ToHost {
     },
     /// The user's language, `en`.
     Language(String),
-    /// From the recorder: the game that runs now.
-    Running(Option<GameRun>),
+    /// From the recorder, whenever it changes: every game that runs, the one in front first. A run
+    /// is over when it leaves the list; one the user only switched away from stays in it.
+    Running(Vec<GameRun>),
     /// From the recorder: something a source of `game` brought, for the add-on that reads it (an
     /// encoded `bsp_integration::GameAsk`). Answered with [`FromHost::Read`].
     Heard {

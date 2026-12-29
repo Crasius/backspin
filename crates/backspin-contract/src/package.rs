@@ -101,7 +101,8 @@ impl Setup {
                 ));
             }
         }
-        let keys: std::collections::BTreeSet<_> = self.settings.iter().map(|own| &own.key).collect();
+        let keys: std::collections::BTreeSet<_> =
+            self.settings.iter().map(|own| &own.key).collect();
         for own in &self.settings {
             if own.needs.as_ref().is_some_and(|needs| !keys.contains(needs)) {
                 problems.push(format!("the setting `{}` needs one that does not exist", own.key));

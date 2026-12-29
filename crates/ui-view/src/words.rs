@@ -6,9 +6,9 @@ use backspin_contract::view::{Kind, Node, Picture, TextStyle};
 use egui::accesskit::Role;
 use egui::epaint::RectShape;
 use egui::{Align, Color32, Galley, Rect, Response, Ui, Vec2, WidgetInfo, pos2, vec2};
+use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{Palette, motion};
-use ui_theme::text;
 use ui_widgets::controls::chips;
 
 use crate::look;
@@ -61,6 +61,20 @@ pub(crate) fn high(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, width: f32) -> f32 
     }
 }
 
+/// The size of a one-line text and how far below its top its baseline is.
+pub(crate) fn baseline(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, width: f32) -> Option<(f32, f32)> {
+    let Kind::Text { text, style } = &node.kind else { return None };
+    let (galley, _) = galley(ui, &d.palette, (text, *style), node, (width, Align::LEFT));
+    (galley.rows.len() == 1).then(|| (look::role(*style).size(), text::baseline(&galley)))
+}
+
+/// Whether a picture takes the whole width it can get: a clip's, when the view gives it no size.
+pub(crate) fn is_wide_picture(node: &Node, picture: &Picture) -> bool {
+    matches!(picture, Picture::Clip(_) | Picture::ClipAt(..))
+        && node.look.width.is_none()
+        && node.look.height.is_none()
+}
+
 /// Draws the node in `rect`; `owner` is the control it is part of, when it can be clicked itself.
 pub(crate) fn draw(
     d: &mut Drawer<'_, '_>,
@@ -73,11 +87,17 @@ pub(crate) fn draw(
         Kind::Text { text, style } => draw_text(d, ui, node, (text, *style), rect),
         Kind::Chip { text, icon } => {
             chip(node, text, icon.as_ref()).show(ui);
+            let is_lit = owner.is_some_and(egui::Response::hovered);
+            if node.look.is_selected || is_lit {
+                let edge = egui::Stroke::new(1.0, d.palette.edge_strong);
+                let inside = egui::StrokeKind::Inside;
+                ui.painter().rect_stroke(rect, tokens::RADIUS_PILL, edge, inside);
+            }
         }
         Kind::Picture(picture) => draw_picture(d, ui, node, picture, rect),
         Kind::Icon(icon) => {
-            let is_quiet = node.look.is_muted;
-            let rest = if is_quiet { d.palette.text_secondary } else { d.palette.text_control };
+            let is_muted = node.look.is_muted;
+            let rest = if is_muted { d.palette.text_secondary } else { d.palette.text_control };
             let ink = look::tone(node.look.tone, &d.palette).unwrap_or(rest);
             let size = rect.width().min(rect.height());
             ui_widgets::glyph::paint(ui, look::icon(icon), rect.center(), size, ink);
@@ -142,6 +162,7 @@ fn picture_size(node: &Node, picture: &Picture, room: f32) -> Vec2 {
         (Some(width), Some(height)) => vec2(width, height),
         (Some(width), None) => vec2(width, width / ratio),
         (None, Some(height)) => vec2(height * ratio, height),
+        (None, None) if ratio > 1.0 && room.is_finite() => vec2(room, (room / ratio).floor()),
         (None, None) if ratio > 1.0 => vec2(4.0 * PICTURE, 4.0 * PICTURE / ratio),
         (None, None) => Vec2::splat(PICTURE),
     };
@@ -150,14 +171,11 @@ fn picture_size(node: &Node, picture: &Picture, room: f32) -> Vec2 {
 
 /// The picture, cut to its rect. While it is on its way its place is a quiet surface, into which
 /// it fades; where there is none, the first letters of its name stand.
-fn draw_picture(
-    d: &mut Drawer<'_, '_>,
-    ui: &Ui,
-    node: &Node,
-    picture: &Picture,
-    rect: Rect,
-) {
-    let hint = &node.look.hint;
+fn draw_picture(d: &mut Drawer<'_, '_>, ui: &Ui, node: &Node, picture: &Picture, rect: Rect) {
+    let hint = match picture {
+        Picture::Letters(name) if node.look.hint.is_empty() => name,
+        _ => &node.look.hint,
+    };
     if !hint.is_empty() {
         name(ui, rect, Role::Image, hint);
     }
@@ -195,13 +213,15 @@ pub(crate) fn paint_picture(
     match shown {
         Shown::Ready(texture, size) => {
             let tint = Color32::WHITE.gamma_multiply(strength);
-            let shape = RectShape::filled(rect, radius, tint).with_texture(texture, cut(size, rect));
+            let shape =
+                RectShape::filled(rect, radius, tint).with_texture(texture, cut(size, rect));
             ui.painter().add(shape);
         }
         Shown::Loading => {}
         Shown::Missing => {
             let letters = initials(name);
-            let role = if rect.height() < tokens::ROW_CONTROL { TypeRole::Key } else { TypeRole::Chip };
+            let role =
+                if rect.height() < tokens::ROW_CONTROL { TypeRole::Key } else { TypeRole::Chip };
             let ink = palette.text_secondary;
             let galley = text::line(ui, &letters, role.font(), ink, rect.width());
             ui.painter().galley(rect.center() - galley.size() / 2.0, galley, ink);

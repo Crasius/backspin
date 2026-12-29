@@ -15,12 +15,16 @@ doctest = false
 
 [dependencies]
 backspin-contract.workspace = true
+bsp-i18n.workspace = true
 egui.workspace = true
+qrcodegen.workspace = true
 tracing.workspace = true
 ui-theme.workspace = true
 ui-widgets.workspace = true
 
 [dev-dependencies]
+backspin.workspace = true
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true
 ui-theme = { workspace = true, features = ["test-support"] }

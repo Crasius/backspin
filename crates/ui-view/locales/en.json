@@ -1,0 +1,21 @@
+{
+  "number": {
+    "less": "Lower {name}",
+    "more": "Raise {name}"
+  },
+  "item": {
+    "fold": "Fold",
+    "unfold": "Unfold",
+    "name": "Name",
+    "name_hint": "Name"
+  },
+  "split": {
+    "name": "Width of the left part"
+  },
+  "picker": {
+    "create": "{offer} “{name}”",
+    "search": "Search"
+  },
+  "progress": "Progress",
+  "qr": "QR code"
+}

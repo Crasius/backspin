@@ -281,7 +281,7 @@ fn stretches(
         }
         match done.last_mut() {
             Some(last) if !opens_day && last.over == Over::Nothing => {
-                last.clips.extend(block.clips)
+                last.clips.extend(block.clips);
             }
             _ => done.push(Stretch { over: Over::Nothing, day, opens_day, clips: block.clips }),
         }

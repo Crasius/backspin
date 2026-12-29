@@ -86,6 +86,7 @@ fn open(stage: &mut Stage, clip: ClipId) {
 #[test]
 #[ignore = "needs the built host, a filled profile and BSP_SHOTS"]
 fn the_prototype_with_its_library_and_every_add_on() {
+    let _gpu = bsp_decode::test_support::hardware();
     let all = UiState { library_rail: true, ..UiState::default() };
     let mut stage = start("pictures", &all, real);
     stage.until("the host says what there is", |app| app.host.places.is_known());
@@ -127,7 +128,12 @@ fn the_code_for_the_phone() {
     view.look.align = Align::Center;
     view.look.gap = Some(Space::Large);
     view.look.pad = Some(Space::Large);
-    let host = FakeHost::new(fake::addons()).with_view("matches/phone", view);
+    let _gpu = bsp_decode::test_support::hardware();
+    let mut addons = fake::addons();
+    addons[0].package.id = "send-to-phone".to_owned();
+    addons[0].package.name = "Send to phone".to_owned();
+    addons.truncate(1);
+    let host = FakeHost::new(addons).with_view("send-to-phone/phone", view);
     let mut stage = start("pictures-phone", &UiState::default(), |_| host.parts());
     let op = Op::Sheet {
         id: "phone".to_owned(),
@@ -135,7 +141,7 @@ fn the_code_for_the_phone() {
         subject: Blob::default(),
         is_popup: false,
     };
-    host.say(FromHost::Ask { ask: 1, addon: "matches".to_owned(), op });
+    host.say(FromHost::Ask { ask: 1, addon: "send-to-phone".to_owned(), op });
     stage.settle();
     shoot(&mut stage, "phone");
 }

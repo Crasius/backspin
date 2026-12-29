@@ -49,7 +49,7 @@ use oauth2::{
 };
 use ureq::http::Response;
 
-use crate::core::Event;
+use crate::core::{Event, clock};
 use crate::http::{Address, Own};
 use crate::library::fault;
 use crate::work::Work;
@@ -126,7 +126,7 @@ impl SignIns {
         }
         let Some(own) = all.get_mut(name) else { return Ok(Token::None) };
         if let Some((access, until)) = &own.access
-            && Instant::now() < *until
+            && clock() < *until
         {
             return Ok(Token::Is(copy(access)));
         }
@@ -188,7 +188,7 @@ impl SignIns {
         }
         let lasts = tokens.expires_in().unwrap_or(LASTS).saturating_sub(EARLY);
         let access = Secret::new(tokens.access_token().secret().clone());
-        own.access = Some((copy(&access), Instant::now() + lasts));
+        own.access = Some((copy(&access), clock() + lasts));
         Ok(access)
     }
 
@@ -205,6 +205,12 @@ impl SignIns {
         }
         self.held().insert(name, own);
         Ok(())
+    }
+
+    /// Keeps a sign-in that worked before this host: its refresh token, and where it is renewed.
+    pub(crate) fn take_over(&self, service: &SignIn, refresh: &Secret) -> io::Result<()> {
+        self.secrets.store_secret(&file_name(&service.secret), refresh)?;
+        json_file::save_json(&self.file(&service.secret), &Some(service))
     }
 
     /// Forgets the sign-in `name` here.
@@ -331,9 +337,10 @@ pub(crate) fn sign_in(service: SignIn, own: &Own, work: &Work) -> Result<Blob, F
         Came::Refused(why) => {
             say(&mut browser, "You did not sign in", "You can close this page.");
             let is_cancelled = why == "access_denied";
-            let (kind, text) = match is_cancelled {
-                true => (FaultKind::Declined, "The sign-in was cancelled"),
-                false => (FaultKind::Failed, "The service did not finish the sign-in"),
+            let (kind, text) = if is_cancelled {
+                (FaultKind::Declined, "The sign-in was cancelled")
+            } else {
+                (FaultKind::Failed, "The service did not finish the sign-in")
             };
             return Err(fault(kind, text));
         }

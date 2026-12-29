@@ -372,6 +372,7 @@ pub(crate) mod tests {
             at: TimeSpan::from_millis(millis),
             source: EventSource::GameApi,
             confidence: Confidence::CERTAIN,
+            label: None,
         }
     }
 

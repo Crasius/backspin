@@ -4,11 +4,13 @@ use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::SyncSender;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use backspin_contract::clip::mins;
 use backspin_contract::op::{Fault, FaultKind};
-use backspin_contract::storage::{Begin, Begun, PartAddress, ReadAddress, Stored, WhichParts};
+use backspin_contract::storage::{
+    Begin, Begun, ObjectAddress, PartAddress, ReadAddress, Stored, WhichParts,
+};
 use backspin_contract::{Blob, decode, encode};
 use bsp_addon_kit::storage::Signs;
 use bsp_cloud::verify::{Md5, expected_etag};
@@ -29,6 +31,8 @@ struct Inside {
 #[derive(Clone)]
 pub(crate) struct Service {
     inside: Arc<Mutex<Inside>>,
+    /// Tells of every file that comes or goes.
+    changed: Arc<Condvar>,
     at: String,
 }
 
@@ -36,7 +40,7 @@ impl Service {
     pub(crate) fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect(OWN);
         let at = format!("http://{}", listener.local_addr().expect(OWN));
-        let own = Self { inside: Arc::default(), at };
+        let own = Self { inside: Arc::default(), changed: Arc::default(), at };
         let store = own.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -57,6 +61,17 @@ impl Service {
 
     pub(crate) fn held(&self, object: &str) -> Option<Vec<u8>> {
         self.inside().held.get(object).cloned()
+    }
+
+    /// How many files lie there.
+    pub(crate) fn files(&self) -> usize {
+        self.inside().held.len()
+    }
+
+    /// Waits until as many files lie there.
+    pub(crate) fn until_files(&self, files: usize) {
+        let inside = self.changed.wait_while(self.inside(), |inside| inside.held.len() != files);
+        drop(inside.expect(OWN));
     }
 
     fn address(&self, id: &str) -> String {
@@ -82,11 +97,11 @@ impl Service {
                 self.inside().held.insert(id.to_owned(), body);
                 Vec::new()
             } else {
-                let range = of("range")?;
+                let file = self.held(id)?;
+                let range = of("range").unwrap_or_else(|| format!("bytes=0-{}", file.len()));
                 let (from, to) = range.strip_prefix("bytes=")?.split_once('-')?;
                 let (from, to): (usize, usize) = (from.parse().ok()?, to.parse().ok()?);
-                let held = self.held(id)?;
-                held.get(from..held.len().min(to + 1))?.to_vec()
+                file.get(from..file.len().min(to + 1))?.to_vec()
             };
             let len = body.len();
             write!(out, "HTTP/1.1 206 Partial\r\ncontent-length: {len}\r\n\r\n").ok()?;
@@ -111,7 +126,7 @@ impl Service {
             "begin" => {
                 let file: Begin = only(args);
                 assert!(file.bytes <= file.part_bytes, "one part is enough for the test's clip");
-                let upload = format!("object-{}", inside.begun.len());
+                let upload = format!("object-{:03}", inside.begun.len());
                 inside.begun.insert(upload.clone(), file);
                 encode(&Begun { upload, parts: 1 })
             }
@@ -133,8 +148,28 @@ impl Service {
                 let (url, holds) = (self.address(&object), mins(10));
                 encode(&ReadAddress { url, bytes: len(held), etag: etag(held), holds })
             }
+            "reads" => {
+                let objects: Vec<String> = only(args);
+                let given = objects.into_iter().filter_map(|object| {
+                    let (url, bytes) = (self.address(&object), len(inside.held.get(&object)?));
+                    let address = ReadAddress { url, bytes, ..ReadAddress::default() };
+                    Some(ObjectAddress { object, address })
+                });
+                encode(&given.collect::<Vec<_>>())
+            }
+            "list" => {
+                let stored = inside.held.iter().map(|(object, held)| Stored {
+                    object: object.clone(),
+                    name: inside.begun[object].name.clone(),
+                    bytes: len(held),
+                    etag: etag(held),
+                    at: 0,
+                });
+                encode(&stored.collect::<Vec<_>>())
+            }
             "delete" => {
                 inside.held.remove(&only::<String>(args)).ok_or_else(missing)?;
+                self.changed.notify_all();
                 encode(&())
             }
             other => {

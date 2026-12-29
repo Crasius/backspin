@@ -123,10 +123,8 @@ impl Setting {
                         }
                     }
                     Event::Destination { place, .. } => heard.push(place),
-                    Event::Progress { data, .. } => {
-                        if decode::<f32>(&data.0).unwrap() >= 1.0 {
-                            break;
-                        }
+                    Event::Progress { data, .. } if decode::<f32>(&data.0).unwrap() >= 1.0 => {
+                        break;
                     }
                     _ => {}
                 }
@@ -139,7 +137,7 @@ impl Setting {
 fn send_as(own: &Own, work: &Work, request: HttpRequest) -> Result<HttpReply, Fault> {
     let media = Seams::default().media;
     let reply = send(request, own, &Lines::default(), &*media, work)?;
-    Ok(decode(&reply.0).unwrap())
+    decode(&reply.0).map_err(|error| fault(FaultKind::Failed, error.to_string()))
 }
 
 fn get(url: String) -> HttpRequest {

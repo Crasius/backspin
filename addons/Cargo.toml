@@ -31,6 +31,7 @@ base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 # Libraries for add-ons that are no add-on themselves.
 kit-matches = { path = "kit-matches" }
 kit-moments = { path = "kit-moments" }
+kit-runs = { path = "kit-runs" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

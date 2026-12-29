@@ -73,6 +73,7 @@ pub(crate) fn marker(kind: &str, secs: i64) -> ClipMarker {
         at: TimeSpan::from_secs(secs),
         source: EventSource::GameApi,
         confidence: Confidence::CERTAIN,
+        label: None,
     }
 }
 

@@ -847,6 +847,12 @@ impl<T: Addon> TestApp<T> {
         self.place(&Place::PlayerPanel, Subject::Clip(clip))
     }
 
+    /// Whether the page is in the navigation now ([`crate::setup::AddedPage::when`]).
+    pub fn has_page(&mut self, id: &str) -> bool {
+        let view = self.show(&Place::Page, Some(id), Subject::Whether);
+        !matches!(self.shown.get(&view), Some((_, Content::Nothing)))
+    }
+
     /// Any other place that shows a view.
     pub fn place(&mut self, place: &Place, subject: Subject) -> Shown<'_, T> {
         let view = self.show(place, None, subject);

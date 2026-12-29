@@ -580,8 +580,8 @@ fn unsettled(app: &App) -> bool {
     // The library under the stage or the first start takes its scans when it shows again.
     let is_covered = app.stage.is_open() || app.host.first.is_open();
     let library_runs = !is_covered && app.library.is_busy();
-    let first_scan = !app.host.first.is_open()
-        && (app.library.is_loading() || app.retention.is_waiting());
+    let first_scan =
+        !app.host.first.is_open() && (app.library.is_loading() || app.retention.is_waiting());
     // The settings take their loads' results only while a page of them shows.
     let settings_load =
         matches!(app.history.current(), Page::Settings(_)) && app.settings.is_loading();

@@ -1,7 +1,7 @@
 //! The quick settings (`app::quick`), the way the user uses them: a pointer click on the recorder's
 //! state in the library head opens them; they show the running games the status names (one, two,
 //! none); the switch sends `ToggleReplayBuffer` and follows the recorder, or goes back with a toast
-//! on a refusal; the Recording card beside it sends `ToggleRecording`, turns into Stop with the
+//! on a refusal; the Recording card beside it sends `StartRecording`, turns into Stop with the
 //! recording's time once the status says it records, goes back with a toast on a refusal and rests
 //! disabled with the switch's card without a game; every row edits its setting in place, written to
 //! the settings file and sent to the recorder; "Applies to" starts at the picked game's own values
@@ -16,6 +16,7 @@
 use bsp_ipc::Command;
 use bsp_model::control::{DeviceInfo, RunningGame};
 use bsp_model::game::{DetectedGame, Discovery, GameId};
+use bsp_model::ids::RecordingId;
 use bsp_model::settings::{
     CaptureSource, GameField, OutputResolution, RateControl, Settings, Theme,
 };
@@ -350,7 +351,7 @@ fn the_recording_card_starts_and_stops_a_long_recording_and_goes_back_when_refus
     assert!(stage.harness.query_by_label(&kept).is_some(), "the buffer's card says what it keeps");
     click_on(&mut stage, Role::Button, START_RECORDING.get());
     stage.until_recorder("the toggle", |recorder| {
-        recorder.commands().contains(&Command::ToggleRecording)
+        recorder.commands().contains(&Command::StartRecording)
     });
     stage.until("the recording's status", |app| {
         let shown = app.link.status().map(|status| &status.state);
@@ -358,6 +359,7 @@ fn the_recording_card_starts_and_stops_a_long_recording_and_goes_back_when_refus
     });
     let recording = RecorderState::Recording {
         game: GameId::new("cs2"),
+        id: RecordingId(7),
         buffering: true,
         elapsed: TimeSpan::from_secs(754),
     };
@@ -377,6 +379,9 @@ fn the_recording_card_starts_and_stops_a_long_recording_and_goes_back_when_refus
     stage.check_frame();
     stage.world.recorder.refuse_toggle("the disk is full");
     click_on(&mut stage, Role::Button, STOP_RECORDING.get());
+    stage.until_recorder("the stop", |recorder| {
+        recorder.commands().contains(&Command::StopRecording { id: RecordingId(7) })
+    });
     stage.until("the refusal", |app| app.quick.pending.is_none());
     stage.settle();
     let (_, toggled) = record_card(&stage, STOP_RECORDING.get());

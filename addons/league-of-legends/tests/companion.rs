@@ -260,9 +260,9 @@ fn the_history_is_searched_narrowed_and_opened() {
     page.types("ahri ranked");
     assert_eq!(first(page.tree()), 2);
     page.types("");
-    page.set("Queue", Value::Index(2));
+    page.set("Mode", Value::Index(2));
     assert_eq!(first(page.tree()), 1, "ARAM: Mayhem");
-    page.set("Queue", Value::Index(0));
+    page.set("Mode", Value::Index(0));
     page.types("jinx flex");
     page.click("Jinx");
     for words in ["52 min", "Red team", "Blue team", "Backspin Player", "Kill participation"] {

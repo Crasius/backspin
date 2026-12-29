@@ -1,6 +1,5 @@
 [package]
 name = "league-of-legends"
-description = "Your clips by match, with champion, result and build, and a match history."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +7,6 @@ license-file.workspace = true
 publish.workspace = true
 
 [package.metadata.backspin]
-name = "League of Legends"
 icon = "trophy"
 
 [lib]

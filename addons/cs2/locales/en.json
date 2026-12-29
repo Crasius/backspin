@@ -1,0 +1,20 @@
+{
+  "addon": {
+    "name": "Counter-Strike 2",
+    "description": "Your clips by match, with map, score and result, and a match history."
+  },
+  "page": {
+    "title": "CS2 matches",
+    "search": "Map or mode",
+    "empty": "Play a match and it stands here with its clips."
+  },
+  "mode": {
+    "competitive": "Competitive",
+    "wingman": "Wingman",
+    "casual": "Casual",
+    "deathmatch": "Deathmatch",
+    "arms_race": "Arms Race",
+    "retakes": "Retakes",
+    "workshop": "Workshop"
+  }
+}

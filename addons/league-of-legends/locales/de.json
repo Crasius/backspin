@@ -1,0 +1,62 @@
+{
+  "addon": {
+    "name": "League of Legends",
+    "description": "Deine Clips nach Match, mit Champion, Ergebnis und Build, und alle bisherigen Matches."
+  },
+  "settings": {
+    "pictures": {
+      "name": "Bilder von Champions und Items",
+      "hint": "Sie kommen von Riots öffentlichem Bilderserver. Über dich wird nichts gesendet."
+    },
+    "from_client": {
+      "name": "Matches aus dem League-Client hinzufügen",
+      "hint": "Liest deine letzten 20 Matches mit Warteschlange und Schaden aus dem Client auf diesem PC. Riot unterstützt das für andere Programme nicht, ein Update des Clients kann es also beenden."
+    }
+  },
+  "page": {
+    "title": "League-Matches",
+    "search": "Champion oder Modus",
+    "empty": "Spiel ein Match, und es steht hier mit seinen Clips."
+  },
+  "start_client": "Starte den League-Client einmal, dann kommen deine früheren Matches dazu",
+  "no_client": "Der League-Client läuft nicht",
+  "stat": {
+    "minions": "CS",
+    "minions_a_minute": "CS pro Minute",
+    "participation": "Kill-Beteiligung",
+    "damage": "Schaden"
+  },
+  "team": {
+    "blue": "Blaues Team",
+    "red": "Rotes Team",
+    "all": "Spieler"
+  },
+  "run": {
+    "double": "Double Kill",
+    "triple": "Triple Kill",
+    "quadra": "Quadra Kill",
+    "penta": "Penta Kill"
+  },
+  "mode": {
+    "rift": "Kluft der Beschwörer",
+    "swiftplay": "Swiftplay",
+    "mayhem": "ARAM: Mayhem",
+    "arena": "Arena",
+    "one_for_all": "Einer für alle",
+    "spellbook": "Ultimatives Zauberbuch",
+    "nexus_blitz": "Nexus Blitz",
+    "tutorial": "Tutorial",
+    "custom": "Eigenes Spiel",
+    "normal": "Normal",
+    "ranked_solo": "Ranked Solo",
+    "ranked_flex": "Ranked Flex",
+    "quickplay": "Quickplay",
+    "clash": "Clash",
+    "bots": "Koop gegen KI"
+  },
+  "may": {
+    "pictures": "um Champions und Items zu zeigen",
+    "client": "um den League-Client auf diesem PC zu fragen, wenn du es einschaltest",
+    "files": "um den League-Client zu finden, wenn du es einschaltest"
+  }
+}

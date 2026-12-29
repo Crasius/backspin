@@ -18,7 +18,7 @@ use kit_matches::{Detail, Kda, Match, Outcome, Player, Stat, Team, Thing};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::live;
+use crate::{kept, live};
 
 /// The folder of the client.
 pub const FOLDER: &str = "riot:league_of_legends";
@@ -65,7 +65,7 @@ struct Client {
 impl Client {
     async fn find() -> Result<Self> {
         let lockfile = files::read(FOLDER, "lockfile").await;
-        let lockfile = lockfile.context("The League client is not running")?;
+        let lockfile = lockfile.context(t!("no_client"))?;
         Self::read(&String::from_utf8_lossy(&lockfile)).context("The lockfile did not read")
     }
 
@@ -138,7 +138,7 @@ impl Shelf {
         let team = if whole.participants.len() > 1 { team } else { 0 };
         let mut numbers = live::numbers(stats.minions(), length, stats.kda(), team);
         if stats.damage > 0 {
-            numbers.push(Stat::new(in_thousands(stats.damage), "Damage"));
+            numbers.push(Stat::new(in_thousands(stats.damage), kept::DAMAGE));
         }
         let outcome = match (stats.placement, stats.win) {
             _ if stats.remake => Outcome::Remake,
@@ -152,7 +152,8 @@ impl Shelf {
         let started = Time(short.created);
         let of = Match {
             who: self.champion(own.champion)?,
-            mode: queue(short.queue).map_or_else(|| live::mode(&short.mode), str::to_owned),
+            mode: queue(short.queue)
+                .map_or_else(|| live::mode(&short.mode), |own| own.in_english().into()),
             started,
             ended: started + length + LOADING,
             length,
@@ -193,11 +194,11 @@ impl Shelf {
             items: self.build(&of.stats),
             is_user: of.number == own.number,
         };
-        let team = |(side, name): (i64, &str)| Team {
-            name: name.to_owned(),
+        let team = |(side, name): (i64, Text)| Team {
+            name: name.in_english().to_owned(),
             players: whole.participants.iter().filter(|of| of.team == side).map(player).collect(),
         };
-        let mut sides = [(100, "Blue team"), (200, "Red team")];
+        let mut sides = [(100, kept::BLUE), (200, kept::RED)];
         if own.team == 200 {
             sides.reverse();
         }
@@ -209,16 +210,16 @@ impl Shelf {
 /// The queue as players call it, by Riot's list
 /// (<https://static.developer.riotgames.com/docs/lol/queues.json>); `None` for one whose mode
 /// says it itself, or that we do not know.
-fn queue(id: i64) -> Option<&'static str> {
+fn queue(id: i64) -> Option<Text> {
     Some(match id {
-        0 => "Custom game",
-        400 | 430 => "Normal",
-        420 => "Ranked Solo",
-        440 => "Ranked Flex",
-        480 => "Swiftplay",
-        490 => "Quickplay",
-        700 => "Clash",
-        830..=850 | 870..=890 => "Co-op vs. AI",
+        0 => kept::CUSTOM,
+        400 | 430 => kept::NORMAL,
+        420 => kept::RANKED_SOLO,
+        440 => kept::RANKED_FLEX,
+        480 => kept::SWIFTPLAY,
+        490 => kept::QUICKPLAY,
+        700 => kept::CLASH,
+        830..=850 | 870..=890 => kept::BOTS,
         _ => return None,
     })
 }

@@ -1,0 +1,20 @@
+{
+  "addon": {
+    "name": "Counter-Strike 2",
+    "description": "Tus clips por partida, con mapa, marcador y resultado, y un historial de partidas."
+  },
+  "page": {
+    "title": "Partidas de CS2",
+    "search": "Mapa o modo",
+    "empty": "Juega una partida y aparecerá aquí con sus clips."
+  },
+  "mode": {
+    "competitive": "Competitivo",
+    "wingman": "Wingman",
+    "casual": "Casual",
+    "deathmatch": "Deathmatch",
+    "arms_race": "Arms Race",
+    "retakes": "Retakes",
+    "workshop": "Workshop"
+  }
+}

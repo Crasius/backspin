@@ -9,7 +9,7 @@
   },
   "item": {
     "fold": "Contraer",
-    "unfold": "Desplegar",
+    "unfold": "Expandir",
     "name": "Nombre",
     "name_hint": "Nombre"
   },

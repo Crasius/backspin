@@ -8,6 +8,7 @@
     "collections": "Die Sammlungen von {named, select, true {„{title}“} other {diesem Clip}} ließen sich nicht ändern: {reason}"
   },
   "collections": {
+    "name": "Name der Sammlung",
     "with_subs": "Mit Untersammlungen",
     "actions": "Aktionen für die Sammlung",
     "only_by_hand": "Nur Clips, die du hinzufügst",

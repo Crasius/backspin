@@ -233,6 +233,8 @@ pub enum Kind {
         /// The buttons that show and hide the list, with the app's key for it: `Show collections`.
         show: String,
         hide: String,
+        /// What a screen reader says for the field over a line's name: `Collection name`.
+        naming: String,
     },
     /// One thing among others that is switched as a whole: a folder the clip is in, a tag it has.
     Tick {

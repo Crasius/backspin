@@ -992,7 +992,7 @@ Kind
   | Tabs choices: Vec<Choice> chosen: u32
   | Menu label: String icon?: Option<Icon> entries: Vec<MenuEntry>
   | Item label: String icon?: Option<Icon> trailing?: String starts_closed?: bool
-  | Shelf one: String all: String show: String hide: String
+  | Shelf one: String all: String show: String hide: String naming: String
   | Tick label: String icon?: Option<Icon> is_on: bool hue?: Option<u32> by_itself?: String
   | Sentence icon?: Option<Icon> start: String phrases?: Vec<Phrase>
   | Picker rows: Vec<PickRow> placeholder?: String create?: Option<Create> most?: u32 is_one?: bool

@@ -37,6 +37,7 @@ impl Shelves {
             all: "All shelves".into(),
             show: words("Show"),
             hide: words("Hide"),
+            naming: "Collection name".into(),
         };
         let best = item("Best", ()).shows("best", "Best", []).when_empty(
             (Icon::STAR, "Nothing in “Best”"),

@@ -76,6 +76,7 @@ pub(in crate::ui) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>, view: &m
         all: String::new(),
         show: String::new(),
         hide: String::new(),
+        naming: String::new(),
     });
     ui_widgets::within(ui, rect.with_min_y(rect.top() + HEAD), |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;

@@ -4,7 +4,7 @@
 //!
 //! [`Kind::Shelf`]: backspin_contract::view::Kind::Shelf
 
-use backspin_contract::view::Node;
+use backspin_contract::view::{Kind, Node};
 use egui::accesskit::Role;
 use egui::{Id, Rect, Sense, Stroke, Ui, WidgetInfo, pos2};
 use ui_theme::theme::tokens;
@@ -51,5 +51,9 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         }
         top = row.bottom() + PARTED;
     }
+    if let Kind::Shelf { naming, .. } = &node.kind {
+        d.naming = Some(naming.as_str()).filter(|own| !own.is_empty());
+    }
     layout::column(d, ui, node, id, Rect::from_min_max(pos2(rect.left(), top), rect.max));
+    d.naming = None;
 }

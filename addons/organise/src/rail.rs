@@ -17,6 +17,7 @@ impl Organise {
             all: t!("any.collection").into(),
             show: t!("head.show_rail").into(),
             hide: t!("collections.hide_tip").into(),
+            naming: t!("collections.name").into(),
         };
         let new = Self::create.with(None);
         let button = button("").icon(Icon::PLUS).quiet().hint(t!("collections.new_tip"));

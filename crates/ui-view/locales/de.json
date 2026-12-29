@@ -8,8 +8,8 @@
     "more": "{name} erhöhen"
   },
   "item": {
-    "fold": "Zuklappen",
-    "unfold": "Aufklappen",
+    "fold": "Einklappen",
+    "unfold": "Ausklappen",
     "name": "Name",
     "name_hint": "Name"
   },

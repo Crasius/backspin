@@ -8,6 +8,7 @@
     "collections": "Could not change the collections of {named, select, true {“{title}”} other {the clip}}: {reason}"
   },
   "collections": {
+    "name": "Collection name",
     "with_subs": "Include sub-collections",
     "actions": "Collection actions",
     "only_by_hand": "Only clips you add",

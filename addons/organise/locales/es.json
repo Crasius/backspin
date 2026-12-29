@@ -8,6 +8,7 @@
     "collections": "No se pudieron cambiar las colecciones {named, select, true {de “{title}”} other {del clip}}: {reason}"
   },
   "collections": {
+    "name": "Nombre de la colección",
     "with_subs": "Incluir subcolecciones",
     "actions": "Acciones de la colección",
     "only_by_hand": "Solo los clips que agregues",

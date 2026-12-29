@@ -320,8 +320,8 @@ pub fn item(label: impl Into<String>, lines: impl Children) -> View {
 /// offers them too, and its own buttons call them by their name. Put the tools of the title and a
 /// menu whose keys work on the whole page after it.
 pub fn shelf(names: Shelf, lines: impl Children) -> View {
-    let Shelf { one, all, show, hide } = names;
-    parent(Kind::Shelf { one, all, show, hide }, lines)
+    let Shelf { one, all, show, hide, naming } = names;
+    parent(Kind::Shelf { one, all, show, hide, naming }, lines)
 }
 
 /// What the app calls the lines of a [`shelf`], in the user's language.
@@ -335,6 +335,8 @@ pub struct Shelf {
     pub show: String,
     /// `Hide collections`
     pub hide: String,
+    /// `Collection name`: the field over the name of one.
+    pub naming: String,
 }
 
 /// One thing among others that is switched as a whole: a folder the clip is in.

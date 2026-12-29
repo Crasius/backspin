@@ -288,6 +288,7 @@ fn shelf() -> Node {
         all: "All collections".into(),
         show: names("Show"),
         hide: names("Hide"),
+        naming: "Collection name".into(),
     };
     let mut shelf = node(kind, vec![best]);
     shelf.look.menu = vec![MenuEntry {

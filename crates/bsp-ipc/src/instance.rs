@@ -12,6 +12,9 @@ pub const RECORDER: &str = "Recorder";
 /// The instance name of `Backspin.exe`.
 pub const APP: &str = "App";
 
+/// The instance name of `Backspin Host.exe`.
+pub const HOST: &str = "Host";
+
 /// Held for the life of the process that acquired it.
 #[derive(Debug)]
 pub struct SingleInstance {

@@ -42,13 +42,33 @@ impl Ask {
                     if matches!(state, State::Hover | State::FocusWithin) =>
                 {
                     let mut holds = false;
-                    node.each(&mut |own| holds = holds || is_it(own, name));
+                    node.each(&mut |own| {
+                        holds |= is_it(own, name);
+                        if let Kind::Drawing(own) = &own.kind {
+                            holds |= holds_part(&own.shapes, name);
+                        }
+                    });
                     holds
                 }
                 (Whom::Called(name, is_it), What::Node(node)) => is_it(node, name),
-                (Whom::Called(..), What::Part(_)) => false,
+                (Whom::Called(name, _), What::Part(part)) => {
+                    is_part(part, name) || (state == State::Hover && holds_part(&part.shapes, name))
+                }
             }
     }
+}
+
+/// An area of a drawing is called by its key or by the name it has for a screen reader.
+fn is_part(own: &Part, name: &str) -> bool {
+    own.key == name || own.look.said() == name
+}
+
+fn holds_part(all: &[Shape], name: &str) -> bool {
+    all.iter().any(|own| match own {
+        Shape::Part(own) => is_part(own, name) || holds_part(&own.shapes, name),
+        Shape::Cut { shapes, .. } => holds_part(shapes, name),
+        _ => false,
+    })
 }
 
 /// What stands where a node says why, for a state that needs a reason.
@@ -366,6 +386,21 @@ mod tests {
         let mut own = Node::from(Kind::Row);
         own.look.when.push(When { on, paint: Paint::default(), ..When::default() });
         own
+    }
+
+    #[test]
+    fn a_hand_on_an_area_is_on_the_drawing_and_on_no_other_area() {
+        let area = |key: &str| Shape::Part(Box::new(Part { key: key.into(), ..Part::default() }));
+        let shapes = vec![area("tide"), area("kiln")];
+        let map = Node::from(Kind::Drawing(Drawing { shapes, ..Drawing::new(10.0, 10.0) }));
+        let hover = Forced::all([State::Hover]).called("tide", |_, _| false);
+        let Kind::Drawing(own) = &map.kind else { unreachable!("it is one") };
+        let parts = own.shapes.iter().map(|own| match own {
+            Shape::Part(own) => hover.has(State::Hover, What::Part(own), ""),
+            _ => false,
+        });
+        assert_eq!(parts.collect::<Vec<_>>(), [true, false]);
+        assert!(hover.has(State::Hover, What::Node(&map), ""));
     }
 
     #[test]

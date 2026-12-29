@@ -34,10 +34,20 @@ const LEVEL: Make = || {
     column(()).size(10.0).fill(fill)
 };
 
+const FRAMED: Make = || {
+    let ground = column(()).width(share(1.0)).height(40.0).fill(Tone::Accent);
+    column(column(ground).width(80.0).edge(2.0, Tone::Good).cuts())
+};
+
 impl Addon for Any {
     fn setup(app: &mut Setup<Self>) {
-        for (name, make) in [("stack", STACK), ("board", BOARD), ("lanes", LANES), ("level", LEVEL)]
-        {
+        for (name, make) in [
+            ("stack", STACK),
+            ("board", BOARD),
+            ("lanes", LANES),
+            ("level", LEVEL),
+            ("framed", FRAMED),
+        ] {
             app.page(name, name, move |_: &Self| make());
         }
     }
@@ -85,4 +95,12 @@ fn what_scrolls_across_stays_beside_what_names_it() {
 fn a_colour_follows_a_value() {
     let fills = drawn("level").surfaces.into_iter().flat_map(|own| own.fills).collect::<Vec<_>>();
     assert_eq!(fills, [Filled::Color(Rgba([100, 50, 0, 255]))], "half of the way between two");
+}
+
+/// Regression: a frame around a picture or a colour that fills it was not seen.
+#[test]
+fn the_line_around_what_is_cut_goes_over_what_is_in_it() {
+    let all: Vec<_> = drawn("framed").surfaces;
+    let seen: Vec<_> = all.iter().map(|own| (own.fills.len(), own.line.is_some())).collect();
+    assert_eq!(seen, [(0, false), (1, false), (0, true)]);
 }

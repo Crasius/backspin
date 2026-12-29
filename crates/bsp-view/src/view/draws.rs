@@ -8,7 +8,7 @@ use crate::geometry::{Inset, Rect};
 use crate::id::Id;
 use crate::kind::{Here, Owner, Stands, Widget as _, nature, table, widget};
 use crate::look;
-use crate::paint::surface::Group;
+use crate::paint::surface::{Group, Surface};
 use crate::paint::{Ground, Seen};
 use crate::stage::{Color, Paint, Reach, Round, Stage};
 
@@ -46,7 +46,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             return self.lively(on, (node, id, at), rect, pad);
         }
         S::inside(self, on, node, id, rect, |view, on| {
-            let here = view.stand(on, (node, id), (rect, pad), None);
+            let here = view.stand(on, (node, id), (rect, pad), None).0;
             widget!(node, widget => widget.draw(view, on, here));
         });
     }
@@ -85,8 +85,11 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let look = (has_look(&seen)).then_some(seen);
         let draw = |view: &mut Self, on: &mut S::Floor| {
             S::inside(view, on, node, id, rect, |view, on| {
-                let here = view.stand(on, (node, id), (rect, pad), look);
+                let (here, rim) = view.stand(on, (node, id), (rect, pad), look);
                 widget!(node, widget => widget.draw(view, on, here));
+                if let Some(rim) = rim {
+                    view.stage.paint(on, Paint::Surface(&rim));
+                }
                 if is_answering(node) {
                     view.show_forced(on, (node, at), rect, false);
                 }
@@ -114,14 +117,15 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         }
     }
 
-    /// Where the parts of a node stand, once what lies under it is drawn.
+    /// Where the parts of a node stand, once what lies under it is drawn; and the line around it,
+    /// where that is drawn when they are.
     fn stand(
         &mut self,
         on: &mut S::Floor,
         (node, id): (&'d Node, Id),
         (rect, pad): (Rect, Inset),
         seen: Option<Seen>,
-    ) -> Here<'d> {
+    ) -> (Here<'d>, Option<Surface>) {
         let stands = nature(node).stands;
         #[expect(
             clippy::cast_possible_truncation,
@@ -133,16 +137,16 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             crate::paint::outline::fitting(own, rect).map(|own| own.min(255.0) as u8)
         });
         match stands {
-            Stands::Control | Stands::Line => Here { node, id, rect, owner: None, corners },
+            Stands::Control | Stands::Line => (Here { node, id, rect, owner: None, corners }, None),
             Stands::Plate | Stands::Bare | Stands::Card => {
-                let owner = self.surface(on, (node, id), rect, stands, seen);
-                Here { node, id, rect: rect.inset(pad), owner, corners }
+                let (owner, rim) = self.surface(on, (node, id), rect, stands, seen);
+                (Here { node, id, rect: rect.inset(pad), owner, corners }, rim)
             }
         }
     }
 
     /// What lies under a node that is no control: a card's surface, and the plate of what can be
-    /// clicked; who it is when the user can click it.
+    /// clicked; who it is when the user can click it, and the line that goes over what is in it.
     fn surface(
         &mut self,
         on: &mut S::Floor,
@@ -150,7 +154,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         rect: Rect,
         stands: Stands,
         seen: Option<Seen>,
-    ) -> Option<Owner> {
+    ) -> (Option<Owner>, Option<Surface>) {
         let is_selected = node.look.is_selected || self.is_on_wall(node);
         let own_id = id.with("surface");
         let at = self.alive.find(node);
@@ -208,7 +212,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             if let Some(at) = forced {
                 self.show_forced(on, (node, at), rect, is_left);
             }
-            return owner;
+            return (owner, None);
         };
         let ground = Ground {
             fill: (fill != Color::Clear).then(|| self.stage.tint(fill)),
@@ -216,8 +220,13 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             corners: [round.radius(); 4],
         };
         let corners = seen.corners(ground.corners);
-        let surface = seen.surface(rect, &ground);
+        let cuts = seen.cuts;
+        let mut surface = seen.surface(rect, &ground);
+        // What is cut to a form fills it up to its edge: the line goes over that.
+        let line = surface.line.take_if(|_| cuts);
         self.stage.paint(on, Paint::Surface(&surface));
+        let rim =
+            line.map(|line| Surface { fills: Vec::new(), line: Some(line), shade: 0.0, ..surface });
         let is_felt = of.is_some() && !says;
         if let Some(id) = owner.filter(|_| !is_bare).map(|owner| owner.id) {
             self.stage.paint(on, Paint::Felt { rect, corners, of: id, is_felt });
@@ -225,7 +234,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         if let Some(at) = forced {
             self.show_forced(on, (node, at), rect, is_left);
         }
-        owner
+        (owner, rim)
     }
 }
 

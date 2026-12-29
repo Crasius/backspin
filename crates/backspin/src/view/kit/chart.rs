@@ -200,7 +200,8 @@ impl IntoView for Chart {
         let plot = match self.picks {
             Some(own) => {
                 let places = steps.iter().map(|at| (share_of(*at, count), *at));
-                own(plot, places.collect())
+                // The line under the pointer says enough: it gets no ground of what is clicked.
+                own(plot, places.collect()).when(Hover, |own| own.fill(Color::Rgba(0, 0, 0, 0)))
             }
             None => plot,
         };

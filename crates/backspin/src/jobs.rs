@@ -16,9 +16,12 @@ use crate::run::{self, Ask};
 #[derive(Clone)]
 pub struct Job(Rc<Ask<()>>);
 
-/// Starts a line in the activity list.
+/// Starts a line in the activity list. The user can stop it there: the handler that started it then
+/// ends where it waits, and what it holds ends with it.
 pub fn start(title: impl Into<String>) -> Job {
-    Job(Rc::new(run::work_only(Op::Job { title: title.into() })))
+    let job = run::work_only(Op::Job { title: title.into() });
+    run::watch(job.number());
+    Job(Rc::new(job))
 }
 
 impl Job {

@@ -896,6 +896,16 @@ impl<T: Addon> TestApp<T> {
         self.open.iter().any(|(_, op)| fits(op))
     }
 
+    /// The user stops the job of this title in the activity list.
+    pub fn stops_job(&mut self, title: &str) {
+        let is_it = |op: &Op| matches!(op, Op::Job { title: own } if own == title);
+        let at = self.open.iter().position(|(_, op)| is_it(op));
+        let (ticket, _) = self.open.remove(at.unwrap_or_else(|| panic!("no job `{title}` runs")));
+        let text = "The user stopped it".to_owned();
+        let result = Err(Fault { kind: FaultKind::Declined, text });
+        self.tell(ToAddon::Done { ticket, result });
+    }
+
     /// The events it told others, as `E`.
     pub fn published<E: Event>(&self) -> Vec<E> {
         let _entered = run::enter(&self.runtime);

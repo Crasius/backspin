@@ -19,6 +19,9 @@ pub(super) const SEPARATOR_HEIGHT: f32 = 1.0 + 2.0 * tokens::MENU_PAD;
 /// of the export menu.
 pub(super) const HEAD_HEIGHT: f32 = tokens::SPACE_S + LINE + GAP_6;
 pub(super) const NOTE_HEIGHT: f32 = GAP_6 + LINE + GAP_6;
+/// The words over some of the items: 6 above, a 16 px line, 2 below.
+pub(super) const CAPTION_HEIGHT: f32 = GAP_6 + LINE + 2.0;
+pub(super) const CAPTION_TOP: f32 = GAP_6;
 /// Above the head line's words.
 pub(super) const HEAD_TOP: f32 = tokens::SPACE_S;
 const LINE: f32 = 16.0;
@@ -55,10 +58,11 @@ pub(super) struct Needs {
     pub has_sub: bool,
 }
 
-/// One row of a menu as measured: an item or a separator.
+/// One row of a menu as measured: an item, a caption by its width, or a separator.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Row {
     Item(Needs),
+    Caption(f32),
     Separator,
 }
 
@@ -100,8 +104,10 @@ pub(super) fn slots(rows: &[Row], has_icons: bool) -> Slots {
     for row in rows {
         let Row::Item(needs) = row else { continue };
         if let Some([first, second]) = needs.columns {
-            let [least_first, least_second] = slots.columns.unwrap_or(COLUMN_MIN);
-            slots.columns = Some([first.max(least_first), second.max(least_second)]);
+            // A second column no item fills takes no room.
+            let least = if second > 0.0 { COLUMN_MIN[1] } else { 0.0 };
+            let [widest_first, widest_second] = slots.columns.unwrap_or([COLUMN_MIN[0], 0.0]);
+            slots.columns = Some([first.max(widest_first), second.max(widest_second).max(least)]);
         }
         if let Some(digit) = needs.digit {
             slots.digit = Some(slots.digit.map_or(digit, |widest| widest.max(digit)));
@@ -162,12 +168,16 @@ pub(super) fn size(shape: &Shape) -> Vec2 {
         height += HEAD_HEIGHT;
     }
     for row in &shape.rows {
-        let Row::Item(needs) = row else {
-            height += SEPARATOR_HEIGHT;
-            continue;
+        let (words, tall) = match row {
+            Row::Item(needs) => (needs.label + trailing(needs, &slots).width, ITEM_HEIGHT),
+            Row::Caption(words) => (*words, CAPTION_HEIGHT),
+            Row::Separator => {
+                height += SEPARATOR_HEIGHT;
+                continue;
+            }
         };
-        width = width.max(2.0 * ITEM_PADDING + icon + needs.label + trailing(needs, &slots).width);
-        height += ITEM_HEIGHT;
+        width = width.max(2.0 * ITEM_PADDING + icon + words);
+        height += tall;
     }
     if let Some(note) = shape.note {
         width = width.max(2.0 * ITEM_PADDING + note);

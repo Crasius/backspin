@@ -291,6 +291,11 @@
     "reveal": "Mostrar en carpeta",
     "split": "Dividir en clips",
     "remove_input": "Quitar datos de inputs",
+    "about": "Sobre este clip",
+    "organise": "Organizar",
+    "make": "Crear",
+    "share": "Compartir",
+    "storage": "Almacenamiento",
     "edit_presets": "Editar presets…",
     "own_settings": "Los del juego de cada clip",
     "many": {

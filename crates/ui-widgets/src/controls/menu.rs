@@ -16,7 +16,9 @@
 //! shows a caret and opens its entries beside it when the pointer comes onto it, on its click, on
 //! Right or Enter; Left and Escape close the sub menu and give the focus back to its item, a second
 //! Escape closes the menu. [`open_sub_below`] opens a menu with one sub menu open and its first
-//! entry focused (the X key).
+//! entry focused (the X key). An open sub menu belongs to its item's words: it stays with them when
+//! an entry comes or goes above. There is one level; what would be a second one stands in the same
+//! list under a line of its own ([`Entry::Caption`]).
 //!
 //! **Values and digits** (the export menu): an item can carry two value columns
 //! ([`Entry::columns`], what a preset makes of this clip) and a digit ([`Entry::digit`]) drawn as a
@@ -57,6 +59,8 @@ const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry<'a> {
     Item(Item<'a>),
+    /// Quiet words over the items that follow.
+    Caption(&'a str),
     Separator,
 }
 
@@ -138,6 +142,28 @@ impl<'a> Menu<'a> {
         Self { note: Some(note), ..self }
     }
 
+    /// The open sub menu `sub` where its item stands now; none once it is gone.
+    fn find(&self, sub: SubOpen) -> Option<SubOpen> {
+        let is_it = |entry: &Entry<'_>| match entry {
+            Entry::Item(item) => item.sub.is_some() && name_of(item.label) == sub.name,
+            _ => false,
+        };
+        if self.entries.get(sub.entry).is_some_and(is_it) {
+            return Some(sub);
+        }
+        self.entries.iter().position(is_it).map(|entry| SubOpen { entry, ..sub })
+    }
+
+    /// The sub menu of the item at `entry`, open; none where it has none.
+    fn open_sub(&self, entry: usize, focus: Option<usize>) -> Option<SubOpen> {
+        match self.entries.get(entry)? {
+            Entry::Item(item) if item.sub.is_some() => {
+                Some(SubOpen { entry, name: name_of(item.label), focus })
+            }
+            _ => None,
+        }
+    }
+
     fn sub_of(&self, entry: usize) -> Option<&'a Menu<'a>> {
         match self.entries.get(entry) {
             Some(Entry::Item(item)) => item.sub,
@@ -189,7 +215,7 @@ impl<'a> Entry<'a> {
         let icon = if is_on { Some(icons::CHECK) } else { None };
         match Self::item(label) {
             Self::Item(item) => Self::Item(Item { icon, is_checked: Some(is_on), ..item }),
-            Self::Separator => Self::Separator,
+            other => other,
         }
     }
 
@@ -198,7 +224,7 @@ impl<'a> Entry<'a> {
         let (icon, label, shortcut) = action.parts();
         match Self::item(label) {
             Self::Item(item) => Self::Item(Item { icon: Some(icon), shortcut, ..item }),
-            Self::Separator => Self::Separator,
+            other => other,
         }
     }
 
@@ -207,7 +233,7 @@ impl<'a> Entry<'a> {
     pub const fn with_icon(self, icon: Icon) -> Self {
         match self {
             Self::Item(item) => Self::Item(Item { icon: Some(icon), ..item }),
-            Self::Separator => Self::Separator,
+            other => other,
         }
     }
 
@@ -266,7 +292,7 @@ impl<'a> Entry<'a> {
     fn map(self, change: impl FnOnce(Item<'a>) -> Item<'a>) -> Self {
         match self {
             Self::Item(item) => Self::Item(change(item)),
-            Self::Separator => Self::Separator,
+            other => other,
         }
     }
 }
@@ -292,6 +318,8 @@ struct Open {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SubOpen {
     entry: usize,
+    /// Its item's words ([`Menu::find`]).
+    name: Id,
     focus: Option<usize>,
 }
 
@@ -308,6 +336,10 @@ impl Anchor {
 
 fn menu_id(owner: &Response) -> Id {
     owner.id.with("context menu")
+}
+
+fn name_of(label: &str) -> Id {
+    Id::unique(("menu item", label))
 }
 
 fn item_id(menu: Id, index: usize) -> Id {
@@ -329,10 +361,10 @@ pub fn open_below(ui: &Ui, owner: &Response) {
     store(ui, owner, open);
 }
 
-/// Opens the menu of `owner` below it with the sub menu of `entry` open and its first entry
-/// focused: a key that goes straight to a sub menu (X, Export's presets).
-pub fn open_sub_below(ui: &Ui, owner: &Response, entry: usize) {
-    let sub = Some(SubOpen { entry, focus: Some(0) });
+/// Opens the menu of `owner` below it with the sub menu of the item `label` open and its first
+/// entry focused: a key that goes straight to a sub menu (X, Export's presets).
+pub fn open_sub_below(ui: &Ui, owner: &Response, label: &str) {
+    let sub = Some(SubOpen { entry: 0, name: name_of(label), focus: Some(0) });
     store(ui, owner, Open { anchor: Anchor::Below(owner.rect), focus: None, sub, pointed: None });
     crate::focus::use_keyboard(ui.ctx());
 }
@@ -423,6 +455,7 @@ fn draw(
     menu: &Menu<'_>,
 ) -> (Option<Pick>, Option<Open>) {
     let ctx = ui.ctx();
+    let open = Open { sub: open.sub.and_then(|sub| menu.find(sub)), ..open };
     let shape = measure(ui, menu);
     let rect = layout::place(open.anchor, layout::size(&shape), ctx.content_rect());
     let opacity = motion::progress(ctx, id.with("reveal"), true, motion::REVEAL);
@@ -469,16 +502,14 @@ fn follow_pointer(
     next: &mut Open,
 ) -> Option<Pick> {
     if main.pointed.is_some() && main.pointed != was_pointed {
-        next.sub = main
-            .pointed
-            .and_then(|entry| menu.sub_of(entry).map(|_| SubOpen { entry, focus: None }));
+        next.sub = main.pointed.and_then(|entry| menu.open_sub(entry, None));
     }
     let entry = main.clicked?;
     if menu.chooses(entry) {
         return Some(Pick { entry, sub: None });
     }
     let focus = crate::focus::is_visible(ctx).then_some(0);
-    next.sub = Some(SubOpen { entry, focus });
+    next.sub = menu.open_sub(entry, focus);
     None
 }
 
@@ -518,7 +549,7 @@ fn steer(
     next: &mut Open,
 ) -> Option<Pick> {
     if let Some(sub) = sub {
-        next.sub = Some(SubOpen { entry: sub.entry, focus: arrow_focus(ctx, &sub.drawn.items) });
+        next.sub = menu.open_sub(sub.entry, arrow_focus(ctx, &sub.drawn.items));
         if keys.left || keys.escape {
             next.focus = main.position_of(sub.entry);
             next.sub = None;
@@ -531,9 +562,9 @@ fn steer(
     let focused = main.items.iter().find(|(id, _, _)| ctx.memory(|memory| memory.has_focus(*id)));
     if keys.right
         && let Some((_, _, entry)) = focused
-        && menu.sub_of(*entry).is_some()
+        && let Some(sub) = menu.open_sub(*entry, Some(0))
     {
-        next.sub = Some(SubOpen { entry: *entry, focus: Some(0) });
+        next.sub = Some(sub);
         ctx.request_repaint();
     }
     let entry = digit_pick(menu.entries, keys.digit?)?;

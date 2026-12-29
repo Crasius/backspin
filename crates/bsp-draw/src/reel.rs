@@ -4,9 +4,9 @@
 //! - **The file** ([`Writer`], [`Reader`]) starts with the [`Reel`] and goes on with [`Stretch`]es
 //!   in the order of their time, each with its length before it. The reader holds one stretch a
 //!   layer, however long the clip is.
-//! - **Where a layer stands** ([`Stands`]) is the player's rule: a drawing as large as the picture
-//!   it was asked for covers the frame; a smaller one keeps its proportions, its middle and the
-//!   length of a point are shares of the picture.
+//! - **Where a layer stands** ([`Stands`]) is the editor's rule: its middle as shares of the
+//!   picture, its size in pixels of the picture it was painted for. A drawing fills it, with its
+//!   own proportions and in its middle.
 
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
@@ -22,7 +22,7 @@ const LAYERS: u32 = 256;
 /// What a file of layers starts with.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Reel {
-    /// The size of the picture the layers were painted for, in their points.
+    /// The size of the picture the layers were painted for, in pixels: the exported frame's.
     pub size: [f32; 2],
     /// The time from one frame of a layer to the next, in microseconds.
     pub step_us: u32,
@@ -30,12 +30,13 @@ pub struct Reel {
     pub layers: u32,
 }
 
-/// Where a layer that is smaller than the picture stands: its middle as shares of the picture's
-/// width and height, and one of its points as a share of the picture's height.
+/// Where a layer stands (module doc).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Stands {
+    /// Its middle as shares of the picture's width and height.
     pub middle: [f32; 2],
-    pub point: f32,
+    /// Its width and height in pixels of [`Reel::size`].
+    pub size: [f32; 2],
 }
 
 /// Frames of one layer.
@@ -153,7 +154,7 @@ mod tests {
     #[test]
     fn a_reader_finds_every_frame_of_every_layer_also_in_a_second_pass() {
         let reel = Reel { size: [1920.0, 1080.0], step_us: 20_000, layers: 2 };
-        let stands = Stands { middle: [0.5; 2], point: 0.001 };
+        let stands = Stands { middle: [0.5; 2], size: [200.0, 100.0] };
         let mut writer = Writer::new(Vec::new(), &reel).unwrap();
         for (layer, first, frames) in [(0, 0, 1..4), (1, 0, 11..14), (0, 3, 4..6), (1, 3, 14..15)] {
             let frames = frames.map(|own: u16| Drawing::new(f32::from(own), 1.0)).collect();

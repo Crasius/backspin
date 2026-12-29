@@ -166,9 +166,9 @@ fn rows(ui: &mut Ui, stage: &mut Stage<'_>, addon: &AddonState) {
                 None => drop(all.remove(&key)),
             }
         }
-        let sent = all.iter().map(|(key, value)| (key.clone(), Some(value.clone()))).collect();
+        let whole = all.iter().map(|(key, value)| (key.clone(), Some(value.clone()))).collect();
         stage.session.looks.own.insert(id.to_owned(), all);
-        save(stage, id, whom, &sent);
+        save(stage, id, whom, &whole);
     } else {
         save(stage, id, whom, &changed.into_iter().collect());
     }

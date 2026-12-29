@@ -88,6 +88,11 @@ fn commented(attrs: &[Attribute]) -> (String, String) {
     (first, lines.collect::<Vec<_>>().join(" "))
 }
 
+/// The name and the hint of a setting that is on no page.
+fn unread() -> (TokenStream, TokenStream) {
+    (quote! { "" }, quote! { "" })
+}
+
 /// `by_itself` as `By itself`, for a field without a comment.
 fn from_name(name: &str) -> String {
     let mut label = name.replace('_', " ");
@@ -183,9 +188,8 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
         let (key, ty) = (name.to_string(), &field.ty);
         let place = format!("settings.{key}");
         let mut says = said(field)?;
-        // Nobody reads the name of one that is on no page.
         let (label, hint) = if says.is_hidden {
-            (quote! { "" }, quote! { "" })
+            unread()
         } else {
             words.name_and_hint(&place, name, &field.attrs)?
         };

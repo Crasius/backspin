@@ -84,6 +84,14 @@ pub(crate) struct Face<'a> {
     pub picture: Option<(&'a str, &'a Picture)>,
 }
 
+impl Face<'_> {
+    /// Whether an add-on does something with the clip that has steps. A card shows one job: what
+    /// the app itself says of the clip's place stands aside meanwhile.
+    pub fn has_job(&self) -> bool {
+        self.badges.iter().any(|badge| badge.step.is_some())
+    }
+}
+
 impl Cards {
     fn read(&mut self, model: &Model) {
         if self.version == Some(model.version()) {

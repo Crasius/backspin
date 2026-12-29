@@ -116,11 +116,11 @@ fn field(name: &str) -> Role {
 fn kept(harness: &Harness<'_, Bench>) -> Vec<(String, String)> {
     let mut said = harness.state().host.said.borrow_mut();
     let secrets = said.iter().filter_map(|message| match message {
-        ToHost::SetSecret { name, value, .. } => Some((name.clone(), value.clone())),
+        ToHost::SetSecrets { values, .. } => Some(values.clone()),
         _ => None,
     });
-    let secrets = secrets.collect();
-    said.retain(|message| !matches!(message, ToHost::SetSecret { .. }));
+    let secrets = secrets.flatten().collect();
+    said.retain(|message| !matches!(message, ToHost::SetSecrets { .. }));
     secrets
 }
 

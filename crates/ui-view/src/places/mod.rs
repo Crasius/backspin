@@ -543,10 +543,9 @@ impl Places {
         self.open.borrow().get(&key).is_some_and(|open| open.revision > 0)
     }
 
-    /// Has the host keep a secret the user typed for `addon`.
-    pub fn keep_secret(&self, addon: &str, name: &str, value: String) {
-        let (addon, name) = (addon.to_owned(), name.to_owned());
-        self.link.send(ToHost::SetSecret { addon, name, value });
+    /// Has the host keep the secrets the user typed for `addon`, by their names.
+    pub fn keep_secrets(&self, addon: &str, values: Vec<(String, String)>) {
+        self.link.send(ToHost::SetSecrets { addon: addon.to_owned(), values });
     }
 
     /// Says where on the screen the last [`Self::run`] or [`Self::act`] was picked, and what gets

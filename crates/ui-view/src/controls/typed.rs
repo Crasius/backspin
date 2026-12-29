@@ -73,9 +73,7 @@ pub(crate) fn keep(d: &Drawer<'_, '_>, ctx: &Context, secrets: &[String]) {
     if all.iter().any(|text| text.is_empty() || text.contains(['\n', '\r'])) {
         return;
     }
-    for (secret, text) in secrets.iter().zip(all) {
-        d.painter.places.keep_secret(&d.added.addon, secret, text);
-    }
+    d.painter.places.keep_secrets(&d.added.addon, secrets.iter().cloned().zip(all).collect());
 }
 
 /// What the signs of the number `node` are called.

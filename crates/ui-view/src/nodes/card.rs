@@ -58,8 +58,7 @@ pub(crate) fn draw(d: &mut Drawer<'_, '_>, ui: &mut Ui, rows: &mut Rows, node: &
         Kind::Meter { text, detail, part } => meter(d, ui, (text, detail), *part),
         Kind::Level(part) => level(d, ui, node, *part),
         Kind::Progress(part) => {
-            let hint = &node.look.hint;
-            bar(ui, *part, if hint.is_empty() { t!("progress") } else { hint });
+            bar(ui, *part, said(node).unwrap_or(t!("progress")));
         }
         Kind::Divider => {
             rows.part(ui, node.look.height.unwrap_or(0.0));
@@ -84,7 +83,8 @@ pub(crate) fn message_high(ui: &Ui, node: &Node, text: &str, width: f32) -> f32 
 pub(crate) fn message(d: &mut Drawer<'_, '_>, ui: &mut Ui, node: &Node, text: &str) {
     let fix = fix(node);
     let button = fix.map(|(_, label, name)| (label, name));
-    let is_enabled = node.look.disabled_because.is_none();
+    let can = |own: &Node| own.look.disabled_because.is_none();
+    let is_enabled = can(node) && fix.is_none_or(|(button, ..)| can(button));
     let tone = look::chip_tone(node.look.tone);
     let show = |ui: &mut Ui| panel::message_named(ui, text, tone, button);
     let is_clicked = ui.add_enabled_ui(is_enabled, show).inner;
@@ -135,6 +135,12 @@ fn meter(d: &Drawer<'_, '_>, ui: &mut Ui, (words, end): (&str, &str), part: f32)
     bar(ui, Some(part), &name);
 }
 
+/// What a bar is called: its name, or what the pointer reads there.
+pub(crate) fn said(node: &Node) -> Option<&str> {
+    let names = [&node.look.name, &node.look.hint];
+    names.into_iter().map(String::as_str).find(|name| !name.is_empty())
+}
+
 /// A bar on the columns of the rows above it.
 fn bar(ui: &mut Ui, part: Option<f32>, name: &str) {
     // As high as the bar and the room under it, not as a row of controls.
@@ -148,7 +154,7 @@ fn bar(ui: &mut Ui, part: Option<f32>, name: &str) {
 fn level(d: &Drawer<'_, '_>, ui: &mut Ui, node: &Node, part: f32) {
     let size = vec2(ui.available_width(), BAR_ROW);
     let (slot, _) = ui.allocate_exact_size(size, Sense::hover());
-    words::name(ui, slot, Role::ProgressIndicator, &node.look.hint);
+    words::name(ui, slot, Role::ProgressIndicator, said(node).unwrap_or_default());
     let track = Rect::from_min_size(
         slot.min + vec2(tokens::SPACE_L, 0.0),
         vec2((slot.width() - 2.0 * tokens::SPACE_L).max(0.0), BAR),

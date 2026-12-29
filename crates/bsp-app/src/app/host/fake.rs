@@ -22,8 +22,8 @@ use backspin_contract::view::{Icon, Node};
 use backspin_contract::{Blob, decode, encode};
 use ui_view::Link;
 
-use super::line::{Line, State, needs_host};
-use super::{HostParts, kept};
+use super::HostParts;
+use super::line::{Line, State, kept, needs_host};
 
 /// The host a test plays; clones are the same one.
 #[derive(Clone, Default)]

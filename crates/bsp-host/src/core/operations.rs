@@ -55,6 +55,7 @@ pub(super) enum Doing {
     Order(String),
 }
 
+#[expect(clippy::multiple_inherent_impl, reason = "the core's part for operations")]
 impl Core {
     pub(super) fn said(&mut self, id: &str, run: u64, by: Option<Click>, said: Vec<FromAddon>) {
         let Some(up) = self.current(id, run).and_then(|own| own.up.as_ref()) else { return };

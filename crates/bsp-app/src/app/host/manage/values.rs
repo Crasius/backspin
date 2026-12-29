@@ -20,7 +20,7 @@ use ui_widgets::controls::keys::{self, Capture};
 use ui_widgets::layout::page as frame;
 use ui_widgets::layout::panel::{self, Rows, card};
 
-use super::key_text;
+use crate::app::host::keys::text;
 
 /// What the user changed.
 #[derive(Clone, Debug, PartialEq)]
@@ -126,11 +126,11 @@ fn control(
             None
         }
         SettingKind::Key => {
-            let bound = key_text::hotkey(said);
+            let bound = text::hotkey(said);
             match keys::key_capture(ui, bound, label).1 {
                 Capture::Unchanged => None,
                 Capture::Changed(key) => {
-                    let key = key.and_then(key_text::written).unwrap_or_default();
+                    let key = key.and_then(text::written).unwrap_or_default();
                     Some(SettingValue::Text(key))
                 }
             }

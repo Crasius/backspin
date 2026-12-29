@@ -140,7 +140,7 @@ fn recording_rows_change_and_save_their_settings() {
     assert!(shows(&harness, "The last 5 minutes."), "Save clip's hint follows Keep the last");
 }
 
-/// Runs frames until the replay buffer's drive check answered on its worker (`crate::drive`,
+/// Runs frames until the replay buffer's drive check answered on its worker (`crate::disk::drive`,
 /// `State::drive_on_worker`): the first frame after the worker's end takes the answer.
 fn drive_checked(harness: &mut Harness<'_, State>) {
     writes_end(harness);

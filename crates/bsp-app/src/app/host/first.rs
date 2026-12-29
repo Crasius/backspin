@@ -35,7 +35,7 @@ use ui_widgets::controls::buttons::Button;
 use ui_widgets::layout::panel;
 use ui_widgets::{focus, glyph};
 
-use super::list::Shelf;
+use super::manage::list::Shelf;
 use super::parts::AppParts;
 use crate::app::{App, frame};
 

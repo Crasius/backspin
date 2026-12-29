@@ -1,5 +1,7 @@
 //! What add-ons add to a game's page in the settings: a tab of its own beside the game's
-//! ([`ui_settings::GamePart`]), drawn here with the add-on's view about that game.
+//! ([`ui_settings::GamePart`]), drawn here with the add-on's view about that game. [`brought`]: the games they bring.
+
+pub mod brought;
 
 use std::rc::Rc;
 

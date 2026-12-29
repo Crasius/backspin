@@ -76,6 +76,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `app::open(target: Target)` | Opens anything the app or Windows can open. |
 | `app::open_page(id: &str)` | Opens a page of this add-on. |
 | `app::open_clip(clip: ClipId)` | Opens a clip in the player. |
+| `app::open_details(clip: ClipId)` | Opens the panel with a clip's details beside the wall. |
 | `app::open_clip_at(clip: ClipId, at: Span)` | Opens a clip in the player at a time. |
 | `app::open_wall(title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>)` | Shows these clips on the wall under a title. |
 | `app::open_url(url: impl Into<String>)` | Opens an address in the browser. |
@@ -175,10 +176,14 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `.icon(icon: Icon)` | One of the app's icons. |
+| `.for_many(words: impl Fn(u32) -> String)` | Its words on a selection of several, from their number: `.for_many(\|count\| t!("tag_many", count))`. |
+| `.on_selection(label: &str, hint: &str, name: impl Fn(u32) -> String)` | A button too in the bar that shows while clips are selected, with the icon of `More::icon`. |
+| `.changes_clip()` | It changes the clips, so it rests while another change of them is being saved. |
+| `.one_clip()` | Entries about one clip alone: in the menu of a selection they are asked for with the clip the menu was opened on. |
 | `.game(game: &str)` | Only for this game: its clips, its page in the settings. |
 | `.key(key: &str)` | Its key, `Ctrl+Shift+M`. |
 | `.action(name: &str)` | What it does, by a name that stays. |
-| `.group(topic: Topic)` | What an entry of a menu belongs to, so it stands with what is alike, of the app and of other add-ons: `.group(Topic::Share)`. |
+| `.group(topic: Topic)` | What an entry of a menu belongs to, so it stands with what is alike, of the app and of other add-ons: `.group(Topic::Share)`; `Topic` says where. |
 | `.submenu(name: &str)` | The submenu it stands in; entries of several add-ons can share one. |
 | `.order(order: i32)` | Before others when lower; zero says nothing. |
 | `.stands(across: f32, down: f32)` | Where a layer smaller than the picture stands until the user moves it: across and down, from 0 (left, top) to 1 (right, bottom). |
@@ -435,18 +440,23 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 ## A badge: `badge(icon)`
 
-`Badge`: A small mark on a card.
+`Badge`: A small mark on a card, in white on a dark ground. An icon alone in `Tone::Accent` stands on that colour; in another tone it has the tone's colour itself.
 
 | | |
 |---|---|
 | `icon: Option<Icon>` |  |
 | `text: String` |  |
+| `long_text: String` | Words for an icon alone where there is more room than on a card: beside the player. |
 | `tone: Tone` |  |
 | `hint: String` |  |
-| `progress: Option<f32>` | How far something is, 0 to 1. |
+| `progress: Option<f32>` | How far something is, 0 to 1: a ring around an icon alone, with words a bar along the picture's foot. |
+| `step: Option<[u8 ; 2]>` | For a job in steps, which one `progress` is of, and of how many: `[2, 3]`. |
 | `.hint(hint: impl Into<String>)` | The words of its tooltip. |
 | `.text(text: impl Into<String>)` |  |
+| `.long_text(text: impl Into<String>)` | Words for an icon alone where there is more room than on a card: beside the player. |
 | `.tone(tone: Tone)` |  |
+| `.progress(part: f32)` | How far it is, 0 to 1. |
+| `.step(at: u8, of: u8)` | The step of a job that `Self::progress` is of, and how many it has. |
 
 ## Over a group on the wall
 
@@ -493,6 +503,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
+| `.variants(entries: impl IntoIterator<Item = Entry>)` | The other ways to do what the entry does by itself, beside it: the one it runs as is `Entry::checked`. |
+| `.detail(detail: impl Into<String>)` | A quiet word at its end: what it comes to, `1080p60 · 12 MB`. |
+| `.note(note: impl Into<String>)` | A quiet line below the entries beside it. |
 | `.icon(icon: Icon)` | One of the app's icons. |
 | `.checked(is_checked: bool)` | With a check mark. |
 | `.danger()` | Drawn as something that cannot be taken back. |

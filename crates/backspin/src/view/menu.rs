@@ -34,6 +34,28 @@ pub fn separator() -> Entry {
 }
 
 impl Entry {
+    /// The other ways to do what the entry does by itself, beside it: the one it runs as is
+    /// [`Entry::checked`]. `entry("Share link", Self::share.with(best)).variants(all)`.
+    #[must_use]
+    pub fn variants(mut self, entries: impl IntoIterator<Item = Entry>) -> Self {
+        self.entries = entries.into_iter().collect();
+        self
+    }
+
+    /// A quiet word at its end: what it comes to, `1080p60 · 12 MB`.
+    #[must_use]
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.own.detail = detail.into();
+        self
+    }
+
+    /// A quiet line below the entries beside it.
+    #[must_use]
+    pub fn note(mut self, note: impl Into<String>) -> Self {
+        self.own.note = note.into();
+        self
+    }
+
     /// One of the app's icons.
     #[must_use]
     pub fn icon(mut self, icon: Icon) -> Self {

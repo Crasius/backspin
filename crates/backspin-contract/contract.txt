@@ -327,6 +327,7 @@ Target
   | Page (String)
   | Settings (String)
   | Clip clip: ClipId at?: Option<Span>
+  | Details (ClipId)
   | Wall (Shows)
   | Url (String)
   | Folder (ClipId)
@@ -535,6 +536,7 @@ Contribution
   title?: String
   icon?: Option<Icon>
   game?: Option<String>
+  title_of_many?: String
   group?: Option<Topic>
   submenu?: Option<String>
   action?: Option<String>
@@ -545,8 +547,15 @@ Contribution
   needs_input?: bool
   needs_filter?: bool
   one_clip?: bool
+  changes_clip?: bool
+  on_selection?: Option<SelectionButton>
   does?: Does
   stands?: Option<[f32;2]>
+SelectionButton
+  label?: String
+  hint?: String
+  name_of_one?: String
+  name_of_many?: String
 Subject
   | None
   | Whether
@@ -611,9 +620,11 @@ Card
 Badge
   icon?: Option<Icon>
   text?: String
+  long_text?: String
   tone?: Tone
   hint?: String
   progress?: Option<f32>
+  step?: Option<[u8;2]>
 
 == storage, generation 1 of its own
 Storage
@@ -850,12 +861,14 @@ Spot
   | On (and whatever is newer)
 MenuEntry
   label?: String
+  detail?: String
   icon?: Option<Icon>
   disabled_because?: Option<String>
   is_checked?: bool
   is_danger?: bool
   key?: String
   entries?: Vec<MenuEntry>
+  note?: String
   action?: Option<u32>
 On
   | Click

@@ -17,6 +17,8 @@ use bsp_model::units::FrameRate;
 use egui::{Rect, Vec2};
 use ui_overlay::rules::{self, Extent};
 
+pub use ui_overlay::rules::part_rect;
+
 /// The height of the picture a layer is painted for, in its points.
 const HIGH: f32 = 1080.0;
 /// The frames of a stretch: half a second at the most frames.

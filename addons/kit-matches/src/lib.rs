@@ -36,8 +36,8 @@ mod wall;
 use backspin::prelude::*;
 
 pub use known::{
-    Detail, InMatch, Kda, Kill, Match, MatchEnded, MatchStarted, Outcome, Part, Player, Stat, Team,
-    Thing,
+    Detail, InMatch, Kda, Kill, Match, MatchEnded, MatchStarted, Outcome, Part, Player, Standing,
+    Stat, Team, Thing,
 };
 pub use matches::Matches;
 

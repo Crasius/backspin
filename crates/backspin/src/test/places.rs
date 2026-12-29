@@ -90,6 +90,12 @@ impl<T: Addon> TestApp<T> {
         self.place(&Place::PlayerPanel, Subject::Clip(clip))
     }
 
+    /// Opens a clip in the player and looks at the part of its details beside it.
+    pub fn player_details(&mut self, clip: ClipId) -> Shown<'_, T> {
+        let clip = Box::new(self.clip_now(clip));
+        self.place(&Place::PlayerDetails, Subject::Clip(clip))
+    }
+
     /// Looks at what stands in the details of a clip beside the wall.
     pub fn clip_details(&mut self, clip: ClipId) -> Shown<'_, T> {
         let clip = Box::new(self.clip_now(clip));

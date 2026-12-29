@@ -493,6 +493,7 @@ Matter
   | Background
   | Browser
   | GraphicsCard
+  | Newer (and whatever is newer)
 Rule
   about: Matter
   rule: String
@@ -538,6 +539,7 @@ Place
   | Details
   | GroupMenu
   | PlayerPanel
+  | PlayerDetails
   | Moments
   | Lane
   | Overlay
@@ -859,6 +861,8 @@ Look
   disabled_because?: Option<String>
   hint?: String
   name?: String
+  key?: String
+  key_does?: String
   drags?: Option<String>
   takes?: Option<Takes>
   shows?: Option<Shows>

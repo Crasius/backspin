@@ -5,8 +5,8 @@
 //! What add-ons add over the wall stands at the row's right end (`crate::ui::added::tools`).
 //!
 //! The row stands only while a filter is on or an add-on adds something, and wraps where the wall
-//! is narrow; the wall takes what it leaves. While the first scan runs the game's name is not known yet, so its chip is a
-//! placeholder, not the game's id.
+//! is narrow; the wall takes what it leaves. While the first scan runs the game's name is not known
+//! yet, so its chip is a placeholder, not the game's id.
 
 use bsp_i18n::t;
 use egui::accesskit::Role;

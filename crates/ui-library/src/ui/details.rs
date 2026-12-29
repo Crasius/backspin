@@ -1,11 +1,12 @@
 //! The details panel: 360 wide at the wall's right, the wall reflowing beside it. "Clip details"
 //! with the clip's favourite star (the toggle every favourite shows, `buttons::favourite`) and the
-//! close button, the clip's picture, its Name (Rename and F2 focus it), what add-ons
-//! have to sort it by (`Topic::Organise` in `Place::Details`: its tags), Game, Recorded, Length and
-//! Size, what else add-ons say of it, each part under its title, and at the bottom Previous clip
-//! and Next clip. Every change saves at once through the page's writes; the name when the field is
-//! left or Enter is pressed. Whether the panel is open outlives a restart (the app keeps it). While it is open and no text field has the keyboard, Up
-//! and Down step to the previous and next clip, and a click on a tile shows that clip here.
+//! close button, the clip's picture, its Name (Rename and F2 focus it), what add-ons have to sort it
+//! by (`Topic::Organise` in `Place::Details`: its tags), Game, Recorded, Length and Size, what else
+//! add-ons say of it, each part under its title, and at the bottom Previous clip and Next clip.
+//! Every change saves at once through the page's writes; the name when the field is left or Enter is
+//! pressed. Whether the panel is open outlives a restart (the app keeps it). While it is open and no
+//! text field has the keyboard, Up and Down step to the previous and next clip, and a click on a
+//! tile shows that clip here.
 
 use std::rc::Rc;
 

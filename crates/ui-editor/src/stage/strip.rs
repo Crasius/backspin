@@ -121,8 +121,8 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
     };
     let x = filmstrip::x_at(rect, at);
     let id = Id::unique("stage strip popup");
-    // The moment's group names every moment at its time ("Kill, round won"), and shows what add-ons
-    // say about each.
+    // On a picture the moment's group names every moment at its time ("Kill, round won"), and both
+    // show what add-ons say about each.
     let group = near.and_then(|index| {
         let group = session.groups.get(moments::group_of(&session.groups, index)?)?;
         Some((group.words.as_str(), session.moments.get(group.moments.clone())?))
@@ -133,7 +133,8 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
     let painter = stage.painter.as_mut();
     match look {
         Look::Panel => {
-            let words = (time_text, group.map_or("", |(words, _)| words));
+            let moment = near.and_then(|index| session.moments.get(index));
+            let words = (time_text, moment.map_or("", |moment| moment.label.as_str()));
             let top = if stage.mode == Mode::Viewer {
                 rect.top() - tokens::ROW_CONTROL - tokens::SPACE_XS
             } else {

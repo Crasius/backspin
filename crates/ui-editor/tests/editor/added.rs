@@ -10,7 +10,7 @@ use backspin_contract::drawing::{Anchor, Color, Drawing, Shape, Stroke};
 use backspin_contract::link::{About, AddonState, FromHost, ToHost};
 use backspin_contract::package::{Package, Setting, SettingChoice, SettingKind, SettingValue};
 use backspin_contract::place::{Content, Contribution, Mark, Place};
-use backspin_contract::view::{Icon, Kind, Look, Node, TextStyle, Tone};
+use backspin_contract::view::{Icon, Kind, Look, Node, On, Reaction, TextStyle, Tone};
 use backspin_contract::{Blob, decode, encode};
 use bsp_model::clip::Sidecar;
 use bsp_model::clip::layers::{Layers, Own};
@@ -641,4 +641,87 @@ fn a_dragged_layer_lands_on_the_edge_of_another() {
     let to = vec2(beside.left() + 5.0 - own.left(), 40.0);
     crate::input::drag(&mut rig, own.center(), own.center() + to);
     assert!((rect(&rig, "Score.").left() - beside.left()).abs() < 1.0, "aligned on the left");
+}
+
+/// A part of the clip's details: a heading, a field that opens its list, and a tool for the head.
+fn tags(is_alone: bool) -> Vec<(Contribution, Content)> {
+    let click = |mut node: Node, on: On, action: u32| {
+        node.on = vec![Reaction { on, action }];
+        node
+    };
+    let mut opener = click(
+        Node::from(Kind::Opener { label: "Find a tag".into(), key: "#".into() }),
+        On::Click,
+        1,
+    );
+    opener.look.key_does = "Add a tag".into();
+    let undo = Kind::Button {
+        label: String::new(),
+        icon: Some(Icon::ARROW_COUNTER_CLOCKWISE),
+        weight: backspin_contract::view::Weight::Quiet,
+        is_busy: false,
+    };
+    let mut undo = click(Node::from(undo), On::Click, 2);
+    undo.look = Look { hint: "Undo (Ctrl+Z)".into(), key: "Ctrl+Z".into(), ..Look::default() };
+    let finder = Kind::Finder { text: String::new(), placeholder: "Find a tag".into() };
+    let mut root = column(vec![text("Tags", TextStyle::Heading)]);
+    if is_alone {
+        root.children.push(click(Node::from(finder), On::Leave, 3));
+        root.look.is_alone = true;
+    } else {
+        root.children.push(opener);
+    }
+    root.tools = vec![undo];
+    let own = contribution("tags", &Place::PlayerDetails, "Tags");
+    vec![(own, Content::View(root))]
+}
+
+/// The actions the user did since the last call.
+fn acted(host: &Host) -> Vec<u32> {
+    let sent = std::mem::take(&mut host.0.borrow_mut().sent);
+    let actions = sent.into_iter().filter_map(|message| match message {
+        ToHost::Act { action, .. } => Some(action),
+        _ => None,
+    });
+    actions.collect()
+}
+
+#[test]
+fn a_part_of_the_details_stands_above_the_moments_with_its_tool_in_the_head_and_its_keys() {
+    let host = Host::with(tags(false));
+    let (mut rig, _cold) = open("details-part", Mode::Viewer, &host);
+    let top = |rig: &Rig, name: &str| rig.harness.get_by_label(name).rect().top();
+    assert!(top(&rig, "Tags") < top(&rig, "Moments"), "above the moments");
+    let undo = rig.harness.get_by_role_and_label(Role::Button, "Undo (Ctrl+Z)").rect();
+    let star = rig.harness.get_by_role_and_label(Role::Button, "Favourite").rect();
+    assert!(undo.right() < star.left() && (undo.center().y - star.center().y).abs() < 1.0);
+    acted(&host);
+    click(&mut rig, Role::Button, "Undo (Ctrl+Z)");
+    rig.press_with(egui::Modifiers::CTRL, Key::Z);
+    assert_eq!(acted(&host), [2, 2], "a click and its key");
+
+    click(&mut rig, Role::Button, "Full screen");
+    rig.harness.run_steps(2);
+    assert!(rig.shell().editor().is_fullscreen());
+    rig.harness.event(egui::Event::Text("?".into()));
+    rig.harness.run_steps(3);
+    assert!(rig.harness.query_by_label("Add a tag").is_some(), "the sheet of keys lists it");
+    rig.press(Key::Escape);
+    rig.harness.event(egui::Event::Text("#".into()));
+    rig.harness.run_steps(2);
+    assert_eq!(acted(&host), [1], "from full screen too");
+    let undo = rig.harness.query_by_role_and_label(Role::Button, "Undo (Ctrl+Z)");
+    assert!(undo.is_some(), "which it leaves, where its list is");
+}
+
+#[test]
+fn a_part_with_a_list_open_has_the_details_alone_and_escape_closes_it() {
+    let host = Host::with(tags(true));
+    let (mut rig, _cold) = open("details-alone", Mode::Viewer, &host);
+    assert!(rig.harness.query_by_label("Moments").is_none(), "nothing beside it");
+    assert!(rig.harness.query_by_label("Tags").is_some());
+    acted(&host);
+    rig.press(Key::Escape);
+    assert_eq!(acted(&host), [3], "the add-on hears that the user is done");
+    assert!(rig.shell().actions.is_empty(), "and the clip stays open");
 }

@@ -338,7 +338,7 @@ pub(crate) struct Page<'p> {
 impl Page<'_> {
     /// The derived view again after the user changed the filter in this frame.
     fn derive(&mut self) {
-        let hold = self.state.grid.hold(self.hand);
+        let hold = self.state.grid.hold(self.hand, self.derived.has_groups());
         self.derived.update(self.model, self.filter, (self.today, self.offset_minutes), hold);
     }
 

@@ -1,7 +1,8 @@
 //! What stands at the right end of the row over the wall: how the picked game's clips are grouped,
 //! by one of its add-ons or by day, and the buttons add-ons put there (`Place::WallTool`), which
 //! run with the clips the wall shows and the filter it shows them by. The search is no part of
-//! that: it is a moment's typing. The row takes no room where there is neither.
+//! that: it is a moment's typing. The row takes no room where there is neither. A tool that needs
+//! the filter stands in the filter's popover instead ([`on_filter`]).
 
 use std::rc::Rc;
 
@@ -46,8 +47,23 @@ pub(in crate::ui) fn of(page: &Page<'_>) -> Option<Tools> {
     if page.derived.order().is_empty() {
         buttons.clear();
     }
-    buttons.retain(|added| !added.contribution.needs_filter || page.filter.is_scoped());
+    buttons.retain(|added| !added.contribution.needs_filter);
     (grouping.is_some() || !buttons.is_empty()).then_some(Tools { grouping, buttons })
+}
+
+/// What add-ons do with the filter alone.
+pub(in crate::ui) fn on_filter(page: &Page<'_>) -> Vec<Rc<Added>> {
+    let game = page.filter.game.as_ref().map(bsp_model::game::GameId::as_str);
+    let mut own = page.places.map(|places| places.at(&Place::WallTool, game)).unwrap_or_default();
+    own.retain(|added| added.contribution.needs_filter);
+    own
+}
+
+/// Runs a wall tool with the clips the wall shows and its filter.
+pub(in crate::ui) fn run(page: &Page<'_>, added: &Added) {
+    let Some(places) = page.places else { return };
+    let clips = page.order().iter().map(|clip| Id(clip.as_u128())).collect();
+    places.run(added, About::Wall { clips, filter: wall_filter(page) });
 }
 
 impl Tools {
@@ -84,6 +100,7 @@ fn wall_filter(page: &Page<'_>) -> WallFilter {
     WallFilter {
         game: filter.game.as_ref().map(|game| game.as_str().to_owned()),
         moment: sub.moment.as_ref().map(|moment| at_least(page, moment)),
+        tag: filter.tag.clone(),
         origin: sub.saved_as.map(|kind| match kind {
             ClipKind::Manual => Origin::Hotkey,
             ClipKind::Auto => Origin::Auto,
@@ -97,7 +114,6 @@ fn wall_filter(page: &Page<'_>) -> WallFilter {
             Where::OnlyCopy => Kept { is_here: false, has_copy: true },
         }),
         session: session.collect(),
-        ..WallFilter::default()
     }
 }
 
@@ -124,7 +140,6 @@ fn button(added: &Added) -> Button<'_> {
 
 /// Draws `tools` at the right end of `row`, and does what the user picks.
 pub(in crate::ui) fn show(ui: &mut Ui, row: Rect, page: &mut Page<'_>, tools: &Tools) {
-    let Some(places) = page.places else { return };
     let mut chosen = None;
     ui_widgets::within(ui, row, |ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -141,9 +156,7 @@ pub(in crate::ui) fn show(ui: &mut Ui, row: Rect, page: &mut Page<'_>, tools: &T
             }
             for added in tools.buttons.iter().rev() {
                 if button(added).show(ui).clicked() {
-                    let shown = page.order();
-                    let clips = shown.iter().map(|clip| Id(clip.as_u128())).collect();
-                    places.run(added, About::Wall { clips, filter: wall_filter(page) });
+                    run(page, added);
                 }
             }
         });

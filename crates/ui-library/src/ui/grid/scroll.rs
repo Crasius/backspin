@@ -8,10 +8,11 @@
 //! place on screen when the library or the width changes, and new clips that would stand before the
 //! last tile in view wait outside the order ([`super::GridState::hold`], the derived view's
 //! Arrivals), so no tile in view moves for them, whatever their count. At the top the wall stays at
-//! the top, so a new clip shows, except while the user's hand is on a clip
-//! ([`super::GridState::hand`]): then nothing moves at all. When groups change, the tile that keeps
-//! its place is the one under the pointer, else the one with the keyboard, else the first. A new
-//! filter or search starts at the top.
+//! the top, so a new clip shows. A new filter or search starts at the top.
+//!
+//! On a wall with groups nothing moves at all while the user's hand is on a clip
+//! ([`super::GridState::hand`]), and when groups change, the tile that keeps its place is the one
+//! under the pointer, else the one with the keyboard, else the first.
 
 use bsp_model::ids::ClipId;
 use bsp_model::settings::TileSize;

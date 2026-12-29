@@ -46,7 +46,8 @@ const SDK: &str = r#"{ git = "https://github.com/Crasius/backspin" }"#;
 pub(crate) fn create(words: &[String]) -> Result {
     let (name, kind) = match words {
         [name] => (name, ask()?),
-        [name, kind] => (name, named(kind)?),
+        // `--theme` is as good as `theme`.
+        [name, kind] => (name, named(kind.trim_start_matches("--"))?),
         _ => return Err("`backspin new <name>`: small letters, with `-` between words".to_owned()),
     };
     if !is_id(name) {

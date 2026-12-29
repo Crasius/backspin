@@ -151,7 +151,11 @@ pub(crate) fn clips(now: Time) -> Vec<Clip> {
         favourite: own.is_favourite,
         origin: if own.title.is_empty() { Origin::Auto } else { Origin::Hotkey },
         tags: own.tags.iter().map(|&tag| tag.to_owned()).collect(),
-        session: own.session.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect(),
+        session: own
+            .session
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect(),
         moments: own.moments.iter().map(|&(kind, at)| moment(kind, at)).collect(),
         ..clip(own.game)
     });

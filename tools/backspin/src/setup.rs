@@ -12,22 +12,6 @@ use bsp_wasm::{Code, Engine, Instance, Limits};
 
 use crate::Result;
 
-/// A PC with nothing on it.
-#[expect(clippy::needless_pass_by_value, reason = "it answers as a host does")]
-fn empty(question: Question) -> Answer {
-    match question {
-        Question::Now => Answer::Now(Time(0)),
-        Question::Offset(_) => Answer::Offset(0),
-        Question::Clip(_) => Answer::Clip(None),
-        Question::Clips(_) => Answer::Clips(Vec::new()),
-        Question::Settings { .. } => Answer::Settings(None),
-        Question::Saved(_) => Answer::Saved(None),
-        Question::HasSecret(_) => Answer::HasSecret(false),
-        Question::Running => Answer::Running(None),
-        Question::Words => Answer::Words(None),
-    }
-}
-
 /// A PC in use: another day, another time zone, a game that runs, a clip, every secret set.
 fn in_use(question: Question) -> Answer {
     let clip = |id| Clip { id, game: "cs2".to_owned(), title: "Ace".to_owned(), ..Clip::default() };
@@ -38,13 +22,13 @@ fn in_use(question: Question) -> Answer {
         Question::Clips(_) => Answer::Clips(vec![clip(ClipId(1))]),
         Question::HasSecret(_) => Answer::HasSecret(true),
         Question::Running => Answer::Running(Some("cs2".to_owned())),
-        other @ (Question::Settings { .. } | Question::Saved(_) | Question::Words) => empty(other),
+        other => other.unanswered(),
     }
 }
 
 /// What the module `code` adds.
 pub(crate) fn setup_of(engine: &Engine, code: &Code) -> Result<Setup> {
-    let setup = said(engine, code, empty)?;
+    let setup = said(engine, code, |question| question.unanswered())?;
     let elsewhere = said(engine, code, in_use)?;
     if setup != elsewhere {
         return Err(format!(

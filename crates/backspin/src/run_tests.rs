@@ -50,7 +50,7 @@ impl Counter {
 const VIEW: ViewId = ViewId(1);
 
 fn begin() {
-    program::begin::<Counter>("counter", std::rc::Rc::new(|question| run::nothing(&question)));
+    program::begin::<Counter>("counter", std::rc::Rc::new(|question| question.unanswered()));
 }
 
 fn show(view: ViewId) -> Vec<FromAddon> {
@@ -158,7 +158,7 @@ fn a_list_asks_for_the_rows_in_view() {
             app.page("count", "Count", |_| list(3000, 20.0, |at| text(at.to_string())));
         }
     }
-    program::begin::<Rows>("rows", std::rc::Rc::new(|question| run::nothing(&question)));
+    program::begin::<Rows>("rows", std::rc::Rc::new(|question| question.unanswered()));
     let first = shown(&show(VIEW));
     assert_eq!((first[0].1[0].as_str(), first[0].1.len()), ("0", 40));
     let value = Value::Range(2990, 40);

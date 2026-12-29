@@ -57,9 +57,11 @@ fn main() -> ExitCode {
 
 fn run(args: &[String]) -> Result {
     let (command, rest) = args.split_first().map_or(("help", args), |(own, rest)| (own, rest));
+    if command == "new" {
+        return create::create(rest);
+    }
     let asked = Asked::read(rest)?;
     match command {
-        "new" => create::create(&asked.names),
         "dev" => dev::dev(&asked.names),
         "test" => build::test(&project::find(&asked.names, asked.all)?),
         "pack" => pack::pack(&project::find(&asked.names, asked.all)?, asked.to.as_deref()),

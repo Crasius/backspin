@@ -111,7 +111,7 @@ impl Library {
         if let Some(lacks) = question.needs().filter(|own| !self.may.borrow().contains(own)) {
             let asks = format!("needs `app.may(Permission::{lacks:?}, \"..\")` in `setup`");
             run::warn_once(&backspin_contract::name_of(&question), &asks);
-            return run::nothing(&question);
+            return question.unanswered();
         }
         match question {
             Question::Now => Answer::Now(self.world.now.get()),

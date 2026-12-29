@@ -137,12 +137,15 @@ fn name_of(app: &App, id: &str) -> String {
     addon.map_or_else(|| id.to_owned(), |addon| addon.package.name.clone())
 }
 
-/// Whether an add-on brings a place for clips, which is what it asks about then.
-fn is_storage(app: &App, id: &str) -> bool {
+/// Whether an add-on that asks without a clip only asks about the place it brings for them. One
+/// that may hear clips or see keys never does, whatever else it is: the user must know that.
+fn is_only_storage(app: &App, id: &str) -> bool {
     let addons = app.host.places.addons();
     let own = addons.iter().find(|addon| addon.package.id == id);
     own.is_some_and(|own| {
-        own.package.setup.contributions.iter().any(|piece| matches!(piece.place, Place::Storage))
+        let setup = &own.package.setup;
+        setup.contributions.iter().any(|piece| piece.place == Place::Storage)
+            && !setup.permissions.iter().any(|wish| wish.permission.tells_of_user())
     })
 }
 
@@ -328,7 +331,7 @@ pub fn show(app: &mut App, ctx: &Context) {
             let name = name_of(app, &question.addon);
             let size = ByteSize::from_bytes(*bytes).to_string();
             let what = match clip.as_deref() {
-                _ if clips.is_empty() && is_storage(app, &question.addon) => {
+                _ if clips.is_empty() && is_only_storage(app, &question.addon) => {
                     // Before the first clip is picked.
                     t!("ask.send.as_set_up").to_owned()
                 }

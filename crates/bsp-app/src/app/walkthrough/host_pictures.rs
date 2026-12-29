@@ -141,7 +141,7 @@ fn the_prototype_in_german() {
         shoot(&mut stage, &format!("german-{game}"));
         stage.harness.get_by_role_and_label(Role::Tab, page).click();
         stage.until_drawn("the matches", |stage| {
-            stage.harness.query_by_label_contains(" gewonnen").is_some()
+            stage.harness.query_all_by_label_contains(" % gewonnen").next().is_some()
         });
         stage.settle();
         shoot(&mut stage, &format!("german-{game}-page"));

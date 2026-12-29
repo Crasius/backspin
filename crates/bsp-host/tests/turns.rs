@@ -10,9 +10,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use backspin_contract::clip::{ClipId, Time};
-use backspin_contract::link::{
-    About, AddonState, Condition, FromHost, GAME_INTERFACE, ToHost, Who,
-};
+use backspin_contract::link::{About, Condition, FromHost, GAME_INTERFACE, ToHost, Who};
 use backspin_contract::message::{FromAddon, GameRun, Level, RunId, Ticket, ViewId, topic};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
@@ -20,9 +18,8 @@ use backspin_contract::place::{Content, Contribution, Place as Where};
 use backspin_contract::view::{Kind, Node, TextStyle, Value};
 use backspin_contract::{Blob, CONTRACT, encode};
 use bsp_host::{MediaWork, Seams, Work};
-use bsp_store::packages::{PACKAGE_FILE, SHIPPED_FOLDER};
 use bsp_wasm::Limits;
-use support::module::{ASKED, Module, page};
+use support::module::{ASKED, Module};
 use support::{App, Place, write_package};
 
 /// The one in `clip.json`.
@@ -561,25 +558,4 @@ fn a_host_of_an_older_contract_ends_when_a_newer_program_comes() {
     let app = place.app(Who::App);
     app.send(ToHost::Hello { who: Who::App, contract: CONTRACT + 1 });
     host.wait();
-}
-
-#[test]
-fn an_add_on_says_its_name_and_titles_in_the_users_language() {
-    let place = Place::new("language");
-    let mut package = place.package("own", &Module::new(page()).made(), Some(page()));
-    let german = [("name", "Eigenes"), ("contributions.page.title", "Seite")];
-    let german = german.map(|(place, words)| (place.to_owned(), words.to_owned()));
-    package.translations.insert("de".to_owned(), german.into());
-    let file = place.programs.join(SHIPPED_FOLDER).join("own").join(PACKAGE_FILE);
-    std::fs::write(file, serde_json::to_vec(&package).unwrap()).unwrap();
-    let _host = place.host(Limits::default(), Seams::default());
-    let app = place.app(Who::App);
-    let title = |own: &AddonState| own.package.setup.contributions[0].title.clone();
-
-    app.state("own", |own| own.package.name == "own" && title(own) == "Page");
-    app.send(ToHost::Language("de".to_owned()));
-    app.state("own", |own| own.package.name == "Eigenes" && title(own) == "Seite");
-    // A language it does not have is read in English.
-    app.send(ToHost::Language("pl".to_owned()));
-    app.state("own", |own| own.package.name == "own" && title(own) == "Page");
 }

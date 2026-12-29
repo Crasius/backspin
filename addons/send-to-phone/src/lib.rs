@@ -20,7 +20,7 @@ enum Quality {
 impl Addon for SendToPhone {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.clip_menu(t!("addon.name"), Self::open).icon(Icon::BROADCAST).needs_video();
+        app.clip_menu(t!("addon.name"), Self::open).group(Topic::Share).needs_video();
         app.may(Permission::HomeNetwork, t!("may.home_network"));
     }
 }

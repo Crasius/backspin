@@ -104,6 +104,14 @@ app::confirm("Send this clip?", "Everyone in the channel can see it.", "Send").a
 
 A no ends the handler without an error message, because the user knows what they said.
 
+## An entry in the clip's menu
+
+```rust
+app.clip_menu("Send to Discord", Self::send).group(Topic::Share).needs_video();
+```
+
+The group puts it beside the other ways to share a clip. [Which groups there are](places.md#one-clip-or-several).
+
 ## Know something about a clip
 
 ```rust

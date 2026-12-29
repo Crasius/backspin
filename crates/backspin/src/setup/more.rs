@@ -21,7 +21,7 @@ impl<'a> More<'a> {
         Self(&mut new.contribution, &mut new.has_own_id)
     }
 
-    /// One of the app's icons.
+    /// One of the app's icons. The menus of clips and groups show words alone.
     pub fn icon(self, icon: Icon) -> Self {
         self.0.icon = Some(icon);
         self

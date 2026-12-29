@@ -47,7 +47,7 @@ The points of a drawing begin at its top left, and the clips come newest first. 
 
 ## One clip or several
 
-![A clip's menu with an entry of app.clip_menu](pictures/menu.webp)
+![A clip's menu with an entry of app.clip_menu in the group Share](pictures/menu.webp)
 
 | Line | What the user sees | Your method |
 |---|---|---|
@@ -56,7 +56,22 @@ The points of a drawing begin at its top left, and the clips come newest first. 
 | `app.clip_details("Tags", Self::tags)` | A part of a clip's details beside the wall | `fn tags(&self, clip: &Clip) -> View` |
 | `app.group_menu("Make a video", Self::film)` | An entry in the menu of a day or a group | `fn film(&self, clips: Vec<Clip>)` |
 
-`.needs_video()` hides an entry where the video is not on this PC, `.needs_track(Track::Microphone)` where that sound is missing.
+`.needs_video()` keeps an entry from being picked where the video is not on this PC, `.needs_track(Track::Microphone)` where that sound is missing. The menu says why.
+
+Say what an entry belongs to, and it stands with what is alike, Backspin's own and that of other add-ons:
+
+```rust
+app.clip_menu("Send to Discord", Self::send).group(Topic::Share);
+```
+
+| Group | For an entry that | Beside |
+|---|---|---|
+| `Topic::Organise` | sorts the clip | Favourite |
+| `Topic::Make` | makes something new from it | Trim, Export and Re-encode |
+| `Topic::Share` | gives it to somebody or to another device | Copy file |
+| `Topic::About` | shows what the clip belongs to: its match, its run | |
+
+One entry of a group stands in the menu by itself. More of them fold into one line, as `Share` does in the picture; two that sort a clip stay in sight. A key works for an entry that is folded away too. An entry without a group stands below all of them. These menus show words alone, so an entry needs no icon.
 
 ## The player
 

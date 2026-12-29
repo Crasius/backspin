@@ -51,8 +51,8 @@ impl Addon for Organise {
         app.shown_head(Self::head);
         let new = app.command(t!("collection.new"), Self::create.with(None));
         new.id("new-collection").key("Ctrl+N").icon(Icon::PLUS);
-        app.clip_menu(t!("pick.menu"), Self::pick_collections).key("C").icon(Icon::STACK);
-        app.clip_menu(t!("tags.menu"), Self::pick_tags).key("T").icon(Icon::TAG);
+        app.clip_menu(t!("pick.menu"), Self::pick_collections).key("C").group(Topic::Organise);
+        app.clip_menu(t!("tags.menu"), Self::pick_tags).key("T").group(Topic::Organise);
         app.clip_details(t!("tags.title"), Self::tags);
         let save = app.wall_tool(t!("collection.save_filter"), Self::save_filter);
         save.needs_filter().icon(Icon::FUNNEL_SIMPLE);

@@ -95,7 +95,8 @@ pub fn install<G: MatchGame>(app: &mut Setup<G>) {
     app.page(PAGE_ID, G::PAGE.get(), move |_| own().page())
         .icon(Icon::TROPHY)
         .when(move |_| own().has_matches());
-    app.clip_entries(t!("wall.menu"), move |_, clips| own().clip_entries(clips)).game(G::GAME);
+    let entries = app.clip_entries(t!("wall.menu"), move |_, clips| own().clip_entries(clips));
+    entries.game(G::GAME).group(Topic::About);
 
     app.may(Permission::Game, t!("may.game"));
     app.on(move |_: &G, saved: ClipSaved| own().clip_saved(saved));

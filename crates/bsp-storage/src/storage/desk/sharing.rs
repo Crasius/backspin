@@ -3,9 +3,9 @@
 
 use std::sync::{Arc, Mutex};
 
+use backspin_contract::answer;
 use backspin_contract::op::FaultKind;
 use backspin_contract::storage::Quality;
-use backspin_contract::{Blob, encode};
 use bsp_cloud::CloudCopy;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
@@ -56,7 +56,7 @@ impl PlaceDesk {
             let made = maker.make(clip, quality);
             // What a failure left is due now.
             post.own(Mail::LinksChanged);
-            let made = made.map(|published| Blob(encode(&published)));
+            let made = made.map(|published| answer::PUBLISHED.write(&published));
             give(&reply, made.map_err(|why| fault(FaultKind::Failed, why.said())));
         };
         let spawned = std::thread::Builder::new().name("storage-link".to_owned()).spawn(work);
@@ -98,7 +98,7 @@ impl PlaceDesk {
             };
             let all = scan.entries.iter().chain(&scan.remote_only);
             let found: Vec<_> = all.filter_map(own).collect();
-            give(&reply, Ok(Blob(encode(&found))));
+            give(&reply, Ok(answer::CLIPS_OF.write(&found)));
         };
         let spawned = std::thread::Builder::new().name("storage-links".to_owned()).spawn(work);
         if let Err(error) = spawned {

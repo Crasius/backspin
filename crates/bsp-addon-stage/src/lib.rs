@@ -134,7 +134,8 @@ impl Stage {
             answer.unwrap_or_else(|| question.unanswered())
         });
         let condition = Condition::Working;
-        let state = AddonState { package, is_on: true, is_ours: true, condition, ..AddonState::default() };
+        let state =
+            AddonState { package, is_on: true, is_ours: true, condition, ..AddonState::default() };
         let own = Own { state: RefCell::new(state), bare, kept };
         self.0.addons.borrow_mut().push(Rc::new(own));
         self.list();
@@ -286,7 +287,8 @@ impl Stage {
             return;
         }
         let id = addon.clone();
-        let own = Open { addon, contribution: contribution.clone(), about, subject: subject.clone() };
+        let own =
+            Open { addon, contribution: contribution.clone(), about, subject: subject.clone() };
         views.insert(view, own);
         drop(views);
         if let Some(subject) = subject {

@@ -233,8 +233,11 @@ fn a_view_as_deep_as_people_build_them_is_read_and_a_bottomless_one_refused() {
             ..Node::default()
         })
     };
-    let deep = nested(60);
-    assert!(decode::<Node>(&encode(&deep)).unwrap() == deep);
+    let deep = nested(200);
+    // An unoptimized build takes four times the stack of the one that ships.
+    let read = std::thread::Builder::new().stack_size(4 << 20);
+    let read = read.spawn(move || assert_eq!(decode::<Node>(&encode(&deep)).unwrap(), deep));
+    read.unwrap().join().unwrap();
     let error = decode::<Node>(&encode(&nested(400))).unwrap_err();
     assert!(error.to_string().ends_with("too much in itself"), "{error}");
     // Passing over something deep needs no stack at all.

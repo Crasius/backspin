@@ -485,6 +485,7 @@ pub enum Value {
 /// How a node stands in its place, beyond what it is.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "each is one independent word of the SDK")]
 pub struct Look {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gap: Option<Space>,
@@ -589,7 +590,9 @@ impl Node {
 
     fn collect_words<'a>(&'a self, words: &mut Vec<&'a str>) {
         match &self.kind {
-            Kind::Text { text, .. } | Kind::Chip { text, .. } => words.push(text),
+            Kind::Text { text, .. } | Kind::Chip { text, .. } | Kind::Field { text, .. } => {
+                words.push(text);
+            }
             Kind::Section { title } => words.push(title),
             Kind::Setting { label }
             | Kind::Button { label, .. }
@@ -606,7 +609,6 @@ impl Node {
             Kind::Picker { rows, .. } => words.extend(rows.iter().map(|row| row.label.as_str())),
             Kind::Stat { value, label } => words.extend([value.as_str(), label.as_str()]),
             Kind::Empty { title, text, .. } => words.extend([title.as_str(), text.as_str()]),
-            Kind::Field { text, .. } => words.push(text),
             Kind::Select { choices, .. }
             | Kind::Segments { choices, .. }
             | Kind::Tabs { choices, .. } => {

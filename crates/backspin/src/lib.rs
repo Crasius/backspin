@@ -79,6 +79,10 @@
 //!    everything ends with the add-on.
 
 #![forbid(unsafe_op_in_unsafe_fn)]
+#![expect(
+    clippy::needless_pass_by_value,
+    reason = "an add-on writes `.key(id)` and `publish(Saved { .. })` without a thought to borrows"
+)]
 
 pub mod action;
 pub mod app;
@@ -113,9 +117,9 @@ use backspin_contract::message::Level;
 pub use backspin_contract as contract;
 pub use backspin_macros::data;
 pub use error::{Context, Error, Result};
-pub use setup::Setup;
 #[doc(hidden)]
 pub use serde;
+pub use setup::Setup;
 pub use state::{Saved, SavedMap, State};
 
 /// An add-on: one struct, made once, that lives while the add-on is switched on.
@@ -216,13 +220,13 @@ pub mod prelude {
     pub use crate::view::{
         Entry, IntoView, Picked, View, asset, button, card, check, chip, clips as clip_grid,
         column, display, divider, drawing, empty, entry, field, grid, heading, icon, item,
-        keyed_list, label, letters, link, list, menu, number, pick_row, picker, picture, player, progress,
-        qr, region, row, scroll, section, segments, select, setting, skeleton, slider, small,
-        spacer, split, stack, stat, submenu, switch, tabs, text, text_field, title, toggle, wrap,
+        keyed_list, label, letters, link, list, menu, number, pick_row, picker, picture, player,
+        progress, qr, region, row, scroll, section, segments, select, setting, skeleton, slider,
+        small, spacer, split, stack, stat, submenu, switch, tabs, text, text_field, title, toggle,
+        wrap,
     };
     pub use crate::{
-        data,
-        Addon, Context, Error, Result, Saved, SavedMap, State, app, bail, clips, files, http, info, inject,
-        jobs, media, recorder, sheet, spawn, warn,
+        Addon, Context, Error, Result, Saved, SavedMap, State, app, bail, clips, data, files, http,
+        info, inject, jobs, media, recorder, sheet, spawn, warn,
     };
 }

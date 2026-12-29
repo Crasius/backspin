@@ -257,11 +257,9 @@ impl<T: 'static> Setup<T> {
 
     /// Above the wall while its game is picked: `.game("..")` says which.
     pub fn wall_head(&mut self, view: impl Fn(&T, &str) -> View + 'static) -> More<'_> {
-        self.show(named(&view), Place::WallHead, "", move |this, subject, handlers| {
-            match subject {
-                Subject::Game(game) => Content::View(view(this, game).into_node(handlers)),
-                _ => Content::Nothing,
-            }
+        self.show(named(&view), Place::WallHead, "", move |this, subject, handlers| match subject {
+            Subject::Game(game) => Content::View(view(this, game).into_node(handlers)),
+            _ => Content::Nothing,
         })
     }
 
@@ -319,12 +317,13 @@ impl<T: 'static> Setup<T> {
         title: &str,
         make: impl Fn(&T, &[Clip]) -> Vec<Entry> + 'static,
     ) -> More<'_> {
-        let more = self.show(named(&make), Place::ClipMenu, title, move |this, subject, handlers| {
-            match subject {
-                Subject::Clips(clips) => Content::Menu(entries(make(this, clips), handlers)),
-                _ => Content::Nothing,
-            }
-        });
+        let more =
+            self.show(named(&make), Place::ClipMenu, title, move |this, subject, handlers| {
+                match subject {
+                    Subject::Clips(clips) => Content::Menu(entries(make(this, clips), handlers)),
+                    _ => Content::Nothing,
+                }
+            });
         more.0.asks = true;
         more
     }
@@ -615,10 +614,7 @@ pub struct Frame {
 }
 
 /// The clips of each key, in the order of its first clip.
-fn grouped(
-    clips: &[Clip],
-    key: impl Fn(&Clip) -> Option<String>,
-) -> Vec<(String, Vec<&Clip>)> {
+fn grouped(clips: &[Clip], key: impl Fn(&Clip) -> Option<String>) -> Vec<(String, Vec<&Clip>)> {
     let mut groups: Vec<(String, Vec<&Clip>)> = Vec::new();
     let mut places: BTreeMap<String, usize> = BTreeMap::new();
     for clip in clips {
@@ -644,7 +640,7 @@ fn grouped(
 /// ```
 #[derive(Default)]
 pub struct Heading {
-    heading: backspin_contract::place::Heading,
+    drawn: backspin_contract::place::Heading,
     alone: Option<View>,
     menu: Vec<Entry>,
     in_one_line: bool,
@@ -653,35 +649,35 @@ pub struct Heading {
 impl Heading {
     pub fn new(title: impl Into<String>) -> Self {
         let mut own = Self::default();
-        own.heading.title = title.into();
+        own.drawn.title = title.into();
         own
     }
 
     /// Before the title.
     #[must_use]
     pub fn picture(mut self, picture: Picture) -> Self {
-        self.heading.picture = Some(picture);
+        self.drawn.picture = Some(picture);
         self
     }
 
     /// Quieter words behind the title.
     #[must_use]
     pub fn line(mut self, line: impl Into<String>) -> Self {
-        self.heading.line = line.into();
+        self.drawn.line = line.into();
         self
     }
 
     /// A short word with a tone.
     #[must_use]
     pub fn chip(mut self, text: impl Into<String>, tone: Tone) -> Self {
-        self.heading.chips.push(Badge { text: text.into(), tone, ..Badge::default() });
+        self.drawn.chips.push(Badge { text: text.into(), tone, ..Badge::default() });
         self
     }
 
     /// A small picture at the end, with its name.
     #[must_use]
     pub fn small_picture(mut self, picture: Picture, name: impl Into<String>) -> Self {
-        self.heading.pictures.push((picture, name.into()));
+        self.drawn.pictures.push((picture, name.into()));
         self
     }
 
@@ -712,7 +708,7 @@ impl Heading {
         clips: Vec<ClipId>,
         handlers: &mut Vec<Handler>,
     ) -> backspin_contract::place::Group {
-        let mut heading = self.heading;
+        let mut heading = self.drawn;
         heading.alone = self.alone.map(|view| Box::new(view.into_node(handlers)));
         let menu = entries(self.menu, handlers);
         backspin_contract::place::Group { key, clips, heading, in_one_line: self.in_one_line, menu }
@@ -852,6 +848,9 @@ mod tests {
         for (name, id) in cases {
             assert_eq!(joined(&Place::ClipMenu, &handler_name(name)), id, "{name}");
         }
-        assert_eq!(joined(&Place::Region("league/match".into()), "view"), "region-league-match-view");
+        assert_eq!(
+            joined(&Place::Region("league/match".into()), "view"),
+            "region-league-match-view"
+        );
     }
 }

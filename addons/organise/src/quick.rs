@@ -35,7 +35,10 @@ impl Sheet for PickCollections {
             tree.by_use().into_iter().map(row).collect::<Vec<_>>()
         });
         let picker = picker(t!("pick.find"), rows);
-        picker.on_pick(Self::switch).on_create(t!("pick.create"), Self::create).into_view()
+        picker
+            .on_pick(Self::switch)
+            .on_create(|name| format!("{} “{name}”", t!("pick.create")), Self::create)
+            .into_view()
     }
 }
 

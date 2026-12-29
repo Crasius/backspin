@@ -13,8 +13,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{ClipId, Span};
 use crate::is_default;
-pub use action::{Drop, MenuEntry, On, Reaction, Shows, Spot, Takes, Value};
-pub use kind::{BoardPart, Choice, Kind, PickRow, Sizing};
+pub use action::{
+    Counted, Drop, EmptyWall, MenuEntry, On, Reaction, Refuses, Shows, Spot, Takes, Value,
+};
+pub use kind::{BoardPart, Choice, Count, Create, Kind, Phrase, PickRow, Sizing};
 
 /// One of the app's icons, by its name (`trophy`); the SDK has a constant for each. A name the
 /// app does not know is drawn as a plain dot.
@@ -89,6 +91,9 @@ pub enum Align {
     Center,
     End,
     Stretch,
+    /// Words of different sizes on one line of writing; where children do not run sideways, as
+    /// `Auto`.
+    Baseline,
 }
 
 /// How loud a button is.
@@ -153,6 +158,9 @@ pub struct Look {
     /// The words of its tooltip; a picture's or an icon's name for a screen reader.
     #[serde(skip_serializing_if = "is_default")]
     pub hint: String,
+    /// What a screen reader says in place of its words: `All tags` on a button `All`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub name: String,
     /// It can be dragged, and this is what a drop of it says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drags: Option<String>,
@@ -164,6 +172,10 @@ pub struct Look {
     /// Its own menu, on a right click.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub menu: Vec<MenuEntry>,
+    /// While it is set on the root of a view that stands among other things, the view stands there
+    /// alone: a list the user opened to find something in.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_alone: bool,
 }
 
 /// One piece of a view.
@@ -213,15 +225,25 @@ impl Node {
 
     fn collect_words<'a>(&'a self, words: &mut Vec<&'a str>) {
         match &self.kind {
-            Kind::Text { text, .. } | Kind::Chip { text, .. } | Kind::Field { text, .. } => {
+            Kind::Text { text, .. }
+            | Kind::Chip { text, .. }
+            | Kind::Field { text, .. }
+            | Kind::Finder { text, .. } => {
                 words.push(text);
             }
+            Kind::Sentence { start, phrases, .. } => {
+                words.push(start);
+                words.extend(phrases.iter().flat_map(|own| [own.lead.as_str(), &own.value]));
+            }
+            Kind::Tokens { tokens, .. } => words.extend(tokens.iter().map(String::as_str)),
             Kind::Section { title } => words.push(title),
             Kind::Setting { label }
             | Kind::Button { label, .. }
             | Kind::Link { label }
             | Kind::Toggle { label, .. }
             | Kind::Check { label, .. }
+            | Kind::Tick { label, .. }
+            | Kind::Opener { label, .. }
             | Kind::Menu { label, .. } => words.push(label),
             Kind::Item { label, trailing, .. } => {
                 words.push(label);

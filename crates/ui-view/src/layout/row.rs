@@ -137,7 +137,11 @@ fn centre_line(line: Option<&mut [(&Node, Id, Rect)]>, height: f32) {
 pub(super) fn row<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect: Rect) {
     let widths = row_widths(d, ui, node, id, rect.width());
     let gap = look::gap(node);
-    let is_level = node.look.align == Align::Auto && stands_on_one_line(node);
+    let is_level = match node.look.align {
+        Align::Baseline => true,
+        Align::Auto => stands_on_one_line(node),
+        _ => false,
+    };
     let mut left = rect.left();
     let mut boxes = Vec::new();
     for ((child, id), width) in parts_of(d, node, id).into_iter().zip(widths) {
@@ -148,7 +152,7 @@ pub(super) fn row<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: I
         let top = match node.look.align {
             Align::Start | Align::Stretch => 0.0,
             Align::End => room,
-            Align::Auto | Align::Center => (room / 2.0).floor(),
+            Align::Auto | Align::Center | Align::Baseline => (room / 2.0).floor(),
         };
         let at = pos2(left, rect.top() + top);
         boxes.push((child, id, Rect::from_min_size(at, vec2(width, height))));

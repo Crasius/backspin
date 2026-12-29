@@ -56,11 +56,11 @@ The layer table. A crate depends only on the crates its row allows (normal, opti
 | 9 | `ui-view` | What add-ons show, drawn by the app: the places, their switches and order, and the widgets behind a view | backspin-contract, ui-theme, ui-widgets; backspin and model only as dev-dependencies |
 | 9 | `bsp-addon-stage` | Add-ons at work inside a test of the app: the add-on as native code, the host's own hand on clips and files, an answer with the next frame. No program links it | backspin, backspin-contract, host, store, ui-view |
 | 8 | `ui-player` | Decode thread, YUV renderer, audio clock | model, media, decode, ui-theme, ui-base |
-| 9 | `ui-library` | Library grid, the add-ons' headings and groups, filters, thumbnails | backspin-contract, ui-view, model, store, ipc, media, decode, ui-theme, ui-base, ui-widgets, ui-player |
+| 9 | `ui-library` | Library grid, the add-ons' headings and groups, filters, thumbnails | backspin-contract, ui-view, model, store, ipc, media, decode, ui-theme, ui-base, ui-widgets, ui-player; addon-stage only as a dev-dependency |
 | 8 | `ui-overlay` | How the user moves and sizes a layer of an add-on on the player's picture | model, ui-theme, ui-widgets |
-| 9 | `ui-editor` | Trim timeline, export, the lane of the recorded input, the layers of add-ons over the picture | backspin-contract, ui-view, model, store, input, media, ui-theme, ui-base, ui-widgets, ui-player, ui-overlay |
+| 9 | `ui-editor` | Trim timeline, export, the lane of the recorded input, the layers of add-ons over the picture | backspin-contract, ui-view, model, store, input, media, ui-theme, ui-base, ui-widgets, ui-player, ui-overlay; addon-stage only as a dev-dependency |
 | 9 | `ui-settings` | Settings, game profiles, onboarding | model, store, ipc, integration, games, input, ui-theme, ui-base, ui-widgets |
-| 10 | `bsp-app` | The `backspin` binary, shipped as `Backspin.exe`: `main`, app shell, the line to the add-on host and the storages, the walkthrough tests | model, games, policy, store, ipc, media, decode, backspin-contract, draw, every `ui-*` crate; input only as a dev-dependency |
+| 10 | `bsp-app` | The `backspin` binary, shipped as `Backspin.exe`: `main`, app shell, the line to the add-on host and the storages, the walkthrough tests | model, games, policy, store, ipc, media, decode, backspin-contract, draw, every `ui-*` crate; input and addon-stage only as dev-dependencies |
 | tool | `tools/repo-lint` | The repository rules clippy cannot check (Analyzer, below) | none |
 | tool | `tools/detect-eval` | Detector evaluation on recorded clips and profile maintenance (rule `detect`, DT-06, DT-08); never shipped | model, detect, games |
 | tool | `tools/render-icon` | Renders the app icon from its SVG master into the committed `.ico` and window PNG; never shipped | none |
@@ -76,7 +76,7 @@ The layer table. A crate depends only on the crates its row allows (normal, opti
 - Keep this direction. The engine never depends on a UI crate; a UI crate never depends on capture, encode, detect or the engine: the app talks to the recorder only through `bsp-ipc`, so nothing the UI does can stall a recording. repo-lint RL005/RL006 check it (RS-DO-03).
 - `bsp-testkit` exports the counting allocator as a type; a test binary that needs it installs it with `#[global_allocator]` (RS-ENG-02). Test binaries that link `ui-base` never do: `ui-base` owns the app's global allocator, and two in one binary fail to link.
 - Workspace members: the root `Cargo.toml` lists `crates/*` and `tools/*`, so a new crate or tool is a member from its first commit. repo-lint RL005 reports any `crates/<name>/Cargo.toml` that is not a member, so no crate escapes the checks.
-- Test helpers that another crate's tests need sit under `#[cfg(any(test, feature = "test-support"))]`. The feature only adds items; it never removes one that shipped code calls. Only `[dev-dependencies]` and `[features]` turn it on (RL015, rule `testing`).
+- Test helpers that another crate's tests need sit under `#[cfg(any(test, feature = "test-support"))]`. The feature only adds items; it never removes one that shipped code calls. Only `[dev-dependencies]`, `[features]` and `bsp-addon-stage`, which no program links, turn it on (RL015, rule `testing`).
 - Windows 11 x64 is the only target. Platform-neutral crates (`bsp-model`, `bsp-ring`, `bsp-store`, `bsp-ipc` types, `bsp-policy`, the fusion part of `bsp-detect`) hold no Windows types, so their logic stays testable without a GPU, a display or a game.
 
 ## Dependencies

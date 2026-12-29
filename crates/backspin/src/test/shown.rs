@@ -78,7 +78,8 @@ impl<T: Addon> Shown<'_, T> {
         self.tree().words().iter().any(|own| own.contains(words))
     }
 
-    /// What is called so: a line, a button, a text; its hint counts as its name too.
+    /// What is called so: a line, a button, a text; its hint and its name for a screen reader
+    /// count too.
     ///
     /// # Panics
     /// When nothing is.
@@ -126,7 +127,7 @@ impl<T: Addon> Shown<'_, T> {
     }
 
     /// Drags what is called `item` onto, before or after what is called `name`. When that refuses
-    /// it, nothing happens and why comes back.
+    /// it, why comes back; the handler hears of the drop all the same.
     ///
     /// # Panics
     /// When the one cannot be dragged or the other takes nothing there.
@@ -136,12 +137,10 @@ impl<T: Addon> Shown<'_, T> {
         let takes = self.node(name).look.takes.clone().unwrap_or_default();
         let says = if spot == Spot::On { &takes.items } else { &takes.beside };
         assert!(!says.is_empty(), "`{name}` takes nothing there");
-        if takes.refuses.contains(&item) {
-            return Err(takes.because);
-        }
+        let refused = takes.refusal(&item, spot).map(str::to_owned);
         let dropped = view::Drop { item: Some(item), spot, ..view::Drop::default() };
         self.does(name, On::Drop, Value::Drop(dropped));
-        Ok(())
+        refused.map_or(Ok(()), Err)
     }
 
     /// Types another name over what is called so.
@@ -157,6 +156,16 @@ impl<T: Addon> Shown<'_, T> {
         let row = rows(self.tree()).into_iter().find(|own| own.label == row);
         let key = row.unwrap_or_else(|| panic!("there is no such row to pick")).key.clone();
         self.change(On::Pick, Value::Picked { key, is_on })
+    }
+
+    /// Changes the number of a picker's row, or the choice in one, by what the row is called.
+    ///
+    /// # Panics
+    /// When there is none.
+    pub fn sets(&mut self, row: &str, value: u32) -> &mut Self {
+        let row = rows(self.tree()).into_iter().find(|own| own.label == row);
+        let key = row.unwrap_or_else(|| panic!("there is no such row to set")).key.clone();
+        self.change(On::Set, Value::Set { key, value })
     }
 
     /// Moves or sizes a part of a board, by what it is called, to `at` and `size`.
@@ -215,7 +224,8 @@ impl<T: Addon> Shown<'_, T> {
 }
 
 fn find(node: &Node, name: &str, on: On) -> Option<u32> {
-    let is_named = node.look.hint == name || node.words().first() == Some(&name);
+    let is_named =
+        node.look.hint == name || node.look.name == name || node.words().first() == Some(&name);
     if let (true, Some(action)) = (is_named, node.action(on)) {
         return Some(action);
     }
@@ -239,12 +249,15 @@ fn named<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
         | Kind::Link { label }
         | Kind::Toggle { label, .. }
         | Kind::Check { label, .. }
+        | Kind::Tick { label, .. }
+        | Kind::Opener { label, .. }
         | Kind::Menu { label, .. } => label,
         Kind::Text { text, .. } | Kind::Chip { text, .. } => text,
         Kind::Section { title } | Kind::Empty { title, .. } => title,
+        Kind::Shelf { one, .. } => one,
         _ => "",
     };
-    if own == name || node.look.hint == name {
+    if own == name || node.look.hint == name || node.look.name == name {
         return Some(node);
     }
     node.children.iter().chain(&node.tools).find_map(|child| named(child, name))

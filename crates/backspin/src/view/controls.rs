@@ -30,10 +30,19 @@ impl View<String> {
     /// What stands in it while it is empty.
     #[must_use]
     pub fn placeholder(mut self, own: impl Into<String>) -> Self {
-        if let Kind::Field { placeholder, .. } = &mut self.kind {
+        if let Kind::Field { placeholder, .. }
+        | Kind::Tokens { placeholder, .. }
+        | Kind::Finder { placeholder, .. } = &mut self.kind
+        {
             *placeholder = own.into();
         }
         self
+    }
+
+    /// What the user typed was taken back, or what it stands in closed.
+    #[must_use]
+    pub fn on_leave<T: 'static, M: 'static>(self, action: impl Action<T, (), M>) -> Self {
+        self.handled(On::Leave, erase(action))
     }
 
     /// What Enter does: the handler gets the text.
@@ -93,17 +102,66 @@ impl View<Picked> {
         self.handled(On::Pick, erase(action))
     }
 
-    /// What typing a name no row has does, and what the offer is called: `Create`.
+    /// What typing a name no row has does, and what the offer is called: `|name| t!("create", name)`.
     #[must_use]
     pub fn on_create<T: 'static, M: 'static>(
         mut self,
-        offer: impl Into<String>,
+        offer: impl Fn(&str) -> String,
         action: impl Action<T, String, M>,
     ) -> Self {
         if let Kind::Picker { create, .. } = &mut self.kind {
-            *create = Some(offer.into());
+            create.get_or_insert_default().label = offer("{name}");
         }
         self.handled(On::Create, erase(action))
+    }
+
+    /// What the pointer reads over the offer of [`View::on_create`].
+    #[must_use]
+    pub fn create_hint(mut self, own: impl Into<String>) -> Self {
+        if let Kind::Picker { create, .. } = &mut self.kind {
+            create.get_or_insert_default().hint = own.into();
+        }
+        self
+    }
+
+    /// What `−` and `+` of a row do, and a choice in one.
+    #[must_use]
+    pub fn on_set<T: 'static, M: 'static>(self, action: impl Action<T, Set, M>) -> Self {
+        self.handled(On::Set, erase(action))
+    }
+
+    /// No more rows than these stand there at once; the user reaches the others by typing.
+    #[must_use]
+    pub fn at_most(mut self, own: u32) -> Self {
+        if let Kind::Picker { most, .. } = &mut self.kind {
+            *most = own;
+        }
+        self
+    }
+
+    /// One pick is all: it closes the sheet the picker stands in.
+    #[must_use]
+    pub fn picks_one(mut self) -> Self {
+        if let Kind::Picker { is_one, .. } = &mut self.kind {
+            *is_one = true;
+        }
+        self
+    }
+}
+
+/// The number of a picker's row that the user changed, or the place of the choice in one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Set {
+    pub key: String,
+    pub value: u32,
+}
+
+impl FromValue for Set {
+    fn from_value(value: Value) -> Option<Self> {
+        match value {
+            Value::Set { key, value } => Some(Self { key, value }),
+            _ => None,
+        }
     }
 }
 

@@ -49,6 +49,7 @@ mod host_circle;
 mod host_walkthrough;
 mod idle_walkthrough;
 mod language_walkthrough;
+mod link_walkthrough;
 mod media_shots;
 mod memory_walkthrough;
 mod menu_walkthrough;

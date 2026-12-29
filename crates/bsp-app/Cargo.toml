@@ -65,6 +65,9 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+# An add-on at work inside a walkthrough (`link_walkthrough`).
+bsp-addon-stage.workspace = true
+backspin-cloud.workspace = true
 bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 # A made-up companion file of recorded input (`host_circle`, `overlay_circle`).

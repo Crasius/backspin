@@ -51,7 +51,7 @@ impl Service {
             let (kind, text) = (FaultKind::Unreachable, why.to_owned());
             return Some(Err(Fault { kind, text }));
         }
-        let path = request.url.split("/api/v1/").nth(1).unwrap();
+        let path = request.url.split("/api/v1/").nth(1)?;
         let (status, body) = match (request.method.as_str(), path) {
             (_, "account") => (200, said.account.clone()),
             (_, "storage") => (200, said.room.clone()),
@@ -75,7 +75,7 @@ impl Service {
 
 /// How the page starts, and what happened before the picture.
 #[derive(Clone)]
-pub struct Is {
+pub struct Stands {
     account: Value,
     room: Value,
     is_signed_in: bool,
@@ -113,8 +113,8 @@ fn plan(status: &str, can_share: bool) -> Value {
     json!({ "gigabytes": 250, "status": status, "canShare": can_share })
 }
 
-fn signed_in(plan: &Value) -> Is {
-    Is {
+fn signed_in(plan: &Value) -> Stands {
+    Stands {
         account: account(plan),
         room: json!({ "usedBytes": 0, "limitBytes": null, "deletionAt": null }),
         is_signed_in: true,
@@ -126,13 +126,13 @@ fn signed_in(plan: &Value) -> Is {
     }
 }
 
-fn signed_out() -> Is {
-    Is { is_signed_in: false, ..signed_in(&Value::Null) }
+fn signed_out() -> Stands {
+    Stands { is_signed_in: false, ..signed_in(&Value::Null) }
 }
 
 /// A plan of 250 GB with `used` of it.
-fn running(used: u64) -> Is {
-    Is {
+fn running(used: u64) -> Stands {
+    Stands {
         room: json!({ "usedBytes": used, "limitBytes": 250 * GB, "deletionAt": null }),
         state: states::idle(),
         ..signed_in(&plan("Active", false))
@@ -144,8 +144,8 @@ fn speed() -> Speed {
 }
 
 /// Every state the page knows, by its name.
-fn all() -> Vec<(&'static str, Is)> {
-    let of = |state: StorageState| Is { state, ..running(120 * GB) };
+fn all() -> Vec<(&'static str, Stands)> {
+    let of = |state: StorageState| Stands { state, ..running(120 * GB) };
     let several = StorageState { speed: speed(), ..states::going(8, 12) };
     let network = json!({
         "rate_limit": 50_000_000, "line": 500_000_000, "metered": true,
@@ -153,7 +153,7 @@ fn all() -> Vec<(&'static str, Is)> {
     });
     let test = Some(SpeedTest::Uploading { left: 6, rate: Some(84_000_000) });
     let testing = StorageState { speed: Speed { test, ..Speed::default() }, ..states::idle() };
-    let stopped = |then, waiting| Is {
+    let stopped = |then, waiting| Stands {
         state: StorageState {
             doing: Doing::Stopped,
             because: "There is no room.".to_owned(),
@@ -163,7 +163,7 @@ fn all() -> Vec<(&'static str, Is)> {
         then,
         ..running(249 * GB)
     };
-    let ended = Is {
+    let ended = Stands {
         room: json!({ "usedBytes": GB, "limitBytes": null, "deletionAt": "2027-01-18T12:00:00Z" }),
         ..signed_in(&plan("Ended", false))
     };
@@ -172,45 +172,45 @@ fn all() -> Vec<(&'static str, Is)> {
     let brought = Some(Brought { clips: 3, because: String::new() });
     vec![
         ("signed-out", signed_out()),
-        ("browser", Is { then: Then::SignsIn, ..signed_out() }),
-        ("sign-in-ended", Is { then: Then::Ends, ..signed_in(&Value::Null) }),
-        ("unread", Is { is_silent: true, ..signed_in(&Value::Null) }),
-        ("no-answer", Is { trouble: Some("no connection"), ..signed_in(&Value::Null) }),
+        ("browser", Stands { then: Then::SignsIn, ..signed_out() }),
+        ("sign-in-ended", Stands { then: Then::Ends, ..signed_in(&Value::Null) }),
+        ("unread", Stands { is_silent: true, ..signed_in(&Value::Null) }),
+        ("no-answer", Stands { trouble: Some("no connection"), ..signed_in(&Value::Null) }),
         ("no-plan", signed_in(&Value::Null)),
         ("running", of(states::going(1, 3))),
         ("several", of(several.clone())),
-        ("limited", Is { settings: json!({ "network": network }), ..of(several) }),
+        ("limited", Stands { settings: json!({ "network": network }), ..of(several) }),
         ("testing", of(testing)),
-        ("links", Is { account: account(&plan("Active", true)), ..running(120 * GB) }),
+        ("links", Stands { account: account(&plan("Active", true)), ..running(120 * GB) }),
         ("almost-full", running(231 * GB)),
         ("full", stopped(Then::IsFull(0), 4)),
         ("held", stopped(Then::IsFull(9 * GB), 1)),
         (
             "payment-failed",
-            Is { account: account(&plan("PaymentFailed", false)), ..running(40 * GB) },
+            Stands { account: account(&plan("PaymentFailed", false)), ..running(40 * GB) },
         ),
         ("plan-ended", ended),
         ("adding", of(StorageState { bringing, ..states::idle() })),
-        ("searching", Is { then: Then::Adds, ..of(missing.clone()) }),
-        ("added", Is { then: Then::Added, ..of(StorageState { brought, ..states::idle() }) }),
+        ("searching", Stands { then: Then::Adds, ..of(missing.clone()) }),
+        ("added", Stands { then: Then::Added, ..of(StorageState { brought, ..states::idle() }) }),
         ("missing", of(missing)),
-        ("sign-out", Is { then: Then::SignsOut(12), ..running(120 * GB) }),
+        ("sign-out", Stands { then: Then::SignsOut(12), ..running(120 * GB) }),
     ]
 }
 
 /// The state `name` of [`all`].
-pub fn state(name: &str) -> Is {
+pub fn state(name: &str) -> Stands {
     all().into_iter().find(|(own, _)| *own == name).expect("a state of the list").1
 }
 
 /// The page of `is` in the dark palette.
-pub fn shown(is: &Is) -> Page {
+pub fn shown(is: &Stands) -> Page {
     let mut page = opened(is, Theme::Dark).0;
     let _before = asked_of(&mut page);
     page
 }
 
-fn opened(is: &Is, theme: Theme) -> (Page, Service) {
+fn opened(is: &Stands, theme: Theme) -> (Page, Service) {
     let ended = if let Then::IsFull(ended) = is.then { ended } else { 0 };
     let said = Said {
         trouble: is.trouble,
@@ -250,7 +250,12 @@ fn happens(page: &mut Page, then: Then) {
         Then::SignsIn => press(page, "Get started"),
         Then::Ends => page.state().stage.set_secret(ID, "account", ""),
         Then::IsFull(_) => {
-            let file = Begin { name: "a.mp4".to_owned(), bytes: 2 * GB, part_bytes: 8 << 20 };
+            let file = Begin {
+                name: "a.mp4".to_owned(),
+                bytes: 2 * GB,
+                part_bytes: 8 << 20,
+                is_test: false,
+            };
             let args = Blob(encode(&(file,)));
             let begun = page.state().stage.call(ID, ("backspin.signs/1", "begin"), args);
             assert!(begun.unwrap().is_err(), "it does not fit");
@@ -500,7 +505,7 @@ fn the_pointer_that_comes_back_is_told_once() {
 fn every_state_is_shot_in_both_palettes() {
     let uploads = states::all()
         .into_iter()
-        .map(|(name, state)| (format!("uploads-{name}"), Is { state, ..running(120 * GB) }));
+        .map(|(name, state)| (format!("uploads-{name}"), Stands { state, ..running(120 * GB) }));
     let all = all().into_iter().map(|(name, is)| (name.to_owned(), is));
     for (name, is) in all.chain(uploads) {
         for (theme, palette) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {

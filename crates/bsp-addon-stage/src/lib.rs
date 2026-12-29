@@ -33,10 +33,11 @@ use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, Vie
 use backspin_contract::op::{Answer, ClipOp, Fault, FaultKind, Op, Question, Words};
 use backspin_contract::package::Package;
 use backspin_contract::place::{Content, Place, Subject};
-use backspin_contract::storage::{Storage, StorageOp, StorageState};
+use backspin_contract::storage::{Plays, Storage, StorageOp, StorageState};
 use backspin_contract::view::Icon;
 use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::KeyStore;
+use bsp_cloud::secret::Secret;
 use bsp_host::testing::{Clips, Kept};
 use bsp_store::AppPaths;
 use ui_view::{Link, Places};
@@ -66,6 +67,8 @@ struct Inner {
     at_storages: RefCell<Vec<(String, Ticket)>>,
     /// The world outside: what it answers, and what it was asked for since the test looked.
     outside: RefCell<Rc<Outside>>,
+    /// What a public link to a clip plays.
+    plays: RefCell<Option<Plays>>,
     went_out: RefCell<Vec<Op>>,
     /// What add-ons answered a call of the host.
     returned: RefCell<Vec<Result<Blob, Fault>>>,
@@ -130,6 +133,7 @@ impl Stage {
             asked_storages: RefCell::default(),
             at_storages: RefCell::default(),
             outside: RefCell::new(Rc::new(|_| None)),
+            plays: RefCell::default(),
             went_out: RefCell::default(),
             returned: RefCell::default(),
             to_app: RefCell::default(),
@@ -139,26 +143,7 @@ impl Stage {
     /// With the add-on `T`, switched on, as its package names it.
     #[must_use]
     pub fn with<T: Addon>(self, id: &str, name: &str, icon: &str) -> Self {
-        let said_in = |language: &str| {
-            let words = Words { language: language.to_owned(), ..Words::default() };
-            let words = (language != "en").then(|| Box::new(words));
-            Package {
-                id: id.to_owned(),
-                name: name.to_owned(),
-                contract: backspin_contract::CONTRACT,
-                icon: Some(Icon(icon.to_owned().into())),
-                has_code: true,
-                setup: Bare::setup::<T>(move |question| match question {
-                    Question::Words => Answer::Words(words.clone()),
-                    question => question.unanswered(),
-                }),
-                ..Package::default()
-            }
-        };
-        let mut package = said_in("en");
-        for language in ["de", "es"] {
-            package.learns(language, said_in(language)).expect("one `setup` in every language");
-        }
+        let package = package_of::<T>(id, name, icon);
         let kept = Rc::new(
             Kept::open(&self.0.paths, &package, self.keys()).expect("a folder of the test"),
         );
@@ -257,6 +242,30 @@ impl Stage {
         }
     }
 
+    /// What storages were asked to do is this far.
+    pub fn storage_goes(&self, data: &Blob) {
+        let waits = self.0.at_storages.borrow().clone();
+        for (id, ticket) in waits {
+            self.tell(&id, ToAddon::Progress { ticket, data: data.clone() });
+        }
+    }
+
+    /// Whether the add-on `id` waits for the end of what it asked of its storage.
+    pub fn is_at_storage(&self, id: &str) -> bool {
+        self.0.at_storages.borrow().iter().any(|(own, _)| own == id)
+    }
+
+    /// A public link to any clip plays this.
+    pub fn set_plays(&self, plays: Plays) {
+        self.0.plays.replace(Some(plays));
+    }
+
+    /// The user was signed in in the program before the add-on, which kept its token as `name`.
+    pub fn sign_in_before(&self, name: &str) {
+        let token = Secret::new("a token".to_owned());
+        self.keys().before().store_secret(name, &token).expect("the memory of the test");
+    }
+
     /// From now on the world outside answers like this. A sign-in it lets through leaves its secret,
     /// one that ends takes it away.
     pub fn outside(&self, answers: impl Fn(&Op) -> Option<Result<Blob, Fault>> + 'static) {
@@ -287,6 +296,9 @@ impl Stage {
         match question {
             Question::Storage => {
                 Some(Answer::Storage(self.0.storages.borrow().get(id).cloned().map(Box::new)))
+            }
+            Question::Plays { .. } => {
+                self.0.plays.borrow().clone().map(|own| Answer::Plays(Some(Box::new(own))))
             }
             Question::Now => Some(Answer::Now(self.0.now.get())),
             // The messages themselves are read from the add-on's folder.
@@ -386,7 +398,7 @@ impl Stage {
                 let Some(answer) = answer else { return };
                 match op {
                     Op::SignIn(own) if answer.is_ok() => {
-                        self.set_secret(id, &own.secret, "signed in")
+                        self.set_secret(id, &own.secret, "signed in");
                     }
                     Op::SignOut { secret } => self.set_secret(id, &secret, ""),
                     _ => {}
@@ -413,6 +425,7 @@ impl Stage {
     }
 
     fn cancel(&self, id: &str, ticket: Ticket) {
+        self.0.at_storages.borrow_mut().retain(|own| (own.0.as_str(), own.1) != (id, ticket));
         let mut asked = self.0.asked.borrow_mut();
         let gone = asked.extract_if(.., |_, own| own.addon == id && own.ticket == ticket);
         for (ask, _) in gone {
@@ -526,6 +539,31 @@ impl Link for Stage {
     fn receive(&self) -> Option<FromHost> {
         self.0.to_app.borrow_mut().pop_front()
     }
+}
+
+/// The package of the add-on `T` as `backspin pack` writes it, without its files.
+pub fn package_of<T: Addon>(id: &str, name: &str, icon: &str) -> Package {
+    let said_in = |language: &str| {
+        let words = Words { language: language.to_owned(), ..Words::default() };
+        let words = (language != "en").then(|| Box::new(words));
+        Package {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            contract: backspin_contract::CONTRACT,
+            icon: Some(Icon(icon.to_owned().into())),
+            has_code: true,
+            setup: Bare::setup::<T>(move |question| match question {
+                Question::Words => Answer::Words(words.clone()),
+                question => question.unanswered(),
+            }),
+            ..Package::default()
+        }
+    };
+    let mut package = said_in("en");
+    for language in ["de", "es"] {
+        package.learns(language, said_in(language)).expect("one `setup` in every language");
+    }
+    package
 }
 
 fn refused(kind: FaultKind, text: impl Into<String>) -> Fault {

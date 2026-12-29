@@ -183,7 +183,10 @@ impl Bench {
 
     /// What the user asked the storage for since the last call.
     pub fn asked(&self) -> Vec<StorageOp> {
-        self.stage.asked_storages()
+        let mut asked = self.stage.asked_storages();
+        // The add-on does that by itself after it read an account without a plan.
+        asked.retain(|op| *op != StorageOp::Recheck);
+        asked
     }
 }
 

@@ -299,7 +299,7 @@ fn the_page_fills_the_window_and_shows_the_endpoint_hint_whole() {
             let mut page = page_of(&set_up(), theme, vec2(width, 868.0));
             clear(&mut page, "Endpoint");
             page.get_by_role_and_label(Role::TextInput, "Endpoint").scroll_to_me();
-            page.ctx.memory_mut(|memory| memory.stop_text_input());
+            page.ctx.memory_mut(egui::Memory::stop_text_input);
             page.run();
             let status = page.get_by_role_and_label(Role::Label, "Uploads").rect();
             let rules = page.get_by_role_and_label(Role::Label, "What uploads").rect();

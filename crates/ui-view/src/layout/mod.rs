@@ -140,12 +140,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
             settings::draw(d, ui, &[(node, id)], inner);
         }
         Kind::Scroll => scroll(d, ui, node, id),
-        Kind::Section { title } => {
-            let head = inner.with_max_y(inner.top() + settings::SECTION_HEAD);
-            settings::section_head(d, ui, (title, node), id, head);
-            let below = inner.with_min_y(inner.top() + settings::SECTION_HEAD);
-            column(d, ui, node, id, below);
-        }
+        Kind::Section { title } => section(d, ui, (title, node), id, inner),
         Kind::List { .. } => list::draw(d, ui, node, id, inner),
         Kind::Picker { .. } => picker::draw(d, ui, node, id, inner),
         Kind::Tokens { .. } => found::tokens(d, ui, node, id, inner),
@@ -164,6 +159,19 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         }
         _ => column(d, ui, node, id, inner),
     }
+}
+
+/// A section of a settings page in `inner`: its head, and below it what it holds.
+fn section<'d>(
+    d: &mut Drawer<'d, '_>,
+    ui: &mut Ui,
+    (title, node): (&'d str, &'d Node),
+    id: Id,
+    inner: Rect,
+) {
+    let line = inner.top() + settings::SECTION_HEAD;
+    settings::section_head(d, ui, (title, node), id, inner.with_max_y(line));
+    column(d, ui, node, id, inner.with_min_y(line));
 }
 
 /// Tells the add-on that the user came to `node`: it is on the screen, or the pointer is back in the

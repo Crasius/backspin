@@ -22,6 +22,11 @@ bsp-store.workspace = true
 ui-view.workspace = true
 
 [dev-dependencies]
+# The process tests (tests/process): the real host and engine, a recorder and a service of the test.
+bsp-ipc.workspace = true
+bsp-media = { workspace = true, features = ["test-support"] }
+bsp-storage = { workspace = true, features = ["test-support"] }
+bsp-wasm.workspace = true
 bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 egui.workspace = true
@@ -29,6 +34,12 @@ egui_kittest.workspace = true
 backspin-cloud.workspace = true
 network-share.workspace = true
 s3-storage.workspace = true
+oauth2.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+# As the add-on names an account's copies.
+sha2 = { version = "0.11", default-features = false }
+tracing.workspace = true
+tracing-subscriber.workspace = true
 ui-theme = { workspace = true, features = ["test-support"] }
 ui-widgets.workspace = true

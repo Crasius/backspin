@@ -23,7 +23,7 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use backspin_contract::encode;
-use backspin_contract::link::{About, ToHost};
+use backspin_contract::link::About;
 use backspin_contract::op::{ClipOp, Fault, FaultKind, Op, Target};
 use backspin_contract::package::{Setting, SettingKind, SettingValue};
 use backspin_contract::place::{Contribution, Place};

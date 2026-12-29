@@ -67,7 +67,8 @@ impl Addon for Organise {
         app.clip_menu("Add to collection…", Self::pick_collections).key("C").icon(Icon::STACK);
         app.clip_menu("Tags…", Self::pick_tags).key("T").icon(Icon::TAG);
         app.clip_details("Tags", Self::tags);
-        app.wall_tool("Save as collection", Self::save_filter).icon(Icon::FUNNEL_SIMPLE);
+        let save = app.wall_tool("Save as collection", Self::save_filter);
+        save.needs_filter().icon(Icon::FUNNEL_SIMPLE);
         app.provide::<Tags>();
         app.may(Permission::ChangeClips, "to put your tags on clips");
         app.may(
@@ -100,9 +101,9 @@ async fn take_over() -> Result {
 impl Organise {
     /// Changes the collections, or says why not and leaves them.
     fn change<R>(&self, change: impl FnOnce(&mut Tree) -> Result<R, Refusal>) -> Result<R> {
-        let mut shelf = self.shelf.get();
-        let result = change(&mut shelf.tree)?;
-        self.shelf.set(shelf);
+        let mut changed = self.shelf.get();
+        let result = change(&mut changed.tree)?;
+        self.shelf.set(changed);
         Ok(result)
     }
 
@@ -158,11 +159,7 @@ impl Organise {
 
     /// "Save as collection": the filter of the wall as rules.
     fn save_filter(&self, wall: OnWall) -> Result {
-        let rules = Rules::of_wall(wall.filter);
-        if rules == Rules::default() {
-            bail!("Filter your clips first, then keep the filter as a collection");
-        }
-        self.create_with(None, Some(rules))
+        self.create_with(None, Some(Rules::of_wall(wall.filter)))
     }
 
     /// Puts clips into a collection by hand, out of one, or both.

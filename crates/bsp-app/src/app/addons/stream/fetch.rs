@@ -4,8 +4,8 @@
 use std::fs::File;
 use std::sync::atomic::Ordering;
 
-use bsp_addon::block::{BlockRequest, BlockStatus};
 use bsp_ipc::data;
+use bsp_ipc::storage::block::{BlockRequest, BlockStatus};
 use bsp_model::time::Timestamp;
 
 use super::{Inner, STALE, Shared};

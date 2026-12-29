@@ -213,7 +213,7 @@ pub(super) enum Ask {
     /// Shift+arrow: extend the range to the tile in that direction.
     Extend(Step),
     /// The add-on entry at this place of the menu's offers (`super::menu::in_menu`).
-    Addon(usize, Option<usize>),
+    Addon(usize),
     /// The entry at this place of those the add-ons put into the menu (`super::added::menu`), or
     /// one beside it.
     Added(usize, Option<usize>),
@@ -589,7 +589,7 @@ fn keys(ui: &Ui, tile: &Tile<'_>, response: &Response, has_keyboard: bool) -> Op
     if keys::plain_key(ctx, Key::X) {
         if menu::allows(&facts, Ask::Export(0)) {
             let [_, more] = picture::plates(tile.rect);
-            menu::open_export_below(ui, response, more, &facts);
+            menu::open_export_below(ui, response, more);
         }
         return None;
     }

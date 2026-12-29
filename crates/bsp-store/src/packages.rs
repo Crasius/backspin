@@ -13,7 +13,8 @@
 //!   permissions the user took back, and where clips may be sent. The host is the only writer;
 //!   the app and the recorder read them, also while no host runs. An add-on nobody switched is
 //!   off, but for a shipped one that says it stands for something Backspin did before
-//!   (`Setup::on_at_first`).
+//!   (`Setup::on_at_first`), and a storage that was on before Backspin 2 ([`name_in_sidecars`]):
+//!   the clips that lie there still play before the host first ran.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -21,20 +22,19 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use backspin_contract::CONTRACT;
+pub use backspin_contract::package::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE};
 use backspin_contract::package::{Package, Permission, is_id};
+use backspin_contract::place::Place;
 use bsp_i18n::t;
+use bsp_model::addon::{AddonId, AddonSettings};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::AppPaths;
 use crate::json_file::{self, LoadNote};
 
 /// The folder of the shipped packages, beside the programs.
 pub const SHIPPED_FOLDER: &str = "addons2";
-/// What makes a folder a package.
-pub const PACKAGE_FILE: &str = "addon.json";
-/// Its code, and the same compiled for this kind of PC.
-pub const CODE_FILE: &str = "addon.wasm";
-pub const COMPILED_FILE: &str = "addon.cwasm";
 
 /// The largest description and the largest code of a package (ours).
 const MOST_DESCRIPTION: u64 = 1 << 20;
@@ -49,12 +49,28 @@ pub struct Found {
     pub is_ours: bool,
     /// Why it cannot be used, in words for the user.
     pub problem: Option<String>,
+    /// It is a storage that was on before Backspin 2.
+    pub was_on: bool,
+}
+
+/// The id under which clips know the copies of the add-on `addon`. The first two storages wrote it
+/// into sidecars, and the user's settings, under other names than their packages have now.
+pub fn name_in_sidecars(addon: &str) -> &str {
+    match addon {
+        "network-share" => "share",
+        "s3-storage" => "cloud-s3",
+        other => other,
+    }
 }
 
 /// The packages of this PC, by their names (module doc). `programs` is the folder of the
 /// running program.
 pub fn find(paths: &AppPaths, programs: &Path) -> Vec<Found> {
     let mut found = in_folder(&programs.join(SHIPPED_FOLDER), true);
+    let before = old_switches(paths);
+    for own in found.iter_mut().filter(|own| own.is_storage()) {
+        own.was_on = before.enabled(name_in_sidecars(&own.package.id));
+    }
     let ours: BTreeSet<String> = found.iter().map(|own| own.package.id.clone()).collect();
     let theirs = in_folder(&paths.user_packages_dir(), false);
     found.extend(theirs.into_iter().filter(|own| !ours.contains(&own.package.id)));
@@ -63,6 +79,22 @@ pub fn find(paths: &AppPaths, programs: &Path) -> Vec<Found> {
         name(a).cmp(&name(b))
     });
     found
+}
+
+/// The switches from before Backspin 2. The file is the app's: one that does not read is left to it.
+fn old_switches(paths: &AppPaths) -> AddonSettings {
+    let read = fs::read(paths.settings_file()).ok();
+    let read = read.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let mut switches = read
+        .as_ref()
+        .and_then(|settings| AddonSettings::deserialize(settings.get("addons")?).ok())
+        .unwrap_or_default();
+    // Older still (`bsp_model::addon`).
+    let is_on = |settings: &Value| settings.pointer("/cloud/enabled")?.as_bool();
+    if read.as_ref().and_then(is_on) == Some(true) {
+        switches.set_enabled(AddonId::cloud_s3(), true);
+    }
+    switches
 }
 
 fn in_folder(folder: &Path, is_ours: bool) -> Vec<Found> {
@@ -105,7 +137,7 @@ pub fn read(folder: &Path, is_ours: bool) -> Option<Found> {
         Some(_) if package.id != name => Package { id: name.clone(), name, ..package },
         _ => package,
     };
-    Some(Found { package, folder: folder.to_owned(), is_ours, problem })
+    Some(Found { package, folder: folder.to_owned(), is_ours, problem, was_on: false })
 }
 
 fn problem_of(package: &Package, folder: &Path, name: &str) -> Option<String> {
@@ -215,7 +247,12 @@ impl Choice {
 impl Found {
     /// Whether it is on until the user says otherwise.
     fn is_on_at_first(&self) -> bool {
-        self.is_ours && self.package.setup.on_at_first
+        self.is_ours && (self.package.setup.on_at_first || self.was_on)
+    }
+
+    /// Whether it keeps clips elsewhere.
+    pub fn is_storage(&self) -> bool {
+        self.package.setup.contributions.iter().any(|own| own.place == Place::Storage)
     }
 }
 
@@ -229,6 +266,9 @@ pub fn switched_on(paths: &AppPaths, programs: &Path) -> Vec<Found> {
 
 #[cfg(test)]
 mod tests {
+    use backspin_contract::package::{Setup, Wish};
+    use backspin_contract::place::Contribution;
+
     use super::*;
     use crate::scratch::Scratch;
 
@@ -317,5 +357,39 @@ mod tests {
 
         assert_eq!(on(), ["a"]);
         assert_eq!(Choices::load(&paths, true), (choices, None));
+    }
+
+    /// The user's clips lie at places that programs of version 0.7 looked after: their add-ons
+    /// count as on before the host first ran, until the user says something else.
+    #[test]
+    fn a_storage_that_was_on_before_is_on_until_the_user_says_so() {
+        let scratch = Scratch::new("choices-before");
+        let paths = scratch.paths();
+        let programs = paths.local_dir().join("programs");
+        let shipped = programs.join(SHIPPED_FOLDER);
+        for id in ["network-share", "s3-storage"] {
+            let place = Contribution::new("place", Place::Storage, "NAS");
+            let wish = Wish { permission: Permission::Storage, reason: "keep clips".to_owned() };
+            let (contributions, permissions) = (vec![place], vec![wish]);
+            let setup = Setup { contributions, permissions, ..Setup::default() };
+            let package =
+                Package { id: id.to_owned(), contract: CONTRACT, setup, ..Package::default() };
+            put(&shipped, id, &serde_json::to_string(&package).unwrap());
+        }
+        let on = || -> Vec<String> {
+            switched_on(&paths, &programs).into_iter().map(|own| own.package.id).collect()
+        };
+        assert_eq!(on(), Vec::<String>::new());
+        let settings = paths.settings_file();
+        fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        fs::write(&settings, r#"{"addons":{"share":{"enabled":true}}}"#).unwrap();
+        assert_eq!(on(), ["network-share"]);
+        fs::write(&settings, r#"{"cloud":{"enabled":true}}"#).unwrap();
+        assert_eq!(on(), ["s3-storage"]);
+
+        let mut choices = Choices::default();
+        choices.addons.entry("s3-storage".to_owned()).or_default().is_on = Some(false);
+        choices.save(&paths).unwrap();
+        assert_eq!(on(), Vec::<String>::new());
     }
 }

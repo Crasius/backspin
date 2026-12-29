@@ -354,7 +354,7 @@ mod tests {
         assert_eq!(inter.programs, ["Backspin.exe", "Backspin Recorder.exe", "Backspin Setup.exe"]);
         assert!(notices.text(inter).contains("SIL OPEN FONT LICENSE"), "the font's text");
         let amf = find(&notices, "AMD Advanced Media Framework headers");
-        assert_eq!(amf.programs, ["Backspin Recorder.exe", "Backspin.exe"]);
+        assert_eq!(amf.programs, ["Backspin Recorder.exe", "Backspin.exe", "Backspin Host.exe"]);
         let analog = find(&notices, "AnalogSense JavaScript SDK");
         assert_eq!(analog.licence, "MIT");
         assert!(notices.text(analog).contains("Calamity, Inc."), "the SDK's notice");

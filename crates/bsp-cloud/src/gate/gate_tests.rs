@@ -1,5 +1,4 @@
-use crate::TargetId;
-use crate::settings::{S3Target, TargetCheck, TimeWindow, Weekdays};
+use crate::settings::{TimeWindow, Weekdays};
 use bsp_model::game::GameId;
 use bsp_model::stats::RecorderState;
 use bsp_model::units::Bitrate;
@@ -9,24 +8,6 @@ use super::*;
 const NOW: Timestamp = Timestamp::from_hns(1_000_000_000_000);
 /// Monday 2026-11-09, 12:00 local time.
 const MONDAY_NOON: WallTime = WallTime::from_unix_millis(1_794_225_600_000);
-
-fn target() -> CloudTarget {
-    CloudTarget {
-        id: TargetId::new("r2").unwrap(),
-        name: "R2".to_owned(),
-        kind: TargetKind::S3(S3Target {
-            endpoint: "https://example.r2.cloudflarestorage.com".to_owned(),
-            bucket: "clips".to_owned(),
-            ..S3Target::default()
-        }),
-        after_upload: crate::settings::AfterUpload::Keep,
-        last_check: Some(TargetCheck {
-            at: WallTime::from_unix_millis(1),
-            can_delete: true,
-            stores_crc64nvme: false,
-        }),
-    }
-}
 
 /// Every gate open.
 fn open(limits: &NetworkLimits) -> Facts<'_> {
@@ -97,19 +78,6 @@ fn every_row_of_the_gate_table_closes_with_its_own_reason() {
     }
     let unreadable = Facts { line: Line::Unreadable, ..open };
     assert_eq!(check(&unreadable), Err(WaitReason::LineUnreadable));
-}
-
-#[test]
-fn the_s3_module_gate_names_what_is_missing_first() {
-    let set_up = target();
-    let no_endpoint = CloudTarget { kind: TargetKind::S3(S3Target::default()), ..set_up.clone() };
-    let untested = CloudTarget { last_check: None, ..set_up.clone() };
-    assert_eq!(s3_module(true, Some(&set_up), true), None);
-    assert_eq!(s3_module(false, None, false), Some(WaitReason::ModuleOff));
-    assert_eq!(s3_module(true, None, false), Some(WaitReason::NoTarget));
-    assert_eq!(s3_module(true, Some(&no_endpoint), false), Some(WaitReason::NoTarget));
-    assert_eq!(s3_module(true, Some(&untested), false), Some(WaitReason::KeysMissing));
-    assert_eq!(s3_module(true, Some(&untested), true), Some(WaitReason::NotTested));
 }
 
 #[test]

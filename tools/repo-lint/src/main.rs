@@ -134,7 +134,7 @@ fn check(
         findings.extend(decoders::check_source(path, source));
     }
     findings.extend(base::check_links(&repo.crates, &repo.links));
-    findings.extend(decoders::check_links(&repo.crates, &repo.links, &repo.addon_links));
+    findings.extend(decoders::check_links(&repo.crates, &repo.links, &repo.host_links));
     let (lengths, stale_entries) = length_findings(repo, scope, base, lengths)?;
     findings.extend(lengths);
     findings.extend(manifest::check_crates(&repo.crates));

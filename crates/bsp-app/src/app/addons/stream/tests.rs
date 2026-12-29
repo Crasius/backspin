@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, mpsc};
 
-use bsp_addon::block::BLOCK_LEN;
+use bsp_ipc::storage::block::BLOCK_LEN;
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 
 use super::super::fake::{Serve, pipe_name, serve_track};

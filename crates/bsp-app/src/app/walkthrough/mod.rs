@@ -33,11 +33,10 @@
 //! waits and no frame asks for another, so what the walkthrough reads next no longer changes.
 
 mod about_shots;
-mod addon_sheet_walkthrough;
-mod addons_walkthrough;
 mod audit_walkthrough;
 mod clip_saved_walkthrough;
 pub(in crate::app) mod clips;
+mod copies_walkthrough;
 mod copy_trim_walkthrough;
 mod delete_walkthrough;
 mod editor_walkthrough;
@@ -48,7 +47,6 @@ mod host_pictures;
 mod host_walkthrough;
 mod idle_walkthrough;
 mod language_walkthrough;
-mod link_walkthrough;
 mod media_shots;
 mod memory_walkthrough;
 mod menu_walkthrough;
@@ -79,7 +77,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
 
 use bsp_i18n::t;
 use bsp_model::settings::Settings;
@@ -239,7 +236,6 @@ impl World {
     pub fn start_with(self, parts: Parts) -> Stage {
         let wakes = Wakes::new();
         let repaint = wakes.wake();
-        let tapped = Arc::clone(&repaint);
         let later = Arc::new(AtomicBool::new(false));
         let asked_later = Arc::clone(&later);
         let mut harness = Harness::builder()
@@ -258,7 +254,7 @@ impl World {
         self.recorder.set_wake(wakes.wake());
         // A job that counted out before its observer came told nobody: one look more.
         wakes.wake()();
-        Stage { harness, world: self, wakes, repaint: tapped, later }
+        Stage { harness, world: self, wakes, later }
     }
 }
 
@@ -274,8 +270,6 @@ pub struct Stage {
     pub world: World,
     /// What asks for the next frame (module doc).
     pub wakes: Wakes,
-    /// The context's repaint requests into [`Self::wakes`].
-    repaint: Wake,
     /// A frame since the last step asked for a frame later (module doc).
     later: Arc<AtomicBool>,
 }
@@ -329,31 +323,6 @@ impl Stage {
             }
         }
         self.harness.step();
-    }
-
-    /// Counts from now on the repaints the app is asked for within a second, beside the waits'
-    /// own wakes; [`Self::stop_counting`] ends the count.
-    pub fn count_repaints(&self) -> Arc<std::sync::atomic::AtomicU32> {
-        let asked = Arc::new(std::sync::atomic::AtomicU32::new(0));
-        let (counted, repaint) = (Arc::clone(&asked), Arc::clone(&self.repaint));
-        let later = later_wake(&self.later);
-        self.harness.ctx.set_request_repaint_callback(move |info| {
-            if info.delay < Duration::from_secs(1) {
-                counted.fetch_add(1, Ordering::SeqCst);
-            }
-            if info.delay.is_zero() {
-                repaint();
-            } else {
-                later();
-            }
-        });
-        asked
-    }
-
-    /// Ends [`Self::count_repaints`]: the requests only wake the waits again.
-    pub fn stop_counting(&self) {
-        let later = Some(later_wake(&self.later));
-        ui_theme::test_support::wait::tap(&self.harness.ctx, Arc::clone(&self.repaint), later);
     }
 
     /// Blocks until something asks for the next frame (module doc).
@@ -521,11 +490,6 @@ impl Stage {
             Page::Library => "Back to clips".to_owned(),
             Page::Settings(section) => section.label().to_owned(),
             Page::Addons | Page::OneAddon(_) => crate::app::frame::sidebar::ADDONS.get().to_owned(),
-            Page::Addon(at) => crate::app::addons::ui::settings_pages(&self.harness.state().addons)
-                .into_iter()
-                .find(|(place, ..)| *place == at)
-                .map(|(_, _, title)| title)
-                .unwrap_or_default(),
             Page::Own(slot) | Page::OwnSettings(slot) => {
                 crate::app::host::pages::title_of(&self.harness.state().host, slot)
             }
@@ -595,7 +559,6 @@ fn unsettled(app: &App) -> bool {
         || app.settings.is_saving()
         || settings_load
         || app.quick.pending.is_some()
-        || !app.addons.views_answered()
         || app.preview.is_waiting()
 }
 

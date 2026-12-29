@@ -1,8 +1,6 @@
 //! The programs the recorder starts, all from its own folder: [`bsp_model::exe::APP`] for
 //! "Open Backspin" from the tray, where the user asked for it, so the app may take the
-//! foreground and the recorder lets it; and the program of every background add-on that is
-//! switched on, from its package folder `addons\<id>\`, without a window; the add-on host
-//! (`crate::host`); and the
+//! foreground and the recorder lets it; the add-on host (`crate::host`), without a window; and the
 //! recorder itself as a codec check (`crate::control::codecs::check`).
 
 use std::io;
@@ -51,19 +49,6 @@ pub(crate) fn start_codec_check(args: Vec<String>) -> io::Result<Child> {
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .spawn()
-}
-
-/// Starts the add-on program `exe` (a manifest's file name, `bsp_store::addons`) from its
-/// package `folder` without a window and without waiting for it. The handle tells later
-/// whether it still runs; the add-on outlives the recorder.
-pub(crate) fn start_addon(folder: &Path, exe: &str) -> io::Result<Child> {
-    Command::new(folder.join(exe))
-        .current_dir(folder)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW.0)
         .spawn()

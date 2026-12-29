@@ -75,7 +75,7 @@ fn runs() -> ToHost {
 fn what_an_add_on_said_in_a_step_is_there_before_its_answer() {
     let (serves, up) = mpsc::channel();
     let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
-    stage.link.needs(true);
+    stage.link.needs(Needs::Games);
     stage.link.tell(runs());
     stage.starts.recv().unwrap();
     let (host, heard) = up.recv().unwrap();
@@ -106,7 +106,7 @@ fn what_an_add_on_said_in_a_step_is_there_before_its_answer() {
 fn a_host_that_dies_leaves_nobody_waiting() {
     let (serves, up) = mpsc::channel();
     let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
-    stage.link.needs(true);
+    stage.link.needs(Needs::Games);
     stage.link.tell(runs());
     let (host, heard) = up.recv().unwrap();
     let code = stage.link.code(kovaaks());
@@ -126,7 +126,7 @@ fn a_host_that_dies_leaves_nobody_waiting() {
 fn a_fault_of_the_add_on_is_no_answer() {
     let (serves, up) = mpsc::channel();
     let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
-    stage.link.needs(true);
+    stage.link.needs(Needs::Games);
     let code = stage.link.code(kovaaks());
     let asked = thread::spawn(move || code.ask(GameAsk::Silent));
     let (host, heard) = up.recv().unwrap();
@@ -143,6 +143,17 @@ fn a_fault_of_the_add_on_is_no_answer() {
     assert!(matches!(answer, GameAnswer::Gone(why) if why == "it stopped"));
 }
 
+/// An add-on that works in the background has its host without a game and without a word.
+#[test]
+fn an_add_on_that_works_in_the_background_has_a_host_before_any_game_runs() {
+    let (serves, served) = mpsc::channel();
+    let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
+    stage.link.needs(Needs::Always);
+    let (_host, heard) = served.recv().unwrap();
+    assert!(matches!(next(&heard).1, ToHost::Hello { who: Who::Recorder, .. }));
+    assert_eq!(next(&heard).1, ToHost::Running(Vec::new()));
+}
+
 /// Regression-prone (`AGENTS.md`, Secrets): a match report's session goes over the line, and no
 /// text made of its messages, or of an answer that does not read, holds it.
 #[test]
@@ -154,7 +165,7 @@ fn no_text_of_the_line_holds_a_credential() {
     };
     let (serves, up) = mpsc::channel();
     let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
-    stage.link.needs(true);
+    stage.link.needs(Needs::Games);
     let code = stage.link.code(kovaaks());
     let of = LogQuery::new(&MARKER);
     let got = vec![Reached::Loopback(Ok(MARKER.to_owned()))];

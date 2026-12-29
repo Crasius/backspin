@@ -1,9 +1,10 @@
 //! Moves that something disturbs: a copy that is recorded and not there, a place that does not
 //! answer, one that is switched off, the user's own rename and delete, a file that does not read.
 
-use bsp_addon::message::status::Status;
+use bsp_ipc::storage::message::status::Status;
 
 use super::*;
+use crate::app::addons::Standing;
 use crate::app::addons::moving::holds;
 use crate::app::addons::moving::writes::MOVING;
 
@@ -15,9 +16,11 @@ fn pick(stage: &mut Stage, field: &str, place: &str) {
 }
 
 fn switch(stage: &mut Stage, place: &str, on: bool) {
-    let now = stage.harness.ctx.input(|input| input.time);
-    stage.harness.state_mut().settings.set_addon(AddonId::new(place).unwrap(), on, now);
-    stage.harness.step();
+    let app = stage.harness.state_mut();
+    let mut storages = app.addons.storages().to_vec();
+    let own = storages.iter_mut().find(|own| own.id.as_str() == place).unwrap();
+    own.standing = if on { Standing::On } else { Standing::Off };
+    app.follow_storages(storages);
 }
 
 /// The clip `n` is held by the step the yard hangs at.
@@ -34,7 +37,7 @@ fn a_copy_that_is_only_recorded_is_made_before_the_other_one_goes() {
     for (name, is_here, deletes) in
         [("here", true, true), ("kept", true, false), ("away", false, true)]
     {
-        let (world, yard) = (world(&format!("moving-stale-{name}"), &[S3, CLOUD]), Yard::new());
+        let (world, yard) = (world(&format!("moving-stale-{name}")), Yard::new());
         yard.clip(&world, 1, S3, is_here);
         record(&yard.entry(1), CLOUD, true);
         let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
@@ -68,7 +71,7 @@ fn a_copy_that_is_only_recorded_is_made_before_the_other_one_goes() {
 /// there": nothing is deleted, nothing goes up again, the card says why, and the move asks again.
 #[test]
 fn a_place_that_gives_no_answer_is_waited_for() {
-    let (world, yard) = (world("moving-silent", &[S3, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-silent"), Yard::new());
     yard.clip(&world, 1, S3, true);
     record(&yard.entry(1), CLOUD, true);
     yard.there.lock().unwrap().insert((CLOUD.to_owned(), 1));
@@ -98,7 +101,7 @@ fn a_place_that_gives_no_answer_is_waited_for() {
 /// it. The object went in that time: it is asked again, and the clip goes up again.
 #[test]
 fn an_answer_does_not_outlast_a_wait() {
-    let (world, yard) = (world("moving-old-proof", &[S3, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-old-proof"), Yard::new());
     yard.clip(&world, 1, S3, true);
     yard.mood().hangs = Some(at(CLOUD, CHECK_COPY, 1));
     let (mut stage, dials) = start(world, &yard, &[S3, CLOUD]);
@@ -125,7 +128,7 @@ fn an_answer_does_not_outlast_a_wait() {
 /// also on Stop, until the app started again.
 #[test]
 fn a_place_switched_off_during_its_job_does_not_hang_the_move() {
-    let (world, yard) = (world("moving-off", &[S3, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-off"), Yard::new());
     yard.clip(&world, 1, S3, false);
     yard.mood().hangs = Some(at(S3, FETCH_VIDEO, 1));
     let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
@@ -144,7 +147,7 @@ fn a_place_switched_off_during_its_job_does_not_hang_the_move() {
 /// editor and through the delete of its copy; the other clips are theirs as before.
 #[test]
 fn the_clip_on_its_way_is_not_renamed_or_deleted() {
-    let (world, yard) = (world("moving-writes", &[S3, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-writes"), Yard::new());
     yard.clip(&world, 1, S3, true);
     yard.clip(&world, 2, S3, true);
     yard.mood().hangs = Some(at(CLOUD, UPLOAD_NOW, 2));
@@ -170,7 +173,7 @@ fn the_clip_on_its_way_is_not_renamed_or_deleted() {
 #[test]
 fn a_clip_that_did_not_leave_is_the_first_places_again() {
     for stops in [false, true] {
-        let world = world(&format!("moving-mark-{stops}"), &[S3, CLOUD]);
+        let world = world(&format!("moving-mark-{stops}"));
         let yard = Yard::new();
         yard.clip(&world, 1, S3, true);
         yard.mood().fails.insert(at(S3, DELETE_REMOTE, 1), "The key may not delete.");
@@ -194,7 +197,7 @@ fn a_clip_that_did_not_leave_is_the_first_places_again() {
 /// fetched video go.
 #[test]
 fn a_stop_needs_only_the_place_that_lets_the_video_go() {
-    let (world, yard) = (world("moving-stop-gone", &[S3, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-stop-gone"), Yard::new());
     yard.clip(&world, 1, S3, false);
     yard.mood().hangs = Some(at(CLOUD, UPLOAD_NOW, 1));
     let (mut stage, dials) = start(world, &yard, &[S3, CLOUD]);
@@ -212,7 +215,7 @@ fn a_stop_needs_only_the_place_that_lets_the_video_go() {
 /// stays before "Close" forgets it.
 #[test]
 fn a_video_that_stays_on_this_pc_is_named() {
-    let (world, yard) = (world("moving-left", &[S3, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-left"), Yard::new());
     yard.clip(&world, 1, S3, false);
     yard.mood().hangs = Some(at(CLOUD, UPLOAD_NOW, 1));
     let (mut stage, dials) = start(world, &yard, &[S3, CLOUD]);
@@ -229,7 +232,7 @@ fn a_video_that_stays_on_this_pc_is_named() {
 /// Regression: a file that does not read ended the move without a word to the user.
 #[test]
 fn a_move_that_does_not_read_is_told() {
-    let (world, yard) = (world("moving-unread", &[S3, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-unread"), Yard::new());
     yard.clip(&world, 1, S3, false);
     std::fs::create_dir_all(world.scratch.paths().local_dir()).unwrap();
     std::fs::write(world.scratch.paths().clip_move_file(), "{").unwrap();
@@ -241,12 +244,12 @@ fn a_move_that_does_not_read_is_told() {
 /// Regression: a first place that may not delete said so only after whole copies of three clips.
 #[test]
 fn a_place_that_may_not_delete_takes_no_move_that_deletes() {
-    let (world, yard) = (world("moving-no-right", &[S3, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-no-right"), Yard::new());
     yard.clip(&world, 1, S3, false);
     let (mut stage, dials) = start(world, &yard, &[S3, CLOUD]);
     let status =
         Status { activity: Activity::Waiting, can_delete: Some(false), ..Status::default() };
-    dials.of(S3).push(FromAddon::Status(status));
+    dials.of(S3).push(FromStorage::Status(status));
     stage.settle();
     assert!(stage.harness.query_by_role_and_label(Role::Button, START).is_some(), "it may copy");
     delete_copies(&mut stage);

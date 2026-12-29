@@ -1,35 +1,33 @@
-//! The storage add-ons where the user meets them outside their own pages, against add-ons in
-//! memory. On Settings, Storage: "Where clips go" lists what is installed and never says "add-on";
+//! The storages where the user meets them outside their own pages, against storages in
+//! memory and a host the test plays. On Settings, Storage: "Where clips go" lists what is installed and never says "add-on";
 //! a pick switches the place on, opens its page and holds after a restart; a place that was on goes
 //! off unless clips are only there, and then the toast says why it stays; two places on, one that
-//! ended, one that is not installed any more and none installed at all each read true. In the quick
+//! ended, one that cannot run and none installed at all each read true. In the quick
 //! settings: the used space, the full storage, no row without a space, a row's click, and rows that
 //! stand still when a status arrives. With `BSP_SHOTS` set, both surfaces in both palettes at a
 //! small and a normal window.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use bsp_addon::manifest::Manifest;
-use bsp_addon::message::status::{Activity, Space, Status};
-use bsp_addon::message::{FromAddon, ToAddon};
+use backspin_contract::link::{AddonState, Condition, ToHost};
+use bsp_ipc::storage::message::status::{Activity, Space, Status};
+use bsp_ipc::storage::message::{FromStorage, ToStorage};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
-use bsp_model::settings::{Settings, Theme};
+use bsp_model::settings::Theme;
 use bsp_model::stats::RecorderState;
-use bsp_store::addons::Discovered;
-use bsp_store::settings_file;
 use egui::accesskit::Role;
 use egui::{Rect, Vec2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_theme::test_support::shots;
 
 use super::{Clip, Stage, World};
-use crate::app::addons::fake::FakeDial;
-use crate::app::addons::fake_sheet;
-use crate::app::addons::link::{Addon, Deliver, Dial, LinkState, Wire};
+use crate::app::addons::fake::{self, FakeDial};
+use crate::app::addons::link::{Deliver, Dial, LinkState, Wire};
+use crate::app::addons::{Standing, Storage};
 use crate::app::frame::QUICK_SETTINGS;
+use crate::app::host::fake::{self as host, FakeHost};
 use crate::app::nav::{Page, Section};
 use crate::app::parts::AddonParts;
 use crate::app::quick::popover::{ALL_SETTINGS, REPLAY_BUFFER};
@@ -37,7 +35,7 @@ use crate::app::quick::space::FULL;
 
 const S3: &str = "cloud-s3";
 const SHARE: &str = "share";
-/// A storage with a limit, as the contract allows one (`bsp_addon::message::status::Space`).
+/// A storage with a limit, as the contract allows one (`bsp_ipc::storage::message::status::Space`).
 const CLOUD: &str = "backspin-cloud";
 const S3_NAME: &str = "Private Cloud";
 const SHARE_NAME: &str = "Network share (NAS)";
@@ -48,69 +46,85 @@ const ONLY_HERE: &str = "Only on this PC";
 const USED: &str = "120\u{a0}GB of 250\u{a0}GB";
 const GB: u64 = 1_000_000_000;
 
-/// The shipped manifest of `id`.
-fn manifest(id: &str) -> Manifest {
-    serde_json::from_str(match id {
-        SHARE => include_str!("../../../../addon-share/addon.json"),
-        CLOUD => include_str!("../../../../addon-backspin-cloud/addon.json"),
-        _ => include_str!("../../../../addon-cloud-s3/addon.json"),
-    })
-    .unwrap()
+/// The package of the storage clips know as `id`, and its name.
+fn package(id: &str) -> (&'static str, &'static str) {
+    match id {
+        SHARE => ("network-share", SHARE_NAME),
+        CLOUD => ("backspin-cloud", CLOUD_NAME),
+        _ => ("s3-storage", S3_NAME),
+    }
 }
 
-/// Add-ons in memory, each behind a dial of its own.
-struct Installed(Vec<(&'static str, Arc<FakeDial>)>);
+/// Storages in memory, each behind a dial of its own, and the host that has their add-ons.
+struct Installed {
+    dials: Vec<(&'static str, Arc<FakeDial>)>,
+    host: FakeHost,
+}
+
+/// What reaches them.
+struct Dials(Vec<(&'static str, Arc<FakeDial>)>);
 
 impl Installed {
-    fn new(ids: &[&'static str]) -> Arc<Self> {
+    /// These storages, those `on` switched on.
+    fn new(ids: &[&'static str], on: &[&str]) -> Self {
         let dial = |id: &'static str| {
-            FakeDial::new(Arc::new(move |message: &ToAddon| match message {
-                ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-                    contract: bsp_addon::CONTRACT,
-                    manifest: Box::new(manifest(id)),
-                }],
-                // The stand-in view on the real section, so the page answers and rests.
-                ToAddon::OpenView { open, section, .. } => {
-                    fake_sheet::serve(section.clone(), fake_sheet::Heard::default());
-                    vec![FromAddon::ViewOpened { open: *open }]
-                }
+            FakeDial::new(Arc::new(move |message: &ToStorage| match message {
+                ToStorage::Hello { .. } => fake::hello(id),
                 _ => Vec::new(),
             }))
         };
-        Arc::new(Self(ids.iter().map(|id| (*id, dial(id))).collect()))
+        let state = |id: &&str| {
+            let (package, name) = package(id);
+            host::storage(package, name, on.contains(id))
+        };
+        Self {
+            dials: ids.iter().map(|id| (*id, dial(id))).collect(),
+            host: FakeHost::new(ids.iter().map(state).collect()),
+        }
     }
 
     fn of(&self, id: &str) -> &FakeDial {
-        &self.0.iter().find(|(held, _)| *held == id).expect("an installed add-on").1
+        &self.dials.iter().find(|(held, _)| *held == id).expect("an installed storage").1
     }
 
-    fn found(&self) -> Vec<Discovered> {
-        let folder = |id: &str| PathBuf::from(format!(r"C:\nowhere\addons\{id}"));
-        self.0
-            .iter()
-            .map(|(id, _)| Discovered { folder: folder(id), manifest: Ok(manifest(id)) })
-            .collect()
-    }
-
-    /// The app on `world` with these add-ons, once every one of `on` is ready.
-    fn start(self: &Arc<Self>, world: World, on: &[&str]) -> Stage {
+    /// The app on `world` with these storages, once every one that is on is ready.
+    fn start(&self, world: World) -> Stage {
+        // The host starts with the app, as the user's does.
+        let states = self.host.addons();
+        let on_disk = |own: &AddonState| {
+            let standing = if own.is_on { Standing::On } else { Standing::Off };
+            Storage::of(&own.package, standing)
+        };
         let mut parts = world.parts();
-        parts.addons = AddonParts { found: self.found(), dial: Arc::clone(self) as _ };
+        parts.addons = AddonParts {
+            storages: states.iter().filter_map(on_disk).collect(),
+            dial: Arc::new(Dials(self.dials.clone())),
+        };
+        parts.host = self.host.parts();
         let mut stage = world.start_with(parts);
-        for (_, dial) in &self.0 {
+        for (_, dial) in &self.dials {
             dial.set_wake(stage.wakes.wake());
         }
-        for id in on {
-            until_ready(&mut stage, id);
+        for id in self.on() {
+            until_ready(&mut stage, &id);
         }
         stage.settle();
         stage
     }
+
+    /// The storages the user has on, by the names clips know.
+    fn on(&self) -> Vec<String> {
+        let on = self.host.addons().into_iter().filter(|own| own.is_on);
+        let mut on: Vec<String> = on.filter_map(|own| own.storage).collect();
+        on.sort_unstable();
+        on
+    }
 }
 
-impl Dial for Installed {
-    fn dial(&self, addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, bsp_i18n::Kept> {
-        self.of(&addon.id).dial(addon, deliver)
+impl Dial for Dials {
+    fn dial(&self, storage: &Storage, deliver: Deliver) -> Result<Box<dyn Wire>, bsp_i18n::Kept> {
+        let own = self.0.iter().find(|(id, _)| *id == storage.id.as_str());
+        own.expect("an installed storage").1.dial(storage, deliver)
     }
 }
 
@@ -120,14 +134,9 @@ fn until_ready(stage: &mut Stage, id: &str) {
     });
 }
 
-/// A world whose settings have the add-ons `on` switched on, the recorder up without a game.
-fn world(name: &str, on: &[&str]) -> World {
+/// A world with the recorder up and no game.
+fn world(name: &str) -> World {
     let world = World::new(name);
-    let mut settings = Settings::default();
-    for id in on {
-        settings.addons.set_enabled(AddonId::new(id).unwrap(), true);
-    }
-    world.write_settings(&settings);
     world.recorder.set_status(RecorderState::WaitingForGame, Vec::new());
     world.recorder.serve();
     world
@@ -164,7 +173,7 @@ fn space(used: u64, full: bool) -> Space {
 
 /// The add-on `id` pushes `status`; the app holds it afterwards.
 fn push(stage: &mut Stage, installed: &Installed, id: &str, status: &Status) {
-    installed.of(id).push(FromAddon::Status(status.clone()));
+    installed.of(id).push(FromStorage::Status(status.clone()));
     stage.until("the status", |app| app.addons.status(id).as_ref() == Some(status));
     stage.settle();
 }
@@ -194,11 +203,10 @@ fn press(stage: &mut Stage, button: &str) {
     stage.settle();
 }
 
-/// The add-ons switched on in the settings file.
-fn saved(stage: &mut Stage) -> Vec<String> {
-    stage.until("the settings' write", |app| !app.settings.is_saving());
-    let settings = settings_file::load(&stage.world.scratch.paths()).settings;
-    settings.addons.switched_on().map(|id| id.as_str().to_owned()).collect()
+/// Whether the page of the storage `id` is open.
+fn is_on_page_of(stage: &Stage, id: &str) -> bool {
+    let Page::OwnSettings(slot) = stage.page() else { return false };
+    stage.harness.state().host.name_of(slot).0 == package(id).0
 }
 
 fn toasts(stage: &Stage) -> Vec<String> {
@@ -207,11 +215,12 @@ fn toasts(stage: &Stage) -> Vec<String> {
 
 #[test]
 fn a_pick_switches_the_place_on_opens_its_page_and_holds_after_a_restart() {
-    let installed = Installed::new(&[S3, SHARE, CLOUD]);
-    let mut stage = installed.start(world("places-pick", &[]), &[]);
+    let installed = Installed::new(&[S3, SHARE, CLOUD], &[]);
+    let mut stage = installed.start(world("places-pick"));
     stage.open(Page::Settings(Section::Storage));
     assert!(says(&stage, CARD));
     assert_eq!(shown(&stage), ONLY_HERE);
+    assert!(!installed.host.is_up(), "nothing is on, so no host runs for the list");
     open_list(&mut stage);
     let entries = stage.harness.query_all_by_role(Role::MenuItemCheckBox);
     let entries: Vec<String> = entries.filter_map(|entry| entry.accesskit_node().label()).collect();
@@ -221,14 +230,13 @@ fn a_pick_switches_the_place_on_opens_its_page_and_holds_after_a_restart() {
     stage.harness.get_by_role_and_label(Role::MenuItemCheckBox, CLOUD_NAME).click();
     until_ready(&mut stage, CLOUD);
     stage.settle();
-    assert_eq!(stage.page(), Page::Addon(2), "its page");
-    // The message crosses the link's own thread, so it may arrive after the page stands.
-    stage.until_drawn("its view to be asked for", |_| {
-        installed.of(CLOUD).sent().iter().any(|sent| matches!(sent, ToAddon::OpenView { .. }))
-    });
-    assert_eq!(saved(&mut stage), [CLOUD]);
+    assert!(is_on_page_of(&stage, CLOUD), "its page: {:?}", stage.page());
+    let told = installed.host.take_told();
+    let shows = |own: &ToHost| matches!(own, ToHost::Show { addon, .. } if addon == CLOUD);
+    assert!(told.iter().any(shows), "its page is asked for");
+    assert_eq!(installed.on(), [CLOUD]);
 
-    let mut stage = installed.start(stage.into_world(), &[CLOUD]);
+    let mut stage = installed.start(stage.into_world());
     stage.open(Page::Settings(Section::Storage));
     assert_eq!(shown(&stage), CLOUD_NAME, "after a restart");
     push(&mut stage, &installed, CLOUD, &resting(Some(space(120, false))));
@@ -239,22 +247,22 @@ fn a_pick_switches_the_place_on_opens_its_page_and_holds_after_a_restart() {
     push(&mut stage, &installed, CLOUD, &game);
     assert!(says(&stage, "A game is running."));
     press(&mut stage, "Open Backspin Cloud");
-    assert_eq!(stage.page(), Page::Addon(2));
+    assert!(is_on_page_of(&stage, CLOUD));
 }
 
 #[test]
 fn another_pick_switches_a_place_off_whose_clips_are_all_here() {
-    let world = world("places-switch", &[SHARE]);
+    let world = world("places-switch");
     copied(&world, 1, SHARE, false);
-    let installed = Installed::new(&[SHARE, CLOUD]);
-    let mut stage = installed.start(world, &[SHARE]);
+    let installed = Installed::new(&[SHARE, CLOUD], &[SHARE]);
+    let mut stage = installed.start(world);
     stage.open(Page::Settings(Section::Storage));
     pick(&mut stage, CLOUD_NAME);
-    assert_eq!(saved(&mut stage), [CLOUD]);
+    assert_eq!(installed.on(), [CLOUD]);
     assert_eq!(toasts(&stage), Vec::<String>::new());
     stage.open(Page::Settings(Section::Storage));
     pick(&mut stage, ONLY_HERE);
-    assert_eq!(saved(&mut stage), Vec::<String>::new());
+    assert_eq!(installed.on(), Vec::<String>::new());
     assert_eq!(
         (stage.page(), shown(&stage)),
         (Page::Settings(Section::Storage), ONLY_HERE.to_owned())
@@ -265,11 +273,11 @@ fn another_pick_switches_a_place_off_whose_clips_are_all_here() {
 /// one and when the user wants the clips on this PC only.
 #[test]
 fn a_place_that_alone_holds_a_clip_stays_on_and_says_why() {
-    let world = world("places-only-there", &[SHARE]);
+    let world = world("places-only-there");
     copied(&world, 1, SHARE, true);
     copied(&world, 2, SHARE, false);
-    let installed = Installed::new(&[SHARE, CLOUD]);
-    let mut stage = installed.start(world, &[SHARE]);
+    let installed = Installed::new(&[SHARE, CLOUD], &[SHARE]);
+    let mut stage = installed.start(world);
     stage.open(Page::Settings(Section::Storage));
     pick(&mut stage, CLOUD_NAME);
     let why = "Network share (NAS) stays on and still gets clips: 1 clip is only there and would \
@@ -277,7 +285,7 @@ fn a_place_that_alone_holds_a_clip_stays_on_and_says_why() {
     // Before the waits: their frames move the clock, and the toast goes with time.
     assert_eq!(toasts(&stage), [why]);
     until_ready(&mut stage, CLOUD);
-    assert_eq!(saved(&mut stage), [CLOUD, SHARE], "both are on");
+    assert_eq!(installed.on(), [CLOUD, SHARE], "both are on");
 
     push(&mut stage, &installed, CLOUD, &resting(Some(space(120, false))));
     push(&mut stage, &installed, SHARE, &resting(None));
@@ -289,21 +297,21 @@ fn a_place_that_alone_holds_a_clip_stays_on_and_says_why() {
     stage.audit("storage with two places");
 
     pick(&mut stage, ONLY_HERE);
-    assert_eq!(saved(&mut stage), [SHARE], "only the one no clip needs went off");
+    assert_eq!(installed.on(), [SHARE], "only the one no clip needs went off");
     assert_eq!(shown(&stage), SHARE_NAME);
     assert_eq!(toasts(&stage), [why]);
 }
 
 #[test]
 fn a_place_that_ended_says_so_and_starts_again() {
-    let installed = Installed::new(&[CLOUD]);
-    let mut stage = installed.start(world("places-ended", &[CLOUD]), &[CLOUD]);
+    let installed = Installed::new(&[CLOUD], &[CLOUD]);
+    let mut stage = installed.start(world("places-ended"));
     push(&mut stage, &installed, CLOUD, &resting(Some(space(120, false))));
     stage.open(Page::Settings(Section::Storage));
     let up_to_date = format!("Up to date. {USED} used.");
     assert!(says(&stage, &up_to_date));
     installed.of(CLOUD).kill();
-    stage.until("the add-on to end", |app| {
+    stage.until("the storage to end", |app| {
         app.addons.link(CLOUD).is_some_and(|link| matches!(link.state(), LinkState::Gone(_)))
     });
     stage.settle();
@@ -313,43 +321,40 @@ fn a_place_that_ended_says_so_and_starts_again() {
     press(&mut stage, "Start again Backspin Cloud");
     until_ready(&mut stage, CLOUD);
     assert_eq!(installed.of(CLOUD).dials.load(Ordering::SeqCst), dials + 1);
+    let told = installed.host.take_told();
+    let reloads = |own: &ToHost| matches!(own, ToHost::Reload { addon } if addon == CLOUD);
+    assert!(told.iter().any(reloads), "its add-on starts again too");
 }
 
-/// A place that is on in the settings but not installed any more has its line while another place
-/// can be picked; with nothing to pick there is no card.
+/// A place whose add-on cannot run any more has its line while a clip is only there, and goes off
+/// with the next pick once every clip is on this PC. Without any place there is no card.
 #[test]
-fn a_place_that_is_not_installed_any_more_says_so_and_without_any_there_is_no_card() {
-    let world = world("places-missing", &[SHARE]);
-    copied(&world, 1, SHARE, true);
-    let mut stage = Installed::new(&[CLOUD]).start(world, &[]);
-    stage.open(Page::Settings(Section::Storage));
-    assert_eq!(shown(&stage), ONLY_HERE);
-    let gone = "Network share \u{b7} nas isn't installed any more, so no clips go there. The \
-                Backspin setup installs it again.";
-    assert!(says(&stage, gone));
-    pick(&mut stage, ONLY_HERE);
-    assert_eq!(saved(&mut stage), [SHARE], "a clip is only there");
-    assert!(says(&stage, gone));
+fn a_place_that_cannot_run_says_so_and_without_any_there_is_no_card() {
+    let gone = "Network share (NAS) can't run with this version of Backspin, so no clips go there.";
+    for (only_there, left) in [(true, &[SHARE][..]), (false, &[])] {
+        let world = world("places-broken");
+        copied(&world, 1, SHARE, only_there);
+        let mut share = host::storage(package(SHARE).0, SHARE_NAME, true);
+        share.condition = Condition::Cannot("It needs a newer Backspin".to_owned());
+        let cloud = host::storage(package(CLOUD).0, CLOUD_NAME, false);
+        let mut installed = Installed::new(&[CLOUD], &[]);
+        installed.host = FakeHost::new(vec![cloud, share]);
+        let mut parts = world.parts();
+        parts.host = installed.host.parts();
+        let mut stage = world.start_with(parts);
+        stage.settle();
+        stage.open(Page::Settings(Section::Storage));
+        assert_eq!(shown(&stage), ONLY_HERE);
+        assert!(says(&stage, gone));
+        pick(&mut stage, ONLY_HERE);
+        assert_eq!(installed.on(), left);
+        assert_eq!(says(&stage, gone), only_there);
+        assert_eq!(toasts(&stage), [""; 0]);
+    }
 
-    let mut stage = Installed::new(&[]).start(stage.into_world(), &[]);
+    let mut stage = Installed::new(&[], &[]).start(world("places-none"));
     stage.open(Page::Settings(Section::Storage));
     assert!(says(&stage, "Clean up") && !says(&stage, CARD) && !says(&stage, ROW));
-}
-
-/// A pick switches a missing place off when every clip is on this PC, so its line can go.
-#[test]
-fn a_pick_switches_off_a_missing_place_that_no_clip_needs() {
-    let world = world("places-missing-off", &[SHARE]);
-    copied(&world, 1, SHARE, false);
-    let mut stage = Installed::new(&[CLOUD]).start(world, &[]);
-    stage.open(Page::Settings(Section::Storage));
-    let gone = "Network share \u{b7} nas isn't installed any more, so no clips go there. The \
-                Backspin setup installs it again.";
-    assert!(says(&stage, gone));
-    pick(&mut stage, ONLY_HERE);
-    assert_eq!(saved(&mut stage), [""; 0]);
-    assert!(!says(&stage, gone));
-    assert_eq!(toasts(&stage), [""; 0]);
 }
 
 fn open_quick(stage: &mut Stage) {
@@ -369,8 +374,8 @@ fn quick_row(stage: &Stage) -> Option<String> {
 
 #[test]
 fn the_quick_settings_say_how_much_space_is_used_and_open_its_page() {
-    let installed = Installed::new(&[SHARE, CLOUD]);
-    let mut stage = installed.start(world("places-quick", &[SHARE, CLOUD]), &[SHARE, CLOUD]);
+    let installed = Installed::new(&[SHARE, CLOUD], &[SHARE, CLOUD]);
+    let mut stage = installed.start(world("places-quick"));
     push(&mut stage, &installed, SHARE, &resting(None));
     open_quick(&mut stage);
     assert_eq!(quick_row(&stage), None, "no space, no row");
@@ -393,7 +398,7 @@ fn the_quick_settings_say_how_much_space_is_used_and_open_its_page() {
     assert_eq!(quick_row(&stage).as_deref(), Some("Not known now"), "never the last figures");
     assert_eq!(link(&stage), before, "the rows stand still");
     press(&mut stage, CLOUD_NAME);
-    assert_eq!(stage.page(), Page::Addon(1), "its page");
+    assert!(is_on_page_of(&stage, CLOUD), "its page");
     assert!(!quick_is_open(&stage));
 }
 
@@ -430,8 +435,8 @@ fn the_places_shots() {
     if !super::shots_on() {
         return;
     }
-    let installed = Installed::new(&[S3, SHARE, CLOUD]);
-    let mut stage = installed.start(world("places-shots", &[]), &[]);
+    let installed = Installed::new(&[S3, SHARE, CLOUD], &[]);
+    let mut stage = installed.start(world("places-shots"));
     stage.open(Page::Settings(Section::Storage));
     shoot(&mut stage, ("storage-closed", SMALLEST), bring_row);
     shoot(&mut stage, ("storage-list", SMALLEST), |stage| {
@@ -443,19 +448,22 @@ fn the_places_shots() {
         open_list(stage);
     });
 
-    let mut stage = installed.start(world("places-shots-one", &[CLOUD]), &[CLOUD]);
+    let installed = Installed::new(&[S3, SHARE, CLOUD], &[CLOUD]);
+    let mut stage = installed.start(world("places-shots-one"));
     stage.open(Page::Settings(Section::Storage));
     push(&mut stage, &installed, CLOUD, &resting(Some(space(120, false))));
     shoot(&mut stage, ("storage-running", SMALLEST), |stage| bring_open(stage, CLOUD_NAME));
     push(&mut stage, &installed, CLOUD, &resting(Some(space(250, true))));
     shoot(&mut stage, ("storage-full", SMALLEST), |stage| bring_open(stage, CLOUD_NAME));
 
-    let mut stage = installed.start(world("places-shots-two", &[SHARE, CLOUD]), &[SHARE, CLOUD]);
+    let installed = Installed::new(&[S3, SHARE, CLOUD], &[SHARE, CLOUD]);
+    let mut stage = installed.start(world("places-shots-two"));
     stage.open(Page::Settings(Section::Storage));
     push(&mut stage, &installed, CLOUD, &resting(Some(space(120, false))));
     push(&mut stage, &installed, SHARE, &resting(None));
     shoot(&mut stage, ("storage-two", SMALLEST), |stage| bring_open(stage, SHARE_NAME));
 
+    let installed = Installed::new(&[S3, SHARE, CLOUD], &[CLOUD]);
     let quick = |name: &str, status: &Status, stage: &mut Stage| {
         push(stage, &installed, CLOUD, status);
         // A new window size closes them.
@@ -466,7 +474,7 @@ fn the_places_shots() {
         });
         press(stage, QUICK_SETTINGS.get());
     };
-    let mut stage = installed.start(world("places-shots-quick", &[CLOUD]), &[CLOUD]);
+    let mut stage = installed.start(world("places-shots-quick"));
     quick("quick-without", &resting(None), &mut stage);
     quick("quick-space", &resting(Some(space(120, false))), &mut stage);
     quick("quick-full", &resting(Some(space(250, true))), &mut stage);

@@ -1,7 +1,7 @@
-//! The messages of the recorder's pipe: [`Command`] from the app (and the add-ons, which only
+//! The messages of the recorder's pipe: [`Command`] from the app (and the storages, which only
 //! ask for the status), [`Notice`] from the recorder, as serde JSON inside the frames of
 //! [`crate::frame`]. [`Protocol`] ties a pipe's two message types together, so the server and the
-//! client serve this pipe ([`RecorderPipe`]) and an add-on's ([`crate::AddonPipe`]) alike.
+//! client serve this pipe ([`RecorderPipe`]) and a storage's ([`crate::StoragePipe`]) alike.
 //!
 //! Both enums are adjacently tagged (`{"type": "save_clip", "body": {...}}`), so a variant can
 //! carry a plain value (`AudioDevices([...])`), which internal tagging

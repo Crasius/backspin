@@ -23,14 +23,6 @@
 //! and over, which replaces the part before, so the test declares one [`PART`] a connection
 //! instead of [`UPLOAD_MAX`] and needs that little of the user's space until its abort.
 //!
-//! [`measure_download`] reads a verified copy back for the download rate, a job of its own
-//! (blocks of [`DOWNLOAD_BLOCK`] until [`DOWNLOAD_FOR`] passed, [`DOWNLOAD_MAX`] came or the
-//! whole copy did); a copy that cannot be read leaves the rate open.
-//!
-//! # The steps as they happen
-//! The probe's [`Steps`] hears each step as it begins: the clearing, the upload at its start
-//! with the bytes handed so far, the read-back at its start.
-//!
 //! # Stopping
 //! Every read of the upload's body asks the [`Wait`]; the uploader also hangs up the target's
 //! connections. A stopped test returns `MeasureError::Stopped` at once and sends nothing more:
@@ -39,8 +31,7 @@
 //! nothing is left for longer than the game.
 //!
 //! # Memory
-//! One part's bytes ([`PART`]), which every connection sends again and again, or one download
-//! block, for the length of the job.
+//! One part's bytes ([`PART`]), which every connection sends again and again.
 
 use std::collections::BTreeSet;
 use std::io::{self, Read};
@@ -52,14 +43,11 @@ use bsp_i18n::kept;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::{Bitrate, ByteSize};
 
-use super::steps::{Step, Steps};
 use super::{MeasureError, rate_of};
 use crate::gate::Sample;
 use crate::pace::{Progress, stopped_error};
 use crate::platform::LineCounters;
-use crate::target::{
-    ByteRange, ObjectPlan, Piece, Problem, RemoteRef, Session, Target, TargetError,
-};
+use crate::target::{ObjectPlan, Piece, Problem, Session, Target, TargetError};
 use crate::transfer::{Lanes, abort_leftovers};
 use crate::verify::Md5;
 use crate::wait::Wait;
@@ -72,12 +60,6 @@ pub const UPLOAD_MAX: ByteSize = ByteSize::from_mib(64);
 /// The size of one part (our own): above the 5 MiB S3 asks of every part but the last
 /// \[docs\], and a whole divisor of [`UPLOAD_MAX`].
 pub const PART: ByteSize = ByteSize::from_mib(8);
-/// The download runs for at most this long (our own).
-pub const DOWNLOAD_FOR: TimeSpan = TimeSpan::from_secs(10);
-/// The download reads at most this much (our own).
-pub const DOWNLOAD_MAX: ByteSize = ByteSize::from_mib(32);
-/// One ranged read of the download (our own; the streaming source's block).
-pub const DOWNLOAD_BLOCK: ByteSize = ByteSize::from_mib(2);
 /// The object the upload goes to, under the target's root. It never exists: the upload is
 /// aborted, not finished.
 pub const OBJECT: &str = "line-measurement.bin";
@@ -103,8 +85,6 @@ pub struct Probe<'a> {
     /// Counts the bytes handed to the target, which the quiet-line rule takes off as the
     /// uploader's own (`Progress::sent`).
     pub progress: &'a Progress,
-    /// Hears each step as it begins (module doc, The steps as they happen).
-    pub steps: &'a Steps,
     /// The lanes the uploads use: the upload runs on every one of them at once (module doc,
     /// The steps, 2).
     pub lanes: &'a Lanes,
@@ -112,19 +92,7 @@ pub struct Probe<'a> {
     pub one_part_each: bool,
 }
 
-/// A verified copy in the cloud, for the download rate.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KnownCopy {
-    pub remote: RemoteRef,
-    pub size: ByteSize,
-}
-
 impl Probe<'_> {
-    /// The measurement enters `step` at `since`.
-    fn enter(&self, step: Step, since: Timestamp) {
-        self.steps.enter(step, since, self.progress.sent());
-    }
-
     fn failed(&self, error: TargetError) -> MeasureError {
         if self.wait.stopped() || error.is(Problem::Stopped) {
             MeasureError::Stopped
@@ -144,14 +112,13 @@ pub fn measure_line(
     probe: &Probe<'_>,
     counters: &mut dyn Counters,
 ) -> Result<LineMeasurement, MeasureError> {
-    probe.enter(Step::Starting, probe.clock.now());
     clear_leftovers(probe.target).map_err(|error| probe.failed(error))?;
     let first = counters.sample(probe.clock.now()).map_err(|error| {
         MeasureError::Line(kept!("measure.no_counters", error = error.to_string()))
     })?;
     let upload = upload_rate(probe, counters)?;
     let at = probe.clock.wall_now();
-    Ok(LineMeasurement { at, interface: first.interface, upload, download: None })
+    Ok(LineMeasurement { at, interface: first.interface, upload })
 }
 
 /// Step 2: the upload, aborted whatever it found.
@@ -257,7 +224,6 @@ fn send_parts(
     md5: Md5,
 ) -> Result<Bitrate, MeasureError> {
     let start = probe.clock.now();
-    probe.enter(Step::Uploading, start);
     let before = counters.sample(start).ok();
     let sending = Sending {
         probe,
@@ -306,30 +272,6 @@ fn send_parts(
         .and_then(|(before, after)| after.sent.checked_sub(before.sent));
     let bytes = counted.map_or(handed, |counted| counted.min(handed));
     rate_of(bytes, now.since(start)).filter(|rate| rate.as_bps() > 0).ok_or_else(nothing)
-}
-
-/// Step 4: the rate `copy` is read at (module doc).
-pub fn measure_download(probe: &Probe<'_>, copy: &KnownCopy) -> Result<Bitrate, MeasureError> {
-    let want = copy.size.as_bytes().min(DOWNLOAD_MAX.as_bytes());
-    let mut block = vec![0_u8; usize::try_from(DOWNLOAD_BLOCK.as_bytes()).unwrap_or(0)];
-    let start = probe.clock.now();
-    probe.enter(Step::Reading, start);
-    let deadline = start + DOWNLOAD_FOR;
-    let mut got = 0_u64;
-    while got < want && probe.clock.now() < deadline {
-        if probe.wait.stopped() {
-            return Err(MeasureError::Stopped);
-        }
-        let range = ByteRange { start: got, len: (want - got).min(DOWNLOAD_BLOCK.as_bytes()) };
-        let read = probe.target.read(&copy.remote, range, &mut block);
-        match read.map_err(|error| probe.failed(error))? {
-            0 => break,
-            count => got += u64::try_from(count).unwrap_or(0),
-        }
-    }
-    rate_of(got, probe.clock.now().since(start))
-        .filter(|rate| rate.as_bps() > 0)
-        .ok_or_else(|| MeasureError::Line(kept!("measure.nothing_read")))
 }
 
 /// `len` bytes no stage on the way can shrink: a xorshift sequence.

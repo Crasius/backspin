@@ -10,22 +10,19 @@
 mod faults;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use bsp_addon::manifest::Manifest;
-use bsp_addon::message::action::{
+use bsp_ipc::storage::message::action::{
     CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_NOW,
 };
-use bsp_addon::message::slot::{Phase, Tone};
-use bsp_addon::message::status::{Activity, Space, Status};
-use bsp_addon::message::{ClipSlot, FromAddon, Outcome, ToAddon};
+use bsp_ipc::storage::message::slot::{Phase, Tone};
+use bsp_ipc::storage::message::status::{Activity, Space, Status};
+use bsp_ipc::storage::message::{ClipSlot, FromStorage, Outcome, ToStorage};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::{Settings, Theme};
+use bsp_model::settings::Theme;
 use bsp_model::stats::RecorderState;
-use bsp_store::addons::Discovered;
 use bsp_store::library::{ClipEntry, CopyPatch, patch_copy, read_entry, read_listed};
 use egui::accesskit::Role;
 use egui::{Vec2, vec2};
@@ -34,8 +31,9 @@ use ui_theme::test_support::shots;
 
 use super::recorder::buffering;
 use super::{Clip, Stage, World};
-use crate::app::addons::fake::FakeDial;
-use crate::app::addons::link::{Addon, Deliver, Dial, LinkState, Wire};
+use crate::app::addons::Storage;
+use crate::app::addons::fake::{self, FakeDial};
+use crate::app::addons::link::{Deliver, Dial, LinkState, Wire};
 use crate::app::nav::{Page, Section};
 use crate::app::parts::AddonParts;
 
@@ -44,18 +42,20 @@ const SHARE: &str = "share";
 const CLOUD: &str = "backspin-cloud";
 const S3_NAME: &str = "Private Cloud";
 const SHARE_NAME: &str = "Network share (NAS)";
+const CLOUD_NAME: &str = "Backspin Cloud";
 const START: &str = "Start moving the clips";
 const STOP: &str = "Stop moving clips";
 const GO_ON: &str = "Continue: move clips";
 const GB: u64 = 1_000_000_000;
 
-fn manifest(id: &str) -> Manifest {
-    serde_json::from_str(match id {
-        SHARE => include_str!("../../../../addon-share/addon.json"),
-        CLOUD => include_str!("../../../../addon-backspin-cloud/addon.json"),
-        _ => include_str!("../../../../addon-cloud-s3/addon.json"),
-    })
-    .unwrap()
+/// The storage `id` as the shipped one is named.
+fn storage(id: &str) -> Storage {
+    let name = match id {
+        SHARE => SHARE_NAME,
+        CLOUD => CLOUD_NAME,
+        _ => S3_NAME,
+    };
+    fake::storage(id, name)
 }
 
 /// What an action on clip `n` at a place is, as the log has it: `cloud-s3 fetch_video 1`.
@@ -175,16 +175,13 @@ impl Yard {
         outcome
     }
 
-    fn answer(&self, place: &'static str, message: &ToAddon) -> Vec<FromAddon> {
+    fn answer(&self, place: &'static str, message: &ToStorage) -> Vec<FromStorage> {
         match message {
-            ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-                contract: bsp_addon::CONTRACT,
-                manifest: Box::new(manifest(place)),
-            }],
-            ToAddon::Invoke { job, action, clip: Some(clip), .. } => {
+            ToStorage::Hello { .. } => fake::hello(place),
+            ToStorage::Invoke { job, action, clip: Some(clip), .. } => {
                 self.invoked(place, *job, action, clip)
             }
-            ToAddon::Cancel { job } => {
+            ToStorage::Cancel { job } => {
                 let held = self.held.lock().unwrap().take_if(|(held, _)| held == job);
                 held.map(|_| failed(*job, "The download was stopped.")).into_iter().collect()
             }
@@ -192,7 +189,7 @@ impl Yard {
         }
     }
 
-    fn invoked(&self, place: &str, job: u64, action: &str, clip: &str) -> Vec<FromAddon> {
+    fn invoked(&self, place: &str, job: u64, action: &str, clip: &str) -> Vec<FromStorage> {
         let n = self.clips.lock().unwrap().get(clip).unwrap().0;
         let what = at(place, action, n);
         let mut log = self.log.lock().unwrap();
@@ -203,10 +200,10 @@ impl Yard {
         let is_upload = action == UPLOAD_NOW;
         let slots = |phase, words: &str| {
             let slot = ClipSlot::upload(clip.to_owned(), phase, words.to_owned(), Tone::Neutral);
-            FromAddon::Slots(vec![slot])
+            FromStorage::Slots(vec![slot])
         };
         if action == STOP_UPLOAD {
-            return vec![done(job, Outcome::Nothing), FromAddon::Slots(Vec::new())];
+            return vec![done(job, Outcome::Nothing), FromStorage::Slots(Vec::new())];
         }
         if let Some(why) = mood.fails.get(&what) {
             return if is_upload {
@@ -235,21 +232,21 @@ impl Yard {
             // The job answers before the upload runs: queued, then done.
             let queued = slots(Phase::Queued, "Queued");
             self.act(place, action, clip);
-            let changed = FromAddon::ClipChanged { clip: clip.to_owned() };
+            let changed = FromStorage::ClipChanged { clip: clip.to_owned() };
             return vec![done(job, Outcome::Nothing), queued, changed, slots(Phase::Done, "Up")];
         }
         let outcome = self.act(place, action, clip);
-        let changed = FromAddon::ClipChanged { clip: clip.to_owned() };
+        let changed = FromStorage::ClipChanged { clip: clip.to_owned() };
         vec![done(job, outcome), changed]
     }
 }
 
-fn done(job: u64, outcome: Outcome) -> FromAddon {
-    FromAddon::Done { job, outcome, sentence: None, copies: None }
+fn done(job: u64, outcome: Outcome) -> FromStorage {
+    FromStorage::Done { job, outcome, sentence: None }
 }
 
-fn failed(job: u64, why: &str) -> FromAddon {
-    FromAddon::Failed { job, sentence: why.to_owned() }
+fn failed(job: u64, why: &str) -> FromStorage {
+    FromStorage::Failed { job, sentence: why.to_owned() }
 }
 
 /// Records a copy of the video of `entry` at `place` in the clip's files, one that `stands` for the
@@ -272,8 +269,8 @@ fn record(entry: &ClipEntry, place: &str, stands: bool) {
 struct Dials(Vec<(&'static str, Arc<FakeDial>)>);
 
 impl Dial for Dials {
-    fn dial(&self, addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, bsp_i18n::Kept> {
-        self.of(&addon.id).dial(addon, deliver)
+    fn dial(&self, storage: &Storage, deliver: Deliver) -> Result<Box<dyn Wire>, bsp_i18n::Kept> {
+        self.of(storage.id.as_str()).dial(storage, deliver)
     }
 }
 
@@ -287,13 +284,14 @@ impl Dials {
 fn start(world: World, yard: &Arc<Yard>, on: &[&'static str]) -> (Stage, Arc<Dials>) {
     let dial = |id: &'static str| {
         let yard = Arc::clone(yard);
-        (id, FakeDial::new(Arc::new(move |message: &ToAddon| yard.answer(id, message))))
+        (id, FakeDial::new(Arc::new(move |message: &ToStorage| yard.answer(id, message))))
     };
     let dials = Arc::new(Dials(on.iter().map(|id| dial(id)).collect()));
-    let folder = |id: &str| PathBuf::from(format!(r"C:\nowhere\addons\{id}"));
-    let found = on.iter().map(|id| Discovered { folder: folder(id), manifest: Ok(manifest(id)) });
     let mut parts = world.parts();
-    parts.addons = AddonParts { found: found.collect(), dial: Arc::clone(&dials) as _ };
+    parts.addons = AddonParts {
+        storages: on.iter().map(|id| storage(id)).collect(),
+        dial: Arc::clone(&dials) as _,
+    };
     let mut stage = world.start_with(parts);
     for (_, dial) in &dials.0 {
         dial.set_wake(stage.wakes.wake());
@@ -313,13 +311,8 @@ fn until_ready(stage: &mut Stage, id: &str) {
     });
 }
 
-fn world(name: &str, on: &[&str]) -> World {
+fn world(name: &str) -> World {
     let world = World::new(name);
-    let mut settings = Settings::default();
-    for id in on {
-        settings.addons.set_enabled(AddonId::new(id).unwrap(), true);
-    }
-    world.write_settings(&settings);
     world.recorder.set_status(RecorderState::WaitingForGame, Vec::new());
     world.recorder.serve();
     world
@@ -368,13 +361,13 @@ const DELETING: [&str; 5] = [
 
 #[test]
 fn clips_go_from_s3_to_backspin_cloud_and_leave_s3_once_they_are_checked() {
-    let (world, yard) = (world("moving-s3-cloud", &[S3, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-s3-cloud"), Yard::new());
     yard.clip(&world, 2, S3, false);
     yard.clip(&world, 1, S3, true);
     let (mut stage, dials) = start(world, &yard, &[S3, CLOUD]);
     let space = Space { used: 0, limit: 250 * GB, full: false };
     let status = Status { activity: Activity::Waiting, space: Some(space), ..Status::default() };
-    dials.of(CLOUD).push(FromAddon::Status(status));
+    dials.of(CLOUD).push(FromStorage::Status(status));
     stage.settle();
     assert!(has(&stage, "Copies in Private Cloud") && has(&stage, "2 clips, 32\u{a0}B"));
     assert!(stage.harness.query_by_label_contains("add-on").is_none(), "the user reads of places");
@@ -413,7 +406,7 @@ fn clips_go_from_s3_to_backspin_cloud_and_leave_s3_once_they_are_checked() {
 
 #[test]
 fn clips_go_from_backspin_cloud_to_the_nas_and_both_keep_them() {
-    let (world, yard) = (world("moving-cloud-nas", &[SHARE, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-cloud-nas"), Yard::new());
     yard.clip(&world, 1, CLOUD, false);
     let (mut stage, _) = start(world, &yard, &[SHARE, CLOUD]);
     assert!(has(&stage, "Network share (NAS) doesn't say how much space it has."));
@@ -436,7 +429,7 @@ fn a_move_goes_on_after_the_app_was_gone_at_any_step() {
     for cut in 1..=DELETING.len() {
         for has_effect in [true, false] {
             let name = format!("moving-cut-{cut}-{has_effect}");
-            let (world, yard) = (world(&name, &[S3, CLOUD]), Yard::new());
+            let (world, yard) = (world(&name), Yard::new());
             yard.clip(&world, 1, S3, false);
             yard.mood().cut = Some((cut, has_effect));
             let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
@@ -461,7 +454,7 @@ fn a_move_goes_on_after_the_app_was_gone_at_any_step() {
 
 #[test]
 fn a_place_without_the_room_takes_no_move() {
-    let (world, yard) = (world("moving-full", &[S3, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-full"), Yard::new());
     yard.clip(&world, 1, S3, false);
     let (mut stage, dials) = start(world, &yard, &[S3, CLOUD]);
     let status = |used| Status {
@@ -469,28 +462,28 @@ fn a_place_without_the_room_takes_no_move() {
         space: Some(Space { used, limit: 250 * GB, full: false }),
         ..Status::default()
     };
-    dials.of(CLOUD).push(FromAddon::Status(status(250 * GB - 10)));
+    dials.of(CLOUD).push(FromStorage::Status(status(250 * GB - 10)));
     let little = "Too little space: Backspin Cloud has 10\u{a0}B free, and this needs 16\u{a0}B.";
     until_says(&mut stage, little);
     stage.settle();
     assert!(stage.harness.query_by_role_and_label(Role::Button, START).is_none());
 
     // It fills up after the start: the move holds before it fetches the clip.
-    dials.of(CLOUD).push(FromAddon::Status(status(0)));
+    dials.of(CLOUD).push(FromStorage::Status(status(0)));
     stage.settle();
     yard.mood().hangs = Some(at(S3, FETCH_VIDEO, 1));
     press(&mut stage, START);
     stage.until_outside("the fetch", || yard.held.lock().unwrap().is_some());
     stage.world.recorder.set_status(buffering(), Vec::new());
     until_says(&mut stage, "Waits while a game runs.");
-    dials.of(CLOUD).push(FromAddon::Status(status(250 * GB)));
+    dials.of(CLOUD).push(FromStorage::Status(status(250 * GB)));
     yard.mood().hangs = None;
     yard.asked();
     stage.world.recorder.set_status(RecorderState::WaitingForGame, Vec::new());
     until_says(&mut stage, "Backspin Cloud has 0\u{a0}B free, and the next clip needs 16\u{a0}B.");
     stage.settle();
     assert_eq!(yard.asked(), [""; 0]);
-    dials.of(CLOUD).push(FromAddon::Status(status(0)));
+    dials.of(CLOUD).push(FromStorage::Status(status(0)));
     press(&mut stage, GO_ON);
     until_says(&mut stage, "Every clip is moved.");
 }
@@ -499,7 +492,7 @@ fn a_place_without_the_room_takes_no_move() {
 /// "Try again" moves it.
 #[test]
 fn a_clip_that_fails_does_not_end_the_move() {
-    let (world, yard) = (world("moving-failed", &[S3, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-failed"), Yard::new());
     yard.clip(&world, 1, S3, false);
     yard.clip(&world, 2, S3, false);
     yard.mood().fails.insert(at(CLOUD, UPLOAD_NOW, 2), "Backspin Cloud refused the file.");
@@ -524,7 +517,7 @@ fn a_clip_that_fails_does_not_end_the_move() {
 
 #[test]
 fn three_failures_in_a_row_hold_the_move_until_the_user_goes_on() {
-    let (world, yard) = (world("moving-held", &[S3, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-held"), Yard::new());
     for n in 1..=4 {
         yard.clip(&world, n, S3, false);
         yard.mood().fails.insert(at(S3, FETCH_VIDEO, n), "The bucket did not answer.");
@@ -543,7 +536,7 @@ fn three_failures_in_a_row_hold_the_move_until_the_user_goes_on() {
 /// A delete that fails twice fails the clip: both places hold it, and its fetched video is gone.
 #[test]
 fn a_delete_that_fails_leaves_both_copies() {
-    let (world, yard) = (world("moving-delete", &[S3, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-delete"), Yard::new());
     yard.clip(&world, 1, S3, false);
     yard.mood().fails.insert(at(S3, DELETE_REMOTE, 1), "The key may not delete.");
     let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
@@ -562,7 +555,7 @@ fn a_delete_that_fails_leaves_both_copies() {
 #[test]
 fn stop_puts_the_clip_away_and_continue_goes_on() {
     for (name, hang) in [("fetch", at(S3, FETCH_VIDEO, 1)), ("upload", at(CLOUD, UPLOAD_NOW, 1))] {
-        let world = world(&format!("moving-stop-{name}"), &[S3, CLOUD]);
+        let world = world(&format!("moving-stop-{name}"));
         let yard = Yard::new();
         yard.clip(&world, 1, S3, false);
         yard.mood().hangs = Some(hang);
@@ -590,7 +583,7 @@ fn stop_puts_the_clip_away_and_continue_goes_on() {
 /// the move goes on after it.
 #[test]
 fn a_game_interrupts_the_move() {
-    let (world, yard) = (world("moving-game", &[S3, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-game"), Yard::new());
     yard.clip(&world, 1, S3, false);
     yard.mood().hangs = Some(at(CLOUD, UPLOAD_NOW, 1));
     let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
@@ -610,7 +603,7 @@ fn a_game_interrupts_the_move() {
 /// A place that ends under the move: the clip does not fail, the card offers the way out.
 #[test]
 fn a_place_that_ends_is_waited_for() {
-    let (world, yard) = (world("moving-ended", &[S3, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-ended"), Yard::new());
     yard.clip(&world, 1, S3, false);
     yard.mood().hangs = Some(at(CLOUD, UPLOAD_NOW, 1));
     let (mut stage, dials) = start(world, &yard, &[S3, CLOUD]);
@@ -655,7 +648,7 @@ fn the_moving_shots() {
     if !super::shots_on() {
         return;
     }
-    let (world, yard) = (world("moving-shots", &[S3, SHARE, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-shots"), Yard::new());
     for n in 1..=4 {
         yard.clip(&world, n, S3, false);
     }
@@ -665,22 +658,22 @@ fn the_moving_shots() {
         space: Some(Space { used, limit: 250 * GB, full: false }),
         ..Status::default()
     };
-    dials.of(CLOUD).push(FromAddon::Status(space(120 * GB)));
+    dials.of(CLOUD).push(FromStorage::Status(space(120 * GB)));
     shoot(&mut stage, "move-plan");
     delete_copies(&mut stage);
     shoot(&mut stage, "move-plan-delete");
     let mut no_right = Status { activity: Activity::Waiting, ..Status::default() };
     no_right.can_delete = Some(false);
-    dials.of(S3).push(FromAddon::Status(no_right.clone()));
+    dials.of(S3).push(FromStorage::Status(no_right.clone()));
     shoot(&mut stage, "move-no-right");
     no_right.can_delete = Some(true);
-    dials.of(S3).push(FromAddon::Status(no_right));
+    dials.of(S3).push(FromStorage::Status(no_right));
     record(&yard.entry(1), CLOUD, true);
     stage.harness.state_mut().library.put(read_listed(&yard.entry(1).video_path).unwrap());
     shoot(&mut stage, "move-recorded");
-    dials.of(CLOUD).push(FromAddon::Status(space(250 * GB)));
+    dials.of(CLOUD).push(FromStorage::Status(space(250 * GB)));
     shoot(&mut stage, "move-too-full");
-    dials.of(CLOUD).push(FromAddon::Status(space(0)));
+    dials.of(CLOUD).push(FromStorage::Status(space(0)));
     stage.settle();
     press(&mut stage, START);
     shoot(&mut stage, "move-question");
@@ -714,7 +707,7 @@ fn the_moving_shots() {
 
 #[test]
 fn the_nas_is_offered_as_a_place_by_its_name() {
-    let (world, yard) = (world("moving-names", &[S3, SHARE, CLOUD]), Yard::new());
+    let (world, yard) = (world("moving-names"), Yard::new());
     yard.clip(&world, 1, S3, true);
     let (mut stage, _) = start(world, &yard, &[S3, SHARE, CLOUD]);
     stage.harness.get_by_role_and_label(Role::ComboBox, "To").click();

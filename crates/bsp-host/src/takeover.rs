@@ -10,7 +10,7 @@
 //! | `backspin-cloud` | `addons\backspin-cloud\settings.json` | the refresh token, as [`SESSION`] |
 //!
 //! - **The journals and the copies** need nothing: the engine works in the same folder under the
-//!   same names (`bsp_addon_kit::storage::name_in_sidecars`). Only a bucket's copies were recorded
+//!   same names (`bsp_store::packages::name_in_sidecars`). Only a bucket's copies were recorded
 //!   under an id of the old page, which the engine is told ([`Before`]).
 //! - **A secret moves.** The old entry goes once everything is written ([`Taken::clear`]): a spent
 //!   refresh token shown again would end the sign-in, and a key nobody sees any more would stay with
@@ -24,7 +24,6 @@ use std::io;
 use backspin_contract::clip::{self as contract, Span};
 use backspin_contract::storage::{Folder, Published, S3, SignIn, Signed, Target};
 use backspin_contract::{Blob, encode};
-use bsp_addon_kit::storage::{Before, keep_link_files, name_in_sidecars};
 use bsp_cloud::KeyStore;
 use bsp_cloud::files::load_settings;
 use bsp_cloud::settings::{
@@ -33,6 +32,8 @@ use bsp_cloud::settings::{
 };
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
+use bsp_storage::storage::{Before, keep_link_files};
+use bsp_store::packages::name_in_sidecars;
 use bsp_store::{AppPaths, json_file, settings_file};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};

@@ -20,6 +20,12 @@ use crate::place::{Contribution, Place};
 use crate::view::Icon;
 use crate::{icons, is_default, keys, name_of};
 
+/// What makes a folder a package.
+pub const PACKAGE_FILE: &str = "addon.json";
+/// Its code, and the same compiled for this kind of PC.
+pub const CODE_FILE: &str = "addon.wasm";
+pub const COMPILED_FILE: &str = "addon.cwasm";
+
 /// Whether `id` can name an add-on: words of small letters and digits with `-` between them, at
 /// most 48 characters, and no name Windows keeps for a device. It is then safe as a folder, a
 /// file and a part of a name.

@@ -9,28 +9,26 @@
 //! No real place is named: the add-on's place is "Cloud", with no endpoint, bucket or account.
 
 use std::fs;
-use std::path::PathBuf;
 use std::sync::Arc;
 
-use bsp_addon::message::action::{Action, Does, UPLOAD_NOW};
-use bsp_addon::message::slot::{ClipSlot, Phase, Tone};
-use bsp_addon::message::{FromAddon, Outcome, Progress, ToAddon};
+use bsp_ipc::storage::message::action::{Action, UPLOAD_NOW};
+use bsp_ipc::storage::message::slot::{ClipSlot, Phase, Tone};
+use bsp_ipc::storage::message::{FromStorage, Outcome, Progress, ToStorage};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::{ClipCopy, ClipKind};
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
-use bsp_store::addons::Discovered;
 use bsp_store::library::picture::{self, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry};
 use egui::accesskit::Role;
 use egui::{Event, PointerButton, pos2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
+use super::copies_walkthrough::cloud;
 use super::shots_walkthrough::{Shot, count_as, hybrid, open_on, open_with, shoot, tile};
 use super::{Stage, World};
 use crate::app::addons::fake::{self, FakeDial};
 use crate::app::addons::link::LinkState;
-use crate::app::parts::AddonParts;
 
 /// The add-on's id and its place's name on the cards.
 const ID: &str = "cloud-s3";
@@ -159,31 +157,17 @@ fn media_favourites() {
 /// The cloud add-on in memory: every clip's menu holds the upload, the clip only in the cloud
 /// Move back; each pick is taken at once.
 fn dial() -> Arc<FakeDial> {
-    FakeDial::new(Arc::new(|message: &ToAddon| match message {
-        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-            contract: bsp_addon::CONTRACT,
-            manifest: Box::new(fake::manifest(ID)),
-        }],
-        ToAddon::ClipActions { ask, clips, .. } => fake::offers(*ask, clips, |clip| {
+    FakeDial::new(Arc::new(|message: &ToStorage| match message {
+        ToStorage::Hello { .. } => fake::hello(ID),
+        ToStorage::ClipActions { ask, clips, .. } => fake::offers(*ask, clips, |clip| {
             let only_there = clip == ClipId::from_u128(ONLY_THERE).to_string();
             let (id, label) =
                 if only_there { ("bring_back", BRING_BACK) } else { (UPLOAD_NOW, UPLOAD) };
-            let action = Action {
-                id: id.to_owned(),
-                label: label.to_owned(),
-                icon: None,
-                disabled: None,
-                does: Does::Runs,
-            };
+            let action = Action { id: id.to_owned(), label: label.to_owned(), disabled: None };
             Some(vec![action])
         }),
-        ToAddon::Invoke { job, .. } => {
-            vec![FromAddon::Done {
-                job: *job,
-                outcome: Outcome::Nothing,
-                sentence: None,
-                copies: None,
-            }]
+        ToStorage::Invoke { job, .. } => {
+            vec![FromStorage::Done { job: *job, outcome: Outcome::Nothing, sentence: None }]
         }
         _ => Vec::new(),
     }))
@@ -235,21 +219,18 @@ fn slot(n: u128, phase: Phase, text: &str) -> ClipSlot {
 
 /// The library shots' wall with the cloud add-on on and ready, and every upload state on a clip.
 fn cloud_stage(name: &str, dial: &Arc<FakeDial>) -> Stage {
-    let mut settings = Settings::default();
-    settings.addons.set_enabled(AddonId::cloud_s3(), true);
+    let settings = Settings::default();
     let (world, shots) = shelf_world(name, &settings, in_the_cloud);
     let mut stage = open_with(world, &shots, |parts| {
-        let found = vec![Discovered {
-            folder: PathBuf::from(format!(r"C:\nowhere\addons\{ID}")),
-            manifest: Ok(fake::manifest(ID)),
-        }];
-        parts.addons = AddonParts { found, dial: Arc::clone(dial) as _ };
+        parts.addons = cloud(dial);
     });
     dial.set_wake(stage.wakes.wake());
-    stage.until("the add-on to be ready", |app| {
+    stage.until("the storage to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
-    stage.until("the add-on to be watched", |_| dial.sent().contains(&ToAddon::Watch { on: true }));
+    stage.until("the storage to be watched", |_| {
+        dial.sent().contains(&ToStorage::Watch { on: true })
+    });
     count_as(&mut stage, &[(7, 16), (6, 23)]);
     let going = ClipSlot {
         progress: Some(Progress { done: 420, total: 1_000 }),
@@ -261,7 +242,7 @@ fn cloud_stage(name: &str, dial: &Arc<FakeDial>) -> Stage {
         badge: Some("Waits: game running".to_owned()),
         ..slot(103, Phase::Waiting, game)
     };
-    dial.push(FromAddon::Slots(vec![
+    dial.push(FromStorage::Slots(vec![
         slot(101, Phase::Queued, &format!("Queued for {PLACE}")),
         going,
         waits,

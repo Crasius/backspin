@@ -6,7 +6,7 @@
 //! app's UI state ([`json_file`]), the clip library and its index ([`library`]),
 //! retention ([`retention`]), the size-limited disk caches ([`cache`]), the log files of both
 //! programs ([`logging`]), the Steam client's folder with its pictures of the games ([`steam`]), read
-//! only, the installed add-ons ([`addons`]), read only, and the packages of the add-on platform
+//! only, and the packages of the add-on platform
 //! with the user's choices about them ([`packages`]).
 //!
 //! Every write is atomic, every read of a file we did not just write survives a damaged file
@@ -17,7 +17,6 @@
 
 bsp_i18n::catalog!("en", "de", "es");
 
-pub mod addons;
 pub mod atomic;
 pub mod cache;
 pub mod game_picture;

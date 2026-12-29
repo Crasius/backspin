@@ -38,7 +38,7 @@ pub(crate) use hid::WinHid;
 pub(crate) use input::{
     RawInputUse, foreground_pid, register_hotkey, set_raw_input, unregister_hotkey,
 };
-pub(crate) use launch::{open_app, start_addon, start_codec_check, start_host};
+pub(crate) use launch::{open_app, start_codec_check, start_host};
 pub(crate) use menu::MenuWindow;
 pub(crate) use process::{
     cpu_sets, l3_caches, process_end, set_below_normal_priority, set_default_cpu_sets, set_eco_qos,

@@ -1,11 +1,9 @@
-//! What the base stores about add-ons: an add-on's id and its switch. Everything else
-//! of an add-on lives with the add-on: its manifest in its package folder, its own settings
-//! and state in its data folder (`bsp_store::AppPaths::addon_dir`), written only by itself.
+//! The id clips know a storage by ([`AddonId`]), and the switches of the add-ons from before
+//! Backspin 2.
 //!
-//! **Off by default.** An add-on is installed when its folder is there and enabled only when
-//! the user switched it on ([`AddonSettings`], `addons.<id>.enabled` in `settings.json`). A
-//! settings file without the section, every file before add-ons, reads as all of them off.
-//! With every add-on off, no add-on connects.
+//! **The old switches** ([`AddonSettings`], `addons.<id>.enabled` in `settings.json`) are read and
+//! kept and no longer written: a storage goes on as it was until the user says something about its
+//! add-on (`bsp_store::packages`). Every choice since lives in that module's file.
 //!
 //! **A file from before add-ons** carried the cloud module's switch as `cloud.enabled`.
 //! `bsp_store::settings_file` reads it as the switch of [`CLOUD_S3`], so the user's
@@ -20,9 +18,22 @@ use serde::{Deserialize, Serialize};
 /// sidecars' copies and the old settings' switch are read as this add-on's.
 pub const CLOUD_S3: &str = "cloud-s3";
 
-/// An add-on's id: the name of its folder, the key of its switch, of its entries in a
-/// sidecar's copies and of its pipe. Kebab-case, as the contract spells an id
-/// (`bsp_addon::is_id`).
+/// Characters an id keeps at most (our own bound: an id is part of a folder name, a pipe name
+/// and a credential's name).
+pub const MAX_ID_CHARS: usize = 64;
+
+/// Whether `id` is spelt as an id: kebab-case, `a-z` and `0-9` in words joined by single `-`, at
+/// most [`MAX_ID_CHARS`] characters, so it is a safe file, pipe and credential name as it stands.
+pub fn is_id(id: &str) -> bool {
+    id.len() <= MAX_ID_CHARS
+        && id.split('-').all(|word| {
+            !word.is_empty()
+                && word.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
+}
+
+/// The id clips know a storage by: the key of its entries in a sidecar's copies, the name of its
+/// data folder and part of its pipes' names. Kebab-case ([`is_id`]).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct AddonId(String);
@@ -30,7 +41,7 @@ pub struct AddonId(String);
 impl AddonId {
     /// The id spelt as given, or `None` when it is not spelt as an id.
     pub fn new(id: &str) -> Option<Self> {
-        bsp_addon::is_id(id).then(|| Self(id.to_owned()))
+        is_id(id).then(|| Self(id.to_owned()))
     }
 
     /// [`CLOUD_S3`] as an id.
@@ -44,7 +55,7 @@ impl AddonId {
 
     /// Whether the id is one [`AddonId::new`] accepts: a hand-edited file may hold any text.
     pub fn is_valid(&self) -> bool {
-        bsp_addon::is_id(&self.0)
+        is_id(&self.0)
     }
 }
 
@@ -93,6 +104,17 @@ impl AddonSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_id_is_kebab_case_and_nothing_else() {
+        for id in ["cloud-s3", "share", "game-the-finals", "a1"] {
+            assert!(is_id(id), "{id}");
+        }
+        let long = "x".repeat(MAX_ID_CHARS + 1);
+        for id in ["", "Cloud", "cloud_s3", "-a", "a-", "a--b", "a b", "..", "a/b", "ü", &long] {
+            assert!(!is_id(id), "{id:?}");
+        }
+    }
 
     #[test]
     fn an_add_on_is_off_until_its_switch_says_on() {

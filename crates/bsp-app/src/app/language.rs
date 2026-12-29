@@ -19,7 +19,6 @@ pub(super) fn follow(app: &mut App, ctx: &Context) {
     app.exports.retitle(&app.library);
     recodes::retitle(app);
     app.moves.retitle(&app.library);
-    app.addons_kept.storage.say_again();
     // The settings' list of the library's clips holds their titles.
     app.usage_of = None;
     ctx.request_repaint();

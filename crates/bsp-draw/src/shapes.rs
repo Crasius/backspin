@@ -66,18 +66,24 @@ impl Drawer<'_> {
         // The mesh is in pixels, words and the rest in points.
         let pixels = self.canvas.scale();
         let mut mesh = Mesh::default();
-        walk(&mut mesh, drawing, scale * pixels, &ink, &mut |mesh, between| {
-            self.canvas.mesh(mesh, at);
-            mesh.clear();
-            match between {
-                Between::Word(word) => self.word(&word, place, pixels),
-                Between::Other(shape, cut) => {
-                    let to_points = |at: [f32; 2]| at.map(|at| at / pixels);
-                    let cut = Cut { min: to_points(cut.min), max: to_points(cut.max) };
-                    self.other((shape, cut), place);
+        walk(
+            &mut mesh,
+            (drawing.size, &drawing.shapes),
+            scale * pixels,
+            &ink,
+            &mut |mesh, between| {
+                self.canvas.mesh(mesh, at);
+                mesh.clear();
+                match between {
+                    Between::Word(word) => self.word(&word, place, pixels),
+                    Between::Other(shape, cut) => {
+                        let to_points = |at: [f32; 2]| at.map(|at| at / pixels);
+                        let cut = Cut { min: to_points(cut.min), max: to_points(cut.max) };
+                        self.other((shape, cut), place);
+                    }
                 }
-            }
-        });
+            },
+        );
         self.canvas.mesh(&mesh, at);
     }
 

@@ -5661,6 +5661,7 @@ name = "ui-overlay"
 version = "0.7.3"
 dependencies = [
  "bsp-i18n",
+ "bsp-input",
  "bsp-model",
  "egui",
  "ui-theme",
@@ -5722,6 +5723,7 @@ version = "0.7.3"
 dependencies = [
  "backspin",
  "backspin-contract",
+ "bsp-draw",
  "bsp-i18n",
  "bsp-model",
  "egui",

@@ -159,7 +159,7 @@ impl Painter {
         let beside = [0, 1].map(|axis| (bare.size[axis] - drawing.size[axis] * scale) / 2.0);
         self.mesh.clear();
         let mut between = Vec::new();
-        walk(&mut self.mesh, drawing, scale, &color, &mut |mesh, own| {
+        walk(&mut self.mesh, (drawing.size, &drawing.shapes), scale, &color, &mut |mesh, own| {
             between.push((mesh.indices.len(), own));
         });
         let past = past(&self.mesh, &between, bare.size, beside).min(bounds(frame));

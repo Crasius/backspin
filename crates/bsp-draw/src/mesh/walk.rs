@@ -11,7 +11,7 @@
 //!   frame's texture inside the app's paint, which the player does not hand out. What the add-on
 //!   lays over it is there.
 
-use backspin_contract::drawing::{Color, Dot, Drawing, Face, Shape, Stroke};
+use backspin_contract::drawing::{Color, Dot, Face, Shape, Stroke};
 
 use super::{Line, Mesh, faded, sub, unit_to_byte};
 
@@ -64,19 +64,19 @@ pub enum Between<'a> {
     Other(&'a Shape, Cut),
 }
 
-/// Adds the shapes of `drawing` to `mesh`, each of its units `scale` pixels long; `colour` turns a
+/// Adds the `shapes` of a drawing of `size` to `mesh`, each of its units `scale` pixels long; `colour` turns a
 /// colour of the drawing into straight RGBA. `each` gets what is no triangle, with the triangles
 /// before it.
 pub fn walk<'a>(
     mesh: &mut Mesh,
-    drawing: &'a Drawing,
+    (size, shapes): ([f32; 2], &'a [Shape]),
     scale: f32,
     colour: &dyn Fn(Color) -> [u8; 4],
     each: &mut dyn FnMut(&mut Mesh, Between<'a>),
 ) {
-    let room = drawing.size.map(|side| side * scale);
+    let room = size.map(|side| side * scale);
     let mut way = Way { mesh, scale, room, colour, each };
-    for shape in &drawing.shapes {
+    for shape in shapes {
         way.shape(shape, Cut::NONE);
     }
 }
@@ -288,6 +288,8 @@ fn is_convex(points: &[[f32; 2]]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use backspin_contract::drawing::Drawing;
+
     use super::*;
 
     const INK: Color = Color::Rgba(10, 20, 30, 200);
@@ -301,7 +303,7 @@ mod tests {
 
     fn built(drawing: &Drawing, scale: f32) -> (Mesh, usize) {
         let (mut mesh, mut between) = (Mesh::default(), 0);
-        walk(&mut mesh, drawing, scale, &plain, &mut |_, _| between += 1);
+        walk(&mut mesh, (drawing.size, &drawing.shapes), scale, &plain, &mut |_, _| between += 1);
         (mesh, between)
     }
 
@@ -335,7 +337,9 @@ mod tests {
         let drawing = Drawing::new(20.0, 20.0).shape(cut);
         let mut mesh = Mesh::default();
         let mut words = Vec::new();
-        walk(&mut mesh, &drawing, 2.0, &plain, &mut |_, between| words.push(between));
+        walk(&mut mesh, (drawing.size, &drawing.shapes), 2.0, &plain, &mut |_, between| {
+            words.push(between);
+        });
         let used: Vec<[f32; 2]> =
             mesh.indices.iter().map(|index| mesh.vertices[*index as usize].pos).collect();
         assert!(!used.is_empty() && used.iter().all(|[x, y]| *x <= 10.51 && *y >= 9.49));

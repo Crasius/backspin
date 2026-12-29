@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use backspin_contract::Blob;
 use backspin_contract::clip::Span;
 use backspin_contract::link::About;
 use backspin_contract::message::ViewId;
@@ -29,12 +30,14 @@ pub(super) struct Open {
 /// Whose view it is, which one, and what it is about ([`subject`]).
 pub(super) type Key = (String, String, About);
 
-/// What a view is about whatever the moment: one frame of a layer is the same view as the next
-/// (the doc of [`super`]).
+/// What a view is about whatever the moment: one frame of a layer is the same view as the next,
+/// and on the screen a layer in another look is the same view as before (the doc of [`super`]). A
+/// file's frames are asked for with their look: what came for another one is not theirs.
 pub(super) fn subject(about: &About) -> About {
     match about {
-        &About::Frames { clip, size, step_us, count: 1, .. } => {
-            About::Frames { clip, size, from: Span::default(), step_us, count: 1 }
+        &About::Frames { clip, from, step_us, count, surface, .. } if surface != 0 => {
+            let from = if count == 1 { Span::default() } else { from };
+            About::Frames { clip, from, step_us, count, surface, drawn: Blob::default() }
         }
         about => about.clone(),
     }

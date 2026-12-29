@@ -21,8 +21,9 @@
 //!   until it comes the last content stands without answering.
 //! - **One frame of a layer is one view**, whichever frame it is: while the pointer scrubs, the same
 //!   view is asked for the newest one, the host passes over the frames nobody waits for any more,
-//!   and what came last stands until the next is there. A view not asked for in the frame before
-//!   starts empty: what it holds is another moment's.
+//!   and what came last stands until the next is there; so it is while the user changes how the
+//!   layer looks. A view not asked for in the frame before starts empty: what it holds is another
+//!   moment's.
 //! - **What the user switches is shown at once** ([`Places::switch`], [`Places::allow`],
 //!   [`Places::save_settings`]) and stands until the host's own list says otherwise. A list the
 //!   host sent before it heard of a switch does not turn it back ([`Places::set_addons`]).
@@ -291,8 +292,7 @@ impl Places {
         self.link.send(ToHost::Allow { addon, permission, is_allowed });
     }
 
-    /// Changes these of an add-on's settings `whom` it is for; `None` takes a value back. For a clip
-    /// they are all it has of its own.
+    /// Changes these of an add-on's settings `whom` it is for; `None` takes a value back.
     pub fn save_settings(
         &self,
         id: &str,
@@ -309,19 +309,16 @@ impl Places {
             }
             *own = Blob(encode(&all));
         };
-        let (game, clip) = match whom {
-            For::All => (None, None),
-            For::Game(game) => (Some(game.to_owned()), None),
-            For::Clip(clip) => (None, Some(clip)),
+        let game = match whom {
+            For::All => None,
+            For::Game(game) => Some(game.to_owned()),
         };
-        if clip.is_none() {
-            self.change(id, |addon| match &game {
-                Some(game) => into(addon.games.entry(game.clone()).or_default()),
-                None => into(&mut addon.settings),
-            });
-        }
+        self.change(id, |addon| match &game {
+            Some(game) => into(addon.games.entry(game.clone()).or_default()),
+            None => into(&mut addon.settings),
+        });
         let (addon, values) = (id.to_owned(), Blob(encode(values)));
-        self.link.send(ToHost::SaveSettings { addon, game, clip, values });
+        self.link.send(ToHost::SaveSettings { addon, game, values });
     }
 
     /// Whether the host has said which add-ons there are.
@@ -902,10 +899,11 @@ mod tests {
         host.said.borrow_mut().clear();
         let frame = |at: i64| About::Frames {
             clip: ClipId(1),
-            size: [1920, 1080],
             from: Span(at),
             step_us: 16_666,
             count: 1,
+            surface: 1,
+            drawn: Blob::default(),
         };
         for at in 0..200 {
             places.begin_frame();

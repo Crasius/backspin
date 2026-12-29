@@ -4,6 +4,8 @@
 //! A test's track is written as a companion file and read back as an add-on gets it, so its times
 //! are the file's; [`at`] gives them in the clip's.
 
+#![expect(clippy::unwrap_used, clippy::panic, reason = "a test fails by panicking")]
+
 mod boards;
 mod caps_tests;
 mod keys_tests;
@@ -47,7 +49,7 @@ fn straight(color: Color) -> [u8; 4] {
 /// The triangles of `drawing`, and what comes between them.
 fn walked(drawing: &Drawing) -> (Mesh, Vec<Between<'_>>) {
     let (mut mesh, mut between) = (Mesh::default(), Vec::new());
-    walk(&mut mesh, drawing, 1.0, &straight, &mut |_, own| between.push(own));
+    walk(&mut mesh, (drawing.size, &drawing.shapes), 1.0, &straight, &mut |_, own| between.push(own));
     (mesh, between)
 }
 

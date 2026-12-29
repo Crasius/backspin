@@ -293,7 +293,7 @@ fn look_row(
 fn permissions(ui: &mut Ui, rows: &mut Rows, addon: &AddonState, asked: &mut Option<Asked>) {
     for wish in &addon.package.setup.permissions {
         let mut may = !addon.refused.contains(&wish.permission);
-        let name = sentences::permission(&wish.permission);
+        let name = sentences::permission(addon, &wish.permission);
         let reason = sentences::reason(&wish.reason);
         if told(ui, rows, addon.is_on, (&name, &reason), &mut may) {
             let permission = wish.permission.clone();

@@ -32,7 +32,8 @@ const CLIP: u128 = 0x0a1b_2c3d_4e5f_4a6b_8c7d_9e0f_1a2b_3c4d;
 
 /// Asked for all of these, on this PC.
 fn may(permissions: &[Permission], contributions: Vec<Contribution>) -> Setup {
-    let wish = |own: &Permission| Wish { permission: own.clone(), reason: String::new() };
+    let wish =
+        |own: &Permission| Wish { permission: own.clone(), reason: "for the test".to_owned() };
     let permissions = permissions.iter().map(wish).collect();
     Setup { permissions, contributions, works_in_background: true, ..Setup::default() }
 }
@@ -215,7 +216,7 @@ fn a_sign_in_in_the_browser_gives_requests_a_token_that_is_renewed() {
     };
     let does = |ticket, op| vec![FromAddon::Do { ticket: Ticket(ticket), op }];
     let setup = || {
-        let command = Contribution::new("sign in", Where::Command, "Sign in");
+        let command = Contribution::new("sign-in", Where::Command, "Sign in");
         may(&[Permission::Internet("127.0.0.1".into())], vec![command])
     };
     let module = Module::new(setup()).on("Run", "", does(1, Op::SignIn(service))).on(
@@ -228,7 +229,7 @@ fn a_sign_in_in_the_browser_gives_requests_a_token_that_is_renewed() {
     let _host = place.host(Limits::default(), Seams::default());
     let app = place.app(Who::App);
     app.switch("cloud", true);
-    let (addon, contribution) = ("cloud".to_owned(), "sign in".to_owned());
+    let (addon, contribution) = ("cloud".to_owned(), "sign-in".to_owned());
     app.send(ToHost::Run { addon, contribution, about: About::None });
 
     let (ask, address) = app.until(|notice| match notice {

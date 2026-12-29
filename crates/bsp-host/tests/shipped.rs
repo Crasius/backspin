@@ -68,7 +68,7 @@ fn a_clip_goes_to_a_channel_after_the_user_said_yes_and_its_card_says_so() {
     // The channel of this test is on this PC.
     let mut setup = Engine::new().unwrap().setup_of(&module).unwrap();
     let permission = Permission::Internet("127.0.0.1".into());
-    setup.permissions.push(Wish { permission, reason: String::new() });
+    setup.permissions.push(Wish { permission, reason: "for the test".to_owned() });
     let package = place.package("discord", &module, Some(setup));
     place.clip(CLIP, include_str!("clip.json"), 5000);
     let _host = place.host(Limits::default(), Seams::default());

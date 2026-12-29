@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 
@@ -416,10 +416,10 @@ fn renew_subjects(changed: &[ClipId]) {
             continue;
         };
         let new = renewed(&old, changed);
-        if new != old {
+        if new != *old {
             with(|own| {
                 if let Some(live) = own.views.borrow_mut().get_mut(&view) {
-                    live.subject = new;
+                    live.subject = Rc::new(new);
                 }
             });
             redraw([view]);
@@ -597,6 +597,9 @@ pub(crate) fn close_sheet(id: &str) {
 /// An operation the app works on. Awaiting it gives its result, dropping it cancels it.
 pub struct Ask<R> {
     ticket: Ticket,
+    /// Whose ticket it is: another add-on can be the current one when this is dropped, and the
+    /// runtime can be gone.
+    runtime: Weak<Runtime>,
     waiting: Rc<RefCell<Waiting>>,
     read: fn(Blob) -> Result<R>,
 }
@@ -640,15 +643,11 @@ impl<R> Future for Ask<R> {
 
 impl<R> Drop for Ask<R> {
     fn drop(&mut self) {
-        let is_open = self.waiting.borrow().result.is_none();
-        let end = |own: &Runtime| {
-            own.waiting.borrow_mut().remove(&self.ticket);
-            if is_open {
-                own.out.borrow_mut().push(FromAddon::Cancel(self.ticket));
-            }
-        };
-        // The runtime itself may be what is being dropped, at the end of its thread.
-        RUNTIME.try_with(end).unwrap_or_default();
+        let Some(own) = self.runtime.upgrade() else { return };
+        own.waiting.borrow_mut().remove(&self.ticket);
+        if self.waiting.borrow().result.is_none() {
+            own.out.borrow_mut().push(FromAddon::Cancel(self.ticket));
+        }
     }
 }
 
@@ -664,15 +663,16 @@ pub(crate) fn work_only(op: Op) -> Ask<()> {
 
 fn start<R>(op: Op, read: fn(Blob) -> Result<R>) -> Ask<R> {
     let ticket = Ticket(next());
+    let runtime = CURRENT.with_borrow(Rc::downgrade);
     let waiting = Rc::new(RefCell::new(Waiting::default()));
     if is_refused(&op) {
         let text = "A view cannot start work".to_owned();
         waiting.borrow_mut().result = Some(Err(Fault { kind: FaultKind::NotAllowed, text }));
-        return Ask { ticket, waiting, read };
+        return Ask { ticket, runtime, waiting, read };
     }
     with(|own| own.waiting.borrow_mut().insert(ticket, Rc::clone(&waiting)));
     say(FromAddon::Do { ticket, op });
-    Ask { ticket, waiting, read }
+    Ask { ticket, runtime, waiting, read }
 }
 
 /// A warning about `what`, the first time only.

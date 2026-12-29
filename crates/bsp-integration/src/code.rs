@@ -2,9 +2,10 @@
 //! ([`GameAnswer`]).
 //!
 //! - **It runs elsewhere.** The parsers and trackers of a game ([`Code`]) run in the game's
-//!   add-on, the threads that read its sources in the add-on host (`bsp_events::sources`), and
-//!   what comes of it in the recorder. So everything that crosses is plain data, and the
-//!   machinery holds a [`GameCode`]: the add-on, or in a test the code itself ([`Native`]).
+//!   add-on (`addons/kit-game`), the threads that hear its sources in the recorder
+//!   (`bsp_events`), which asks over the add-on host's pipe (`bsp_recorder::host`). So everything
+//!   that crosses is plain data, and the machinery holds a [`GameCode`]: the add-on, or in a test
+//!   the code itself ([`Native`]).
 //! - **It never waits.** An answer comes at once. A round or a fetch that needs a body it was not
 //!   given names it ([`GameAnswer::Get`], [`GameAnswer::Reach`]); the machinery gets it and asks
 //!   again with every body so far. The code runs from its start each time, so it holds nothing

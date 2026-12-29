@@ -2,7 +2,7 @@
 //! (`addons/<id>/addon.json`, `game/`), and the games known by name only, listed here. The
 //! recorder, the app and the tools ask this crate; none of them names a game.
 //!
-//! - **From packages.** A program calls [`load`] at its start with the packages of games it found,
+//! - **From packages.** A program calls [`load_installed`] at its start with the packages of games it found,
 //!   and again whenever the user switched one on or off. A package holds what the game's crate
 //!   declares ([`Game::to_json`]), so nothing here links one. Only the tests and `detect-eval` do
 //!   (feature `from-crates`, module `crates`): they take each crate's `GAME` through the same data
@@ -36,13 +36,18 @@ pub mod crates;
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, PoisonError, RwLock, RwLockReadGuard};
 
 use bsp_i18n::Text;
 use bsp_integration::{Game, HudNeeds};
 use bsp_model::game::{GameCatalog, GameId};
+use bsp_store::AppPaths;
+use bsp_store::packages::{self, Choices, Found};
 use serde::Deserialize;
 
+/// The folder of a package with its game's HUD files and pictures.
+pub const GAME_FOLDER: &str = "game";
 /// The most games one process knows (our own number; crate doc, Once per process).
 pub const MOST_GAMES: usize = 128;
 /// The most a game's facts and its HUD files take each (our own number: ours are far below).
@@ -127,6 +132,14 @@ static KNOWN: LazyLock<RwLock<Vec<Known>>> = LazyLock::new(|| {
     RwLock::new(sorted(known))
 });
 
+/// Counts the changes of [`load`], for whoever keeps something made of the games.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Which games there are, as a number that changes with them.
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
+}
+
 fn known() -> RwLockReadGuard<'static, Vec<Known>> {
     KNOWN.read().unwrap_or_else(PoisonError::into_inner)
 }
@@ -140,15 +153,39 @@ fn sorted(mut known: Vec<Known>) -> Vec<Known> {
     known
 }
 
+/// Takes the games of the packages on this PC as the user has them switched now ([`load`];
+/// `bsp_store::packages`), `programs` the folder of the running program. Gives the packages that are
+/// on, and what did not read.
+pub fn load_installed(paths: &AppPaths, programs: &Path) -> (Vec<Found>, Vec<String>) {
+    let (choices, _) = Choices::load(paths, false);
+    let mut found = packages::find(paths, programs);
+    found.retain(|own| own.problem.is_none());
+    let is_on = |own: &Found| choices.is_on(&own.package.id);
+    let folders: Vec<PathBuf> = found.iter().map(|own| own.folder.join(GAME_FOLDER)).collect();
+    let mut brought = Vec::new();
+    for (own, folder) in found.iter().zip(&folders) {
+        let is_on = is_on(own);
+        brought.extend(own.package.setup.games.iter().map(|json| Package { json, folder, is_on }));
+    }
+    let problems = load(&brought);
+    found.retain(is_on);
+    (found, problems)
+}
+
 /// Takes the games of `packages` as they are now: each is read when it is first seen, is on or off
 /// as said, and off when its package is gone (crate doc). Of two packages of one game the first
 /// counts. What did not read is said in words for the log, and leaves the others alone.
 pub fn load(packages: &[Package<'_>]) -> Vec<String> {
     let mut known = KNOWN.write().unwrap_or_else(PoisonError::into_inner);
     let (now, problems) = taken(known.clone(), packages);
+    let is_same = now.len() == known.len()
+        && now.iter().zip(known.iter()).all(|(new, old)| std::ptr::eq(new.now(), old.now()));
     *known = now;
     drop(known);
-    name_words();
+    if !is_same {
+        name_words();
+        GENERATION.fetch_add(1, Ordering::Release);
+    }
     problems
 }
 

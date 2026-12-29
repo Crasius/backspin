@@ -1,8 +1,11 @@
 use crate::catalog::{Catalog, Text};
-use crate::check::{calls_in, faults};
+use backspin_words::check::calls_in;
+use backspin_words::{By, Tongue, rules};
+
+use crate::check::faults;
 use crate::kept::Kept;
 use crate::language::{LANGUAGES, Language, in_english, inside, language, set_language};
-use crate::message::{Message, Value};
+use crate::message::{Message, Value, forms};
 use crate::number;
 
 static WORDS: Catalog = Catalog::new(&[
@@ -87,6 +90,7 @@ fn plain_values_keep_their_digits_and_quotes_hold_signs() {
     assert_eq!(written("{year, number}", "de", &values), "2.026");
     assert_eq!(written("It isn't '{'this'}' # {year}", "en", &values), "It isn't {this} # 2026");
     assert_eq!(written("it''s", "en", &[]), "it's");
+    assert_eq!(written("'{''s}'", "en", &[]), "{'s}", "two in a quote are one");
 }
 
 #[test]
@@ -98,6 +102,28 @@ fn a_message_that_does_not_read_says_why() {
     assert_eq!(why("done}"), "a `}` closes nothing");
     assert_eq!(why("{n"), "`n` is not closed");
     assert_eq!(why("{n, plural, other {#"), "a case is not closed");
+}
+
+/// An add-on has no room for Unicode's data; what it has instead says the same.
+#[test]
+fn the_rules_of_add_ons_are_those_of_unicode() {
+    let amounts = (0..=1_300).chain([1_000_000, 1_000_001, 2_000_000, 21_000_000]);
+    let whole = amounts.flat_map(|n: i64| [n.to_string(), (-n).to_string()]);
+    let parted = (0..=40).flat_map(|n| [format!("{}.{}", n / 10, n % 10), format!("{n}.50")]);
+    let digits: Vec<String> = whole.chain(parted).collect();
+    for language in &LANGUAGES {
+        for by in [By::Amount, By::Rank] {
+            let mut own = rules::forms(language.tag, by).to_vec();
+            let mut theirs = forms(language, by);
+            own.sort_unstable();
+            theirs.sort_unstable();
+            assert_eq!(own, theirs, "{} {by:?}", language.tag);
+            for digits in &digits {
+                let own = rules::form(language.tag, by, digits);
+                assert_eq!(own, language.form(by, digits), "{} {by:?} {digits}", language.tag);
+            }
+        }
+    }
 }
 
 #[test]

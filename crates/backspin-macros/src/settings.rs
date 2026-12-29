@@ -188,11 +188,8 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
         let (key, ty) = (name.to_string(), &field.ty);
         let place = format!("settings.{key}");
         let mut says = said(field)?;
-        let (label, hint) = if says.is_hidden {
-            unread()
-        } else {
-            words.name_and_hint(&place, name, &field.attrs)?
-        };
+        let read = (!says.is_hidden).then(|| words.name_and_hint(&place, name, &field.attrs));
+        let (label, hint) = read.transpose()?.unwrap_or_else(unread);
         for (what, own) in [("unit", quote! { unit }), ("placeholder", quote! { placeholder })] {
             let word = words.more(&place, what);
             if let Some(word) = word.map_err(|error| syn::Error::new(name.span(), error))? {

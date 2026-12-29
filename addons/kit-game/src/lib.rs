@@ -170,8 +170,10 @@ impl<T: 'static> Provide<T> for Asked {
             return None;
         }
         Some(Box::pin(async move {
-            // The recorder asks too, which knows no shape.
-            let ask: GameAsk = asked.read(0)?;
+            // The recorder asks too, which knows no shape. Without the reader's own words: a
+            // question may hold a credential.
+            let ask: GameAsk =
+                asked.read(0).map_err(|_| Error::new("the question did not read"))?;
             Ok(Blob(encode(&inject::<Reader>().answer(&*this, ask))))
         }))
     }

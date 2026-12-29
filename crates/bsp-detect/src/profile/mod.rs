@@ -8,9 +8,9 @@
 //! [`Fuse`]), the game and HUD language it was made for;
 //! [`format`](mod@format) documents every field), the masks as 1-bit PNGs ([`mask`]) and
 //! `manifest.json`, which pins the sha256 of every other file and records where each mask was cut
-//! and what the profile scored in the offline evaluation. The shipped profiles are compiled into
-//! the game crates (`bsp_integration::HudLanguage`), so detection needs no download and cannot pick up
-//! a stray file; [`Profile::for_game`] loads a game's profile in the player's HUD language and
+//! and what the profile scored in the offline evaluation. The shipped profiles lie in
+//! the games' packages (`addons/<id>/game/hud/`, `bsp_integration::HudLanguage`), so detection
+//! needs no download; [`Profile::for_game`] loads a game's profile in the player's HUD language and
 //! checks that it is that game's and that language's.
 //!
 //! [`Profile::from_files`] is the one loader for shipped and development profiles. It refuses a

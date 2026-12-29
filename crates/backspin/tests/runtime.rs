@@ -1,5 +1,11 @@
 //! What an add-on's author can rely on, seen through a test of theirs.
 
+#![expect(
+    clippy::unused_self,
+    clippy::needless_pass_by_value,
+    reason = "handlers and views are methods that take what they are handed, as in any add-on"
+)]
+
 use backspin::contract::message::Level;
 use backspin::contract::op::Op;
 use backspin::contract::place::{Place, Subject};

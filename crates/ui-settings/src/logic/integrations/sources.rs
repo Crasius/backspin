@@ -314,7 +314,7 @@ mod tests {
     /// elements.
     #[test]
     fn every_game_has_the_same_fields_for_every_source() {
-        for game in bsp_games::GAMES.iter().filter(|game| !game.sources().is_empty()) {
+        for game in bsp_games::games().into_iter().filter(|game| !game.sources().is_empty()) {
             let sources = of(game.id, true, false);
             assert_eq!(sources.list.len(), game.sources().len(), "{}", game.id);
             for source in &sources.list {

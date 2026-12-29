@@ -90,6 +90,20 @@ impl Painter<'_> {
         drag::land(&mut d, ui);
     }
 
+    /// The height a node takes at `width`: for a place that has to know before it draws, as the
+    /// preview over the timeline does.
+    pub fn height(
+        &mut self,
+        ui: &Ui,
+        (added, about): (&Added, &About),
+        node: &Node,
+        width: f32,
+    ) -> f32 {
+        let id = view_id(ui, added, about);
+        let mut d = Drawer::new(self, (added, about), (theme::palette(ui.ctx()), id));
+        layout::high(&mut d, ui, node, id, width)
+    }
+
     /// A whole page below the app's page head: with the pages' padding, scrolling when it is
     /// higher than its room and does not scroll in itself. Whether something stands there now.
     pub fn page(&mut self, ui: &mut Ui, added: &Added, about: &About) -> bool {

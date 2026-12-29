@@ -1,0 +1,640 @@
+Contract 3. Written by tests/schema.rs; `?` may be left out.
+
+== clip
+ClipId is written by hand
+Time
+  (i64)
+Span
+  (i64)
+Origin
+  | Hotkey
+  | Auto
+  | Recording
+  | Export
+Clip
+  id: ClipId
+  game?: String
+  game_name?: String
+  title?: String
+  created?: Time
+  length?: Span
+  origin?: Origin
+  favourite?: bool
+  bytes?: u64
+  is_here?: bool
+  tracks?: Vec<Track>
+  has_copy?: bool
+  session?: BTreeMap<String, String>
+  tags?: Vec<String>
+  moments?: Vec<Moment>
+  facts?: BTreeMap<String, Blob>
+Moment
+  kind: String
+  counts_as?: Vec<String>
+  label?: String
+  count?: u32
+  at: Span
+  length?: Span
+  weight?: u8
+  icon?: Option<Icon>
+  tone?: Tone
+
+== drawing
+Color
+  | Tone (Tone)
+  | Text
+  | Muted
+  | Faint
+  | Line
+  | Surface
+  | Rgba (u8) (u8) (u8) (u8)
+Shape
+  | Line points: Vec<[f32;2]> width: f32 color: Color
+  | Trail points: Vec<[f32;2]> width: f32 color: Color from: f32 to: f32
+  | Polygon points: Vec<[f32;2]> fill: Color
+  | Rect at: [f32;2] size: [f32;2] round: f32 fill: Option<Color> line: Option<(f32, Color)>
+  | Circle at: [f32;2] radius: f32 fill: Option<Color> line: Option<(f32, Color)>
+  | Text at: [f32;2] text: String size: f32 color: Color align: Anchor
+  | Icon at: [f32;2] size: f32 icon: Icon color: Color
+  | Picture at: [f32;2] size: [f32;2] picture: Picture round: f32
+Anchor
+  | LeftTop
+  | CenterTop
+  | RightTop
+  | LeftMiddle
+  | Center
+  | RightMiddle
+Drawing
+  size: [f32;2]
+  shapes?: Vec<Shape>
+
+== lib
+Blob is written by hand
+
+== link
+About
+  | None
+  | Game (String)
+  | Clip (ClipId)
+  | Clips (Vec<ClipId>)
+  | Shown (String)
+  | Library (String)
+  | Frames clip: ClipId size: [u32;2] from: Span step_us: u32 count: u32
+  | Own (Blob)
+Who
+  | App
+  | Recorder
+  | Tool
+ToHost
+  | Hello who: Who contract: u32
+  | Show view: ViewId addon: String contribution: String about: About
+  | Hide (ViewId)
+  | Act view: ViewId revision: u64 action: u32 value: Value
+  | Run addon: String contribution: String about: About
+  | Answer ask: u64 result: Result<Blob, Fault>
+  | Progress ask: u64 data: Blob
+  | ClipsChanged (Vec<ClipId>)
+  | Switch addon: String is_on: bool
+  | Allow addon: String permission: crate::package::Permission is_allowed: bool
+  | SaveSettings addon: String game: Option<String> values: Blob
+  | SetSecret addon: String name: String value: String
+  | CancelJob (u64)
+  | Install path: String
+  | Remove addon: String
+  | Reload addon: String
+  | Language (String)
+FromHost
+  | Welcome contract: u32 addons: Vec<AddonState>
+  | Addons (Vec<AddonState>)
+  | Shown view: ViewId revision: u64 content: Blob
+  | Resting (ViewId)
+  | Ask ask: u64 addon: String op: Op
+  | AskToSend ask: u64 addon: String clips: Vec<ClipId> bytes: u64 to: String
+  | CancelAsk (u64)
+  | ClipsChanged (Vec<ClipId>)
+  | Jobs (Vec<JobState>)
+  | Failed addon: String what: String text: String
+  | Log addon: String level: crate::message::Level text: String
+AddonState
+  package?: Package
+  folder?: String
+  is_on?: bool
+  condition?: Condition
+  refused?: Vec<crate::package::Permission>
+  settings?: Blob
+  secrets?: Vec<String>
+  memory?: u64
+  cpu_ms?: u64
+  is_ours?: bool
+Condition
+  | Resting
+  | Working
+  | Stopped (String)
+  | Paused (String)
+  | Cannot (String)
+JobState
+  id: u64
+  addon: String
+  title: String
+  part: Option<f32>
+  text: String
+
+== message
+ViewId
+  (u64)
+Ticket
+  (u64)
+ToAddon
+  | Setup
+  | Show view: ViewId contribution: String subject: Subject
+  | Hide (ViewId)
+  | Act view: ViewId revision: u64 action: u32 value: Value
+  | Run contribution: String subject: Subject
+  | Done ticket: Ticket result: Result<Blob, Fault>
+  | Progress ticket: Ticket data: Blob
+  | Event topic: String data: Blob
+  | Call call: u64 interface: String method: String args: Blob
+  | Changed (Changed)
+Changed
+  | Clips (Vec<ClipId>)
+  | Settings
+  | Saved (String)
+  | Running
+  | Language
+FromAddon
+  | Setup (Box<Setup>)
+  | Shown view: ViewId revision: u64 content: Blob
+  | Do ticket: Ticket op: Op
+  | Cancel (Ticket)
+  | Publish topic: String data: Blob
+  | Returned call: u64 result: Result<Blob, Fault>
+  | Log level: Level text: String
+  | Failed what: String text: String detail: String
+Level
+  | Debug
+  | Info
+  | Warning
+  | Error
+GameRun
+  game: String
+  game_name: String
+  started: crate::clip::Time
+  ended: crate::clip::Time
+Fed
+  game: String
+  source: String
+  data: Blob
+  at: crate::clip::Time
+
+== op
+Question
+  | Now
+  | Offset (Time)
+  | Clip (ClipId)
+  | Clips (Query)
+  | Settings game: Option<String>
+  | Saved (String)
+  | HasSecret (String)
+  | Running
+  | Words
+Answer
+  | Now (Time)
+  | Offset (i32)
+  | Clip (Option<Box<Clip>>)
+  | Clips (Vec<Clip>)
+  | Settings (Option<Blob>)
+  | Saved (Option<Blob>)
+  | HasSecret (bool)
+  | Running (Option<String>)
+  | Words (Option<Blob>)
+Query
+  game?: Option<String>
+  from?: Option<Time>
+  to?: Option<Time>
+  tag?: Option<String>
+  only_favourites?: bool
+  fact?: Option<String>
+  limit?: Option<u32>
+Op
+  | Sleep (Span)
+  | Save name: String value: Blob
+  | SaveSettings game: Option<String> value: Blob
+  | SetSecret name: String value: Option<String>
+  | KeepPicture name: String data: Blob
+  | Clips (ClipOp)
+  | Http (HttpRequest)
+  | ReadFile root: String path: String
+  | ListFiles root: String path: String
+  | Offer file: Media title: String
+  | Confirm title: String text: String yes: String is_danger: bool
+  | Tell text: String is_error: bool opens: Option<Target>
+  | Open (Target)
+  | Copy (String)
+  | PickFolder title: String
+  | Sheet id: String title: String subject: Blob is_popup?: bool
+  | CloseSheet id: String
+  | Job title: String
+  | JobProgress job: u64 part: Option<f32> text: String
+  | Media (MediaOp)
+  | Recorder (RecorderOp)
+  | Call interface: String method: String args: Blob
+ClipOp
+  | Tag clips: Vec<ClipId> add: Vec<String> remove: Vec<String>
+  | SetTitle clip: ClipId title: String
+  | SetFavourite clips: Vec<ClipId> is_on: bool
+  | SetFacts name: String values: Vec<(ClipId, Blob)>
+  | SetPicture clip: ClipId picture: Picture
+  | Delete (Vec<ClipId>)
+Target
+  | Page (String)
+  | Settings (String)
+  | Clip clip: ClipId at: Option<Span>
+  | Wall (Shows)
+  | Url (String)
+  | Folder (ClipId)
+HttpRequest
+  method?: String
+  url?: String
+  headers?: Vec<(String, String)>
+  body?: Body
+  secrets?: Vec<String>
+  root?: Option<String>
+Body
+  | None
+  | Bytes (Blob)
+  | File (Media)
+  | Form fields: Vec<(String, String)> files: Vec<(String, String, Media)>
+HttpReply
+  status: u16
+  headers: Vec<(String, String)>
+  body: Blob
+Media
+  | Clip (ClipId)
+  | Picture (ClipId)
+  | Temp (String)
+Offer
+  url: String
+MediaOp
+  | Compose (Compose)
+  | Portable clip: ClipId max_height: u32 max_bytes: Option<u64>
+  | Draw name: String view: Box<Node> size: [u32;2]
+  | ReadSound clip: ClipId track: Track from: u64 count: u32
+  | WriteSound clip: ClipId track: Track from: u64 samples: Samples
+  | CopyWithSound clip: ClipId track: Track title: String
+Track
+  | Game
+  | Others
+  | Microphone
+Samples
+  data: Blob
+  total: u64
+Compose
+  title?: String
+  game?: String
+  parts?: Vec<Part>
+  cover?: Option<Cover>
+  tracks?: Vec<Track>
+  fade_out?: Span
+Part
+  clip: ClipId
+  from: Span
+  to: Span
+Cover
+  picture: Picture
+  length: Span
+  is_clip_picture: bool
+RecorderOp
+  | SaveClip length: Option<Span>
+  | Bookmark label: String
+  | Record title: String
+  | Now name: String value: Blob
+  | Moments (Vec<Happened>)
+Happened
+  kind: String
+  at: Time
+  value?: f64
+Fault
+  kind: FaultKind
+  text: String
+FaultKind
+  | Failed
+  | NotAllowed
+  | Missing
+  | Unreachable
+  | Busy
+  | Declined
+
+== package
+Package
+  id?: String
+  name?: String
+  version?: String
+  contract?: u32
+  description?: String
+  author?: String
+  icon?: Option<Icon>
+  has_code?: bool
+  setup?: Setup (its fields stand here)
+Setup
+  contributions?: Vec<Contribution>
+  permissions?: Vec<Wish>
+  listens?: Vec<String>
+  provides?: Vec<String>
+  needs?: Vec<String>
+  settings?: Vec<Setting>
+  regions?: Vec<String>
+  works_in_background?: bool
+  games?: Vec<String>
+Wish
+  permission: Permission
+  reason: String
+Permission
+  | Internet (String)
+  | SendClips
+  | Files (String)
+  | HomeNetwork
+  | ChangeClips
+  | MakeClips
+  | DeleteClips
+  | Record
+  | Game
+Setting
+  key?: String
+  label?: String
+  hint?: String
+  group?: String
+  kind?: SettingKind
+  default?: SettingValue
+  is_per_game?: bool
+  needs?: Option<String>
+SettingKind
+  | Switch
+  | Number min: f64 max: f64 step: f64 unit: String
+  | Text placeholder: String
+  | Secret placeholder: String
+  | Choice values: Vec<String> choices: Vec<Choice>
+  | Folder
+  | Key
+SettingValues = std::collections::BTreeMap<String, SettingValue>
+SettingValue is written by hand
+Theme
+  name?: String
+  dark?: std::collections::BTreeMap<String, String>
+  light?: std::collections::BTreeMap<String, String>
+  radius?: Option<u8>
+
+== place
+Place
+  | Page
+  | Sheet
+  | Status
+  | Command
+  | FirstStart
+  | Wall
+  | WallHead
+  | ShownHead
+  | Card
+  | Rail
+  | WallTool
+  | ClipMenu
+  | Details
+  | GroupMenu
+  | PlayerPanel
+  | Moments
+  | Lane
+  | Overlay
+  | Settings
+  | GameSettings
+  | Quick
+  | Tray
+  | Storage
+  | Region (String)
+Contribution
+  id: String
+  place: Place
+  title?: String
+  icon?: Option<Icon>
+  game?: Option<String>
+  submenu?: Option<String>
+  key?: Option<String>
+  order?: i32
+  needs_video?: bool
+  needs_track?: Option<Track>
+  one_clip?: bool
+  asks?: bool
+  runs?: bool
+Subject
+  | None
+  | Game (String)
+  | Clip (Box<Clip>)
+  | Clips (Vec<Clip>)
+  | Shown (String)
+  | Library game: String clips: Vec<Clip>
+  | Frames clip: Box<Clip> size: [f32;2] from: Span step_us: u32 count: u32
+  | Own (Blob)
+Content
+  | Nothing
+  | View (Node)
+  | Groups (Vec<Group>)
+  | Cards (Vec<Card>)
+  | Menu (Vec<MenuEntry>)
+  | Marks (Vec<Mark>)
+  | Frames (Vec<Drawing>)
+Mark
+  moment: Moment
+  detail?: Option<Node>
+Group
+  key: String
+  clips: Vec<ClipId>
+  heading?: Heading
+  in_one_line?: bool
+  menu?: Vec<MenuEntry>
+Heading
+  title?: String
+  picture?: Option<Picture>
+  line?: String
+  chips?: Vec<Badge>
+  pictures?: Vec<(Picture, String)>
+  alone?: Option<Box<Node>>
+Card
+  clip: ClipId
+  badges?: Vec<Badge>
+  title?: String
+  line?: String
+  picture?: Option<Picture>
+Badge
+  icon?: Option<Icon>
+  text?: String
+  tone?: Tone
+  hint?: String
+  progress?: Option<f32>
+
+== view
+Icon
+  (std::borrow::Cow<'static, str>)
+Tone
+  | Neutral
+  | Accent
+  | Good
+  | Warning
+  | Bad
+Picture
+  | Asset (String)
+  | Kept (String)
+  | Clip (ClipId)
+  | ClipAt (ClipId) (Span)
+  | Game (String)
+  | Letters (String)
+Space
+  | None
+  | Tiny
+  | Small
+  | Medium
+  | Large
+TextStyle
+  | Body
+  | Small
+  | Label
+  | Heading
+  | Title
+  | Display
+Align
+  | Auto
+  | Start
+  | Center
+  | End
+  | Stretch
+Weight
+  | Normal
+  | Primary
+  | Quiet
+  | Danger
+Choice
+  label: String
+  icon?: Option<Icon>
+  hint?: String
+Kind
+  | Nothing
+  | Row
+  | Column
+  | Wrap
+  | Grid columns: u16
+  | Stack
+  | Split share: f32
+  | Scroll
+  | Card
+  | Section title: String
+  | Setting label: String
+  | Spacer
+  | Divider
+  | Text text: String style?: TextStyle
+  | Icon (Icon)
+  | Picture (Picture)
+  | Chip text: String icon?: Option<Icon>
+  | Stat value: String label: String
+  | Progress (Option<f32>)
+  | Skeleton
+  | Empty icon: Icon title: String text: String
+  | Qr (String)
+  | Drawing (Drawing)
+  | Button label: String icon?: Option<Icon> weight?: Weight is_busy?: bool
+  | Link label: String url: String
+  | Toggle label?: String is_on: bool
+  | Check label: String is_on: bool
+  | Field text: String placeholder?: String is_secret?: bool lines?: u16 suggestions?: Vec<String> takes_focus?: bool
+  | Number value: f64 min: f64 max: f64 step: f64 unit?: String
+  | Slider value: f64 min: f64 max: f64 step: f64 unit?: String
+  | Select choices: Vec<Choice> chosen: Option<u32>
+  | Segments choices: Vec<Choice> chosen: Option<u32>
+  | Tabs choices: Vec<Choice> chosen: u32
+  | Menu label: String icon?: Option<Icon> entries: Vec<MenuEntry>
+  | Item label: String icon?: Option<Icon> trailing?: String starts_closed?: bool
+  | Picker rows: Vec<PickRow> placeholder: String create?: Option<String>
+  | List count: u32 row_height: f32 first?: u32
+  | Clips clips: Vec<ClipId> in_one_line?: bool
+  | Player (ClipId)
+  | Region name: String subject?: crate::Blob
+PickRow
+  key: String
+  label: String
+  icon?: Option<Icon>
+  is_on?: Option<bool>
+  detail?: String
+  group?: String
+Shows
+  title: String
+  clips: Vec<ClipId>
+  key?: String
+Takes
+  clips?: String
+  moves?: String
+  items?: String
+  beside?: String
+  refuses?: Vec<String>
+  because?: String
+Drop
+  clips?: Vec<ClipId>
+  item?: Option<String>
+  spot?: Spot
+  from?: Option<String>
+Spot
+  | On
+  | Before
+  | After
+MenuEntry
+  label: String
+  icon?: Option<Icon>
+  disabled_because?: Option<String>
+  is_checked?: bool
+  is_danger?: bool
+  key?: String
+  entries?: Vec<MenuEntry>
+  action?: Option<u32>
+On
+  | Click
+  | Change
+  | Submit
+  | Drop
+  | Rename
+  | Pick
+  | Create
+  | Open
+Value
+  | None
+  | Bool (bool)
+  | Text (String)
+  | Number (f64)
+  | Index (u32)
+  | Clips (Vec<ClipId>)
+  | Drop (Drop)
+  | Range (u32) (u32)
+  | Picked (String) (bool)
+Look
+  gap?: Option<Space>
+  pad?: Option<Space>
+  align?: Align
+  grow?: f32
+  width?: Option<f32>
+  height?: Option<f32>
+  max_width?: Option<f32>
+  tone?: Tone
+  is_strong?: bool
+  is_muted?: bool
+  is_number?: bool
+  is_round?: bool
+  is_one_line?: bool
+  is_selected?: bool
+  is_renaming?: bool
+  disabled_because?: Option<String>
+  hint?: String
+  drags?: Option<String>
+  takes?: Option<Takes>
+  shows?: Option<Shows>
+  menu?: Vec<MenuEntry>
+Node
+  kind: Kind
+  look?: Look
+  children?: Vec<Node>
+  tools?: Vec<Node>
+  key?: String
+  on?: Vec<(On, u32)>

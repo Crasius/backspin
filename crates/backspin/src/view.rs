@@ -553,7 +553,7 @@ fn keep(handlers: &mut Vec<Handler>, handler: Handler) -> u32 {
 /// An entry of a menu.
 #[derive(Default)]
 pub struct Entry {
-    entry: MenuEntry,
+    own: MenuEntry,
     handler: Option<Handler>,
     entries: Vec<Entry>,
 }
@@ -563,14 +563,14 @@ pub fn entry<T: 'static, M: 'static>(
     label: impl Into<String>,
     action: impl Action<T, (), M>,
 ) -> Entry {
-    let entry = MenuEntry { label: label.into(), ..MenuEntry::default() };
-    Entry { entry, handler: Some(erase(action)), entries: Vec::new() }
+    let own = MenuEntry { label: label.into(), ..MenuEntry::default() };
+    Entry { own, handler: Some(erase(action)), entries: Vec::new() }
 }
 
 /// An entry that opens more of them.
 pub fn submenu(label: impl Into<String>, entries: impl IntoIterator<Item = Entry>) -> Entry {
-    let entry = MenuEntry { label: label.into(), ..MenuEntry::default() };
-    Entry { entry, handler: None, entries: entries.into_iter().collect() }
+    let own = MenuEntry { label: label.into(), ..MenuEntry::default() };
+    Entry { own, handler: None, entries: entries.into_iter().collect() }
 }
 
 /// A line between two groups of a menu's entries.
@@ -581,32 +581,32 @@ pub fn separator() -> Entry {
 impl Entry {
     #[must_use]
     pub fn icon(mut self, icon: Icon) -> Self {
-        self.entry.icon = Some(icon);
+        self.own.icon = Some(icon);
         self
     }
 
     #[must_use]
     pub fn checked(mut self, is_checked: bool) -> Self {
-        self.entry.is_checked = is_checked;
+        self.own.is_checked = is_checked;
         self
     }
 
     #[must_use]
     pub fn danger(mut self) -> Self {
-        self.entry.is_danger = true;
+        self.own.is_danger = true;
         self
     }
 
     #[must_use]
     pub fn disabled(mut self, because: impl Into<String>) -> Self {
-        self.entry.disabled_because = Some(because.into());
+        self.own.disabled_because = Some(because.into());
         self
     }
 
     /// Its key, `Del` or `Ctrl+Shift+N`, while what has the menu has the focus.
     #[must_use]
     pub fn key(mut self, key: impl Into<String>) -> Self {
-        self.entry.key = key.into();
+        self.own.key = key.into();
         self
     }
 }
@@ -615,7 +615,7 @@ pub(crate) fn entries(own: Vec<Entry>, handlers: &mut Vec<Handler>) -> Vec<MenuE
     let convert = |entry: Entry| MenuEntry {
         action: entry.handler.map(|handler| keep(handlers, handler)),
         entries: entries(entry.entries, handlers),
-        ..entry.entry
+        ..entry.own
     };
     own.into_iter().map(convert).collect()
 }

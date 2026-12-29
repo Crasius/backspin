@@ -86,6 +86,8 @@ pub(crate) struct WriterParts {
     pub(crate) rate_changed: Arc<AtomicBool>,
     /// The facets the file is filed under when it finishes (`crate::recording`).
     pub(crate) facets: Arc<Mutex<Vec<Facet>>>,
+    /// What add-ons said is true when it finishes (`crate::clips::known`).
+    pub(crate) known: Arc<Mutex<Ext>>,
     /// The input log's reader while the session records input (`crate::clips::input`).
     pub(crate) input: Option<LogReader>,
 }
@@ -298,6 +300,7 @@ fn finish(open: Open, parts: &WriterParts) -> Result<ClipEntry, String> {
     let Open { writer, tracks, mut sidecar, path, origin, last_video, input, .. } = open;
     let marks = std::mem::take(&mut *parts.markers.lock().unwrap_or_else(PoisonError::into_inner));
     sidecar.facets.clone_from(&parts.facets.lock().unwrap_or_else(PoisonError::into_inner));
+    sidecar.ext.clone_from(&parts.known.lock().unwrap_or_else(PoisonError::into_inner));
     let finished = writer.finish();
     // The feeds are read to their end: the rest yields to the game (module doc, Priority).
     if let Err(error) = platform::begin_background_mode() {

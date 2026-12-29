@@ -53,6 +53,7 @@ use ui_settings::{Frames, Level, LibraryClip, SettingsPage, Setup};
 use ui_theme::theme::{self, tokens};
 use ui_theme::toasts::Toasts;
 use ui_theme::zoom::{self, Zoom};
+use ui_view::{Looks, NoParts, Painter};
 use ui_widgets::layout::{panel, settle};
 
 use self::addons::Addons;
@@ -185,13 +186,15 @@ impl App {
         set_language(parts.settings.settings.general.language.over(parts.language));
         let moves = addons::moving::Moves::new(&mut parts);
         let host = std::mem::replace(&mut parts.host, host::HostParts::none());
-        let host = Host::new(host, ctx, !parts.ui_state.value.setup_seen);
+        let mut host = Host::new(host, ctx, !parts.ui_state.value.setup_seen);
         host.places.set_hidden(parts.ui_state.value.hidden_pieces.clone());
+        host.looks = Looks::new(parts.ui_state.value.look.clone());
         let Parts {
             paths, settings, ui_state, clock, utc_offset_minutes, pictures, recorder, ..
         } = parts;
         let look = (settings.settings.general.theme, parts.reduced_motion);
         let (is_caption, placed) = dress_window(cc, look, ui_state.value.window);
+        theme::look::wear(ctx, host.looks.worn());
         let background = Background::new(ctx.clone());
         let sources = Sources {
             paths: paths.clone().with_storage(&settings.settings.storage),
@@ -475,7 +478,13 @@ impl App {
                     self.show_library_over(ui, &mut out);
                     let (stage, notes) = (&mut self.stage, (&mut self.toasts, &mut self.exports));
                     let view = frame::View { t: reveal, is_over };
-                    out.editor = frame::stage_view(ui, body, view, |ui| stage.show(ui, notes));
+                    let painter = Painter {
+                        places: &self.host.places,
+                        pictures: &mut self.pictures,
+                        parts: &mut NoParts,
+                    };
+                    let show = |ui: &mut Ui| stage.show(ui, notes, painter);
+                    out.editor = frame::stage_view(ui, body, view, show);
                 } else {
                     out.editor = self.stage.poll(ui, &mut self.toasts);
                     // Toasts stand in the page's corner, never over the title bar (UL-14).
@@ -751,6 +760,7 @@ impl eframe::App for App {
         self.ui_state.keep_rail(&self.library);
         self.ui_state.keep_levels(self.stage.editor().levels());
         self.ui_state.playback = self.stage.editor().playback();
+        self.ui_state.keep_player(self.stage.editor());
         if self.ui_state.overlay_backdrops != *self.settings.backdrops() {
             self.ui_state.overlay_backdrops.clone_from(self.settings.backdrops());
         }

@@ -8,6 +8,7 @@ use bsp_model::game::GameId;
 use bsp_model::time::Timestamp;
 
 use super::super::Control;
+use super::super::addons::Addons;
 use super::decide;
 use crate::recording::RecordingRun;
 
@@ -19,9 +20,9 @@ pub(in crate::control) fn run_played(
     facets: Vec<Facet>,
 ) {
     let holder = control.front.holder().cloned();
-    let Control { facets: log, recording, .. } = control;
+    let Control { facets: log, recording, addons, .. } = control;
     let held = log.held(game, span, facets);
-    tell_recording(recording.as_ref(), holder.as_ref(), (game, span.0), held);
+    tell_recording((recording.as_ref(), addons), holder.as_ref(), (game, span.0), held);
 }
 
 /// A source of `game` states the match it follows at `at` with `stated` (module doc, Facets);
@@ -33,21 +34,25 @@ pub(in crate::control) fn match_stated(
     stated: &[Facet],
 ) {
     let holder = control.front.holder().cloned();
-    let Control { facets, recording, .. } = control;
+    let Control { facets, recording, addons, .. } = control;
     let value = |kind| stated.iter().find(|facet| facet.kind == kind).map(|f| f.value.as_str());
     let began = facets.follow(game, at, value);
-    tell_recording(recording.as_ref(), holder.as_ref(), (game, at), began);
+    tell_recording((recording.as_ref(), addons), holder.as_ref(), (game, at), began);
 }
 
 /// A stretch of `game`'s facets `began` at `at`: a running recording of that game, the
 /// holder's, is filed under it from now on (`crate::clips::facets`, A recording's facets) and
-/// logs it as a match of its course.
+/// logs it as a match of its course. An add-on whose recording the user stopped may record again
+/// (`crate::control::addons`).
 pub(super) fn tell_recording(
-    recording: Option<&(u64, RecordingRun)>,
+    (recording, addons): (Option<&(u64, RecordingRun)>, &mut Addons),
     holder: Option<&GameId>,
     (game, at): (&GameId, Timestamp),
     began: Option<&[Facet]>,
 ) {
+    if began.is_some() {
+        addons.opened();
+    }
     if let (Some((_, recording)), Some(facets)) = (recording, began)
         && holder == Some(game)
     {

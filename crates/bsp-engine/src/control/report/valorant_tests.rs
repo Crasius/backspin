@@ -16,7 +16,7 @@
 use std::sync::LazyLock;
 
 use bsp_integration::{
-    Answer, Game, HeaderValue, LogQuery, ReportError, ReportFetch, ReportFetchDef, ReportIo,
+    Answer, Code, Game, HeaderValue, LogQuery, ReportError, ReportFetch, ReportFetchDef, ReportIo,
     ReportRoot, Secret,
 };
 use bsp_model::clip::{ClipKind, Facet, FacetKind};
@@ -25,6 +25,7 @@ use bsp_model::time::WallTime;
 use super::super::detect_tests::{Harness, at, edit_rules, markers, settings};
 use super::super::{Scope, clips as control_clips};
 use super::*;
+use crate::test_kinds::whole;
 
 const VALORANT: &str = "valorant";
 /// The harness's wall clock at its time zero (`detect_tests`).
@@ -41,20 +42,12 @@ fn registered() -> &'static Game {
 /// source is left out, since the test states the facts itself.
 static SCRIPTED: LazyLock<Game> = LazyLock::new(|| {
     let game = registered();
-    let def = game.report.as_ref().expect("VALORANT has a match report");
     Game {
         modes: game.modes,
         rounds: game.rounds,
         events: game.events,
-        report: Some(ReportDef {
-            provider: def.provider,
-            hosts: def.hosts,
-            loopback_root: def.loopback_root,
-            on_by_default: def.on_by_default,
-            holds: def.holds,
-            anchor_lag: def.anchor_lag,
-            fetch: ReportFetchDef::of::<Offline>(),
-        }),
+        report: game.report,
+        code: Code { report: Some(ReportFetchDef::of::<Offline>()), ..Code::NONE },
         ..Game::listed(game.id, game.name, game.executables, game.steam_app_id)
     }
 });
@@ -67,8 +60,7 @@ impl ReportFetch for Offline {
     type Query = LogQuery;
 
     fn fetch(_io: &mut dyn ReportIo, of: &LogQuery) -> Result<MatchReport, ReportError> {
-        let def = registered().report.as_ref().expect("VALORANT has a match report");
-        def.fetch.fetch(&mut RiotIo, of)
+        whole(registered()).code.report.expect("VALORANT has a match report").fetch(&mut RiotIo, of)
     }
 }
 
@@ -159,8 +151,7 @@ fn line(secs: i64, text: &str) -> String {
 
 /// The query VALORANT's own log reader hands over for a bomb match that ended at `end`.
 fn logged_query(end: i64) -> LogQuery {
-    let log = registered().log.as_ref().expect("VALORANT reads its log");
-    let mut tracker = log.tracker.tracker();
+    let mut tracker = whole(registered()).code.log.expect("VALORANT reads its log").tracker();
     let lines = [
         line(0, "LogShooter: Display: CI server version: release-12.04-24-4354757"),
         line(1, "LogPlatformSessionManager: Request [GET https://pd.eu.a.pvp.net/x] Code: [200]"),
@@ -235,7 +226,7 @@ fn a_valorant_match_reported_by_riot_gives_one_clip_a_round_with_the_owners_kill
     facts.match_ended(at(end));
     facts.left();
     harness.run_to(at(end + 2));
-    harness.control.runs[0].facts.report = Some(LogQuery::new(logged_query(end)));
+    harness.control.runs[0].facts.report = Some(LogQuery::new(&logged_query(end)));
     await_cut(&mut harness);
 
     assert_eq!(harness.failures(), Vec::<(String, String)>::new(), "the report read");

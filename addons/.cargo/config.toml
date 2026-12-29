@@ -1,0 +1,4 @@
+# The stack of a module is memory it holds from its start: a megabyte by default, for each add-on
+# that runs. None of ours comes near an eighth of that; one that would overflow stops with a trap.
+[target.wasm32-wasip1]
+rustflags = ["-C", "link-arg=-zstack-size=131072"]

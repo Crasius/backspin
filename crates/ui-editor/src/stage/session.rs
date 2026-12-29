@@ -7,6 +7,8 @@
 //! tooltips, the moments, the details) or rewritten into the same buffer only when its value
 //! changes ([`TimeText`], [`Readout`]), so a frame allocates no string (UR-02).
 
+use std::rc::Rc;
+
 use bsp_i18n::{language, t};
 use bsp_model::clip::Trim;
 use bsp_model::time::{TimeSpan, WallTime};
@@ -17,7 +19,7 @@ use super::jobs::OpKind;
 use super::overlay::Overlay;
 use super::{Neighbour, Shows};
 use crate::logic::frames::Grid;
-use crate::logic::moments::{self, Group, Moment};
+use crate::logic::moments::{self, Group, Moment, Tells};
 use crate::logic::timecode::{self, Form, TimeText};
 use crate::logic::trim::TrimRange;
 use crate::logic::words::{self, Step};
@@ -241,7 +243,10 @@ pub(super) struct Session {
     pub range: TrimRange,
     /// Points only the dedicated editor shows on legacy clips.
     pub legacy: bool,
+    /// The clip's moments with what add-ons tell about them ([`Self::told`]).
     pub moments: Vec<Moment>,
+    /// What add-ons tell on the clip's time.
+    pub told: Vec<Tells>,
     /// The moments at one time each (`moments`, Groups).
     pub groups: Vec<Group>,
     /// Trim's keep switches, one per audio track: what both saves keep.
@@ -286,6 +291,7 @@ impl Session {
             legacy: sidecar.trim.is_some(),
             groups: Vec::new(),
             moments: Vec::new(),
+            told: Vec::new(),
             keep: vec![true; sidecar.audio.len()],
             drag: None,
             hover: Hover::default(),
@@ -323,8 +329,7 @@ impl Session {
             size: self.entry.size.to_string(),
             saved_by: words::saved_by(sidecar),
         };
-        self.moments = moments::of(&sidecar.markers, &sidecar.kinds);
-        self.groups = moments::groups(&self.moments);
+        self.gather_moments();
         let tip = |step: Step| {
             let neighbour = self.neighbours[step.slot()].as_ref();
             words::neighbour_tip(step, neighbour.map(|neighbour| neighbour.title.as_str()))
@@ -453,9 +458,26 @@ impl Session {
         }
         let (new, old) = (&entry.sidecar, &self.entry.sidecar);
         if new.markers != old.markers || new.kinds != old.kinds {
-            self.moments = moments::of(&new.markers, &new.kinds);
-            self.groups = moments::groups(&self.moments);
+            self.entry = entry;
+            self.gather_moments();
+        } else {
+            self.entry = entry;
         }
-        self.entry = entry;
+    }
+
+    /// Takes what add-ons tell on the clip's time now.
+    pub fn hear(&mut self, told: Vec<Tells>) {
+        let is_same = |(new, old): (&Tells, &Tells)| Rc::ptr_eq(&new.content, &old.content);
+        if told.len() != self.told.len() || !told.iter().zip(&self.told).all(is_same) {
+            self.told = told;
+            self.gather_moments();
+        }
+    }
+
+    fn gather_moments(&mut self) {
+        let sidecar = &self.entry.sidecar;
+        let own = moments::of(&sidecar.markers, &sidecar.kinds);
+        self.moments = moments::with_told(own, &sidecar.kinds, &self.told);
+        self.groups = moments::groups(&self.moments);
     }
 }

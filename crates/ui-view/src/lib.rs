@@ -3,6 +3,8 @@
 //! - [`places`]: where something can be added, who did, and what it shows there now.
 //! - [`Painter`]: a view's tree drawn with the app's own widgets, and what the user does to it sent
 //!   back.
+//! - [`drawing`]: free shapes, in a view or over the player's picture.
+//! - [`looks`]: the colours add-ons bring, for the app or for their own pages.
 //! - [`parts`]: what a view needs of the app: its pictures and its own big parts.
 #![forbid(unsafe_code)]
 
@@ -11,6 +13,7 @@ mod bench;
 mod columns;
 mod controls;
 mod drag;
+pub mod drawing;
 mod field;
 #[cfg(test)]
 mod gallery;
@@ -18,6 +21,7 @@ mod items;
 mod layout;
 mod list;
 mod look;
+pub mod looks;
 mod menus;
 pub mod painter;
 pub mod parts;
@@ -32,6 +36,7 @@ mod tests;
 mod words;
 
 pub use drag::Carried;
+pub use looks::Looks;
 pub use menus::shortcut;
 pub use painter::Painter;
 pub use parts::{NoParts, NoPictures, Parts, Pictures, Shown};

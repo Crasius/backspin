@@ -15,7 +15,7 @@ use ui_widgets::feedback::skeleton::{self, Loading};
 use ui_widgets::feedback::states;
 
 use crate::painter::Drawer;
-use crate::{layout, look, words};
+use crate::{drawing, layout, look, words};
 
 /// A number over its words.
 const STAT_GAP: f32 = tokens::SPACE_2XS;
@@ -107,11 +107,16 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
             draw_empty(d, ui, node, id, (look::icon(icon), (title, text), rect));
         }
         Kind::Qr(data) => draw_qr(ui, node, id, (data, rect)),
-        Kind::Drawing(drawing) => {
+        Kind::Drawing(own) => {
             if !node.look.hint.is_empty() {
                 words::name(ui, rect, Role::Image, &node.look.hint);
             }
-            let _ = drawing;
+            let mut ink = drawing::Ink {
+                palette: &d.palette,
+                addon: &d.added.addon,
+                pictures: &mut *d.painter.pictures,
+            };
+            drawing::paint(ui.painter(), rect, own, &mut ink);
         }
         _ => {}
     }

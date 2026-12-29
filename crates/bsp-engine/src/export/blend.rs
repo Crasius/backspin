@@ -97,6 +97,38 @@ impl Nv12 {
         Self { width, height, range, data }
     }
 
+    /// Leaves the share `kept` of the picture over black.
+    pub(crate) fn fade(&mut self, kept: f32) {
+        // One entry per code value: a picture has millions of them and 256 answers.
+        let table = |to: f32| -> Vec<u8> {
+            (0..=u8::MAX).map(|value| byte((f32::from(value) - to).mul_add(kept, to))).collect()
+        };
+        let black = self.range.luma.0;
+        let (luma, chroma) = self.planes_mut();
+        for (plane, table) in [(luma, table(black)), (chroma, table(128.0))] {
+            for value in plane {
+                *value = table.get(usize::from(*value)).copied().unwrap_or(*value);
+            }
+        }
+    }
+
+    /// Copies `picture`, no larger than this one, in with its top left corner at `origin`, an
+    /// even pixel.
+    pub(crate) fn paste(&mut self, picture: &Self, origin: [usize; 2]) {
+        let [left, top] = origin;
+        let (width, wide) = (self.width.max(1), picture.width.max(1));
+        let (luma, chroma) = self.planes_mut();
+        for (under, over, top) in [(luma, picture.luma(), top), (chroma, picture.chroma(), top / 2)]
+        {
+            let rows = under.chunks_exact_mut(width).skip(top);
+            for (row, source) in rows.zip(over.chunks_exact(wide)) {
+                if let Some(row) = row.get_mut(left..left + wide) {
+                    row.copy_from_slice(source);
+                }
+            }
+        }
+    }
+
     pub(crate) const fn width(&self) -> usize {
         self.width
     }

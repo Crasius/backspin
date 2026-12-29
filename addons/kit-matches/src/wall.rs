@@ -37,9 +37,10 @@ impl<G: MatchGame> Matches<G> {
 
     /// The heading on a wall of this game alone, where there is room for the numbers.
     fn wide(&self, of: &Match) -> View {
-        let items = of.items.iter().filter_map(|item| {
-            Some(picture(self.picture(item)?).size(24.0).hint(&item.name))
-        });
+        let items = of
+            .items
+            .iter()
+            .filter_map(|item| Some(picture(self.picture(item)?).size(24.0).hint(&item.name)));
         row((
             picture(self.face(&of.who)).size(40.0).round().hint(&of.who.name),
             column((
@@ -85,8 +86,7 @@ impl<G: MatchGame> Matches<G> {
         let Some(newest) = all.first() else { return View::default() };
         let playing = self.playing().is_some();
         let today = app::now().day();
-        let of_today: Vec<&Match> =
-            all.iter().take_while(|of| of.started.day() == today).collect();
+        let of_today: Vec<&Match> = all.iter().take_while(|of| of.started.day() == today).collect();
         let won = of_today.iter().filter(|of| of.outcome.won()).count();
         let lost = of_today.iter().filter(|of| of.outcome.lost()).count();
         let day = (won + lost > 1).then(|| small(format!("Today {won} won, {lost} lost")).muted());

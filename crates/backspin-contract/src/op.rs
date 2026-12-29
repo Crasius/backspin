@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::clip::{Clip, ClipId, Span, Time};
 use crate::package::Permission;
 use crate::view::{Node, Picture, Shows};
-use crate::{Blob, is_default};
+use crate::{Blob, input, is_default};
 
 /// A fact the add-on needs at once.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -35,6 +35,24 @@ pub enum Question {
     Running,
     /// Its own language file's words, in the user's language.
     Words,
+    /// What was recorded of the mouse and the keys in a clip.
+    AboutInput(ClipId),
+    /// The mouse and the keys in a stretch of it.
+    Input {
+        clip: ClipId,
+        from: Span,
+        to: Span,
+    },
+}
+
+impl Question {
+    /// The permission it needs; without it the answer is that there is nothing.
+    pub fn needs(&self) -> Option<Permission> {
+        match self {
+            Self::AboutInput(_) | Self::Input { .. } => Some(Permission::Input),
+            _ => None,
+        }
+    }
 }
 
 /// The answer to a [`Question`], in its order.
@@ -49,6 +67,9 @@ pub enum Answer {
     HasSecret(bool),
     Running(Option<String>),
     Words(Option<Blob>),
+    /// Nothing for a clip without recorded input.
+    AboutInput(Option<Box<input::About>>),
+    Input(Option<Box<input::Input>>),
 }
 
 /// Which clips; nothing set means all of them, the newest first.
@@ -278,9 +299,13 @@ pub struct Offer {
 pub enum MediaOp {
     /// Joins parts of clips into a new one. [`ClipId`]
     Compose(Compose),
-    /// A copy that plays anywhere: H.264, one stereo track, no larger than asked. [`Media`]
+    /// A copy that plays anywhere: H.264, one stereo track, no larger than asked. Its height is
+    /// the largest of 1440, 1080, 720 and 480 lines that is not above `max_height`, and never
+    /// more than the clip's. [`Media`]
     Portable { clip: ClipId, max_height: u32, max_bytes: Option<u64> },
-    /// Draws a view as a picture and keeps it under the name. Nothing.
+    /// Draws a view as a picture of `size` pixels and keeps it under the name. Whatever its
+    /// pixels, the picture is 360 points high (640 by 360 for a wide one), so a view looks the
+    /// same at every size. It has the app's dark colours; controls are left out. Nothing.
     Draw { name: String, view: Box<Node>, size: [u32; 2] },
     /// Sound as 48 kHz mono samples, `count` from `from`. [`Samples`]
     ReadSound { clip: ClipId, track: Track, from: u64, count: u32 },

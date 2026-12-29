@@ -20,7 +20,6 @@ use ui_theme::text;
 use ui_theme::theme::icons;
 use ui_theme::theme::tokens::{TypeRole, full as sizes};
 use ui_widgets::controls::slider;
-use ui_widgets::markers;
 use ui_widgets::picture::button::{IconButton, Size};
 use ui_widgets::picture::{PALETTE, card};
 
@@ -118,8 +117,7 @@ fn moment_rows(ui: &mut Ui, stage: &mut Stage<'_>, body: Rect) {
         };
         ui.painter().rect(rect, ROW_RADIUS, fill, ring, StrokeKind::Inside);
         let mark = pos2(rect.left() + ROW_PAD + MARK_SLOT / 2.0, rect.center().y);
-        let ink = markers::color(moment.mark, &PALETTE);
-        markers::paint(ui.painter(), mark, MARK, moment.mark, ink);
+        moment.sign.paint(ui.painter(), mark, MARK, moment.sign.color(&PALETTE));
         let time = text::line(
             ui,
             &moment.time,

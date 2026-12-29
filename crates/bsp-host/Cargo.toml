@@ -1,0 +1,39 @@
+[package]
+name = "bsp-host"
+description = "Runs the add-ons: loads their packages, gives each awake one a thread, does what they ask within their permissions, and serves the app over a pipe."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "backspin-host"
+path = "src/main.rs"
+
+[dependencies]
+backspin-contract.workspace = true
+base64.workspace = true
+# The one HTTP client setup and the store of secrets in Windows' Credential Manager.
+bsp-cloud.workspace = true
+bsp-ipc.workspace = true
+bsp-model.workspace = true
+bsp-store.workspace = true
+bsp-wasm.workspace = true
+# Digests: the name of a compiled module, the fingerprint of where a clip was sent.
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+bsp-cloud = { workspace = true, features = ["test-support"] }
+bsp-model = { workspace = true, features = ["test-support"] }
+bsp-store = { workspace = true, features = ["test-support"] }
+# The tests compile their modules themselves.
+bsp-wasm = { workspace = true, features = ["compile"] }
+wat = "1"

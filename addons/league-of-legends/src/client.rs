@@ -171,8 +171,7 @@ impl Shelf {
     }
 
     fn build(&self, stats: &Stats) -> Vec<Thing> {
-        let ids =
-            [stats.item0, stats.item1, stats.item2, stats.item3, stats.item4, stats.item5];
+        let ids = [stats.item0, stats.item1, stats.item2, stats.item3, stats.item4, stats.item5];
         let known = ids.into_iter().filter_map(|id| Some((id, self.items.get(&id)?)));
         known.map(|(id, name)| live::item(id, name)).collect()
     }

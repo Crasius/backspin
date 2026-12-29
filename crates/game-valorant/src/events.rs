@@ -1,5 +1,5 @@
 //! The event kinds VALORANT declares: what its match report states after a match
-//! (module `riot`) and what its HUD profiles name live (`hud/<code>/`, the kill banner at the
+//! (module `riot`) and what its HUD profiles name live (`game/hud/<code>/`, the kill banner at the
 //! bottom centre and the player's tiles in the kill feed), each kind with its words, its mark,
 //! its shipped clip values and its weight (`bsp_model::event`, module `def`).
 //!

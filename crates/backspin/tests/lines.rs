@@ -1,6 +1,13 @@
 //! Lines a user names, drops on and puts in order, and what a test sees of an add-on that does
 //! not do what the app allows.
 
+#![expect(
+    clippy::unused_self,
+    clippy::needless_pass_by_value,
+    clippy::unused_async,
+    reason = "handlers and views are methods that take what they are handed, as in any add-on"
+)]
+
 use backspin::contract::op::Op;
 use backspin::contract::place::{Place, Subject};
 use backspin::contract::view::{Drop, Kind, On, Spot, Value};
@@ -26,6 +33,8 @@ impl Addon for Shelves {
         app.rail("Shelves", Self::rail);
         app.shown_head(Self::head);
         app.command("Tag it", Self::tag_it);
+        app.command("Work", Self::work);
+        app.clip_details("Tags", Self::details);
         app.provide::<Words>();
     }
 }
@@ -51,6 +60,10 @@ impl Shelves {
         (key == "best").then(|| title("The best"))
     }
 
+    fn details(&self, clip: &Clip) -> View {
+        column(clip.tags.iter().map(chip).collect::<Vec<_>>())
+    }
+
     fn hear(&self, what: String) {
         self.heard.update(|heard| heard.push(what));
     }
@@ -74,6 +87,11 @@ impl Shelves {
 
     fn typed(&self, text: String) {
         self.hear(format!("typed {text}, holds {}", self.search.get()));
+    }
+
+    async fn work(&self) -> Result {
+        let _job = jobs::start("Working");
+        std::future::pending().await
     }
 
     fn tag_it(&self) {
@@ -138,6 +156,17 @@ fn the_head_over_the_wall_knows_what_is_shown() {
 }
 
 #[test]
+fn a_view_about_a_clip_follows_the_clip() {
+    let mut app = TestApp::<Shelves>::new();
+    let one = app.clip(clip("cs2"));
+    let subject = Subject::Clip(Box::new(app.clip_now(one)));
+    let mut details = app.place(&Place::Details, subject);
+    assert!(!details.sees("ace"));
+    details.outside(|app| app.edit(one, |clip| clip.tags.push("ace".to_owned())));
+    assert!(details.sees("ace"));
+}
+
+#[test]
 fn an_order_that_fails_is_said_although_nobody_waits_for_it() {
     // Its `setup` asks for no permission to change clips.
     let mut app = TestApp::<Shelves>::new();
@@ -157,4 +186,14 @@ fn another_add_on_calls_what_this_one_provides() {
     let mut app = TestApp::<Shelves>::new();
     let words = vec!["ace".to_owned(), "one".to_owned()];
     assert_eq!(app.other(Words.letters(words)).unwrap(), 6);
+}
+
+#[test]
+fn a_test_may_end_while_the_add_on_still_works() {
+    let test = std::thread::spawn(|| {
+        let mut app = TestApp::<Shelves>::new();
+        app.pick("Work", []);
+        assert!(app.holds(|op| matches!(op, Op::Job { .. })));
+    });
+    test.join().unwrap();
 }

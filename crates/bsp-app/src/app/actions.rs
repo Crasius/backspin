@@ -110,6 +110,10 @@ pub fn run_settings_action(app: &mut App, ctx: &egui::Context, action: ui_settin
         ui_settings::Action::OpenSupport => on_frame(app, ctx, Asked::OpenLink(SUPPORT_URL)),
         ui_settings::Action::Place(asked) => places::run(app, ctx, asked),
         ui_settings::Action::Move(asked) => moving::view::run(app, ctx, asked),
+        ui_settings::Action::Look(at) => {
+            app.host.looks.choose(at);
+            super::host::dress(app, ctx);
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-//! The bytes of the contract: MessagePack with field names, in one small writer and one small
+//! The bytes of the contract: `MessagePack` with field names, in one small writer and one small
 //! reader.
 //!
 //! They exist for the size of an add-on. A general library is generic over where it reads and
@@ -22,6 +22,7 @@ pub(crate) use write::{name, write};
 
 /// Why something could not be read or written. One pointer wide: it travels in the result of
 /// every small step.
+#[expect(clippy::box_collection, reason = "a String is three pointers wide")]
 pub(crate) struct Fail(Box<String>);
 
 impl Fail {

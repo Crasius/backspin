@@ -9,6 +9,7 @@
     "unread": "no se pudo leer el registro del juego: {error}"
   },
   "poll": {
+    "round": "El complemento del juego no terminó de leer la API del juego",
     "silent": "la API no responde",
     "status": "la API respondió con el estado {status}",
     "tls": "falló la conexión TLS: {error}",
@@ -17,6 +18,7 @@
     "thread": "no se puede iniciar el hilo de consulta: {error}"
   },
   "report": {
+    "steps": "El complemento del juego no terminó de leer los datos de la partida",
     "not_asked": "No se pudieron pedir los datos de la partida de {provider}",
     "file_unread": "No se pudo leer un archivo de {provider}",
     "no_connection": "Sin conexión con {provider}",
@@ -28,6 +30,7 @@
     "local_certificate": "El certificado de la API local no es el fijado"
   },
   "stats": {
+    "no_series": "El complemento del juego no dijo cuáles de sus archivos son partidas",
     "none": "{game} no escribe archivos de estadísticas",
     "no_steam": "no se encontró Steam",
     "no_app": "{game} no tiene app de Steam",

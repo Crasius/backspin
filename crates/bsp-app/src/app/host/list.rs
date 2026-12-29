@@ -164,27 +164,33 @@ fn on(addons: &[AddonState], shelf: Shelf) -> Vec<&AddonState> {
     on
 }
 
-fn shelves(
+/// What both columns of the list need: where a click goes, and what stands below Storage.
+struct Sides<'a, 'b> {
+    asked: &'a mut Option<Asked>,
+    below: Option<&'a mut (dyn FnMut(&mut Ui) + 'b)>,
+}
+
+fn shelves<'a>(
     ui: &mut Ui,
     addons: &[AddonState],
-    below: Option<&mut dyn FnMut(&mut Ui)>,
-    asked: &mut Option<Asked>,
+    below: Option<&'a mut (dyn FnMut(&mut Ui) + '_)>,
+    asked: &'a mut Option<Asked>,
 ) {
     let [clips, games, storage, looks] = [Shelf::Clips, Shelf::Games, Shelf::Storage, Shelf::Looks]
         .map(|shelf| (shelf, on(addons, shelf)));
-    let mut state = (asked, below);
-    let right = |ui: &mut Ui, state: &mut (&mut Option<Asked>, Option<&mut dyn FnMut(&mut Ui)>)| {
-        group(ui, &games, state.0);
-        let has_more = state.1.is_some();
+    let mut state = Sides { asked, below };
+    let right = |ui: &mut Ui, state: &mut Sides<'_, '_>| {
+        group(ui, &games, state.asked);
+        let has_more = state.below.is_some();
         let has_storage = !storage.1.is_empty() || has_more;
         if has_storage {
             space(ui, !games.1.is_empty());
             panel::group_title(ui, Shelf::Storage.title());
         }
         if !storage.1.is_empty() {
-            rows(ui, &storage.1, state.0);
+            rows(ui, &storage.1, state.asked);
         }
-        if let Some(below) = &mut state.1 {
+        if let Some(below) = &mut state.below {
             if !storage.1.is_empty() {
                 ui.add_space(tokens::SPACE_S);
             }
@@ -192,12 +198,12 @@ fn shelves(
         }
         if !looks.1.is_empty() {
             space(ui, !games.1.is_empty() || has_storage);
-            group(ui, &looks, state.0);
+            group(ui, &looks, state.asked);
         }
     };
-    let left = |ui: &mut Ui, state: &mut (&mut Option<Asked>, _)| group(ui, &clips, state.0);
-    let has_right =
-        !(games.1.is_empty() && storage.1.is_empty() && looks.1.is_empty()) || state.1.is_some();
+    let left = |ui: &mut Ui, state: &mut Sides<'_, '_>| group(ui, &clips, state.asked);
+    let has_right = !(games.1.is_empty() && storage.1.is_empty() && looks.1.is_empty())
+        || state.below.is_some();
     if clips.1.is_empty() {
         right(ui, &mut state);
     } else {

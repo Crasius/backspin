@@ -39,7 +39,7 @@ impl Folder {
     pub fn open(folder: PathBuf) -> Self {
         let views = read(&folder);
         let (writes, written) = mpsc::channel::<(String, Vec<u8>)>();
-        let writer = std::thread::Builder::new().name("kept-views".to_owned()).spawn(move || {
+        let thread = std::thread::Builder::new().name("kept-views".to_owned()).spawn(move || {
             // Of what waits, the newest of each view is enough.
             while let Ok(first) = written.recv() {
                 let mut waiting = HashMap::from([first]);
@@ -54,7 +54,7 @@ impl Folder {
                 }
             }
         });
-        Self { views: RefCell::new(views), writes: writer.is_ok().then_some(writes) }
+        Self { views: RefCell::new(views), writes: thread.is_ok().then_some(writes) }
     }
 }
 

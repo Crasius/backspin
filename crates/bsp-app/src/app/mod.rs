@@ -179,16 +179,23 @@ pub struct App {
     window_up: Option<WindowUp>,
 }
 
+/// The add-ons as the user left them.
+fn host_of(parts: &mut Parts, ctx: &egui::Context) -> Host {
+    let state = &parts.ui_state.value;
+    let line = std::mem::replace(&mut parts.host, host::HostParts::none());
+    let mut host = Host::new(line, ctx, !state.setup_seen);
+    host.places.set_hidden(state.hidden_pieces.clone());
+    host.looks = Looks::new(state.look.clone());
+    host
+}
+
 impl App {
     pub fn start(cc: &eframe::CreationContext<'_>, mut parts: Parts) -> Self {
         let ctx = &cc.egui_ctx;
         // Before the first word.
         set_language(parts.settings.settings.general.language.over(parts.language));
         let moves = addons::moving::Moves::new(&mut parts);
-        let host = std::mem::replace(&mut parts.host, host::HostParts::none());
-        let mut host = Host::new(host, ctx, !parts.ui_state.value.setup_seen);
-        host.places.set_hidden(parts.ui_state.value.hidden_pieces.clone());
-        host.looks = Looks::new(parts.ui_state.value.look.clone());
+        let host = host_of(&mut parts, ctx);
         let Parts {
             paths, settings, ui_state, clock, utc_offset_minutes, pictures, recorder, ..
         } = parts;
@@ -536,7 +543,7 @@ impl App {
                 .with_pointer(self.pointer.has_come() && ui.is_enabled());
         let state = quick::state_line(&self.words.state, &self.settings);
         let (library, state) = (&mut self.library, state.as_ref());
-        let addons = frame::AddonHead {
+        let mut addons = frame::AddonHead {
             host: &self.host,
             pages: &pages,
             current: Page::Library,
@@ -546,7 +553,7 @@ impl App {
         page.set_clip_rect(rect.intersect(ui.clip_rect()));
         page.spacing_mut().item_spacing = Vec2::ZERO;
         let quick = (state, self.quick.is_open());
-        let head = frame::library_head(&mut page, quick, Some(&mut *library), addons);
+        let head = frame::library_head(&mut page, quick, Some(&mut *library), &mut addons);
         out.take_head(head, self.section);
         let pad = tokens::PAGE_PAD_LIBRARY;
         let under = Rect::from_min_max(pos2(rect.left() + pad, page.cursor().top()), rect.max);
@@ -573,14 +580,14 @@ impl App {
         page.spacing_mut().item_spacing = Vec2::ZERO;
         let state = quick::state_line(&self.words.state, &self.settings);
         let pages = host::pages::tabs(&mut self.host, &Place::Page);
-        let addons = frame::AddonHead {
+        let mut addons = frame::AddonHead {
             host: &self.host,
             pages: &pages,
             current: Page::Own(slot),
             pictures: &mut self.pictures,
         };
         let quick = (state.as_ref(), self.quick.is_open());
-        let head = frame::library_head(&mut page, quick, None, addons);
+        let head = frame::library_head(&mut page, quick, None, &mut addons);
         out.take_head(head, self.section);
         let below = rect.with_min_y(page.cursor().top());
         host::pages::body(self, &mut page, below, slot);
@@ -610,6 +617,7 @@ impl App {
                 let (settings, link) = (&mut self.settings, &self.link);
                 out.settings = settings.show(&mut page, section, &self.settings_query, link);
                 host::games::show(self, &mut page);
+                host::keys::take(self);
             }
             Page::Addon(at) => {
                 let body = addons::ui::page::head(&mut page, content, Some(at), &addon_pages);
@@ -627,9 +635,7 @@ impl App {
             Page::Library | Page::Own(_) => {}
         }
     }
-}
 
-impl App {
     /// The Add-ons page; under Storage stand the add-ons of the contract before.
     fn show_addons(&mut self, page: &mut Ui, content: Rect, out: &mut PageOut) {
         self.host.start();

@@ -104,12 +104,17 @@ impl<'a> AppParts<'a> {
     }
 }
 
+#[expect(clippy::cast_precision_loss, reason = "a library's clips, far below 2^24")]
+fn count(of: usize) -> f32 {
+    of as f32
+}
+
 /// How many clips stand side by side at `width`, and how large each is.
 fn grid(width: f32) -> (usize, Vec2) {
     let mut columns = 1;
     let mut own = width;
     for more in 2..=MOST {
-        let parts = more as f32;
+        let parts = count(more);
         let next = (width - (parts - 1.0) * GAP) / parts;
         if next < LEAST {
             break;
@@ -133,7 +138,7 @@ impl Parts for AppParts<'_> {
         for (index, entry) in there.into_iter().take(shown).enumerate() {
             let (row, column) = (index / columns, index % columns);
             let step = size + Vec2::splat(GAP);
-            let at = from + vec2(column as f32 * step.x, row as f32 * step.y);
+            let at = from + vec2(count(column) * step.x, count(row) * step.y);
             self.clip(ui, Rect::from_min_size(at, size), entry);
         }
     }
@@ -146,7 +151,7 @@ impl Parts for AppParts<'_> {
         width: f32,
     ) -> f32 {
         let (columns, size) = grid(width);
-        let rows = rows(self.there(clips).len(), columns, in_one_line) as f32;
+        let rows = count(rows(self.there(clips).len(), columns, in_one_line));
         (rows * (size.y + GAP) - GAP).max(0.0)
     }
 
@@ -204,8 +209,8 @@ mod tests {
     fn clips_fill_the_width_and_stay_large_enough_to_see() {
         for width in [120.0, 452.0, 1172.0, 3000.0] {
             let (columns, size) = grid(width);
-            let used = columns as f32 * size.x + (columns - 1) as f32 * GAP;
-            assert!(used <= width && width - used <= columns as f32, "{width}: {used}");
+            let used = count(columns) * size.x + count(columns - 1) * GAP;
+            assert!(used <= width && width - used <= count(columns), "{width}: {used}");
             assert!(columns == 1 || size.x + 1.0 >= LEAST, "{width}: {size}");
         }
         assert_eq!(rows(5, 4, false), 2);

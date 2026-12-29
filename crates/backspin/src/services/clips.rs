@@ -10,16 +10,20 @@
 //!
 //! A view that reads clips is drawn again when they change.
 
-use backspin_contract::clip::{Clip, ClipId, Moment, Span, Time};
-use backspin_contract::op::{Answer, ClipOp, Media, Op, Query, Question};
+use std::rc::Rc;
+
+use backspin_contract::clip::{Clip, ClipId, Described, Moment, Span, Time};
+use backspin_contract::op::{Answer, Media, Op, Query, Question};
 use backspin_contract::view::Picture;
 use backspin_contract::{Blob, decode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use super::every;
 use crate::media::File;
 use crate::run;
 
+pub use backspin_contract::op::ClipOp;
 pub use backspin_macros::fact;
 
 /// Something an add-on knows about a clip, kept with it for good: it moves with the clip to a
@@ -37,9 +41,24 @@ pub fn get(id: ClipId) -> Option<Clip> {
     }
 }
 
+/// What the clips are described by, in the user's language: the kinds of their moments, and what a
+/// game said of their sessions.
+pub fn described() -> Described {
+    match run::ask(Question::Described) {
+        Answer::Described(own) => *own,
+        _ => Described::default(),
+    }
+}
+
 /// Looks for clips: `clips::find().game("cs2").favourites().all()`. The newest come first.
 pub fn find() -> Find {
     Find(Query::default())
+}
+
+/// Every clip, the newest first, for what is worked out of the whole library. The add-on holds
+/// them from the first call on, and a change reads only the clips it is about again.
+pub fn every() -> Rc<Vec<Clip>> {
+    every::now()
 }
 
 /// A search in the library.
@@ -109,11 +128,23 @@ pub fn untag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])
 /// Keeps something about several clips at once, each with its own: one change of the library, not
 /// one for every clip.
 pub fn set_facts<F: Fact>(facts: impl IntoIterator<Item = (ClipId, F)>) {
-    let written = |(clip, fact)| Some((clip, run::written(F::NAME, &fact)?));
-    let values: Vec<_> = facts.into_iter().filter_map(written).collect();
-    if !values.is_empty() {
-        run::order(Op::Clips(ClipOp::SetFacts { name: F::NAME.to_owned(), values }));
+    let op = facts_of(facts);
+    if !matches!(&op, ClipOp::SetFacts { values, .. } if values.is_empty()) {
+        run::order(Op::Clips(op));
     }
+}
+
+/// The change [`set_facts`] makes, for [`change`].
+pub fn facts_of<F: Fact>(facts: impl IntoIterator<Item = (ClipId, F)>) -> ClipOp {
+    let written = |(clip, fact)| Some((clip, run::written(F::NAME, &fact)?));
+    let values = facts.into_iter().filter_map(written).collect();
+    ClipOp::SetFacts { name: F::NAME.to_owned(), values }
+}
+
+/// Changes clips and waits for it, for whoever has more to do when one does not take it than let
+/// the app say so. The others have their change then all the same.
+pub async fn change(op: ClipOp) -> crate::Result {
+    run::work_only(Op::Clips(op)).await
 }
 
 /// Moves clips to the bin, after the app asked the user.

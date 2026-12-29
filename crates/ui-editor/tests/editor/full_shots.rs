@@ -17,6 +17,7 @@ use ui_editor::Mode;
 use ui_player::PlayerState;
 use ui_theme::test_support::shots;
 
+use crate::file::Collections;
 use crate::fixture;
 use crate::rig::Rig;
 use crate::shots as boards;
@@ -31,6 +32,7 @@ fn full_board(name: &str, trim: Option<Trim>, size: Vec2) -> (Rig, TempDir) {
     let (mut rig, cold) =
         boards::board_at(name, (Mode::Viewer, trim), fixture::BOARD_KINDS, (size, 0.0));
     boards::to_the_boards_playhead(&mut rig);
+    rig.organise(&Collections::new());
     enter(&mut rig);
     (rig, cold)
 }

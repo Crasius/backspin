@@ -856,7 +856,8 @@ fn a_theme_is_picked_in_the_settings_worn_at_once_and_kept() {
 
     // The next start wears it before a host has said a word.
     let world = stage.into_world();
-    let parts = world.parts();
+    let mut parts = world.parts();
+    parts.host = host::HostParts::none();
     let mut stage = world.start_with(parts);
     stage.settle();
     assert_eq!(ground(&stage), hearth);

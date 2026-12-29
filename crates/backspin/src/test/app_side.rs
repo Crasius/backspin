@@ -297,30 +297,37 @@ impl<T: Addon> TestApp<T> {
                 next.push_back(ToAddon::Changed(Changed::Settings));
             }
             Op::Clips(op) => {
-                match op {
-                    ClipOp::Tag { clips, add, remove } => library.change(clips, |clip| {
-                        clip.tags.retain(|tag| !remove.contains(tag) && !add.contains(tag));
-                        clip.tags.extend(add.iter().cloned());
-                    }),
+                let changed = match op {
+                    ClipOp::Tag { clips, add, remove } => {
+                        library.change(clips, |clip| {
+                            clip.tags.retain(|tag| !remove.contains(tag) && !add.contains(tag));
+                            clip.tags.extend(add.iter().cloned());
+                        });
+                        clips.clone()
+                    }
                     ClipOp::SetTitle { clip, title } => {
                         library.change(&[*clip], |clip| title.clone_into(&mut clip.title));
+                        vec![*clip]
                     }
                     ClipOp::SetFavourite { clips, is_on } => {
                         library.change(clips, |clip| clip.favourite = *is_on);
+                        clips.clone()
                     }
                     ClipOp::SetFacts { name, values } => {
                         let key = format!("{}/{name}", self.id);
                         for (clip, value) in values {
                             library.change(&[*clip], |clip| put(&mut clip.facts, &key, value));
                         }
+                        values.iter().map(|(clip, _)| *clip).collect()
                     }
                     ClipOp::Delete(clips) => {
                         library.world.clips.borrow_mut().retain(|clip| !clips.contains(&clip.id));
                         library.world.changed();
+                        clips.clone()
                     }
-                    ClipOp::SetPicture { .. } => {}
-                }
-                next.push_back(ToAddon::Changed(Changed::Clips(Vec::new())));
+                    ClipOp::SetPicture { clip, .. } => vec![*clip],
+                };
+                next.push_back(ToAddon::Changed(Changed::Clips(changed)));
             }
             Op::Recorder(RecorderOp::Now { name, value }) => {
                 let key = format!("{}/{name}", self.id);

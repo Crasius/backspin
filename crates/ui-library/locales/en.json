@@ -237,6 +237,8 @@
     }
   },
   "rail": {
+    "all_count": "All clips, {count}",
+    "hide": "Hide the sidebar (Ctrl+B)",
     "back": "Back to today",
     "back_tip": "Scroll to the newest clips",
     "name": "Jump to a date"

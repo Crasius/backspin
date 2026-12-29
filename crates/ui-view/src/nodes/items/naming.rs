@@ -77,7 +77,7 @@ pub(super) fn type_name(
     id: Id,
     (mut naming, place): (Naming, Rect),
 ) {
-    let words = (t!("item.name_hint"), t!("item.name"));
+    let words = (t!("item.name_hint"), d.naming.unwrap_or(t!("item.name")));
     let response = ui_widgets::within(ui, place, |ui| {
         field::text_field(ui, &mut naming.text, words, place.size())
     });

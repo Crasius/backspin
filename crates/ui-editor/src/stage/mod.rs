@@ -89,7 +89,7 @@ use ui_theme::toasts::Toasts;
 use ui_view::Painter;
 
 use crate::firsts::{FirstFrames, FirstKey};
-use crate::logic::export::Labels;
+use crate::logic::export::{Labels, take_others};
 use crate::strips::{self, Strips};
 use act::Intent;
 pub use jobs::{ClipFiles, DiskFiles};
@@ -524,6 +524,14 @@ impl Editor {
     /// Whether the open clip has a lane: it has input data.
     fn has_lane(&self) -> bool {
         self.session.as_ref().is_some_and(Session::has_track)
+    }
+
+    /// What others wrote into the open clip, as the library has it now: its tags, its collections and
+    /// what add-ons keep in it. The stage itself writes none of them.
+    pub fn follow(&mut self, entry: &ClipEntry) {
+        if let Some(session) = self.session.as_mut().filter(|own| own.entry.id == entry.id) {
+            take_others(&mut session.entry.sidecar, &entry.sidecar);
+        }
     }
 
     /// What the open clip's copies do now, for the Viewer's header; the app sets it every frame

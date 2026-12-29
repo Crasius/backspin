@@ -90,6 +90,7 @@
 pub mod action;
 mod error;
 pub mod interface;
+mod memo;
 #[doc(hidden)]
 pub mod platform;
 pub mod region;
@@ -114,6 +115,7 @@ pub use backspin_contract as contract;
 pub use backspin_contract::layer;
 pub use backspin_macros::data;
 pub use error::{Context, Error, Result};
+pub use memo::Memo;
 #[doc(hidden)]
 pub use serde;
 pub use services::{app, clips, event, files, http, input, jobs, media, recorder, storage, time};
@@ -184,7 +186,7 @@ pub mod prelude {
     pub use crate::contract::package::{Matter, Permission, Theme};
     pub use crate::contract::place::{Badge, Topic};
     pub use crate::contract::view::{
-        Align, BoardPart, Choice, Icon, Phrase, PickRow, Picture, Sizing, Space, Spot, Tone,
+        Align, BoardPart, Choice, Icon, Phrase, PickRow, Picture, Shows, Sizing, Space, Spot, Tone,
     };
     pub use crate::event::{
         ClipSaved, Event, GameEnded, GameStarted, SettingsChanged, Started, event, publish,
@@ -201,12 +203,12 @@ pub mod prelude {
         entry, field, finder, grid, heading, icon, item, keyed_list, label, letters, link, list,
         menu, number, opener, options, phrase, pick_action, pick_choice, pick_row, picker, picture,
         player, progress, qr, row, scroll, section, segments, select, sentence, separator, setting,
-        shelf, sign, skeleton, slider, small, spacer, split, stack, stat, submenu, switch, table,
-        tabs, text, text_field, tick, title, toggle, tokens, wrap,
+        shelf, shown_count, sign, skeleton, slider, small, spacer, split, stack, stat, submenu,
+        switch, table, tabs, text, text_field, tick, title, toggle, tokens, wrap,
     };
     pub use crate::words::{Text, message, t, text};
     pub use crate::{
-        Addon, Context, Error, Result, Saved, SavedMap, State, app, bail, clips, data, files, http,
-        info, inject, input, jobs, media, recorder, sheet, spawn, warn,
+        Addon, Context, Error, Memo, Result, Saved, SavedMap, State, app, bail, clips, data, files,
+        http, info, inject, input, jobs, media, recorder, sheet, spawn, warn,
     };
 }

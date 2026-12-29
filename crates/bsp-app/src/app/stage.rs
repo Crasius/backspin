@@ -364,6 +364,14 @@ impl Stage {
         }
     }
 
+    /// What add-ons wrote into the open clip, for what the stage makes of it.
+    pub fn follow(&mut self, library: &Library) {
+        let id = self.editor.clip().map(|entry| entry.id);
+        if let Some(entry) = id.and_then(|id| library.entry(id)) {
+            self.editor.follow(entry);
+        }
+    }
+
     /// What the open clip's copies do now, for the Viewer's header (`addons::ui::copy_line`),
     /// and the app's trim of its copy, for the line over the picture (`addons::trim`).
     pub fn set_copy_lines(

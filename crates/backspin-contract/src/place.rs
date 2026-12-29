@@ -199,7 +199,8 @@ pub struct Contribution {
     #[serde(default, skip_serializing_if = "is_default")]
     pub needs_input: bool,
     /// A wall tool that works on the app's filter ([`WallFilter`]): it stands in the filter's
-    /// popover, above Clear all, and rests while nothing narrows the wall. The search is no filter.
+    /// popover, above Clear all, and rests while nothing narrows the wall (the search is no
+    /// filter) or while the add-on's own list beside it takes no new line, so has no menu.
     #[serde(default, skip_serializing_if = "is_default")]
     pub needs_filter: bool,
     /// Only for one clip. On a selection of several it is not there; one that is asked for its
@@ -339,6 +340,9 @@ pub struct WallFilter {
     /// [`Clip::session`]
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub session: BTreeMap<String, String>,
+    /// The key of what this add-on itself shows there ([`crate::view::Shows::key`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shown: Option<String>,
 }
 
 /// Only clips with enough moments of one kind.

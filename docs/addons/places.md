@@ -29,8 +29,8 @@ What can follow such a line, `.icon(..)`, `.key(..)`, `.game(..)`, `.needs_video
 | `app.wall_head(Self::head).game("cs2")` | A strip above the wall of that game | `fn head(&self, game: &str) -> View` |
 | `app.card(Self::card)` | Badges, a title or a line on a clip's card | `fn card(&self, clip: &Clip) -> Option<CardFace>` |
 | `app.rail("Collections", Self::rail)` | A section in the list on the left | `fn rail(&self) -> View` |
-| `app.shown_head(Self::shown)` | A head above the clips your own list line shows | `fn shown(&self, key: &str) -> View` |
-| `app.wall_tool("Save as collection", Self::save)` | A button above the wall | `fn save(&self, clips: Vec<Clip>)` |
+| `app.shown_head(Self::shown)` | A head above the clips your own list line shows, which stays while they scroll | `fn shown(&self, key: &str) -> View` |
+| `app.wall_tool("Save as collection", Self::save)` | A button above the wall; with `.needs_filter()` one in the filter, there while it narrows the wall; it rests while the add-on's own list beside the wall has no menu | `fn save(&self, clips: Vec<Clip>)`, or `OnWall` with the filter too |
 
 What stands over a group has one form for every game: a title, a line behind it, chips, small pictures and a small drawing.
 
@@ -107,6 +107,8 @@ fn links(&self, _: &[Clip]) -> Vec<Entry> {
 ```
 
 What an entry opens with `sheet::popup` stands at the clip it was picked on, and the clip gets the keyboard back when it closes. `app::open_details(clip)` opens the panel with a clip's details; a field in your part of it takes the keyboard when it is `.focused()`.
+
+`clips::tag` and the others that change clips leave it to the app to say when one does not take it. To say it yourself, change them with `clips::change(op).await`: the clips that could take it have it, and `app::tell_failed(words, Some(Target::Folder(clip)), true).await` gives the line a button that opens the clip's folder and one that says `true` when the user wants it tried again.
 
 ## The player
 

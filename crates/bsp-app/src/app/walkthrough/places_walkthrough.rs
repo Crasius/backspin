@@ -22,7 +22,7 @@ use egui::{Rect, Vec2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_theme::test_support::shots;
 
-use super::{Clip, Stage, World};
+use super::{Clip, NOW_MS, Stage, World, organised};
 use crate::app::addons::fake::{self, FakeDial};
 use crate::app::addons::link::{Deliver, Dial, LinkState, Wire};
 use crate::app::addons::{Standing, Storage};
@@ -105,7 +105,8 @@ impl Installed {
             storages: states.iter().filter_map(on_disk).collect(),
             dial: Arc::new(Dials(self.dials.clone())),
         };
-        parts.host = self.host.parts();
+        let now = bsp_model::time::WallTime::from_unix_millis(NOW_MS);
+        parts.host = organised::beside(self.host.parts(), world.scratch.paths(), now);
         let mut stage = world.start_with(parts);
         for (_, dial) in &self.dials {
             dial.set_wake(stage.wakes.wake());

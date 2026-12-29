@@ -1,5 +1,5 @@
 //! What a video saved with its overlay shows, in the whole app with the two add-ons it ships
-//! compiled into the test (`bsp_addon_stage`): the mouse and the keys where their data and the
+//! for that (`organised`): the mouse and the keys where their data and the
 //! user's switches have them, and why there is no video when there is nothing to draw.
 
 use std::cell::Cell;
@@ -13,7 +13,7 @@ use bsp_model::clip::InputOverlay;
 use bsp_model::clip::overlay::{KeyPos, LayerLook, Place};
 use bsp_store::library::input::input_path;
 
-use super::{Clip, Stage, World, overlay_addons};
+use super::{Clip, Stage, World};
 use crate::app::exports::layers::{ForClip, NoLayers};
 
 /// The layers in the order they lie over each other.
@@ -24,9 +24,7 @@ fn start(name: &str) -> Stage {
     let world = World::new(name);
     world.recorder.serve();
     world.write_clips(&[Clip::new(1).lasting(3)]);
-    let mut parts = world.parts();
-    parts.host = overlay_addons::host(world.scratch.paths());
-    let mut stage = world.start_with(parts);
+    let mut stage = world.start();
     stage.settle();
     stage
 }

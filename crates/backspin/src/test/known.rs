@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use backspin_contract::clip::{Clip, ClipId, Span, Time};
+use backspin_contract::clip::{Clip, ClipId, Described, Span, Time};
 use backspin_contract::message::{Changed, Ticket, ToAddon};
 use backspin_contract::op::{Fault, FaultKind, HttpReply, Query, Track};
 use backspin_contract::place::Content;
@@ -46,6 +46,13 @@ impl<T: Addon> TestApp<T> {
         id
     }
 
+    /// The words of the clips' moments and sessions ([`crate::clips::described`]); a kind that is
+    /// not among them reads as its moments do.
+    pub fn described(&mut self, own: Described) {
+        self.library.world.described.replace(own);
+        self.tell(ToAddon::Changed(Changed::Clips(Vec::new())));
+    }
+
     /// Something else changes a clip: the user, the app, another add-on.
     pub fn edit(&mut self, id: ClipId, change: impl Fn(&mut Clip)) {
         self.library.change(&[id], change);
@@ -75,7 +82,14 @@ impl<T: Addon> TestApp<T> {
             self.asleep.retain(|(_, own)| *own != ticket);
             self.tell(ToAddon::Done { ticket, result: Ok(Blob::default()) });
         }
-        self.library.world.now.set(now);
+        let before = self.library.world.now.replace(now);
+        let day = |time: Time| {
+            let there = time.0 + i64::from(self.library.world.offset.get()) * 60_000;
+            there.div_euclid(24 * 60 * 60_000)
+        };
+        if day(before) != day(now) {
+            self.tell(ToAddon::Changed(Changed::Day));
+        }
     }
 
     /// Lets time pass: `app.passes(mins(5))`. What sleeps wakes in its turn.

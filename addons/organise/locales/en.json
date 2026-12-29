@@ -3,64 +3,72 @@
     "name": "Collections and tags",
     "description": "Sorts your clips into collections and puts tags on them."
   },
-  "clips": "{count, plural, one {# clip} other {# clips}}",
-  "share": "{held} of {all}",
-  "list": {
-    "and": "{first} and {last}",
-    "or": "{first} or {last}"
+  "fail": {
+    "tags": "Could not change the tags of {named, select, true {“{title}”} other {the clip}}: {reason}",
+    "collections": "Could not change the collections of {named, select, true {“{title}”} other {the clip}}: {reason}"
   },
-  "rail": {
-    "title": "Collections",
-    "tags": "Tags",
-    "more": "More",
-    "add_to": "Add to {path}",
-    "move_to": "Move to {path}",
-    "move_into": "Move into {path}",
-    "move_here": "Move here",
-    "tag_with": "Tag with {tag}",
-    "only_collections": "Only a collection can go here"
-  },
-  "collection": {
-    "new": "New collection",
-    "new_inside": "New collection inside",
-    "rename": "Rename",
-    "delete": "Delete…",
+  "collections": {
+    "name": "Collection name",
+    "with_subs": "Include sub-collections",
     "actions": "Collection actions",
-    "nameless": "Collection",
-    "save_filter": "Save as collection"
-  },
-  "delete": {
-    "title": "Delete “{name}”?",
-    "inside": "{count, plural, one {The collection in it, {names}, goes with it.} other {The # collections in it, {names}, go with it.}}",
-    "clips": "{count, plural, =0 {No clip is in it.} one {The clip stays in your library.} other {The # clips stay in your library.}}",
-    "yes": "Delete collection"
-  },
-  "refused": {
-    "gone": "This collection no longer exists",
-    "no_name": "A collection needs a name",
-    "too_long": "A name has at most {most} characters",
-    "taken": "“{name}” is already here",
-    "into_itself": "A collection cannot go inside itself"
-  },
-  "head": {
-    "include": "Include the collections inside",
+    "only_by_hand": "Only clips you add",
+    "change_rule": "Change the rule “{rule}”",
+    "by_hand": "and {count} added by hand",
+    "add_rule": "Rule",
+    "title": "Collections",
+    "new_name": "New collection",
+    "remove": {
+      "one_sub": "Its sub-collection, {name}, goes with it.",
+      "subs": "Its {count} sub-collections, {names} and {last}, go with it.",
+      "clips": "{count, plural, =0 {No clip is in it; your library stays as it is.} one {The 1 clip stays in your library.} other {The {count} clips stay in your library.}}",
+      "title": "Delete “{name}”?",
+      "yes": "Delete collection"
+    },
+    "quick": {
+      "held": "{held} of {count}",
+      "by_rule": "Some of these clips are in it by its rule already",
+      "recent": "Recent",
+      "hint": "Add {count, plural, one {1 clip} other {{count} clips}} to…",
+      "create": "Create “{name}”",
+      "create_tip": "Create it and add the clips (Enter in the field)"
+    },
+    "hide_tip": "Hide collections (Ctrl+B)",
+    "new_tip": "New collection (Ctrl+N)",
     "empty": {
       "title": "{name} has no clips yet",
-      "how": "Select clips and press C, or drag them onto it in the list. A rule fills it by itself."
+      "detail": "Select clips in All clips and press C, or drag them onto {name} in the list. A rule fills it by itself.",
+      "way": "Go to all clips"
     },
-    "only_by_hand": "Only clips you add",
-    "clips": "Clips",
-    "by_hand": "and {count} added by hand"
+    "sub_tip": "New sub-collection (Ctrl+Shift+N)",
+    "more_tip": "More (Shift+F10)",
+    "rename": "Rename",
+    "new_sub": "New sub-collection",
+    "delete": "Delete",
+    "drop": {
+      "clips": "{moving, select, true {Move} other {Add}} {count, plural, one {1 clip} other {{count} clips}} to {path}",
+      "into": "Move into {path}",
+      "here": "Move here"
+    }
   },
   "rule": {
-    "new": "Rule",
-    "add": "Add a rule",
-    "change": "Change the rule “{rule}”",
-    "remove": "Remove this rule",
-    "find": "Find in list",
-    "at_least": "{moment}, at least",
-    "any_tag": "Any of them",
-    "all_tags": "All of them",
+    "clips": "Clips",
+    "edit": {
+      "remove": "Remove this rule",
+      "add": "Add a rule",
+      "games": "Games",
+      "moments": "Moments",
+      "tags": "Tags",
+      "favourites": "Favourites",
+      "fewer": "Fewer {kind}",
+      "more": "More {kind}",
+      "at_least": "at least",
+      "all": "All",
+      "any": "Any",
+      "needs": "A clip needs",
+      "starred": "Starred",
+      "not_starred": "Not starred",
+      "last_days": "Last {days} days"
+    },
     "name": {
       "games": "Game",
       "moments": "Moment",
@@ -68,9 +76,9 @@
       "saved_as": "Saved as",
       "favourite": "Favourite",
       "created": "Date",
-      "kept": "Where",
-      "session": "Session",
-      "length": "Length",
+      "places": "Where",
+      "facets": "Session",
+      "duration": "Length",
       "title": "Title"
     },
     "lead": {
@@ -80,67 +88,125 @@
       "saved_as": "saved as",
       "favourite": "that are",
       "created": "in the",
-      "kept": "kept",
-      "session": "on",
-      "length": "lasting",
+      "places": "kept",
+      "facets": "on",
+      "duration": "lasting",
       "title": "named"
     },
-    "starred": "Starred",
-    "not_starred": "Not starred",
-    "last_days": "Last {days} days"
-  },
-  "saved_as": {
-    "manual": "Clip",
-    "auto": "Auto clip",
-    "recording": "Recording",
-    "edit": "Edit"
-  },
-  "kept": {
-    "this_pc": "Only on this PC",
-    "also_copied": "Also in the cloud",
-    "only_copy": "Only in the cloud"
-  },
-  "value": {
-    "manual": "a clip",
-    "auto": "an auto clip",
-    "recording": "a recording",
-    "edit": "an edit",
-    "this_pc": "only on this PC",
-    "also_copied": "also in the cloud",
-    "only_copy": "only in the cloud",
-    "starred": "starred",
     "not_starred": "not starred",
-    "last_days": "{days, plural, one {last day} other {last # days}}",
+    "starred": "starred",
+    "last_days": "{days, plural, one {last day} other {last {days} days}}",
     "set_dates": "set dates",
-    "moment": "{article, select, an {an {kind}} other {a {kind}}}",
-    "moments": "{count} × {kind}",
-    "between": "{least} to {most} s",
-    "at_least": "at least {least} s",
-    "at_most": "at most {most} s",
-    "quoted": "“{title}”"
+    "quoted": "“{title}”",
+    "one": "{article, select, an {an {kind}} other {a {kind}}}",
+    "seconds": "{seconds} s",
+    "between": "{least} to {most}",
+    "at_least": "at least {least}",
+    "at_most": "at most {most}",
+    "kind": {
+      "manual": "a clip",
+      "auto": "an auto clip",
+      "recording": "a recording",
+      "edit": "an edit"
+    }
   },
-  "pick": {
-    "title": "{count, plural, one {Add # clip to…} other {Add # clips to…}}",
-    "menu": "Add to collection…",
-    "find": "Find or create a collection",
-    "create": "Create",
-    "by_rule": "by its rules",
-    "recent": "Recent",
-    "others": "Others"
+  "menu": {
+    "tag": "Add tag",
+    "many": {
+      "tag": "Add tag to {count} clips",
+      "collect": "Add {count} clips to collection…"
+    },
+    "collect": "Add to collection…"
   },
-  "tags": {
-    "title": "Tags",
-    "menu": "Tags…",
-    "of": "{count, plural, one {Tags of # clip} other {Tags of # clips}}",
-    "find": "Find or add a tag",
-    "add": "Add",
-    "add_one": "Add a tag",
-    "add_this": "Add {tag}",
-    "remove_this": "Remove {tag}",
-    "nothing": "A tag needs a letter or a digit",
-    "full": "{count, plural, one {# clip has {most} tags already, the most there can be} other {# clips have {most} tags already, the most there can be}}"
+  "select": {
+    "collect": "Add to collection",
+    "collect_tip": "Add to a collection (C)",
+    "collect_name": "Add the {count, plural, one {1 clip} other {{count} clips}} selected to a collection",
+    "tag_hint": "Add a tag to {count, plural, one {1 clip} other {{count} clips}}",
+    "held": "{held} of {count}"
+  },
+  "details": {
+    "tags": "Tags",
+    "add_tag": "Add a tag"
+  },
+  "organize": {
+    "tags": "Tags",
+    "collections": "Collections",
+    "done": "Done",
+    "done_tags": "Done Tags",
+    "all": "All",
+    "all_tags": "All Tags",
+    "find_tag": "Find or create a tag",
+    "done_collections": "Done Collections",
+    "all_collections": "All Collections",
+    "find_collection": "Find or create a collection",
+    "add_tags": "Add tags",
+    "commas": "Separate tags with commas.",
+    "create": "Create collection",
+    "parent": "Use Parent / Name for a subcollection.",
+    "auto_tip": "{collection} · Included automatically by a collection rule",
+    "auto": "Auto",
+    "limit": "Limit reached · {most} tags",
+    "limit_chars": "Up to {most} characters per tag",
+    "limit_clip": "Up to {most} tags per clip"
+  },
+  "filters": {
+    "save": "Save as collection"
   },
   "may": {
     "change_clips": "to put your tags on clips"
+  },
+  "shelf": {
+    "not_read": "Could not read your collections, so they cannot change now: {error}",
+    "damaged": "Your collections file was damaged and was set aside; you start with none.",
+    "locked": "Your collections cannot change until they are read."
+  },
+  "field": {
+    "collection": "Collection"
+  },
+  "any": {
+    "collection": "All clips"
+  },
+  "head": {
+    "show_rail": "Show collections (Ctrl+B)"
+  },
+  "clips": "{count, plural, one {1 clip} other {{count} clips}}",
+  "list": {
+    "and": "{left} and {right}",
+    "or": "{left} or {right}"
+  },
+  "clip": {
+    "manual": "Clip",
+    "auto": "Auto clip",
+    "recording": "Recording",
+    "export": "Edit"
+  },
+  "place": {
+    "this_pc": "Only on this PC",
+    "also_copied": "Also in the cloud",
+    "only_copy": "Only in the cloud",
+    "inside": {
+      "this_pc": "only on this pc",
+      "also_copied": "also in the cloud",
+      "only_copy": "only in the cloud"
+    }
+  },
+  "collection": {
+    "unknown": "This collection no longer exists.",
+    "empty": "A collection needs a name.",
+    "long": "A collection's name has at most {most} characters.",
+    "taken": "\"{name}\" is already here.",
+    "cycle": "A collection cannot go inside itself or one of its own sub-collections.",
+    "nameless": "Collection"
+  },
+  "sheet": {
+    "collection": "Add to collection"
+  },
+  "viewer": {
+    "undo": "Undo (Ctrl+Z)"
+  },
+  "collect": {
+    "no_target": "Choose an existing collection or enter a new name.",
+    "no_parent": "Choose an existing parent collection before the slash."
   }
 }

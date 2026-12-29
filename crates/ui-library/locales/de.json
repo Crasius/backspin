@@ -237,6 +237,8 @@
     }
   },
   "rail": {
+    "all_count": "Alle Clips, {count}",
+    "hide": "Seitenleiste ausblenden (Strg+B)",
     "back": "Zurück zu heute",
     "back_tip": "Zu den neuesten Clips scrollen",
     "name": "Zu einem Datum springen"

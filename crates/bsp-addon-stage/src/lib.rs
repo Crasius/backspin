@@ -126,7 +126,7 @@ impl Stage {
         for language in ["de", "es"] {
             package.learns(language, said_in(language)).expect("one `setup` in every language");
         }
-        let kept = Rc::new(Kept::open(&self.0.paths, &package).expect("a folder of the test"));
+        let kept = Rc::new(Kept::open(&self.0.paths, &package));
         let (inner, own) = (Rc::downgrade(&self.0), Rc::clone(&kept));
         let bare = Bare::start::<T>(id, move |question| {
             let stage = inner.upgrade().map(Stage);
@@ -188,18 +188,26 @@ impl Stage {
     }
 
     fn list(&self) {
-        let (addons, language) = (self.0.addons.borrow(), self.0.language.borrow());
-        let said = addons.iter().map(|own| {
-            let state = own.state.borrow().clone();
-            AddonState { package: state.package.in_language(&language), ..state }
-        });
-        self.say(FromHost::Addons(said.collect()));
+        let language = self.0.language.borrow();
+        let spoken = |own: &Rc<Own>| {
+            let own = own.state.borrow();
+            AddonState { package: own.package.in_language(&language), ..own.clone() }
+        };
+        let addons = self.0.addons.borrow().iter().map(spoken).collect();
+        self.say(FromHost::Addons(addons));
     }
 
     /// Tells an add-on something, and does what it says to that.
     fn tell(&self, id: &str, message: ToAddon) {
         let Some(own) = self.addon(id) else { return };
-        for said in own.bare.handle(message) {
+        // What it asks to be done is done after all it said, as in the host, where that takes a
+        // while: a view drawn before a change never comes after the one drawn for it.
+        let (asked, said): (Vec<_>, Vec<_>) = own
+            .bare
+            .handle(message)
+            .into_iter()
+            .partition(|said| matches!(said, FromAddon::Do { .. }));
+        for said in said.into_iter().chain(asked) {
             match said {
                 FromAddon::Shown { view, revision, content } => {
                     self.say(FromHost::Shown { view, revision, content });
@@ -373,9 +381,11 @@ impl Link for Stage {
             }
             ToHost::Language(language) => {
                 self.0.language.replace(language);
+                // Its titles are in it too.
                 self.list();
                 self.everybody_hears(&ToAddon::Changed(Changed::Language));
             }
+            ToHost::Day => self.everybody_hears(&ToAddon::Changed(Changed::Day)),
             _ => {}
         }
     }

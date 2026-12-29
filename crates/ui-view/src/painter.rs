@@ -74,6 +74,8 @@ pub(crate) struct Drawer<'d, 'a> {
     /// How deep the item being drawn is in its tree, and whether its tree has any to fold.
     pub level: usize,
     pub has_carets: bool,
+    /// What the field over a line's name is called, in a list that says so.
+    pub naming: Option<&'d str>,
     /// The lines of the trees in this view, for the keyboard.
     pub lines: Vec<Line<'d>>,
     /// The innermost node under what is dragged that takes it.
@@ -274,6 +276,7 @@ impl<'d, 'a> Drawer<'d, 'a> {
             is_plain: false,
             level: 0,
             has_carets: false,
+            naming: None,
             lines: Vec::new(),
             target: None,
             widths: HashMap::new(),

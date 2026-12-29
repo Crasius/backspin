@@ -71,6 +71,9 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "is_default")]
         style: TextStyle,
     },
+    /// How many clips the wall shows now, `6 clips`: the app says it, as it follows the filter and
+    /// the search. For what stands over the wall ([`crate::place::Place::ShownHead`]).
+    ShownCount,
     Icon(Icon),
     Picture(Picture),
     /// A small rounded word.
@@ -150,9 +153,13 @@ pub enum Kind {
     },
     /// Small words in one box with a field behind them: `×` takes one out ([`On::Remove`]), Enter
     /// adds what was typed ([`On::Submit`]) and empties the field.
+    /// [`On::Leave`] is when the keyboard goes elsewhere.
     Tokens {
         tokens: Vec<String>,
         placeholder: String,
+        /// The field takes the keyboard when this begins to be said.
+        #[serde(default, skip_serializing_if = "is_default")]
+        takes_focus: bool,
     },
     /// A field over what it finds, with the keyboard in it from the start. Its children are the
     /// lines it found, the first one marked; its [`Node::tools`] stand between the two. The arrows
@@ -226,6 +233,8 @@ pub enum Kind {
         /// The buttons that show and hide the list, with the app's key for it: `Show collections`.
         show: String,
         hide: String,
+        /// What a screen reader says for the field over a line's name: `Collection name`.
+        naming: String,
     },
     /// One thing among others that is switched as a whole: a folder the clip is in, a tag it has.
     Tick {

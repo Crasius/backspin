@@ -481,7 +481,7 @@ mod tests {
         ] {
             expected.library.pick(pick);
         }
-        // Nobody here reads it; it stays for the add-on that has collections.
+        // Nobody here reads this one; it stays for the add-on that has the collections.
         let subs = serde_json::json!(["01J9ZQK3M7Y8W2X4V6B8N0C1D2"]);
         expected.others.insert("without_sub_collections".to_owned(), subs);
         let read = load(BEFORE_KINDS);

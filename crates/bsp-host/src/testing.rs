@@ -15,8 +15,8 @@ use bsp_store::AppPaths;
 
 use crate::keep::{By, Keep};
 use crate::library::{Desk, Library};
+use crate::runner;
 use crate::runner::input::Inputs;
-use crate::{runner, takeover};
 
 /// The clips of a library, read and changed as the host does it, each time at once.
 pub struct Clips {
@@ -56,10 +56,9 @@ pub struct Kept {
 }
 
 impl Kept {
-    pub fn open(paths: &AppPaths, package: &Package) -> io::Result<Self> {
+    pub fn open(paths: &AppPaths, package: &Package) -> Self {
         let keep = Keep::open(paths, package, KeyStore::in_memory());
-        takeover::collections(paths, &package.id, &keep)?;
-        Ok(Self { id: package.id.clone(), keep, inputs: Inputs::default() })
+        Self { id: package.id.clone(), keep, inputs: Inputs::default() }
     }
 
     pub fn save(&self, name: &str, value: &Blob) -> io::Result<()> {
@@ -84,6 +83,7 @@ impl Kept {
                 Answer::Clip(library.get(*id).map(|held| Box::new(held.clip.clone())))
             }
             Question::Clips(query) => Answer::Clips(library.find(query, &self.id)),
+            Question::Described => Answer::Described(Box::new(library.described().clone())),
             Question::Settings { game } => Answer::Settings(self.keep.settings(game.as_deref())),
             Question::Saved(name) => Answer::Saved(self.keep.saved(name)),
             Question::HasSecret(name) => Answer::HasSecret(self.keep.has_secret(name)),

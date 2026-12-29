@@ -6,6 +6,7 @@
 //! runtime of its own, which is current while that add-on works ([`enter`]).
 
 mod ask;
+mod held;
 mod notes;
 pub(crate) mod program;
 mod subject;
@@ -38,6 +39,9 @@ use crate::sheet::OpenSheet;
 use crate::words::Learned;
 pub use ask::Ask;
 pub(crate) use ask::{call, work, work_only};
+pub(crate) use held::{
+    close_sheet, injected, keep_instance, only_reads, open_sheet, rows_handler, rows_of,
+};
 pub(crate) use notes::{log, say_once, warn_once};
 pub(crate) use words::words;
 
@@ -111,6 +115,13 @@ pub(crate) struct Runtime {
     sheets: RefCell<BTreeMap<String, Rc<OpenSheet>>>,
     /// What was warned of, so a wall of clips says it once; at most [`MOST_WARNED`].
     warned: RefCell<BTreeSet<String>>,
+    /// What was worked out and still holds, by the name it read things under.
+    memos: RefCell<BTreeMap<ViewId, Weak<dyn Forgets>>>,
+}
+
+/// Something that was worked out of values and is worked out again when one of them changes.
+pub(crate) trait Forgets {
+    fn forget(&self);
 }
 
 /// Something outside the add-on that a view can read.
@@ -121,6 +132,7 @@ enum Outside {
     Running,
     Words,
     Storage,
+    Day,
 }
 
 /// A view on the screen.
@@ -326,11 +338,18 @@ fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: 
         rows: BTreeMap::new(),
     };
     with(|own| {
-        // The same view with another subject goes on counting, so an old click cannot hit it.
         let mut views = own.views.borrow_mut();
-        let revision = views.get(&view).map_or(0, |live| live.revision);
-        let rows = views.remove(&view).map(|live| live.rows).unwrap_or_default();
-        views.insert(view, Live { revision, rows, ..live });
+        let mut live = live;
+        if let Some(was) = views.remove(&view) {
+            // The same view with another subject goes on counting, so an old click cannot hit it.
+            // One on what only changed meanwhile means what it did.
+            live.revision = was.revision;
+            if was.name == live.name && subject::is_about_the_same(&was.subject, &live.subject) {
+                live.handlers = was.handlers;
+            }
+            live.rows = was.rows;
+        }
+        views.insert(view, live);
         own.stale.borrow_mut().insert(view);
     });
 }
@@ -473,7 +492,7 @@ fn ended(ticket: Ticket, result: std::result::Result<Blob, Fault>) {
     let Some(waiting) = with(|own| own.waiting.borrow().get(&ticket).cloned()) else {
         let what = with(|own| own.ordered.borrow_mut().remove(&ticket));
         if let (Some(what), Err(fault)) = (what, result) {
-            failed(what, &Error::from(fault));
+            held::unheard(what, &Error::from(fault));
         }
         return;
     };
@@ -509,8 +528,9 @@ fn serve(program: &Rc<dyn Program>, call: u64, asked: Asked) {
 }
 
 fn outside_changed(changed: &Changed) {
-    if matches!(changed, Changed::Clips(_)) {
+    if let Changed::Clips(clips) = changed {
         crate::input::forget();
+        crate::services::every::changed(clips);
     }
     if *changed == Changed::Language {
         with(|own| {
@@ -524,6 +544,7 @@ fn outside_changed(changed: &Changed) {
         Changed::Running => Outside::Running,
         Changed::Language => Outside::Words,
         Changed::Storage => Outside::Storage,
+        Changed::Day => Outside::Day,
         // Only this add-on writes what it saved, and it tells its readers itself.
         Changed::Saved(_) => return,
         Changed::Newer => return passed_over("a change"),
@@ -537,12 +558,40 @@ pub(crate) fn drawing() -> Option<ViewId> {
     with(|own| own.drawing.get())
 }
 
-/// Has these views drawn again.
+/// Has these views drawn again. What was worked out is forgotten, and its readers go on.
 pub(crate) fn redraw(views: impl IntoIterator<Item = ViewId>) {
     let drawing = drawing();
-    with(|own| {
-        own.stale.borrow_mut().extend(views.into_iter().filter(|view| Some(*view) != drawing));
+    for view in views {
+        let memo = with(|own| own.memos.borrow_mut().remove(&view));
+        if let Some(memo) = memo {
+            if let Some(memo) = memo.upgrade() {
+                memo.forget();
+            }
+        } else if Some(view) != drawing {
+            with(|own| own.stale.borrow_mut().insert(view));
+        }
+    }
+}
+
+/// Runs `work`, whose reads count as those of `memo` under the name `id`; a new one without.
+pub(crate) fn work_out<T>(
+    id: Option<ViewId>,
+    memo: Weak<dyn Forgets>,
+    work: impl FnOnce() -> T,
+) -> (ViewId, T) {
+    // The app counts its views from the other end.
+    let id = id.unwrap_or_else(|| ViewId(u64::MAX - next()));
+    let before = with(|own| {
+        own.memos.borrow_mut().insert(id, memo);
+        own.reads_words.set(None);
+        own.drawing.replace(Some(id))
     });
+    let result = work();
+    with(|own| {
+        own.reads_words.set(None);
+        own.drawing.set(before);
+    });
+    (id, result)
 }
 
 /// Adds a message to what comes back from this turn.
@@ -550,23 +599,35 @@ pub(crate) fn say(message: FromAddon) {
     with(|own| own.out.borrow_mut().push(message));
 }
 
+/// Whoever is drawn right now is drawn again when `outside` changes.
+fn reads(outside: Outside) {
+    if let Some(view) = drawing() {
+        with(|own| own.readers.borrow_mut().entry(outside).or_default().insert(view));
+    }
+}
+
+/// [`reads`] for the clips the add-on holds itself.
+pub(crate) fn reads_clips() {
+    reads(Outside::Clips);
+}
+
 /// Asks for a fact; a view that asks is drawn again when the fact changes.
 pub(crate) fn ask(question: Question) -> Answer {
     let outside = match &question {
-        Question::Clip(_) | Question::Clips(_) => Some(Outside::Clips),
+        Question::Clip(_) | Question::Clips(_) | Question::Described => Some(Outside::Clips),
         Question::Settings { .. } | Question::HasSecret(_) => Some(Outside::Settings),
         Question::Running => Some(Outside::Running),
         Question::Words => Some(Outside::Words),
         Question::Storage => Some(Outside::Storage),
+        Question::Now => Some(Outside::Day),
         // What was recorded changes only with its clip, and the view is about that.
-        Question::Now
-        | Question::Offset(_)
+        Question::Offset(_)
         | Question::Saved(_)
         | Question::AboutInput(_)
         | Question::Input { .. } => None,
     };
-    if let (Some(view), Some(outside)) = (drawing(), outside) {
-        with(|own| own.readers.borrow_mut().entry(outside).or_default().insert(view));
+    if let Some(outside) = outside {
+        reads(outside);
     }
     if let Question::Saved(name) = &question
         && let Some(value) = with(|own| own.unsent.borrow().get(name).cloned())
@@ -627,63 +688,4 @@ pub(crate) fn order_even_now(op: Op) {
 
 fn is_refused(op: &Op) -> bool {
     drawing().is_some() && only_reads(&format!("asked for `{}`", name_of(op)))
-}
-
-/// Whether a view is being drawn, which may only read; then `what` it did instead is said to the
-/// developer and must not happen.
-pub(crate) fn only_reads(what: &str) -> bool {
-    let Some(view) = drawing() else { return false };
-    let name = with(|own| {
-        let views = own.views.borrow();
-        let live = views.get(&view)?;
-        Some(if live.method.is_empty() { &live.name } else { &live.method }.clone())
-    });
-    let name = name.unwrap_or_default();
-    log(
-        Level::Error,
-        format!("`{name}` {what} while it was being drawn. A view only reads: do it in a handler."),
-    );
-    true
-}
-
-/// The rows a list is asked for; the first ones until the app said.
-pub(crate) fn rows_of(key: &str) -> (u32, u32) {
-    const FIRST: (u32, u32) = (0, 40);
-    let Some(view) = drawing() else { return FIRST };
-    with(|own| own.views.borrow().get(&view)?.rows.get(key).copied()).unwrap_or(FIRST)
-}
-
-/// A handler that takes the rows the app wants of the list `key`.
-pub(crate) fn rows_handler(key: String) -> Handler {
-    let view = drawing();
-    Rc::new(move |_, value| {
-        if let (Some(view), Value::Range { first, count }) = (view, value) {
-            with(|own| {
-                if let Some(live) = own.views.borrow_mut().get_mut(&view) {
-                    live.rows.insert(key.clone(), (first, count));
-                }
-            });
-            redraw([view]);
-        }
-        None
-    })
-}
-
-/// The add-on's one instance of `T`, if it was made.
-pub(crate) fn injected<T: 'static>() -> Option<Rc<T>> {
-    let own = with(|own| own.instances.borrow().get(&TypeId::of::<T>()).cloned())?;
-    own.downcast().ok()
-}
-
-pub(crate) fn keep_instance<T: 'static>(instance: Rc<T>) {
-    with(|own| own.instances.borrow_mut().insert(TypeId::of::<T>(), instance));
-}
-
-pub(crate) fn open_sheet(id: String, sheet: Rc<OpenSheet>) {
-    with(|own| own.sheets.borrow_mut().insert(id, sheet));
-}
-
-pub(crate) fn close_sheet(id: &str) {
-    let sheet = with(|own| own.sheets.borrow_mut().remove(id));
-    drop(sheet);
 }

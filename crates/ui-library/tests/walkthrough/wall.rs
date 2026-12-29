@@ -17,7 +17,7 @@ use ui_library::ui::PAGE_PADDING;
 use ui_library::ui::layout::GAP;
 
 use crate::grid::plain;
-use crate::support::{self, App, Clip, Scratch, WINDOW, cards, drawn, rows, settle, shown, wheel};
+use crate::support::{self, App, Scratch, WINDOW, cards, drawn, rows, settle, shown, wheel};
 
 fn first_shown(harness: &Harness<'_, App>) -> u128 {
     cards(harness)[0].0.as_u128()
@@ -217,14 +217,29 @@ fn the_panel_opens_beside_a_reflowed_wall_and_steps_through_the_clips() {
 }
 
 #[test]
-fn the_panel_names_and_stars_a_clip_at_once_and_the_search_finds_its_tag() {
+fn the_panel_names_tags_and_stars_the_clip_at_once() {
     let scratch = Scratch::new("panel-edits");
     let paths = scratch.paths();
-    support::write_clips(&paths, 3..=4);
-    Clip::new(2).tagged("mirage").write(&paths);
+    support::write_clips(&paths, 1..=3);
     let mut harness = support::harness(plain(&scratch), vec2(1440.0, 900.0));
     settle(&mut harness);
-    details(&mut harness, 3);
+    details(&mut harness, 2);
+    harness.get_by_label("Add a tag").focus();
+    harness.run();
+    harness.get_by_label("Add a tag").type_text("Mirage");
+    harness.key_press(Key::Enter);
+    settle(&mut harness);
+    assert_eq!(shown(harness.state(), 2).sidecar.tags, ["mirage"], "a tag saves at once");
+    assert!(harness.query_by_label("Remove tag mirage").is_some(), "as a chip");
+    // Another clip's panel suggests the tag it lacks.
+    harness.get_by_label_contains("Round 3,").click();
+    harness.run();
+    harness.get_by_label("+ mirage").click();
+    settle(&mut harness);
+    assert_eq!(shown(harness.state(), 3).sidecar.tags, ["mirage"], "the suggestion adds it");
+    harness.get_by_label("Remove tag mirage").click();
+    settle(&mut harness);
+    assert!(shown(harness.state(), 3).sidecar.tags.is_empty(), "the chip's x removes it");
     harness.get_by_role_and_label(Role::Button, "Favourite").click();
     settle(&mut harness);
     assert!(shown(harness.state(), 3).sidecar.favourite, "the head's star stars it");
@@ -236,7 +251,7 @@ fn the_panel_names_and_stars_a_clip_at_once_and_the_search_finds_its_tag() {
     harness.key_press(Key::Enter);
     settle(&mut harness);
     assert_eq!(shown(harness.state(), 3).sidecar.title.as_deref(), Some("B site retake"));
-    // The head's search finds a clip by its tag, which an add-on puts there.
+    // The head's search finds a clip by its tag, beside the "All tags" filter.
     harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::F);
     harness.run();
     let search = harness.query_all_by_role(Role::TextInput).find(egui_kittest::Node::is_focused);

@@ -7,6 +7,12 @@
 //! also when the filter or the day changed. A switch of the language builds all of it again from
 //! the clips at hand: nothing is read from the disk, and what the wall shows stays where it is.
 //!
+//! # A line of an add-on's list
+//!
+//! It narrows the wall by the clips the add-on said, which the page hands over with
+//! [`Derived::show_only`]; the filter's list of the lines comes with [`Derived::offer`]. Neither is a
+//! new filter: they change with the library, whose arrivals still wait.
+//!
 //! # Arrivals (US-04)
 //!
 //! While the user is scrolled down, a clip that arrives (new to the model: the recorder's save, the
@@ -34,8 +40,8 @@ use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
 
 use super::Model;
-use super::choices::Choices;
-use super::filter::{self, Field, Filter, Search};
+use super::choices::{Choices, Options};
+use super::filter::{self, Field, Filter, Pick, Search};
 use super::groups::{self, Arranged, Group, Groups, Over};
 use super::moment::Moment;
 use super::place::Where;
@@ -131,6 +137,8 @@ pub struct Derived {
     rescoped: bool,
     /// The clips an add-on put on the wall in place of all ([`Self::show_only`]).
     only: Option<HashSet<ClipId>>,
+    /// The filter's list of what add-ons can put there.
+    offered: Option<Options>,
     /// What the add-ons group, and what they say on the cards of single clips (module doc,
     /// Groups).
     groups: Groups,
@@ -172,10 +180,12 @@ impl Derived {
         if version_changed || game_changed || language_changed {
             self.remote.clone_from(model.remote());
             self.choices = Choices::of(shown, filter.game.as_ref(), &self.remote);
+            self.choices.set_own(self.offered.clone());
             self.choices_version += 1;
         }
         if version_changed || filter_changed || rescoped || language_changed {
-            self.chips = filter.fields().map(|field| chip(filter, &self.choices, field)).collect();
+            self.chips =
+                filter.narrowings().map(|field| chip(filter, &self.choices, field)).collect();
         }
         if words_changed {
             self.texts = shown.iter().map(|entry| texts(entry, offset_minutes)).collect();
@@ -194,10 +204,17 @@ impl Derived {
         true
     }
 
-    /// Only these clips stand on the wall, further narrowed by the filter; `None` for all.
+    /// The clips of [`Filter::own`]; the wall has them alone while a line is picked.
     pub fn show_only(&mut self, clips: Option<HashSet<ClipId>>) {
         self.only = clips;
-        self.held.clear();
+        self.rescoped = true;
+    }
+
+    /// The lines of an add-on's list as the filter offers them.
+    pub fn offer(&mut self, list: Option<Options>) {
+        self.choices.set_own(list.clone());
+        self.offered = list;
+        self.choices_version += 1;
         self.rescoped = true;
     }
 
@@ -239,21 +256,24 @@ impl Derived {
             let is_found =
                 self.texts.get(index).is_some_and(|texts| search.matches(&texts.haystack));
             let here = !self.remote.contains(&entry.id);
-            let is_shown = self.only.as_ref().is_none_or(|only| only.contains(&entry.id));
+            let is_shown = filter.own.is_none()
+                || self.only.as_ref().is_some_and(|only| only.contains(&entry.id));
             (is_found && is_shown && filter.in_scope(entry, here)).then_some(index)
         })
     }
 
     /// Over an empty wall of a library with clips: each narrowing whose removal alone shows
-    /// clips again, the chosen game's sub-filters first and the game itself last, as dropping it
-    /// drops them too.
+    /// clips again, the chosen game's sub-filters first, then the game itself, as dropping it drops
+    /// them too, and last the add-on's line.
     fn ways_back_of(&self, shown: &[ClipEntry], filter: &Filter) -> Vec<Narrowing> {
         if !self.order.is_empty() || shown.is_empty() || !self.held.is_empty() {
             return Vec::new();
         }
-        let fields = filter.fields().filter(|field| *field != Field::Game).map(Narrowing::Field);
+        let last = [Field::Game, Field::Own];
+        let fields = filter.fields().filter(|field| !last.contains(field)).map(Narrowing::Field);
         let search = filter.is_searching().then_some(Narrowing::Search);
         let game = filter.game.is_some().then_some(Narrowing::Field(Field::Game));
+        let own = filter.own.is_some().then_some(Narrowing::Field(Field::Own));
         let helps = |narrowing: &Narrowing| {
             let wider = match *narrowing {
                 Narrowing::Field(field) => filter.without(field),
@@ -261,7 +281,7 @@ impl Derived {
             };
             self.passing(shown, &wider).next().is_some()
         };
-        fields.chain(search).chain(game).filter(helps).collect()
+        fields.chain(search).chain(game).chain(own).filter(helps).collect()
     }
 
     fn select(
@@ -394,6 +414,10 @@ fn chip(filter: &Filter, choices: &Choices, field: Field) -> Chip {
         choices.moment_label(picked).map_or_else(|| picked.bare_label(), str::to_owned)
     };
     let (prefix, value) = match field {
+        Field::Own => {
+            let picked = filter.own.clone().map(Pick::Own);
+            (field.label(), name(picked.and_then(|pick| choices.label_of(&pick))))
+        }
         Field::Game => {
             let game = filter.game.as_ref();
             ("", name(game.map(|game| choices.game_name(game).unwrap_or(game.as_str()))))
@@ -527,6 +551,10 @@ mod tests {
         derived.group(Groups::default());
         assert!(derived.update(&model, &filter, (TODAY, 0), further), "the groups are taken");
         assert_eq!(ids(&derived, &model), [1, 2, 3, 200, 300], "still waiting after an answer");
+        derived.offer(None);
+        derived.show_only(None);
+        assert!(derived.update(&model, &filter, (TODAY, 0), further), "the new members are taken");
+        assert_eq!(ids(&derived, &model), [1, 2, 3, 200, 300], "still waiting after a new scope");
         assert!(derived.update(&model, &filter, (TODAY, 0), Hold::None));
         assert_eq!(ids(&derived, &model), [0, 1, 2, 3, 200, 300], "back at the top it shows");
     }

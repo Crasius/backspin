@@ -31,6 +31,8 @@ pub struct Everything {
     pub count: String,
     /// It stands there now.
     pub is_shown: bool,
+    /// It takes the keyboard in this frame: the line that had it is gone.
+    pub takes_focus: bool,
 }
 
 /// The app's own parts a view can hold.
@@ -66,6 +68,11 @@ pub trait Parts {
 
     /// Its line was clicked: whatever narrows the wall goes.
     fn show_everything(&mut self) {}
+
+    /// How many clips the wall shows now, in the app's words, for what stands over it.
+    fn shown_count(&self) -> String {
+        String::new()
+    }
 
     /// Closes what the view stands in, when it is a sheet or a popover: a picker's Enter.
     fn close(&mut self);

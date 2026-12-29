@@ -168,7 +168,8 @@ pub(crate) fn column<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id
     let was_centred = std::mem::replace(&mut d.is_centred, align == Align::Center);
     let had_carets = d.has_carets;
     if !matches!(node.kind, Kind::Item { .. }) {
-        d.has_carets = items::has_carets(node);
+        // The list beside the wall keeps their room, so its lines stand still when one gets lines.
+        d.has_carets = matches!(node.kind, Kind::Shelf { .. }) || items::has_carets(node);
     }
     let mut top = rect.top();
     for (((gap, part), (left, width)), height) in all.into_iter().zip(places).zip(heights) {

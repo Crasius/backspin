@@ -22,6 +22,7 @@ use ui_player::PlayerState;
 use ui_theme::test_support::clip_audit::{self, WINDOWS, Window};
 use ui_theme::test_support::{repaint_sources, shots};
 
+use crate::file::Collections;
 use crate::fixture;
 use crate::overlays::{MOUSE, filed, keys_of};
 use crate::rig::{BOARD, Rig, Setup};
@@ -162,6 +163,7 @@ fn the_lane_and_the_section_are_there_only_for_a_clip_with_input_data() {
     let without = plain.places();
 
     let mut rig = open("overlay-with-data");
+    rig.organise(&Collections::new());
     let places = rig.places();
     assert_eq!(places.lane.height(), 18.0);
     assert_eq!(
@@ -175,10 +177,10 @@ fn the_lane_and_the_section_are_there_only_for_a_clip_with_input_data() {
     assert!(places.controls.top() >= places.lane.bottom() + 8.0, "under the lane");
     let head = rig.harness.get_by_role_and_label(Role::Heading, "Overlay").rect();
     let size = rig.harness.get_by_label_contains("Size: ").rect();
-    let moments = rig.harness.get_by_role_and_label(Role::Heading, "Moments").rect();
+    let tags = rig.harness.get_by_role_and_label(Role::Heading, "Tags").rect();
     assert!(
-        size.bottom() < head.top() && head.bottom() < moments.top(),
-        "overlay stays reachable above the moments"
+        size.bottom() < head.top() && head.bottom() < tags.top(),
+        "overlay stays reachable above tags"
     );
     assert!(places.aside.contains_rect(head));
     assert!(rig.harness.query_by_label("Follows All games").is_some());
@@ -568,6 +570,7 @@ fn the_overlays_states_fit_every_window_in_german() {
 
 fn audit_overlay(index: usize, windows: &[Window], tag: &str) {
     let mut rig = open_on(&format!("overlay-audit-{tag}-{index}"));
+    rig.organise(&Collections::new());
     let mut found = rig.audit(tag, "viewer with the overlay", windows);
     reach(&mut rig, CUSTOMIZE);
     found.extend(rig.audit(tag, "viewer customizing", windows));
@@ -611,6 +614,7 @@ fn the_overlay_boards(is_light: bool, size: egui::Vec2) {
     let (mut rig, _cold) =
         boards::board_in(&name, Mode::Viewer, (&entry, Some(EVENTS)), (size, CAPTION, is_light));
     rig.settle("the input track", |shell| overlay_of(shell.editor()).is_ready());
+    rig.organise(&Collections::new());
     rig.press(Key::T);
     written(&mut rig);
     // 22.5 s: the synthetic mouse has moved for the trail's whole length there (it rests for

@@ -68,10 +68,11 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
-# The add-ons of the input overlay, at work in the app (`overlay_walkthrough`).
+# The add-ons the app ships, at work inside the walkthroughs (`shipped`).
 bsp-addon-stage.workspace = true
 keyboard-overlay.workspace = true
 mouse-overlay.workspace = true
+organise.workspace = true
 bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 # A made-up companion file of recorded input (`host_circle`, `overlay_circle`).

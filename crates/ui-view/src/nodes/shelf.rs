@@ -4,7 +4,7 @@
 //!
 //! [`Kind::Shelf`]: backspin_contract::view::Kind::Shelf
 
-use backspin_contract::view::Node;
+use backspin_contract::view::{Kind, Node};
 use egui::accesskit::Role;
 use egui::{Id, Rect, Sense, Stroke, Ui, WidgetInfo, pos2};
 use ui_theme::theme::tokens;
@@ -35,6 +35,10 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         });
         let look = Row { label: &all.label, trailing: &all.count, is_selected: all.is_shown };
         items::plain_row(d, ui, &response, &look, WORDS_X);
+        if all.takes_focus {
+            response.request_focus();
+            response.scroll_to_me(None);
+        }
         d.lines.push(items::Line::everything(line));
         if response.clicked() {
             d.painter.parts.show_everything();
@@ -47,7 +51,9 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         }
         top = row.bottom() + PARTED;
     }
-    let had_carets = std::mem::replace(&mut d.has_carets, true);
+    if let Kind::Shelf { naming, .. } = &node.kind {
+        d.naming = Some(naming.as_str()).filter(|own| !own.is_empty());
+    }
     layout::column(d, ui, node, id, Rect::from_min_max(pos2(rect.left(), top), rect.max));
-    d.has_carets = had_carets;
+    d.naming = None;
 }

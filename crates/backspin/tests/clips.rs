@@ -15,6 +15,8 @@ impl Addon for Reads {
     fn setup(app: &mut Setup<Self>) {
         app.card(Self::line);
         app.clip_menu("Clean", Self::clean).needs_track(Track::Microphone);
+        app.clip_menu("Bin", Self::bin);
+        app.may(Permission::DeleteClips, "to move them to the bin");
     }
 }
 
@@ -25,6 +27,10 @@ impl Reads {
     }
 
     fn clean(&self, _: Clip) {}
+
+    async fn bin(&self, clip: Clip) -> Result {
+        clips::delete(vec![clip.id]).await
+    }
 }
 
 #[test]
@@ -43,5 +49,30 @@ fn a_clip_says_when_it_was_on_the_users_clock_and_counts_a_headshot_as_a_kill() 
 fn an_entry_says_which_sound_it_needs() {
     let setup = TestApp::<Reads>::new().setup();
     let needs: Vec<_> = setup.contributions.iter().map(|own| own.needs_track).collect();
-    assert_eq!(needs, [None, Some(Track::Microphone)]);
+    assert_eq!(needs, [None, Some(Track::Microphone), None]);
+}
+
+#[test]
+fn every_clip_is_as_a_search_finds_it_after_each_change() {
+    fn is_true(app: &mut TestApp<Reads>, after: &str) {
+        let (held, found) = app.addon(|_| (clips::every(), clips::find().all()));
+        assert_eq!(*held, found, "{after}");
+    }
+    let mut app = TestApp::<Reads>::new();
+    is_true(&mut app, "the start");
+    let [first, second, third] =
+        [1, 2, 3].map(|at| app.clip(Clip { created: Time(at), ..clip("cs2") }));
+    is_true(&mut app, "new ones");
+    app.edit(second, |own| own.title = "Ace".into());
+    is_true(&mut app, "a title");
+    app.edit(first, |own| own.created = Time(9));
+    is_true(&mut app, "another day");
+    app.pick("Bin", [third]);
+    app.assert_no_failure();
+    is_true(&mut app, "the bin");
+    for at in 0..100 {
+        app.clip(Clip { created: Time(at), ..clip("cs2") });
+    }
+    is_true(&mut app, "many");
+    assert_eq!(app.addon(|_| clips::every().len()), 102);
 }

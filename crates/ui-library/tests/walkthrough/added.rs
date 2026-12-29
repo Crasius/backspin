@@ -21,7 +21,7 @@ use bsp_media::RgbaImage;
 use bsp_model::game::GameId;
 use bsp_model::settings::Theme;
 use bsp_store::library::picture;
-use egui::accesskit::{Role, Toggled};
+use egui::accesskit::Role;
 use egui::{Key, Modifiers, MouseWheelUnit, Pos2, Rect, Vec2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -30,7 +30,7 @@ use ui_library::logic::place::Where;
 use ui_library::{Choices, PictureSource, Unplayable};
 use ui_theme::test_support::{clip_audit, shots};
 
-use crate::host::{Done, Host, Painted, adds, slope};
+use crate::host::{Done, Host, adds, slope};
 use crate::support::{self, App, Clip, HeldWrites, Scratch, card_rect, cards, settle, wheel};
 
 const LEAGUE: &str = "league-of-legends";
@@ -371,8 +371,8 @@ fn stage_of(
     for clip in clips() {
         clip.write(&scratch.paths());
     }
-    let mut app = App::filtered(&scratch, HeldWrites::open(), colours(), filter);
-    app.added = Some((host.clone(), host.places(&addons), Painted::default()));
+    let app = App::filtered(&scratch, HeldWrites::open(), colours(), filter);
+    let app = app.with_added(&host, host.places(&addons));
     let mut harness = support::harness_in(app, size, theme);
     settle(&mut harness);
     (harness, host, scratch)
@@ -444,6 +444,13 @@ fn a_tool_that_works_with_the_filter_stands_in_it_and_rests_without_one() {
     rests.click();
     settle(&mut harness);
     assert_eq!(host.take_done(), []);
+
+    // The add-on's list beside the wall has no menu: it takes no new line now.
+    let closed = with_rail(with_tool());
+    let (mut harness, _host, _scratch) = stage_of(closed, only(LEAGUE), Theme::Dark, BOARD);
+    harness.get_by_role_and_label(Role::Button, "Filter").click();
+    settle(&mut harness);
+    assert!(harness.get_by_label("Save as collection").accesskit_node().is_disabled());
 
     let filter = Filter { place: Some(Where::ThisPcOnly), ..only(LEAGUE) };
     let (mut harness, host, _scratch) = stage_of(with_tool(), filter, Theme::Dark, BOARD);
@@ -527,22 +534,6 @@ fn a_groups_own_menu_acts_and_an_add_on_that_is_off_leaves_the_plain_wall() {
 }
 
 #[test]
-fn all_clips_is_lit_only_when_nothing_narrows_the_wall_and_takes_away_what_does() {
-    let filter = Filter { search: "round".to_owned(), ..only(LEAGUE) };
-    let (mut harness, _host, _scratch) = stage_of(with_rail(host()), filter, Theme::Dark, BOARD);
-    let is_lit = |harness: &Harness<'_, App>| {
-        let line = harness.get_by_label_contains("All clips, ");
-        line.accesskit_node().toggled() == Some(Toggled::True)
-    };
-    assert!(!is_lit(&harness));
-    harness.get_by_label_contains("All clips, ").click();
-    settle(&mut harness);
-    assert!(is_lit(&harness));
-    let said = headings(&harness);
-    assert!(said.iter().any(|said| said == "Today, 21 clips"), "{said:?}");
-}
-
-#[test]
 fn a_line_of_the_rail_shows_its_clips_at_once_and_follows_its_add_on() {
     let added = with_rail(host());
     let (mut harness, host, _scratch) = stage_of(added, Filter::default(), Theme::Dark, BOARD);
@@ -553,9 +544,8 @@ fn a_line_of_the_rail_shows_its_clips_at_once_and_follows_its_add_on() {
     assert_eq!(order(&harness), [2, 7], "without an answer of the add-on");
     assert_eq!(host.take_done(), [], "which was not asked");
     settle(&mut harness);
-    let said = headings(&harness);
-    assert!(said.iter().any(|said| said == "Aces, 2 clips"), "{said:?}");
-    assert!(harness.query_by_label_contains("Clips from any game with an ace").is_some());
+    let head = harness.query_by_label_contains("Clips from any game with an ace");
+    assert!(head.is_some(), "the head is the add-on's");
     // A clip joins the collection, then the collection is deleted.
     host.show("organise", "collections", About::None, collections(&[2, 7, 15]));
     harness.step();

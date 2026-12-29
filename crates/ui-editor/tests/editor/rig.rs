@@ -83,8 +83,9 @@ pub struct Shell {
     pub actions: Vec<EditorAction>,
     /// The room above the stage: the app's caption strip in the shots.
     pub top: f32,
-    /// The two overlays the app ships, from the first clip on.
-    overlays: Option<Overlays>,
+    /// The two overlays the app ships, from the first clip on; `organise` brings the collections and
+    /// tags beside them.
+    pub overlays: Option<Overlays>,
     /// The places of a walkthrough's own add-ons in their stead (`added`).
     pub added: Option<ui_view::Places>,
 }
@@ -123,7 +124,7 @@ pub struct Rig {
     pub clock: Arc<ManualClock>,
     pub painted: Arc<Mutex<Painted>>,
     pub dir: TempDir,
-    name: String,
+    pub name: String,
     /// The fixture clip the rig wrote.
     pub entry: ClipEntry,
     _background: Background,
@@ -371,7 +372,7 @@ fn frame(ui: &mut egui::Ui, shell: &mut Shell) {
             Some(added)
         }
         (None, Some(overlays)) => {
-            overlays.begin_frame();
+            overlays.begin_frame(editor);
             Some(&overlays.places)
         }
         (None, None) => None,

@@ -3,6 +3,7 @@
 use backspin_contract::clip::ClipId;
 use backspin_contract::message::{Level, ToAddon};
 use backspin_contract::op::{Compose, Fault, FaultKind, HttpRequest, MediaOp, Target};
+use backspin_contract::view::Tone;
 
 use super::{Op, TestApp};
 use crate::Addon;
@@ -47,6 +48,15 @@ impl<T: Addon> TestApp<T> {
     pub fn failed(&self) -> &[String] {
         self.looked_at[0].set(self.failed.len());
         &self.failed
+    }
+
+    /// What the user was told did not come about (`app::tell_warning`).
+    pub fn warned(&self) -> Vec<&str> {
+        let told = self.did.iter().filter_map(|op| match op {
+            Op::Tell { text, tone: Tone::Warning, .. } => Some(text.as_str()),
+            _ => None,
+        });
+        told.collect()
     }
 
     /// Nothing went wrong for the user up to here; otherwise the test ends and says what did. At its

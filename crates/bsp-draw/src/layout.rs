@@ -221,7 +221,7 @@ impl<'a> Drawer<'a> {
             }
             Kind::Drawing(drawing) => length(Some(drawing.size[0])).unwrap_or(0.0),
             Kind::Progress(_) => 4.0 * PICTURE,
-            Kind::Spacer | Kind::Divider => 0.0,
+            Kind::Spacer | Kind::Divider | Kind::ShownCount => 0.0,
             Kind::Row | Kind::Wrap => {
                 let all: f32 = node.children.iter().map(|child| self.wide(child)).sum();
                 all + gaps(node, node.children.len())

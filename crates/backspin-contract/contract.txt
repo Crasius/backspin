@@ -42,6 +42,18 @@ Moment
   weight?: u8
   icon?: Option<Icon>
   tone?: Tone
+Described
+  kinds?: Vec<MomentKind>
+  session?: Vec<SessionWords>
+MomentKind
+  id?: String
+  one?: String
+  many?: String
+  is_sum?: bool
+SessionWords
+  name?: String
+  value?: String
+  words?: String
 
 == drawing
 Color
@@ -284,6 +296,7 @@ ToHost
   | Remove addon: String
   | Reload addon: String
   | Language (String)
+  | Day
   | Running (Vec<GameRun>)
   | Heard ask: u64 game: String data: Blob
   | Saved (String)
@@ -362,6 +375,7 @@ Changed
   | Saved (String)
   | Running
   | Language
+  | Day
   | Storage
   | Newer (and whatever is newer)
 FromAddon
@@ -401,6 +415,7 @@ Question
   | Storage
   | AboutInput (ClipId)
   | Input clip: ClipId from: Span to: Span
+  | Described
 Answer
   | Now (Time)
   | Offset (i32)
@@ -414,6 +429,7 @@ Answer
   | Storage (Option<Box<StorageState>>)
   | AboutInput (Option<Box<input::About>>)
   | Input (Option<Box<input::Input>>)
+  | Described (Box<Described>)
   | Newer (and whatever is newer)
 Words
   language?: String
@@ -442,7 +458,7 @@ Op
   | ListFiles root: String path: String
   | Offer file: Media title: String
   | Confirm title: String text: String yes: String is_danger: bool
-  | Tell text: String is_error: bool opens?: Option<Target>
+  | Tell text: String tone: Tone opens?: Option<Target> asks_again?: bool
   | Open (Target)
   | Copy (String)
   | PickFolder title: String
@@ -728,6 +744,7 @@ WallFilter
   only_favourites?: bool
   kept?: Option<Kept>
   session?: BTreeMap<String, String>
+  shown?: Option<String>
 MomentFilter
   kind?: String
   at_least?: u32
@@ -1001,6 +1018,7 @@ Shows
   clips?: Vec<ClipId>
   key?: String
   empty?: Option<Box<EmptyWall>>
+  clears_filter?: bool
 EmptyWall
   icon?: Option<Icon>
   title?: String
@@ -1087,6 +1105,7 @@ Kind
   | Spacer
   | Divider
   | Text text: String style?: TextStyle
+  | ShownCount
   | Icon (Icon)
   | Picture (Picture)
   | Chip text: String icon?: Option<Icon>
@@ -1102,7 +1121,7 @@ Kind
   | Check label: String is_on: bool
   | Field text: String placeholder?: String is_secret?: bool lines?: u16 suggestions?: Vec<String> takes_focus?: bool icon?: Option<Icon>
   | Opener label: String key?: String
-  | Tokens tokens: Vec<String> placeholder: String
+  | Tokens tokens: Vec<String> placeholder: String takes_focus?: bool
   | Finder text: String placeholder: String
   | Number value: f64 min: f64 max: f64 step: f64 unit?: String
   | Slider value: f64 min: f64 max: f64 step: f64 unit?: String
@@ -1111,7 +1130,7 @@ Kind
   | Tabs choices: Vec<Choice> chosen: u32
   | Menu label: String icon?: Option<Icon> entries: Vec<MenuEntry>
   | Item label: String icon?: Option<Icon> trailing?: String starts_closed?: bool
-  | Shelf one: String all: String show: String hide: String
+  | Shelf one: String all: String show: String hide: String naming: String
   | Tick label: String icon?: Option<Icon> is_on: bool hue?: Option<u32> by_itself?: String
   | Sentence icon?: Option<Icon> start: String phrases?: Vec<Phrase>
   | Picker rows: Vec<PickRow> placeholder?: String create?: Option<Create> most?: u32 is_one?: bool

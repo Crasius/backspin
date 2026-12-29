@@ -698,6 +698,7 @@ dependencies = [
  "image",
  "keyboard-overlay",
  "mouse-overlay",
+ "organise",
  "raw-window-handle",
  "serde",
  "serde_json",
@@ -4078,6 +4079,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "organise"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+]
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5629,6 +5637,7 @@ dependencies = [
  "image",
  "keyboard-overlay",
  "mouse-overlay",
+ "organise",
  "serde",
  "serde_json",
  "tracing",
@@ -5646,6 +5655,7 @@ name = "ui-library"
 version = "0.7.3"
 dependencies = [
  "backspin-contract",
+ "bsp-addon-stage",
  "bsp-decode",
  "bsp-i18n",
  "bsp-media",
@@ -5653,6 +5663,7 @@ dependencies = [
  "bsp-store",
  "egui",
  "egui_kittest",
+ "organise",
  "serde",
  "serde_json",
  "tracing",

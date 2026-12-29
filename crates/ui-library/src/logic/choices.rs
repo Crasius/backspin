@@ -45,6 +45,8 @@ pub struct Choice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
     pub field: Field,
+    /// What the field is called in the popover.
+    pub name: String,
     /// The list's first row, which stops narrowing by the field ("All maps").
     pub any: String,
     pub values: Vec<Choice>,
@@ -66,7 +68,8 @@ impl Choices {
         let mut held = Vec::new();
         let mut offer = |field: Field, values: Vec<Choice>| {
             if !values.is_empty() {
-                lists.push(Options { field, any: field.any_label(), values });
+                let (name, any) = (field.label().to_owned(), field.any_label());
+                lists.push(Options { field, name, any, values });
             }
         };
         offer(Field::Game, games(shown));
@@ -89,6 +92,14 @@ impl Choices {
         let places = places(shown, remote);
         offer(Field::Place, if places.len() >= 2 { places } else { Vec::new() });
         Self { lists, moments: held }
+    }
+
+    /// Puts the list of an add-on first, since a line of it narrows the wall most, or takes it out.
+    pub fn set_own(&mut self, list: Option<Options>) {
+        self.lists.retain(|held| held.field != Field::Own);
+        if let Some(list) = list {
+            self.lists.insert(0, list);
+        }
     }
 
     pub fn lists(&self) -> &[Options] {

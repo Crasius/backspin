@@ -59,7 +59,7 @@ pub(crate) enum Letter {
 
 /// What the add-on's thread does next.
 pub(crate) enum Taken {
-    Letter(Letter),
+    Letter(Box<Letter>),
     /// Everything up to this letter is done.
     Quiet(u64),
 }
@@ -131,7 +131,7 @@ impl Mail {
             }
             let next = queue.feeds.pop_front().or_else(|| queue.others.pop_front());
             if let Some(letter) = next {
-                return Some(Taken::Letter(letter));
+                return Some(Taken::Letter(Box::new(letter)));
             }
             if queue.told != queue.came {
                 queue.told = queue.came;

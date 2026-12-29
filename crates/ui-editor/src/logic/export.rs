@@ -276,6 +276,20 @@ impl OverlayExportPlan {
     }
 }
 
+/// Gives `own` what others than the stage write into the clip `now` describes: its tags, its
+/// collections and what add-ons keep in it.
+pub fn take_others(own: &mut Sidecar, now: &Sidecar) {
+    if own.tags != now.tags {
+        own.tags.clone_from(&now.tags);
+    }
+    if own.collections != now.collections {
+        own.collections.clone_from(&now.collections);
+    }
+    if own.ext != now.ext {
+        own.ext.clone_from(&now.ext);
+    }
+}
+
 /// What "Trim this clip" writes over the clip's own video (module doc).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CutPlan {

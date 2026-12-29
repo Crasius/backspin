@@ -36,6 +36,7 @@
 //!   failed open with "Try again", and Trim's "Bring back to this PC".
 //! - [`language`]: a switch to German and back rewrites every word the stage keeps.
 //! - [`added`]: what add-ons add: names, details and moments on the strip, lanes, a panel.
+//! - [`organise`]: the add-on for collections and tags itself, for the Viewer's tags and collections.
 //! - [`audit`]: Save as the one primary button after Cancel and "Save as new clip", and the clip
 //!   audit over the stage's states.
 //! - [`shots`]: the Viewer and Trim with their popups, their rects pinned.
@@ -52,6 +53,10 @@ mod audit;
 #[cfg(test)]
 mod export;
 #[cfg(test)]
+#[path = "../../../ui-library/tests/walkthrough/collections/file.rs"]
+#[expect(dead_code, reason = "the library's helpers; these walkthroughs only write the file")]
+mod file;
+#[cfg(test)]
 mod fixture;
 #[cfg(test)]
 mod full;
@@ -61,6 +66,8 @@ mod full_shots;
 mod language;
 #[cfg(test)]
 mod moments;
+#[cfg(test)]
+mod organise;
 #[cfg(test)]
 mod overlay;
 #[cfg(test)]

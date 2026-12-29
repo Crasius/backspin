@@ -3,64 +3,72 @@
     "name": "Sammlungen und Tags",
     "description": "Ordnet deine Clips in Sammlungen und gibt ihnen Tags."
   },
-  "clips": "{count, plural, one {# Clip} other {# Clips}}",
-  "share": "{held} von {all}",
-  "list": {
-    "and": "{first} und {last}",
-    "or": "{first} oder {last}"
+  "fail": {
+    "tags": "Die Tags von {named, select, true {„{title}“} other {diesem Clip}} ließen sich nicht ändern: {reason}",
+    "collections": "Die Sammlungen von {named, select, true {„{title}“} other {diesem Clip}} ließen sich nicht ändern: {reason}"
   },
-  "rail": {
-    "title": "Sammlungen",
-    "tags": "Tags",
-    "more": "Mehr",
-    "add_to": "Zu „{path}“ hinzufügen",
-    "move_to": "Nach „{path}“ verschieben",
-    "move_into": "In „{path}“ verschieben",
-    "move_here": "Hierher verschieben",
-    "tag_with": "Tag {tag} hinzufügen",
-    "only_collections": "Hierher passt nur eine Sammlung"
-  },
-  "collection": {
-    "new": "Neue Sammlung",
-    "new_inside": "Neue Untersammlung",
-    "rename": "Umbenennen",
-    "delete": "Löschen…",
+  "collections": {
+    "name": "Name der Sammlung",
+    "with_subs": "Mit Untersammlungen",
     "actions": "Aktionen für die Sammlung",
-    "nameless": "Sammlung",
-    "save_filter": "Als Sammlung speichern"
-  },
-  "delete": {
-    "title": "„{name}“ löschen?",
-    "inside": "{count, plural, one {Ihre Untersammlung {names} wird mitgelöscht.} other {Ihre # Untersammlungen, {names}, werden mitgelöscht.}}",
-    "clips": "{count, plural, =0 {Es ist kein Clip darin.} one {Der Clip bleibt in deiner Bibliothek.} other {Die # Clips bleiben in deiner Bibliothek.}}",
-    "yes": "Sammlung löschen"
-  },
-  "refused": {
-    "gone": "Diese Sammlung gibt es nicht mehr",
-    "no_name": "Eine Sammlung braucht einen Namen",
-    "too_long": "Ein Name hat höchstens {most} Zeichen",
-    "taken": "„{name}“ gibt es hier schon",
-    "into_itself": "Eine Sammlung passt nicht in sich selbst"
-  },
-  "head": {
-    "include": "Mit Untersammlungen",
+    "only_by_hand": "Nur Clips, die du hinzufügst",
+    "change_rule": "Regel „{rule}“ ändern",
+    "by_hand": "und {count} von Hand",
+    "add_rule": "Regel",
+    "title": "Sammlungen",
+    "new_name": "Neue Sammlung",
+    "remove": {
+      "one_sub": "Ihre Untersammlung „{name}“ wird mitgelöscht.",
+      "subs": "Ihre {count} Untersammlungen, {names} und {last}, werden mitgelöscht.",
+      "clips": "{count, plural, =0 {Sie enthält keinen Clip; deine Bibliothek bleibt, wie sie ist.} one {Der eine Clip bleibt in deiner Bibliothek.} other {Die {count} Clips bleiben in deiner Bibliothek.}}",
+      "title": "„{name}“ löschen?",
+      "yes": "Sammlung löschen"
+    },
+    "quick": {
+      "held": "{held} von {count}",
+      "by_rule": "Einige dieser Clips sind durch die Regel schon darin",
+      "recent": "Zuletzt benutzt",
+      "hint": "{count, plural, one {1 Clip} other {{count} Clips}} hinzufügen zu…",
+      "create": "„{name}“ anlegen",
+      "create_tip": "Anlegen und die Clips hinzufügen (Enter im Feld)"
+    },
+    "hide_tip": "Sammlungen ausblenden (Strg+B)",
+    "new_tip": "Neue Sammlung (Strg+N)",
     "empty": {
       "title": "„{name}“ hat noch keine Clips",
-      "how": "Wähle Clips aus und drücke C, oder zieh sie in der Liste darauf. Eine Regel füllt sie von selbst."
+      "detail": "Wähle unter „Alle Clips“ Clips aus und drücke C, oder zieh sie in der Liste auf „{name}“. Eine Regel füllt die Sammlung von selbst.",
+      "way": "Zu allen Clips"
     },
-    "only_by_hand": "Nur Clips, die du hinzufügst",
-    "clips": "Clips",
-    "by_hand": "und {count} von Hand"
+    "sub_tip": "Neue Untersammlung (Strg+Umschalt+N)",
+    "more_tip": "Mehr (Umschalt+F10)",
+    "rename": "Umbenennen",
+    "new_sub": "Neue Untersammlung",
+    "delete": "Löschen",
+    "drop": {
+      "clips": "{count, plural, one {1 Clip} other {{count} Clips}} {moving, select, true {nach „{path}“ verschieben} other {zu „{path}“ hinzufügen}}",
+      "into": "In „{path}“ verschieben",
+      "here": "Hierher verschieben"
+    }
   },
   "rule": {
-    "new": "Regel",
-    "add": "Regel hinzufügen",
-    "change": "Regel „{rule}“ ändern",
-    "remove": "Diese Regel entfernen",
-    "find": "In der Liste suchen",
-    "at_least": "{moment}, mindestens",
-    "any_tag": "Einer davon",
-    "all_tags": "Alle davon",
+    "clips": "Clips",
+    "edit": {
+      "remove": "Diese Regel entfernen",
+      "add": "Regel hinzufügen",
+      "games": "Spiele",
+      "moments": "Momente",
+      "tags": "Tags",
+      "favourites": "Favoriten",
+      "fewer": "Weniger {kind}",
+      "more": "Mehr {kind}",
+      "at_least": "mindestens",
+      "all": "Alle",
+      "any": "Einen",
+      "needs": "Ein Clip braucht",
+      "starred": "Favoriten",
+      "not_starred": "Keine Favoriten",
+      "last_days": "Letzte {days} Tage"
+    },
     "name": {
       "games": "Spiel",
       "moments": "Moment",
@@ -68,9 +76,9 @@
       "saved_as": "Gespeichert als",
       "favourite": "Favorit",
       "created": "Datum",
-      "kept": "Ort",
-      "session": "Runde",
-      "length": "Länge",
+      "places": "Ort",
+      "facets": "Runde",
+      "duration": "Länge",
       "title": "Titel"
     },
     "lead": {
@@ -80,67 +88,125 @@
       "saved_as": "gespeichert als",
       "favourite": "nur",
       "created": "aus",
-      "kept": "gespeichert",
-      "session": "auf",
-      "length": "mit Länge",
+      "places": "gespeichert",
+      "facets": "auf",
+      "duration": "mit Länge",
       "title": "mit Titel"
     },
-    "starred": "Favoriten",
-    "not_starred": "Keine Favoriten",
-    "last_days": "Letzte {days} Tage"
-  },
-  "saved_as": {
-    "manual": "Clip",
-    "auto": "Auto-Clip",
-    "recording": "Aufnahme",
-    "edit": "Bearbeitung"
-  },
-  "kept": {
-    "this_pc": "Nur auf diesem PC",
-    "also_copied": "Auch in der Cloud",
-    "only_copy": "Nur in der Cloud"
-  },
-  "value": {
-    "manual": "Clip",
-    "auto": "Auto-Clip",
-    "recording": "Aufnahme",
-    "edit": "Bearbeitung",
-    "this_pc": "nur auf diesem PC",
-    "also_copied": "auch in der Cloud",
-    "only_copy": "nur in der Cloud",
-    "starred": "mit Stern",
     "not_starred": "ohne Stern",
-    "last_days": "{days, plural, one {dem letzten Tag} other {den letzten # Tagen}}",
+    "starred": "mit Stern",
+    "last_days": "{days, plural, one {dem letzten Tag} other {den letzten {days} Tagen}}",
     "set_dates": "einem festen Zeitraum",
-    "moment": "{article, select, other {{kind}}}",
-    "moments": "{count} × {kind}",
-    "between": "{least} bis {most} s",
-    "at_least": "mindestens {least} s",
-    "at_most": "höchstens {most} s",
-    "quoted": "„{title}“"
+    "quoted": "„{title}“",
+    "one": "{article, select, other {{kind}}}",
+    "seconds": "{seconds} s",
+    "between": "{least} bis {most}",
+    "at_least": "mindestens {least}",
+    "at_most": "höchstens {most}",
+    "kind": {
+      "manual": "Clip",
+      "auto": "Auto-Clip",
+      "recording": "Aufnahme",
+      "edit": "Bearbeitung"
+    }
   },
-  "pick": {
-    "title": "{count, plural, one {# Clip hinzufügen zu…} other {# Clips hinzufügen zu…}}",
-    "menu": "Zu Sammlung hinzufügen…",
-    "find": "Sammlung suchen oder anlegen",
-    "create": "Anlegen",
-    "by_rule": "durch ihre Regeln",
-    "recent": "Zuletzt benutzt",
-    "others": "Weitere"
+  "menu": {
+    "tag": "Tag hinzufügen",
+    "many": {
+      "tag": "Tag zu {count} Clips hinzufügen",
+      "collect": "{count} Clips zu Sammlung hinzufügen…"
+    },
+    "collect": "Zu Sammlung hinzufügen…"
   },
-  "tags": {
-    "title": "Tags",
-    "menu": "Tags…",
-    "of": "{count, plural, one {Tags von # Clip} other {Tags von # Clips}}",
-    "find": "Tag suchen oder hinzufügen",
-    "add": "Hinzufügen",
-    "add_one": "Neuer Tag",
-    "add_this": "{tag} hinzufügen",
-    "remove_this": "{tag} entfernen",
-    "nothing": "Ein Tag braucht einen Buchstaben oder eine Ziffer",
-    "full": "{count, plural, one {# Clip hat schon {most} Tags, mehr gehen nicht} other {# Clips haben schon {most} Tags, mehr gehen nicht}}"
+  "select": {
+    "collect": "Zu Sammlung hinzufügen",
+    "collect_tip": "Zu einer Sammlung hinzufügen (C)",
+    "collect_name": "{count, plural, one {Den ausgewählten Clip} other {Die {count} ausgewählten Clips}} zu einer Sammlung hinzufügen",
+    "tag_hint": "{count, plural, one {Tag für 1 Clip} other {Tag für {count} Clips}}",
+    "held": "{held} von {count}"
+  },
+  "details": {
+    "tags": "Tags",
+    "add_tag": "Neuer Tag"
+  },
+  "organize": {
+    "tags": "Tags",
+    "collections": "Sammlungen",
+    "done": "Fertig",
+    "done_tags": "Fertig mit Tags",
+    "all": "Alle",
+    "all_tags": "Alle Tags",
+    "find_tag": "Tag suchen/anlegen",
+    "done_collections": "Fertig mit Sammlungen",
+    "all_collections": "Alle Sammlungen",
+    "find_collection": "Sammlung suchen/anlegen",
+    "add_tags": "Tags hinzufügen",
+    "commas": "Trenne Tags mit Kommas.",
+    "create": "Sammlung anlegen",
+    "parent": "Untersammlung: Ordner / Name",
+    "auto_tip": "{collection} · Automatisch durch eine Sammlungsregel enthalten",
+    "auto": "Auto",
+    "limit": "Grenze erreicht · {most} Tags",
+    "limit_chars": "Höchstens {most} Zeichen pro Tag",
+    "limit_clip": "Höchstens {most} Tags pro Clip"
+  },
+  "filters": {
+    "save": "Als Sammlung speichern"
   },
   "may": {
     "change_clips": "um deine Tags an Clips zu hängen"
+  },
+  "shelf": {
+    "not_read": "Deine Sammlungen ließen sich nicht lesen und sind deshalb gerade nicht änderbar: {error}",
+    "damaged": "Die Datei mit deinen Sammlungen war beschädigt und wurde beiseitegelegt; du beginnst ohne Sammlungen.",
+    "locked": "Deine Sammlungen lassen sich erst ändern, wenn sie eingelesen sind."
+  },
+  "field": {
+    "collection": "Sammlung"
+  },
+  "any": {
+    "collection": "Alle Clips"
+  },
+  "head": {
+    "show_rail": "Sammlungen anzeigen (Strg+B)"
+  },
+  "clips": "{count, plural, one {1 Clip} other {{count} Clips}}",
+  "list": {
+    "and": "{left} und {right}",
+    "or": "{left} oder {right}"
+  },
+  "clip": {
+    "manual": "Clip",
+    "auto": "Auto-Clip",
+    "recording": "Aufnahme",
+    "export": "Schnitt"
+  },
+  "place": {
+    "this_pc": "Nur auf diesem PC",
+    "also_copied": "Auch in der Cloud",
+    "only_copy": "Nur in der Cloud",
+    "inside": {
+      "this_pc": "nur auf diesem PC",
+      "also_copied": "auch in der Cloud",
+      "only_copy": "nur in der Cloud"
+    }
+  },
+  "collection": {
+    "unknown": "Diese Sammlung gibt es nicht mehr.",
+    "empty": "Eine Sammlung braucht einen Namen.",
+    "long": "Der Name einer Sammlung hat höchstens {most} Zeichen.",
+    "taken": "„{name}“ gibt es hier schon.",
+    "cycle": "Eine Sammlung kann nicht in sich selbst oder in eine ihrer Untersammlungen.",
+    "nameless": "Sammlung"
+  },
+  "sheet": {
+    "collection": "Zu Sammlung hinzufügen"
+  },
+  "viewer": {
+    "undo": "Rückgängig (Strg+Z)"
+  },
+  "collect": {
+    "no_target": "Wähle eine vorhandene Sammlung oder gib einen neuen Namen ein.",
+    "no_parent": "Vor dem Schrägstrich muss eine vorhandene Sammlung stehen."
   }
 }

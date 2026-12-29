@@ -197,7 +197,8 @@ impl Addons {
         }
     }
 
-    /// Every storage of this PC, by the names.
+    /// Every storage of this PC, by the names clips know them by: the order of their entries in a
+    /// clip's menu.
     pub fn storages(&self) -> &[Storage] {
         &self.storages
     }
@@ -215,7 +216,7 @@ impl Addons {
     /// Takes the storages as they are now: one that is on gets a link, one that is no more loses
     /// it. Whether they are others than before.
     pub fn follow(&mut self, mut storages: Vec<Storage>) -> bool {
-        storages.sort_by(|a, b| a.name.cmp(&b.name));
+        storages.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
         if storages == self.storages {
             return false;
         }

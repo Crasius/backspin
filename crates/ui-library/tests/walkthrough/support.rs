@@ -16,6 +16,7 @@ use bsp_model::clip::preview::PreviewPiece;
 use bsp_model::clip::{
     ClipKind, ClipMarker, Facet, FacetKind, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
 };
+use bsp_model::collection::CollectionId;
 use bsp_model::event::{Confidence, EventSource};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
@@ -47,6 +48,7 @@ use ui_view::Places;
 
 pub use crate::held::HeldWrites;
 use crate::host::{Host, Painted};
+use crate::stage::Staged;
 
 /// 2026-11-06 21:30 UTC, the newest clip of [`write_clips`]; "now" is ten minutes later, and the
 /// page runs at UTC, so "Today" is the 6th.
@@ -106,6 +108,8 @@ pub struct Clip {
     pub favourite: bool,
     pub tags: Vec<String>,
     pub facets: Vec<Facet>,
+    /// The collections it is in by hand.
+    pub collections: Vec<CollectionId>,
     /// Its video stops early: the clip cannot play.
     pub is_cut_short: bool,
 }
@@ -124,8 +128,15 @@ impl Clip {
             favourite: false,
             tags: Vec::new(),
             facets: Vec::new(),
+            collections: Vec::new(),
             is_cut_short: false,
         }
+    }
+
+    /// In the collection `raw` by hand.
+    pub fn in_collection(mut self, raw: u128) -> Self {
+        self.collections.push(CollectionId::from_u128(raw));
+        self
     }
 
     /// The clip's session had this facet (a map, a mode, a scenario).
@@ -227,7 +238,7 @@ impl Clip {
             moved_from: Vec::new(),
             input_removed: false,
             ext: std::collections::BTreeMap::new(),
-            collections: Vec::new(),
+            collections: self.collections.clone(),
             rounds: Vec::new(),
             matches: Vec::new(),
         };
@@ -414,6 +425,8 @@ pub struct App {
     pub presets: Vec<ExportPreset>,
     /// What add-ons add to the page: their host, the places and their pictures.
     pub added: Option<(Host, Places, Painted)>,
+    /// The add-on for collections and tags itself; `None` where [`Self::added`] stands.
+    pub staged: Option<Staged>,
 }
 
 impl App {
@@ -435,8 +448,14 @@ impl App {
             pictures: plain_pictures(),
             writes: HeldWrites::open(),
         };
-        app.library = Library::new(sources, filter);
+        app.library = Library::new(sources, filter).with_rail(false);
         app
+    }
+
+    /// The app with made-up add-ons in place of the real one, their rail open.
+    pub fn with_added(self, host: &Host, places: Places) -> Self {
+        let added = Some((host.clone(), places, Painted::default()));
+        Self { library: self.library.with_rail(true), added, staged: None, ..self }
     }
 
     /// The app over a decoder of its own.
@@ -452,11 +471,14 @@ impl App {
         filter: Filter,
     ) -> Self {
         let paths = scratch.paths();
+        let staged = Some(Staged::new(paths.clone()));
         let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(NOW_MS));
         let sources =
             Sources { paths, clock: Arc::new(clock), utc_offset_minutes: || 0, pictures, writes };
         Self {
-            library: Library::new(sources, filter),
+            // The rail stands closed as a kept state: the wall's walkthroughs measure the wall
+            // alone, the collections' open it.
+            library: Library::new(sources, filter).with_rail(false),
             background: None,
             wakes: Wakes::new(),
             toasts: Toasts::default(),
@@ -472,6 +494,7 @@ impl App {
             copies: None,
             presets: ExportPreset::shipped().to_vec(),
             added: None,
+            staged,
         }
     }
 
@@ -507,7 +530,11 @@ impl App {
                 .max_rect(head)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        let places = app.added.as_ref().map(|(_, places, _)| places);
+        if let Some(staged) = &mut app.staged {
+            staged.follow(ui.ctx(), &mut app.library, (background, &mut app.toasts));
+        }
+        let staged = app.staged.as_ref().map(|staged| &staged.places);
+        let places = app.added.as_ref().map(|(_, places, _)| places).or(staged);
         app.library.show_head(&mut controls, places);
         app.page = Rect::from_min_max(pos2(window.left(), window.top() + HEAD), window.max);
         let mut sheet = ui.new_child(UiBuilder::new().max_rect(app.page));
@@ -523,6 +550,10 @@ impl App {
             places.begin_frame();
             view = view.with_places(places, pictures);
         }
+        if let Some(staged) = &mut app.staged {
+            view.is_covered = staged.is_open();
+            view = view.with_places(&staged.places, &mut staged.pictures);
+        }
         app.library.show(&mut sheet, &mut view);
         // As the app does: the wall's tile size is saved as the setting.
         for action in &view.actions {
@@ -533,6 +564,12 @@ impl App {
         app.actions.extend(view.actions);
         if app.added.as_ref().is_some_and(|(host, ..)| host.is_waiting()) {
             ui.ctx().request_repaint();
+        }
+        if let Some(staged) = &mut app.staged {
+            staged.show(ui.ctx(), &mut app.library);
+            if staged.is_waiting() {
+                ui.ctx().request_repaint();
+            }
         }
         app.saw_j |= keys::plain_key(ui.ctx(), Key::J);
     }

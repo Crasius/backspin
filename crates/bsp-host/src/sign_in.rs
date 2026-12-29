@@ -52,8 +52,8 @@ use oauth2::{
 use ureq::http::Response;
 
 use crate::core::{Event, clock};
-use crate::http::{Address, Own};
 use crate::library::fault;
+use crate::net::http::{Address, Own};
 use crate::work::Work;
 
 /// The longest one request for tokens takes (our own).

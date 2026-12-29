@@ -22,6 +22,8 @@
 //! in the app; the file keeps them in English. So another language reads all clips again. The
 //! words of the games are read from their packages for the first language that is not English.
 
+pub(crate) mod pictures;
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -579,7 +581,7 @@ mod tests {
         let folder = scratch.paths.clips_dir().join("cs2");
         std::fs::create_dir_all(&folder).unwrap();
         for id in clips {
-            let json = include_str!("../tests/clip.json");
+            let json = include_str!("../../tests/clip.json");
             let json = json.replace("0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d", &format!("{id:032x}"));
             std::fs::write(folder.join(format!("{id}.json")), json).unwrap();
             std::fs::write(folder.join(format!("{id}.mp4")), [7]).unwrap();

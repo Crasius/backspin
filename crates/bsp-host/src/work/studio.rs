@@ -20,8 +20,8 @@ use bsp_studio::worker::Recorder;
 use bsp_studio::{Cancel, Made, Studio};
 
 use crate::keep;
+use crate::library::pictures::Pictures;
 use crate::library::{Librarian, Library, fault};
-use crate::pictures::Pictures;
 use crate::seams::MediaWork;
 use crate::work::Work;
 

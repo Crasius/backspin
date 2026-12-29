@@ -2,7 +2,7 @@
 //! time and hands on what comes of it.
 //!
 //! - **What a view shows goes straight to its window** from here, unopened and in order
-//!   ([`crate::window`]). Everything else goes to the core, which an add-on cannot run away from
+//!   ([`crate::runner::window`]). Everything else goes to the core, which an add-on cannot run away from
 //!   ([`Mail::may_say`]).
 //! - **Its questions are answered here too**, from memory: the clips, its settings, its saved
 //!   values.
@@ -14,10 +14,15 @@
 //!   not the library's; a long list comes in portions.
 //! - **What a start keeps and shows counts only while it is the living one** ([`Life`]): the core
 //!   ends a start before the next one begins, and a handler that comes back later writes nothing.
-//! - **A click stands behind what comes of it** ([`crate::clicks`]): what the add-on says in the
+//! - **A click stands behind what comes of it** ([`crate::runner::clicks`]): what the add-on says in the
 //!   turn of the click, and in the turn of each answer to an operation that began in such a turn.
 //! - **After a trap the instance is gone.** Its module would still answer, with a state that broke
 //!   in the middle; so the thread ends with it, and the next start has a new one.
+
+pub(crate) mod clicks;
+pub(crate) mod code;
+pub(crate) mod mail;
+pub(crate) mod window;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
@@ -44,16 +49,16 @@ use bsp_model::time::{WallTime, utc_offset_minutes_at};
 use bsp_store::library::input::input_path;
 use bsp_wasm::{Instance, Limits, thread_time};
 
-use crate::clicks::{Clicks, Turn};
-use crate::code::Codes;
 use crate::core::{Event, STORAGE, Stored, clock};
-use crate::http::Lines;
 use crate::keep::{self, Keep};
+use crate::library::pictures::Pictures;
 use crate::library::{Clips, Held, Library};
-use crate::mail::{Letter, Mail, Taken};
+use crate::net::http::Lines;
 use crate::permission;
-use crate::pictures::Pictures;
-use crate::window::Windows;
+use crate::runner::clicks::{Clicks, Turn};
+use crate::runner::code::Codes;
+use crate::runner::mail::{Letter, Mail, Taken};
+use crate::runner::window::Windows;
 
 /// How many bits of a revision are the add-on's own; the start stands above them.
 const OWN_BITS: u32 = 32;

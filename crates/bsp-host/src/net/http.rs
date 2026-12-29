@@ -53,12 +53,12 @@ use ring::digest;
 use ureq::http::{Request, Uri};
 use ureq::{SendBody, Timeout};
 
-use crate::code::hex;
 use crate::core::Event;
 use crate::keep::Keep;
 use crate::library::fault;
+use crate::net::places::Places;
 use crate::permission::Hosts;
-use crate::places::Places;
+use crate::runner::code::hex;
 use crate::seams::MediaWork;
 use crate::work::Work;
 

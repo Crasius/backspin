@@ -21,7 +21,7 @@ base64.workspace = true
 bsp-cloud.workspace = true
 # Steam's libraries, and a server on this PC that signs its own certificate.
 bsp-events.workspace = true
-# The names of the moments, in the user's language (src/library.rs).
+# The names of the moments, in the user's language (src/library).
 bsp-games.workspace = true
 bsp-i18n.workspace = true
 # What was recorded of the mouse and the keys in a clip.

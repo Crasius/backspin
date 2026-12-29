@@ -400,7 +400,7 @@ fn what_may_have_arrived_is_called_lost_and_a_question_is_not() {
 fn a_request_nobody_answers_ends_with_its_time_and_with_its_add_on() {
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = silent.local_addr().unwrap();
-    let root = include_str!("../../game-league/src/riotgames.pem").to_owned();
+    let root = include_str!("../../../game-league/src/riotgames.pem").to_owned();
     let pinned = HttpRequest { root: Some(root), ..get(format!("https://{address}/")) };
     for request in [get(format!("http://{address}/")), pinned] {
         let setting = Setting::new("http-late");

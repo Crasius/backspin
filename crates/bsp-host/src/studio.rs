@@ -81,8 +81,9 @@ impl MediaWork for StudioWork {
         })
     }
 
-    fn temp_file(&self, addon: &str, name: &str) -> Option<PathBuf> {
-        self.studio.get()?.as_ref().ok()?.temp(addon, name)
+    fn temp_file(&self, addon: &str, name: &str) -> Option<(PathBuf, Vec<ClipId>)> {
+        let (file, clip) = self.studio.get()?.as_ref().ok()?.temp(addon, name)?;
+        Some((file, vec![clip]))
     }
 
     fn forget(&self, addon: &str) {

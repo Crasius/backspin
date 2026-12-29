@@ -575,6 +575,7 @@
       "title": "An {to} senden?",
       "clip": "„{clip}“, {size}, verlässt diesen PC.",
       "clips": "{count, plural, one {{count} Clip, {size}, verlässt} other {{count} Clips, {size}, verlassen}} diesen PC.",
+      "knows": "Es hat deine Clips gehört oder deine Tasten gesehen und kann etwas davon senden.",
       "from_now_on": "Danach sendet {name} an {to}, ohne zu fragen.",
       "yes": "Senden"
     },

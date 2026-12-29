@@ -8,8 +8,8 @@
 //! - **One video at a time**, in the order they were asked for, whoever asks: the graphics card
 //!   has few encoder sessions, and the recorder needs one.
 //! - **What comes out.** A new clip lies in the library with its sidecar and its picture before the
-//!   add-on hears its id ([`made`]). A copy to share is a file of the add-on
-//!   ([`Studio::temp`]) until the add-on ends ([`Studio::forget`]).
+//!   add-on hears its id ([`made`]). A copy to share is a file of the add-on that still says which
+//!   clip it shows ([`Studio::temp`]), until the add-on ends ([`Studio::forget`]).
 //! - **Nothing stays behind.** A job that was cancelled or failed leaves no file; what a crashed
 //!   host left goes with the next start ([`Studio::new`]).
 //! - **What the host brings** ([`Library`]): where clips and pictures are.
@@ -27,7 +27,7 @@ pub mod worker;
 
 use std::collections::HashMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -84,6 +84,8 @@ pub struct Studio {
     folder: PathBuf,
     line: Line,
     sounds: Mutex<HashMap<sound::Key, Arc<Mutex<sound::Changed>>>>,
+    /// The copies to share, by the add-on and their names, each with its clip.
+    copies: Mutex<HashMap<(String, String), (Scratch, ClipId)>>,
     /// Names the files in the folders.
     next: AtomicU64,
 }
@@ -96,21 +98,11 @@ fn failed(text: &str, error: &dyn std::fmt::Display) -> Fault {
     fault(FaultKind::Failed, format!("{text}: {error}"))
 }
 
-/// A file that goes when this does; none, once it is kept.
+/// A file that goes when this does.
 struct Scratch(PathBuf);
-
-impl Scratch {
-    /// The file stays.
-    fn keep(mut self) {
-        self.0 = PathBuf::new();
-    }
-}
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        if self.0.as_os_str().is_empty() {
-            return;
-        }
         match std::fs::remove_file(&self.0) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
                 tracing::warn!("studio: {} stays: {error}", self.0.display());
@@ -139,6 +131,7 @@ impl Studio {
             folder,
             line: Line::new(program),
             sounds: Mutex::default(),
+            copies: Mutex::default(),
             next: AtomicU64::new(1),
         })
     }
@@ -166,11 +159,12 @@ impl Studio {
         }
     }
 
-    /// The file `name` that `addon` got as [`Media::Temp`], while it is there.
-    pub fn temp(&self, addon: &str, name: &str) -> Option<PathBuf> {
-        let is_name = Path::new(name).file_name().is_some_and(|own| own == name);
-        let path = self.folder.join(addon).join(name);
-        (is_name && path.is_file()).then_some(path)
+    /// The file `name` that `addon` got as [`Media::Temp`], and the clip it is a copy of, while it
+    /// is there.
+    pub fn temp(&self, addon: &str, name: &str) -> Option<(PathBuf, ClipId)> {
+        let copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
+        let (file, clip) = copies.get(&(addon.to_owned(), name.to_owned()))?;
+        Some((file.0.clone(), *clip))
     }
 
     /// Holds the work while a game is in front, or lets it go on. It holds for work that comes
@@ -184,6 +178,9 @@ impl Studio {
         let mut sounds = self.sounds.lock().unwrap_or_else(PoisonError::into_inner);
         sounds.retain(|(own, _, _), _| own != addon);
         drop(sounds);
+        let mut copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
+        copies.retain(|(own, _), _| own != addon);
+        drop(copies);
         match std::fs::remove_dir_all(self.folder.join(addon)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
                 tracing::warn!("studio: the files of {addon} stay: {error}");

@@ -42,6 +42,7 @@ use crate::library::{ClipsChanged, Librarian, fault};
 use crate::mail::{Letter, Mail};
 use crate::offer;
 use crate::permission::{self, Hosts};
+use crate::places::Places;
 use crate::runner::{Run, Shared, Usage};
 use crate::seams::MediaWork;
 use crate::work::{Cancel, Key, Pool, Work};
@@ -116,6 +117,7 @@ struct Own {
     choice: Choice,
     /// The permissions the user took back, for its thread.
     refused: Arc<RwLock<Vec<Permission>>>,
+    places: Arc<Places>,
     keep: Arc<Keep>,
     usage: Arc<Usage>,
     /// Its start, while it runs.
@@ -373,6 +375,7 @@ impl Core {
         let own = Own {
             games: found.package.setup.games.iter().filter_map(|game| game_id(game)).collect(),
             refused: Arc::new(RwLock::new(choice.refused.clone())),
+            places: Arc::new(Places::of(choice.destinations.clone())),
             package: Arc::new(found.package.clone()),
             found,
             choice,
@@ -974,7 +977,7 @@ impl Core {
                 let own = http::Own {
                     keep: Arc::clone(&own.keep),
                     hosts: Hosts::of(&own.package, &own.choice.refused),
-                    destinations: own.choice.destinations.clone(),
+                    places: Arc::clone(&own.places),
                 };
                 let media = Arc::clone(&self.parts.media);
                 let shared = Arc::clone(&self.parts.shared);

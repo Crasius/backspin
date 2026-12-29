@@ -27,8 +27,8 @@ use ui_base::platform::PickedFolder;
 use ui_theme::pointer;
 use ui_theme::theme::{self, style, tokens};
 use ui_theme::toasts::{ToastAction, WaysOut};
-use ui_view::places::Wanted;
 use ui_view::looks;
+use ui_view::places::Wanted;
 use ui_view::{Added, Asked, Painter};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::field;
@@ -100,7 +100,8 @@ pub fn follow(app: &mut App, ctx: &Context) {
     let now = ctx.input(|input| input.time);
     for (addon, words) in app.host.places.take_failed() {
         let name = name_of(app, &addon);
-        let said = if words.is_empty() { t!("ask.failed", name) } else { format!("{name}: {words}") };
+        let said =
+            if words.is_empty() { t!("ask.failed", name) } else { format!("{name}: {words}") };
         let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), said.clone()));
         app.toasts.error(now, said, ways);
     }
@@ -335,6 +336,7 @@ fn to_send(
     let size = ByteSize::from_bytes(bytes).to_string();
     let what = match clip {
         Some(clip) if count == 1 => t!("ask.send.clip", clip, size),
+        _ if count == 0 => t!("ask.send.knows").to_owned(),
         _ => t!("ask.send.clips", count, size),
     };
     let from_now_on = t!("ask.send.from_now_on", name, to);
@@ -377,8 +379,7 @@ fn secret(app: &mut App, ctx: &Context, (question, key, is_new): (&Asked, &str, 
         if is_new {
             field.request_focus();
         }
-        let entered =
-            field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+        let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
         dialog::text(ui, t!("ask.secret.kept"));
         dialog::foot(ui, |ui| {
             let has_text = !typed.trim().is_empty();

@@ -405,7 +405,8 @@ fn a_copy_to_share_is_a_file_of_the_addon_until_it_ends() {
     let portable = |max_bytes| MediaOp::Portable { clip: ClipId(1), max_height: 1_080, max_bytes };
     let made = run(&studio, portable(None), &Cancel::default()).unwrap();
     let Made::File(Media::Temp(name)) = made else { panic!("{made:?}") };
-    let file = studio.temp(ADDON, &name).unwrap();
+    let (file, of) = studio.temp(ADDON, &name).unwrap();
+    assert_eq!(of, ClipId(1));
     assert_eq!(fs::read_to_string(&file).unwrap(), "small");
     assert!(studio.temp("another", &name).is_none());
     assert!(studio.temp(ADDON, "../../clip 1.mp4").is_none());

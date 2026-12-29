@@ -7,6 +7,8 @@
 //!   long for the size fails.
 //! - **Without one** the copy gets [`RATE`] at the full height, less for a smaller picture.
 
+use std::sync::PoisonError;
+
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::Media;
 use bsp_ipc::protocol::export::VideoAsk;
@@ -71,7 +73,7 @@ pub(crate) fn portable(
     (max_height, max_bytes): (u32, Option<u64>),
     work: Work<'_>,
 ) -> Result<Media> {
-    let clip = studio.library.clip(clip)?;
+    let (own, clip) = (clip, studio.library.clip(clip)?);
     let made = studio.scratch(work.addon, "mp4")?;
     let job = ExportJob {
         source: clip.video_path,
@@ -102,8 +104,9 @@ pub(crate) fn portable(
         }
     })?;
     let name = made.0.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    // From here on the file is the add-on's.
-    made.keep();
+    let mut copies = studio.copies.lock().unwrap_or_else(PoisonError::into_inner);
+    copies.insert((work.addon.to_owned(), name.clone()), (made, own));
+    drop(copies);
     Ok(Media::Temp(name))
 }
 

@@ -120,6 +120,8 @@ pub(super) struct Tile<'a> {
     /// The export presets the menu's Export offers and what Re-encode's templates make
     /// (`menu::Export`).
     pub offered: (&'a [ExportPreset], Option<menu::Recordings<'a>>),
+    /// Recorded input was found beside the clip's video (`super::Input`).
+    pub has_input: bool,
     /// What add-ons put into the menu (`menu::Facts::added`).
     pub added: Option<menu::Added<'a>>,
     /// What add-ons say on the card, and the group whose only clip it is.
@@ -181,6 +183,8 @@ pub(super) enum Ask {
     /// Split into clips: the long recording cut into the clips its game's auto clip rules make.
     Split,
     OpenFolder,
+    /// "Remove input data": the mouse and the keys recorded with the clip.
+    RemoveInput,
     Favourite(bool),
     Reveal,
     CopyFile,
@@ -227,6 +231,8 @@ pub(super) struct Out {
     pub is_hovered: bool,
     /// The tile's menu is open: no overlay covers the tile meanwhile.
     pub is_menu_open: bool,
+    /// It opened this frame.
+    pub has_opened: bool,
     /// The menu opened this frame while an add-on host runs: the app asks the add-ons for
     /// their entries.
     pub wants_offers: bool,
@@ -331,7 +337,8 @@ pub(super) fn show(
             ask = Some(Ask::Blocked);
         }
         let is_open_now = menu::is_open(ui, &response);
-        let wants_offers = is_open_now && !is_menu_open && tile.copies.is_some();
+        let has_opened = is_open_now && !is_menu_open;
+        let wants_offers = has_opened && tile.copies.is_some();
         let is_menu_open = is_menu_open || is_open_now;
         let is_dragged = response.drag_started();
         if let Some(reason) = broken {
@@ -347,6 +354,7 @@ pub(super) fn show(
             // `rests_long`). One whose copy cannot be reached has nothing to play.
             is_hovered: is_pointed && broken.is_none() && !on_button && tile.mark.plays(),
             is_menu_open,
+            has_opened,
             wants_offers,
             is_dragged,
             ask: ask.or(chosen).or(keyed),
@@ -483,6 +491,7 @@ fn facts<'a>(tile: &Tile<'a>) -> menu::Facts<'a> {
         is_here: tile.mark.is_here,
         is_blocked: tile.mark.blocked.is_some(),
         is_recording: tile.entry.sidecar.kind == ClipKind::Recording,
+        has_input: tile.has_input && !tile.entry.sidecar.input_removed,
         is_selected: tile.chosen == Chosen::Selected,
         many: tile.many,
         copies: tile.copies,

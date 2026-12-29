@@ -69,6 +69,8 @@ pub struct Library {
     /// The changes the standing error toasts offer to try again.
     retries: VecDeque<Retry>,
     next_retry: u64,
+    /// Whether the clip whose menu opened has recorded input, on its way from the disk.
+    input: Option<(ClipId, Task<bool>)>,
     offset_minutes: i32,
     /// The delete of several clips under way (module doc).
     batch: Batch,
@@ -117,6 +119,7 @@ impl Library {
             write: None,
             retries: VecDeque::new(),
             next_retry: 0,
+            input: None,
             offset_minutes,
             batch: Batch::default(),
             shown_in: None,
@@ -255,6 +258,7 @@ impl Library {
     pub fn is_busy(&self) -> bool {
         self.scan.is_some()
             || !self.reads.is_empty()
+            || self.input.is_some()
             || self.write.is_some()
             || !self.queue.is_empty()
             || self.thumbs.is_busy()
@@ -429,6 +433,7 @@ impl Library {
     /// Takes what the workers read: the page as it shows, the app for a page that counts clips.
     pub fn take_news(&mut self, (background, toasts): (&Background, &mut Toasts), now: f64) {
         self.poll_reads(background);
+        self.look_for_input(background);
         let Some(scan) = self.scan.as_mut() else {
             return;
         };
@@ -448,6 +453,25 @@ impl Library {
         }
         if std::mem::take(&mut self.scan_again) {
             self.refresh(background);
+        }
+    }
+
+    /// Asks the disk whether the clip whose menu opened has recorded input, and takes the answer.
+    fn look_for_input(&mut self, background: &Background) {
+        if let Some(clip) = self.state.input.asked.take() {
+            self.input = self.model.entry(clip).map(|entry| {
+                let track = library::input::input_path(&entry.video_path);
+                (clip, background.spawn(move || track.exists()))
+            });
+        }
+        if let Some((clip, task)) = &mut self.input {
+            let has_input = match task.poll() {
+                TaskPoll::Pending => return,
+                TaskPoll::Done(own) => own,
+                TaskPoll::Lost => false,
+            };
+            self.state.input.found = has_input.then_some(*clip);
+            self.input = None;
         }
     }
 
@@ -510,6 +534,7 @@ impl Library {
             (Ok(Written::Entry(_)), Change::Title(renamed)) => {
                 Some(Action::Rename(clip, renamed.trim().to_owned()))
             }
+            (Ok(Written::Entry(_)), Change::RemoveInput) => Some(Action::InputRemoved(clip)),
         };
         if let Some(notice) = self.model.settle(epoch, result) {
             self.fail(view, now, notice);
@@ -520,6 +545,9 @@ impl Library {
         } else if let Some(Action::Delete(_)) = done {
             let (named, title) = (title.is_some(), title.unwrap_or_default());
             view.toasts.success(now, t!("deleted.one", named, title), None);
+        } else if let Some(Action::InputRemoved(_)) = done {
+            let (named, title) = (title.is_some(), title.unwrap_or_default());
+            view.toasts.success(now, t!("remove_input.done", named, title), None);
         }
         view.actions.extend(done);
     }
@@ -585,6 +613,7 @@ fn run(writes: &dyn Writes, job: &WriteJob, trigger: Trigger<'_>) -> Result<Writ
             writes.set_favourite(entry, *is_favourite).map(written).map_err(failure)
         }
         Change::Title(title) => writes.rename(entry, title).map(written).map_err(failure),
+        Change::RemoveInput => writes.remove_input(entry).map(written).map_err(failure),
         Change::Delete => match writes.delete(entry, trigger) {
             Ok(outcome) if outcome.deleted.contains(&entry.id) => Ok(Written::Deleted),
             Ok(outcome) => {

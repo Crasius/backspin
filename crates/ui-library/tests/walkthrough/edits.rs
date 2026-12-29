@@ -213,3 +213,34 @@ fn a_delete_asks_naming_the_clip_then_dims_and_removes_it() {
     settle(&mut harness);
     assert_eq!(support::ids(harness.state()), [1, 3]);
 }
+
+/// "Remove input data" stands in the menu of a clip with recorded input only, asks first, and
+/// takes the mouse and the keys while the video stays.
+#[test]
+fn the_input_recorded_with_a_clip_goes_from_its_menu_and_the_video_stays() {
+    let scratch = Scratch::new("remove-input");
+    support::write_clips(&scratch.paths(), 1..=2);
+    let mut harness = support::harness(App::new(&scratch, HeldWrites::open()), WINDOW);
+    settle(&mut harness);
+    let video = shown(harness.state(), 2).video_path;
+    let track = bsp_store::library::input::input_path(&video);
+    std::fs::write(&track, b"mouse and keys").unwrap();
+    let is_offered = |harness: &mut Harness<'_, App>, clip: u128| {
+        harness.get_by_label_contains(&format!("Round {clip},")).click_secondary();
+        settle(harness);
+        let entry = harness.query_by_role_and_label(Role::MenuItem, "Remove input data");
+        let is_there = entry.is_some();
+        harness.key_press(Key::Escape);
+        settle(harness);
+        is_there
+    };
+    assert_eq!((is_offered(&mut harness, 1), is_offered(&mut harness, 2)), (false, true));
+    choose(&mut harness, 2, "Remove input data");
+    assert!(track.exists(), "it asks first");
+    harness.get_by_role_and_label(Role::Button, "Remove data").click();
+    settle(&mut harness);
+    assert_eq!((track.exists(), video.exists()), (false, true));
+    assert!(shown(harness.state(), 2).sidecar.input_removed);
+    assert!(harness.state_mut().take_edits().contains(&Action::InputRemoved(id(2))));
+    assert!(!is_offered(&mut harness, 2), "and it is gone from the menu");
+}

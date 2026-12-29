@@ -19,7 +19,7 @@ use bsp_store::library::ClipEntry;
 use egui::{Context, Pos2, Rect};
 
 use crate::ui::added::menu::Target;
-use crate::ui::dialog::{Asking, Confirming};
+use crate::ui::dialog::{Asking, Confirming, Removing};
 use crate::ui::grid::{clip_at, reading_order};
 use crate::ui::layout::Layout;
 use crate::ui::menu::{Export, Many, Recordings, in_menu, takes};
@@ -38,6 +38,9 @@ pub(in crate::ui) fn respond(
     page.state.grid.has_menu |= out.is_menu_open;
     if out.is_dragged {
         drag(ctx, page, clip);
+    }
+    if out.has_opened {
+        page.state.input.asked = Some(clip);
     }
     if out.wants_offers {
         // The clicked clip first, wherever it stands in the selection (`AskOffers`).
@@ -178,6 +181,7 @@ pub(in crate::ui) fn answer(
             let clips = chosen_with(page, clip);
             crate::ui::select::favourite(page, &clips, is_favourite);
         }
+        Ask::RemoveInput => page.state.removing = Some(Removing::new(clip)),
         Ask::Delete => {
             let clips = chosen_with(page, clip);
             page.state.confirming = Some(Confirming::new(clips));

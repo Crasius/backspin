@@ -572,6 +572,7 @@ fn draw(
                 many: card::answer::many_of(page, entry.id, many),
                 joined: card::answer::joined(page, entry.id, &selected),
                 offered: (view.exports, view.recordings),
+                has_input: page.state.input.found == Some(entry.id),
                 added: page.places.map(|places| menu::Added { places, model: page.model }),
                 face: page.state.added.cards.face(entry, over.as_deref()),
                 single: single.as_ref(),

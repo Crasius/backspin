@@ -65,6 +65,10 @@ pub fn recorder() -> Recorder {
 pub struct NoWrites;
 
 impl Writes for NoWrites {
+    fn remove_input(&self, _entry: &ClipEntry) -> io::Result<ClipEntry> {
+        Err(refused())
+    }
+
     fn set_favourite(&self, _entry: &ClipEntry, _is_favourite: bool) -> io::Result<ClipEntry> {
         Err(refused())
     }

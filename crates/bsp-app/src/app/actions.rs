@@ -194,7 +194,9 @@ pub fn run_library_actions(
             Action::Recode { clips, template } => super::recodes::ask(app, ctx, &clips, template),
             // The next open compares the editor's clip with the library's and reloads it; a
             // clip whose video is not here loads nothing ahead.
-            Action::Favourite(clip, _) | Action::Rename(clip, _) => app.host.clips_changed(&[clip]),
+            Action::Favourite(clip, _) | Action::Rename(clip, _) | Action::InputRemoved(clip) => {
+                app.host.clips_changed(&[clip]);
+            }
             Action::Prefetch(_) => {}
         }
     }

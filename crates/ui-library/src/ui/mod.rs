@@ -173,6 +173,7 @@ pub enum Action {
     /// The page wrote these to disk; the app updates what else shows the clip.
     Favourite(ClipId, bool),
     Rename(ClipId, String),
+    InputRemoved(ClipId),
     Delete(ClipId),
     /// A clip's menu or its delete dialog opened: ask the add-ons what they offer for these
     /// clips ([`Copies::offers`]), the clip itself first and, for the menu of a selected clip,
@@ -307,6 +308,14 @@ impl<'a> View<'a> {
     }
 }
 
+/// Which clip's menu asks whether there is recorded input beside its video, and which was found to
+/// have some (`menu`, Remove input data).
+#[derive(Default)]
+pub(crate) struct Input {
+    pub asked: Option<ClipId>,
+    pub found: Option<ClipId>,
+}
+
 /// What the view keeps between frames.
 #[derive(Default)]
 pub(crate) struct ViewState {
@@ -317,6 +326,9 @@ pub(crate) struct ViewState {
     pub details: details::Details,
     pub filters: filters::State,
     pub confirming: Option<dialog::Confirming>,
+    /// "Remove input data" waits on the user's answer.
+    pub removing: Option<dialog::Removing>,
+    pub input: Input,
     /// An add-on's entry waiting on the answer to its question.
     pub asking: Option<dialog::Asking>,
     /// The clip the user opened last: its tile carries the accent ring (with the viewer as the full

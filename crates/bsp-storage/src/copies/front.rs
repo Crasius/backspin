@@ -228,7 +228,7 @@ impl<M: Send + 'static> Front<M> {
             let teller = Arc::downgrade(&front);
             let lost: stream::Lost = Arc::new(move |why| {
                 tracing::info!("Stream {number} ended: {}", why.source());
-                let state = StreamState::Lost { sentence: why.get().to_owned() };
+                let state = StreamState::Lost { sentence: why.said() };
                 if let Some(front) = teller.upgrade() {
                     front.send(client, &FromStorage::StreamState { stream: number, state });
                 }

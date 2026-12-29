@@ -43,6 +43,7 @@ use serde_json::{Map, Value};
 use crate::collections::{Definitions, NotSaved, ORGANISE};
 use crate::library::fault;
 use crate::net::sign_in::{MayDial, SignIns, Token};
+use crate::world::World;
 
 type Values = Map<String, Value>;
 
@@ -105,7 +106,11 @@ fn held<T>(own: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Keep {
-    pub(crate) fn open(paths: &AppPaths, package: &Package, secrets: KeyStore) -> Self {
+    pub(crate) fn open(
+        (paths, world): (&AppPaths, &World),
+        package: &Package,
+        secrets: KeyStore,
+    ) -> Self {
         let file = paths.addon_settings_file(&package.id);
         let loaded = json_file::load_json(&file);
         if let Some(note) = &loaded.note {
@@ -116,7 +121,7 @@ impl Keep {
         let data = paths.addon_data_dir(&package.id);
         Self {
             file,
-            sign_ins: SignIns::new(&data, secrets.clone()),
+            sign_ins: SignIns::new(&data, secrets.clone(), world.clone()),
             knows_user: AtomicBool::new(data.join(KNOWS_USER).exists()),
             data,
             collections: (package.id == ORGANISE).then(|| Definitions::new(paths)),
@@ -240,9 +245,16 @@ impl Keep {
             known.clear();
         }
         *known.entry(name.to_owned()).or_insert_with(|| {
-            let read = self.secrets.load_secret(&file_name(name));
-            matches!(read, Ok(Some(_)))
+            let is_set = self.sign_ins.is_set(name).unwrap_or_else(|| {
+                self.secrets.load_secret(&file_name(name)).map(|own| own.is_some())
+            });
+            matches!(is_set, Ok(true))
         })
+    }
+
+    /// Where the programs before the storages kept their secrets (`crate::takeover`).
+    pub(crate) fn secrets_before(&self) -> KeyStore {
+        self.secrets.before()
     }
 
     /// The secret `name`; none for a sign-in, whose token goes to its service alone.
@@ -375,7 +387,7 @@ mod tests {
         let settings = vec![setting("on", SettingKind::Switch), setting("webhook", secret)];
         let setup = Setup { settings, ..Setup::default() };
         let package = Package { id: "discord".into(), setup, ..Package::default() };
-        Keep::open(&scratch.paths, &package, KeyStore::in_memory())
+        Keep::open((&scratch.paths, &World::default()), &package, KeyStore::in_memory())
     }
 
     fn read(blob: Option<Blob>) -> Value {

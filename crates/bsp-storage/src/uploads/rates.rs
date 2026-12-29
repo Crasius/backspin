@@ -1,10 +1,12 @@
 //! The upload rate of each clip in flight ([`Rates`]), measured over the last rounds, so the rates
-//! of the cards add up to the line's; and a rate in the user's words ([`rate`], [`mbit`]).
+//! of the cards add up to the line's; and a rate in the user's words ([`rate`]).
 
 use std::collections::HashMap;
 
+use bsp_i18n::{Kept, Value, kept};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, Timestamp};
+use bsp_model::units::Bitrate;
 
 /// The rate's newest sample weighs this much against the ones before (our own: steady over a
 /// few one-second rounds, quick enough to follow a changed line).
@@ -70,6 +72,17 @@ fn whole(rate: f64) -> Option<u64> {
     fits.then_some(rounded as u64)
 }
 
+/// "2.3 Mbit/s", "850 kbit/s": a line's rate as it is sold, one decimal so it changes seldom.
+pub fn rate(rate: Bitrate) -> Kept {
+    let bps = rate.as_bps();
+    if bps >= 1_000_000 {
+        let tenths = (bps + 50_000) / 100_000;
+        kept!("rate.mbit", rate = Value::decimal(f64::from(tenths) / 10.0, 1))
+    } else {
+        kept!("rate.kbit", rate = (bps + 500) / 1000)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,5 +116,12 @@ mod tests {
         rates.keep(&[b]);
         assert_eq!(rates.sample(a, at(2_000), 180_000_000), None, "a clip that left starts anew");
         assert_eq!(rates.sample(b, at(2_000), 70_000_500), Some(35_000_000));
+    }
+
+    #[test]
+    fn rates_read_as_a_line_is_sold() {
+        assert_eq!(rate(Bitrate::from_bps(2_340_000)).said(), "2.3 Mbit/s");
+        assert_eq!(rate(Bitrate::from_bps(999_400)).said(), "999 kbit/s");
+        assert_eq!(rate(Bitrate::from_mbps(12)).said(), "12.0 Mbit/s");
     }
 }

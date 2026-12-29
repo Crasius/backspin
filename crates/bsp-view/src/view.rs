@@ -200,6 +200,11 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             return;
         }
+        if node.action(On::Arrive).is_some()
+            && let Some(is_new) = self.stage.came(on, id)
+        {
+            self.act(node, On::Arrive, Value::Bool(is_new));
+        }
         table::line_up(self, on, node, id);
         S::inside(self, on, node, id, rect, |view, on| {
             let stands = nature(node).stands;
@@ -230,7 +235,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             let touch = self.stage.touch(on, reach);
             if touch.is_double_clicked && node.action(On::Open).is_some() {
                 self.act(node, On::Open, Value::None);
-            } else if touch.is_clicked && takes_click(node) && self.clicked(node) {
+            } else if touch.is_clicked && takes_click(node) && self.clicked(on, node) {
                 self.stage.opens_under(id, rect);
             }
             Owner { id, is_hovered: touch.is_hovered }
@@ -289,7 +294,10 @@ impl<'d, S: Stage<'d>> View<'d, S> {
 
     /// Does what a click on a node does; whether the add-on hears of it, so that something may open
     /// under it ([`Stage::opens_under`]).
-    pub fn clicked(&mut self, node: &Node) -> bool {
+    pub fn clicked(&mut self, on: &S::Floor, node: &Node) -> bool {
+        if !node.look.keeps.is_empty() {
+            self.stage.keep_typed(on, &node.look.keeps);
+        }
         if let Some(shows) = &node.look.shows {
             self.stage.show(shows);
         }

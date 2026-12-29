@@ -15,7 +15,6 @@ pub(super) mod stream;
 
 use std::sync::{Arc, OnceLock};
 
-use bsp_cloud::settings::CloudPlayback;
 use bsp_cloud::source::Cache;
 use bsp_cloud::wait::Timing;
 use bsp_i18n::Kept;
@@ -50,13 +49,15 @@ impl Site {
         Self { paths, clock, timing, place, facts, files, cache: OnceLock::new() }
     }
 
-    /// The block cache, under the default budget (our own); the first call reads its folder.
+    /// The block cache, under the place's budget; the first call reads its folder.
     pub(crate) fn cache(&self) -> &Arc<Cache> {
-        self.cache.get_or_init(|| {
+        let budget = self.place.playback().cache_budget;
+        let cache = self.cache.get_or_init(|| {
             let (dir, clock) = (self.files.cache_dir(), Arc::clone(&self.clock));
-            let budget = CloudPlayback::default().cache_budget;
             Cache::open_lingering(dir, budget, clock, self.timing.clone())
-        })
+        });
+        cache.set_budget(budget);
+        cache
     }
 
     /// The clip `clip` as its sidecar says now (module doc), or why not in the user's words.

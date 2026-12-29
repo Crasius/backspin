@@ -10,12 +10,13 @@ use ui_widgets::elide;
 use ui_widgets::layout::panel;
 
 use crate::controls;
+use crate::nodes::card;
 use crate::painter::Drawer;
 use crate::stage::{area, eid};
 
-/// The card's edge.
-const EDGE: f32 = 1.0;
-/// The most of a row its control takes, so that the name keeps its place.
+/// The card's edge: its line and the point inside it (`panel::card`).
+const EDGE: f32 = 2.0;
+/// The part of a row its controls may always take. They take more where a short name leaves it.
 const CONTROL_SHARE: f32 = 0.62;
 
 fn words(node: &Node) -> (&str, Option<&str>) {
@@ -25,6 +26,12 @@ fn words(node: &Node) -> (&str, Option<&str>) {
     (label, Some(hint.as_str()).filter(|hint| !hint.is_empty()))
 }
 
+/// The most a control of `node`'s row takes in a row with `inner` between its pads.
+fn most(ui: &Ui, node: &Node, inner: f32) -> f32 {
+    let name = elide::width(ui, words(node).0, tokens::TypeRole::Label.font()).ceil();
+    (inner * CONTROL_SHARE).max(inner - name - tokens::SPACE_M)
+}
+
 /// The room the controls of a row take in a row `width` wide.
 fn control_size<'d>(
     d: &mut Drawer<'d, '_>,
@@ -32,7 +39,7 @@ fn control_size<'d>(
     (node, id): (&'d Node, Id),
     width: f32,
 ) -> Vec2 {
-    let most = (width - 2.0 * panel::ROW_PAD_X) * CONTROL_SHARE;
+    let most = most(ui, node, width - 2.0 * panel::ROW_PAD_X);
     let mut size = Vec2::ZERO;
     for (child, id) in children(node, id) {
         let own = d.wide(ui, child, id).min(most);
@@ -43,8 +50,14 @@ fn control_size<'d>(
 }
 
 fn row_height<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, (node, id): (&'d Node, Id), width: f32) -> f32 {
-    let controls = control_size(d, ui, (node, id), width);
-    panel::setting_height(ui, width, words(node), controls)
+    match node.kind {
+        Kind::Setting { .. } if node.look.is_one_line => tokens::SETTINGS_ROW,
+        Kind::Setting { .. } => {
+            let controls = control_size(d, ui, (node, id), width);
+            panel::setting_height(ui, width, words(node), controls)
+        }
+        _ => card::high(ui, node, width),
+    }
 }
 
 pub(crate) fn wide<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) -> f32 {
@@ -65,34 +78,46 @@ pub(crate) fn high<'d>(
     rows.iter().map(|row| row_height(d, ui, *row, inner)).sum::<f32>() + 2.0 * EDGE
 }
 
-/// The card of `rows` in `rect`.
+/// The card of `rows` in `rect`: settings, and what stands between them ([`card`]).
 pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, rows: &[(&'d Node, Id)], rect: Rect) {
     let Some((_, first)) = rows.first() else { return };
     let builder = UiBuilder::new().scope_id(eid(first.with("settings card"))).max_rect(rect);
     let mut ui = ui.new_child(builder);
     panel::card(&mut ui, None, |ui, card| {
         for (node, id) in rows {
-            let height = row_height(d, ui, (node, *id), ui.available_width());
+            if !matches!(node.kind, Kind::Setting { .. }) {
+                card::draw(d, ui, card, node, *id);
+                continue;
+            }
+            let width = ui.available_width();
+            let height = row_height(d, ui, (node, *id), width);
+            let most = most(ui, node, width - 2.0 * panel::ROW_PAD_X);
             let was = d.stage.setting.replace(words(node).0);
-            card.setting_of(ui, (height, false), words(node), |ui| {
+            let controls = |ui: &mut Ui| {
                 if node.look.disabled_because.is_some() {
                     ui.disable();
                 }
                 for (child, id) in children(node, *id).rev() {
-                    control(d, ui, child, id);
+                    control(d, ui, (child, id), most);
                 }
-            });
+            };
+            if node.look.is_one_line {
+                card.setting(ui, words(node), controls);
+            } else {
+                card.setting_of(ui, (height, false), words(node), controls);
+            }
             d.stage.setting = was;
         }
     });
 }
 
-/// A row's control at the cursor, from the right end leftwards; several in a row keep their order.
-fn control<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id) {
+/// A row's control at the cursor, from the right end leftwards and `most` wide; several in a row
+/// keep their order.
+fn control<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, (node, id): (&'d Node, Id), most: f32) {
     let is_line = matches!(node.kind, Kind::Row) && node.look.width.is_none();
     if is_line && !takes_click(node) {
         for (child, id) in children(node, id).rev() {
-            control(d, ui, child, id);
+            control(d, ui, (child, id), most);
         }
         return;
     }
@@ -105,7 +130,7 @@ fn control<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id) {
         });
         return;
     }
-    let width = d.wide(ui, node, id).min(ui.available_width() * CONTROL_SHARE);
+    let width = d.wide(ui, node, id).min(most).min(ui.available_width());
     let height = d.high(ui, node, id, width);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     d.draw(ui, node, id, area(rect));

@@ -2,7 +2,7 @@
 
 use backspin_contract::view::{Kind, Look, Node};
 
-use super::{Here, Nature, Widget};
+use super::{Here, InCard, Nature, Widget};
 use crate::geometry::Pos;
 use crate::id::Id;
 use crate::plain::Parts;
@@ -13,7 +13,7 @@ pub(crate) struct Divider;
 
 impl Widget for Divider {
     fn nature(&self, _: &Node) -> Nature {
-        Nature::BLOCK
+        Nature { in_card: InCard::Between, ..Nature::BLOCK }
     }
 
     fn wide<'d, S: Stage<'d>>(

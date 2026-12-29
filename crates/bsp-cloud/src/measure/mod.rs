@@ -15,13 +15,15 @@
 //! # The run
 //! `run` holds the test itself ([`measure_line`]) against the target contract, with the counters,
 //! the clock and the wait handed in, so the tests run it on a target in memory. Every number in it
-//! is our own.
+//! is our own. It says which step it is in through the probe's [`Steps`] (`steps`), so a page can
+//! show the step, its time left and the upload's rate while the test runs.
 //!
 //! # What it cannot see
 //! The line beyond the target: a bucket that takes less than the line gives is rated as the
 //! line.
 
 mod run;
+mod steps;
 
 use crate::settings::{LineMeasurement, NetworkLimits};
 use std::fmt;
@@ -35,6 +37,7 @@ use crate::target::TargetError;
 pub use run::{
     Counters, OBJECT, PART, Probe, UPLOAD_FOR, UPLOAD_MAX, clear_leftovers, measure_line,
 };
+pub use steps::{At, Step, Steps};
 
 /// Why a measurement gave no result.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

@@ -1,7 +1,7 @@
 //! The desk's part for public links (`super`, The files of public links): the threads that make
 //! their files, delete those no link plays any more and say which clips they are of.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use backspin_contract::answer;
 use backspin_contract::op::FaultKind;
@@ -42,7 +42,7 @@ impl PlaceDesk {
             let steps = Arc::new(Steps::new(told));
             let hears = Arc::clone(&steps);
             let told: Told = Arc::new(move |done, total| hears.on(done, total));
-            let send = |clip| sends::send(&post, clip, &stop);
+            let send = |clip, hears| sends::send(&post, (clip, hears), &stop);
             let hands = Hands { site: &site, send: &send, stop: &stop, told: &told };
             let maker = Maker {
                 way: &way,
@@ -61,9 +61,13 @@ impl PlaceDesk {
             let made = made.map(|published| answer::PUBLISHED.write(&published));
             give(&reply, made.map_err(|why| fault(FaultKind::Failed, why.said())));
         };
-        let spawned = std::thread::Builder::new().name("storage-link".to_owned()).spawn(work);
-        if let Err(error) = spawned {
-            give(&answer, Err(fault(FaultKind::Failed, error.to_string())));
+        match std::thread::Builder::new().name("storage-link".to_owned()).spawn(work) {
+            Ok(thread) => {
+                let mut threads = self.links.threads.lock().unwrap_or_else(PoisonError::into_inner);
+                threads.retain(|own| !own.is_finished());
+                threads.push(thread);
+            }
+            Err(error) => give(&answer, Err(fault(FaultKind::Failed, error.to_string()))),
         }
     }
 

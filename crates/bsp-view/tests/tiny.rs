@@ -10,7 +10,7 @@ use backspin_contract::Blob;
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
 use backspin_contract::view::{
-    BoardPart, Icon, Kind, MenuEntry, Node, On, Phrase, PickRow, Picture, Reaction, Shows,
+    BoardPart, Figure, Icon, Kind, MenuEntry, Node, On, Phrase, PickRow, Picture, Reaction, Shows,
     TextStyle, Value, Weight,
 };
 use bsp_view::{
@@ -89,7 +89,7 @@ impl<'d> Stage<'d> for Tiny {
             let says = if view.shown(on, id, is_on) { "on" } else { "off" };
             view.stage.write(says, line);
         } else if is_pressed {
-            view.clicked(node);
+            view.clicked(on, node);
         }
         view.stage.write(&own_words(node), line);
         view.column(on, node, id, rect.with_top(line.max.y));
@@ -174,6 +174,10 @@ impl<'d> Stage<'d> for Tiny {
         slide.width
     }
 
+    fn came(&mut self, _: &Rect, _: Id) -> Option<bool> {
+        None
+    }
+
     fn says(&mut self, _: &mut Rect, _: Rect, _: Role, _: &str) {}
 
     fn recall<T: Any + Clone + Send + Sync>(&self, _: &Rect, id: Id) -> Option<T> {
@@ -191,6 +195,8 @@ impl<'d> Stage<'d> for Tiny {
     fn send(&mut self, action: u32, value: Value) {
         self.sent.push((action, value));
     }
+
+    fn keep_typed(&mut self, _: &Rect, _: &[String]) {}
 
     fn opens_under(&mut self, _: Id, _: Rect) {}
 
@@ -245,11 +251,20 @@ fn after(own: &Kind) -> Option<Kind> {
         Kind::Grid { .. } => Kind::Table,
         Kind::Table => Kind::Stack,
         Kind::Stack => Kind::Split { share: 0.4 },
-        Kind::Split { .. } => Kind::Scroll,
+        Kind::Split { .. } => Kind::Columns { least: 200.0 },
+        Kind::Columns { .. } => Kind::Scroll,
         Kind::Scroll => Kind::Card,
         Kind::Card => Kind::Section { title: "section".into() },
         Kind::Section { .. } => Kind::Setting { label: "setting".into() },
-        Kind::Setting { .. } => Kind::Spacer,
+        Kind::Setting { .. } => Kind::Message { text: "message".into() },
+        Kind::Message { .. } => {
+            Kind::Figures(vec![Figure { value: Some("9".into()), label: "waiting".into() }])
+        }
+        Kind::Figures(_) => {
+            Kind::Meter { text: "meter".into(), detail: "3 of 12".into(), part: 0.25 }
+        }
+        Kind::Meter { .. } => Kind::Level(0.9),
+        Kind::Level(_) => Kind::Spacer,
         Kind::Spacer => Kind::Divider,
         Kind::Divider => Kind::Text { text: "a text".into(), style: TextStyle::Small },
         Kind::Text { .. } => Kind::ShownCount,
@@ -258,7 +273,8 @@ fn after(own: &Kind) -> Option<Kind> {
         Kind::Picture(_) => Kind::Chip { text: "chip".into(), icon: None },
         Kind::Chip { .. } => Kind::Stat { value: "24".into(), label: "kills".into() },
         Kind::Stat { .. } => Kind::Progress(Some(0.5)),
-        Kind::Progress(_) => Kind::Skeleton,
+        Kind::Progress(_) => Kind::Flash { text: "saved".into(), times: 1 },
+        Kind::Flash { .. } => Kind::Skeleton,
         Kind::Skeleton => {
             Kind::Empty { icon: icon(), title: "empty".into(), text: "nothing here".into() }
         }
@@ -282,7 +298,10 @@ fn after(own: &Kind) -> Option<Kind> {
             takes_focus: false,
             icon: None,
         },
-        Kind::Field { .. } => Kind::Opener { label: "opener".into(), key: String::new() },
+        Kind::Field { .. } => {
+            Kind::Secret { name: "key".into(), placeholder: String::new(), is_shown: false }
+        }
+        Kind::Secret { .. } => Kind::Opener { label: "opener".into(), key: String::new() },
         Kind::Opener { .. } => Kind::Tokens {
             tokens: vec!["token".into()],
             placeholder: String::new(),
@@ -290,7 +309,9 @@ fn after(own: &Kind) -> Option<Kind> {
         },
         Kind::Tokens { .. } => Kind::Finder { text: "finder".into(), placeholder: String::new() },
         Kind::Finder { .. } => Kind::Number { value, min, max, step, unit },
-        Kind::Number { .. } => Kind::Slider { value, min, max, step, unit },
+        Kind::Number { .. } => Kind::Rate { value, min, max },
+        Kind::Rate { .. } => Kind::Hour(90),
+        Kind::Hour(_) => Kind::Slider { value, min, max, step, unit },
         Kind::Slider { .. } => Kind::Select { choices: choices(), chosen: None },
         Kind::Select { .. } => Kind::Segments { choices: choices(), chosen: Some(1) },
         Kind::Segments { .. } => Kind::Tabs { choices: choices(), chosen: 0 },
@@ -356,6 +377,7 @@ const fn holds(kind: &Kind) -> bool {
             | Kind::Table
             | Kind::Stack
             | Kind::Split { .. }
+            | Kind::Columns { .. }
             | Kind::Scroll
             | Kind::Card
             | Kind::Section { .. }

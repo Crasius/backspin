@@ -18,7 +18,7 @@ use bsp_i18n::t;
 use super::asks::Asker;
 use super::interfaces::Caller;
 use super::times::Due;
-use super::{Core, Event, Then, clock};
+use super::{Core, Event, Then};
 use crate::keep::By;
 use crate::library::fault;
 use crate::net::{http, offer, sign_in};
@@ -153,7 +153,7 @@ impl Core {
         match op {
             Op::Sleep(span) => {
                 let after = Duration::from_millis(u64::try_from(span.millis()).unwrap_or(0));
-                match self.times.add(clock(), after, Then::Wake(key.clone())) {
+                match self.times.add(self.now(), after, Then::Wake(key.clone())) {
                     Some(due) => self.doing(&key, Doing::Sleep(due)),
                     None => {
                         self.answer(&key, Err(fault(FaultKind::Failed, "Nobody waits so long")));
@@ -227,6 +227,24 @@ impl Core {
                     cancel.set();
                 }
                 self.work(key, move |work| sign_in::sign_in(service, &own, work));
+            }
+            Op::LeadOn { secret, page } => {
+                let own = own.for_requests(is_waited_for);
+                self.work(key, move |_| {
+                    if let Some(page) = &page {
+                        own.may_dial(page)?;
+                    }
+                    own.keep.sign_ins().lead_on(&secret, page);
+                    Ok(Blob::default())
+                });
+            }
+            Op::OpenAgain { secret } => {
+                let page = own.keep.sign_ins().open_again(&secret);
+                self.work(key, move |work| {
+                    // It ended meanwhile, which its own answer says.
+                    let Some(page) = page else { return Ok(Blob::default()) };
+                    work.ask_app(Op::Open(Target::Url(page))).map(|()| Blob::default())
+                });
             }
             Op::SignOut { secret } => {
                 let own = own.for_requests(is_waited_for);

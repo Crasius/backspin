@@ -38,6 +38,10 @@ pub const EMPTY_ICON: f32 = 26.0;
 /// How far a section's title stands in from the edge of the card below it.
 pub const TITLE_INSET: f32 = 4.0;
 
+/// Between the two halves of a page, and between them where they stand below each other.
+pub const HALVES: f32 = 24.0;
+pub const HALVES_BELOW: f32 = 20.0;
+
 /// The width below which words are not cut further.
 pub const LEAST_WORDS: f32 = 64.0;
 /// The narrowest a block with parts of its own gets beside others, and a cell of a grid.
@@ -93,6 +97,12 @@ pub const fn words<'a>(text: &'a str, style: TextStyle, look: &Look) -> Words<'a
 pub fn words_at(rect: Rect, size: Size, is_centred: bool) -> Pos {
     let x = if is_centred { rect.center().x - size.x / 2.0 } else { rect.min.x };
     Pos::new(x, rect.min.y + ((rect.height() - size.y) / 2.0).max(0.0).floor())
+}
+
+/// What a node without words of its own is called: its name, or what the pointer reads there.
+pub fn said(node: &Node) -> &str {
+    let Look { name, hint, .. } = &node.look;
+    if name.is_empty() { hint } else { name }
 }
 
 /// What a screen reader calls a node that can be clicked: its hint, else all its words.

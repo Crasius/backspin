@@ -5,12 +5,13 @@ use std::rc::Rc;
 use backspin_contract::clip::{ClipId, Moment};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::view::{
-    BoardPart, Choice, Icon, Kind, On, Phrase, PickRow, Picture, Sizing, TextStyle, Weight,
+    BoardPart, Choice, Figure, Icon, Kind, On, Phrase, PickRow, Picture, Sizing, TextStyle, Weight,
 };
 
 use super::{Children, Entry, IntoView, Picked, Placed, View};
 use crate::action::Handler;
 use crate::run;
+use crate::settings::Secret;
 use crate::state::Bind;
 
 fn parent(kind: Kind, children: impl Children) -> View {
@@ -55,6 +56,12 @@ pub fn split(share: f32, first: impl IntoView, second: impl IntoView) -> View {
     parent(Kind::Split { share }, [first.into_view(), second.into_view()])
 }
 
+/// Two halves of a page of settings, side by side; below each other where one of them would get
+/// less than `least`. The first keeps to its half while there is no second.
+pub fn columns(least: f32, first: impl IntoView, second: impl IntoView) -> View {
+    parent(Kind::Columns { least }, [first.into_view(), second.into_view()])
+}
+
 /// Scrolls when it is higher than its space.
 pub fn scroll(children: impl Children) -> View {
     parent(Kind::Scroll, children).grow()
@@ -74,6 +81,41 @@ pub fn section(title: impl Into<String>, children: impl Children) -> View {
 /// more below the name.
 pub fn setting(label: impl Into<String>, control: impl IntoView) -> View {
     parent(Kind::Setting { label: label.into() }, control)
+}
+
+/// In a card of settings, a line about the rows above it with the sign of its tone:
+/// `message(t!("test.failed")).tone(Tone::Bad)`. [`View::fix`] puts a button at its end.
+pub fn message(text: impl Into<String>) -> View {
+    View::of(Kind::Message { text: text.into() })
+}
+
+/// In a card of settings, big numbers over what they count, in even columns:
+/// `figures([figure(3, "Waiting"), figure(None, "Uploaded")])`.
+pub fn figures(own: impl IntoIterator<Item = Figure>) -> View {
+    View::of(Kind::Figures(own.into_iter().collect()))
+}
+
+/// A number of [`figures`]; `None` while it is not known.
+pub fn figure(value: impl Into<Option<u32>>, label: impl Into<String>) -> Figure {
+    let value = value.into().map(|own| crate::words::integer(own.into()));
+    Figure { value, label: label.into() }
+}
+
+/// In a card of settings, how far something is, 0 to 1, below words that say it. `.detail(..)`
+/// puts quieter ones at the end.
+pub fn meter(part: f32, text: impl Into<String>) -> View {
+    View::of(Kind::Meter { text: text.into(), detail: String::new(), part })
+}
+
+/// In a card of settings, how much of something is used, 0 to 1. `.hint(..)` says it in words.
+pub fn level(part: f32) -> View {
+    View::of(Kind::Level(part))
+}
+
+/// A word that shows for a moment with a check mark, whenever `times` has risen: `Saved`. Leave
+/// `text` empty to take it away at once.
+pub fn flash(text: impl Into<String>, times: u32) -> View {
+    View::of(Kind::Flash { text: text.into(), times })
 }
 
 /// Pushes its neighbours apart.
@@ -108,6 +150,11 @@ pub fn label(text: impl Into<String>) -> View {
 /// The head of a card.
 pub fn heading(text: impl Into<String>) -> View {
     styled(text, TextStyle::Heading)
+}
+
+/// The head of a sheet.
+pub fn lead(text: impl Into<String>) -> View {
+    styled(text, TextStyle::Lead)
 }
 
 /// The head of a page.
@@ -233,6 +280,29 @@ pub fn text_field(text: impl Into<String>) -> View<String> {
         takes_focus: false,
         icon: None,
     })
+}
+
+/// Where the user types a secret on a page of your own. What is typed never comes to the add-on:
+/// `on_change` hears whether something stands there, and a button with [`View::keeps`] keeps it.
+///
+/// ```ignore
+/// setting(t!("key"), secret_field(&prefs.key).on_change(Self::typed_key)),
+/// button(t!("save")).keeps([&prefs.key]).on_click(Self::save),
+/// ```
+pub fn secret_field(secret: &Secret) -> View<bool> {
+    let (name, placeholder) = (secret.name(), String::new());
+    View::of(Kind::Secret { name, placeholder, is_shown: false })
+}
+
+/// A rate in bits a second that follows a value; the user picks the unit beside it.
+pub fn rate(value: &impl Bind<f64>, range: std::ops::RangeInclusive<f64>) -> View<f64> {
+    let ((min, max), value_now) = (range.into_inner(), value.bound());
+    View::of(Kind::Rate { value: value_now, min, max }).follows(value)
+}
+
+/// A time of the day by whole hours, in minutes from midnight; `on_change` gets the new one.
+pub fn hour(minute: u16) -> View<f64> {
+    View::of(Kind::Hour(minute))
 }
 
 /// A number with its two arrows that follows a value.

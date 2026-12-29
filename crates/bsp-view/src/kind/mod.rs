@@ -3,8 +3,7 @@
 //! **A new kind.** Write a module with a type that has [`Widget`], which gives no answer by itself,
 //! and lead to it from [`widget!`], the one `match` over all kinds. Until then nothing here
 //! compiles. How the words of a kind are found and what of it counts towards a view's limits stands
-//! in the contract (`Node::words`, `limits`), whose matches name every kind too: the host needs
-//! them without this crate.
+//! in the contract (`Node::words`, `limits`): the host needs them without this crate.
 //!
 //! What only a painter knows, how large the app's own button is and how it is drawn, is a kind of
 //! [`own`]: its size and its drawing come from [`Stage::own_wide`], [`Stage::own_high`] and
@@ -13,6 +12,7 @@
 pub(crate) mod board;
 pub(crate) mod chip;
 pub(crate) mod column;
+pub(crate) mod columns;
 pub(crate) mod divider;
 pub(crate) mod drawing;
 pub(crate) mod empty;
@@ -57,6 +57,7 @@ pub(crate) struct Nature {
     pub is_exact: bool,
     pub gives: Gives,
     pub stands: Stands,
+    pub in_card: InCard,
 }
 
 /// Whether it scrolls in a room that is lower than it.
@@ -65,6 +66,16 @@ pub(crate) enum Gives {
     Way,
     /// Where one of its parts does.
     WithParts,
+}
+
+/// Whether it can stand in a card of a settings page ([`column`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum InCard {
+    /// It is a row of one wherever it stands.
+    Row,
+    /// Between the rows of one, and alone elsewhere.
+    Between,
+    Never,
 }
 
 /// What lies under it, and who answers the hand on it.
@@ -145,6 +156,7 @@ macro_rules! widget {
             board::Board,
             chip::Chip,
             column::{Card, Column},
+            columns::Columns,
             divider::Divider,
             drawing::Drawing,
             empty::Empty,
@@ -160,7 +172,7 @@ macro_rules! widget {
             row::Row,
             scroll::Scroll,
             section::Section,
-            setting::Setting,
+            setting::{Message, Reading, Setting},
             skeleton::Skeleton,
             split::Split,
             stack::Stack,
@@ -187,10 +199,13 @@ macro_rules! widget {
             Kind::Table => run!(Table),
             Kind::Stack => run!(Stack),
             Kind::Split { share } => run!(Split { share: *share }),
+            Kind::Columns { least } => run!(Columns { least: *least }),
             Kind::Scroll => run!(Scroll),
             Kind::Card => run!(Card),
             Kind::Section { title } => run!(Section { title }),
             Kind::Setting { label } => run!(Setting { label }),
+            Kind::Message { .. } => run!(Message),
+            Kind::Figures(_) | Kind::Meter { .. } | Kind::Level(_) => run!(Reading),
             Kind::Text { text, style } => run!(Text { text, style: *style }),
             Kind::ShownCount => run!(ShownCount),
             Kind::Icon(icon) => run!(Icon(icon)),
@@ -208,10 +223,14 @@ macro_rules! widget {
             | Kind::Toggle { .. }
             | Kind::Check { .. }
             | Kind::Number { .. }
+            | Kind::Rate { .. }
+            | Kind::Hour(_)
+            | Kind::Flash { .. }
             | Kind::Slider { .. }
             | Kind::Segments { .. }
             | Kind::Menu { .. } => run!(Control::AS_IT_IS),
             Kind::Field { lines, .. } => run!(Control::field(*lines)),
+            Kind::Secret { .. } => run!(Control::field(1)),
             Kind::Select { .. } => run!(Control::SELECT),
             Kind::Tabs { .. } => run!(Control::TABS),
             Kind::Item { label, icon, trailing, .. } => {
@@ -249,6 +268,7 @@ impl Nature {
         is_exact: false,
         gives: Gives::WithParts,
         stands: Stands::Plate,
+        in_card: InCard::Never,
     };
 }
 

@@ -35,6 +35,7 @@ mod memory;
 mod missing;
 mod place;
 mod signed;
+mod speed_test;
 
 use std::io;
 use std::path::Path;
@@ -44,7 +45,8 @@ use std::thread::JoinHandle;
 
 use backspin_contract::Blob;
 use backspin_contract::op::{Fault, FaultKind};
-use backspin_contract::storage::{self as said, StorageOp, StorageState};
+use backspin_contract::storage::{self as said, Making, StorageOp, StorageState};
+use bsp_cloud::gate::Connection;
 use bsp_cloud::secret::Secret;
 use bsp_cloud::wait::StopSignal;
 use bsp_model::addon::AddonId;
@@ -52,7 +54,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 
-pub use self::links::keep_link_files;
+pub use self::links::{keep_link_files, plays};
 pub use self::memory::Before;
 pub use self::signed::Signs;
 
@@ -78,8 +80,8 @@ pub type Answer = Box<dyn FnOnce(Result<Blob, Fault>) + Send>;
 
 /// Who asks for something ([`Storage::ask`]).
 pub struct Asked {
-    /// Hears how far it is, 0 to 1.
-    pub told: Arc<dyn Fn(f32) + Send + Sync>,
+    /// Hears how far the files of a link are.
+    pub told: Arc<dyn Fn(Making) + Send + Sync>,
     /// Ends it early.
     pub stop: Arc<StopSignal>,
     /// Hears what it came to, on a thread of the storage.
@@ -107,6 +109,8 @@ pub struct Ground {
     /// Makes the files of public links, and their preview strips.
     pub exporter: Arc<dyn Exporter>,
     pub film_strip: FilmStrip,
+    /// Whether this PC is online, and whether that is paid by the megabyte.
+    pub connection: AsksConnection,
     /// What add-ons draw over the clip of a link.
     pub layers: DrawsLayers,
     /// Hears how it goes, at most once a second while clips are on their way, and `None` once no
@@ -116,6 +120,9 @@ pub struct Ground {
     /// Hears of a clip whose sidecar changed: its copy was recorded, its video left or came back.
     pub changed: Arc<dyn Fn(ClipId) + Send + Sync>,
 }
+
+/// Asks Windows for the connection, or answers for a test.
+pub type AsksConnection = fn() -> io::Result<Connection>;
 
 /// What the keeper is told.
 enum Word {
@@ -128,16 +135,18 @@ enum Word {
 /// hang up.
 pub struct Storage {
     words: Option<Sender<Word>>,
+    pacing: Pacing,
     keeper: Option<JoinHandle<()>>,
 }
 
 impl Storage {
     pub fn new(ground: Ground) -> io::Result<Self> {
         let (words, heard) = channel();
+        let pacing = ground.pacing.clone();
         let keeper = std::thread::Builder::new()
             .name("storage-keeper".to_owned())
             .spawn(move || keep(&ground, &heard))?;
-        Ok(Self { words: Some(words), keeper: Some(keeper) })
+        Ok(Self { words: Some(words), pacing, keeper: Some(keeper) })
     }
 
     /// What the add-on says now; `None` while no place is set up, or it is off.
@@ -157,6 +166,9 @@ impl Storage {
 
     fn send(&self, word: Word) {
         if let Some(words) = &self.words {
+            if let Some(steps) = self.pacing.steps() {
+                steps.told();
+            }
             // The keeper ends only with this.
             let _ended = words.send(word);
         }
@@ -206,6 +218,9 @@ fn keep(ground: &Ground, words: &Receiver<Word>) {
                 None => (asker.answer)(Err(fault(FaultKind::Failed, "No place is set up yet"))),
             },
         }
+        if let Some(steps) = ground.pacing.steps() {
+            steps.heard();
+        }
     }
 }
 
@@ -220,6 +235,10 @@ struct Running {
     shape: Shape,
     thread: Option<JoinHandle<()>>,
 }
+
+/// The threads that make the files of links. They are waited for once nobody hears them any more, so
+/// what they wrote on this PC is gone when the storage is.
+type Threads = Arc<Mutex<Vec<JoinHandle<()>>>>;
 
 /// The kind of place, and whether it lies beyond the user's line.
 type Shape = (std::mem::Discriminant<said::Target>, bool);
@@ -283,7 +302,9 @@ fn serve(
         instance: ground.instance.clone(),
         pacing: ground.pacing.clone(),
     };
-    run::serve(setup, move |own| {
+    let threads = Threads::default();
+    let made = Arc::clone(&threads);
+    let ended = run::serve(setup, move |own| {
         let _gone = started.send(own.post.clone());
         let memory = Memory::load(&ground.paths, &ground.id, &storage.target);
         let standing = Arc::new(Mutex::new(Standing::new(storage, memory)));
@@ -295,11 +316,18 @@ fn serve(
             changed: Arc::clone(&ground.changed),
         };
         Parts {
-            desk: PlaceDesk::new(&ground, way.clone(), &own, state),
+            desk: PlaceDesk::new(&ground, way.clone(), &own, (state, made)),
             place: Arc::new(Reached::new(way)),
             shows: Arc::new(told),
         }
-    })
+    });
+    let left = std::mem::take(&mut *threads.lock().unwrap_or_else(PoisonError::into_inner));
+    for thread in left {
+        if thread.join().is_err() {
+            tracing::error!("A link's thread died.");
+        }
+    }
+    ended
 }
 
 /// Tells the host how it goes.

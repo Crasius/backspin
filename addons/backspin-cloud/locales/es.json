@@ -1,111 +1,231 @@
 {
   "addon": {
     "name": "Backspin Cloud",
-    "description": "Guarda tus clips en la nube y los reproduce desde ahí."
-  },
-  "settings": {
-    "frees_space": {
-      "hint": "El video de un clip sale de esta PC cuando su copia está verificada. Se reproduce desde Backspin Cloud mientras tu plan esté activo y puedes traerlo de vuelta.",
-      "name": "Liberar espacio en esta PC"
-    },
-    "after_days": {
-      "name": "Los clips van después de",
-      "unit": "días"
-    },
-    "auto_clips": "Clips que hizo Backspin",
-    "own_clips": "Tus propios clips",
-    "recordings": "Grabaciones largas",
-    "is_limited": "Limitar la subida",
-    "most": "Como máximo",
-    "has_hours": "Solo a ciertas horas",
-    "from": {
-      "name": "Desde las",
-      "unit": "h"
-    },
-    "until": {
-      "name": "Hasta las",
-      "unit": "h"
-    },
-    "metered": "También con una conexión de uso medido",
-    "speed": {
-      "name": "Tu velocidad de subida",
-      "hint": "0: lo que mida la prueba.",
-      "unit": "Mbit/s"
-    }
+    "description": "Guarda tus clips en Backspin Cloud y los reproduce desde ahí."
   },
   "page": {
-    "title": "Tu cuenta",
-    "way": "El camino a Backspin Cloud",
-    "account": "Tu cuenta",
-    "sign_out": "Cerrar sesión",
-    "used": "{used} de {limit} en uso"
-  },
-  "welcome": {
-    "title": "Inicia sesión para guardar tus clips en Backspin Cloud",
-    "how": "Tus clips van ahí solos y se reproducen desde ahí.",
-    "sign_in": "Iniciar sesión"
-  },
-  "leave": {
-    "title": "¿Cerrar sesión en Backspin Cloud?",
-    "detail": "Tus clips se quedan ahí. Se reproducen de nuevo cuando inicies sesión."
-  },
-  "plan": {
-    "size": "{gigabytes} GB en Backspin Cloud",
-    "unpaid": "{gigabytes} GB. El último pago falló.",
-    "none": "Aún sin plan",
-    "ended": "Tu plan terminó. Tus clips se reproducen hasta el {until} y después se eliminan."
-  },
-  "closed": {
-    "sign_in": "Primero inicia sesión en Backspin Cloud",
-    "plan": "Primero elige un plan",
-    "other_account": "Hay otra cuenta con la sesión iniciada"
-  },
-  "refused": {
-    "full": "Tu almacenamiento está lleno",
-    "no_plan": "No hay ningún plan activo",
-    "upload_gone": "La subida ya no existe",
-    "store": "El almacenamiento lo rechazó",
-    "busy": "Backspin Cloud está ocupado",
-    "sign_in": "Vuelve a iniciar sesión en Backspin Cloud",
-    "missing": "No está en Backspin Cloud",
-    "other": "Backspin Cloud lo rechazó",
-    "no_clip": "No existe ese clip",
-    "unread": "Backspin Cloud respondió algo distinto de lo esperado",
-    "no_links": "Tu plan no incluye enlaces para compartir",
-    "foreign_link": "Backspin Cloud respondió con un enlace que no es suyo"
+    "title": "Backspin Cloud"
   },
   "may": {
-    "storage": "Sube tus clips a tu cuenta",
-    "send_clips": "para subirlos",
-    "service": "para iniciar tu sesión y guardar tus clips",
-    "stores": "donde están tus clips, en la UE"
+    "network": "Se conecta solo a los servidores de Backspin Cloud.",
+    "clips": "Sube los clips que eligen tus reglas y los que eliges tú. Un clip recibe un enlace solo cuando lo compartes.",
+    "remove_videos": "Solo tras una subida verificada, y solo si lo configuras o lo pides.",
+    "credentials": "Guarda tu inicio de sesión en el Administrador de credenciales de Windows.",
+    "background": "Sigue subiendo con la ventana de Backspin cerrada. Las subidas automáticas esperan mientras hay un juego abierto.",
+    "browser": "Abre el inicio de sesión y tu cuenta en el navegador cuando haces clic en ellos.",
+    "graphics_card": "Convierte un clip que compartes si los navegadores no lo reproducen o si eliges una calidad menor."
   },
-  "groups": {
-    "clips": "Qué clips",
-    "line": "Tu conexión"
+  "uploads": {
+    "title": "Subidas",
+    "switch": "Subir clips",
+    "stored": "En la nube",
+    "no_space": "Las subidas esperan espacio libre."
+  },
+  "account": {
+    "title": "Cuenta",
+    "invited": "Por ahora en prueba cerrada. Necesitas una invitación o un regalo.",
+    "start": "Empezar",
+    "in_browser": "Termina en tu navegador. Esta página se actualiza sola.",
+    "open_again": "Abrir de nuevo",
+    "unread": "Tu plan se está cargando.",
+    "plan": "Plan",
+    "no_plan": "Sesión iniciada. Aún sin plan.",
+    "open_page": "Abrir página de la cuenta",
+    "no_answer": "Backspin Cloud no respondió: {trouble}. Backspin lo intenta de nuevo por sí solo.",
+    "sign_out_ask": "¿Cerrar sesión?",
+    "sign_out": "Cerrar sesión",
+    "stay": "Mantener la sesión",
+    "signed_in_as": "Sesión iniciada como",
+    "signed_in": "Sesión iniciada",
+    "open": "Abrir cuenta",
+    "leaving": "{only, plural, one {{only} clip está solo en Backspin Cloud. Se podrá reproducir de nuevo cuando inicies sesión.} many {{only} clips están solo en Backspin Cloud. Se podrán reproducir de nuevo cuando inicies sesión.} other {{only} clips están solo en Backspin Cloud. Se podrán reproducir de nuevo cuando inicies sesión.}}"
+  },
+  "restore": {
+    "title": "Agregando tus clips a esta biblioteca",
+    "searching": "Buscando clips en Backspin Cloud…",
+    "progress": "{done} de {total}",
+    "added": "{count, plural, =0 {No faltaba ningún clip en esta biblioteca.} one {Se agregó {count} clip a esta biblioteca.} many {Se agregaron {count} clips a esta biblioteca.} other {Se agregaron {count} clips a esta biblioteca.}}",
+    "missing": "{count, plural, one {Falta {count} clip en esta biblioteca} many {Faltan {count} clips en esta biblioteca} other {Faltan {count} clips en esta biblioteca}}",
+    "missing_hint": "Guardados en Backspin Cloud.",
+    "add": "Agregar a la biblioteca",
+    "not_added": "No se agregaron todos los clips: {why}. Backspin lo intenta de nuevo por sí solo."
+  },
+  "space": {
+    "full": "Tu almacenamiento está lleno. Los clips nuevos se quedan en esta PC.",
+    "held": "Subidas que nunca terminaron ocupan el espacio que necesita este clip. Backspin las borra y lo intenta de nuevo en menos de una hora.",
+    "title": "Almacenamiento",
+    "change_plan": "Cambiar plan",
+    "used": "{used} de {limit} en uso",
+    "more": "Obtener más espacio",
+    "almost_full": "Casi lleno: {used}."
+  },
+  "payment": {
+    "failed": "Tu último pago falló. Revísalo en la página de tu cuenta.",
+    "check": "Revisar pago"
+  },
+  "ended": {
+    "deleting": "Tu plan terminó. Tus clips en Backspin Cloud se están eliminando.",
+    "until": "Tu plan terminó. Tus clips se pueden reproducir hasta {until}; después se eliminan de Backspin Cloud. Para conservarlos, usa “Mover clips…” arriba.",
+    "none_left": "Tu plan terminó. No quedan clips en Backspin Cloud."
+  },
+  "plays": {
+    "original": "Los enlaces reproducen tu clip tal como se grabó, con tu overlay de inputs si está activado. Algunos dispositivos antiguos quizá no lo reproduzcan.",
+    "high": "Los enlaces reproducen una copia de hasta 1440p y 40 Mbps. Ocupa un poco de tu almacenamiento.",
+    "balanced": "Los enlaces reproducen una copia en 1080p60 a 16 Mbps, que funciona en cualquier teléfono y PC. Ocupa un poco de tu almacenamiento.",
+    "small": "Los enlaces reproducen una copia en 1080p60 a 8 Mbps, que funciona en cualquier teléfono y PC y es la que empieza más rápido. Ocupa un poco de tu almacenamiento."
+  },
+  "rules": {
+    "what": "Qué se sube",
+    "age": "Subir clips con más de",
+    "after": "Después de subir",
+    "kept": "El video se queda en esta PC; Backspin Cloud guarda una copia.",
+    "remove_explained": "Tras una subida verificada, el video se elimina de esta PC para liberar el disco y el clip queda solo en Backspin Cloud. Sigue en tu biblioteca con su imagen, título y etiquetas, y se reproduce desde ahí mientras tu plan esté activo.",
+    "question": "¿Quitar los videos tras una subida verificada?",
+    "confirm": "Quitar después de subir"
+  },
+  "speed": {
+    "to": "a Backspin Cloud",
+    "line": "¿Muy baja? Escribe la tuya.",
+    "typed": "Las subidas necesitan el {free} % libre.",
+    "at": "en Backspin Cloud"
   },
   "link": {
-    "menu": "Enlaces",
-    "share": "Compartir enlace",
-    "again": "Compartir de nuevo",
-    "copy": "Copiar enlace",
-    "stop": "Dejar de compartir",
-    "blocked": "Este enlace fue bloqueado y no se reproduce",
-    "badge": "Cualquiera con su enlace puede verlo",
-    "badge_blocked": "Su enlace fue bloqueado",
-    "is_made": "Ya se está creando un enlace a este clip",
-    "job": "Enlace a {title}",
-    "made": "Enlace copiado. Cualquiera que lo tenga puede ver el clip.",
-    "copied": "Enlace copiado",
-    "earlier": "Enlace copiado. Su página muestra los datos anteriores: {error}",
-    "ended": "El enlace ya no funciona. Tu clip se queda.",
-    "still": "El enlace sigue funcionando",
-    "gone": "El clip ya no existe"
+    "copied": "Enlace copiado.",
+    "shared": "Enlace copiado. Cualquiera que lo tenga puede ver el clip.",
+    "out_of_reach": "El video de este clip no está en esta PC ni en Backspin Cloud.",
+    "copied_stale": "Enlace copiado. Su página muestra los datos anteriores: {error}.",
+    "not_allowed": "Tu plan no incluye compartir enlaces.",
+    "not_allowed_none": "Tu plan no incluye compartir enlaces. No se creó ningún enlace.",
+    "signed_out": "Inicia sesión en Backspin Cloud en los ajustes para compartir clips.",
+    "watched": "quienes tienen su enlace aún lo ven ahí",
+    "still_works": "El enlace aún funciona: {error}.",
+    "not_made": "No se creó ningún enlace: {error}.",
+    "being_made": "Se está creando un enlace a este clip.",
+    "none": "Este clip no tiene enlace.",
+    "ended": "El enlace ya no funciona. Tu clip se conserva.",
+    "blocked": "Este enlace fue bloqueado y no se reproduce.",
+    "title": "Enlaces",
+    "quality": "Calidad predeterminada"
   },
   "quality": {
     "original": "Calidad original",
     "high": "Alta",
     "balanced": "Equilibrada",
     "small": "Pequeña"
-  }
+  },
+  "note": {
+    "not_saved": "Los ajustes no se guardaron: {error}.",
+    "not_started": "El inicio de sesión no comenzó: {error}.",
+    "cancelled": "Se canceló el inicio de sesión.",
+    "ended": "Tu sesión terminó. Inicia sesión de nuevo para continuar.",
+    "no_browser": "Tu navegador no se abrió: {error}.",
+    "nobody_back": "No hubo respuesta desde el navegador. Empieza de nuevo."
+  },
+  "waits": {
+    "signed_out": "Inicia sesión en Backspin Cloud para subir.",
+    "no_answer": "Backspin Cloud no responde. Backspin lo intenta de nuevo por sí solo.",
+    "unread": "Backspin Cloud aún no ha respondido.",
+    "no_plan": "Elige un plan para subir.",
+    "no_recorder": "Esperando a que el grabador indique que no hay ningún juego abierto.",
+    "away": "Inicia sesión en Backspin Cloud en los ajustes para usar este clip."
+  },
+  "badge": {
+    "signed_out": "En espera: inicia sesión",
+    "unread": "En espera: sin respuesta aún",
+    "no_plan": "En espera: sin plan"
+  },
+  "menu": {
+    "stop_sharing": "Dejar de compartir",
+    "copy_link": "Copiar enlace",
+    "share_link": "Compartir enlace",
+    "share_again": "Compartir de nuevo",
+    "stop_link": "Dejar de crear el enlace"
+  },
+  "share": {
+    "edited": "El clip cambió, así que su enlace anterior termina.",
+    "older_devices": "La calidad original quizá no se reproduzca en dispositivos antiguos.",
+    "shows_overlay": "El video muestra tu overlay de inputs.",
+    "other_overlay": "El overlay de inputs cambió. Un enlace nuevo lo incluye y el anterior termina."
+  },
+  "making": {
+    "download": "Descargando",
+    "download_long": "Compartir, paso {at} de {of}: descargando el clip",
+    "prepare": "Preparando",
+    "prepare_long": "Compartir, paso {at} de {of}: preparando el video",
+    "encode": "Recodificando",
+    "encode_long": "Compartir, paso {at} de {of}: recodificando el video",
+    "upload": "Subiendo",
+    "upload_long": "Compartir, paso {at} de {of}: subiendo",
+    "link": "Creando enlace",
+    "link_long": "Compartir, paso {at} de {of}: creando el enlace",
+    "begun": "Compartiendo",
+    "begun_long": "Creando el enlace",
+    "stopped": "No se creó ningún enlace."
+  },
+  "card": {
+    "shared": "Compartido por enlace",
+    "shared_long": "Compartido: cualquiera con el enlace puede verlo",
+    "blocked": "Enlace bloqueado",
+    "blocked_long": "Su enlace se bloqueó y no se reproduce"
+  },
+  "call": {
+    "account": "Leer la cuenta",
+    "storage": "Leer el espacio usado",
+    "links": "Leer los enlaces",
+    "make_link": "Crear el enlace",
+    "end_link": "Terminar el enlace",
+    "delete": "Eliminar el clip",
+    "list": "Listar los clips",
+    "start": "Iniciar la subida",
+    "finish": "Finalizar la subida",
+    "unfinished": "Listar las subidas sin terminar",
+    "clear": "Borrar una subida sin terminar",
+    "resume": "Reanudar la subida",
+    "part": "Enviar una parte",
+    "where": "Consultar el destino de las partes",
+    "ask": "Solicitar el clip",
+    "read": "Leer el clip",
+    "sign_in": "Iniciar sesión"
+  },
+  "why": {
+    "answered": "{what}: {why} (HTTP {status})",
+    "not_by_name": "las subidas no se listan por el nombre de un clip",
+    "no_clip": "ese clip no existe",
+    "signed_out": "no has iniciado sesión en Backspin Cloud",
+    "foreign_link": "su dirección no es de Backspin Cloud",
+    "unreadable": "no se pudo leer la respuesta",
+    "no_call": "esa llamada no existe",
+    "broke_off": "la respuesta se interrumpió",
+    "no_plan": "no hay ningún plan activo",
+    "no_links": "el plan no incluye enlaces",
+    "full": "el almacenamiento está lleno",
+    "too_many_uploads": "hay demasiadas subidas sin terminar a la vez",
+    "expired": "se agotó el tiempo de la subida",
+    "lacks_part": "al almacenamiento le falta una parte de la subida",
+    "other_content": "el almacenamiento tenía algo distinto del clip",
+    "store_refused_call": "el almacenamiento rechazó la llamada",
+    "too_many_calls": "demasiadas llamadas a la vez",
+    "service_busy": "el servicio no puede hacerlo ahora",
+    "missing": "no está en Backspin Cloud",
+    "service_refused": "el servicio lo rechazó",
+    "no_address": "no se puede llamar a la dirección del servicio",
+    "no_refresh_token": "la respuesta del servicio no trae token de renovación",
+    "no_sign_in": "el servicio no puede iniciar tu sesión ahora",
+    "foreign_address": "el servicio dio una dirección que no es de Backspin Cloud",
+    "not_open": "la subida ya no está abierta",
+    "no_part_address": "el servicio omitió la dirección de una parte",
+    "finished_before": "la subida ya se había finalizado",
+    "stopped": "detenido",
+    "bytes_not_taken": "el almacenamiento no aceptó los bytes",
+    "address_not_taken": "el almacenamiento no aceptó la dirección",
+    "replaced": "se reemplazó",
+    "ends_before": "termina antes de ese punto",
+    "store_busy": "el almacenamiento no puede hacerlo ahora",
+    "store_refused": "el almacenamiento lo rechazó",
+    "other_length": "el servicio espera otra longitud",
+    "whole_clip": "el almacenamiento envió el clip entero en vez de una parte",
+    "other_account": "otra cuenta ha iniciado sesión",
+    "of_call": "{what}: {why}"
+  },
+  "date": "{day}/{month}/{year} {clock}"
 }

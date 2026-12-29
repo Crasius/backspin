@@ -64,7 +64,8 @@ impl Widget for Text<'_> {
     }
 
     fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
-        let is_heading = matches!(self.style, TextStyle::Title | TextStyle::Heading);
+        let is_heading =
+            matches!(self.style, TextStyle::Title | TextStyle::Lead | TextStyle::Heading);
         let role = if is_heading { Role::Heading } else { Role::Words };
         let said = here.owner.map_or(Said::As(role), |owner| Said::By(owner.id));
         let words = look::words(self.text, self.style, &here.node.look);
@@ -165,7 +166,8 @@ pub(crate) const fn rank(style: TextStyle) -> u8 {
         TextStyle::Body => 1,
         TextStyle::Label => 2,
         TextStyle::Heading => 3,
-        TextStyle::Title => 4,
-        TextStyle::Display => 5,
+        TextStyle::Lead => 4,
+        TextStyle::Title => 5,
+        TextStyle::Display => 6,
     }
 }

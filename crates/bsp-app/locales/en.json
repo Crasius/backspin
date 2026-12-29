@@ -67,6 +67,7 @@
   "close": "Close",
   "places": {
     "new_stay": "New clips stay on this PC.",
+    "not_installed": "{name} isn't installed any more, so no clips go there. The Backspin setup installs it again.",
     "cannot_run": "{name} can't run with this version of Backspin, so no clips go there.",
     "no_start": "It did not start.",
     "stopped": "It stopped.",

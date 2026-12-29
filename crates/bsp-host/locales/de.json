@@ -33,19 +33,25 @@
   "sign_in": {
     "nobody": "Niemand ist angemeldet",
     "ended": "Die Anmeldung ist abgelaufen. Melde dich neu an",
-    "unfinished": "Der Dienst hat die Anmeldung nicht abgeschlossen",
-    "not_kept": "Windows hat die Anmeldung nicht gespeichert",
+    "unfinished": "Der Dienst hat die Anmeldung nicht abgeschlossen. Starte sie erneut.",
+    "not_kept": "Die Windows-Anmeldeinformationsverwaltung hat die Anmeldung nicht angenommen.",
     "silent": "Der Dienst antwortet nicht",
     "busy": "Der Dienst kann dich gerade nicht anmelden",
-    "not_accepted": "Der Dienst hat die Anmeldung nicht angenommen",
-    "cancelled": "Die Anmeldung wurde abgebrochen",
+    "not_accepted": "Die Anmeldung wurde nicht angenommen. Starte sie erneut.",
+    "cancelled": "Die Anmeldung wurde abgebrochen.",
     "page": {
       "done": "Du bist angemeldet",
-      "back": "Geh zurück zu Backspin.",
-      "failed": "Die Anmeldung hat nicht geklappt",
+      "back": "Du kannst diese Seite schließen und zu Backspin zurückkehren.",
+      "failed": "Die Anmeldung wurde nicht abgeschlossen",
+      "again": "Kehre zu Backspin zurück, um den Grund zu sehen, und starte sie erneut.",
       "none": "Du hast dich nicht angemeldet",
-      "close": "Du kannst diese Seite schließen."
-    }
+      "close": "Du kannst diese Seite schließen. Starte in Backspin erneut, wann du möchtest."
+    },
+    "not_finished": "Die Anmeldung wurde nicht abgeschlossen: {error}.",
+    "could_not_wait": "Die Anmeldung konnte nicht warten: {error}.",
+    "not_started": "Die Anmeldung ist nicht gestartet: {error}.",
+    "no_browser": "Dein Browser ließ sich nicht öffnen: {error}.",
+    "nobody_back": "Aus dem Browser kam nichts zurück. Starte erneut."
   },
   "recorder": {
     "off": "Der Recorder läuft nicht",

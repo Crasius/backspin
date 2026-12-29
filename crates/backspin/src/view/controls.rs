@@ -224,7 +224,26 @@ impl View<Placed> {
     }
 }
 
+impl View<bool> {
+    /// The letters of a [`secret_field`](super::secret_field) show: for the half of a key that is
+    /// no secret, as an access key's id.
+    #[must_use]
+    pub fn shown(mut self) -> Self {
+        if let Kind::Secret { is_shown, .. } = &mut self.kind {
+            *is_shown = true;
+        }
+        self
+    }
+}
+
 impl View<f64> {
+    /// What the minus and the plus do, for a screen reader: `.signs("Slower", "Faster")`.
+    #[must_use]
+    pub fn signs(mut self, less: impl Into<String>, more: impl Into<String>) -> Self {
+        self.look.signs = Some([less.into(), more.into()]);
+        self
+    }
+
     /// How far an arrow or a key goes.
     #[must_use]
     pub fn step(mut self, own: f64) -> Self {

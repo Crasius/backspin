@@ -37,9 +37,9 @@ const fn set(own: &bsp_view::Words<'_>) -> Set {
         Letters::Style(TextStyle::Small) => (12.0, 16.0, 400),
         Letters::Style(TextStyle::Label) => (14.0, 20.0, 500),
         Letters::Style(TextStyle::Heading) => (15.0, 20.0, 600),
+        Letters::Style(TextStyle::Lead) => (16.0, 22.0, 600),
         Letters::Style(TextStyle::Title) => (22.0, 30.0, 700),
         Letters::Style(TextStyle::Display) => (24.0, 30.0, 700),
-        Letters::Lead => (16.0, 22.0, 600),
         Letters::Figure => (22.0, 30.0, 600),
     };
     Set { size, line, weight: if own.is_strong && weight < 600 { 600 } else { weight } }
@@ -263,6 +263,10 @@ impl<'d> Stage<'d> for Drawer<'_> {
         slide.width
     }
 
+    fn came(&mut self, (): &(), _: Id) -> Option<bool> {
+        None
+    }
+
     fn says(&mut self, (): &mut (), _: Room, _: Role, _: &str) {}
 
     fn recall<T: Any + Clone + Send + Sync>(&self, (): &(), _: Id) -> Option<T> {
@@ -272,6 +276,8 @@ impl<'d> Stage<'d> for Drawer<'_> {
     fn keep<T: Any + Clone + Send + Sync>(&mut self, (): &(), _: Id, _: Option<T>) {}
 
     fn send(&mut self, _: u32, _: Value) {}
+
+    fn keep_typed(&mut self, (): &(), _: &[String]) {}
 
     fn opens_under(&mut self, _: Id, _: Room) {}
 

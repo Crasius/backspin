@@ -112,6 +112,11 @@ pub trait Stage<'d>: Sized {
     /// The handle between two parts; the place the user gave it, or the one it has.
     fn slide(&mut self, on: &mut Self::Floor, id: Id, slide: Slide) -> f32;
 
+    /// Whether the user came to the place `id` in this frame: `true` once it is on the screen, `false`
+    /// when their pointer is back in the window it never left. Nothing while the add-on would not
+    /// hear of it.
+    fn came(&mut self, on: &Self::Floor, id: Id) -> Option<bool>;
+
     /// Tells a screen reader what stands in `rect`, where no letters say it.
     fn says(&mut self, on: &mut Self::Floor, rect: Rect, role: Role, words: &str);
 
@@ -127,6 +132,10 @@ pub trait Stage<'d>: Sized {
 
     /// Sends the add-on its own number of what the user did, with what goes with it.
     fn send(&mut self, action: u32, value: Value);
+
+    /// Has the app keep what is typed into its own fields for `secrets`, all of them or, while one is
+    /// empty, none, and empties the fields. The core never sees it.
+    fn keep_typed(&mut self, on: &Self::Floor, secrets: &[String]);
 
     /// What the add-on opens in answer to what was just sent stands under `rect`, and gives the
     /// keyboard back to `id`.
@@ -146,8 +155,6 @@ pub trait Stage<'d>: Sized {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Letters {
     Style(TextStyle),
-    /// What an empty place says first.
-    Lead,
     /// The number of a [`Kind::Stat`](backspin_contract::view::Kind::Stat).
     Figure,
 }

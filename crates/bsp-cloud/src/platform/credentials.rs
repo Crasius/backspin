@@ -129,6 +129,17 @@ impl KeyStore {
         Self { root: format!("{}/addon/{id}", bsp_model::profile::named()), ..Self::owner() }
     }
 
+    /// The store the storages kept their secrets in before they were add-ons: the user's
+    /// ([`Self::owner`]), or in memory beside this one.
+    #[must_use]
+    pub fn before(&self) -> Self {
+        Self {
+            #[cfg(any(test, feature = "test-support"))]
+            memory: self.memory.clone(),
+            ..Self::owner()
+        }
+    }
+
     /// A store under a root of a test's own.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_tests(root: &str) -> Self {

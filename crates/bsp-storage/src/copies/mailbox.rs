@@ -13,6 +13,7 @@
 
 use std::cell::Cell;
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use bsp_ipc::ClientId;
@@ -23,7 +24,7 @@ use bsp_model::time::TimeSpan;
 
 use super::sends::Sending;
 use super::work::Outcome;
-use crate::pacing::Pacing;
+use crate::pacing::{Pacing, Steps};
 
 /// Messages the mailbox holds before a sender waits (our own).
 const CAPACITY: usize = 64;
@@ -55,11 +56,15 @@ pub(super) enum Mail<M> {
 }
 
 /// The sending side, one clone per thread that reports to the control thread.
-pub struct Post<M>(SyncSender<Mail<M>>);
+pub struct Post<M> {
+    mail: SyncSender<Mail<M>>,
+    /// Counts what is on its way while a test steps the clock.
+    steps: Option<Arc<Steps>>,
+}
 
 impl<M> Clone for Post<M> {
     fn clone(&self) -> Self {
-        Self(self.0.clone())
+        Self { mail: self.mail.clone(), steps: self.steps.clone() }
     }
 }
 
@@ -77,7 +82,13 @@ impl<M: Send + 'static> Post<M> {
     /// Queues `mail`, waiting while the mailbox is full. Mail for a control thread that has
     /// ended goes nowhere: the process is on its way out.
     pub(super) fn send(&self, mail: Mail<M>) {
-        let _control_gone = self.0.send(mail);
+        if let Some(steps) = &self.steps {
+            steps.posted();
+        }
+        let sent = self.mail.send(mail);
+        if let Some(steps) = self.steps.as_ref().filter(|_| sent.is_err()) {
+            steps.taken();
+        }
     }
 }
 
@@ -93,8 +104,12 @@ pub(super) struct Mailbox<M> {
 
 impl<M: Send + 'static> Mailbox<M> {
     pub(super) fn new(pacing: Pacing) -> (Post<M>, Self) {
-        let (post, arrived) = sync_channel(CAPACITY);
-        let post = Post(post);
+        let (mail, arrived) = sync_channel(CAPACITY);
+        let steps = match &pacing {
+            Pacing::Stepped(steps) => Some(Arc::clone(steps)),
+            Pacing::Speed(_) => None,
+        };
+        let post = Post { mail, steps };
         if let Some(steps) = pacing.steps() {
             let ticks = post.clone();
             steps.on_advance(move || ticks.send(Mail::Tick));
@@ -110,7 +125,7 @@ impl<M: Send + 'static> Mailbox<M> {
         }
         let steps = self.pacing.steps();
         if let Some(steps) = steps {
-            steps.resting(self.reports.get(), self.ticks.get());
+            steps.resting(self.reports.get(), self.ticks.get(), wait);
         }
         let mail = match wait.and_then(|wait| self.pacing.real_wait(wait)) {
             Some(real) => self.arrived.recv_timeout(real).ok(),
@@ -128,9 +143,19 @@ impl<M: Send + 'static> Mailbox<M> {
     }
 
     fn counted(&self, mail: Mail<M>) -> Mail<M> {
+        if let Some(steps) = self.pacing.steps() {
+            steps.taken();
+        }
         match mail {
             Mail::Recorder(_) => self.reports.set(self.reports.get() + 1),
             Mail::Tick => self.ticks.set(self.ticks.get() + 1),
+            // The answers of the threads the control thread started (`crate::pacing`, Answers of
+            // the storage's own threads).
+            Mail::Resolved { .. } | Mail::Done { .. } => {
+                if let Some(steps) = self.pacing.steps() {
+                    steps.answered();
+                }
+            }
             _ => {}
         }
         mail

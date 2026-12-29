@@ -32,7 +32,7 @@ impl<'a> Empty<'a> {
             color,
         };
         [
-            line(self.title, Letters::Lead, Color::Text),
+            line(self.title, Letters::Style(TextStyle::Lead), Color::Text),
             line(self.text, Letters::Style(TextStyle::Body), Color::Muted),
         ]
     }

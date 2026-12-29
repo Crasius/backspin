@@ -19,11 +19,14 @@
 //! - **Copies whose clip is gone** at a service, because a plan ended, leave the sidecars
 //!   ([`Look::forget_gone`]). The sidecars are read first and the list second, so a clip that goes
 //!   up meanwhile is not judged, and only a list that came whole decides. A folder or a bucket is
-//!   never judged so: an empty one may be another disk under the same name.
+//!   never judged so: an empty one may be another disk under the same name. [`Wanted::Gone`] looks
+//!   for them alone.
 //! - **How.** The small files of [`BATCH`] clips are read side by side, newest clips first; the app
 //!   hears of each batch, so the library fills while it goes on. What was added stays when a call
 //!   fails, and the next look goes on from there. It never waits for a game.
 
+#[cfg(test)]
+mod bucket_tests;
 mod complete;
 mod known;
 mod lying;
@@ -75,6 +78,8 @@ pub(super) enum Step {
 /// Which clips a look brings back (module doc, What comes back by itself).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Wanted {
+    /// None: only the copies whose clip is gone are looked for.
+    Gone,
     Unknown,
     Everything,
 }
@@ -115,6 +120,13 @@ impl Look {
         let storage = settings_file::load(&self.paths).settings.storage;
         let paths = self.paths.clone().with_storage(&storage);
         let before = matches!(self.reach, Reach::Signed(_)).then(|| library::scan(&paths));
+        let is_named = |scan: &library::LibraryScan| {
+            let mut all = scan.entries.iter().chain(&scan.remote_only);
+            all.any(|entry| self.copy_of(entry).is_some())
+        };
+        if self.wanted == Wanted::Gone && !before.as_ref().is_some_and(is_named) {
+            return Ok(());
+        }
         // The list before the library is read: a clip that goes up meanwhile is not in it, or its
         // sidecar here names it.
         let files = lying::files(&self.reach).map_err(|error| error.what)?;
@@ -125,6 +137,9 @@ impl Look {
             if !gone.is_empty() {
                 told(Step::Gone(gone));
             }
+        }
+        if self.wanted == Wanted::Gone {
+            return Ok(());
         }
         let clips = lying::clips(&self.reach, files);
         let scan = library::scan(&paths);

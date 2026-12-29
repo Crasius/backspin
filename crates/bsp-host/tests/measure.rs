@@ -1,5 +1,6 @@
-//! What the host costs: its start, its memory, the way from a click to the new picture, and a
-//! change of one clip in a large library. It prints numbers and judges nothing.
+//! What the host costs: its start, its memory, the way from a click to the new picture, a change of
+//! one clip in a large library, and the frames of a layer over a video. It prints numbers and judges
+//! nothing.
 //!
 //! ```text
 //! BACKSPIN_PROFILE=measure BSP_HOST_EXE=<backspin-host.exe> BSP_PROGRAMS=<folder with addons2> \
@@ -22,10 +23,13 @@ use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use backspin_contract::clip::{ClipId, Span};
+use backspin_contract::layer::{Drawn, Layer, Placed};
 use backspin_contract::link::{About, FromHost, ToHost, Who};
 use backspin_contract::message::ViewId;
-use backspin_contract::place::Place as Where;
+use backspin_contract::place::{Content, Place as Where};
 use backspin_contract::view::Value;
+use backspin_contract::{Blob, encode};
 use bsp_ipc::host_pipe_name;
 use bsp_store::packages::{COMPILED_FILE, Choice, Choices, SHIPPED_FOLDER};
 use bsp_store::{AppPaths, library};
@@ -324,4 +328,92 @@ fn a_clip_changes_in_a_large_library() {
     listen(&app, Instant::now());
     change("a change with every view of all add-ons open");
     println!("  {}", running.memory());
+}
+
+/// `layer` in its first look on a picture 1,080 high, with the pieces it begins with.
+fn drawn(layer: &Layer) -> Drawn {
+    let height = f32::from(layer.spot.height) / 10_000.0 * 1080.0;
+    let mut drawn = Drawn {
+        surface: 1,
+        size: [height, height],
+        scale: 1.0,
+        values: layer.looks.first().map(|look| look.values.clone()).unwrap_or_default(),
+        ..Drawn::default()
+    };
+    let Some(pieces) = &layer.pieces else { return drawn };
+    let set = pieces.sets.iter().find(|own| own.id == pieces.set).unwrap();
+    let shown = pieces.all.iter().filter(|own| set.pieces.contains(&own.id));
+    drawn.pieces = shown.map(placed).collect();
+    let ends = drawn.pieces.iter().map(|own| {
+        let cell = own.cell;
+        [cell.0 + u16::from(cell.2), cell.1 + u16::from(cell.3)]
+    });
+    drawn.grid = ends.fold([0, 0], |most, own| [most[0].max(own[0]), most[1].max(own[1])]);
+    drawn.size[0] = height * f32::from(drawn.grid[0]) / f32::from(drawn.grid[1].max(1));
+    drawn
+}
+
+fn placed(own: &backspin_contract::layer::Piece) -> Placed {
+    Placed { id: own.id.clone(), label: own.label.clone(), cell: own.home }
+}
+
+/// The player asks for half a second at a time and is two of them ahead: what a stretch takes, and
+/// what a second of video costs the add-on. The input is the made-up one of the settings' editor.
+#[test]
+#[ignore = "measure: the frames of a layer over a video"]
+fn the_frames_of_a_layer() {
+    const FRAMES: u32 = 30;
+    const STRETCHES: i64 = 120;
+    let (_running, all) = Running::shipped();
+    let app = app();
+    let layers = all.packages.iter().flat_map(|own| {
+        let layers = own.setup.contributions.iter();
+        layers.filter_map(|added| Some((&own.id, &added.id, added.layer.as_deref()?)))
+    });
+    for (view, (addon, contribution, layer)) in (1..).zip(layers) {
+        let blob = Blob(encode(&drawn(layer)));
+        let worked = || {
+            let tool = App::connect(&host_pipe_name().unwrap(), Who::Tool).unwrap();
+            tool.until(|notice| match notice {
+                FromHost::Welcome { addons, .. } => {
+                    addons.into_iter().find(|own| own.package.id == *addon).map(|own| own.cpu_ms)
+                }
+                _ => None,
+            })
+        };
+        let (before, mut took, mut bytes, mut shapes) = (worked(), Vec::new(), 0, 0);
+        for at in 0..STRETCHES {
+            let about = About::Frames {
+                clip: ClipId::SAMPLE,
+                // The sample is four seconds long.
+                from: Span(at % 8 * 500),
+                step_us: 16_667,
+                count: FRAMES,
+                surface: 1,
+                drawn: blob.clone(),
+            };
+            let began = Instant::now();
+            app.show(view, addon, contribution, about);
+            let content = app.until(|notice| match notice {
+                FromHost::Shown { view: own, content, .. } if own == ViewId(view) => Some(content),
+                _ => None,
+            });
+            took.push(began.elapsed());
+            bytes += content.0.len();
+            if let Ok(Content::Frames(frames)) = backspin_contract::decode(&content.0) {
+                shapes += frames.iter().map(|own| own.shapes.len()).sum::<usize>();
+            }
+        }
+        let first = took[0];
+        took.sort();
+        let (half, late) = (took[took.len() / 2], took[took.len() * 95 / 100]);
+        let frames = usize::try_from(STRETCHES).unwrap() * FRAMES as usize;
+        println!(
+            "{addon}: a stretch of {FRAMES} frames: first {first:.1?}, p50 {half:.1?}, p95 {late:.1?}; a \
+             frame: {} bytes, {} shapes; {STRETCHES} stretches worked {} ms",
+            bytes / frames,
+            shapes / frames,
+            worked() - before
+        );
+    }
 }

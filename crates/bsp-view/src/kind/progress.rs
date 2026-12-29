@@ -2,7 +2,7 @@
 
 use backspin_contract::view::{Kind, Look, Node};
 
-use super::{Here, Nature, Widget};
+use super::{Here, InCard, Nature, Widget};
 use crate::geometry::{Rect, Size};
 use crate::id::Id;
 use crate::look::{self, LEAST_WORDS};
@@ -17,7 +17,7 @@ pub(crate) struct Progress(pub Option<f32>);
 
 impl Widget for Progress {
     fn nature(&self, _: &Node) -> Nature {
-        Nature::BLOCK
+        Nature { in_card: InCard::Between, ..Nature::BLOCK }
     }
 
     fn wide<'d, S: Stage<'d>>(
@@ -51,7 +51,7 @@ impl Widget for Progress {
 
     fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
         let rect = Rect::around(here.rect.center(), Size::new(here.rect.width(), BAR.y));
-        view.stage.paint(on, Paint::Bar { part: self.0, rect, name: &here.node.look.hint });
+        view.stage.paint(on, Paint::Bar { part: self.0, rect, name: look::said(here.node) });
     }
 
     fn plain(&self, _: &mut Look, _: Parts<'_>) -> Option<(Kind, Vec<Node>)> {

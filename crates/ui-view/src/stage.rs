@@ -21,11 +21,11 @@ use egui::{
 };
 use ui_theme::theme::tokens;
 use ui_widgets::controls::splitter::{self, Axis, Bounds};
-use ui_widgets::layout::{panel, row};
+use ui_widgets::layout::{page, panel, row};
 
-use crate::controls::{self, picker};
+use crate::controls::{self, picker, typed};
 use crate::look;
-use crate::nodes::{board, found, items, sentence, settings, shelf, shows, words};
+use crate::nodes::{board, card, found, items, sentence, settings, shelf, shows, words};
 use crate::painter::{self, Hand};
 
 const fn is(own: f32, theirs: f32) -> bool {
@@ -47,6 +47,7 @@ const _: () = {
     assert!(is(core::BAR, tokens::PANEL_DROPDOWN_WIDTH));
     assert!(is(core::EMPTY_MARK, tokens::STATE_MARK) && is(core::EMPTY_ICON, tokens::ICON_STATE));
     assert!(is(core::EMPTY_TOP, ui_widgets::feedback::states::TOP_OFFSET));
+    assert!(is(core::HALVES, page::COLUMN_GAP) && is(core::HALVES_BELOW, page::LINE_GAP));
     assert!(is(core::TITLE_INSET, panel::GROUP_INSET));
     assert!(is_round(Round::Tile, tokens::RADIUS_TILE));
     assert!(is_round(Round::Small, tokens::RADIUS_SMALL));
@@ -113,6 +114,7 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
         match &node.kind {
             Kind::Item { .. } => items::high(view, ui, node, id, width),
             Kind::Picker { .. } => picker::height(ui, node, id),
+            Kind::Message { text } => card::message_high(ui, node, text, width),
             Kind::Opener { .. } => tokens::HEAD_CONTROL,
             Kind::Tick { .. } => found::TICK,
             Kind::Tokens { .. } => found::tokens_high(ui, node, width),
@@ -138,7 +140,11 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             | Kind::Toggle { .. }
             | Kind::Check { .. }
             | Kind::Field { .. }
+            | Kind::Secret { .. }
             | Kind::Number { .. }
+            | Kind::Rate { .. }
+            | Kind::Hour(_)
+            | Kind::Flash { .. }
             | Kind::Slider { .. }
             | Kind::Select { .. }
             | Kind::Segments { .. }
@@ -146,11 +152,12 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             | Kind::Menu { .. }
             | Kind::Chip { .. } => controls::draw(view, ui, node, id),
             Kind::Item { .. } => items::draw(view, ui, node, id, own),
+            Kind::Message { text } => card::message(view, ui, node, text),
             Kind::Tick { .. } => found::tick(view, ui, (node, id), own, false),
             Kind::Opener { label, key } => {
                 let response = found::opener(view, ui, id, own, (label, key));
                 if response.clicked() {
-                    controls::clicked(view, node, &response);
+                    controls::clicked(view, ui, node, &response);
                 }
             }
             Kind::Board { .. } => board::draw(view, ui, node, id, own),
@@ -183,7 +190,11 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             | Kind::Scroll
             | Kind::Card
             | Kind::Section { .. }
+            | Kind::Columns { .. }
             | Kind::Setting { .. }
+            | Kind::Figures(_)
+            | Kind::Meter { .. }
+            | Kind::Level(_)
             | Kind::List { .. }
             | Kind::Text { .. }
             | Kind::ShownCount
@@ -365,6 +376,23 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
         width
     }
 
+    fn came(&mut self, ui: &Ui, id: Id) -> Option<bool> {
+        // What the app kept from an earlier run says nothing yet: the user has come with the first
+        // answer.
+        if !self.painter.places.hears(self.added, self.about) {
+            return None;
+        }
+        let (at, pass) = (eid(id.with("arrived")), ui.ctx().cumulative_pass_nr());
+        let has_pointer = ui.input(|input| input.pointer.has_pointer());
+        let before = ui.data(|data| data.get_temp::<(u64, bool)>(at));
+        ui.data_mut(|data| data.insert_temp(at, (pass, has_pointer)));
+        match before.filter(|(last, _)| last + 1 >= pass) {
+            None => Some(true),
+            Some((_, false)) if has_pointer => Some(false),
+            Some(_) => None,
+        }
+    }
+
     fn says(&mut self, ui: &mut Ui, own: Rect, as_what: Role, words: &str) {
         words::name(ui, rect(own), role(as_what), words);
     }
@@ -384,6 +412,10 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
 
     fn send(&mut self, action: u32, value: Value) {
         self.painter.places.act(self.added, self.about, action, value);
+    }
+
+    fn keep_typed(&mut self, ui: &Ui, secrets: &[String]) {
+        typed::keep(self, ui.ctx(), secrets);
     }
 
     fn opens_under(&mut self, id: Id, own: Rect) {

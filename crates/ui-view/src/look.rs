@@ -41,6 +41,7 @@ const fn role(style: TextStyle) -> TypeRole {
         TextStyle::Small => TypeRole::Small,
         TextStyle::Label => TypeRole::Label,
         TextStyle::Heading => TypeRole::Heading,
+        TextStyle::Lead => TypeRole::Lead,
         TextStyle::Title => TypeRole::Title,
         TextStyle::Display => TypeRole::Display,
     }
@@ -50,7 +51,6 @@ const fn role(style: TextStyle) -> TypeRole {
 pub(crate) fn font(words: &Words<'_>) -> FontId {
     let role = match words.letters {
         Letters::Style(style) => role(style),
-        Letters::Lead => TypeRole::Lead,
         Letters::Figure => TypeRole::Title,
     };
     let is_figure = matches!(words.letters, Letters::Figure);

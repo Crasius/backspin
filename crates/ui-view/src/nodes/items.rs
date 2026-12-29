@@ -279,7 +279,7 @@ fn touched<'d>(
     } else if response.double_clicked() && d.act(node, On::Open, Value::None) {
     } else if response.clicked() {
         if takes_click(node) {
-            controls::clicked(d, node, response);
+            controls::clicked(d, ui, node, response);
         } else if has_lines {
             set_open(ui, id, !is_open);
         }
@@ -413,7 +413,7 @@ fn tools<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, line: 
                 is_open |= menu::is_open(ui, owner);
             }
         } else if response.clicked() {
-            controls::clicked(d, tool, &response);
+            controls::clicked(d, ui, tool, &response);
         }
         right -= TOOL;
     }

@@ -2,6 +2,7 @@
 
 use backspin_contract::view::{Kind, Look, Node};
 
+use super::column::is_row;
 use super::{Here, Nature, Widget, column, least_of_widest, widest};
 use crate::geometry::{Pos, Rect, Size};
 use crate::id::Id;
@@ -70,8 +71,7 @@ fn head<'d, S: Stage<'d>>(
 ) {
     // Over a card the title stands a little in from its edge; over anything else it stands on it.
     let first = node.children.iter().find(|child| !matches!(child.kind, Kind::Nothing));
-    let is_over_card =
-        first.is_some_and(|first| matches!(first.kind, Kind::Setting { .. } | Kind::Card));
+    let is_over_card = first.is_some_and(|first| is_row(first) || matches!(first.kind, Kind::Card));
     let inset = if is_over_card { look::TITLE_INSET } else { 0.0 };
     let title = Paint::Title { text: title, rect: rect.with_left(rect.min.x + inset) };
     view.stage.paint(on, title);

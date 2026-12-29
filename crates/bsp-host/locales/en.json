@@ -33,19 +33,25 @@
   "sign_in": {
     "nobody": "Nobody is signed in",
     "ended": "The sign-in ended. Sign in again",
-    "unfinished": "The service did not finish the sign-in",
-    "not_kept": "Windows did not keep the sign-in",
+    "unfinished": "The service did not finish the sign-in. Start it again.",
+    "not_kept": "Windows' Credential Manager did not take the sign-in.",
     "silent": "The service does not answer",
     "busy": "The service cannot sign you in now",
-    "not_accepted": "The service did not accept the sign-in",
-    "cancelled": "The sign-in was cancelled",
+    "not_accepted": "The sign-in was not accepted. Start it again.",
+    "cancelled": "The sign-in was cancelled.",
     "page": {
       "done": "You are signed in",
-      "back": "Go back to Backspin.",
-      "failed": "The sign-in did not work",
+      "back": "You can close this page and go back to Backspin.",
+      "failed": "The sign-in did not finish",
+      "again": "Go back to Backspin to see why, and start it again.",
       "none": "You did not sign in",
-      "close": "You can close this page."
-    }
+      "close": "You can close this page. Start again in Backspin when you like."
+    },
+    "not_finished": "The sign-in did not finish: {error}.",
+    "could_not_wait": "The sign-in could not wait: {error}.",
+    "not_started": "The sign-in did not start: {error}.",
+    "no_browser": "Your browser did not open: {error}.",
+    "nobody_back": "Nobody came back from the browser. Start again."
   },
   "recorder": {
     "off": "The recorder does not run",

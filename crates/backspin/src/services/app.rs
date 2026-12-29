@@ -9,9 +9,14 @@ use backspin_contract::view::{Shows, Tone};
 use crate::error::Result;
 use crate::run;
 
-/// A quiet line at the edge of the window.
+/// A quiet line at the edge of the window: something is done.
 pub fn tell(text: impl Into<String>) {
     run::order(line(text, Tone::Good, None));
+}
+
+/// A quiet line that only says something: nothing was made or changed.
+pub fn note(text: impl Into<String>) {
+    run::order(line(text, Tone::Neutral, None));
 }
 
 /// The same for something that did not come about, such as a name that is taken.

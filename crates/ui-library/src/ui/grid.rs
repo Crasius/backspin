@@ -367,7 +367,9 @@ fn draw(
             if let Some(band) = band {
                 under_band(ui, band.intersect(rect), rect, (thumb, loading));
             }
+            let face = page.state.added.cards.face(entry, over.as_deref());
             let mark = card::mark(page.model, entry, view.copies, now);
+            let mark = if face.has_job() { mark.aside() } else { mark };
             let on = (pointer, overlay_pointed, rect);
             let is_long = hovered::rests_long(page, view, (entry.id, &mark), on);
             let single = single(page, index, entry.id);
@@ -390,7 +392,7 @@ fn draw(
                 joined: card::answer::joined(page, entry.id, &selected),
                 offered: (view.exports, view.recordings),
                 added: page.places.map(|places| menu::Added { places, model: page.model }),
-                face: page.state.added.cards.face(entry, over.as_deref()),
+                face,
                 single: single.as_ref(),
             };
             let out = tile::show(ui, &tile, view.pictures.as_deref_mut());

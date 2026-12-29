@@ -1,15 +1,13 @@
 //! The PC of a test: folders, a library with one clip, the recorder, the engine, and the app at
 //! its pipe.
 
-pub(crate) mod platform;
 pub(crate) mod service;
-pub(crate) mod worker;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, UNIX_EPOCH};
 
 use backspin_contract::Blob;
@@ -17,18 +15,15 @@ use backspin_contract::op::Fault;
 use backspin_contract::storage::{StorageOp, StorageState};
 use bsp_cloud::wait::StopSignal;
 use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage};
-use bsp_ipc::{Command, IpcServer, Notice, NoticeSender, StorageClient, StorageEvent};
+use bsp_ipc::{StorageClient, StorageEvent};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::{ClipCopy, Sidecar};
-use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
-use bsp_model::stats::{PipelineStats, RecorderState};
 use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use bsp_storage::pacing::{Pacing, Steps};
 use bsp_storage::storage::{Asked, Ground, Signs, Storage};
+pub(crate) use bsp_storage::testing::{FakeWorker, Recorder, STRIP, Work, await_files, in_game};
 use bsp_store::{AppPaths, library};
-
-use self::worker::{FakeWorker, STRIP};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 /// Why a helper's `expect` cannot fail in a sound test.
@@ -38,80 +33,6 @@ const DAY: i64 = 86_400_000;
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The recorder's pipe, served by the test.
-pub(crate) struct Recorder {
-    server: IpcServer,
-    state: Arc<Mutex<RecorderState>>,
-    /// The reports that reached a client.
-    delivered: Arc<AtomicU64>,
-    asked: Receiver<()>,
-}
-
-fn status_of(state: &RecorderState) -> Notice {
-    Notice::Status {
-        state: state.clone(),
-        stats: PipelineStats::default(),
-        health: Vec::new(),
-        version: "test".to_owned(),
-        running: Vec::new(),
-        switched_off: None,
-    }
-}
-
-impl Recorder {
-    fn start(pipe: &str, state: RecorderState) -> Self {
-        let state = Arc::new(Mutex::new(state));
-        let delivered = Arc::new(AtomicU64::new(0));
-        let sender: Arc<OnceLock<NoticeSender>> = Arc::default();
-        let (held, answers, sent) =
-            (Arc::clone(&state), Arc::clone(&sender), Arc::clone(&delivered));
-        let (ask, asked) = mpsc::channel();
-        let server = IpcServer::start(pipe, move |client, command| {
-            if matches!(command, Command::QueryStatus) {
-                let _test_gone = ask.send(());
-                let answers = answers.wait();
-                // Held until it is sent: an older word never follows a newer report.
-                let held = lock(&held);
-                if answers.send(client, &status_of(&held)).is_ok() {
-                    sent.fetch_add(1, Ordering::SeqCst);
-                }
-            }
-        })
-        .expect(OWN);
-        assert!(sender.set(server.notices().clone()).is_ok());
-        Self { server, state, delivered, asked }
-    }
-
-    /// Waits until the storage has the recorder's word.
-    pub(crate) fn heard(&self, steps: &Steps) {
-        self.asked.recv().expect("the storage asks the recorder");
-        self.report();
-        steps.wait_rest(self.delivered.load(Ordering::SeqCst));
-    }
-
-    fn report(&self) {
-        let clients = u64::try_from(self.server.notices().clients().len()).expect(OWN);
-        let state = lock(&self.state);
-        self.server.broadcast(&status_of(&state)).expect(OWN);
-        self.delivered.fetch_add(clients, Ordering::SeqCst);
-    }
-
-    /// Reports `state` once a second of the clock, as the recorder does.
-    pub(crate) fn walk(&self, steps: &Steps, state: &RecorderState, seconds: u32) {
-        lock(&self.state).clone_from(state);
-        self.report();
-        for _ in 0..seconds {
-            steps.advance(TimeSpan::from_secs(1));
-            self.report();
-            steps.wait_rest(self.delivered.load(Ordering::SeqCst));
-        }
-    }
-}
-
-pub(crate) fn in_game() -> RecorderState {
-    RecorderState::Buffering { game: GameId::new("test") }
 }
 
 type Starts = Box<dyn Fn(&Arc<Steps>, Sender<StorageState>) -> Storage>;
@@ -159,7 +80,7 @@ impl Rig {
         let (video, bytes) = clip_in(paths.clips_dir(), id, now, write);
         let worker = Arc::<FakeWorker>::default();
         let recorder_pipe = format!(r"\\.\pipe\Backspin.test.storage.recorder.{unique}");
-        let recorder = Recorder::start(&recorder_pipe, in_game());
+        let recorder = Recorder::start(&recorder_pipe, in_game(), 0);
         let pipe = format!(r"\\.\pipe\Backspin.test.storage.{unique}");
         let addon = AddonId::new(bsp_store::packages::name_in_sidecars(addon)).expect(OWN);
         let (id_of, app_pipe, exporter) = (addon.clone(), pipe.clone(), Arc::clone(&worker));
@@ -177,6 +98,7 @@ impl Rig {
                 signs: Arc::clone(&signs),
                 exporter: Arc::clone(&exporter) as _,
                 film_strip: |_file, _size| Some(STRIP.to_vec()),
+                connection: bsp_cloud::connection,
                 layers: Arc::new(|_clip, file, _stop| {
                     std::fs::write(file, b"layers").unwrap();
                     Ok(true)
@@ -209,8 +131,7 @@ impl Rig {
     /// Backspin ends, whatever is on its way, and starts again a moment later.
     pub(crate) fn restart(&mut self) {
         self.storage = None;
-        while self.recorder.asked.try_recv().is_ok() {}
-        self.recorder.delivered.store(0, Ordering::SeqCst);
+        self.recorder.begin_anew();
         self.clock = Steps::new(self.clock.now(), self.clock.wall_now());
         let (tell, states) = mpsc::channel();
         self.states = states;
@@ -223,12 +144,17 @@ impl Rig {
         let folder = self.dir.join("local").join("addons").join(self.addon.as_str());
         let folder = folder.join("uploads");
         let journal = folder.join(format!("{}.json", self.id));
-        platform::await_files(&folder, || {
+        await_files(&folder, || {
             // One that is just being replaced reads as none.
             let journal = fs::read(&journal).unwrap_or_default();
             let journal: serde_json::Value = serde_json::from_slice(&journal).unwrap_or_default();
             journal["parts"].as_array().is_some_and(|parts| !parts.is_empty())
         });
+    }
+
+    /// The storage ends.
+    pub(crate) fn stop(&mut self) {
+        self.storage = None;
     }
 
     pub(crate) fn storage(&self) -> &Storage {
@@ -241,7 +167,10 @@ impl Rig {
     }
 
     /// Waits for a state that is `right`.
+    #[track_caller]
+    #[expect(clippy::print_stderr, reason = "a test that hangs says what never came")]
     pub(crate) fn until(&self, right: impl Fn(&StorageState) -> bool) -> StorageState {
+        eprintln!("waits for: a state at {}", std::panic::Location::caller());
         let mut last = StorageState::default();
         loop {
             let state = self.states.recv();
@@ -250,6 +179,7 @@ impl Rig {
             if right(&state) {
                 return state;
             }
+            eprintln!("  not yet: {state:?}");
             last = state;
         }
     }
@@ -262,7 +192,9 @@ impl Rig {
     pub(crate) fn ask_until(&self, op: StorageOp, stop: &Arc<StopSignal>) -> Result<Blob, Fault> {
         let (answer, heard) = mpsc::sync_channel(1);
         let asker = Asked {
-            told: Arc::new(|part| assert!((0.0..=1.0).contains(&part), "{part}")),
+            told: Arc::new(|own| {
+                assert!((0.0..=1.0).contains(&own.part) && own.at <= own.of, "{own:?}");
+            }),
             stop: Arc::clone(stop),
             answer: Box::new(move |result| answer.send(result).expect(OWN)),
         };
@@ -270,14 +202,19 @@ impl Rig {
         heard.recv().expect("the storage answers")
     }
 
-    /// The app has `action` done with the clip, from its menu. What is paced beside a game follows
-    /// the clock, which goes on by a second with each word of the job's progress.
-    pub(crate) fn app_does(&self, action: &str) -> Result<Outcome, String> {
+    /// The app at the storage's pipe, and what it hears.
+    pub(crate) fn app(&self) -> (StorageClient, Receiver<StorageEvent>) {
         let (sender, events) = mpsc::channel();
         let app = StorageClient::connect(&self.pipe, move |event| {
             let _test_gone = sender.send(event);
-        })
-        .expect("the app reaches the storage");
+        });
+        (app.expect("the app reaches the storage"), events)
+    }
+
+    /// The app has `action` done with the clip, from its menu. What is paced beside a game follows
+    /// the clock, which goes on by a second with each word of the job's progress.
+    pub(crate) fn app_does(&self, action: &str) -> Result<Outcome, String> {
+        let (app, events) = self.app();
         let clip = Some(self.id.to_string());
         let action = action.to_owned();
         app.send(&ToStorage::Invoke { job: 1, action, clip }).expect(OWN);

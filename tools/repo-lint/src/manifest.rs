@@ -171,7 +171,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     (
         "bsp-addon-stage",
         &["backspin", "backspin-contract", "bsp-host", "bsp-store", "ui-view"],
-        &[],
+        &["bsp-ipc", "bsp-media", "bsp-model", "bsp-storage", "bsp-wasm"],
     ),
     (
         "ui-player",

@@ -2,8 +2,8 @@
 //! memory and a host the test plays. On Settings, Storage: "Where clips go" lists what is installed
 //! and never says "add-on"; a pick switches the place on, opens its page and holds after a restart;
 //! a place that was on goes off unless clips are only there, and then the toast says why it stays;
-//! two places on, one that ended, one that cannot run and none installed at all each read true. In
-//! the quick settings: the used space, the full storage, no row without a space, a row's click, and
+//! two places on, one that ended, one that is not installed any more, one that cannot run and none
+//! installed at all each read true. In the quick settings: the used space, the full storage, no row without a space, a row's click, and
 //! rows that stand still when a status arrives. With `BSP_SHOTS` set, both surfaces in both
 //! palettes at a small and a normal window.
 
@@ -17,6 +17,7 @@ use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::settings::Theme;
 use bsp_model::stats::RecorderState;
+use bsp_store::packages::Missing;
 use egui::accesskit::Role;
 use egui::{Rect, Vec2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -55,10 +56,16 @@ fn package(id: &str) -> (&'static str, &'static str) {
     }
 }
 
+fn missing(id: &&str) -> Missing {
+    Missing { id: package(id).0.to_owned(), is_damaged: false }
+}
+
 /// Storages in memory, each behind a dial of its own, and the host that has their add-ons.
 struct Installed {
     dials: Vec<(&'static str, Arc<FakeDial>)>,
     host: FakeHost,
+    /// The storages that are on and not installed any more.
+    missing: Vec<&'static str>,
 }
 
 /// What reaches them.
@@ -85,6 +92,7 @@ impl Installed {
         Self {
             dials: ids.iter().map(|id| (*id, dial(id))).collect(),
             host: FakeHost::new(ids.iter().map(state).collect()),
+            missing: Vec::new(),
         }
     }
 
@@ -103,6 +111,7 @@ impl Installed {
         let mut parts = world.parts();
         parts.addons = AddonParts {
             storages: states.iter().filter_map(on_disk).collect(),
+            missing: self.missing.iter().map(missing).collect(),
             dial: Arc::new(Dials(self.dials.clone())),
         };
         let now = bsp_model::time::WallTime::from_unix_millis(NOW_MS);
@@ -116,6 +125,16 @@ impl Installed {
         }
         stage.settle();
         stage
+    }
+
+    /// The storages that are still on, though they are not installed any more.
+    fn still_on(&self) -> Vec<&'static str> {
+        let told = self.host.take_told();
+        let is_off = |id: &str| {
+            let is_it = |own: &ToHost| matches!(own, ToHost::Switch { addon, is_on: false } if addon == package(id).0);
+            told.iter().any(is_it)
+        };
+        self.missing.iter().copied().filter(|id| !is_off(id)).collect()
     }
 
     /// The storages the user has on, by the names clips know.
@@ -333,9 +352,9 @@ fn a_place_that_ended_says_so_and_starts_again() {
 }
 
 /// A place whose add-on cannot run any more has its line while a clip is only there, and goes off
-/// with the next pick once every clip is on this PC. Without any place there is no card.
+/// with the next pick once every clip is on this PC.
 #[test]
-fn a_place_that_cannot_run_says_so_and_without_any_there_is_no_card() {
+fn a_place_that_cannot_run_says_so() {
     let gone = "Network share (NAS) can't run with this version of Backspin, so no clips go there.";
     for (only_there, left) in [(true, &[SHARE][..]), (false, &[])] {
         let world = world("places-broken");
@@ -357,10 +376,46 @@ fn a_place_that_cannot_run_says_so_and_without_any_there_is_no_card() {
         assert_eq!(says(&stage, gone), only_there);
         assert_eq!(toasts(&stage), [""; 0]);
     }
+}
 
-    let mut stage = Installed::new(&[], &[]).start(world("places-none"));
+/// A place that is on in the settings but not installed any more has its line while another place
+/// can be picked; with nothing to pick there is no card.
+#[test]
+fn a_place_that_is_not_installed_any_more_says_so_and_without_any_there_is_no_card() {
+    let world = world("places-missing");
+    copied(&world, 1, SHARE, true);
+    let installed = Installed { missing: vec![SHARE], ..Installed::new(&[CLOUD], &[]) };
+    let mut stage = installed.start(world);
+    stage.open(Page::Settings(Section::Storage));
+    assert_eq!(shown(&stage), ONLY_HERE);
+    let gone = "Network share \u{b7} nas isn't installed any more, so no clips go there. The \
+                Backspin setup installs it again.";
+    assert!(says(&stage, gone));
+    pick(&mut stage, ONLY_HERE);
+    assert_eq!(installed.still_on(), [SHARE], "a clip is only there");
+    assert!(says(&stage, gone));
+
+    let installed = Installed { missing: vec![SHARE], ..Installed::new(&[], &[]) };
+    let mut stage = installed.start(stage.into_world());
     stage.open(Page::Settings(Section::Storage));
     assert!(says(&stage, "Clean up") && !says(&stage, CARD) && !says(&stage, ROW));
+}
+
+/// A pick switches a missing place off when every clip is on this PC, so its line can go.
+#[test]
+fn a_pick_switches_off_a_missing_place_that_no_clip_needs() {
+    let world = world("places-missing-off");
+    copied(&world, 1, SHARE, false);
+    let installed = Installed { missing: vec![SHARE], ..Installed::new(&[CLOUD], &[]) };
+    let mut stage = installed.start(world);
+    stage.open(Page::Settings(Section::Storage));
+    let gone = "Network share \u{b7} nas isn't installed any more, so no clips go there. The \
+                Backspin setup installs it again.";
+    assert!(says(&stage, gone));
+    pick(&mut stage, ONLY_HERE);
+    assert_eq!(installed.still_on(), [""; 0]);
+    assert!(!says(&stage, gone));
+    assert_eq!(toasts(&stage), [""; 0]);
 }
 
 fn open_quick(stage: &mut Stage) {

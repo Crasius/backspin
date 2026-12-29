@@ -16,7 +16,7 @@ use crate::is_default;
 pub use action::{
     Counted, Drop, EmptyWall, MenuEntry, On, Reaction, Refuses, Shows, Spot, Takes, Value,
 };
-pub use kind::{BoardPart, Choice, Count, Create, Kind, Phrase, PickRow, Sizing};
+pub use kind::{BoardPart, Choice, Count, Create, Figure, Kind, Phrase, PickRow, Sizing};
 
 /// One of the app's icons, by its name (`trophy`); the SDK has a constant for each. A name the
 /// app does not know is drawn as a plain dot.
@@ -75,6 +75,8 @@ pub enum TextStyle {
     Label,
     /// The head of a card or a section.
     Heading,
+    /// The head of a sheet.
+    Lead,
     /// The head of a page.
     Title,
     /// One big number.
@@ -152,9 +154,20 @@ pub struct Look {
     /// handler that refuses a name leaves it set.
     #[serde(skip_serializing_if = "is_default")]
     pub is_renaming: bool,
-    /// Said why it cannot be used.
+    /// Said why it cannot be used; empty where something beside it says so.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disabled_because: Option<String>,
+    /// What the minus and the plus of a number do, for a screen reader: `Slower`, `Faster`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signs: Option<[String; 2]>,
+    /// The other words a button has at times: it is as wide as the longest from the start.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub room_for: Vec<String>,
+    /// The secrets a click keeps before the add-on hears of it, by their names: those typed into
+    /// the [`Kind::Secret`]s of this view. All of them or, while one is empty, none; the fields are
+    /// empty after it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keeps: Vec<String>,
     /// The words of its tooltip; a picture's or an icon's name for a screen reader.
     #[serde(skip_serializing_if = "is_default")]
     pub hint: String,
@@ -245,6 +258,18 @@ impl Node {
             }
             Kind::Tokens { tokens, .. } => words.extend(tokens.iter().map(String::as_str)),
             Kind::Section { title } => words.push(title),
+            Kind::Message { text } | Kind::Flash { text, .. } => words.push(text),
+            Kind::Meter { text, detail, .. } => {
+                words.push(text);
+                if !detail.is_empty() {
+                    words.push(detail);
+                }
+            }
+            Kind::Figures(figures) => {
+                for Figure { value, label } in figures {
+                    words.extend(value.as_deref().into_iter().chain([label.as_str()]));
+                }
+            }
             Kind::Setting { label }
             | Kind::Button { label, .. }
             | Kind::Link { label }
@@ -268,32 +293,7 @@ impl Node {
             | Kind::Tabs { choices, .. } => {
                 words.extend(choices.iter().map(|choice| choice.label.as_str()));
             }
-            Kind::Nothing
-            | Kind::Row
-            | Kind::Column
-            | Kind::Wrap
-            | Kind::Grid { .. }
-            | Kind::Table
-            | Kind::Stack
-            | Kind::Split { .. }
-            | Kind::Scroll
-            | Kind::Card
-            | Kind::Spacer
-            | Kind::Divider
-            | Kind::ShownCount
-            | Kind::Icon(_)
-            | Kind::Picture(_)
-            | Kind::Progress(_)
-            | Kind::Skeleton
-            | Kind::Qr(_)
-            | Kind::Drawing(_)
-            | Kind::Number { .. }
-            | Kind::Slider { .. }
-            | Kind::Shelf { .. }
-            | Kind::List { .. }
-            | Kind::Clips { .. }
-            | Kind::Player(_)
-            | Kind::Region { .. } => {}
+            _ => {}
         }
         for child in &self.children {
             child.collect_words(words);

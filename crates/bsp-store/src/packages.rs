@@ -251,6 +251,29 @@ pub fn file_name(name: &str) -> String {
     spelled
 }
 
+/// An add-on that is on and cannot say its name any more.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Missing {
+    pub id: String,
+    /// Its package is there and does not read; else it is not installed.
+    pub is_damaged: bool,
+}
+
+/// The add-ons that are on without a package that reads, by the user's choice or, before they made
+/// one, by the switches of the programs before Backspin 2.
+pub fn missing(paths: &AppPaths, programs: &Path) -> Vec<Missing> {
+    let (Choices { addons, .. }, _) = Choices::load(paths, false);
+    let chosen = |id: &str| addons.get(id).and_then(|choice| choice.is_on);
+    let before = old_switches(paths);
+    let before = before.switched_on().map(|id| with_name_in_sidecars(id.as_str()).to_owned());
+    let mut on: BTreeSet<String> = before.filter(|id| chosen(id).is_none()).collect();
+    on.extend(addons.keys().filter(|id| chosen(id) == Some(true)).cloned());
+    let found = find(paths, programs);
+    let missing = on.into_iter().map(|id| (found.iter().find(|own| own.package.id == id), id));
+    let missing = missing.filter(|(own, _)| own.is_none_or(|own| own.package.contract == 0));
+    missing.map(|(own, id)| Missing { id, is_damaged: own.is_some() }).collect()
+}
+
 /// What the user chose about the add-ons (module doc).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -476,6 +499,30 @@ mod tests {
 
     /// The user's clips lie at places that programs of version 0.7 looked after: their add-ons
     /// count as on before the host first ran, until the user says something else.
+    #[test]
+    fn what_is_on_without_a_package_that_reads_is_missing() {
+        let scratch = Scratch::new("packages-missing");
+        let paths = scratch.paths();
+        let programs = paths.local_dir().join("programs");
+        put(&programs.join(SHIPPED_FOLDER), "damaged", "{");
+        let old = r#"{"addons":{"share":{"enabled":true},"cloud-s3":{"enabled":true}}}"#;
+        fs::create_dir_all(paths.config_dir()).unwrap();
+        fs::write(paths.settings_file(), old).unwrap();
+        let mut choices = Choices::default();
+        let mut choose = |id: &str, is_on| {
+            choices.addons.entry(id.to_owned()).or_default().is_on = is_on;
+        };
+        choose("damaged", Some(true));
+        choose("gone", Some(true));
+        choose("off", Some(false));
+        choose("network-share", None);
+        choose("s3-storage", Some(false));
+        choices.save(&paths).unwrap();
+        let own = |id: &str, is_damaged| Missing { id: id.to_owned(), is_damaged };
+        let expected = [own("damaged", true), own("gone", false), own("network-share", false)];
+        assert_eq!(missing(&paths, &programs), expected);
+    }
+
     #[test]
     fn a_storage_that_was_on_before_is_on_until_the_user_says_so() {
         let scratch = Scratch::new("choices-before");

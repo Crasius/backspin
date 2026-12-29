@@ -3,7 +3,7 @@
 
 use backspin_contract::view::{Align, Kind, Look, Node, TextStyle};
 
-use super::{Here, Nature, Stands, Widget, item, least_of_widest, row, widest};
+use super::{Here, InCard, Nature, Stands, Widget, item, least_of_widest, nature, row, widest};
 use crate::geometry::{Pos, Rect, Size};
 use crate::id::Id;
 use crate::look;
@@ -110,12 +110,19 @@ impl Widget for Card {
     }
 }
 
-/// Whether a card holds settings alone: they bring the card of the settings pages with them.
+/// Whether a node is a row of a card of settings wherever it stands.
+pub(crate) fn is_row(node: &Node) -> bool {
+    matches!(nature(node).in_card, InCard::Row)
+}
+
+/// Whether a card holds settings alone, and what may stand between them: they bring the card of
+/// the settings pages with them.
 pub fn is_settings_card(node: &Node) -> bool {
-    let is_setting = |child: &Node| matches!(child.kind, Kind::Setting { .. } | Kind::Nothing);
+    let is_own =
+        |child: &Node| is_row(child) || matches!(child.kind, Kind::Message { .. } | Kind::Nothing);
     matches!(node.kind, Kind::Card)
-        && !node.children.is_empty()
-        && node.children.iter().all(is_setting)
+        && node.children.iter().any(is_own)
+        && node.children.iter().all(|child| !matches!(nature(child).in_card, InCard::Never))
 }
 
 /// Where a child of a column stands across it: its offset and its width.
@@ -139,26 +146,30 @@ pub(crate) fn across<'d, S: Stage<'d>>(
     (offset, width)
 }
 
-/// What stands as one in a column: a node, or settings that follow each other.
+/// What stands as one in a column: a node, or the rows of a card of settings, which are the
+/// settings that follow each other and all that a card with them holds.
 struct Part<'n> {
     nodes: Vec<(&'n Node, Id)>,
+    is_card: bool,
 }
 
 impl<'n> Part<'n> {
-    /// The node, unless it is a run of settings.
+    /// The node, unless it is a card of settings.
     fn single(&self) -> Option<(&'n Node, Id)> {
-        let first = self.nodes.first().copied();
-        first.filter(|(node, _)| !matches!(node.kind, Kind::Setting { .. }))
+        self.nodes.first().copied().filter(|_| !self.is_card)
     }
 }
 
 fn parts(node: &Node, id: Id) -> Vec<Part<'_>> {
+    if is_settings_card(node) {
+        return vec![Part { nodes: children(node, id).collect(), is_card: true }];
+    }
     let mut parts: Vec<Part<'_>> = Vec::new();
     for child in children(node, id) {
-        let is_setting = matches!(child.0.kind, Kind::Setting { .. });
+        let is_card = is_row(child.0);
         match parts.last_mut() {
-            Some(last) if is_setting && last.single().is_none() => last.nodes.push(child),
-            _ => parts.push(Part { nodes: vec![child] }),
+            Some(last) if is_card && last.is_card => last.nodes.push(child),
+            _ => parts.push(Part { nodes: vec![child], is_card }),
         }
     }
     parts
@@ -170,10 +181,18 @@ fn between(before: &Part<'_>, after: &Part<'_>, rest: f32) -> f32 {
         let is_section = |part: &Part<'_>| {
             part.single().is_some_and(|(node, _)| matches!(node.kind, Kind::Section { .. }))
         };
-        return if is_section(before) || is_section(after) { SECTIONS } else { rest };
+        let is_about = |part: &Part<'_>| {
+            part.single().is_some_and(|(node, _)| matches!(node.kind, Kind::Message { .. }))
+        };
+        return match () {
+            () if is_about(after) => 0.0,
+            () if is_section(before) || is_section(after) => SECTIONS,
+            () => rest,
+        };
     };
     match (&before.kind, &after.kind) {
-        (Kind::Item { .. }, Kind::Item { .. }) => 0.0,
+        // A line about what stands above it keeps close to that.
+        (Kind::Item { .. }, Kind::Item { .. }) | (_, Kind::Message { .. }) => 0.0,
         (Kind::Section { .. }, _) | (_, Kind::Section { .. }) => SECTIONS,
         (Kind::Text { .. }, Kind::Text { style: TextStyle::Small, .. })
         | (

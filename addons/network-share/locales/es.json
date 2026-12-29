@@ -1,45 +1,65 @@
 {
   "addon": {
-    "name": "Carpeta de red",
-    "description": "Mueve tus clips a una carpeta de tu NAS o de otra PC."
-  },
-  "groups": {
-    "place": "A dónde van los clips",
-    "clips": "Qué clips"
-  },
-  "settings": {
-    "folder": {
-      "name": "Carpeta",
-      "hint": "En tu NAS o en otra PC, como Windows la muestra en la barra de direcciones."
-    },
-    "signs_in": {
-      "name": "Pide usuario y contraseña",
-      "hint": "Desactivado: Windows inicia sesión por ti."
-    },
-    "user": "Nombre de usuario",
-    "password": "Contraseña",
-    "frees_space": {
-      "hint": "El video de un clip sale de esta PC cuando su copia se volvió a leer y es igual. Se reproduce desde la carpeta y puedes traerlo de vuelta.",
-      "name": "Liberar espacio en esta PC"
-    },
-    "after_days": {
-      "name": "Los clips van después de",
-      "unit": "días"
-    },
-    "auto_clips": "Clips que hizo Backspin",
-    "own_clips": "Tus propios clips",
-    "recordings": "Grabaciones largas"
+    "name": "Carpeta de red (NAS)",
+    "description": "Guarda copias de tus clips en una carpeta de red o un NAS."
   },
   "page": {
-    "title": "Copias",
-    "way": "El camino a la carpeta"
-  },
-  "empty": {
-    "title": "Aún no hay carpeta",
-    "how": "Elige una en la página del add-on."
+    "title": "Red (NAS)"
   },
   "may": {
-    "storage": "Copia tus clips a la carpeta que elijas",
-    "send_clips": "para copiarlos"
+    "network": "Se conecta solo a la carpeta que indicas.",
+    "clips": "Copia los clips que eligen tus reglas y los que eliges tú.",
+    "remove_videos": "Solo tras una copia verificada, y solo si lo configuras o lo pides.",
+    "credentials": "Guarda la contraseña de la carpeta en el Administrador de credenciales de Windows.",
+    "background": "Sigue copiando con la ventana de Backspin cerrada. Las copias automáticas esperan mientras hay un juego abierto."
+  },
+  "uploads": {
+    "title": "Estado",
+    "switch": "Mover clips",
+    "no_place": "Configura a dónde van los clips para empezar.",
+    "stored": "En la carpeta"
+  },
+  "test": {
+    "saved": "Guardado. La prueba empieza ahora.",
+    "testing": "Probando la carpeta…",
+    "failed": "La prueba falló: {why}",
+    "again": "Probar de nuevo",
+    "save": "Guardar y probar",
+    "first": "No se mueve nada hasta que pase la prueba.",
+    "passed": "Accesible y con permiso de escritura.",
+    "passed_free": "Accesible y con permiso de escritura. {free} libres.",
+    "passed_no_delete": "Accesible y con permiso de escritura. Los archivos de ahí no se pueden eliminar, así que los clips se eliminan solo en esta PC.",
+    "passed_free_no_delete": "Accesible y con permiso de escritura. {free} libres. Los archivos de ahí no se pueden eliminar, así que los clips se eliminan solo en esta PC."
+  },
+  "place": {
+    "title": "A dónde van los clips",
+    "folder": "Carpeta",
+    "folder_note": "En un NAS u otra PC.",
+    "sign_in": "Iniciar sesión con",
+    "windows": "Sesión de Windows",
+    "login": "Usuario y contraseña",
+    "user": "Nombre de usuario",
+    "password": "Contraseña",
+    "password_kept": "Se guarda en el Administrador de credenciales de Windows.",
+    "password_stored": "Guardada. Escríbela para reemplazarla.",
+    "connection": "Conexión"
+  },
+  "missing": {
+    "folder": "Completa la carpeta.",
+    "no_path": "Escribe una carpeta como \\\\servidor\\recurso\\carpeta o D:\\carpeta.",
+    "user": "Completa el nombre de usuario.",
+    "password": "Completa la contraseña."
+  },
+  "rules": {
+    "what": "Qué se mueve",
+    "age": "Mover clips con más de",
+    "after": "Después de copiar",
+    "kept": "El video se queda en esta PC; la carpeta de red guarda una copia.",
+    "remove_explained": "Tras una copia verificada, el video se elimina de esta PC para liberar el disco; la copia de la carpeta de red es el respaldo. El clip sigue en tu biblioteca con su imagen, título y etiquetas, y se reproduce desde la carpeta de red.",
+    "question": "¿Quitar los videos tras una copia verificada?",
+    "confirm": "Quitar después de copiar"
+  },
+  "size": {
+    "bytes": "{count} bytes"
   }
 }

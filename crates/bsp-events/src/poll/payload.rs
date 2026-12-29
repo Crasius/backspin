@@ -1,7 +1,7 @@
-//! What a poll thread hands its sink: one round's snapshot of its game's API, and the changes of
+//! What a poll thread hands its sink: what one round of its game's API said, and the changes of
 //! the API's reachability that the engine logs (module `thread`).
 
-use bsp_integration::PollSnapshot;
+use bsp_integration::Said;
 use bsp_model::game::GameId;
 
 /// What a poll thread reports (module `thread`, States).
@@ -14,8 +14,8 @@ pub enum PollUpdate {
     /// A round failed for another reason than an API that is not up (its certificate, its
     /// response); once until a round succeeds again.
     Failed(GameId, String),
-    /// One round's data, of the game's own snapshot type (`bsp_integration::PollRound`).
-    Snapshot(GameId, PollSnapshot),
+    /// What the game's code says of one round.
+    Said(GameId, Said),
 }
 
 impl PollUpdate {
@@ -25,7 +25,7 @@ impl PollUpdate {
             Self::Answering(game)
             | Self::Silent(game)
             | Self::Failed(game, _)
-            | Self::Snapshot(game, _) => game,
+            | Self::Said(game, _) => game,
         }
     }
 }

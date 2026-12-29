@@ -35,11 +35,16 @@ pub mod replay;
 pub mod schedule;
 
 use std::io as std_io;
+use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use bsp_integration::{LogQuery, MatchReport, ReportDef, ReportError};
+use bsp_i18n::t;
+use bsp_integration::{
+    GameAnswer, GameAsk, GameCode, HeaderValue, LogQuery, MatchReport, Reach, Reached, ReportDef,
+    ReportError, ReportIo, Secret,
+};
 use bsp_model::game::GameId;
 
 use self::io::Machinery;
@@ -47,12 +52,15 @@ pub use self::io::{MAX_FILE, MAX_HEADER_VALUE, MAX_HEADERS, MAX_PATH_PARTS, MAX_
 pub use self::schedule::NoReport;
 use self::schedule::{Next, Schedule};
 
+/// The most steps one attempt takes (our own number: VALORANT's takes three).
+const MAX_STEPS: usize = 16;
+
 /// What a fetch thread hands its sink, once (module doc, The result).
 #[derive(Debug)]
 pub struct ReportUpdate {
     pub game: GameId,
-    /// The report as the game's fetch made it, or why the match has none.
-    pub outcome: Result<MatchReport, NoReport>,
+    /// The report as the game's fetch made it, its kinds by their ids, or why the match has none.
+    pub outcome: Result<MatchReport<String>, NoReport>,
     /// How many attempts ran.
     pub attempts: u32,
     /// What the I/O noted for the recorder's log: kinds of failures, no content (module `io`,
@@ -69,17 +77,18 @@ pub struct ReportThread {
 }
 
 impl ReportThread {
-    /// Fetches the report of the match `query` describes with `game`'s `def` and hands the
-    /// result to `sink`.
+    /// Fetches the report of the match `query` describes with `game`'s `def` and `code` and hands
+    /// the result to `sink`.
     pub fn start(
         game: GameId,
         def: &'static ReportDef,
+        code: Arc<dyn GameCode>,
         query: LogQuery,
         sink: impl FnOnce(ReportUpdate) + Send + 'static,
     ) -> std_io::Result<Self> {
         let mut io = Machinery::new(def);
         let attempt = move || {
-            let fetched = def.fetch.fetch(&mut io, &query);
+            let fetched = fetch(&*code, &mut io, &query);
             (fetched, io.take_notes())
         };
         Self::spawn(game, attempt, sink)
@@ -89,7 +98,9 @@ impl ReportThread {
     /// game's fetch over the machinery's I/O, the tests one of their own.
     fn spawn(
         game: GameId,
-        attempt: impl FnMut() -> (Result<MatchReport, ReportError>, Vec<String>) + Send + 'static,
+        attempt: impl FnMut() -> (Result<MatchReport<String>, ReportError>, Vec<String>)
+        + Send
+        + 'static,
         sink: impl FnOnce(ReportUpdate) + Send + 'static,
     ) -> std_io::Result<Self> {
         let (stop, stopped) = mpsc::channel::<()>();
@@ -131,11 +142,53 @@ impl ReportThread {
     }
 }
 
+/// One attempt: the game's code names each step it needs (`bsp_integration::GameAnswer::Reach`),
+/// `io` makes it, and the code is asked again with all it got. What the steps got, credentials
+/// among it, lives for this one attempt.
+fn fetch(
+    code: &dyn GameCode,
+    io: &mut dyn ReportIo,
+    query: &LogQuery,
+) -> Result<MatchReport<String>, ReportError> {
+    let mut got = Vec::new();
+    for _ in 0..=MAX_STEPS {
+        match code.ask(GameAsk::Report { of: query.clone(), got: got.clone() }) {
+            GameAnswer::Reach(step) => got.push(reached(io, step)),
+            GameAnswer::Report(report) => return report,
+            GameAnswer::Gone(why) => return Err(ReportError::Failed(why)),
+            _ => break,
+        }
+    }
+    Err(ReportError::Failed(t!("report.steps").to_owned()))
+}
+
+fn reached(io: &mut dyn ReportIo, step: Reach) -> Reached {
+    match step {
+        Reach::File { root, path } => {
+            let path: Vec<&str> = path.iter().map(String::as_str).collect();
+            Reached::File(io.read_file(root, &path))
+        }
+        Reach::Loopback { port, path, header: (name, value) } => {
+            let body = io.loopback_get(port, &path, (&name, &Secret::new(value)));
+            Reached::Loopback(body.map(|body| String::from_utf8_lossy(&body).into_owned()))
+        }
+        Reach::Https { host, path, headers } => {
+            let headers: Vec<_> =
+                headers.into_iter().map(|(name, value)| (name, Secret::new(value))).collect();
+            let sent: Vec<(&str, HeaderValue<'_>)> = headers
+                .iter()
+                .map(|(name, value)| (name.as_str(), HeaderValue::Secret(value)))
+                .collect();
+            Reached::Https(io.get(&host, &path, &sent))
+        }
+    }
+}
+
 /// Runs `attempt` until it returns a report or the schedule gives up; `wait` sleeps between two
 /// attempts and says whether to go on. `None` when it was stopped (module doc, Stop).
 fn run(
     game: GameId,
-    mut attempt: impl FnMut() -> (Result<MatchReport, ReportError>, Vec<String>),
+    mut attempt: impl FnMut() -> (Result<MatchReport<String>, ReportError>, Vec<String>),
     mut wait: impl FnMut(Duration) -> bool,
 ) -> Option<ReportUpdate> {
     let mut schedule = Schedule::default();

@@ -273,7 +273,8 @@ impl<F: FnMut(&mut [f32])> Changed<F> {
             }
         }
         let title = title.into();
-        run::work(Op::Media(MediaOp::CopyWithSound { clip: own.clip, track: own.track, title })).await
+        run::work(Op::Media(MediaOp::CopyWithSound { clip: own.clip, track: own.track, title }))
+            .await
     }
 }
 

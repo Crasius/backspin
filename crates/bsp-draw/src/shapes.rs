@@ -1,6 +1,6 @@
 //! An add-on's own drawing: its shapes in the space it gets, as large as fits and in the middle.
 
-use backspin_contract::drawing::{Anchor, Color, Drawing, Shape};
+use backspin_contract::drawing::{Anchor, Color, Dot, Drawing, Shape, curve};
 use resvg::tiny_skia::{Path, PathBuilder};
 
 use crate::canvas::{Ink, Rect, dark, faded, tone};
@@ -96,6 +96,23 @@ impl Drawer<'_> {
             Shape::Text { at, text, size, color, align } => {
                 self.label((text, size * scale), place.point(*at), *align, ink(*color));
             }
+            Shape::Ink { points, edge } => self.ink(points, *edge, place),
+            Shape::Glow { at, size, round, reach, color } => {
+                self.glow(place.rect(*at, *size), round * scale, (reach * scale, ink(*color)));
+            }
+            Shape::Cut { at, size, shapes } => {
+                let before = self.canvas.window(place.rect(*at, *size));
+                for shape in shapes {
+                    self.shape(shape, place);
+                }
+                self.canvas.window_ends(before);
+            }
+            // The words of a cover are the app's own, whatever face a layer asks for.
+            Shape::Word { center, text, size, most, color, face: _, is_bold } => {
+                let own = (text.as_str(), if *is_bold { 700 } else { 500 });
+                let sizes = (size * scale, most * scale);
+                self.word(own, sizes, place.point(*center), ink(*color));
+            }
             Shape::Icon { at, size, icon, color } => {
                 self.canvas.icon(&icon.0, place.rect(*at, [*size; 2]), ink(*color));
             }
@@ -123,6 +140,52 @@ impl Drawer<'_> {
         };
         let corner = [x - width * beside, y - height * above];
         let path = self.words.outline(&lines, set, (corner, width, beside));
+        self.canvas.fill(path.as_ref(), ink);
+    }
+
+    /// A line of changing width and colour, in short pieces; its edge first.
+    fn ink(&mut self, points: &[Dot], edge: Option<(f32, Color)>, place: Place) {
+        let scale = place.scale;
+        let drawn = curve(points, 2.0 / scale);
+        let edge = edge.map(|(beyond, color)| (2.0 * beyond, Some(ink(color))));
+        for (wider, own) in edge.into_iter().chain([(0.0, None)]) {
+            for [from, to] in drawn.array_windows::<2>() {
+                let alpha = f32::midpoint(from.color[3].into(), to.color[3].into()) / 255.0;
+                let [red, green, blue, _] = to.color;
+                let ink = faded(own.unwrap_or([red, green, blue, 255]), alpha);
+                let width = (f32::midpoint(from.width, to.width) + wider) * scale;
+                let path = place.path(&[from.at, to.at], false);
+                self.line(path.as_ref(), (width, ink), true);
+            }
+        }
+    }
+
+    /// Light around `rect`, in rings of a point that grow fainter.
+    fn glow(&mut self, rect: Rect, round: f32, (reach, ink): (f32, Ink)) {
+        for ring in (0_u8..64).map(f32::from).take_while(|ring| *ring < reach) {
+            let ink = faded(ink, 1.0 - (ring + 0.5) / reach);
+            self.canvas.edge(rect.shrunk(-ring - 1.0), round + ring + 1.0, (1.0, ink));
+        }
+    }
+
+    /// A word on a key: the middle of its capitals at a point, as wide as `most` at the most.
+    fn word(
+        &mut self,
+        (text, weight): (&str, u16),
+        (size, most): (f32, f32),
+        [x, y]: [f32; 2],
+        ink: Ink,
+    ) {
+        if !(size > 0.0 && size <= 2.0 * crate::HIGH) {
+            return;
+        }
+        let set = Set { size, line: size * LINE, weight };
+        let lines = self.words.lines(text, set, f32::INFINITY, true);
+        let part = (most / Words::size(&lines, set)[0].max(f32::EPSILON)).clamp(0.0, 1.0);
+        let set = Set { size: size * part, line: set.line * part, weight };
+        let [width, height] = Words::size(&lines, set);
+        let corner = [x - width / 2.0, y - height / 2.0];
+        let path = self.words.outline(&lines, set, (corner, width, 0.5));
         self.canvas.fill(path.as_ref(), ink);
     }
 

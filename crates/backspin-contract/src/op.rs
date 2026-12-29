@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::clip::{Clip, ClipId, Span, Time};
 use crate::package::Permission;
 use crate::view::{Node, Picture, Shows};
-use crate::{Blob, is_default};
+use crate::{Blob, input, is_default};
 
 /// A fact the add-on needs at once.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -35,6 +35,24 @@ pub enum Question {
     Running,
     /// Its own language file's words, in the user's language.
     Words,
+    /// What was recorded of the mouse and the keys in a clip.
+    AboutInput(ClipId),
+    /// The mouse and the keys in a stretch of it.
+    Input {
+        clip: ClipId,
+        from: Span,
+        to: Span,
+    },
+}
+
+impl Question {
+    /// The permission it needs; without it the answer is that there is nothing.
+    pub fn needs(&self) -> Option<Permission> {
+        match self {
+            Self::AboutInput(_) | Self::Input { .. } => Some(Permission::Input),
+            _ => None,
+        }
+    }
 }
 
 /// The answer to a [`Question`], in its order.
@@ -49,6 +67,9 @@ pub enum Answer {
     HasSecret(bool),
     Running(Option<String>),
     Words(Option<Blob>),
+    /// Nothing for a clip without recorded input.
+    AboutInput(Option<Box<input::About>>),
+    Input(Option<Box<input::Input>>),
 }
 
 /// Which clips; nothing set means all of them, the newest first.
@@ -403,6 +424,9 @@ pub enum FaultKind {
     Unreachable,
     /// Something else goes first.
     Busy,
+    /// It broke off on its way and may have been done all the same, such as a message that was sent
+    /// and never confirmed. Nothing tries it again by itself.
+    Lost,
     /// The user said no.
     Declined,
 }

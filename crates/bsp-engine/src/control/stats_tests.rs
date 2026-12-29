@@ -60,7 +60,8 @@ pub(super) fn watch(harness: &mut Harness, game: &str, folder: &Path) {
     let game = bsp_games::by_id(&GameId::new(game)).expect("the game is registered");
     let start = |game: &'static bsp_integration::Game, def| {
         let place = StatsPlace { folder: folder.to_path_buf(), history: None };
-        StatsThread::start(game.game_id(), def, place, |_| {}).map_err(|e| e.to_string())
+        let source = (def, native_codes()(game));
+        StatsThread::start(game.game_id(), source, place, |_| {}).map_err(|e| e.to_string())
     };
     harness.control.stats.follow(&[game], at(0), start, |what, why| panic!("{what}: {why}"));
 }

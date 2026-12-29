@@ -19,9 +19,13 @@ backspin-contract.workspace = true
 base64.workspace = true
 # The one HTTP client setup and the store of secrets in Windows' Credential Manager.
 bsp-cloud.workspace = true
+# Steam's libraries, and a server on this PC that signs its own certificate.
+bsp-events.workspace = true
 bsp-ipc.workspace = true
 bsp-model.workspace = true
 bsp-store.workspace = true
+# Videos, sound and pictures for add-ons.
+bsp-studio.workspace = true
 bsp-wasm.workspace = true
 # Digests: the name of a compiled module, the fingerprint of where a clip was sent.
 ring.workspace = true

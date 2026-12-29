@@ -181,12 +181,12 @@ impl Resolver for Ipv4First {
 /// The body of a GET of `path` on `127.0.0.1:port` with `header`, when the API whose
 /// certificate chains to `root_pem` answers 200 (module doc, Loopback); else the client's error.
 pub(super) fn loopback_get(
-    (port, root_pem): (u16, &[u8]),
+    (port, root_pem): (u16, &str),
     path: &str,
     header: (&str, &str),
     timeouts: Timeouts,
 ) -> Result<Vec<u8>, GetError> {
     let root = PinnedRoot::from_pem(root_pem).map_err(GetError::Tls)?;
     let mut client = ApiClient::new(port, root, timeouts).map_err(GetError::Tls)?;
-    client.fetch_with(path, Some(header)).map(<[u8]>::to_vec)
+    client.fetch_with(path, &[header]).map(<[u8]>::to_vec)
 }

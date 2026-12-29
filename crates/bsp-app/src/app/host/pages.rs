@@ -10,7 +10,7 @@
 use std::rc::Rc;
 
 use backspin_contract::link::About;
-use backspin_contract::place::Place;
+use backspin_contract::place::{Content, Place};
 use bsp_i18n::t;
 use egui::{Id, Rect, Ui, UiBuilder, vec2};
 use ui_theme::theme::{self, look, tokens};

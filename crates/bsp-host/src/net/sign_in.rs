@@ -13,6 +13,8 @@
 //!   way, the new refresh token is stored before the access token is handed out, and a lost answer
 //!   is asked for once more at once.
 //! - **`invalid_grant`** is the end of the sign-in: the secret goes, and the add-on hears it.
+//! - **A sign-out holds from the moment it is asked for** ([`SignIns::leaves`]): while the service
+//!   has not answered it, no request gets a token any more.
 //!
 //! Where the tokens come from lies beside the add-on's data (`sign-in/<name>.json`), with nothing
 //! secret in it: a new start of the host renews without the add-on. A sign-in that is older than
@@ -35,7 +37,7 @@
 //!
 //! The requests are `oauth2`'s, a maintained client that hands each one to the workspace's `ureq`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -116,6 +118,8 @@ pub(crate) struct SignIns {
     world: World,
     line: Line,
     held: Mutex<HashMap<String, Held>>,
+    /// The sign-ins that are on their way out.
+    leaving: Mutex<HashSet<String>>,
     /// The attempts that wait for the browser.
     trips: Mutex<HashMap<String, Trip>>,
     /// The browsers that wait for where the add-on leads them.
@@ -160,6 +164,7 @@ impl SignIns {
             line,
             held: Mutex::default(),
             trips: Mutex::default(),
+            leaving: Mutex::default(),
             led: Mutex::default(),
         }
     }
@@ -236,6 +241,9 @@ impl SignIns {
     /// The access token of the sign-in `name`, renewed when the last one ran out (module doc).
     pub(crate) fn token(&self, name: &str, may: MayDial<'_>) -> Result<Token, Fault> {
         let mut all = self.held();
+        if self.leaving().contains(name) {
+            return Err(fault(FaultKind::NotAllowed, t!("sign_in.nobody")));
+        }
         if !all.contains_key(name) {
             let Some(own) = self.kept(name) else { return Ok(Token::None) };
             let refresh = self.load(name, own.entry.as_deref()).map_err(|error| {
@@ -385,8 +393,18 @@ impl SignIns {
         }
     }
 
+    fn leaving(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.leaving.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// [`Self::sign_out`] follows: the sign-in `name` gives no token any more.
+    pub(crate) fn leaves(&self, name: &str) {
+        self.leaving().insert(name.to_owned());
+    }
+
     /// Ends the sign-in `name` at the service and forgets it, whatever the service answers.
     pub(crate) fn sign_out(&self, name: &str, may: MayDial<'_>) {
+        self.leaves(name);
         // Loads it, should nobody have used it since the start.
         let _loaded = self.held().contains_key(name) || {
             self.kept(name).is_some_and(|Kept { service, entry }| {
@@ -420,6 +438,7 @@ impl SignIns {
             }
         }
         self.forget(name);
+        self.leaving().remove(name);
     }
 
     /// Where a request to `address` is sent.

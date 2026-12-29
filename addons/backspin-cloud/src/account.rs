@@ -160,7 +160,7 @@ impl Cloud {
     async fn read(self) -> Result {
         while self.visit(|visit| std::mem::take(&mut visit.is_read_due)) {
             let read = self.read_once().await;
-            if !token().is_set() {
+            if !token().is_set() || self.visit.read(|visit| visit.leaves.is_some()) {
                 break;
             }
             // The end of a sign-in is said by who ends it.
@@ -171,7 +171,7 @@ impl Cloud {
                 });
                 continue;
             };
-            self.visit.update(|visit| visit.trouble = why.text().to_owned());
+            self.visit.update(|visit| why.text().clone_into(&mut visit.trouble));
             spawn(self.clone().read_again(wait.unwrap_or(SOONEST).max(SOONEST)));
         }
         self.visit.update(|visit| visit.is_reading = false);

@@ -206,7 +206,7 @@ fn the_aim_trainers_read_their_runs_the_same() {
     let name = "VT FlyTS Advanced S5 - Challenge - 2026.09.21-22.31.14 Stats.csv".to_owned();
     let series = kovaaks.ask(GameAsk::Series(vec![name.clone(), "notes.txt".to_owned()]));
     let own = Some("VT FlyTS Advanced S5 - Challenge - ".to_owned());
-    assert!(series == GameAnswer::Series(vec![own, None]));
+    assert_eq!(series, GameAnswer::Series(vec![own, None]));
     let text = fixture("game-kovaaks", "clicking_run.csv");
     let run = kovaaks.ask(GameAsk::Run { name: name.clone(), text, written: WRITTEN });
     assert!(matches!(run, GameAnswer::Run(Ok(run)) if run.title == "VT FlyTS Advanced S5 - 541"));
@@ -249,7 +249,7 @@ fn valorant_reads_its_log_the_same_and_only_from_its_start() {
         stamped(40, "LogShooterGameState: Warning: AShooterGameState::OnRoundEnded for round '0'"),
         stamped(50, &format!("{states} INGAME to MENUS")),
     ];
-    assert!(both.ask(GameAsk::Log(lines.clone())) == GameAnswer::NotStarted);
+    assert_eq!(both.ask(GameAsk::Log(lines.clone())), GameAnswer::NotStarted);
     both.ask(GameAsk::Start(GameSource::LogFile));
     let GameAnswer::Log(said) = both.ask(GameAsk::Log(lines.clone())) else { panic!("a log") };
     assert!(!said.is_empty(), "the lines say something");
@@ -269,6 +269,7 @@ thread_local! {
 
 impl Addon for Listener {
     fn setup(app: &mut Setup<Self>) {
+        app.may(Permission::Game, "to listen along");
         kit_game::install(app, &game_league::GAME).seen(|_, seen| {
             let heard = (seen.source, seen.path.to_owned(), seen.body.len());
             HEARD.with_borrow_mut(|own| own.push(heard));

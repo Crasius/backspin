@@ -1,16 +1,12 @@
-//! The add-ons' switches, which the app's Add-ons page draws, and the places off this PC that keep
+//! The places off this PC that keep
 //! copies of the clips, which Storage's "Where clips go" shows (`crate::ui::bind::places`).
 //!
 //! This crate knows no add-on: the shell hands over each [`Place`] as plain data with its state in
-//! words ([`SettingsPage::set_places`]) and carries out what the user asked ([`PlaceAsked`]). The
+//! words ([`super::SettingsPage::set_places`]) and carries out what the user asked ([`PlaceAsked`]). The
 //! same way Storage's "Move clips" shows a move from one place to another ([`Moving`],
 //! `crate::ui::bind::moving`), which the shell runs ([`MoveAsked`]).
 
 use bsp_model::addon::AddonId;
-
-use super::SettingsPage;
-use crate::logic::fields::Field;
-use crate::save::When;
 
 /// A place off this PC that can keep copies of the clips.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,7 +17,7 @@ pub struct Place {
 }
 
 /// What an add-on adds to games' pages, as a tab beside the game's own; the shell draws it
-/// ([`SettingsPage::shown_part`]).
+/// ([`super::SettingsPage::shown_part`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GamePart {
     /// The game it is for; without one it is for all.
@@ -161,13 +157,5 @@ impl Places {
             self.moving.asking = None;
         }
         self.moving.shown = moving;
-    }
-}
-
-/// Switches add-on `id` on or off; saved at once, and only when it changes.
-pub(super) fn set(settings: &mut SettingsPage, id: AddonId, enabled: bool, now: f64) {
-    if settings.draft.addons.enabled(id.as_str()) != enabled {
-        settings.draft.addons.set_enabled(id, enabled);
-        settings.commit(Field::Addons, When::Now, now);
     }
 }

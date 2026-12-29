@@ -1,5 +1,5 @@
 //! The storages of add-ons in the host: who says where clips go, whether the user lets them go
-//! there, and the engine that moves them (`bsp_addon_kit::storage`), one for each add-on that is
+//! there, and the engine that moves them (`bsp_storage::storage`), one for each add-on that is
 //! a storage.
 //!
 //! - **The place is a view the host itself keeps open** ([`STORAGE`]): it is asked at every start
@@ -27,15 +27,16 @@ use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Place};
 use backspin_contract::storage::{SIGNS, Storage as Said, StorageOp, StorageState, Target};
 use backspin_contract::{Blob, decode};
-use bsp_addon_kit::copies::own::{FilmStrip, film_strip};
-use bsp_addon_kit::export::{Exporter, Program};
-use bsp_addon_kit::pacing::Pacing;
-use bsp_addon_kit::storage::{Asked, Ground, Signs, Storage, name_in_sidecars};
 use bsp_cloud::KeyStore;
 use bsp_cloud::wait::StopSignal;
-use bsp_ipc::{addon_instance, addon_pipe_name, default_pipe_name};
+use bsp_ipc::{default_pipe_name, storage_instance, storage_pipe_name};
 use bsp_model::addon::AddonId;
 use bsp_model::time::{Clock, QpcClock};
+use bsp_storage::copies::hands::{FilmStrip, film_strip};
+use bsp_storage::export::{Exporter, Program};
+use bsp_storage::pacing::Pacing;
+use bsp_storage::storage::{Asked, Ground, Signs, Storage};
+use bsp_store::packages::name_in_sidecars;
 
 use super::{Ask, Asker, Caller, Core, Doing, Event};
 use crate::http::print_of;
@@ -64,7 +65,7 @@ pub struct Storages {
     /// Where the storages kept their secrets before they were add-ons of the host
     /// (`crate::takeover`).
     pub before: KeyStore,
-    /// Makes the files of public links (`bsp_addon_kit::storage`), and their preview strips.
+    /// Makes the files of public links (`bsp_storage::storage`), and their preview strips.
     pub exporter: Arc<dyn Exporter>,
     pub film_strip: FilmStrip,
 }
@@ -270,14 +271,13 @@ impl Core {
             let none = || io::Error::new(io::ErrorKind::InvalidInput, "its id is none for clips");
             Ok(Ground {
                 id: AddonId::new(in_sidecars).ok_or_else(none)?,
-                version: own.package.version.clone(),
                 paths: self.parts.paths.clone(),
                 clock: storages.clock,
                 pacing: storages.pacing,
                 recorder_pipe: storages.recorder_pipe,
-                app_pipe: addon_pipe_name(&named)?,
+                app_pipe: storage_pipe_name(&named)?,
                 data_pipes: named.clone(),
-                instance: addon_instance(&named)?,
+                instance: storage_instance(&named)?,
                 secret: Arc::new(move |name| keep.secret(name)),
                 signs: Arc::new(signer),
                 exporter: storages.exporter,

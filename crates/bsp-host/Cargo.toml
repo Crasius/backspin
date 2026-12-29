@@ -17,8 +17,6 @@ path = "src/main.rs"
 [dependencies]
 backspin-contract.workspace = true
 base64.workspace = true
-# The upload engine of the add-ons that keep clips elsewhere (src/core/storage.rs).
-bsp-addon-kit.workspace = true
 # The one HTTP client setup and the store of secrets in Windows' Credential Manager.
 bsp-cloud.workspace = true
 # Steam's libraries, and a server on this PC that signs its own certificate.
@@ -27,6 +25,8 @@ bsp-events.workspace = true
 bsp-input.workspace = true
 bsp-ipc.workspace = true
 bsp-model.workspace = true
+# The upload engine of the add-ons that keep clips elsewhere (src/core/storage.rs).
+bsp-storage.workspace = true
 bsp-store.workspace = true
 # Videos, sound and pictures for add-ons.
 bsp-studio.workspace = true
@@ -41,8 +41,6 @@ oauth2.workspace = true
 ureq.workspace = true
 
 [dev-dependencies]
-# The app at the pipe of a storage.
-bsp-addon.workspace = true
 bsp-cloud = { workspace = true, features = ["test-support"] }
 # A clip with a picture and sound for the export worker (tests/studio.rs).
 bsp-media = { workspace = true, features = ["test-support"] }

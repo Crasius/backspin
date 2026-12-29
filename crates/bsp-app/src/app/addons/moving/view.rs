@@ -18,7 +18,7 @@ use ui_library::logic::words::title;
 use ui_settings::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving, PlaceTone, Standing};
 
 use super::super::link::LinkState;
-use super::super::ui::places::{places, size};
+use super::super::ui::places::{places, size, start_again};
 use super::gate::{Fix, free_in, name_of, place_name};
 use super::holds;
 use super::run::{Run, UNREAD};
@@ -311,7 +311,7 @@ fn doing(app: &App, run: &Run) -> String {
     match app.moves.way.step {
         Some(Step::Fetch(_)) => with_part(t!("moves.getting", clip = name, from = x)),
         Some(Step::Upload) => {
-            use bsp_addon::message::Phase;
+            use bsp_ipc::storage::message::Phase;
             // The add-on's own words for what holds the upload back ("Your storage is full.").
             let waits = slot.filter(|slot| slot.phase == Some(Phase::Waiting));
             match waits.and_then(|slot| slot.line.as_ref()) {
@@ -371,7 +371,7 @@ pub fn run(app: &mut App, ctx: &Context, asked: MoveAsked) {
                 app.moves.unsaved = true;
             }
         }
-        MoveAsked::StartAgain(id) => app.addons.restart(id.as_str()),
+        MoveAsked::StartAgain(id) => start_again(app, id.as_str()),
         MoveAsked::StartRecorder => app.link.start_recorder(),
     }
     ctx.request_repaint();

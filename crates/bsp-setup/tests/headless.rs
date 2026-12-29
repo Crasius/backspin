@@ -1,7 +1,7 @@
 //! End to end through the built program: a copy of `backspin-setup.exe` with a
 //! payload of small fixture files appended, as `ci/pack-setup.sh` appends the real one, installs
-//! headless into a temp folder with two add-ons, runs again keeping one, then uninstalls from the
-//! installed copy, which hands over to a copy in the temp folder (`bsp_setup::handover`). Every step checks
+//! headless into a temp folder, updates an install from before Backspin 2, whose add-ons were
+//! programs of their own, then uninstalls from the installed copy, which hands over to a copy in the temp folder (`bsp_setup::handover`). Every step checks
 //! the folder and the Uninstall entry under a registry root of the test's own
 //! (`BSP_SETUP_REGISTRY_ROOT`) and a Start menu folder of its own (`BSP_SETUP_START_MENU`), so the
 //! user's entries are never touched. Nothing it starts opens a window.
@@ -21,15 +21,9 @@ use flate2::write::GzEncoder;
 const BASE: &[(&str, &[u8])] = &[
     ("Backspin.exe", b"the app"),
     ("Backspin Recorder.exe", b"the recorder"),
+    ("Backspin Host.exe", b"the host"),
     ("THIRD-PARTY-NOTICES.txt", b"notices"),
 ];
-
-fn manifest(id: &str, name: &str) -> Vec<u8> {
-    format!(
-        r#"{{"id":"{id}","name":"{name}","version":"1.0.0","contract":1,"exe":"Backspin {name}.exe"}}"#
-    )
-    .into_bytes()
-}
 
 /// The setup program with a payload of the fixtures appended (module doc).
 fn setup_with_payload(at: &Path) -> PathBuf {
@@ -37,11 +31,8 @@ fn setup_with_payload(at: &Path) -> PathBuf {
     for (path, body) in BASE {
         tar.append(path, body).expect("a fixture file joins the archive");
     }
-    for (id, name) in [("alpha", "Alpha"), ("beta", "Beta")] {
-        tar.append(&format!("addons/{id}/addon.json"), &manifest(id, name))
-            .expect("a manifest joins the archive");
-        tar.append(&format!("addons/{id}/Backspin {name}.exe"), name.as_bytes())
-            .expect("a program joins the archive");
+    for path in ["addons2/cs2/addon.json", "addons2/cs2/game/icon.png"] {
+        tar.append(path, path.as_bytes()).expect("an add-on's file joins the archive");
     }
     let mut gzip = GzEncoder::new(Vec::new(), Compression::best());
     let archive = tar.finish().expect("the archive ends");
@@ -107,7 +98,7 @@ fn assert_files(dir: &Path, present: &[&str], absent: &[&str]) {
 }
 
 #[test]
-fn installs_two_add_ons_keeps_one_on_a_rerun_and_uninstalls_from_the_installed_copy() {
+fn installs_takes_the_old_add_ons_away_on_a_rerun_and_uninstalls_from_the_installed_copy() {
     let pid = std::process::id();
     let root = std::env::temp_dir().join(format!("bsp-setup-e2e-{pid}"));
     let _fresh = std::fs::remove_dir_all(&root);
@@ -118,11 +109,9 @@ fn installs_two_add_ons_keeps_one_on_a_rerun_and_uninstalls_from_the_installed_c
     let dir_text = dir.display().to_string();
 
     // A folder given relative to the working folder is installed and registered as a full path.
-    world.run(&setup, &["--install-dir", "install", "--addons", "alpha,beta", "--quiet"]);
-    let alpha = r"addons\alpha\Backspin Alpha.exe";
-    let beta = r"addons\beta\Backspin Beta.exe";
-    assert_files(&dir, &["Backspin.exe", "Backspin Recorder.exe", SETUP_EXE, alpha, beta], &[]);
-    assert_files(&dir, &[r"addons\alpha\addon.json"], &[".setup-new", ".setup-old"]);
+    world.run(&setup, &["--install-dir", "install", "--quiet"]);
+    let placed = ["Backspin.exe", "Backspin Host.exe", SETUP_EXE, r"addons2\cs2\game\icon.png"];
+    assert_files(&dir, &placed, &[".setup-new", ".setup-old"]);
     assert_eq!(std::fs::read(dir.join("Backspin.exe")).unwrap(), b"the app");
     assert_eq!(world.entry("InstallLocation"), Some(dir_text));
     assert_eq!(world.entry("DisplayVersion").as_deref(), Some(env!("CARGO_PKG_VERSION")));
@@ -131,8 +120,19 @@ fn installs_two_add_ons_keeps_one_on_a_rerun_and_uninstalls_from_the_installed_c
     assert!(world.root.join(r"start\Backspin.lnk").is_file(), "no Start menu shortcut");
 
     // The downloaded setup again, without a folder: it finds the install by its entry.
-    world.run(&setup, &["--addons", "alpha", "--quiet"]);
-    assert_files(&dir, &["Backspin.exe", alpha], &[beta, r"addons\beta"]);
+    // Add-ons that this version lacks go, those from before Backspin 2 with their folder; an
+    // installed Backspin Cloud, which this setup does not carry, stays.
+    for old in [r"addons\share\addon.json", r"addons\cloud-s3\addon.json.uninstalled"] {
+        std::fs::create_dir_all(dir.join(old).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(old), "{}").unwrap();
+    }
+    std::fs::create_dir_all(dir.join(r"addons2\gone")).unwrap();
+    let cloud = r"addons2\backspin-cloud\pictures\icon.png";
+    std::fs::create_dir_all(dir.join(cloud).parent().unwrap()).unwrap();
+    std::fs::write(dir.join(cloud), b"cloud").unwrap();
+    world.run(&setup, &["--quiet"]);
+    assert_files(&dir, &placed, &["addons", r"addons2\gone"]);
+    assert_files(&dir, &[cloud], &[]);
 
     let run_key = format!(r"{}\Microsoft\Windows\CurrentVersion\Run", world.registry_root);
     let autostart = format!("\"{}\" --autostart", dir.join("Backspin Recorder.exe").display());

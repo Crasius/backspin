@@ -17,8 +17,6 @@
 //! - [`jobs`]: the work of add-ons the user can watch, in the corner where exports are.
 //! - [`commands`]: the command search (Ctrl+K) and the add-ons' keys.
 //! - [`brought`]: the games they bring. [`first`]: the first start.
-//!
-//! The contract-2 add-ons (`super::addons`) run beside this until their storage moved over.
 
 pub mod asks;
 pub mod brought;

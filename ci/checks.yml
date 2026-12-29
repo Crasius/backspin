@@ -130,7 +130,7 @@ secret-scan:
     # A new version is what goes out, so its merge request scans the whole history.
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: [crates/addon-*/addon.json]
+        paths: [CHANGELOG.md]
       variables: {GIT_DEPTH: "0", SCAN_HISTORY: "true"}
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - when: on_success

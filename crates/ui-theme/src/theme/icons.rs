@@ -93,8 +93,8 @@ impl Icon {
         SOURCES[usize::from(self.0)].1
     }
 
-    /// The icon whose file is `name`: how an add-on's manifest names an icon of the set
-    /// (`bsp_addon::manifest::ViewKind::Page`). `None` for a name the set does not hold.
+    /// The icon whose file is `name`: how an add-on names an icon of the set
+    /// (`backspin_contract::view::Icon`). `None` for a name the set does not hold.
     pub fn named(name: &str) -> Option<Self> {
         ALL.iter().copied().find(|icon| icon.name() == name)
     }

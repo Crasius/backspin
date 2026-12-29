@@ -6,26 +6,24 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use bsp_addon::message::action::{FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_EDITED};
-use bsp_addon::message::slot::{ClipSlot, Phase, Tone};
-use bsp_addon::message::{FromAddon, Outcome, Progress, ToAddon};
+use bsp_ipc::storage::message::action::{FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_EDITED};
+use bsp_ipc::storage::message::slot::{ClipSlot, Phase, Tone};
+use bsp_ipc::storage::message::{FromStorage, Outcome, Progress, ToStorage};
 use bsp_media::test_support::frames;
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::Settings;
 use bsp_model::time::TimeSpan;
-use bsp_store::addons::Discovered;
 use bsp_store::library::{self, ClipEntry, read_entry};
 use ui_editor::logic::export::CutPlan;
 use ui_editor::{CopySave, EditorAction, JobState};
 use ui_theme::toasts::Severity;
 
+use super::copies_walkthrough::cloud;
 use super::{Clip, Stage, World};
 use crate::app::actions::run_editor_actions;
 use crate::app::addons::fake::{self, FakeDial};
 use crate::app::addons::link::LinkState;
-use crate::app::parts::AddonParts;
 
 const ID: &str = "cloud-s3";
 
@@ -35,33 +33,21 @@ type Bucket = Arc<Mutex<Vec<u8>>>;
 /// The add-on in memory: a fetch starts and says it is half done (the test ends it), an upload
 /// is queued at once, a removal deletes the video, a cancel ends its job as stopped.
 fn dial(video: PathBuf) -> Arc<FakeDial> {
-    FakeDial::new(Arc::new(move |message: &ToAddon| match message {
-        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-            contract: bsp_addon::CONTRACT,
-            manifest: Box::new(fake::manifest(ID)),
-        }],
-        ToAddon::Invoke { job, action, .. } if action == FETCH_VIDEO => vec![
-            FromAddon::Started { job: *job },
-            FromAddon::Progress {
-                job: *job,
-                progress: Progress { done: 50, total: 100 },
-                step: None,
-            },
+    FakeDial::new(Arc::new(move |message: &ToStorage| match message {
+        ToStorage::Hello { .. } => fake::hello(ID),
+        ToStorage::Invoke { job, action, .. } if action == FETCH_VIDEO => vec![
+            FromStorage::Started { job: *job },
+            FromStorage::Progress { job: *job, progress: Progress { done: 50, total: 100 } },
         ],
-        ToAddon::Invoke { job, action, .. } if action == REMOVE_FROM_PC => {
+        ToStorage::Invoke { job, action, .. } if action == REMOVE_FROM_PC => {
             std::fs::remove_file(&video).unwrap();
             let sentence = Some("The video left this PC.".to_owned());
-            vec![FromAddon::Done { job: *job, outcome: Outcome::Changed, sentence, copies: None }]
+            vec![FromStorage::Done { job: *job, outcome: Outcome::Changed, sentence }]
         }
-        ToAddon::Invoke { job, .. } => {
-            vec![FromAddon::Done {
-                job: *job,
-                outcome: Outcome::Nothing,
-                sentence: None,
-                copies: None,
-            }]
+        ToStorage::Invoke { job, .. } => {
+            vec![FromStorage::Done { job: *job, outcome: Outcome::Nothing, sentence: None }]
         }
-        ToAddon::Cancel { job } => vec![FromAddon::Failed {
+        ToStorage::Cancel { job } => vec![FromStorage::Failed {
             job: *job,
             sentence: "The download was stopped; nothing changed on this PC.".to_owned(),
         }],
@@ -100,21 +86,18 @@ fn rig(name: &str) -> Rig {
         library::update_sidecar(&entry, |sidecar| sidecar.copies = vec![copy_of(&entry)]).unwrap();
     let bucket = Arc::new(Mutex::new(std::fs::read(&entry.video_path).unwrap()));
     std::fs::remove_file(&entry.video_path).unwrap();
-    let mut settings = Settings::default();
-    settings.addons.set_enabled(AddonId::cloud_s3(), true);
-    world.write_settings(&settings);
     let dial = dial(entry.video_path.clone());
     let mut parts = world.parts();
-    let folder = PathBuf::from(format!(r"C:\nowhere\addons\{ID}"));
-    let found = vec![Discovered { folder, manifest: Ok(fake::manifest(ID)) }];
-    parts.addons = AddonParts { found, dial: Arc::clone(&dial) as _ };
+    parts.addons = cloud(&dial);
     let mut stage = world.start_with(parts);
     dial.set_wake(stage.wakes.wake());
-    stage.until("the add-on to be ready", |app| {
+    stage.until("the storage to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
-    stage.until("the add-on to be watched", |_| dial.sent().contains(&ToAddon::Watch { on: true }));
-    dial.push(FromAddon::Slots(Vec::new()));
+    stage.until("the storage to be watched", |_| {
+        dial.sent().contains(&ToStorage::Watch { on: true })
+    });
+    dial.push(FromStorage::Slots(Vec::new()));
     stage.settle();
     assert!(!stage.harness.state().library.is_here(entry.id), "only on its copy");
     Rig { stage, dial, entry, bucket }
@@ -124,7 +107,7 @@ fn rig(name: &str) -> Rig {
 fn asked(dial: &FakeDial, clip: ClipId, action: &str) -> Option<u64> {
     let clip = clip.to_string();
     dial.sent().into_iter().rev().find_map(|sent| match sent {
-        ToAddon::Invoke { job, action: asked, clip: on, .. }
+        ToStorage::Invoke { job, action: asked, clip: on, .. }
             if asked == action && on.as_deref() == Some(clip.as_str()) =>
         {
             Some(job)
@@ -164,7 +147,7 @@ impl Rig {
 
     fn times_asked(&self, action: &str) -> usize {
         let asked =
-            |sent: &ToAddon| matches!(sent, ToAddon::Invoke { action: a, .. } if a == action);
+            |sent: &ToStorage| matches!(sent, ToStorage::Invoke { action: a, .. } if a == action);
         self.dial.sent().iter().filter(|sent| asked(sent)).count()
     }
 
@@ -185,16 +168,16 @@ impl Rig {
     fn fetched(&mut self) {
         let job = self.asked(FETCH_VIDEO).expect("the fetch was asked for");
         std::fs::write(&self.entry.video_path, &*self.bucket.lock().unwrap()).unwrap();
-        self.dial.push(FromAddon::ClipChanged { clip: self.id().to_string() });
+        self.dial.push(FromStorage::ClipChanged { clip: self.id().to_string() });
         let sentence = Some("The clip's video is on this PC.".to_owned());
-        self.dial.push(FromAddon::Done { job, outcome: Outcome::Changed, sentence, copies: None });
+        self.dial.push(FromStorage::Done { job, outcome: Outcome::Changed, sentence });
         let (dial, id) = (Arc::clone(&self.dial), self.id());
         self.stage
             .until("the upload to be asked for", |_| asked(&dial, id, UPLOAD_EDITED).is_some());
     }
 
     fn slots(&mut self, slot: ClipSlot) {
-        self.dial.push(FromAddon::Slots(vec![slot]));
+        self.dial.push(FromStorage::Slots(vec![slot]));
         self.stage.harness.run();
     }
 
@@ -251,8 +234,8 @@ fn a_trim_of_a_clip_on_its_copy_fetches_cuts_uploads_and_removes() {
     // The add-on checked the upload: the object is the cut file, the sidecar names it.
     *rig.bucket.lock().unwrap() = std::fs::read(&cut.video_path).unwrap();
     library::update_sidecar(&cut, |sidecar| sidecar.copies = vec![copy_of(&cut)]).unwrap();
-    rig.dial.push(FromAddon::ClipChanged { clip: rig.id().to_string() });
-    rig.dial.push(FromAddon::Slots(Vec::new()));
+    rig.dial.push(FromStorage::ClipChanged { clip: rig.id().to_string() });
+    rig.dial.push(FromStorage::Slots(Vec::new()));
     rig.stage.until("the video to leave this PC", |_| !cut.video_path.exists());
     assert_eq!(rig.asked(STOP_UPLOAD), None);
     let done = rig.line().expect("the line holds for a moment");
@@ -279,7 +262,7 @@ fn a_stop_while_the_clip_is_fetched_changes_nothing() {
     rig.trim();
     let job = rig.asked(FETCH_VIDEO).unwrap();
     rig.act(EditorAction::StopCopyTrim(rig.id()));
-    assert!(rig.dial.sent().contains(&ToAddon::Cancel { job }), "the add-on's job is cancelled");
+    assert!(rig.dial.sent().contains(&ToStorage::Cancel { job }), "the add-on's job is cancelled");
     let id = rig.id();
     rig.stage.until("the job to end", |app| app.trims.line(&app.addons, id, 0.0).is_none());
     assert!(!rig.entry.video_path.exists(), "no video on this PC");
@@ -300,7 +283,7 @@ fn a_failure_keeps_the_copy_and_try_again_runs_the_failed_step() {
     rig.trim();
     let job = rig.asked(FETCH_VIDEO).unwrap();
     let unreachable = "The cloud storage cannot be reached. Check the connection and try again.";
-    rig.dial.push(FromAddon::Failed { job, sentence: unreachable.to_owned() });
+    rig.dial.push(FromStorage::Failed { job, sentence: unreachable.to_owned() });
     rig.stage.harness.run();
     assert_eq!(rig.line(), Some((unreachable.to_owned(), JobState::Failed)));
     assert_eq!(rig.badge(), None, "a failure's words are the card's warning, not a badge");

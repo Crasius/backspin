@@ -4,9 +4,6 @@
 //! A row has the add-on's icon, its name, one sentence of what the user gets, and its switch. The
 //! rest is a click away (`super::details`). While an add-on has a problem its row says that instead
 //! of the sentence; nothing else on the page changes with what an add-on does, so it stays calm.
-//!
-//! The contract-2 storage add-ons stand under Storage with rows of their own
-//! (`crate::app::addons::ui::list`) until they moved over.
 
 use backspin_contract::link::{AddonState, Condition};
 use backspin_contract::place::Place;
@@ -116,12 +113,10 @@ pub fn head(ui: &mut Ui, has_addons: bool) -> Option<Asked> {
     adds.then_some(Asked::Add)
 }
 
-/// Draws the page into `ui`; `state` is how the host stands. `below` draws what still stands
-/// under Storage from the contract before.
+/// Draws the page into `ui`; `state` is how the host stands.
 pub fn show(
     ui: &mut Ui,
     (addons, is_known, state): (&[AddonState], bool, &State),
-    below: Option<&mut dyn FnMut(&mut Ui)>,
 ) -> Option<Asked> {
     let mut asked = None;
     frame::area("add-ons").show(ui, |ui| {
@@ -138,7 +133,7 @@ pub fn show(
             // The host answers within a moment: nothing jumps in its place meanwhile.
             return;
         }
-        if addons.is_empty() && below.is_none() {
+        if addons.is_empty() {
             if states::empty(
                 ui,
                 icons::STACK,
@@ -151,7 +146,7 @@ pub fn show(
             }
             return;
         }
-        shelves(ui, addons, below, &mut asked);
+        shelves(ui, addons, &mut asked);
     });
     asked
 }
@@ -164,40 +159,19 @@ fn on(addons: &[AddonState], shelf: Shelf) -> Vec<&AddonState> {
     on
 }
 
-fn shelves(
-    ui: &mut Ui,
-    addons: &[AddonState],
-    below: Option<&mut dyn FnMut(&mut Ui)>,
-    asked: &mut Option<Asked>,
-) {
+fn shelves(ui: &mut Ui, addons: &[AddonState], asked: &mut Option<Asked>) {
     let [clips, games, storage, looks] = [Shelf::Clips, Shelf::Games, Shelf::Storage, Shelf::Looks]
         .map(|shelf| (shelf, on(addons, shelf)));
-    let mut state = (asked, below);
-    let right = |ui: &mut Ui, state: &mut (&mut Option<Asked>, Option<&mut dyn FnMut(&mut Ui)>)| {
-        group(ui, &games, state.0);
-        let has_more = state.1.is_some();
-        let has_storage = !storage.1.is_empty() || has_more;
-        if has_storage {
-            space(ui, !games.1.is_empty());
-            panel::group_title(ui, Shelf::Storage.title());
-        }
-        if !storage.1.is_empty() {
-            rows(ui, &storage.1, state.0);
-        }
-        if let Some(below) = &mut state.1 {
-            if !storage.1.is_empty() {
-                ui.add_space(tokens::SPACE_S);
-            }
-            below(ui);
-        }
-        if !looks.1.is_empty() {
-            space(ui, !games.1.is_empty() || has_storage);
-            group(ui, &looks, state.0);
+    let mut state = asked;
+    let right = |ui: &mut Ui, state: &mut &mut Option<Asked>| {
+        let mut has_above = false;
+        for shelf in [&games, &storage, &looks].into_iter().filter(|shelf| !shelf.1.is_empty()) {
+            space(ui, std::mem::replace(&mut has_above, true));
+            group(ui, shelf, state);
         }
     };
-    let left = |ui: &mut Ui, state: &mut (&mut Option<Asked>, _)| group(ui, &clips, state.0);
-    let has_right =
-        !(games.1.is_empty() && storage.1.is_empty() && looks.1.is_empty()) || state.1.is_some();
+    let left = |ui: &mut Ui, state: &mut &mut Option<Asked>| group(ui, &clips, state);
+    let has_right = !(games.1.is_empty() && storage.1.is_empty() && looks.1.is_empty());
     if clips.1.is_empty() {
         right(ui, &mut state);
     } else {

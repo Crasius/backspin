@@ -19,7 +19,7 @@
 //! - [`code`]: from `addon.wasm` to machine code, by our own compiler only.
 //! - [`seams`]: where the making of videos is put in, and [`studio`], which makes them.
 //! - `core::storage`: where an add-on's clips go besides this PC; the engine behind it is
-//!   `bsp_addon_kit::storage`. [`sign_in`]: the user's sign-in at an add-on's service.
+//!   `bsp_storage::storage`. [`sign_in`]: the user's sign-in at an add-on's service.
 //!
 //! **What an add-on can break.** Its own instance, nothing else: it has no pointer into this
 //! process and no call but the contract's; it gets so much memory and processor time

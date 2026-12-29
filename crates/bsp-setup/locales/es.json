@@ -1,6 +1,5 @@
 {
   "refusal": {
-    "unknown_addon": "este instalador no contiene el add-on \"{id}\"",
     "foreign_folder": "{folder} ya contiene otros archivos; elige una carpeta vacía o la carpeta de Backspin"
   },
   "setup": {
@@ -17,14 +16,10 @@
   "payload": {
     "path": "ruta del contenido {path}: {why}",
     "plain_names": "cada parte debe ser un nombre simple de archivo o carpeta",
-    "other_files": "solo puede contener archivos base y archivos de addons/<id>/",
+    "other_files": "solo puede contener archivos base y archivos de addons2/<id>/",
     "trailer_length": "la longitud del bloque final",
     "trailer_too_long": "el bloque final indica más bytes que los del archivo",
-    "no_manifest": "addons/{id}/ no tiene {file}",
-    "manifest": "addons/{id}/{file}: {why}",
-    "and": "{first} y {second}",
-    "adds": "Agrega {name} a Backspin.",
-    "keeps": "Guarda copias de tus clips en {places}."
+    "no_manifest": "addons2/{id}/ no tiene {file}"
   },
   "archive": {
     "ends": "el archivo comprimido termina a mitad de un archivo",
@@ -49,15 +44,13 @@
     "version": "Versión {version}, solo para tu cuenta de Windows.",
     "installed_title": "Backspin está instalado",
     "unknown": "desconocida",
-    "same": "Versión {version}. Activa o desactiva add-ons y aplica.",
-    "update": "Versión {installed}. Aplicar la actualiza a {version}.",
+    "update": "Versión {installed}. Este instalador tiene la {version}.",
     "folder": "Carpeta",
     "install_folder": "Carpeta de instalación",
-    "apply": "Aplicar",
     "install": "Instalar",
     "uninstall": "Desinstalar",
-    "what": "Qué instalar",
-    "base": "El grabador y la app. Siempre se instalan."
+    "update_now": "Actualizar",
+    "repair": "Reparar"
   },
   "uninstall": {
     "title": "¿Desinstalar Backspin?",
@@ -69,13 +62,13 @@
     "removed": "Backspin se quitó",
     "still_there": "Tus clips, tu biblioteca y tus ajustes siguen ahí.",
     "installed": "Backspin está instalado",
-    "changed": "Cambios aplicados",
+    "updated": "Backspin está al día",
     "find": "Encuentra Backspin en el menú Inicio.",
     "start": "Iniciar Backspin"
   },
   "working": {
     "install": "Instalando Backspin",
-    "change": "Aplicando cambios",
+    "update": "Actualizando Backspin",
     "uninstall": "Quitando Backspin",
     "closing": "Cerrando Backspin…",
     "copying": "Copiando archivos…",

@@ -6,7 +6,7 @@
 
 mod support;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
@@ -22,14 +22,17 @@ use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
 use backspin_contract::storage::{Folder, SignIn, Storage};
 use backspin_contract::{Blob, encode};
-use bsp_addon::message::action::UPLOAD_NOW;
-use bsp_addon_kit::export::Program;
-use bsp_addon_kit::pacing::Pacing;
 use bsp_cloud::KeyStore;
 use bsp_host::{Host, Seams, Storages};
-use bsp_ipc::{AddonClient, AddonEvent, addon_pipe_name};
+use bsp_ipc::storage::message::action::{
+    CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, UPLOAD_NOW,
+};
+use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage};
+use bsp_ipc::{StorageClient, StorageEvent, storage_pipe_name};
 use bsp_model::addon::AddonId;
 use bsp_model::time::QpcClock;
+use bsp_storage::export::Program;
+use bsp_storage::pacing::Pacing;
 use bsp_wasm::Limits;
 use support::module::{ASKED, Module};
 use support::{App, Place};
@@ -56,7 +59,7 @@ fn storages(name: &str, before: KeyStore) -> (Seams, String) {
         exporter: Arc::new(Program(PathBuf::from("no recorder here"))),
         film_strip: |_file, _size| None,
     };
-    let pipe = addon_pipe_name(&format!("share{named}")).unwrap();
+    let pipe = storage_pipe_name(&format!("share{named}")).unwrap();
     (Seams { storages: Some(storages), ..Seams::default() }, pipe)
 }
 
@@ -76,25 +79,37 @@ fn videos_in(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The user picks "Move to NAS" in the clip's menu; returns once its copy is there.
-fn moves_clip(pipe: &str, clip: u128) {
-    use bsp_addon::message::{FromAddon, ToAddon};
+/// The app has `action` done with the clip at the storage behind `pipe`, whose question it is
+/// whether what it said is the end.
+fn does(pipe: &str, action: &str, clip: u128, ends: impl Fn(&FromStorage) -> bool) -> FromStorage {
     let (seen, events) = channel();
-    let app = AddonClient::connect(pipe, move |event| {
+    let app = StorageClient::connect(pipe, move |event| {
         let _over = seen.send(event);
     });
     let app = app.expect("the storage is there");
-    let id = bsp_model::ids::ClipId::from_u128(clip).to_string();
-    let action = UPLOAD_NOW.to_owned();
-    app.send(&ToAddon::Invoke { job: 1, action, clip: Some(id.clone()), choice: None }).unwrap();
+    let clip = Some(bsp_model::ids::ClipId::from_u128(clip).to_string());
+    app.send(&ToStorage::Invoke { job: 1, action: action.to_owned(), clip }).unwrap();
     loop {
         match events.recv().expect("the storage is there") {
-            AddonEvent::Notice(FromAddon::ClipChanged { clip }) if clip == id => return,
-            AddonEvent::Notice(FromAddon::Failed { sentence, .. }) => panic!("{sentence}"),
-            AddonEvent::Notice(_) => {}
-            AddonEvent::Disconnected(reason) => panic!("the storage left: {reason:?}"),
+            StorageEvent::Notice(FromStorage::Failed { sentence, .. }) => panic!("{sentence}"),
+            StorageEvent::Notice(said) if ends(&said) => return said,
+            StorageEvent::Notice(_) => {}
+            StorageEvent::Disconnected(reason) => panic!("the storage left: {reason:?}"),
         }
     }
+}
+
+/// The user picks "Move to NAS" in the clip's menu; returns once its copy is there.
+fn moves_clip(pipe: &str, clip: u128) {
+    let id = bsp_model::ids::ClipId::from_u128(clip).to_string();
+    does(pipe, UPLOAD_NOW, clip, |said| *said == FromStorage::ClipChanged { clip: id.clone() });
+}
+
+/// The same for an action that ends with its job.
+fn done(pipe: &str, action: &str, clip: u128) -> Outcome {
+    let said = does(pipe, action, clip, |said| matches!(said, FromStorage::Done { .. }));
+    let FromStorage::Done { outcome, .. } = said else { panic!("{said:?}") };
+    outcome
 }
 
 /// Waits for the question whether clips may go somewhere; its number and the place.
@@ -110,7 +125,7 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     let place = Place::new("storage");
     let nas = place.paths.local_dir().join("nas");
     fs::create_dir_all(&nas).unwrap();
-    share(&place, &nas);
+    share(&place, "network-share", &nas);
     old_clip(&place, CLIP, include_str!("clip.json"), 5000);
     let (seams, pipe) = storages("folder", KeyStore::in_memory());
     let first: Host = place.host(Limits::default(), seams);
@@ -159,7 +174,7 @@ fn a_place_from_before_the_host_goes_on_without_a_question() {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(file, old.to_string()).unwrap();
     fs::write(place.paths.settings_file(), r#"{"addons":{"share":{"enabled":true}}}"#).unwrap();
-    share(&place, &nas);
+    share(&place, "network-share", &nas);
     old_clip(&place, CLIP, include_str!("clip.json"), 5000);
     let (seams, pipe) = storages("before", KeyStore::in_memory());
     let _host = place.host(Limits::default(), seams);
@@ -170,8 +185,72 @@ fn a_place_from_before_the_host_goes_on_without_a_question() {
     assert_eq!(videos_in(&nas).len(), 1);
 }
 
+/// A clip goes from one place to another as the app moves it, and Backspin ends after every step.
+/// At each moment the whole video lies somewhere, because the first copy goes only once the second
+/// place says that it holds its own, and one that lost it says so.
+#[test]
+fn a_clip_moves_to_another_place_whole_whenever_backspin_ends() {
+    let place = Place::new("move");
+    let [first, second] = ["first", "second"].map(|name| place.paths.local_dir().join(name));
+    for (id, folder) in [("network-share", &first), ("second-nas", &second)] {
+        fs::create_dir_all(folder).unwrap();
+        share(&place, id, folder);
+    }
+    old_clip(&place, CLIP, include_str!("clip.json"), 5000);
+    let here = place.paths.clips_dir().to_owned();
+    let is_whole = |folder: &Path| {
+        let videos = videos_in(folder);
+        videos.iter().any(|video| fs::read(video).unwrap() == vec![7; 5000])
+    };
+    let start = || {
+        let (seams, from) = storages("move", KeyStore::in_memory());
+        let to = from.replace("share", "second-nas");
+        let host: Host = place.host(Limits::default(), seams);
+        (host, place.app(Who::App), from, to)
+    };
+    // One notice may name both, so one wait takes both.
+    let ready = |app: &App| {
+        let mut there = BTreeSet::new();
+        app.until(|notice| {
+            if let FromHost::Addons(addons) | FromHost::Welcome { addons, .. } = notice {
+                let running = addons.into_iter().filter(|own| own.storage.is_some());
+                there.extend(running.map(|own| own.package.id));
+            }
+            (there.len() == 2).then_some(())
+        });
+    };
+    let step = |does: &dyn Fn(&str, &str)| {
+        let (_host, app, from, to) = start();
+        ready(&app);
+        does(&from, &to);
+        assert!([&here, &first, &second].into_iter().any(|own| is_whole(own)), "it is lost");
+    };
+    {
+        let (_host, app, from, _) = start();
+        for id in ["network-share", "second-nas"] {
+            app.switch(id, true);
+            let ask = asked(&app).0;
+            app.answer(ask, encode(&true));
+        }
+        ready(&app);
+        moves_clip(&from, CLIP);
+        done(&from, REMOVE_FROM_PC, CLIP);
+    }
+    assert!(!is_whole(&here) && is_whole(&first), "it lies at the first place alone");
+
+    step(&|from, _| _ = done(from, FETCH_VIDEO, CLIP));
+    step(&|_, to| moves_clip(to, CLIP));
+    fs::remove_file(&videos_in(&second)[0]).unwrap();
+    step(&|_, to| assert_eq!(done(to, CHECK_COPY, CLIP), Outcome::NotThere));
+    step(&|_, to| moves_clip(to, CLIP));
+    step(&|_, to| assert_eq!(done(to, CHECK_COPY, CLIP), Outcome::Nothing));
+    step(&|from, _| _ = done(from, DELETE_REMOTE, CLIP));
+    step(&|_, to| _ = done(to, REMOVE_FROM_PC, CLIP));
+    assert!(!is_whole(&here) && !is_whole(&first) && is_whole(&second), "it moved");
+}
+
 /// Puts an add-on there that keeps clips in `nas`.
-fn share(place: &Place, nas: &Path) {
+fn share(place: &Place, id: &str, nas: &Path) {
     let folder = Folder { path: nas.display().to_string(), ..Folder::default() };
     let content = Content::Storage(Box::new(Storage::new("NAS", folder)));
     let (view, content) = (ViewId(ASKED), Blob(encode(&content)));
@@ -181,7 +260,7 @@ fn share(place: &Place, nas: &Path) {
         may(&[Permission::Storage, Permission::SendClips], vec![storage])
     };
     let module = Module::new(setup()).on("Show", "", shown).made();
-    place.package("network-share", &module, Some(setup()));
+    place.package(id, &module, Some(setup()));
 }
 
 /// A service that signs users in and answers a page, each request with the next prepared answer.

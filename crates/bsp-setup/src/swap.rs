@@ -108,6 +108,12 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Removes `dir` if it exists and holds nothing.
+pub fn remove_if_empty(dir: &Path) -> io::Result<()> {
+    let Ok(mut read) = fs::read_dir(dir) else { return Ok(()) };
+    if read.next().is_none() { remove_tree(dir) } else { Ok(()) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

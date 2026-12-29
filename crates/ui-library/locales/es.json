@@ -115,13 +115,7 @@
     "try_again_tip": "Subirlo de nuevo",
     "not_here": "No está en esta PC",
     "no_addon_here": "{place}. Aquí no corre ningún add-on.",
-    "needs_addon": "Necesita su add-on",
-    "link": {
-      "shared": "Compartido por enlace",
-      "shared_long": "Compartido: cualquiera con el enlace puede verlo",
-      "blocked": "Enlace bloqueado",
-      "blocked_long": "Su enlace se bloqueó y no se reproduce"
-    }
+    "needs_addon": "Necesita su add-on"
   },
   "fail": {
     "star": "No se pudo agregar {named, select, true {“{title}”} other {el clip}} a favoritos: {reason}",

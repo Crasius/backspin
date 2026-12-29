@@ -3,15 +3,13 @@
 //! for tests and scripted installs, and reports through its exit code and a line on stderr:
 //!
 //! ```text
-//! "Backspin Setup.exe" [--install-dir <dir>] [--addons <id,...>] --quiet
+//! "Backspin Setup.exe" [--install-dir <dir>] --quiet
 //! "Backspin Setup.exe" --uninstall [--install-dir <dir>] --quiet
 //! ```
 //!
 //! Without `--install-dir` the setup uses the folder of the existing install, else the default
-//! folder; without `--addons` a rerun keeps the installed add-ons and a first install adds none.
-//! `--addons ""` removes every add-on.
+//! folder.
 
-use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -19,7 +17,6 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Args {
     pub dir: Option<PathBuf>,
-    pub addons: Option<BTreeSet<String>>,
     pub is_uninstall: bool,
     pub is_quiet: bool,
     /// The setup this copy was handed over from (`crate::handover`).
@@ -36,11 +33,6 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 let dir = args.next().ok_or("--install-dir needs a folder")?;
                 parsed.dir = Some(PathBuf::from(dir));
             }
-            Some("--addons") => {
-                let list = args.next().ok_or("--addons needs a list of ids")?;
-                let list = list.to_str().ok_or("--addons: the list is not Unicode")?.to_owned();
-                parsed.addons = Some(ids(&list)?);
-            }
             Some(crate::handover::FROM_ARG) => {
                 let from = args.next().ok_or("--handed-over-from needs a program")?;
                 parsed.handed_over_from = Some(PathBuf::from(from));
@@ -53,15 +45,6 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
     Ok(parsed)
 }
 
-fn ids(list: &str) -> Result<BTreeSet<String>, String> {
-    let ids: BTreeSet<String> =
-        list.split(',').map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned).collect();
-    match ids.iter().find(|id| !bsp_addon::is_id(id)) {
-        Some(bad) => Err(format!("--addons: \"{bad}\" is not an add-on id")),
-        None => Ok(ids),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,21 +54,13 @@ mod tests {
     }
 
     #[test]
-    fn the_headless_forms_parse_and_an_empty_add_on_list_means_none() {
-        let install = args(&["--install-dir", r"C:\x", "--addons", "share, cloud-s3", "--quiet"]);
-        let install = install.unwrap();
+    fn the_headless_forms_parse_and_an_unknown_argument_is_refused() {
+        let install = args(&["--install-dir", r"C:\x", "--quiet"]).unwrap();
         assert_eq!(install.dir, Some(PathBuf::from(r"C:\x")));
-        assert_eq!(install.addons.unwrap().into_iter().collect::<Vec<_>>(), ["cloud-s3", "share"]);
         assert!(install.is_quiet && !install.is_uninstall);
-        assert_eq!(args(&["--addons", ""]).unwrap().addons, Some(BTreeSet::new()));
         let uninstall = args(&["--uninstall", "--quiet"]).unwrap();
-        assert!(uninstall.is_uninstall && uninstall.is_quiet && uninstall.addons.is_none());
-    }
-
-    #[test]
-    fn unknown_arguments_and_bad_ids_are_refused() {
+        assert!(uninstall.is_uninstall && uninstall.is_quiet);
         assert!(args(&["--frobnicate"]).is_err());
         assert!(args(&["--install-dir"]).is_err());
-        assert!(args(&["--addons", "../evil"]).is_err());
     }
 }

@@ -38,7 +38,7 @@
 pub mod game;
 pub mod line;
 
-use crate::settings::{CloudTarget, NetworkLimits, TargetKind};
+use crate::settings::NetworkLimits;
 use bsp_i18n::{Text, t, text};
 use bsp_model::time::{TimeSpan, Timestamp, WallTime};
 
@@ -65,8 +65,8 @@ pub struct Connection {
 /// Everything the gates depend on, at one moment.
 #[derive(Clone, Copy, Debug)]
 pub struct Facts<'a> {
-    /// The closed module gate, which each place judges by its own state ([`s3_module`] for the
-    /// S3 one); `None` while it is open.
+    /// The closed module gate, which each place judges by its own state; `None`
+    /// while it is open.
     pub module: Option<WaitReason>,
     pub limits: &'a NetworkLimits,
     pub recorder: Recorder,
@@ -226,36 +226,11 @@ pub fn check(facts: &Facts<'_>) -> Result<(), WaitReason> {
     Ok(())
 }
 
-/// The S3 module gate alone (module doc, The gates): the add-on's switch `enabled`, the `target` the
-/// uploads go to and whether its keys are in the Credential Manager. `None` while it is open.
-pub fn s3_module(
-    enabled: bool,
-    target: Option<&CloudTarget>,
-    keys_stored: bool,
-) -> Option<WaitReason> {
-    if !enabled {
-        return Some(WaitReason::ModuleOff);
-    }
-    let Some(target) = target else {
-        return Some(WaitReason::NoTarget);
-    };
-    let TargetKind::S3(s3) = &target.kind;
-    if s3.endpoint.trim().is_empty() || s3.bucket.trim().is_empty() {
-        return Some(WaitReason::NoTarget);
-    }
-    if !keys_stored {
-        return Some(WaitReason::KeysMissing);
-    }
-    target.last_check.is_none().then_some(WaitReason::NotTested)
-}
-
 fn game(facts: &Facts<'_>) -> Result<(), WaitReason> {
     game_gate(facts.recorder, facts.now)
 }
 
-/// The game gate alone (module doc, The gates): the rule every add-on that uploads shares, so
-/// one whose module gate is not S3's (the share add-on's) holds back exactly as this one. An
-/// upload the user started by hand is not asked (module doc, The user's hand).
+/// The game gate alone (module doc, The gates). An upload the user started by hand is not asked (module doc, The user's hand).
 pub fn game_gate(recorder: Recorder, now: Timestamp) -> Result<(), WaitReason> {
     match recorder {
         Recorder::NoAnswer => Err(WaitReason::NoRecorder),

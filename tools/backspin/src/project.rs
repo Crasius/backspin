@@ -5,8 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use backspin_contract::CONTRACT;
-use backspin_contract::package::{Package, is_id};
-use bsp_store::packages::PACKAGE_FILE;
+use backspin_contract::package::{PACKAGE_FILE, Package, is_id};
 use serde_json::Value;
 
 use crate::Result;

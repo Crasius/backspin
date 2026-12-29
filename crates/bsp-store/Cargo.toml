@@ -18,8 +18,6 @@ test-support = ["bsp-model/test-support"]
 [dependencies]
 # The packages of the add-on platform (src/packages.rs).
 backspin-contract.workspace = true
-# The add-on manifest the discovery reads (src/addons.rs).
-bsp-addon.workspace = true
 bsp-i18n.workspace = true
 bsp-model.workspace = true
 serde.workspace = true

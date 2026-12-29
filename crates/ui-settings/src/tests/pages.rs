@@ -454,23 +454,3 @@ fn click(harness: &mut egui_kittest::Harness<'_, super::State>, pos: egui::Pos2)
     }
     harness.run_settled();
 }
-
-#[test]
-fn an_add_ons_switch_is_saved_at_once_and_switching_to_what_is_saved_writes_nothing() {
-    let scratch = Scratch::new("pages-addon");
-    let mut harness = harness(&scratch, Settings::default(), vec2(1212.0, 900.0));
-    let id = bsp_model::addon::AddonId::cloud_s3();
-    harness.state_mut().page_mut().set_addon(id.clone(), true, 1.0);
-    settle(&mut harness);
-    assert!(saved(&scratch).addons.enabled(id.as_str()), "on, in the file");
-    assert!(harness.state().page().settings().addons.enabled(id.as_str()));
-    // The page tells the recorder to read the file again after each write.
-    let writes = harness.state().link.reloads();
-    assert_eq!(writes, 1, "the switch was written");
-    harness.state_mut().page_mut().set_addon(id.clone(), true, 2.0);
-    settle(&mut harness);
-    assert_eq!(harness.state().link.reloads(), writes, "the same switch again writes nothing");
-    harness.state_mut().page_mut().set_addon(id.clone(), false, 3.0);
-    settle(&mut harness);
-    assert!(!saved(&scratch).addons.enabled(id.as_str()), "off again");
-}

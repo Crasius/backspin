@@ -5,9 +5,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use backspin_contract::name_of;
-use backspin_contract::package::{Package, Permission, SettingKind, Setup};
+use backspin_contract::package::{
+    CODE_FILE, COMPILED_FILE, PACKAGE_FILE, Package, Permission, SettingKind, Setup,
+};
 use backspin_contract::place::{Contribution, Place};
-use bsp_store::packages::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE};
 use bsp_wasm::Engine;
 
 use crate::build::{self, Speed};
@@ -41,7 +42,9 @@ pub(crate) fn pack(projects: &[Project], to: Option<&Path>) -> Result {
 fn pack_one(engine: &Engine, own: &Project, to: Option<&Path>) -> Result {
     let made = make(engine, own, build::module_of(own, Speed::Small)?.as_deref())?;
     let to = to.map_or_else(|| beside(own), Path::to_owned).join(&own.package.id);
-    let compiled = made.module.as_ref().map(|wasm| engine.compile(wasm)).transpose();
+    // The machine code is for the PC the tool runs on; a host makes its own where there is none.
+    let own = made.module.as_ref().filter(|_| cfg!(windows));
+    let compiled = own.map(|wasm| engine.compile(wasm)).transpose();
     let compiled = compiled.map_err(|error| error.to_string())?;
     made.write_whole(&to, compiled.as_deref())?;
     say(made.told(&to));

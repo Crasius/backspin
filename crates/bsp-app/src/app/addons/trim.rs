@@ -30,9 +30,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use bsp_addon::message::action::{FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_EDITED};
-use bsp_addon::message::slot::Phase;
 use bsp_i18n::{Kept, kept, t, text};
+use bsp_ipc::storage::message::action::{FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_EDITED};
+use bsp_ipc::storage::message::slot::Phase;
 use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
@@ -250,7 +250,7 @@ fn uploading(live: Option<&Live>) -> String {
 /// Asks `job`'s add-on to fetch its clip's video.
 fn fetch(addons: &mut Addons, job: &mut Job) {
     job.stopping = false;
-    job.step = match addons.start(&job.addon, FETCH_VIDEO, Some(job.clip.to_string()), None) {
+    job.step = match addons.start(&job.addon, FETCH_VIDEO, Some(job.clip.to_string())) {
         Ok(number) => Step::Fetching(number),
         Err(sentence) => Step::Failed { at: At::Fetch, sentence },
     };
@@ -258,7 +258,7 @@ fn fetch(addons: &mut Addons, job: &mut Job) {
 
 /// Asks `job`'s add-on to upload the video the job made.
 fn send_up(addons: &mut Addons, job: &mut Job, sent: Sent) {
-    job.step = match addons.start(&job.addon, UPLOAD_EDITED, Some(sent.up.to_string()), None) {
+    job.step = match addons.start(&job.addon, UPLOAD_EDITED, Some(sent.up.to_string())) {
         Ok(_) => Step::Uploading(sent),
         Err(sentence) => Step::Failed { at: At::Upload(sent), sentence },
     };
@@ -266,7 +266,7 @@ fn send_up(addons: &mut Addons, job: &mut Job, sent: Sent) {
 
 /// Asks add-on `addon` to take the video of `clip` off this PC; its end is no toast.
 fn remove(app: &mut App, addon: &str, clip: ClipId, now: f64) {
-    match app.addons.start(addon, REMOVE_FROM_PC, Some(clip.to_string()), None) {
+    match app.addons.start(addon, REMOVE_FROM_PC, Some(clip.to_string())) {
         Ok(number) => app.trims.quiet.push(number),
         Err(sentence) => app.toasts.info(now, t!("video_stays", why = &sentence)),
     }
@@ -333,7 +333,7 @@ pub fn stop(app: &mut App, ctx: &egui::Context, clip: ClipId) {
         }
         Step::Cutting | Step::Done { .. } => return,
         Step::Uploading(sent) => {
-            let stopped = app.addons.start(&addon, STOP_UPLOAD, Some(sent.up.to_string()), None);
+            let stopped = app.addons.start(&addon, STOP_UPLOAD, Some(sent.up.to_string()));
             if let Err(sentence) = stopped {
                 tracing::info!(
                     "The upload of clip {} was not stopped: {}",

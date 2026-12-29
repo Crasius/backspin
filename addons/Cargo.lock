@@ -110,13 +110,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bsp-addon"
-version = "0.7.3"
-dependencies = [
- "serde",
-]
-
-[[package]]
 name = "bsp-i18n"
 version = "0.7.3"
 dependencies = [
@@ -142,7 +135,6 @@ dependencies = [
 name = "bsp-model"
 version = "0.7.3"
 dependencies = [
- "bsp-addon",
  "bsp-i18n",
  "serde",
  "serde_json",

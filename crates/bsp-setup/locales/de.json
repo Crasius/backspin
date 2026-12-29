@@ -1,6 +1,5 @@
 {
   "refusal": {
-    "unknown_addon": "dieses Setup enthält kein Add-on „{id}“",
     "foreign_folder": "{folder} enthält schon andere Dateien; wähle einen leeren Ordner oder den Ordner von Backspin"
   },
   "setup": {
@@ -17,14 +16,10 @@
   "payload": {
     "path": "Pfad {path} im Setup: {why}",
     "plain_names": "jeder Teil muss ein einfacher Datei- oder Ordnername sein",
-    "other_files": "nur Dateien von Backspin und aus addons/<id>/ dürfen darin stehen",
+    "other_files": "nur Dateien von Backspin und aus addons2/<id>/ dürfen darin stehen",
     "trailer_length": "die Längenangabe am Ende der Datei ist beschädigt",
     "trailer_too_long": "am Ende der Datei stehen mehr Bytes, als sie hat",
-    "no_manifest": "in addons/{id}/ fehlt {file}",
-    "manifest": "addons/{id}/{file}: {why}",
-    "and": "{first} und {second}",
-    "adds": "Erweitert Backspin um {name}.",
-    "keeps": "Bewahrt Kopien deiner Clips auf: {places}."
+    "no_manifest": "in addons2/{id}/ fehlt {file}"
   },
   "archive": {
     "ends": "das Archiv endet mitten in einer Datei",
@@ -49,15 +44,13 @@
     "version": "Version {version}, nur für dein Windows-Konto.",
     "installed_title": "Backspin ist installiert",
     "unknown": "unbekannt",
-    "same": "Version {version}. Schalte Add-ons ein oder aus und übernimm die Auswahl.",
-    "update": "Version {installed}. „Übernehmen“ aktualisiert sie auf {version}.",
+    "update": "Version {installed}. Dieses Setup hat {version}.",
     "folder": "Ordner",
     "install_folder": "Installationsordner",
-    "apply": "Übernehmen",
     "install": "Installieren",
     "uninstall": "Deinstallieren",
-    "what": "Was installiert wird",
-    "base": "Der Recorder und die App. Immer dabei."
+    "update_now": "Aktualisieren",
+    "repair": "Reparieren"
   },
   "uninstall": {
     "title": "Backspin deinstallieren?",
@@ -69,13 +62,13 @@
     "removed": "Backspin wurde entfernt",
     "still_there": "Deine Clips, deine Bibliothek und deine Einstellungen sind noch da.",
     "installed": "Backspin ist installiert",
-    "changed": "Änderungen übernommen",
+    "updated": "Backspin ist auf dem neuesten Stand",
     "find": "Du findest Backspin im Startmenü.",
     "start": "Backspin starten"
   },
   "working": {
     "install": "Backspin wird installiert",
-    "change": "Änderungen werden übernommen",
+    "update": "Backspin wird aktualisiert",
     "uninstall": "Backspin wird entfernt",
     "closing": "Backspin wird geschlossen…",
     "copying": "Dateien werden kopiert…",

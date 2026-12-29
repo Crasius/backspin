@@ -20,11 +20,11 @@
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 
-use bsp_addon::block::{ANSWER_HEAD, BLOCK, BLOCK_LEN, BlockRequest, BlockStatus};
-use bsp_addon::message::stream::MAX_TRACKS;
-use bsp_addon::message::{ToAddon, Track};
 use bsp_i18n::{Kept, kept, t};
 use bsp_ipc::data;
+use bsp_ipc::storage::block::{ANSWER_HEAD, BLOCK, BLOCK_LEN, BlockRequest, BlockStatus};
+use bsp_ipc::storage::message::stream::MAX_TRACKS;
+use bsp_ipc::storage::message::{ToStorage, Track};
 use bsp_media::{ByteSource, Layout, SourceIdentity};
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_store::library::ClipEntry;
@@ -150,7 +150,7 @@ impl Streamed {
         self.tracks.iter().for_each(PipeStream::close);
         self.link.board().streams.retain(|(open, _)| *open != self.stream);
         // An add-on that is gone has nothing to close.
-        let _gone = self.link.send(&ToAddon::CloseStream { stream: self.stream });
+        let _gone = self.link.send(&ToStorage::CloseStream { stream: self.stream });
     }
 }
 
@@ -176,7 +176,7 @@ fn ready(link: &Link, clock: &dyn Clock) -> Result<(), Kept> {
     match link.settled(clock, ANSWER_WAIT) {
         LinkState::Ready => Ok(()),
         LinkState::Refused(why) | LinkState::Gone(why) => Err(why),
-        LinkState::Connecting => Err(kept!("stream.no_answer", name = link.addon.name())),
+        LinkState::Connecting => Err(kept!("stream.no_answer", name = link.storage.name.as_str())),
     }
 }
 
@@ -204,18 +204,18 @@ pub fn open(
     let (answer, answered) = mpsc::channel();
     link.board().opening.push((stream, answer));
     let clip = entry.id.to_string();
-    link.send(&ToAddon::OpenStream { stream, clip, near })?;
+    link.send(&ToStorage::OpenStream { stream, clip, near })?;
     let tracks = match answer_of(&answered, &**clock) {
         Some(Ok(tracks)) => tracks,
         Some(Err((sentence, _retry))) => return Err(sentence),
         None => {
             link.board().opening.retain(|(open, _)| *open != stream);
-            return Err(kept!("stream.too_slow", name = link.addon.name()));
+            return Err(kept!("stream.too_slow", name = link.storage.name.as_str()));
         }
     };
     let built = build(link, stream, entry, (clock, wake), &tracks);
     if built.is_err() {
-        let _gone = link.send(&ToAddon::CloseStream { stream });
+        let _gone = link.send(&ToStorage::CloseStream { stream });
     }
     built
 }
@@ -227,7 +227,7 @@ fn build(
     (clock, wake): (&Arc<dyn Clock>, &super::held::Wake),
     tracks: &[Track],
 ) -> Result<Prepared, Kept> {
-    let malformed = || kept!("stream.malformed", name = link.addon.name());
+    let malformed = || kept!("stream.malformed", name = link.storage.name.as_str());
     if tracks.is_empty() || tracks.len() > MAX_TRACKS || !tracks.iter().all(Track::is_well_formed) {
         return Err(malformed());
     }
@@ -249,7 +249,7 @@ fn build(
             wake: Arc::clone(wake),
         };
         let (source, handle) = PipeSource::open(setup).map_err(|error| {
-            kept!("stream.unread", name = link.addon.name(), error = error.to_string())
+            kept!("stream.unread", name = link.storage.name.as_str(), error = error.to_string())
         })?;
         handles.push(handle);
         let layout = match &track.layout_pipe {

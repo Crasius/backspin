@@ -3,7 +3,7 @@
 //!
 //! # The path of a read
 //! `read_at` runs on the player's decode thread. It maps its offset onto a block of
-//! `bsp_addon::block::BLOCK` bytes and copies out of the block buffer when the block is there;
+//! `bsp_ipc::storage::block::BLOCK` bytes and copies out of the block buffer when the block is there;
 //! otherwise it names the block as wanted and sleeps until a fetch thread has it. A read never
 //! spans two blocks: it returns what the first holds, as the trait allows.
 //!
@@ -65,7 +65,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
-use bsp_addon::block::{ANSWER_HEAD, BLOCK, BLOCK_LEN, block_count};
+use bsp_ipc::storage::block::{ANSWER_HEAD, BLOCK, BLOCK_LEN, block_count};
 use bsp_media::{ByteSource, SourceIdentity};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 

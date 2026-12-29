@@ -34,7 +34,7 @@
 use std::sync::atomic::{AtomicI64, Ordering as AtomicOrdering};
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use bsp_addon::block::BLOCK;
+use bsp_ipc::storage::block::BLOCK;
 use bsp_media::Layout;
 use bsp_media::read::{CountingSource, Half, write_rendition};
 use bsp_media::test_support::frames;
@@ -89,11 +89,8 @@ impl Gate {
 /// The in-memory add-on that serves `served`'s tracks for every stream it opens.
 fn serving(served: Served) -> Arc<FakeDial> {
     FakeDial::new(Arc::new(move |message| match message {
-        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-            contract: bsp_addon::CONTRACT,
-            manifest: Box::new(fake::manifest(ID)),
-        }],
-        ToAddon::OpenStream { stream, .. } => {
+        ToStorage::Hello { .. } => fake::hello(ID),
+        ToStorage::OpenStream { stream, .. } => {
             let tracks = served
                 .tracks
                 .iter()
@@ -111,7 +108,7 @@ fn serving(served: Served) -> Arc<FakeDial> {
                     Track { len, identity: "\"etag\"".to_owned(), pipes, layout_pipe }
                 })
                 .collect();
-            vec![FromAddon::Opened { stream: *stream, tracks }]
+            vec![FromStorage::Opened { stream: *stream, tracks }]
         }
         _ => Vec::new(),
     }))
@@ -145,8 +142,8 @@ pub(super) fn hosted(
     let mut entry = copied(&Clip::new(id).real().write(&temp.paths()), ID);
     entry.sidecar.duration = TimeSpan::from_secs(seconds);
     let dial = serving(served);
-    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
-    addons.follow(&switched_on(ID));
+    let mut addons = host(Arc::clone(&dial));
+    addons.follow(vec![cloud()]);
     (addons, dial, entry)
 }
 

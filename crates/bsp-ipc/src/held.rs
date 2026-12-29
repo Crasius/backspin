@@ -1,13 +1,13 @@
-//! The map of what an add-on holds of a track, on the wire (for playback across the
+//! The map of what a storage holds of a track, on the wire (for playback across the
 //! boundary): a track's third data pipe answers a request with it, so the app's timeline can
 //! show which parts of a clip play without a fetch.
 //!
 //! - **The request** is a block request whose `block` is the version of the map the app holds
-//!   (0: none). The add-on answers when its map differs from that version, so the app's
+//!   (0: none). The storage answers when its map differs from that version, so the app's
 //!   reader waits in its read and nobody polls.
 //! - **The answer's bytes** are [`HeldMap::encode`]: the version, the object's length, the
 //!   bytes of one piece, then one bit per piece, the first piece in the lowest bit of the first
-//!   byte. A piece is whatever the add-on fetches in (`bsp_cloud::source::BLOCK` for a bucket);
+//!   byte. A piece is whatever the storage fetches in (`bsp_cloud::source::BLOCK` for a bucket);
 //!   it is not the data pipes' block.
 //! - **Untrusted.** [`HeldMap::decode`] refuses a map whose bits do not match its length and
 //!   piece size; [`HeldMap::spans`] reads no bit past the object's end.
@@ -15,7 +15,7 @@
 /// Bytes before the bits: the version, the length and the piece size.
 const HEAD: usize = 24;
 
-/// Which pieces of a track the add-on holds (module doc).
+/// Which pieces of a track the storage holds (module doc).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeldMap {
     /// Changes whenever the map does; never 0.

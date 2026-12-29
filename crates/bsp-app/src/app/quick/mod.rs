@@ -81,10 +81,10 @@ use ui_widgets::feedback::status_line::{Dot, StatusLine};
 
 use self::space::SpaceRow;
 use super::App;
-use super::actions::navigate;
+use super::addons::ui::places;
 use super::host::parts::AppParts;
 use super::link::{LinkState, Status};
-use super::nav::{Move, Page};
+use super::nav::Page;
 
 /// How long the switch waits for the recorder's status to follow it, in seconds (our own
 /// number: the recorder sends a status at least once a second while a game runs).
@@ -112,7 +112,7 @@ pub enum Asked {
     Apply,
     Undo,
     /// A storage's row: the page of the add-on at this place of the host's list.
-    Storage(usize),
+    Storage(String),
     AllSettings,
 }
 
@@ -162,7 +162,7 @@ pub struct Quick {
     /// "All games" chosen while it is open; false, "Only `<game>`", at each opening and pick.
     all: bool,
     /// The add-ons with a storage row while it is open (`space`).
-    pub(in crate::app) spaces: Vec<usize>,
+    pub(in crate::app) spaces: Vec<String>,
 }
 
 impl Quick {
@@ -522,10 +522,9 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
             undo_held(&mut app.settings);
             return;
         }
-        Asked::Storage(at) => {
+        Asked::Storage(id) => {
             app.quick.close(ctx);
-            app.settings_query.clear();
-            navigate(app, ctx, Move::Open(Page::Addon(at)));
+            places::open(app, ctx, &id);
             return;
         }
         Asked::AddGame => open_add_game(&mut app.settings, ctx),

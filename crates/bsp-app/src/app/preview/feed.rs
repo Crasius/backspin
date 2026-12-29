@@ -24,7 +24,7 @@
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use bsp_addon::block::BLOCK;
+use bsp_ipc::storage::block::BLOCK;
 use bsp_media::ByteSource;
 
 /// Bytes from and to which a stretch is read.

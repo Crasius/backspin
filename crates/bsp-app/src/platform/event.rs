@@ -1,6 +1,5 @@
-//! Win32 events the app shares by name with another process: the add-on ready event and a view's
-//! events (`crate::app` `addons`), and the event a second start waits on
-//! (`crate::second_start`). Whichever side comes first creates one, the other opens it.
+//! Win32 events the app shares by name with another process: the event that says a storage's pipe
+//! is there (`crate::app` `addons`) and the one a second start waits on (`crate::second_start`). Whichever side comes first creates one, the other opens it.
 #![expect(unsafe_code, reason = "Win32 event calls; each unsafe block makes one call")]
 
 use std::io;
@@ -26,25 +25,16 @@ pub fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
     Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
 }
 
-/// What ends the signal of an [`event`].
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Reset {
-    /// The wait it ends.
-    Auto,
-    /// Only [`clear`]: once set it stays set.
-    Never,
-}
-
-/// The event `name`, created unset or opened as it stands when it exists.
-pub fn event(name: &str, reset: Reset) -> io::Result<OwnedHandle> {
+/// The event `name`, created unset or opened as it stands when it exists. Once set it stays set
+/// until [`clear`].
+pub fn event(name: &str) -> io::Result<OwnedHandle> {
     let name = wide(name);
-    let stays = i32::from(reset == Reset::Never);
     // SAFETY: the name is NUL-terminated and outlives the call; no security attributes; an
     // event that starts unset.
-    owned(unsafe { CreateEventW(std::ptr::null(), stays, 0, name.as_ptr()) })
+    owned(unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) })
 }
 
-/// The event `name` as [`event`] with [`Reset::Never`], for [`wait`] only: opening it asks for no
+/// The event `name` as [`event`], for [`wait`] only: opening it asks for no
 /// right to set it, which an instance that runs elevated may not grant.
 pub fn waited(name: &str) -> io::Result<OwnedHandle> {
     let name = wide(name);

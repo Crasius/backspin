@@ -11,58 +11,16 @@
     "no_hello": "It did not take Hello: {error}"
   },
   "dial": {
-    "no_start": "Its program did not start: {error}.",
     "unreached": "It could not be reached: {error}.",
     "closed": "its pipe closed.",
     "protocol": "it broke the protocol: {error}."
   },
-  "permission": {
-    "network": "Network",
-    "clips": "Your clips",
-    "remove_videos": "Delete videos on this PC",
-    "credentials": "Keys and sign-in",
-    "background": "Background",
-    "browser": "Browser",
-    "graphics_card": "Graphics card",
-    "other": "Other",
-    "in_background": "Keeps working when the Backspin window is closed.",
-    "this_pc": "Connects only to programs on this PC.",
-    "configured": "Connects only to the place you set up in its settings.",
-    "servers": "Connects only to these servers."
-  },
-  "uninstall": {
-    "title": "Uninstall {name}?",
-    "only_there": "{count, plural, one {{count} clip is only there. It stays there, but Backspin can't play it without the add-on.} other {{count} clips are only there. They stay there, but Backspin can't play them without the add-on.}}",
-    "stays": "Its settings stay on this PC. You can add it again with the Backspin setup.",
-    "done": "{name} is uninstalled.",
-    "failed": "{name} was not uninstalled: {error}"
-  },
   "addons": {
-    "details": "Details of {name}",
-    "uninstall": "Uninstall",
     "not_installed": "Only on {place} · its add-on isn't installed",
     "needed": "Only on {place} · needs the add-on {name}",
     "off": "The add-on {id} is not switched on.",
     "no_copy": "No copy stands for this clip.",
-    "no_view": "The add-on {id} has no view {view}.",
-    "no_section": "The view's section failed: {error}.",
-    "view_unopened": "The view did not open: {error}.",
-    "no_player": "No add-on can play this clip.",
-    "title": "Add-ons",
-    "version": "Version {version}",
-    "version_by": "Version {version} by {author}",
-    "open": "Open",
-    "idle": "Not running.",
-    "refused": "It refused to run: {why}",
-    "stopped_why": "It stopped: {why}",
-    "working": "Running: working on a clip.",
-    "waiting": "Running: waiting. {why}",
-    "paused": "Paused.",
-    "stopped": "Stopped.",
-    "stopped_problem": "Stopped: {problem}",
-    "not_set_up": "Nothing set up yet.",
-    "page_off": "This add-on is switched off.",
-    "page_starting": "Starting the add-on…"
+    "no_player": "No add-on can play this clip."
   },
   "stream": {
     "no_answer": "{name} did not answer.",
@@ -74,50 +32,24 @@
     "bad_id": "its id",
     "no_addon": "No add-on runs here."
   },
-  "view": {
-    "unopened": "The view did not open.",
-    "silent": "Not responding",
-    "refused": "The view drew something the app refuses: {what}",
-    "opening": "Opening…"
-  },
   "copies": {
     "lost": "The connection to the copy was lost.",
-    "no_windows": "This version of Backspin does not show an add-on's own window.",
     "back_short": "Bringing back",
     "back_long": "Bringing back to this PC",
     "delete_short": "Deleting",
     "delete_long": "Deleting the clip and its copy",
-    "link_short": "Sharing",
-    "link_long": "Making the link",
-    "share": "Share link",
-    "copy_link": "Copy link",
-    "stop_sharing": "Stop sharing",
     "stop_back": "Stop bringing back",
     "stop_fetch": "Stop getting the clip",
     "stop_upload": "Stop upload",
     "stop_remove": "Stop removing from this PC",
     "stop_delete": "Stop deleting",
-    "stop_link": "Stop making the link",
     "stop": "Stop"
-  },
-  "share": {
-    "download": "Downloading",
-    "download_long": "Sharing, step {at} of {of}: downloading the clip",
-    "prepare": "Preparing",
-    "prepare_long": "Sharing, step {at} of {of}: preparing the video",
-    "encode": "Re-encoding",
-    "encode_long": "Sharing, step {at} of {of}: re-encoding the video",
-    "upload": "Uploading",
-    "upload_long": "Sharing, step {at} of {of}: uploading",
-    "link": "Creating link",
-    "link_long": "Sharing, step {at} of {of}: creating the link"
   },
   "start_again": "Start again",
   "starting": "Starting…",
   "close": "Close",
   "places": {
     "new_stay": "New clips stay on this PC.",
-    "not_installed": "{name} isn't installed any more, so no clips go there. The Backspin setup installs it again.",
     "cannot_run": "{name} can't run with this version of Backspin, so no clips go there.",
     "no_start": "It did not start.",
     "stopped": "It stopped.",
@@ -134,11 +66,6 @@
     "still_reading": "Backspin is still reading your clips and cannot tell yet whether some are only there.",
     "only_there": "{count, plural, one {{count} clip is only there and would not play without it.} other {{count} clips are only there and would not play without it.}}",
     "stays_on": "{name} stays on and still gets clips: {why}"
-  },
-  "stored": {
-    "none": "No clips stored here yet.",
-    "clips": "{count, plural, one {{count} clip} other {{count} clips}}, {size}",
-    "clips_alone": "{count, plural, one {{count} clip} other {{count} clips}}, {size}; {alone} only there, saving {saved} on this PC"
   },
   "moves": {
     "reading": "Reading your clips…",
@@ -384,7 +311,6 @@
     "copy_link": "Copy link",
     "open_link": "Open link",
     "no_browser": "The browser did not open: {error}.",
-    "copied_text": "Copied to the clipboard.",
     "copied": "File copied",
     "copied_all": "{count} files copied",
     "not_copied": "The file was not copied: {error}."
@@ -469,22 +395,6 @@
     "damaged": "The window's saved layout was damaged; it starts as new.",
     "repaired": "Parts of the window's saved layout were damaged and start as new."
   },
-  "addon_standing": {
-    "needs_update": "Needs an update for this version of Backspin",
-    "needs_newer_base": "Needs a newer Backspin"
-  },
-  "addon_manifest": {
-    "not_opened": "its manifest does not open: {error}",
-    "not_read": "its manifest does not read: {error}",
-    "too_large": "its manifest is too large",
-    "refused": "its manifest is refused: {problem}",
-    "bad_id": "its id is not lower-case words joined by hyphens",
-    "not_its_folder": "its id is not the name of its folder, {folder}",
-    "no_name": "it has no name",
-    "bad_exe": "its program is not a file name that starts with \"{prefix}\"",
-    "bad_view": "its view id {id} is misspelt or used twice",
-    "needs_exe": "it names no program but needs one"
-  },
   "addon": {
     "title": "Add-ons",
     "about": "About {name}",
@@ -567,8 +477,6 @@
     "program_ended": "Its program ended.",
     "no_answer": "Its program did not answer.",
     "jobs": "Add-ons at work",
-    "look": "Use the add-on's own colours",
-    "look_where": "On its pages, dialogs and panels",
     "colours": "Pick it as your colours",
     "colours_where": "In the settings, under General",
     "version": "Version {version}"

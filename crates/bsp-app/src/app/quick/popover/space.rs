@@ -22,7 +22,7 @@ pub fn height(rows: &[SpaceRow]) -> f32 {
 
 /// Draws `rows` from the top of `rect`; the add-on whose row was clicked, by its place in the
 /// host's list.
-pub fn show(ui: &Ui, rect: Rect, rows: &[SpaceRow], palette: &Palette) -> Option<usize> {
+pub fn show(ui: &Ui, rect: Rect, rows: &[SpaceRow], palette: &Palette) -> Option<String> {
     if rows.is_empty() {
         return None;
     }
@@ -31,7 +31,7 @@ pub fn show(ui: &Ui, rect: Rect, rows: &[SpaceRow], palette: &Palette) -> Option
     let mut asked = None;
     for shown in rows {
         if row(ui, at, shown, palette) {
-            asked = Some(shown.at);
+            asked = Some(shown.id.clone());
         }
         at = at.translate(vec2(0.0, ROW));
     }
@@ -39,7 +39,7 @@ pub fn show(ui: &Ui, rect: Rect, rows: &[SpaceRow], palette: &Palette) -> Option
 }
 
 fn row(ui: &Ui, rect: Rect, shown: &SpaceRow, palette: &Palette) -> bool {
-    let response = ui.interact(rect, id().with(("space", shown.at)), Sense::click());
+    let response = ui.interact(rect, id().with(("space", &shown.id)), Sense::click());
     response.widget_info(|| {
         let mut info = WidgetInfo::labeled(Role::Button, true, &shown.name);
         info.current_text_value = Some(shown.words.clone());

@@ -161,8 +161,7 @@
   "measure": {
     "stopped": "die Messung wurde gestoppt",
     "no_counters": "Die Zähler des Netzwerkadapters lassen sich nicht lesen: {error}.",
-    "nothing_sent": "Beim Upload zum Ziel kamen keine Daten an.",
-    "nothing_read": "Beim Lesen vom Ziel kamen keine Daten an."
+    "nothing_sent": "Beim Upload zum Ziel kamen keine Daten an."
   },
   "stream": {
     "buffering": "Puffert",

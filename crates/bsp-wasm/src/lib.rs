@@ -22,6 +22,7 @@
 
 mod clock;
 mod instance;
+#[cfg(windows)]
 mod platform;
 #[cfg(feature = "compile")]
 mod setup;
@@ -33,6 +34,7 @@ use std::time::Duration;
 use wasmtime::{Config, Module};
 
 pub use instance::{Instance, Limits, Trap};
+#[cfg(windows)]
 pub use platform::thread_time;
 
 /// How often a running call is looked at.
@@ -63,6 +65,12 @@ impl From<wasmtime::Error> for Unusable {
     fn from(error: wasmtime::Error) -> Self {
         Self(format!("{error:#}"))
     }
+}
+
+/// Only the tool that packs add-ons runs on another system, and it bounds nothing by this.
+#[cfg(not(windows))]
+pub fn thread_time() -> std::time::Duration {
+    std::time::Duration::ZERO
 }
 
 impl Engine {

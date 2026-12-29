@@ -355,6 +355,7 @@ fn net_b2_8_unfinished_uploads_are_listed_and_aborted() {
         size: ByteSize::from_bytes(4 * SMALL_PART),
         part_size: ByteSize::from_bytes(SMALL_PART),
         checksum: false,
+        clip: None,
     };
     let begin = |name: &str| live.hold("CreateMultipartUpload", target.begin(&plan(name), None));
     let (kept, stray, second) = (begin("kept"), begin("stray"), begin("stray"));

@@ -8,8 +8,9 @@
 //! (`preview_walkthrough`), the Settings sidebar's support link (`support_walkthrough`), the Games
 //! page's note that asks for a tip (`tip_walkthrough`), the language switched while the app runs
 //! (`language_walkthrough`), the storage add-ons on the Storage page and in the quick settings
-//! (`places_walkthrough`), the move of clips from one of them to another (`moving_walkthrough`), a
-//! clip's public link (`link_walkthrough`), and the library's six shots (`shots_walkthrough`: each
+//! (`places_walkthrough`), what the clips use on one of them (`storage_page_walkthrough`), the move
+//! of clips from one of them to another (`moving_walkthrough`), a clip's public link
+//! (`link_walkthrough`), and the library's six shots (`shots_walkthrough`: each
 //! shot's data and state, its rects at fixed values, its frame rendered when `BSP_SHOTS` is set).
 //!
 //! Everything outside the process is a stand-in: temp data folders with synthetic clips (a few
@@ -68,6 +69,7 @@ mod shot_walkthrough;
 mod shots_walkthrough;
 mod split_walkthrough;
 mod start_walkthrough;
+mod storage_page_walkthrough;
 mod support_walkthrough;
 mod tip_walkthrough;
 mod upload_walkthrough;
@@ -539,7 +541,7 @@ impl Stage {
 /// Whether anything still runs or waits in `app` that another thread ends with a wake: the link
 /// that has not settled, the workers, the library reading its folder, the editor's jobs, retention,
 /// the settings' write and loads, the recorder's answer to a quick setting, an add-on view's answer
-/// to a frame-in, and the hover preview's copy, bytes or picture.
+/// to a frame-in, the hover preview's copy, bytes or picture, and the move's own work.
 fn unsettled(app: &App) -> bool {
     let link = app.link.state();
     let link_runs = matches!(link, LinkState::Connecting | LinkState::Starting)
@@ -561,6 +563,7 @@ fn unsettled(app: &App) -> bool {
         || settings_load
         || app.quick.pending.is_some()
         || app.preview.is_waiting()
+        || app.moves.is_working()
 }
 
 /// What the window would answer at `at` from the title bar the last frame published: the

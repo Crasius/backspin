@@ -8,23 +8,80 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ui_theme::test_support::wait::Wake;
 
+use backspin_contract::link::AddonState;
+use backspin_contract::place::Place;
+use backspin_contract::view::{Icon, Kind, Look, Node, Space, TextStyle, Weight};
 use bsp_ipc::data;
 use bsp_ipc::held::HeldMap;
 use bsp_ipc::storage::VERSION;
 use bsp_ipc::storage::block::{BLOCK, BLOCK_LEN, BlockStatus};
 use bsp_ipc::storage::message::{Action, ClipOffer, FromStorage, ToStorage};
-use bsp_model::addon::AddonId;
 
 use super::link::{Deliver, Dial, Incoming, Wire};
 use super::{Standing, Storage};
+use crate::app::host;
 
 /// What the add-on in memory answers to a message.
 pub type Answer = Arc<dyn Fn(&ToStorage) -> Vec<FromStorage> + Send + Sync>;
 
 /// The storage `id`, which is on and has a place.
 pub fn storage(id: &str, name: &str) -> Storage {
-    let id = AddonId::new(id).unwrap();
-    Storage { addon: id.to_string(), id, name: name.to_owned(), standing: Standing::On }
+    Storage::of(&addon(id, name, (name, "cloud")).package, Standing::On).unwrap()
+}
+
+/// [`storage`] as the host tells it, its page in the settings with a title and an icon.
+pub fn addon(id: &str, name: &str, (title, icon): (&str, &str)) -> AddonState {
+    let mut addon = host::fake::storage(id, name, true);
+    for own in &mut addon.package.setup.contributions {
+        if own.place == Place::Settings {
+            title.clone_into(&mut own.title);
+            own.icon = Some(Icon(icon.to_owned().into()));
+        }
+    }
+    addon
+}
+
+/// The network share as `id`, its page named as the shipped one's in every language.
+pub fn share(id: &str) -> AddonState {
+    let mut share = addon(id, "Network share (NAS)", ("Network (NAS)", "hard_drives"));
+    for (tag, title) in [("de", "Netzwerk (NAS)"), ("es", "Red (NAS)")] {
+        let words = [("contributions.settings.title".to_owned(), title.to_owned())];
+        share.package.translations.insert(tag.to_owned(), words.into());
+    }
+    share
+}
+
+/// What stands on the page of a storage in memory: a stand-in, not a storage's own form.
+pub fn stand_in() -> Node {
+    let node = |kind| Node { kind, ..Node::default() };
+    let with = |kind, children| Node { kind, children, ..Node::default() };
+    let field = |placeholder: &str, is_secret| Node {
+        look: Look { width: Some(300.0), ..Look::default() },
+        ..node(Kind::Field {
+            text: String::new(),
+            placeholder: placeholder.to_owned(),
+            is_secret,
+            lines: 1,
+            suggestions: Vec::new(),
+            takes_focus: false,
+            icon: None,
+        })
+    };
+    let button = |label: &str, icon: Option<&str>, weight| {
+        let icon = icon.map(|icon| Icon(icon.to_owned().into()));
+        node(Kind::Button { label: label.to_owned(), icon, weight, is_busy: false })
+    };
+    let setting = |label: &str, children| with(Kind::Setting { label: label.to_owned() }, children);
+    let upload = button("Upload", Some("export"), Weight::Primary);
+    let rows = vec![
+        setting("Title", vec![field("The video's title", false)]),
+        setting("Secret key", vec![field("The key", true)]),
+        setting("Upload this clip", vec![button("Cancel", None, Weight::Normal), upload]),
+    ];
+    let (text, style) = ("Upload a copy (stand-in)".to_owned(), TextStyle::Heading);
+    let title = node(Kind::Text { text, style });
+    let page = with(Kind::Column, std::iter::once(title).chain(rows).collect());
+    Node { look: Look { gap: Some(Space::Medium), ..Look::default() }, ..page }
 }
 
 /// The answer of the storage `id` to the greeting.

@@ -75,7 +75,12 @@ impl Installed {
         };
         let state = |id: &&str| {
             let (package, name) = package(id);
-            host::storage(package, name, on.contains(id))
+            let mut own = match *id {
+                SHARE => fake::share(package),
+                _ => fake::addon(package, name, (name, "cloud")),
+            };
+            own.is_on = on.contains(id);
+            own
         };
         Self {
             dials: ids.iter().map(|id| (*id, dial(id))).collect(),

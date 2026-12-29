@@ -247,6 +247,7 @@ fn session(upload_id: Option<&str>, checksum: bool) -> Session {
         upload_id: upload_id.map(str::to_owned),
         held: Vec::new(),
         checksum,
+        clip: None,
     }
 }
 
@@ -331,6 +332,7 @@ fn a_resume_a_stat_and_a_ranged_read_are_read_as_what_they_mean() {
         size: ByteSize::from_bytes(3500),
         part_size: ByteSize::from_bytes(1000),
         checksum: true,
+        clip: None,
     };
     let resume = Resume { upload_id: "up-1".to_owned() };
 
@@ -739,6 +741,7 @@ fn an_upload_in_parts_refused_with_its_checksum_begins_without_and_stays_without
         size: ByteSize::from_bytes(3500),
         part_size: ByteSize::from_bytes(1000),
         checksum: true,
+        clip: None,
     };
     let session = target.begin(&plan, None).unwrap();
     assert_eq!((session.upload_id.as_deref(), session.checksum), (Some("up-2"), false));

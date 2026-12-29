@@ -6,7 +6,9 @@ use std::collections::VecDeque;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use bsp_integration::{Answer, HeaderValue, LogQuery, ReportError, ReportIo, ReportRoot, Secret};
+use bsp_integration::{
+    Answer, HeaderValue, LogQuery, ReportError, ReportFetchDef, ReportIo, ReportRoot, Secret,
+};
 use bsp_model::time::TimeSpan;
 
 use super::parse_tests::{OWNER, body, details, kill, round};
@@ -101,9 +103,11 @@ fn query() -> RiotMatch {
     }
 }
 
-/// One attempt through the erased definition the engine calls.
+const FETCH: ReportFetchDef = ReportFetchDef::of::<RiotFetch>();
+
+/// One attempt through the erased definition its code holds.
 fn attempt(io: &mut Scripted, of: RiotMatch) -> Result<MatchReport, ReportError> {
-    REPORT.fetch.fetch(io, &LogQuery::new(of))
+    FETCH.fetch(io, &LogQuery::new(&of))
 }
 
 /// No text of `result` holds a credential.
@@ -223,7 +227,7 @@ fn an_undeclared_host_or_a_bad_id_reads_nothing() {
         assert!(io.asked.is_empty(), "{:?}", io.asked);
     }
     let mut io = Scripted::new(Vec::new());
-    let other = REPORT.fetch.fetch(&mut io, &LogQuery::new(7_u32));
+    let other = FETCH.fetch(&mut io, &LogQuery::new(&7_u32));
     assert!(matches!(other, Err(ReportError::Failed(_))) && io.asked.is_empty());
 }
 
@@ -240,7 +244,7 @@ fn the_pinned_loopback_root_is_the_certificate_riot_publishes() {
     use rustls::pki_types::CertificateDer;
     use rustls::pki_types::pem::PemObject;
 
-    let der = CertificateDer::from_pem_slice(RIOT_ROOT).unwrap();
+    let der = CertificateDer::from_pem_slice(RIOT_ROOT.as_bytes()).unwrap();
     let digest = ring::digest::digest(&ring::digest::SHA256, der.as_ref());
     assert_eq!(digest.as_ref(), RIOT_ROOT_SHA256);
 }

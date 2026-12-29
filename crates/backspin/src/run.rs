@@ -14,18 +14,19 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 
+use backspin_contract::answer::{self, Kind};
 use backspin_contract::clip::Clip;
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::view::Value;
-use backspin_contract::{Blob, decode, encode, name_of, try_encode};
+use backspin_contract::{Blob, encode, name_of, try_encode};
 use serde::Serialize;
-use serde::de::DeserializeOwned;
 
 use crate::action::{Handler, Task};
 use crate::error::{Error, Result};
 use crate::event::{Event, SettingsChanged};
+use crate::interface::Asked;
 use crate::jobs::Progress;
 use crate::sheet::OpenSheet;
 use crate::subject;
@@ -40,7 +41,7 @@ pub(crate) trait Program {
     fn draw(&self, contribution: &str) -> Option<Draw>;
     fn run(&self, contribution: &str, subject: Subject) -> Option<Task>;
     fn event(&self, topic: &str, data: &Blob) -> Vec<Task>;
-    fn call(&self, interface: &str, method: &str, args: Blob) -> Option<Calling>;
+    fn call(&self, asked: Asked) -> Option<Calling>;
 }
 
 /// A call of another add-on that is being answered.
@@ -60,6 +61,8 @@ pub(crate) struct Runtime {
     host: RefCell<Option<Host>>,
     program: RefCell<Option<Rc<dyn Program>>>,
     out: RefCell<Vec<FromAddon>>,
+    /// What `out` has the host keep, by name: whoever reads it in this turn gets it from here.
+    unsent: RefCell<BTreeMap<String, Blob>>,
     tickets: Cell<u64>,
     waiting: RefCell<BTreeMap<Ticket, Rc<RefCell<Waiting>>>>,
     /// What was asked for without waiting, until it is done: its failure is said all the same.
@@ -231,8 +234,8 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
                 spawn(topic.as_str(), Some(task));
             }
         }
-        ToAddon::Call { call, interface, method, args } => {
-            answer(&program, call, &interface, &method, args);
+        ToAddon::Call { call, interface, method, args, shape } => {
+            serve(&program, call, Asked { interface, method, args, shape });
         }
         ToAddon::Changed(changed) => {
             outside_changed(&changed);
@@ -242,8 +245,16 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
         }
         ToAddon::Newer => passed_over("a message"),
     }
+    end_turn()
+}
+
+/// Does what is left to do in this turn; what came of it goes to the host.
+fn end_turn() -> Vec<FromAddon> {
     settle();
-    with(|own| own.out.take())
+    with(|own| {
+        own.unsent.take();
+        own.out.take()
+    })
 }
 
 /// Says that the app, which is newer than this add-on, spoke of something the add-on cannot know.
@@ -450,8 +461,9 @@ fn progress(ticket: Ticket, data: Blob) {
     }
 }
 
-fn answer(program: &Rc<dyn Program>, call: u64, interface: &str, method: &str, args: Blob) {
-    let Some(calling) = program.call(interface, method, args) else {
+fn serve(program: &Rc<dyn Program>, call: u64, asked: Asked) {
+    let (interface, method) = (asked.interface.clone(), asked.method.clone());
+    let Some(calling) = program.call(asked) else {
         let text = format!("`{interface}` has no `{method}` here");
         let fault = Fault { kind: FaultKind::Missing, text };
         return say(FromAddon::Returned { call, result: Err(fault) });
@@ -518,6 +530,11 @@ pub(crate) fn ask(question: Question) -> Answer {
     if let (Some(view), Some(outside)) = (drawing(), outside) {
         with(|own| own.readers.borrow_mut().entry(outside).or_default().insert(view));
     }
+    if let Question::Saved(name) = &question
+        && let Some(value) = with(|own| own.unsent.borrow().get(name).cloned())
+    {
+        return Answer::Saved(Some(value).filter(|value| !value.0.is_empty()));
+    }
     let host = with(|own| own.host.borrow().clone());
     match host {
         Some(host) => host(question),
@@ -527,8 +544,7 @@ pub(crate) fn ask(question: Question) -> Answer {
 
 /// Goes on with what was started from outside a message: a test.
 pub(crate) fn go_on() -> Vec<FromAddon> {
-    settle();
-    with(|own| own.out.take())
+    end_turn()
 }
 
 /// A number no other ticket, task or sheet of this add-on has.
@@ -556,6 +572,12 @@ pub(crate) fn order(op: Op) {
     if !is_refused(&op) {
         order_even_now(op);
     }
+}
+
+/// Has the app keep a value of the add-on; an empty one takes it away.
+pub(crate) fn save(name: String, value: Blob) {
+    with(|own| own.unsent.borrow_mut().insert(name.clone(), value.clone()));
+    order_even_now(Op::Save { name, value });
 }
 
 /// [`order`] of the SDK itself, also while a view is being drawn.
@@ -631,12 +653,15 @@ pub struct Ask<R> {
     /// runtime can be gone.
     runtime: Weak<Runtime>,
     waiting: Rc<RefCell<Waiting>>,
-    read: fn(Blob) -> Result<R>,
+    read: Read<R>,
 }
+
+/// What makes a result of its bytes.
+type Read<R> = Box<dyn Fn(Blob) -> Result<R>>;
 
 impl<R> Ask<R> {
     /// The next word on how it goes, before its result.
-    pub(crate) async fn progress<P: DeserializeOwned>(&mut self) -> Option<P> {
+    pub(crate) async fn progress<P>(&mut self, kind: Kind<P>) -> Option<P> {
         let blob = std::future::poll_fn(|cx| {
             let mut waiting = self.waiting.borrow_mut();
             if let Some(data) = waiting.progress.pop_front() {
@@ -648,13 +673,13 @@ impl<R> Ask<R> {
             waiting.waker = Some(cx.waker().clone());
             Poll::Pending
         });
-        decode(&blob.await?.0).ok()
+        kind.read(&blob.await?).ok()
     }
 
     /// Waits for the result and shows how far it is until then.
     pub(crate) async fn with_progress(mut self, shown: Option<Progress>) -> Result<R> {
         if let Some(shown) = shown {
-            while let Some(part) = self.progress::<f32>().await {
+            while let Some(part) = self.progress(answer::PART).await {
                 shown.part(part);
             }
         }
@@ -677,7 +702,7 @@ impl<R> Future for Ask<R> {
         };
         // Dropping it now cancels nothing.
         waiting.result = Some(Ok(Blob::default()));
-        Poll::Ready(result.map_err(Error::from).and_then(self.read))
+        Poll::Ready(result.map_err(Error::from).and_then(|blob| (self.read)(blob)))
     }
 }
 
@@ -693,16 +718,21 @@ impl<R> Drop for Ask<R> {
 }
 
 /// Has the app do something and waits for what it answers.
-pub(crate) fn work<R: DeserializeOwned + 'static>(op: Op) -> Ask<R> {
-    start(op, |blob| Ok(decode(&blob.0)?))
+pub(crate) fn work<R: 'static>(op: Op, kind: Kind<R>) -> Ask<R> {
+    start(op, Box::new(move |blob| Ok(kind.read(&blob)?)))
+}
+
+/// Calls another add-on. What comes back is still its bytes.
+pub(crate) fn call(op: Op) -> Ask<Blob> {
+    start(op, Box::new(Ok))
 }
 
 /// [`work`] whose end says nothing.
 pub(crate) fn work_only(op: Op) -> Ask<()> {
-    start(op, |_| Ok(()))
+    start(op, Box::new(|_| Ok(())))
 }
 
-fn start<R>(op: Op, read: fn(Blob) -> Result<R>) -> Ask<R> {
+fn start<R>(op: Op, read: Read<R>) -> Ask<R> {
     let runtime = current();
     let ticket = Ticket(next());
     let waiting = Rc::new(RefCell::new(Waiting::default()));

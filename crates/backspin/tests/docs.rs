@@ -6,7 +6,6 @@
     clippy::needless_pass_by_value,
     clippy::redundant_closure,
     clippy::struct_field_names,
-    clippy::unused_async_trait_impl,
     clippy::unused_self,
     reason = "they read as an add-on is written, which asks for no such care"
 )]
@@ -60,6 +59,9 @@ fn every_example_on_the_pages_is_one_that_compiles() {
     let mut count = 0;
     for page in std::fs::read_dir(folder).unwrap() {
         let page = page.unwrap().path();
+        if page.extension().is_none_or(|kind| kind != "md") {
+            continue;
+        }
         let text = std::fs::read_to_string(&page).unwrap();
         for (line, block) in blocks(&text) {
             count += 1;

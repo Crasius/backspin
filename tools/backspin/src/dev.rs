@@ -57,7 +57,7 @@ pub(crate) fn dev(names: &[String]) -> Result {
 fn round(engine: &Engine, names: &[String], last: &mut Vec<u8>, to: &mut Backspin) -> Result {
     // The manifest may be what was saved.
     let projects = project::find(names, false)?;
-    let own = projects.first().ok_or("the add-on is gone")?;
+    let own = projects.first().ok_or("the add-on is gone")?.sound()?;
     build::modules(&[own], Speed::Soon)?;
     let made = pack::make(engine, own, build::module_of(own, Speed::Soon)?.as_deref())?;
     let print = made.print();
@@ -183,8 +183,10 @@ fn hear(
         FromHost::Log { addon, level, text } if addon == id => {
             return say(format!("  {}{text}", mark(level)));
         }
-        FromHost::Failed { addon, what, text } if addon == id || addon.is_empty() => {
-            return complain(format!("{what}: {text}"));
+        FromHost::Failed { addon, what, text, detail } if addon == id || addon.is_empty() => {
+            // The whole of it begins with the words the user read.
+            let all = if detail.is_empty() { text } else { detail };
+            return complain(format!("{what}: {all}"));
         }
         _ => return,
     };

@@ -1,5 +1,6 @@
 //! The app and the user: say something, ask something, open something, wait.
 
+use backspin_contract::answer;
 use backspin_contract::clip::{ClipId, Span, Time};
 use backspin_contract::message::GameRun;
 use backspin_contract::op::{Answer, Op, Question, Target};
@@ -80,7 +81,7 @@ pub fn copy(text: impl Into<String>) {
 
 /// Lets the user pick a folder; `None` when they close the dialog.
 pub async fn pick_folder(title: impl Into<String>) -> Result<Option<String>> {
-    run::work(Op::PickFolder { title: title.into() }).await
+    run::work(Op::PickFolder { title: title.into() }, answer::FOLDER).await
 }
 
 /// Goes on after a while.

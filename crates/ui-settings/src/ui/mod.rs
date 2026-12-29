@@ -34,6 +34,7 @@
 //! (egui scrolls to nothing by itself).
 
 pub(crate) mod about;
+mod addon_keys;
 pub(crate) mod art;
 pub(crate) mod bind;
 mod card;
@@ -205,6 +206,9 @@ pub(crate) fn page(ui: &mut Ui, page: &mut SettingsPage, which: Page, query: &st
             about::show(ui, page, now);
         } else {
             lines(ui, page, which, now);
+            if which == Page::Keys {
+                addon_keys::show(ui, page);
+            }
         }
     };
     if !is_part {

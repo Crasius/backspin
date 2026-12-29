@@ -41,6 +41,7 @@
 
 use std::path::Path;
 
+use backspin_contract::place::Badge;
 use backspin_contract::view::Picture;
 use bsp_i18n::t;
 use bsp_model::clip::ClipKind;
@@ -48,11 +49,15 @@ use bsp_model::ids::ClipId;
 use bsp_model::settings::ExportPreset;
 use bsp_store::library::ClipEntry;
 use egui::accesskit::Role;
-use egui::{Id, Key, Modifiers, PointerButton, Rect, Response, Sense, Ui, Vec2, WidgetInfo, pos2};
+use egui::{
+    Color32, FontId, Id, Key, Modifiers, PointerButton, Rect, Response, Sense, Ui, Vec2,
+    WidgetInfo, pos2,
+};
 use ui_theme::keys;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
 use ui_view::Pictures;
+use ui_widgets::elide;
 use ui_widgets::feedback::skeleton::Loading;
 
 use super::added::cards::{self, Face};
@@ -141,21 +146,27 @@ impl Tile<'_> {
     fn under(&self, is_lit: bool) -> Option<Under<'_>> {
         if is_lit && !self.face.line.is_empty() {
             let picture = self.face.picture;
-            return Some(Under { picture, strong: "", quiet: self.face.line });
+            return Some(Under { picture, strong: "", quiet: self.face.line, chip: None, is_lit });
         }
         let said = self.single?;
         let own = &said.group()?.heading;
         let picture = own.picture.as_ref().map(|own| (said.added.addon.as_str(), own));
-        let quiet = if said.is_of_all() { "" } else { &own.line };
-        Some(Under { picture, strong: &own.title, quiet })
+        let (quiet, chip) =
+            if said.is_of_all() { ("", None) } else { (own.line.as_str(), own.chips.first()) };
+        Some(Under { picture, strong: &own.title, quiet, chip, is_lit })
     }
 }
 
-/// The small line on a picture's gradient: a round picture, then words in two inks.
+/// The small line on a picture's gradient: a round picture, words in two inks, and the group's first
+/// short word, the result of a match. That one always has its room: with its word where all of the
+/// line fits, else as its dot, and the quiet words end before it. While the tile is lit the word
+/// stands in any case and says what the dot means.
 struct Under<'a> {
     picture: Option<(&'a str, &'a Picture)>,
     strong: &'a str,
     quiet: &'a str,
+    chip: Option<&'a Badge>,
+    is_lit: bool,
 }
 
 /// The tile in the page's multi-selection.
@@ -233,9 +244,6 @@ pub(super) struct Out {
     pub is_menu_open: bool,
     /// It opened this frame.
     pub has_opened: bool,
-    /// The menu opened this frame while an add-on host runs: the app asks the add-ons for
-    /// their entries.
-    pub wants_offers: bool,
     /// A drag of the tile started: its clips go onto the page's drag (`super::drag_out`).
     pub is_dragged: bool,
     pub ask: Option<Ask>,
@@ -338,7 +346,6 @@ pub(super) fn show(
         }
         let is_open_now = menu::is_open(ui, &response);
         let has_opened = is_open_now && !is_menu_open;
-        let wants_offers = has_opened && tile.copies.is_some();
         let is_menu_open = is_menu_open || is_open_now;
         let is_dragged = response.drag_started();
         if let Some(reason) = broken {
@@ -355,7 +362,6 @@ pub(super) fn show(
             is_hovered: is_pointed && broken.is_none() && !on_button && tile.mark.plays(),
             is_menu_open,
             has_opened,
-            wants_offers,
             is_dragged,
             ask: ask.or(chosen).or(keyed),
         }
@@ -414,14 +420,34 @@ fn under(ui: &Ui, frame: Rect, line: &Under<'_>, pictures: Option<&mut (dyn Pict
     }
     let strong = (TypeRole::Lead.font_at(UNDER_SIZE), dark.text_primary);
     let quiet = (TypeRole::Body.font_at(UNDER_SIZE), dark.text_strong);
-    for (words, (font, ink)) in [(line.strong, strong), (line.quiet, quiet)] {
-        if words.is_empty() || left >= row.right() {
+    let small = quiet.0.clone();
+    let words = [(line.strong, strong), (line.quiet, quiet)];
+    let wide = |(words, (font, _)): &(&str, (FontId, Color32))| {
+        if words.is_empty() { 0.0 } else { elide::width(ui, words, font.clone()) + UNDER_GAP }
+    };
+    let wants: f32 = words.iter().map(wide).sum();
+    let chip = line.chip.map(|chip| (chip, heading::chip_wide(ui, chip, small.clone())));
+    let word = chip.filter(|(_, wide)| line.is_lit || wants + wide <= row.right() - left);
+    let dot = line.chip.and_then(|chip| heading::tone(chip.tone, &dark));
+    let end = match (word, dot) {
+        (Some((_, wide)), _) => row.right() - wide - UNDER_GAP,
+        (None, Some(_)) => row.right() - heading::DOT - UNDER_GAP,
+        (None, None) => row.right(),
+    };
+    for (words, (font, ink)) in words {
+        if words.is_empty() || left >= end {
             continue;
         }
-        let galley = ui_theme::text::line(ui, words, font, ink, row.right() - left);
+        let galley = ui_theme::text::line(ui, words, font, ink, end - left + 0.5);
         let at = pos2(left, row.center().y - galley.size().y / 2.0);
         left += galley.size().x + UNDER_GAP;
         ui.painter().galley(at, galley, ink);
+    }
+    let at = pos2(left, row.center().y);
+    match (word, dot) {
+        (Some((chip, _)), _) => heading::paint_chip(ui, at, (chip, small), &dark),
+        (None, Some(color)) => heading::paint_dot(ui, at, color),
+        (None, None) => {}
     }
 }
 
@@ -469,17 +495,19 @@ fn on_buttons(ui: &Ui, frame: Rect, has_plates: bool, has_check: bool) -> bool {
 
 /// What the hover overlay grown from the tile of `clip` asks: the overlay is the tile grown, so
 /// a click on it asks what a click on the tile asks, and a secondary click opens the tile's menu
-/// at the pointer (`response` is the overlay's).
+/// at the pointer (`response` is the overlay's); and whether the menu opened this frame.
 pub(super) fn on_overlay(
     ui: &Ui,
     response: &Response,
     facts: &menu::Facts<'_>,
     (chosen, has_panel): (Chosen, bool),
-) -> Option<Ask> {
+) -> (Option<Ask>, bool) {
     let mut owner = response.clone();
     owner.id = tile_id(facts.clip);
+    let was_open = menu::is_open(ui, &owner);
     let chosen_item = menu::show(ui, &owner, facts);
-    click(ui, (chosen, has_panel), response, false).or(chosen_item)
+    let has_opened = !was_open && menu::is_open(ui, &owner);
+    (click(ui, (chosen, has_panel), response, false).or(chosen_item), has_opened)
 }
 
 /// What the menu of `tile` depends on.

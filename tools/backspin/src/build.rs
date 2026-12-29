@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::project::{Code, Project};
-use crate::{Result, say};
+use crate::{Result, complain, say};
 
 const TARGET: &str = "wasm32-wasip1";
 
@@ -79,20 +79,28 @@ fn has_target() -> bool {
     listed.map_or(true, |own| String::from_utf8_lossy(&own.stdout).contains(TARGET))
 }
 
-/// Runs the tests of `projects`.
+/// Runs the tests of `projects`. What would stop a package is said first.
 pub(crate) fn test(projects: &[Project]) -> Result {
+    let faults: Vec<_> = projects.iter().filter_map(|own| own.fault.as_ref()).collect();
+    faults.iter().for_each(complain);
     let Some(first) = projects.iter().find_map(|own| own.code.as_ref()) else {
-        say("Nothing to test: it has no code.");
-        return Ok(());
+        if faults.is_empty() {
+            say("Nothing to test: it has no code.");
+        }
+        return verdict(true, faults.len());
     };
     let mut cargo = cargo(first, "test");
     for own in projects.iter().filter(|own| own.code.is_some()) {
         cargo.args(["-p", &own.package.id]);
     }
-    if succeeds(&mut cargo)? {
-        Ok(())
-    } else {
-        Err("a test failed; it says above which".to_owned())
+    verdict(succeeds(&mut cargo)?, faults.len())
+}
+
+fn verdict(is_green: bool, faults: usize) -> Result {
+    match (is_green, faults) {
+        (false, _) => Err("a test failed; it says above which".to_owned()),
+        (true, 0) => Ok(()),
+        (true, _) => Err("there is no package before the above is right".to_owned()),
     }
 }
 
@@ -101,11 +109,7 @@ pub(crate) fn test_with_shots(own: &Project, folder: &Path) -> Result {
     let Some(code) = &own.code else { return Ok(()) };
     let mut cargo = cargo(code, "test");
     cargo.args(["-p", &own.package.id]).env(backspin::test::SHOTS, folder);
-    if succeeds(&mut cargo)? {
-        Ok(())
-    } else {
-        Err("a test failed; it says above which".to_owned())
-    }
+    verdict(succeeds(&mut cargo)?, 0)
 }
 
 /// `cargo <verb>` in the workspace of `code`, where its settings hold.

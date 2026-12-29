@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use backspin_contract::Blob;
 use backspin_contract::op::{Fault, FaultKind, Offer};
+use backspin_contract::{Blob, answer};
 
 use crate::http::unguessable;
 use crate::library::fault;
@@ -42,7 +42,7 @@ pub(crate) fn serve(file: &Path, title: &str, work: &Work) -> Result<Blob, Fault
     let desk = Arc::new(desk);
     let own = Arc::clone(&desk);
     work.on_cancel(move || own.close());
-    work.progress(&Offer { url: desk.url() });
+    work.progress(answer::OFFER, &Offer { url: desk.url() });
     desk.run(&listener);
     work.check()?;
     Ok(Blob::default())

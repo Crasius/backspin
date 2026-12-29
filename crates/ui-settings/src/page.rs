@@ -14,7 +14,7 @@ pub mod quick;
 mod saved;
 mod wire;
 
-pub use self::addons::GamePart;
+pub use self::addons::{AddonKey, GamePart};
 pub use self::addons::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use self::kinds::{Action, Looks, Page, Section, Setup};
@@ -24,7 +24,7 @@ use bsp_i18n::Kept;
 use bsp_ipc::{Command, IpcError, Notice};
 use bsp_model::control::{DeviceInfo, GpuInfo, MicLevel};
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
-use bsp_model::settings::{AudioSettings, GameField, RecordingSettings, Settings};
+use bsp_model::settings::{AudioSettings, GameField, Hotkey, RecordingSettings, Settings};
 use bsp_model::units::FrameSize;
 use bsp_store::AppPaths;
 use bsp_store::games_file;
@@ -133,6 +133,8 @@ pub struct SettingsPage {
     /// The add-ons' parts of games' pages ([`Self::set_game_parts`]).
     pub(crate) parts: Vec<GamePart>,
     pub(crate) part_at: Option<(GameId, usize, egui::Rect)>,
+    /// The add-ons' keys ([`Self::set_addon_keys`]).
+    pub(crate) addon_keys: addons::AddonKeys,
 }
 
 impl SettingsPage {
@@ -216,6 +218,7 @@ impl SettingsPage {
             looks: Looks::default(),
             parts: Vec::new(),
             part_at: None,
+            addon_keys: addons::AddonKeys::default(),
         }
     }
 
@@ -264,6 +267,16 @@ impl SettingsPage {
     /// in the list the shell gave, and where the part goes.
     pub fn shown_part(&mut self) -> Option<(GameId, usize, egui::Rect)> {
         self.part_at.take()
+    }
+
+    /// What add-ons do by a key, for the page Keys.
+    pub fn set_addon_keys(&mut self, keys: Vec<AddonKey>) {
+        self.addon_keys.all = keys;
+    }
+
+    /// The row whose key the user changed since the last call, with the new one or none.
+    pub fn take_addon_key(&mut self) -> Option<(String, Option<Hotkey>)> {
+        self.addon_keys.asked.take()
     }
 
     /// Takes the size of the monitor the window is on, when egui knows it and it changed.

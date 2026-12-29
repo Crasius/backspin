@@ -2,6 +2,13 @@
 //! each test runs a module of a few lines that asks for one thing when its page is shown, and
 //! writes a line to its log once that is done.
 
+#![expect(
+    clippy::unwrap_used,
+    clippy::unwrap_in_result,
+    clippy::panic,
+    reason = "a test fails by panicking"
+)]
+
 mod support;
 
 use std::path::PathBuf;
@@ -20,13 +27,22 @@ use bsp_model::clip::AudioTrackKind;
 use bsp_store::library::{self, picture};
 use bsp_wasm::Limits;
 use support::module::{Module, page};
-use support::{App, Place};
+use support::{App, Place, assert_runs};
 
 const DONE: &str = "It is done";
 const CLIP: u128 = 0x0a1b_2c3d_4e5f_4a6b_8c7d_9e0f_1a2b_3c4d;
 
+/// Whether the add-on is done; fails when it never will be.
 fn is_done(notice: FromHost) -> Option<()> {
-    matches!(notice, FromHost::Log { text, .. } if text == DONE).then_some(())
+    match notice {
+        FromHost::Log { text, .. } => (text == DONE).then_some(()),
+        FromHost::Failed { text, .. } => panic!("{text}"),
+        FromHost::Addons(all) => {
+            all.iter().for_each(assert_runs);
+            None
+        }
+        _ => None,
+    }
 }
 
 /// A host whose add-on `maker` was just asked for its page, and so asks for `op`.
@@ -44,7 +60,7 @@ fn started(place: &Place, op: MediaOp) -> (Host, App) {
     let seams = Seams { media, ..Seams::default() };
     let host = place.host(Limits::default(), seams);
     let app = place.app(Who::Tool);
-    app.switch("maker", true);
+    app.start("maker");
     app.show(1, "maker", "page", About::None);
     (host, app)
 }
@@ -107,11 +123,16 @@ impl MediaWork for Endless {
         Ok(Blob::default())
     }
 
-    fn temp_file(&self, _: &str, _: &str) -> Option<PathBuf> {
+    fn temp_file(&self, _: &str, _: &str) -> Option<(PathBuf, Vec<ClipId>)> {
         None
     }
 
     fn forget(&self, _: &str) {}
+}
+
+/// The folder of a program that nobody has.
+fn nowhere() -> String {
+    "appdata:Nobody has this program".to_owned()
 }
 
 #[test]
@@ -127,11 +148,11 @@ fn videos_that_wait_hold_up_neither_a_picture_nor_a_file() {
         41,
         Op::Media(MediaOp::Draw { name: "title".to_owned(), view, size: [640, 360] }),
     ));
-    let after = vec![does(42, Op::ReadFile { root: "nowhere".to_owned(), path: String::new() })];
+    let after = vec![does(42, Op::ReadFile { root: nowhere(), path: String::new() })];
     let mut setup = page();
     let reason = "It makes videos".to_owned();
     setup.permissions.push(Wish { permission: Permission::MakeClips, reason: reason.clone() });
-    setup.permissions.push(Wish { permission: Permission::Files("nowhere".to_owned()), reason });
+    setup.permissions.push(Wish { permission: Permission::Files(nowhere()), reason });
     asks.extend(after);
     let says = vec![FromAddon::Log { level: Level::Info, text: DONE.to_owned() }];
     let module = Module::new(setup.clone()).on("Show", "", asks).on("Done", "", says).made();
@@ -140,7 +161,7 @@ fn videos_that_wait_hold_up_neither_a_picture_nor_a_file() {
     let seams = Seams { media: Box::new(Endless(began)), ..Seams::default() };
     let _host = place.host(Limits::default(), seams);
     let app = place.app(Who::Tool);
-    app.switch("maker", true);
+    app.start("maker");
     app.show(1, "maker", "page", About::None);
 
     // The picture and the file, which is not there.

@@ -225,10 +225,10 @@ fn settings(
     drafts: &mut Drafts,
     asked: &mut Option<Asked>,
 ) {
-    if !addon.package.setup.settings.is_empty() {
-        if let Some(changed) = values::show(ui, drafts, addon) {
-            *asked = Some(Asked::Values(changed));
-        }
+    if !addon.package.setup.settings.is_empty()
+        && let Some(changed) = values::show(ui, drafts, addon)
+    {
+        *asked = Some(Asked::Values(changed));
     }
     if pages.is_empty() {
         return;

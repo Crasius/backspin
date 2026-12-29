@@ -3,7 +3,7 @@
 use backspin::prelude::*;
 
 #[derive(Default)]
-struct MyAddon;
+pub struct MyAddon;
 
 /// What it knows about a clip. A fact moves with the clip, to another folder and to another PC.
 #[fact]
@@ -29,7 +29,7 @@ impl MyAddon {
     /// A small badge on the clip's card. It is drawn again by itself when the fact changes.
     fn card(&self, clip: &Clip) -> Option<CardFace> {
         let watched = clip.fact::<Watched>()?;
-        Some(CardFace::badge(badge(Icon::EYE).hint(format!("Watched {}", watched.at.when()))))
+        Some(CardFace::new().badge(badge(Icon::EYE).hint(format!("Watched {}", watched.at.when()))))
     }
 }
 

@@ -531,6 +531,7 @@
     "may": {
       "title": "Lo que puede hacer",
       "internet": "Conectarse a {host}",
+      "this_pc": "Hablar con un programa de este PC",
       "send_clips": "Enviar clips fuera de esta PC",
       "storage": "Copiar clips al lugar que configures",
       "files_of": "Leer archivos de {name}",
@@ -565,8 +566,6 @@
     "program_ended": "Su programa se cerró.",
     "no_answer": "Su programa no respondió.",
     "jobs": "Add-ons trabajando",
-    "look": "Usar los colores propios del complemento",
-    "look_where": "En sus páginas, diálogos y paneles",
     "colours": "Elegirlo como tus colores",
     "colours_where": "En los ajustes, en General",
     "version": "Versión {version}"
@@ -628,5 +627,9 @@
     "done": "Listo",
     "skip": "Omitir",
     "page": "Página {page} de {pages}"
+  },
+  "addon_keys": {
+    "used_by": "{name} usa {key}.",
+    "no": "{key} no funciona aquí. Usa una tecla del teclado."
   }
 }

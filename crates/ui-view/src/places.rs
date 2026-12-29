@@ -157,6 +157,8 @@ pub struct Places {
     failures: RefCell<HashMap<String, u64>>,
     /// What the user hid, by `<add-on>/<contribution>`.
     hidden: RefCell<Vec<String>>,
+    /// The keys the app gave pieces, by `add-on/piece` ([`Places::set_keys`]).
+    shortcuts: RefCell<HashMap<String, Option<String>>>,
     /// The looks of the add-ons' own surfaces ([`crate::looks`]).
     looks: RefCell<Vec<looks::Own>>,
 }
@@ -184,6 +186,7 @@ impl Places {
             failed: RefCell::default(),
             failures: RefCell::default(),
             hidden: RefCell::default(),
+            shortcuts: RefCell::default(),
             looks: RefCell::default(),
         }
     }
@@ -366,19 +369,33 @@ impl Places {
         self.is_known.get()
     }
 
-    fn set_addons(&self, addons: Vec<AddonState>) {
+    /// What the add-ons that are on bring, in its order and each with the key it has.
+    fn gathered(&self, addons: &[AddonState]) -> Vec<Rc<Added>> {
+        let keys = self.shortcuts.borrow();
         let mut added: Vec<Rc<Added>> = Vec::new();
         for addon in addons.iter().filter(|addon| addon.is_on) {
             let all = addon.package.setup.contributions.iter();
             added.extend(all.map(|contribution| {
+                let mut contribution = contribution.clone();
+                if contribution.key.is_some() {
+                    let name = format!("{}/{}", addon.package.id, contribution.id);
+                    if let Some(key) = keys.get(&name) {
+                        contribution.key.clone_from(key);
+                    }
+                }
                 Rc::new(Added {
                     addon: addon.package.id.clone(),
                     addon_name: addon.package.name.clone(),
-                    contribution: contribution.clone(),
+                    contribution,
                 })
             }));
         }
         added.sort_by_key(|added| added.contribution.order);
+        added
+    }
+
+    fn set_addons(&self, addons: Vec<AddonState>) {
+        let added = self.gathered(&addons);
         // A view of an add-on that is off is gone at once.
         let is_off =
             |key: &&Key| !addons.iter().any(|addon| addon.is_on && addon.package.id == key.0);
@@ -661,6 +678,17 @@ impl Places {
     /// What the user hid, by `<add-on>/<contribution>`.
     pub fn set_hidden(&self, hidden: Vec<String>) {
         *self.hidden.borrow_mut() = hidden;
+    }
+
+    /// The keys pieces have instead of the ones their add-ons ask for, by `add-on/piece`; one
+    /// without a key has none for now.
+    pub fn set_keys(&self, keys: HashMap<String, Option<String>>) {
+        if *self.shortcuts.borrow() == keys {
+            return;
+        }
+        *self.shortcuts.borrow_mut() = keys;
+        let added = self.gathered(&self.addons());
+        *self.added.borrow_mut() = added;
     }
 }
 
@@ -960,7 +988,7 @@ mod tests {
 
         places.switch("matches", false);
         let (addon, text) = ("matches".to_owned(), "It would not stop".to_owned());
-        let failed = FromHost::Failed { addon, what: "switch".to_owned(), text };
+        let failed = FromHost::Failed { addon, what: "switch".to_owned(), text, detail: String::new() };
         host.next.borrow_mut().push_back(failed);
         assert!(says(true));
     }

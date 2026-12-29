@@ -20,6 +20,8 @@ pub enum About {
     Game(String),
     Clip(ClipId),
     Clips(Vec<ClipId>),
+    /// What the wall shows, by the add-on's own key.
+    Shown(String),
     /// A game with all its clips.
     Library(String),
     Frames {

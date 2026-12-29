@@ -48,6 +48,7 @@ enum Token<'de> {
 }
 
 impl<'de> Reader<'de> {
+    #[inline]
     fn take(&mut self, len: usize) -> Result<&'de [u8], Fail> {
         let Some((taken, rest)) = self.rest.split_at_checked(len) else {
             return Err(fail("the end came too early"));
@@ -56,10 +57,26 @@ impl<'de> Reader<'de> {
         Ok(taken)
     }
 
-    /// The next `len` bytes, eight at most, as one number.
+    /// The next `len` bytes, one, two, four or eight, as one number.
+    #[inline]
     fn number(&mut self, len: usize) -> Result<u64, Fail> {
         let taken = self.take(len)?;
-        Ok(taken.iter().fold(0, |number, byte| number << 8 | u64::from(*byte)))
+        Ok(match *taken {
+            [one] => one.into(),
+            [a, b] => u16::from_be_bytes([a, b]).into(),
+            [a, b, c, d] => u32::from_be_bytes([a, b, c, d]).into(),
+            _ => taken.iter().fold(0, |number, byte| number << 8 | u64::from(*byte)),
+        })
+    }
+
+    /// The byte that says what comes next.
+    #[inline]
+    fn mark(&mut self) -> Result<u8, Fail> {
+        let Some((mark, rest)) = self.rest.split_first() else {
+            return Err(fail("the end came too early"));
+        };
+        self.rest = rest;
+        Ok(*mark)
     }
 
     fn length(&mut self, len: usize) -> Result<u32, Fail> {
@@ -85,7 +102,7 @@ impl<'de> Reader<'de> {
 
     #[expect(clippy::cast_possible_truncation, reason = "as many bytes were read")]
     fn token(&mut self) -> Result<Token<'de>, Fail> {
-        let mark = self.number(1)? as u8;
+        let mark = self.mark()?;
         match mark {
             0x00..=0x7f => Ok(Token::Unsigned(mark.into())),
             0x80..=0x8f => Ok(Token::Map((mark & 0xf).into())),
@@ -152,7 +169,16 @@ impl<'de> Reader<'de> {
         }
     }
 
+    #[inline]
     fn words(&mut self) -> Result<&'de str, Fail> {
+        // Nearly every word is a field's name, and those are short.
+        if let [mark @ 0xa0..=0xbf, rest @ ..] = self.rest
+            && let Some((text, rest)) = rest.split_at_checked(usize::from(mark & 0x1f))
+            && let Ok(text) = std::str::from_utf8(text)
+        {
+            self.rest = rest;
+            return Ok(text);
+        }
         match self.token()? {
             Token::Text(text) => Ok(text),
             _ => Err(wanted("text")),
@@ -180,6 +206,7 @@ impl<'de> Reader<'de> {
         }
     }
 
+    #[inline]
     fn deeper(&mut self) -> Result<(), Fail> {
         self.depth += 1;
         if self.depth > DEEPEST { Err(fail("too much in itself")) } else { Ok(()) }
@@ -209,6 +236,7 @@ impl<'a, 'de> Parts<'a, 'de> {
         Ok(Self { reader, left })
     }
 
+    #[inline]
     fn next(&mut self) -> bool {
         let is_there = self.left > 0;
         self.left = self.left.saturating_sub(1);

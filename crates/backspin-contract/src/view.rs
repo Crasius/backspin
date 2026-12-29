@@ -273,7 +273,10 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "is_default")]
         starts_closed: bool,
     },
-    /// Rows to pick from while typing; the app narrows them itself.
+    /// Rows to pick from while typing; the app narrows them itself: those that start with the
+    /// words first, then those that hold them, each in the order given. A click and Space switch
+    /// a row; Enter in the field switches the first one on, or creates, and closes the sheet the
+    /// picker stands in.
     Picker {
         rows: Vec<PickRow>,
         placeholder: String,
@@ -316,6 +319,35 @@ pub struct PickRow {
     /// Whether it is picked; `None` when it is for some of what this is about.
     #[serde(default)]
     pub is_on: Option<bool>,
+    /// Quieter words at its end: `1 of 3`.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub detail: String,
+    /// Rows that follow each other with the same group stand under it as their heading; while
+    /// the user types there are no headings.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub group: String,
+}
+
+impl PickRow {
+    /// Quieter words at its end.
+    #[must_use]
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = detail.into();
+        self
+    }
+
+    /// The heading it stands under.
+    #[must_use]
+    pub fn group(mut self, group: impl Into<String>) -> Self {
+        self.group = group.into();
+        self
+    }
+
+    #[must_use]
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
 }
 
 /// Clips a node puts on the wall when it is clicked, without asking the add-on.
@@ -324,21 +356,66 @@ pub struct Shows {
     /// What the wall is called then.
     pub title: String,
     pub clips: Vec<ClipId>,
+    /// The add-on's own name for it. By it the app knows the node again: it is lit while the
+    /// wall shows it, the wall follows when its clips change, and goes back to all clips when no
+    /// node has this key any more. [`crate::place::Place::ShownHead`] is asked with it.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub key: String,
 }
 
 /// What a node takes when something is dropped on it, known before anything is dragged.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Takes {
-    pub clips: bool,
-    pub items: bool,
-    /// Said under the pointer: `Add to Aces`.
-    pub says: String,
+    /// Said under the pointer while clips are over it: `Add to Aces`. Empty when it takes none.
+    #[serde(skip_serializing_if = "is_default")]
+    pub clips: String,
+    /// Said while Shift is held over it and the wall shows something of this add-on
+    /// ([`Shows::key`]): the drop then takes the clips out of that ([`Drop::from`]). Empty when
+    /// Shift means nothing here.
+    #[serde(skip_serializing_if = "is_default")]
+    pub moves: String,
+    /// Said under the pointer while something another node carries is over it: `Move into Aces`.
+    /// Empty when it takes nothing of that kind.
+    #[serde(skip_serializing_if = "is_default")]
+    pub items: String,
+    /// Said over its upper and lower edge, where an item is dropped before or after it instead
+    /// of on it: `Move here`. Empty when there is no order. With the keyboard, Alt and the arrows
+    /// do the same to a focused line: up and down past its neighbour, right into the line above,
+    /// left behind the line it is in.
+    #[serde(skip_serializing_if = "is_default")]
+    pub beside: String,
     /// The items it does not take, and why.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refuses: Vec<String>,
     #[serde(skip_serializing_if = "is_default")]
     pub because: String,
+}
+
+/// What was dropped, and where: the value of [`On::Drop`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Drop {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub clips: Vec<ClipId>,
+    /// What a node of this add-on carries ([`Look::drags`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub spot: Spot,
+    /// The key of what the wall shows, when the user takes the clips out of it with this drop
+    /// ([`Takes::moves`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+}
+
+/// Where on a node something was dropped.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Spot {
+    #[default]
+    On,
+    Before,
+    After,
 }
 
 /// An entry of a menu.
@@ -354,6 +431,10 @@ pub struct MenuEntry {
     pub is_checked: bool,
     #[serde(default, skip_serializing_if = "is_default")]
     pub is_danger: bool,
+    /// Its key, `F2` or `Ctrl+Shift+N`, shown at its end. It works while the node that has the
+    /// menu has the focus, and for a [`Kind::Menu`] as long as that is on the screen.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub key: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<MenuEntry>,
     /// The action it runs.
@@ -369,9 +450,11 @@ pub enum On {
     Change,
     /// Enter in a field.
     Submit,
-    /// Something was dropped on it ([`Takes`]).
+    /// Something was dropped on it ([`Takes`]). [`Value::Drop`].
     Drop,
-    /// Its label was typed over: F2, or a double click on it.
+    /// Its label was typed over: F2, or a double click on it. [`Value::Text`] with the new one.
+    /// While [`Look::is_renaming`] is set it also comes when the user gives up, with the label as
+    /// it was.
     Rename,
     /// A row of a picker was switched.
     Pick,
@@ -392,8 +475,7 @@ pub enum Value {
     /// The place in the choices.
     Index(u32),
     Clips(Vec<ClipId>),
-    /// What a node of this add-on carries ([`Look::drags`]).
-    Item(String),
+    Drop(Drop),
     /// Rows wanted: first and count.
     Range(u32, u32),
     /// A row of a picker by its key, and whether it is on now.
@@ -437,6 +519,11 @@ pub struct Look {
     pub is_one_line: bool,
     #[serde(skip_serializing_if = "is_default")]
     pub is_selected: bool,
+    /// Its label is a field with the keyboard in it, all of it selected, as after F2; what it is
+    /// folded in opens. The field stays, with what was typed, for as long as this is set: a
+    /// handler that refuses a name leaves it set.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_renaming: bool,
     /// Said why it cannot be used.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disabled_because: Option<String>,
@@ -464,7 +551,8 @@ pub struct Node {
     pub look: Look,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Node>,
-    /// Buttons at the end of an [`Kind::Item`] while the pointer is over it.
+    /// Buttons at the end of an [`Kind::Item`] while the pointer is over it; at the end of the
+    /// heading of a [`Kind::Section`], always.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<Node>,
     /// Keeps its state (a field's text, a scroll position) when its neighbours change.

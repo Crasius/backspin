@@ -328,7 +328,11 @@ fn kept_name((addon, contribution, about): &Key) -> Option<String> {
     let about = match about {
         About::None => String::new(),
         About::Game(game) | About::Library(game) => game.clone(),
-        About::Clip(_) | About::Clips(_) | About::Frames { .. } | About::Own(_) => return None,
+        About::Clip(_)
+        | About::Clips(_)
+        | About::Shown(_)
+        | About::Frames { .. }
+        | About::Own(_) => return None,
     };
     (!contribution.starts_with("sheet:")).then(|| format!("{addon}/{contribution}/{about}"))
 }

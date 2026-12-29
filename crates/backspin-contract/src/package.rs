@@ -83,7 +83,8 @@ pub enum Permission {
     /// Send a clip's video or picture to the hosts it may reach.
     SendClips,
     /// Read a folder: `steam:730/game/csgo` for a game's install, `appdata:Name` for a
-    /// program's data. Never written.
+    /// program's data, `backspin:earlier` for what Backspin kept itself before an add-on did
+    /// (`collections.json`), and nothing else of it. Never written.
     Files(String),
     /// Offer a clip to other devices at home.
     HomeNetwork,

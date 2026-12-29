@@ -157,6 +157,13 @@ fn numbers_take_the_shortest_form_and_come_back() {
     assert_eq!(decode::<f32>(&encode(&-3)).unwrap().to_bits(), (-3.0_f32).to_bits());
 }
 
+#[test]
+fn a_variant_is_named_without_looking_at_what_it_holds() {
+    assert_eq!(crate::name_of(&Kind::Row), "Row");
+    assert_eq!(crate::name_of(&Kind::Grid { columns: 2 }), "Grid");
+    assert_eq!(crate::name_of(&FromAddon::Cancel(Ticket(1))), "Cancel");
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct Newer {
     before: Vec<Option<Clip>>,

@@ -117,21 +117,9 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Malformed> {
     bytes::read(bytes).map_err(|error| Malformed(error.into_text()))
 }
 
-/// The name of the variant an enum's value is, as its bytes have it; nothing for another type.
+/// The name of the variant an enum's value is: `Http`, for a log.
 pub fn name_of<T: Serialize + ?Sized>(value: &T) -> String {
-    let encoded = try_encode(value).unwrap_or_default();
-    let name = match encoded.as_slice() {
-        // With data it is the key of a map of one entry.
-        [0x81, rest @ ..] => rest,
-        all => all,
-    };
-    match name {
-        [mark @ 0xa0..=0xbf, rest @ ..] => {
-            let name = rest.get(..usize::from(mark & 0x1f)).unwrap_or_default();
-            String::from_utf8_lossy(name).into_owned()
-        }
-        _ => String::new(),
-    }
+    bytes::name(value)
 }
 
 /// Whether a value is its type's default, so it need not travel.

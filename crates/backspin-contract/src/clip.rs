@@ -162,6 +162,11 @@ impl fmt::Display for Span {
     }
 }
 
+/// The fact under which a clip says in which collections the user put it before collections
+/// became an add-on: the list of their ids, 32 hex digits each. Backspin reads it from the clip's
+/// own file and never writes it.
+pub const EARLIER_COLLECTIONS: &str = "backspin/collections";
+
 /// How a clip came to be.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Origin {
@@ -188,10 +193,6 @@ pub struct Clip {
     pub game_name: String,
     #[serde(default)]
     pub title: String,
-    /// What the game said was played, each word under the game's own name for it: `map`:
-    /// `Mirage`. Backspin carries the words and gives none a meaning.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub words: BTreeMap<String, String>,
     /// When its first picture was taken.
     #[serde(default)]
     pub created: Time,
@@ -210,6 +211,13 @@ pub struct Clip {
     /// The tracks of its sound.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracks: Vec<Track>,
+    /// Whether a storage has a copy of it.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub has_copy: bool,
+    /// What the game said of its session, each under the game's own name for it: `map`: `Mirage`.
+    /// Backspin carries the words and gives none a meaning.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub session: BTreeMap<String, String>,
     /// The words the user or an add-on put on it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -233,6 +241,10 @@ pub struct Moment {
     /// What the user reads: `Triple kill`.
     #[serde(default)]
     pub label: String,
+    /// How many of them it stands for, when it sums up others: a streak of three kills is one
+    /// moment with 3. Zero for what is just itself.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub count: u32,
     pub at: Span,
     /// How long it goes on; zero for a point.
     #[serde(default, skip_serializing_if = "is_default")]

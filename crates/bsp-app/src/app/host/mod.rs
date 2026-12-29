@@ -231,6 +231,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
     }
     if app.host.places.take_host_gone() {
         app.host.asks.forget();
+        app.exports.forget_host();
     }
     let tag = language().tag;
     if !is_up {

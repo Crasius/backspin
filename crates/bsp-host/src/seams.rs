@@ -20,11 +20,18 @@ pub struct Seams {
     pub media: Box<dyn MediaWork>,
     /// What the add-ons that keep clips elsewhere run on; without it they keep none.
     pub storages: Option<Storages>,
+    #[cfg(feature = "test-support")]
+    pub in_test: crate::testing::InTest,
 }
 
 impl Default for Seams {
     fn default() -> Self {
-        Self { media: Box::new(NoMedia), storages: None }
+        Self {
+            media: Box::new(NoMedia),
+            storages: None,
+            #[cfg(feature = "test-support")]
+            in_test: crate::testing::InTest::default(),
+        }
     }
 }
 

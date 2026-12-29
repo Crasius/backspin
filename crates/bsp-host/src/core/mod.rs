@@ -31,7 +31,7 @@ use backspin_contract::message::{Changed, FromAddon, GameRun, ToAddon, ViewId};
 use backspin_contract::op::{Fault, Op};
 use backspin_contract::package::{Package, Permission};
 use bsp_ipc::{ClientId, FromClient};
-use bsp_model::time::{Clock as _, QpcClock, Timestamp};
+use bsp_model::time::Timestamp;
 use bsp_store::AppPaths;
 use bsp_store::packages::{Choice, Found};
 
@@ -163,6 +163,8 @@ pub(crate) enum Event {
     },
     /// A run of a game is over, and its clips are in the library.
     Over(GameRun),
+    /// A test moved the clock (`crate::world`).
+    Stepped,
     /// The host shall end.
     Stop,
 }
@@ -276,10 +278,6 @@ pub(crate) struct Core {
     is_over: bool,
 }
 
-pub(crate) fn clock() -> Timestamp {
-    QpcClock.now()
-}
-
 #[expect(
     clippy::multiple_inherent_impl,
     reason = "the core's own; the others stand by topic beside it"
@@ -348,20 +346,30 @@ impl Core {
 
     /// The next event; `None` when a time came first, whose work is done then.
     fn next(&mut self, events: &Receiver<Event>) -> Option<Event> {
-        let Some(left) = self.times.wait(clock()) else { return events.recv().ok() };
+        let Some(left) = self.times.wait(self.now()) else { return events.recv().ok() };
         if !left.is_zero() {
-            match events.recv_timeout(left) {
+            match self.parts.shared.world.wait(events, left) {
                 Ok(event) => return Some(event),
                 Err(RecvTimeoutError::Disconnected) => return Some(Event::Stop),
                 Err(RecvTimeoutError::Timeout) => {}
             }
         }
-        match self.times.take(clock()) {
-            Some(Then::Wake(key)) => self.finish(&key, Ok(Blob::default())),
-            Some(Then::Leave) => self.leave(),
-            None => {}
-        }
+        self.do_due();
         None
+    }
+
+    fn now(&self) -> Timestamp {
+        self.parts.shared.world.now()
+    }
+
+    /// Does what is due by now.
+    fn do_due(&mut self) {
+        while let Some(then) = self.times.take(self.now()) {
+            match then {
+                Then::Wake(key) => self.finish(&key, Ok(Blob::default())),
+                Then::Leave => self.leave(),
+            }
+        }
     }
 
     fn next_number(&mut self) -> u64 {
@@ -438,6 +446,7 @@ impl Core {
             Event::Clips(changed) => self.clips_changed(changed),
             Event::Installed { client, result } => self.installed(client, result),
             Event::Over(run) => self.over(&run),
+            Event::Stepped => self.do_due(),
             Event::Stop => self.is_over = true,
         }
     }

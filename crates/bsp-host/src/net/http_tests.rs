@@ -90,7 +90,7 @@ impl Setting {
         let permissions = vec![Wish { permission, reason: String::new() }];
         let setup = Setup { permissions, ..Setup::default() };
         let package = Package { id: "own".into(), setup, ..Package::default() };
-        let keep = Keep::open(&scratch.paths, &package, KeyStore::in_memory());
+        let keep = Keep::open((&scratch.paths, &World::default()), &package, KeyStore::in_memory());
         keep.set_secret("token", TOKEN.into()).unwrap();
         let own = Own {
             keep: Arc::new(keep),

@@ -19,7 +19,7 @@ use bsp_i18n::t;
 use bsp_ipc::ClientId;
 
 use super::asks::{Ask, Asker};
-use super::{Core, Event, Own, Then, clock};
+use super::{Core, Event, Own, Then};
 use crate::keep::By;
 use crate::library::fault;
 use crate::runner::clicks::Click;
@@ -260,7 +260,7 @@ impl Core {
 
     pub(super) fn leave_later(&mut self) {
         if self.clients.is_empty() && !self.parts.stays && self.leaves.is_none() {
-            self.leaves = self.times.add(clock(), LINGER, Then::Leave);
+            self.leaves = self.times.add(self.now(), LINGER, Then::Leave);
         }
     }
 

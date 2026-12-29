@@ -24,7 +24,7 @@ fn seams() -> Seams {
     let recorder = program(programs, RECORDER, "backspin-recorder.exe");
     let media = Box::new(StudioWork::new(recorder.clone()));
     // It fails only where the user has no name, and then nothing of Backspin has a pipe.
-    Seams { media, storages: Storages::of_user(recorder).ok() }
+    Seams { media, storages: Storages::of_user(recorder).ok(), ..Seams::default() }
 }
 
 /// One of our programs under its shipped name, or under cargo's in a build's folder.

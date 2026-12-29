@@ -40,6 +40,7 @@ use serde_json::{Map, Value};
 
 use crate::library::fault;
 use crate::net::sign_in::{MayDial, SignIns, Token};
+use crate::world::World;
 
 type Values = Map<String, Value>;
 
@@ -115,7 +116,11 @@ fn held<T>(own: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Keep {
-    pub(crate) fn open(paths: &AppPaths, package: &Package, secrets: KeyStore) -> Self {
+    pub(crate) fn open(
+        (paths, world): (&AppPaths, &World),
+        package: &Package,
+        secrets: KeyStore,
+    ) -> Self {
         let file = paths.addon_settings_file(&package.id);
         let mut loaded = json_file::load_json(&file);
         if let Some(note) = &loaded.note {
@@ -134,7 +139,7 @@ impl Keep {
         let data = paths.addon_data_dir(&package.id);
         Self {
             file,
-            sign_ins: SignIns::new(&data, secrets.clone()),
+            sign_ins: SignIns::new(&data, secrets.clone(), world.clone()),
             knows_user: AtomicBool::new(data.join(KNOWS_USER).exists()),
             data,
             secrets,
@@ -391,7 +396,7 @@ mod tests {
         let settings = vec![setting("on", SettingKind::Switch), setting("webhook", secret)];
         let setup = Setup { settings, ..Setup::default() };
         let package = Package { id: "discord".into(), setup, ..Package::default() };
-        Keep::open(&scratch.paths, &package, KeyStore::in_memory())
+        Keep::open((&scratch.paths, &World::default()), &package, KeyStore::in_memory())
     }
 
     fn read(blob: Option<Blob>) -> Value {
@@ -435,7 +440,7 @@ mod tests {
         settings_file::save(&scratch.paths, &settings).unwrap();
         let open = || {
             let package = Package { id: "mouse-overlay".into(), ..Package::default() };
-            Keep::open(&scratch.paths, &package, KeyStore::in_memory())
+            Keep::open((&scratch.paths, &World::default()), &package, KeyStore::in_memory())
         };
         assert_eq!(read(open().settings(None)), json!({"look": "Heat"}));
         assert_eq!(read(open().settings(Some("cs2"))), json!({"look": "Ink"}));

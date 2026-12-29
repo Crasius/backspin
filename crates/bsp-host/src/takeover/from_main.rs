@@ -94,7 +94,7 @@ fn lost(scratch: &Scratch, own: &Keep, wanted: &[Value]) -> Vec<Value> {
         }
     }
     let mut kept: Vec<Value> =
-        [BUCKET, FOLDER, CHOSEN, SHARING, KNOWN, LINKS].map(|name| saved(own, name)).into();
+        [BUCKET, FOLDER, CHOSEN, SHARING, KNOWN].map(|name| saved(own, name)).into();
     for (file, bytes) in files(scratch.paths.local_dir()) {
         if file.ends_with("storage.json") {
             kept.push(serde_json::from_slice(&bytes).unwrap());
@@ -104,9 +104,10 @@ fn lost(scratch: &Scratch, own: &Keep, wanted: &[Value]) -> Vec<Value> {
     wanted.iter().filter(|one| !holds(&kept, one)).cloned().collect()
 }
 
-/// Both windows of the hours, with their days and to the minute, and what was measured of the line.
+/// Both windows of the hours, with their days and to the minute, and how fast the line took an upload.
+/// What main measured of the way back was never shown and stays in its file alone.
 fn line_values() -> Vec<Value> {
-    [31, 1320, 390, 96, 60, 540, 41_000_000, 212_000_000].map(Value::from).into()
+    [31, 1320, 390, 96, 60, 540, 41_000_000].map(Value::from).into()
 }
 
 const NONE: [Value; 0] = [];
@@ -145,6 +146,13 @@ fn a_network_share_of_main_goes_on_whole() {
     assert_eq!(lost(&scratch, &own, &[1_797_100_000_000_i64.into()]), NONE, "its last test");
 }
 
+/// Of a link, what the user sees.
+#[derive(serde::Deserialize)]
+struct Told {
+    id: String,
+    is_blocked: bool,
+}
+
 #[test]
 fn an_account_of_main_goes_on_whole_with_its_links() {
     let (scratch, store) = left("from-main-cloud");
@@ -155,13 +163,8 @@ fn an_account_of_main_goes_on_whole_with_its_links() {
     wanted.push("Balanced".into());
     assert_eq!(lost(&scratch, &own, &wanted), NONE);
 
-    let links = saved(&own, LINKS);
-    let said: Vec<_> = links
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|link| (link["id"].as_str().unwrap(), link["is_blocked"].as_bool().unwrap()))
-        .collect();
+    let links: Vec<Told> = decode(&own.saved(LINKS).unwrap().0).unwrap();
+    let said: Vec<_> = links.iter().map(|link| (&*link.id, link.is_blocked)).collect();
     assert_eq!(said, [("id-1", false), ("id-2", true), ("id-3", false), ("id-4", false)]);
     let files = scratch.paths.local_dir().join("addons/backspin-cloud/links.json");
     let files = fs::read_to_string(files).unwrap();

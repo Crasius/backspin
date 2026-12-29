@@ -47,7 +47,11 @@ impl Core {
         // It was installed again.
         self.removed.remove(&id);
         self.parts.shared.pictures.package(&id, &found.folder);
-        let keep = Keep::open(&self.parts.paths, &found.package, (self.parts.secrets)(&id));
+        let keep = Keep::open(
+            (&self.parts.paths, &self.parts.shared.world),
+            &found.package,
+            (self.parts.secrets)(&id),
+        );
         let condition = match &found.problem {
             Some(why) => Condition::Cannot(why.clone()),
             None => Condition::Resting,
@@ -99,7 +103,7 @@ impl Core {
             return;
         };
         if is_on && own.choice.is_on != Some(true) {
-            own.choice.since = Some(crate::runner::now().0);
+            own.choice.since = Some(self.parts.shared.world.wall().0);
         }
         own.choice.is_on = Some(is_on);
         // "Start again" is the same switch.

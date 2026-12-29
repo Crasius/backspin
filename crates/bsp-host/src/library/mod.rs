@@ -527,9 +527,9 @@ pub(crate) fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
     // The recorder writes down when it saved such a clip, which is its end.
     let is_dated_at_its_end = matches!(own.kind, ClipKind::Manual | ClipKind::Auto);
     let created = own.created.as_unix_millis() - if is_dated_at_its_end { length } else { 0 };
-    let facets =
+    let kinds_of_session =
         [(FacetKind::Mode, "mode"), (FacetKind::Map, "map"), (FacetKind::Scenario, "scenario")];
-    let session = facets.into_iter().filter_map(|(kind, name)| {
+    let session = kinds_of_session.into_iter().filter_map(|(kind, name)| {
         Some((name.to_owned(), own.facet(kind, &entry.video_path)?.to_owned()))
     });
     let tracks = own.audio.iter().map(|track| match track.kind {

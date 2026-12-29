@@ -471,6 +471,7 @@ mod tests {
 
     use super::*;
     use crate::scratch::Scratch;
+    use crate::world::World;
 
     fn keep(scratch: &Scratch, id: &str, secrets: &[&str]) -> Keep {
         keep_in(KeyStore::in_memory(), scratch, id, secrets)
@@ -485,7 +486,7 @@ mod tests {
         };
         let setup = Setup { settings: secrets.iter().map(secret).collect(), ..Setup::default() };
         let package = Package { id: id.to_owned(), setup, ..Package::default() };
-        Keep::open(&scratch.paths, &package, store)
+        Keep::open((&scratch.paths, &World::default()), &package, store)
     }
 
     fn wrote(scratch: &Scratch, name: &str, settings: &str) {
@@ -562,6 +563,28 @@ mod tests {
         let own =
             NetworkLimits { rate_limit: Some(Bitrate::from_mbps(30)), ..NetworkLimits::default() };
         assert_eq!(line(&own), Line::default());
+    }
+
+    /// A file from before the network limits reads as it did, with the limits at their defaults.
+    #[test]
+    fn a_file_without_the_limits_reads_as_before() {
+        let scratch = Scratch::new("takeover-no-limits");
+        let own = keep(&scratch, "backspin-cloud", &[]);
+        wrote(
+            &scratch,
+            "backspin-cloud",
+            r#"{ "upload_after": { "count": 3, "unit": "days" },
+                "kinds": { "auto_clips": true, "manual_clips": false, "recordings": true },
+                "after_upload": "remove", "link_quality": "balanced",
+                "account": "account-0123" }"#,
+        );
+        assert_eq!(take_over("backspin-cloud", &scratch.paths, &own).unwrap(), Some(true));
+        let (rules, line) = chosen(&own);
+        let after = Age { count: 3, unit: AgeUnit::Days };
+        assert_eq!(rules.after, after);
+        assert!(rules.recordings && !rules.own_clips && rules.frees_space);
+        assert_eq!(line, Line::default());
+        assert_eq!(saved(&own, SHARING), json!({ "quality": "Balanced" }));
     }
 
     #[test]

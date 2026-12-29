@@ -41,7 +41,7 @@ use bsp_model::time::{Clock, QpcClock};
 use bsp_storage::copies::hands::{FilmStrip, film_strip};
 use bsp_storage::export::{Exporter, Program};
 use bsp_storage::pacing::Pacing;
-use bsp_storage::storage::{Asked, DrawsLayers, Ground, Signs, Storage};
+use bsp_storage::storage::{Asked, AsksConnection, DrawsLayers, Ground, Signs, Storage};
 use bsp_store::packages::name_in_sidecars;
 
 use super::asks::{Ask, Asker};
@@ -77,6 +77,7 @@ pub struct Storages {
     /// Makes the files of public links (`bsp_storage::storage`), and their preview strips.
     pub exporter: Arc<dyn Exporter>,
     pub film_strip: FilmStrip,
+    pub connection: AsksConnection,
 }
 
 impl Storages {
@@ -89,6 +90,7 @@ impl Storages {
             named: String::new(),
             exporter: Arc::new(Program(recorder)),
             film_strip,
+            connection: bsp_cloud::connection,
         })
     }
 }
@@ -388,6 +390,7 @@ impl Core {
                 signs: Arc::new(signer),
                 exporter: storages.exporter,
                 film_strip: storages.film_strip,
+                connection: storages.connection,
                 layers: draws,
                 tell: Arc::new(move |state| {
                     let (addon, is_up) = (addon.clone(), state.is_some());

@@ -18,7 +18,7 @@ use bsp_i18n::t;
 use super::asks::Asker;
 use super::interfaces::Caller;
 use super::times::Due;
-use super::{Core, Event, Then, clock};
+use super::{Core, Event, Then};
 use crate::keep::By;
 use crate::library::fault;
 use crate::net::{http, offer, sign_in};
@@ -153,7 +153,7 @@ impl Core {
         match op {
             Op::Sleep(span) => {
                 let after = Duration::from_millis(u64::try_from(span.millis()).unwrap_or(0));
-                match self.times.add(clock(), after, Then::Wake(key.clone())) {
+                match self.times.add(self.now(), after, Then::Wake(key.clone())) {
                     Some(due) => self.doing(&key, Doing::Sleep(due)),
                     None => {
                         self.answer(&key, Err(fault(FaultKind::Failed, "Nobody waits so long")));

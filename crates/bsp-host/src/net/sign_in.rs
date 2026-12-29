@@ -40,7 +40,7 @@ use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -62,12 +62,13 @@ use oauth2::{
     TokenResponse as _, TokenUrl,
 };
 use serde::{Deserialize, Serialize};
-use ureq::http::Response;
+use ureq::http::{Response, Uri};
 
-use crate::core::{Event, clock};
+use crate::core::Event;
 use crate::library::fault;
 use crate::net::http::Own;
 use crate::work::Work;
+use crate::world::World;
 
 /// The longest one request for tokens takes (our own).
 const TRY: Duration = Duration::from_secs(10);
@@ -81,7 +82,7 @@ const READ: Duration = Duration::from_secs(1);
 const HEAD: usize = 8 * 1024;
 const CALLBACK: &str = "/callback";
 /// How long a sign-in waits for the browser (our own: time to sign up and find the mail).
-const TRIP: Duration = Duration::from_secs(1800);
+const TRIP: Duration = Duration::from_mins(30);
 /// The longest the browser waits for where the add-on leads it (our own).
 const LEADS: Duration = Duration::from_secs(8);
 
@@ -112,6 +113,7 @@ struct Held {
 pub(crate) struct SignIns {
     folder: PathBuf,
     secrets: KeyStore,
+    world: World,
     line: Line,
     held: Mutex<HashMap<String, Held>>,
     /// The attempts that wait for the browser.
@@ -120,11 +122,20 @@ pub(crate) struct SignIns {
     led: Mutex<HashMap<String, Sender<Option<String>>>>,
 }
 
-/// An attempt that waits for the browser: the page it opened, and who counts the time, from anew
-/// with each message and no more once this is gone.
+/// An attempt that waits for the browser: the page it opened, and who counts the time.
 struct Trip {
     page: String,
-    opened: Sender<()>,
+    tells: Sender<Told>,
+}
+
+/// What the one hears who counts the time of a [`Trip`].
+enum Told {
+    /// The page was opened once more: the time begins anew.
+    Opened,
+    /// The browser came back.
+    Home,
+    /// A test moved the clock.
+    Stepped,
 }
 
 /// Whether the add-on may reach this address now.
@@ -140,11 +151,12 @@ pub(crate) enum Token {
 }
 
 impl SignIns {
-    pub(crate) fn new(data: &std::path::Path, secrets: KeyStore) -> Self {
+    pub(crate) fn new(data: &std::path::Path, secrets: KeyStore, world: World) -> Self {
         let line = Line::new(false, Timeouts::PRODUCT);
         Self {
             folder: data.join("sign-in"),
             secrets,
+            world,
             line,
             held: Mutex::default(),
             trips: Mutex::default(),
@@ -160,7 +172,7 @@ impl SignIns {
     pub(crate) fn open_again(&self, name: &str) -> Option<String> {
         let trips = self.trips.lock().unwrap_or_else(PoisonError::into_inner);
         let trip = trips.get(name)?;
-        trip.opened.send(()).ok()?;
+        trip.tells.send(Told::Opened).ok()?;
         Some(trip.page.clone())
     }
 
@@ -174,27 +186,26 @@ impl SignIns {
     /// Counts the time of an attempt with this page and ends its wait on `port` when it is over;
     /// the flag says then that it was.
     fn set_out(&self, name: &str, page: &str, port: u16) -> io::Result<Arc<AtomicBool>> {
-        let (opened, hears) = channel();
+        let (tells, hears) = channel();
         let is_late = Arc::new(AtomicBool::new(false));
-        let late = Arc::clone(&is_late);
+        let (late, world) = (Arc::clone(&is_late), self.world.clone());
+        let stepped = tells.clone();
+        self.world.on_step(move || stepped.send(Told::Stepped).is_ok());
         thread::Builder::new().name("sign-in-trip".into()).spawn(move || {
-            loop {
-                match hears.recv_timeout(TRIP) {
-                    Ok(()) => {}
-                    Err(RecvTimeoutError::Disconnected) => return,
-                    Err(RecvTimeoutError::Timeout) => break,
-                }
+            if is_over(&world, &hears) {
+                late.store(true, Ordering::Release);
+                wake(port);
             }
-            late.store(true, Ordering::Release);
-            wake(port);
         })?;
-        let trip = Trip { page: page.to_owned(), opened };
+        let trip = Trip { page: page.to_owned(), tells };
         self.trips.lock().unwrap_or_else(PoisonError::into_inner).insert(name.to_owned(), trip);
         Ok(is_late)
     }
 
     fn came_home(&self, name: &str) {
-        self.trips.lock().unwrap_or_else(PoisonError::into_inner).remove(name);
+        let trip = self.trips.lock().unwrap_or_else(PoisonError::into_inner).remove(name);
+        // Its time may be over.
+        let _over = trip.map(|trip| trip.tells.send(Told::Home));
     }
 
     /// Answers the browser once the add-on says where it leads (module doc).
@@ -235,7 +246,7 @@ impl SignIns {
         }
         let Some(own) = all.get_mut(name) else { return Ok(Token::None) };
         if let Some((access, until)) = &own.access
-            && clock() < *until
+            && self.world.now() < *until
         {
             return Ok(Token::Is(copy(access)));
         }
@@ -304,7 +315,7 @@ impl SignIns {
         let lasts = tokens.expires_in().unwrap_or(LASTS).saturating_sub(EARLY);
         let access = Secret::new(tokens.access_token().secret().clone());
         let lasts = i64::try_from(lasts.as_millis()).unwrap_or(i64::MAX);
-        own.access = Some((copy(&access), clock() + TimeSpan::from_millis(lasts)));
+        own.access = Some((copy(&access), self.world.now() + TimeSpan::from_millis(lasts)));
         Ok(access)
     }
 
@@ -396,7 +407,7 @@ impl SignIns {
             let answered = self
                 .line
                 .agent()
-                .post(&service.ends)
+                .post(self.at(&service.ends))
                 .config()
                 .timeout_global(Some(TRY))
                 .build()
@@ -411,14 +422,40 @@ impl SignIns {
         self.forget(name);
     }
 
+    /// Where a request to `address` is sent.
+    fn at(&self, address: &str) -> String {
+        let address: Result<Uri, _> = address.parse();
+        address.map(|own| self.world.dialled(&own).to_string()).unwrap_or_default()
+    }
+
     /// Sends one request of `oauth2`.
-    fn send(&self, request: HttpRequest) -> Result<HttpResponse, io::Error> {
+    fn send(&self, mut request: HttpRequest) -> Result<HttpResponse, io::Error> {
         let agent = self.line.agent();
+        let address = self.world.dialled(request.uri());
+        *request.uri_mut() = address;
         let request = agent.configure_request(request).timeout_global(Some(TRY)).build();
         let answer = agent.run(request).map_err(io::Error::other)?;
         let (head, mut body) = answer.into_parts();
         let bytes = body.read_to_vec().map_err(io::Error::other)?;
         Ok(Response::from_parts(head, bytes))
+    }
+}
+
+/// Whether an attempt waited [`TRIP`] since its page was opened last.
+fn is_over(world: &World, hears: &Receiver<Told>) -> bool {
+    let trip = TimeSpan::from_secs(i64::try_from(TRIP.as_secs()).unwrap_or(i64::MAX));
+    let mut until = world.now() + trip;
+    loop {
+        let left = until.since(world.now());
+        if left <= TimeSpan::ZERO {
+            return true;
+        }
+        let left = Duration::from_millis(u64::try_from(left.as_millis()).unwrap_or(0) + 1);
+        match world.wait(hears, left) {
+            Ok(Told::Opened) => until = world.now() + trip,
+            Ok(Told::Stepped) | Err(RecvTimeoutError::Timeout) => {}
+            Ok(Told::Home) | Err(RecvTimeoutError::Disconnected) => return false,
+        }
     }
 }
 
@@ -634,7 +671,8 @@ mod tests {
     #[test]
     fn a_sign_in_dials_only_where_an_add_on_may() {
         let scratch = crate::scratch::Scratch::new("sign-in-shut");
-        let sign_ins = SignIns::new(scratch.paths.local_dir(), KeyStore::in_memory());
+        let sign_ins =
+            SignIns::new(scratch.paths.local_dir(), KeyStore::in_memory(), World::default());
         let request = Request::post("http://0.0.0.0:9/token").body(Vec::new()).unwrap();
         let error = sign_ins.send(request).unwrap_err().to_string();
         assert!(error.contains("no address an add-on may reach"), "{error}");

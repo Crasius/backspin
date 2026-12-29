@@ -69,6 +69,7 @@ fn storages(name: &str) -> (Seams, String) {
         named: named.clone(),
         exporter: Arc::new(Program(PathBuf::from("no recorder here"))),
         film_strip: |_file, _size| None,
+        connection: bsp_cloud::connection,
     };
     let pipe = storage_pipe_name(&format!("share{named}")).unwrap();
     (Seams { storages: Some(storages), ..Seams::default() }, pipe)

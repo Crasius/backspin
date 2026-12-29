@@ -7,9 +7,7 @@
 //! - **Place.** A part's centre and a height as fractions of the picture in [`PLACE_UNIT`]ths
 //!   ([`Place`]), so it holds at every window size and in an export. The pad is square and the
 //!   height is its side. The keyboard's height is one key unit, so another set of keys keeps
-//!   the caps' size; its width and height are the box around the caps it shows. The popover's Size slider sets the same
-//!   number as a percent of the default ([`MousePart::size_percent`], [`KeysPart::size_percent`]:
-//!   a 238 px pad and a 44 px cap on a 1080p picture), from 50 to 250 %.
+//!   the caps' size; its width and height are the box around the caps it shows.
 //! - **Style.** A preset's name or the user's own values ([`MouseStyle`], [`KeysStyle`]): a clip
 //!   on a preset follows that preset when a later version tunes it.
 //! - **Keys.** The keyboard part names a preset of shown keys ([`CapPreset`]) or holds the caps
@@ -69,21 +67,6 @@ impl Place {
             height: self.height.clamp(heights.0, heights.1),
         }
     }
-
-    /// The height as a whole percent of `default`.
-    fn percent_of(self, default: u16) -> u16 {
-        let percent = (u32::from(self.height) * 100 + u32::from(default) / 2) / u32::from(default);
-        u16::try_from(percent).unwrap_or(u16::MAX)
-    }
-}
-
-/// The sizes the Size slider offers, in percent of a part's default size.
-pub const SIZE_PERCENT: (u16, u16) = (50, 250);
-
-/// The height that is `percent` of `default`, within [`SIZE_PERCENT`].
-fn height_at(default: u16, percent: u16) -> u16 {
-    let percent = u32::from(percent.clamp(SIZE_PERCENT.0, SIZE_PERCENT.1));
-    u16::try_from((u32::from(default) * percent + 50) / 100).unwrap_or(u16::MAX)
 }
 
 /// The mouse pad's style (module doc, Style).
@@ -148,16 +131,6 @@ impl MousePart {
     pub const DEFAULT_HEIGHT: u16 = 2204;
     /// The pad's sides, 50 to 250 % of the default.
     pub const HEIGHTS: (u16, u16) = (1102, 5510);
-
-    /// The pad's size in percent of the default.
-    pub fn size_percent(&self) -> u16 {
-        self.place.percent_of(Self::DEFAULT_HEIGHT)
-    }
-
-    /// Makes the pad `percent` of the default size.
-    pub fn set_size_percent(&mut self, percent: u16) {
-        self.place.height = height_at(Self::DEFAULT_HEIGHT, percent);
-    }
 }
 
 impl Default for MousePart {
@@ -208,16 +181,6 @@ impl KeysPart {
     /// The user's own cell of `key`, when it has one.
     pub fn place_of(&self, key: CapKey) -> Option<CapCell> {
         self.places.iter().find(|place| place.key == key).map(|place| place.cell)
-    }
-
-    /// The caps' size in percent of the default.
-    pub fn size_percent(&self) -> u16 {
-        self.place.percent_of(Self::DEFAULT_HEIGHT)
-    }
-
-    /// Makes the caps `percent` of the default size.
-    pub fn set_size_percent(&mut self, percent: u16) {
-        self.place.height = height_at(Self::DEFAULT_HEIGHT, percent);
     }
 
     /// The part with its place and its caps in their bounds: each key once, labels cut to

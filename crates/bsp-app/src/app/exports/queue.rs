@@ -72,7 +72,6 @@ pub struct Order {
 pub struct Make {
     pub video: VideoAsk,
     pub sound: SoundAsk,
-    pub overlay: Option<InputOverlay>,
     /// Whether what add-ons draw over the clip is burnt in too.
     pub has_layers: bool,
 }

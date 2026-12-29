@@ -48,7 +48,7 @@ use std::sync::mpsc::Sender;
 use bsp_i18n::{Kept, text};
 use bsp_media::MediaError;
 use bsp_model::clip::layers::Own;
-use bsp_model::clip::{InputOverlay, Label, Sidecar};
+use bsp_model::clip::{Label, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_store::library::picture::{self, Moment, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry, DeleteOutcome, Trigger};
@@ -89,10 +89,6 @@ pub trait ClipFiles: Send + Sync {
     /// picture (module doc, The cut); the user's sentence when it fails, the clip then as it was
     /// (UW-03).
     fn cut(&self, entry: &ClipEntry, plan: &CutPlan) -> Result<ClipEntry, Kept>;
-    /// "Remove input data": deletes the companion file of `entry` for good, on the clip's copies
-    /// too, and takes the clip's own overlay out of its sidecar; the clip's video stays
-    /// (`bsp_store::library::input::remove_input`).
-    fn remove_input(&self, entry: &ClipEntry) -> io::Result<ClipEntry>;
     /// "Save with overlay": writes the clip of `plan` from `source` beside it, the overlay burnt
     /// into its picture, with its sidecar and picture (module doc). It returns when the export has
     /// ended; `watch` hears how far it is and carries the user's Cancel.
@@ -149,10 +145,6 @@ impl ClipFiles for DiskFiles {
         run_cut(entry, plan)
     }
 
-    fn remove_input(&self, entry: &ClipEntry) -> io::Result<ClipEntry> {
-        library::input::remove_input(entry)
-    }
-
     fn export_overlay(
         &self,
         plan: OverlayExportPlan,
@@ -160,11 +152,7 @@ impl ClipFiles for DiskFiles {
         watch: &ExportWatch,
     ) -> Result<ClipEntry, ExportFailure> {
         let destination = plan.output_path(Path::exists).ok_or(ExportFailure::NoName)?;
-        let job = OverlayExport {
-            source: source.to_path_buf(),
-            destination: destination.clone(),
-            overlay: plan.overlay,
-        };
+        let job = OverlayExport { source: source.to_path_buf(), destination: destination.clone() };
         let exported = (self.export)(&job, watch);
         watch.ended();
         let mut sidecar = plan.sidecar;
@@ -206,7 +194,7 @@ pub enum Done {
         source: ClipId,
         result: Result<Box<ClipEntry>, ExportFailure>,
     },
-    /// The open clip's input track: opened, or a span of it read (`crate::input`).
+    /// The open clip's input track was read (`crate::input`).
     Input {
         id: ClipId,
         arrived: input::Arrived,
@@ -224,12 +212,8 @@ pub enum Op {
     Label(Label),
     /// Deleted for good, after the label, if any.
     Delete(Option<Label>),
-    /// The clip's own input overlay; `None` takes it away, and the clip follows its game's again.
-    Overlay(Option<Box<InputOverlay>>),
     /// The clip's own switches of the layers over it, or that it follows its game's again.
     Layers(Own),
-    /// "Remove input data": the clip's companion file goes, and its own overlay with it.
-    RemoveInput,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,9 +223,7 @@ pub enum OpKind {
     Cut,
     Label,
     Delete,
-    Overlay,
     Layers,
-    RemoveInput,
 }
 
 impl Op {
@@ -252,9 +234,7 @@ impl Op {
             Self::Cut(_) => OpKind::Cut,
             Self::Label(_) => OpKind::Label,
             Self::Delete(_) => OpKind::Delete,
-            Self::Overlay(_) => OpKind::Overlay,
             Self::Layers(_) => OpKind::Layers,
-            Self::RemoveInput => OpKind::RemoveInput,
         }
     }
 }
@@ -346,17 +326,11 @@ fn write(entry: &ClipEntry, op: Op, files: &dyn ClipFiles) -> Result<Written, Ke
         // The cut words its own failures: they come from the trim, the check or the swap.
         Op::Cut(plan) => return files.cut(entry, &plan).map(written),
         Op::Label(label) => labelled(entry, Some(label)).map(written),
-        Op::Overlay(overlay) => files
-            .update_sidecar(entry, &mut |sidecar| {
-                sidecar.overlay = overlay.as_deref().cloned();
-            })
-            .map(written),
         Op::Layers(layers) => files
             .update_sidecar(entry, &mut |sidecar| {
                 sidecar.layers.clone_from(&layers);
             })
             .map(written),
-        Op::RemoveInput => files.remove_input(entry).map(written),
         Op::Delete(label) => labelled(entry, label)
             .and_then(|entry| files.delete(std::slice::from_ref(&entry), Trigger::Owner))
             .map(Written::Deleted),

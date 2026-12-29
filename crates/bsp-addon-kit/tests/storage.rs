@@ -23,7 +23,7 @@ use bsp_cloud::wait::StopSignal;
 use bsp_ipc::{ExportFailure, VideoAsk};
 use bsp_media::test_support::{write_clip, write_full_chroma_clip};
 use bsp_model::clip::{AudioTrackKind, InputOverlay, VideoCodec};
-use bsp_model::settings::{Limit, OverlaySettings, Picture, Settings};
+use bsp_model::settings::{LayerSettings, Limit, OverlaySettings, Picture, Settings};
 use bsp_model::stats::RecorderState;
 use bsp_store::library::input::input_path;
 use bsp_store::{AppPaths, settings_file};
@@ -223,7 +223,8 @@ fn net_a_picture_no_browser_shows_is_encoded_again() {
     let overlay = OverlaySettings { defaults: on.clone(), ..OverlaySettings::default() };
     let folder = |name: &str| rig.dir.join(name);
     let paths = AppPaths::new(folder("config"), folder("local"), folder("clips"));
-    settings_file::save(&paths, &Settings { overlay, ..Settings::default() }).unwrap();
+    let layers = LayerSettings::from(&overlay);
+    settings_file::save(&paths, &Settings { overlay, layers, ..Settings::default() }).unwrap();
     fs::write(input_path(&rig.video), b"input").unwrap();
     assert_eq!(encoded(&rig), Some(on));
 }

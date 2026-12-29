@@ -48,9 +48,9 @@ The layer table. A crate depends only on the crates its row allows (normal, opti
 | 9 | `bsp-setup` | The setup (`backspin-setup`, shipped as `Backspin Setup.exe`): installs, changes and removes the base and the add-ons from the payload appended to its own file; its own window, links no program it installs | model, addon, store, ui-theme, ui-widgets |
 | 8 | `ui-player` | Decode thread, YUV renderer, audio clock | model, media, decode, ui-theme, ui-base |
 | 9 | `ui-library` | Library grid, game groups, filters, thumbnails | model, store, ipc, media, decode, ui-theme, ui-base, ui-widgets, ui-player |
-| 8 | `ui-overlay` | The input overlay's editing, shared by the clip editor and the settings: the parts on a picture, their moving and sizing, Edit layout, the panel's rows, the demo track | model, input, ui-theme, ui-widgets |
-| 9 | `ui-editor` | Trim timeline, export, the input overlay's lane, section and popover | model, store, input, media, ui-theme, ui-base, ui-widgets, ui-player, ui-overlay |
-| 9 | `ui-settings` | Settings, game profiles, onboarding | model, store, ipc, integration, games, input, ui-theme, ui-base, ui-widgets, ui-overlay |
+| 8 | `ui-overlay` | How the user moves and sizes a layer of an add-on on the player's picture | model, ui-theme, ui-widgets |
+| 9 | `ui-editor` | Trim timeline, export, the lane of the recorded input, the layers of add-ons over the picture | model, store, input, media, ui-theme, ui-base, ui-widgets, ui-player, ui-overlay |
+| 9 | `ui-settings` | Settings, game profiles, onboarding | model, store, ipc, integration, games, input, ui-theme, ui-base, ui-widgets |
 | 10 | `bsp-app` | The `backspin` binary, shipped as `Backspin.exe`: `main`, app shell, the add-on host, the walkthrough tests | model, games, policy, store, ipc, media, decode, addon, every `ui-*` crate |
 | tool | `tools/repo-lint` | The repository rules clippy cannot check (Analyzer, below) | none |
 | tool | `tools/detect-eval` | Detector evaluation on recorded clips and profile maintenance (rule `detect`, DT-06, DT-08); never shipped | model, detect, games |

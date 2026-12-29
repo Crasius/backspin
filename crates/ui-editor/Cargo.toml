@@ -19,7 +19,7 @@ base64.workspace = true
 bsp-model.workspace = true
 bsp-store.workspace = true
 bsp-media.workspace = true
-# The clip's input track: its file, the trail model and its mesh.
+# The clip's input track: its file.
 bsp-input.workspace = true
 ui-theme.workspace = true
 # What add-ons add to the player, and their views.
@@ -28,7 +28,7 @@ ui-view.workspace = true
 ui-base.workspace = true
 ui-widgets.workspace = true
 ui-player.workspace = true
-# The overlay's parts, their editing and the popover's rows, shared with the settings.
+# How the user moves and sizes a layer over the picture.
 ui-overlay.workspace = true
 egui.workspace = true
 # TrackLevel's file form in the app's UI state.
@@ -47,7 +47,7 @@ bsp-media = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 # The player decodes on bsp-decode's pattern backend in the walkthroughs.
 ui-player = { workspace = true, features = ["test-support"] }
-# The synthetic input tracks of the overlay walkthroughs.
+# The synthetic input tracks of the walkthroughs.
 bsp-input = { workspace = true, features = ["test-support"] }
 # The shots tell the stage their event words.
 ui-editor = { workspace = true, features = ["test-support"] }

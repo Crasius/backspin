@@ -49,7 +49,7 @@ use ui_base::platform::{self, PlacedWindow, WindowPlacement, title_bar};
 use ui_base::runtime::Background;
 use ui_editor::EditorAction;
 use ui_library::{Library, Sources, View};
-use ui_settings::{Frames, Level, LibraryClip, SettingsPage, Setup};
+use ui_settings::{Level, LibraryClip, SettingsPage, Setup};
 use ui_theme::theme::{self, tokens};
 use ui_theme::toasts::Toasts;
 use ui_theme::zoom::{self, Zoom};
@@ -225,8 +225,6 @@ impl App {
             free_space: parts.free_space,
             buffer_drive: parts.buffer_drive,
             playback: ui_player::hardware::full_chroma,
-            frames: backdrop_frames(&sources.pictures),
-            backdrops: ui_state.value.overlay_backdrops.clone(),
         };
         Self {
             preview: PlayerPreview::new(ctx, Arc::clone(&clock), &paths),
@@ -370,15 +368,13 @@ impl App {
     }
 
     /// A new clips folder gets a library of its own; the editor follows the opt-in to verdict
-    /// labels, the input overlay's defaults and the keys each game records.
+    /// labels, the layers' switches and the export presets.
     fn follow_settings(&mut self) {
         // The next clip and still decode on the settings' GPU.
         bsp_decode::select(self.settings.settings().general.gpu.as_ref());
         self.stage.set_labels(self.settings.settings().auto_clips.verdict_labels);
-        self.stage.set_overlay_defaults(&self.settings.settings().overlay);
         self.stage.set_layer_defaults(&self.settings.settings().layers);
         self.stage.set_presets(&self.settings.settings().export.presets);
-        self.stage.set_recorded_keys(self.settings.settings());
         let storage = &self.settings.settings().storage;
         let paths = self.paths.clone().with_storage(storage);
         if paths.clips_dir() != self.sources.paths.clips_dir() {
@@ -415,17 +411,12 @@ impl App {
             let clips = self.library.entries().iter().map(|entry| {
                 let sidecar = &entry.sidecar;
                 LibraryClip {
-                    id: entry.id,
                     game: sidecar.game.clone(),
-                    game_name: sidecar.game_name.clone(),
-                    title: ui_library::logic::words::title(sidecar),
                     created: sidecar.created,
-                    duration: sidecar.duration,
                     video: entry.video_path.clone(),
-                    is_here: self.library.is_here(entry.id),
                 }
             });
-            self.settings.set_clips(clips.collect());
+            self.settings.set_clips(&clips.collect::<Vec<_>>());
         }
     }
 
@@ -759,9 +750,6 @@ impl eframe::App for App {
         self.ui_state.keep_levels(self.stage.editor().levels());
         self.ui_state.playback = self.stage.editor().playback();
         self.ui_state.keep_player(self.stage.editor());
-        if self.ui_state.overlay_backdrops != *self.settings.backdrops() {
-            self.ui_state.overlay_backdrops.clone_from(self.settings.backdrops());
-        }
         let built = self.clock.now().since(started);
         self.frame_stats.finish(ui, frame, built, &mut self.ui_state.frame_stats);
         // Also in the pass that closes the window: the exit waits for this write.
@@ -807,19 +795,4 @@ fn addons_host(ctx: &egui::Context, parts: parts::AddonParts, clock: &Arc<dyn Cl
     let ctx = ctx.clone();
     let wake = Arc::new(move || ctx.request_repaint());
     Addons::new(parts.found, parts.dial, wake, Arc::clone(clock))
-}
-
-/// The overlay page's frames (`ui_settings::Frames`): the library's picture source, which decodes
-/// on the GPU's decoder; a clip that does not decode gives no picture, and the page shows its
-/// default.
-fn backdrop_frames(pictures: &ui_library::PictureSource) -> Frames {
-    let pictures = Arc::clone(pictures);
-    Arc::new(move |video, moment, width| {
-        let image = pictures(video, moment, width).ok()?;
-        Some(bsp_store::library::picture::Picture {
-            width: image.width,
-            height: image.height,
-            pixels: image.pixels,
-        })
-    })
 }

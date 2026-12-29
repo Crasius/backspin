@@ -39,7 +39,7 @@ The app is egui, but it must feel like a fluid modern media app, not like a "nat
 ## Settings pages
 - A value that follows a default shows the default's value and no label. Only a value of its own is marked: a dot, one line, Reset. Why: a label on every following row made a game's page a shouting copy of the default page.
 - A state of a tile or a row goes into the line it already has ("Running now, own settings"), never into a new badge.
-- One saving model: a change saves at once. A change that costs the user something that does not come back (the replay buffer of the running game) waits for Apply in the one bar at the page's foot, with Undo, and its row says what it does. The overlay editor page and the clip editor's overlay popover have no Done and no Cancel either: every change, the backdrop's choice included, applies at once and is saved when the pointer comes up; on the page Ctrl+Z takes it back; Escape goes one step back and never discards.
+- One saving model: a change saves at once. A change that costs the user something that does not come back (the replay buffer of the running game) waits for Apply in the one bar at the page's foot, with Undo, and its row says what it does. The look of a layer beside the clip has no Done and no Cancel either: every change applies at once and is saved when the pointer comes up; Escape goes one step back and never discards.
 - A row's inline action carries the row's label in its accessible name ("Reset Frame rate"), so two rows never offer the same name.
 
 ## Acceptance

@@ -134,9 +134,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         &["bsp-model", "bsp-media", "bsp-decode", "ui-theme", "ui-base"],
         &["bsp-testkit"],
     ),
-    // The input overlay's editing, shared by the clip editor and the settings: no window, no
-    // player, no store.
-    ("ui-overlay", &["bsp-model", "bsp-input", "ui-theme", "ui-widgets"], &[]),
+    // How the user moves and sizes a layer on the player's picture: no window, no player, no store.
+    ("ui-overlay", &["bsp-model", "ui-theme", "ui-widgets"], &[]),
     (
         "ui-library",
         &[
@@ -179,7 +178,6 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "ui-theme",
             "ui-base",
             "ui-widgets",
-            "ui-overlay",
         ],
         &["bsp-testkit"],
     ),

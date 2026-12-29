@@ -26,7 +26,7 @@
 //! - **Sharper regions**: the row's count and Edit, and the board Edit opens ([`regions`]); on a
 //!   GPU whose encoder takes no regions, "Off" and the reason, no board.
 //! - **Input**: what the recorder stores of the mouse and the keys, the board of the keys to
-//!   record, and the input overlay's default ([`input`]).
+//!   record ([`input`]).
 //! - **Copies off this PC**: the place that gets copies of the clips, with its state under it
 //!   ([`places`]).
 //! - **Move clips**: the clips of one of these places go to another ([`moving`]).
@@ -36,10 +36,8 @@
 //!   the value stays and the note follows it. The rate row (Bitrate, Quality level) keeps its
 //!   size per hour alone: it shares its setting with the Quality row above, which says the note.
 
-pub(crate) mod backdrop;
 pub(crate) mod input;
 pub(crate) mod moving;
-pub(crate) mod overlay;
 pub(crate) mod places;
 pub(crate) mod regions;
 mod video;
@@ -201,14 +199,7 @@ pub(crate) fn control(
         | RowId::Cursor
         | RowId::Gpu => buffer_and_capture(ui, page, id, labels),
         RowId::SharpRegions => regions::row(ui, page, label),
-        RowId::Input
-        | RowId::InputKeys
-        | RowId::InputDepth
-        | RowId::OverlayOwn
-        | RowId::OverlayOn
-        | RowId::OverlayMouse
-        | RowId::OverlayKeys => input::row(ui, page, id, labels),
-        RowId::OverlayEdit => overlay::row(ui, page),
+        RowId::Input | RowId::InputKeys | RowId::InputDepth => input::row(ui, page, id, labels),
         RowId::GameSound
         | RowId::OtherApps
         | RowId::Microphone

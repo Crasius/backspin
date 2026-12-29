@@ -1,10 +1,9 @@
 //! Walkthroughs of the input rows: "Record input", "Keys to record" with its board and "Record
 //! press depth" write the settings file, for all games and as a game's own values; the press depth
-//! row says what the recorder found of the keyboards; the input overlay's rows set the default
-//! for all games and a game's own look. The shots are saved with `BSP_SHOTS` set.
+//! row says what the recorder found of the keyboards. The shots are saved with `BSP_SHOTS` set.
 
 use bsp_ipc::{Command, Notice};
-use bsp_model::clip::overlay::{KeyPos, KeySet, KeysPreset, KeysStyle, MousePreset, MouseStyle};
+use bsp_model::clip::overlay::{KeyPos, KeySet};
 use bsp_model::control::{AnalogKeyboard, AnalogState};
 use bsp_model::settings::{GameField, Settings};
 use egui::accesskit::Role;
@@ -24,7 +23,6 @@ const AREA: Vec2 = vec2(1228.0, 916.0);
 const INPUT: &str = "Record input";
 const KEYS: &str = "Keys to record";
 const DEPTH: &str = "Record press depth";
-const OWN_LOOK: &str = "Own look for this game";
 
 /// Clicks the button `name` of the open board and lets the page save.
 fn board_button(harness: &mut Harness<'_, State>, name: &str) {
@@ -206,68 +204,4 @@ fn the_press_depth_row_says_what_the_recorder_told_of_the_keyboards() {
     harness.run_settled();
     assert_eq!(asked(&harness), 2);
     assert_eq!(second(&harness, DEPTH).as_deref(), Some("For keyboards with analog keys."));
-}
-
-#[test]
-fn the_overlay_rows_set_the_default_for_all_games_and_a_games_own_look() {
-    let scratch = Scratch::new("input-overlay");
-    let mut harness = harness(&scratch, with_cs2(), AREA);
-    harness.run_settled();
-    assert!(harness.query_by_label(OWN_LOOK).is_none(), "a game's row only");
-    let look_shown = |harness: &Harness<'_, State>, name: &str| {
-        harness.get_by_role_and_label(Role::ComboBox, name).accesskit_node().value()
-    };
-    assert_eq!(look_shown(&harness, "Mouse").as_deref(), Some("Plate"));
-    assert_eq!(look_shown(&harness, "Keys").as_deref(), Some("Fill"));
-
-    // The default for all games.
-    set(&mut harness, Role::Switch, "Show on clips");
-    choose(&mut harness, "Mouse", "Ink");
-    choose(&mut harness, "Keys", "Rail");
-    set(&mut harness, Role::Switch, "Keys");
-    settle(&mut harness);
-    let default = saved(&scratch).overlay.defaults;
-    assert!(default.on && default.mouse.on && !default.keys.on);
-    assert_eq!(default.mouse.style, MouseStyle::Preset(MousePreset::Ink));
-    assert_eq!(default.keys.style, KeysStyle::Preset(KeysPreset::Rail));
-    assert!(saved(&scratch).overlay.games.is_empty(), "no game has a look of its own");
-    shot(&mut harness, "settings-input-overlay");
-
-    // A game's page shows the default until the game has a look of its own.
-    open_tab(&mut harness, "Counter-Strike 2", "Recording");
-    assert_eq!(look_shown(&harness, "Mouse").as_deref(), Some("Ink"));
-    set(&mut harness, Role::Switch, OWN_LOOK);
-    settle(&mut harness);
-    let file = saved(&scratch);
-    assert!(file.overlay.game_has_own(&cs2()));
-    assert_eq!(file.overlay.for_game(&cs2()), &default, "it starts as the default");
-    choose(&mut harness, "Mouse", "Heat");
-    settle(&mut harness);
-    let file = saved(&scratch);
-    assert_eq!(file.overlay.for_game(&cs2()).mouse.style, MouseStyle::Preset(MousePreset::Heat));
-    assert_eq!(file.overlay.defaults, default, "the default stays");
-
-    // The switch off: the game follows the default again.
-    set(&mut harness, Role::Switch, OWN_LOOK);
-    settle(&mut harness);
-    assert!(!saved(&scratch).overlay.game_has_own(&cs2()));
-    assert_eq!(look_shown(&harness, "Mouse").as_deref(), Some("Ink"));
-
-    // A change on a game that follows makes the look its own.
-    choose(&mut harness, "Keys", "Edge");
-    settle(&mut harness);
-    let file = saved(&scratch);
-    assert!(file.overlay.game_has_own(&cs2()));
-    assert_eq!(file.overlay.for_game(&cs2()).keys.style, KeysStyle::Preset(KeysPreset::Edge));
-    assert_eq!(file.overlay.defaults, default);
-
-    // The editor's "Applies to" writes the same overlays; a look of single values is "Custom".
-    let mut overlay = file.overlay;
-    overlay.defaults.keys.style = KeysStyle::Custom(KeysPreset::Fill.look());
-    harness.state_mut().page_mut().set_overlay(overlay.clone(), 0.0);
-    settle(&mut harness);
-    assert_eq!(saved(&scratch).overlay, overlay);
-    show_page(&mut harness, Page::Recording);
-    assert_eq!(look_shown(&harness, "Keys").as_deref(), Some("Custom"));
-    assert_eq!(look_shown(&harness, "Mouse").as_deref(), Some("Ink"));
 }

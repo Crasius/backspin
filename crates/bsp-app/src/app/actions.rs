@@ -56,8 +56,8 @@ pub fn navigate(app: &mut App, ctx: &egui::Context, choice: Move) {
         app.stage.back(ctx);
         return;
     }
-    // A game's page and the overlay editor stand in a settings page's place: Back leaves them
-    // first, as their ways back do (`ui_settings::SettingsPage::back`).
+    // A game's page stands in a settings page's place: Back leaves it first, as its way back does
+    // (`ui_settings::SettingsPage::back`).
     if choice == Move::Back
         && let Page::Settings(section) = app.history.current()
         && app.settings.back(section, &app.settings_query)
@@ -397,8 +397,6 @@ pub fn run_editor_actions(
                 app.host.clips_changed(&[entry.id]);
                 app.library.put(entry);
             }
-            // "Applies to" a game or all games: the settings hold those overlays.
-            EditorAction::OverlayDefaults(overlay) => app.settings.set_overlay(*overlay, now),
             EditorAction::LayerDefaults(layers) => app.settings.set_layers(*layers, now),
             EditorAction::Deleted(id) => {
                 app.host.clips_changed(&[id]);
@@ -419,7 +417,9 @@ pub fn run_editor_actions(
             EditorAction::StopCopyTrim(clip) => trim::stop(app, ctx, clip),
             EditorAction::CopyTrimAgain(clip) => trim::again(app, clip),
             EditorAction::TryUploadAgain(id) => try_upload_again(app, ctx, id),
-            EditorAction::OpenPage(addon, page) => super::host::open_page(app, ctx, (&addon, &page)),
+            EditorAction::OpenPage(addon, page) => {
+                super::host::open_page(app, ctx, (&addon, &page))
+            }
             EditorAction::Export { clip, range, preset, gains } => {
                 exports::entries::from_editor(app, clip, (range, gains), &preset);
             }

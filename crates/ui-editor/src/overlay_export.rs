@@ -1,8 +1,8 @@
 //! "Export with overlay" as the editor sees it: the third save, the only one that re-encodes. The
-//! whole clip is written again with the overlay's parts burnt into its picture.
+//! whole clip is written again with the layers over it burnt into its picture.
 //!
 //! - **The plan** (`crate::logic::export::OverlayExportPlan`) is decided before anything runs: the new
-//!   clip's sidecar and name, and the overlay as the clip shows it now.
+//!   clip's sidecar and name.
 //! - **The work is the app's** ([`Exporter`]): the editor links no decoder loop and no encoder.
 //!   The app starts the recorder's binary as a worker and follows it; here it is a function that
 //!   takes the job ([`OverlayExport`]) and the watch and returns when the export has ended.
@@ -16,7 +16,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_i18n::t;
-use bsp_model::clip::InputOverlay;
 use bsp_model::time::TimeSpan;
 
 /// One export, as the app's exporter is asked for it.
@@ -26,7 +25,6 @@ pub struct OverlayExport {
     pub source: PathBuf,
     /// The new file: a free name in the clip's folder.
     pub destination: PathBuf,
-    pub overlay: InputOverlay,
 }
 
 /// What a finished export reports.

@@ -183,7 +183,9 @@ impl<G: MatchGame> Matches<G> {
             text(player.kda.to_string()).number().width(64.0),
             small(&player.line).muted().number().width(56.0),
             (most_items > 0).then(|| {
-                let room = f32::from(u8::try_from(most_items).unwrap_or(u8::MAX)) * (ITEM + ITEM_GAP) - ITEM_GAP;
+                let room = f32::from(u8::try_from(most_items).unwrap_or(u8::MAX))
+                    * (ITEM + ITEM_GAP)
+                    - ITEM_GAP;
                 row(self.items_of(player).collect::<Vec<_>>()).gap(Space::Tiny).width(room)
             }),
         ))

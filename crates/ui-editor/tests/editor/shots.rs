@@ -17,9 +17,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bsp_media::test_support::{TempDir, frames};
-use bsp_model::clip::tags::TagIndex;
 use bsp_model::clip::{AudioTrackKind, Trim};
-use bsp_model::collection::{ClipFilter, Collections};
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp};
 use bsp_store::library::ClipEntry;
 use egui::accesskit::Role;
@@ -298,29 +296,8 @@ fn save(rig: &mut Rig, name: &str) -> Option<image::RgbaImage> {
     Some(shot)
 }
 
-/// Show the assigned chips, quick suggestions, manual folders and a matching rule together.
-fn with_organization(rig: &mut Rig) {
-    let clock = ManualClock::new(Timestamp::from_hns(0), fixture::NOW);
-    let mut entry = rig.shell().editor().clip().unwrap().clone();
-    let mut tree = Collections::default();
-    let highlights = tree.create(&clock, "Highlights", None).unwrap();
-    entry.sidecar.collections.push(highlights);
-    tree.create(&clock, "Clutch plays", None).unwrap();
-    tree.create(&clock, "Weekly picks", None).unwrap();
-    let auto = tree.create(&clock, "CS2 rounds", None).unwrap();
-    let filter = ClipFilter { games: vec![entry.sidecar.game.clone()], ..ClipFilter::default() };
-    tree.set_filter(auto, Some(filter)).unwrap();
-    let other = ["clutch", "headshot", "entry"].map(str::to_owned);
-    let tags = TagIndex::new([entry.sidecar.tags.as_slice(), other.as_slice()]);
-    rig.editor().set_organizer(Arc::new(tags), Some(Arc::new(tree)), &entry, true);
-    rig.harness.run_steps(3);
-    let automatic = rig.harness.get_by_role_and_label(Role::CheckBox, "CS2 rounds");
-    assert!(automatic.accesskit_node().is_disabled());
-    assert!(rig.harness.query_by_role_and_label(Role::Button, "+ clutch").is_some());
-}
-
 /// All the sections share the space between the facts and the file actions. On a
-/// short screen the wheel moves that column, and a search returns to the same spot.
+/// short screen the wheel moves that column.
 #[test]
 fn the_viewer_uses_the_height_of_the_card_and_scrolls_only_the_details() {
     for (tone, light) in [("dark", false), ("light", true)] {
@@ -335,13 +312,10 @@ fn the_viewer_uses_the_height_of_the_card_and_scrolls_only_the_details() {
             (&entry, Some(EVENTS)),
             (vec2(2560.0, 1440.0), CAPTION, light),
         );
-        with_organization(&mut rig);
         to_the_boards_playhead(&mut rig);
         let rows = [
             (Role::Label, "Size: 412\u{a0}MB"),
             (Role::Heading, "Overlay"),
-            (Role::Button, "All Tags"),
-            (Role::Button, "All Collections"),
             (Role::Heading, "Moments"),
             (Role::Button, "Jump to the kill at 0:12"),
             (Role::Button, "Jump to the headshot at 0:17"),
@@ -360,13 +334,6 @@ fn the_viewer_uses_the_height_of_the_card_and_scrolls_only_the_details() {
         }
         check_detail_spacing(&rig);
         shots::save(&mut rig.harness, &format!("Viewer-tall-{tone}")).unwrap();
-        rig.press(Key::C);
-        rig.settle_on_label("Done Collections");
-        let choice = rect_of(&rig, Role::CheckBox, "Highlights");
-        assert!(choice.height() >= 44.0, "search keeps the same target size");
-        shots::save(&mut rig.harness, &format!("Viewer-picker-{tone}")).unwrap();
-        rig.press(Key::Escape);
-        rig.settle_on_label("Listening mix");
         let small = Window { size: MINIMUM_WINDOW.into(), pixels_per_point: 1.25 };
         clip_audit::resize(&mut rig.harness, small);
         shots::save(&mut rig.harness, &format!("Viewer-small-{tone}")).unwrap();
@@ -377,19 +344,11 @@ fn the_viewer_uses_the_height_of_the_card_and_scrolls_only_the_details() {
 fn check_detail_spacing(rig: &Rig) {
     let mouse = rect_of(rig, Role::ComboBox, "Mouse look");
     let keys = rect_of(rig, Role::ComboBox, "Keys look");
-    let assigned = rect_of(rig, Role::Label, "mirage");
-    let field = rect_of(rig, Role::Button, "Find or create a tag");
-    let suggestion = rect_of(rig, Role::Button, "+ clutch");
-    let collections = rect_of(rig, Role::Button, "All Collections");
-    for (above, below) in [(mouse, keys), (assigned, field), (field, suggestion)] {
-        assert!(below.top() - above.bottom() >= 12.0, "controls too close: {above:?} {below:?}");
-    }
-    assert!(collections.top() - suggestion.bottom() >= 28.0, "separate the two groups");
-    let folder = rect_of(rig, Role::CheckBox, "Highlights");
+    assert!(keys.top() - mouse.bottom() >= 12.0, "controls too close: {mouse:?} {keys:?}");
     let moment = rect_of(rig, Role::Button, "Jump to the kill at 0:12");
     let game = rect_of(rig, Role::Switch, "Game");
     let mic = rect_of(rig, Role::Switch, "Microphone");
-    assert!(folder.height() >= 44.0 && moment.height() >= 44.0);
+    assert!(moment.height() >= 44.0);
     assert!(mic.center().y - game.center().y >= 44.0);
 }
 
@@ -424,21 +383,11 @@ fn scroll_details(rig: &mut Rig, tone: &str) {
     let heading = rect_of(rig, Role::Heading, "Listening mix");
     assert!(heading.top() > before[1].bottom() && bottom.top() > heading.bottom());
     shots::save(&mut rig.harness, &format!("Viewer-scrolled-{tone}")).unwrap();
-    rig.press(Key::C);
-    rig.settle_tree("collection search has focus", |tree| {
-        tree.get_by_role_and_label(Role::TextInput, "Find or create a collection").is_focused()
-    });
-    let field = rect_of(rig, Role::TextInput, "Find or create a collection");
-    assert!(field.top() > before[1].bottom() && field.bottom() < before[2].top());
-    rig.press(Key::Escape);
-    rig.settle_on_label("Listening mix");
-    assert_eq!(mix(rig), bottom, "the search kept the scroll position");
 }
 
 #[test]
 fn the_viewer_board_and_its_popup() {
     let (mut rig, _cold) = board("shot-viewer", Mode::Viewer, None, fixture::BOARD_KINDS);
-    with_organization(&mut rig);
     to_the_boards_playhead(&mut rig);
     rig.press(Key::Space);
     rig.harness.run_steps(2);

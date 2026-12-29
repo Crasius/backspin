@@ -486,6 +486,8 @@
     "needs_exe": "no indica ningún programa, pero necesita uno"
   },
   "addon": {
+    "look": "Usar los colores propios del complemento",
+    "look_where": "En sus páginas, diálogos y paneles",
     "title": "Add-ons",
     "about": "Acerca de {name}",
     "start_again": "Volver a iniciar",
@@ -530,6 +532,7 @@
       "title": "Lo que puede hacer",
       "internet": "Conectarse a {host}",
       "send_clips": "Enviar clips fuera de esta PC",
+      "storage": "Copiar clips al lugar que configures",
       "files_of": "Leer archivos de {name}",
       "files": "Leer los archivos del juego",
       "home_network": "Ofrecer clips a los dispositivos de casa",

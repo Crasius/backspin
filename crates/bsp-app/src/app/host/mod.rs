@@ -38,7 +38,7 @@ pub mod pipe;
 pub mod sentences;
 pub mod values;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use backspin_contract::link::ToHost;
@@ -68,11 +68,15 @@ pub struct HostParts {
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 impl HostParts {
-    /// The host beside the app, over the user's pipe, needed at once when an add-on is on. What
-    /// the views showed last lies in the cache under `paths`.
+    /// The host beside the app.
     pub fn beside_app(paths: &AppPaths) -> Self {
         let exe = std::env::current_exe().unwrap_or_default();
-        let programs = exe.parent().unwrap_or(Path::new("")).to_path_buf();
+        Self::in_folder(paths, exe.parent().unwrap_or(Path::new("")).to_path_buf())
+    }
+
+    /// The host in the folder `programs`, over the user's pipe, needed at once when an add-on is
+    /// on. What the views showed last lies in the cache under `paths`.
+    pub fn in_folder(paths: &AppPaths, programs: PathBuf) -> Self {
         let starts = packages::switched_on(paths, &programs).iter().any(|own| own.package.has_code);
         let views = paths.addon_views_dir();
         let line: Box<dyn FnOnce(Wake) -> Box<dyn Line>> = match bsp_ipc::host_pipe_name() {

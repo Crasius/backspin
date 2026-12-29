@@ -43,6 +43,7 @@ mod delete_walkthrough;
 mod editor_walkthrough;
 mod encoder_walkthrough;
 mod games_walkthrough;
+mod host_circle;
 mod host_walkthrough;
 mod idle_walkthrough;
 mod language_walkthrough;
@@ -182,7 +183,6 @@ impl World {
 
     pub fn parts(&self) -> Parts {
         let paths = self.scratch.paths();
-        let collections = Arc::new(bsp_store::collections::DiskWrites::new(&paths));
         let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(NOW_MS));
         Parts {
             settings: settings_file::load(&paths),
@@ -192,7 +192,6 @@ impl World {
             utc_offset_minutes: || 0,
             pictures: clips::plain_pictures(),
             writes: Arc::new(DiskWrites),
-            collections,
             editor_files: Arc::new(DiskFiles { export: no_worker() }),
             delete: super::retention::delete_for_good,
             addons: super::parts::AddonParts::none(),
@@ -474,6 +473,7 @@ impl Stage {
     /// section in the settings sidebar, or the sidebar's "Back to clips".
     pub fn open(&mut self, page: Page) {
         match page {
+            Page::Library if self.page() == Page::Library => {}
             Page::Library if matches!(self.page(), Page::Own(_)) => {
                 self.harness.get_by_role_and_label(Role::Tab, "Clips").click();
             }

@@ -8,7 +8,6 @@ use bsp_i18n::Language;
 use bsp_model::profile::named;
 use bsp_model::time::{Clock, QpcClock};
 use bsp_store::AppPaths;
-use bsp_store::collections::CollectionWrites;
 use bsp_store::json_file::{self, JsonLoad};
 use bsp_store::library::picture::Moment;
 use bsp_store::settings_file::{self, SettingsLoad};
@@ -68,10 +67,8 @@ pub struct Parts {
     pub utc_offset_minutes: fn() -> i32,
     /// The library's thumbnails.
     pub pictures: PictureSource,
-    /// The library's writes next to a clip (favourite, tags, rename, delete, its picture).
+    /// The library's writes next to a clip (favourite, rename, delete, its picture).
     pub writes: Arc<dyn Writes>,
-    /// The collections' definitions file and a clip's membership.
-    pub collections: Arc<dyn CollectionWrites>,
     /// The editor's writes next to a clip (the trimmed save, the export with the overlay, the
     /// kept points, favourite, rename, labels, delete).
     pub editor_files: Arc<dyn ClipFiles>,
@@ -152,12 +149,11 @@ impl Parts {
     }
 
     /// These parts with every write next to a clip refused ([`crate::shot`]): the library's, the
-    /// collections', the editor's, and retention's delete; and no add-on is found.
+    /// editor's, and retention's delete; and no add-on is found.
     pub fn without_clip_writes(self) -> Self {
         let refused = Arc::new(crate::shot::NoWrites);
         Self {
             writes: Arc::clone(&refused) as Arc<dyn Writes>,
-            collections: Arc::clone(&refused) as Arc<dyn CollectionWrites>,
             editor_files: refused,
             delete: crate::shot::no_delete,
             addons: AddonParts::none(),
@@ -189,7 +185,6 @@ impl Parts {
             utc_offset_minutes: ui_base::platform::utc_offset_minutes,
             pictures: Arc::new(still_picture),
             writes: disk.writes,
-            collections: disk.collections,
             editor_files: Arc::new(DiskFiles { export }),
             delete: retention::delete_for_good,
             addons: AddonParts::beside_app(),

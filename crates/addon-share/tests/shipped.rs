@@ -245,6 +245,7 @@ impl Rig {
             system_language: Language::of_tag("en").expect("the app speaks English"),
             in_front: Arc::default(),
             own_process: false,
+            has_switch: true,
         }
     }
 

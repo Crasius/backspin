@@ -1,0 +1,256 @@
+//! `demo-library <sample-clips.exe> <programs folder>`: an invented library for the prototype
+//! (`scripts/v2.ps1`), so there is something to look at and nothing of anybody's in it.
+//!
+//! - **Only another profile.** Without `BACKSPIN_PROFILE` it ends at once: the user's own clips,
+//!   settings and add-ons are not its business.
+//! - **The videos** are drawn by the program `sample-clips` from a plan this one writes: which
+//!   game, how long, and when something happens.
+//! - **The data** comes from the add-ons themselves ([`cs2::sample`], [`league_of_legends::sample`]):
+//!   they play invented matches through and give the clips with what they wrote on them. [`more`]
+//!   adds clips of games without such an add-on.
+//! - **A library that is there stays**: only an empty clips folder is filled. An add-on nobody
+//!   chose about yet is switched on every time, so a new one is there after the next build.
+
+mod more;
+
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+use backspin::test::Sample;
+use backspin_contract::Blob;
+use backspin_contract::clip::{Clip, Origin, Time};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use bsp_model::clip::{SIDECAR_VERSION, Sidecar};
+use bsp_model::ids::ClipId;
+use bsp_model::time::{TimeSpan, WallTime};
+use bsp_model::units::{Bitrate, FrameRate};
+use bsp_store::packages::{self, Choices};
+use bsp_store::{AppPaths, library};
+use serde::Deserialize;
+use serde_json::{Value, json, to_value};
+
+type Done<T = ()> = Result<T, Box<dyn Error>>;
+
+fn main() -> ExitCode {
+    let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    let done = match args.as_slice() {
+        [videos, programs] => fill(videos, programs),
+        _ => Err("usage: demo-library <sample-clips.exe> <programs folder>".into()),
+    };
+    let Err(error) = done else { return ExitCode::SUCCESS };
+    // Without a console there is nobody to read it; the exit code says enough then.
+    let _unread = writeln!(std::io::stderr(), "demo-library: {error}");
+    ExitCode::FAILURE
+}
+
+fn fill(videos: &Path, programs: &Path) -> Done {
+    if bsp_model::profile::profile().is_none() {
+        return Err("set BACKSPIN_PROFILE: this never touches the Backspin you use".into());
+    }
+    let paths = AppPaths::for_user()?;
+    switch_on(&paths, programs)?;
+    let is_empty = fs::read_dir(paths.clips_dir()).map_or(true, |mut own| own.next().is_none());
+    if !is_empty {
+        say(&format!("The library in {} stays as it is.", paths.clips_dir().display()));
+        return Ok(());
+    }
+    let samples = samples(now());
+    for (addon, sample) in &samples {
+        for (name, value) in &sample.saved {
+            save(&paths, addon, name, value)?;
+        }
+    }
+    let clips: Vec<_> = samples.into_iter().flat_map(|(_, sample)| sample.clips).collect();
+    say(&format!("Drawing {} clips. This happens once and takes a few minutes.", clips.len()));
+    // Every sample counts its clips from one; the library needs ids of its own.
+    let numbered: Vec<_> = (1_u128..).zip(clips).collect();
+    let files: Vec<_> = numbered.iter().map(|(id, clip)| file_of(&paths, *id, clip)).collect();
+    let drawn = draw(videos, &paths, &numbered, &files)?;
+    for ((id, clip), file) in numbered.iter().zip(&files) {
+        let video = drawn.iter().find(|own| own.file == *file);
+        let video = video.ok_or_else(|| format!("{} was not drawn", file.display()))?;
+        library::write_new(&sidecar(*id, clip, video)?, file)?;
+    }
+    say(&format!("The library in {} is ready.", paths.clips_dir().display()));
+    Ok(())
+}
+
+/// What each add-on would have made of two weeks of evenings, and the clips of other games.
+fn samples(now: Time) -> Vec<(&'static str, Sample)> {
+    vec![
+        ("cs2", cs2::sample::sample(now)),
+        ("league-of-legends", league_of_legends::sample::sample(now)),
+        ("", Sample { clips: more::clips(now), saved: Vec::new() }),
+    ]
+}
+
+#[expect(clippy::disallowed_methods, reason = "the library ends a moment ago")]
+fn now() -> Time {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    Time(since.map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX)))
+}
+
+/// Where the add-on host looks for a saved value of `addon`.
+fn save(paths: &AppPaths, addon: &str, name: &str, value: &Blob) -> Done {
+    let folder = paths.addon_data_dir(addon).join("saved");
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join(packages::file_name(name)), &value.0)?;
+    Ok(())
+}
+
+/// Every add-on the user has not chosen about is on: the prototype is there to be looked at.
+fn switch_on(paths: &AppPaths, programs: &Path) -> Done {
+    let (mut choices, _) = Choices::load(paths, false);
+    for found in packages::find(paths, programs) {
+        if found.is_ours {
+            choices.addons.entry(found.package.id).or_default().is_on.get_or_insert(true);
+        }
+    }
+    Ok(choices.save(paths)?)
+}
+
+fn file_of(paths: &AppPaths, id: u128, clip: &Clip) -> PathBuf {
+    paths.clips_dir().join(&clip.game).join(format!("{} {id:03}.mp4", clip.game))
+}
+
+/// A video as `sample-clips` says it is.
+#[derive(Deserialize)]
+struct Drawn {
+    file: PathBuf,
+    duration_ms: i64,
+    width: u32,
+    height: u32,
+    fps: u32,
+    bitrate: u32,
+}
+
+#[expect(clippy::disallowed_methods, reason = "there is nothing to do before the videos are there")]
+fn draw(
+    videos: &Path,
+    paths: &AppPaths,
+    clips: &[(u128, Clip)],
+    files: &[PathBuf],
+) -> Done<Vec<Drawn>> {
+    let asks = clips.iter().zip(files).map(|((id, clip), file)| {
+        let seconds = |millis: i64| TimeSpan::from_millis(millis).as_secs_f64();
+        let moments: Vec<f64> = clip.moments.iter().map(|own| seconds(own.at.0)).collect();
+        json!({
+            "file": file,
+            "game": clip.game,
+            "seconds": seconds(clip.length.0),
+            "seed": id,
+            "moments": moments,
+        })
+    });
+    let asks: Vec<Value> = asks.collect();
+    let plan = paths.local_dir().join("demo-library.json");
+    fs::create_dir_all(paths.local_dir())?;
+    fs::write(&plan, serde_json::to_vec(&asks)?)?;
+    let done = Command::new(videos).arg(&plan).stderr(Stdio::inherit()).output();
+    let done = done.map_err(|error| format!("{}: {error}", videos.display()))?;
+    if !done.status.success() {
+        return Err("not every video was drawn; start again, those that are there stay".into());
+    }
+    let lines = String::from_utf8(done.stdout)?;
+    let lines = lines.lines().filter(|line| line.starts_with('{'));
+    Ok(lines.map(serde_json::from_str).collect::<Result<_, _>>()?)
+}
+
+/// The clip as the recorder would have written it. It is put together as the JSON a file holds,
+/// so reading it back fills in the kinds of its moments.
+fn sidecar(id: u128, clip: &Clip, video: &Drawn) -> Done<Sidecar> {
+    let length = TimeSpan::from_millis(video.duration_ms);
+    let (kind, ends) = match clip.origin {
+        Origin::Hotkey => ("manual", true),
+        Origin::Auto => ("auto", true),
+        Origin::Recording => ("recording", false),
+        Origin::Export => ("export", false),
+    };
+    // The recorder writes down when it saved such a clip, which is its end.
+    let created = clip.created.0 + if ends { video.duration_ms } else { 0 };
+    let markers = clip.moments.iter().map(|own| {
+        json!({
+            "kind": own.kind,
+            "value": own.count,
+            "at": TimeSpan::from_millis(own.at.0),
+            "source": "game_api",
+            "confidence": 100,
+        })
+    });
+    let markers: Vec<Value> = markers.collect();
+    let known = ["mode", "map", "scenario"];
+    let facets = clip.session.iter().filter(|(name, _)| known.contains(&name.as_str()));
+    let facets: Vec<Value> =
+        facets.map(|(kind, value)| json!({ "kind": kind, "value": value })).collect();
+    let facts = clip.facts.iter().map(|(name, fact)| (name, BASE64.encode(&fact.0)));
+    let facts: BTreeMap<&String, String> = facts.collect();
+    let sound = |kind| json!({ "kind": kind, "sample_rate": 48_000, "channels": 2 });
+    let written = json!({
+        "version": SIDECAR_VERSION,
+        "id": to_value(ClipId::from_u128(id))?,
+        "game": clip.game,
+        "game_name": more::name_of(&clip.game),
+        "kind": kind,
+        "created": to_value(WallTime::from_unix_millis(created))?,
+        "duration": to_value(length)?,
+        "video": {
+            "codec": "h264",
+            "width": video.width,
+            "height": video.height,
+            "frame_rate": to_value(FrameRate::fps(video.fps))?,
+            "bitrate": to_value(Bitrate::from_bps(video.bitrate))?,
+        },
+        "audio": [sound("game"), sound("microphone")],
+        "markers": markers,
+        "title": (!clip.title.is_empty()).then_some(&clip.title),
+        "favourite": clip.favourite,
+        "tags": clip.tags,
+        "facets": facets,
+        "ext": facts,
+    });
+    Ok(serde_json::from_value(written)?)
+}
+
+fn say(line: &str) {
+    // Nobody is left to tell when the terminal is gone.
+    let _gone = writeln!(std::io::stdout(), "{line}");
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_model::clip::kinds;
+
+    use super::*;
+
+    #[test]
+    fn every_invented_clip_reads_as_one_of_the_recorder_and_keeps_what_its_add_on_knows() {
+        let now = Time(1_790_000_000_000);
+        for (addon, sample) in samples(now) {
+            assert!(!sample.clips.is_empty(), "{addon}");
+            for clip in sample.clips {
+                let video = Drawn {
+                    file: PathBuf::new(),
+                    duration_ms: clip.length.0,
+                    width: 1280,
+                    height: 720,
+                    fps: 60,
+                    bitrate: 10_000_000,
+                };
+                let written = sidecar(7, &clip, &video).unwrap();
+                assert_eq!(written.ext.len(), clip.facts.len());
+                assert_ne!(more::name_of(&clip.game), clip.game, "a name people know");
+                for marker in &written.markers {
+                    let kind = kinds::find(&written.kinds, &marker.kind);
+                    assert!(kind.is_some(), "{}: {} has no words", clip.game, marker.kind);
+                    assert!(marker.at <= written.duration, "{}: {:?}", clip.game, marker);
+                }
+                assert!(clip.created.0 < now.0);
+            }
+        }
+    }
+}

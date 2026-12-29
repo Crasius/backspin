@@ -95,9 +95,11 @@ fn row(
 ) -> Option<Changed> {
     let id = &addon.package.id;
     let values = standing(addon);
-    let hint = (!setting.hint.is_empty()).then_some(setting.hint.as_str());
     let is_set = addon.secrets.contains(&setting.key);
-    rows.setting(ui, (&setting.label, hint), |ui| {
+    let words = (setting.label.as_str(), (!setting.hint.is_empty()).then_some(setting.hint.as_str()));
+    let room = control_size(&setting.kind, ui.available_width());
+    let height = panel::setting_height(ui, ui.available_width(), words, room);
+    rows.setting_of(ui, height, words, |ui| {
         if !matters(setting, &values) {
             ui.disable();
         }
@@ -115,6 +117,16 @@ fn row(
         values.insert(setting.key.clone(), value);
         Some(Changed::Values(id.clone(), None, values))
     })
+}
+
+/// The most room the control of a kind takes in a row `row` wide.
+fn control_size(kind: &SettingKind, row: f32) -> egui::Vec2 {
+    let width = match kind {
+        SettingKind::Switch => tokens::ROW_CONTROL,
+        SettingKind::Number { .. } | SettingKind::Choice { .. } => tokens::PANEL_DROPDOWN_WIDTH,
+        _ => tokens::ROW_FIELD_WIDTH.min(row - tokens::ROW_LABEL_KEEP),
+    };
+    egui::vec2(width, tokens::ROW_CONTROL)
 }
 
 /// The control of `setting` showing `value`; the new value.

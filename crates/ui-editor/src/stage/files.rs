@@ -18,12 +18,11 @@
 //! result up again.
 //!
 //! The writes run one at a time on the app's workers ([`super::jobs`]); what shows meanwhile is
-//! pending (a new name dimmed, the favourite and the tags as asked) until the write lands or
+//! pending (a new name dimmed, the favourite as asked) until the write lands or
 //! fails.
 
 use bsp_i18n::t;
 use bsp_model::clip::Label;
-use bsp_model::clip::tags;
 use bsp_model::ids::ClipId;
 use ui_player::PlayerState;
 
@@ -138,9 +137,6 @@ pub(super) fn save_new(editor: &mut Editor) {
         made,
         editor.env.labels,
     );
-    if let Some(tags) = &session.pending_tags {
-        plan.sidecar.tags.clone_from(tags);
-    }
     if let Some(overlay) = &session.overlay {
         // The look as the user has it now, also while its write is on its way.
         plan.sidecar.overlay.clone_from(&overlay.own);
@@ -179,25 +175,6 @@ pub(super) fn rename(editor: &mut Editor, title: &str) {
         Op::Rename(title.to_owned()),
         (&editor.env.spawner, &editor.done),
     );
-}
-
-/// Adds the tag `raw` names, or takes it off with `is_added` false.
-pub(super) fn tags<'a>(editor: &mut Editor, raw: impl Iterator<Item = &'a str>, is_added: bool) {
-    let Some(session) = editor.session.as_mut() else { return };
-    let before = session.tags().to_vec();
-    let change = if is_added { tags::with_tag } else { tags::without_tag };
-    let after = raw.fold(before.clone(), change);
-    if after == before {
-        return;
-    }
-    session.organizer.undo = Some(super::viewer::Undo::Tags(before));
-    set_tags(editor, after);
-}
-
-pub(super) fn set_tags(editor: &mut Editor, after: Vec<String>) {
-    let Some(session) = editor.session.as_mut() else { return };
-    session.pending_tags = Some(after.clone());
-    editor.writes.push(&session.entry, Op::Tags(after), (&editor.env.spawner, &editor.done));
 }
 
 /// Adds the clip to the favourites or takes it out.

@@ -21,6 +21,8 @@ base64.workspace = true
 bsp-cloud.workspace = true
 # Steam's libraries, and a server on this PC that signs its own certificate.
 bsp-events.workspace = true
+# What was recorded of the mouse and the keys in a clip.
+bsp-input.workspace = true
 bsp-ipc.workspace = true
 bsp-model.workspace = true
 bsp-store.workspace = true

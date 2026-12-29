@@ -29,6 +29,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::marker::PhantomData;
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 use backspin_contract::clip::{Clip, ClipId, Origin, Span, Time};
 use backspin_contract::drawing::Drawing;
@@ -41,6 +42,7 @@ use backspin_contract::package::{Permission, Setup};
 use backspin_contract::place::{
     Card, Content, Contribution, Group, Mark, Place, Subject, WallFilter,
 };
+use backspin_contract::storage::{SignIn, Storage, StorageState};
 use backspin_contract::view::{self, Kind, Node, On, PickRow, Spot, Value};
 use backspin_contract::{Blob, decode, encode};
 use serde::Serialize;
@@ -96,6 +98,8 @@ struct Library {
     inputs: RefCell<BTreeMap<ClipId, (input::About, Input)>>,
     /// By folder and path.
     files: RefCell<BTreeMap<(String, String), Vec<u8>>>,
+    /// How its storage does.
+    storage: RefCell<Option<Box<StorageState>>>,
     /// What `setup` asks for.
     may: RefCell<Vec<Permission>>,
 }
@@ -111,7 +115,7 @@ impl Library {
         if let Some(lacks) = question.needs().filter(|own| !self.may.borrow().contains(own)) {
             let asks = format!("needs `app.may(Permission::{lacks:?}, \"..\")` in `setup`");
             run::warn_once(&backspin_contract::name_of(&question), &asks);
-            return run::nothing(&question);
+            return question.unanswered();
         }
         match question {
             Question::Now => Answer::Now(self.world.now.get()),
@@ -129,6 +133,7 @@ impl Library {
             Question::HasSecret(name) => Answer::HasSecret(self.secrets.borrow().contains(&name)),
             Question::Running => Answer::Running(self.world.running.borrow().clone()),
             Question::Words => Answer::Words(None),
+            Question::Storage => Answer::Storage(self.storage.borrow().clone()),
             Question::AboutInput(clip) => {
                 let inputs = self.inputs.borrow();
                 Answer::AboutInput(inputs.get(&clip).map(|(about, _)| Box::new(about.clone())))
@@ -244,6 +249,9 @@ fn part_of(all: &Input, from: Span, to: Span) -> Input {
 /// A call of an interface another add-on in the app provides: a call of its own numbers.
 const FOREIGN: u64 = 1 << 63;
 
+/// Which operations a test means.
+type Fits = Box<dyn Fn(&Op) -> bool>;
+
 /// The add-on `T` in an app made for the test.
 pub struct TestApp<T> {
     id: String,
@@ -265,7 +273,9 @@ pub struct TestApp<T> {
     published: Vec<(String, Blob)>,
     replies: VecDeque<HttpReply>,
     says_no: bool,
-    fails: Option<fn(&Op) -> bool>,
+    refused: Vec<(Fits, Fault)>,
+    /// When the game that runs was started.
+    started: Time,
     open: Vec<(Ticket, Op)>,
     asleep: Vec<(Time, Ticket)>,
     picked_folder: Option<String>,
@@ -401,7 +411,8 @@ impl<T: Addon> TestApp<T> {
             published: Vec::new(),
             replies: VecDeque::new(),
             says_no: false,
-            fails: None,
+            refused: Vec::new(),
+            started: Time::default(),
             open: Vec::new(),
             asleep: Vec::new(),
             picked_folder: None,
@@ -566,7 +577,40 @@ impl<T: Addon> TestApp<T> {
 
     /// From here on these operations fail: `app.fails(|op| matches!(op, Op::Clips(_)))`.
     pub fn fails(&mut self, which: fn(&Op) -> bool) {
-        self.fails = Some(which);
+        self.refuses(which, FaultKind::Failed, "The test lets this fail");
+    }
+
+    /// The same for a reason the add-on tells apart: `Busy` while the user records.
+    pub fn refuses(&mut self, which: impl Fn(&Op) -> bool + 'static, kind: FaultKind, text: &str) {
+        self.refused.push((Box::new(which), Fault { kind, text: text.to_owned() }));
+    }
+
+    /// The user, or another add-on, changes a clip.
+    pub fn changes(&mut self, id: ClipId, change: impl Fn(&mut Clip)) {
+        self.library.change(&[id], change);
+        self.tell(ToAddon::Changed(Changed::Clips(vec![id])));
+    }
+
+    /// The clip of this title, to find one the add-on made.
+    ///
+    /// # Panics
+    /// When there is none.
+    pub fn titled(&self, title: &str) -> ClipId {
+        let clips = self.library();
+        let own = clips.iter().find(|clip| clip.title == title);
+        own.unwrap_or_else(|| panic!("no clip is called `{title}`")).id
+    }
+
+    /// Something the add-on holds open ends by itself: an offer was fetched, the user stopped
+    /// its recording.
+    ///
+    /// # Panics
+    /// When it holds nothing like that.
+    pub fn ends(&mut self, which: impl Fn(&Op) -> bool) {
+        let at = self.open.iter().position(|(_, op)| which(op));
+        let at = at.unwrap_or_else(|| panic!("nothing like that is open"));
+        let (ticket, _) = self.open.remove(at);
+        self.tell(ToAddon::Done { ticket, result: Ok(Blob::default()) });
     }
 
     /// The library as the add-on has made it.
@@ -578,6 +622,20 @@ impl<T: Addon> TestApp<T> {
     /// The user says no to every question from here on.
     pub fn says_no(&mut self) {
         self.says_no = true;
+    }
+
+    /// How the add-on's storage does, as [`crate::storage::state`] says it.
+    pub fn storage_does(&mut self, state: StorageState) {
+        *self.library.storage.borrow_mut() = Some(Box::new(state));
+        self.tell(ToAddon::Changed(Changed::Storage));
+    }
+
+    /// Where the add-on's clips go; `None` while it is not set up.
+    pub fn storage(&mut self) -> Option<Storage> {
+        match self.look(&Place::Storage, Subject::None) {
+            Content::Storage(own) => Some(*own),
+            _ => None,
+        }
     }
 
     // What happens.
@@ -616,7 +674,8 @@ impl<T: Addon> TestApp<T> {
     pub fn game_ends(&mut self, game: &str) {
         *self.library.world.running.borrow_mut() = None;
         let ended = self.library.world.now.get();
-        let run = GameRun { game: game.to_owned(), ended, ..GameRun::default() };
+        let (game, game_name) = (game.to_owned(), game.to_owned());
+        let run = GameRun { game, game_name, started: self.started, ended };
         self.event(&crate::event::GameEnded(run));
         self.tell(ToAddon::Changed(Changed::Running));
     }
@@ -645,11 +704,9 @@ impl<T: Addon> TestApp<T> {
 
     pub fn game_starts(&mut self, game: &str) {
         *self.library.world.running.borrow_mut() = Some(game.to_owned());
-        let run = GameRun {
-            game: game.to_owned(),
-            started: self.library.world.now.get(),
-            ..GameRun::default()
-        };
+        self.started = self.library.world.now.get();
+        let (game, game_name) = (game.to_owned(), game.to_owned());
+        let run = GameRun { game, game_name, started: self.started, ..GameRun::default() };
         self.event(&crate::event::GameStarted(run));
         self.tell(ToAddon::Changed(Changed::Running));
     }
@@ -741,7 +798,11 @@ impl<T: Addon> TestApp<T> {
 
     /// Shows a place, takes what it says and closes it again.
     fn look(&mut self, place: &Place, subject: Subject) -> Content {
-        let view = self.show(place, None, subject);
+        self.look_at(place, None, subject)
+    }
+
+    fn look_at(&mut self, place: &Place, title: Option<&str>, subject: Subject) -> Content {
+        let view = self.show(place, title, subject);
         let content = self.shown.remove(&view).map(|(_, content)| content);
         self.subjects.remove(&view);
         self.tell(ToAddon::Hide(view));
@@ -780,10 +841,41 @@ impl<T: Addon> TestApp<T> {
         Shown { app: self, view }
     }
 
+    /// Opens a clip in the player and looks at the panel beside it.
+    pub fn player_panel(&mut self, clip: ClipId) -> Shown<'_, T> {
+        let clip = Box::new(self.clip_now(clip));
+        self.place(&Place::PlayerPanel, Subject::Clip(clip))
+    }
+
+    /// Whether the page is in the navigation now ([`crate::setup::AddedPage::when`]).
+    pub fn has_page(&mut self, id: &str) -> bool {
+        let view = self.show(&Place::Page, Some(id), Subject::Whether);
+        !matches!(self.shown.get(&view), Some((_, Content::Nothing)))
+    }
+
     /// Any other place that shows a view.
     pub fn place(&mut self, place: &Place, subject: Subject) -> Shown<'_, T> {
         let view = self.show(place, None, subject);
         Shown { app: self, view }
+    }
+
+    /// What this add-on puts into the places that `view` of another one opens; `None` where it
+    /// draws nothing.
+    ///
+    /// ```ignore
+    /// let page = league.page("matches").tree().clone();
+    /// assert!(tips.fills(&page).unwrap().sees("Buy boots"));
+    /// ```
+    pub fn fills(&mut self, view: &Node) -> Option<Shown<'_, T>> {
+        let setup = self.setup();
+        let filled = regions(view).into_iter().find(|(name, _)| {
+            setup.contributions.iter().any(|own| own.place == Place::Region((*name).clone()))
+        });
+        let (name, about) = filled?;
+        let (place, about) = (Place::Region(name.clone()), Subject::Own(about.clone()));
+        let view = self.show(&place, None, about);
+        let draws = matches!(self.shown.get(&view), Some((_, Content::View(_))));
+        draws.then_some(Shown { app: self, view })
     }
 
     /// The sheet that is open.
@@ -811,7 +903,16 @@ impl<T: Addon> TestApp<T> {
 
     /// How the clips of a game stand on the wall.
     pub fn wall(&mut self, game: &str) -> Vec<Group> {
-        match self.look(&Place::Wall, self.on_the_wall(game)) {
+        let walls = self.setup.contributions.iter().filter(|own| own.place == Place::Wall);
+        let fits = walls.filter(|own| own.game.as_deref().is_none_or(|own| own == game));
+        // One for this game alone goes before one for every game.
+        let own = fits.max_by_key(|own| own.game.is_some()).map(|own| own.id.clone());
+        self.wall_as(&own.unwrap_or_else(|| panic!("`setup` arranges no wall of `{game}`")), game)
+    }
+
+    /// The same with an arrangement picked by its title.
+    pub fn wall_as(&mut self, title: &str, game: &str) -> Vec<Group> {
+        match self.look_at(&Place::Wall, Some(title), self.on_the_wall(game)) {
             Content::Groups(groups) => groups,
             _ => Vec::new(),
         }
@@ -986,7 +1087,7 @@ impl<T: Addon> TestApp<T> {
                 self.asleep.push((self.library.world.now.get() + *span, ticket));
                 return self.open.push((ticket, op));
             }
-            Op::Confirm { .. } | Op::SetSecret { value: None, .. } if self.says_no => {
+            Op::Confirm { .. } | Op::SignIn(_) | Op::SetSecret { value: None, .. } if self.says_no => {
                 let text = "The user said no".to_owned();
                 Err(Fault { kind: FaultKind::Declined, text })
             }
@@ -1062,9 +1163,8 @@ impl<T: Addon> TestApp<T> {
 
     /// Why the app would not do it: the test said so, or `setup` asks for no permission.
     fn fault(&self, op: &Op) -> Option<Fault> {
-        if self.fails.is_some_and(|fails| fails(op)) {
-            let text = "The test lets this fail".to_owned();
-            return Some(Fault { kind: FaultKind::Failed, text });
+        if let Some((_, fault)) = self.refused.iter().find(|(which, _)| which(op)) {
+            return Some(fault.clone());
         }
         let wishes = &self.setup.permissions;
         let may = |asked: &Permission| wishes.iter().any(|wish| wish.permission.covers(asked));
@@ -1089,7 +1189,14 @@ impl<T: Addon> TestApp<T> {
                 library.settings.borrow_mut().insert(game.clone(), value.clone());
                 next.push_back(ToAddon::Changed(Changed::Settings));
             }
-            Op::SetSecret { name, .. } => library.secrets.borrow_mut().push(name.clone()),
+            Op::SetSecret { name, .. } | Op::SignIn(SignIn { secret: name, .. }) => {
+                library.secrets.borrow_mut().push(name.clone());
+                next.push_back(ToAddon::Changed(Changed::Settings));
+            }
+            Op::SignOut { secret } => {
+                library.secrets.borrow_mut().retain(|own| own != secret);
+                next.push_back(ToAddon::Changed(Changed::Settings));
+            }
             Op::Clips(op) => {
                 match op {
                     ClipOp::Tag { clips, add, remove } => library.change(clips, |clip| {
@@ -1150,6 +1257,9 @@ fn topic_of<E: Event>(_: &E) -> String {
     E::TOPIC.to_owned()
 }
 
+/// What an empty place shows.
+static NOTHING: LazyLock<Node> = LazyLock::new(Node::default);
+
 /// A view that is open.
 pub struct Shown<'a, T> {
     app: &'a mut TestApp<T>,
@@ -1164,8 +1274,14 @@ impl<T: Addon> Shown<'_, T> {
     pub fn tree(&self) -> &Node {
         match self.app.shown.get(&self.view) {
             Some((_, Content::View(node))) => node,
+            Some((_, Content::Nothing)) => &NOTHING,
             other => panic!("no view is shown here: {other:?}"),
         }
+    }
+
+    /// Whether the add-on shows nothing here.
+    pub fn is_empty(&self) -> bool {
+        matches!(self.app.shown.get(&self.view), Some((_, Content::Nothing)))
     }
 
     /// Something happens elsewhere while the view stays open.
@@ -1339,6 +1455,15 @@ fn rows(node: &Node) -> Vec<&PickRow> {
         _ => &[],
     };
     own.iter().chain(node.children.iter().flat_map(rows)).collect()
+}
+
+/// The places a view opens to others, with what each is about.
+fn regions(node: &Node) -> Vec<(&String, &Blob)> {
+    let own = match &node.kind {
+        Kind::Region { name, subject } => Some((name, subject)),
+        _ => None,
+    };
+    own.into_iter().chain(node.children.iter().flat_map(regions)).collect()
 }
 
 /// An empty value takes the old one away, as everywhere in the contract.

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{Clip, ClipId, Span, Time};
 use crate::package::Permission;
+use crate::storage::{SignIn, StorageOp, StorageState};
 use crate::view::{Node, Picture, Shows};
 use crate::{Blob, input, is_default};
 
@@ -35,6 +36,8 @@ pub enum Question {
     Running,
     /// Its own language file's words, in the user's language.
     Words,
+    /// How its storage does ([`crate::storage`]).
+    Storage,
     /// What was recorded of the mouse and the keys in a clip.
     AboutInput(ClipId),
     /// The mouse and the keys in a stretch of it.
@@ -53,6 +56,24 @@ impl Question {
             _ => None,
         }
     }
+
+    /// The answer where there is nobody to ask: no clip, nothing saved, no game, the year 1970.
+    pub fn unanswered(&self) -> Answer {
+        match self {
+            Self::Now => Answer::Now(Time(0)),
+            Self::Offset(_) => Answer::Offset(0),
+            Self::Clip(_) => Answer::Clip(None),
+            Self::Clips(_) => Answer::Clips(Vec::new()),
+            Self::Settings { .. } => Answer::Settings(None),
+            Self::Saved(_) => Answer::Saved(None),
+            Self::HasSecret(_) => Answer::HasSecret(false),
+            Self::Running => Answer::Running(None),
+            Self::Words => Answer::Words(None),
+            Self::Storage => Answer::Storage(None),
+            Self::AboutInput(_) => Answer::AboutInput(None),
+            Self::Input { .. } => Answer::Input(None),
+        }
+    }
 }
 
 /// The answer to a [`Question`], in its order.
@@ -67,6 +88,8 @@ pub enum Answer {
     HasSecret(bool),
     Running(Option<String>),
     Words(Option<Blob>),
+    /// `None` for an add-on without a storage.
+    Storage(Option<Box<StorageState>>),
     /// Nothing for a clip without recorded input.
     AboutInput(Option<Box<input::About>>),
     Input(Option<Box<input::Input>>),
@@ -113,6 +136,13 @@ pub enum Op {
     SetSecret {
         name: String,
         value: Option<String>,
+    },
+    /// Has the user sign in to a service in the browser; the secret of that name is set then.
+    /// Nothing.
+    SignIn(SignIn),
+    /// Ends a sign-in at the service and forgets it here. Nothing.
+    SignOut {
+        secret: String,
     },
     /// Keeps a picture; the app shows it as [`Picture::Kept`].
     KeepPicture {
@@ -173,7 +203,9 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "is_default")]
         is_popup: bool,
     },
-    CloseSheet { id: String },
+    CloseSheet {
+        id: String,
+    },
 
     // Work the user can watch.
     /// A line in the activity list until the ticket is dropped.
@@ -193,6 +225,9 @@ pub enum Op {
     // The recorder.
     Recorder(RecorderOp),
 
+    /// Its own storage.
+    Storage(StorageOp),
+
     // Other add-ons.
     /// Calls a method of an interface another add-on provides. The method's result as a blob.
     Call {
@@ -205,12 +240,25 @@ pub enum Op {
 /// What can be done to clips.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ClipOp {
-    Tag { clips: Vec<ClipId>, add: Vec<String>, remove: Vec<String> },
-    SetTitle { clip: ClipId, title: String },
-    SetFavourite { clips: Vec<ClipId>, is_on: bool },
+    Tag {
+        clips: Vec<ClipId>,
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
+    SetTitle {
+        clip: ClipId,
+        title: String,
+    },
+    SetFavourite {
+        clips: Vec<ClipId>,
+        is_on: bool,
+    },
     /// Keeps what the add-on knows about clips, under its own id; an empty blob removes it. One
     /// change for all of them.
-    SetFacts { name: String, values: Vec<(ClipId, Blob)> },
+    SetFacts {
+        name: String,
+        values: Vec<(ClipId, Blob)>,
+    },
     /// Uses a picture as the clip's own.
     SetPicture {
         clip: ClipId,
@@ -226,7 +274,10 @@ pub enum Target {
     /// A page of an add-on (its own when the id has no `/`).
     Page(String),
     Settings(String),
-    Clip { clip: ClipId, at: Option<Span> },
+    Clip {
+        clip: ClipId,
+        at: Option<Span>,
+    },
     /// The wall with these clips only, as a click on a node that shows them does it.
     Wall(Shows),
     /// An address in the browser.
@@ -429,6 +480,8 @@ pub enum FaultKind {
     Lost,
     /// The user said no.
     Declined,
+    /// There is no room for it.
+    Full,
 }
 
 impl std::fmt::Display for Fault {
@@ -442,7 +495,11 @@ impl std::error::Error for Fault {}
 impl Op {
     /// Whether it sends a clip's video or picture off this PC ([`Permission::SendClips`]).
     pub fn sends_clips(&self) -> bool {
-        let Self::Http(request) = self else { return false };
+        let request = match self {
+            Self::Http(request) => request,
+            Self::Storage(StorageOp::Send(_)) => return true,
+            _ => return false,
+        };
         match &request.body {
             Body::File(_) => true,
             Body::Form { files, .. } => !files.is_empty(),
@@ -468,6 +525,8 @@ impl Op {
                 Some(Permission::Game)
             }
             Self::Recorder(_) => Some(Permission::Record),
+            Self::Storage(_) => Some(Permission::Storage),
+            Self::SignIn(own) => Some(Permission::Internet(host_of(&own.tokens).to_owned())),
             _ => None,
         }
     }

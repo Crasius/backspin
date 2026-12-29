@@ -96,6 +96,20 @@ pub fn icon(addon: &AddonState) -> icons::Icon {
     })
 }
 
+/// The page's head: its title, and the way to an add-on from elsewhere once there is one.
+pub fn head(ui: &mut Ui, has_addons: bool) -> Option<Asked> {
+    let row = ui.available_rect_before_wrap();
+    let layout = Layout::right_to_left(Align::Center);
+    let mut end = ui.new_child(UiBuilder::new().max_rect(row).layout(layout));
+    let adds = has_addons && Button::subtle(t!("addon.add")).show(&mut end).clicked();
+    let room = row.with_max_x(end.min_rect().left() - tokens::HEAD_GAP);
+    let layout = Layout::left_to_right(Align::Center);
+    let mut start = ui.new_child(UiBuilder::new().max_rect(room).layout(layout));
+    panel::head_title(&mut start, TITLE.get());
+    ui.advance_cursor_after_rect(row);
+    adds.then_some(Asked::Add)
+}
+
 /// Draws the page into `ui`; `state` is how the host stands. `below` draws what still stands
 /// under Storage from the contract before.
 pub fn show(
@@ -227,6 +241,9 @@ fn row(ui: &mut Ui, rows: &mut Rows, addon: &AddonState, ends: (bool, bool)) -> 
     let layout = Layout::right_to_left(Align::Center);
     let mut controls = ui.new_child(UiBuilder::new().id_salt(id).max_rect(inner).layout(layout));
     controls.spacing_mut().item_spacing.x = GAP;
+    let (opens, _) = controls.allocate_exact_size(egui::Vec2::splat(tokens::ICON), Sense::hover());
+    let quiet = if response.hovered() { palette.text_primary } else { palette.text_faint };
+    glyph::paint(ui, icons::CARET_RIGHT, opens.center(), tokens::ICON, quiet);
     let mut asked = None;
     if matches!(addon.condition, Condition::Cannot(_)) {
         switch_disabled(&mut controls, false, name);

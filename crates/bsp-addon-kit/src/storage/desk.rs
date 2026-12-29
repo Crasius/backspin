@@ -1,0 +1,431 @@
+//! An add-on's place on the control thread (`crate::copies::Desk`), made of nothing but what the
+//! add-on said.
+//!
+//! - **The gates**, in order: the add-on has the place open, it is set up, its secrets are there,
+//!   its test passed.
+//! - **The test** runs on a thread of its own, once no copy is on its way: when the place or a
+//!   secret is new, and whenever the add-on asks. An add-on that signs its addresses is asked
+//!   whether its service answers.
+//! - **A place without room** lets no further clip start. The copies go on when the add-on says
+//!   that something changed about its space, and are tried again every [`AGAIN`].
+//! - **How it goes** ([`StorageState`]) is made once a round; the host hears it when it is another
+//!   one (`crate::uploads::overview::Drawn`).
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use backspin_contract::Blob;
+use backspin_contract::clip::{mins, secs};
+use backspin_contract::op::FaultKind;
+use backspin_contract::storage::{
+    self as said, Check, Doing, StorageOp, StorageState, Target as Said, Upload,
+};
+use bsp_addon::message::status::Space;
+use bsp_cloud::gate::WaitReason;
+use bsp_cloud::settings::{AfterUpload, LineMeasurement, NetworkLimits, TargetCheck};
+use bsp_cloud::target::Target;
+use bsp_cloud::transfer::sweep_leftovers;
+use bsp_cloud::{CloudSettings, TargetId};
+use bsp_i18n::{Kept, text};
+use bsp_model::ids::ClipId;
+use bsp_model::time::{Clock, TimeSpan, Timestamp};
+use bsp_model::units::ByteSize;
+
+use super::memory::rules;
+use super::place::{Found, LINE_TO, Way};
+use super::{Answer, fault, signed};
+use crate::copies::control::Moves;
+use crate::copies::mailbox::Post;
+use crate::copies::run::Ground;
+use crate::copies::{Desk, Network, Shown, Sweep};
+use crate::uploads::overview::{Left, Run, State};
+
+/// How long the copies rest after the place had no room (our own).
+const AGAIN: TimeSpan = TimeSpan::from_secs(3600);
+
+/// What the keeper and the desk's own threads post to the control thread.
+pub(super) enum Mail {
+    Declared(Box<said::Storage>),
+    SecretsChanged,
+    Ask(StorageOp, Answer),
+    /// The test of the place with this id ended.
+    Tested {
+        place: TargetId,
+        found: Result<Found, Kept>,
+    },
+}
+
+/// Where the test of the place stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Test {
+    Idle,
+    /// It starts in the next round without a copy on its way.
+    Due,
+    Running,
+}
+
+/// The place (module doc).
+pub(super) struct PlaceDesk {
+    way: Way,
+    post: Post<Mail>,
+    clock: Arc<dyn Clock>,
+    test: Test,
+    /// What the last test since the start came to.
+    tested: Option<Result<Found, Kept>>,
+    /// Who waits for the test.
+    waiting: Vec<Answer>,
+    /// When the copies are tried again after the place had no room.
+    again: Option<Timestamp>,
+    limits: NetworkLimits,
+    is_networked: bool,
+    /// How it goes, for the host.
+    state: Arc<Mutex<StorageState>>,
+    is_started: bool,
+}
+
+impl PlaceDesk {
+    pub(super) fn new(way: Way, own: &Ground<Mail>, state: Arc<Mutex<StorageState>>) -> Self {
+        let standing = way.standing();
+        let is_untested = standing.memory.check().is_none();
+        let (limits, is_networked) = (standing.limits(), standing.said.line.is_some());
+        drop(standing);
+        Self {
+            way,
+            post: own.post.clone(),
+            clock: Arc::clone(&own.clock),
+            test: if is_untested { Test::Due } else { Test::Idle },
+            tested: None,
+            waiting: Vec::new(),
+            again: None,
+            limits,
+            is_networked,
+            state,
+            is_started: false,
+        }
+    }
+
+    /// The add-on says something new.
+    fn declared(&mut self, storage: said::Storage, moves: &mut Moves<Mail>) {
+        let mut standing = self.way.standing();
+        let space = standing.said.space;
+        let is_moved = standing.declare(storage);
+        let has_other_space = standing.said.space != space;
+        self.limits = standing.limits();
+        let is_untested = standing.memory.check().is_none();
+        drop(standing);
+        self.way.look_for_secrets();
+        if is_moved {
+            // What is on its way goes to the place the user left.
+            moves.stop_running();
+            moves.sweep_again();
+            moves.go_on();
+            self.tested = None;
+        }
+        if is_moved || (is_untested && self.tested.is_none() && self.test == Test::Idle) {
+            self.test = Test::Due;
+        }
+        if has_other_space && self.again.take().is_some() {
+            moves.go_on();
+        }
+        moves.look_again();
+        moves.show_figures();
+    }
+
+    fn ask(&mut self, op: StorageOp, answer: Answer, moves: &mut Moves<Mail>) {
+        let refused = |why: Kept| Err(fault(FaultKind::Failed, why.said()));
+        let result = match op {
+            StorageOp::Check => match self.closed().filter(|why| *why != WaitReason::NotTested) {
+                Some(reason) => refused(self.waits_text(reason)),
+                None => {
+                    self.test = Test::Due;
+                    self.waiting.push(answer);
+                    return;
+                }
+            },
+            StorageOp::Pause(is_paused) => {
+                self.way.standing().pause(is_paused);
+                moves.set_paused(is_paused);
+                Ok(Blob::default())
+            }
+            StorageOp::TryAgain => {
+                self.again = None;
+                moves.go_on();
+                moves.try_again();
+                if self.way.standing().memory.check().is_none() {
+                    self.test = Test::Due;
+                }
+                Ok(Blob::default())
+            }
+            StorageOp::Measure if self.is_networked => {
+                moves.test_speed();
+                Ok(Blob::default())
+            }
+            StorageOp::Measure => refused(text!("storage.no_line").into()),
+            StorageOp::Send(clips) => match self.closed() {
+                Some(reason) => refused(self.waits_text(reason)),
+                None => {
+                    clips.into_iter().for_each(|clip| moves.ask(ClipId::from_u128(clip.0)));
+                    Ok(Blob::default())
+                }
+            },
+        };
+        answer(result);
+    }
+
+    /// The test of `place` ended.
+    fn was_tested(
+        &mut self,
+        place: &TargetId,
+        found: Result<Found, Kept>,
+        moves: &mut Moves<Mail>,
+    ) {
+        if self.way.standing().target_id() != *place {
+            // The user picked another place meanwhile; its own test follows.
+            self.test = Test::Due;
+            return;
+        }
+        if self.test == Test::Running {
+            self.test = Test::Idle;
+        }
+        match &found {
+            Ok(found) => {
+                tracing::info!("The storage {} passed its test.", self.way.id);
+                self.way.standing().passed(TargetCheck {
+                    at: moves.wall(),
+                    can_delete: found.can_delete,
+                    stores_crc64nvme: found.stores_crc64nvme,
+                });
+                moves.go_on();
+                moves.sweep_again();
+                moves.look_again();
+            }
+            Err(why) => {
+                tracing::info!("The storage {} failed its test: {}", self.way.id, why.source());
+            }
+        }
+        for answer in std::mem::take(&mut self.waiting) {
+            answer(match &found {
+                Ok(_) => Ok(Blob::default()),
+                Err(why) => Err(fault(FaultKind::Failed, why.said())),
+            });
+        }
+        self.tested = Some(found);
+    }
+
+    /// How it goes, from what the round found.
+    fn state(&self, shown: &Shown) -> StorageState {
+        let overview = &shown.overview;
+        let (doing, because) = doing(&overview.state);
+        let check = match &self.tested {
+            _ if self.test == Test::Running || self.is_due() => Check::Running,
+            Some(Err(why)) => Check::Failed(why.said()),
+            Some(Ok(found)) => Check::Passed {
+                can_delete: found.can_delete,
+                free: found.free.map(ByteSize::as_bytes),
+            },
+            None => match self.way.standing().memory.check() {
+                Some(check) => Check::Passed { can_delete: check.can_delete, free: None },
+                None => Check::None,
+            },
+        };
+        let count = |clips: usize| u32::try_from(clips).unwrap_or(u32::MAX);
+        let speed = self.limits.line.or(self.limits.measured.map(|found| found.upload));
+        let failed = overview.failed.as_ref();
+        StorageState {
+            doing,
+            because: because.or_else(|| overview.trouble.clone()).unwrap_or_default(),
+            is_paused: shown.is_paused,
+            check,
+            going: overview.going.iter().filter_map(|clip| clip.parse().ok()).collect(),
+            waiting: overview.queued.map(count),
+            stored: overview.stored.map(count),
+            run: overview.run.as_ref().map(upload),
+            failed: failed.map(|own| (count(own.clips + own.details), own.why.clone())),
+            speed: speed.map(|speed| speed.as_bps() / 1_000_000).filter(|_| self.is_networked),
+        }
+    }
+}
+
+/// What the uploads do in the words of the contract, and why.
+fn doing(state: &State) -> (Doing, Option<String>) {
+    match state {
+        State::Looking => (Doing::Looking, None),
+        State::UpToDate | State::Partly => (Doing::UpToDate, None),
+        State::Going(held) => (Doing::Uploading, held.clone()),
+        State::Details | State::Starting => (Doing::Uploading, None),
+        State::Testing => (Doing::Testing, None),
+        State::NotReady(why) => (Doing::NotReady, Some(why.clone())),
+        State::Held(why) | State::Waiting(why) => (Doing::Waiting, Some(why.clone())),
+        State::Paused => (Doing::Waiting, None),
+        State::Stopped(why) => (Doing::Stopped, Some(why.clone())),
+    }
+}
+
+fn upload(run: &Run) -> Upload {
+    Upload {
+        sent: run.sent,
+        total: run.total,
+        part: run.share.fraction(),
+        rate: run.rate.map(|rate| u64::from(rate.as_bps())),
+        left: run.left.map(|left| match left {
+            Left::UnderAMinute => secs(30),
+            Left::Minutes(minutes) => mins(i64::from(minutes)),
+            Left::Hours(hours) => mins(i64::from(hours) * 60),
+        }),
+    }
+}
+
+impl Desk for PlaceDesk {
+    type Mail = Mail;
+
+    fn sweep(&self) -> Sweep {
+        match self.way.standing().said.target {
+            Said::Signed(_) => signed::sweep,
+            Said::S3(_) | Said::Folder(_) => sweep_leftovers,
+        }
+    }
+
+    fn checksum(&self) -> bool {
+        self.way.standing().memory.check().is_some_and(|check| check.stores_crc64nvme)
+    }
+
+    fn rules(&self) -> CloudSettings {
+        rules(&self.way.standing().said.rules)
+    }
+
+    fn target_id(&self) -> TargetId {
+        self.way.standing().target_id()
+    }
+
+    fn label(&self) -> Option<String> {
+        let standing = self.way.standing();
+        standing.is_set_up().then(|| standing.said.name.clone())
+    }
+
+    fn after_upload(&self) -> AfterUpload {
+        self.way.standing().after_upload()
+    }
+
+    fn closed(&self) -> Option<WaitReason> {
+        let standing = self.way.standing();
+        match () {
+            () if standing.said.closed.is_some() => Some(WaitReason::ModuleOff),
+            () if !standing.is_set_up() => Some(WaitReason::NoTarget),
+            () if !standing.has_secrets => Some(WaitReason::KeysMissing),
+            () => standing.memory.check().is_none().then_some(WaitReason::NotTested),
+        }
+    }
+
+    fn network(&self) -> Option<Network<'_>> {
+        self.is_networked.then(|| Network {
+            limits: &self.limits,
+            address: self.way.address(),
+            connection: bsp_cloud::connection,
+            words: &LINE_TO,
+        })
+    }
+
+    fn measured(&mut self, found: LineMeasurement, _moves: &mut Moves<Mail>) {
+        let mut standing = self.way.standing();
+        standing.measured(found);
+        self.limits = standing.limits();
+    }
+
+    fn waits_text(&self, reason: WaitReason) -> Kept {
+        let closed = self.way.standing().said.closed.clone();
+        if let Some(words) = closed.filter(|_| reason == WaitReason::ModuleOff) {
+            return words.into();
+        }
+        match (reason, &self.tested) {
+            (WaitReason::NotTested, Some(Err(why))) => why.clone(),
+            (WaitReason::NotTested, _) => text!("storage.testing").into(),
+            (WaitReason::NoTarget, _) => text!("storage.no_place").into(),
+            (WaitReason::KeysMissing, _) => text!("storage.no_secret").into(),
+            (WaitReason::NoRecorder, _) => text!("storage.no_recorder").into(),
+            (other, _) => other.message().into(),
+        }
+    }
+
+    fn target(&self) -> Result<Arc<dyn Target>, Kept> {
+        self.way.target()
+    }
+
+    /// What the add-on says comes through the keeper.
+    fn reload(&mut self) {}
+
+    fn on(&mut self, mail: Mail, moves: &mut Moves<Mail>) {
+        match mail {
+            Mail::Declared(storage) => self.declared(*storage, moves),
+            Mail::SecretsChanged => {
+                self.way.look_for_secrets();
+                self.test = Test::Due;
+                moves.go_on();
+            }
+            Mail::Ask(op, answer) => self.ask(op, answer, moves),
+            Mail::Tested { place, found } => self.was_tested(&place, found, moves),
+        }
+    }
+
+    fn round(&mut self, moves: &mut Moves<Mail>) {
+        if !std::mem::replace(&mut self.is_started, true) {
+            moves.set_paused(self.way.standing().memory.is_paused());
+            moves.show_figures();
+        }
+        if self.again.is_some_and(|again| self.clock.now() >= again) {
+            self.again = None;
+            moves.go_on();
+        }
+    }
+
+    fn is_due(&self) -> bool {
+        let standing = self.way.standing();
+        self.test == Test::Due
+            && standing.is_set_up()
+            && standing.has_secrets
+            && standing.said.closed.is_none()
+    }
+
+    fn is_busy(&self) -> bool {
+        self.test == Test::Running
+    }
+
+    fn start_due(&mut self, _moves: &mut Moves<Mail>) {
+        self.test = Test::Running;
+        let (way, post, place) = (self.way.clone(), self.post.clone(), self.target_id());
+        let spawned =
+            std::thread::Builder::new().name("storage-test".to_owned()).spawn(move || {
+                post.own(Mail::Tested { place, found: way.test() });
+            });
+        if let Err(error) = spawned {
+            tracing::error!("The test of a storage did not start: {error}");
+            self.test = Test::Idle;
+        }
+    }
+
+    fn next_look(&self) -> Option<TimeSpan> {
+        let again = self.again?;
+        Some(again.since(self.clock.now()).max(TimeSpan::from_secs(1)))
+    }
+
+    fn copy_ended(&mut self, moves: &mut Moves<Mail>) {
+        if self.way.had_no_room() && moves.is_halted() {
+            self.again = Some(self.clock.now() + AGAIN);
+        }
+    }
+
+    fn space(&self) -> Option<Space> {
+        let space = self.way.standing().said.space?;
+        Some(Space { used: space.used, limit: space.limit, full: self.again.is_some() })
+    }
+
+    fn can_delete(&self) -> Option<bool> {
+        self.way.standing().memory.check().map(|check| check.can_delete)
+    }
+
+    fn show(&mut self, shown: Shown) -> bool {
+        let new = self.state(&shown);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_new = *state != new;
+        *state = new;
+        is_new
+    }
+}

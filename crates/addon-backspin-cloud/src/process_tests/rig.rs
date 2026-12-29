@@ -401,6 +401,7 @@ impl Rig {
             // No window of this PC is a game's.
             in_front: Arc::new(InFront::new(Arc::new(|| None))),
             own_process: false,
+            has_switch: true,
             system_language: Language::of_tag("en").expect("the app speaks English"),
         };
         let (opened, browser) = mpsc::channel();

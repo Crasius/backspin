@@ -17,7 +17,6 @@ use std::rc::Rc;
 
 use backspin_contract::clip::{Clip, ClipId, Moment, Span};
 use backspin_contract::drawing::Drawing;
-use backspin_contract::message::topic;
 use backspin_contract::op::Track;
 use backspin_contract::package::{Permission, Theme, Wish};
 use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject, WallFilter};

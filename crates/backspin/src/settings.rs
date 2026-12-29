@@ -2,7 +2,6 @@
 //! them as its own type.
 //!
 //! ```ignore
-//! /// What the user reads is the field's own comment: the first line is its name, the rest says more.
 //! #[derive(Settings)]
 //! struct Prefs {
 //!     /// Make a video after each evening
@@ -19,9 +18,25 @@
 //! let prefs = settings::<Prefs>();
 //! ```
 //!
+//! What the user reads is the field's own comment: the first line is its name, the rest says more.
+//! An add-on with languages ([`crate::words`]) has it in `locales/en.json` instead, and a comment
+//! is a comment again:
+//!
+//! ```json
+//! "settings": {
+//!   "by_itself": "Make a video after each evening",
+//!   "webhook": { "name": "Webhook address", "hint": "Discord shows it under Channel settings." }
+//! },
+//! "groups": { "video": "Video" },
+//! "choices": { "order": { "best": "The best last", "time": "As they happened" } }
+//! ```
+//!
+//! `unit` and `placeholder` can stand there too. A field, a `group = "video"` or a variant of a
+//! `Choices` enum (`Order::Best`) without its word there does not compile.
+//!
 //! A field marked `per_game` can have another value for a game and for a single clip:
-//! `settings_on::<Prefs>(clip)`. One marked `hidden` is on no page of the app, for a value your own
-//! page changes.
+//! `settings_on::<Prefs>(clip)`. One marked `hidden` is on no page of the app and needs no words, for
+//! a value your own page changes.
 //!
 //! `Prefs::default()` has the shipped values, so a test says only what it changes:
 //! `app.settings(&Prefs { longest: 30, ..Prefs::default() })`.

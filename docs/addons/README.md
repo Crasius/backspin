@@ -10,6 +10,7 @@ An add-on is one struct with plain methods. `setup` says where it adds something
 | [reference.md](reference.md) | What a `Clip`, a `Heading`, an error and the others hold, and the names of the icons |
 | [games.md](games.md) | What each game writes on its clips, and how you read it |
 | [cookbook.md](cookbook.md) | Settings, the internet, long work, videos, other add-ons, tests |
+| [languages.md](languages.md) | Your words in English, German and Spanish |
 | [for-prism-people.md](for-prism-people.md) | The same ideas under the names you know from WPF and Prism |
 
 ## Your first add-on
@@ -25,7 +26,7 @@ cd addons
 
 The first call builds the tool, which takes a few minutes once.
 
-Backspin now has a page `Clip goal`. Leave `dev` running, open `addons/clip-goal/src/lib.rs`, change a word in it and save: the page changes a moment later.
+Backspin now has a page `Clip goal`. Leave `dev` running, open `addons/clip-goal/src/lib.rs`, change something in it and save: the page changes a moment later. Its words are in `locales/en.json`, and a changed word shows as fast.
 
 This is all of it:
 
@@ -50,8 +51,9 @@ impl Default for Goal {
 }
 
 impl Addon for ClipGoal {
+    /// What it adds to Backspin. Nothing runs here; it is asked once, when the package is made.
     fn setup(app: &mut Setup<Self>) {
-        app.page("week", "Clip goal", Self::page).icon(Icon::TARGET);
+        app.page("week", t!("addon.name"), Self::page).icon(Icon::TARGET);
     }
 }
 
@@ -60,9 +62,12 @@ impl ClipGoal {
         let week = clips::find().since(app::now() - hours(24 * 7)).all();
         let goal = self.goal.get().clips;
         column((
-            title(format!("{} of {goal} clips this week", week.len())),
+            title(t!("week", clips = week.len(), goal)),
             progress(week.len() as f32 / f32::from(goal)),
-            button("One more").on_click(Self::one_more),
+            row((
+                button(t!("less")).quiet().on_click(Self::one_less),
+                button(t!("more")).on_click(Self::one_more),
+            )),
             clip_grid(week.iter().map(|clip| clip.id)),
         ))
     }
@@ -70,12 +75,16 @@ impl ClipGoal {
     fn one_more(&self) {
         self.goal.update(|goal| goal.clips += 1);
     }
+
+    fn one_less(&self) {
+        self.goal.update(|goal| goal.clips = goal.clips.saturating_sub(1).max(1));
+    }
 }
 
 backspin::export!(ClipGoal);
 ```
 
-What you did not have to write: nobody registers the page anywhere else, nobody tells it to redraw, nobody loads or saves the goal. Save a clip while the page is open and the number goes up.
+What you did not have to write: nobody registers the page anywhere else, nobody tells it to redraw, nobody loads or saves the goal. Save a clip while the page is open and the number goes up. The words are in `locales`, so the page speaks German to a German user.
 
 ## Three rules
 
@@ -89,7 +98,7 @@ What you did not have to write: nobody registers the page anywhere else, nobody 
 |---|---|
 | `backspin new <name>` | A new add-on that already does something, with its test. It asks what it starts with: `page`, `wall`, `command` or `theme` |
 | `backspin dev [name]` | Builds on every save and hands the result to the running Backspin. The add-on's log and its errors stand in the terminal |
-| `backspin test [name..]` | Runs its tests. No Backspin, no game, no internet, no waiting |
+| `backspin test [name..]` | Runs its tests, and names what a language lacks. No Backspin, no game, no internet, no waiting |
 | `backspin shot [name..]` | Draws every view a test hands over with `.shot("a name")`, dark or with `--light`, into `target/shots` |
 | `backspin pack [name..]` | Makes the package others can install, and says what it adds and what it may do |
 
@@ -99,12 +108,14 @@ Without a name it is the add-on whose folder you are in.
 
 ```
 clip-goal/
-  Cargo.toml        its name, its sentence, its icon
+  Cargo.toml        its version and its icon
+  locales/en.json   its words, with its name and its sentence
+  locales/de.json   the same in German, and es.json in Spanish
   src/lib.rs        the add-on and its tests
   pictures/         pictures it shows: asset("pictures/ahri.png")
 ```
 
-`[package.metadata.backspin]` in `Cargo.toml` holds the name people read and one of the app's icons. Everything else about it stands in `setup`; there is no second list to keep in step.
+`[package.metadata.backspin]` in `Cargo.toml` holds one of the app's icons. Everything else about it stands in `setup`; there is no second list to keep in step.
 
 ## A theme needs no code
 

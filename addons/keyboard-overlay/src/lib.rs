@@ -45,16 +45,16 @@ const ON_PAGE: f32 = 36.0;
 const GAP: f32 = 4.0;
 const BUTTON: f32 = 88.0;
 /// The views of its page.
-const VIEWS: [&str; 2] = ["Which keys", "Arrange them"];
+const VIEWS: [Text; 2] = [text!("page.which"), text!("page.arrange")];
 /// The mouse on the page.
-const MOUSE: [(Cap, &str); 7] = [
-    (Cap::Button(Buttons::LEFT.0), "Left"),
-    (Cap::Button(Buttons::MIDDLE.0), "Middle"),
-    (Cap::Button(Buttons::RIGHT.0), "Right"),
-    (Cap::Button(Buttons::BACK.0), "Back"),
-    (Cap::Button(Buttons::FORWARD.0), "Forward"),
-    (Cap::WheelUp, "Wheel up"),
-    (Cap::WheelDown, "Wheel down"),
+const MOUSE: [(Cap, Text); 7] = [
+    (Cap::Button(Buttons::LEFT.0), text!("mouse.left")),
+    (Cap::Button(Buttons::MIDDLE.0), text!("mouse.middle")),
+    (Cap::Button(Buttons::RIGHT.0), text!("mouse.right")),
+    (Cap::Button(Buttons::BACK.0), text!("mouse.back")),
+    (Cap::Button(Buttons::FORWARD.0), text!("mouse.forward")),
+    (Cap::WheelUp, text!("mouse.wheel_up")),
+    (Cap::WheelDown, text!("mouse.wheel_down")),
 ];
 
 #[derive(Default)]
@@ -68,12 +68,12 @@ struct KeyboardOverlay {
 impl Addon for KeyboardOverlay {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.settings_page("Key overlay", Self::page);
-        app.overlay("keys", "Keys", Self::paint)
+        app.settings_page(t!("addon.name"), Self::page);
+        app.overlay("keys", t!("overlay"), Self::paint)
             .icon(Icon::KEYBOARD)
             .stands(0.0, 0.93)
             .needs_input();
-        app.may(Permission::Input, "to show the keys you pressed");
+        app.may(Permission::Input, t!("may.input"));
     }
 }
 
@@ -101,7 +101,7 @@ impl KeyboardOverlay {
 
     fn page(&self) -> View {
         let view = if self.view.get() == 0 { self.choose() } else { self.arrange() };
-        column((tabs(VIEWS, &self.view), view))
+        column((tabs(VIEWS.map(Text::get), &self.view), view))
     }
 
     fn choose(&self) -> View {
@@ -126,11 +126,12 @@ impl KeyboardOverlay {
             }
             row(line).gap(Space::Tiny)
         });
-        let mouse = MOUSE.map(|(cap, name)| Self::key(cap, name, is_shown(cap)).width(BUTTON));
+        let mouse =
+            MOUSE.map(|(cap, name)| Self::key(cap, name.get(), is_shown(cap)).width(BUTTON));
         column((
-            small("Click a key to show or hide it.").muted(),
+            small(t!("page.how")).muted(),
             column(rows.collect::<Vec<_>>()).gap(Space::Tiny),
-            small("Mouse").muted(),
+            small(t!("page.mouse")).muted(),
             row(Vec::from(mouse)).gap(Space::Tiny),
         ))
     }
@@ -171,19 +172,20 @@ impl KeyboardOverlay {
             BoardPart { least: [f32::from(arranged::LEAST); 2], sizing: Sizing::Free, ..part }
         });
         let board = board(arranged::ROOM.map(f32::from), parts.collect::<Vec<_>>())
+            .grow()
             .step(1.0)
             .picked(picked.clone())
             .on_pick(Self::pick)
             .on_place(Self::place);
         let own = shown.iter().find(|own| arranged::code(own.cap) == picked);
         let below = own.map_or_else(
-            || small("Click a key to move it, to size it or to change what it says.").muted(),
+            || small(t!("page.how_to_arrange")).muted(),
             |own| {
                 row((
                     text(cap_name(own.cap)),
-                    text_field(&own.words).placeholder("Your own words").on_change(Self::name),
+                    text_field(&own.words).placeholder(t!("page.words")).on_change(Self::name),
                     spacer(),
-                    button("Put it back").quiet().on_click(Self::put_back),
+                    button(t!("page.put_back")).quiet().on_click(Self::put_back),
                 ))
             },
         );
@@ -244,7 +246,7 @@ fn change_one(cap: Cap, one: impl FnOnce(&mut Own)) {
 fn cap_name(cap: Cap) -> String {
     match cap {
         Cap::Key(key) => page_name(key),
-        _ => MOUSE.iter().find(|own| own.0 == cap).map_or("", |own| own.1).to_owned(),
+        _ => MOUSE.iter().find(|own| own.0 == cap).map_or("", |own| own.1.get()).to_owned(),
     }
 }
 
@@ -302,14 +304,14 @@ fn page_name(key: Key) -> String {
         0x2B => "\\",
         0x0E => "Back",
         0x0F => "Tab",
-        0x3A => "Caps",
+        0x3A => t!("key.caps"),
         0x1C => "Enter",
-        0x2A | 0x36 => "Shift",
-        0x1D | 0x801D => "Ctrl",
+        0x2A | 0x36 => t!("key.shift"),
+        0x1D | 0x801D => t!("key.ctrl"),
         0x38 | 0x8038 => "Alt",
         0x805B | 0x805C => "Win",
-        0x805D => "Menu",
-        0x39 => "Space",
+        0x805D => t!("key.menu"),
+        0x39 => t!("key.space"),
         0x8048 => "↑",
         0x8050 => "↓",
         0x804B => "←",

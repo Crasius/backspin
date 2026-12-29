@@ -1,6 +1,5 @@
 [package]
 name = "network-share"
-description = "Moves your clips to a folder on your NAS or another PC and plays them from there."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +7,6 @@ license-file.workspace = true
 publish.workspace = true
 
 [package.metadata.backspin]
-name = "Network share"
 icon = "hard_drives"
 
 [lib]

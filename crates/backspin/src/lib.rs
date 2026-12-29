@@ -57,6 +57,7 @@
 //! | add something somewhere | [`Setup`]: `app.` lists every place |
 //! | build a view | [`view`]: `row`, `column`, `button`, `field`, `list` … |
 //! | remember something | [`State`] while it runs, [`Saved`] and [`SavedMap`] for good, a [`clips::Fact`] with a clip |
+//! | speak the user's language | [`words`]: `t!("key")` and a file per language |
 //! | have settings | [`mod@settings`]: `#[derive(Settings)]` |
 //! | find and change clips | [`clips`] |
 //! | use the internet | [`http`] |
@@ -115,6 +116,7 @@ pub mod view;
 #[cfg(target_arch = "wasm32")]
 #[doc(hidden)]
 pub mod wasm;
+pub mod words;
 
 // `#[interface]` writes `::backspin`, also for the interface this crate declares.
 extern crate self as backspin;
@@ -239,6 +241,7 @@ pub mod prelude {
         setting, skeleton, slider, small, spacer, split, stack, stat, submenu, switch, table, tabs,
         text, text_field, title, toggle, wrap,
     };
+    pub use crate::words::{Text, t, text};
     pub use crate::{
         Addon, Context, Error, Result, Saved, SavedMap, State, app, bail, clips, data, files, http,
         info, inject, input, jobs, media, recorder, sheet, spawn, warn,

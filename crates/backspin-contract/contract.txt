@@ -264,10 +264,14 @@ Answer
   | Saved (Option<Blob>)
   | HasSecret (bool)
   | Running (Vec<GameRun>)
-  | Words (Option<Blob>)
+  | Words (Option<Box<Words>>)
   | Storage (Option<Box<StorageState>>)
   | AboutInput (Option<Box<input::About>>)
   | Input (Option<Box<input::Input>>)
+Words
+  language?: String
+  messages?: Messages
+Messages = std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>
 Query
   game?: Option<String>
   from?: Option<Time>
@@ -408,6 +412,7 @@ Package
   icon?: Option<Icon>
   has_code?: bool
   setup?: Setup (its fields stand here)
+  translations?: BTreeMap<String, BTreeMap<String, String>>
 Setup
   contributions?: Vec<Contribution>
   permissions?: Vec<Wish>

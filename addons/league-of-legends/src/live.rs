@@ -15,6 +15,8 @@ use kit_matches::{Detail, Kda, Kill, Match, Outcome, Part, Player, Stat, Team, T
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::kept;
+
 const ME: &str = "/liveclientdata/activeplayername";
 const PLAYERS: &str = "/liveclientdata/playerlist";
 const EVENTS: &str = "/liveclientdata/eventdata";
@@ -77,7 +79,7 @@ impl Bodies {
     }
 
     fn teams(&self, own: &Listed, stats: &Stats) -> Vec<Team> {
-        let team = |name: &str, players: Vec<&Listed>| {
+        let team = |name: Text, players: Vec<&Listed>| {
             let mut players = players;
             players.sort_by_key(|player| player.place());
             let row = |player: &&Listed| Player {
@@ -88,13 +90,13 @@ impl Bodies {
                 items: player.build(),
                 is_user: std::ptr::eq(*player, own),
             };
-            Team { name: name.to_owned(), players: players.iter().map(row).collect() }
+            Team { name: name.in_english().to_owned(), players: players.iter().map(row).collect() }
         };
         if stats.mode == "CHERRY" {
             // In Arena two play together, and the list does not say who.
-            return vec![team("Players", self.players.iter().collect())];
+            return vec![team(kept::PLAYERS, self.players.iter().collect())];
         }
-        let mut sides = [("ORDER", "Blue team"), ("CHAOS", "Red team")];
+        let mut sides = [("ORDER", kept::BLUE), ("CHAOS", kept::RED)];
         if own.team == "CHAOS" {
             sides.reverse();
         }
@@ -146,26 +148,30 @@ pub fn name_runs(kills: &mut [Kill]) {
             _ => 1,
         };
         let name = match kill.nth {
-            2 => "Double kill",
-            3 => "Triple kill",
-            4 => "Quadra kill",
-            5 => "Penta kill",
-            _ => "",
+            2 => kept::DOUBLE,
+            3 => kept::TRIPLE,
+            4 => kept::QUADRA,
+            5 => kept::PENTA,
+            _ => {
+                kill.run.clear();
+                last = Some((kill.clock, kill.nth));
+                continue;
+            }
         };
-        name.clone_into(&mut kill.run);
+        name.in_english().clone_into(&mut kill.run);
         last = Some((kill.clock, kill.nth));
     }
 }
 
 /// The numbers beside the score: minions, and how much of the team's kills the user was in.
 pub fn numbers(minions: u32, length: Span, kda: Kda, team_kills: u32) -> Vec<Stat> {
-    let mut numbers = vec![Stat::new(minions, "CS")];
+    let mut numbers = vec![Stat::new(minions, kept::MINIONS)];
     if length >= mins(5) {
         let a_minute = f64::from(minions) * 60.0 / length.secs();
-        numbers.push(Stat::new(format!("{a_minute:.1}"), "CS per minute"));
+        numbers.push(Stat::new(format!("{a_minute:.1}"), kept::MINIONS_A_MINUTE));
     }
     if let Some(part) = ((kda.kills + kda.assists) * 100).checked_div(team_kills) {
-        numbers.push(Stat::new(format!("{} %", part.min(100)), "Kill participation"));
+        numbers.push(Stat::new(format!("{} %", part.min(100)), kept::PARTICIPATION));
     }
     numbers
 }
@@ -173,18 +179,17 @@ pub fn numbers(minions: u32, length: Span, kda: Kda, team_kills: u32) -> Vec<Sta
 /// A mode as players call it; one we do not know as the game does.
 pub fn mode(id: &str) -> String {
     let name = match id {
-        "CLASSIC" => "Summoner's Rift",
-        "SWIFTPLAY" => "Swiftplay",
-        "KIWI" => "ARAM: Mayhem",
-        "CHERRY" => "Arena",
-        "ARURF" => "ARURF",
-        "ONEFORALL" => "One for All",
-        "ULTBOOK" => "Ultimate Spellbook",
-        "NEXUSBLITZ" => "Nexus Blitz",
-        "TUTORIAL" => "Tutorial",
-        other => other,
+        "CLASSIC" => kept::RIFT,
+        "SWIFTPLAY" => kept::SWIFTPLAY,
+        "KIWI" => kept::MAYHEM,
+        "CHERRY" => kept::ARENA,
+        "ONEFORALL" => kept::ONE_FOR_ALL,
+        "ULTBOOK" => kept::SPELLBOOK,
+        "NEXUSBLITZ" => kept::NEXUS_BLITZ,
+        "TUTORIAL" => kept::TUTORIAL,
+        other => return other.to_owned(),
     };
-    name.to_owned()
+    name.in_english().to_owned()
 }
 
 /// A champion by the name Riot's data has for it (`MonkeyKing`), read `Wukong`.

@@ -7,24 +7,15 @@ struct Highlights;
 
 #[derive(Settings)]
 struct Prefs {
-    /// Make one when the game closes
-    /// From everything you clipped since the game started.
     by_itself: bool,
-    /// Fewest kills
-    /// With fewer you get no video by itself. From a menu you can always make one.
     #[setting(range = 1..=20, default = 3, needs = "by_itself")]
     fewest: usize,
-    /// Longest video
-    /// The best moments go in first.
     #[setting(range = 15..=300, step = 15, default = 60, unit = "s")]
     longest: u32,
-    /// Before each moment
     #[setting(range = 1..=15, default = 3, unit = "s")]
     before: u32,
-    /// After each moment
     #[setting(range = 1..=15, default = 2, unit = "s")]
     after: u32,
-    /// Start with a title
     #[setting(default = true)]
     with_title: bool,
 }
@@ -35,11 +26,11 @@ const TITLE: Span = millis(2_500);
 impl Addon for Highlights {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.group_menu("Make a highlights video", Self::make).icon(Icon::FILM_STRIP).needs_video();
-        app.clip_menu("Make a highlights video", Self::make).icon(Icon::FILM_STRIP).needs_video();
+        app.group_menu(t!("make"), Self::make).icon(Icon::FILM_STRIP).needs_video();
+        app.clip_menu(t!("make"), Self::make).icon(Icon::FILM_STRIP).needs_video();
         app.on(Self::game_ended);
         app.works_in_background();
-        app.may(Permission::MakeClips, "to put the finished video into your library");
+        app.may(Permission::MakeClips, t!("may.make_clips"));
     }
 }
 
@@ -61,12 +52,12 @@ impl Highlights {
         let prefs = settings::<Prefs>();
         let all = prefs.stretches(&clips);
         let parts = kit_moments::best_within(&all, secs(prefs.longest.into()));
-        let best = kit_moments::best(&parts).context("Nothing happens in these clips")?;
-        let clip = clips::get(best.clip).context("The clip is gone")?;
+        let best = kit_moments::best(&parts).context(t!("nothing"))?;
+        let clip = clips::get(best.clip).context(t!("gone"))?;
 
-        let job = jobs::start("Making your highlights");
+        let job = jobs::start(t!("making"));
         let day = clip.created.day().name();
-        let mut video = media::compose(format!("Highlights, {day}")).game(&clip.game);
+        let mut video = media::compose(t!("video_title", day = &day)).game(&clip.game);
         if prefs.with_title {
             let kills = parts.iter().map(|part| part.count).sum();
             media::draw("title", (1920, 1080), title_picture(&clip, best.at, &day, kills)).await?;
@@ -76,7 +67,7 @@ impl Highlights {
             video = video.part(part.clip, part.from, part.to);
         }
         let made = video.fade_out(millis(800)).progress(&job).make().await?;
-        app::tell_and_open("Your highlights are ready", Target::Clip { clip: made, at: None });
+        app::tell_and_open(t!("ready"), Target::Clip { clip: made, at: None });
         Ok(())
     }
 }
@@ -90,9 +81,9 @@ impl Prefs {
 /// The best moment as a still, and over it what this is.
 fn title_picture(clip: &Clip, at: Span, day: &str, moments: usize) -> View {
     let words = column((
-        display("Highlights"),
+        display(t!("title")),
         heading(&clip.game_name),
-        text(format!("{day} · {moments} moments")).muted(),
+        text(t!("moments", day, count = moments)).muted(),
     ));
     stack((picture(clip.picture_at(at)), card(words))).align(Align::Center)
 }

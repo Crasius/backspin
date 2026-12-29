@@ -5,17 +5,18 @@
 //! app.settings_page("Copies", Self::page);
 //!
 //! fn page(&self) -> View {
-//!     kit_storage::status::<Self>("the folder", false)
+//!     kit_storage::status::<Self>(t!("way"), false)
 //! }
 //! ```
 
 use backspin::prelude::*;
 use backspin::storage::{self, Check, Doing, Hours, StorageState, Upload};
 
-/// How it goes with the clips on their way to `place`, and what the user can do about it: hold
-/// them, look at the place again, try again what failed, test the line of a place beyond it.
+/// How it goes with the clips on their way to a place, and what the user can do about it: hold
+/// them, look at the place again, try again what failed, test the line of a place beyond it. `way`
+/// is what the way there is called: "The way to the folder".
 #[must_use]
-pub fn status<T: 'static>(place: &str, has_line: bool) -> View {
+pub fn status<T: 'static>(way: &str, has_line: bool) -> View {
     let own = storage::state();
     let (headline, tone) = headline(&own);
     column((
@@ -24,59 +25,52 @@ pub fn status<T: 'static>(place: &str, has_line: bool) -> View {
             (!own.because.is_empty()).then(|| text(&own.because).muted()),
             own.run.as_ref().map(going),
             row((
-                own.stored.map(|clips| stat(clips, "copied")),
-                own.waiting.map(|clips| stat(clips, "waiting")),
-                own.speed.filter(|_| has_line).map(|most| stat(most, "Mbit/s upload")),
+                own.stored.map(|clips| stat(clips, t!("stat.copied"))),
+                own.waiting.map(|clips| stat(clips, t!("stat.waiting"))),
+                own.speed.filter(|_| has_line).map(|most| stat(most, t!("stat.speed"))),
             )),
             own.failed.as_ref().map(|own| {
                 row((
                     column((
-                        text(format!("{} did not go", count(own.clips))).tone(Tone::Bad),
+                        text(t!("failed", count = own.clips)).tone(Tone::Bad),
                         small(&own.because),
                     )),
                     spacer(),
-                    button("Try again").on_click(go_on::<T>),
+                    button(t!("act.try_again")).on_click(go_on::<T>),
                 ))
             }),
         )),
-        has_line.then(|| missing::<T>(&own, place)).flatten(),
+        has_line.then(|| missing::<T>(&own)).flatten(),
         card(row((
-            column((text(format!("The way to {place}")), found(&own))),
+            column((text(way), found(&own))),
             spacer(),
-            has_line.then(|| button("Test the speed").quiet().on_click(measure::<T>)),
-            button("Check again").busy(own.check == Check::Running).on_click(look::<T>),
+            has_line.then(|| button(t!("act.test_speed")).quiet().on_click(measure::<T>)),
+            button(t!("act.check_again")).busy(own.check == Check::Running).on_click(look::<T>),
         ))),
     ))
 }
 
-/// The clips that lie at `place` and are not in this library.
-fn missing<T: 'static>(own: &StorageState, place: &str) -> Option<View> {
+/// The clips that lie there and are not in this library.
+fn missing<T: 'static>(own: &StorageState) -> Option<View> {
     let words = match own.bringing {
-        Some(way) if way.total == 0 => format!("Looking which clips lie in {place}"),
-        Some(way) => format!("Bringing back {} of {}", way.done, way.total),
+        Some(way) if way.total == 0 => t!("lost.looking").to_owned(),
+        Some(way) => t!("lost.bringing", done = way.done, total = way.total),
         None => match own.missing {
-            0 => format!("Clips that only lie in {place} can come back into your library"),
-            clips => format!("{} in {place} not in your library", are(clips)),
+            0 => t!("lost.can").to_owned(),
+            clips => t!("lost.there", count = clips),
         },
     };
     Some(card(row((
-        column((text(words), small("Their videos stay there and play from there"))),
+        column((text(words), small(t!("lost.stay")))),
         spacer(),
-        button("Bring them back").busy(own.bringing.is_some()).on_click(bring_back::<T>),
+        button(t!("lost.bring")).busy(own.bringing.is_some()).on_click(bring_back::<T>),
     ))))
-}
-
-fn are(clips: u32) -> String {
-    match clips {
-        1 => "1 clip is".to_owned(),
-        clips => format!("{clips} clips are"),
-    }
 }
 
 async fn bring_back<T>(_: &T) -> Result {
     let words = match storage::bring_back().await? {
-        0 => "Your library has them all".to_owned(),
-        clips => format!("{} in your library again", are(clips)),
+        0 => t!("lost.none").to_owned(),
+        clips => t!("lost.back", count = clips),
     };
     app::tell(words);
     Ok(())
@@ -84,9 +78,9 @@ async fn bring_back<T>(_: &T) -> Result {
 
 fn hold<T: 'static>(is_paused: bool) -> View {
     if is_paused {
-        button("Go on").primary().on_click(resume::<T>)
+        button(t!("act.go_on")).primary().on_click(resume::<T>)
     } else {
-        button("Pause").quiet().on_click(pause::<T>)
+        button(t!("act.pause")).quiet().on_click(pause::<T>)
     }
 }
 
@@ -113,60 +107,52 @@ async fn look<T>(_: &T) {
 
 fn headline(own: &StorageState) -> (String, Tone) {
     let words = match own.doing {
-        _ if own.is_paused => "Paused",
-        Doing::NotReady => return ("Not ready".to_owned(), Tone::Bad),
-        Doing::Looking => "Looking at your clips",
-        Doing::UpToDate => "Up to date",
-        Doing::Uploading if own.going.is_empty() => "Copying",
+        _ if own.is_paused => t!("state.paused"),
+        Doing::NotReady => return (t!("state.not_ready").to_owned(), Tone::Bad),
+        Doing::Looking => t!("state.looking"),
+        Doing::UpToDate => t!("state.up_to_date"),
+        Doing::Uploading if own.going.is_empty() => t!("state.copying"),
         Doing::Uploading => {
-            let clips = u32::try_from(own.going.len()).unwrap_or(u32::MAX);
-            return (format!("Copying {}", count(clips)), Tone::Accent);
+            return (t!("state.copying_clips", count = own.going.len()), Tone::Accent);
         }
-        Doing::Testing => "Testing how fast your line is",
-        Doing::Waiting => "Waiting",
-        Doing::Stopped => return ("Stopped".to_owned(), Tone::Bad),
+        Doing::Testing => t!("state.testing"),
+        Doing::Waiting => t!("state.waiting"),
+        Doing::Stopped => return (t!("state.stopped").to_owned(), Tone::Bad),
     };
     (words.to_owned(), Tone::default())
 }
 
 /// How far the clips on their way are.
 fn going(run: &Upload) -> View {
-    let mut words = vec![format!("{} of {}", size(run.sent), size(run.total))];
-    words.extend(run.rate.map(|rate| format!("{} Mbit/s", rate / 1_000_000)));
+    let mut words = vec![t!("going.of", sent = size(run.sent), total = size(run.total))];
+    words.extend(run.rate.map(|rate| t!("going.rate", rate = rate / 1_000_000)));
     words.extend(run.left.map(left));
     column((progress(run.part), small(words.join(" \u{b7} ")).number()))
 }
 
 fn found(own: &StorageState) -> View {
     match &own.check {
-        Check::None => small("Not looked at yet"),
-        Check::Running => small("Writes a small file there and reads it back"),
+        Check::None => small(t!("found.nothing")),
+        Check::Running => small(t!("found.running")),
         // The headline's reason says it already.
-        Check::Failed(why) if *why == own.because => small("It does not work"),
+        Check::Failed(why) if *why == own.because => small(t!("found.fails")),
         Check::Failed(why) => small(why).tone(Tone::Bad),
         Check::Passed { can_delete, free } => {
-            let mut words = vec!["It works".to_owned()];
-            words.extend(free.map(|free| format!("{} free", size(free))));
+            let mut words = vec![t!("found.works").to_owned()];
+            words.extend(free.map(|free| t!("found.free", size = size(free))));
             if !can_delete {
-                words.push("files there cannot be deleted".to_owned());
+                words.push(t!("found.no_delete").to_owned());
             }
             small(words.join(" \u{b7} "))
         }
     }
 }
 
-fn count(clips: u32) -> String {
-    match clips {
-        1 => "1 clip".to_owned(),
-        clips => format!("{clips} clips"),
-    }
-}
-
 fn left(span: Span) -> String {
     match span.millis() / 60_000 {
-        0 => "less than a minute left".to_owned(),
-        minutes @ 1..60 => format!("{minutes} min left"),
-        minutes => format!("{} h left", (minutes + 30) / 60),
+        0 => t!("left.soon").to_owned(),
+        minutes @ 1..60 => t!("left.minutes", count = minutes),
+        minutes => t!("left.hours", count = (minutes + 30) / 60),
     }
 }
 
@@ -175,8 +161,9 @@ fn left(span: Span) -> String {
 pub fn size(bytes: u64) -> String {
     match bytes {
         1_000_000_000.. => {
-            let tenths = bytes / 100_000_000;
-            format!("{}.{}\u{a0}GB", tenths / 10, tenths % 10)
+            #[expect(clippy::cast_precision_loss, reason = "tenths, far below 2^52")]
+            let gigabytes = (bytes / 100_000_000) as f64 / 10.0;
+            format!("{}\u{a0}GB", backspin::words::decimal(gigabytes, 1))
         }
         1_000_000.. => format!("{}\u{a0}MB", bytes / 1_000_000),
         _ => format!("{}\u{a0}KB", bytes.div_ceil(1000)),

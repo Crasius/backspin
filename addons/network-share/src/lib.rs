@@ -9,47 +9,34 @@ struct NetworkShare;
 
 #[derive(Settings)]
 struct Prefs {
-    /// Folder
-    /// On your NAS or another PC, as Windows shows it in the address line.
-    #[setting(placeholder = r"\\nas\clips", group = "Where clips go")]
+    #[setting(placeholder = r"\\nas\clips", group = "place")]
     folder: String,
-    /// It asks for a name and a password
-    /// Off: Windows signs in as you.
-    #[setting(group = "Where clips go")]
+    #[setting(group = "place")]
     signs_in: bool,
-    /// Name
-    #[setting(placeholder = r"nas\clips", group = "Where clips go", needs = "signs_in")]
+    #[setting(placeholder = r"nas\clips", group = "place", needs = "signs_in")]
     user: String,
-    /// Password
-    #[setting(group = "Where clips go", needs = "signs_in")]
+    #[setting(group = "place", needs = "signs_in")]
     password: Secret,
 
-    /// Clips go after
-    #[setting(range = 0..=3650, default = 30, unit = "days", group = "Which clips")]
+    #[setting(range = 0..=3650, default = 30, group = "clips")]
     after_days: u32,
-    /// Clips Backspin made
-    #[setting(default = true, group = "Which clips")]
+    #[setting(default = true, group = "clips")]
     auto_clips: bool,
-    /// Your own clips
-    #[setting(default = true, group = "Which clips")]
+    #[setting(default = true, group = "clips")]
     own_clips: bool,
-    /// Long recordings
-    #[setting(group = "Which clips")]
+    #[setting(group = "clips")]
     recordings: bool,
-    /// Free the space on this PC
-    /// A clip's video leaves this PC once its copy was read back and is the same. It plays from
-    /// the folder, and you can bring it back.
-    #[setting(group = "Which clips")]
+    #[setting(group = "clips")]
     frees_space: bool,
 }
 
 impl Addon for NetworkShare {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.settings_page("Copies", Self::page);
-        app.storage("Network share", Self::storage).icon(Icon::HARD_DRIVES);
-        app.may(Permission::Storage, "Copies your clips to the folder you pick");
-        app.may(Permission::SendClips, "to copy them");
+        app.settings_page(t!("page.title"), Self::page);
+        app.storage(t!("addon.name"), Self::storage).icon(Icon::HARD_DRIVES);
+        app.may(Permission::Storage, t!("may.storage"));
+        app.may(Permission::SendClips, t!("may.send_clips"));
     }
 }
 
@@ -59,6 +46,8 @@ impl NetworkShare {
         if prefs.folder.is_empty() {
             return None;
         }
+        // A clip keeps this name of the place, so it is the folder and no word of a language.
+        let name = prefs.folder.trim().to_owned();
         let mut folder = Folder { path: prefs.folder, ..Folder::default() };
         if prefs.signs_in {
             (folder.user, folder.password) = (prefs.user, prefs.password.name());
@@ -70,14 +59,14 @@ impl NetworkShare {
             recordings: prefs.recordings,
             frees_space: prefs.frees_space,
         };
-        Some(Storage { rules, ..Storage::new("Network share", folder) })
+        Some(Storage { rules, ..Storage::new(name, folder) })
     }
 
     fn page(&self) -> View {
         if settings::<Prefs>().folder.is_empty() {
-            return empty(Icon::HARD_DRIVES, "No folder yet", "Pick one on the add-on's page.");
+            return empty(Icon::HARD_DRIVES, t!("empty.title"), t!("empty.how"));
         }
-        kit_storage::status::<Self>("the folder", false)
+        kit_storage::status::<Self>(t!("page.way"), false)
     }
 }
 

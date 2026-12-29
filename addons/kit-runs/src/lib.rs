@@ -57,7 +57,7 @@ struct Runs(RefCell<VecDeque<Played>>);
 
 /// Brings `game` as `kit_game::install` does, and writes its runs on its clips.
 pub fn install<T: Addon>(app: &mut Setup<T>, game: &'static Game) {
-    app.may(Permission::Game, "to write the run and its score on the clips you save");
+    app.may(Permission::Game, t!("may.game"));
     app.on(move |_: &T, ClipSaved(clip): ClipSaved| {
         if clip.game == game.id {
             inject::<Runs>().settle([clip]);

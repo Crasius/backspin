@@ -17,6 +17,10 @@
 //!
 //! It holds what the contract says of a clip and where its video lies, nothing else of the
 //! sidecar.
+//!
+//! **What a moment is called** and a title the app made are in the user's language, as everywhere
+//! in the app; the file keeps them in English. So another language reads all clips again. The
+//! words of the games are read from their packages for the first language that is not English.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -30,6 +34,8 @@ use backspin_contract::package::CLIP_SETTINGS;
 use backspin_contract::{Blob, encode};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use bsp_i18n::t;
+use bsp_i18n::{Language, set_language};
 use bsp_model::clip::overlay::of_addon;
 use bsp_model::clip::{AudioTrackKind, ClipKind, FacetKind, Sidecar, kinds};
 use bsp_store::library::{self, ClipEntry};
@@ -160,6 +166,10 @@ enum Work {
     After(Box<dyn FnOnce() + Send>),
     /// The host itself changed this one.
     Touched(ClipId),
+    /// The user reads this language now, by its tag.
+    Speak(String),
+    /// There are other packages of games.
+    LearnGames,
     Change {
         addon: String,
         op: ClipOp,
@@ -175,11 +185,12 @@ impl Librarian {
     /// Starts the thread and its first scan. `heard` runs on it after every change.
     pub(crate) fn start(
         paths: AppPaths,
+        programs: PathBuf,
         library: Library,
         heard: impl Fn(ClipsChanged) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (send, work) = channel();
-        let desk = Desk { paths, library, heard: Box::new(heard), version: 0 };
+        let desk = Desk { paths, programs, library, heard: Box::new(heard), version: 0 };
         thread::Builder::new().name("bsp-host-library".into()).spawn(move || {
             let mut desk = desk;
             desk.run(&work);
@@ -189,6 +200,14 @@ impl Librarian {
 
     pub(crate) fn look(&self, clips: Vec<ClipId>) {
         self.send(Work::Look(clips));
+    }
+
+    pub(crate) fn speak(&self, language: String) {
+        self.send(Work::Speak(language));
+    }
+
+    pub(crate) fn learn_games(&self) {
+        self.send(Work::LearnGames);
     }
 
     /// Runs `it` on the library's thread when all work that came before is done.
@@ -231,6 +250,8 @@ impl Librarian {
 
 struct Desk {
     paths: AppPaths,
+    /// Where the shipped packages lie.
+    programs: PathBuf,
     library: Library,
     heard: Box<dyn Fn(ClipsChanged) + Send>,
     /// The last one given.
@@ -239,6 +260,7 @@ struct Desk {
 
 impl Desk {
     fn run(&mut self, work: &Receiver<Work>) {
+        self.learn_games();
         self.scan();
         self.tell(Vec::new(), false);
         for work in work {
@@ -257,6 +279,19 @@ impl Desk {
                     self.look(&[clip]);
                     self.tell(vec![clip], true);
                 }
+                Work::Speak(tag) => {
+                    let own = Language::of_tag(&tag).unwrap_or(&bsp_i18n::LANGUAGES[0]);
+                    if self.speak(own) {
+                        self.scan();
+                        self.tell(Vec::new(), false);
+                    }
+                }
+                Work::LearnGames => {
+                    if self.learn_games() {
+                        self.scan();
+                        self.tell(Vec::new(), false);
+                    }
+                }
                 Work::Change { addon, op, done } => {
                     let (changed, result) = self.change(&addon, &op);
                     if !changed.is_empty() {
@@ -266,6 +301,29 @@ impl Desk {
                 }
             }
         }
+    }
+
+    /// Says everything in `language` from now on; whether that is another one than before.
+    fn speak(&self, language: &'static Language) -> bool {
+        let is_other = set_language(language);
+        if is_other {
+            self.learn_games();
+        }
+        is_other
+    }
+
+    /// Reads the words of the games that are there now; whether there are other ones. In English
+    /// a clip has them itself.
+    fn learn_games(&self) -> bool {
+        if bsp_i18n::language().tag == bsp_i18n::LANGUAGES[0].tag {
+            return false;
+        }
+        let before = bsp_games::generation();
+        let (_, problems) = bsp_games::load_installed(&self.paths, &self.programs);
+        for problem in problems {
+            tracing::warn!("A game does not read: {problem}");
+        }
+        bsp_games::generation() != before
     }
 
     fn tell(&self, clips: Vec<ClipId>, is_ours: bool) {
@@ -358,8 +416,8 @@ impl Desk {
                 Ok(entry) => changed.extend(entry),
                 Err(mut fault) => {
                     if done > 0 {
-                        fault.text =
-                            format!("{done} of {} clips are done. {}", clips.len(), fault.text);
+                        let (total, why) = (clips.len(), fault.text.as_str());
+                        fault.text = t!("clip.partly", done, total, why);
                     }
                     result = Err(fault);
                     break;
@@ -380,7 +438,7 @@ fn change_one(
     op: &ClipOp,
     id: ClipId,
 ) -> Result<Option<ClipEntry>, Fault> {
-    let gone = || fault(FaultKind::Missing, "The clip is gone");
+    let gone = || fault(FaultKind::Missing, t!("clip.gone"));
     let video = &known.get(id).ok_or_else(gone)?.video;
     let entry = library::read_listed(video).map_err(|_| gone())?;
     let before = entry.sidecar.clone();
@@ -528,7 +586,8 @@ mod tests {
             std::fs::write(folder.join(format!("{id}.mp4")), [7]).unwrap();
         }
         let (paths, library) = (scratch.paths.clone(), Library::default());
-        let mut desk = Desk { paths, library, heard: Box::new(|_| {}), version: 0 };
+        let programs = PathBuf::new();
+        let mut desk = Desk { paths, programs, library, heard: Box::new(|_| {}), version: 0 };
         desk.scan();
         desk
     }
@@ -552,7 +611,9 @@ mod tests {
         std::fs::remove_file(scratch.paths.clips_dir().join("cs2/3.json")).unwrap();
         std::fs::remove_file(scratch.paths.clips_dir().join("cs2/3.mp4")).unwrap();
 
-        let (changed, result) = desk.change("tags", &tag(&[1, 2, 3]));
+        // The test beside it switches the language of the whole program.
+        let change = || desk.change("tags", &tag(&[1, 2, 3]));
+        let (changed, result) = bsp_i18n::in_english(change);
 
         assert_eq!(changed, [ClipId(1), ClipId(2)]);
         assert_eq!(result.unwrap_err().text, "2 of 3 clips are done. The clip is gone");
@@ -587,6 +648,26 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(json["overlay"]["mouse"]["style"]["preset"], "heat");
+    }
+
+    #[test]
+    fn a_moment_is_called_as_the_user_reads_it() {
+        let scratch = Scratch::new("language");
+        let mut desk = desk(&scratch, &[1]);
+        let id = ClipId(1);
+        let file = scratch.paths.clips_dir().join("cs2/1.json");
+        let marker = r#""markers": [{"kind": "headshot", "at": 0, "source": "game_api",
+            "confidence": 100}], "version": 5"#;
+        let json = std::fs::read_to_string(&file).unwrap().replace(r#""version": 8"#, marker);
+        std::fs::write(file, json).unwrap();
+        desk.look(&[id]);
+        let called = |desk: &Desk| desk.library.get(id).unwrap().clip.moments[0].label.clone();
+        assert_eq!(called(&desk), "Headshot");
+
+        assert!(desk.speak(Language::of_tag("de").unwrap()));
+        desk.scan();
+        assert_eq!(called(&desk), "Kopfschuss");
+        desk.speak(&bsp_i18n::LANGUAGES[0]);
     }
 
     #[test]

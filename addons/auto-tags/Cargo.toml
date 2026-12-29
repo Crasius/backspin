@@ -1,6 +1,5 @@
 [package]
 name = "auto-tags"
-description = "Tags new clips with their mode, their map and your best kills."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +7,6 @@ license-file.workspace = true
 publish.workspace = true
 
 [package.metadata.backspin]
-name = "Auto tags"
 icon = "tag"
 
 [lib]

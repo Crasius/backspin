@@ -23,6 +23,7 @@ use crate::error::{Error, Result};
 use crate::jobs::Progress;
 use crate::run::{self, Runtime};
 use crate::view::IntoView;
+use crate::words::t;
 
 /// Two seconds of sound at a time: the add-on's other work gets its turn between two.
 const STRETCH: usize = 96_000;
@@ -103,7 +104,7 @@ impl Video {
     /// Makes it; the new clip's id.
     pub async fn make(self) -> Result<ClipId> {
         if self.compose.parts.is_empty() {
-            return Err(Error::new("There is nothing to put into the video"));
+            return Err(Error::new(t!("no.parts")));
         }
         let made = run::work(Op::Media(MediaOp::Compose(self.compose)), answer::CLIP);
         made.with_progress(self.shown).await
@@ -297,7 +298,7 @@ impl<F: FnMut(&mut [f32])> Changed<F> {
             let read = own.read(from, count).await?;
             total = read.total;
             if total == 0 {
-                return Err(Error::new("The clip has no such track"));
+                return Err(Error::new(t!("no.track")));
             }
             let mut heard = floats(&read.data.0);
             heard.resize(count, 0.0);

@@ -1,0 +1,71 @@
+{
+  "addon": {
+    "name": "Tu propio almacenamiento en la nube",
+    "description": "Guarda tus clips en tu propio bucket compatible con S3."
+  },
+  "groups": {
+    "place": "A dónde van los clips",
+    "clips": "Qué clips",
+    "line": "Tu conexión"
+  },
+  "settings": {
+    "endpoint": {
+      "name": "Endpoint",
+      "hint": "La página de tu proveedor lo muestra. La región se lee de ahí si la nombra."
+    },
+    "bucket": {
+      "name": "Bucket",
+      "placeholder": "mis-clips"
+    },
+    "key_id": "ID de clave de acceso",
+    "key": "Clave secreta",
+    "folder": {
+      "name": "Carpeta en el bucket",
+      "hint": "Vacío: directamente en el bucket."
+    },
+    "region": {
+      "name": "Región",
+      "hint": "Solo si tu proveedor pide una que el endpoint no nombra."
+    },
+    "frees_space": {
+      "hint": "El video de un clip sale de esta PC cuando su copia está verificada. Se reproduce desde el bucket y puedes traerlo de vuelta.",
+      "name": "Liberar espacio en esta PC"
+    },
+    "after_days": {
+      "name": "Los clips van después de",
+      "unit": "días"
+    },
+    "auto_clips": "Clips que hizo Backspin",
+    "own_clips": "Tus propios clips",
+    "recordings": "Grabaciones largas",
+    "is_limited": "Limitar la subida",
+    "most": "Como máximo",
+    "has_hours": "Solo a ciertas horas",
+    "from": {
+      "name": "Desde las",
+      "unit": "h"
+    },
+    "until": {
+      "name": "Hasta las",
+      "unit": "h"
+    },
+    "metered": "También con una conexión de uso medido",
+    "speed": {
+      "name": "Tu velocidad de subida",
+      "hint": "0: lo que mida la prueba.",
+      "unit": "Mbit/s"
+    }
+  },
+  "page": {
+    "title": "Subidas",
+    "way": "El camino al bucket"
+  },
+  "empty": {
+    "title": "Aún no hay bucket",
+    "how": "Completa el endpoint, el bucket y sus claves en la página del add-on."
+  },
+  "may": {
+    "storage": "Sube tus clips al bucket que indiques",
+    "send_clips": "para subirlos"
+  }
+}

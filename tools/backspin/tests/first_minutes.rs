@@ -11,6 +11,13 @@ fn backspin(here: &Path, args: &[&str]) -> String {
     words
 }
 
+/// The same for what is wrong.
+fn refused(here: &Path, args: &[&str]) -> String {
+    let (is_fine, words) = ends(here, args);
+    assert!(!is_fine, "backspin {} found nothing:\n{words}", args.join(" "));
+    words
+}
+
 /// Whether it was fine, and its words.
 #[expect(clippy::disallowed_methods, reason = "a test waits for what it starts")]
 fn ends(here: &Path, args: &[&str]) -> (bool, String) {
@@ -38,10 +45,17 @@ fn every_kind_of_add_on_is_made_tested_and_packed() {
         backspin(&own, &["test"]);
         let packed = backspin(&own, &["pack", "--to", "packed"]);
         assert!(packed.to_lowercase().contains(&adds.to_lowercase()), "{packed}");
-        for file in ["addon.json", "addon.wasm"] {
+        for file in ["addon.json", "addon.wasm", "locales/de.json"] {
             assert!(own.join("packed").join(&name).join(file).is_file(), "{name}: {file}");
         }
     }
+    let package = std::fs::read_to_string(here.join("my-wall/packed/my-wall/addon.json")).unwrap();
+    assert!(package.contains(r#"title": "Nach Tag""#), "it says itself in German too:\n{package}");
+    let german = here.join("my-wall/locales/de.json");
+    let words = std::fs::read_to_string(&german).unwrap().replace("by_day", "by_dya");
+    std::fs::write(&german, words).unwrap();
+    let said = refused(&here.join("my-wall"), &["test"]);
+    assert!(said.contains("my-wall: locales: de: `by_day` is missing"), "{said}");
     backspin(&here, &["new", "my-colors", "theme"]);
     backspin(&here.join("my-colors"), &["pack", "--to", "packed"]);
     assert!(here.join("my-colors/packed/my-colors/addon.json").is_file());

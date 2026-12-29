@@ -1,0 +1,69 @@
+[package]
+name = "bsp-storage"
+description = "The storage of an add-on that keeps clips elsewhere: the engine that moves clips to a bucket, a folder in the network or a service, plays them from there and brings them back. The add-on host runs it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# What an add-on says about its storage (src/storage/).
+backspin-contract.workspace = true
+bsp-i18n.workspace = true
+bsp-model.workspace = true
+# The data folders, the library, the sidecar patch under the clip's lock (src/library.rs).
+bsp-store.workspace = true
+# The storage's pipes, the recorder's pipe and the single-instance marker (src/copies/run.rs,
+# src/recorder.rs, src/stream/).
+bsp-ipc.workspace = true
+# The targets, the transfer, the gates, the plan and the streaming source (src/copies/).
+bsp-cloud.workspace = true
+# The byte source trait the remote source reads through (src/copies/clip/stream.rs).
+bsp-media.workspace = true
+# The timeline strip kept before a video leaves this PC, on the GPU's decoder (src/copies/work.rs).
+bsp-decode.workspace = true
+# The digest a storage's place is told apart by (src/storage/kept.rs).
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+# The store of addresses somebody else signed (src/storage/signed.rs).
+ureq.workspace = true
+# The work threads' priority and the export worker's process (src/platform/).
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+# The processor topology and the thread's CPU sets (src/platform/cpu.rs), as in ui-base; the
+# process of the window in front (src/platform/window.rs), as in the app's exports.
+windows-sys = { workspace = true, features = [
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+bsp-cloud = { workspace = true, features = ["test-support"] }
+bsp-i18n = { workspace = true, features = ["test-support"] }
+bsp-model = { workspace = true, features = ["test-support"] }
+# The strip tests: a fixture clip, decoded on the pattern backend.
+bsp-media = { workspace = true, features = ["test-support"] }
+bsp-decode = { workspace = true, features = ["test-support"] }
+# What the engine writes into a log (tests/rules).
+tracing-subscriber.workspace = true
+# The change notification of the journals' folder (tests/support/platform.rs).
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+] }

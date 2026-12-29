@@ -12,9 +12,6 @@
 //! add-ons as it opens, whichever way the user came; until one answers, its copies stay. With the
 //! box on the copy goes first, for good, and the clip here only once the add-on says it is gone
 //! ([`crate::AddonAsk::then_delete`]); a copy that stays never takes the clip here with it.
-//!
-//! **An add-on's question**: an entry of an add-on that asks first ([`Asking`]) shows its title,
-//! its sentence and its answers, a destructive one in the error colour, and Cancel.
 
 mod copies;
 
@@ -29,7 +26,6 @@ use ui_widgets::controls::buttons::Button;
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
 
 use self::copies::{Place, Ticks};
-use super::card::{Confirm, Offer};
 use super::{Action, AddonAsk, Page, View};
 use crate::logic::{Change, words};
 
@@ -57,20 +53,6 @@ pub(crate) struct Removing {
 impl Removing {
     pub const fn new(clip: ClipId) -> Self {
         Self { clip, is_new: true }
-    }
-}
-
-/// An add-on's entry waiting on the user's answer (module doc).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Asking {
-    clip: ClipId,
-    offer: Offer,
-    confirm: Confirm,
-}
-
-impl Asking {
-    pub fn new(clip: ClipId, offer: Offer, confirm: Confirm) -> Self {
-        Self { clip, offer, confirm }
     }
 }
 
@@ -114,7 +96,6 @@ fn said(page: &Page<'_>, entries: &[&ClipEntry], places: &[Place]) -> Option<Sai
 }
 
 pub(super) fn show(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
-    ask(ui, page, view);
     remove_input(ui, page);
     let Some(mut confirming) = page.state.confirming.take() else {
         return;
@@ -179,39 +160,5 @@ fn remove_input(ui: &Ui, page: &mut Page<'_>) {
         Answer::Yes => page.changes.push((clip, Change::RemoveInput)),
         Answer::No => {}
         Answer::Open => page.state.removing = Some(Removing { clip, is_new: false }),
-    }
-}
-
-/// An add-on's question (module doc), while one waits.
-fn ask(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
-    let Some(asking) = page.state.asking.take() else {
-        return;
-    };
-    let id = Id::unique("library add-on question");
-    let modal = dialog::show(ui.ctx(), id, dialog::WIDTH, |ui| {
-        dialog::title(ui, &asking.confirm.title);
-        dialog::text(ui, &asking.confirm.text);
-        dialog::foot(ui, |ui| {
-            let mut picked = None;
-            for answer in asking.confirm.answers.iter().rev() {
-                let button = if answer.destructive {
-                    Button::danger(&answer.label)
-                } else {
-                    Button::secondary(&answer.label)
-                };
-                if button.show(ui).clicked() {
-                    picked = Some(answer.id.clone());
-                }
-            }
-            (picked, Button::secondary(t!("delete.cancel")).show(ui).clicked())
-        })
-    });
-    let should_close = modal.should_close();
-    let (picked, is_cancelled) = modal.inner;
-    if let Some(choice) = picked {
-        let ask = AddonAsk::of(asking.clip, &asking.offer, Some(choice));
-        view.actions.push(Action::Addon(ask));
-    } else if !is_cancelled && !should_close {
-        page.state.asking = Some(asking);
     }
 }

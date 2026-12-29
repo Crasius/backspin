@@ -11,8 +11,13 @@
       "name": "Marcar el mejor clip de cada día",
       "hint": "Con un pequeño trofeo en su imagen."
     },
+    "after_match": {
+      "name": "Crear la jugada de la partida después de cada partida",
+      "hint": "En los juegos que avisan cuando termina una partida."
+    },
     "title": {
       "name": "Título",
+      "hint": "Para un día. Lo mejor de una partida es siempre la jugada de la partida.",
       "placeholder": "Jugada del día"
     },
     "title_length": "Duración del título",
@@ -23,16 +28,17 @@
       "hint": "Sin ella, el video solo tiene el sonido del juego."
     }
   },
-  "make": "Crear la jugada del día",
+  "make": "Crear un video de la mejor jugada",
   "make_today": "Crear la jugada de hoy",
   "best_of_day": "El mejor de este día",
   "nothing": "En estos clips no pasa nada",
   "gone": "El clip ya no existe",
-  "making": "Creando la jugada del día",
+  "making": "Creando el video: {title}",
   "video_title": "{title}, {day}",
-  "ready": "La jugada del día está lista",
+  "ready": "{title}: el video está listo",
   "play_of_the_day": "Jugada del día",
   "may": {
     "make_clips": "para poner el video terminado en tu biblioteca"
-  }
+  },
+  "play_of_the_game": "Jugada de la partida"
 }

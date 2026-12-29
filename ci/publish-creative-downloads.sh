@@ -1,9 +1,9 @@
 #!/bin/sh
 # Publishes dist/windows-x64/ as one Creative Downloads release with four Windows x64 downloads
-# (docs/release.md, Packages): `BackspinSetup`, the setup that carries the base and the add-ons,
-# and `BackspinPortable`, the base with the add-ons in `addons/<id>/`, unpack and run, both without
+# (docs/release.md, Packages): `BackspinSetup`, the setup that carries the programs and the add-ons,
+# and `BackspinPortable`, the programs with the add-ons in `addons2/<id>/`, unpack and run, both without
 # Backspin Cloud; `BackspinSetupWithCloud` and `BackspinPortableWithCloud` with it.
-# Every add-on of crates/addon-* must be in both portable folders, Backspin Cloud only in its own.
+# Every add-on of addons/ must be in both portable folders, Backspin Cloud only in its own.
 # The setups are packed here, from the checked portable folders and `SetupProgram`
 # (ci/build-release.sh says why).
 # CI variables: CDL_TOKEN (masked, protected; scopes creations:read and packages:publish),
@@ -26,28 +26,26 @@ for variant in "" WithCloud; do
     portable="$dist/BackspinPortable$variant"
     setup="$dist/BackspinSetup$variant"
     for file in "$portable/Backspin.exe" "$portable/Backspin Recorder.exe" \
+        "$portable/Backspin Host.exe" "$portable/Backspin Add-on Compiler.exe" \
         "$portable/THIRD-PARTY-NOTICES.txt" "$dist/SetupProgram/backspin-setup.exe"; do
         [ -f "$file" ] || missing "$file"
     done
-    for dir in crates/addon-*/; do
+    for dir in addons/*/; do
         id="$(basename "$dir")"
-        id="${id#addon-}"
+        # A crate several add-ons share is none itself.
+        [ -f "$dir/addon.json" ] || grep -q '^\[package\.metadata\.backspin\]' "$dir/Cargo.toml" || continue
         if [ "$id" = backspin-cloud ] && [ -z "$variant" ]; then
-            [ ! -e "$portable/addons/$id" ] || {
+            [ ! -e "$portable/addons2/$id" ] || {
                 echo "$portable holds Backspin Cloud." >&2
                 exit 1
             }
             continue
         fi
-        exe="$(sed -n 's/^ *"exe": *"\([^"]*\)".*/\1/p' "$dir/addon.json" | head -n 1)"
-        for file in addon.json "$exe" THIRD-PARTY-NOTICES.txt; do
-            [ -f "$portable/addons/$id/$file" ] || missing "$portable/addons/$id/$file"
-        done
+        [ -f "$portable/addons2/$id/addon.json" ] || missing "$portable/addons2/$id/addon.json"
     done
     # A setup's notices are those of everything it carries.
     mkdir -p "$setup"
-    cat "$portable/THIRD-PARTY-NOTICES.txt" "$portable"/addons/*/THIRD-PARTY-NOTICES.txt \
-        > "$setup/THIRD-PARTY-NOTICES.txt"
+    cp "$portable/THIRD-PARTY-NOTICES.txt" "$setup/THIRD-PARTY-NOTICES.txt"
 done
 
 # Both setups at the same time: gzip -9 on one core each is most of this job's own work.

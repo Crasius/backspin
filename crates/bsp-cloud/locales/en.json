@@ -161,8 +161,7 @@
   "measure": {
     "stopped": "the measurement was stopped",
     "no_counters": "The network adapter's counters cannot be read: {error}.",
-    "nothing_sent": "The upload to the target moved no bytes.",
-    "nothing_read": "The read from the target moved no bytes."
+    "nothing_sent": "The upload to the target moved no bytes."
   },
   "stream": {
     "buffering": "Buffering",

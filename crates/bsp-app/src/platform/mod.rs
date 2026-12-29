@@ -52,14 +52,6 @@ pub fn start_recorder(exe: &Path) -> io::Result<()> {
         .map(drop)
 }
 
-/// Starts an add-on's program from its package folder as the recorder is started: no console,
-/// no handles of ours, a process group of its own, no wait. `NotFound` for an add-on of data
-/// only or a program that is not there.
-pub fn start_addon(addon: &crate::app::Addon) -> io::Result<()> {
-    let exe = addon.exe.as_deref().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-    start_recorder(exe)
-}
-
 /// Starts `exe` as the export worker of `job_file` (module doc); the caller follows its pipes
 /// and waits for it.
 pub fn start_export_worker(exe: &Path, job_file: &Path) -> io::Result<Child> {

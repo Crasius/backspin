@@ -35,6 +35,9 @@ mod response;
 mod thread;
 mod verify;
 
+use std::net::TcpStream;
+use std::time::Duration;
+
 pub use client::GetError;
 pub use payload::PollUpdate;
 pub use thread::{POLL_EVERY, PollError, PollStats, PollThread};
@@ -47,13 +50,16 @@ pub(crate) use verify::PinnedRoot;
 
 /// The body of one GET of `path` on `127.0.0.1:port` with `headers`, when the server's certificate
 /// chains to `root_pem` and it answers 200: a request of the add-on host
-/// (`HttpRequest::root` of the contract).
+/// (`HttpRequest::root` of the contract). Each step of the answer may take `wait`. `connected` gets
+/// the socket before anything is sent: shutting it down ends the request.
 pub fn get_pinned(
     (port, root_pem): (u16, &str),
     path: &str,
     headers: &[(&str, &str)],
+    wait: Duration,
+    connected: impl FnOnce(TcpStream),
 ) -> Result<Vec<u8>, GetError> {
     let root = PinnedRoot::from_pem(root_pem).map_err(GetError::Tls)?;
-    let mut client = ApiClient::new(port, root, Timeouts::LOOPBACK).map_err(GetError::Tls)?;
-    client.fetch_with(path, headers).map(<[u8]>::to_vec)
+    let client = ApiClient::new(port, root, Timeouts::waiting(wait)).map_err(GetError::Tls)?;
+    client.fetch_once(path, headers, connected)
 }

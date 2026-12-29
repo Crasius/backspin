@@ -19,7 +19,7 @@ use bsp_store::library::ClipEntry;
 use egui::{Context, Pos2, Rect};
 
 use crate::ui::added::menu::Target;
-use crate::ui::dialog::{Asking, Confirming, Removing};
+use crate::ui::dialog::{Confirming, Removing};
 use crate::ui::grid::{clip_at, reading_order};
 use crate::ui::layout::Layout;
 use crate::ui::menu::{Export, Many, Recordings, in_menu, takes};
@@ -196,7 +196,7 @@ pub(in crate::ui) fn answer(
         }
         Ask::Blocked => view.actions.push(Action::OpenSettings(SettingsSection::Addons)),
         Ask::Retry => retry(view, clip),
-        Ask::Addon(index, variant) => addon(page, view, clip, (index, variant)),
+        Ask::Addon(index) => addon(page, view, clip, index),
         Ask::Added(index, sub) => added(page, clip, (index, sub)),
     }
     ctx.request_repaint();
@@ -228,22 +228,12 @@ pub(in crate::ui) fn drag(ctx: &Context, page: &Page<'_>, clip: ClipId) {
     crate::ui::drag_out::carry(ctx, &clips);
 }
 
-/// The add-on entry at `index` of the menu of `clip`: its question first when it asks one;
-/// else it runs, as the `variant` picked or as its default one, an entry for the selection for every selected clip that takes it, each on its
-/// own (module doc).
-fn addon(
-    page: &mut Page<'_>,
-    view: &mut View<'_>,
-    clip: ClipId,
-    (index, variant): (usize, Option<usize>),
-) {
+/// The add-on entry at `index` of the menu of `clip` runs, an entry for the selection for every
+/// selected clip that takes it, each on its own (module doc).
+fn addon(page: &mut Page<'_>, view: &mut View<'_>, clip: ClipId, index: usize) {
     let Some(copies) = view.copies else { return };
     let joined = joined_of(page, clip);
     let Some(offer) = in_menu(copies, clip, &joined).into_iter().nth(index) else { return };
-    if let Some(confirm) = offer.confirm.clone() {
-        page.state.asking = Some(Asking::new(clip, offer, confirm));
-        return;
-    }
     let chosen = if offer.for_selection && page.state.selection.contains(clip) {
         let order = page.order();
         let selected = page.state.selection.in_order(&order);
@@ -251,12 +241,7 @@ fn addon(
     } else {
         vec![clip]
     };
-    let picked = match variant {
-        Some(at) => offer.variants.get(at),
-        None => offer.variants.iter().find(|variant| variant.is_default),
-    };
-    let choice = picked.map(|variant| variant.id.clone());
-    let asks = chosen.into_iter().map(|id| AddonAsk::of(id, &offer, choice.clone()));
+    let asks = chosen.into_iter().map(|id| AddonAsk::of(id, &offer));
     view.actions.extend(asks.map(Action::Addon));
 }
 
@@ -276,7 +261,6 @@ fn retry(view: &mut View<'_>, clip: ClipId) {
             clip,
             addon: live.addon,
             action: super::UPLOAD_NOW.to_owned(),
-            choice: None,
             then_delete: false,
         }));
     }

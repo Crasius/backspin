@@ -25,8 +25,11 @@
 #             literal: `include_str!`/`include_bytes!`, a `concat!` folder prefix, a build.rs path
 #             (Get-Embedders). Such a file nobody names (an icon's build script, an SVG master),
 #             docs, scripts, rules and tmp/ change none.
-# - binaries: the shipped programs whose code changed: bsp-app, bsp-recorder and each addon-<id>
-#             whose crate or a normal or build dependency of it changed (scripts/ship.ps1), and
+# - binaries: the shipped programs whose code changed: bsp-app, bsp-recorder, bsp-host and
+#             bsp-addon-compile whose crate or a normal or build dependency of it changed
+#             (scripts/ship.ps1), `addons` when the packages of the add-ons may have changed: a file
+#             under addons/, a crate its workspace names or one of its dependencies, what compiles
+#             a module (bsp-wasm) or the tool that packs them (backspin-tool) itself, and
 #             each one whose Cargo profile changed or inherits from a changed one (a `release`
 #             change reaches `ship` too). Which profile builds which program comes from the
 #             program table of scripts/ship.ps1 at -Head; a program it cannot tell counts as
@@ -125,7 +128,7 @@ print(json.dumps({'Build': build_a != build_b, 'Describing': changed, 'Profiles'
 # The Cargo profile each shipped program builds with, read from the program table of
 # scripts/ship.ps1's text $text: crate -> profile, $null where the script cannot tell. Each
 # `@{ Crate = ...; Profile = ... }` entry counts: a literal crate names that program, a computed
-# one (the add-on loop) stands for every program no literal names; a profile is a literal or a
+# one (a loop) stands for every program no literal names; a profile is a literal or a
 # variable the script assigns a literal. An entry without `Profile` builds with the one profile the
 # script's cargo calls name (`--release`, `--profile <name>`), if it names exactly one.
 function Get-ShipProfiles([string]$text, [string[]]$programs) {
@@ -209,7 +212,7 @@ debug = "line-tables-only"
 '@
     $ship = "`n[profile.ship]`ninherits = `"release`"`nlto = false`n"
     # The program tables of scripts/ship.ps1: one `--release` for all (the older form), and the
-    # recorder with `release`, the app and the add-ons with `ship` through a variable.
+    # recorder with `release`, the app and what a loop adds with `ship` through a variable.
     $shipAll = @'
 $found = @([pscustomobject]@{ Crate = 'bsp-app'; Built = 'backspin.exe' }, [pscustomobject]@{ Crate = 'bsp-recorder'; Built = 'backspin-recorder.exe' })
 foreach ($dir in $dirs) { $found += [pscustomobject]@{ Crate = $dir.Name; Built = "backspin-$($dir.Name).exe" } }
@@ -221,7 +224,7 @@ $found = @([pscustomobject]@{ Crate = 'bsp-app'; Profile = $uiProfile }, [pscust
 foreach ($dir in $dirs) { $found += [pscustomobject]@{ Crate = $dir.Name; Profile = $uiProfile } }
 $sh += 'cargo build --profile {4} {1}' -f $b.Target, $b.Packages, $b.Name, $i, $b.Profile
 '@
-    $programs = 'addon-cloud-s3', 'bsp-app', 'bsp-recorder'
+    $programs = 'bsp-app', 'bsp-host', 'bsp-recorder'
     $cases = @(
         @{ Name = 'licence only, with a comment'; Build = $false; Describing = 'license license-file'
            After = $manifest.Replace('license = "MIT"', "# Proprietary.`nlicense-file = `"LICENSE`"") }
@@ -238,13 +241,13 @@ $sh += 'cargo build --profile {4} {1}' -f $b.Target, $b.Packages, $b.Name, $i, $
         @{ Name = 'test profile added'; Build = $true; Describing = ''
            After = $manifest + "`n[profile.test]`nopt-level = 1`n" }
         @{ Name = 'release, one --release'; Build = $false; Describing = ''; Profiles = 'release'; Ship = $shipAll
-           Programs = 'addon-cloud-s3 bsp-app bsp-recorder'; After = $manifest.Replace('lto = "thin"', 'lto = "fat"') }
+           Programs = 'bsp-app bsp-host bsp-recorder'; After = $manifest.Replace('lto = "thin"', 'lto = "fat"') }
         @{ Name = 'release, split ship'; Build = $false; Describing = ''; Profiles = 'release'; Ship = $shipSplit; Base = $manifest + $ship
-           Programs = 'addon-cloud-s3 bsp-app bsp-recorder'; After = ($manifest + $ship).Replace('lto = "thin"', 'lto = "fat"') }
+           Programs = 'bsp-app bsp-host bsp-recorder'; After = ($manifest + $ship).Replace('lto = "thin"', 'lto = "fat"') }
         @{ Name = 'ship added, split ship'; Build = $false; Describing = ''; Profiles = 'ship'; Ship = $shipSplit
-           Programs = 'addon-cloud-s3 bsp-app'; After = $manifest + $ship }
+           Programs = 'bsp-app bsp-host'; After = $manifest + $ship }
         @{ Name = 'ship added, no ship.ps1'; Build = $false; Describing = ''; Profiles = 'ship'; Ship = ''
-           Programs = 'addon-cloud-s3 bsp-app bsp-recorder'; After = $manifest + $ship }
+           Programs = 'bsp-app bsp-host bsp-recorder'; After = $manifest + $ship }
         @{ Name = 'profiling, split ship'; Build = $false; Describing = ''; Profiles = 'profiling'; Ship = $shipSplit
            Programs = ''; After = $manifest.Replace('"line-tables-only"', 'true') }
         @{ Name = 'profiling and dev'; Build = $true; Describing = ''; Profiles = 'profiling'; Ship = $shipSplit
@@ -284,7 +287,7 @@ foreach ($p in $meta.packages) {
     }
 }
 
-$shipped = @($packages.Keys | Where-Object { $_ -in 'bsp-app', 'bsp-recorder' -or $_ -like 'addon-*' } | Sort-Object)
+$shipped = @('addons', 'bsp-addon-compile', 'bsp-app', 'bsp-host', 'bsp-recorder')
 $profilePrograms = @()
 
 $global = '^(Cargo\.(toml|lock)$|\.cargo/|rust-toolchain|clippy\.toml$|\.?rustfmt\.toml$)'
@@ -382,7 +385,7 @@ if ($SelfTest) {
         @{ Path = 'assets/ui-icons/coffee.svg'; Crates = 'ui-theme' }
         @{ Path = 'assets/ui-icons/x.svg'; Crates = 'bsp-recorder ui-theme' }
         @{ Path = 'assets/ui-icons/build.py'; Crates = '' }
-        @{ Path = 'assets/icon/backspin.ico'; Crates = 'addon-backspin-cloud addon-cloud-s3 addon-share bsp-app bsp-recorder bsp-setup' }
+        @{ Path = 'assets/icon/backspin.ico'; Crates = 'bsp-app bsp-recorder bsp-setup' }
         @{ Path = 'assets/notices/THIRD-PARTY-NOTICES.txt'; Crates = 'bsp-app ui-settings' }
     )
     foreach ($case in $cases) {
@@ -416,6 +419,12 @@ function Get-Dependents([string[]]$from, [string]$kind) {
 
 $changedList = @($changed | Sort-Object)
 $runtime = Get-Dependents $changedList 'Runtime'
+# The packages of the add-ons (header).
+$named = @([regex]::Matches((Get-Content -Raw (Join-Path $repo 'addons/Cargo.toml')), 'path = "\.\./crates/([^"]+)"') |
+    ForEach-Object { $_.Groups[1].Value })
+if (($files -match '^addons/') -or 'backspin-tool' -in $changedList -or ($runtime | Where-Object { $_ -eq 'bsp-wasm' -or $_ -in $named })) {
+    $runtime += 'addons'
+}
 $binaries = @($shipped | Where-Object { $_ -in $runtime -or $_ -in $profilePrograms })
 
 $Affected = [pscustomobject]@{

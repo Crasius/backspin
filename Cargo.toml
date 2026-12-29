@@ -105,10 +105,8 @@ ui-library = { path = "crates/ui-library" }
 ui-editor = { path = "crates/ui-editor" }
 ui-overlay = { path = "crates/ui-overlay" }
 bsp-cloud = { path = "crates/bsp-cloud" }
-# The add-on contract as plain data, compiled into the base and into every add-on.
-bsp-addon = { path = "crates/bsp-addon" }
-# What an add-on's program is built on; only `crates/addon-*` link it.
-bsp-addon-kit = { path = "crates/bsp-addon-kit" }
+# The storage of an add-on that keeps clips elsewhere; only the add-on host links it.
+bsp-storage = { path = "crates/bsp-storage" }
 bsp-input = { path = "crates/bsp-input" }
 bsp-draw = { path = "crates/bsp-draw" }
 bsp-studio = { path = "crates/bsp-studio" }

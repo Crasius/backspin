@@ -57,7 +57,6 @@ use ui_view::{Looks, Painter};
 use ui_widgets::layout::{panel, settle};
 
 use self::addons::Addons;
-pub use self::addons::link::Addon;
 use self::host::Host;
 use self::link::{Event, Link};
 pub use self::link::{Pause, Recorder};
@@ -111,9 +110,8 @@ struct PageOut {
     library: Vec<ui_library::Action>,
     settings: Option<ui_settings::Action>,
     editor: Vec<EditorAction>,
-    /// What the Add-ons page asked: of the add-ons of the host, and of those before it.
+    /// What the Add-ons page or an add-on's asked.
     host: Option<host::list::Asked>,
-    addons: Option<addons::ui::list::Asked>,
     /// The library head's state button, which opens the quick settings (`quick`).
     state: Option<egui::Response>,
 }
@@ -150,9 +148,9 @@ pub struct App {
     /// The add-ons (`host`), and what draws their pictures.
     host: Host,
     pictures: host::pictures::Shelf,
-    /// The add-ons of the contract before: links, jobs, streams and views.
+    /// The storages among them: links, jobs and streams.
     addons: Addons,
-    /// What the add-on surfaces keep between frames (`addons::ui::Kept`).
+    /// What the storages' surfaces keep between frames (`addons::ui::Kept`).
     addons_kept: addons::ui::Kept,
     /// The trims of clips that are only on a copy (`addons::trim`).
     trims: addons::trim::Trims,
@@ -233,12 +231,12 @@ impl App {
             buffer_drive: parts.buffer_drive,
             playback: ui_player::hardware::full_chroma,
         };
-        Self {
+        let mut app = Self {
             preview: PlayerPreview::new(ctx, Arc::clone(&clock), &paths),
             pointer: PointerWatch::default(),
             host,
             pictures: host::pictures::Shelf::default(),
-            addons: addons_host(ctx, parts.addons, &clock),
+            addons: storages(ctx, parts.addons.dial, &clock),
             addons_kept: addons::ui::Kept::default(),
             trims: addons::trim::Trims::new(Arc::clone(&files)),
             moves,
@@ -272,7 +270,9 @@ impl App {
             usage_of: None,
             system_language: parts.language,
             window_up: parts.window_up,
-        }
+        };
+        app.follow_storages(parts.addons.storages);
+        app
     }
 
     /// Makes the page head the window's title bar, as on a real window (tests have none).
@@ -349,10 +349,9 @@ impl App {
         quick::follow(self, ctx, refused.as_deref());
     }
 
-    /// What the add-ons' links noted changes the library, and the settings get the places that
+    /// What the storages' links noted changes the library, and the settings get the places that
     /// keep clips (`addons`).
     fn take_addons(&mut self, ctx: &egui::Context) {
-        self.follow_addons();
         for note in self.addons.poll(ctx) {
             actions::on_addon(self, ctx, note);
         }
@@ -362,12 +361,9 @@ impl App {
         addons::ui::places::follow(self, ctx);
     }
 
-    /// The add-ons follow their switches when the settings changed (`addons`).
-    pub(in crate::app) fn follow_addons(&mut self) {
-        let revision = self.settings.revision();
-        if self.addons_kept.follow != Some(revision) {
-            self.addons_kept.follow = Some(revision);
-            self.addons.follow(&self.settings.settings().addons);
+    /// Takes the storages as they are now (`addons`).
+    pub(in crate::app) fn follow_storages(&mut self, storages: Vec<addons::Storage>) {
+        if self.addons.follow(storages) {
             let streamer = self.addons.streamer();
             self.preview.set_remote(preview::streamed(streamer.clone()));
             self.stage.set_streamer(streamer);
@@ -396,14 +392,13 @@ impl App {
 
     /// Retention once the first scan is in and no game runs; the figures when the clips changed.
     fn after_library(&mut self, ctx: &egui::Context) {
-        self.addons_kept.storage.follow(&self.library);
         if self.library.is_loading() {
             return;
         }
         if self.retention.is_pending() {
             let now = self.clock.wall_now();
             let settings = self.settings.settings();
-            let addons = self.addons.usable(&settings.addons);
+            let addons = self.addons.usable();
             let (entries, link) = (self.library.entries_here(), &self.link);
             let storage = &settings.storage;
             self.retention.start((&entries, &addons), storage, now, link, ctx, &self.background);
@@ -449,9 +444,6 @@ impl App {
                 // (UL-10); under the Viewer it takes neither the pointer nor the keys.
                 let is_over = self.stage.stands_over();
                 let page = self.history.current();
-                if !matches!(page, Page::Addon(_)) {
-                    addons::ui::page::leave(ui.ctx(), &mut self.addons, &mut self.addons_kept.page);
-                }
                 if !is_open || reveal < 1.0 || is_over {
                     let mut under = ui.new_child(UiBuilder::new().id_salt("page under the stage"));
                     if is_open {
@@ -497,9 +489,6 @@ impl App {
                     // Toasts stand in the page's corner, never over the title bar (UL-14).
                     self.exports.show_with(ui.ctx(), &mut self.toasts, body);
                 }
-                // An add-on's sheet stands over whatever page is up (`addons::ui::sheet`).
-                let sheet = &mut self.addons_kept.sheet;
-                addons::ui::sheet::show(ui.ctx(), body, &mut self.addons, sheet);
                 self.preview.end_frame(ui);
                 out
             })
@@ -591,14 +580,8 @@ impl App {
     fn show_settings(&mut self, ui: &mut Ui, rect: Rect, current: Page, out: &mut PageOut) {
         let (bar, content) = frame::sidebar::split(rect);
         let found = self.settings.finds(&self.settings_query);
-        let addon_pages: Vec<(usize, String)> = addons::ui::settings_pages(&self.addons)
-            .into_iter()
-            .map(|(at, _, title)| (at, title))
-            .collect();
-        let mut items: Vec<(Page, String)> =
-            addon_pages.iter().map(|(at, title)| (Page::Addon(*at), title.clone())).collect();
         let own = host::pages::tabs(&mut self.host, &Place::Settings);
-        items.extend(own.into_iter().map(|tab| (tab.page, tab.title)));
+        let items: Vec<(Page, String)> = own.into_iter().map(|tab| (tab.page, tab.title)).collect();
         let query = (&mut self.settings_query, found.as_slice());
         let tips = ui_settings::asks_for_tips(&self.settings);
         out.nav = frame::sidebar::show(ui, bar, current, query, (&items, tips));
@@ -612,12 +595,6 @@ impl App {
                 host::games::show(self, &mut page);
                 host::keys::take(self);
             }
-            Page::Addon(at) => {
-                let body = addons::ui::page::head(&mut page, content, Some(at), &addon_pages);
-                let mut below = page.new_child(UiBuilder::new().max_rect(body));
-                let kept = (&mut self.addons_kept.page, self.addons_kept.storage.lines());
-                addons::ui::page::show(&mut below, body, &mut self.addons, kept, at);
-            }
             Page::Addons => self.show_addons(&mut page, content, out),
             Page::OneAddon(slot) => self.show_one_addon(&mut page, content, slot, out),
             Page::OwnSettings(slot) => {
@@ -629,7 +606,7 @@ impl App {
         }
     }
 
-    /// The Add-ons page; under Storage stand the add-ons of the contract before.
+    /// The Add-ons page.
     fn show_addons(&mut self, page: &mut Ui, content: Rect, out: &mut PageOut) {
         self.host.start();
         let band = Rect::from_min_size(content.min, vec2(content.width(), tokens::HEADER_HEIGHT));
@@ -637,16 +614,9 @@ impl App {
         let adds = panel::page_head_in(page, band, |ui| host::list::head(ui, has_addons));
         let body = content.with_min_y(band.bottom());
         let mut below = page.new_child(UiBuilder::new().max_rect(body));
-        let now = page.input(|input| input.time);
-        let (addons, settings, picked) = (&self.addons, &mut self.settings, &mut out.addons);
-        let mut before = |ui: &mut Ui| {
-            *picked = addons::ui::list::rows(ui, addons, settings, now);
-        };
-        let before: Option<&mut dyn FnMut(&mut Ui)> =
-            if addons.listed().is_empty() { None } else { Some(&mut before) };
         let known = self.host.places.addons();
         let shown = (known.as_slice(), self.host.places.is_known(), &self.host.state());
-        out.host = host::list::show(&mut below, shown, before).or(adds);
+        out.host = host::list::show(&mut below, shown).or(adds);
     }
 
     /// One add-on's page (`host::details`).
@@ -738,13 +708,9 @@ impl eframe::App for App {
         if let Some(action) = out.settings {
             actions::run_settings_action(self, &ctx, action);
         }
-        if let Some(asked) = out.addons {
-            actions::on_addons_page(self, &ctx, asked);
-        }
         if let Some(asked) = out.host {
             host::run(self, &ctx, asked);
         }
-        addons::ui::uninstall::show(self, &ctx);
         if let Some(asked) = quick {
             quick::run(self, &ctx, asked);
         }
@@ -796,9 +762,13 @@ fn settings_page(setup: Setup, note: Option<&LoadNote>) -> SettingsPage {
     page
 }
 
-/// The add-on host on what `parts` found, waking the app when a link or a view has news.
-fn addons_host(ctx: &egui::Context, parts: parts::AddonParts, clock: &Arc<dyn Clock>) -> Addons {
+/// The storages reached with `dial`, waking the app when a link has news.
+fn storages(
+    ctx: &egui::Context,
+    dial: Arc<dyn addons::link::Dial>,
+    clock: &Arc<dyn Clock>,
+) -> Addons {
     let ctx = ctx.clone();
     let wake = Arc::new(move || ctx.request_repaint());
-    Addons::new(parts.found, parts.dial, wake, Arc::clone(clock))
+    Addons::new(dial, wake, Arc::clone(clock))
 }

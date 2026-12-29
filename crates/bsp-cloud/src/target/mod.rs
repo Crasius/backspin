@@ -42,8 +42,7 @@ use bsp_i18n::{Kept, kept, text};
 use serde::{Deserialize, Serialize};
 
 use crate::CloudCopy;
-use crate::settings::TargetCheck;
-use bsp_model::time::{TimeSpan, WallTime};
+use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 
 use crate::verify::Md5;
@@ -130,13 +129,6 @@ pub struct Probe {
     pub can_delete: bool,
     /// The target stores a full-object CRC64NVME and returns it.
     pub stores_crc64nvme: bool,
-}
-
-impl Probe {
-    /// The probe as the settings record it for a target.
-    pub const fn as_check(self, at: WallTime) -> TargetCheck {
-        TargetCheck { at, can_delete: self.can_delete, stores_crc64nvme: self.stores_crc64nvme }
-    }
 }
 
 /// The object an upload makes.

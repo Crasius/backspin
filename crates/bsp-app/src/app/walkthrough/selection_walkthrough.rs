@@ -7,23 +7,21 @@
 
 use std::sync::{Arc, Mutex};
 
-use bsp_addon::message::action::{
-    Action, BRING_BACK, DELETE_REMOTE, Does, REMOVE_FROM_PC, UPLOAD_NOW,
+use bsp_ipc::storage::message::action::{
+    Action, BRING_BACK, DELETE_REMOTE, REMOVE_FROM_PC, UPLOAD_NOW,
 };
-use bsp_addon::message::slot::{ClipSlot, Phase, Tone};
-use bsp_addon::message::{FromAddon, Outcome, ToAddon};
+use bsp_ipc::storage::message::slot::{ClipSlot, Phase, Tone};
+use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::Settings;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 
-use super::addons_walkthrough::found;
+use super::copies_walkthrough::cloud;
 use super::{Clip, Stage, World};
 use crate::app::addons::fake::{self, FakeDial};
 use crate::app::addons::link::LinkState;
-use crate::app::parts::AddonParts;
 
 const ID: &str = "cloud-s3";
 const UPLOAD: &str = "Upload to Backblaze B2 (backspin)";
@@ -42,13 +40,7 @@ fn clip(n: u128) -> String {
 }
 
 fn entry(id: &str, label: &str) -> Action {
-    Action {
-        id: id.to_owned(),
-        label: label.to_owned(),
-        icon: None,
-        disabled: None,
-        does: Does::Runs,
-    }
+    Action { id: id.to_owned(), label: label.to_owned(), disabled: None }
 }
 
 /// What the add-on offers for `clip`, as the S3 add-on does (module doc of the constants).
@@ -68,19 +60,12 @@ fn offered(clip: &str) -> Option<Vec<Action>> {
 /// of a clip whose video is here is done at once with nothing to say.
 fn dial() -> Arc<FakeDial> {
     let queued: Arc<Mutex<Vec<String>>> = Arc::default();
-    FakeDial::new(Arc::new(move |message: &ToAddon| match message {
-        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-            contract: bsp_addon::CONTRACT,
-            manifest: Box::new(fake::manifest(ID)),
-        }],
-        ToAddon::ClipActions { ask, clips, .. } => fake::offers(*ask, clips, offered),
-        ToAddon::Invoke { job, action, clip: Some(clip), .. } => {
-            let nothing = FromAddon::Done {
-                job: *job,
-                outcome: Outcome::Nothing,
-                sentence: None,
-                copies: None,
-            };
+    FakeDial::new(Arc::new(move |message: &ToStorage| match message {
+        ToStorage::Hello { .. } => fake::hello(ID),
+        ToStorage::ClipActions { ask, clips, .. } => fake::offers(*ask, clips, offered),
+        ToStorage::Invoke { job, action, clip: Some(clip), .. } => {
+            let nothing =
+                FromStorage::Done { job: *job, outcome: Outcome::Nothing, sentence: None };
             match action.as_str() {
                 UPLOAD_NOW => {
                     let mut queued = queued.lock().unwrap();
@@ -91,7 +76,7 @@ fn dial() -> Arc<FakeDial> {
                         let text = "Queued for Backblaze B2".to_owned();
                         ClipSlot::upload(clip.clone(), Phase::Queued, text, Tone::Neutral)
                     });
-                    vec![nothing, FromAddon::Slots(slots.collect())]
+                    vec![nothing, FromStorage::Slots(slots.collect())]
                 }
                 BRING_BACK if *clip == self::clip(AWAY) => Vec::new(),
                 _ => vec![nothing],
@@ -125,22 +110,18 @@ fn started(name: &str, dial: &Arc<FakeDial>) -> Stage {
             std::fs::remove_file(&entry.video_path).unwrap();
         }
     }
-    let mut settings = Settings::default();
-    settings.addons.set_enabled(AddonId::cloud_s3(), true);
-    world.write_settings(&settings);
     let mut parts = world.parts();
-    parts.addons = AddonParts {
-        found: vec![found(ID, "Cloud S3", bsp_addon::CONTRACT)],
-        dial: Arc::clone(dial) as _,
-    };
+    parts.addons = cloud(dial);
     let mut stage = world.start_with(parts);
     dial.set_wake(stage.wakes.wake());
-    stage.until("the add-on to be ready", |app| {
+    stage.until("the storage to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
-    stage.until("the add-on to be watched", |_| dial.sent().contains(&ToAddon::Watch { on: true }));
+    stage.until("the storage to be watched", |_| {
+        dial.sent().contains(&ToStorage::Watch { on: true })
+    });
     // The first slots of a connection: nothing on them yet.
-    dial.push(FromAddon::Slots(Vec::new()));
+    dial.push(FromStorage::Slots(Vec::new()));
     stage.settle();
     // Ctrl+A: a click on a card here would hit the veil of its undecodable test video.
     stage.harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
@@ -175,7 +156,7 @@ fn open_menu(stage: &mut Stage, n: u128) {
 /// The clips the add-on was asked to run `action` on, sorted.
 pub(super) fn invoked(dial: &FakeDial, action: &str) -> Vec<u128> {
     let asked = dial.sent().into_iter().filter_map(|sent| match sent {
-        ToAddon::Invoke { action: sent, clip, .. } if sent == action => clip,
+        ToStorage::Invoke { action: sent, clip, .. } if sent == action => clip,
         _ => None,
     });
     let mut clips: Vec<u128> =

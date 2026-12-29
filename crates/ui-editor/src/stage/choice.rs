@@ -187,23 +187,23 @@ pub(super) fn section(ui: &mut Ui, stage: &mut Stage<'_>) {
         change(stage.session, stage.layer_defaults, |layers| layers.on = is_on);
     }
     let session = &*stage.session;
-    let is_own = session.choice.is_own(&session.entry.sidecar, stage.layer_defaults);
-    if whose(ui, stage, is_own) {
+    let has_own = session.choice.is_own(&session.entry.sidecar, stage.layer_defaults);
+    if whose(ui, stage, has_own) {
         let session = &mut *stage.session;
         session.choice.set(&session.entry.sidecar, stage.layer_defaults, None);
     }
     let installed = stage.painter.as_ref().map(|painter| painter.places.addons());
     for added in stage.layers.over.clone() {
         let name = (added.addon.as_str(), added.contribution.id.as_str());
-        let mut is_in = layers.has(name.0, name.1);
+        let mut shows = layers.has(name.0, name.1);
         let mut all = installed.iter().flat_map(|all| all.iter());
         let has_look = layer_look::has_look(all.find(|own| own.package.id == added.addon));
-        let (turned, opens) = row(ui, title_of(&added), &mut is_in, has_look);
+        let (turned, opens) = row(ui, title_of(&added), &mut shows, has_look);
         if opens {
             stage.session.looks.show(&added);
         }
         if turned {
-            change(stage.session, stage.layer_defaults, |layers| layers.put(name, is_in));
+            change(stage.session, stage.layer_defaults, |layers| layers.put(name, shows));
         }
     }
     with_overlay::show(ui, stage);

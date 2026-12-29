@@ -1,8 +1,8 @@
 //! Taking a video off this PC once its copy is proven (`docs/architecture.md`, Cloud, Verify,
 //! then keep or remove, step 4).
 //!
-//! [`release_video`] is what the uploader runs after a verified upload to a target set to
-//! remove, and what the add-on runs for the user's "Remove from this PC" (with
+//! [`release_copy`] is what the uploader runs after a verified upload to a target set to
+//! remove, and what runs for the user's "Remove from this PC" (with
 //! `AfterUpload::Remove`, since the user asked). It checks again, at this moment, everything
 //! [`crate::verify::removal`] asks: the local file still has the length and time the copy
 //! records, and the target still reports the copy's size and `ETag`. Then the video, and only the
@@ -14,9 +14,6 @@
 //! video in the Recycle Bin would still take it until the bin is emptied. The bucket's verified
 //! copy is the backup, and the clip plays from it and comes back with "Bring back".
 //!
-//! [`release_copy`] is the same for a copy the caller already read: the network share add-on's,
-//! whose entries carry its own add-on id.
-//!
 //! [`still_holds`] asks the same question for a copy elsewhere: whether the target has this one, so
 //! another one may go.
 //!
@@ -24,8 +21,8 @@
 
 use std::{fmt, io};
 
+use crate::CloudCopy;
 use crate::settings::AfterUpload;
-use crate::{CloudCopy, TargetId};
 use bsp_store::library::{ClipEntry, KeptReason, Trigger, delete_clips};
 
 use super::file_stamp;
@@ -60,21 +57,8 @@ impl fmt::Display for Kept {
     }
 }
 
-/// Deletes the video of `entry` for good when its copy on `target` allows it (module doc).
-/// `why` goes into the log.
-pub fn release_video(
-    target: &dyn Target,
-    id: &TargetId,
-    after: AfterUpload,
-    entry: &ClipEntry,
-    why: &str,
-) -> Result<(), Kept> {
-    let copy = CloudCopy::on(&entry.sidecar, id).ok_or(Kept::Rule(Keep::NotVerified))?;
-    release_copy(target, &copy, after, entry, why)
-}
-
 /// Deletes the video of `entry` for good when `copy`, its copy on `target`, allows it (module
-/// doc).
+/// doc). `why` goes into the log.
 pub fn release_copy(
     target: &dyn Target,
     copy: &CloudCopy,
@@ -126,10 +110,10 @@ mod tests {
     use crate::target::fake::{Call, FakeTarget};
     use crate::transfer::test_support::Bench;
 
-    fn entry_of(video: &std::path::Path, copy: Option<CloudCopy>) -> ClipEntry {
+    fn entry_of(video: &std::path::Path, copy: CloudCopy) -> ClipEntry {
         let stamp = file_stamp(video).unwrap();
         let mut sidecar: Sidecar = serde_json::from_str(Bench::SIDECAR).unwrap();
-        sidecar.copies.extend(copy.map(|copy| copy.into_copy("Bench")));
+        sidecar.copies.push(copy.into_copy("Bench"));
         ClipEntry {
             id: sidecar.id,
             sidecar,
@@ -144,24 +128,21 @@ mod tests {
     fn a_video_stays_without_a_verified_copy_the_target_still_holds() {
         let bench = Bench::new("release");
         let target = FakeTarget::new();
-        let id = Bench::target_id();
         let release = |entry: &ClipEntry, after| {
-            release_video(&target, &id, after, entry, "test").map_err(|kept| match kept {
+            let copy = CloudCopy::on(&entry.sidecar, &Bench::target_id()).unwrap();
+            release_copy(&target, &copy, after, entry, "test").map_err(|kept| match kept {
                 Kept::Rule(keep) => keep,
                 other => panic!("expected a rule, got {other}"),
             })
         };
 
         let video = bench.file("cs2/clip.mp4", 2000);
-        let never_uploaded = entry_of(&video, None);
-        assert_eq!(release(&never_uploaded, AfterUpload::Remove), Err(Keep::NotVerified));
-
-        let copy = bench.upload_to(&target, &never_uploaded.video_path);
+        let copy = bench.upload_to(&target, &video);
         assert!(copy.verified);
-        let uploaded = entry_of(&video, Some(copy.clone()));
+        let uploaded = entry_of(&video, copy.clone());
         assert_eq!(release(&uploaded, AfterUpload::Keep), Err(Keep::OwnerKeeps));
 
-        let unverified = entry_of(&video, Some(CloudCopy { verified: false, ..copy.clone() }));
+        let unverified = entry_of(&video, CloudCopy { verified: false, ..copy.clone() });
         assert_eq!(release(&unverified, AfterUpload::Remove), Err(Keep::NotVerified));
 
         // The object was replaced in the bucket since the upload.
@@ -198,13 +179,12 @@ mod tests {
     fn a_released_video_is_deleted_for_good_and_only_the_video() {
         let bench = Bench::new("release-delete");
         let target = FakeTarget::new();
-        let id = Bench::target_id();
         let video = bench.file("cs2/clip.mp4", 3000);
         let copy = bench.upload_to(&target, &video);
         let beside = video.with_extension("jpg");
         std::fs::write(&beside, b"jpeg").unwrap();
-        let entry = entry_of(&video, Some(copy));
-        release_video(&target, &id, AfterUpload::Remove, &entry, "test").unwrap();
+        let entry = entry_of(&video, copy.clone());
+        release_copy(&target, &copy, AfterUpload::Remove, &entry, "test").unwrap();
         assert!(!video.exists(), "the video is gone from its folder");
         assert!(beside.exists(), "the picture stays");
         assert_eq!(target.deleted(), 0, "nothing was deleted on the target");

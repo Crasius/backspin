@@ -10,11 +10,11 @@
 //!   restarted its server is found on the next poll.
 //! - **A stale connection.** A kept connection the server closed while it idled fails before
 //!   the response's first byte; the request is sent once more on a new connection.
-//! - **Errors** ([`GetError`]): nothing listens, the connection ended or a timeout ran out is
-//!   `Unreachable`, the quiet state before a match loads; a status other than 200 is `Status`;
+//! - **Errors** ([`GetError`]): nothing listens or the connection ended is `Unreachable`, a timeout
+//!   that ran out is `Late`, both the quiet state before a match loads; a status other than 200 is `Status`;
 //!   a certificate that is not the root's or a failed handshake is `Tls`; a response that breaks
 //!   the reader's framing or caps (module `response`) is `Malformed`. A game's round sees the
-//!   first two as `RoundError::NotAnswering` and the others as `RoundError::Failed`
+//!   first three as `RoundError::NotAnswering` and the others as `RoundError::Failed`
 //!   (`bsp_integration::LoopbackGet`).
 //! - **More headers** ([`ApiClient::fetch_with`]): a GET may carry request headers of the caller's,
 //!   such as the credential a match report's loopback step sends (`crate::report`). One that is
@@ -46,6 +46,12 @@ pub(crate) struct Timeouts {
 impl Timeouts {
     pub(crate) const LOOPBACK: Self =
         Self { connect: Some(Duration::from_millis(500)), io: Some(Duration::from_secs(1)) };
+
+    /// For a program that may take `wait` for each step of its answer.
+    pub(crate) const fn waiting(wait: Duration) -> Self {
+        Self { io: Some(wait), ..Self::LOOPBACK }
+    }
+
     #[cfg(test)]
     pub(crate) const NONE: Self = Self { connect: None, io: None };
 }
@@ -60,6 +66,8 @@ const MAX_RESPONSE: usize = response::MAX_HEAD + 2 * response::MAX_BODY;
 pub enum GetError {
     #[error("{}", t!("poll.silent"))]
     Unreachable,
+    #[error("{}", t!("poll.silent"))]
+    Late,
     #[error("{}", t!("poll.status", status = .0.to_string()))]
     Status(u16),
     #[error("{}", t!("poll.tls", error = .0.to_string()))]
@@ -70,9 +78,18 @@ pub enum GetError {
 
 /// How one exchange on one connection ended.
 enum Failure {
-    /// The connection ended or timed out before the response's first byte.
+    /// The connection ended before the response's first byte.
     Silent,
     Failed(GetError),
+}
+
+impl From<Failure> for GetError {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Silent => Self::Unreachable,
+            Failure::Failed(error) => error,
+        }
+    }
 }
 
 type TlsStream = StreamOwned<ClientConnection, TcpStream>;
@@ -124,24 +141,28 @@ impl ApiClient {
         path: &str,
         headers: &[(&str, &str)],
     ) -> Result<&[u8], GetError> {
-        // A line break would begin a header, or a request, of the value's own.
-        let is_one_line = |own: &str| own.bytes().all(|c| c.is_ascii_graphic() || c == b' ');
-        let is_whole = headers.iter().all(|(name, value)| is_one_line(name) && is_one_line(value));
-        if !is_whole || !is_one_line(path) {
-            return Err(GetError::Malformed);
-        }
         let reused = self.stream.is_some();
         let mut outcome = self.exchange(path, headers);
         if reused && matches!(outcome, Err(Failure::Silent)) {
             outcome = self.exchange(path, headers);
         }
-        self.request.clear();
-        match outcome {
-            Ok(200) => Ok(&self.body),
-            Ok(status) => Err(GetError::Status(status)),
-            Err(Failure::Silent) => Err(GetError::Unreachable),
-            Err(Failure::Failed(error)) => Err(error),
-        }
+        outcome?;
+        Ok(&self.body)
+    }
+
+    /// One [`ApiClient::fetch_with`] on a connection of its own. `connected` gets its socket before
+    /// anything is sent; whoever shuts that down ends the request, which is not sent again.
+    pub(crate) fn fetch_once(
+        mut self,
+        path: &str,
+        headers: &[(&str, &str)],
+        connected: impl FnOnce(TcpStream),
+    ) -> Result<Vec<u8>, GetError> {
+        let stream = self.connect()?;
+        connected(stream.sock.try_clone().map_err(|_| GetError::Unreachable)?);
+        self.stream = Some(stream);
+        self.exchange(path, headers)?;
+        Ok(self.body)
     }
 
     /// Drops the connection; the next request connects again.
@@ -149,9 +170,15 @@ impl ApiClient {
         self.stream = None;
     }
 
-    /// One request and its response into `body`, on the kept connection or a new one; the
-    /// status. The connection stays only when the response leaves it open.
-    fn exchange(&mut self, path: &str, headers: &[(&str, &str)]) -> Result<u16, Failure> {
+    /// One request and its response of status 200 into `body`, on the kept connection or a new
+    /// one. The connection stays only when the response leaves it open.
+    fn exchange(&mut self, path: &str, headers: &[(&str, &str)]) -> Result<(), Failure> {
+        // A line break would begin a header, or a request, of the value's own.
+        let is_one_line = |own: &str| own.bytes().all(|c| c.is_ascii_graphic() || c == b' ');
+        let is_whole = headers.iter().all(|(name, value)| is_one_line(name) && is_one_line(value));
+        if !is_whole || !is_one_line(path) {
+            return Err(Failure::Failed(GetError::Malformed));
+        }
         self.request.clear();
         self.request.push_str("GET ");
         self.request.push_str(path);
@@ -171,11 +198,12 @@ impl ApiClient {
         };
         let result =
             read_response(&mut stream, self.request.as_bytes(), &mut self.buf, &mut self.body);
-        if let Ok((status, true)) = result {
+        self.request.clear();
+        let (status, stays) = result?;
+        if stays {
             self.stream = Some(stream);
-            return Ok(status);
         }
-        result.map(|(status, _)| status)
+        if status == 200 { Ok(()) } else { Err(Failure::Failed(GetError::Status(status))) }
     }
 
     fn connect(&self) -> Result<TlsStream, Failure> {
@@ -197,7 +225,9 @@ impl ApiClient {
 impl LoopbackGet for ApiClient {
     fn get(&mut self, path: &str) -> Result<&[u8], RoundError> {
         self.fetch(path).map_err(|error| match error {
-            GetError::Unreachable | GetError::Status(_) => RoundError::NotAnswering,
+            GetError::Unreachable | GetError::Late | GetError::Status(_) => {
+                RoundError::NotAnswering
+            }
             GetError::Tls(_) | GetError::Malformed => RoundError::Failed(error.to_string()),
         })
     }
@@ -213,12 +243,15 @@ fn read_response(
     stream.write_all(request).and_then(|()| stream.flush()).map_err(|error| failure(&error))?;
     buf.clear();
     let mut chunk = [0_u8; READ_CHUNK];
-    let mut closed = false;
+    let (mut closed, mut is_late) = (false, false);
     loop {
         if let Some(head) = response::parse_head(buf).map_err(malformed)?
             && let Some(used) = response::body(buf, &head, closed, body).map_err(malformed)?
         {
             return Ok((head.status, head.keep_alive && used == buf.len()));
+        }
+        if is_late {
+            return Err(Failure::Failed(GetError::Late));
         }
         if closed {
             // Cut off mid-response: the server went away, as quiet as no answer at all.
@@ -237,16 +270,22 @@ fn read_response(
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(error) => match failure(&error) {
                 Failure::Silent => closed = true,
+                // A body without a length may be whole by now.
+                Failure::Failed(GetError::Late) => (closed, is_late) = (true, true),
                 tls @ Failure::Failed(_) => return Err(tls),
             },
         }
     }
 }
 
-/// A TLS error inside an I/O error is `Tls`; every other I/O error means the API is not there.
+/// A TLS error inside an I/O error is `Tls`, and a timeout `Late`; every other I/O error means the
+/// API is not there.
 fn failure(error: &io::Error) -> Failure {
     match error.get_ref().and_then(|inner| inner.downcast_ref::<rustls::Error>()) {
         Some(tls) => Failure::Failed(GetError::Tls(tls.clone())),
+        None if matches!(error.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => {
+            Failure::Failed(GetError::Late)
+        }
         None => Failure::Silent,
     }
 }

@@ -194,7 +194,6 @@ fn the_clip_menu_holds_the_add_ons_entries_and_hands_the_pick_to_the_app() {
         clip: id(1),
         addon: AddonId::cloud_s3().as_str().to_owned(),
         action: "upload_now".to_owned(),
-        choice: None,
         then_delete: false,
     };
     assert_eq!(asks, [expected]);
@@ -241,7 +240,6 @@ fn a_selected_clips_menu_holds_the_upload_and_bring_back_of_the_selection() {
     let picked = |harness: &mut Harness<'_, App>, on: u128, entry: &str| {
         choose(harness, on, entry);
         let asks = addon_asks(harness.state_mut());
-        assert!(asks.iter().all(|ask| ask.choice.is_none()), "{asks:?}");
         let mut clips: Vec<(u128, String)> =
             asks.into_iter().map(|ask| (ask.clip.as_u128(), ask.action)).collect();
         clips.sort_unstable();

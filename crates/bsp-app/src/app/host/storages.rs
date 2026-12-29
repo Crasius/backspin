@@ -1,58 +1,26 @@
-//! The add-ons of the host that keep clips elsewhere, for the rest of the app: each one stands
-//! among the places clips can be at (`crate::app::addons`, Storages of the add-on host) for as long
-//! as it is on and has a place.
+//! The add-ons of the host that keep clips elsewhere, for the rest of the app
+//! (`crate::app::addons`): whether each is on, has a place and runs.
 
-use bsp_addon::CONTRACT;
-use bsp_addon::manifest::{Capability, Hosts, Manifest, Playback, TargetAbilities, TargetDecl};
+use backspin_contract::link::{AddonState, Condition};
 
 use crate::app::App;
+use crate::app::addons::{Standing, Storage};
 
-/// Hands the storages that came or went to the links.
+/// Hands on the storages once the host told of them.
 pub(super) fn follow(app: &mut App) {
     if !app.host.places.is_known() {
         return;
     }
-    let addons = app.host.places.addons();
-    let storages = addons.iter().filter(|addon| addon.is_on).filter_map(|addon| {
-        Some(manifest(addon.storage.as_ref()?, &addon.package.name, &addon.package.version))
-    });
-    let storages = storages.collect();
-    if app.addons.host_runs(storages) {
-        app.addons_kept.follow = None;
-        app.follow_addons();
-    }
+    let storages = app.host.places.addons().iter().filter_map(storage).collect();
+    app.follow_storages(storages);
 }
 
-/// What its program would say of itself: a place that keeps clips byte for byte.
-fn manifest(id: &str, name: &str, version: &str) -> Manifest {
-    let abilities = TargetAbilities {
-        reads_ranges: true,
-        proves_copy: true,
-        keeps_bytes: true,
-        resumes: true,
-        needs_sign_in: false,
-        daily_count: false,
+fn storage(addon: &AddonState) -> Option<Storage> {
+    let standing = match (&addon.condition, addon.is_on) {
+        (_, false) => Standing::Off,
+        (Condition::Cannot(_), true) => Standing::Broken,
+        (_, true) if addon.storage.is_some() => Standing::On,
+        (_, true) => Standing::Unset,
     };
-    let target = TargetDecl {
-        id: id.to_owned(),
-        label: name.to_owned(),
-        abilities,
-        playback: Playback::OneTrack,
-    };
-    Manifest {
-        id: id.to_owned(),
-        name: name.to_owned(),
-        description: String::new(),
-        version: version.to_owned(),
-        author: String::new(),
-        contract: CONTRACT,
-        exe: None,
-        background: true,
-        hosts: Hosts::default(),
-        permissions: Vec::new(),
-        own_window: false,
-        views: Vec::new(),
-        capabilities: vec![Capability::Target { targets: vec![target] }],
-        translations: std::collections::BTreeMap::new(),
-    }
+    Storage::of(&addon.package, standing)
 }

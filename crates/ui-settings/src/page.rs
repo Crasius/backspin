@@ -530,11 +530,6 @@ impl SettingsPage {
         library::set_tile_size(self, size, now);
     }
 
-    /// Switches add-on `id` on or off; saved at once.
-    pub fn set_addon(&mut self, id: bsp_model::addon::AddonId, enabled: bool, now: f64) {
-        addons::set(self, id, enabled, now);
-    }
-
     /// The places off this PC as they are now, in the list's order.
     pub fn set_places(&mut self, places: Vec<Place>) {
         self.places.all = places;

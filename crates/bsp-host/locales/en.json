@@ -14,9 +14,11 @@
     "not_found": "{host} was not found",
     "silent": "{host} does not answer",
     "no_trust": "{host} has no certificate to trust",
+    "late": "{host} did not answer in time",
     "broke_off": "{host} broke off its answer",
     "unsure": "{host} did not say whether it arrived; look there before you send it again",
-    "this_pc": "The program on this PC does not answer"
+    "this_pc": "The program on this PC does not answer",
+    "this_pc_late": "The program on this PC did not answer in time"
   },
   "sign_in": {
     "nobody": "Nobody is signed in",

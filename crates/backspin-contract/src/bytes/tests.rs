@@ -191,7 +191,7 @@ enum Tomorrow {
 
 #[derive(Serialize)]
 struct Refused {
-    kind: Tomorrow,
+    kind: Box<Tomorrow>,
     text: &'static str,
 }
 
@@ -209,7 +209,7 @@ fn a_message_of_tomorrow_is_read_as_something_newer() {
     assert_eq!(show, ToAddon::Show { view, contribution, subject: Subject::Newer });
 
     let (ticket, text) = (Ticket(4), "Not on a Tuesday");
-    let done = read(&Tomorrow::Done { ticket, result: Err(Refused { kind: *moved(), text }) });
+    let done = read(&Tomorrow::Done { ticket, result: Err(Refused { kind: moved(), text }) });
     let fault = Fault { kind: FaultKind::Failed, text: text.to_owned() };
     assert_eq!(done, ToAddon::Done { ticket, result: Err(fault) });
 

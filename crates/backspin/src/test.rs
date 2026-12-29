@@ -36,7 +36,7 @@ use backspin_contract::drawing::Drawing;
 use backspin_contract::message::{Changed, FromAddon, GameRun, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{
     Answer, ClipOp, Compose, Fault, FaultKind, HttpReply, HttpRequest, Media, MediaOp, Offer, Op,
-    Query, Question, RecorderOp, Samples, Track,
+    Query, Question, RecorderOp, Samples, Target, Track,
 };
 use backspin_contract::package::{Permission, Setup};
 use backspin_contract::place::{
@@ -287,26 +287,6 @@ pub struct TestApp<T> {
     asleep: Vec<(Time, Ticket)>,
     picked_folder: Option<String>,
     addon: PhantomData<T>,
-}
-
-/// A test that ends with an error nobody looked at is red.
-impl<T> Drop for TestApp<T> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            return;
-        }
-        let [failed, logged] = &self.looked_at;
-        let told = self.failed.iter().skip(failed.get());
-        let told = told.map(|text| format!("the user was told (`app.failed()`): {text}"));
-        let logged = self.logged.iter().skip(logged.get()).filter(|own| own.0 == Level::Error);
-        let logged = logged.map(|(_, text)| format!("the log says (`app.logged()`): {text}"));
-        let unseen: Vec<String> = told.chain(logged).collect();
-        assert!(
-            unseen.is_empty(),
-            "the test ended without a look at what went wrong:\n  {}",
-            unseen.join("\n  ")
-        );
-    }
 }
 
 impl<T: Addon> Default for TestApp<T> {
@@ -1293,11 +1273,31 @@ impl<T: Addon> TestApp<T> {
     }
 }
 
-/// What the add-on still holds is dropped where it belongs.
+impl<T> TestApp<T> {
+    /// The errors the test has not looked at.
+    fn unseen(&self) -> Vec<String> {
+        let [failed, logged] = &self.looked_at;
+        let told = self.failed.iter().skip(failed.get());
+        let told = told.map(|text| format!("the user was told (`app.failed()`): {text}"));
+        let logged = self.logged.iter().skip(logged.get()).filter(|own| own.0 == Level::Error);
+        let logged = logged.map(|(_, text)| format!("the log says (`app.logged()`): {text}"));
+        told.chain(logged).collect()
+    }
+}
+
+/// What the add-on still holds is dropped where it belongs, and a test that ends with an error
+/// nobody looked at is red.
 impl<T> Drop for TestApp<T> {
     fn drop(&mut self) {
-        let _entered = run::enter(&self.runtime);
+        let entered = run::enter(&self.runtime);
         run::end();
+        drop(entered);
+        let unseen = self.unseen();
+        assert!(
+            unseen.is_empty() || std::thread::panicking(),
+            "the test ended without a look at what went wrong:\n  {}",
+            unseen.join("\n  ")
+        );
     }
 }
 

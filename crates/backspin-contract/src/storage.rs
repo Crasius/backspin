@@ -117,6 +117,7 @@ pub struct Signed {
 /// Which clips go by themselves.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a switch of its own on the page")]
 pub struct Rules {
     /// Once they are this old, in days.
     pub after_days: u32,

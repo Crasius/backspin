@@ -63,7 +63,7 @@ fn conversion_gpu_time_at_1440p() {
     }
 }
 
-/// The colour classes of the shipped THE FINALS profile (`crates/game-the-finals/hud/en`): their
+/// The colour classes of the shipped THE FINALS profile (`addons/the-finals/game/hud/en`): their
 /// constraint counts set the shader's work per cell. bsp-gpu cannot load the profile (rule
 /// `rust`, Workspace); the engine's `detector_gpu_cost` test runs the profile itself.
 fn finals_classes() -> [ColourClass; 3] {

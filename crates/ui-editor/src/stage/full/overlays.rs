@@ -28,6 +28,7 @@ use ui_widgets::picture::{PALETTE, black, card, white};
 
 use super::super::Stage;
 use super::super::act::Intent;
+use super::super::viewer::added::listed;
 use crate::firsts::FirstKey;
 use crate::logic::feedback::{self, Glyph};
 use crate::logic::keys::Command;
@@ -310,7 +311,10 @@ pub(super) fn sheet(ui: &Ui, stage: &mut Stage<'_>) {
     let ctx = ui.ctx().clone();
     let screen = ctx.content_rect();
     let column = (sizes::SHEET_WIDTH - 2.0 * SHEET_PAD.1 - 2.0 * sizes::SHEET_COLUMN_GAP) / 3.0;
-    let rows = sheet::SHEET.iter().map(|group| group.rows.len()).max().unwrap_or(0);
+    let own = listed(&stage.here);
+    let added = |group: usize| if group == sheet::ADDED_TO { own.as_slice() } else { &[] };
+    let groups = sheet::SHEET.iter().enumerate();
+    let rows = groups.map(|(at, group)| group.rows.len() + added(at).len()).max().unwrap_or(0);
     let rows = f32::from(u8::try_from(rows).unwrap_or(u8::MAX));
     let height = SHEET_PAD.0
         + SHEET_HEAD.0
@@ -366,6 +370,7 @@ pub(super) fn sheet(ui: &Ui, stage: &mut Stage<'_>) {
                 key_group(
                     ui,
                     group,
+                    added(index),
                     Rect::from_min_size(pos2(left, top), vec2(column, GROUP_HEAD.0)),
                 );
             }
@@ -376,8 +381,9 @@ pub(super) fn sheet(ui: &Ui, stage: &mut Stage<'_>) {
     }
 }
 
-/// One column of the sheet: its title over its line, then its rows.
-fn key_group(ui: &Ui, group: &sheet::Group, head: Rect) {
+/// One column of the sheet: its title over its line, then its rows, with the keys of add-ons `added`
+/// (what each does, and the key) before the last.
+fn key_group(ui: &Ui, group: &sheet::Group, added: &[(&str, &str)], head: Rect) {
     let title = text::line(
         ui,
         group.title.get(),
@@ -391,31 +397,37 @@ fn key_group(ui: &Ui, group: &sheet::Group, head: Rect) {
         PALETTE.text_secondary,
     );
     ui.painter().hline(head.x_range(), head.bottom() - 0.5, Stroke::new(1.0, PALETTE.line));
-    let mut top = head.bottom() + GROUP_HEAD.1;
-    for row in group.rows {
-        let rect = Rect::from_min_size(pos2(head.left(), top), vec2(head.width(), KEY_ROW));
-        top += KEY_ROW;
-        let read = ui.interact(
-            rect,
-            Id::unique(("full screen key row", row.label.source())),
-            Sense::hover(),
-        );
-        read.widget_info(|| WidgetInfo::labeled(Role::Label, true, row.label.get()));
-        let caps_left = presses(ui, row.presses, pos2(rect.right(), rect.center().y));
-        let room = (caps_left - KEY_ROW_GAP - rect.left()).max(0.0);
-        let label = text::line(
-            ui,
-            row.label.get(),
-            TypeRole::Body.font_at(14.0),
-            PALETTE.text_strong,
-            room,
-        );
-        ui.painter().galley(
-            pos2(rect.left(), rect.center().y - label.size().y / 2.0),
-            label,
-            PALETTE.text_strong,
-        );
+    let mut place = Rect::from_min_size(
+        pos2(head.left(), head.bottom() + GROUP_HEAD.1),
+        vec2(head.width(), KEY_ROW),
+    );
+    let mut next = || {
+        let below = place.translate(vec2(0.0, KEY_ROW));
+        std::mem::replace(&mut place, below)
+    };
+    for (index, row) in group.rows.iter().enumerate() {
+        if index + 1 == group.rows.len() {
+            for (does, key) in added {
+                let cap = |right| card::key_cap(ui, key, right).left();
+                key_row(ui, next(), (does, does), cap);
+            }
+        }
+        let caps = |right| presses(ui, row.presses, right);
+        key_row(ui, next(), (row.label.source(), row.label.get()), caps);
     }
+}
+
+/// A row of the sheet in `rect`: what a key does in `words`, and its `caps`, which end at the point
+/// they are given and say where they begin.
+fn key_row(ui: &Ui, rect: Rect, (id, words): (&str, &str), caps: impl FnOnce(Pos2) -> f32) {
+    let read = ui.interact(rect, Id::unique(("full screen key row", id)), Sense::hover());
+    read.widget_info(|| WidgetInfo::labeled(Role::Label, true, words));
+    let caps_left = caps(pos2(rect.right(), rect.center().y));
+    let room = (caps_left - KEY_ROW_GAP - rect.left()).max(0.0);
+    let font = TypeRole::Body.font_at(14.0);
+    let label = text::line(ui, words, font, PALETTE.text_strong, room);
+    let at = pos2(rect.left(), rect.center().y - label.size().y / 2.0);
+    ui.painter().galley(at, label, PALETTE.text_strong);
 }
 
 /// The caps of `presses` ending at `right_center`: "Shift +" once when they all take Shift. Their

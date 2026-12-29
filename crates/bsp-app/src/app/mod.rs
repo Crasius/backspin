@@ -323,6 +323,9 @@ impl eframe::App for App {
         if let Some(placement) = self.window.watch(&ctx) {
             self.ui_state.window = Some(placement);
         }
+        if !self.host.first.is_open() {
+            host::commands::first_keys(self, &ctx);
+        }
         self.zoom.handle_input(&ctx, &mut self.ui_state.ui_scale);
         zoom::apply(&ctx, self.ui_state.ui_scale, self.text_scale);
         if self.host.first.is_open() {

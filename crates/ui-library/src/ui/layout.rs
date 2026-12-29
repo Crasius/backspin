@@ -480,7 +480,7 @@ fn stack(bands: &mut [Band], headings: Headings, tile: f32, lead: f32) -> f32 {
         let mut y = band.top + pad;
         if band.day.is_some() {
             band.day_top = y;
-            y += headings.line + BLOCK_GAP;
+            y = y + headings.line + BLOCK_GAP;
         }
         if band.heading > 0.0 {
             band.heading_top = y;
@@ -488,7 +488,8 @@ fn stack(bands: &mut [Band], headings: Headings, tile: f32, lead: f32) -> f32 {
         }
         band.tiles_top = y;
         let rows = float(band.rows);
-        band.bottom = y + rows * tile + (rows - 1.0).max(0.0) * GAP;
+        let rows_height = rows * tile + (rows - 1.0).max(0.0) * GAP;
+        band.bottom = y + rows_height;
         end = band.bottom;
         // A day that opens with loose clips goes on as one grid as well.
         loose_before = Some(band.heading == 0.0);

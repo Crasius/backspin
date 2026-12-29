@@ -7,8 +7,10 @@
 //! - The add-ons' own actions come first, then the pages. An entry of an add-on names it at its
 //!   right end, before its key.
 //! - **An action's key** ([`Contribution::key`]) runs it from every page, and a page's key opens
-//!   it. The app's own keys are read before, so an add-on takes none of them away; while something
-//!   is typed, or a question stands, only the search field and the question have the keys.
+//!   it. The app's own keys are read before, so an add-on takes none of them away, but a key with
+//!   two of Ctrl, Shift and Alt is asked first ([`first_keys`]): the wall's Ctrl+A would take
+//!   Ctrl+Shift+A too. While something is typed, or a question stands, only the search field and
+//!   the question have the keys.
 //!
 //! [`Contribution::key`]: backspin_contract::place::Contribution::key
 
@@ -22,10 +24,11 @@ use egui::{
     Align2, Context, EventFilter, Id, Key, KeyboardShortcut, Modal, Modifiers, Rect, ScrollArea,
     Sense, Ui, WidgetInfo, pos2, vec2,
 };
-use ui_theme::keys::consume_shortcut;
+use ui_theme::keys::{consume_shortcut, is_typing};
+use ui_theme::surfaces;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons, style};
-use ui_view::Added;
+use ui_view::{Added, KeyTurn};
 use ui_widgets::controls::field::{self, SearchLook};
 use ui_widgets::layout::row;
 use ui_widgets::{elide, glyph};
@@ -102,13 +105,27 @@ pub fn show(app: &mut App, ctx: &Context) {
         }
         return;
     }
-    let types = ctx.egui_wants_keyboard_input();
-    if is_asked || types {
-        return;
+    if !is_asked && !ctx.egui_wants_keyboard_input() {
+        by_key(app, ctx, KeyTurn::Last);
     }
+}
+
+/// At the start of a frame, before Backspin reads its own keys: the add-ons' keys that one of those
+/// would take as well.
+pub fn first_keys(app: &mut App, ctx: &Context) {
+    let is_asked = app.host.asks.is_open() || app.host.uninstalls.is_asking();
+    let is_modal = ctx.memory(|memory| memory.top_modal_layer().is_some());
+    if !is_asked && !is_modal && !is_typing(ctx) && !surfaces::capture_listens(ctx) {
+        by_key(app, ctx, KeyTurn::First);
+    }
+}
+
+/// Runs the action or opens the page of an add-on whose key was pressed, of those `asked` now.
+fn by_key(app: &mut App, ctx: &Context, asked: KeyTurn) {
     let is_pressed = |added: &Rc<Added>| {
         let key = added.contribution.key.as_deref().and_then(ui_view::shortcut);
-        key.is_some_and(|key| ctx.input_mut(|input| consume_shortcut(input, key)))
+        key.filter(|key| KeyTurn::of(*key) == asked)
+            .is_some_and(|key| ctx.input_mut(|input| consume_shortcut(input, key)))
     };
     let action = app.host.places.at(&Place::Command, None).into_iter().find(is_pressed);
     let does = action.map(Does::Run).or_else(|| {

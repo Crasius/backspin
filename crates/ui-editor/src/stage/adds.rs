@@ -1,6 +1,6 @@
 //! What add-ons add to the open clip: moments on its time ([`crate::logic::moments`], What add-ons
-//! tell), lanes under the filmstrip ([`super::lanes`]), panels beside the player
-//! ([`super::viewer`]) and layers over the picture ([`super::layers`]).
+//! tell), lanes under the filmstrip ([`super::lanes`]), panels beside the player and parts of the
+//! clip's details there ([`super::viewer`]), and layers over the picture ([`super::layers`]).
 //!
 //! The stage asks for all of it in every frame it draws, which is what keeps it open at the host
 //! (`ui_view::places`, Asking is showing). Nothing here waits, and nothing makes room for a thing
@@ -49,6 +49,8 @@ pub(super) struct Stands {
 pub(super) struct Here {
     pub lanes: Vec<Stands>,
     pub panels: Vec<Stands>,
+    /// Parts of the clip's details.
+    pub details: Vec<Stands>,
 }
 
 /// What the stage remembers of them.
@@ -58,6 +60,8 @@ pub(super) struct Adds {
     stood: HashSet<Name>,
     /// The panel the user chose; `None` is the clip's own details.
     pub panel: Option<Name>,
+    /// The parts of the clip's details.
+    pub details: super::viewer::Parts,
 }
 
 impl Adds {
@@ -77,8 +81,12 @@ impl Adds {
         };
         let mut lanes = standing(&Place::Lane);
         lanes.truncate(MOST_LANES);
-        let panels = if mode == Mode::Viewer { standing(&Place::PlayerPanel) } else { Vec::new() };
-        Here { lanes, panels }
+        let is_viewer = mode == Mode::Viewer;
+        let panels = if is_viewer { standing(&Place::PlayerPanel) } else { Vec::new() };
+        let details = if is_viewer { standing(&Place::PlayerDetails) } else { Vec::new() };
+        let here = Here { lanes, panels, details };
+        self.details.follow(&here);
+        here
     }
 
     /// `added` with what it shows, while it has a room (module doc).

@@ -125,8 +125,8 @@ impl<'a> More<'a> {
         self
     }
 
-    /// A wall tool that is only there while the user narrows the wall with the filter, for one
-    /// that works with [`OnWall::filter`].
+    /// A wall tool that works with [`OnWall::filter`]: it stands in the filter, above Clear all,
+    /// and rests while nothing narrows the wall.
     pub fn needs_filter(self) -> Self {
         self.0.needs_filter = true;
         self

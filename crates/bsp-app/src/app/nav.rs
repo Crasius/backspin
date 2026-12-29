@@ -27,7 +27,6 @@
 //! keyboard focus.
 
 use egui::{Context, Key, KeyboardShortcut, Modifiers, PointerButton};
-use ui_theme::keys::consume_shortcut;
 use ui_theme::surfaces;
 
 use super::host::Slot;
@@ -143,11 +142,11 @@ pub fn read_input(ctx: &Context, section: Section) -> Option<Move> {
     }
     ctx.input_mut(|input| {
         let back =
-            consume_shortcut(input, BACK) || input.pointer.button_pressed(PointerButton::Extra1);
+            input.consume_shortcut(&BACK) || input.pointer.button_pressed(PointerButton::Extra1);
         let forward =
-            consume_shortcut(input, FORWARD) || input.pointer.button_pressed(PointerButton::Extra2);
-        let settings = consume_shortcut(input, SETTINGS).then_some(Page::Settings(section));
-        let library = consume_shortcut(input, LIBRARY).then_some(Page::Library);
+            input.consume_shortcut(&FORWARD) || input.pointer.button_pressed(PointerButton::Extra2);
+        let settings = input.consume_shortcut(&SETTINGS).then_some(Page::Settings(section));
+        let library = input.consume_shortcut(&LIBRARY).then_some(Page::Library);
         if back {
             Some(Move::Back)
         } else if forward {

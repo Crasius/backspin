@@ -19,7 +19,7 @@ use crate::grid::plain;
 use crate::support::{self, App, Clip, Scratch, WINDOW, card_rect, cards, settle};
 
 /// Four clips of Counter-Strike 2 (two on each of two maps, one in Premier, three ways of
-/// saving, a triple, a kill and a headshot) and two of THE FINALS (a favourite among them).
+/// saving, a triple, a kill and a headshot) and two of THE FINALS (a favourite, a tagged one).
 fn library(paths: &AppPaths) {
     let map = FacetKind::Map;
     let auto = ClipKind::Auto;
@@ -33,7 +33,7 @@ fn library(paths: &AppPaths) {
     Clip::new(3).kind(auto).on(map, "de_mirage").with(&["headshot"]).write(paths);
     Clip::new(4).kind(ClipKind::Recording).on(map, "de_mirage").write(paths);
     Clip::new(5).of("the-finals").favourite().write(paths);
-    Clip::new(6).of("the-finals").write(paths);
+    Clip::new(6).of("the-finals").tagged("funny").write(paths);
 }
 
 fn started(scratch: &Scratch) -> Harness<'static, App> {
@@ -281,6 +281,41 @@ fn the_keyboard_alone_opens_the_filter_picks_and_closes_it() {
     assert!(!has_row(&harness, "All maps"), "Escape closes it");
     assert!(button(&harness, "Filter").is_focused(), "and the focus is back on the button");
     assert_eq!(chips(&harness), ["Counter-Strike 2", "Map de_mirage"]);
+}
+
+/// The head's "All tags" list went into the popover: Tag is a field of its own, with or without
+/// a game.
+#[test]
+fn a_tag_is_picked_in_the_popover_and_narrows_with_a_game() {
+    let scratch = Scratch::new("filter-tag");
+    let paths = scratch.paths();
+    library(&paths);
+    Clip::new(7).tagged("funny").write(&paths);
+    Clip::new(8).tagged("clutch").write(&paths);
+    let mut harness = started(&scratch);
+    open(&mut harness);
+    field(&mut harness, "Tag");
+    let tags: Vec<String> = harness
+        .query_all_by_role(Role::MenuItemCheckBox)
+        .filter_map(|node| node.accesskit_node().label())
+        .filter(|name| name != "Favourites")
+        .collect();
+    assert_eq!(tags, ["All tags", "funny, 2 clips", "clutch, 1 clip"]);
+    value(&mut harness, "funny, 2 clips");
+    assert_eq!(shown_ids(&harness), [6, 7]);
+    assert_eq!(chips(&harness), ["Tag funny"]);
+    field(&mut harness, "Game");
+    value(&mut harness, "Counter-Strike 2, 6 clips");
+    assert_eq!(shown_ids(&harness), [7], "the tag and the game narrow together");
+    assert_eq!(button(&harness, "Tag").value().as_deref(), Some("funny"), "the tag stays offered");
+    button(&harness, "Remove filter Tag funny").click();
+    settle(&mut harness);
+    assert_eq!(shown_ids(&harness), [1, 2, 3, 4, 7, 8]);
+    let scratch = Scratch::new("filter-no-tag");
+    support::write_clips(&scratch.paths(), 1..=2);
+    let mut harness = started(&scratch);
+    open(&mut harness);
+    assert!(harness.query_by_role_and_label(Role::Button, "Tag").is_none(), "no tag, no field");
 }
 
 /// Twelve scenarios, the first on two runs.

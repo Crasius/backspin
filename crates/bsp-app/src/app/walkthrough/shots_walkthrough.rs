@@ -19,13 +19,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bsp_media::RgbaImage;
-use bsp_model::collection::filter::EventRule;
-use bsp_model::collection::{ClipFilter, CollectionId, Collections};
-use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{LibrarySettings, Settings};
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
-use bsp_store::collections::{CollectionWrites, DiskWrites as DiskCollections};
 use bsp_store::library::picture::{self, Moment};
 use egui::accesskit::Role;
 use egui::{
@@ -39,7 +35,6 @@ use ui_library::logic::words::Day;
 use super::clips::{Clip, NEWEST_MS};
 use super::{Stage, World};
 use crate::app::Parts;
-use crate::app::ui_state::UiState;
 
 /// The window of every shot.
 const SIZE: Vec2 = vec2(1440.0, 900.0);
@@ -152,14 +147,13 @@ fn board_pictures(shots: &[Shot]) -> PictureSource {
 
 /// The app on `shots` at the shots' size and today, with `library` and the recorder serving.
 fn start(name: &str, shots: &[Shot], library: LibrarySettings) -> Stage {
-    // These shots show the library without the collections rail: it is closed.
-    let world = world(name, shots, library, false);
+    let world = world(name, shots, library);
     open_on(world, shots)
 }
 
-/// The world of a shot: `shots` on disk, `library` in the settings, the rail open or closed, the
-/// recorder serving.
-pub(super) fn world(name: &str, shots: &[Shot], library: LibrarySettings, has_rail: bool) -> World {
+/// The world of a shot: `shots` on disk, `library` in the settings, the recorder
+/// serving.
+pub(super) fn world(name: &str, shots: &[Shot], library: LibrarySettings) -> World {
     let world = World::new(name);
     // The library keeps a JPEG beside each clip it has shown. Seed these so a long shot does not
     // need a decode and a durable write for every off-screen tile. Reuse an encode only for the
@@ -181,7 +175,6 @@ pub(super) fn world(name: &str, shots: &[Shot], library: LibrarySettings, has_ra
         fs::write(picture::picture_path(&video), jpeg).unwrap();
     }
     world.write_settings(&Settings { library, ..Settings::default() });
-    world.write_ui_state(&UiState { collections_rail: has_rail, ..UiState::default() });
     world.recorder.serve();
     world
 }
@@ -432,9 +425,8 @@ fn board_wall_menu_the_clip_menu_at_the_pointer() {
     stage.click_at(pos2(640.0, 170.0), PointerButton::Secondary);
     let items: Vec<Rect> =
         stage.harness.get_all_by_role(Role::MenuItem).map(|item| item.rect()).collect();
-    // Nine items, "Add to collection…", Export, Re-encode and Select after Play (a selection starts
-    // from the menu).
-    assert_eq!(items.len(), 13, "the menu's items");
+    // Eight items, Export, Re-encode and Select after Play (a selection starts from the menu).
+    assert_eq!(items.len(), 11, "the menu's items");
     // The menu's frame at 640, 170, 232 wide: the 1 px edge and 4 of padding inside it around
     // 32 px items, so the items start at 645, 175 and are 222 wide.
     let frame = Rect::from_min_max(items[0].min - Vec2::splat(5.0), items[0].max + vec2(5.0, 0.0));
@@ -554,53 +546,4 @@ fn board_wall_hover_the_overlay_plays_the_cut_at_six_seconds() {
     assert_at(rect, board(408.0, 72.0, vec2(390.0, 219.0)), "the overlay");
     assert!(!has_check(&stage), "the hovered tile shows no selection check");
     shoot(&mut stage, "WallHover");
-}
-
-/// The shots' shelf of collections: Highlights with Headshots (a saved filter: Counter-Strike
-/// 2 with a headshot) and Clutches, For video with Raw, and Funny; the ids of Highlights, Clutches,
-/// Raw and Funny, the collections a clip joins by hand.
-pub(super) fn write_shelf(world: &World) -> [CollectionId; 4] {
-    let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(BOARD_NOW_MS));
-    let mut held = Collections::default();
-    let highlights = held.create(&clock, "Highlights", None).unwrap();
-    let headshots = held.create(&clock, "Headshots", Some(highlights)).unwrap();
-    let rule = ClipFilter {
-        games: vec![GameId::new("cs2")],
-        events: vec![EventRule { kind: HEADSHOT.to_owned(), at_least: 1 }],
-        ..ClipFilter::default()
-    };
-    held.set_filter(headshots, Some(rule)).unwrap();
-    let clutches = held.create(&clock, "Clutches", Some(highlights)).unwrap();
-    let for_video = held.create(&clock, "For video", None).unwrap();
-    let raw = held.create(&clock, "Raw", Some(for_video)).unwrap();
-    let funny = held.create(&clock, "Funny", None).unwrap();
-    DiskCollections::new(&world.scratch.paths()).save_definitions(&held).unwrap();
-    [highlights, clutches, raw, funny]
-}
-
-/// The rail's row of the collection `name`.
-pub(super) fn rail_row(stage: &Stage, name: &str) -> Rect {
-    let prefix = format!("{name}, ");
-    let row = stage
-        .harness
-        .query_all_by_role(Role::TreeItem)
-        .find(|node| node.accesskit_node().label().is_some_and(|label| label.starts_with(&prefix)));
-    row.unwrap_or_else(|| panic!("a row {name}")).rect()
-}
-
-/// Ctrl and a click on each tile of `ids`.
-pub(super) fn pick_tiles(stage: &mut Stage, ids: &[u128]) {
-    for &id in ids {
-        let at = tile(stage, id).center();
-        // Ctrl held for the frame (egui reads the frame's modifiers, not the event's).
-        let modifiers = Modifiers::COMMAND;
-        stage.harness.event(Event::PointerMoved(at));
-        stage.harness.event(Event::ModifiersChanged(modifiers));
-        for pressed in [true, false] {
-            let button = PointerButton::Primary;
-            stage.harness.event(Event::PointerButton { pos: at, button, pressed, modifiers });
-        }
-        stage.harness.event(Event::ModifiersChanged(Modifiers::NONE));
-        stage.harness.run();
-    }
 }

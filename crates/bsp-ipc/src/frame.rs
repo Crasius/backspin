@@ -1,6 +1,6 @@
 //! Framing on the byte stream of the pipe: a `u32` little-endian body length, then the body
 //! (one message of the pipe's [`crate::Protocol`], as JSON or, on the add-on host's pipe, as
-//! MessagePack: [`Body`]).
+//! `MessagePack`: [`Body`]).
 //!
 //! A JSON body is at most [`MAX_FRAME`] (1 MiB, our own limit): the largest real message, a status
 //! with its health list or a device list, is a few KB, so a larger length means a broken or
@@ -19,7 +19,7 @@ use serde::de::DeserializeOwned;
 /// The largest JSON body a frame may carry, in bytes.
 pub const MAX_FRAME: usize = 1 << 20;
 
-/// The largest MessagePack body, in bytes: a whole wall of cards, or the pictures of a second of
+/// The largest `MessagePack` body, in bytes: a whole wall of cards, or the pictures of a second of
 /// an overlay, is a few MiB (our own limit).
 pub const MAX_CONTRACT_FRAME: usize = 64 << 20;
 

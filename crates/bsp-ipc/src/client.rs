@@ -214,11 +214,8 @@ struct Reader {
 impl Reader {
     fn run<P: Protocol>(mut self, mut on_event: impl FnMut(PipeEvent<P::Notice>)) {
         let (queued, skipped) = (&self.queued, &self.skipped);
-        let signals = Signals {
-            stop: &self.events.stop,
-            leave: &self.events.stop,
-            wake: &self.events.wake,
-        };
+        let signals =
+            Signals { stop: &self.events.stop, leave: &self.events.stop, wake: &self.events.wake };
         let end = session::run(
             &mut self.pipe,
             P::BODY,

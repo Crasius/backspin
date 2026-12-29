@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use backspin_contract::clip::ClipId as Id;
 use backspin_contract::link::About;
-use backspin_contract::place::{Badge, Card, Content, Group, Heading, Place};
+use backspin_contract::place::{Badge, Card, Content, Group, Heading, NamedPicture, Place};
 use backspin_contract::view::{Picture, Tone};
 use bsp_model::settings::Theme;
 use egui::{
@@ -46,7 +46,10 @@ fn groups() -> Vec<Group> {
             line: format!("Ranked Solo \u{b7} {} min", 20 + at % 25),
             chips: vec![chip],
             pictures: (0..6)
-                .map(|item| (Picture::Asset(format!("item {item}")), format!("Item {item}")))
+                .map(|item| NamedPicture {
+                    picture: Picture::Asset(format!("item {item}")),
+                    name: format!("Item {item}"),
+                })
                 .collect(),
             single_game_view: None,
             drawing: None,

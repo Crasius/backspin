@@ -9,7 +9,7 @@ use std::sync::Arc;
 use backspin_contract::clip::ClipId as Id;
 use backspin_contract::link::About;
 use backspin_contract::place::{
-    Badge, Card, Content, Contribution, Group, Heading, Kept, Place, WallFilter,
+    Badge, Card, Content, Contribution, Group, Heading, Kept, NamedPicture, Place, WallFilter,
 };
 use backspin_contract::view::{
     Icon, Kind, MenuEntry, Node, Picture, Shows, Space, TextStyle, Tone, Value, Weight,
@@ -82,7 +82,12 @@ fn match_of(champion: &str, line: &str, is_won: bool) -> Heading {
         picture: Some(Picture::Asset(champion.to_owned())),
         line: line.to_owned(),
         chips: vec![chip],
-        pictures: items.map(|item| (Picture::Asset(item.to_owned()), item.to_owned())).into(),
+        pictures: items
+            .map(|item| NamedPicture {
+                picture: Picture::Asset(item.to_owned()),
+                name: item.to_owned(),
+            })
+            .into(),
         single_game_view: None,
         drawing: None,
     }

@@ -67,6 +67,7 @@ fn clip(id: u128, game: &str, kind: ClipKind, markers: Vec<ClipMarker>) -> Clip 
         brought_back: false,
         moved_from: Vec::new(),
         input_removed: false,
+        layers: crate::clip::layers::Own::Unsaid,
         ext: std::collections::BTreeMap::new(),
         collections: Vec::new(),
         rounds: Vec::new(),

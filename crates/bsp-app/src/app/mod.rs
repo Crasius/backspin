@@ -381,6 +381,7 @@ impl App {
         bsp_decode::select(self.settings.settings().general.gpu.as_ref());
         self.stage.set_labels(self.settings.settings().auto_clips.verdict_labels);
         self.stage.set_overlay_defaults(&self.settings.settings().overlay);
+        self.stage.set_layer_defaults(&self.settings.settings().layers);
         self.stage.set_presets(&self.settings.settings().export.presets);
         self.stage.set_recorded_keys(self.settings.settings());
         let storage = &self.settings.settings().storage;

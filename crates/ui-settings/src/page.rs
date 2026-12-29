@@ -536,6 +536,11 @@ impl SettingsPage {
         input::set_overlay(self, overlay, now);
     }
 
+    /// The Viewer changed which layers stand over the clips of a game or of all games.
+    pub fn set_layers(&mut self, layers: bsp_model::settings::LayerSettings, now: f64) {
+        input::set_layers(self, layers, now);
+    }
+
     /// The wall's Ctrl+wheel or Ctrl+Plus/Minus chose its tile size: saved at once.
     pub fn set_tile_size(&mut self, size: bsp_model::settings::TileSize, now: f64) {
         library::set_tile_size(self, size, now);

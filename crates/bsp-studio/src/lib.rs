@@ -5,11 +5,15 @@
 //!   ([`worker`]), a process of its own, so a fault in an encoder never ends the host. Reading
 //!   sound and drawing a picture need no graphics card and happen here; only a frame of a clip
 //!   in a picture is the worker's.
-//! - **One video at a time**, in the order they were asked for, whoever asks: the graphics card
-//!   has few encoder sessions, and the recorder needs one.
+//! - **Who comes first** is the host's: each call works at once, and one that writes a video takes
+//!   an encoder session, of which the graphics card has few and the recorder needs one. So the
+//!   host has them wait in a line of their own (`bsp-host`, `work`).
 //! - **What comes out.** A new clip lies in the library with its sidecar and its picture before the
-//!   add-on hears its id ([`made`]). A copy to share is a file of the add-on
-//!   ([`Studio::temp`]) until the add-on ends ([`Studio::forget`]).
+//!   add-on hears its id ([`made`]). A copy to share is a file of the add-on that still says which
+//!   clip it shows ([`Studio::temp`]), until the add-on gives it back or ends
+//!   ([`Studio::forget`]).
+//! - **There is an end to it**: an add-on whose files here take [`MOST_MADE`] gets no more until
+//!   it gives some back.
 //! - **Nothing stays behind.** A job that was cancelled or failed leaves no file; what a crashed
 //!   host left goes with the next start ([`Studio::new`]).
 //! - **What the host brings** ([`Library`]): where clips and pictures are.
@@ -27,7 +31,7 @@ pub mod worker;
 
 use std::collections::HashMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -40,9 +44,13 @@ use bsp_store::library::ClipEntry;
 
 pub use cancel::Cancel;
 
-use crate::worker::{Line, Program};
+use crate::worker::Program;
 
 pub type Result<T = (), E = Fault> = std::result::Result<T, E>;
+
+/// The most the files of one add-on take here at once (ours). A copy is known by its size only when
+/// it is made, so the last one may go beyond.
+const MOST_MADE: u64 = 2 << 30;
 
 /// Where clips and pictures are: the host's library (module doc).
 pub trait Library: Send + Sync {
@@ -82,8 +90,10 @@ pub struct Studio {
     clock: Arc<dyn Clock>,
     /// Holds a folder per add-on.
     folder: PathBuf,
-    line: Line,
+    program: Box<dyn Program>,
     sounds: Mutex<HashMap<sound::Key, Arc<Mutex<sound::Changed>>>>,
+    /// The copies to share, by the add-on and their names, each with its clip.
+    copies: Mutex<HashMap<(String, String), (Scratch, ClipId)>>,
     /// Names the files in the folders.
     next: AtomicU64,
 }
@@ -96,21 +106,11 @@ fn failed(text: &str, error: &dyn std::fmt::Display) -> Fault {
     fault(FaultKind::Failed, format!("{text}: {error}"))
 }
 
-/// A file that goes when this does; none, once it is kept.
+/// A file that goes when this does.
 struct Scratch(PathBuf);
-
-impl Scratch {
-    /// The file stays.
-    fn keep(mut self) {
-        self.0 = PathBuf::new();
-    }
-}
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        if self.0.as_os_str().is_empty() {
-            return;
-        }
         match std::fs::remove_file(&self.0) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
                 tracing::warn!("studio: {} stays: {error}", self.0.display());
@@ -137,8 +137,9 @@ impl Studio {
             library,
             clock,
             folder,
-            line: Line::new(program),
+            program,
             sounds: Mutex::default(),
+            copies: Mutex::default(),
             next: AtomicU64::new(1),
         })
     }
@@ -163,20 +164,20 @@ impl Studio {
             MediaOp::CopyWithSound { clip, track, title } => {
                 sound::copy(self, (clip, track), &title, work).map(Made::Clip)
             }
+            MediaOp::GiveBack { name } => {
+                let mut copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
+                copies.remove(&(work.addon.to_owned(), name));
+                Ok(Made::Nothing)
+            }
         }
     }
 
-    /// The file `name` that `addon` got as [`Media::Temp`], while it is there.
-    pub fn temp(&self, addon: &str, name: &str) -> Option<PathBuf> {
-        let is_name = Path::new(name).file_name().is_some_and(|own| own == name);
-        let path = self.folder.join(addon).join(name);
-        (is_name && path.is_file()).then_some(path)
-    }
-
-    /// Holds the work while a game is in front, or lets it go on. It holds for work that comes
-    /// later too.
-    pub fn hold(&self, is_held: bool) {
-        self.line.hold(is_held);
+    /// The file `name` that `addon` got as [`Media::Temp`], and the clip it is a copy of, while it
+    /// is there.
+    pub fn temp(&self, addon: &str, name: &str) -> Option<(PathBuf, ClipId)> {
+        let copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
+        let (file, clip) = copies.get(&(addon.to_owned(), name.to_owned()))?;
+        Some((file.0.clone(), *clip))
     }
 
     /// `addon` has ended, its work before it: its files go.
@@ -184,12 +185,27 @@ impl Studio {
         let mut sounds = self.sounds.lock().unwrap_or_else(PoisonError::into_inner);
         sounds.retain(|(own, _, _), _| own != addon);
         drop(sounds);
+        let mut copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
+        copies.retain(|(own, _), _| own != addon);
+        drop(copies);
         match std::fs::remove_dir_all(self.folder.join(addon)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
                 tracing::warn!("studio: the files of {addon} stay: {error}");
             }
             _ => {}
         }
+    }
+
+    /// Whether another file of `bytes` may lie beside those `addon` has here ([`MOST_MADE`]).
+    fn has_room(&self, addon: &str, bytes: u64) -> Result {
+        let files = std::fs::read_dir(self.folder.join(addon)).into_iter().flatten().flatten();
+        // The listing knows the length of an open file only from before it was opened.
+        let lengths = files.map(|own| std::fs::metadata(own.path()).map_or(0, |own| own.len()));
+        if lengths.sum::<u64>().saturating_add(bytes) > MOST_MADE {
+            let text = "The files made for an add-on take at most 2 GB. Drop those you sent";
+            return Err(fault(FaultKind::Full, text));
+        }
+        Ok(())
     }
 
     /// A new file in `addon`'s folder, not yet made.

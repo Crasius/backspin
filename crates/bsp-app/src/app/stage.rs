@@ -211,6 +211,11 @@ impl Stage {
         self.editor.set_overlay_defaults(defaults);
     }
 
+    /// The layers' switches of the clips without their own, from the settings.
+    pub fn set_layer_defaults(&mut self, defaults: &bsp_model::settings::LayerSettings) {
+        self.editor.set_layer_defaults(defaults);
+    }
+
     /// The export presets the editor's Export list offers, from the settings.
     pub fn set_presets(&mut self, presets: &[bsp_model::settings::ExportPreset]) {
         self.editor.set_presets(presets);

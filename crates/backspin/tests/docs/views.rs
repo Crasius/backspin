@@ -79,3 +79,49 @@ impl Prism {
         column(matches.iter().map(|own| self.line(own)).collect::<Vec<_>>())
     }
 }
+
+#[data]
+struct Key {
+    id: String,
+    name: String,
+    at: [f32; 2],
+    size: [f32; 2],
+}
+
+impl Key {
+    fn drawing(&self) -> Drawing {
+        Drawing::default()
+    }
+}
+
+struct Keys {
+    keys: State<Vec<Key>>,
+    chosen: State<String>,
+}
+
+impl Keys {
+    fn arrange(&self) -> View<Placed> {
+        let parts = self
+            .keys
+            .get()
+            .into_iter()
+            .map(|key| board_part((&key.id, &key.name), key.at, key.size, key.drawing()));
+        board([660.0, 264.0], parts)
+            .step(11.0)
+            .picked(self.chosen.get())
+            .on_pick(Self::choose)
+            .on_place(Self::placed)
+    }
+
+    fn choose(&self, own: Picked) {
+        self.chosen.set(own.key);
+    }
+
+    fn placed(&self, own: Placed) {
+        self.keys.update(|keys| {
+            for key in keys.iter_mut().filter(|key| key.id == own.key) {
+                (key.at, key.size) = (own.at, own.size);
+            }
+        });
+    }
+}

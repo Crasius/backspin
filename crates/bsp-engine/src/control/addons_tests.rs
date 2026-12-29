@@ -394,7 +394,8 @@ fn an_add_on_saves_a_clip_of_its_length() {
     let clip = harness.clips(ClipKind::Manual, 1).remove(0);
     assert!((9..=12).contains(&clip.duration.as_millis().div_euclid(1000)), "{}", clip.duration);
     let saved = told.take();
-    assert!(matches!(saved.as_slice(), [ToHost::Saved(path)] if path.ends_with(".mp4")));
+    let [ToHost::Saved(path)] = saved.as_slice() else { panic!("{saved:?}") };
+    assert_eq!(Path::new(path).extension(), Some("mp4".as_ref()));
     harness.end();
 }
 

@@ -586,6 +586,7 @@
       "title": "¿Enviar a {to}?",
       "clip": "«{clip}», {size}, sale de esta PC.",
       "clips": "{count, plural, one {{count} clip, {size}, sale} many {{count} clips, {size}, salen} other {{count} clips, {size}, salen}} de esta PC.",
+      "knows": "Oyó tus clips o vio tus teclas, y puede enviar algo de eso.",
       "as_set_up": "Los clips van allí como lo has configurado.",
       "from_now_on": "Después, {name} envía a {to} sin preguntar.",
       "yes": "Enviar"

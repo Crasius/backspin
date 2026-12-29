@@ -65,8 +65,8 @@ pub const MOST_WAITING: usize = 256 << 20;
 /// Slot threads only shuffle bytes and decode small JSON messages.
 const SLOT_STACK_BYTES: usize = 256 * 1024;
 
-/// One connection to the server; a reconnect gets a new id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// One connection to the server; a reconnect gets a new id. The default is nobody's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ClientId(u64);
 
 impl fmt::Display for ClientId {
@@ -216,6 +216,12 @@ impl<P: Protocol> PipeSender<P> {
         while outbox.bytes > ROOMY && own(&slot) {
             outbox = slot.roomier.wait(outbox).unwrap_or_else(PoisonError::into_inner);
         }
+    }
+
+    /// Whether [`PipeSender::await_room`] would return at once.
+    pub fn has_room(&self, client: ClientId) -> bool {
+        let own = |slot: &&Slot| slot.client.load(Ordering::Acquire) == client.0;
+        self.shared.slots.iter().find(own).is_none_or(|slot| slot.outbox().bytes <= ROOMY)
     }
 
     /// The clients connected now.

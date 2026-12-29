@@ -1,0 +1,361 @@
+//! What the host makes of the things an add-on says: which click is behind them, in which window
+//! they come up, who is asked, and when the add-on rests.
+
+#![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+
+mod support;
+
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+
+use backspin_contract::clip::ClipId;
+use backspin_contract::link::{About, Condition, FromHost, GAME_INTERFACE, ToHost, Who};
+use backspin_contract::message::{FromAddon, GameRun, Ticket, ViewId};
+use backspin_contract::op::{Fault, MediaOp, Op, RecorderOp, Target};
+use backspin_contract::package::{Permission, Setup, Wish};
+use backspin_contract::place::{Content, Contribution, Place as Where};
+use backspin_contract::view::Value;
+use backspin_contract::{Blob, CONTRACT, encode};
+use bsp_host::{MediaWork, Seams, Work};
+use bsp_wasm::Limits;
+use support::module::{ASKED, Module};
+use support::{App, Place, write_package};
+
+fn setup() -> Setup {
+    let wish = |permission| Wish { permission, reason: String::new() };
+    Setup {
+        contributions: vec![Contribution::new("page", Where::Page, "Page")],
+        permissions: vec![
+            wish(Permission::Game),
+            wish(Permission::Record),
+            wish(Permission::MakeClips),
+        ],
+        ..Setup::default()
+    }
+}
+
+/// One that brings the game `game`.
+fn reader() -> Setup {
+    let games = vec![r#"{"id":"game","name":"A game"}"#.to_owned()];
+    Setup { provides: vec![GAME_INTERFACE.to_owned()], games, ..setup() }
+}
+
+fn does(ticket: u64, op: Op) -> FromAddon {
+    FromAddon::Do { ticket: Ticket(ticket), op }
+}
+
+fn shown() -> FromAddon {
+    let content = Blob(encode(&Content::Nothing));
+    FromAddon::Shown { view: ViewId(ASKED), revision: 1, content }
+}
+
+fn confirm(ticket: u64) -> FromAddon {
+    let (title, text, yes) = ("Sure?".to_owned(), String::new(), "Yes".to_owned());
+    does(ticket, Op::Confirm { title, text, yes })
+}
+
+fn open(ticket: u64, address: &str) -> FromAddon {
+    does(ticket, Op::Open(Target::Url(address.to_owned())))
+}
+
+/// Shows the page of `addon` as view 1 and clicks on it.
+fn click(app: &App, addon: &str) {
+    app.show(1, addon, "page", About::None);
+    let (revision, _) = app.shown(1);
+    app.send(ToHost::Act { view: ViewId(1), revision, action: 0, value: Value::None });
+}
+
+/// What the app is asked next.
+fn asked(app: &App) -> (u64, Op) {
+    app.until(|notice| match notice {
+        FromHost::Ask { ask, op, .. } => Some((ask, op)),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_ticket_used_twice_ends_the_add_on_and_what_it_had_open() {
+    let place = Place::new("ticket");
+    let record = |title: &str| Op::Recorder(RecorderOp::Record { title: title.to_owned() });
+    let twice = vec![does(9, record("one")), does(9, record("two"))];
+    let module = Module::new(setup()).on("Show", "", vec![shown()]).on("Act", "", twice);
+    place.package("own", &module.made(), Some(setup()));
+    let _host = place.host(Limits::default(), Seams::default());
+    let (app, recorder) = (place.app(Who::App), place.app(Who::Recorder));
+    app.switch("own", true);
+
+    click(&app, "own");
+
+    let mut orders = Vec::new();
+    let released = recorder.until(|notice| match notice {
+        FromHost::Order { order, .. } => {
+            orders.push(order);
+            None
+        }
+        FromHost::Release(order) => Some(order),
+        _ => None,
+    });
+    assert_eq!(orders, [released]);
+    let ended = app.state("own", |own| matches!(own.condition, Condition::Stopped(_)));
+    let Condition::Stopped(why) = ended.condition else { return };
+    assert!(why.contains("ticket 9"), "{why}");
+}
+
+#[test]
+fn a_click_opens_one_thing_and_nothing_is_opened_without_one() {
+    let place = Place::new("opens");
+    let by_itself = vec![open(1, "https://itself.example"), shown()];
+    let by_a_click =
+        vec![open(2, "https://one.example"), open(3, "https://two.example"), confirm(4)];
+    let module = Module::new(setup()).on("Show", "", by_itself).on("Act", "", by_a_click);
+    place.package("own", &module.made(), Some(setup()));
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.switch("own", true);
+
+    click(&app, "own");
+
+    let Op::Open(Target::Url(address)) = asked(&app).1 else { panic!("it opens something") };
+    assert_eq!(address, "https://one.example");
+    assert!(matches!(asked(&app).1, Op::Confirm { .. }));
+}
+
+#[test]
+fn a_question_comes_up_where_the_click_was() {
+    let place = Place::new("window");
+    let module = Module::new(setup()).on("Show", "", vec![shown()]).on("Act", "", vec![confirm(1)]);
+    place.package("own", &module.made(), Some(setup()));
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.switch("own", true);
+    let newer = place.app(Who::App);
+    newer.state("own", |own| own.is_on);
+
+    click(&app, "own");
+
+    assert!(matches!(asked(&app).1, Op::Confirm { .. }));
+}
+
+#[test]
+fn an_order_never_passes_what_was_said_before_it() {
+    let place = Place::new("facts-first");
+    let now = |value| RecorderOp::Now { name: "score".to_owned(), value: Blob(vec![value]) };
+    let said = [now(1), RecorderOp::Record { title: "Match".to_owned() }, now(2)];
+    let said = (1..).zip(said).map(|(ticket, op)| does(ticket, Op::Recorder(op))).collect();
+    let module = Module::new(setup()).on("Show", "", vec![shown()]).on("Act", "", said);
+    place.package("own", &module.made(), Some(setup()));
+    let _host = place.host(Limits::default(), Seams::default());
+    let (app, recorder) = (place.app(Who::App), place.app(Who::Recorder));
+    app.switch("own", true);
+
+    click(&app, "own");
+
+    let next = || {
+        recorder.until(|notice| match notice {
+            FromHost::Step { ops, .. } => match ops.as_slice() {
+                [RecorderOp::Now { value, .. }] => Some(value.0[0].to_string()),
+                _ => None,
+            },
+            FromHost::Order { .. } => Some("order".to_owned()),
+            _ => None,
+        })
+    };
+    assert_eq!([next(), next(), next()], ["1", "order", "2"]);
+}
+
+/// One that answers every question of a game with `answer`.
+fn answers(setup: &Setup, answer: u8) -> Vec<u8> {
+    let said = vec![FromAddon::Returned { call: ASKED, result: Ok(Blob(vec![answer])) }];
+    Module::new(setup.clone()).on("Call", "", said).made()
+}
+
+fn stranger(place: &Place, id: &str, module: &[u8], setup: Setup) {
+    write_package(&place.paths.user_packages_dir().join(id), id, module, setup);
+}
+
+#[test]
+fn a_strangers_add_on_reads_a_game_only_while_none_of_ours_does() {
+    let place = Place::new("reader");
+    place.package("game", &answers(&reader(), 1), Some(reader()));
+    let silent = Setup { permissions: Vec::new(), ..reader() };
+    stranger(&place, "a-without-the-permission", &answers(&silent, 2), silent.clone());
+    stranger(&place, "later", &answers(&reader(), 3), reader());
+    stranger(&place, "sooner", &answers(&reader(), 4), reader());
+    let _host = place.host(Limits::default(), Seams::default());
+    let (app, recorder) = (place.app(Who::App), place.app(Who::Recorder));
+    let reads = |ask: u64| {
+        let (game, data) = ("game".to_owned(), Blob::default());
+        recorder.send(ToHost::Heard { ask, game, data });
+        recorder.until(|notice| match notice {
+            FromHost::Read { ask: own, result } if own == ask => Some(result.unwrap().0),
+            _ => None,
+        })
+    };
+    app.switch("a-without-the-permission", true);
+    app.switch("sooner", true);
+    // The clock counts in milliseconds, and the second is a switch later.
+    app.switch("later", true);
+    app.switch("game", true);
+    assert_eq!(reads(1), [1]);
+    app.switch("game", false);
+    assert_eq!(reads(2), [4]);
+}
+
+#[test]
+fn an_interface_of_backspin_is_answered_by_our_own_add_ons_alone() {
+    let place = Place::new("interface");
+    let provides = |name: &str| Setup { provides: vec![name.to_owned()], ..setup() };
+    stranger(&place, "tags", &answers(&setup(), 1), provides("backspin.tags/1"));
+    stranger(&place, "own", &answers(&setup(), 1), provides("tags.own/1"));
+    let needs = |name: &str| Setup { needs: vec![name.to_owned()], ..setup() };
+    place.package("needs-ours", &answers(&setup(), 1), Some(needs("backspin.tags/1")));
+    place.package("needs-theirs", &answers(&setup(), 1), Some(needs("tags.own/1")));
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    for id in ["tags", "own", "needs-ours"] {
+        app.switch(id, true);
+    }
+    app.send(ToHost::Switch { addon: "needs-theirs".to_owned(), is_on: true });
+    let states = app.until(|notice| match notice {
+        FromHost::Addons(own) => {
+            own.iter().any(|own| own.package.id == "needs-theirs" && own.is_on).then_some(own)
+        }
+        _ => None,
+    });
+    let cannot = |id: &str| {
+        let own = states.iter().find(|own| own.package.id == id).unwrap();
+        matches!(own.condition, Condition::Cannot(_))
+    };
+    assert_eq!((cannot("needs-ours"), cannot("needs-theirs")), (true, false));
+}
+
+#[test]
+fn an_add_on_nobody_looks_at_rests_once_nothing_of_it_is_open() {
+    let place = Place::new("rests");
+    let module = Module::new(setup()).on("Show", "", vec![shown()]).on("Act", "", vec![confirm(1)]);
+    place.package("own", &module.made(), Some(setup()));
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.switch("own", true);
+    click(&app, "own");
+    let (ask, _) = asked(&app);
+    app.state("own", |own| own.condition == Condition::Working);
+
+    app.send(ToHost::Hide(ViewId(1)));
+    // The question holds it: were it over by now, the question would be taken back.
+    app.answer(ask, encode(&true));
+
+    app.until(|notice| match notice {
+        FromHost::CancelAsk(_) => panic!("it rests with a question open"),
+        FromHost::Addons(own) => (own[0].condition == Condition::Resting).then_some(()),
+        _ => None,
+    });
+    app.show(2, "own", "page", About::None);
+    app.shown(2);
+}
+
+/// Says which clip a copy is made of when it begins, and goes on until it is told to end or
+/// nobody wants it.
+struct Copies {
+    began: Sender<ClipId>,
+    ends: Arc<Mutex<Receiver<()>>>,
+}
+
+impl MediaWork for Copies {
+    fn run(&self, op: MediaOp, work: &Work) -> Result<Blob, Fault> {
+        let MediaOp::Portable { clip, .. } = op else { return Ok(Blob::default()) };
+        self.began.send(clip).unwrap();
+        if clip == ClipId(1) {
+            work.await_cancel();
+        } else {
+            self.ends.lock().unwrap().recv().unwrap();
+        }
+        Ok(Blob::default())
+    }
+
+    fn temp_file(&self, _: &str, _: &str) -> Option<PathBuf> {
+        None
+    }
+
+    fn forget(&self, _: &str) {}
+}
+
+#[test]
+fn a_video_nobody_clicked_for_waits_for_the_end_of_the_game() {
+    let place = Place::new("held");
+    let copy = |ticket, clip| {
+        let op = MediaOp::Portable { clip: ClipId(clip), max_height: 720, max_bytes: 1 };
+        does(ticket, Op::Media(op))
+    };
+    let module = Module::new(setup()).on("Show", "", vec![copy(1, 1), shown()]).on(
+        "Act",
+        "",
+        vec![copy(2, 2)],
+    );
+    place.package("own", &module.made(), Some(setup()));
+    let ((began, begins), (ends, is_over)) = (channel(), channel());
+    let media = Copies { began, ends: Arc::new(Mutex::new(is_over)) };
+    let _host = place.host(Limits::default(), Seams { media: Box::new(media) });
+    let (app, recorder) = (place.app(Who::App), place.app(Who::Recorder));
+    app.switch("own", true);
+    app.show(1, "own", "page", About::None);
+    let (revision, _) = app.shown(1);
+    assert_eq!(begins.recv().unwrap(), ClipId(1));
+
+    recorder.send(ToHost::Running(Some(GameRun { game: "game".into(), ..GameRun::default() })));
+    app.send(ToHost::Act { view: ViewId(1), revision, action: 0, value: Value::None });
+    assert_eq!(begins.recv().unwrap(), ClipId(2), "a click does not wait");
+    ends.send(()).unwrap();
+    recorder.send(ToHost::Running(None));
+
+    assert_eq!(begins.recv().unwrap(), ClipId(1), "it begins again after the game");
+}
+
+#[test]
+fn a_window_that_does_not_read_holds_up_no_game() {
+    let place = Place::new("slow");
+    let content = Blob(encode(&Content::Nothing));
+    let content = Blob([content.0, vec![0; 2 << 20]].concat());
+    let large = || {
+        let content = content.clone();
+        vec![FromAddon::Shown { view: ViewId(ASKED), revision: 1, content }]
+    };
+    let read = vec![FromAddon::Returned { call: ASKED, result: Ok(Blob(vec![1])) }];
+    let module =
+        Module::new(reader()).on("Show", "", large()).on("Act", "", large()).on("Call", "", read);
+    place.package("game", &module.made(), Some(reader()));
+    let _host = place.host(Limits::default(), Seams::default());
+    let (window, reads_on) = place.stalling_app();
+    let (app, recorder) = (place.app(Who::Tool), place.app(Who::Recorder));
+    app.switch("game", true);
+
+    // Far more than waits for a window in its pipe.
+    for view in 0..50 {
+        window.send(ToHost::Show {
+            view: ViewId(view),
+            addon: "game".to_owned(),
+            contribution: "page".to_owned(),
+            about: About::None,
+        });
+    }
+    app.show(1, "game", "page", About::None);
+    app.shown(1);
+    let (game, data) = ("game".to_owned(), Blob::default());
+    recorder.send(ToHost::Heard { ask: 1, game, data });
+    recorder.until(|notice| matches!(notice, FromHost::Read { .. }).then_some(()));
+
+    drop(reads_on);
+    for view in 0..50 {
+        window.shown_raw(view);
+    }
+}
+
+#[test]
+fn a_host_of_an_older_contract_ends_when_a_newer_program_comes() {
+    let place = Place::new("contract");
+    let host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.send(ToHost::Hello { who: Who::App, contract: CONTRACT + 1 });
+    host.wait();
+}

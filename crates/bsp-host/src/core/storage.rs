@@ -287,7 +287,7 @@ impl Core {
         if let Some((ask, _)) = kept.asked.take() {
             self.close_ask(ask);
         }
-        let (Some(Where { key, to }), Some(client)) = (place, self.app()) else { return };
+        let (Some(Where { key, to }), Some(client)) = (place, self.window(None)) else { return };
         let ask = self.next_number();
         if let Some(kept) = self.storages.get_mut(id) {
             kept.asked = Some((ask, key));
@@ -360,7 +360,7 @@ impl Core {
             let text = "No place is set up yet";
             return self.answer(&key, Err(fault(FaultKind::Failed, text)));
         };
-        self.open.insert(key.clone(), Doing::Work(Arc::default()));
+        self.doing(&key, Doing::Work(Arc::default()));
         let answer = move |result| {
             let _ending = events.send(Event::Finished { key, result });
         };

@@ -16,6 +16,19 @@ doctest = false
 [dependencies]
 backspin.workspace = true
 backspin-contract.workspace = true
+bsp-cloud = { workspace = true, features = ["test-support"] }
 bsp-host = { workspace = true, features = ["test-support"] }
 bsp-store.workspace = true
 ui-view.workspace = true
+
+[dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
+bsp-model = { workspace = true, features = ["test-support"] }
+egui.workspace = true
+egui_kittest.workspace = true
+backspin-cloud.workspace = true
+network-share.workspace = true
+s3-storage.workspace = true
+serde_json.workspace = true
+ui-theme = { workspace = true, features = ["test-support"] }
+ui-widgets.workspace = true

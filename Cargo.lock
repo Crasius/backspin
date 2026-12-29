@@ -514,6 +514,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "backspin-cloud"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+ "kit-storage",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+]
+
+[[package]]
 name = "backspin-contract"
 version = "0.7.3"
 dependencies = [
@@ -670,10 +681,21 @@ name = "bsp-addon-stage"
 version = "0.7.3"
 dependencies = [
  "backspin",
+ "backspin-cloud",
  "backspin-contract",
+ "bsp-cloud",
  "bsp-host",
+ "bsp-i18n",
+ "bsp-model",
  "bsp-store",
+ "egui",
+ "egui_kittest",
+ "network-share",
+ "s3-storage",
+ "serde_json",
+ "ui-theme",
  "ui-view",
+ "ui-widgets",
 ]
 
 [[package]]
@@ -3174,6 +3196,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
+name = "kit-storage"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+ "serde",
+]
+
+[[package]]
 name = "kittest"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3478,6 +3508,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
+]
+
+[[package]]
+name = "network-share"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+ "kit-storage",
+ "serde",
 ]
 
 [[package]]
@@ -4790,6 +4829,15 @@ dependencies = [
  "sha2 0.11.1",
  "url",
  "zeroize",
+]
+
+[[package]]
+name = "s3-storage"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+ "kit-storage",
+ "serde",
 ]
 
 [[package]]

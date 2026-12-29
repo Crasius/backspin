@@ -75,6 +75,10 @@ bsp-model = { workspace = true, features = ["test-support"] }
 # The synthetic Wooting report of the bsp-analog tests.
 bsp-input = { workspace = true, features = ["test-support"] }
 bsp-testkit.workspace = true
+# The export worker as the host's studio uses it, on generated clips (tests/studio.rs).
+backspin-contract.workspace = true
+bsp-media = { workspace = true, features = ["test-support"] }
+bsp-studio.workspace = true
 # The manifests of the add-ons the recorder starts (src/run.rs).
 bsp-addon.workspace = true
 # The tray menu's offscreen shots through WIC

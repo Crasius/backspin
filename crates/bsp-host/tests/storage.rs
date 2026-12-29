@@ -30,13 +30,15 @@ use bsp_ipc::storage::message::action::{
 use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage};
 use bsp_ipc::{StorageClient, StorageEvent, storage_pipe_name};
 use bsp_model::addon::AddonId;
-use bsp_model::time::QpcClock;
+use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_storage::export::Program;
 use bsp_storage::pacing::Pacing;
 use bsp_wasm::Limits;
 use support::module::{ASKED, Module};
 use support::{App, Place};
 
+/// Months after the clip in `clip.json`.
+const NOW: WallTime = WallTime::from_unix_millis(1_800_000_000_000);
 const CLIP: u128 = 0x0a1b_2c3d_4e5f_4a6b_8c7d_9e0f_1a2b_3c4d;
 
 /// Asked for all of these, on this PC.
@@ -52,7 +54,7 @@ fn may(permissions: &[Permission], contributions: Vec<Contribution>) -> Setup {
 fn storages(name: &str, before: KeyStore) -> (Seams, String) {
     let named = format!("-{name}-{}", std::process::id());
     let storages = Storages {
-        clock: Arc::new(QpcClock),
+        clock: Arc::new(ManualClock::new(Timestamp::from_hns(1), NOW)),
         pacing: Pacing::real(),
         recorder_pipe: format!(r"\\.\pipe\Backspin.test.host.recorder{named}"),
         named: named.clone(),

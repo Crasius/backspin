@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use backspin_contract::clip::{ClipId, Time};
 use backspin_contract::link::{
@@ -41,6 +41,7 @@ use backspin_contract::package::{CLIP_SETTINGS, Package, Permission};
 use backspin_contract::{Blob, CONTRACT, answer, decode, encode};
 use bsp_i18n::t;
 use bsp_ipc::{ClientId, FromClient};
+use bsp_model::time::{Clock as _, QpcClock, TimeSpan, Timestamp};
 use bsp_store::AppPaths;
 use bsp_store::packages::{self, Choice, Choices, Found};
 
@@ -65,7 +66,7 @@ pub(crate) use storage::{STORAGE, Stored};
 
 /// So many ends by itself within [`FAULTS_IN`] pause an add-on.
 const FAULTS: usize = 3;
-const FAULTS_IN: Duration = Duration::from_secs(600);
+const FAULTS_IN: TimeSpan = TimeSpan::from_secs(600);
 /// Operations one add-on may have open.
 const MOST_OPEN: usize = 512;
 /// How long the host stays without a client: an app that is started again finds it as it was.
@@ -193,7 +194,7 @@ struct Own {
     up: Option<Up>,
     condition: Condition,
     /// When it ended by itself.
-    faults: VecDeque<Instant>,
+    faults: VecDeque<Timestamp>,
 }
 
 impl Own {
@@ -341,9 +342,8 @@ pub(crate) struct Core {
     is_over: bool,
 }
 
-#[expect(clippy::disallowed_methods, reason = "the core waits for its own times on the real clock")]
-pub(crate) fn clock() -> Instant {
-    Instant::now()
+pub(crate) fn clock() -> Timestamp {
+    QpcClock.now()
 }
 
 fn clear_folder(id: &str, folder: &Path) {
@@ -708,7 +708,7 @@ impl Core {
         let Some(own) = self.addons.get_mut(id) else { return };
         let now = clock();
         own.faults.push_back(now);
-        own.faults.retain(|at| now.duration_since(*at) < FAULTS_IN);
+        own.faults.retain(|at| now.since(*at) < FAULTS_IN);
         let is_paused = own.faults.len() >= FAULTS;
         own.condition = if is_paused { Condition::Paused(why) } else { Condition::Stopped(why) };
         self.is_told_addons = false;

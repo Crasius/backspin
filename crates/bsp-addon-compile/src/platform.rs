@@ -55,7 +55,7 @@ mod tests {
             Ok("work") => {
                 bound(Duration::from_millis(100), 1 << 30).unwrap();
                 loop {
-                    std::hint::spin_loop();
+                    std::hint::black_box(());
                 }
             }
             Ok("memory") => {

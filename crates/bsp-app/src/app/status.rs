@@ -1,6 +1,6 @@
 //! The recorder's state in the title row, in words: what the recorder does, how much the replay
-//! buffer keeps, and for which game, by its real name ("THE FINALS, keeping the last 2:00", and
-//! "THE FINALS, 2:00" where that has no room). The line and its dot are `ui_widgets::feedback::status_line`; this module says which words and which
+//! buffer keeps, and for which game, by its real name ("THE FINALS, keeping the last 2:00"). The
+//! line and its dot are `ui_widgets::feedback::status_line`; this module says which words and which
 //! dot. The dot breathes only while the buffer or a recording runs; a health issue turns it into
 //! the warning ring, and a recorder that does not run, cannot be found or cannot be reached says so
 //! in the line's error form ("Recorder not running"). Red stays for errors (rule `ui`, Direction).
@@ -37,17 +37,14 @@ fn state_line(status: &Status, games: &GameCatalog) -> StatusLine {
     let with_game = |game: &GameId, rest: String, dot: Dot| StatusLine {
         lead: games.name_of(game).to_owned(),
         rest: format!(", {rest}"),
-        short: None,
         dot,
     };
     match &status.state {
         RecorderState::WaitingForGame => StatusLine::plain(t!("state.waiting"), Dot::Quiet),
         RecorderState::Idle { game } => with_game(game, t!("state.idle").to_owned(), Dot::Quiet),
         RecorderState::Buffering { game } => {
-            let length = time_text::clock(status.buffer);
-            let short = Some(format!("{}, {length}", games.name_of(game)));
-            let rest = t!("state.keeping", length);
-            StatusLine { short, ..with_game(game, rest, Dot::Live) }
+            let rest = t!("state.keeping", length = time_text::clock(status.buffer));
+            with_game(game, rest, Dot::Live)
         }
         RecorderState::Recording { game, elapsed, .. } => {
             let rest = t!("state.recording", time = time_text::clock(*elapsed));

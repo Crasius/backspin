@@ -616,6 +616,20 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `Permission::Input` | See which keys were pressed and how the mouse moved while a clip was recorded. |
 | `Permission::Sound` | Hear the sound of clips, the user's own voice too, and put another in its place in a copy. |
 
+## What a line about it is about: `app.rule(..)`
+
+`Matter`: What a rule is about. Backspin has its name in every language, so every add-on reads the same way.
+
+| | |
+|---|---|
+| `Matter::Network` | It connects to something outside this PC. |
+| `Matter::Clips` | It reads clips and what the library knows about them. |
+| `Matter::RemoveVideos` | It deletes videos of clips from this PC. |
+| `Matter::Credentials` | It keeps a key, a password or a sign-in. |
+| `Matter::Background` | It works while Backspin's window is closed. |
+| `Matter::Browser` | It opens pages in the user's browser. |
+| `Matter::GraphicsCard` | It converts videos on the graphics card. |
+
 ## Icons
 
 `Icon::TROPHY` in the code, `icon = "trophy"` in `Cargo.toml`.

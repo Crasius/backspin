@@ -26,6 +26,7 @@
 #![expect(clippy::panic, reason = "a sentence that ends the test is how it says what is wrong")]
 
 mod app_side;
+mod bare;
 mod happens;
 mod known;
 mod library;
@@ -52,6 +53,8 @@ use crate::run::Runtime;
 use crate::run::{self, program};
 pub use backspin_contract::op::Op;
 pub use backspin_contract::place::{Place, Subject};
+#[doc(hidden)]
+pub use bare::Bare;
 use library::{Library, put};
 pub use shown::Shown;
 use shown::{entry, regions};

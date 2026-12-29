@@ -1,9 +1,10 @@
 //! The setup's window, one small page at a time on the app's theme and widgets:
 //!
-//! - **First run**: the install folder and Install. The add-ons come along; the user switches
-//!   them on in the app.
-//! - **Maintenance** (an install was found): its folder and version; Update brings it to this
-//!   setup's version, Repair places the same version anew; Uninstall asks first.
+//! - **First run**: the install folder, the base (always installed) and one switch per add-on
+//!   with its name and one line from its manifest, Install.
+//! - **Maintenance** (an install was found): its folder and version, the installed add-ons
+//!   switched on; Apply places the switched-on ones, removes the switched-off ones and updates
+//!   the base to this setup's version; Uninstall asks first.
 //! - **Working**: what happens in words and a bar; **Done**: Start Backspin; **Failed**: the
 //!   reason, Back.
 //!
@@ -16,6 +17,7 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,8 +26,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use bsp_i18n::t;
 use egui::Context;
 
-use crate::install::Progress;
-use crate::payload::Contents;
+use crate::install::{Progress, Request};
+use crate::payload::{AddonPackage, Contents};
 use crate::session::Existing;
 
 /// What the window learns before it shows a page.
@@ -41,7 +43,7 @@ pub struct Loaded {
 pub trait Runner: Send + Sync + 'static {
     /// Reads the payload and finds the existing install.
     fn load(&self) -> io::Result<Loaded>;
-    fn install(&self, dir: &Path, progress: &mut dyn FnMut(Progress)) -> io::Result<()>;
+    fn install(&self, request: &Request, progress: &mut dyn FnMut(Progress)) -> io::Result<()>;
     fn uninstall(&self, dir: &Path) -> io::Result<()>;
     /// Starts the installed app.
     fn start_app(&self, dir: &Path) -> io::Result<()>;
@@ -58,7 +60,7 @@ enum Message {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Work {
     Install,
-    Update,
+    Change,
     Uninstall,
 }
 
@@ -75,12 +77,20 @@ pub enum Page {
     Failed(Work, String),
 }
 
+/// One add-on's row: the package and whether it is switched on.
+#[derive(Clone, Debug)]
+pub struct Row {
+    pub package: AddonPackage,
+    pub is_on: bool,
+}
+
 /// The window's state.
 pub struct Setup {
     runner: Arc<dyn Runner>,
     page: Page,
     loaded: Option<Loaded>,
     dir_text: String,
+    rows: Vec<Row>,
     /// The start asked for the uninstall question (Apps & Features' Uninstall).
     asked_uninstall: bool,
     /// Runs the work on the calling thread (the walkthrough).
@@ -108,6 +118,7 @@ impl Setup {
             page: Page::Loading,
             loaded: None,
             dir_text: String::new(),
+            rows: Vec::new(),
             asked_uninstall,
             is_inline,
             sender,
@@ -169,6 +180,15 @@ impl Setup {
     fn take_loaded(&mut self, loaded: Loaded) {
         let dir = loaded.existing.as_ref().map_or(&loaded.default_dir, |existing| &existing.dir);
         self.dir_text = dir.display().to_string();
+        self.rows = loaded
+            .contents
+            .addons
+            .values()
+            .map(|package| Row {
+                is_on: loaded.existing.as_ref().is_some_and(|e| e.addons.contains(&package.id)),
+                package: package.clone(),
+            })
+            .collect();
         let is_installed = loaded.existing.is_some();
         self.loaded = Some(loaded);
         self.page = if self.asked_uninstall && is_installed {
@@ -184,9 +204,15 @@ impl Setup {
         match self.page {
             Page::Done(Work::Uninstall) => loaded.existing = None,
             Page::Done(_) => {
+                let addons: BTreeSet<String> = self
+                    .rows
+                    .iter()
+                    .filter(|row| row.is_on)
+                    .map(|row| row.package.id.clone())
+                    .collect();
                 let version = Some(env!("CARGO_PKG_VERSION").to_owned());
-                let dir = PathBuf::from(self.dir_text.trim());
-                loaded.existing = Some(Existing { dir, version });
+                loaded.existing =
+                    Some(Existing { dir: PathBuf::from(self.dir_text.trim()), version, addons });
             }
             _ => {}
         }
@@ -197,14 +223,16 @@ impl Setup {
         self.loaded.as_ref()?.existing.as_ref()
     }
 
-    /// Starts the install or the update the page shows.
+    /// Starts the install or the change the page shows.
     fn start_install(&mut self) {
-        let work = if self.existing().is_some() { Work::Update } else { Work::Install };
-        let dir = PathBuf::from(self.dir_text.trim());
+        let work = if self.existing().is_some() { Work::Change } else { Work::Install };
+        let addons = self.rows.iter().filter(|row| row.is_on).map(|row| row.package.id.clone());
+        let request =
+            Request { dir: PathBuf::from(self.dir_text.trim()), addons: addons.collect() };
         self.page = Page::Working(work, Progress::Stopping);
         self.spawn(move |runner, sender, ctx| {
             let wake = |ctx: Option<&Context>| ctx.inspect(|ctx| ctx.request_repaint()).map(drop);
-            let result = runner.install(&dir, &mut |progress| {
+            let result = runner.install(&request, &mut |progress| {
                 let _window_gone = sender.send(Message::Progress(progress));
                 wake(ctx);
             });

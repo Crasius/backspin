@@ -3,7 +3,8 @@
 //! entry's values are built here as plain data ([`entry`]) and written through [`Registry`], whose
 //! real form is `platform::registry::User` and whose test form keeps them in memory.
 //!
-//! The install folder is found again from the entry's `InstallLocation`.
+//! The install folder is found again from the entry's `InstallLocation`; the installed add-ons
+//! from the folder itself (`addons2\<id>\addon.json`), so the registry holds no list of them.
 
 use std::io;
 use std::path::{Path, PathBuf};

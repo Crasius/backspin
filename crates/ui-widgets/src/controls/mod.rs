@@ -1,7 +1,7 @@
 //! The controls the user acts on: buttons, toggles, segmented choices, chips, sliders, key fields
 //! and the faces of key caps, the drawing of a keyboard whose keys switch on and off, dropdowns,
 //! text fields, steppers and the numbers the user also types, the filmstrip, the context menu, the
-//! pane splitter and the quick plates on a clip's picture.
+//! pane splitter, the quick plates on a clip's picture and colour swatches.
 
 pub mod buttons;
 pub mod chips;
@@ -18,5 +18,6 @@ pub mod plates;
 pub mod slider;
 pub mod splitter;
 pub mod stepper;
+pub mod swatches;
 pub mod tabs;
 pub mod toggles;

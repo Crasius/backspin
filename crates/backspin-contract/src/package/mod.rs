@@ -13,6 +13,7 @@
 //! the user can read what it may do, all without starting it.
 
 mod permission;
+mod rule;
 mod setting;
 
 use std::collections::BTreeMap;
@@ -25,6 +26,7 @@ use crate::view::Icon;
 use crate::{Blob, decode, icons, is_default, keys, name_of};
 pub(crate) use permission::is_host;
 pub use permission::{Entered, Permission, Wish, is_this_pc, missing_for, reaches};
+pub use rule::{Matter, Rule};
 pub use setting::{
     CLIP_SETTINGS, Setting, SettingChoice, SettingKind, SettingValue, SettingValues,
 };
@@ -144,6 +146,9 @@ impl Package {
         for (at, wish) in self.setup.permissions.iter_mut().enumerate() {
             each(&format!("permissions.{at}.reason"), &mut wish.reason);
         }
+        for own in &mut self.setup.rules {
+            each(&format!("rules.{}", name_of(&own.about)), &mut own.rule);
+        }
         for own in &mut self.setup.settings {
             let place = format!("settings.{}", own.key);
             each(&format!("{place}.label"), &mut own.label);
@@ -177,6 +182,10 @@ pub struct Setup {
     pub contributions: Vec<Contribution>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub permissions: Vec<Wish>,
+    /// What it says of itself on the Add-ons page, a line for each thing at most. What it may do and
+    /// says no rule for stands there in Backspin's words and with the reason of the permission.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rule>,
     /// The topics it listens to.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub listens: Vec<String>,
@@ -216,6 +225,11 @@ pub struct Setup {
 }
 
 impl Setup {
+    /// Whether it keeps clips elsewhere.
+    pub fn is_storage(&self) -> bool {
+        self.contributions.iter().any(|own| own.place == Place::Storage)
+    }
+
     /// What is wrong with it, a sentence for each. `pack` and a test refuse it with these, and so
     /// does whoever reads a package: nobody has to have made it with `pack`.
     pub fn problems(&self) -> Vec<String> {
@@ -270,8 +284,8 @@ impl Setup {
             }
         }
         problems.extend(self.unreachable());
-        let has_storage = self.contributions.iter().any(|own| own.place == Place::Storage);
-        if has_storage && !self.permissions.iter().any(|own| own.permission == Permission::Storage)
+        if self.is_storage()
+            && !self.permissions.iter().any(|own| own.permission == Permission::Storage)
         {
             problems.push("a storage needs `app.may(Permission::Storage, \"..\")`".to_owned());
         }
@@ -294,6 +308,16 @@ impl Setup {
                 .push(format!("the user is not told why; write it into the last \"\" of {call}"));
         }
         problems.extend(self.permissions.iter().filter_map(|wish| wish.permission.problem()));
+        let mut told = std::collections::HashSet::new();
+        for own in &self.rules {
+            let about = name_of(&own.about);
+            if own.rule.trim().is_empty() {
+                problems.push(format!("the rule for `{about}` says nothing"));
+            }
+            if !told.insert(own.about) {
+                problems.push(format!("there are two rules for `{about}`: make one of them"));
+            }
+        }
         problems
     }
 
@@ -444,6 +468,30 @@ mod tests {
         let reason = "to notice kills".to_owned();
         own.permissions.push(Wish { permission: Permission::Game, reason });
         assert_eq!(own.problems(), [""; 0]);
+    }
+
+    #[test]
+    fn a_rule_says_something_and_stands_once() {
+        let rule = |about, rule: &str| Rule { about, rule: rule.to_owned() };
+        let problems = |rules: Vec<Rule>| Setup { rules, ..Setup::default() }.problems().len();
+        let says = "Connects only to the server you enter.";
+        assert_eq!(problems(vec![rule(Matter::Network, says), rule(Matter::Clips, "Reads.")]), 0);
+        assert_eq!(problems(vec![rule(Matter::Network, " ")]), 1);
+        assert_eq!(problems(vec![rule(Matter::Network, says), rule(Matter::Network, says)]), 1);
+    }
+
+    #[test]
+    fn a_host_and_what_is_below_it_are_one_server() {
+        let hosts = ["cloud.example.com", "s3.example.com", "*.s3.example.com", "*.other.com"];
+        let wish = |host: &&str| {
+            let permission = Permission::Internet((*host).to_owned());
+            Wish { permission, reason: "to keep clips".to_owned() }
+        };
+        let permissions = hosts.iter().map(wish).collect();
+        let own =
+            Package { setup: Setup { permissions, ..Setup::default() }, ..Package::default() };
+        let servers: Vec<&str> = own.servers().collect();
+        assert_eq!(servers, ["cloud.example.com", "s3.example.com", "*.other.com"]);
     }
 
     fn setting(key: &str, kind: SettingKind) -> Setting {

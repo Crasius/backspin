@@ -31,6 +31,7 @@ use crate::action::{Action, Handler, Task};
 use crate::error::{Error, Result};
 use crate::event::Event;
 use crate::interface::Provide;
+use crate::region::{self, Fills};
 use crate::run::Calling;
 use crate::settings::Settings;
 use crate::storage::Storage;
@@ -551,18 +552,19 @@ impl<T: 'static> Setup<T> {
 
     // Other add-ons.
 
-    /// Adds to a place another add-on opened: `app.region("league/match", Self::view)`.
-    pub fn region<V: IntoView>(
-        &mut self,
-        name: &str,
-        view: impl Fn(&T) -> V + 'static,
-    ) -> More<'_> {
-        self.view(named(&view), Place::Region(name.to_owned()), "", view)
+    /// Adds to a place another add-on opened: `app.region("league-of-legends/match", Self::tips)`.
+    /// The method can take what the place is about ([`crate::region`]).
+    pub fn region<M>(&mut self, name: &str, view: impl Fills<T, M>) -> More<'_> {
+        let region = name.to_owned();
+        self.show(named(&view), Place::Region(name.to_owned()), "", move |this, about, handlers| {
+            let view = view.view(this, &region, about);
+            view.map_or(Content::Nothing, |view| Content::View(view.into_node(handlers)))
+        })
     }
 
-    /// Opens a place to others; [`crate::view::region`] puts it into a view.
+    /// Opens a place to others by its short name; [`crate::region::region`] puts it into a view.
     pub fn opens(&mut self, region: &str) {
-        self.says.regions.push(region.to_owned());
+        self.says.regions.extend(region::full_name(region));
     }
 
     /// Provides an interface to other add-ons ([`crate::interface`]).

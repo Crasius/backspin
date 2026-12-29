@@ -470,25 +470,7 @@ pub(crate) fn ask(question: Question) -> Answer {
     let host = with(|own| own.host.borrow().clone());
     match host {
         Some(host) => host(question),
-        None => nothing(&question),
-    }
-}
-
-/// The answer when nobody is there to ask.
-pub(crate) fn nothing(question: &Question) -> Answer {
-    match question {
-        Question::Now => Answer::Now(backspin_contract::clip::Time(0)),
-        Question::Offset(_) => Answer::Offset(0),
-        Question::Clip(_) => Answer::Clip(None),
-        Question::Clips(_) => Answer::Clips(Vec::new()),
-        Question::Settings { .. } => Answer::Settings(None),
-        Question::Saved(_) => Answer::Saved(None),
-        Question::HasSecret(_) => Answer::HasSecret(false),
-        Question::Running => Answer::Running(None),
-        Question::Words => Answer::Words(None),
-        Question::Storage => Answer::Storage(None),
-        Question::AboutInput(_) => Answer::AboutInput(None),
-        Question::Input { .. } => Answer::Input(None),
+        None => question.unanswered(),
     }
 }
 
@@ -685,8 +667,12 @@ fn start<R>(op: Op, read: fn(Blob) -> Result<R>) -> Ask<R> {
 
 /// A warning about `what`, the first time only.
 pub(crate) fn warn_once(what: &str, text: &str) {
+    say_once(Level::Warning, what, text);
+}
+
+pub(crate) fn say_once(level: Level, what: &str, text: &str) {
     if with(|own| own.warned.borrow_mut().insert(what.to_owned())) {
-        log(Level::Warning, format!("`{what}` {text}"));
+        log(level, format!("`{what}` {text}"));
     }
 }
 

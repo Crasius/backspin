@@ -1,0 +1,28 @@
+[package]
+name = "backspin-tool"
+description = "The tool in an add-on author's hand: a new add-on, its tests, its package, and the running Backspin that takes every change at once."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Installed, it is `cargo backspin`; in this repository `addons/backspin.cmd` starts it.
+[[bin]]
+name = "cargo-backspin"
+path = "src/main.rs"
+
+[dependencies]
+backspin-contract.workspace = true
+# The pipe to the running add-on host, for `dev`.
+bsp-ipc.workspace = true
+# How a package lies on the disk.
+bsp-store.workspace = true
+# Compiles a module and asks it what it adds.
+bsp-wasm = { workspace = true, features = ["compile"] }
+# Tells when a file of the add-on was saved; without its defaults, which are for macOS.
+notify = { version = "9", default-features = false }
+serde_json.workspace = true

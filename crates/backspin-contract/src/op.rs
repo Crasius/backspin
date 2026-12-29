@@ -56,6 +56,24 @@ impl Question {
             _ => None,
         }
     }
+
+    /// The answer where there is nobody to ask: no clip, nothing saved, no game, the year 1970.
+    pub fn unanswered(&self) -> Answer {
+        match self {
+            Self::Now => Answer::Now(Time(0)),
+            Self::Offset(_) => Answer::Offset(0),
+            Self::Clip(_) => Answer::Clip(None),
+            Self::Clips(_) => Answer::Clips(Vec::new()),
+            Self::Settings { .. } => Answer::Settings(None),
+            Self::Saved(_) => Answer::Saved(None),
+            Self::HasSecret(_) => Answer::HasSecret(false),
+            Self::Running => Answer::Running(None),
+            Self::Words => Answer::Words(None),
+            Self::Storage => Answer::Storage(None),
+            Self::AboutInput(_) => Answer::AboutInput(None),
+            Self::Input { .. } => Answer::Input(None),
+        }
+    }
 }
 
 /// The answer to a [`Question`], in its order.

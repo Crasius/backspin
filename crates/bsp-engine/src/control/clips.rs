@@ -65,7 +65,7 @@
 //!   (`bsp_policy`, The game's rule table). [`name_game`] hands it both when the run begins
 //!   and with every new policy (new settings), never per event; the kinds come from the game's
 //!   integration (`super::Scope::integration`), none for a game without one.
-//! - **Rounds.** A routed push payload that reports a round state (`GsiPayload::round_state`,
+//! - **Rounds.** A routed push payload that reports a round state (`bsp_integration::Said::round`,
 //!   CS2's) hands it to the run's policy before its events, so the kill of a new round never joins
 //!   the round before (`bsp_policy`, Rounds). A log source states its rounds as facts of
 //!   the run (`super::run::facts`, Rounds; [`round_stated`]): each at its own time, and a round
@@ -125,7 +125,7 @@ use std::sync::mpsc::{SyncSender, TrySendError};
 
 use bsp_events::poll::{PollThread, PollUpdate};
 use bsp_i18n::{Text, t, text};
-use bsp_integration::GsiPayload;
+use bsp_integration::{Game, Said};
 use bsp_model::clip::ClipKind;
 use bsp_model::control::PipelineEvent;
 use bsp_model::event::{BOOKMARK, Event, EventSource};
@@ -221,11 +221,12 @@ pub(super) fn bookmark(control: &mut Control, at: Timestamp) -> Result<(), Strin
     Ok(())
 }
 
-pub(super) fn gsi_payload(control: &mut Control, payload: &GsiPayload, at: Timestamp) {
-    let game = payload.game();
+/// What the code of `game` said of a payload received at `at` (module doc, Events).
+pub(super) fn gsi_said(control: &mut Control, game: &GameId, said: Said, at: Timestamp) {
     let routed = push_routes(control, game);
+    let round = said.round;
     let mut events = Vec::new();
-    control.gsi.feed(payload, at, |event| events.push(event));
+    control.gsi.feed(game, said, at, |event| events.push(event));
     let holder = control.front.holder().cloned();
     let Control { facets, gsi, recording, .. } = control;
     let began = facets.follow(game, at, |kind| gsi.facet(game, kind));
@@ -234,7 +235,7 @@ pub(super) fn gsi_payload(control: &mut Control, payload: &GsiPayload, at: Times
     if !control.gsi.admits(game, &control.runs[run].settings.integrations) {
         return;
     }
-    if let Some(round) = payload.round_state() {
+    if let Some(round) = round {
         on_round(control, run, round, at);
     }
     for event in events {
@@ -272,7 +273,12 @@ pub(super) fn follow_polls(control: &mut Control) {
         .flat_map(|run| poll::wanted(control.catalog.by_id(run.game()), &run.settings.auto_clips))
         .collect();
     let (sender, clock) = (control.sender.clone(), control.clock.clone());
-    let start = |game, def| PollThread::start(game, def, poll_sink(sender.clone(), clock.clone()));
+    let codes = control.codes.clone();
+    let start = |game: &'static Game, def| {
+        let now = clock.clone();
+        let sink = poll_sink(sender.clone(), clock.clone());
+        PollThread::start(game.game_id(), def, codes(game), move || now.now(), sink)
+    };
     let mut failures = Vec::new();
     control.polls.follow(&wanted, start, |what, reason| failures.push((what.to_owned(), reason)));
     for (what, reason) in failures {

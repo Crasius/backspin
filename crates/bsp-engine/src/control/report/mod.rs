@@ -199,13 +199,16 @@ fn trigger(control: &mut Control, at: usize) {
     };
     run.report.fetches += 1;
     let number = run.report.fetches;
+    let Some(code) = control.scope.integration(&game).map(|game| (control.codes)(game)) else {
+        return;
+    };
     let (sender, clock) = (control.sender.clone(), control.clock.clone());
     let sink = move |update: ReportUpdate| {
         let arrival = Arrival { at: clock.now(), wall: clock.wall_now() };
         // A closed channel is the engine's end; nobody waits for the report any more.
         let _closed = sender.send(ControlMessage::Report(Box::new(update), number, arrival));
     };
-    match ReportThread::start(game, def, query, sink) {
+    match ReportThread::start(game, def, code, query, sink) {
         Ok(thread) => {
             tracing::info!(
                 "{label}: asking {} for the match that ended, {} round ends timed",
@@ -268,13 +271,19 @@ fn failed(control: &mut Control, at: usize, reason: String) {
 fn read(
     control: &mut Control,
     at: usize,
-    (def, stated): (&'static ReportDef, MatchReport),
+    (def, stated): (&'static ReportDef, MatchReport<String>),
     times: &MatchTimes,
     arrival: Arrival,
 ) {
     let game = control.runs[at].game().clone();
     let label = label(control, &game);
     let kinds = control.scope.integration(&game).map_or(&[][..], |game| game.events);
+    let sent = stated.events.len();
+    let stated = stated.received(kinds);
+    let undeclared = sent - stated.events.len();
+    if undeclared > 0 {
+        tracing::warn!("{label}: {undeclared} events of kinds the game does not declare");
+    }
     let (stated, cut) = bounds::bound(stated, kinds);
     if !cut.is_empty() {
         tracing::warn!("{label}: the report was cut to its bounds: {cut:?}");

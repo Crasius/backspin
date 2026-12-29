@@ -91,7 +91,7 @@ use bsp_events::poll::PollUpdate;
 use bsp_events::report::ReportUpdate;
 use bsp_events::stats_files::StatsUpdate;
 use bsp_input::LogReader;
-use bsp_integration::GsiPayload;
+use bsp_integration::Said;
 use bsp_model::clip::ClipKind;
 use bsp_model::control::{MicLevel, PipelineCommand, PipelineEvent, PipelineSink, PipelineStatus};
 use bsp_model::event::Event;
@@ -109,6 +109,7 @@ use crate::clips::facets::FacetLog;
 use crate::clips::sidecar::Draft;
 use crate::clock::SharedClock;
 use crate::devices::Devices;
+use crate::engine::GameCodes;
 use crate::gsi::Gsi;
 use crate::health::HealthMonitor;
 use crate::platform;
@@ -135,8 +136,8 @@ pub(crate) enum ControlMessage {
     /// New settings wait in [`Shared::settings`].
     Settings,
     Command(PipelineCommand),
-    /// A payload of a push integration, stamped on arrival.
-    Gsi(Box<GsiPayload>, Timestamp),
+    /// What the code of a push game said of a payload, stamped on the payload's arrival.
+    Gsi(GameId, Box<Said>, Timestamp),
     /// An update of a poll source's thread, stamped on arrival (`crate::poll`).
     Poll(Box<PollUpdate>, Timestamp),
     /// An update of the stats thread, stamped on arrival (`crate::stats_files`).
@@ -200,11 +201,12 @@ pub(crate) struct ControlStart {
     pub(crate) sender: SyncSender<ControlMessage>,
     pub(crate) receiver: Receiver<ControlMessage>,
     pub(crate) scope: Scope,
+    pub(crate) codes: GameCodes,
 }
 
 /// Starts the control thread, which starts the disk thread.
 pub(crate) fn spawn(start: ControlStart) -> std::io::Result<JoinHandle<()>> {
-    let ControlStart { paths, clock, sink, shared, sender, receiver, scope } = start;
+    let ControlStart { paths, clock, sink, shared, sender, receiver, scope, codes } = start;
     let reports = sender.clone();
     let disk = DiskThread::spawn(move |report| {
         // A closed channel is the engine's end; nobody waits for the report any more.
@@ -213,7 +215,7 @@ pub(crate) fn spawn(start: ControlStart) -> std::io::Result<JoinHandle<()>> {
     thread::Builder::new().name("bsp-engine control".to_owned()).spawn(move || {
         // Probe the GPUs before any session runs, so `gpus()` answers from the cache.
         let _gpus = shared.devices.gpus();
-        let mut control = Control::new(paths, clock, sink, shared, sender, disk);
+        let mut control = Control::new(paths, clock, sink, shared, sender, (disk, codes));
         control.scope = scope;
         games::rebuild_catalog(&mut control);
         control.run(&receiver);
@@ -262,6 +264,8 @@ struct Control {
     facets: FacetLog,
     budget: DailyBudget,
     disk: DiskThread,
+    /// The games' code, wherever it runs.
+    codes: GameCodes,
     gsi: Gsi,
     polls: Polls,
     stats: StatsWatch,
@@ -287,7 +291,7 @@ impl Control {
         sink: PipelineSink,
         shared: Arc<Shared>,
         sender: SyncSender<ControlMessage>,
-        disk: DiskThread,
+        (disk, codes): (DiskThread, GameCodes),
     ) -> Self {
         let now = clock.now();
         let wake = sender.clone();
@@ -319,6 +323,7 @@ impl Control {
             facets: FacetLog::default(),
             budget: DailyBudget::default(),
             disk,
+            codes,
             gsi: Gsi::default(),
             polls: Polls::default(),
             stats: StatsWatch::default(),
@@ -388,7 +393,7 @@ impl Control {
         match message {
             ControlMessage::Settings | ControlMessage::Colour | ControlMessage::Shutdown => {}
             ControlMessage::Command(command) => self.command(&command),
-            ControlMessage::Gsi(payload, at) => clips::gsi_payload(self, &payload, at),
+            ControlMessage::Gsi(game, said, at) => clips::gsi_said(self, &game, *said, at),
             ControlMessage::Poll(update, at) => clips::poll_update(self, &update, at),
             ControlMessage::Stats(update, arrival) => stats::update(self, *update, arrival),
             ControlMessage::Log(update, arrival) => log_tail::update(self, *update, arrival),

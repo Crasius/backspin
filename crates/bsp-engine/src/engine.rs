@@ -17,6 +17,7 @@ use std::thread::JoinHandle;
 
 use bsp_i18n::t;
 use bsp_input::LogReader;
+use bsp_integration::{Game, GameCode};
 use bsp_model::control::codec_test::TestedGpu;
 use bsp_model::control::{
     DeviceInfo, GpuInfo, Pipeline, PipelineCommand, PipelineEvent, PipelineSink, PipelineStatus,
@@ -39,6 +40,11 @@ pub enum EngineError {
     Thread(#[from] std::io::Error),
 }
 
+/// Gives the code of a game: where the engine's sources ask what a payload, a round or a line
+/// means (`bsp_integration::GameCode`). In the recorder it runs in the game's add-on, in a test
+/// here.
+pub type GameCodes = Arc<dyn Fn(&'static Game) -> Arc<dyn GameCode> + Send + Sync>;
+
 /// The recording pipeline (crate doc).
 pub struct Engine {
     sender: SyncSender<ControlMessage>,
@@ -50,13 +56,14 @@ pub struct Engine {
 impl Engine {
     /// Starts the control and disk threads. `paths` are the data folders (the settings' clips
     /// folder is applied with each `apply_settings`), `clock` the QPC clock every stamp comes
-    /// from, `sink` where events go. Nothing is captured before the first `apply_settings`.
+    /// from, `sink` where events go, `codes` the games' code. Nothing is captured before the first `apply_settings`.
     pub fn start(
         paths: AppPaths,
         clock: Arc<dyn Clock>,
         sink: PipelineSink,
+        codes: GameCodes,
     ) -> Result<Self, EngineError> {
-        Self::start_in(paths, clock, sink, Scope::default())
+        Self::start_in(paths, clock, sink, (Scope::default(), codes))
     }
 
     /// An engine that sees only `scope`: the processes a test started and the test's own games
@@ -68,7 +75,7 @@ impl Engine {
         sink: PipelineSink,
         scope: Scope,
     ) -> Result<Self, EngineError> {
-        Self::start_in(paths, clock, sink, scope)
+        Self::start_in(paths, clock, sink, (scope, crate::test_kinds::native_codes()))
     }
 
     /// Hands the engine the reader of the recorder's input log (`bsp_input::InputLog`), or
@@ -121,7 +128,7 @@ impl Engine {
         paths: AppPaths,
         clock: Arc<dyn Clock>,
         sink: PipelineSink,
-        scope: Scope,
+        (scope, codes): (Scope, GameCodes),
     ) -> Result<Self, EngineError> {
         let (sender, receiver) = mpsc::sync_channel(CONTROL_MESSAGES);
         let shared = Arc::new(Shared::new());
@@ -135,6 +142,7 @@ impl Engine {
             sender: sender.clone(),
             receiver,
             scope,
+            codes,
         })?;
         Ok(Self { sender, shared, sink, thread: Some(thread) })
     }

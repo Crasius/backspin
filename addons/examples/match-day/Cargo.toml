@@ -1,0 +1,14 @@
+[package]
+name = "match-day"
+version = "0.1.0"
+edition = "2024"
+
+# Its name and what it is good for stand in `locales`, in every language.
+[package.metadata.backspin]
+icon = "trophy"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+backspin = { path = "../../../crates/backspin" }

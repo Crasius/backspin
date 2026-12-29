@@ -76,6 +76,8 @@ const STORAGE_NAMES: [&str; 2] = ["RAM", "SSD"];
 const AUDIO_RATES: [&str; 4] = ["96", "128", "160", "192 kbps"];
 const THEMES: [Theme; 3] = [Theme::Dark, Theme::Light, Theme::System];
 const THEME_NAMES: [Text; 3] = [text!("theme.dark"), text!("theme.light"), text!("theme.system")];
+/// What Backspin's own colours are called in the list of looks.
+const OWN_LOOK: &str = "Backspin";
 /// A picked folder whose name settings.json cannot hold (not valid Unicode).
 pub(crate) const UNREADABLE: Text = text!("folder.unreadable");
 /// The folder field's width (our own number: a path of about 40 characters before it scrolls).
@@ -217,6 +219,7 @@ pub(crate) fn control(
         RowId::StartWithWindows
         | RowId::Language
         | RowId::Theme
+        | RowId::Look
         | RowId::ClipSound
         | RowId::BestClipBig
         | RowId::HoverPreview
@@ -452,6 +455,18 @@ fn general(
             general.theme = *THEMES.get(picked)?;
             ui_theme::theme::activate(ui.ctx(), general.theme);
             now
+        }
+        RowId::Look => {
+            // Backspin's own first, then those of the add-ons that are on.
+            let own = std::iter::once(OWN_LOOK).chain(page.looks.names.iter().map(String::as_str));
+            let all: Vec<&str> = own.collect();
+            let worn = page.looks.worn.map_or(0, |at| at + 1);
+            let current = all.get(worn).copied().unwrap_or(OWN_LOOK);
+            let choices = Choices::of(&all, &current, |name| (*name).to_owned());
+            let picked =
+                controls::dropdown(ui, &choices, (name, label), tokens::PANEL_DROPDOWN_WIDTH)?;
+            page.request(Action::Look(picked.checked_sub(1)));
+            None
         }
         RowId::ClipSound => switch(ui, &mut page.draft.general.clip_sound, (name, label)),
         RowId::BestClipBig => switch(ui, &mut page.draft.library.best_clip_big, (name, label)),

@@ -927,7 +927,7 @@ impl Core {
     /// goes to `recorder`, so one step stays together.
     fn start_op(&mut self, key: Key, op: Op, recorder: &mut Vec<RecorderOp>) {
         let Some(own) = self.addons.get(&key.addon) else { return };
-        if let Err(refused) = permission::check(&own.package, &own.choice.refused, &op) {
+        if let Err(refused) = permission::check(&own.package, &own.choice.refused, &own.keep, &op) {
             tracing::warn!("{}: {refused}", key.addon);
             return self.answer(&key, Err(refused));
         }
@@ -1227,11 +1227,9 @@ impl Core {
                         .iter()
                         .any(|id| library.get(*id).is_none_or(|held| held.clip.game == *game))
             }
-            About::None
-            | About::Whether
-            | About::Game(_)
-            | About::Shown(_)
-            | About::Own(_) => false,
+            About::None | About::Whether | About::Game(_) | About::Shown(_) | About::Own(_) => {
+                false
+            }
         };
         for (view, open) in self.views.iter().filter(|(_, open)| is_about(&open.about)) {
             // One that does not run is asked when it starts.

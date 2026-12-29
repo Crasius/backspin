@@ -8,11 +8,14 @@
 //!   written whole or not at all. An empty one is no value.
 //! - **A secret** lies in Windows' Credential Manager under the add-on's own name. The add-on
 //!   learns whether it is set; the value goes into a request at the moment it is sent (`http`).
+//! - **That it knows something of the user** ([`Keep::knows_user`]) is an empty file beside its
+//!   data: what it saved of it is there after the next start, and goes when the data goes.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use backspin_contract::package::{Package, SettingKind};
@@ -44,7 +47,11 @@ pub(crate) struct Keep {
     settings: Mutex<Settings>,
     /// Which secrets are set, as far as anybody asked.
     known: Mutex<BTreeMap<String, bool>>,
+    knows_user: AtomicBool,
 }
+
+/// The file that says so ([`Keep::knows_user`]).
+const KNOWS_USER: &str = "knows-user";
 
 fn held<T>(own: &Mutex<T>) -> MutexGuard<'_, T> {
     own.lock().unwrap_or_else(PoisonError::into_inner)
@@ -59,9 +66,11 @@ impl Keep {
         }
         let settings = package.setup.settings.iter();
         let secret = settings.filter(|own| matches!(own.kind, SettingKind::Secret { .. }));
+        let data = paths.addon_data_dir(&package.id);
         Self {
             file,
-            data: paths.addon_data_dir(&package.id),
+            knows_user: AtomicBool::new(data.join(KNOWS_USER).exists()),
+            data,
             secrets,
             secret_names: secret.map(|own| own.key.clone()).collect(),
             settings: Mutex::new(loaded.value),
@@ -120,6 +129,22 @@ impl Keep {
     /// ([`AppPaths::kept_picture_file`]).
     pub(crate) fn keep_picture(&self, name: &str, picture: &Blob) -> io::Result<()> {
         write_or_remove(&self.data.join("pictures").join(file_name(name)), &picture.0)
+    }
+
+    /// Whether the add-on ever heard the user's sound or saw what they typed
+    /// (`Permission::tells_of_user`).
+    pub(crate) fn knows_user(&self) -> bool {
+        self.knows_user.load(Ordering::SeqCst)
+    }
+
+    /// Writes down that it does from now on; after an error it may not.
+    pub(crate) fn learns_of_user(&self) -> io::Result<()> {
+        if !self.knows_user() {
+            fs::create_dir_all(&self.data)?;
+            fs::write(self.data.join(KNOWS_USER), [])?;
+            self.knows_user.store(true, Ordering::SeqCst);
+        }
+        Ok(())
     }
 
     pub(crate) fn has_secret(&self, name: &str) -> bool {

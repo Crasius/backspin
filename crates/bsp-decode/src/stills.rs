@@ -16,7 +16,6 @@
 
 use std::cell::Cell;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub use bsp_media::RgbaImage;
 use bsp_media::{Frame, MediaError, Mp4File, StillDecoder, VideoConfig};
@@ -28,15 +27,6 @@ use crate::gpu::{Gpu, process};
 
 /// Frames a still holds at once: bsp-media takes each as it comes. Our bound.
 const STILL_FRAMES: usize = 4;
-
-/// Whose still decodes now ([`turn`]).
-static TURN: Mutex<()> = Mutex::new(());
-
-/// Waits for the stills before this one: an open decoder takes memory for itself (measured with
-/// AMF on a Radeon, HEVC at 1440p: 250 MB each), and opening a clip asks for several at once.
-fn turn() -> MutexGuard<'static, ()> {
-    TURN.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// Why a still was not made.
 #[derive(Debug)]
@@ -76,7 +66,6 @@ pub fn thumbnail_on(
     earliest: TimeSpan,
     max_width: u32,
 ) -> Result<RgbaImage, StillError> {
-    let _turn = turn();
     let seen = Cell::new(None);
     let made = bsp_media::thumbnail_with(path, at, earliest, max_width, |config| {
         Still::open(gpu, config, &seen)
@@ -86,7 +75,6 @@ pub fn thumbnail_on(
 
 /// `bsp_media::filmstrip_with` on the process's GPU (module doc).
 pub fn filmstrip(path: &Path, count: usize, height: u32) -> Result<Vec<RgbaImage>, StillError> {
-    let _turn = turn();
     let gpu = process().map_err(StillError::Decode)?;
     let seen = Cell::new(None);
     let made =
@@ -95,8 +83,7 @@ pub fn filmstrip(path: &Path, count: usize, height: u32) -> Result<Vec<RgbaImage
 }
 
 /// [`filmstrip`] of an open file (a copy's stream): it reads the keyframes from `file`, so it
-/// waits on wherever the file's bytes come from, and so takes no [`turn`]: a slow network would
-/// hold every other picture up.
+/// waits on wherever the file's bytes come from.
 pub fn filmstrip_from(
     file: &Mp4File,
     count: usize,
@@ -174,39 +161,5 @@ impl StillDecoder for Still<'_> {
     fn flush(&mut self) -> Result<(), MediaError> {
         let flushed = self.decoder.flush();
         self.kept(flushed)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::mpsc;
-
-    use super::*;
-
-    #[test]
-    fn a_still_waits_for_the_one_before_it() {
-        let before = turn();
-        let (tell, told) = mpsc::channel();
-        let ask = |name: &'static str, make: fn() -> bool| {
-            let tell = tell.clone();
-            std::thread::spawn(move || {
-                assert!(make(), "{name}: there is no such clip");
-                tell.send(name).unwrap();
-            })
-        };
-        let asked = [
-            ask("still", || thumbnail(missing_clip(), TimeSpan::ZERO, TimeSpan::ZERO, 8).is_err()),
-            ask("still", || filmstrip(missing_clip(), 2, 8).is_err()),
-        ];
-        tell.send("before").unwrap();
-        drop(before);
-        for thread in asked {
-            thread.join().unwrap();
-        }
-        assert_eq!(told.try_iter().collect::<Vec<_>>(), ["before", "still", "still"]);
-    }
-
-    fn missing_clip() -> &'static Path {
-        Path::new("no such clip.mp4")
     }
 }

@@ -9,14 +9,13 @@
 //! the marker of `bsp_ipc::SingleInstance` says our first instance runs.
 #![expect(
     unsafe_code,
-    reason = "FindWindowExW, IsWindowVisible, DwmGetWindowAttribute, IsIconic, ShowWindow and SetForegroundWindow on the app's own window, SetProcessWorkingSetSize on its process; one call per block"
+    reason = "FindWindowExW, IsWindowVisible, DwmGetWindowAttribute, IsIconic, ShowWindow and SetForegroundWindow on the app's own window; one call per block"
 )]
 
 use std::ptr;
 
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Dwm::{DWM_CLOAKED_APP, DWMWA_CLOAKED, DwmGetWindowAttribute};
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
 };
@@ -90,14 +89,4 @@ impl AppWindow {
         // the foreground (module doc).
         unsafe { SetForegroundWindow(self.0) != 0 }
     }
-}
-
-/// Hands the pages the app does not touch back to Windows, for the game that runs while the window
-/// is minimized; the ones it needs again come back as it touches them. Only this process: the
-/// recorder is another one. Whether Windows took them.
-pub fn give_memory_back() -> bool {
-    // SAFETY: the pseudo handle of this process is always valid and needs no close.
-    let process = unsafe { GetCurrentProcess() };
-    // SAFETY: a valid handle; both sizes at their highest value ask to empty the working set.
-    unsafe { SetProcessWorkingSetSize(process, usize::MAX, usize::MAX) != 0 }
 }

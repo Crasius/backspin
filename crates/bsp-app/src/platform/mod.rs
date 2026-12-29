@@ -19,7 +19,7 @@
 pub mod event;
 mod window;
 
-pub use window::{AppWindow, Shown, give_memory_back};
+pub use window::{AppWindow, Shown};
 
 use std::num::NonZeroIsize;
 

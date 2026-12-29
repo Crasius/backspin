@@ -309,6 +309,7 @@ fn is_block(node: &Node) -> bool {
         }
         Kind::Picture(picture) => words::is_wide_picture(node, picture),
         Kind::Tabs { .. } => true,
+        Kind::Field { lines, .. } => *lines > 1,
         _ => !controls::is_control(node),
     }
 }
@@ -510,7 +511,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         Kind::Split { share } => split::draw(d, ui, node, id, (*share, inner)),
         Kind::Scroll => scroll(d, ui, node, id),
         Kind::Section { title } => {
-            let head = Rect::from_min_max(inner.min, pos2(inner.right(), inner.top() + 26.0));
+            let head = inner.with_max_y(inner.top() + settings::SECTION_HEAD);
             settings::section_head(d, ui, (title, node), id, head);
             let below = inner.with_min_y(inner.top() + settings::SECTION_HEAD);
             column(d, ui, node, id, below);

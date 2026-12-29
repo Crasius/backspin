@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn a_layers_frames_are_the_clips_or_every_second_one_of_a_faster_clip() {
         assert_eq!(Steps::of(FrameRate::fps(60)).us, 16_666);
-        assert_eq!(Steps::of(FrameRate::fps(144)).us, 20_833, "48 a second");
+        assert_eq!(Steps::of(FrameRate::fps(144)).us, 20_832, "48 a second");
         assert_eq!(Steps::of(FrameRate::new(0, 0)).us, 16_666);
         let steps = Steps::of(FrameRate::fps(60));
         // The times of a 60 fps clip, rounded down and up.

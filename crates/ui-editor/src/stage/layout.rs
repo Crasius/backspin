@@ -157,28 +157,24 @@ impl Places {
             (ASIDE, viewer::COMPACT_LANE, viewer::COMPACT_INSET)
         };
         let pad = viewer::CARD_PAD;
-        let inset = inset.min(
-            (rect.height()
-                - tokens::HEADER_HEIGHT
-                - viewer::HINT
-                - tokens::SPACE_S
-                - 2.0 * viewer::CARD_PAD
-                - GAP
-                - BOTTOM
-                - lanes.room().max(LANE)
-                - viewer::MIN_PICTURE)
-                .max(0.0),
-        );
+        let above = rect.height()
+            - tokens::HEADER_HEIGHT
+            - viewer::HINT
+            - tokens::SPACE_S
+            - 2.0 * viewer::CARD_PAD
+            - GAP
+            - BOTTOM;
+        // The lanes of add-ons leave the cards some air below the caption too.
+        let lanes = lanes.fitting(above - tokens::SPACE_S);
+        let inset = inset.min((above - lanes.room().max(LANE) - viewer::MIN_PICTURE).max(0.0));
         let edge = if is_wide { tokens::SPACE_L } else { tokens::SPACE_S };
         let room = Rect::from_min_max(
             pos2(rect.left() + gutter, rect.top() + tokens::HEADER_HEIGHT + inset),
             pos2(rect.right() - edge, rect.bottom() - viewer::HINT - tokens::SPACE_S),
         );
         let widest = (room.width() - gutter - panel - 2.0 * pad).max(0.0);
-        let above = room.height() - 2.0 * pad - GAP - BOTTOM;
-        let lanes = lanes.fitting(above);
         let bottom_height = BOTTOM + lanes.room();
-        let tallest = (above - lanes.room()).max(0.0);
+        let tallest = (room.height() - 2.0 * pad - GAP - bottom_height).max(0.0);
         let height = (widest * 9.0 / 16.0).floor().min(tallest);
         let width = (height * 16.0 / 9.0).floor().max(CARD_LEAST).min(widest);
         let size = vec2(width + 2.0 * pad, height + GAP + bottom_height + 2.0 * pad);
@@ -304,7 +300,7 @@ mod tests {
             assert_eq!(places.added.height(), 2.0 * LANE - tokens::INPUT_LANE_GAP);
             assert!(places.added.bottom() < places.controls.top());
         }
-        let low = Places::overlay(window(400.0), lanes);
+        let low = Places::overlay(window(500.0), lanes);
         assert!(low.added.height() < LANE, "no room for the second: {low:?}");
         assert!(low.picture.height() >= viewer::MIN_PICTURE);
     }

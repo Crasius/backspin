@@ -16,7 +16,7 @@ use bsp_model::time::TimeSpan;
 use egui::accesskit::Role;
 use egui::{Key, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_editor::{Labels, Mode};
+use ui_editor::Mode;
 use ui_theme::test_support::shots;
 use ui_view::{Kept, Link, Places};
 

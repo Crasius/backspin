@@ -33,6 +33,7 @@ impl Addon for Lamps {
         app.command("Move", Self::moves);
         app.clip_menu("Flash", Self::flash);
         app.command("Forget", Self::forget);
+        app.command("Set up", Self::set_up);
     }
 }
 
@@ -50,6 +51,10 @@ impl Lamps {
     async fn tell(&self) -> Result {
         http::post(&settings::<Home>().channel).await?;
         Ok(())
+    }
+
+    async fn set_up(&self) -> Result {
+        settings::<Home>().channel.ask_if_missing().await
     }
 
     fn forget(&self) {
@@ -173,4 +178,18 @@ fn a_link_opens_as_every_address_and_asks_once_the_add_on_knows_the_user() {
     // So does the button of a notice.
     app.pick("Count", []);
     assert_eq!(app.questions().len(), 2);
+}
+
+#[test]
+fn a_secret_is_asked_for_only_while_there_is_none() {
+    let mut app = TestApp::<Lamps>::new();
+    app.pick("Set up", []);
+    app.pick("Set up", []);
+    let asked = |app: &TestApp<Lamps>| {
+        app.did().iter().filter(|op| matches!(op, Op::AskSecret { .. })).count()
+    };
+    assert_eq!(asked(&app), 1);
+    app.pick("Forget", []);
+    app.pick("Set up", []);
+    assert_eq!(asked(&app), 2);
 }

@@ -2,6 +2,10 @@
 
 You know most of this already. The names differ, and several steps are gone because there is nothing left to wire.
 
+**Add-ons are written in Rust.** Each one runs in a sandbox of its own, so one that crashes or never ends takes nothing with it. The little Rust you need stands [at the end of this page](#the-rust-you-need).
+
+**C# does not work yet.** In that sandbox every C# add-on brings the whole .NET runtime: in our trial 15 to 52 MB of memory each, against about 1 MB in Rust. What Backspin and an add-on tell each other belongs to no language, so nothing there stands in the way once the runtime is small enough.
+
 | Prism and WPF | Here | What is different |
 |---|---|---|
 | `IModule.RegisterTypes`, `OnInitialized` | `Addon::setup` | One method. It also makes the package's description, so there is no manifest |
@@ -20,7 +24,8 @@ You know most of this already. The names differ, and several steps are gone beca
 | `IDialogService.ShowDialog` | `sheet::open("Title", MySheet { .. })` | The sheet is a struct with a view; closing it ends what it was doing |
 | `INavigationService` | `app::open_clip(id)`, `app::open_page("week")`, `app::open(..)` for anything else | |
 | `DataTemplate`, `Style`, `ResourceDictionary` | A method that returns a `View`, and a `Tone` | The theme belongs to the user. You say `Tone::Good`, not a colour |
-| `Dispatcher.Invoke` | Nothing | An add-on is one thread. After an `await` you are where you were |
+| `Dispatcher.Invoke` | Nothing | An add-on is one thread, so there is no lock either. While you `await`, other handlers run: [change a value in one call](#no-await-between-get-and-set) |
+| `throw new Exception(text)` | `bail!("No clip in this match")` | It ends the handler, and the user reads the line |
 | `CancellationToken` | Nothing | Dropping work cancels it, and closing a sheet drops what it ran |
 | `HttpClient` | `http::get(..).await?` | |
 | `Moq`, a UI test runner | `TestApp::<Mine>::new()` | It clicks, types, answers requests and lets time pass, in milliseconds |
@@ -40,6 +45,43 @@ fn page(&self) -> View {
 ```
 
 An `if` replaces a visibility converter, a loop replaces an `ItemsControl`, and a method call replaces a user control. The app compares the result with what stands there and keeps the scroll position, the focus and what is being typed.
+
+## No `await` between `get` and `set`
+
+After an `await` you are on the same thread, but other handlers have run. Whoever reads a value, waits and writes it back throws their changes away. `update` changes the value as it is now:
+
+```rust
+async fn load(&self) -> Result {
+    let new: Vec<Match> = http::get("https://api.example.com/matches").await?.json()?;
+    self.matches.update(|matches| matches.extend(new));
+    Ok(())
+}
+```
+
+Where a change can be refused, `try_update` hands you the error and leaves the value as it was:
+
+```rust
+fn take_note(&self, id: Id, note: String) -> Result {
+    self.matches.try_update(|matches| {
+        let own = matches.iter_mut().find(|own| own.id == id).context("This match is gone")?;
+        own.note = Some(note);
+        Ok(())
+    })
+}
+```
+
+## Debugging
+
+A breakpoint works in a test, because there your add-on is an ordinary program. Open the folder `addons`, or the one of your own add-on:
+
+- **RustRover**: click beside a line of your handler, then choose Debug at the arrow beside the test.
+- **VS Code** with the extensions rust-analyzer and CodeLLDB: click beside the line, then `Debug` above the test.
+
+You can step on past an `await`; where the handler really has to wait, put a second breakpoint behind it. Nothing runs out while you stand still, because the time of a test passes only when the test says so.
+
+In an `async` method the debugger may show your variables as empty. `dbg!(&clip.title);` prints one, and `cargo test -- --nocapture` shows it. In a method without `async` you see them in the debugger.
+
+In the running Backspin there are no breakpoints. `info(format!("{} clips", clips.len()))` writes a line to the terminal where `backspin dev` runs, and every error stands there with all that led to it.
 
 ## The Rust you need
 

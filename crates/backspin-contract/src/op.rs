@@ -341,6 +341,18 @@ pub struct HttpRequest {
 
 impl HttpRequest {
     pub const WAIT: Span = secs(30);
+
+    /// What a field of the form it sends holds.
+    pub fn field(&self, name: &str) -> Option<&str> {
+        let Body::Form { fields, .. } = &self.body else { return None };
+        fields.iter().find(|(own, _)| own == name).map(|(_, value)| value.as_str())
+    }
+
+    /// The file in a field of the form it sends.
+    pub fn file(&self, field: &str) -> Option<&Media> {
+        let Body::Form { files, .. } = &self.body else { return None };
+        files.iter().find(|own| own.field == field).map(|own| &own.file)
+    }
 }
 
 /// What a request sends. A clip's file is read and sent by the host and never enters the add-on.

@@ -194,16 +194,14 @@ impl Worker for Hand {
     fn say(&self, word: Word) {
         // The other side holds the lock only to hand the pipe over.
         let mut pipe = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
-        match &mut pipe.stdin {
-            Some(stdin) => write_word(stdin, word),
-            None => {
-                pipe.held.push(word);
-                if word == Word::Cancel
-                    && let Some(stop) = &pipe.stop
-                {
-                    stop.now();
-                }
-            }
+        if let Some(stdin) = &mut pipe.stdin {
+            return write_word(stdin, word);
+        }
+        pipe.held.push(word);
+        if word == Word::Cancel
+            && let Some(stop) = &pipe.stop
+        {
+            stop.now();
         }
     }
 }

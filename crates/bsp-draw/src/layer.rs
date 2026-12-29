@@ -191,14 +191,14 @@ mod tests {
         let corner = Stands { middle: [0.75, 0.25], point: 0.001 };
         let small = Drawing::new(200.0, 100.0).rect([0.0, 0.0], [200.0, 100.0], 0.0, red);
         let mut painter = Painter::default();
-        let painted = painter.paint((&small, corner), WHOLE, [1000, 500]).unwrap();
+        let layer = painter.paint((&small, corner), WHOLE, [1000, 500]).unwrap();
         // 100 pixels wide and 50 high around 750, 125.
-        assert_eq!(painted.origin, [698, 98]);
-        assert_eq!([painted.image.width, painted.image.height], [104, 54]);
+        assert_eq!(layer.origin, [698, 98]);
+        assert_eq!([layer.image.width, layer.image.height], [104, 54]);
         let pixel = |x: u32, y: u32| {
-            let [x, y] = [x - painted.origin[0], y - painted.origin[1]];
-            let at = usize::try_from((y * painted.image.width + x) * 4).unwrap();
-            painted.image.pixels[at..at + 4].to_vec()
+            let [x, y] = [x - layer.origin[0], y - layer.origin[1]];
+            let at = usize::try_from((y * layer.image.width + x) * 4).unwrap();
+            layer.image.pixels[at..at + 4].to_vec()
         };
         assert_eq!(pixel(750, 125), [255, 0, 0, 255]);
         assert_eq!(pixel(698, 98), [0, 0, 0, 0], "clear around it");
@@ -207,8 +207,8 @@ mod tests {
 
         // As large as the picture: it covers the frame, but only its shape is painted.
         let whole = Drawing::new(1920.0, 1080.0).circle([960.0, 540.0], 54.0, red);
-        let painted = painter.paint((&whole, corner), WHOLE, [1920, 1080]).unwrap();
-        assert!(painted.image.width < 120 && painted.image.height < 120);
+        let layer = painter.paint((&whole, corner), WHOLE, [1920, 1080]).unwrap();
+        assert!(layer.image.width < 120 && layer.image.height < 120);
         let empty = Drawing::new(1920.0, 1080.0);
         assert_eq!(painter.paint((&empty, corner), WHOLE, [1920, 1080]), None);
     }

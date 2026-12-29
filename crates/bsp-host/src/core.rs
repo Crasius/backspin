@@ -1562,7 +1562,21 @@ impl Core {
         };
         let (ask, addon) = (self.next_number(), key.addon.clone());
         self.asks.insert(ask, Ask { asker: Asker::Work(key, answer), client });
-        self.send(client, &FromHost::AskToSend { ask, addon, clips, bytes, to });
+        self.ask_whether(client, ask, &addon, (clips, bytes), to);
+    }
+
+    /// The question itself: may these clips of so many bytes go to `to`?
+    fn ask_whether(
+        &self,
+        client: ClientId,
+        ask: u64,
+        id: &str,
+        (clips, bytes): (Vec<ClipId>, u64),
+        to: String,
+    ) {
+        let knows_user = self.addons.get(id).is_some_and(|own| own.keep.knows_user());
+        let addon = id.to_owned();
+        self.send(client, &FromHost::AskToSend { ask, addon, clips, bytes, to, knows_user });
     }
 
     /// Has the app do something for work that goes on after it.

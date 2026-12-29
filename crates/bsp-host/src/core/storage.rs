@@ -99,7 +99,7 @@ fn place_of(said: &Said, keep: &Keep) -> Option<Where> {
                 return None;
             }
             let print = print(&[&own.key_id, &own.key])?;
-            let host = host_of(endpoint).trim_end_matches('/');
+            let host = host_of(endpoint).unwrap_or_else(|| endpoint.to_owned());
             Some(Where {
                 key: format!("s3 {endpoint} {bucket}#{print}"),
                 to: format!("{bucket}, {host}"),
@@ -257,7 +257,7 @@ impl Core {
             kept.storage.declare(None);
             return self.ask_about(id, None);
         };
-        let may = |asked| permission::is_allowed(&own.package, &own.choice.refused, &asked);
+        let may = |asked| permission::allow(&own.package, &own.choice.refused, &asked).is_ok();
         let is_allowed = may(Permission::Storage) && may(Permission::SendClips);
         let place = place_of(&said, &own.keep).filter(|_| is_allowed);
         let unasked = place.filter(|place| !own.choice.destinations.contains(&place.key));

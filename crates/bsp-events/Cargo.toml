@@ -32,7 +32,7 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Network
 [dev-dependencies]
 bsp-i18n = { workspace = true, features = ["test-support"] }
 # The config writer and the verifier test on the shipped games.
-bsp-games.workspace = true
+bsp-games = { workspace = true, features = ["from-crates"] }
 # The poll client's tests: a CA and a server certificate made at test time.
 rcgen.workspace = true
 bsp-testkit.workspace = true

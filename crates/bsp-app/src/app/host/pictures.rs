@@ -194,6 +194,9 @@ fn find(app: &App, wish: &Wish) -> Option<From> {
                 inside.components().all(|part| matches!(part, std::path::Component::Normal(_)));
             is_inside.then(|| From::File(Path::new(&addon.folder).join(inside)))
         }
+        Picture::Kept(name) => {
+            Some(From::File(app.sources.paths.kept_picture_file(&wish.addon, name)))
+        }
         Picture::Clip(clip) => {
             let (video, _) = video(*clip)?;
             Some(From::Video(video, None))
@@ -203,7 +206,7 @@ fn find(app: &App, wish: &Wish) -> Option<From> {
             let at = TimeSpan::from_millis(at.millis());
             Some(From::Video(video, Some(Moment { at, earliest: at })))
         }
-        Picture::Kept(_) | Picture::Game(_) | Picture::Letters(_) => None,
+        Picture::Game(_) | Picture::Letters(_) => None,
     }
 }
 

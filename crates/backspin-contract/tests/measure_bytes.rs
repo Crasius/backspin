@@ -65,6 +65,7 @@ fn best<const N: usize>(rounds: u32, work: [&dyn Fn(); N]) -> [f64; N] {
     let mut best = [f64::MAX; N];
     for _ in 0..rounds {
         for (best, work) in best.iter_mut().zip(work) {
+            #[expect(clippy::disallowed_methods, reason = "a measurement is about real time")]
             let start = Instant::now();
             work();
             *best = best.min(start.elapsed().as_secs_f64() * 1e6);
@@ -73,6 +74,7 @@ fn best<const N: usize>(rounds: u32, work: [&dyn Fn(); N]) -> [f64; N] {
     best
 }
 
+#[expect(clippy::print_stdout, reason = "the numbers are what it is run for")]
 fn compare<T: Serialize + DeserializeOwned>(name: &str, rounds: u32, value: &T) {
     let bytes = encode(value);
     let [write, their_write, read, their_read] = best(

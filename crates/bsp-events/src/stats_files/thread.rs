@@ -35,7 +35,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bsp_i18n::t;
-use bsp_integration::{HistoryDef, HistoryValue, StatsDef};
+use bsp_integration::{GameCode, HistoryDef, HistoryValue, StatsDef};
 use bsp_model::game::GameId;
 use bsp_model::time::WallTime;
 
@@ -76,21 +76,21 @@ pub struct StatsThread {
 }
 
 impl StatsThread {
-    /// Watches `game`'s stats folder at `place` with the game's `def` and hands every update to
-    /// `sink`.
+    /// Watches `game`'s stats folder at `place` with the game's `def` and `code` and hands every
+    /// update to `sink`.
     pub fn start(
         game: GameId,
-        def: &'static StatsDef,
+        (def, code): (&StatsDef, Arc<dyn GameCode>),
         place: StatsPlace,
         sink: impl FnMut(StatsUpdate) + Send + 'static,
     ) -> io::Result<Self> {
-        Self::start_with_retry(game, def, place, sink, || WATCH_EVERY)
+        Self::start_with_retry(game, (def, code), place, sink, || WATCH_EVERY)
     }
 
     /// The retry clock runs only while a file is incomplete or a folder cannot be watched.
     fn start_with_retry(
         game: GameId,
-        def: &'static StatsDef,
+        (def, code): (&StatsDef, Arc<dyn GameCode>),
         place: StatsPlace,
         sink: impl FnMut(StatsUpdate) + Send + 'static,
         retry: impl FnMut() -> Duration + Send + 'static,
@@ -100,7 +100,7 @@ impl StatsThread {
         let watch = Watch {
             game: game.clone(),
             disk: Disk { folder, history: def.history.zip(history), stop: Arc::clone(&stop) },
-            watcher: Watcher::new(def),
+            watcher: Watcher::new(code, def.history.is_some()),
             stop: Arc::clone(&stop),
             folder_written: None,
             folder_failure: None,

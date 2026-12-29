@@ -1,7 +1,7 @@
 //! Pictures, sound and videos. The app does the work with its own export; the add-on says what.
 //!
 //! ```ignore
-//! media::draw("cover", (1920, 1080), self.cover(&run)).await?;
+//! media::draw("cover", (2560, 1440), self.cover(&run)).await?;
 //! let made = media::compose("Highlights")
 //!     .game(&run.game)
 //!     .cover(kept("cover"), secs(3))
@@ -31,6 +31,10 @@ pub async fn keep_picture(name: impl Into<String>, data: Vec<u8>) -> Result {
 }
 
 /// Draws a view as a picture and keeps it under a name.
+///
+/// The picture is always 360 points high, whatever its pixels: lay a cover out for 640 by 360
+/// points and draw it with 2560 by 1440 pixels, so it is sharp in any video. A `stack` puts words
+/// over a clip's picture. It has the app's dark colours, and controls are left out.
 pub async fn draw(name: impl Into<String>, size: (u32, u32), view: impl IntoView) -> Result {
     let view = Box::new(view.into_view().into_node(&mut Vec::new()));
     let (name, size) = (name.into(), [size.0, size.1]);
@@ -105,7 +109,12 @@ impl Video {
 }
 
 /// A copy any phone and any site can play: H.264 with one stereo track.
-pub async fn portable(clip: &Clip, max_height: u32, max_bytes: Option<u64>, job: &Job) -> Result<Media> {
+pub async fn portable(
+    clip: &Clip,
+    max_height: u32,
+    max_bytes: Option<u64>,
+    job: &Job,
+) -> Result<Media> {
     let op = MediaOp::Portable { clip: clip.id, max_height, max_bytes };
     let mut made = run::work(Op::Media(op));
     while let Some(part) = made.progress::<f32>().await {
@@ -212,7 +221,8 @@ impl<F: FnMut(&mut [f32])> Changed<F> {
             }
         }
         let title = title.into();
-        run::work(Op::Media(MediaOp::CopyWithSound { clip: own.clip, track: own.track, title })).await
+        run::work(Op::Media(MediaOp::CopyWithSound { clip: own.clip, track: own.track, title }))
+            .await
     }
 }
 

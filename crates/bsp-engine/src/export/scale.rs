@@ -1,4 +1,4 @@
-//! A smaller picture for an export preset: an area filter over the NV12 planes, on the CPU.
+//! A picture of another size for an export: an area filter over the NV12 planes, on the CPU.
 //!
 //! - **Where.** After the blend and before the upload, on the thread that encodes. The frames
 //!   are in memory already (read back from the decoder, `super`'s module doc), so no GPU pass is
@@ -11,6 +11,9 @@
 //!   sixteen-bit sums the width of the old picture, then across into the new row. The pass
 //!   down is a weighted sum of whole rows, which the compiler turns into vector code for every
 //!   x86-64 CPU; the pass across runs over the new picture's rows only.
+//! - **A larger picture** (a small clip or cover in a larger video, `super::compose`) takes the
+//!   two pixels around each new pixel's centre by their distance: the area filter would show the
+//!   old pixels as squares.
 //! - **Exact weights.** A pixel's weights are whole numbers that sum to 256 in each axis, so a
 //!   flat area stays flat to the code value and the picture keeps its brightness.
 //! - **Chroma.** The interleaved plane is scaled the same way, U and V each by themselves, to
@@ -37,6 +40,9 @@ impl Axis {
     /// The axis that makes `to` pixels of `from`.
     fn new(from: usize, to: usize) -> Self {
         let (from, to) = (from.max(1) as u64, to.max(1) as u64);
+        if to > from {
+            return Self::between(from, to);
+        }
         // In units of a `to`-th of a source pixel, new pixel `i` covers `[i * from, (i + 1) *
         // from)` and source pixel `j` covers `[j * to, (j + 1) * to)`.
         let low = |i: u64| i * from / to;
@@ -63,6 +69,27 @@ impl Axis {
                 *largest = u16::try_from(fixed).unwrap_or(0);
             }
             first.push(u32::try_from(start).unwrap_or(0));
+        }
+        Self { taps: usize::try_from(taps).unwrap_or(1), first, weights }
+    }
+
+    /// The axis that makes more pixels, `to` of `from`: each from the two around its centre.
+    fn between(from: u64, to: u64) -> Self {
+        let unit = u64::from(UNIT);
+        let taps = from.min(2);
+        let (mut first, mut weights) = (Vec::new(), Vec::new());
+        for i in 0..to {
+            // The centre of new pixel `i`, from the centre of source pixel 0, in units of a
+            // `2 * to`-th of a source pixel; outside the outer centres the edge stands.
+            let centre = ((2 * i + 1) * from).saturating_sub(to).min((from - 1) * 2 * to);
+            let start = (centre / (2 * to)).min(from - taps);
+            let second = ((centre - start * 2 * to) * unit + to) / (2 * to);
+            let second = u16::try_from(second.min(unit)).unwrap_or(0);
+            first.push(u32::try_from(start).unwrap_or(0));
+            weights.push(256 - second);
+            if taps == 2 {
+                weights.push(second);
+            }
         }
         Self { taps: usize::try_from(taps).unwrap_or(1), first, weights }
     }
@@ -248,6 +275,17 @@ mod tests {
     }
 
     #[test]
+    fn a_larger_picture_runs_from_pixel_to_pixel_without_steps() {
+        let source = picture([4, 2], |x, _| [0, 80, 160, 240][x], |x, _| [[90, 200], [130, 40]][x]);
+        let out = scaled(&source, [8, 4]);
+        assert_eq!(out.luma()[..8], [0, 20, 60, 100, 140, 180, 220, 240]);
+        assert_eq!(out.chroma()[..8], [90, 200, 100, 160, 120, 80, 130, 40]);
+        let flat = scaled(&picture([640, 360], |_, _| 77, |_, _| [90, 201]), [2560, 1440]);
+        assert!(flat.luma().iter().all(|value| *value == 77));
+        assert!(flat.chroma().as_chunks::<2>().0.iter().all(|pair| *pair == [90, 201]));
+    }
+
+    #[test]
     fn a_pixel_counts_by_the_share_of_it_inside_the_new_pixel() {
         // Three pixels into two: each new pixel is one whole pixel and half of the middle one.
         let source = picture([6, 2], |x, _| [0, 90, 240][x % 3], |_, _| [128, 128]);
@@ -287,7 +325,8 @@ mod tests {
 
     #[test]
     fn every_pixels_weights_sum_to_the_unit_and_stay_inside_the_picture() {
-        for (from, to) in [(2560, 1920), (1440, 1080), (1440, 480), (2560, 854), (720, 720), (6, 4)]
+        for (from, to) in
+            [(2560, 1920), (1440, 1080), (1440, 480), (2560, 854), (720, 720), (6, 4), (2, 4)]
         {
             let axis = Axis::new(from, to);
             for index in 0..to {

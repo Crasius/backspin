@@ -20,7 +20,7 @@ use backspin_contract::drawing::Drawing;
 use backspin_contract::message::topic;
 use backspin_contract::op::Track;
 use backspin_contract::package::{Permission, Theme, Wish};
-use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject};
+use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject, WallFilter};
 use backspin_contract::view::{Icon, Picture, Tone};
 use backspin_contract::{Blob, decode, name_of, package};
 
@@ -126,26 +126,40 @@ impl<'a> More<'a> {
 }
 
 /// What the handler of a menu entry on clips can take: one [`Clip`], then the entry is only
-/// there for one, or a `Vec<Clip>` for a selection of any size.
+/// there for one, or a `Vec<Clip>` for a selection of any size. A wall tool can take [`OnWall`].
 pub trait Picked: 'static {
     #[doc(hidden)]
     const IS_ONE: bool;
     #[doc(hidden)]
-    fn picked(clips: Vec<Clip>) -> Option<Self>
+    fn picked(clips: Vec<Clip>, filter: WallFilter) -> Option<Self>
     where
         Self: Sized;
 }
 
+/// The clips the wall shows and how the user narrowed it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OnWall {
+    pub clips: Vec<Clip>,
+    pub filter: WallFilter,
+}
+
+impl Picked for OnWall {
+    const IS_ONE: bool = false;
+    fn picked(clips: Vec<Clip>, filter: WallFilter) -> Option<Self> {
+        Some(Self { clips, filter })
+    }
+}
+
 impl Picked for Clip {
     const IS_ONE: bool = true;
-    fn picked(clips: Vec<Clip>) -> Option<Self> {
+    fn picked(clips: Vec<Clip>, _: WallFilter) -> Option<Self> {
         clips.into_iter().next()
     }
 }
 
 impl Picked for Vec<Clip> {
     const IS_ONE: bool = false;
-    fn picked(clips: Vec<Clip>) -> Option<Self> {
+    fn picked(clips: Vec<Clip>, _: WallFilter) -> Option<Self> {
         Some(clips)
     }
 }
@@ -232,7 +246,8 @@ impl<T: 'static> Setup<T> {
     // The wall.
 
     /// Puts the clips of a game into groups on the wall: `key` says where a clip belongs, or
-    /// nowhere, `heading` what stands over the clips of one key, the newest first.
+    /// nowhere, `heading` what stands over the clips of one key, the newest first. It gets the
+    /// clips that really stand under it: fewer than the group has while a filter is on.
     ///
     /// ```ignore
     /// app.wall("league-of-legends", "By match", Self::match_of, Self::heading);
@@ -250,7 +265,9 @@ impl<T: 'static> Setup<T> {
         heading: impl Fn(&T, &[&Clip]) -> Heading + 'static,
     ) -> More<'_> {
         self.show(named(&key), Place::Wall, title, move |this, subject, handlers| {
-            let Subject::Library { clips, .. } = subject else { return Content::Nothing };
+            let (Subject::Library { clips, .. } | Subject::Clips(clips)) = subject else {
+                return Content::Nothing;
+            };
             let groups = grouped(clips, |clip| key(this, clip).map(|key| key.to_string()));
             let groups = groups.into_iter().map(|(key, clips)| {
                 let heading = heading(this, &clips);
@@ -264,11 +281,9 @@ impl<T: 'static> Setup<T> {
 
     /// Above the wall while its game is picked: `.game("..")` says which.
     pub fn wall_head(&mut self, view: impl Fn(&T, &str) -> View + 'static) -> More<'_> {
-        self.show(named(&view), Place::WallHead, "", move |this, subject, handlers| {
-            match subject {
-                Subject::Game(game) => Content::View(view(this, game).into_node(handlers)),
-                _ => Content::Nothing,
-            }
+        self.show(named(&view), Place::WallHead, "", move |this, subject, handlers| match subject {
+            Subject::Game(game) => Content::View(view(this, game).into_node(handlers)),
+            _ => Content::Nothing,
         })
     }
 
@@ -305,8 +320,13 @@ impl<T: 'static> Setup<T> {
         self.view(named(&view), Place::Rail, title, view)
     }
 
-    /// A button above the wall. The handler gets the clips that are shown.
-    pub fn wall_tool<M>(&mut self, title: &str, action: impl Action<T, Vec<Clip>, M>) -> More<'_> {
+    /// A button above the wall. The handler gets the clips that are shown, or [`OnWall`] with the
+    /// user's filter beside them.
+    pub fn wall_tool<A: Picked, M>(
+        &mut self,
+        title: &str,
+        action: impl Action<T, A, M>,
+    ) -> More<'_> {
         self.with_clips(Place::WallTool, title, action)
     }
 
@@ -326,12 +346,13 @@ impl<T: 'static> Setup<T> {
         title: &str,
         make: impl Fn(&T, &[Clip]) -> Vec<Entry> + 'static,
     ) -> More<'_> {
-        let more = self.show(named(&make), Place::ClipMenu, title, move |this, subject, handlers| {
-            match subject {
-                Subject::Clips(clips) => Content::Menu(entries(make(this, clips), handlers)),
-                _ => Content::Nothing,
-            }
-        });
+        let more =
+            self.show(named(&make), Place::ClipMenu, title, move |this, subject, handlers| {
+                match subject {
+                    Subject::Clips(clips) => Content::Menu(entries(make(this, clips), handlers)),
+                    _ => Content::Nothing,
+                }
+            });
         more.0.asks = true;
         more
     }
@@ -357,12 +378,15 @@ impl<T: 'static> Setup<T> {
         action: impl Action<T, A, M>,
     ) -> More<'_> {
         let more = self.do_it(named(&action), place, title, move |this, subject| {
-            let clips = match subject {
-                Subject::Clips(clips) | Subject::Library { clips, .. } => clips,
-                Subject::Clip(clip) => vec![*clip],
-                _ => Vec::new(),
+            let (clips, filter) = match subject {
+                Subject::Clips(clips) | Subject::Library { clips, .. } => {
+                    (clips, WallFilter::default())
+                }
+                Subject::Wall { clips, filter } => (clips, filter),
+                Subject::Clip(clip) => (vec![*clip], WallFilter::default()),
+                _ => Default::default(),
             };
-            action.start(this, A::picked(clips)?)
+            action.start(this, A::picked(clips, filter)?)
         });
         more.0.one_clip = A::IS_ONE;
         more
@@ -637,10 +661,7 @@ pub struct Frame {
 }
 
 /// The clips of each key, in the order of its first clip.
-fn grouped(
-    clips: &[Clip],
-    key: impl Fn(&Clip) -> Option<String>,
-) -> Vec<(String, Vec<&Clip>)> {
+fn grouped(clips: &[Clip], key: impl Fn(&Clip) -> Option<String>) -> Vec<(String, Vec<&Clip>)> {
     let mut groups: Vec<(String, Vec<&Clip>)> = Vec::new();
     let mut places: BTreeMap<String, usize> = BTreeMap::new();
     for clip in clips {
@@ -666,7 +687,7 @@ fn grouped(
 /// ```
 #[derive(Default)]
 pub struct Heading {
-    heading: backspin_contract::place::Heading,
+    drawn: backspin_contract::place::Heading,
     alone: Option<View>,
     menu: Vec<Entry>,
     in_one_line: bool,
@@ -675,35 +696,35 @@ pub struct Heading {
 impl Heading {
     pub fn new(title: impl Into<String>) -> Self {
         let mut own = Self::default();
-        own.heading.title = title.into();
+        own.drawn.title = title.into();
         own
     }
 
     /// Before the title.
     #[must_use]
     pub fn picture(mut self, picture: Picture) -> Self {
-        self.heading.picture = Some(picture);
+        self.drawn.picture = Some(picture);
         self
     }
 
     /// Quieter words behind the title.
     #[must_use]
     pub fn line(mut self, line: impl Into<String>) -> Self {
-        self.heading.line = line.into();
+        self.drawn.line = line.into();
         self
     }
 
     /// A short word with a tone.
     #[must_use]
     pub fn chip(mut self, text: impl Into<String>, tone: Tone) -> Self {
-        self.heading.chips.push(Badge { text: text.into(), tone, ..Badge::default() });
+        self.drawn.chips.push(Badge { text: text.into(), tone, ..Badge::default() });
         self
     }
 
     /// A small picture at the end, with its name.
     #[must_use]
     pub fn small_picture(mut self, picture: Picture, name: impl Into<String>) -> Self {
-        self.heading.pictures.push((picture, name.into()));
+        self.drawn.pictures.push((picture, name.into()));
         self
     }
 
@@ -734,7 +755,7 @@ impl Heading {
         clips: Vec<ClipId>,
         handlers: &mut Vec<Handler>,
     ) -> backspin_contract::place::Group {
-        let mut heading = self.heading;
+        let mut heading = self.drawn;
         heading.alone = self.alone.map(|view| Box::new(view.into_node(handlers)));
         let menu = entries(self.menu, handlers);
         backspin_contract::place::Group { key, clips, heading, in_one_line: self.in_one_line, menu }
@@ -874,6 +895,9 @@ mod tests {
         for (name, id) in cases {
             assert_eq!(joined(&Place::ClipMenu, &handler_name(name)), id, "{name}");
         }
-        assert_eq!(joined(&Place::Region("league/match".into()), "view"), "region-league-match-view");
+        assert_eq!(
+            joined(&Place::Region("league/match".into()), "view"),
+            "region-league-match-view"
+        );
     }
 }

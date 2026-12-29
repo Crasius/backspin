@@ -16,7 +16,7 @@ fn region_pass_holds_every_shipped_profile_at_1080p_1440p_and_2160p() {
     let frames =
         [FrameSize::new(1920, 1080), FrameSize::new(2560, 1440), FrameSize::new(3840, 2160)];
     let mut checked_any = false;
-    for game in bsp_games::GAMES {
+    for game in bsp_games::games() {
         for language in game.hud.iter().flat_map(|hud| hud.languages) {
             let profile = Profile::for_game(game, Some(language.code)).unwrap();
             for frame in frames {

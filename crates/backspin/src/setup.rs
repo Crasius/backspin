@@ -485,6 +485,7 @@ impl<T: 'static> Setup<T> {
     // Behind the scenes.
 
     /// Listens to an event; its type says to which: `fn saved(&self, ClipSaved(clip): ClipSaved)`.
+    /// A handler that needs nothing of it still names it: `fn closed(&self, _: GameEnded)`.
     pub fn on<E: Event, M>(&mut self, action: impl Action<T, E, M>) {
         if !self.says.listens.iter().any(|own| own == E::TOPIC) {
             self.says.listens.push(E::TOPIC.to_owned());

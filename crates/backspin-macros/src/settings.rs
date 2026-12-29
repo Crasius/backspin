@@ -156,6 +156,12 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
             }
         }
 
+        impl ::core::default::Default for #ident {
+            fn default() -> Self {
+                <Self as ::backspin::settings::Settings>::unchanged()
+            }
+        }
+
         // A value the user never changed is not in the file, so each has the shipped one to fall
         // back on.
         const _: () = {

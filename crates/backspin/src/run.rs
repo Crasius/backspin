@@ -524,10 +524,14 @@ impl<R> Future for Ask<R> {
 impl<R> Drop for Ask<R> {
     fn drop(&mut self) {
         let is_open = self.waiting.borrow().result.is_none();
-        with(|own| own.waiting.borrow_mut().remove(&self.ticket));
-        if is_open {
-            say(FromAddon::Cancel(self.ticket));
-        }
+        // The add-on may still hold it when its thread ends. The runtime is gone then, and the
+        // host ends everything of the add-on by itself.
+        let _ended = RUNTIME.try_with(|own| {
+            own.waiting.borrow_mut().remove(&self.ticket);
+            if is_open {
+                own.out.borrow_mut().push(FromAddon::Cancel(self.ticket));
+            }
+        });
     }
 }
 

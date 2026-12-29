@@ -5,7 +5,9 @@ use backspin::prelude::*;
 use backspin::test::{TestApp, clip};
 
 #[derive(Default)]
-struct Works;
+struct Works {
+    job: State<Option<jobs::Job>>,
+}
 
 struct Copying {
     clip: Clip,
@@ -16,10 +18,15 @@ impl Addon for Works {
     fn setup(app: &mut Setup<Self>) {
         app.clip_menu("Copy", Self::copy);
         app.clip_menu("Louder", Self::louder);
+        app.command("Begin", Self::begin);
     }
 }
 
 impl Works {
+    fn begin(&self) {
+        self.job.set(Some(jobs::start("Going on")));
+    }
+
     fn copy(&self, clip: Clip) {
         sheet::open("Copying", Copying { clip, part: State::default() });
     }
@@ -91,4 +98,15 @@ fn a_silent_track_is_told_from_one_that_starts_late() {
     assert_eq!(app.failed(), ["Nothing is heard"]);
     app.pick("Louder", [late]);
     assert_eq!(app.failed().len(), 1);
+}
+
+/// Dropping the job said so to a runtime that was already gone, which aborted the process.
+#[test]
+fn an_add_on_can_end_while_it_holds_something() {
+    let run = || {
+        let mut app = TestApp::<Works>::new();
+        app.pick("Begin", []);
+        assert!(app.holds(|op| matches!(op, Op::Job { .. })));
+    };
+    assert!(std::thread::spawn(run).join().is_ok());
 }

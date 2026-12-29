@@ -209,6 +209,12 @@ impl<T: Addon> TestApp<T> {
         clips.iter().find(|clip| clip.id == id).cloned().unwrap_or_default()
     }
 
+    /// The user, or another add-on, changes a clip.
+    pub fn changes(&mut self, id: ClipId, change: impl Fn(&mut Clip)) {
+        self.library.change(&[id], change);
+        self.tell(ToAddon::Changed(Changed::Clips(vec![id])));
+    }
+
     /// The clip of this title, to find one the add-on made.
     ///
     /// # Panics

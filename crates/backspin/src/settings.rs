@@ -3,7 +3,7 @@
 //!
 //! ```ignore
 //! /// What the user reads is the field's own comment: the first line is its name, the rest says more.
-//! #[derive(Settings, Default)]
+//! #[derive(Settings)]
 //! struct Prefs {
 //!     /// Make a video after each evening
 //!     #[setting(default = true)]
@@ -18,6 +18,9 @@
 //!
 //! let prefs = settings::<Prefs>();
 //! ```
+//!
+//! `Prefs::default()` has the shipped values, so a test says only what it changes:
+//! `app.settings(&Prefs { longest: 30, ..Prefs::default() })`.
 
 use backspin_contract::op::{Answer, Op, Question};
 use backspin_contract::package::Setting;
@@ -34,7 +37,7 @@ pub use backspin_macros::{Choices, Settings};
 pub trait Settings: Serialize + DeserializeOwned + 'static {
     #[doc(hidden)]
     fn fields() -> Vec<Setting>;
-    /// The values while the user changed none.
+    /// The values while the user changed none; `Default` gives the same.
     #[doc(hidden)]
     fn unchanged() -> Self;
 }

@@ -85,7 +85,7 @@ fn a_question_nobody_answers_is_answered_at_once() {
     let fault = |ask: u64| {
         recorder.until(|notice| match notice {
             FromHost::Step { ops, answer: Some(own), .. } if own.ask == ask => {
-                assert!(ops.is_empty());
+                assert_eq!(ops, []);
                 Some(own.result.unwrap_err().kind)
             }
             _ => None,

@@ -436,7 +436,10 @@ impl Runner {
                     self.kept(ticket, &name, |keep| keep.save(&name, &value));
                 }
                 FromAddon::Do { ticket, op: Op::KeepPicture { name, data } } => {
-                    self.kept(ticket, &name, |keep| keep.keep_picture(&name, &data));
+                    if self.kept(ticket, &name, |keep| keep.keep_picture(&name, &data)) {
+                        let addon = self.run.package.id.clone();
+                        self.run.send(Event::PictureKept { addon, name });
+                    }
                 }
                 FromAddon::Log { level, text } => {
                     self.log(level, &text);
@@ -462,13 +465,23 @@ impl Runner {
         self.run.life.while_living(|| self.run.shared.windows.show(view, told, content));
     }
 
-    fn kept(&self, ticket: Ticket, name: &str, write: impl FnOnce(&Keep) -> std::io::Result<()>) {
-        let Some(written) = self.run.life.while_living(|| write(&self.run.keep)) else { return };
+    /// Writes something the add-on keeps, and answers the operation; whether it is written.
+    fn kept(
+        &self,
+        ticket: Ticket,
+        name: &str,
+        write: impl FnOnce(&Keep) -> std::io::Result<()>,
+    ) -> bool {
+        let Some(written) = self.run.life.while_living(|| write(&self.run.keep)) else {
+            return false;
+        };
+        let is_written = written.is_ok();
         let result = written.map(|()| Blob::default()).map_err(|error| {
             tracing::warn!("{}: `{name}` was not kept: {error}", self.run.package.id);
             fault(FaultKind::Failed, format!("`{name}` was not kept: {error}"))
         });
         self.run.mail.send(Letter::Message(ToAddon::Done { ticket, result }));
+        is_written
     }
 
     fn log(&self, level: Level, text: &str) {

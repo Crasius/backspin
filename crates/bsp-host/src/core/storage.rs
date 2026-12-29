@@ -198,7 +198,9 @@ impl Core {
             }
         }
         if !taken.is_empty() && self.save_choices() {
-            taken.iter().for_each(|known| known.clear(&before));
+            for known in &taken {
+                known.clear(&before);
+            }
         }
     }
 

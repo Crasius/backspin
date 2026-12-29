@@ -167,7 +167,9 @@ impl App {
         loop {
             let notice = self.notices.recv().expect("the host is there");
             let failed = match &notice {
-                FromHost::Failed { addon, what, text } => Some(format!("{addon}, {what}: {text}")),
+                FromHost::Failed { addon, what, text, detail } => {
+                    Some(format!("{addon}, {what}: {text} ({detail})"))
+                }
                 _ => None,
             };
             if let Some(found) = pick(notice) {

@@ -126,6 +126,11 @@ impl Work {
         self.send(Event::Progress { key: self.key.clone(), data: Blob(encode(data)) });
     }
 
+    /// The add-on's own picture `name` was written.
+    pub(crate) fn picture_kept(&self, name: String) {
+        self.send(Event::PictureKept { addon: self.key.addon.clone(), name });
+    }
+
     /// Asks the user whether these clips may go there, and waits for the answer; no is a fault.
     pub(crate) fn ask_to_send(
         &self,

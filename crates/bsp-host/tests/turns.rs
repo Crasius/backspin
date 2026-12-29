@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use backspin_contract::clip::{ClipId, Time};
 use backspin_contract::link::{About, Condition, FromHost, GAME_INTERFACE, ToHost, Who};
 use backspin_contract::message::{FromAddon, GameRun, Level, RunId, Ticket, ViewId, topic};
-use backspin_contract::op::{ClipOp, Fault, MediaOp, Op, RecorderOp, Target};
+use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
 use backspin_contract::view::{Kind, Node, TextStyle, Value};
@@ -300,6 +300,74 @@ fn a_view_of_a_long_list_gets_the_clip_that_changed_alone() {
     place.clip(3, &own(3).replace("Ace on Mirage", "Clutch"), 1);
     app.send(ToHost::ClipsChanged(vec![ClipId(3)]));
     assert_eq!(words(), ["changed"]);
+}
+
+#[test]
+fn who_asks_an_add_on_the_user_removes_hears_that_the_answer_is_lost_and_its_folder_goes() {
+    let place = Place::new("removed");
+    // It is asked and never answers.
+    let module = Module::new(reader()).on("Show", "", vec![shown()]).made();
+    let folder = place.paths.user_packages_dir().join("theirs");
+    write_package(&folder, "theirs", &module, reader());
+    let host = place.host(Limits::default(), Seams::default());
+    let (app, recorder) = (place.app(Who::App), place.app(Who::Recorder));
+    app.switch("theirs", true);
+    recorder.send(ToHost::Heard { ask: 1, game: "game".to_owned(), data: Blob::default() });
+    // Nothing else starts it, so the question is with it.
+    app.state("theirs", |own| own.condition == Condition::Working);
+
+    app.send(ToHost::Remove { addon: "theirs".to_owned() });
+
+    let answer = recorder.until(|notice| match notice {
+        FromHost::Step { answer, .. } => answer,
+        _ => None,
+    });
+    assert_eq!(answer.result.unwrap_err().kind, FaultKind::Lost);
+    drop(host);
+    assert!(!folder.exists());
+}
+
+#[test]
+fn every_window_hears_of_a_picture_an_add_on_kept_anew() {
+    let place = Place::new("picture");
+    let op = Op::KeepPicture { name: "cover".to_owned(), data: Blob(vec![1, 2, 3]) };
+    let module = Module::new(setup()).on("Show", "", vec![shown(), does(1, op)]);
+    place.package("own", &module.made(), Some(setup()));
+    let _host = place.host(Limits::default(), Seams::default());
+    let (app, other) = (place.app(Who::App), place.app(Who::App));
+    other.state("own", |_| true);
+    app.switch("own", true);
+
+    app.show(1, "own", "page", About::None);
+
+    let kept = other.until(|notice| match notice {
+        FromHost::PictureKept { addon, name } => Some((addon, name)),
+        _ => None,
+    });
+    assert_eq!(kept, ("own".to_owned(), "cover".to_owned()));
+    let file = place.paths.kept_picture_file("own", "cover");
+    assert_eq!(std::fs::read(file).unwrap(), [1, 2, 3]);
+}
+
+#[test]
+fn the_cause_of_a_failure_reaches_whoever_listens() {
+    let place = Place::new("cause");
+    let [what, text, detail] = ["save", "It was not saved", "the disk is full"].map(str::to_owned);
+    let failed = FromAddon::Failed { what, text, detail };
+    let module = Module::new(setup()).on("Show", "", vec![shown(), failed]);
+    place.package("own", &module.made(), Some(setup()));
+    let _host = place.host(Limits::default(), Seams::default());
+    let (app, tool) = (place.app(Who::App), place.app(Who::Tool));
+    tool.state("own", |_| true);
+    app.switch("own", true);
+
+    app.show(1, "own", "page", About::None);
+
+    let cause = tool.until(|notice| match notice {
+        FromHost::Failed { detail, .. } => Some(detail),
+        _ => None,
+    });
+    assert_eq!(cause, "the disk is full");
 }
 
 /// Says which clip a copy is made of when it begins, and goes on until it is told to end or

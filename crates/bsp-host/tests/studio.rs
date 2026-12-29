@@ -2,6 +2,8 @@
 //! each test runs a module of a few lines that asks for one thing when its page is shown, and
 //! writes a line to its log once that is done.
 
+#![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+
 mod support;
 
 use std::path::PathBuf;
@@ -54,6 +56,12 @@ fn a_picture_an_add_on_draws_is_kept_for_it() {
     let view = Box::new(Node::from(words));
     let op = MediaOp::Draw { name: "cover".to_owned(), view, size: [640, 360] };
     let (_host, app) = started(&place, op);
+    app.until(|notice| match notice {
+        FromHost::PictureKept { addon, name } => {
+            (addon == "maker" && name == "cover").then_some(())
+        }
+        _ => None,
+    });
     app.until(is_done);
     let file = place.paths.kept_picture_file("maker", "cover");
     let picture = picture::decode(&std::fs::read(file).unwrap(), 640).unwrap();

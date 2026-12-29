@@ -1,7 +1,7 @@
 //! What a bad add-on can do to the host and to the others: nothing. Each test runs a module of a
 //! few lines that shows a view and, at a click, does the one thing it is there for.
 
-#![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+#![expect(clippy::unwrap_used, clippy::panic, reason = "a test fails by panicking")]
 
 mod support;
 

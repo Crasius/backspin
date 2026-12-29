@@ -110,6 +110,11 @@ pub(crate) enum Event {
         key: Key,
         data: Blob,
     },
+    /// An add-on's own picture is another one now, or gone.
+    PictureKept {
+        addon: String,
+        name: String,
+    },
     /// Work needs the user's word.
     AskToSend {
         key: Key,
@@ -297,6 +302,10 @@ pub(crate) struct Core {
     ending: Vec<GameRun>,
     /// The click behind what an add-on says, while it is read ([`Core::said`]).
     behind: Option<Click>,
+    /// Starts that were closed and whose threads have not ended yet.
+    leaving: HashSet<(String, u64)>,
+    /// The folders of removed add-ons, until nothing of them runs ([`Core::clear_away`]).
+    removed: HashMap<String, PathBuf>,
     /// The last number given: a start, a view, a question, a job, a call.
     number: u64,
     is_told_addons: bool,
@@ -307,6 +316,12 @@ pub(crate) struct Core {
 #[expect(clippy::disallowed_methods, reason = "the core waits for its own times on the real clock")]
 pub(crate) fn clock() -> Instant {
     Instant::now()
+}
+
+fn clear_folder(id: &str, folder: &Path) {
+    if let Err(error) = std::fs::remove_dir_all(folder) {
+        tracing::error!("{id} was not removed whole: {error}");
+    }
 }
 
 impl Core {
@@ -331,6 +346,8 @@ impl Core {
             games: Vec::new(),
             ending: Vec::new(),
             behind: None,
+            leaving: HashSet::new(),
+            removed: HashMap::new(),
             number: 0,
             is_told_addons: true,
             is_told_jobs: true,
@@ -357,6 +374,10 @@ impl Core {
             self.close(&id);
         }
         self.end_storages(events);
+        // Whatever still runs ends with this program.
+        for (id, folder) in std::mem::take(&mut self.removed) {
+            clear_folder(&id, &folder);
+        }
     }
 
     /// The next event; `None` when a time came first, whose work is done then.
@@ -398,12 +419,22 @@ impl Core {
                     self.close(&addon);
                 }
             }
-            Event::Ended { addon, run, why } => self.ended(&addon, run, why),
+            Event::Ended { addon, run, why } => {
+                let start = (addon, run);
+                if self.leaving.remove(&start) {
+                    self.clear_away(&start.0);
+                } else {
+                    self.ended(&start.0, run, why, true);
+                }
+            }
             Event::Finished { key, result } => self.finish(&key, result),
             Event::Progress { key, data } => {
                 if self.open.contains_key(&key) {
                     self.mail(&key, ToAddon::Progress { ticket: key.ticket, data });
                 }
+            }
+            Event::PictureKept { addon, name } => {
+                self.everyone(&FromHost::PictureKept { addon, name });
             }
             Event::AskToSend { key, clips, bytes, to, answer } => {
                 if self.open.contains_key(&key) {
@@ -463,6 +494,8 @@ impl Core {
     fn put(&mut self, found: Found, choice: Choice) {
         let id = found.package.id.clone();
         self.close(&id);
+        // It was installed again.
+        self.removed.remove(&id);
         self.parts.shared.pictures.package(&id, &found.folder);
         let keep = Keep::open(&self.parts.paths, &found.package, (self.parts.secrets)(&id));
         let condition = match &found.problem {
@@ -597,6 +630,7 @@ impl Core {
         // From here on nothing it still does counts, and only then may another start begin.
         up.life.end();
         up.mail.close();
+        self.leaving.insert((id.to_owned(), up.run));
         own.usage.memory.store(0, Ordering::Relaxed);
         if !matches!(own.condition, Condition::Cannot(_)) {
             own.condition = Condition::Resting;
@@ -619,19 +653,24 @@ impl Core {
         let calls: Vec<(u64, Call)> =
             self.calls.extract_if(|_, call| call.provider == id).collect();
         for (_, call) in calls {
+            // It may have done it already.
             let text = "The add-on that does this stopped";
-            self.returned(call.caller, Err(fault(FaultKind::Failed, text)));
+            self.returned(call.caller, Err(fault(FaultKind::Lost, text)));
         }
         self.parts.media.forget(id);
         self.to_recorder(&FromHost::Silent(id.to_owned()));
     }
 
-    fn ended(&mut self, id: &str, run: u64, why: Option<String>) {
+    /// A start is over by its own fault. `is_thread_over`: that is its thread's last word; else
+    /// the core ends it, and that word is still to come.
+    fn ended(&mut self, id: &str, run: u64, why: Option<String>, is_thread_over: bool) {
         if self.current(id, run).is_none() {
-            // It was closed; that is its thread's last word.
             return;
         }
         self.close(id);
+        if is_thread_over {
+            self.leaving.remove(&(id.to_owned(), run));
+        }
         let why = why.unwrap_or_else(|| "it ended".to_owned());
         tracing::error!("{id} stopped: {why}");
         let Some(own) = self.addons.get_mut(id) else { return };
@@ -997,7 +1036,8 @@ impl Core {
     fn not_kept(&mut self, id: &str, error: &std::io::Error) {
         tracing::error!("The settings of {id} were not saved: {error}");
         let text = "The setting was not saved".to_owned();
-        self.everyone(&FromHost::Failed { addon: id.to_owned(), what: "settings".into(), text });
+        let (addon, what, detail) = (id.to_owned(), "settings".to_owned(), error.to_string());
+        self.everyone(&FromHost::Failed { addon, what, text, detail });
     }
 
     /// The add-on hears what changed about it, and the app how it stands.
@@ -1029,8 +1069,8 @@ impl Core {
                 self.start_needed(&id);
             }
             Err(text) => {
-                let (addon, what) = (String::new(), "install".to_owned());
-                self.send(client, &FromHost::Failed { addon, what, text });
+                let (addon, what, detail) = (String::new(), "install".to_owned(), String::new());
+                self.send(client, &FromHost::Failed { addon, what, text, detail });
             }
         }
     }
@@ -1043,12 +1083,20 @@ impl Core {
             return;
         }
         self.addons.remove(id);
+        self.removed.insert(id.to_owned(), folder);
+        self.clear_away(id);
+        self.is_told_addons = false;
+    }
+
+    /// Deletes what a removed add-on leaves, once no thread of it reads there any more.
+    fn clear_away(&mut self, id: &str) {
+        if self.leaving.iter().any(|(own, _)| own == id) {
+            return;
+        }
+        let Some(folder) = self.removed.remove(id) else { return };
         self.parts.shared.pictures.forget(id);
         self.parts.shared.codes.forget(id);
-        if let Err(error) = std::fs::remove_dir_all(&folder) {
-            tracing::error!("{id} was not removed whole: {error}");
-        }
-        self.is_told_addons = false;
+        clear_folder(id, &folder);
     }
 
     fn reload(&mut self, id: &str) {
@@ -1081,7 +1129,7 @@ impl Core {
                     let key = Key { addon: id.to_owned(), run, ticket };
                     if self.open.contains_key(&key) {
                         let why = format!("it used the ticket {} a second time", ticket.0);
-                        return self.ended(id, run, Some(why));
+                        return self.ended(id, run, Some(why), false);
                     }
                     self.start_op(key, op, &mut recorder);
                 }
@@ -1111,7 +1159,8 @@ impl Core {
                 }
                 FromAddon::Failed { what, text, detail } => {
                     tracing::warn!("{id}: `{what}` failed: {detail}");
-                    self.everyone(&FromHost::Failed { addon: id.to_owned(), what, text });
+                    let addon = id.to_owned();
+                    self.everyone(&FromHost::Failed { addon, what, text, detail });
                 }
                 // For whoever develops it; the log has it already.
                 FromAddon::Log { level, text } => {

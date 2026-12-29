@@ -73,7 +73,15 @@ impl MediaWork for StudioWork {
         work.on_cancel(move || own.cancel());
         let told = |part: f32| work.progress(&part);
         let asked = bsp_studio::Work { addon: work.addon(), cancel: &cancel, told: &told };
-        Ok(match self.studio()?.run(op, asked)? {
+        let drawn = match &op {
+            MediaOp::Draw { name, .. } => Some(name.clone()),
+            _ => None,
+        };
+        let made = self.studio()?.run(op, asked)?;
+        if let Some(name) = drawn {
+            work.picture_kept(name);
+        }
+        Ok(match made {
             Made::Nothing => Blob::default(),
             Made::Clip(clip) => answer(&clip),
             Made::File(file) => answer(&file),

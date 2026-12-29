@@ -214,6 +214,8 @@ pub enum FromHost {
         addon: String,
         what: String,
         text: String,
+        /// The cause, for whoever develops the add-on; empty where `text` says it all.
+        detail: String,
     },
     /// A line an add-on wrote, for `backspin dev`.
     Log {

@@ -183,8 +183,9 @@ fn hear(
         FromHost::Log { addon, level, text } if addon == id => {
             return say(format!("  {}{text}", mark(level)));
         }
-        FromHost::Failed { addon, what, text } if addon == id || addon.is_empty() => {
-            return complain(format!("{what}: {text}"));
+        FromHost::Failed { addon, what, text, detail } if addon == id || addon.is_empty() => {
+            let cause = if detail.is_empty() { detail } else { format!(" ({detail})") };
+            return complain(format!("{what}: {text}{cause}"));
         }
         _ => return,
     };

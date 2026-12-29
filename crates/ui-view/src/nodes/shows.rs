@@ -15,7 +15,7 @@ use ui_widgets::controls::slider;
 use ui_widgets::feedback::skeleton::{self, Loading};
 use ui_widgets::feedback::states;
 
-use crate::nodes::words;
+use crate::nodes::{card, words};
 use crate::painter::Drawer;
 use crate::{drawing, layout, look};
 
@@ -90,8 +90,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
             ui.painter().galley(pos2(second, below), label, d.palette.text_secondary);
         }
         Kind::Progress(part) => {
-            let hint = &node.look.hint;
-            let name = if hint.is_empty() { t!("progress") } else { hint };
+            let name = card::said(node).unwrap_or(t!("progress"));
             let bar = Rect::from_center_size(rect.center(), vec2(rect.width(), BAR));
             ui_widgets::within(ui, bar, |ui| slider::progress_bar(ui, *part, bar.width(), name));
         }

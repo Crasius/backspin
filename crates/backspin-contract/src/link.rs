@@ -123,11 +123,11 @@ pub enum ToHost {
         game: Option<String>,
         values: Blob,
     },
-    /// A secret the user typed; an empty one removes it.
-    SetSecret {
+    /// The secrets the user typed, by their names; an empty one removes it. What belongs together,
+    /// as both halves of a key, comes together: the add-on hears of it once.
+    SetSecrets {
         addon: String,
-        name: String,
-        value: String,
+        values: Vec<(String, String)>,
     },
     CancelJob(u64),
     /// Puts a package (a folder or a file) into the user's add-ons.

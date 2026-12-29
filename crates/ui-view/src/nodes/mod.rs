@@ -2,6 +2,7 @@
 //! parts to place, the lines of trees and settings, and what a user sorts with.
 
 pub(crate) mod board;
+pub(crate) mod card;
 pub(crate) mod found;
 pub(crate) mod items;
 pub(crate) mod sentence;

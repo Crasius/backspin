@@ -41,7 +41,7 @@ pub enum OnCopy {
 
 /// The answer to a message the storage does not serve.
 pub(super) fn not_offered(words: &Words) -> Kept {
-    kept!("asked.not_offered", addon = words.addon)
+    kept!("asked.not_offered", addon = words.addon())
 }
 
 /// The action `action` on `clip`, or why it cannot run.
@@ -66,20 +66,20 @@ pub fn asked(words: &Words, action: &str, clip: Option<&str>) -> Result<Asked, K
         (UPLOAD_NOW | UPLOAD_EDITED | STOP_UPLOAD, None, _) | (_, None, Some(_)) => {
             Err(kept!("asked.needs_clip"))
         }
-        _ => Err(kept!("asked.no_action", addon = words.addon, action = format!("{action:?}"))),
+        _ => Err(kept!("asked.no_action", addon = words.addon(), action = format!("{action:?}"))),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::copies::test_support::WORDS;
+    use crate::copies::test_support::words;
 
     #[test]
     fn the_actions_are_checked_before_they_run() {
         let clip = ClipId::from_u128(0xab);
         let id = clip.to_string();
-        let on = |action, clip| asked(&WORDS, action, clip);
+        let on = |action, clip| asked(&words(), action, clip);
         assert_eq!(on(UPLOAD_NOW, Some(&id)), Ok(Asked::UploadNow(clip)));
         assert_eq!(on(UPLOAD_EDITED, Some(&id)), Ok(Asked::UploadEdited(clip)));
         assert_eq!(on(STOP_UPLOAD, Some(&id)), Ok(Asked::StopUpload(clip)));

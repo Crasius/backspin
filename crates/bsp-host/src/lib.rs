@@ -43,6 +43,7 @@ mod takeover;
 #[cfg(feature = "test-support")]
 pub mod testing;
 mod work;
+mod world;
 
 use std::io;
 use std::path::PathBuf;
@@ -70,6 +71,7 @@ use crate::net::http::Lines;
 use crate::runner::Shared;
 use crate::runner::code::Codes;
 use crate::runner::window::Windows;
+use crate::world::World;
 
 bsp_i18n::catalog!("en", "de", "es");
 
@@ -135,9 +137,17 @@ impl Made {
             launch;
         // Before anything is read; the app says a change (`library`).
         bsp_i18n::set_language(language);
-        let Seams { mut media, storages } = seams;
+        let Seams { mut media, storages, .. } = seams;
+        #[cfg_attr(not(feature = "test-support"), expect(unused_mut, reason = "a test has doors"))]
+        let mut world = World::of(storages.as_ref());
+        #[cfg(feature = "test-support")]
+        {
+            world.doors = seams.in_test.doors;
+        }
         let engine = Engine::new().map_err(|error| io::Error::other(error.to_string()))?;
         let (events, arrived) = channel();
+        let heard = events.clone();
+        world.on_step(move || heard.send(Event::Stepped).is_ok());
         let heard = events.clone();
         let server = HostServer::serve(&pipe, move |client, message| {
             // It fails only when the host ends.
@@ -152,6 +162,7 @@ impl Made {
         let pictures = Pictures::new(paths.clone(), library.clone());
         media.begin(paths.clone(), library.clone(), librarian.clone(), pictures.clone());
         let shared = Arc::new(Shared {
+            paths: paths.clone(),
             codes: Codes::new(engine, paths.compiled_addons_dir(), compiler),
             library,
             windows: Arc::new(Windows::new(server.notices().clone())),
@@ -159,8 +170,11 @@ impl Made {
             threads: NetworkThreads::new(),
             language: RwLock::new(language.tag.to_owned()),
             limits,
-            lines: Lines::default(),
+            lines: Lines::new(world.clone()),
             pictures,
+            world,
+            #[cfg(feature = "test-support")]
+            native: seams.in_test.native,
         });
         let core = Core::new(Parts {
             paths,

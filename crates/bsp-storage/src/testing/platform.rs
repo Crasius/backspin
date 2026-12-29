@@ -13,7 +13,7 @@ use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 
 /// Blocks until `holds`, looking at once and after each change of a file in `folder`, which must
 /// be there.
-pub(crate) fn await_files(folder: &Path, holds: impl Fn() -> bool) {
+pub fn await_files(folder: &Path, holds: impl Fn() -> bool) {
     let name: Vec<u16> = folder.to_string_lossy().encode_utf16().chain([0]).collect();
     let changes = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE;
     // SAFETY: the name is NUL-terminated and outlives the call; the handle is closed below.

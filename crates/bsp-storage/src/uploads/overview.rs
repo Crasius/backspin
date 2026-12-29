@@ -53,7 +53,7 @@ pub struct Overview {
     /// What an upload on its way waits out now.
     pub trouble: Option<String>,
     /// The user's asks to try again the control thread took.
-    pub tries: u64,
+    pub tries: u32,
 }
 
 /// What the uploads do now; each reason in the user's words.
@@ -126,7 +126,7 @@ pub struct Counting {
     stored: Option<(TargetId, HashSet<ClipId>)>,
     run: Stretch,
     details: Bar,
-    tries: u64,
+    tries: u32,
     is_wanted: bool,
 }
 

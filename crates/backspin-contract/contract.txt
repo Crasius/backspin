@@ -335,7 +335,7 @@ ToHost
   | Switch addon: String is_on: bool
   | Allow addon: String permission: crate::package::Permission is_allowed: bool
   | SaveSettings addon: String game?: Option<String> values: Blob
-  | SetSecret addon: String name: String value: String
+  | SetSecrets addon: String values: Vec<(String, String)>
   | CancelJob (u64)
   | Install path: String
   | Remove addon: String
@@ -458,6 +458,7 @@ Question
   | Running
   | Words
   | Storage
+  | Plays clip: ClipId account: String
   | AboutInput (ClipId)
   | Input clip: ClipId from: Span to: Span
   | Described
@@ -472,6 +473,7 @@ Answer
   | Running (Vec<GameRun>)
   | Words (Option<Box<Words>>)
   | Storage (Option<Box<StorageState>>)
+  | Plays (Option<Box<Plays>>)
   | AboutInput (Option<Box<input::About>>)
   | Input (Option<Box<input::Input>>)
   | Described (Box<Described>)
@@ -495,6 +497,8 @@ Op
   | AskSecret name: String
   | ForgetSecret name: String
   | SignIn (SignIn)
+  | LeadOn secret: String page?: Option<String>
+  | OpenAgain secret: String
   | SignOut secret: String
   | KeepPicture name: String data: Blob
   | Clips (ClipOp)
@@ -617,6 +621,7 @@ SignIn
   ends?: String
   client?: String
   scope?: String
+  leads_on?: bool
 
 == package
 Package
@@ -840,14 +845,17 @@ Badge
   progress?: Option<f32>
   step?: Option<[u8;2]>
 
-== storage, generation 1 of its own
+== storage, generation 2 of its own
 Storage
   name: String
   target: Target
   rules?: Rules
   line?: Option<Line>
   closed?: Option<String>
+  waits?: String
+  away?: Option<String>
   space?: Option<Space>
+  cache?: Option<u64>
   keeps?: Vec<String>
 Target
   | S3 (S3)
@@ -868,52 +876,98 @@ Folder
 Signed
   account?: String
 Rules
-  after_days?: u32
+  after?: Age
   auto_clips?: bool
   own_clips?: bool
   recordings?: bool
   frees_space?: bool
+Age
+  count?: u32
+  unit?: AgeUnit
+AgeUnit
+  | Days
+  | Weeks
+  | Months
 Line
-  most?: Option<u32>
-  speed?: Option<u32>
+  most?: Option<u64>
+  speed?: Option<u64>
   metered?: bool
-  hours?: Option<Hours>
+  hours?: Vec<Hours>
 Hours
+  days?: Days
   from?: u16
   to?: u16
+Days
+  (u8)
 Space
   used?: u64
   limit?: u64
+  is_held?: bool
 StorageState
   doing?: Doing
   because?: String
+  trouble?: String
   is_paused?: bool
   check?: Check
+  has_passed?: bool
   going?: Vec<ClipId>
   waiting?: Option<u32>
   stored?: Option<u32>
   run?: Option<Upload>
+  details?: Option<Details>
   failed?: Option<Failed>
-  speed?: Option<u32>
+  tries?: u32
+  speed?: Speed
   missing?: u32
   bringing?: Option<Bringing>
+  brought?: Option<Brought>
+Details
+  done?: u32
+  total?: u32
+  part?: f32
+Speed
+  found?: Option<Found>
+  test?: Option<SpeedTest>
+  failed?: String
+  asks?: u32
+  done?: u32
+Found
+  at?: Time
+  upload?: u64
+SpeedTest
+  | Held (String)
+  | AfterClips (u32)
+  | AfterCleanup
+  | Starting
+  | Uploading left: u32 rate?: Option<u64>
+  | Newer (and whatever is newer)
+Brought
+  clips?: u32
+  because?: String
 Bringing
   done?: u32
   total?: u32
 Failed
   clips?: u32
+  details?: u32
   because?: String
 Doing
   | NotReady
   | Looking
   | UpToDate
+  | Partly
   | Uploading
+  | Details
   | Testing
+  | Starting
+  | Held
   | Waiting
+  | Paused
   | Stopped
   | Newer (and whatever is newer)
 Check
   | None
+  | Due
   | Running
   | Passed can_delete: bool free?: Option<u64>
   | Failed (String)
@@ -925,6 +979,7 @@ Upload
   rate?: Option<u64>
   left?: Option<Span>
 StorageOp
+  | Show
   | Check
   | Pause (bool)
   | TryAgain
@@ -933,12 +988,37 @@ StorageOp
   | BringBack
   | Publish clip: ClipId quality: Quality
   | Discard (Vec<String>)
+  | Recheck
+  | OnlyThere
   | ClipsOf (Vec<String>)
 Quality
   | Original
   | High
   | Balanced
   | Small
+Making
+  does: MakingStep
+  at: u8
+  of: u8
+  part: f32
+MakingStep
+  | Downloading
+  | Preparing
+  | Encoding
+  | Uploading
+  | Held
+  | Linking
+  | Newer (and whatever is newer)
+Plays
+  is_reached?: bool
+  comes_to?: ComesTo
+  layers?: String
+  in_english?: Clip
+ComesTo
+  original?: String
+  high?: String
+  balanced?: String
+  small?: String
 Published
   video?: String
   picture?: Option<String>
@@ -954,6 +1034,7 @@ Begin
   name?: String
   bytes?: u64
   part_bytes?: u64
+  is_test?: bool
 Begun
   upload?: String
   parts?: u32
@@ -1011,6 +1092,7 @@ TextStyle
   | Small
   | Label
   | Heading
+  | Lead
   | Title
   | Display
 Align
@@ -1042,6 +1124,9 @@ Look
   is_selected?: bool
   is_renaming?: bool
   disabled_because?: Option<String>
+  signs?: Option<[String;2]>
+  room_for?: Vec<String>
+  keeps?: Vec<String>
   hint?: String
   name?: String
   key?: String
@@ -1067,7 +1152,7 @@ Look
   comes_into_view?: bool
 Node
   kind?: Kind
-  look?: Look
+  look?: Box<Look>
   children?: Vec<Node>
   tools?: Vec<Node>
   key?: String
@@ -1126,6 +1211,7 @@ On
   | Pick
   | Create
   | Open
+  | Arrive
   | Remove
   | Set
   | Leave
@@ -1252,6 +1338,9 @@ Choice
   icon?: Option<Icon>
   hint?: String
   mark?: Option<Tone>
+Figure
+  value?: Option<String>
+  label?: String
 Kind
   | Nothing
   | Row
@@ -1261,12 +1350,17 @@ Kind
   | Table
   | Stack
   | Split share: f32 is_down?: bool least?: [f32;2]
+  | Columns least: f32
   | Scroll
   | Card
   | Section title: String
   | Setting label: String
   | Spacer
   | Divider
+  | Message text: String
+  | Figures (Vec<Figure>)
+  | Meter text: String detail?: String part: f32
+  | Level (f32)
   | Text text: String style?: TextStyle runs?: Vec<Run>
   | ShownCount
   | Icon (Icon)
@@ -1274,6 +1368,7 @@ Kind
   | Chip text: String icon?: Option<Icon>
   | Stat value: String label: String
   | Progress (Option<f32>)
+  | Flash text: String times: u32
   | Skeleton
   | Empty icon: Icon title: String text: String
   | Qr (String)
@@ -1283,10 +1378,13 @@ Kind
   | Toggle label?: String is_on: bool
   | Check label: String is_on: bool
   | Field text: String placeholder?: String is_secret?: bool lines?: u16 suggestions?: Vec<String> takes_focus?: bool icon?: Option<Icon>
+  | Secret name: String placeholder?: String is_shown?: bool
   | Opener label: String key?: String
   | Tokens tokens: Vec<String> placeholder: String takes_focus?: bool
   | Finder text: String placeholder: String
   | Number value: f64 min: f64 max: f64 step: f64 unit?: String
+  | Rate value: f64 min: f64 max: f64
+  | Hour (u16)
   | Slider value: f64 min: f64 max: f64 step: f64 unit?: String
   | Select choices: Vec<Choice> chosen?: Option<u32>
   | Segments choices: Vec<Choice> chosen?: Option<u32>
@@ -1374,7 +1472,7 @@ LiveValue
   | Pointer over: String stops?: Vec<f32>
 Amount
   at?: f32
-  follows?: Option<Follows>
+  follows?: Option<Box<Follows>>
 Follows
   key?: String
   is_down?: bool

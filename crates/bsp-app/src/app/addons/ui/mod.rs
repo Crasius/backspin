@@ -36,6 +36,7 @@ use bsp_ipc::storage::message::slot::{Phase, Tone};
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
+use bsp_store::packages::Missing;
 use ui_library::{Live, Offer, Upload};
 use ui_theme::theme::icons;
 
@@ -57,6 +58,8 @@ pub struct Kept {
     /// The picked place whose page opens once the host knows it, while the page the user picked it
     /// on stands (`places`).
     pub opens: Option<(AddonId, Page)>,
+    /// The add-ons that were on and not installed as the app started (`places`).
+    pub missing: Vec<Missing>,
 }
 
 /// What a lost stream says when its add-on gave no reason (it stopped or did not answer).

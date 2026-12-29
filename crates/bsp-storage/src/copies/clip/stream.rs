@@ -32,7 +32,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use bsp_cloud::source::{RemoteSource, Stream, StreamEnv, StreamSetup, StreamedClip, fetch_layout};
 use bsp_cloud::target::TargetError;
 use bsp_cloud::verify::bare_etag;
-use bsp_i18n::{Kept, Text, kept};
+use bsp_i18n::{Kept, kept};
 use bsp_ipc::held::HeldMap;
 use bsp_ipc::storage::message::Track;
 use bsp_media::ByteSource as _;
@@ -41,7 +41,7 @@ use bsp_model::time::TimeSpan;
 use bsp_model::units::{Bitrate, ByteSize};
 
 use super::Site;
-use crate::copies::Place;
+use crate::copies::Words;
 use crate::stream::{self, BlockSource, Placement, Served, TrackSource, Want};
 
 /// An open stream (module doc).
@@ -66,14 +66,15 @@ impl Opened {
 pub(in crate::copies) type Refusal = (Kept, bool);
 
 /// Tells the app why a stream ended, in the user's words (module doc, A stream that ends).
-pub(in crate::copies) type Lost = Arc<dyn Fn(Text) + Send + Sync>;
+pub(in crate::copies) type Lost = Arc<dyn Fn(Kept) + Send + Sync>;
 
 /// The remote source behind the pipes' source trait (module doc, Wanted first), with its
 /// stream's handle for the map of what the cache holds.
 struct Remote {
     source: RemoteSource,
     stream: Stream,
-    place: Arc<dyn Place>,
+    /// Says why it ended.
+    words: Words,
     lost: Lost,
     /// The app was told why the stream ended.
     told: AtomicBool,
@@ -82,7 +83,7 @@ struct Remote {
 impl Remote {
     /// A read failed: an ended stream says why, once (module doc, A stream that ends).
     fn tell_if_ended(&self) {
-        let Some(sentence) = self.place.ended(self.stream.state()) else { return };
+        let Some(sentence) = self.words.ended(self.stream.state()) else { return };
         if !self.told.swap(true, Ordering::AcqRel) {
             (self.lost)(sentence);
         }
@@ -125,16 +126,14 @@ pub(in crate::copies) fn open(
     setup: StreamSetup,
     lost: Lost,
 ) -> Result<Opened, Refusal> {
-    let (place, words) = (Arc::clone(&site.place), site.place.words());
+    let (place, words) = (site.place.as_ref(), site.place.words());
     let entry = site.entry(clip).map_err(|why| (why, false))?;
-    let no_copy = || (kept!("stream.no_copy", at = words.at), false);
+    let no_copy = || (words.no_copy_to_play(), false);
     let copy = place.copy_of(&entry).filter(|copy| copy.verified).ok_or_else(no_copy)?;
     let line = place.reach(&copy).map_err(|why| (why, false))?;
     let env = env(site, setup);
     let layout = if entry.sidecar.kind == ClipKind::Recording {
-        let silent = |error: TargetError| {
-            (kept!("stream.no_answer", place = words.place_first, error = error.what), true)
-        };
+        let silent = |error: TargetError| (words.no_answer(error.what), true);
         let fetched = fetch_layout(line.as_ref(), &copy).map_err(silent)?;
         fetched.and_then(|layout| layout.encode().ok()).map(Arc::<[u8]>::from)
     } else {
@@ -149,7 +148,7 @@ pub(in crate::copies) fn open(
     let disk = |error: io::Error| (kept!("stream.not_opened", error = error.to_string()), true);
     let (source, stream) = RemoteSource::open(line, site.cache(), &streamed, env).map_err(disk)?;
     let told = AtomicBool::new(false);
-    let remote = Remote { source, stream: stream.clone(), place, lost, told };
+    let remote = Remote { source, stream: stream.clone(), words: words.clone(), lost, told };
     let track = TrackSource { source: Arc::new(remote), identity: bare_etag(&copy.etag), layout };
     let facts = Arc::clone(&site.facts);
     let place: Placement = Arc::new(move || facts.threads.place_current());
@@ -189,6 +188,79 @@ pub(in crate::copies) fn bitrate_of(size: ByteSize, duration: TimeSpan) -> Bitra
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regression: the storage answered every read of a cloud clip with HTTP 403 (40 times "Refused
+    /// … (HTTP 403, `AccessDenied`)" in six opens), and the app was never told why: the picture
+    /// said the connection was lost. The read that finds the stream ended tells the app the state's
+    /// sentence, once.
+    #[test]
+    fn a_stream_the_storage_refuses_tells_the_app_why_once() {
+        use std::sync::Mutex;
+
+        use bsp_cloud::source::{Cache, StreamEnv};
+        use bsp_cloud::target::fake::{Call, FakeTarget};
+        use bsp_cloud::target::{Problem, Target, TargetError};
+        use bsp_cloud::wait::Timing;
+        use bsp_cloud::{CloudCopy, TargetId};
+        use bsp_model::ids::ClipId;
+        use bsp_model::time::{ManualClock, Timestamp, WallTime};
+
+        use crate::copies::Kind;
+
+        let dir = std::env::temp_dir().join(format!("bsp-s3-refused-{}", std::process::id()));
+        let _absent = std::fs::remove_dir_all(&dir);
+        let bytes = vec![7_u8; 4096];
+        let target = FakeTarget::new();
+        target.put_object("clip.mp4", &bytes);
+        let refused = TargetError::new(Problem::KeysRefused, "HTTP 403, AccessDenied");
+        target.fail_next(Call::Read, 64, &refused);
+        let copy = CloudCopy {
+            beside: std::collections::BTreeMap::new(),
+            sent: std::collections::BTreeMap::new(),
+            target: TargetId::new("main").unwrap(),
+            object: "clip.mp4".to_owned(),
+            size: ByteSize::from_bytes(4096),
+            file_modified: WallTime::from_unix_millis(1),
+            etag: format!("\"{}\"", bsp_cloud::verify::Md5::of(&bytes)),
+            crc64nvme: None,
+            uploaded: WallTime::from_unix_millis(1),
+            verified: true,
+        };
+        let wall = WallTime::from_unix_millis(1);
+        let clock: Arc<dyn bsp_model::time::Clock> =
+            Arc::new(ManualClock::new(Timestamp::from_hns(1), wall));
+        let cache = Cache::open(dir.join("cache"), ByteSize::from_mib(8), Arc::clone(&clock));
+        let env = StreamEnv {
+            clock,
+            timing: Timing::real(),
+            placement: Arc::new(|| {}),
+            game: Arc::new(|| false),
+            setup: StreamSetup { block: 1024, lanes: 2, ..StreamSetup::default() },
+        };
+        let path = dir.join("clip.mp4");
+        let clip = StreamedClip {
+            clip: ClipId::from_u128(1),
+            copy: &copy,
+            path: &path,
+            bitrate: Bitrate::from_mbps(8),
+        };
+        let line: Arc<dyn Target> = Arc::new(target);
+        let (source, stream) = RemoteSource::open(line, &cache, &clip, env).unwrap();
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let hears = Arc::clone(&told);
+        let lost: Lost = Arc::new(move |why| hears.lock().unwrap().push(why.source()));
+        let words = Words::new(Kind::Bucket, "Test");
+        let told_now = AtomicBool::new(false);
+        let remote = Remote { source, stream: stream.clone(), words, lost, told: told_now };
+        assert!(remote.read(0, &mut [0; 16], Want::Now).is_err());
+        assert!(remote.read(2048, &mut [0; 16], Want::Ahead).is_err());
+        let sentence =
+            "The cloud storage refused the access. Test the connection in the Cloud settings.";
+        assert_eq!(*told.lock().unwrap(), [sentence], "the state's sentence, once");
+        stream.close();
+        drop(remote);
+        let _cleaned = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_clips_bitrate_is_its_size_over_its_length() {

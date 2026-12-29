@@ -9,9 +9,10 @@ use serde::de::{
 
 use super::Fail;
 
-/// How deep lists, maps and variants may lie in each other: 200 views in each other, two for each.
-/// To read them takes 600 KB of stack in a release build, so a thread with 1 MB never runs out.
-const DEEPEST: u32 = 410;
+/// How deep lists, maps and variants may lie in each other: 145 views in each other, two for each,
+/// where [`crate::limits::LEVELS`] are shown. To read them takes 450 KB of stack in a release build,
+/// and 700 KB as things that open over each other, so a thread with 1 MB never runs out.
+const DEEPEST: u32 = 300;
 
 /// The most parts all lists and maps of a message have together (ours): ten thousand clips with
 /// four hundred each.

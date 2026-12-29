@@ -15,9 +15,9 @@ pub(crate) mod field;
 pub(crate) mod menus;
 pub(crate) mod picker;
 pub(crate) mod state;
+pub(crate) mod typed;
 
 use backspin_contract::view::{Choice, Kind, Node, On, Value, Weight};
-use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{Color32, Id, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, vec2};
 use ui_theme::text;
@@ -52,7 +52,11 @@ pub(crate) fn is_control(node: &Node) -> bool {
                 | Kind::Toggle { .. }
                 | Kind::Check { .. }
                 | Kind::Field { .. }
+                | Kind::Secret { .. }
                 | Kind::Number { .. }
+                | Kind::Rate { .. }
+                | Kind::Hour(_)
+                | Kind::Flash { .. }
                 | Kind::Slider { .. }
                 | Kind::Select { .. }
                 | Kind::Segments { .. }
@@ -118,6 +122,12 @@ fn button(node: &Node, is_in_settings: bool) -> Option<Button<'_>> {
     Some(if busy { button.busy(true) } else { button })
 }
 
+/// The width a button of `node` takes: its own, or that of the longest words it has at times.
+fn button_width(ui: &Ui, node: &Node, button: &Button<'_>) -> f32 {
+    let others = node.look.room_for.iter().map(|other| Button::secondary(other).width(ui));
+    others.fold(button.width(ui), f32::max)
+}
+
 /// Whether a button being drawn has a ground of its own under it, and so no line around it.
 const fn stands_on_a_ground(d: &Drawer<'_, '_>) -> bool {
     d.setting.is_some() || d.is_plain
@@ -141,7 +151,7 @@ pub(crate) fn size(ui: &Ui, node: &Node) -> Vec2 {
     let words = |words: &str, role: TypeRole| elide::width(ui, words, role.font());
     // The line takes no room.
     if let Some(button) = button(node, false) {
-        return vec2(button.width(ui), tokens::ROW_CONTROL);
+        return vec2(button_width(ui, node, &button), tokens::ROW_CONTROL);
     }
     if let Some(pill) = pill(node) {
         let width = match pill {
@@ -163,6 +173,12 @@ pub(crate) fn size(ui: &Ui, node: &Node) -> Vec2 {
             vec2(tokens::ICON + tokens::SPACE_S + label, tokens::CONTROL_HEIGHT_SMALL)
         }
         Kind::Field { lines, .. } => field::size(ui, *lines),
+        Kind::Secret { .. } => field::size(ui, 1),
+        Kind::Hour(_) => vec2(tokens::ROW_STEPPER_WIDTH, tokens::ROW_CONTROL),
+        Kind::Rate { .. } => {
+            let unit = tokens::SPACE_M + tokens::PANEL_DROPDOWN_WIDTH;
+            vec2(tokens::ROW_STEPPER_WIDTH + unit, tokens::ROW_CONTROL)
+        }
         Kind::Number { value, unit, .. } => {
             let signs = 2.0 * (tokens::ROW_CONTROL + tokens::SPACE_S);
             let own = words(&value.to_string(), TypeRole::Lead) + signs;
@@ -194,7 +210,9 @@ pub(crate) fn size(ui: &Ui, node: &Node) -> Vec2 {
 /// How narrow a control can be that likes to be `wide`.
 pub(crate) fn least(node: &Node, wide: f32) -> f32 {
     match node.kind {
-        Kind::Field { .. } | Kind::Select { .. } => wide.min(tokens::ROW_STEPPER_WIDTH),
+        Kind::Field { .. } | Kind::Secret { .. } | Kind::Select { .. } => {
+            wide.min(tokens::ROW_STEPPER_WIDTH)
+        }
         Kind::Tabs { .. } => wide.min(tokens::PANEL_DROPDOWN_WIDTH),
         _ => wide,
     }
@@ -237,6 +255,21 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
             Some(response)
         }
         Kind::Field { .. } => Some(field::draw(d, ui, node, id)),
+        Kind::Secret { name, placeholder, is_shown } => {
+            Some(typed::secret(d, ui, node, (name, placeholder, *is_shown)))
+        }
+        Kind::Rate { value, min, max } => {
+            typed::rate(d, ui, node, id, (*value, *min, *max));
+            None
+        }
+        Kind::Hour(minute) => {
+            typed::hour(d, ui, node, id, *minute);
+            None
+        }
+        Kind::Flash { text, times } => {
+            typed::flash(ui, id, (text, *times));
+            None
+        }
         Kind::Number { value, min, max, step, unit } => {
             number(d, ui, node, id, (*value, (*min, *max), *step, unit));
             None
@@ -272,7 +305,8 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
 fn pressed(d: &mut Drawer<'_, '_>, ui: &mut Ui, node: &Node) -> Option<Response> {
     let button = button(node, stands_on_a_ground(d))?;
     let is_wide = node.look.width.is_some() || node.look.grow > 0.0;
-    let button = if is_wide { button.min_width(ui.available_width()) } else { button };
+    let least = if is_wide { ui.available_width() } else { button_width(ui, node, &button) };
+    let button = button.min_width(least);
     let response = button.show(ui);
     if response.clicked() {
         clicked(d, node, &response);
@@ -368,9 +402,9 @@ fn number(
     (theirs, range, step, unit): Range<'_>,
 ) {
     let value = state::shown(ui, id, &theirs, d.answers);
-    let name = d.setting.unwrap_or(&node.look.hint);
+    let name = name(d, node);
     let step = if step > 0.0 { step } else { 1.0 };
-    let (less, more) = (t!("number.less", name), t!("number.more", name));
+    let [less, more] = typed::signs(d, node);
     let spec = Number { value, range, step, decimals: decimals(step), name, signs: (&less, &more) };
     ui.spacing_mut().item_spacing.x = tokens::SPACE_S;
     // In a settings row the last one stands first.
@@ -410,8 +444,7 @@ fn slide(
     let step = if step > 0.0 { step } else { 1.0 };
     let range = (ui_theme::narrow(min)..=ui_theme::narrow(max), ui_theme::narrow(step));
     let format = |value: f32| with_unit(f64::from(value), step, unit);
-    let response =
-        slider::slider(ui, &mut now, range, d.setting.unwrap_or(&node.look.hint), format);
+    let response = slider::slider(ui, &mut now, range, name(d, node), format);
     if response.changed() {
         // A slider moves in its steps, whatever point of the track the pointer is on.
         let moved = (min + ((f64::from(now) - min) / step).round() * step).clamp(min, max);
@@ -433,8 +466,10 @@ fn select(
     let theirs = place(chosen);
     let now = state::shown(ui, id, &theirs, d.answers);
     let shown = choices.get(now).map_or("", |choice| choice.label.as_str());
-    let name = d.setting.unwrap_or(&node.look.hint);
-    let width = node.look.width.unwrap_or_else(|| size(ui, node).x).min(ui.available_width());
+    let name = name(d, node);
+    // In the settings every list is as wide as the app's own there.
+    let wide = || if d.setting.is_some() { tokens::PANEL_DROPDOWN_WIDTH } else { size(ui, node).x };
+    let width = node.look.width.unwrap_or_else(wide).min(ui.available_width());
     let owner = dropdown::panel_dropdown(ui, shown, name, width);
     let picked = if choices.len() < LONG {
         if owner.clicked() {
@@ -492,6 +527,9 @@ fn choose(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, id: Id, (theirs, now): (usiz
 
 /// What a click on any node does, which is drawn at `response`.
 pub(crate) fn clicked(d: &mut Drawer<'_, '_>, node: &Node, response: &Response) {
+    if !node.look.keeps.is_empty() {
+        typed::keep(d, &response.ctx, &node.look.keeps);
+    }
     if let Some(shows) = &node.look.shows {
         d.painter.parts.show_on_wall(&d.added.addon, shows);
     }
@@ -526,7 +564,9 @@ pub(crate) fn attend<'d>(
         drag::offer(d, ui, node, response.rect);
     }
     if let Some(because) = &look.disabled_because {
-        response.on_disabled_hover_text(because);
+        if !because.is_empty() {
+            response.on_disabled_hover_text(because);
+        }
     } else if !is_said && !look.hint.is_empty() {
         response.on_hover_text(&look.hint);
     }

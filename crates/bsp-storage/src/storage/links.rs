@@ -17,7 +17,8 @@
 //! - **A clip only at the place** is downloaded into the job's folder first when a file is made of
 //!   it; to be played as it lies there, only its index and its keyframes are read.
 //! - **The picture** a page shows is a file of its own, also where the clip's own lies there: that
-//!   one goes when the clip gets another.
+//!   one goes when the clip gets another. A picture of the clip a link shows all the same, as one
+//!   made elsewhere does, is the link's own from then on.
 //! - **The job's folder** ([`WorkFolder`]) holds everything the job writes on this PC and goes with
 //!   it, however it ends; [`clear_left_folders`] takes the ones of a program that crashed. No two
 //!   have the same name, also not those of two runs of the host: the app may still write what the
@@ -37,7 +38,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use backspin_contract::clip::Span;
-use backspin_contract::storage::{Published, Quality};
+use backspin_contract::storage::{ComesTo, Making, MakingStep, Plays, Published, Quality};
 use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::{Problem, RemoteRef, Session, Target};
@@ -59,6 +60,7 @@ use bsp_model::settings::{
 use bsp_model::time::WallTime;
 use bsp_model::units::Bitrate;
 use bsp_store::json_file::{load_json, save_json};
+use bsp_store::library::input::input_path;
 use bsp_store::library::{ClipEntry, picture};
 use bsp_store::{AppPaths, settings_file};
 use serde::{Deserialize, Serialize};
@@ -66,6 +68,7 @@ use serde::{Deserialize, Serialize};
 use super::DrawsLayers;
 use super::place::Way;
 use crate::copies::hands::{FilmStrip, Hands};
+use crate::copies::sends::Upload;
 use crate::export::{Exporter, NotMade, export};
 
 /// The pictures of a preview strip and their widest (Backspin Cloud's bounds are 60 and 320).
@@ -141,7 +144,7 @@ impl LinkFiles {
         }
     }
 
-    fn made(&self, account: &TargetId, object: &str) {
+    pub(super) fn made(&self, account: &TargetId, object: &str) {
         let own = Own { account: account.clone(), object: object.to_owned() };
         self.change(|files| files.push(own));
     }
@@ -309,32 +312,87 @@ fn shape_of(file: &Mp4File) -> Option<Published> {
     })
 }
 
-/// How far a job is, as a part from 0 to 1 over its steps, which count the same.
+/// What public links to the clip of `entry` play, for the add-on `addon` and its `account`.
+pub fn plays(paths: &AppPaths, entry: &ClipEntry, (addon, account): (&str, &str)) -> Plays {
+    let has_copy = || {
+        let copy = CloudCopy::on_addon(&entry.sidecar, addon, &TargetId::new(account)?)?;
+        copy.verified.then_some(())
+    };
+    let settings = settings_file::load(paths).settings;
+    let layers = settings.overlay.of_clip(&entry.sidecar);
+    let shows = layers.on && layers.layers.values().any(|layer| layer.on);
+    let is_drawn = shows && input_path(&entry.video_path).is_file();
+    let name = || serde_json::to_string(layers).unwrap_or_default();
+    Plays {
+        is_reached: entry.video_path.exists() || has_copy().is_some(),
+        comes_to: ComesTo {
+            original: comes_to(Quality::Original, entry),
+            high: comes_to(Quality::High, entry),
+            balanced: comes_to(Quality::Balanced, entry),
+            small: comes_to(Quality::Small, entry),
+        },
+        layers: if is_drawn { name() } else { String::new() },
+        ..Plays::default()
+    }
+}
+
+/// What a link of `quality` to the clip of `entry` plays: "1080p60 · 12 MB".
+fn comes_to(quality: Quality, entry: &ClipEntry) -> String {
+    let facts = facts_of(entry);
+    let (size, frame_rate, bytes) = match recode_of(quality) {
+        None => (facts.size, facts.frame_rate, entry.size),
+        Some(recode) => {
+            let made = recode.plan(&facts);
+            (made.size, made.frame_rate, made.bytes)
+        }
+    };
+    format!("{}p{} · {bytes}", size.height, frame_rate.rounded())
+}
+
+/// How far a job is: which step, and how much of that.
 pub(super) struct Steps {
-    told: Arc<dyn Fn(f32) + Send + Sync>,
-    at: Mutex<(u8, u8)>,
+    told: Arc<dyn Fn(Making) + Send + Sync>,
+    at: Mutex<Making>,
     /// The last percent that was told.
     last: AtomicU64,
 }
 
 impl Steps {
-    pub(super) fn new(told: Arc<dyn Fn(f32) + Send + Sync>) -> Self {
-        Self { told, at: Mutex::new((1, 1)), last: AtomicU64::new(0) }
+    pub(super) fn new(told: Arc<dyn Fn(Making) + Send + Sync>) -> Self {
+        let first = Making { does: MakingStep::Preparing, at: 1, of: 1, part: 0.0 };
+        Self { told, at: Mutex::new(first), last: AtomicU64::new(0) }
     }
 
-    /// The job is at step `at` of `of`.
-    fn begin(&self, at: u8, of: u8) {
-        *self.at.lock().unwrap_or_else(PoisonError::into_inner) = (at, of);
-        self.on(0, 1);
+    /// The job is at step `at` of `of`, which `does` that.
+    fn begin(&self, does: MakingStep, (at, of): (u8, u8)) {
+        let step = Making { does, at, of, part: 0.0 };
+        *self.at.lock().unwrap_or_else(PoisonError::into_inner) = step;
+        self.last.store(0, Ordering::Relaxed);
+        (self.told)(step);
     }
 
-    /// The step has done `done` of `total`; told once per percent of the job.
+    /// The clip's own upload goes like this; told when that changes.
+    fn on_upload(&self, upload: Upload) {
+        let does = match upload {
+            Upload::Going(..) => MakingStep::Uploading,
+            Upload::Held => MakingStep::Held,
+        };
+        let step = *self.at.lock().unwrap_or_else(PoisonError::into_inner);
+        if step.does != does {
+            self.begin(does, (step.at, step.of));
+        }
+        if let Upload::Going(done, total) = upload {
+            self.on(done, total);
+        }
+    }
+
+    /// The step has done `done` of `total`; told once per percent.
     pub(super) fn on(&self, done: u64, total: u64) {
-        let (at, of) = *self.at.lock().unwrap_or_else(PoisonError::into_inner);
-        let part = done.min(total).saturating_mul(100).checked_div(total).unwrap_or(0);
-        let percent = (u64::from(at - 1) * 100 + part) / u64::from(of);
+        let step = *self.at.lock().unwrap_or_else(PoisonError::into_inner);
+        let percent = done.min(total).saturating_mul(100).checked_div(total).unwrap_or(0);
         if self.last.swap(percent, Ordering::Relaxed) != percent {
-            (self.told)(f32::from(u8::try_from(percent).unwrap_or(100)) / 100.0);
+            let part = f32::from(u8::try_from(percent).unwrap_or(100)) / 100.0;
+            (self.told)(Making { part, ..step });
         }
     }
 }
@@ -362,7 +420,7 @@ pub(super) struct Maker<'a> {
     pub(super) files: &'a LinkFiles,
     pub(super) account: &'a TargetId,
     pub(super) hands: &'a Hands<'a>,
-    pub(super) steps: &'a Steps,
+    pub(super) steps: &'a Arc<Steps>,
 }
 
 impl Maker<'_> {
@@ -430,18 +488,24 @@ impl Maker<'_> {
         made: &mut Vec<String>,
     ) -> Result<Published, Kept> {
         let shape = shape_of(&file).ok_or(UNKNOWN)?;
+        let steps = if self.copy(entry).is_none() { 2 } else { 1 };
+        let first = if steps == 2 { MakingStep::Uploading } else { MakingStep::Linking };
+        self.steps.begin(first, (1, steps));
         let strip = self.strip(&file);
         // Its upload may take the video off this PC, which an open file would hold here.
         drop(file);
         let mut entry = entry.clone();
         if self.copy(&entry).is_none() {
+            let told = Arc::clone(self.steps);
             self.hands
-                .send_clip(entry.id)
+                .send_clip(entry.id, Arc::new(move |upload| told.on_upload(upload)))
                 .map_err(|why| if self.hands.stop.stopped() { STOPPED.into() } else { why })?;
             entry = self.hands.entry(entry.id)?;
+            self.steps.begin(MakingStep::Linking, (steps, steps));
         }
         let copy = self.copy(&entry).ok_or(text!("links.not_uploaded"))?;
-        let pictures = self.pictures(&entry, strip, work, made);
+        let preview = self.preview(entry.id, strip, work, made);
+        let pictures = Pictures { picture: copy.sibling("jpg"), preview };
         Ok(Published { video: copy.object, ..pictures.with(shape) })
     }
 
@@ -462,22 +526,26 @@ impl Maker<'_> {
     ) -> Result<Published, Kept> {
         let told = self.hands.told;
         let is_here = entry.video_path.exists();
-        let (fetched, steps) = if is_here { (0, 2) } else { (1, 3) };
+        // The last step is the add-on's: the link itself.
+        let (fetched, steps) = if is_here { (0, 3) } else { (1, 4) };
         let source = if is_here {
             entry.video_path.clone()
         } else {
             let source = work.0.join("clip.mp4");
-            self.steps.begin(1, steps);
+            self.steps.begin(MakingStep::Downloading, (1, steps));
             self.hands.download(entry, &source, told.as_ref())?;
             source
         };
         let destination = work.0.join("link.mp4");
-        self.steps.begin(fetched + 1, steps);
+        let video = video_ask(quality, entry, is_encoded);
+        let does =
+            if video == VideoAsk::Keep { MakingStep::Preparing } else { MakingStep::Encoding };
+        self.steps.begin(does, (fetched + 1, steps));
         let job = ExportJob {
             source,
             destination: destination.clone(),
             range: None,
-            video: video_ask(quality, entry, is_encoded),
+            video,
             sound: SoundAsk::Mix { bitrate: SOUND, gains: Vec::new() },
             layers,
         };
@@ -489,13 +557,21 @@ impl Maker<'_> {
         let shape = shape_of(&file).ok_or(UNKNOWN)?;
         let strip = self.strip(&file);
         drop(file);
-        self.steps.begin(fetched + 2, steps);
+        self.steps.begin(MakingStep::Uploading, (fetched + 2, steps));
         let sent = Arc::clone(told);
         let up = Box::new(move |done, total| sent(done, total));
         let stem = entry.video_path.file_stem().unwrap_or_default().to_string_lossy();
         let name = format!("{}/{stem} (link).mp4", entry.sidecar.game_name);
         let video = self.upload(entry.id, (&destination, &name), (up, work), made)?;
-        let pictures = self.pictures(entry, strip, work, made);
+        self.steps.begin(MakingStep::Linking, (steps, steps));
+        let preview = self.preview(entry.id, strip, work, made);
+        let own = picture::picture_path(&entry.video_path);
+        let picture = match self.copy(entry).and_then(|copy| copy.sibling("jpg")) {
+            Some(picture) => Some(picture),
+            None if own.is_file() => self.picture(entry.id, (&own, "link picture.jpg"), work, made),
+            None => None,
+        };
+        let pictures = Pictures { picture, preview };
         let is_encoded = is_encoded || quality != Quality::Original;
         Ok(Published { video, is_encoded, ..pictures.with(shape) })
     }
@@ -509,33 +585,36 @@ impl Maker<'_> {
         (self.film_strip)(file, (PREVIEWS, PREVIEW_WIDTH))
     }
 
-    /// Uploads the clip's picture and the preview strip.
-    fn pictures(
+    /// Uploads the preview strip; a link works without one.
+    fn preview(
         &self,
-        entry: &ClipEntry,
+        clip: ClipId,
         strip: Option<Vec<u8>>,
         work: &WorkFolder,
         made: &mut Vec<String>,
-    ) -> Pictures {
-        let mut send = |path: &Path, name: &str| {
-            let quiet = Box::new(|_done, _total| {});
-            self.upload(entry.id, (path, name), (quiet, work), made)
-                .map_err(|why| tracing::info!("A link lacks a picture: {}", why.source()))
-                .ok()
-        };
-        let own = picture::picture_path(&entry.video_path);
-        let picture = own.is_file().then(|| send(&own, "link picture.jpg")).flatten();
-        let preview = strip.and_then(|strip| {
-            let file = work.0.join("preview.jpg");
-            match fs::write(&file, strip) {
-                Ok(()) => send(&file, "link preview.jpg"),
-                Err(error) => {
-                    tracing::info!("A link gets no preview strip: {error}");
-                    None
-                }
+    ) -> Option<String> {
+        let file = work.0.join("preview.jpg");
+        match fs::write(&file, strip?) {
+            Ok(()) => self.picture(clip, (&file, "link preview.jpg"), work, made),
+            Err(error) => {
+                tracing::info!("A link gets no preview strip: {error}");
+                None
             }
-        });
-        Pictures { picture, preview }
+        }
+    }
+
+    /// Uploads the picture `path`, named `name`; a link works without it.
+    fn picture(
+        &self,
+        clip: ClipId,
+        picture: (&Path, &str),
+        work: &WorkFolder,
+        made: &mut Vec<String>,
+    ) -> Option<String> {
+        let quiet = Box::new(|_done, _total| {});
+        self.upload(clip, picture, (quiet, work), made)
+            .map_err(|why| tracing::info!("A link lacks a picture: {}", why.source()))
+            .ok()
     }
 
     /// Uploads the file `path` as an object of its own, named `name`; its id. The journal lies in
@@ -631,3 +710,7 @@ fn not_made(why: NotMade, quality: Quality) -> Kept {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "links_tests.rs"]
+mod tests;

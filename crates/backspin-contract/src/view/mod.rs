@@ -29,7 +29,8 @@ pub use hands::{
     Range, Side, Turn, Walk, answering,
 };
 pub use kind::{
-    BoardPart, Choice, Count, Create, Form, Kind, Phrase, PickRow, Run, Says, Sizing, WordLine,
+    BoardPart, Choice, Count, Create, Figure, Form, Kind, Phrase, PickRow, Run, Says, Sizing,
+    WordLine,
 };
 pub use live::{Amount, Curve, Ease, Follows, Live, LiveValue, Motion};
 pub use style::{
@@ -95,6 +96,8 @@ pub enum TextStyle {
     Label,
     /// The head of a card or a section.
     Heading,
+    /// The head of a sheet.
+    Lead,
     /// The head of a page.
     Title,
     /// One big number.
@@ -172,9 +175,20 @@ pub struct Look {
     /// handler that refuses a name leaves it set.
     #[serde(skip_serializing_if = "is_default")]
     pub is_renaming: bool,
-    /// Said why it cannot be used.
+    /// Said why it cannot be used; empty where something beside it says so.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disabled_because: Option<String>,
+    /// What the minus and the plus of a number do, for a screen reader: `Slower`, `Faster`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signs: Option<[String; 2]>,
+    /// The other words a button has at times: it is as wide as the longest from the start.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub room_for: Vec<String>,
+    /// The secrets a click keeps before the add-on hears of it, by their names: those typed into
+    /// the [`Kind::Secret`]s of this view. All of them or, while one is empty, none; the fields are
+    /// empty after it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keeps: Vec<String>,
     /// The words of its tooltip; a picture's or an icon's name for a screen reader.
     #[serde(skip_serializing_if = "is_default")]
     pub hint: String,
@@ -266,8 +280,9 @@ impl Look {
 #[serde(default)]
 pub struct Node {
     pub kind: Kind,
+    /// Apart from the node, so that many of them in each other are read with little stack.
     #[serde(skip_serializing_if = "is_default")]
-    pub look: Look,
+    pub look: Box<Look>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Node>,
     /// Buttons at the end of an [`Kind::Item`] while the pointer is over it; at the end of the
@@ -383,6 +398,18 @@ impl Node {
             Kind::Drawing(own) => own.each_part(&mut |part| words.push(part.look.said())),
             Kind::Tokens { tokens, .. } => words.extend(tokens.iter().map(String::as_str)),
             Kind::Section { title } => words.push(title),
+            Kind::Message { text } | Kind::Flash { text, .. } => words.push(text),
+            Kind::Meter { text, detail, .. } => {
+                words.push(text);
+                if !detail.is_empty() {
+                    words.push(detail);
+                }
+            }
+            Kind::Figures(figures) => {
+                for Figure { value, label } in figures {
+                    words.extend(value.as_deref().into_iter().chain([label.as_str()]));
+                }
+            }
             Kind::Setting { label }
             | Kind::Button { label, .. }
             | Kind::Link { label }
@@ -461,7 +488,7 @@ mod tests {
         };
         let mut tree = Node {
             on: on(0),
-            look,
+            look: Box::new(look),
             children: vec![Kind::Drawing(drawn).into(), words.into(), board.into()],
             tools: vec![menu.into()],
             ..Node::default()

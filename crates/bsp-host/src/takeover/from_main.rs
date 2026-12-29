@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use backspin_contract::storage::Target;
+use backspin_contract::decode;
 use bsp_cloud::KeyStore;
 use bsp_cloud::files::journal_file;
 use bsp_cloud::journal::Journal;
@@ -15,8 +15,8 @@ use bsp_cloud::settings::TargetId;
 use bsp_model::ids::ClipId;
 use serde_json::Value;
 
-use super::tests::{keep, values};
-use super::{LINKS, SESSION, SHARE, Taken, take_over};
+use super::tests::keep_in;
+use super::{BUCKET, CHOSEN, FOLDER, KNOWN, LINKS, SESSION, SHARE, SHARING, take_over};
 use crate::keep::Keep;
 use crate::scratch::Scratch;
 
@@ -43,7 +43,7 @@ fn files(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     found
 }
 
-/// A user's folders as main left them, and the store with the secrets of its three programs.
+/// A user's folders as main left them, and their store with the secrets of its three programs.
 fn left(name: &str) -> (Scratch, KeyStore) {
     let scratch = Scratch::new(name);
     let from = Path::new(FIXTURES);
@@ -52,9 +52,10 @@ fn left(name: &str) -> (Scratch, KeyStore) {
     copy(&from.join("addons"), &scratch.paths.local_dir().join("addons"));
     let store = KeyStore::in_memory();
     let keys = S3Keys::new("test-id".to_owned(), "test-key".to_owned()).unwrap();
-    store.store(&bucket_id(), &keys).unwrap();
-    store.store_secret(SHARE, &Secret::new("NAS\\ada\ntest-word".to_owned())).unwrap();
-    store.store_secret(SESSION, &Secret::new("test-refresh".to_owned())).unwrap();
+    let before = store.before();
+    before.store(&bucket_id(), &keys).unwrap();
+    before.store_secret(SHARE, &Secret::new("NAS\\ada\ntest-word".to_owned())).unwrap();
+    before.store_secret(SESSION, &Secret::new("test-refresh".to_owned())).unwrap();
     (scratch, store)
 }
 
@@ -64,17 +65,23 @@ fn bucket_id() -> TargetId {
 
 /// Takes over the add-on `id`, which leaves main's own files and secrets as they were: the user may
 /// go back.
-fn taken(scratch: &Scratch, store: &KeyStore, id: &str, secrets: &[&str]) -> (Keep, Taken) {
-    let own = keep(scratch, id, secrets);
+fn taken(scratch: &Scratch, store: &KeyStore, id: &str, secrets: &[&str]) -> Keep {
+    let own = keep_in(store.clone(), scratch, id, secrets);
     let before = files(scratch.paths.local_dir());
-    let taken = take_over(id, &scratch.paths, store, &own).unwrap().unwrap();
+    let is_on = take_over(id, &scratch.paths, &own).unwrap();
+    assert_eq!(is_on, Some(true), "{id}");
+    let store = store.before();
     for (file, bytes) in before {
         assert_eq!(fs::read(&file).unwrap(), bytes, "{}", file.display());
     }
     assert!(store.load(&bucket_id()).unwrap().is_some(), "main's keys");
     assert!(store.load_secret(SHARE).unwrap().is_some(), "main's login");
-    assert!(taken.is_on, "{id}");
-    (own, taken)
+    own
+}
+
+/// What the add-on finds under `name`.
+fn saved(own: &Keep, name: &str) -> Value {
+    own.saved(name).map_or(Value::Null, |value| decode(&value.0).unwrap())
 }
 
 /// The values of `wanted` that stand nowhere in what the add-on and the host keep.
@@ -86,7 +93,8 @@ fn lost(scratch: &Scratch, own: &Keep, wanted: &[Value]) -> Vec<Value> {
             own => own == one,
         }
     }
-    let mut kept = vec![values(own)];
+    let mut kept: Vec<Value> =
+        [BUCKET, FOLDER, CHOSEN, SHARING, KNOWN].map(|name| saved(own, name)).into();
     for (file, bytes) in files(scratch.paths.local_dir()) {
         if file.ends_with("storage.json") {
             kept.push(serde_json::from_slice(&bytes).unwrap());
@@ -96,9 +104,10 @@ fn lost(scratch: &Scratch, own: &Keep, wanted: &[Value]) -> Vec<Value> {
     wanted.iter().filter(|one| !holds(&kept, one)).cloned().collect()
 }
 
-/// Both windows of the hours, with their days and to the minute, and what was measured of the line.
+/// Both windows of the hours, with their days and to the minute, and how fast the line took an upload.
+/// What main measured of the way back was never shown and stays in its file alone.
 fn line_values() -> Vec<Value> {
-    [31, 1320, 390, 96, 60, 540, 41_000_000, 212_000_000].map(Value::from).into()
+    [31, 1320, 390, 96, 60, 540, 41_000_000].map(Value::from).into()
 }
 
 const NONE: [Value; 0] = [];
@@ -106,14 +115,14 @@ const NONE: [Value; 0] = [];
 #[test]
 fn a_bucket_of_main_goes_on_whole() {
     let (scratch, store) = left("from-main-bucket");
-    let (own, taken) = taken(&scratch, &store, "s3-storage", &["key_id", "key"]);
-    let Some(Target::S3(place)) = &taken.target else { panic!("{:?}", taken.target) };
-    assert_eq!(place.endpoint, "https://s3.eu-central-003.example.com");
-    assert_eq!((&*place.region, &*place.bucket), ("eu-central-003", "clips"));
-    assert_eq!((&*place.folder, place.is_bucket_in_host), ("games/pc", false));
+    let own = taken(&scratch, &store, "s3-storage", &["key_id", "key"]);
+    let place = saved(&own, BUCKET);
+    assert_eq!(place["endpoint"], "https://s3.eu-central-003.example.com");
+    assert_eq!((&place["region"], &place["bucket"]), (&"eu-central-003".into(), &"clips".into()));
+    assert_eq!((&place["folder"], &place["is_in_host"]), (&"games/pc".into(), &false.into()));
     assert_eq!(own.secret("key").unwrap().unwrap().expose(), "test-key");
     let mut wanted = line_values();
-    wanted.extend(["My clips", "backblaze_b2"].map(Value::from));
+    wanted.extend(["My clips", "BackblazeB2"].map(Value::from));
     wanted.push(1_797_100_000_000_i64.into());
     assert_eq!(lost(&scratch, &own, &wanted), NONE);
 
@@ -127,32 +136,45 @@ fn a_bucket_of_main_goes_on_whole() {
 #[test]
 fn a_network_share_of_main_goes_on_whole() {
     let (scratch, store) = left("from-main-share");
-    let (own, taken) = taken(&scratch, &store, "network-share", &["password"]);
-    let Some(Target::Folder(place)) = &taken.target else { panic!("{:?}", taken.target) };
-    assert_eq!((&*place.path, &*place.user), (r"\\nas\clips\backspin", r"NAS\ada"));
+    let own = taken(&scratch, &store, "network-share", &["password"]);
+    let place = saved(&own, FOLDER);
+    assert_eq!(
+        (&place["folder"], &place["user"]),
+        (&r"\\nas\clips\backspin".into(), &r"NAS\ada".into())
+    );
     assert_eq!(own.secret("password").unwrap().unwrap().expose(), "test-word");
     assert_eq!(lost(&scratch, &own, &[1_797_100_000_000_i64.into()]), NONE, "its last test");
+}
+
+/// Of a link, what the user sees.
+#[derive(serde::Deserialize)]
+struct Told {
+    id: String,
+    is_blocked: bool,
+    made: Option<ToldMade>,
+}
+
+#[derive(serde::Deserialize)]
+struct ToldMade {
+    layers: String,
 }
 
 #[test]
 fn an_account_of_main_goes_on_whole_with_its_links() {
     let (scratch, store) = left("from-main-cloud");
-    let (own, taken) = taken(&scratch, &store, "backspin-cloud", &[]);
-    let Some(Target::Signed(place)) = &taken.target else { panic!("{:?}", taken.target) };
-    assert_eq!(place.account, "account-0123456789abcdef0123456789abcdef");
+    let own = taken(&scratch, &store, "backspin-cloud", &[]);
+    assert_eq!(saved(&own, KNOWN)["account"], "account-0123456789abcdef0123456789abcdef");
     assert!(own.has_secret("account"));
     let mut wanted = line_values();
-    wanted.push("balanced".into());
+    wanted.push("Balanced".into());
     assert_eq!(lost(&scratch, &own, &wanted), NONE);
 
-    let links: Value = backspin_contract::decode(&own.saved(LINKS).unwrap().0).unwrap();
-    let said: Vec<_> = links
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|link| (link["id"].as_str().unwrap(), link["is_blocked"].as_bool().unwrap()))
-        .collect();
+    let links: Vec<Told> = decode(&own.saved(LINKS).unwrap().0).unwrap();
+    let said: Vec<_> = links.iter().map(|link| (&*link.id, link.is_blocked)).collect();
     assert_eq!(said, [("id-1", false), ("id-2", true), ("id-3", false), ("id-4", false)]);
+    let layers = links.iter().filter_map(|link| Some(&*link.made.as_ref()?.layers));
+    let drawn: Vec<_> = layers.map(|layers| layers.contains(r#""on":true"#)).collect();
+    assert_eq!(drawn, [true, false], "the overlay a link was made with");
     let files = scratch.paths.local_dir().join("addons/backspin-cloud/links.json");
     let files = fs::read_to_string(files).unwrap();
     for own in ["left-over", "video-of-link", "strip", "copy-8"] {

@@ -170,7 +170,7 @@ fn room(own: &Room, size: &mut Size) -> bool {
 }
 
 fn amount(own: &Amount, size: &mut Size) -> bool {
-    is_near(own.at) && own.follows.as_ref().is_none_or(|own| follows(own, size))
+    is_near(own.at) && own.follows.as_deref().is_none_or(|own| follows(own, size))
 }
 
 fn follows(own: &Follows, size: &mut Size) -> bool {
@@ -522,7 +522,7 @@ mod tests {
     fn a_look_is_refused_for_what_is_in_it() {
         let follows = |along: Vec<[f32; 2]>| Amount {
             at: 0.0,
-            follows: Some(Follows { along, ..Follows::default() }),
+            follows: Some(Box::new(Follows { along, ..Follows::default() })),
         };
         let turned = |turn: Amount| Some(Box::new(Paint { turn: Some(turn), ..Paint::default() }));
         let deep = (0..Cond::DEEPEST).fold(Cond::default(), |own, _| Cond::Not(Box::new(own)));
@@ -574,7 +574,7 @@ mod tests {
         for (name, look, expected) in cases {
             let part = Shape::Part(Box::new(Part { look: look.clone(), ..Part::default() }));
             let drawn = Drawing::new(9.0, 9.0).shape(part);
-            assert_eq!(view(&Node { look, ..Node::default() }), expected, "{name}");
+            assert_eq!(view(&Node { look: Box::new(look), ..Node::default() }), expected, "{name}");
             assert_eq!(view(&Kind::Drawing(drawn.clone()).into()), expected, "{name} in a drawing");
             assert_eq!(content(&Content::Frames(vec![drawn])), expected, "{name} in a layer");
         }

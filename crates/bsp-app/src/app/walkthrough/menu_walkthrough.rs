@@ -76,7 +76,10 @@ impl Dial for Dials {
     }
 }
 
-fn dial((id, offers): (&'static str, &'static [(&'static str, &'static str)])) -> Arc<FakeDial> {
+/// A storage in memory that offers these actions for every clip.
+pub(super) fn dial(
+    (id, offers): (&'static str, &'static [(&'static str, &'static str)]),
+) -> Arc<FakeDial> {
     let action = |(id, label): &(&str, &str)| Action {
         id: (*id).to_owned(),
         label: (*label).to_owned(),
@@ -129,6 +132,7 @@ fn with_all(name: &str) -> Stage {
     let on = |own: &AddonState| Storage::of(&own.package, Standing::On);
     parts.addons = AddonParts {
         storages: host.addons().iter().filter_map(on).collect(),
+        missing: Vec::new(),
         dial: Arc::new(Dials(dials.clone())),
     };
     let now = WallTime::from_unix_millis(NOW_MS);

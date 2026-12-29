@@ -17,9 +17,12 @@
 //! |---|---|
 //! | [`run`] | what runs around the control thread |
 //! | [`control`] | the control thread: the gates and what starts next |
-//! | `moves` | what it knows of the copies: the plan, the asks, the jobs |
+//! | `moves` | what it knows of the copies: what is due, the jobs, what became of them |
+//! | `due` | the library as it was last read, the plan over it, the asks and what failed |
 //! | `work` | a job on its worker: one clip's copy, its changed files, the sweep, a speed test |
 //! | `status` | what the apps see of it: the status, the cards' slots |
+//! | `wait` | why a clip waits, to the figure, and the log of it |
+//! | `words` | what the copies are called, and what else differs between the kinds of place |
 //! | [`mailbox`] | everything that wakes the control thread |
 //! | [`front`] | the app's messages, each to where it is served |
 //! | `clip` | one clip the app names: its menu, its actions, its stream |
@@ -46,19 +49,22 @@ pub mod mailbox;
 pub mod run;
 
 pub(crate) mod clip;
+mod due;
 mod moves;
 mod places;
 pub(crate) mod sends;
 mod status;
+mod wait;
+mod words;
 mod work;
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use backspin_contract::storage::Speed;
 use bsp_cloud::gate::{Connection, WaitReason};
-use bsp_cloud::settings::{AfterUpload, LineMeasurement, NetworkLimits};
-use bsp_cloud::source::StreamState;
+use bsp_cloud::settings::{AfterUpload, CloudPlayback, LineMeasurement, NetworkLimits};
 use bsp_cloud::target::{Target, TargetError};
 use bsp_cloud::{CloudCopy, CloudSettings, TargetId};
 use bsp_i18n::{Kept, Text};
@@ -71,43 +77,20 @@ use bsp_store::library::ClipEntry;
 
 use self::clip::Site;
 use self::control::Moves;
+pub use self::words::{Kind, Words};
 use crate::beside::StaysInUse;
 use crate::uploads::line::Address;
 use crate::uploads::overview::Overview;
-
-/// What a storage says about its place, in the sentences this module makes (module doc).
-///
-/// The first four go into sentences of `locales/`. In a language with cases each stands in one:
-/// in German `addon` and `place_first` are the subject and `place` follows "von" or "bei" ("von
-/// der Netzwerkfreigabe").
-#[derive(Clone, Copy, Debug)]
-pub struct Words {
-    /// The storage at the start of a sentence ("The network share add-on").
-    pub addon: Text,
-    /// The place within a sentence ("the network share").
-    pub place: Text,
-    /// The place at the start of a sentence ("The network share").
-    pub place_first: Text,
-    /// Where a copy lies ("on the network share").
-    pub at: Text,
-    /// The menu's entry that sends a clip to the place of this label ("Move to NAS").
-    pub send: fn(&str) -> String,
-    /// The menu's entry that stops a clip on its way ("Stop copy").
-    pub stop: Text,
-    /// A clip on its way to the place of this label, on its card ("Copying to NAS").
-    pub going: fn(&str) -> String,
-    /// A clip that went to the place of this label, on its card ("Moved to NAS").
-    pub went: fn(&str) -> String,
-    /// Why nothing there can be deleted.
-    pub no_delete: Text,
-}
 
 /// The place as the threads that serve the app reach it (module doc). Each call says what holds
 /// now, so a setting the user just saved is the one used.
 pub trait Place: Send + Sync + 'static {
     fn addon(&self) -> AddonId;
 
-    fn words(&self) -> &'static Words;
+    fn words(&self) -> &Words;
+
+    /// How much of the clips that play from there may stay on this PC.
+    fn playback(&self) -> CloudPlayback;
 
     /// The place's label while a clip can be sent there; `None` before it is set up.
     fn takes_clips(&self) -> Option<String>;
@@ -127,11 +110,6 @@ pub trait Place: Send + Sync + 'static {
 
     /// Why the copy of `entry` stays at the place when the clip comes back to this PC.
     fn keeps(&self, entry: &ClipEntry) -> Option<Text>;
-
-    /// Why a stream of a copy ended, for the app; `None` for a state that ends none.
-    fn ended(&self, state: StreamState) -> Option<Text> {
-        state.sentence().filter(|_| state.is_ended())
-    }
 }
 
 /// Removes what earlier runs left at the place, given the folder of the journals and the time;
@@ -151,6 +129,8 @@ pub struct Network<'a> {
 pub struct Shown {
     pub overview: Overview,
     pub is_paused: bool,
+    /// The speed test's life, without what it found; at rest without a [`Network`].
+    pub speed: Speed,
 }
 
 /// The place as the control thread runs it (module doc).
@@ -191,8 +171,8 @@ pub trait Desk {
     fn waits_text(&self, reason: WaitReason) -> Kept;
 
     /// A gate on the card of a clip that waits for it.
-    fn badge(&self, reason: WaitReason) -> &'static str {
-        reason.badge()
+    fn badge(&self, reason: WaitReason) -> String {
+        reason.badge().to_owned()
     }
 
     /// The way to the place for a new copy; why not, in the user's words.
@@ -274,63 +254,103 @@ impl Files {
         self.journals_dir().join(format!("{clip}.json"))
     }
 
+    /// Names the speed test's upload while there is one (`crate::storage`).
+    pub fn speed_test(&self) -> PathBuf {
+        self.dir.join("speed-test.json")
+    }
+
     /// The blocks of clips that play from the place.
     pub fn cache_dir(&self) -> PathBuf {
         self.dir.join("cache")
     }
 }
 
-/// A place that is nowhere, for the tests of this module.
+/// A place that is nowhere, and the work on a library against a bucket, for tests.
 #[cfg(test)]
-mod test_support {
-    use bsp_i18n::Catalog;
+pub(crate) mod test_support {
+    use std::sync::LazyLock;
 
+    use bsp_cloud::wait::Timing;
+    use bsp_model::time::{ManualClock, Timestamp};
+    use bsp_store::library;
+
+    use super::work::{Bench, Job, Outcome};
     use super::*;
+    use crate::beside::Behind;
+    use crate::uploads::jobs::{Places, Row};
+
+    /// The work on the library of `paths` against the bucket at `target`.
+    pub(crate) struct Uploader<'a> {
+        pub(crate) paths: &'a AppPaths,
+        pub(crate) addon: AddonId,
+        pub(crate) target_id: TargetId,
+        pub(crate) target: Arc<dyn Target>,
+        pub(crate) now: WallTime,
+    }
+
+    impl Uploader<'_> {
+        fn run(&self, job: Job) {
+            let bench = Bench {
+                paths: self.paths.clone(),
+                files: Files::new(self.paths, &self.addon),
+                clock: Arc::new(ManualClock::new(Timestamp::from_hns(1), self.now)),
+                target: Arc::clone(&self.target),
+                addon: self.addon.clone(),
+                target_id: self.target_id.clone(),
+                label: "Test".to_owned(),
+                after_upload: AfterUpload::Keep,
+                checksum: false,
+                stays_in_use: Arc::new(|_object| false),
+                words: Words::new(Kind::Bucket, "Test"),
+                seat: Row::new(Places::One).seat(Timing::Speed(1), false),
+            };
+            let went = match work::run(job, &bench) {
+                Outcome::Clip { result, .. } => result.map(|stored| assert!(stored.verified)),
+                Outcome::Beside { result, .. } => result,
+                _ => Ok(()),
+            };
+            went.unwrap();
+        }
+
+        pub(crate) fn send(&self, video: &Path) {
+            self.run(Job::Clip(Box::new(library::read_entry(video).unwrap())));
+        }
+
+        /// Sends what changed beside the clips that are up; how many clips that were.
+        pub(crate) fn follow(&self) -> usize {
+            let scan = library::scan(self.paths);
+            let mut behind = Behind::default();
+            let of_us = (&self.addon, &self.target_id);
+            behind.read((&scan.entries, &scan.remote_only), of_us, self.now, |_| false);
+            for (clip, video) in behind.clips() {
+                self.run(Job::Beside(*clip, video.clone()));
+            }
+            behind.clips().len()
+        }
+    }
 
     /// The id of the test's add-on and of its place.
     pub(super) const SHELF: &str = "shelf";
 
-    /// The shelf's own words in both languages, as a storage brings its own.
-    static SHELF_WORDS: Catalog = Catalog::new(&[
-        (
-            "en",
-            r#"{ "addon": "The test add-on", "place": "the shelf", "place_first": "The shelf",
-                 "at": "on the shelf", "stop": "Stop copy",
-                 "no_delete": "Nothing on the shelf can be deleted." }"#,
-        ),
-        (
-            "de",
-            r#"{ "addon": "Das Test-Add-on", "place": "dem Regal", "place_first": "Das Regal",
-                 "at": "auf dem Regal", "stop": "Kopieren stoppen",
-                 "no_delete": "Auf dem Regal lässt sich nichts löschen." }"#,
-        ),
-    ]);
-
-    const fn shelf(key: &'static str) -> Text {
-        Text::new(&SHELF_WORDS, key)
+    /// A folder in the network says them.
+    pub(super) fn words() -> Words {
+        Words::new(Kind::Folder, "")
     }
-
-    pub(super) const WORDS: Words = Words {
-        addon: shelf("addon"),
-        place: shelf("place"),
-        place_first: shelf("place_first"),
-        at: shelf("at"),
-        send: |label| format!("Move to {label}"),
-        stop: shelf("stop"),
-        going: |label| format!("Copying to {label}"),
-        went: |label| format!("Moved to {label}"),
-        no_delete: shelf("no_delete"),
-    };
 
     pub(super) struct Shelf;
 
     impl Place for Shelf {
+        fn playback(&self) -> CloudPlayback {
+            CloudPlayback::default()
+        }
+
         fn addon(&self) -> AddonId {
             AddonId::new(SHELF).unwrap()
         }
 
-        fn words(&self) -> &'static Words {
-            &WORDS
+        fn words(&self) -> &Words {
+            static OWN: LazyLock<Words> = LazyLock::new(words);
+            &OWN
         }
 
         fn takes_clips(&self) -> Option<String> {

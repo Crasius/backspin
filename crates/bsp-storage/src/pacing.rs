@@ -21,7 +21,21 @@
 //! the mailbox declares while a step's message is on its way does not count, so a test never
 //! reads the rest before a step as the rest after it. One mailbox waits on one [`Steps`]. Only
 //! the clock and the storage's mail move its rounds, so a storage at rest does nothing more until
-//! the next step or message. A control thread that ended rests for good ([`Steps::ended`]).
+//! the next step or message. In the product it wakes by itself as well, so the mailbox says too
+//! how long it would sleep ([`Steps::sleeps`]): a step wakes it even where that is for ever. A
+//! control thread that ended rests for good ([`Steps::ended`]).
+//!
+//! What is on its way to the storage counts as well, from the moment it is sent: mail for the
+//! mailbox ([`Steps::posted`]) and a word for the storage's keeper ([`Steps::told`]). So a setting
+//! that changed is in force before the next second passes, whatever the machine's load.
+//!
+//! # Answers of the storage's own threads
+//! Some of a storage's work runs in real time on threads it starts (a resolver, a job that talks
+//! to a server), and their answers arrive as mail the clock knows nothing of. A test that steps
+//! the clock while such an answer is on its way can step past every round that needed it, as
+//! fast as the machine steps. So the mailbox counts those answers too ([`Steps::answered`]), and
+//! a test that needs one waits for the rest after it ([`Steps::wait_answers`]) instead of
+//! stepping.
 
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -82,8 +96,28 @@ struct State {
     /// The steps of the clock, and the step messages the mailbox handed out so far.
     steps: u64,
     ticks: u64,
+    /// The answers of the storage's own threads the mailbox handed out so far (module doc).
+    answers: u64,
+    /// The mail that was sent, and what the mailbox handed out of it.
+    posted: u64,
+    taken: u64,
+    /// The words for the storage's keeper, and those it worked off. They outlive a control thread.
+    told: u64,
+    heard: u64,
+    /// How long the mailbox would sleep now without a message.
+    sleep: Option<TimeSpan>,
     /// The control thread ended: it rests for good.
     ended: bool,
+}
+
+impl State {
+    /// The storage has worked off everything that was sent to it, and `wanted` holds of the rest.
+    fn is_at_rest(&self, wanted: impl Fn(&Self) -> bool) -> bool {
+        let is_idle = || {
+            self.resting && self.taken >= self.posted && self.ticks >= self.steps && wanted(self)
+        };
+        self.heard >= self.told && (self.ended || is_idle())
+    }
 }
 
 /// A clock the test steps, and the storage's rest (module doc).
@@ -141,19 +175,50 @@ impl Steps {
         }
     }
 
-    /// The storage's mailbox: `wake` posts a message that wakes its thread.
+    /// The storage's mailbox begins: `wake` posts a message that wakes its thread. What was stepped
+    /// before is nothing it has to work off.
     pub fn on_advance(&self, wake: impl Fn() + Send + Sync + 'static) {
-        self.state().wakers.push(Arc::new(wake));
+        let mut state = self.state();
+        let (told, heard) = (state.told, state.heard);
+        *state = State { wakers: vec![Arc::new(wake)], told, heard, ..State::default() };
     }
 
     /// The storage's mailbox: it handed out `reports` of the recorder's reports and `ticks` of
-    /// the clock's step messages so far and sleeps now with nothing in it.
-    pub fn resting(&self, reports: u64, ticks: u64) {
+    /// the clock's step messages so far and sleeps now with nothing in it, for `sleep` in the
+    /// product.
+    pub fn resting(&self, reports: u64, ticks: u64, sleep: Option<TimeSpan>) {
         let mut state = self.state();
         state.resting = true;
         state.reports = reports;
         state.ticks = ticks;
+        state.sleep = sleep;
         drop(state);
+        self.changed.notify_all();
+    }
+
+    /// How long the storage that rests would sleep in the product; `None` until a message comes.
+    pub fn sleeps(&self) -> Option<TimeSpan> {
+        self.state().sleep
+    }
+
+    /// Mail is on its way to the mailbox.
+    pub fn posted(&self) {
+        self.state().posted += 1;
+    }
+
+    /// The storage's mailbox: it handed that mail out, or it is gone and nobody will.
+    pub fn taken(&self) {
+        self.state().taken += 1;
+    }
+
+    /// A word is on its way to the storage's keeper.
+    pub fn told(&self) {
+        self.state().told += 1;
+    }
+
+    /// The storage's keeper: it worked a word off, and what follows of it is posted.
+    pub fn heard(&self) {
+        self.state().heard += 1;
         self.changed.notify_all();
     }
 
@@ -162,11 +227,24 @@ impl Steps {
         self.state().resting = false;
     }
 
+    /// The storage's mailbox: it handed out an answer of one of the storage's own threads
+    /// (module doc, Answers of the storage's own threads).
+    pub fn answered(&self) {
+        let mut state = self.state();
+        state.answers += 1;
+        state.resting = false;
+    }
+
     /// The storage's mailbox: its control thread ended, so it rests for good and every
     /// [`Steps::wait_rest`] returns.
     pub fn ended(&self) {
         self.state().ended = true;
         self.changed.notify_all();
+    }
+
+    /// The answers of the storage's own threads it took in so far.
+    pub fn answers(&self) -> u64 {
+        self.state().answers
     }
 
     /// Whether the storage's control thread ended.
@@ -178,9 +256,24 @@ impl Steps {
     /// reports and every step (module doc, The round barrier).
     pub fn wait_rest(&self, reports: u64) {
         let mut state = self.state();
-        while !(state.ended
-            || state.resting && state.reports >= reports && state.ticks >= state.steps)
-        {
+        while !state.is_at_rest(|state| state.reports >= reports) {
+            state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Blocks until the storage rests and would sleep in the product for a time `wanted` holds of.
+    pub fn wait_sleep(&self, wanted: impl Fn(Option<TimeSpan>) -> bool) {
+        let mut state = self.state();
+        while !state.is_at_rest(|state| wanted(state.sleep)) {
+            state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Blocks until the storage rests having taken in at least `answers` answers of its own
+    /// threads and every step (module doc, Answers of the storage's own threads).
+    pub fn wait_answers(&self, answers: u64) {
+        let mut state = self.state();
+        while !state.is_at_rest(|state| state.answers >= answers) {
             state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
     }

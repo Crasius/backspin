@@ -41,7 +41,7 @@ pub struct Place {
     /// The shipped packages lie in here.
     pub programs: PathBuf,
     pipe: String,
-    keys: KeyStore,
+    pub keys: KeyStore,
 }
 
 impl Place {

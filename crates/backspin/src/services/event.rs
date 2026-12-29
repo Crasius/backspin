@@ -93,6 +93,10 @@ own_turns! {
     /// The user changed a setting of this add-on: for one that starts work. A view that reads the
     /// settings is drawn again without it.
     SettingsChanged: "own/settings-changed";
+    /// The user is about to open a clip's menu that has entries of this add-on which depend on the
+    /// clip ([`crate::Setup::clip_entries`]): for one that asks somebody whether what it knows still
+    /// holds. The menu waits for nothing; what comes of it changes its entries.
+    MenuAsked: "own/menu-asked";
 }
 
 /// What stands before the topics the SDK tells itself.

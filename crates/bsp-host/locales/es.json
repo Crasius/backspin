@@ -33,19 +33,25 @@
   "sign_in": {
     "nobody": "Nadie ha iniciado sesión",
     "ended": "La sesión terminó. Inicia sesión de nuevo",
-    "unfinished": "El servicio no completó el inicio de sesión",
-    "not_kept": "Windows no guardó el inicio de sesión",
+    "unfinished": "El servicio no completó el inicio de sesión. Empieza de nuevo.",
+    "not_kept": "El Administrador de credenciales de Windows no aceptó el inicio de sesión.",
     "silent": "El servicio no responde",
     "busy": "El servicio no puede iniciar tu sesión ahora",
-    "not_accepted": "El servicio no aceptó el inicio de sesión",
-    "cancelled": "Se canceló el inicio de sesión",
+    "not_accepted": "No se aceptó el inicio de sesión. Empieza de nuevo.",
+    "cancelled": "Se canceló el inicio de sesión.",
     "page": {
       "done": "Has iniciado sesión",
-      "back": "Vuelve a Backspin.",
-      "failed": "El inicio de sesión no funcionó",
+      "back": "Puedes cerrar esta página y volver a Backspin.",
+      "failed": "El inicio de sesión no se completó",
+      "again": "Vuelve a Backspin para ver el motivo y empieza de nuevo.",
       "none": "No iniciaste sesión",
-      "close": "Puedes cerrar esta página."
-    }
+      "close": "Puedes cerrar esta página. Empieza de nuevo en Backspin cuando quieras."
+    },
+    "not_finished": "El inicio de sesión no se completó: {error}.",
+    "could_not_wait": "El inicio de sesión no pudo esperar: {error}.",
+    "not_started": "El inicio de sesión no comenzó: {error}.",
+    "no_browser": "Tu navegador no se abrió: {error}.",
+    "nobody_back": "No hubo respuesta desde el navegador. Empieza de nuevo."
   },
   "recorder": {
     "off": "La grabadora no está en marcha",

@@ -178,17 +178,20 @@ fn a_view_that_looks_as_before_travels_as_a_revision_only() {
 }
 
 #[test]
-fn a_click_means_what_the_user_saw_up_to_one_picture_back() {
+fn a_click_means_what_the_user_saw_up_to_some_pictures_back() {
     begin();
     show(VIEW);
-    counter().count.set(10);
-    run::go_on();
-    // Drawn with 0, clicked when 10 already stood there.
-    assert_eq!(shown(&click(1)), [(3, vec!["1".into(), "More".into()])]);
-    assert!(click(1).is_empty(), "two pictures back nobody knows any more what it meant");
+    // Regression: a page drawn twice in a row while a clip went through lost the click between.
+    for count in 10..17 {
+        counter().count.set(count);
+        run::go_on();
+    }
+    // Drawn with 0, clicked when 16 already stood there.
+    assert_eq!(shown(&click(1)), [(9, vec!["1".into(), "More".into()])]);
+    assert!(click(1).is_empty(), "further back nobody knows any more what it meant");
     assert_eq!(counter().count.get(), 1);
     run::handle(ToAddon::Hide(VIEW));
-    assert!(click(3).is_empty(), "the view is gone");
+    assert!(click(9).is_empty(), "the view is gone");
 }
 
 #[test]

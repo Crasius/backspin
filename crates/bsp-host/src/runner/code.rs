@@ -15,11 +15,14 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use backspin_contract::message::{FromAddon, ToAddon};
+use backspin_contract::op::{Answer, Question};
 use bsp_store::packages::{CODE_FILE, COMPILED_FILE};
-use bsp_wasm::{Code, Engine};
+use bsp_wasm::{Code, Engine, Instance, Trap};
 use ring::digest;
 
 use crate::platform;
+use crate::runner::Run;
 
 /// The engine whose files the cache holds; a new one gets a new word.
 const ENGINE: &str = "wasmtime48";
@@ -117,6 +120,48 @@ impl Codes {
             if name.is_some_and(|name| name.split('.').next() == Some(id)) {
                 let _in_use = fs::remove_file(&old);
             }
+        }
+    }
+}
+
+/// An add-on's code at work.
+pub(crate) enum Works {
+    Module(Instance),
+    /// In this process, which a test asks for.
+    #[cfg(feature = "test-support")]
+    Native(crate::testing::Native),
+}
+
+impl Works {
+    /// The code of `run`, whose questions `answers` answers; the error is for the log.
+    pub(crate) fn load(
+        run: &Run,
+        answers: impl Fn(Question) -> Answer + Send + 'static,
+    ) -> Result<Self, String> {
+        let shared = &run.shared;
+        #[cfg(feature = "test-support")]
+        if let Some(natives) = &shared.native {
+            return Ok(Self::Native(natives(&run.package.id, Box::new(answers))));
+        }
+        let code = shared.codes.load(&run.package.id, &run.folder, run.is_ours)?;
+        let instance = Instance::new(&shared.codes.engine, &code, shared.limits, answers);
+        instance.map(Self::Module).map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn handle(&mut self, message: &ToAddon) -> Result<Vec<FromAddon>, Trap> {
+        match self {
+            Self::Module(own) => own.handle(message),
+            #[cfg(feature = "test-support")]
+            Self::Native(own) => crate::testing::handle(own, message).map_err(Trap),
+        }
+    }
+
+    /// The memory it has.
+    pub(crate) fn memory(&self) -> usize {
+        match self {
+            Self::Module(own) => own.memory(),
+            #[cfg(feature = "test-support")]
+            Self::Native(_) => 0,
         }
     }
 }

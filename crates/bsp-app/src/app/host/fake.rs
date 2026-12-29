@@ -203,10 +203,12 @@ impl Link for FakeHost {
                 drop(addons);
                 self.list();
             }
-            ToHost::SetSecret { addon, name, value } => self.change(addon, |addon| {
-                addon.secrets.retain(|own| own != name);
-                if !value.is_empty() {
-                    addon.secrets.push(name.clone());
+            ToHost::SetSecrets { addon, values } => self.change(addon, |addon| {
+                for (name, value) in values {
+                    addon.secrets.retain(|own| own != name);
+                    if !value.is_empty() {
+                        addon.secrets.push(name.clone());
+                    }
                 }
             }),
             ToHost::SaveSettings { addon, game, values } => {

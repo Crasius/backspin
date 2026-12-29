@@ -9,6 +9,7 @@ use ui_theme::theme::tokens::{self, TypeRole};
 use ui_widgets::controls::chips;
 
 use crate::controls;
+use crate::nodes::card;
 
 pub(crate) const fn space(space: Space) -> f32 {
     match space {
@@ -48,12 +49,15 @@ pub(crate) fn pad(node: &Node) -> f32 {
     node.look.pad.map_or(own, space)
 }
 
-/// Whether a card holds settings alone: they bring the card of the settings pages with them.
+/// Whether a card holds settings alone, and what may stand between them: they bring the card of
+/// the settings pages with them.
 pub(crate) fn is_settings_card(node: &Node) -> bool {
-    let is_setting = |child: &Node| matches!(child.kind, Kind::Setting { .. } | Kind::Nothing);
+    let is_own = |child: &Node| {
+        card::is_row(&child.kind) || matches!(child.kind, Kind::Message { .. } | Kind::Nothing)
+    };
     matches!(node.kind, Kind::Card)
-        && !node.children.is_empty()
-        && node.children.iter().all(is_setting)
+        && node.children.iter().any(is_own)
+        && node.children.iter().all(|child| card::joins(&child.kind))
 }
 
 pub(crate) const fn tone(tone: Tone, palette: &Palette) -> Option<Color32> {
@@ -88,6 +92,7 @@ pub(crate) const fn role(style: TextStyle) -> TypeRole {
         TextStyle::Small => TypeRole::Small,
         TextStyle::Label => TypeRole::Label,
         TextStyle::Heading => TypeRole::Heading,
+        TextStyle::Lead => TypeRole::Lead,
         TextStyle::Title => TypeRole::Title,
         TextStyle::Display => TypeRole::Display,
     }

@@ -33,7 +33,7 @@ use serde::Serialize;
 
 use crate::action::{Handler, Task};
 use crate::error::{Error, Result};
-use crate::event::{Event, SettingsChanged};
+use crate::event::{Event, MenuAsked, SettingsChanged};
 use crate::interface::Asked;
 use crate::sheet::OpenSheet;
 use crate::words::Learned;
@@ -55,6 +55,8 @@ pub(crate) trait Program {
     /// Its method as the author wrote it, `Glow::details`; empty for a closure.
     fn method(&self, contribution: &str) -> Option<String>;
     fn draw(&self, contribution: &str) -> Option<Draw>;
+    /// Whether these are entries of a clip's menu that depend on the clip.
+    fn is_menu(&self, contribution: &str) -> bool;
     fn run(&self, contribution: &str, subject: Subject) -> Option<Task>;
     fn event(&self, topic: &str, data: &Blob) -> Vec<Task>;
     fn call(&self, asked: Asked) -> Option<Calling>;
@@ -135,6 +137,11 @@ enum Outside {
     Day,
 }
 
+/// The answers of a view a click still finds its handler in (our own). A view that reads its storage
+/// or a state is drawn several times in a row when a clip is through, before the app has shown one of
+/// them.
+const ANSWERS: usize = 8;
+
 /// A view on the screen.
 struct Live {
     /// Which contribution.
@@ -145,8 +152,9 @@ struct Live {
     owner: Rc<dyn Any>,
     subject: Rc<Subject>,
     revision: u64,
-    /// The handlers of the last two answers: a click may still be about the one before.
-    handlers: [(u64, Vec<Handler>); 2],
+    /// The handlers of the last [`ANSWERS`] answers, newest first: a click may still be about one
+    /// before.
+    handlers: VecDeque<(u64, Vec<Handler>)>,
     /// What was sent last, so an unchanged view is not sent again.
     last: Vec<u8>,
     /// The rows a list was asked for, by its key.
@@ -250,7 +258,11 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
             if let Some(ahead) = with(|own| own.ahead.borrow_mut().remove(&view)) {
                 subject::join(ahead, &mut subject);
             }
+            let is_menu = program.is_menu(&contribution);
             show(&program, view, contribution, subject);
+            if is_menu {
+                tell_own(&program, MenuAsked);
+            }
         }
         ToAddon::Update { view, clips, gone } => with(|own| {
             if let Some(live) = own.views.borrow_mut().get_mut(&view) {
@@ -333,7 +345,7 @@ fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: 
         owner,
         subject: Rc::new(subject),
         revision: 0,
-        handlers: Default::default(),
+        handlers: VecDeque::new(),
         last: Vec::new(),
         rows: BTreeMap::new(),
     };
@@ -362,7 +374,7 @@ fn act(view: ViewId, revision: u64, action: u32, value: Value) {
         let handler = Rc::clone(handlers.get(action as usize)?);
         Some((handler, Rc::clone(&live.owner), live.name.clone()))
     });
-    // A click on something that was drawn over twice since: what it meant is gone.
+    // A click on something that was drawn over many times since: what it meant is gone.
     let Some((handler, owner, name)) = found else { return };
     let task = working_at(&name, || handler(&owner, value));
     spawn(name, task);
@@ -463,8 +475,8 @@ fn draw(view: ViewId) {
             Blob(bytes)
         };
         live.revision += 1;
-        live.handlers.swap(0, 1);
-        live.handlers[0] = (live.revision, handlers);
+        live.handlers.truncate(ANSWERS - 1);
+        live.handlers.push_front((live.revision, handlers));
         let revision = live.revision;
         own.out.borrow_mut().push(FromAddon::Shown { view, revision, content });
     });
@@ -623,6 +635,7 @@ pub(crate) fn ask(question: Question) -> Answer {
         // What was recorded changes only with its clip, and the view is about that.
         Question::Offset(_)
         | Question::Saved(_)
+        | Question::Plays { .. }
         | Question::AboutInput(_)
         | Question::Input { .. } => None,
     };

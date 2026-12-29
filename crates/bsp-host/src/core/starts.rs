@@ -19,7 +19,7 @@ use bsp_model::time::TimeSpan;
 
 use super::clients::show;
 use super::interfaces::Call;
-use super::{Core, Own, Up, clock};
+use super::{Core, Own, Up};
 use crate::library::fault;
 use crate::runner::input::Inputs;
 use crate::runner::mail::{Letter, Mail};
@@ -167,8 +167,8 @@ impl Core {
         }
         let why = why.unwrap_or_else(|| "it ended".to_owned());
         tracing::error!("{id} stopped: {why}");
+        let now = self.now();
         let Some(own) = self.addons.get_mut(id) else { return };
-        let now = clock();
         own.faults.push_back(now);
         own.faults.retain(|at| now.since(*at) < FAULTS_IN);
         let is_paused = own.faults.len() >= FAULTS;

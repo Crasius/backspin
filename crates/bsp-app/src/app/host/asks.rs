@@ -23,7 +23,7 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use backspin_contract::encode;
-use backspin_contract::link::{About, ToHost};
+use backspin_contract::link::About;
 use backspin_contract::op::{ClipOp, Fault, FaultKind, Op, Target};
 use backspin_contract::package::{Setting, SettingKind, SettingValue};
 use backspin_contract::place::{Contribution, Place};
@@ -236,6 +236,8 @@ fn tell(app: &mut App, now: f64, (ask, addon): (u64, &str), op: Op) {
             };
             app.toasts.warning(now, said, ways);
         }
+        // It only says something: nothing was made or changed.
+        (Tone::Neutral, None, None) => app.toasts.info(now, said),
         (_, again, opens) => app.toasts.success(now, said, again.or(opens)),
     }
     if !asks_again {
@@ -538,8 +540,7 @@ fn secret(app: &mut App, ctx: &Context, (question, key, is_new): (&Asked, &str, 
     let (is_yes, is_no) = modal.inner;
     if is_yes {
         let value = std::mem::take(&mut app.host.asks.secret).trim().to_owned();
-        let (addon, name) = (question.addon.clone(), key.to_owned());
-        app.host.places.send(ToHost::SetSecret { addon, name, value });
+        app.host.places.keep_secrets(&question.addon, vec![(key.to_owned(), value)]);
         Answer::Yes
     } else if is_no || modal.should_close() {
         Answer::No

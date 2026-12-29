@@ -18,12 +18,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::clip::{ClipId, Span};
+use crate::clip::{Clip, ClipId, Span, Time};
 use crate::is_default;
 
 /// The generation of this module alone. A storage says in its package which one it was built with
 /// ([`crate::package::Setup::storage`]), so a change here leaves every other add-on as it is.
-pub const STORAGE: u32 = 1;
+pub const STORAGE: u32 = 2;
 
 /// Where the clips go, which ones, and when.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,9 +41,20 @@ pub struct Storage {
     /// still play.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<String>,
+    /// The same in two or three words, for the card of a clip that waits for it: `Waits: sign in`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub waits: String,
+    /// Why not even the clips that lie there can be used now, in the user's words: `Sign in to use
+    /// this clip.` Whoever plays one or brings it back reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away: Option<String>,
     /// The space of a place that has a limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<Space>,
+    /// How much of the clips that play from there stays on this PC, in bytes; without one the app's
+    /// own measure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache: Option<u64>,
     /// Files of a [`Signed`] place that a public link plays or shows. A clip's copy stays there
     /// while one of its files is named here, also when its video comes back to this PC, and a file
     /// that [`StorageOp::Publish`] made goes once it is named here no more.
@@ -61,7 +72,10 @@ impl Storage {
             rules: Rules::default(),
             line: None,
             closed: None,
+            waits: String::new(),
+            away: None,
             space: None,
+            cache: None,
             keeps: Vec::new(),
         }
     }
@@ -136,8 +150,8 @@ pub struct Signed {
 #[serde(default)]
 #[expect(clippy::struct_excessive_bools, reason = "each is a switch of its own on the page")]
 pub struct Rules {
-    /// Once they are this old, in days.
-    pub after_days: u32,
+    /// Once they are this old.
+    pub after: Age,
     /// The clips a game's moments made.
     pub auto_clips: bool,
     /// The user's own, and what was made from clips.
@@ -150,7 +164,7 @@ pub struct Rules {
 impl Default for Rules {
     fn default() -> Self {
         Self {
-            after_days: 30,
+            after: Age::default(),
             auto_clips: true,
             own_clips: true,
             recordings: false,
@@ -159,30 +173,109 @@ impl Default for Rules {
     }
 }
 
+/// How old a clip is when it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Age {
+    pub count: u32,
+    pub unit: AgeUnit,
+}
+
+/// A month.
+impl Default for Age {
+    fn default() -> Self {
+        Self { count: 1, unit: AgeUnit::Months }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AgeUnit {
+    Days,
+    Weeks,
+    /// Of thirty days.
+    #[default]
+    Months,
+}
+
+impl AgeUnit {
+    pub const ALL: [Self; 3] = [Self::Days, Self::Weeks, Self::Months];
+
+    /// The most the app counts in it: ten years.
+    pub const fn most(self) -> u32 {
+        match self {
+            Self::Days => 3650,
+            Self::Weeks => 520,
+            Self::Months => 120,
+        }
+    }
+}
+
 /// How the clips may use the user's line.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Line {
-    /// The most they take, in Mbit/s.
+    /// The most they take, in bits a second.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub most: Option<u32>,
-    /// How fast it is, in Mbit/s, when the user knows it better than the test.
+    pub most: Option<u64>,
+    /// How fast it is, in bits a second, when the user knows it better than the test.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub speed: Option<u32>,
+    pub speed: Option<u64>,
     /// Also over a connection that is paid by the megabyte.
     #[serde(skip_serializing_if = "is_default")]
     pub metered: bool,
-    /// The time of day they may go in. None is always.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hours: Option<Hours>,
+    /// When they may go, at most [`Line::HOURS`] of them; none is always.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hours: Vec<Hours>,
 }
 
-/// A stretch of the day, in minutes from midnight; an end before the start is the next morning.
+impl Line {
+    /// The slowest and the fastest a line can be, in bits a second.
+    pub const SPEED: (u64, u64) = (1_000_000, 4_000_000_000);
+    /// The speed the app goes by before it was tested.
+    pub const UNKNOWN: u64 = 100_000_000;
+    /// How much of the line must be free, in percent, for a clip to go.
+    pub const FREE: u32 = 80;
+    /// The most stretches a week can have.
+    pub const HOURS: usize = 8;
+}
+
+/// A stretch of some days, in minutes from midnight; an end before the start is the next morning,
+/// and an end at the start the whole day.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Hours {
+    /// The days it begins on.
+    pub days: Days,
     pub from: u16,
     pub to: u16,
+}
+
+/// Days of the week.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Days(u8);
+
+/// Every day.
+impl Default for Days {
+    fn default() -> Self {
+        Self::EVERY
+    }
+}
+
+impl Days {
+    pub const EVERY: Self = Self(0x7f);
+    pub const WEEKDAYS: Self = Self(0x1f);
+    pub const WEEKENDS: Self = Self(0x60);
+
+    /// These days, by their place in the week: 0 is Monday.
+    pub fn of(days: impl IntoIterator<Item = u8>) -> Self {
+        Self(days.into_iter().filter(|day| *day < 7).fold(0, |bits, day| bits | 1 << day))
+    }
+
+    /// Whether the day is one of them; 0 is Monday.
+    pub const fn has(self, day: u8) -> bool {
+        day < 7 && self.0 & (1 << day) != 0
+    }
 }
 
 /// How much is used, in bytes.
@@ -191,6 +284,10 @@ pub struct Hours {
 pub struct Space {
     pub used: u64,
     pub limit: u64,
+    /// What does not fit is held back only by uploads that ran out of time, which goes by itself:
+    /// the app does not call the place full.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_held: bool,
 }
 
 /// How it goes, for the add-on's own page.
@@ -198,13 +295,19 @@ pub struct Space {
 #[serde(default)]
 pub struct StorageState {
     pub doing: Doing,
-    /// In the user's words: what holds the clips, or why it stopped.
+    /// In the user's words: why it is so ([`Doing`]).
     #[serde(skip_serializing_if = "is_default")]
     pub because: String,
+    /// What a clip on its way waits out now, in the user's words.
+    #[serde(skip_serializing_if = "is_default")]
+    pub trouble: String,
     #[serde(skip_serializing_if = "is_default")]
     pub is_paused: bool,
     /// The last look at the place ([`StorageOp::Check`]).
     pub check: Check,
+    /// A look at the place as it is set up now went well, whatever the last one came to.
+    #[serde(skip_serializing_if = "is_default")]
+    pub has_passed: bool,
     /// The clips on their way, in the order they started.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub going: Vec<ClipId>,
@@ -217,11 +320,16 @@ pub struct StorageState {
     /// The stretch of uploads that runs now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run: Option<Upload>,
+    /// While pictures and marks of clips that are there are left to send.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed: Option<Failed>,
-    /// What the test of the line found, in Mbit/s.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub speed: Option<u32>,
+    /// How often [`StorageOp::TryAgain`] was taken: a page that asked knows by it that it was heard.
+    #[serde(skip_serializing_if = "is_default")]
+    pub tries: u32,
+    #[serde(skip_serializing_if = "is_default")]
+    pub speed: Speed,
     /// Clips that lie there and are not in this library, as far as somebody looked
     /// ([`StorageOp::BringBack`]).
     #[serde(skip_serializing_if = "is_default")]
@@ -229,6 +337,79 @@ pub struct StorageState {
     /// Clips on their way into the library.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bringing: Option<Bringing>,
+    /// What the last [`StorageOp::BringBack`] came to, while Backspin runs. A look at a [`Signed`]
+    /// place that Backspin made by itself and that broke off is here too, with no clip and the
+    /// reason; the next one that ends well takes the reason away.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brought: Option<Brought>,
+}
+
+/// The pictures and marks beside videos that are there, of so many clips.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Details {
+    pub done: u32,
+    pub total: u32,
+    /// 0 to 1; it never runs backwards.
+    pub part: f32,
+}
+
+/// How fast the line is, and the test of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Speed {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub found: Option<Found>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test: Option<SpeedTest>,
+    /// Why the last test failed, in the user's words, while no other runs.
+    #[serde(skip_serializing_if = "is_default")]
+    pub failed: String,
+    /// How often [`StorageOp::Measure`] was taken, and how many tests found something.
+    #[serde(skip_serializing_if = "is_default")]
+    pub asks: u32,
+    #[serde(skip_serializing_if = "is_default")]
+    pub done: u32,
+}
+
+/// What a test of the line found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Found {
+    pub at: Time,
+    /// Bits a second to the place, over as many connections as the clips take.
+    pub upload: u64,
+}
+
+/// A test of the line that runs, or waits to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpeedTest {
+    /// Something holds it that passes, a sentence of its own.
+    Held(String),
+    /// So many clips on their way go first.
+    AfterClips(u32),
+    /// What was left there unfinished goes first.
+    AfterCleanup,
+    Starting,
+    Uploading {
+        /// In seconds.
+        left: u32,
+        /// Bits a second so far, from its first second on.
+        rate: Option<u64>,
+    },
+    /// Something this version does not know yet.
+    #[serde(other)]
+    Newer,
+}
+
+/// Clips that came into the library.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Brought {
+    pub clips: u32,
+    /// Why not all of them, in the user's words.
+    #[serde(skip_serializing_if = "is_default")]
+    pub because: String,
 }
 
 /// How far the missing clips are ([`StorageState::bringing`]).
@@ -245,24 +426,36 @@ pub struct Bringing {
 #[serde(default)]
 pub struct Failed {
     pub clips: u32,
+    /// Clips of which only a picture or marks did not go.
+    pub details: u32,
     /// Why the last one did not, in the user's words.
     pub because: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Doing {
-    /// There is no place yet, or it is not ready.
+    /// There is no place yet, or it is not ready, because ...
     #[default]
     NotReady,
     /// It looks which clips there are.
     Looking,
     /// Everything that is to go is there.
     UpToDate,
+    /// Everything but what failed.
+    Partly,
+    /// Clips are on their way; others wait because ..., if they do.
     Uploading,
+    /// Pictures and marks of clips that are there.
+    Details,
     /// It tests how fast the line is, before the first clip.
     Testing,
+    /// What goes before the first clip ends.
+    Starting,
     /// Something holds it that passes: a game, the hours, a busy line.
+    Held,
+    /// It waits for something, and the reason says all of it: a clip still changes.
     Waiting,
+    Paused,
     /// The place refused; it goes on when the user checks it or tries again.
     Stopped,
     /// Something this version does not know yet.
@@ -275,6 +468,8 @@ pub enum Doing {
 pub enum Check {
     #[default]
     None,
+    /// It is about to start.
+    Due,
     Running,
     Passed {
         /// Whether files there can be deleted.
@@ -300,13 +495,17 @@ pub struct Upload {
     pub part: f32,
     /// Bits a second.
     pub rate: Option<u64>,
-    /// How long it still takes, once that is known; below a minute it is no nearer than that.
+    /// How long it still takes, once that is known: in minutes, from an hour on in hours. Below a
+    /// minute it is no nearer than that.
     pub left: Option<Span>,
 }
 
 /// What an add-on can ask of its storage. Each needs [`crate::package::Permission::Storage`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum StorageOp {
+    /// The user looks at the page: the figures are wanted now, also while something holds the clips,
+    /// and at a [`Signed`] place what is missing here.
+    Show,
     /// Writes a small file there, reads it back and removes it. Nothing, or why it failed.
     Check,
     Pause(bool),
@@ -322,8 +521,8 @@ pub enum StorageOp {
     BringBack,
     /// Brings what a public link to the clip plays to a [`Signed`] place, and answers with it
     /// ([`crate::answer::PUBLISHED`]). It plays in every browser: a clip that does lies there as it is, for another
-    /// one a file is made. The progress is a part from 0 to 1. Name its files in
-    /// [`Storage::keeps`] as long as the link lives.
+    /// one a file is made. On the way it says how far it is ([`crate::answer::MAKING`]). Name its
+    /// files in [`Storage::keeps`] as long as the link lives.
     Publish {
         clip: ClipId,
         quality: Quality,
@@ -331,6 +530,12 @@ pub enum StorageOp {
     /// Gives up what [`StorageOp::Publish`] made for a link that did not come to be. A file that is
     /// not of its making stays.
     Discard(Vec<String>),
+    /// The files of a [`Signed`] place may have been deleted there, as when a plan ended: the copies
+    /// whose file its list names no more leave the clips. It is done while the storage is closed too.
+    /// Nothing, or why nobody could tell; then every copy stays.
+    Recheck,
+    /// How many clips of this library have their video nowhere else ([`crate::answer::COUNT`]).
+    OnlyThere,
     /// The clips of this library whose copies these files are ([`crate::answer::CLIPS_OF`]).
     ClipsOf(Vec<String>),
 }
@@ -345,6 +550,75 @@ pub enum Quality {
     High,
     Balanced,
     Small,
+}
+
+/// How far the files of a public link are.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Making {
+    pub does: MakingStep,
+    /// Which step this is, from 1.
+    pub at: u8,
+    /// All of them, with the last one: the add-on makes the link of the files.
+    pub of: u8,
+    /// How much of the step is done, 0 to 1.
+    pub part: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MakingStep {
+    /// The clip comes from the place, where alone its video lies.
+    Downloading,
+    /// A file is made with the same picture.
+    Preparing,
+    /// The picture is encoded again.
+    Encoding,
+    Uploading,
+    /// The clip goes up itself, as one the user asked for, and it waits or failed: the app says so
+    /// on its card, so the add-on says nothing there.
+    Held,
+    /// The video is there, and only the page's pictures still go up: the last step, in which the
+    /// add-on makes the link as soon as it has the files.
+    Linking,
+    /// What this version does not know yet.
+    #[serde(other)]
+    Newer,
+}
+
+/// What public links to a clip play, before one is made.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Plays {
+    /// Whether its video is within reach: on this PC, or whole at the place.
+    pub is_reached: bool,
+    /// What each quality comes to.
+    pub comes_to: ComesTo,
+    /// A name for what add-ons draw over the clip, which is part of the picture. Another name is
+    /// another picture; empty while nothing is drawn.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub layers: String,
+    /// The clip with its words in English, for a page everybody reads.
+    pub in_english: Clip,
+}
+
+/// What each [`Quality`] of a clip comes to, as the app writes it: `1080p60 · 12 MB`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ComesTo {
+    pub original: String,
+    pub high: String,
+    pub balanced: String,
+    pub small: String,
+}
+
+impl ComesTo {
+    pub fn of(&self, quality: Quality) -> &str {
+        match quality {
+            Quality::Original => &self.original,
+            Quality::High => &self.high,
+            Quality::Balanced => &self.balanced,
+            Quality::Small => &self.small,
+        }
+    }
 }
 
 /// The files of a public link, by their names at the place, and what a browser has to know before
@@ -407,6 +681,10 @@ pub struct Begin {
     pub bytes: u64,
     /// The size of every part but the last.
     pub part_bytes: u64,
+    /// The speed test, which is given up instead of finished: that it does not fit is no news about
+    /// the space.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_test: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

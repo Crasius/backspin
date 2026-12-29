@@ -46,6 +46,8 @@ pub mod recorder;
 pub mod restore;
 pub mod storage;
 pub mod stream;
+#[cfg(feature = "test-support")]
+pub mod testing;
 pub mod uploads;
 
 bsp_i18n::catalog!("en", "de", "es");

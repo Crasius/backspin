@@ -597,7 +597,8 @@ fn held(entry: &ClipEntry, is_here: bool, described: Arc<Described>) -> Held {
     }
 }
 
-fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
+/// The clip as the contract says it, in the words of the language in use.
+pub(crate) fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
     let own = &entry.sidecar;
     let moments = own.markers.iter().map(|marker| {
         let kind = kinds::find(&own.kinds, &marker.kind);

@@ -27,6 +27,16 @@ impl<T: Into<String>> From<T> for Choice {
     }
 }
 
+/// One number of [`Kind::Figures`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Figure {
+    /// `None` while it is not known: a dash stands there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    pub label: String,
+}
+
 /// What a node is.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Kind {
@@ -58,6 +68,12 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "is_default")]
         least: [f32; 2],
     },
+    /// The first child beside the second in halves, as on the app's own settings pages; below each
+    /// other where one of them would get less than `least`. The first keeps to its half while the
+    /// second is [`Kind::Nothing`].
+    Columns {
+        least: f32,
+    },
     /// Scrolls its children when they are higher than its space.
     Scroll,
     /// A surface with padding.
@@ -72,7 +88,29 @@ pub enum Kind {
     },
     /// Pushes its neighbours apart.
     Spacer,
+    /// A line between two parts. In a card of settings [`super::Look::height`] is the room under
+    /// it.
     Divider,
+
+    // Beside [`Kind::Setting`] in a card of settings.
+    /// A line about the rows above it, with the sign of its tone. A button as its child stands at
+    /// its end.
+    Message {
+        text: String,
+    },
+    /// Big numbers over what they count, in even columns.
+    Figures(Vec<Figure>),
+    /// How far something is, 0 to 1, below words that say it: `text` at the start, `detail` at the
+    /// end.
+    Meter {
+        text: String,
+        #[serde(default, skip_serializing_if = "is_default")]
+        detail: String,
+        part: f32,
+    },
+    /// How much of something is used, 0 to 1, in the colour of its tone. However little is, it
+    /// shows; [`super::Look::hint`] says it for a screen reader.
+    Level(f32),
 
     // Content.
     Text {
@@ -101,6 +139,12 @@ pub enum Kind {
     },
     /// How far something is, 0 to 1; without a number it only runs.
     Progress(Option<f32>),
+    /// A word with a check mark that shows for a moment and fades: `Saved`. It does so whenever
+    /// `times` has risen while it is on the screen; without words it is gone at once.
+    Flash {
+        text: String,
+        times: u32,
+    },
     /// Stands for content that is on its way, in its final size.
     Skeleton,
     /// Nothing here yet: an icon, a line, and what to do about it as children.
@@ -156,6 +200,18 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         icon: Option<Icon>,
     },
+    /// A secret of the add-on ([`crate::package::SettingKind::Secret`]) to type in. What is typed
+    /// never comes to the add-on: a change says whether something stands there
+    /// ([`super::Value::Bool`]), and a button that names it keeps it ([`super::Look::keeps`]). It
+    /// starts empty each time.
+    Secret {
+        name: String,
+        #[serde(default, skip_serializing_if = "is_default")]
+        placeholder: String,
+        /// Its letters show, as those of a user name: for the half of a key that is none.
+        #[serde(default, skip_serializing_if = "is_default")]
+        is_shown: bool,
+    },
     /// Looks like a search field and opens something when it is clicked ([`On::Click`]). Its key
     /// does the same while its place is on the screen and nobody types.
     Opener {
@@ -183,6 +239,7 @@ pub enum Kind {
         text: String,
         placeholder: String,
     },
+    /// A number with its two signs, which [`super::Look::signs`] names.
     Number {
         value: f64,
         min: f64,
@@ -191,6 +248,14 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "is_default")]
         unit: String,
     },
+    /// Bits a second, shown in a unit the user picks beside it.
+    Rate {
+        value: f64,
+        min: f64,
+        max: f64,
+    },
+    /// A time of the day in minutes from midnight; its two signs go by whole hours.
+    Hour(u16),
     Slider {
         value: f64,
         min: f64,

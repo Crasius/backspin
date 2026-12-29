@@ -121,11 +121,8 @@ pub fn message_named(
         Tone::Neutral | Tone::Marker(_) => (palette.text_secondary, icons::INFO),
     };
     let width = ui.available_width();
-    let fix_width = fix.map_or(0.0, |(label, _)| width_of(ui, label, false) + CONTROL_GAP);
-    let text_left = ROW_PAD_X + tokens::ICON + tokens::SPACE_S;
-    let room = (width - text_left - ROW_PAD_X - fix_width).max(1.0);
-    let body =
-        text::wrapped(ui, words, (TypeRole::Body.font(), color), (room, usize::MAX, Align::LEFT));
+    let (body, fix_width) = message_body(ui, width, (words, color), fix.map(|(label, _)| label));
+    let text_left = MESSAGE_TEXT;
     let line = body.size().y.max(tokens::ROW_CONTROL);
     let (rect, response) =
         ui.allocate_exact_size(vec2(width, line + 2.0 * ROW_PAD_Y), Sense::hover());
@@ -143,6 +140,28 @@ pub fn message_named(
     let mut child =
         ui.new_child(UiBuilder::new().max_rect(slot).layout(Layout::right_to_left(Align::Center)));
     Button::secondary(label).named(name.unwrap_or(label)).show(&mut child).clicked()
+}
+
+/// Where a [`message`]'s words begin.
+const MESSAGE_TEXT: f32 = ROW_PAD_X + tokens::ICON + tokens::SPACE_S;
+
+/// The words of a [`message`] in `width`, and the room its fix takes.
+fn message_body(
+    ui: &Ui,
+    width: f32,
+    (words, color): (&str, Color32),
+    fix: Option<&str>,
+) -> (Line, f32) {
+    let fix_width = fix.map_or(0.0, |label| width_of(ui, label, false) + CONTROL_GAP);
+    let room = (width - MESSAGE_TEXT - ROW_PAD_X - fix_width).max(1.0);
+    let room = (room, usize::MAX, Align::LEFT);
+    (text::wrapped(ui, words, (TypeRole::Body.font(), color), room), fix_width)
+}
+
+/// The height of a [`message`] in `width` with the button `fix`.
+pub fn message_height(ui: &Ui, width: f32, words: &str, fix: Option<&str>) -> f32 {
+    let (body, _) = message_body(ui, width, (words, Color32::PLACEHOLDER), fix);
+    body.size().y.max(tokens::ROW_CONTROL) + 2.0 * ROW_PAD_Y
 }
 
 /// A group's title (module doc), with the gap to its card below it.

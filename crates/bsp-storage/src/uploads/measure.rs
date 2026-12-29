@@ -17,19 +17,27 @@
 //! reach. One that failed is tried again after [`RETRY`]; one a gate stopped, with the next
 //! open gates.
 //!
+//! # The page
+//! The storage shows the measurement's life: `Measuring::shown` turns the running job's step
+//! (`bsp_cloud::measure::Steps`), its time left and the upload's rate so far, or what holds an
+//! asked measurement back, into the contract's [`Speed`]. It counts the asks and the measurements
+//! that ended well, so a page knows that its click was taken and when a result is new; a
+//! measurement that failed keeps its words until the next one starts or ends well.
+//!
 //! # The result
 //! goes into the limits the control thread works with (`bsp_cloud::measure::apply`: the quiet-line
 //! threshold unless the user set it by hand; never the rate limit), and the place keeps it
 //! (`crate::copies::Desk::measured`).
 
+use backspin_contract::storage::{Speed, SpeedTest};
 use bsp_cloud::LineCounters;
-use bsp_cloud::measure::{self, MeasureError, Probe};
+use bsp_cloud::measure::{self, At, MeasureError, Probe, Step};
 use bsp_cloud::settings::{LineMeasurement, NetworkLimits};
 use bsp_cloud::target::Target;
 use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
-use super::jobs::Seat;
+use super::jobs::{Row, Seat, What};
 use super::line::Address;
 
 /// A measurement that failed is tried again after this (our own).
@@ -49,6 +57,12 @@ pub struct Measuring {
     asked: bool,
     /// After a failure: not before this.
     not_before: Option<Timestamp>,
+    /// Why the last measurement failed (module doc, The page).
+    failed: Option<Kept>,
+    /// The asks taken so far.
+    asks: u32,
+    /// The measurements that ended with a result.
+    done: u32,
 }
 
 impl Measuring {
@@ -56,6 +70,8 @@ impl Measuring {
     pub fn ask(&mut self) {
         self.asked = true;
         self.not_before = None;
+        self.failed = None;
+        self.asks += 1;
     }
 
     /// Whether a measurement is due at `now` (module doc, When). `interface` is the one the
@@ -87,14 +103,70 @@ impl Measuring {
             Err(error) => {
                 self.asked = false;
                 self.not_before = Some(now + RETRY);
+                self.failed = Some(error.words());
                 return Err(error);
             }
         };
         self.asked = false;
         self.not_before = None;
+        self.failed = None;
+        self.done += 1;
         measure::apply(limits, found);
         Ok(())
     }
+
+    /// The measuring now (module doc, The page): the measurement in `row`, or what holds an asked
+    /// one back: the job that runs first, else `why`.
+    pub fn page(&self, row: &Row, why: Option<String>, now: Timestamp) -> Speed {
+        let held = ahead(row).or_else(|| why.map(SpeedTest::Held));
+        let job = row.jobs().iter().find(|job| job.what() == What::Measure && !job.is_stopping());
+        let job = job.map(|job| (job.steps().now(), job.progress().sent()));
+        self.shown(job, held, now)
+    }
+
+    /// [`Self::page`], where `job` is the running measurement's step and the bytes it handed the
+    /// target so far.
+    fn shown(&self, job: Option<(At, u64)>, held: Option<SpeedTest>, now: Timestamp) -> Speed {
+        let test = match job {
+            Some((at, sent)) => Some(running(at, sent, now)),
+            None => self.asked.then(|| held.unwrap_or(SpeedTest::Starting)),
+        };
+        let failed = self.failed.as_ref().filter(|_| test.is_none());
+        let failed = failed.map(Kept::said).unwrap_or_default();
+        Speed { found: None, test, failed, asks: self.asks, done: self.done }
+    }
+}
+
+/// The jobs of `row` an asked measurement waits for.
+fn ahead(row: &Row) -> Option<SpeedTest> {
+    Some(match row.jobs() {
+        [] => return None,
+        [alone] if alone.is_alone() => SpeedTest::AfterCleanup,
+        jobs => SpeedTest::AfterClips(u32::try_from(jobs.len()).unwrap_or(u32::MAX)),
+    })
+}
+
+/// The step `at` of a running measurement at `now`, with its whole seconds left and, while the
+/// upload runs, its rate over the bytes handed since its start (from a second on, so the first
+/// bytes in the socket's buffer do not read as the line).
+fn running(at: At, sent: u64, now: Timestamp) -> SpeedTest {
+    let took = now.since(at.since);
+    match at.step {
+        Step::Starting => SpeedTest::Starting,
+        Step::Uploading => {
+            let rate = (took >= TimeSpan::from_secs(1))
+                .then(|| measure::rate_of(sent.saturating_sub(at.sent), took))
+                .flatten();
+            let left = at.step.length().map_or(0, |length| whole_secs(length - took));
+            SpeedTest::Uploading { left, rate: rate.map(|rate| u64::from(rate.as_bps())) }
+        }
+    }
+}
+
+/// `span` in whole seconds, rounded up, none below nothing: "1 s left" until it is over.
+fn whole_secs(span: TimeSpan) -> u32 {
+    let millis = u64::try_from(span.as_millis()).unwrap_or(0);
+    u32::try_from(millis.div_ceil(1000)).unwrap_or(u32::MAX)
 }
 
 /// What the worker measures with.
@@ -118,6 +190,7 @@ pub fn run(tools: &Tools<'_>) -> Result<LineMeasurement, MeasureError> {
         clock: tools.clock,
         wait: &*seat.stop,
         progress: &seat.progress,
+        steps: &seat.steps,
         lanes: &seat.lanes,
         one_part_each: tools.one_part_each,
     };
@@ -177,5 +250,44 @@ mod tests {
         assert!(measuring.is_wanted(&limits, None, NOW + RETRY));
         measuring.ask();
         assert!(measuring.is_wanted(&limits, None, soon), "asked");
+    }
+
+    /// The page's view (module doc, The page): an ask is counted and waits with its reason or
+    /// starts; a running job reads as its step with the whole seconds left and, from the
+    /// upload's first second on, its rate; a failure stays until the next ask; a result is
+    /// counted.
+    #[test]
+    fn the_page_sees_each_ask_step_failure_and_result() {
+        let mut measuring = Measuring::default();
+        let mut limits = NetworkLimits::default();
+        assert_eq!(measuring.shown(None, None, NOW), Speed::default(), "nothing to show");
+        measuring.ask();
+        let game = SpeedTest::Held("A game is running.".to_owned());
+        let waits = measuring.shown(None, Some(game.clone()), NOW);
+        assert_eq!((waits.asks, waits.test), (1, Some(game)));
+        let taken = measuring.shown(None, None, NOW).test;
+        assert_eq!(taken, Some(SpeedTest::Starting), "taken, no job yet");
+
+        let ms = TimeSpan::from_millis;
+        let upload = At { step: Step::Uploading, since: NOW, sent: 1_000 };
+        let test =
+            |millis, sent| measuring.shown(Some((upload, sent)), None, NOW + ms(millis)).test;
+        let soon = Some(SpeedTest::Uploading { left: 8, rate: None });
+        assert_eq!(test(500, 9_000_000), soon, "7.5 s left reads as 8; no rate before a second");
+        let rate = Some(84_000_000);
+        assert_eq!(test(2_000, 21_001_000), Some(SpeedTest::Uploading { left: 6, rate }));
+        let over = test(9_000, 30_001_000);
+        assert!(matches!(over, Some(SpeedTest::Uploading { left: 0, .. })), "never below nothing");
+
+        let refused = MeasureError::Line("Could not reach the bucket.".into());
+        assert!(measuring.ended(Err(refused), &mut limits, NOW).is_err());
+        let failed = measuring.shown(None, None, NOW);
+        assert_eq!((failed.test, &*failed.failed), (None, "Could not reach the bucket."));
+        measuring.ask();
+        let again = measuring.shown(None, None, NOW);
+        assert_eq!((again.asks, &*again.failed), (2, ""), "asked again: the failure is acted on");
+        measuring.ended(Ok(found(3)), &mut limits, NOW).unwrap();
+        let done = measuring.shown(None, None, NOW);
+        assert_eq!((done.test, done.done, &*done.failed), (None, 1, ""));
     }
 }

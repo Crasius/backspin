@@ -191,6 +191,9 @@ pub enum On {
     Create,
     /// A double click.
     Open,
+    /// The user came to it: with [`Value::Bool`] true once it is on the screen, with false when
+    /// the pointer is back in the window, as after a look at the browser.
+    Arrive,
     /// The `×` of a chip, or of a word in [`Kind::Tokens`]; there with [`Value::Text`].
     Remove,
     /// The number or the choice of a picker's row. [`Value::Set`].

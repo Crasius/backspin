@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use backspin_contract::Blob;
 use backspin_contract::package;
-use backspin_contract::place::{Content, Subject};
+use backspin_contract::place::{Content, Contribution, Does, Place, Subject};
 use backspin_contract::view::Node;
 
 use crate::Addon;
@@ -71,6 +71,13 @@ impl<T: Addon> Program for Runs<T> {
             (Subject::Whether, _) => Content::View(Node::default()),
             _ => drawn(&this, subject, handlers),
         }))
+    }
+
+    fn is_menu(&self, contribution: &str) -> bool {
+        let is_it = |own: &Contribution| {
+            own.id == contribution && own.place == Place::ClipMenu && own.does == Does::Asks
+        };
+        self.setup.added.iter().any(|added| is_it(&added.contribution))
     }
 
     fn run(&self, contribution: &str, subject: Subject) -> Option<Task> {

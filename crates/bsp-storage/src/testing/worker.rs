@@ -5,22 +5,22 @@ use std::io::{BufRead as _, BufReader, Write as _, pipe};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use crate::export::{Exporter, Worker};
 use bsp_cloud::wait::StopSignal;
 use bsp_ipc::{EXPORT_CANCEL, ExportFailure, ExportJob, ExportNotice, VideoAsk};
 use bsp_media::test_support::{write_clip, write_nal_clip};
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
-use bsp_storage::export::{Exporter, Worker};
 
 use super::{OWN, lock};
 
 /// The preview strip every clip of these tests has.
-pub(crate) const STRIP: &[u8] = b"a strip";
+pub const STRIP: &[u8] = b"a strip";
 
 /// What a [`FakeWorker`] does with its next jobs.
 #[derive(Clone, Default)]
-pub(crate) enum Work {
+pub enum Work {
     #[default]
     Makes,
     Fails(ExportFailure),
@@ -30,18 +30,18 @@ pub(crate) enum Work {
 
 /// It writes a clip that plays, one with H.264 for a preset, or does not.
 #[derive(Default)]
-pub(crate) struct FakeWorker {
+pub struct FakeWorker {
     work: Mutex<Work>,
     /// The source of each was there, and the layers over it.
     jobs: Mutex<Vec<ExportJob>>,
 }
 
 impl FakeWorker {
-    pub(crate) fn does(&self, work: Work) {
+    pub fn does(&self, work: Work) {
         *lock(&self.work) = work;
     }
 
-    pub(crate) fn jobs(&self) -> Vec<ExportJob> {
+    pub fn jobs(&self) -> Vec<ExportJob> {
         lock(&self.jobs).clone()
     }
 }

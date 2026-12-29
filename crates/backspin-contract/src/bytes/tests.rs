@@ -9,7 +9,7 @@ use crate::message::{Changed, FromAddon, Ticket, ToAddon, ViewId};
 use crate::op::{Fault, FaultKind, Track};
 use crate::package::{Package, Permission, Setting, SettingKind, Setup, Wish};
 use crate::place::{Content, Contribution, Does, Place, SelectionButton, Subject, Topic};
-use crate::view::{Choice, Icon, Kind, Look, Node, On, Reaction, Tone, Value};
+use crate::view::{Above, Choice, Icon, Kind, Look, Node, On, Reaction, Tone, Value};
 use crate::{Blob, decode, encode};
 
 fn text(text: &str) -> Node {
@@ -65,7 +65,7 @@ fn tree() -> Node {
         kind: Kind::Column,
         children: vec![
             text("Matches"),
-            Node { look, on, ..button.into() },
+            Node { look: Box::new(look), on, ..button.into() },
             Kind::Drawing(drawing).into(),
             Kind::Progress(None).into(),
             Kind::Progress(Some(0.25)).into(),
@@ -281,12 +281,20 @@ fn a_view_as_deep_as_people_build_them_is_read_and_a_bottomless_one_refused() {
             ..Node::default()
         })
     }
+    fn over(depth: u32) -> Node {
+        (0..depth).fold(text("on top"), |node, _| {
+            let above = Some(Box::new(Above { node, ..Above::default() }));
+            Node { look: Box::new(Look { above, ..Look::default() }), ..Node::default() }
+        })
+    }
     // An unoptimized build takes four times the stack of the one that ships.
     let read = std::thread::Builder::new().stack_size(4 << 20);
     let read = read.spawn(|| {
-        assert_eq!(decode::<Node>(&encode(&nested(200))).unwrap(), nested(200));
-        let error = decode::<Node>(&encode(&nested(400))).unwrap_err();
-        assert!(error.to_string().ends_with("too much in itself"), "{error}");
+        for (fits, deep) in [(nested(145), nested(160)), (over(95), over(110))] {
+            assert_eq!(decode::<Node>(&encode(&fits)).unwrap(), fits);
+            let error = decode::<Node>(&encode(&deep)).unwrap_err();
+            assert!(error.to_string().ends_with("too much in itself"), "{error}");
+        }
     });
     read.unwrap().join().unwrap();
     // Passing over something deep needs no stack at all.

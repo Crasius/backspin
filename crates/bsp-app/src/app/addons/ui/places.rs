@@ -4,14 +4,15 @@
 //!
 //! - **The line of a place** ([`state`]) comes from its link first and from the status it pushed
 //!   only while that link is ready: the link keeps the last status of a storage that ended, and it
-//!   says nothing about now.
+//!   says nothing about now. A place that is switched on but not installed any more is known by the
+//!   label its copies carry.
 //! - **A pick** ([`run`]) switches the place on and opens its page, as soon as the host, which a
 //!   first pick starts, knows it ([`Kept::opens`](super::Kept)). A place that was on goes off
 //!   only when every clip still plays without it ([`only_there`]); until the library read the
 //!   clips, nothing goes off. A place that stays on also goes on taking clips, and the toast says
 //!   so. Its uploads cannot rest instead: a storage forgets its pause when it ends
 //!   (`bsp_ipc::storage::message::ToStorage::Pause`), and the host starts it again, so a lasting
-//!   rest would be a setting the user never sees. A place that cannot run here goes off by the same
+//!   rest would be a setting the user never sees. A place that is missing here goes off by the same
 //!   rule, without a toast: one that stays keeps its line.
 //! - The places are built while a settings page shows, in the app's logic, so the page and the
 //!   sidebar's search draw what holds in that frame.
@@ -23,6 +24,7 @@ use bsp_ipc::storage::message::status::{Activity, Space, Status};
 use bsp_model::addon::AddonId;
 use bsp_model::units::ByteSize;
 use bsp_store::library::ClipEntry;
+use bsp_store::packages::{self, Missing};
 use egui::Context;
 use ui_settings::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 
@@ -71,6 +73,23 @@ pub fn places(app: &App) -> Vec<Place> {
         Place { id: own.id.clone(), name: own.name.clone(), standing }
     };
     let mut places: Vec<Place> = app.addons.storages().iter().map(place).collect();
+    for own in &app.addons_kept.missing {
+        let id = packages::name_in_sidecars(&own.id);
+        let stored = app.addons_kept.storage.lines().iter();
+        let Some(stored) = stored.clone().find(|stored| stored.addon.as_str() == id) else {
+            continue;
+        };
+        let (id, name) = (stored.addon.clone(), stored.label.clone());
+        if places.iter().any(|place| place.id == id) {
+            continue;
+        }
+        let words = if own.is_damaged {
+            t!("places.cannot_run", name = &name)
+        } else {
+            t!("places.not_installed", name = &name)
+        };
+        places.push(Place { id, name, standing: Standing::Missing(words) });
+    }
     places.sort_by(|a, b| a.name.cmp(&b.name));
     places
 }
@@ -202,9 +221,14 @@ pub fn page_with_clips(app: &mut App) -> Page {
 }
 
 /// Switches the storage `id` on or off.
-fn switch(app: &App, id: &AddonId, is_on: bool) {
+fn switch(app: &mut App, id: &AddonId, is_on: bool) {
     if let Some(own) = app.addons.storage(id.as_str()) {
         app.host.places.switch(&own.addon, is_on);
+        return;
+    }
+    let is_it = |own: &mut Missing| packages::name_in_sidecars(&own.id) == id.as_str();
+    for own in app.addons_kept.missing.extract_if(.., is_it) {
+        app.host.places.switch(&own.id, false);
     }
 }
 

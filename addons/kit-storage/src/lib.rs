@@ -1,190 +1,119 @@
-//! What the add-ons that keep clips elsewhere share: the page that says how it goes, and the words
-//! for sizes and times on it. The copying itself is the app's (`backspin::storage`).
+//! What the add-ons that keep clips elsewhere share: the cards of their page that are the same for
+//! every place, and what the user chose on them. The copying itself is the app's
+//! (`backspin::storage`).
+//!
+//! | Module | What it is |
+//! |---|---|
+//! | [`uploads`] | what the clips on their way do |
+//! | [`rules`] | which clips go, and what happens to the video on this PC then |
+//! | [`network`] | how much of the user's line they take, and at which hours |
+//! | [`speed`] | the test of that line, a row of the card above |
+//! | [`rates`] | rates as a line is sold |
+//!
+//! An add-on keeps a [`Page`], says its words in a [`Place`], and puts the cards on its page:
 //!
 //! ```ignore
-//! app.settings_page("Copies", Self::page);
-//!
-//! fn page(&self) -> View {
-//!     kit_storage::status::<Self>(t!("way"), false)
+//! impl kit_storage::Place for MyBucket {
+//!     fn page(&self) -> &Page { &self.page }
+//!     fn words() -> Words { .. }
 //! }
+//!
+//! columns(COLUMN_MIN, [uploads::card::<Self>(&own, None), ..], [rules::cards(self, true), ..])
 //! ```
 
+pub mod network;
+pub mod rates;
+pub mod rules;
+pub mod speed;
+pub mod uploads;
+
 use backspin::prelude::*;
-use backspin::storage::{self, Check, Doing, Hours, StorageState, Upload};
+use backspin::storage::{self, Line, Rules};
+use serde::{Deserialize, Serialize};
 
-/// How it goes with the clips on their way to a place, and what the user can do about it: hold
-/// them, look at the place again, try again what failed, test the line of a place beyond it. `way`
-/// is what the way there is called: "The way to the folder".
-#[must_use]
-pub fn status<T: 'static>(way: &str, has_line: bool) -> View {
-    let own = storage::state();
-    let (headline, tone) = headline(&own);
-    column((
-        card((
-            row((heading(headline).tone(tone), spacer(), hold::<T>(own.is_paused))),
-            (!own.because.is_empty()).then(|| text(&own.because).muted()),
-            own.run.as_ref().map(going),
-            row((
-                own.stored.map(|clips| stat(clips, t!("stat.copied"))),
-                own.waiting.map(|clips| stat(clips, t!("stat.waiting"))),
-                own.speed.filter(|_| has_line).map(|most| stat(most, t!("stat.speed"))),
-            )),
-            own.failed.as_ref().map(|own| {
-                row((
-                    column((
-                        text(t!("failed", count = own.clips)).tone(Tone::Bad),
-                        small(&own.because),
-                    )),
-                    spacer(),
-                    button(t!("act.try_again")).on_click(go_on::<T>),
-                ))
-            }),
-        )),
-        has_line.then(|| missing::<T>(&own)).flatten(),
-        card(row((
-            column((text(way), found(&own))),
-            spacer(),
-            has_line.then(|| button(t!("act.test_speed")).quiet().on_click(measure::<T>)),
-            button(t!("act.check_again")).busy(own.check == Check::Running).on_click(look::<T>),
-        ))),
-    ))
+/// The narrowest half of such a page (our own number: a row's label beside a text field that shows
+/// a region's hint whole, about 340 px).
+pub const COLUMN_MIN: f32 = 520.0;
+
+/// What the user chose for a place, whatever the place is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Chosen {
+    pub rules: Rules,
+    pub line: Line,
 }
 
-/// The clips that lie there and are not in this library.
-fn missing<T: 'static>(own: &StorageState) -> Option<View> {
-    let words = match own.bringing {
-        Some(way) if way.total == 0 => t!("lost.looking").to_owned(),
-        Some(way) => t!("lost.bringing", done = way.done, total = way.total),
-        None => match own.missing {
-            0 => t!("lost.can").to_owned(),
-            clips => t!("lost.there", count = clips),
-        },
-    };
-    Some(card(row((
-        column((text(words), small(t!("lost.stay")))),
-        spacer(),
-        button(t!("lost.bring")).busy(own.bringing.is_some()).on_click(bring_back::<T>),
-    ))))
+/// What an add-on keeps for these cards.
+#[derive(Clone, Default)]
+pub struct Page {
+    pub chosen: Saved<Chosen>,
+    form: State<Form>,
 }
 
-async fn bring_back<T>(_: &T) -> Result {
-    let words = match storage::bring_back().await? {
-        0 => t!("lost.none").to_owned(),
-        clips => t!("lost.back", count = clips),
-    };
-    app::tell(words);
-    Ok(())
-}
+impl Page {
+    /// The user came to the page: no question of an earlier visit stands there, and the app looks
+    /// for what the page shows.
+    pub fn opened(&self) {
+        self.form.set(Form::default());
+        storage::show();
+    }
 
-fn hold<T: 'static>(is_paused: bool) -> View {
-    if is_paused {
-        button(t!("act.go_on")).primary().on_click(resume::<T>)
-    } else {
-        button(t!("act.pause")).quiet().on_click(pause::<T>)
+    fn change(&self, change: impl FnOnce(&mut Chosen)) {
+        self.chosen.update(change);
     }
 }
 
-fn pause<T>(_: &T) {
-    storage::pause(true);
+/// What the user clicked and the app has not taken yet, or reads before it holds.
+#[derive(Clone, Debug, Default)]
+struct Form {
+    /// They picked "Remove" and read what it does.
+    asks_remove: bool,
+    /// The count of tries when they clicked "Try again".
+    tried: Option<u32>,
+    /// The count of asks when they clicked "Test speed".
+    tested: Option<u32>,
 }
 
-fn resume<T>(_: &T) {
-    storage::pause(false);
+/// An add-on with a page of these cards.
+pub trait Place: Sized + 'static {
+    fn page(&self) -> &Page;
+    fn words() -> Words;
 }
 
-fn go_on<T>(_: &T) {
-    storage::try_again();
-}
+/// The cards in the words of a place, in the user's language. In a language with cases each stands
+/// in one: in German the last three carry their preposition ("zu deinem Bucket").
+#[derive(Clone, Debug, Default)]
+pub struct Words {
+    /// The card of the clips on their way ("Uploads"), and its switch.
+    pub uploads: &'static str,
+    pub switch: &'static str,
+    /// The figure of the clips at the place ("In the cloud").
+    pub stored: &'static str,
+    /// Why nothing goes while there is no place yet; one whose page has no such card leaves it out.
+    pub no_place: &'static str,
+    /// The place is a folder: clips are copied there.
+    pub is_copy: bool,
 
-fn measure<T>(_: &T) {
-    storage::measure();
-}
+    /// "What uploads".
+    pub what: &'static str,
+    /// "Upload clips older than".
+    pub age: &'static str,
+    /// "After upload".
+    pub after: &'static str,
+    /// The line under "Keep on this PC".
+    pub kept: &'static str,
+    /// What "Remove from this PC" does, said before and after it is set.
+    pub remove_explained: &'static str,
+    /// The question over the confirmation, and its button.
+    pub question: &'static str,
+    pub confirm: &'static str,
 
-/// What it finds stands on the page, so nothing more is said about it.
-async fn look<T>(_: &T) {
-    let _on_the_page = storage::check().await;
-}
-
-fn headline(own: &StorageState) -> (String, Tone) {
-    let words = match own.doing {
-        _ if own.is_paused => t!("state.paused"),
-        Doing::NotReady => return (t!("state.not_ready").to_owned(), Tone::Bad),
-        Doing::Looking => t!("state.looking"),
-        Doing::UpToDate => t!("state.up_to_date"),
-        Doing::Uploading if own.going.is_empty() => t!("state.copying"),
-        Doing::Uploading => {
-            return (t!("state.copying_clips", count = own.going.len()), Tone::Accent);
-        }
-        Doing::Testing => t!("state.testing"),
-        Doing::Waiting | Doing::Newer => t!("state.waiting"),
-        Doing::Stopped => return (t!("state.stopped").to_owned(), Tone::Bad),
-    };
-    (words.to_owned(), Tone::default())
-}
-
-/// How far the clips on their way are.
-fn going(run: &Upload) -> View {
-    let mut words = vec![t!("going.of", sent = size(run.sent), total = size(run.total))];
-    words.extend(run.rate.map(|rate| t!("going.rate", rate = rate / 1_000_000)));
-    words.extend(run.left.map(left));
-    column((progress(run.part), small(words.join(" \u{b7} ")).number()))
-}
-
-fn found(own: &StorageState) -> View {
-    match &own.check {
-        Check::None | Check::Newer => small(t!("found.nothing")),
-        Check::Running => small(t!("found.running")),
-        // The headline's reason says it already.
-        Check::Failed(why) if *why == own.because => small(t!("found.fails")),
-        Check::Failed(why) => small(why).tone(Tone::Bad),
-        Check::Passed { can_delete, free } => {
-            let mut words = vec![t!("found.works").to_owned()];
-            words.extend(free.map(|free| t!("found.free", size = size(free))));
-            if !can_delete {
-                words.push(t!("found.no_delete").to_owned());
-            }
-            small(words.join(" \u{b7} "))
-        }
-    }
-}
-
-fn left(span: Span) -> String {
-    match span.millis() / 60_000 {
-        0 => t!("left.soon").to_owned(),
-        minutes @ 1..60 => t!("left.minutes", count = minutes),
-        minutes => t!("left.hours", count = (minutes + 30) / 60),
-    }
-}
-
-/// `1.2 GB`, as the app says it.
-#[must_use]
-pub fn size(bytes: u64) -> String {
-    match bytes {
-        1_000_000_000.. => {
-            #[expect(clippy::cast_precision_loss, reason = "tenths, far below 2^52")]
-            let gigabytes = (bytes / 100_000_000) as f64 / 10.0;
-            format!("{}\u{a0}GB", backspin::words::decimal(gigabytes, 1))
-        }
-        1_000_000.. => format!("{}\u{a0}MB", bytes / 1_000_000),
-        _ => format!("{}\u{a0}KB", bytes.div_ceil(1000)),
-    }
-}
-
-/// The hours of a day clips may go in, as `backspin::storage::Line::hours` takes them; the same
-/// hour twice is the whole day.
-#[must_use]
-pub fn between(from: u32, to: u32) -> Option<Hours> {
-    let minute = |hour: u32| u16::try_from(hour.min(23) * 60).unwrap_or_default();
-    (from != to).then(|| Hours { from: minute(from), to: minute(to) })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sizes_read_as_the_app_says_them() {
-        let said = [1_250_000_000, 999_999_999, 40_000_000, 1].map(size);
-        assert_eq!(said, ["1.2\u{a0}GB", "999\u{a0}MB", "40\u{a0}MB", "1\u{a0}KB"]);
-    }
+    /// Under the line's speed while it is the test's, with the share of it that must be free.
+    pub tested: String,
+    /// Under it once the user typed it.
+    pub typed: String,
+    /// "121 Mbit/s to your bucket".
+    pub to: &'static str,
+    /// "the cleanup at the bucket".
+    pub at: &'static str,
 }

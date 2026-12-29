@@ -28,7 +28,7 @@ fn tree() -> Node {
         let mut open = node(button, Vec::new());
         open.on.push(Reaction { on: On::Click, action: at });
         let look = Look { grow: 1.0, hint: "Victory".into(), ..Look::default() };
-        let name = Node { look, ..word(format!("Match {at}")) };
+        let name = Node { look: Box::new(look), ..word(format!("Match {at}")) };
         node(Kind::Row, vec![node(icon, Vec::new()), name, word("12/3/7".into()), open])
     };
     node(Kind::Column, (0..60).map(row).collect())

@@ -118,6 +118,7 @@ mod tests {
     use super::*;
     use crate::keep::By;
     use crate::scratch::Scratch;
+    use crate::world::World;
 
     fn package(permissions: &[Permission]) -> Package {
         let wish = |own: &Permission| Wish { permission: own.clone(), reason: String::new() };
@@ -134,7 +135,7 @@ mod tests {
         let internet = Permission::Internet("*.discord.com".into());
         let own = package(&[internet.clone(), Permission::SendClips]);
         let scratch = Scratch::new("permission");
-        let keep = Keep::open(&scratch.paths, &own, KeyStore::in_memory());
+        let keep = Keep::open((&scratch.paths, &World::default()), &own, KeyStore::in_memory());
         let clip = || Body::File(Media::Clip(ClipId(1)));
         let is_ok = |package: &Package, refused: &[Permission], op: Op| {
             check(package, refused, &keep, &op).is_ok()
@@ -163,7 +164,7 @@ mod tests {
         own.setup.settings =
             vec![Setting { key: key.clone(), kind, default, ..Setting::default() }];
         let scratch = Scratch::new("entered");
-        let keep = Keep::open(&scratch.paths, &own, KeyStore::in_memory());
+        let keep = Keep::open((&scratch.paths, &World::default()), &own, KeyStore::in_memory());
         let lamp = |url: &str| {
             Blob(encode(&SettingValues::from([(key.clone(), SettingValue::Text(url.to_owned()))])))
         };
@@ -207,7 +208,8 @@ mod tests {
                 id: id.into(),
                 ..package(&[internet(), permission.clone(), Permission::SendClips])
             };
-            let keep = || Keep::open(&scratch.paths, &own, KeyStore::in_memory());
+            let keep =
+                || Keep::open((&scratch.paths, &World::default()), &own, KeyStore::in_memory());
             let request = send("https://a.net/x", Body::Bytes(Blob(vec![1])));
             let first = keep();
             assert!(!learn(&package(&[internet()]), &first), "{id} without the permission");

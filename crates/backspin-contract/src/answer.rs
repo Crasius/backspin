@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 
 use crate::clip::ClipId;
 use crate::op::{HttpReply, Media, Offer, Samples};
-use crate::storage::Published;
+use crate::storage::{Making, Published};
 use crate::{Blob, Malformed, decode, encode};
 
 /// One kind of answer.
@@ -74,6 +74,8 @@ pub const COUNT: Kind<u32> = kind();
 
 /// On the way of anything that takes long: how much of it is done, 0 to 1.
 pub const PART: Kind<f32> = kind();
+/// On the way of `StorageOp::Publish`.
+pub const MAKING: Kind<Making> = kind();
 /// On the way of `Op::Offer`: it is there to fetch now.
 pub const OFFER: Kind<Offer> = kind();
 /// On the way of `RecorderOp::Record`: it records now.

@@ -69,7 +69,7 @@ pub struct Amount {
     /// What it is, and what stands for it where nothing can move: in a picture of the view.
     pub at: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub follows: Option<Follows>,
+    pub follows: Option<Box<Follows>>,
 }
 
 impl From<f32> for Amount {

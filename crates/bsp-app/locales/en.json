@@ -558,6 +558,7 @@
     "open": "Open",
     "open_of": "Open {name}",
     "foot": "{needs} · Version {version}",
+    "program_ended": "Its program ended.",
     "no_answer": "Its program did not answer.",
     "jobs": "Add-ons at work"
   },

@@ -34,7 +34,7 @@ const LIVES: Duration = Duration::from_secs(20);
 enum Do {
     Start,
     Say(Box<ToHost>),
-    /// The connection ended; why.
+    /// The connection ended; why, for the log.
     Ended(String),
     Close,
 }
@@ -154,7 +154,7 @@ impl Keeper {
                     client = None;
                     tracing::warn!(why, "the add-on host ended");
                     if since.elapsed() < LIVES {
-                        self.set(State::Down(why.into()));
+                        self.set(State::Down(kept!("addon.program_ended")));
                     } else {
                         // Fails only once the app closes.
                         let _closed = self.own.send(Do::Start);

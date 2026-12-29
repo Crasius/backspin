@@ -138,6 +138,22 @@ const fn fixed(index: usize) -> RowDef {
     }
 }
 
+/// "Move clips", which stands on the pages of the storage add-ons and on none of these: only the
+/// search shows it (`super::search`).
+pub(crate) const MOVE_CLIPS: GroupDef = GroupDef {
+    page: Page::Storage,
+    line: 0,
+    right: false,
+    title: text!("group.move"),
+    head: None,
+    rows: &[found(
+        row(RowId::Move, text!("group.move"), Some(text!("row.move_hint"))),
+        text!("row.move_also"),
+    )],
+    section: None,
+    per_game: false,
+};
+
 /// Every group of every page, in the pages' order (module doc).
 pub(crate) const GROUPS: &[GroupDef] = &[
     GroupDef {
@@ -416,16 +432,6 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         title: text!("group.places"),
         head: None,
         rows: &[found(row(RowId::Places, text!("row.places"), None), text!("row.places_also"))],
-        section: None,
-        per_game: false,
-    },
-    GroupDef {
-        page: Page::Storage,
-        line: 2,
-        right: false,
-        title: text!("group.move"),
-        head: None,
-        rows: &[found(row(RowId::Move, text!("group.move"), None), text!("row.move_also"))],
         section: None,
         per_game: false,
     },

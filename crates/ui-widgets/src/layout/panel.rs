@@ -208,7 +208,7 @@ fn card_head(ui: &mut Ui, head: &str, palette: &Palette) {
 
 impl Rows {
     /// A settings row named `label` with an optional `hint` under it; `controls` lays out the
-    /// controls from the right end leftwards.
+    /// controls from the right end leftwards. Words that are cut are the row's tooltip.
     pub fn setting<R>(
         &mut self,
         ui: &mut Ui,
@@ -241,6 +241,9 @@ impl Rows {
         let used = child.min_rect().width();
         let room = (inner.width() - used - CONTROL_GAP).max(0.0);
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, label));
+        if let Some(hint) = hint {
+            ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(hint));
+        }
         let fits = words_height(ui, (label, hint), room, &palette) <= inner.height();
         let rows = if fits { usize::MAX } else { 1 };
         let at = (inner.left(), inner.center().y);

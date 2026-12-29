@@ -29,6 +29,7 @@ use bsp_i18n::Kept;
 use bsp_model::clip::Sidecar;
 use bsp_store::AppPaths;
 use bsp_store::library::{ClipEntry, DeleteOutcome, Trigger};
+use bsp_store::retention::Limits;
 use ui_editor::ClipFiles;
 use ui_editor::logic::export::{CutPlan, ExportPlan, OverlayExportPlan};
 use ui_editor::overlay_export::{ExportFailure, ExportWatch};
@@ -132,7 +133,7 @@ impl ClipFiles for NoWrites {
 }
 
 /// Retention's delete in a shot start: it refuses.
-pub fn no_delete(_entries: &[ClipEntry], _trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
+pub fn no_delete(_entries: &[ClipEntry], _limits: &Limits) -> io::Result<DeleteOutcome> {
     Err(refused())
 }
 

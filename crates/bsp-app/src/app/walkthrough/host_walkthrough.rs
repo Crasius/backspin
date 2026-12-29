@@ -95,9 +95,9 @@ fn an_add_ons_page_stands_beside_the_clips_until_it_is_switched_off() {
     assert_eq!(stage.page(), Page::Library, "the way back to its page leads home");
 }
 
-/// "Uploads" among Backspin's own pages says nobody's.
+/// Each page of an add-on stands under its own title, as Backspin's own pages do.
 #[test]
-fn the_settings_sidebar_names_the_add_on_whose_page_it_is() {
+fn the_settings_sidebar_names_an_add_ons_page_by_its_title() {
     let mut addons = fake::addons();
     let page = |id: &str, title: &str| Contribution::new(id, Place::Settings, title);
     for (id, pages) in [
@@ -113,14 +113,13 @@ fn the_settings_sidebar_names_the_add_on_whose_page_it_is() {
         .with_view("aim/runs", words("No run yet"));
     let mut stage = start("host-sidebar", &host, &UiState::default());
     stage.open(Page::Settings(Section::General));
-    for several in ["Aim trainers: Goals", "Aim trainers: Runs"] {
-        assert!(stage.harness.query_by_label(several).is_some(), "{several}");
+    for page in ["Goals", "Runs"] {
+        assert!(stage.harness.query_by_label(page).is_some(), "{page}");
     }
-    assert!(stage.harness.query_by_label("Sent").is_none());
-    stage.harness.get_by_label("Discord").click();
+    stage.harness.get_by_label("Sent").click();
     stage.settle();
     assert!(matches!(stage.page(), Page::OwnSettings(_)));
-    assert!(stage.harness.query_by_label("Sent").is_some(), "the page keeps its title");
+    assert_eq!(stage.harness.query_all_by_label("Sent").count(), 2, "the page has its title");
 }
 
 #[test]

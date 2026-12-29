@@ -588,6 +588,7 @@ impl Maker<'_> {
             upload_id: Some(upload),
             held: Vec::new(),
             checksum: false,
+            clip: None,
         };
         if let Ok(Err(error)) = self.way.target().map(|target| target.abort(&session)) {
             tracing::info!("An unfinished file of a link stays until it runs out: {error}");

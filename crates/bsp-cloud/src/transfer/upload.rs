@@ -265,6 +265,7 @@ impl Uploading<'_, '_> {
             upload_id: Some(upload_id.clone()),
             held: Vec::new(),
             checksum: journal.checksum,
+            clip: None,
         };
         let now = self.pace.clock.wall_now();
         let plan = PartPlan::with_part_size(stamp.size, journal.part_size)
@@ -581,5 +582,6 @@ fn object_plan(upload: &FileUpload<'_>, plan: &PartPlan) -> ObjectPlan {
         size: plan.size(),
         part_size: plan.part_size(),
         checksum: upload.checksum,
+        clip: Some(upload.clip),
     }
 }

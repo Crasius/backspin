@@ -13,9 +13,16 @@
 //!   the trim's fetch shows its own (`super::trim`). It goes with the job; what the job did is the
 //!   toast's sentence and the clip the library reads again.
 //! - `places`: the storages as the places Storage's "Where clips go" lists, and its picks.
+//! - `storage`: what the clips use on a storage's targets; `move_card` shows it at the top of the
+//!   storage's page, or the move of its clips; `move_window` is where a move starts, and
+//!   `move_rows` has the rows of both.
 //! - [`copy_line`]: the Viewer's line of what the open clip's copies do, in the card's words.
 
+pub mod move_card;
+mod move_rows;
+pub mod move_window;
 pub mod places;
+pub mod storage;
 
 use super::stream::PipeState;
 use super::stream::open::Streamed;
@@ -40,6 +47,8 @@ use crate::app::nav::Page;
 /// What the shell keeps for its storage surfaces between frames.
 #[derive(Default)]
 pub struct Kept {
+    /// What the clips use on each storage's targets, built when the library changed (`storage`).
+    pub storage: storage::Figures,
     /// The library's deletes that wait for a storage to delete the clip's copy first.
     pub deletes: Deletes,
     /// The jobs the user stopped ([`STOP`]): their end is what they asked for, said as information

@@ -25,6 +25,8 @@ pub(super) struct PageOut {
     pub(super) editor: Vec<EditorAction>,
     /// What the Add-ons page or an add-on's asked.
     pub(super) host: Option<host::manage::list::Asked>,
+    /// What the card of a storage's page asked.
+    pub(super) moves: Option<addons::ui::move_card::Asked>,
     /// The library head's state button, which opens the quick settings (`quick`).
     pub(super) state: Option<egui::Response>,
 }
@@ -191,10 +193,11 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
     let found = app.settings.finds(&app.settings_query);
     let finds_addons = app.settings.finds_addons(&app.settings_query);
     let items = host::pages::in_settings(&mut app.host);
+    let moves = addons::ui::places::found_move(app);
     let query = (&mut app.settings_query, found.as_slice());
     let tips = ui_settings::asks_for_tips(&app.settings);
-    let pages = frame::sidebar::Pages { own: &items, finds_addons, asks_for_tips: tips };
-    out.nav = frame::sidebar::show(ui, bar, current, query, &pages);
+    let own = frame::sidebar::Pages { own: &items, finds_addons, moves, asks_for_tips: tips };
+    out.nav = frame::sidebar::show(ui, bar, current, query, &own);
     let mut page = ui.new_child(UiBuilder::new().id_salt(current).max_rect(content));
     page.set_clip_rect(content.intersect(ui.clip_rect()));
     // The results stand in the place of whichever page shows.
@@ -216,7 +219,11 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
         Page::OneAddon(slot) => show_one_addon(app, &mut page, content, slot, out),
         Page::OwnSettings(slot) => {
             let title = host::pages::title_of(&app.host, slot);
-            let below = host::pages::settings_head(&mut page, content, &title);
+            let mut below = host::pages::settings_head(&mut page, content, &title);
+            let now = ui.input(|input| input.time);
+            if let Some(card) = addons::ui::move_card::of(app, current, now) {
+                (below, out.moves) = addons::ui::move_card::show(&mut page, below, &card);
+            }
             host::pages::body(app, &mut page, below, slot, &[]);
         }
         Page::Library | Page::Own(_) => {}

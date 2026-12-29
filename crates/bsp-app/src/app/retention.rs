@@ -19,10 +19,15 @@
 //! A clip whose copy stands for its video keeps that video while the copy's add-on is missing or
 //! switched off (`bsp_store::retention`, Held): the shell hands in the usable add-ons.
 //!
+//! A clip the move of clips has on its way is not the limits': it is neither counted nor taken
+//! (`super::addons::moving`), and each clip is looked at again directly before its delete
+//! (`bsp_store::retention`, Decided again).
+//!
 //! The delete is a seam ([`Delete`]): [`delete_for_good`] in the app and the walkthroughs, a
 //! refusal in a shot start (`crate::shot`).
 
 use std::io;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use bsp_i18n::t;
@@ -30,25 +35,23 @@ use bsp_model::ids::ClipId;
 use bsp_model::settings::StorageSettings;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
-use bsp_store::library::{self, ClipEntry, DeleteOutcome, Trigger};
-use bsp_store::retention::UsableAddons;
-use bsp_store::retention::{self, Reason, RetentionPlan};
+use bsp_store::library::{ClipEntry, DeleteOutcome, KeptReason};
+use bsp_store::retention::{self, Limits, Reason, RetentionPlan, UsableAddons};
 use ui_base::runtime::{Background, Task, TaskPoll};
 use ui_settings::Level;
 
 use super::link::{Link, LinkState};
 
 /// Deletes clips and says which went; an error when it may not delete at all (a shot start).
-pub type Delete = fn(&[ClipEntry], Trigger<'_>) -> io::Result<DeleteOutcome>;
+pub type Delete = fn(&[ClipEntry], &Limits) -> io::Result<DeleteOutcome>;
 
-/// Retention's delete in the app: the clips' files go for good
-/// (`bsp_store::library::delete_clips`).
+/// Retention's delete in the app: the clips' files go for good ([`Limits::enforce`]).
 #[expect(
     clippy::unnecessary_wraps,
     reason = "it fills the Delete seam, whose shot start refuses with an error"
 )]
-pub fn delete_for_good(entries: &[ClipEntry], trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
-    Ok(library::delete_clips(entries, trigger))
+pub fn delete_for_good(entries: &[ClipEntry], limits: &Limits) -> io::Result<DeleteOutcome> {
+    Ok(limits.enforce(entries))
 }
 
 /// How long after a game's end the pass waits, in seconds of input time (module doc, our own).
@@ -95,7 +98,7 @@ pub fn game_may_run(link: &Link) -> bool {
     Recorder::of(link) != Recorder::NoGame
 }
 
-/// What the held pass, or a move of clips (`super::addons::moving`), has seen of games.
+/// What the held pass has seen of games.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Seen {
     NoGame,
@@ -146,14 +149,15 @@ impl Retention {
         Self { run: Run::Waiting, delete }
     }
 
-    /// Plans over `entries` (the library once its first scan is in) with the add-ons usable now
+    /// Plans over `entries` (the library once its first scan is in, without the clips on their way,
+    /// which the file `moving` names) with the add-ons usable now
     /// and starts the removal, once per start, as soon as no game runs (module doc, While a game
     /// runs); until then every call holds it, and a call that holds it for the delay after a game
     /// asks `ctx` for one repaint when the delay is over.
     pub fn start(
         &mut self,
         (entries, addons): (&[ClipEntry], &UsableAddons),
-        storage: &StorageSettings,
+        (storage, moving): (&StorageSettings, PathBuf),
         now: WallTime,
         link: &Link,
         ctx: &egui::Context,
@@ -171,14 +175,14 @@ impl Retention {
                 self.run = Run::Held(seen);
                 ctx.request_repaint_after(Duration::from_secs_f64(secs));
             }
-            Gate::Go => self.remove((entries, addons), storage, now, background),
+            Gate::Go => self.remove((entries, addons), (storage, moving), now, background),
         }
     }
 
     fn remove(
         &mut self,
         (entries, addons): (&[ClipEntry], &UsableAddons),
-        storage: &StorageSettings,
+        (storage, moving): (&StorageSettings, PathBuf),
         now: WallTime,
         background: &Background,
     ) {
@@ -194,10 +198,10 @@ impl Retention {
             .collect();
         let delete = self.delete;
         let rule = rule(&plan, storage.max_age_days);
-        self.run = Run::Running(background.spawn(move || Outcome {
-            result: delete(&going, Trigger::Retention { rule: &rule }),
-            plan,
-        }));
+        let limits = Limits { usable: addons.clone(), moving, rule };
+        self.run = Run::Running(
+            background.spawn(move || Outcome { result: delete(&going, &limits), plan }),
+        );
     }
 
     /// Whether the run still waits for the library's first scan (the walkthroughs' settle).
@@ -270,7 +274,8 @@ fn report(
             ),
         ));
     }
-    let held = done.kept.len();
+    // A clip that changed since the plan stays by the rules, not for a file that is in use.
+    let held = done.kept.iter().filter(|kept| kept.reason != KeptReason::Changed).count();
     if held > 0 {
         lines.push((Level::Warning, t!("retention.kept", count = held)));
     }
@@ -373,6 +378,7 @@ mod tests {
             kept: vec![
                 kept(3, KeptReason::Failed("in use".to_owned())),
                 kept(4, KeptReason::Failed("access denied".to_owned())),
+                kept(5, KeptReason::Changed),
             ],
         };
         let lines = report(&plan, &Ok(done), Some(30));

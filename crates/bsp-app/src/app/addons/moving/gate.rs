@@ -1,9 +1,6 @@
 //! Why a move starts nothing now ([`waits`]): asked once a pass while no step runs, so every wait
-//! ends with the event that ends its reason (the recorder's status, an add-on's link or status),
-//! and nothing is asked again on a timer. The one timed wait is the pause after a game, as
-//! retention's (`crate::app::retention`, While a game runs).
-
-use std::time::Duration;
+//! ends with the event that ends its reason (the library's read, an add-on's link or status), and
+//! nothing is asked again on a timer. A game is no reason: the user started the move.
 
 use bsp_i18n::{Kept, kept, t};
 use bsp_ipc::storage::message::status::{Activity, Status};
@@ -13,11 +10,9 @@ use bsp_model::units::ByteSize;
 use super::super::Addons;
 use super::super::link::LinkState;
 use super::super::ui::places::size;
-use super::run::Run;
-use super::step::{Place, Step};
+use super::run::{Goes, Out, Run};
+use super::step::{Goal, Place, Step};
 use crate::app::App;
-use crate::app::link::LinkState as RecorderLink;
-use crate::app::retention::{self, Gate, Recorder};
 
 /// Why the move waits, and what the user can do about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,7 +29,6 @@ pub struct Wait {
 pub enum Fix {
     /// Start the add-on of this place again.
     StartAgain(AddonId),
-    StartRecorder,
 }
 
 pub fn wait(words: impl Into<String>) -> Wait {
@@ -47,55 +41,28 @@ pub fn reading() -> Wait {
 }
 
 /// Why no step may start now, `None` when one may.
-pub fn waits(app: &mut App, ctx: &egui::Context) -> Option<Wait> {
-    if app.library.is_loading() {
-        return Some(reading());
-    }
-    recorder(app, ctx).or_else(|| places(app))
-}
-
-/// The move sends clip after clip by itself, so it waits for a game as an automatic upload does,
-/// and needs the recorder's word for it.
-fn recorder(app: &mut App, ctx: &egui::Context) -> Option<Wait> {
-    match app.link.state() {
-        RecorderLink::Connected => {}
-        RecorderLink::Connecting | RecorderLink::Starting => {
-            return Some(wait(t!("moves.wait_recorder")));
-        }
-        RecorderLink::Offline | RecorderLink::Missing | RecorderLink::Failed(_) => {
-            return Some(Wait { fix: Some(Fix::StartRecorder), ..wait(t!("moves.no_recorder")) });
-        }
-    }
-    let now = ctx.input(|input| input.time);
-    let recorder = Recorder::of(&app.link);
-    let (seen, gate) = retention::gate(app.moves.seen, recorder, now);
-    app.moves.seen = seen;
-    match gate {
-        Gate::Go => None,
-        Gate::Hold if recorder == Recorder::Game => Some(wait(t!("moves.wait_game"))),
-        Gate::Hold => Some(wait(t!("moves.wait_recorder"))),
-        Gate::HoldFor(secs) => {
-            ctx.request_repaint_after(Duration::from_secs_f64(secs));
-            Some(wait(t!("moves.soon")))
-        }
-    }
+pub fn waits(app: &App) -> Option<Wait> {
+    if app.library.is_loading() { Some(reading()) } else { places(app) }
 }
 
 fn places(app: &App) -> Option<Wait> {
     let run = app.moves.run.as_ref()?;
     // A clip that is put away needs only the place that lets its video go.
     if app.moves.is_putting_away() {
-        return place(&app.addons, addon_of(run, app.moves.way.needs?));
+        return place(&app.addons, addon_of(run, app.moves.way.needs?)?);
     }
-    if let Some(wait) = [&run.from, &run.to].into_iter().find_map(|id| place(&app.addons, id)) {
+    let to = run.to.place();
+    if let Some(wait) =
+        [Some(&run.from), to].into_iter().flatten().find_map(|id| place(&app.addons, id))
+    {
         return Some(wait);
     }
-    let status = app.addons.status(run.to.as_str())?;
-    trouble(&name_of(&app.addons, &run.to), &status).map(wait)
+    let to = to?;
+    trouble(&name_of(&app.addons, to), &app.addons.status(to.as_str())?).map(wait)
 }
 
 /// Why the add-on `id` takes no job now.
-fn place(addons: &Addons, id: &AddonId) -> Option<Wait> {
+pub fn place(addons: &Addons, id: &AddonId) -> Option<Wait> {
     let name = name_of(addons, id);
     let (words, again) = match addons.link(id.as_str()).map(|link| link.state()) {
         Some(LinkState::Ready) => return None,
@@ -109,7 +76,7 @@ fn place(addons: &Addons, id: &AddonId) -> Option<Wait> {
 }
 
 /// What keeps the place `name` from taking any clip, in its add-on's words.
-fn trouble(name: &str, status: &Status) -> Option<String> {
+pub fn trouble(name: &str, status: &Status) -> Option<String> {
     if status.activity != Activity::Stopped {
         return None;
     }
@@ -132,37 +99,58 @@ pub fn free_in(status: &Status) -> Option<u64> {
     status.space.map(|space| space.limit.saturating_sub(space.used))
 }
 
-/// The place `id` by its add-on's name.
+/// The place `id` by the title of its page, which is short.
 pub fn name_of(addons: &Addons, id: &AddonId) -> String {
-    addons.storage(id.as_str()).map_or_else(|| id.to_string(), |own| own.name.clone())
+    addons.storage(id.as_str()).map_or_else(|| id.to_string(), |own| own.title.clone())
 }
 
-/// The place that takes `step`.
-pub const fn place_of(step: Step) -> Place {
-    match step {
-        Step::Fetch(_) | Step::Delete | Step::Remove(Place::X) => Place::X,
-        _ => Place::Y,
+/// The storage place that takes `step` of a move to `goal`; `None` for the app's own work.
+pub const fn place_of(step: Step, goal: Goal) -> Option<Place> {
+    match (step, goal) {
+        (Step::Fetch(_) | Step::Delete | Step::Remove(Place::X), _) => Some(Place::X),
+        (Step::Upload | Step::Prove | Step::Remove(Place::Y), Goal::Place) => Some(Place::Y),
+        _ => None,
     }
 }
 
-pub fn addon_of(run: &Run, place: Place) -> &AddonId {
+/// The add-on of `place`; `None` for a second place that is none.
+pub fn addon_of(run: &Run, place: Place) -> Option<&AddonId> {
     match place {
-        Place::X => &run.from,
-        Place::Y => &run.to,
+        Place::X => Some(&run.from),
+        Place::Y => run.to.place(),
     }
 }
 
+/// What the user calls `place`.
 pub fn place_name(app: &App, place: Place) -> String {
-    let addon = app.moves.run.as_ref().map(|run| addon_of(run, place));
-    addon.map(|addon| name_of(&app.addons, addon)).unwrap_or_default()
+    let Some(run) = &app.moves.run else { return String::new() };
+    match place {
+        Place::X => name_of(&app.addons, &run.from),
+        Place::Y => goes_name(&app.addons, &run.to),
+    }
+}
+
+/// What a sentence calls the place a move goes to: a folder by its own name, without its path.
+pub fn goes_name(addons: &Addons, to: &Goes) -> String {
+    match to {
+        Goes::Place(id) => name_of(addons, id),
+        Goes::Out(Out::ThisPc {}) => t!("moves.this_pc").to_owned(),
+        Goes::Out(Out::Folder(folder)) => {
+            folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned()
+        }
+    }
 }
 
 pub fn status_of(app: &App, place: Place) -> Option<Status> {
-    app.addons.status(addon_of(app.moves.run.as_ref()?, place).as_str())
+    app.addons.status(addon_of(app.moves.run.as_ref()?, place)?.as_str())
 }
 
+/// Whether the add-on of `place` takes jobs; a second place that is none has nothing to wait for.
 pub fn is_ready(app: &App, place: Place) -> bool {
-    let addon = app.moves.run.as_ref().map(|run| addon_of(run, place));
-    let link = addon.and_then(|addon| app.addons.link(addon.as_str()));
-    link.is_some_and(|link| link.state() == LinkState::Ready)
+    let Some(run) = &app.moves.run else { return false };
+    addon_of(run, place).is_none_or(|addon| is_running(&app.addons, addon))
+}
+
+pub fn is_running(addons: &Addons, addon: &AddonId) -> bool {
+    addons.link(addon.as_str()).is_some_and(|link| link.state() == LinkState::Ready)
 }

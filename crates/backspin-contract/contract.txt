@@ -172,6 +172,7 @@ AddonState
   memory?: u64
   cpu_ms?: u64
   is_ours?: bool
+  storage?: Option<String>
 Condition
   | Resting
   | Working
@@ -416,6 +417,7 @@ Permission
   | Game
   | Storage
   | Input
+  | Sound
 Setting
   key?: String
   label?: String

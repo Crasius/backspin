@@ -988,6 +988,8 @@ version = "0.7.3"
 dependencies = [
  "backspin-contract",
  "base64 0.23.1",
+ "bsp-addon",
+ "bsp-addon-kit",
  "bsp-cloud",
  "bsp-events",
  "bsp-input",
@@ -996,6 +998,7 @@ dependencies = [
  "bsp-store",
  "bsp-studio",
  "bsp-wasm",
+ "oauth2",
  "ring",
  "serde",
  "serde_json",

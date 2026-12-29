@@ -8,14 +8,21 @@
 
 use backspin_contract::Blob;
 use backspin_contract::op::{Media, Offer, Op};
+use serde::de::DeserializeOwned;
 
-use crate::error::{Error, Result};
+use crate::error::{Context, Error, Result};
 use crate::run::{self, Ask};
 
 /// A file below a folder.
 pub async fn read(root: &str, path: &str) -> Result<Vec<u8>> {
     let (root, path) = (root.to_owned(), path.to_owned());
     run::work::<Blob>(Op::ReadFile { root, path }).await.map(|blob| blob.0)
+}
+
+/// A file below a folder that holds JSON, as your own type.
+pub async fn read_json<T: DeserializeOwned>(root: &str, path: &str) -> Result<T> {
+    let bytes = read(root, path).await?;
+    serde_json::from_slice(&bytes).context(format!("`{path}` cannot be read"))
 }
 
 /// The names in a folder.

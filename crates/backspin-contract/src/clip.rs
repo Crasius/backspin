@@ -5,6 +5,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::op::Track;
 use crate::view::{Icon, Tone};
 use crate::{Blob, is_default};
 
@@ -97,6 +98,11 @@ pub const fn mins(count: i64) -> Span {
     secs(count * 60)
 }
 
+/// `count` hours.
+pub const fn hours(count: i64) -> Span {
+    mins(count * 60)
+}
+
 /// `count` milliseconds.
 pub const fn millis(count: i64) -> Span {
     Span(count)
@@ -156,6 +162,11 @@ impl fmt::Display for Span {
     }
 }
 
+/// The fact under which a clip says in which collections the user put it before collections
+/// became an add-on: the list of their ids, 32 hex digits each. Backspin reads it from the clip's
+/// own file and never writes it.
+pub const EARLIER_COLLECTIONS: &str = "backspin/collections";
+
 /// How a clip came to be.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Origin {
@@ -182,6 +193,7 @@ pub struct Clip {
     pub game_name: String,
     #[serde(default)]
     pub title: String,
+    /// When its first picture was taken.
     #[serde(default)]
     pub created: Time,
     #[serde(default)]
@@ -196,6 +208,16 @@ pub struct Clip {
     /// Whether its video lies on this PC; a clip moved to a storage does not.
     #[serde(default)]
     pub is_here: bool,
+    /// The tracks of its sound.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracks: Vec<Track>,
+    /// Whether a storage has a copy of it.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub has_copy: bool,
+    /// What the game said of its session, each under the game's own name for it: `map`: `Mirage`.
+    /// Backspin carries the words and gives none a meaning.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub session: BTreeMap<String, String>,
     /// The words the user or an add-on put on it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -213,9 +235,16 @@ pub struct Clip {
 pub struct Moment {
     /// The kind, in the words of whoever found it (`kill`, `highscore`).
     pub kind: String,
+    /// The kinds it is as well: a `headshot` counts as a `kill` ([`Moment::is`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counts_as: Vec<String>,
     /// What the user reads: `Triple kill`.
     #[serde(default)]
     pub label: String,
+    /// How many of them it stands for, when it sums up others: a streak of three kills is one
+    /// moment with 3. Zero for what is just itself.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub count: u32,
     pub at: Span,
     /// How long it goes on; zero for a point.
     #[serde(default, skip_serializing_if = "is_default")]
@@ -227,4 +256,11 @@ pub struct Moment {
     pub icon: Option<Icon>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub tone: Tone,
+}
+
+impl Moment {
+    /// Whether it is of this kind or counts as it: a `headshot` is a `kill`.
+    pub fn is(&self, kind: &str) -> bool {
+        self.kind == kind || self.counts_as.iter().any(|own| own == kind)
+    }
 }

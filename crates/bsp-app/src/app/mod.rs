@@ -74,8 +74,11 @@ use crate::second_start::WindowUp;
 /// The smallest window, in points (the clip audit's minimum window, UT-02).
 pub const MINIMUM_WINDOW: [f32; 2] = [720.0, 480.0];
 const START_SIZE: [f32; 2] = [1280.0, 800.0];
-/// The window's title, which never changes: a second start finds the window by it.
-pub const WINDOW_TITLE: &str = "Backspin";
+/// The window's title, which never changes: a second start finds the window by it, so another
+/// profile has its own ([`bsp_model::profile`]).
+pub fn window_title() -> String {
+    bsp_model::profile::named()
+}
 
 /// The window and taskbar icon, drawn from the same master as the exe's `backspin.ico`
 /// (`tools/render-icon`).

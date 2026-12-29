@@ -86,6 +86,7 @@ fn package() -> Package {
         key: None,
         order: -40_000,
         needs_video: true,
+        needs_track: None,
         one_clip: false,
         asks: false,
         runs: true,
@@ -154,6 +155,13 @@ fn numbers_take_the_shortest_form_and_come_back() {
     assert_eq!(decode::<u128>(&encode(&u128::MAX)).unwrap(), u128::MAX);
     // A whole number where a float is wanted, as a hand-written file has it.
     assert_eq!(decode::<f32>(&encode(&-3)).unwrap().to_bits(), (-3.0_f32).to_bits());
+}
+
+#[test]
+fn a_variant_is_named_without_looking_at_what_it_holds() {
+    assert_eq!(crate::name_of(&Kind::Row), "Row");
+    assert_eq!(crate::name_of(&Kind::Grid { columns: 2 }), "Grid");
+    assert_eq!(crate::name_of(&FromAddon::Cancel(Ticket(1))), "Cancel");
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]

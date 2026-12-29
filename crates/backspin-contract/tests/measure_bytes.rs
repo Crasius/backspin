@@ -59,23 +59,31 @@ fn clips() -> Vec<Clip> {
     (0..3000).map(clip).collect()
 }
 
-/// The fastest of many rounds, in microseconds.
-fn best(rounds: u32, mut work: impl FnMut()) -> f64 {
-    let round = |_| {
-        let start = Instant::now();
-        work();
-        start.elapsed().as_secs_f64() * 1e6
-    };
-    (0..rounds).map(round).fold(f64::MAX, f64::min)
+/// The fastest of many rounds of each, in microseconds. They take turns, so what else the machine
+/// does falls on all of them.
+fn best<const N: usize>(rounds: u32, work: [&dyn Fn(); N]) -> [f64; N] {
+    let mut best = [f64::MAX; N];
+    for _ in 0..rounds {
+        for (best, work) in best.iter_mut().zip(work) {
+            let start = Instant::now();
+            work();
+            *best = best.min(start.elapsed().as_secs_f64() * 1e6);
+        }
+    }
+    best
 }
 
 fn compare<T: Serialize + DeserializeOwned>(name: &str, rounds: u32, value: &T) {
     let bytes = encode(value);
-    let write = best(rounds, || drop(black_box(encode(black_box(value)))));
-    let read = best(rounds, || drop(black_box(decode::<T>(black_box(&bytes)))));
-    let their_write = best(rounds, || drop(black_box(rmp_serde::to_vec_named(black_box(value)))));
-    let their_read =
-        best(rounds, || drop(black_box(rmp_serde::from_slice::<T>(black_box(&bytes)))));
+    let [write, their_write, read, their_read] = best(
+        rounds,
+        [
+            &|| drop(black_box(encode(black_box(value)))),
+            &|| drop(black_box(rmp_serde::to_vec_named(black_box(value)))),
+            &|| drop(black_box(decode::<T>(black_box(&bytes)))),
+            &|| drop(black_box(rmp_serde::from_slice::<T>(black_box(&bytes)))),
+        ],
+    );
     println!(
         "{name}: {} bytes; written in {write:.1} us (rmp-serde {their_write:.1}), read in {read:.1} us (rmp-serde {their_read:.1})",
         bytes.len(),

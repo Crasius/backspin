@@ -18,7 +18,7 @@ mod write;
 use std::fmt;
 
 pub(crate) use read::read;
-pub(crate) use write::write;
+pub(crate) use write::{name, write};
 
 /// Why something could not be read or written. One pointer wide: it travels in the result of
 /// every small step.

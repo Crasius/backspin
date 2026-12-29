@@ -27,6 +27,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, AddonState, FromHost, JobState, ToHost};
@@ -36,6 +37,9 @@ use backspin_contract::package::{Permission, SettingValues};
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, decode, encode};
+use ui_theme::theme::look::Look;
+
+use crate::looks;
 
 /// How many frames a view stays open that nobody asks for: scrolling back and forth over an edge
 /// must not close and open it.
@@ -112,6 +116,8 @@ pub struct Places {
     failed: RefCell<Vec<(String, String)>>,
     /// What the user hid, by `<add-on>/<contribution>`.
     hidden: RefCell<Vec<String>>,
+    /// The looks of the add-ons' own surfaces ([`crate::looks`]).
+    looks: RefCell<Vec<looks::Own>>,
 }
 
 impl Places {
@@ -133,6 +139,7 @@ impl Places {
             jobs: RefCell::default(),
             failed: RefCell::default(),
             hidden: RefCell::default(),
+            looks: RefCell::default(),
         }
     }
 
@@ -280,6 +287,8 @@ impl Places {
             self.close(&key);
         }
         *self.added.borrow_mut() = added;
+        let looks = looks::own(&addons, &self.looks.borrow());
+        *self.looks.borrow_mut() = looks;
         *self.addons.borrow_mut() = Rc::new(addons);
     }
 
@@ -450,6 +459,17 @@ impl Places {
 
     pub fn addons(&self) -> Rc<Vec<AddonState>> {
         Rc::clone(&self.addons.borrow())
+    }
+
+    /// The look of the add-on's own surfaces, while it has one and the user has not switched it
+    /// off ([`crate::looks::dressed`]).
+    pub fn look_of(&self, addon: &str) -> Option<Arc<Look>> {
+        let looks = self.looks.borrow();
+        let own = looks.iter().find(|own| own.addon == addon)?;
+        let is_off = |piece: &String| {
+            piece.strip_prefix(addon).and_then(|rest| rest.strip_prefix('/')) == Some(looks::OWN)
+        };
+        (!self.hidden.borrow().iter().any(is_off)).then(|| Arc::clone(&own.look))
     }
 
     /// What the user hid, by `<add-on>/<contribution>`.

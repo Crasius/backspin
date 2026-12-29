@@ -1,0 +1,43 @@
+{
+  "state": {
+    "paused": "En pausa",
+    "not_ready": "No está listo",
+    "looking": "Revisando tus clips",
+    "up_to_date": "Al día",
+    "copying": "Copiando",
+    "copying_clips": "{count, plural, one {Copiando # clip} many {Copiando # clips} other {Copiando # clips}}",
+    "testing": "Midiendo la velocidad de tu conexión",
+    "waiting": "En espera",
+    "stopped": "Detenido"
+  },
+  "stat": {
+    "copied": "copiados",
+    "waiting": "en espera",
+    "speed": "Mbit/s de subida"
+  },
+  "failed": "{count, plural, one {No se pudo copiar # clip} many {No se pudieron copiar # clips} other {No se pudieron copiar # clips}}",
+  "act": {
+    "pause": "Pausar",
+    "go_on": "Continuar",
+    "try_again": "Reintentar",
+    "test_speed": "Medir la velocidad",
+    "check_again": "Comprobar de nuevo"
+  },
+  "going": {
+    "of": "{sent} de {total}",
+    "rate": "{rate} Mbit/s"
+  },
+  "left": {
+    "soon": "queda menos de un minuto",
+    "minutes": "quedan {count} min",
+    "hours": "quedan {count} h"
+  },
+  "found": {
+    "nothing": "Aún sin comprobar",
+    "running": "Escribe ahí un archivo pequeño y lo vuelve a leer",
+    "fails": "No funciona",
+    "works": "Funciona",
+    "free": "{size} libres",
+    "no_delete": "los archivos de ahí no se pueden eliminar"
+  }
+}

@@ -1,4 +1,4 @@
-//! What is known of a match: plain data, in the words the user reads.
+//! What is known of a match: plain data, its words in English (crate doc, In every language).
 
 use backspin::prelude::*;
 
@@ -8,7 +8,7 @@ use backspin::prelude::*;
 pub struct Thing {
     /// Its name among the add-on's pictures (`champion-Ahri`), one per picture.
     pub key: String,
-    /// What the user reads.
+    /// What the user reads, as the game calls it.
     pub name: String,
 }
 
@@ -65,15 +65,12 @@ impl Outcome {
     pub fn word(self) -> Option<String> {
         let word = match self {
             Self::Unknown => return None,
-            Self::Running => "Playing now",
-            Self::Won => "Victory",
-            Self::Lost => "Defeat",
-            Self::Draw => "Draw",
-            Self::Remake => "Remake",
-            Self::Place { place: 1, .. } => "1st place",
-            Self::Place { place: 2, .. } => "2nd place",
-            Self::Place { place: 3, .. } => "3rd place",
-            Self::Place { place, .. } => return Some(format!("{place}th place")),
+            Self::Running => t!("outcome.running"),
+            Self::Won => t!("outcome.won"),
+            Self::Lost => t!("outcome.lost"),
+            Self::Draw => t!("outcome.draw"),
+            Self::Remake => t!("outcome.remake"),
+            Self::Place { place, .. } => return Some(t!("outcome.place", place)),
         };
         Some(word.to_owned())
     }
@@ -110,8 +107,8 @@ pub struct Stat {
 }
 
 impl Stat {
-    pub fn new(value: impl ToString, label: &str) -> Self {
-        Self { value: value.to_string(), label: label.to_owned() }
+    pub fn new(value: impl ToString, label: Text) -> Self {
+        Self { value: value.to_string(), label: label.in_english().to_owned() }
     }
 }
 
@@ -152,14 +149,6 @@ impl Match {
             (Some(word), Some(rounds)) => Some(format!("{word} {rounds}")),
             (word, rounds) => word.or(rounds),
         }
-    }
-
-    /// `Ranked Solo · 31 min`.
-    pub fn about(&self) -> String {
-        let minutes = self.length.millis() / 60_000;
-        let length = (minutes > 0).then(|| format!("{minutes} min"));
-        let parts = [Some(self.mode.clone()), length].into_iter().flatten();
-        parts.filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
     }
 
     /// `Ahri 12/3/9 · Victory`.
@@ -265,9 +254,9 @@ impl Standing {
     /// `5/2/3 after 14 min`, `14/9/2 at 8-6`.
     pub fn in_words(&self) -> String {
         match (self.rounds, self.length.millis() / 60_000) {
-            (Some((won, lost)), _) => format!("{} at {won}-{lost}", self.kda),
+            (Some((won, lost)), _) => t!("then.rounds", kda = self.kda.to_string(), won, lost),
             (None, 0) => self.kda.to_string(),
-            (None, minutes) => format!("{} after {minutes} min", self.kda),
+            (None, minutes) => t!("then.time", kda = self.kda.to_string(), minutes),
         }
     }
 }

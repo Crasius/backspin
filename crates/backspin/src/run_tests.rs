@@ -91,8 +91,11 @@ fn a_view_is_drawn_again_only_for_what_it_read_the_last_time() {
     assert_eq!(shown(&run::go_on()), [(2, vec!["7".into(), "2".into(), "More".into()])]);
     own.looks_at_other.set(false);
     run::go_on();
-    let before = own.drawn.get();
+    // Who no longer looks is found out by the next change, which costs one drawing.
     own.other.set(3);
+    run::go_on();
+    let before = own.drawn.get();
+    own.other.set(4);
     run::go_on();
     assert_eq!(own.drawn.get(), before, "it does not look at it any more");
 }

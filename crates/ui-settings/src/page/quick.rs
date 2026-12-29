@@ -20,9 +20,7 @@
 
 use bsp_i18n::{Text, t, text};
 use bsp_model::game::GameId;
-#[cfg(any(test, feature = "test-support"))]
-use bsp_model::settings::LanguageChoice;
-use bsp_model::settings::{GameField, Settings};
+use bsp_model::settings::{GameField, LanguageChoice, Settings};
 use egui::{Context, Id, TextureHandle, Ui};
 
 use super::{Page, SettingsPage};
@@ -295,7 +293,6 @@ pub fn set_microphone(
 }
 
 /// Chooses the app's language as General's row does, on whatever page the app stands.
-#[cfg(any(test, feature = "test-support"))]
 pub fn set_language(settings: &mut SettingsPage, choice: LanguageChoice, now: f64) {
     if settings.draft.general.language != choice {
         settings.draft.general.language = choice;

@@ -31,6 +31,8 @@
 use egui::{Context, Key, KeyboardShortcut, Modifiers, PointerButton};
 use ui_theme::surfaces;
 
+use super::host::Slot;
+
 /// Entries kept; the oldest go first (our own bound).
 const MAX_ENTRIES: usize = 64;
 
@@ -48,6 +50,12 @@ pub enum Page {
     /// An add-on's page in the settings: the add-on at this place of the host's list
     /// (`Addons::listed`).
     Addon(usize),
+    /// An add-on's page in the navigation (`host::pages`).
+    Own(Slot),
+    /// An add-on's page in the settings (`host::pages`).
+    OwnSettings(Slot),
+    /// One add-on: what it adds, may do and needs (`host::details`).
+    OneAddon(Slot),
 }
 
 /// The pages visited, oldest first, and the one shown.

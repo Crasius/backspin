@@ -544,21 +544,7 @@ impl<T> Added<T> {
             Name::Given(id) => (id, true),
             Name::Handler(own) => (joined(&place, &own), false),
         };
-        let contribution = Contribution {
-            id,
-            place,
-            title: title.into(),
-            icon: None,
-            game: None,
-            submenu: None,
-            key: None,
-            order: 0,
-            needs_video: false,
-            needs_track: None,
-            one_clip: false,
-            asks: false,
-            runs: false,
-        };
+        let contribution = Contribution::new(id, place, title);
         Self { contribution, has_own_id, drawn: None, runs: None }
     }
 }

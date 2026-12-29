@@ -1,0 +1,329 @@
+//! A host that a test plays: it answers as the real one does, from add-ons written down here, and
+//! notes what it was told.
+//!
+//! - It says what there is when it is started, shows the view a test gave a piece, and follows a
+//!   switch, a permission and settings with a new list, as the host does.
+//! - The add-ons are made for the pictures: names, sentences and settings of the length real ones
+//!   have.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
+
+use backspin_contract::link::{AddonState, Condition, FromHost, JobState, ToHost};
+use backspin_contract::message::ViewId;
+use backspin_contract::package::{
+    Package, Permission, Setting, SettingKind, SettingValue, SettingValues, Setup, Wish,
+};
+use backspin_contract::place::{Content, Contribution, Place};
+use backspin_contract::view::{Choice, Icon, Node};
+use backspin_contract::{Blob, encode};
+use ui_view::Link;
+
+use super::line::{Line, State};
+use super::{HostParts, kept};
+
+/// The host a test plays; clones are the same one.
+#[derive(Clone, Default)]
+pub struct FakeHost(Rc<Inner>);
+
+#[derive(Default)]
+struct Inner {
+    addons: RefCell<Vec<AddonState>>,
+    /// What a piece shows, by `<add-on>/<contribution>`.
+    views: RefCell<HashMap<String, Content>>,
+    says: RefCell<VecDeque<FromHost>>,
+    told: RefCell<Vec<ToHost>>,
+    shown: RefCell<Vec<(ViewId, String)>>,
+    revision: Cell<u64>,
+    is_up: Cell<bool>,
+    down: RefCell<Option<String>>,
+}
+
+impl FakeHost {
+    pub fn new(addons: Vec<AddonState>) -> Self {
+        let host = Self::default();
+        *host.0.addons.borrow_mut() = addons;
+        host
+    }
+
+    /// What the piece `<add-on>/<contribution>` shows.
+    pub fn with_view(self, piece: &str, node: Node) -> Self {
+        self.0.views.borrow_mut().insert(piece.to_owned(), Content::View(node));
+        self
+    }
+
+    /// The host does not start, for this reason.
+    pub fn down(self, why: &str) -> Self {
+        *self.0.down.borrow_mut() = Some(why.to_owned());
+        self
+    }
+
+    pub fn parts(&self) -> HostParts {
+        let host = self.clone();
+        HostParts { line: Box::new(move |_| Box::new(host)), kept: Box::new(kept::Nothing), starts: true }
+    }
+
+    pub fn say(&self, message: FromHost) {
+        self.0.says.borrow_mut().push_back(message);
+    }
+
+    pub fn jobs(&self, jobs: Vec<JobState>) {
+        self.say(FromHost::Jobs(jobs));
+    }
+
+    /// What it was told and did not look at yet.
+    pub fn take_told(&self) -> Vec<ToHost> {
+        self.0.told.take()
+    }
+
+    fn list(&self) {
+        let addons = self.0.addons.borrow().clone();
+        self.say(FromHost::Addons(addons));
+    }
+
+    fn change(&self, id: &str, change: impl FnOnce(&mut AddonState)) {
+        let mut addons = self.0.addons.borrow_mut();
+        if let Some(addon) = addons.iter_mut().find(|addon| addon.package.id == id) {
+            change(addon);
+        }
+        drop(addons);
+        self.list();
+    }
+
+    fn show(&self, view: ViewId, piece: &str) {
+        if let Some(content) = self.0.views.borrow().get(piece) {
+            let revision = self.0.revision.get() + 1;
+            self.0.revision.set(revision);
+            self.say(FromHost::Shown { view, revision, content: Blob(encode(content)) });
+        }
+    }
+}
+
+impl Link for FakeHost {
+    fn send(&self, message: ToHost) {
+        self.start();
+        match &message {
+            ToHost::Show { view, addon, contribution, .. } => {
+                let piece = format!("{addon}/{contribution}");
+                self.show(*view, &piece);
+                self.0.shown.borrow_mut().push((*view, piece));
+            }
+            ToHost::Switch { addon, is_on } => self.change(addon, |addon| {
+                addon.is_on = *is_on;
+                addon.condition = Condition::Resting;
+            }),
+            ToHost::Reload { addon } => {
+                self.change(addon, |addon| addon.condition = Condition::Working);
+            }
+            ToHost::Remove { addon } => {
+                self.0.addons.borrow_mut().retain(|own| own.package.id != *addon);
+                self.list();
+            }
+            ToHost::SetSecret { addon, name, value } => self.change(addon, |addon| {
+                addon.secrets.retain(|own| own != name);
+                if !value.is_empty() {
+                    addon.secrets.push(name.clone());
+                }
+            }),
+            ToHost::SaveSettings { addon, values, .. } => {
+                self.change(addon, |addon| addon.settings = values.clone());
+            }
+            _ => {}
+        }
+        self.0.told.borrow_mut().push(message);
+    }
+
+    fn receive(&self) -> Option<FromHost> {
+        self.0.says.borrow_mut().pop_front()
+    }
+}
+
+impl Line for FakeHost {
+    fn state(&self) -> State {
+        match &*self.0.down.borrow() {
+            Some(why) => State::Down(why.clone().into()),
+            None if self.0.is_up.get() => State::Up,
+            None => State::Quiet,
+        }
+    }
+
+    fn start(&self) {
+        if self.0.down.borrow().is_none() && !self.0.is_up.replace(true) {
+            let addons = self.0.addons.borrow().clone();
+            self.say(FromHost::Welcome { contract: backspin_contract::CONTRACT, addons });
+        }
+    }
+}
+
+fn may(permission: Permission, reason: &str) -> Wish {
+    Wish { permission, reason: reason.to_owned() }
+}
+
+fn addon(id: &str, (name, icon): (&str, &str), description: &str, setup: Setup) -> AddonState {
+    let package = Package {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        version: "1.2.0".to_owned(),
+        contract: backspin_contract::CONTRACT,
+        description: description.to_owned(),
+        author: "northbyte".to_owned(),
+        icon: Some(Icon(icon.to_owned().into())),
+        has_code: true,
+        setup,
+    };
+    AddonState { package, is_on: true, is_ours: true, ..AddonState::default() }
+}
+
+fn game(id: &str, name: &str, description: &str) -> AddonState {
+    let setup = Setup {
+        games: vec!["{}".to_owned()],
+        needs: vec!["backspin.matches/1".to_owned()],
+        contributions: vec![Contribution::new("mode", Place::Card, "")],
+        permissions: vec![may(Permission::Game, "know when you get a kill")],
+        ..Setup::default()
+    };
+    addon(id, (name, "game-controller"), description, setup)
+}
+
+/// The settings of Highlights: one of every kind.
+pub fn settings() -> Vec<Setting> {
+    let text = |text: &str| SettingValue::Text(text.to_owned());
+    vec![
+        Setting {
+            key: "by_itself".to_owned(),
+            label: "Make a film after each evening".to_owned(),
+            hint: "Of the best moments since the last one.".to_owned(),
+            kind: SettingKind::Switch,
+            default: SettingValue::Switch(true),
+            ..Setting::default()
+        },
+        Setting {
+            key: "longest".to_owned(),
+            label: "At most".to_owned(),
+            kind: SettingKind::Number { min: 15.0, max: 300.0, step: 5.0, unit: "s".to_owned() },
+            default: SettingValue::Number(60.0),
+            needs: Some("by_itself".to_owned()),
+            ..Setting::default()
+        },
+        Setting {
+            key: "order".to_owned(),
+            label: "Order".to_owned(),
+            kind: SettingKind::Choice {
+                values: vec!["Best".to_owned(), "Time".to_owned()],
+                choices: ["The best last", "As they happened"]
+                    .map(|label| Choice { label: label.to_owned(), ..Choice::default() })
+                    .to_vec(),
+            },
+            default: text("Best"),
+            ..Setting::default()
+        },
+        Setting {
+            key: "folder".to_owned(),
+            label: "Music from".to_owned(),
+            kind: SettingKind::Folder,
+            default: text(""),
+            ..Setting::default()
+        },
+    ]
+}
+
+/// Every add-on of the pictures, one with a problem.
+pub fn addons() -> Vec<AddonState> {
+    let matches = Setup {
+        contributions: vec![
+            Contribution::new("matches", Place::Page, "Matches"),
+            Contribution::new("wall", Place::Wall, "By match"),
+            Contribution::new("card", Place::Card, ""),
+            Contribution::new("panel", Place::PlayerPanel, "Match"),
+        ],
+        provides: vec!["backspin.matches/1".to_owned()],
+        ..Setup::default()
+    };
+    let highlights = Setup {
+        contributions: vec![
+            Contribution::new("film", Place::ClipMenu, "Make a highlight film"),
+            Contribution {
+                key: Some("Ctrl+H".to_owned()),
+                runs: true,
+                ..Contribution::new("new", Place::Command, "Make a highlight film")
+            },
+        ],
+        permissions: vec![
+            may(Permission::MakeClips, "put the finished film into your library"),
+            may(Permission::Files("music:".to_owned()), "find music for the film"),
+        ],
+        settings: settings(),
+        ..Setup::default()
+    };
+    let discord = Setup {
+        contributions: vec![Contribution::new("send", Place::ClipMenu, "Send to Discord")],
+        permissions: vec![
+            may(Permission::Internet("discord.com".to_owned()), "post the clip in your channel"),
+            may(Permission::SendClips, "post the clip you picked, and only that one"),
+        ],
+        settings: vec![Setting {
+            key: "webhook".to_owned(),
+            label: "Address of your channel".to_owned(),
+            hint: "Channel settings, Integrations, Webhooks.".to_owned(),
+            kind: SettingKind::Secret {
+                placeholder: "https://discord.com/api/webhooks/…".to_owned(),
+            },
+            ..Setting::default()
+        }],
+        ..Setup::default()
+    };
+    let aim = Setup {
+        contributions: vec![
+            Contribution::new("page", Place::Page, "Aim training"),
+            Contribution::new("status", Place::Status, ""),
+        ],
+        permissions: vec![may(
+            Permission::Files("appdata:FPSAimTrainer".to_owned()),
+            "read your scores after each run",
+        )],
+        ..Setup::default()
+    };
+    let bucket = Setup {
+        contributions: vec![
+            Contribution::new("bucket", Place::Storage, "Your storage"),
+            Contribution::new("settings", Place::Settings, "Your own storage"),
+        ],
+        permissions: vec![may(Permission::SendClips, "keep a copy of your clips there")],
+        ..Setup::default()
+    };
+    let mut all = vec![
+        addon("matches", ("Matches", "trophy"), "Sorts your clips by match, with the result.", matches),
+        addon("highlights", ("Highlights", "film-strip"), "Cuts your best moments into one film.", highlights),
+        addon("discord", ("Discord", "export"), "Posts a clip in your Discord channel.", discord),
+        addon("aim", ("Aim trainers", "crosshair"), "Shows your scores beside the clip of the run.", aim),
+        addon("cloud-s3", ("Your own storage", "cloud"), "Keeps older clips in a storage you rent yourself.", bucket),
+        game("league", "League of Legends", "Clips your kills and knows every match."),
+        game("cs2", "Counter-Strike 2", "Clips your kills, aces and clutches."),
+        game("valorant", "VALORANT", "Clips your kills and multi-kills."),
+        game("finals", "THE FINALS", "Clips your eliminations and team wipes."),
+        game("apex", "Apex Legends", "Clips your knocks and eliminations."),
+    ];
+    let set = |all: &mut Vec<AddonState>, id: &str, change: fn(&mut AddonState)| {
+        all.iter_mut().filter(|addon| addon.package.id == id).for_each(change);
+    };
+    set(&mut all, "matches", |addon| {
+        addon.condition = Condition::Working;
+        addon.memory = 9 << 20;
+        addon.cpu_ms = 1_400;
+    });
+    set(&mut all, "aim", |addon| addon.condition = Condition::Paused("trap".to_owned()));
+    set(&mut all, "cloud-s3", |addon| addon.is_on = false);
+    set(&mut all, "apex", |addon| addon.is_on = false);
+    set(&mut all, "highlights", |addon| {
+        let own = SettingValues::from([("longest".to_owned(), SettingValue::Number(90.0))]);
+        addon.settings = Blob(encode(&own));
+        addon.condition = Condition::Working;
+        addon.memory = 14 << 20;
+    });
+    set(&mut all, "discord", |addon| {
+        addon.is_ours = false;
+        addon.package.author = "Nolardz".to_owned();
+    });
+    all
+}

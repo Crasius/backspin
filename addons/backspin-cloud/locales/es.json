@@ -97,7 +97,6 @@
     "not_allowed": "Tu plan no incluye compartir enlaces.",
     "not_allowed_none": "Tu plan no incluye compartir enlaces. No se creó ningún enlace.",
     "signed_out": "Inicia sesión en Backspin Cloud en los ajustes para compartir clips.",
-    "watched": "quienes tienen su enlace aún lo ven ahí",
     "still_works": "El enlace aún funciona: {error}.",
     "not_made": "No se creó ningún enlace: {error}.",
     "being_made": "Se está creando un enlace a este clip.",
@@ -114,19 +113,14 @@
     "small": "Pequeña"
   },
   "note": {
-    "not_saved": "Los ajustes no se guardaron: {error}.",
-    "not_started": "El inicio de sesión no comenzó: {error}.",
     "cancelled": "Se canceló el inicio de sesión.",
-    "ended": "Tu sesión terminó. Inicia sesión de nuevo para continuar.",
-    "no_browser": "Tu navegador no se abrió: {error}.",
-    "nobody_back": "No hubo respuesta desde el navegador. Empieza de nuevo."
+    "ended": "Tu sesión terminó. Inicia sesión de nuevo para continuar."
   },
   "waits": {
     "signed_out": "Inicia sesión en Backspin Cloud para subir.",
     "no_answer": "Backspin Cloud no responde. Backspin lo intenta de nuevo por sí solo.",
     "unread": "Backspin Cloud aún no ha respondido.",
     "no_plan": "Elige un plan para subir.",
-    "no_recorder": "Esperando a que el grabador indique que no hay ningún juego abierto.",
     "away": "Inicia sesión en Backspin Cloud en los ajustes para usar este clip."
   },
   "badge": {
@@ -181,21 +175,15 @@
     "unfinished": "Listar las subidas sin terminar",
     "clear": "Borrar una subida sin terminar",
     "resume": "Reanudar la subida",
-    "part": "Enviar una parte",
     "where": "Consultar el destino de las partes",
-    "ask": "Solicitar el clip",
-    "read": "Leer el clip",
-    "sign_in": "Iniciar sesión"
+    "ask": "Solicitar el clip"
   },
   "why": {
     "answered": "{what}: {why} (HTTP {status})",
-    "not_by_name": "las subidas no se listan por el nombre de un clip",
     "no_clip": "ese clip no existe",
     "signed_out": "no has iniciado sesión en Backspin Cloud",
     "foreign_link": "su dirección no es de Backspin Cloud",
     "unreadable": "no se pudo leer la respuesta",
-    "no_call": "esa llamada no existe",
-    "broke_off": "la respuesta se interrumpió",
     "no_plan": "no hay ningún plan activo",
     "no_links": "el plan no incluye enlaces",
     "full": "el almacenamiento está lleno",
@@ -208,22 +196,6 @@
     "service_busy": "el servicio no puede hacerlo ahora",
     "missing": "no está en Backspin Cloud",
     "service_refused": "el servicio lo rechazó",
-    "no_address": "no se puede llamar a la dirección del servicio",
-    "no_refresh_token": "la respuesta del servicio no trae token de renovación",
-    "no_sign_in": "el servicio no puede iniciar tu sesión ahora",
-    "foreign_address": "el servicio dio una dirección que no es de Backspin Cloud",
-    "not_open": "la subida ya no está abierta",
-    "no_part_address": "el servicio omitió la dirección de una parte",
-    "finished_before": "la subida ya se había finalizado",
-    "stopped": "detenido",
-    "bytes_not_taken": "el almacenamiento no aceptó los bytes",
-    "address_not_taken": "el almacenamiento no aceptó la dirección",
-    "replaced": "se reemplazó",
-    "ends_before": "termina antes de ese punto",
-    "store_busy": "el almacenamiento no puede hacerlo ahora",
-    "store_refused": "el almacenamiento lo rechazó",
-    "other_length": "el servicio espera otra longitud",
-    "whole_clip": "el almacenamiento envió el clip entero en vez de una parte",
     "other_account": "otra cuenta ha iniciado sesión",
     "of_call": "{what}: {why}"
   },

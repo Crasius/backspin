@@ -247,6 +247,7 @@ impl Core {
                 });
             }
             Op::SignOut { secret } => {
+                own.keep.sign_ins().leaves(&secret);
                 let own = own.for_requests(is_waited_for);
                 self.work(key, move |work| {
                     own.keep.sign_out(&secret, &|url| own.may_dial(url));

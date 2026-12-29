@@ -14,6 +14,7 @@ use bsp_cloud::KeyStore;
 
 use super::*;
 use crate::library::Library;
+use crate::net::sign_in::Token;
 use crate::scratch::Scratch;
 use crate::work::{Cancel, Key};
 
@@ -289,6 +290,25 @@ fn a_sign_in_says_nothing_to_a_service_the_add_on_may_not_reach_any_more() {
     assert!(!own.keep.has_secret("account"));
     service.set_nonblocking(true).unwrap();
     assert_eq!(service.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}
+
+/// Regression: until the service answered a sign-out, a request still went out in the name of the
+/// user who had left.
+#[test]
+fn a_sign_out_holds_from_the_moment_it_is_asked_for() {
+    let setting = Setting::new("http-leaves");
+    let sign_in = SignIn { secret: "account".into(), ..SignIn::default() };
+    let tokens =
+        r#"{"access_token":"a","refresh_token":"r","token_type":"bearer","expires_in":900}"#;
+    setting.own.keep.signed_in(sign_in, &serde_json::from_str(tokens).unwrap()).unwrap();
+    let may = |_: &str| Ok(());
+    let token = || setting.own.keep.sign_ins().token("account", &may);
+    assert!(matches!(token(), Ok(Token::Is(_))));
+
+    setting.own.keep.sign_ins().leaves("account");
+
+    let refused = token().err().map(|fault| fault.kind);
+    assert_eq!(refused, Some(FaultKind::NotAllowed));
 }
 
 #[test]

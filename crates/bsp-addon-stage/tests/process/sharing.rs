@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use super::moves::upload;
 use super::rig::{OWN, Rig, Running, addon_id};
+use super::service::Holds;
 use super::uploads::ready;
 
 const GB: u64 = 1_000_000_000;
@@ -413,6 +414,22 @@ fn net_a_link_cancelled_during_its_upload_holds_no_space() {
         running.stop();
         assert_no_file_left(&rig);
     }
+}
+
+/// The program ends while the service still owes the answer to an upload a link gave up.
+#[test]
+fn net_the_end_waits_for_no_answer_of_the_service() {
+    let rig = sharing();
+    let _video = rig.mp4(1, 2);
+    let running = started(&rig);
+    rig.service.set(|state| (state.stalls_from, state.holds) = (Some(1), Holds::GivenUp));
+    running.picks(&[SHARE, ORIGINAL], 1);
+    rig.service.until("the part is on its way", |state| state.stalled > 0);
+    running.picks(&[HALT], 1);
+    rig.service.until("the upload is given up", |state| state.held > 0);
+    running.stop();
+    rig.service.set(|state| state.holds = Holds::Nothing);
+    assert_no_file_left(&rig);
 }
 
 /// The entry follows the plan while the program runs: a menu that opens has an old account read

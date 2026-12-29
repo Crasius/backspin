@@ -97,7 +97,6 @@
     "not_allowed": "Your plan does not include sharing links.",
     "not_allowed_none": "Your plan does not include sharing links. No link was made.",
     "signed_out": "Sign in to Backspin Cloud in the settings to share clips.",
-    "watched": "people with its link still watch it there",
     "still_works": "The link still works: {error}.",
     "not_made": "No link was made: {error}.",
     "being_made": "A link to this clip is being made.",
@@ -114,19 +113,14 @@
     "small": "Small"
   },
   "note": {
-    "not_saved": "The settings were not saved: {error}.",
-    "not_started": "The sign-in did not start: {error}.",
     "cancelled": "The sign-in was cancelled.",
-    "ended": "Your sign-in ended. Sign in again to go on.",
-    "no_browser": "Your browser did not open: {error}.",
-    "nobody_back": "Nobody came back from the browser. Start again."
+    "ended": "Your sign-in ended. Sign in again to go on."
   },
   "waits": {
     "signed_out": "Sign in to Backspin Cloud to upload.",
     "no_answer": "Backspin Cloud does not answer. Backspin tries again by itself.",
     "unread": "Backspin Cloud has not answered yet.",
     "no_plan": "Choose a plan to upload.",
-    "no_recorder": "Waiting for the recorder to say that no game runs.",
     "away": "Sign in to Backspin Cloud in the settings to use this clip."
   },
   "badge": {
@@ -181,21 +175,15 @@
     "unfinished": "Listing the unfinished uploads",
     "clear": "Clearing an unfinished upload",
     "resume": "Resuming the upload",
-    "part": "Sending a part",
     "where": "Asking where the parts go",
-    "ask": "Asking for the clip",
-    "read": "Reading the clip",
-    "sign_in": "Signing in"
+    "ask": "Asking for the clip"
   },
   "why": {
     "answered": "{what}: {why} (HTTP {status})",
-    "not_by_name": "uploads are not listed by a clip's name",
     "no_clip": "no such clip",
     "signed_out": "you are signed out of Backspin Cloud",
     "foreign_link": "its address is not one of Backspin Cloud",
     "unreadable": "the answer could not be read",
-    "no_call": "no such call",
-    "broke_off": "the answer broke off",
     "no_plan": "no plan runs",
     "no_links": "the plan does not include links",
     "full": "the storage is full",
@@ -208,22 +196,6 @@
     "service_busy": "the service cannot do it now",
     "missing": "it is not in Backspin Cloud",
     "service_refused": "the service refused it",
-    "no_address": "the service's address cannot be called",
-    "no_refresh_token": "the service's answer holds no refresh token",
-    "no_sign_in": "the service cannot sign you in now",
-    "foreign_address": "the service named an address that is not Backspin Cloud's",
-    "not_open": "the upload is not open any more",
-    "no_part_address": "the service left out the address of a part",
-    "finished_before": "the upload was finished before",
-    "stopped": "stopped",
-    "bytes_not_taken": "the storage did not take the bytes",
-    "address_not_taken": "the storage did not take the address",
-    "replaced": "it was replaced",
-    "ends_before": "it ends before that",
-    "store_busy": "the storage cannot do it now",
-    "store_refused": "the storage refused it",
-    "other_length": "the service expects another length",
-    "whole_clip": "the storage sent the whole clip for a part of it",
     "other_account": "another account signed in",
     "of_call": "{what}: {why}"
   },

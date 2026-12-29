@@ -8,7 +8,7 @@ use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
 use backspin_contract::op::{ClipOp, Op};
 use backspin_contract::package::{self, Package, Permission};
 use backspin_contract::place::{Contribution, Place};
-use backspin_contract::view::{Kind, Node, TextStyle, Weight};
+use backspin_contract::view::{Kind, Node, Picture, TextStyle, Weight};
 use bsp_draw::reel::Reader;
 use bsp_model::clip::overlay;
 use bsp_model::ids::ClipId;
@@ -17,13 +17,14 @@ use egui::accesskit::Role;
 use egui::{Key, Modifiers, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::shots;
+use ui_view::{Pictures, Shown};
 
 use super::{Clip, Stage, World, shots_on};
 use crate::app::exports::layers::NoLayers;
 use crate::app::host::fake::{self, FakeHost};
 use crate::app::nav::{Page, Section};
 use crate::app::ui_state::UiState;
-use crate::app::{MINIMUM_WINDOW, host};
+use crate::app::{App, MINIMUM_WINDOW, host};
 
 const LARGE: Vec2 = vec2(1440.0, 900.0);
 const SMALL: Vec2 = vec2(MINIMUM_WINDOW[0], MINIMUM_WINDOW[1]);
@@ -249,6 +250,32 @@ fn a_clip_an_add_on_changed_is_read_again_and_not_the_library() {
     stage.until("the new tag", |app| app.library.entry(clip).unwrap().sidecar.tags == ["ace"]);
     stage.settle();
     assert_eq!(stage.harness.state().library.entries().len(), 3, "the folder was left alone");
+}
+
+#[test]
+fn a_picture_an_add_on_keeps_anew_is_drawn_anew_under_its_old_name() {
+    let host = host();
+    let mut stage = start("host-picture", &host, &UiState::default());
+    let file = stage.world.scratch.paths().kept_picture_file("matches", "map");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let keep = |width, height| {
+        let picture = image::RgbImage::new(width, height);
+        picture.save_with_format(&file, image::ImageFormat::Png).unwrap();
+    };
+    let ctx = stage.harness.ctx.clone();
+    let size = move |app: &App| {
+        let picture = Picture::Kept("map".to_owned());
+        match app.pictures.clone().picture(&ctx, "matches", &picture, vec2(40.0, 40.0)) {
+            Shown::Ready(_, size) => Some(size),
+            _ => None,
+        }
+    };
+    keep(40, 40);
+    stage.until("the first one", |app| size(app) == Some(vec2(40.0, 40.0)));
+    keep(40, 20);
+    host.say(FromHost::PictureKept { addon: "matches".to_owned(), name: "map".to_owned() });
+    stage.settle();
+    stage.until("the new one", |app| size(app) == Some(vec2(40.0, 20.0)));
 }
 
 #[test]

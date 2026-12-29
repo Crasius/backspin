@@ -151,7 +151,7 @@ impl LogTrackerDef {
     }
 
     /// A new tracker that has read nothing: for a new tail and a new file.
-    pub fn tracker(&self) -> Box<dyn DynLogTracker> {
+    pub fn tracker(self) -> Box<dyn DynLogTracker> {
         (self.make)()
     }
 }

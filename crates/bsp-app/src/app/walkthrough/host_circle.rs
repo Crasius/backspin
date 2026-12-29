@@ -13,6 +13,7 @@ use backspin_contract::link::{About, AddonState, Condition};
 use backspin_contract::place::Place;
 use bsp_input::synthetic;
 use bsp_media::Mp4File;
+use bsp_model::clip::layers::{Layers, Own};
 use bsp_model::clip::{VideoCodec, VideoInfo};
 use bsp_model::ids::ClipId;
 use bsp_model::units::{Bitrate, FrameRate};
@@ -39,14 +40,14 @@ fn click(stage: &mut Stage, role: Role, name: &str) {
     stage.settle();
 }
 
-fn shoot(stage: &mut Stage, name: &str) {
+pub(super) fn shoot(stage: &mut Stage, name: &str) {
     if shots_on() {
         shots::save(&mut stage.harness, name).unwrap();
     }
 }
 
 /// The app in a new profile's own folders with the programs at `BSP_HOST_PROGRAMS`.
-fn start(name: &str, state: &UiState) -> Stage {
+pub(super) fn start(name: &str, state: &UiState) -> Stage {
     let programs = PathBuf::from(std::env::var_os("BSP_HOST_PROGRAMS").expect("the programs"));
     bsp_model::profile::profile().expect("a profile, never the user's own Backspin");
     let paths = AppPaths::for_user().unwrap();
@@ -187,6 +188,8 @@ fn an_export_holds_what_the_shipped_overlays_draw() {
             bitrate: Bitrate::from_mbps(10),
             hdr: false,
         };
+        // Off at first, as every layer.
+        sidecar.layers = Own::These(Layers { on: true, ..Layers::default() });
     });
     let hands = std::fs::read(input_path(&scene)).unwrap_or_else(|_| synthetic::file(20, 7));
     std::fs::write(input_path(&video), hands).unwrap();

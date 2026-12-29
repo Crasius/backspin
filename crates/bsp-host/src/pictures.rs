@@ -1,5 +1,8 @@
 //! The pictures an add-on can name ([`Pictures`]), as files on this PC, and a clip's own picture
 //! made from one of them.
+//!
+//! Such a file is a stranger's: it is read up to [`MOST_BYTES`] and used up to [`MOST_SIDE`] a
+//! side, whatever is made of it here or in the export ([`Pictures::read`]).
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -13,6 +16,9 @@ use bsp_store::AppPaths;
 use bsp_store::library::picture::{self, PICTURE_WIDTH, Stamp};
 
 use crate::library::{Library, fault};
+
+const MOST_BYTES: u64 = 16 << 20;
+const MOST_SIDE: u32 = 4_096;
 
 /// Where the pictures lie; cheap to clone.
 #[derive(Clone)]
@@ -54,9 +60,17 @@ impl Pictures {
         }
     }
 
-    /// The bytes of a picture's file.
+    /// The bytes of a picture's file; `None` for one that is not there or too large to use.
     pub(crate) fn read(&self, addon: &str, picture: &Picture) -> Option<Vec<u8>> {
-        std::fs::read(self.file(addon, picture)?).ok()
+        let file = self.file(addon, picture)?;
+        let is_small = std::fs::metadata(&file).ok()?.len() <= MOST_BYTES;
+        let bytes = if is_small { std::fs::read(&file).ok() } else { None };
+        let fits = |(width, height)| width <= MOST_SIDE && height <= MOST_SIDE;
+        let bytes = bytes.filter(|own| picture::size(own).is_ok_and(fits));
+        if bytes.is_none() {
+            tracing::warn!("{addon}: {picture:?} is no picture, or too large for one");
+        }
+        bytes
     }
 
     /// Makes `picture` the clip's own. It gets the stamp the app would give one it made from the
@@ -74,5 +88,36 @@ impl Pictures {
         let seen = picture::decode(&bytes, PICTURE_WIDTH).map_err(failed)?;
         let jpeg = picture::encode(seen.width, seen.height, &seen.pixels, stamp).map_err(failed)?;
         picture::write_picture(&held.video, &jpeg).map(drop).map_err(failed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_model::time::TimeSpan;
+    use bsp_store::library::picture::Moment;
+
+    use super::*;
+    use crate::scratch::Scratch;
+
+    #[test]
+    fn a_picture_of_an_add_on_is_used_only_up_to_a_size() {
+        let scratch = Scratch::new("pictures");
+        let own = Pictures::new(scratch.paths.clone(), Library::default());
+        let folder = scratch.paths.local_dir().join("own");
+        std::fs::create_dir_all(&folder).unwrap();
+        own.package("own", &folder);
+        let moment = Moment { at: TimeSpan::ZERO, earliest: TimeSpan::ZERO };
+        let read = |name: &str, width: u32, height: u32, extra: usize| {
+            let pixels = vec![0; width as usize * height as usize * 4];
+            let stamp = Stamp { moment, video_bytes: 0 };
+            let mut file = picture::encode(width, height, &pixels, stamp).unwrap();
+            file.resize(file.len() + extra, 0);
+            std::fs::write(folder.join(name), file).unwrap();
+            own.read("own", &Picture::Asset(name.to_owned())).is_some()
+        };
+        assert!(read("fine.jpg", 4_096, 8, 0));
+        assert!(!read("wide.jpg", 4_097, 8, 0));
+        assert!(!read("high.jpg", 8, 4_097, 0));
+        assert!(!read("long.jpg", 8, 8, 16 << 20));
     }
 }

@@ -147,6 +147,11 @@ impl SignIns {
         }
     }
 
+    /// Where the tokens of the sign-in `name` come from, once one was asked for here.
+    pub(crate) fn service(&self, name: &str) -> Option<String> {
+        self.held().get(name).map(|own| own.service.tokens.clone())
+    }
+
     /// The service did not take the access token of `name`; whether that was one, so a new one may
     /// help.
     pub(crate) fn refused(&self, name: &str) -> bool {

@@ -3,123 +3,152 @@
     "name": "Tasten-Overlay",
     "description": "Zeigt über dem Clip die Tasten, die du gedrückt hast."
   },
-  "groups": {
-    "keys": "Tasten",
-    "at_rest": "Taste in Ruhe",
-    "pressed": "Gedrückte Taste",
-    "plate": "Platte"
+  "look": "Aussehen der Tasten",
+  "cap": {
+    "sided": "{key} {side, select, left {links} other {rechts}}",
+    "sided_short": "{side, select, left {L} other {R}} {key}",
+    "space": "Leertaste",
+    "shown": "{shown} von {total}",
+    "shown_line": "{shown} von {total}, Klick auf eine Taste blendet sie ein oder aus",
+    "taken": "Der Platz ist belegt: Leg die Taste auf freien Platz.",
+    "refused": "Der Platz war belegt, die Taste blieb, wo sie war.",
+    "unrecorded": "{name}, nicht aufgenommen",
+    "size_width": "Breite der Taste ändern",
+    "size_height": "Höhe der Taste ändern",
+    "label": "Text",
+    "label_name": "Text der Taste",
+    "wide": "Breite",
+    "width_name": "Breite in Tasten",
+    "narrower": "Schmaler",
+    "wider": "Breiter",
+    "high": "Höhe",
+    "height_name": "Höhe in Tasten",
+    "lower": "Niedriger",
+    "higher": "Höher",
+    "hide": "Ausblenden",
+    "reset": "Zurücksetzen",
+    "reset_all": "Alle Tasten zurücksetzen"
   },
-  "settings": {
+  "overlay": {
+    "mouse": {
+      "up": "Mausrad hoch",
+      "down": "Mausrad runter"
+    },
     "keys": {
-      "name": "Tasten",
-      "hint": "Eigene wählst, verschiebst und beschriftest du auf der Seite „Tasten-Overlay“."
-    },
-    "look": "Aussehen",
-    "percent": {
-      "name": "Prozent statt Buchstabe",
-      "hint": "Solange eine Taste nur ein Stück gedrückt ist, auf einer Tastatur, die das misst."
-    },
-    "is_own": {
-      "name": "Eigenes Aussehen",
-      "hint": "Nimmt alles hier unten statt des Aussehens oben."
-    },
-    "shows": "Eine gedrückte Taste",
-    "gap": "Abstand zwischen Tasten",
-    "corners": "Ecken",
-    "font": "Schrift",
-    "bold": "Fett",
-    "key": "Farbe",
-    "key_strength": "Stärke",
-    "outline": "Umriss",
-    "pressed": "Farbe",
-    "pressed_outline": "Umriss",
-    "glow": "Leuchten",
-    "glow_color": "Leuchtfarbe",
-    "has_plate": "Platte hinter den Tasten",
-    "plate": "Farbe",
-    "plate_strength": "Stärke"
-  },
-  "choices": {
-    "keys": {
-      "left_hand": "Linke Hand",
-      "minimal": {
-        "name": "Minimal",
-        "hint": "W A S D"
-      },
-      "movement": {
-        "name": "Bewegung",
-        "hint": "W A S D, Umschalt, Strg und Leertaste"
-      },
+      "minimal": "Minimal",
+      "movement": "Bewegung",
       "shooter": "Shooter",
-      "moba": "MOBA",
-      "mmo": "MMO",
       "racing": "Rennspiel",
-      "own": "Eigene"
+      "left_hand": "Linke Hand"
     },
-    "preset": {
-      "fill": {
-        "name": "Füllung",
-        "hint": "Eine Taste füllt sich so weit, wie sie gedrückt ist."
-      },
-      "edge": {
-        "name": "Rand",
-        "hint": "Nur ihr Umriss leuchtet auf."
-      },
-      "rail": {
-        "name": "Leiste",
-        "hint": "Buchstaben auf einer Platte, jeder mit einem Balken darunter."
-      }
+    "depth": {
+      "fill": "Füllung",
+      "edge": "Rand",
+      "bar": "Balken",
+      "rail": "Leiste"
     },
-    "shows": {
-      "fill": "Füllt sich",
-      "edge": "Ihr Umriss leuchtet",
-      "bar": "Füllt einen Balken"
-    },
-    "font": {
-      "inter": "Inter",
-      "bahnschrift": "Bahnschrift",
-      "segoe_ui": "Segoe UI"
-    },
-    "plate": {
-      "black": "Schwarz",
-      "graphite": "Graphit",
-      "white": "Weiß",
-      "blue": "Blau"
-    },
-    "ink": {
-      "white": "Weiß",
-      "dark": "Dunkel",
-      "blue": "Blau",
-      "amber": "Bernstein"
+    "behind": {
+      "none": "Keiner",
+      "solid": "Einfarbig",
+      "blurred": "Blur"
     }
   },
-  "page": {
-    "how": "Klick auf eine Taste blendet sie ein oder aus.",
-    "mouse": "Maus",
-    "which": "Welche Tasten",
-    "arrange": "Anordnen",
-    "how_to_arrange": "Klick auf eine Taste, um sie zu verschieben, ihre Größe zu ändern oder sie zu beschriften.",
-    "words": "Eigene Beschriftung",
-    "put_back": "Zurücksetzen"
+  "picker": {
+    "letters": "Buchstaben",
+    "numbers": "Zahlen und Zeichen",
+    "function": "Funktionstasten",
+    "control": "Steuertasten",
+    "arrows": "Pfeile",
+    "mouse": "Maus"
   },
-  "mouse": {
-    "left": "Links",
-    "middle": "Mitte",
-    "right": "Rechts",
-    "back": "Zurück",
-    "forward": "Vor",
-    "wheel_up": "Mausrad hoch",
-    "wheel_down": "Mausrad runter"
+  "customize": "Tasten-Overlay anpassen",
+  "part": {
+    "keyboard": "Tasten-Overlay. Pfeiltasten verschieben es, mit Umschalt ändern sie die Größe.",
+    "size_keyboard": "Größe des Tasten-Overlays ändern",
+    "keys": "Tasten"
   },
-  "key": {
-    "shift": "Umschalt",
-    "ctrl": "Strg",
-    "caps": "Feststell",
-    "menu": "Menü",
-    "space": "Leertaste"
+  "tray": {
+    "keys": "{set}, {count, plural, one {# Taste} other {# Tasten}}",
+    "keys_shown": "Gezeigte Tasten",
+    "keys_spoken": "Gezeigte Tasten, {line}",
+    "hint": {
+      "hide_key": "ausblenden"
+    },
+    "sheet": {
+      "select": "Teil oder Taste wählen",
+      "step": "Teil oder Taste verschieben",
+      "size": "Größe ändern",
+      "next": "Nächster Teil, nächste Taste",
+      "stages": "Layout, Tasten, Hintergrund",
+      "keys": "Tasten; auch per Doppelklick",
+      "hide": "Gewählte Taste ausblenden"
+    }
+  },
+  "no_keys": "Keine Tastendaten bei diesem Clip",
+  "keys": {
+    "layout": "Layout",
+    "preset": "Vorlage",
+    "preset_name": "Tastenlayout",
+    "place": "Platz",
+    "size": "Größe",
+    "size_name": "Größe der Tasten",
+    "gap": "Abstand",
+    "gap_name": "Abstand zwischen Tasten",
+    "depth": "Tiefe",
+    "caps": "Kappen",
+    "idle": "Ruhe",
+    "pressed": "Gedrückt",
+    "glow_and_font": "Leuchten und Schrift",
+    "glow": "Leuchten",
+    "backdrop": "Hintergrund",
+    "shown_as": "Anzeige",
+    "percent": "Prozent",
+    "percent_name": "Tiefe in Prozent zeigen",
+    "no_depth": "Dieser Clip hat keine Drucktiefe",
+    "key": "Taste",
+    "key_name": "Farbe der Taste",
+    "strength": "Stärke",
+    "strength_name": "Stärke der Tastenfarbe",
+    "outline": "Umriss",
+    "outline_name": "Farbe des Umrisses",
+    "width": "Breite",
+    "width_name": "Breite des Umrisses",
+    "corners": "Ecken",
+    "corners_name": "Ecken der Tasten",
+    "text": "Text",
+    "text_name": "Textfarbe",
+    "glow_off": "Aus",
+    "glow_name": "Radius des Leuchtens",
+    "glow_colour": "Leuchtfarbe",
+    "font": "Schrift",
+    "font_name": "Schrift der Tasten",
+    "bold": "Fett",
+    "bold_name": "Fette Tastentexte",
+    "kind": "Art",
+    "colour": "Farbe",
+    "colour_name": "Farbe der Platte",
+    "opacity": "Deckkraft",
+    "opacity_name": "Deckkraft der Platte",
+    "padding": "Rand",
+    "padding_name": "Rand der Platte",
+    "plate_corners_name": "Ecken der Platte",
+    "places": "Eigene Plätze, jede Vorlage behält sie"
+  },
+  "colour": {
+    "black": "Schwarz",
+    "graphite": "Graphit",
+    "white": "Weiß",
+    "blue": "Blau",
+    "dark": "Dunkel",
+    "amber": "Bernstein"
+  },
+  "stage": {
+    "keys": "Tasten"
+  },
+  "panel": {
+    "click_a_key": "Klick auf eine Taste blendet sie ein oder aus."
   },
   "may": {
     "input": "um die Tasten zu zeigen, die du gedrückt hast"
-  },
-  "overlay": "Tasten"
+  }
 }

@@ -3,84 +3,78 @@
     "name": "Mouse trail",
     "description": "Draws how your mouse moved over the clip."
   },
-  "groups": {
-    "movement": "Movement",
-    "line": "Line",
-    "pad": "Pad"
-  },
-  "settings": {
-    "look": "Look",
-    "is_own": {
-      "name": "Your own look",
-      "hint": "Uses everything below in place of the look above."
-    },
-    "mode": "When the mouse leaves the pad",
-    "fits": {
-      "name": "Fit the pad to each clip",
-      "hint": "A quick move fills two fifths of the pad."
-    },
-    "counts": {
-      "name": "Mouse counts across the pad",
-      "hint": "Holds when the pad is not fitted to the clip."
-    },
-    "trail": "Trail length",
-    "width": "Line width",
-    "color": "Colour",
-    "speed": "Speed shows as",
-    "clicks": "Show clicks",
-    "behind": "Behind the line",
-    "plate": "Plate colour",
-    "strength": "Plate strength",
-    "corners": "Corners",
-    "padding": "Padding",
-    "opacity": "Opacity"
-  },
-  "choices": {
-    "preset": {
-      "plate": {
-        "name": "Plate",
-        "hint": "A white line on a dark plate, readable on any scene."
-      },
-      "ink": {
-        "name": "Ink",
-        "hint": "Only the line, thinner where the mouse is fast."
-      },
-      "heat": {
-        "name": "Heat",
-        "hint": "Springs back to the middle and glows with speed."
-      }
-    },
-    "mode": {
-      "wrap": "It comes back in on the other side",
-      "pan": "The pad moves along",
-      "spring": "The line springs back to the middle"
-    },
-    "speed": {
-      "nothing": "Nothing",
-      "width": "Width",
-      "color": "Colour"
-    },
-    "behind": {
-      "nothing": "Nothing",
-      "plate": "Plate",
-      "dots": "Plate with dots"
-    },
-    "line": {
-      "white": "White",
-      "blue": "Blue",
-      "amber": "Amber",
-      "green": "Green",
-      "red": "Red",
-      "violet": "Violet"
-    },
-    "plate": {
-      "black": "Black",
-      "graphite": "Graphite",
-      "white": "White",
-      "blue": "Blue"
-    }
+  "look": "Mouse look",
+  "part": {
+    "mouse": "Mouse",
+    "pad": "Mouse overlay. The arrows move it, Shift and the arrows size it.",
+    "size_pad": "Size the mouse overlay"
   },
   "may": {
     "input": "to draw how your mouse moved"
+  },
+  "overlay": {
+    "pad": {
+      "plate": "Plate",
+      "ink": "Ink",
+      "heat": "Heat"
+    },
+    "trail": {
+      "wrap": "Wrap",
+      "pan": "Pan",
+      "spring": "Spring"
+    },
+    "speed": {
+      "off": "Off",
+      "width": "Width",
+      "colour": "Colour"
+    },
+    "behind": {
+      "none": "None",
+      "plate": "Plate",
+      "grid": "Grid"
+    }
+  },
+  "customize": "Customize the mouse overlay",
+  "tray": {
+    "trail": "{mode}, trail {trail_ms} s"
+  },
+  "mouse": {
+    "place": "Place",
+    "size": "Size",
+    "movement": "Movement",
+    "trail": "Trail",
+    "backdrop": "Backdrop",
+    "sensitivity": "Sensitivity",
+    "sensitivity_name": "Automatic sensitivity",
+    "auto": "Auto",
+    "mode": "Mode",
+    "counts": "Counts across the pad",
+    "padding": "Padding",
+    "length": "Length",
+    "length_name": "Trail length",
+    "line": "Line",
+    "line_name": "Line width",
+    "speed": "Speed",
+    "clicks": "Clicks",
+    "clicks_name": "Show clicks",
+    "colour": "Colour",
+    "line_colour_name": "Line colour",
+    "opacity": "Opacity",
+    "kind": "Kind",
+    "plate_colour_name": "Plate colour",
+    "strength": "Strength",
+    "strength_name": "Plate strength",
+    "corners": "Corners",
+    "corners_name": "Plate corners"
+  },
+  "colour": {
+    "white": "White",
+    "blue": "Blue",
+    "amber": "Amber",
+    "green": "Green",
+    "red": "Red",
+    "violet": "Violet",
+    "black": "Black",
+    "graphite": "Graphite"
   }
 }

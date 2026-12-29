@@ -400,7 +400,9 @@ impl Core {
 
     /// Whether the user wants it and it can run.
     fn is_on(&self, id: &str) -> bool {
-        self.addons.get(id).is_some_and(|own| own.choice.is_on(&own.found) && own.found.problem.is_none())
+        self.addons
+            .get(id)
+            .is_some_and(|own| own.choice.is_on(&own.found) && own.found.problem.is_none())
     }
 
     fn start_background(&mut self) {

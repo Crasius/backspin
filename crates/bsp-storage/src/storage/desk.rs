@@ -370,15 +370,11 @@ impl PlaceDesk {
         if let StorageOp::Publish { clip, quality } = op {
             return match self.closed() {
                 _ if !is_signed => (asker.answer)(Err(no_links())),
-                Some(reason) => {
-                    let why = self.waits_text(reason).said();
-                    (asker.answer)(Err(fault(FaultKind::Failed, why)));
-                }
+                Some(reason) => (asker.answer)(refused(self.waits_text(reason))),
                 None => self.publish(ClipId::from_u128(clip.0), quality, asker),
             };
         }
         let answer = asker.answer;
-        let refused = |why: Kept| Err(fault(FaultKind::Failed, why.said()));
         let result = match op {
             StorageOp::Check => {
                 if let Some(why) = self.closed().filter(|why| *why != WaitReason::NotTested) {
@@ -414,31 +410,13 @@ impl PlaceDesk {
                 moves.test_speed();
                 Ok(Blob::default())
             }
-            StorageOp::Measure => refused(text!("storage.no_line").into()),
+            StorageOp::Measure => refused(text!("storage.no_line")),
             StorageOp::BringBack if matches!(self.way.standing().said.target, Said::Folder(_)) => {
-                refused(text!("storage.folder.no_list").into())
+                refused(text!("storage.folder.no_list"))
             }
-            StorageOp::BringBack => {
-                if let Some(reason) = self.closed() {
-                    refused(self.waits_text(reason))
-                } else {
-                    self.looks.due = Some(Wanted::Everything);
-                    (self.looks.brought, self.looks.not_before) = (None, None);
-                    self.looks.waiting.push(answer);
-                    return;
-                }
-            }
-            StorageOp::Recheck if !is_signed => refused(text!("storage.folder.no_list").into()),
-            StorageOp::Recheck => {
-                let why = self.way.standing().why_not();
-                if let Some(why) = why {
-                    refused(why)
-                } else {
-                    self.looks.is_recheck_due = true;
-                    self.looks.rechecks.push(answer);
-                    return;
-                }
-            }
+            StorageOp::BringBack => return self.bring_back(answer),
+            StorageOp::Recheck if !is_signed => refused(text!("storage.folder.no_list")),
+            StorageOp::Recheck => return self.recheck(answer),
             StorageOp::OnlyThere => Ok(answer::COUNT.write(&count(moves.count_only_copies()))),
             StorageOp::ClipsOf(objects) => return self.clips_of(objects, answer),
             StorageOp::Discard(objects) => {
@@ -459,6 +437,25 @@ impl PlaceDesk {
             }
         };
         answer(result);
+    }
+
+    /// Brings what this library is missing, once the place was looked through.
+    fn bring_back(&mut self, answer: Answer) {
+        if let Some(reason) = self.closed() {
+            return answer(refused(self.waits_text(reason)));
+        }
+        self.looks.due = Some(Wanted::Everything);
+        (self.looks.brought, self.looks.not_before) = (None, None);
+        self.looks.waiting.push(answer);
+    }
+
+    /// Compares the copies with what lies there, as soon as nothing else looks.
+    fn recheck(&mut self, answer: Answer) {
+        if let Some(why) = self.way.standing().why_not() {
+            return answer(refused(why));
+        }
+        self.looks.is_recheck_due = true;
+        self.looks.rechecks.push(answer);
     }
 
     /// The test of `place` ended.
@@ -529,6 +526,7 @@ impl PlaceDesk {
             because: because.unwrap_or_default(),
             trouble: overview.trouble.clone().unwrap_or_default(),
             is_paused: shown.is_paused,
+            has_passed: self.way.standing().memory.check().is_some(),
             check,
             going: overview.going.iter().filter_map(|clip| clip.parse().ok()).collect(),
             waiting: overview.queued.map(count),
@@ -551,15 +549,18 @@ impl PlaceDesk {
             brought: self.brought(),
         }
     }
-}
 
-impl PlaceDesk {
     /// What the looks came to, once there is anything to say of them.
     fn brought(&self) -> Option<Brought> {
         let because = self.looks.because.clone();
         let is_said = self.looks.brought.is_some() || !because.is_empty();
         is_said.then(|| Brought { clips: self.looks.brought.unwrap_or_default(), because })
     }
+}
+
+fn refused(why: impl Into<Kept>) -> Result<Blob, Fault> {
+    let why: Kept = why.into();
+    Err(fault(FaultKind::Failed, why.said()))
 }
 
 fn no_links() -> Fault {

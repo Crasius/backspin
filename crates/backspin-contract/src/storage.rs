@@ -305,6 +305,9 @@ pub struct StorageState {
     pub is_paused: bool,
     /// The last look at the place ([`StorageOp::Check`]).
     pub check: Check,
+    /// A look at the place as it is set up now went well, whatever the last one came to.
+    #[serde(skip_serializing_if = "is_default")]
+    pub has_passed: bool,
     /// The clips on their way, in the order they started.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub going: Vec<ClipId>,

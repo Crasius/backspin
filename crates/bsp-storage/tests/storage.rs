@@ -59,7 +59,7 @@ fn net_a_folder_gets_the_clips_that_are_due_once_no_game_runs() {
     rig.storage().declare(place(&nas));
     rig.recorder.heard(&rig.clock);
     let passed = rig.until(|state| matches!(state.check, Check::Passed { .. }));
-    assert!(matches!(passed.check, Check::Passed { can_delete: true, .. }));
+    assert!(matches!(passed.check, Check::Passed { can_delete: true, .. }) && passed.has_passed);
 
     rig.recorder.walk(&rig.clock, &in_game(), 120);
     assert_eq!(videos_in(&nas), Vec::<PathBuf>::new(), "nothing moves while a game runs");
@@ -80,6 +80,7 @@ fn net_a_folder_gets_the_clips_that_are_due_once_no_game_runs() {
 
     rig.storage().declare(place(&rig.dir.join("gone")));
     let failed = rig.until(|state| matches!(state.check, Check::Failed(_)));
+    assert!(!failed.has_passed, "it is another place");
     assert_eq!(failed.doing, Doing::NotReady);
     rig.storage().declare(None);
     rig.until(|state| *state == StorageState::default());

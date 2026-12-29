@@ -864,6 +864,7 @@ StorageState
   trouble?: String
   is_paused?: bool
   check?: Check
+  has_passed?: bool
   going?: Vec<ClipId>
   waiting?: Option<u32>
   stored?: Option<u32>

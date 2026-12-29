@@ -57,7 +57,7 @@ pub(crate) fn dev(names: &[String]) -> Result {
 fn round(engine: &Engine, names: &[String], last: &mut Vec<u8>, to: &mut Backspin) -> Result {
     // The manifest may be what was saved.
     let projects = project::find(names, false)?;
-    let own = projects.first().ok_or("the add-on is gone")?;
+    let own = projects.first().ok_or("the add-on is gone")?.sound()?;
     build::modules(&[own], Speed::Soon)?;
     let made = pack::make(engine, own, build::module_of(own, Speed::Soon)?.as_deref())?;
     let print = made.print();

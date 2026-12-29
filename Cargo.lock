@@ -1004,6 +1004,7 @@ dependencies = [
  "bsp-events",
  "bsp-input",
  "bsp-ipc",
+ "bsp-media",
  "bsp-model",
  "bsp-store",
  "bsp-studio",

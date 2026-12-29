@@ -104,14 +104,11 @@ impl Draft {
     pub fn follow(&mut self, theirs: &str, answers: u64) {
         if self.theirs != theirs {
             theirs.clone_into(&mut self.theirs);
-            match self.sent.iter().position(|sent| sent == theirs) {
-                Some(at) => {
-                    self.sent.drain(..=at);
-                }
-                None => {
-                    self.sent.clear();
-                    theirs.clone_into(&mut self.text);
-                }
+            if let Some(at) = self.sent.iter().position(|sent| sent == theirs) {
+                self.sent.drain(..=at);
+            } else {
+                self.sent.clear();
+                theirs.clone_into(&mut self.text);
             }
             self.submitted = None;
         } else if self.submitted.is_some_and(|submitted| submitted < answers) {

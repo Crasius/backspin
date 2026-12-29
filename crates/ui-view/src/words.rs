@@ -97,8 +97,8 @@ pub(crate) fn draw(
         Kind::Picture(picture) => draw_picture(d, ui, node, picture, rect),
         Kind::Icon(icon) => {
             let is_muted = node.look.is_muted;
-            let rest = if is_muted { d.palette.text_secondary } else { d.palette.text_control };
-            let ink = look::tone(node.look.tone, &d.palette).unwrap_or(rest);
+            let plain = if is_muted { d.palette.text_secondary } else { d.palette.text_control };
+            let ink = look::tone(node.look.tone, &d.palette).unwrap_or(plain);
             let size = rect.width().min(rect.height());
             ui_widgets::glyph::paint(ui, look::icon(icon), rect.center(), size, ink);
             if owner.is_none() && !node.look.hint.is_empty() {

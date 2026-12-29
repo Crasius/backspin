@@ -92,7 +92,7 @@ pub(super) fn times(ui: &mut Ui, stage: &mut Stage<'_>, bottom: Rect) {
 
 pub(super) fn actions(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     if !stage.session.inline_trim() {
-        let editing = stage.session.overlay.as_ref().is_some_and(|o| o.edit.selected.is_some());
+        let editing = stage.session.looks.title(&stage.layers.over).is_some();
         around::hint(ui, rect, editing);
         return;
     }

@@ -4,7 +4,6 @@
 
 mod about;
 mod audit;
-mod backdrop;
 mod chroma;
 mod codec;
 mod codec_test;
@@ -13,7 +12,6 @@ mod games;
 mod german;
 mod input;
 mod languages;
-mod overlay;
 mod own;
 mod pages;
 mod pictures;
@@ -142,9 +140,6 @@ pub(crate) struct State {
     /// The player's hardware decoder (`crate::playback`): one that cannot be asked, unless a
     /// test's frame says otherwise before the first one.
     pub playback: crate::PlaybackProbe,
-    /// The frame decoder of the overlay page's backdrop: synthetic frames, never a clip
-    /// (`backdrop::frames`).
-    pub frames: crate::Frames,
     start: Option<Settings>,
 }
 
@@ -239,8 +234,6 @@ pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
             free_space: |_| Ok(FREE),
             buffer_drive: state.drive,
             playback: state.playback,
-            frames: Arc::clone(&state.frames),
-            backdrops: crate::Backdrops::default(),
         };
         let mut page = SettingsPage::new(setup);
         if !state.drive_on_worker {
@@ -305,7 +298,6 @@ pub(crate) fn build(
         drive: |_| Ok(()),
         drive_on_worker: false,
         playback: || Err("no hardware decoder in this test".to_owned()),
-        frames: backdrop::frames(),
         start: Some(settings),
     };
     builder

@@ -60,6 +60,7 @@ use crate::runner::mail::{Letter, Mail};
 use crate::runner::{Life, Run, Shared, Usage};
 use crate::seams::MediaWork;
 use crate::sign_in;
+use crate::takeover::Taken;
 use crate::work::{Cancel, Key, Lanes, Pool, Work};
 
 pub use storage::Storages;
@@ -148,6 +149,8 @@ pub(crate) enum Event {
         addon: String,
         is_up: bool,
     },
+    /// The storage of a removed add-on ended.
+    StorageGone(String),
     /// A storage needs an address its add-on signs.
     Sign {
         addon: String,
@@ -317,6 +320,11 @@ pub(crate) struct Core {
     orders: HashMap<String, Key>,
     /// The storages of add-ons, by the add-on.
     storages: HashMap<String, storage::Kept>,
+    /// The storages of removed add-ons that have not ended yet.
+    going: HashSet<String>,
+    /// The storages taken over from the programs before them, until the choices with them are on
+    /// the disk; `None` where nothing was.
+    taken: BTreeMap<String, Option<Taken>>,
     /// The sign-in each add-on waits for.
     signing: HashMap<String, Key>,
     /// The host ends: a storage gets no more addresses.
@@ -368,6 +376,8 @@ impl Core {
             calls: HashMap::new(),
             orders: HashMap::new(),
             storages: HashMap::new(),
+            going: HashSet::new(),
+            taken: BTreeMap::new(),
             signing: HashMap::new(),
             is_ending: Arc::default(),
             times: Times::default(),
@@ -487,6 +497,7 @@ impl Core {
                 }
             }
             Event::Stored { addon, is_up } => self.stored(&addon, is_up),
+            Event::StorageGone(addon) => self.storage_gone(&addon),
             Event::Sign { addon, method, args, answer } => {
                 self.sign(&addon, method, args, answer);
             }
@@ -510,7 +521,7 @@ impl Core {
         if let Some(note) = note {
             tracing::warn!("The switches of the add-ons start over: {note:?}");
         }
-        let mut choices = choices.addons;
+        let (mut choices, done) = (choices.addons, choices.taken_over);
         let mut new = Vec::new();
         for found in packages::find(&self.parts.paths, &self.parts.programs) {
             let choice = choices.remove(&found.package.id);
@@ -519,7 +530,7 @@ impl Core {
             }
             self.put(found, choice.unwrap_or_default());
         }
-        self.take_over(&new);
+        self.take_over(&new, &done);
     }
 
     /// Takes a package in, in the place of the one of its id.
@@ -548,23 +559,23 @@ impl Core {
             condition,
             faults: VecDeque::new(),
         };
-        self.addons.insert(id, own);
+        self.addons.insert(id.clone(), own);
+        self.bind_storage(&id);
         self.is_told_addons = false;
     }
 
-    /// Whether they are on the disk now.
-    fn save_choices(&mut self) -> bool {
+    fn save_choices(&mut self) {
         // Those of an add-on that is not there now stay: it may be back tomorrow.
         let (mut choices, _) = Choices::load(&self.parts.paths, false);
         for (id, own) in &self.addons {
             choices.addons.insert(id.clone(), own.choice.clone());
         }
-        let saved = choices.save(&self.parts.paths);
-        if let Err(error) = &saved {
-            tracing::error!("The switches of the add-ons were not saved: {error}");
+        choices.taken_over.extend(self.taken.keys().cloned());
+        match choices.save(&self.parts.paths) {
+            Ok(()) => self.clear_taken(),
+            Err(error) => tracing::error!("The switches of the add-ons were not saved: {error}"),
         }
         self.is_told_addons = false;
-        saved.is_ok()
     }
 
     /// Whether the user wants it and it can run.
@@ -1149,6 +1160,7 @@ impl Core {
             return;
         }
         self.addons.remove(id);
+        self.end_storage(id);
         self.removed.insert(id.to_owned(), folder);
         self.clear_away(id);
         self.is_told_addons = false;
@@ -1157,7 +1169,8 @@ impl Core {
     /// Deletes what a removed add-on leaves, once no thread of it reads there any more, and none
     /// is putting it there again.
     fn clear_away(&mut self, id: &str) {
-        if self.installing > 0 || self.leaving.iter().any(|(own, _)| own == id) {
+        let ends = self.going.contains(id) || self.leaving.iter().any(|(own, _)| own == id);
+        if self.installing > 0 || ends {
             return;
         }
         let Some(folder) = self.removed.remove(id) else { return };

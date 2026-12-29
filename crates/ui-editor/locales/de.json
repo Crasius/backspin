@@ -168,11 +168,6 @@
     "body": "Alles außerhalb des behaltenen Teils wird aus der Datei entfernt. Das lässt sich nicht rückgängig machen.",
     "yes": "Clip zuschneiden"
   },
-  "remove_input": {
-    "title": "Eingabedaten von „{title}“ entfernen?",
-    "body": "Die mit diesem Clip aufgenommenen Mausbewegungen und Tastendrücke werden gelöscht, und damit sein Overlay. Das Video bleibt. Das lässt sich nicht rückgängig machen.",
-    "yes": "Daten entfernen"
-  },
   "copy": {
     "busy": "Dieser Clip wird gerade zugeschnitten. Warte darauf oder stoppe es.",
     "stop": "Stoppen",
@@ -239,7 +234,6 @@
   },
   "changed": {
     "trimmed": "{open, select, true {„{title}“ zugeschnitten.} other {Clip zugeschnitten.}}",
-    "input_removed": "{open, select, true {Eingabedaten von „{title}“ entfernt.} other {Eingabedaten des Clips entfernt.}}",
     "deleted": "{open, select, true {„{title}“ endgültig gelöscht.} other {Clip endgültig gelöscht.}}",
     "kept": "{open, select, true {Windows hat „{title}“ behalten. Vielleicht hat ein anderes Programm die Dateien geöffnet.} other {Windows hat den Clip behalten. Vielleicht hat ein anderes Programm die Dateien geöffnet.}}"
   },
@@ -249,8 +243,7 @@
     "trim": "{open, select, true {„{title}“ ließ sich nicht zuschneiden und ist unverändert.} other {Der Clip ließ sich nicht zuschneiden und ist unverändert.}} {reason}",
     "label": "{open, select, true {„{title}“ ließ sich nicht kennzeichnen.} other {Der Clip ließ sich nicht kennzeichnen.}} {reason}",
     "delete": "{open, select, true {„{title}“ ließ sich nicht löschen.} other {Der Clip ließ sich nicht löschen.}} {reason}",
-    "overlay": "{open, select, true {Das Overlay von „{title}“ ließ sich nicht speichern.} other {Das Overlay des Clips ließ sich nicht speichern.}} {reason}",
-    "input": "{open, select, true {Die Eingabedaten von „{title}“ ließen sich nicht entfernen.} other {Die Eingabedaten des Clips ließen sich nicht entfernen.}} {reason}"
+    "overlay": "{open, select, true {Das Overlay von „{title}“ ließ sich nicht speichern.} other {Das Overlay des Clips ließ sich nicht speichern.}} {reason}"
   },
   "remote": {
     "unread": "Die Kopie ließ sich nicht lesen.",
@@ -280,9 +273,6 @@
       "other_busy": "Ein anderer Clip wird mit dem Overlay gespeichert.",
       "changing": "Der Clip wird geändert.",
       "is_off": "Schalte das Overlay ein, um es zu speichern.",
-      "no_part": "Schalte Maus oder Tasten ein, um es zu speichern.",
-      "loading": "Die Eingabedaten werden noch geladen.",
-      "unreadable": "Die Eingabedaten sind nicht lesbar.",
       "saved": "Mit dem Overlay als neuer Clip gespeichert.",
       "failed_why": "Der Clip wurde nicht mit dem Overlay gespeichert. {reason}",
       "name": "Mit Overlay speichern",
@@ -292,25 +282,12 @@
       "percent": "{part}\u00a0%",
       "cancel_tip": "Speichern abbrechen. Es bleibt nichts davon zurück."
     },
-    "look_of": "Aussehen für",
     "this_clip": "Diesen Clip",
     "all_games": "Alle Spiele",
-    "follows_all": "Wie bei allen Spielen",
-    "reset_all": "Auf alle Spiele zurücksetzen",
     "reset": "Zurücksetzen",
-    "remove": "Eingabedaten entfernen",
     "switch": "Eingabe-Overlay",
     "switch_key": "Eingabe-Overlay (T)",
-    "picture": "Bild des Clips mit dem Overlay",
-    "name": "Overlay",
-    "show": "Eingabe-Overlay bei diesem Clip zeigen",
-    "mouse": "Maus",
-    "mouse_look": "Aussehen der Maus",
-    "mouse_customize": "Maus-Overlay anpassen",
-    "keys": "Tasten",
-    "keys_look": "Aussehen der Tasten",
-    "keys_customize": "Tasten-Overlay anpassen",
-    "no_keys": "Keine Tastendaten bei diesem Clip"
+    "name": "Overlay"
   },
   "menu": {
     "rename": "Umbenennen",

@@ -49,7 +49,7 @@ pub fn places(overlay: &InputOverlay) -> Vec<((String, String), Place)> {
             Some(cell) => (cell.y, cell.y + cell.h),
             None => (4 * line(cap.key), 4 * line(cap.key) + 4),
         });
-        let (top, end) = cells.fold((u8::MAX, 0), |(a, b), (top, end)| (a.min(top), b.max(end)));
+        let (top, end) = cells.fold((u16::MAX, 0), |(a, b), (top, end)| (a.min(top), b.max(end)));
         let quarters = u32::from(end.saturating_sub(top).max(4));
         let height = u32::from(keys.place.height) * quarters / 4;
         let height = u16::try_from(height).unwrap_or(PLACE_UNIT).min(PLACE_UNIT);
@@ -59,7 +59,7 @@ pub fn places(overlay: &InputOverlay) -> Vec<((String, String), Place)> {
 }
 
 /// The line of the board a key stands in, from the F keys down; the mouse beside its lower half.
-const fn line(key: CapKey) -> u8 {
+const fn line(key: CapKey) -> u16 {
     let CapKey::Key(key) = key else { return 3 };
     match key.make_code() {
         0x01 | 0x3B..=0x44 | 0x57 | 0x58 => 0,

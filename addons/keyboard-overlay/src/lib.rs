@@ -254,7 +254,7 @@ fn on_board(own: &Own) -> Drawing {
             at: [1.5; 2],
             size: inner,
             round: 7.0,
-            fill: Some(Tone::Card.into()),
+            fill: Some(Color::Surface),
             line: Some((1.0, Color::Muted)),
         })
         .shape(Shape::Word {

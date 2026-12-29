@@ -225,7 +225,9 @@ pub mod prelude {
     };
     pub use crate::interface::interface;
     pub use crate::region::region;
-    pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};
+    pub use crate::settings::{
+        Choices, Secret, Settings, change_settings, settings, settings_for, settings_on,
+    };
     pub use crate::setup::{CardFace, Frame, Heading, Mark, OnWall, Setup, badge};
     pub use crate::sheet::Sheet;
     pub use crate::time::{Day, TimeExt};

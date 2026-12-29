@@ -23,7 +23,7 @@ struct Prefs {
 let prefs = settings::<Prefs>();
 ```
 
-The first line of a field's comment is its name, the rest is the hint below it. `settings_for::<Prefs>("cs2")` gives the values of one game where `per_game` is set.
+The first line of a field's comment is its name, the rest is the hint below it. `settings_for::<Prefs>("cs2")` gives the values of one game where `per_game` is set, and `settings_on::<Prefs>(clip)` those of a clip: what the user set for it alone, else for its game, else for all.
 
 A field you add later has its shipped value. When you change what a field holds, a saved value that no longer fits falls back to the shipped one, the log names it, and the others stay as the user set them.
 

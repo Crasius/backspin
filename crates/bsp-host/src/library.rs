@@ -26,9 +26,11 @@ use std::thread;
 
 use backspin_contract::clip::{Clip, ClipId, EARLIER_COLLECTIONS, Moment, Origin, Span, Time};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, Query, Track};
+use backspin_contract::package::CLIP_SETTINGS;
 use backspin_contract::{Blob, encode};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use bsp_model::clip::overlay::of_addon;
 use bsp_model::clip::{AudioTrackKind, ClipKind, FacetKind, Sidecar, kinds};
 use bsp_store::library::{self, ClipEntry};
 use bsp_store::{AppPaths, settings_file};
@@ -481,8 +483,23 @@ fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
         session: session.collect(),
         tags: own.tags.clone(),
         moments: moments.collect(),
-        facts: facts.chain(earlier).collect(),
+        facts: facts.chain(earlier).chain(old_looks(own)).collect(),
     }
+}
+
+/// The clip's own look from when the app drew the input overlay itself, as the settings of the
+/// add-ons that draw it now, until the user gives the clip another there. The sidecar keeps it as
+/// it is.
+fn old_looks(own: &Sidecar) -> impl Iterator<Item = (String, Blob)> {
+    let looks = of_addon::ALL.iter().filter_map(|addon| {
+        let name = format!("{addon}/{CLIP_SETTINGS}");
+        if own.ext.contains_key(&name) {
+            return None;
+        }
+        let values = of_addon::values(addon, own.overlay.as_ref()?)?;
+        Some((name, Blob(encode(&values))))
+    });
+    looks
 }
 
 #[cfg(test)]

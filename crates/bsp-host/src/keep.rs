@@ -25,8 +25,9 @@ use backspin_contract::storage::SignIn;
 use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
+use bsp_model::clip::overlay::of_addon;
 use bsp_store::packages::file_name;
-use bsp_store::{AppPaths, atomic, json_file};
+use bsp_store::{AppPaths, atomic, json_file, settings_file};
 use oauth2::basic::BasicTokenResponse;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -43,6 +44,20 @@ struct Settings {
     values: Values,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     games: BTreeMap<String, Values>,
+}
+
+/// The first settings of one of the two add-ons that draw what was the app's own input overlay:
+/// the look the user gave it, for all games and per game (`bsp_model::clip::overlay::of_addon`).
+fn of_old_overlay(paths: &AppPaths, addon: &str) -> Option<Settings> {
+    if !of_addon::ALL.contains(&addon) {
+        return None;
+    }
+    let old = settings_file::load(paths).settings.overlay;
+    let own = |overlay| of_addon::values(addon, overlay);
+    let games = old.games.iter().filter_map(|(game, overlay)| {
+        Some((game.as_str().to_owned(), own(overlay)?))
+    });
+    Some(Settings { values: own(&old.defaults)?, games: games.collect() })
 }
 
 pub(crate) struct Keep {
@@ -68,9 +83,17 @@ fn held<T>(own: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Keep {
     pub(crate) fn open(paths: &AppPaths, package: &Package, secrets: KeyStore) -> Self {
         let file = paths.addon_settings_file(&package.id);
-        let loaded = json_file::load_json(&file);
+        let mut loaded = json_file::load_json(&file);
         if let Some(note) = &loaded.note {
             tracing::warn!("The settings of {} start over: {note:?}", package.id);
+        }
+        if !file.exists()
+            && let Some(old) = of_old_overlay(paths, &package.id)
+        {
+            if let Err(error) = json_file::save_json(&file, &old) {
+                tracing::warn!("The old look of {} was not kept: {error}", package.id);
+            }
+            loaded.value = old;
         }
         let settings = package.setup.settings.iter();
         let secret = settings.filter(|own| matches!(own.kind, SettingKind::Secret { .. }));
@@ -96,6 +119,13 @@ impl Keep {
             values.extend(own.clone());
         }
         (!values.is_empty()).then(|| Blob(encode(&values)))
+    }
+
+    /// What the user set for a game alone, by game, each an encoded map.
+    pub(crate) fn games(&self) -> BTreeMap<String, Blob> {
+        let settings = held(&self.settings);
+        let games = settings.games.iter();
+        games.map(|(game, own)| (game.clone(), Blob(encode(own)))).collect()
     }
 
     /// Takes changed values, an encoded map from key to value; a null takes a value back to the

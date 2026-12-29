@@ -53,7 +53,7 @@ impl MouseOverlay {
         let Some(about) = input::about(clip).filter(|about| about.has_mouse) else {
             return Drawing::default();
         };
-        let look = settings_for::<Prefs>(&clip.game).look();
+        let look = settings_on::<Prefs>(clip).look();
         let from = frame.at - trail::past(&look);
         let Some(input) = input::between(clip, from, frame.at) else { return Drawing::default() };
         let trail = trail::build(&input, &look, look.counts.unwrap_or(about.reach), frame.at);

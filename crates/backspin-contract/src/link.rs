@@ -9,6 +9,8 @@
 //! one message ([`FromHost::Step`]). What an add-on wants recorded is an order with a name of its own
 //! ([`FromHost::Order`]); every later word about it names it, and nothing toggles.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::clip::{ClipId, Span};
@@ -112,10 +114,14 @@ pub enum ToHost {
         permission: crate::package::Permission,
         is_allowed: bool,
     },
-    /// The values of the add-on's settings, as an encoded map from key to value.
+    /// Changed values of the add-on's settings, as an encoded map from key to value; a null takes
+    /// one back. They are for all, for a game, or with a clip for that clip alone: then the map is
+    /// all it has of its own.
     SaveSettings {
         addon: String,
         game: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipId>,
         values: Blob,
     },
     /// A secret the user typed; an empty one removes it.
@@ -257,6 +263,9 @@ pub struct AddonState {
     pub refused: Vec<crate::package::Permission>,
     /// Its settings now, an encoded map from key to value.
     pub settings: Blob,
+    /// What the user set for a game alone, by game, each an encoded map as well.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub games: BTreeMap<String, Blob>,
     /// The secrets that are set, by name.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<String>,

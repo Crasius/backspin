@@ -2,7 +2,7 @@
 //!
 //! A field's comment is what the user reads: its first line the name, the rest the hint. The
 //! attribute `#[setting(..)]` says more: `default`, `range`, `step`, `unit`, `placeholder`,
-//! `group`, `needs`, `per_game`, `folder`, `key`.
+//! `group`, `needs`, `per_game`, `hidden`, `folder`, `key`.
 
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -37,6 +37,7 @@ struct Says {
     group: String,
     needs: Option<String>,
     is_per_game: bool,
+    is_hidden: bool,
     is_choice: bool,
 }
 
@@ -74,11 +75,12 @@ fn said(field: &Field) -> syn::Result<Says> {
                 "group" => says.group = meta.value()?.parse::<syn::LitStr>()?.value(),
                 "needs" => says.needs = Some(meta.value()?.parse::<syn::LitStr>()?.value()),
                 "per_game" => says.is_per_game = true,
+                "hidden" => says.is_hidden = true,
                 "choice" => says.is_choice = true,
                 _ => {
                     return Err(meta.error(
                         "a setting knows: default, range, step, unit, placeholder, group, needs, \
-                         per_game, choice, folder, key",
+                         per_game, hidden, choice, folder, key",
                     ));
                 }
             }
@@ -125,7 +127,7 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
                 )
             }
         };
-        let (group, per_game) = (&says.group, says.is_per_game);
+        let (group, per_game, hidden) = (&says.group, says.is_per_game, says.is_hidden);
         let needs = says.needs.as_ref().map_or_else(
             || quote! { ::core::option::Option::None },
             |needs| quote! { ::core::option::Option::Some(#needs.to_owned()) },
@@ -139,6 +141,7 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
                 kind: #kind,
                 default: ::backspin::settings::shipped(&own.#name),
                 is_per_game: #per_game,
+                is_hidden: #hidden,
                 needs: #needs,
             }
         });

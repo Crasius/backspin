@@ -77,7 +77,7 @@ impl Addon for KeyboardOverlay {
 impl KeyboardOverlay {
     fn paint(&self, clip: &Clip, frame: Frame) -> Drawing {
         let Some(about) = input::about(clip) else { return Drawing::default() };
-        let prefs = settings_for::<Prefs>(&clip.game);
+        let prefs = settings_on::<Prefs>(clip);
         let shown = self.shown(prefs.keys);
         let is_recorded = |(cap, _): &(Cap, Cell)| match cap {
             Cap::Key(_) => about.has_keys,

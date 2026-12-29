@@ -40,8 +40,12 @@ pub enum PipelineCommand {
         at: Timestamp,
     },
     ToggleReplayBuffer,
+    /// Starts a recording, or ends the one that runs. While the recording of an add-on runs, the
+    /// key makes it the user's; whoever saw that something is recorded (`sees_it`: the app's
+    /// switch, the tray's entry) ends it.
     ToggleRecording {
         at: Timestamp,
+        sees_it: bool,
     },
     /// A marker without a clip; it lands in the sidecar of the clip or recording that holds it.
     Bookmark {

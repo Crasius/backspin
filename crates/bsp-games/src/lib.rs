@@ -231,6 +231,16 @@ pub fn by_id(id: &GameId) -> Option<&'static Game> {
     known().iter().find(|game| game.whole.id == id.as_str()).map(Known::now)
 }
 
+/// The games the add-on `addon` brings (its package's folder is named like it).
+pub fn brought_by(addon: &str) -> Vec<GameId> {
+    let known = known();
+    let is_its = |game: &&Known| {
+        let package = game.folder.as_deref().and_then(Path::parent).and_then(Path::file_name);
+        package.is_some_and(|name| name == addon)
+    };
+    known.iter().filter(is_its).map(|game| game.whole.game_id()).collect()
+}
+
 /// The games with a push integration.
 pub fn gsi_games() -> impl Iterator<Item = &'static Game> {
     games().into_iter().filter(|game| game.gsi.is_some())

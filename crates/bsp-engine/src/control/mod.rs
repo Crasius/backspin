@@ -31,7 +31,7 @@
 //! [`log_tail`] runs their log sources, whose facts are the runs' match facts
 //! (`run::facts`: the mode gate and the rounds every source's events obey); [`games`] keeps the
 //! catalog and the detected games in step; [`integrations`] tells what each game's sources do now;
-//! [`meter`] runs the Audio page's microphone meter while the app asks for it; [`scope`] holds
+//! [`addons`] takes what the add-ons say and want; [`meter`] runs the Audio page's microphone meter while the app asks for it; [`scope`] holds
 //! which processes and games the engine sees (all of them, but in a test) and where it reads the
 //! focus; [`settings`] keeps each run on its game's settings.
 //!
@@ -39,6 +39,7 @@
 //! front, and the recorder's status is the holder's. A manual clip, a bookmark and the
 //! toggles without a run fail with "No game is running".
 
+mod addons;
 mod clips;
 mod effects;
 mod games;
@@ -54,6 +55,8 @@ mod settings;
 mod stats;
 mod ticks;
 
+pub(crate) use addons::Mailbox;
+pub use addons::{AddonDoor, TellHost};
 pub(crate) use run::front::MAX_RUNS;
 pub(crate) use scope::Scope;
 #[cfg(test)]
@@ -106,10 +109,11 @@ use bsp_store::AppPaths;
 use crate::clips::budget::DailyBudget;
 use crate::clips::disk::{DiskReport, DiskThread};
 use crate::clips::facets::FacetLog;
+use crate::clips::known::{Ext, Known};
 use crate::clips::sidecar::Draft;
 use crate::clock::SharedClock;
 use crate::devices::Devices;
-use crate::engine::GameCodes;
+use crate::engine::{GameCodes, HostSide};
 use crate::gsi::Gsi;
 use crate::health::HealthMonitor;
 use crate::platform;
@@ -157,6 +161,8 @@ pub(crate) enum ControlMessage {
     },
     /// A level of the microphone meter ([`meter`]).
     MicLevel(MicLevel),
+    /// The add-on host said something, or the games changed; only a wake-up ([`addons`]).
+    Addons,
     /// Windows said the colour of the holder's display changed; only a wake-up, the colour
     /// watch holds the news ([`ticks`], Display colour).
     Colour,
@@ -170,6 +176,10 @@ pub(crate) struct Shared {
     pub(crate) settings: Mutex<Option<Settings>>,
     /// The newest hand-over of the input log not yet taken; a newer one replaces an older one.
     pub(crate) input: Mutex<Option<InputHandOver>>,
+    /// What the add-on host said and the control thread has not taken yet ([`addons`]).
+    pub(crate) addons: Mutex<Mailbox>,
+    /// Whether the games changed since the control thread last looked (`bsp_games::load`).
+    pub(crate) games_changed: Mutex<bool>,
     pub(crate) devices: Devices,
     /// Rung after each write of `status`, for the e2e tests' wait (`Engine::await_status`).
     #[cfg(test)]
@@ -185,6 +195,8 @@ impl Shared {
             status: Mutex::new(PipelineStatus::default()),
             settings: Mutex::new(None),
             input: Mutex::new(None),
+            addons: Mutex::default(),
+            games_changed: Mutex::default(),
             devices: Devices::default(),
             #[cfg(test)]
             published: std::sync::Condvar::new(),
@@ -201,12 +213,12 @@ pub(crate) struct ControlStart {
     pub(crate) sender: SyncSender<ControlMessage>,
     pub(crate) receiver: Receiver<ControlMessage>,
     pub(crate) scope: Scope,
-    pub(crate) codes: GameCodes,
+    pub(crate) host: HostSide,
 }
 
 /// Starts the control thread, which starts the disk thread.
 pub(crate) fn spawn(start: ControlStart) -> std::io::Result<JoinHandle<()>> {
-    let ControlStart { paths, clock, sink, shared, sender, receiver, scope, codes } = start;
+    let ControlStart { paths, clock, sink, shared, sender, receiver, scope, host } = start;
     let reports = sender.clone();
     let disk = DiskThread::spawn(move |report| {
         // A closed channel is the engine's end; nobody waits for the report any more.
@@ -215,7 +227,7 @@ pub(crate) fn spawn(start: ControlStart) -> std::io::Result<JoinHandle<()>> {
     thread::Builder::new().name("bsp-engine control".to_owned()).spawn(move || {
         // Probe the GPUs before any session runs, so `gpus()` answers from the cache.
         let _gpus = shared.devices.gpus();
-        let mut control = Control::new(paths, clock, sink, shared, sender, (disk, codes));
+        let mut control = Control::new(paths, clock, sink, shared, sender, (disk, host));
         control.scope = scope;
         games::rebuild_catalog(&mut control);
         control.run(&receiver);
@@ -266,6 +278,10 @@ struct Control {
     disk: DiskThread,
     /// The games' code, wherever it runs.
     codes: GameCodes,
+    /// What add-ons say is true of the running games ([`crate::clips::known`]).
+    known: Known,
+    /// What the add-ons want of the recorder ([`addons`]).
+    addons: addons::Addons,
     gsi: Gsi,
     polls: Polls,
     stats: StatsWatch,
@@ -291,8 +307,9 @@ impl Control {
         sink: PipelineSink,
         shared: Arc<Shared>,
         sender: SyncSender<ControlMessage>,
-        (disk, codes): (DiskThread, GameCodes),
+        (disk, host): (DiskThread, HostSide),
     ) -> Self {
+        let HostSide { codes, tell } = host;
         let now = clock.now();
         let wake = sender.clone();
         // A full channel wakes the thread anyway; the watch keeps the news for that wake.
@@ -324,6 +341,8 @@ impl Control {
             budget: DailyBudget::default(),
             disk,
             codes,
+            known: Known::default(),
+            addons: addons::Addons::new(tell),
             gsi: Gsi::default(),
             polls: Polls::default(),
             stats: StatsWatch::default(),
@@ -346,6 +365,9 @@ impl Control {
                 Some(wait) => receiver.recv_timeout(wait),
                 None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
+            // Before the message: what an add-on said in the step that read it (`addons`).
+            games::follow_changed(&mut self);
+            addons::take(&mut self);
             match message {
                 Ok(ControlMessage::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
                 Ok(message) => self.handle(message),
@@ -355,6 +377,7 @@ impl Control {
             self.take_settings();
             ticks::tick(&mut self);
             effects::follow_device(&mut self);
+            addons::follow_game(&mut self);
         }
         self.shutdown(receiver);
     }
@@ -391,7 +414,10 @@ impl Control {
 
     fn handle(&mut self, message: ControlMessage) {
         match message {
-            ControlMessage::Settings | ControlMessage::Colour | ControlMessage::Shutdown => {}
+            ControlMessage::Settings
+            | ControlMessage::Addons
+            | ControlMessage::Colour
+            | ControlMessage::Shutdown => {}
             ControlMessage::Command(command) => self.command(&command),
             ControlMessage::Gsi(game, said, at) => clips::gsi_said(self, &game, *said, at),
             ControlMessage::Poll(update, at) => clips::poll_update(self, &update, at),
@@ -418,8 +444,12 @@ impl Control {
         let result = match command {
             PipelineCommand::SaveClip { length, at } => clips::save_manual(self, *length, *at),
             PipelineCommand::ToggleReplayBuffer => self.toggle(Input::ToggleBuffer, what),
-            PipelineCommand::ToggleRecording { at } => {
-                self.toggle(Input::ToggleRecording { at: *at }, what)
+            PipelineCommand::ToggleRecording { at, sees_it } => {
+                if addons::user_records(self, *sees_it) {
+                    Ok(())
+                } else {
+                    self.toggle(Input::ToggleRecording { at: *at }, what)
+                }
             }
             PipelineCommand::Bookmark { at } => clips::bookmark(self, *at),
             PipelineCommand::RememberedGames(remembered) => {
@@ -501,6 +531,7 @@ impl Control {
             bitrate,
             title: None,
             facets: Vec::new(),
+            known: Ext::new(),
             events: self.scope.integration(game).map_or(&[], |game| game.events),
         }
     }

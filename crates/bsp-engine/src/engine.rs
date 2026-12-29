@@ -30,7 +30,8 @@ use bsp_store::AppPaths;
 
 use crate::clock::SharedClock;
 use crate::control::{
-    self, CONTROL_MESSAGES, ControlMessage, ControlStart, InputHandOver, Scope, Shared,
+    self, AddonDoor, CONTROL_MESSAGES, ControlMessage, ControlStart, InputHandOver, Scope, Shared,
+    TellHost,
 };
 
 /// Why the engine did not start.
@@ -45,25 +46,34 @@ pub enum EngineError {
 /// here.
 pub type GameCodes = Arc<dyn Fn(&'static Game) -> Arc<dyn GameCode> + Send + Sync>;
 
+/// The way to the add-on host: the games' code there, and what the engine tells it.
+#[derive(Clone)]
+pub struct HostSide {
+    pub codes: GameCodes,
+    pub tell: TellHost,
+}
+
 /// The recording pipeline (crate doc).
 pub struct Engine {
     sender: SyncSender<ControlMessage>,
     shared: Arc<Shared>,
     sink: Arc<PipelineSink>,
+    door: AddonDoor,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Engine {
     /// Starts the control and disk threads. `paths` are the data folders (the settings' clips
     /// folder is applied with each `apply_settings`), `clock` the QPC clock every stamp comes
-    /// from, `sink` where events go, `codes` the games' code. Nothing is captured before the first `apply_settings`.
+    /// from, `sink` where events go, `host` the way to the add-ons. Nothing is captured before the
+    /// first `apply_settings`.
     pub fn start(
         paths: AppPaths,
         clock: Arc<dyn Clock>,
         sink: PipelineSink,
-        codes: GameCodes,
+        host: HostSide,
     ) -> Result<Self, EngineError> {
-        Self::start_in(paths, clock, sink, (Scope::default(), codes))
+        Self::start_in(paths, clock, sink, (Scope::default(), host))
     }
 
     /// An engine that sees only `scope`: the processes a test started and the test's own games
@@ -75,7 +85,7 @@ impl Engine {
         sink: PipelineSink,
         scope: Scope,
     ) -> Result<Self, EngineError> {
-        Self::start_in(paths, clock, sink, (scope, crate::test_kinds::native_codes()))
+        Self::start_in(paths, clock, sink, (scope, crate::test_kinds::no_host()))
     }
 
     /// Hands the engine the reader of the recorder's input log (`bsp_input::InputLog`), or
@@ -91,6 +101,11 @@ impl Engine {
             Some(InputHandOver(reader));
         // A full channel wakes the control thread soon anyway, and it reads the slot each wake.
         let _woken = self.sender.try_send(ControlMessage::Settings);
+    }
+
+    /// Where the add-on host's messages go in.
+    pub fn door(&self) -> AddonDoor {
+        self.door.clone()
     }
 
     /// Hands the control thread `event` as the detector of a run of `game` sends it, for an e2e
@@ -128,23 +143,30 @@ impl Engine {
         paths: AppPaths,
         clock: Arc<dyn Clock>,
         sink: PipelineSink,
-        (scope, codes): (Scope, GameCodes),
+        (scope, host): (Scope, HostSide),
     ) -> Result<Self, EngineError> {
         let (sender, receiver) = mpsc::sync_channel(CONTROL_MESSAGES);
         let shared = Arc::new(Shared::new());
         let sink = Arc::new(sink);
         let events = Arc::clone(&sink);
+        let clock = SharedClock::new(clock);
+        let door = AddonDoor {
+            shared: Arc::clone(&shared),
+            sender: sender.clone(),
+            clock: clock.clone(),
+            tell: Arc::clone(&host.tell),
+        };
         let thread = control::spawn(ControlStart {
             paths,
-            clock: SharedClock::new(clock),
+            clock,
             sink: Box::new(move |event| events(event)),
             shared: Arc::clone(&shared),
             sender: sender.clone(),
             receiver,
             scope,
-            codes,
+            host,
         })?;
-        Ok(Self { sender, shared, sink, thread: Some(thread) })
+        Ok(Self { sender, shared, sink, door, thread: Some(thread) })
     }
 }
 

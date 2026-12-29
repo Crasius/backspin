@@ -25,7 +25,7 @@ use super::*;
 use crate::clips::timeline::SessionSpecs;
 use crate::clips::timeline::tests::video_spec;
 use crate::ring::SharedRing;
-use crate::test_kinds::{declared, native_codes};
+use crate::test_kinds::{declared, native_codes, no_host};
 
 /// The ring holds 150 s of 60 fps video from time 0, a keyframe every second.
 const RING_FRAMES: i64 = 150 * 60;
@@ -168,7 +168,7 @@ impl Harness {
         let shared = Arc::new(Shared::new());
         let clock_handle = SharedClock::new(Arc::new(clock.clone()));
         let mut control =
-            Control::new(paths, clock_handle, sink, shared, sender, (disk, native_codes()));
+            Control::new(paths, clock_handle, sink, shared, sender, (disk, no_host()));
         control.catalog = scope.listed();
         control.scope = scope;
         super::settings::set_sent(&mut control, settings);

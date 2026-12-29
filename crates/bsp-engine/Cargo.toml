@@ -11,6 +11,10 @@ publish = false
 workspace = true
 
 [dependencies]
+# What the add-on host says to a recorder, and hears of it.
+backspin-contract.workspace = true
+# The facts of add-ons in a sidecar.
+base64.workspace = true
 bsp-audio.workspace = true
 bsp-capture.workspace = true
 # The export's decoder: the GPU's own, on the adapter the export encodes on.

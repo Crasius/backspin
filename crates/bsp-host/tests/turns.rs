@@ -396,6 +396,53 @@ impl MediaWork for Copies {
     fn forget(&self, _: &str) {}
 }
 
+/// Gives a file back: the one called `slow` never, but it says when it began.
+struct Files(Sender<()>);
+
+impl MediaWork for Files {
+    fn run(&self, op: MediaOp, work: &Work) -> Result<Blob, Fault> {
+        if matches!(op, MediaOp::GiveBack { name } if name == "slow") {
+            // The test waits for the first alone.
+            let _heard = self.0.send(());
+            work.await_cancel();
+        }
+        Ok(Blob::default())
+    }
+
+    fn temp_file(&self, _: &str, _: &str) -> Option<(PathBuf, Vec<ClipId>)> {
+        None
+    }
+
+    fn forget(&self, _: &str) {}
+}
+
+#[test]
+fn a_hundred_slow_things_of_one_add_on_hold_up_nothing_of_another() {
+    let place = Place::new("share");
+    let gives =
+        |ticket, name: &str| does(ticket, Op::Media(MediaOp::GiveBack { name: name.to_owned() }));
+    let slow = (1..=100).map(|ticket| gives(ticket, "slow")).chain([shown()]).collect();
+    let slow = Module::new(setup()).on("Show", "", slow);
+    place.package("slow", &slow.made(), Some(setup()));
+    let line = FromAddon::Log { level: Level::Info, text: "done".to_owned() };
+    let quick =
+        Module::new(setup()).on("Show", "", vec![gives(1, "quick")]).on("Done", "", vec![line]);
+    place.package("quick", &quick.made(), Some(setup()));
+    let (began, begins) = channel();
+    let seams = Seams { media: Box::new(Files(began)), ..Seams::default() };
+    let _host = place.host(Limits::default(), seams);
+    let app = place.app(Who::Tool);
+    app.switch("slow", true);
+    app.switch("quick", true);
+    app.show(1, "slow", "page", About::None);
+    // All hundred were asked for at once.
+    begins.recv().unwrap();
+
+    app.show(2, "quick", "page", About::None);
+
+    app.until(|notice| matches!(notice, FromHost::Log { .. }).then_some(()));
+}
+
 #[test]
 fn a_video_nobody_clicked_for_waits_for_the_end_of_the_game() {
     let place = Place::new("held");

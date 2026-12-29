@@ -159,7 +159,7 @@ pub(crate) enum Event {
     /// A package the client asked for lies in its place, or why it does not.
     Installed {
         client: ClientId,
-        result: Result<Found, String>,
+        result: Result<Box<Found>, String>,
     },
     /// A run of a game is over, and its clips are in the library.
     Over(GameRun),
@@ -1085,20 +1085,21 @@ impl Core {
         let (path, paths) = (path.to_owned(), self.parts.paths.clone());
         let events = self.parts.events.clone();
         self.installing += 1;
-        self.lanes.quick.run(move || {
-            let result = files::install(&path, &paths, |id| ours.contains(id));
+        // The host's own work has a share as an add-on has one.
+        self.lanes.quick.run("", move || {
+            let result = files::install(&path, &paths, |id| ours.contains(id)).map(Box::new);
             let _ending = events.send(Event::Installed { client, result });
         });
     }
 
-    fn installed(&mut self, client: ClientId, result: Result<Found, String>) {
+    fn installed(&mut self, client: ClientId, result: Result<Box<Found>, String>) {
         self.installing -= 1;
         match result {
             Ok(found) => {
                 let id = found.package.id.clone();
                 let choice = self.addons.get(&id).map(|own| own.choice.clone()).unwrap_or_default();
                 tracing::info!("{id} {} was installed.", found.package.version);
-                self.put(found, choice);
+                self.put(*found, choice);
                 self.start_needed(&id);
             }
             Err(text) => {
@@ -1453,7 +1454,8 @@ impl Core {
     ) {
         let library = self.parts.shared.library.clone();
         let work = Work::new(key.clone(), cancel, self.parts.events.clone(), library);
-        lane.run(move || {
+        let own = key.addon.clone();
+        lane.run(&own, move || {
             let result = if work.is_cancelled() { Err(Fault::default()) } else { job(&work) };
             // Nobody wants it any more, or it begins again after the game.
             if !work.is_cancelled() {

@@ -496,8 +496,12 @@ impl<T: 'static> Setup<T> {
         self.says.works_in_background = true;
     }
 
-    /// Asks for a permission, with the reason the user reads.
+    /// Asks for a permission, with the reason the user reads. Asked for twice, by the add-on and a
+    /// library it uses, it stands there once with the first reason.
     pub fn may(&mut self, permission: Permission, reason: &str) {
+        if self.says.permissions.iter().any(|wish| wish.permission == permission) {
+            return;
+        }
         self.says.permissions.push(Wish { permission, reason: reason.to_owned() });
     }
 

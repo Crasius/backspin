@@ -44,9 +44,8 @@ pub fn play<G: MatchGame>(app: &mut TestApp<G>, of: &Match, detail: &Detail, cut
             .chain(cut.moments.iter().map(|(kind, at)| moment(kind, *at)))
             .collect();
         moments.sort_by_key(|moment| moment.at);
-        let created = of.started + if cut.origin == Origin::Recording { cut.from } else { to };
         app.saves_clip(Clip {
-            created,
+            created: of.started + cut.from,
             length: cut.length,
             origin: cut.origin,
             favourite: cut.is_favourite,

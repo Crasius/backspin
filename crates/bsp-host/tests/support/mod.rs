@@ -161,12 +161,19 @@ impl App {
         self.client.send(&message).unwrap();
     }
 
-    /// Waits for the next message `pick` takes; what comes before it is passed over.
+    /// Waits for the next message `pick` takes; what comes before it is passed over. What an add-on
+    /// failed at ends the test when `pick` does not want it: what is waited for may never come.
     pub fn until<T>(&self, mut pick: impl FnMut(FromHost) -> Option<T>) -> T {
         loop {
-            if let Some(found) = pick(self.notices.recv().expect("the host is there")) {
+            let notice = self.notices.recv().expect("the host is there");
+            let failed = match &notice {
+                FromHost::Failed { addon, what, text } => Some(format!("{addon}, {what}: {text}")),
+                _ => None,
+            };
+            if let Some(found) = pick(notice) {
                 return found;
             }
+            assert!(failed.is_none(), "it failed: {}", failed.unwrap_or_default());
         }
     }
 

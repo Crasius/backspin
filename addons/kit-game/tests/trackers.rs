@@ -1,0 +1,246 @@
+//! Every game's code answers the same in its add-on as beside the recorder: the fixtures of its
+//! trackers go to both, question by question, and the answers are equal. What the trackers make
+//! of the fixtures is the games' own tests (`crates/game-*/tests`).
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+
+use backspin::prelude::*;
+use backspin::test::TestApp;
+use bsp_integration::{Game, GameAnswer, GameAsk, GameCode, LogLine, LogQuery, Native, RoundError};
+use bsp_model::game::GameSource;
+use bsp_model::time::{TimeSpan, Timestamp};
+
+/// The code of a game in this process and in its add-on.
+struct Both<T: Addon> {
+    here: Native,
+    addon: TestApp<T>,
+    /// The moments so far, by their ids.
+    moments: Vec<String>,
+}
+
+impl<T: Addon> Both<T> {
+    fn new(game: &'static Game) -> Self {
+        Self { here: Native::new(game), addon: TestApp::new(), moments: Vec::new() }
+    }
+
+    fn ask(&mut self, ask: GameAsk) -> GameAnswer {
+        let name = format!("{ask:?}");
+        let here = self.here.ask(ask.clone());
+        let there = self.addon.other(kit_game::ask(ask)).expect("the add-on answers");
+        assert!(here == there, "{name}: {here:?} here, {there:?} in the add-on");
+        if let GameAnswer::Said(said) = &here {
+            self.moments.extend(said.events.iter().map(|event| event.kind.clone()));
+        }
+        here
+    }
+
+    fn saw(&self, kinds: &[&str]) {
+        for kind in kinds {
+            assert!(self.moments.iter().any(|own| own == kind), "{kind}: {:?}", self.moments);
+        }
+    }
+}
+
+fn fixture(game: &str, name: &str) -> String {
+    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"));
+    let file = root.join("../../crates").join(game).join("tests/fixtures").join(name);
+    std::fs::read_to_string(&file).unwrap_or_else(|error| panic!("{}: {error}", file.display()))
+}
+
+fn at(second: i64) -> Timestamp {
+    Timestamp::from_hns(0) + TimeSpan::from_secs(second)
+}
+
+/// Posts the fixtures a second apart, twice, the second time as a match that began anew.
+fn posts<T: Addon>(both: &mut Both<T>, game: &str, names: &[&str]) {
+    let mut second = 0;
+    for _ in 0..2 {
+        both.ask(GameAsk::Start(GameSource::LocalApiPush));
+        for name in names {
+            second += 1;
+            both.ask(GameAsk::Push { body: fixture(game, name), at: at(second) });
+        }
+    }
+    let answer = both.ask(GameAsk::Push { body: "{".to_owned(), at: at(second) });
+    assert!(matches!(answer, GameAnswer::Malformed));
+}
+
+#[test]
+fn counter_strike_2_reads_its_posts_the_same() {
+    let mut both = Both::<cs2::Cs2>::new(&game_cs2::GAME);
+    let names = [
+        "menu.json",
+        "warmup_kill.json",
+        "live_freezetime.json",
+        "live_weapons_ready.json",
+        "live_kill.json",
+        "live_double_kill_headshot.json",
+        "live_four_kills.json",
+        "spectating_teammate.json",
+        "live_death.json",
+        "round_over_ct_win.json",
+        "live_freezetime.json",
+        "live_one_tap.json",
+        "spectating_bot.json",
+        "observer_other_match.json",
+        "unknown_fields.json",
+        "round_over_t_win.json",
+        "gameover_ct_win.json",
+    ];
+    posts(&mut both, "game-cs2", &names);
+    both.saw(&["kill", "death"]);
+}
+
+#[test]
+fn dota_2_reads_its_posts_the_same() {
+    let mut both = Both::<dota_2::Dota2>::new(&game_dota2::GAME);
+    let names = [
+        "menu.json",
+        "playing_start.json",
+        "playing_kill.json",
+        "playing_assist_death.json",
+        "spectating.json",
+        "unknown_fields.json",
+        "post_game_radiant_win.json",
+    ];
+    posts(&mut both, "game-dota2", &names);
+    both.saw(&["kill", "death"]);
+}
+
+/// A round of League's local API as the recorder gets it: a body per question, until it is whole.
+fn round(both: &mut Both<league_of_legends::League>, second: i64, events: usize) -> GameAnswer {
+    let mut all: serde_json::Value =
+        serde_json::from_str(&fixture("game-league", "match.json")).unwrap();
+    let list = all.get_mut("Events").and_then(serde_json::Value::as_array_mut).unwrap();
+    list.truncate(events);
+    let mut got = Vec::new();
+    loop {
+        let answer = both.ask(GameAsk::Round { got: got.clone(), at: at(second) });
+        let GameAnswer::Get(path) = answer else { return answer };
+        let body = match path.rsplit('/').next().unwrap_or_default() {
+            "activeplayername" => Ok(fixture("game-league", "activeplayername.json")),
+            "gamestats" => Ok(fixture("game-league", "gamestats.json")),
+            "eventdata" => Ok(all.to_string()),
+            "playerlist" => Ok("[]".to_owned()),
+            _ => Err(RoundError::NotAnswering),
+        };
+        got.push((path, body));
+    }
+}
+
+#[test]
+fn league_of_legends_reads_its_rounds_the_same_and_a_silence_is_a_baseline() {
+    let mut both = Both::<league_of_legends::League>::new(&game_league::GAME);
+    both.ask(GameAsk::Start(GameSource::LocalApiPoll));
+    let count = serde_json::from_str::<serde_json::Value>(&fixture("game-league", "match.json"))
+        .unwrap()["Events"]
+        .as_array()
+        .unwrap()
+        .len();
+    for events in 1..=count {
+        let second = i64::try_from(events).unwrap();
+        assert!(matches!(round(&mut both, second, events), GameAnswer::Said(_)));
+    }
+    both.saw(&["kill", "death", "assist"]);
+    both.ask(GameAsk::Silent);
+    let before = both.moments.len();
+    assert!(matches!(round(&mut both, 1000, count), GameAnswer::Said(_)));
+    assert_eq!(both.moments.len(), before, "what happened in the gap is no moment");
+}
+
+#[test]
+fn the_aim_trainers_read_their_runs_the_same() {
+    let mut kovaaks = Both::<kovaaks::Kovaaks>::new(&game_kovaaks::GAME);
+    let name = "VT FlyTS Advanced S5 - Challenge - 2026.09.21-22.31.14 Stats.csv".to_owned();
+    let series = kovaaks.ask(GameAsk::Series(vec![name.clone(), "notes.txt".to_owned()]));
+    let own = Some("VT FlyTS Advanced S5 - Challenge - ".to_owned());
+    assert!(series == GameAnswer::Series(vec![own, None]));
+    let text = fixture("game-kovaaks", "clicking_run.csv");
+    let run = kovaaks.ask(GameAsk::Run { name: name.clone(), text });
+    assert!(matches!(run, GameAnswer::Run(Ok(run)) if run.title == "VT FlyTS Advanced S5 - 541"));
+    let text = fixture("game-kovaaks", "tracking_run_cut.csv");
+    kovaaks.ask(GameAsk::Run { name, text });
+
+    let mut aimlab = Both::<aimlab::Aimlab>::new(&game_aimlab::GAME);
+    let name = "0a1b2c3d-0000-4000-8000-000000000123.json".to_owned();
+    aimlab.ask(GameAsk::Series(vec![name.clone()]));
+    let text = fixture("game-aimlab", "run.json");
+    let run = aimlab.ask(GameAsk::Run { name: name.clone(), text });
+    assert!(matches!(run, GameAnswer::Run(Ok(run)) if run.title == "VT MiniTS VALORANT - 123"));
+    let text = fixture("game-aimlab", "run_cut.json");
+    aimlab.ask(GameAsk::Run { name, text });
+}
+
+/// VALORANT's log is read line by line, from its start. The lines are invented in the shape the
+/// game writes them (`crates/game-valorant/src/log/tests.rs`).
+#[test]
+fn valorant_reads_its_log_the_same_and_only_from_its_start() {
+    let mut both = Both::<valorant::Valorant>::new(&game_valorant::GAME);
+    let stamped = |second: u32, text: &str| {
+        LogLine::Line(format!("[2026.11.16-10.00.{second:02}:000][123]{text}"))
+    };
+    let states = "LogPlatformSessionManager: Loopstate changed from";
+    let lines = vec![
+        stamped(2, &format!("{states} INVALID to INGAME")),
+        stamped(3, &format!("{states} INGAME to MENUS")),
+        stamped(20, &format!("{states} MENUS to INGAME")),
+        stamped(40, "LogShooterGameState: Warning: AShooterGameState::OnRoundEnded for round '0'"),
+        stamped(50, &format!("{states} INGAME to MENUS")),
+    ];
+    assert!(both.ask(GameAsk::Log(lines.clone())) == GameAnswer::NotStarted);
+    both.ask(GameAsk::Start(GameSource::LogFile));
+    let GameAnswer::Log(said) = both.ask(GameAsk::Log(lines.clone())) else { panic!("a log") };
+    assert!(!said.is_empty(), "the lines say something");
+    let anew: Vec<LogLine> = std::iter::once(LogLine::NewFile).chain(lines).collect();
+    both.ask(GameAsk::Log(anew));
+    let report = GameAsk::Report { of: LogQuery::new(&"no match"), got: Vec::new() };
+    both.ask(report);
+}
+
+#[derive(Default)]
+struct Listener;
+
+thread_local! {
+    static HEARD: RefCell<Vec<(GameSource, String, usize)>> = const { RefCell::new(Vec::new()) };
+}
+
+impl Addon for Listener {
+    fn setup(app: &mut Setup<Self>) {
+        kit_game::install(app, &game_league::GAME).seen(|_, seen| {
+            let heard = (seen.source, seen.path.to_owned(), seen.body.len());
+            HEARD.with(|own| own.borrow_mut().push(heard));
+        });
+    }
+}
+
+/// Whoever listens along hears each body of a round once, when the round is whole, and the
+/// silence as an empty one.
+#[test]
+fn an_add_on_that_listens_along_hears_every_body_once() {
+    let mut app = TestApp::<Listener>::new();
+    let bodies = [
+        ("/liveclientdata/activeplayername", fixture("game-league", "activeplayername.json")),
+        ("/liveclientdata/eventdata", fixture("game-league", "match.json")),
+        ("/liveclientdata/playerlist", "[]".to_owned()),
+        ("/liveclientdata/gamestats", fixture("game-league", "gamestats.json")),
+    ];
+    let mut got = Vec::new();
+    loop {
+        let ask = GameAsk::Round { got: got.clone(), at: at(1) };
+        let GameAnswer::Get(path) = app.other(kit_game::ask(ask)).unwrap() else { break };
+        assert!(HEARD.with(|own| own.borrow().is_empty()), "the round is not whole yet");
+        let body = bodies.iter().find(|(own, _)| *own == path).expect("a known path").1.clone();
+        got.push((path, Ok(body)));
+    }
+    let of: Vec<_> = got
+        .iter()
+        .map(|(path, body)| {
+            (GameSource::LocalApiPoll, path.clone(), body.as_ref().map_or(0, String::len))
+        })
+        .collect();
+    assert_eq!(HEARD.with(|own| own.take()), of);
+    app.other(kit_game::ask(GameAsk::Silent)).unwrap();
+    let silence = (GameSource::LocalApiPoll, String::new(), 0);
+    assert_eq!(HEARD.with(|own| own.take()), [silence]);
+}

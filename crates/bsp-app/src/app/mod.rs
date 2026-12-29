@@ -53,7 +53,7 @@ use ui_settings::{Frames, Level, LibraryClip, SettingsPage, Setup};
 use ui_theme::theme::{self, tokens};
 use ui_theme::toasts::Toasts;
 use ui_theme::zoom::{self, Zoom};
-use ui_view::{Looks, NoParts, Painter};
+use ui_view::{Looks, Painter};
 use ui_widgets::layout::{panel, settle};
 
 use self::addons::Addons;
@@ -237,7 +237,7 @@ impl App {
             moves,
             splits: split::Splits::new(files),
             recodes: recodes::Recodes::new(paths.local_dir()),
-            exports: exports::Exports::new(ctx, &clock, paths.local_dir()),
+            exports: exports::Exports::new(ctx, &clock, paths.local_dir(), parts.layers),
             stage: Stage::new(ctx, editor, parts.editor_sound, &ui_state.value),
             clock,
             background,
@@ -474,14 +474,17 @@ impl App {
                     self.stage.set_copy_lines(line, job);
                     self.poll_library(ui.ctx(), &mut out);
                     let (stage, notes) = (&mut self.stage, (&mut self.toasts, &mut self.exports));
+                    let mut parts = host::parts::AppParts::new(&self.library, &self.pictures);
                     let view = frame::View { t: reveal, is_over };
                     let painter = Painter {
                         places: &self.host.places,
                         pictures: &mut self.pictures,
-                        parts: &mut NoParts,
+                        parts: &mut parts,
                     };
                     let show = |ui: &mut Ui| stage.show(ui, notes, painter);
                     out.editor = frame::stage_view(ui, body, view, show);
+                    let done = parts.done();
+                    host::parts::run(self, ui.ctx(), done);
                 } else {
                     out.editor = self.stage.poll(ui, &mut self.toasts);
                     // Toasts stand in the page's corner, never over the title bar (UL-14).
@@ -508,6 +511,7 @@ impl App {
     /// The library page in `rect`: its head, the notice under it and the library.
     fn show_library(&mut self, ui: &mut Ui, rect: Rect, out: &mut PageOut) {
         let alerts: &[Alert] = if self.words.hidden.is_some() { &[] } else { &self.words.alerts };
+        let pages = host::pages::tabs(&mut self.host, &Place::Page);
         let settings = self.settings.settings();
         let copies = addons::ui::HostCopies {
             addons: &self.addons,
@@ -525,7 +529,6 @@ impl App {
                 .with_pointer(self.pointer.has_come() && ui.is_enabled());
         let state = quick::state_line(&self.words.state, &self.settings);
         let (library, state) = (&mut self.library, state.as_ref());
-        let pages = host::pages::tabs(&mut self.host, &Place::Page);
         let addons = frame::AddonHead {
             host: &self.host,
             pages: &pages,

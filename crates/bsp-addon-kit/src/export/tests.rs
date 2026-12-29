@@ -44,6 +44,7 @@ fn job() -> ExportJob {
         video: VideoAsk::Keep,
         sound: SoundAsk::copy_all(),
         overlay: None,
+        layers: None,
     }
 }
 

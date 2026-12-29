@@ -1,6 +1,6 @@
 //! An add-on's own drawing: its shapes in the space it gets, as large as fits and in the middle.
 
-use backspin_contract::drawing::{Anchor, Color, Dot, Drawing, Shape, curve};
+use backspin_contract::drawing::{Anchor, Color, Dot, Drawing, Face, Shape, curve};
 use resvg::tiny_skia::{Path, PathBuilder};
 
 use crate::canvas::{Ink, Rect, dark, faded, tone};
@@ -107,11 +107,12 @@ impl Drawer<'_> {
                 }
                 self.canvas.window_ends(before);
             }
-            // The words of a cover are the app's own, whatever face a layer asks for.
-            Shape::Word { center, text, size, most, color, face: _, is_bold } => {
+            Shape::Word { center, text, size, most, color, face, is_bold } => {
                 let own = (text.as_str(), if *is_bold { 700 } else { 500 });
                 let sizes = (size * scale, most * scale);
+                self.words.begin_with(file_of(*face, *is_bold));
                 self.word(own, sizes, place.point(*center), ink(*color));
+                self.words.begin_with(None);
             }
             Shape::Icon { at, size, icon, color } => {
                 self.canvas.icon(&icon.0, place.rect(*at, [*size; 2]), ink(*color));
@@ -196,6 +197,16 @@ impl Drawer<'_> {
         if let Some(line) = line {
             self.canvas.edge(rect, round, line);
         }
+    }
+}
+
+/// The file of a face that is Windows' own, as the player takes it.
+const fn file_of(face: Face, is_bold: bool) -> Option<&'static str> {
+    match face {
+        Face::App => None,
+        Face::Bahnschrift => Some("bahnschrift.ttf"),
+        Face::SegoeUi if is_bold => Some("segoeuib.ttf"),
+        Face::SegoeUi => Some("segoeui.ttf"),
     }
 }
 

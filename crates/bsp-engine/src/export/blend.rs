@@ -216,7 +216,12 @@ impl Nv12 {
     /// Blends `canvas` over the picture with its top left corner at `origin`, an even pixel
     /// (module doc). What lies outside the picture is cut.
     pub(crate) fn blend(&mut self, canvas: &Canvas, origin: [u32; 2]) {
-        let (cols, rows) = (canvas.width() as usize, canvas.height() as usize);
+        self.blend_pixels(canvas.pixels(), [canvas.width(), canvas.height()], origin);
+    }
+
+    /// [`Self::blend`] for premultiplied RGBA `pixels` of `size`, both sides even.
+    pub(crate) fn blend_pixels(&mut self, pixels: &[u8], size: [u32; 2], origin: [u32; 2]) {
+        let [cols, rows] = size.map(|side| side as usize);
         let [left, top] = origin.map(|at| at as usize);
         let range = self.range;
         let (width, height) = (self.width, self.height);
@@ -225,8 +230,7 @@ impl Nv12 {
         if cols == 0 || rows == 0 {
             return;
         }
-        let stride = canvas.width() as usize * 4;
-        let pixels = canvas.pixels();
+        let stride = size[0] as usize * 4;
         let (luma, chroma) = self.data.split_at_mut(width * height);
         let lines = pixels.chunks_exact(stride).take(rows);
         for (line, under) in lines.zip(luma.chunks_exact_mut(width).skip(top)) {

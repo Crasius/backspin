@@ -21,17 +21,18 @@ use std::sync::Arc;
 use bsp_ipc::{ExportJob, ExportNotice, ExportStep, SoundAsk, VideoAsk};
 use ui_editor::overlay_export::{ExportDone, ExportFailure, ExportWatch, Exporter, OverlayExport};
 
+use super::layers::{Layers, NoLayers};
 use super::queue::Word;
 use super::worker::{self, NotStarted};
 
 /// The exporter of the shipped app: the recorder beside the app as the worker, its job file in
-/// `job_dir`.
-pub fn exporter(job_dir: PathBuf) -> Exporter {
-    Arc::new(move |job, watch| export(&job_dir, job, watch))
+/// `job_dir`; what add-ons draw over the clip comes through `layers`.
+pub fn exporter(job_dir: PathBuf, layers: Layers) -> Exporter {
+    Arc::new(move |job, watch| export((&job_dir, &layers), job, watch))
 }
 
 /// The worker's job for the editor's `job`: the clip as its source.
-fn job_of(job: &OverlayExport) -> ExportJob {
+fn job_of(job: &OverlayExport, layers: Option<PathBuf>) -> ExportJob {
     let OverlayExport { source, destination, overlay } = job.clone();
     ExportJob {
         source,
@@ -40,17 +41,25 @@ fn job_of(job: &OverlayExport) -> ExportJob {
         video: VideoAsk::AsSource,
         sound: SoundAsk::copy_all(),
         overlay: Some(overlay),
+        layers,
     }
 }
 
 /// One export from its start to the worker's end (module doc).
 fn export(
-    job_dir: &Path,
+    (job_dir, layers): (&Path, &Layers),
     job: &OverlayExport,
     watch: &ExportWatch,
 ) -> Result<ExportDone, ExportFailure> {
+    let drawn = layers
+        .gather((&job.source, None), job_dir, |stop| watch.on_cancel(move || stop.now()))
+        .map_err(|why| match why {
+            NoLayers::Cancelled => ExportFailure::Cancelled,
+            NoLayers::NoFile => ExportFailure::Other,
+        })?;
+    let file = drawn.as_ref().map(|file| file.path().to_path_buf());
     let (job_file, mut worker) =
-        worker::start(job_dir, &job_of(job)).map_err(|not_started| match not_started {
+        worker::start(job_dir, &job_of(job, file)).map_err(|not_started| match not_started {
             NotStarted::NoWorker => ExportFailure::NoWorker,
             NotStarted::NoJobFile => ExportFailure::Other,
         })?;
@@ -59,7 +68,7 @@ fn export(
     }
     let ended = worker.stdout.take().and_then(|output| follow(BufReader::new(output), watch));
     let status = worker.wait();
-    drop(job_file);
+    drop((job_file, drawn));
     ended.unwrap_or_else(|| {
         if watch.is_cancelled() {
             return Err(ExportFailure::Cancelled);

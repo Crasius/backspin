@@ -35,6 +35,7 @@ use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use super::blend::Nv12;
 use super::control::Control;
 use super::encode::Stage;
+use super::layers::Layers;
 use super::paint::Painter;
 use super::pick::Pick;
 use super::scale::Scaler;
@@ -89,6 +90,7 @@ pub(crate) struct Pass<'a> {
     pub clip: &'a Clip,
     pub pick: &'a Pick,
     pub overlay: Option<&'a mut Overlay>,
+    pub layers: Option<&'a mut Layers>,
     pub scaled: Option<&'a mut Scaled>,
     pub clock: &'a dyn Clock,
     pub control: &'a Control,
@@ -142,7 +144,7 @@ impl Pass<'_> {
 }
 
 impl Frames<'_, '_> {
-    /// Burns the overlay into frame `presented` of the part in `picture`, scales it and encodes
+    /// Burns the overlay and the layers into frame `presented` of the part in `picture`, scales it and encodes
     /// it, once per frame of the new file that shows it.
     fn take(
         &mut self,
@@ -156,6 +158,9 @@ impl Frames<'_, '_> {
             let at_ms = overlay.input.track_ms(clip.presented_at(clip.first + presented));
             let track = overlay.input.track_at(at_ms)?;
             overlay.painter.paint(track, at_ms, picture);
+        }
+        if let Some(layers) = &mut self.pass.layers {
+            layers.paint(clip.presented_at(clip.first + presented), picture)?;
         }
         let painted = clock.now();
         let picture: &Nv12 = match &mut self.pass.scaled {

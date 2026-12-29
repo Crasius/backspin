@@ -62,6 +62,11 @@ pub struct ExportJob {
     /// the clip without it.
     #[serde(default)]
     pub overlay: Option<InputOverlay>,
+    /// The layers add-ons draw over the clip, in a file the app wrote (`bsp_draw::reel`) and
+    /// removes when the worker has ended; they stand over the overlay. With layers, an overlay
+    /// that shows nothing is left out whatever the picture.
+    #[serde(default)]
+    pub layers: Option<PathBuf>,
 }
 
 /// The picture an export makes.

@@ -206,6 +206,7 @@ Changed
   | Saved (String)
   | Running
   | Language
+  | Storage
 FromAddon
   | Setup (Box<Setup>)
   | Shown view: ViewId revision: u64 content: Blob
@@ -225,11 +226,6 @@ GameRun
   game_name: String
   started: crate::clip::Time
   ended: crate::clip::Time
-Fed
-  game: String
-  source: String
-  data: Blob
-  at: crate::clip::Time
 
 == op
 Question
@@ -242,6 +238,7 @@ Question
   | HasSecret (String)
   | Running
   | Words
+  | Storage
   | AboutInput (ClipId)
   | Input clip: ClipId from: Span to: Span
 Answer
@@ -254,6 +251,7 @@ Answer
   | HasSecret (bool)
   | Running (Option<String>)
   | Words (Option<Blob>)
+  | Storage (Option<Box<StorageState>>)
   | AboutInput (Option<Box<input::About>>)
   | Input (Option<Box<input::Input>>)
 Query
@@ -269,6 +267,8 @@ Op
   | Save name: String value: Blob
   | SaveSettings game: Option<String> value: Blob
   | SetSecret name: String value: Option<String>
+  | SignIn (SignIn)
+  | SignOut secret: String
   | KeepPicture name: String data: Blob
   | Clips (ClipOp)
   | Http (HttpRequest)
@@ -286,6 +286,7 @@ Op
   | JobProgress job: u64 part: Option<f32> text: String
   | Media (MediaOp)
   | Recorder (RecorderOp)
+  | Storage (StorageOp)
   | Call interface: String method: String args: Blob
 ClipOp
   | Tag clips: Vec<ClipId> add: Vec<String> remove: Vec<String>
@@ -373,6 +374,7 @@ FaultKind
   | Busy
   | Lost
   | Declined
+  | Full
 
 == package
 Package
@@ -394,6 +396,7 @@ Setup
   settings?: Vec<Setting>
   regions?: Vec<String>
   works_in_background?: bool
+  on_at_first?: bool
   games?: Vec<String>
   theme?: Option<Theme>
   look?: Option<Theme>
@@ -410,6 +413,7 @@ Permission
   | DeleteClips
   | Record
   | Game
+  | Storage
   | Input
 Setting
   key?: String
@@ -506,6 +510,7 @@ Content
   | Menu (Vec<MenuEntry>)
   | Marks (Vec<Mark>)
   | Frames (Vec<Drawing>)
+  | Storage (Box<Storage>)
 Mark
   moment: Moment
   detail?: Option<Node>
@@ -534,6 +539,128 @@ Badge
   tone?: Tone
   hint?: String
   progress?: Option<f32>
+
+== storage
+Storage
+  name: String
+  target: Target
+  rules?: Rules
+  line?: Option<Line>
+  closed?: Option<String>
+  space?: Option<Space>
+Target
+  | S3 (S3)
+  | Folder (Folder)
+  | Signed (Signed)
+S3
+  endpoint?: String
+  region?: String
+  bucket?: String
+  folder?: String
+  is_bucket_in_host?: bool
+  key_id?: String
+  key?: String
+Folder
+  path?: String
+  user?: String
+  password?: String
+Signed
+  account?: String
+Rules
+  after_days?: u32
+  auto_clips?: bool
+  own_clips?: bool
+  recordings?: bool
+  frees_space?: bool
+Line
+  most?: Option<u32>
+  speed?: Option<u32>
+  metered?: bool
+  hours?: Option<(u16, u16)>
+Space
+  used: u64
+  limit: u64
+StorageState
+  doing?: Doing
+  because?: String
+  is_paused?: bool
+  check?: Check
+  going?: Vec<ClipId>
+  waiting?: Option<u32>
+  stored?: Option<u32>
+  run?: Option<Upload>
+  failed?: Option<(u32, String)>
+  speed?: Option<u32>
+  found?: Found
+Doing
+  | NotReady
+  | Looking
+  | UpToDate
+  | Uploading
+  | Testing
+  | Waiting
+  | Stopped
+Check
+  | None
+  | Running
+  | Passed can_delete: bool free: Option<u64>
+  | Failed (String)
+Upload
+  done: u32
+  total: u32
+  part: f32
+  left: Option<Span>
+Found
+  is_looking: bool
+  done: u32
+  total: u32
+  added: u32
+StorageOp
+  | Check
+  | Pause (bool)
+  | TryAgain
+  | Measure
+  | Send (Vec<ClipId>)
+  | Find
+  | Put name: String file: Media
+  | Remove (String)
+Begin
+  name: String
+  bytes: u64
+  part_bytes: u64
+Begun
+  upload: String
+  parts: u32
+HeldPart
+  number: u32
+  bytes: u64
+  etag: String
+WhichParts
+  upload: String
+  numbers: Vec<u32>
+PartAddress
+  number: u32
+  bytes: u64
+  url: String
+  holds: Span
+Stored
+  object: String
+  name?: String
+  bytes: u64
+  etag: String
+  at?: i64
+ReadAddress
+  url: String
+  bytes: u64
+  etag: String
+  holds: Span
+SignIn
+  secret: String
+  page: String
+  tokens: String
+  ends: String
+  client: String
+  scope: String
 
 == view
 Icon

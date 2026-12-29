@@ -21,7 +21,7 @@ use bsp_media::RgbaImage;
 use bsp_model::game::GameId;
 use bsp_model::settings::Theme;
 use bsp_store::library::picture;
-use egui::accesskit::{Role, Toggled};
+use egui::accesskit::Role;
 use egui::{Key, Modifiers, MouseWheelUnit, Pos2, Rect, Vec2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -527,22 +527,6 @@ fn a_groups_own_menu_acts_and_an_add_on_that_is_off_leaves_the_plain_wall() {
 }
 
 #[test]
-fn all_clips_is_lit_only_when_nothing_narrows_the_wall_and_takes_away_what_does() {
-    let filter = Filter { search: "round".to_owned(), ..only(LEAGUE) };
-    let (mut harness, _host, _scratch) = stage_of(with_rail(host()), filter, Theme::Dark, BOARD);
-    let is_lit = |harness: &Harness<'_, App>| {
-        let line = harness.get_by_label_contains("All clips, ");
-        line.accesskit_node().toggled() == Some(Toggled::True)
-    };
-    assert!(!is_lit(&harness));
-    harness.get_by_label_contains("All clips, ").click();
-    settle(&mut harness);
-    assert!(is_lit(&harness));
-    let said = headings(&harness);
-    assert!(said.iter().any(|said| said == "Today, 21 clips"), "{said:?}");
-}
-
-#[test]
 fn a_line_of_the_rail_shows_its_clips_at_once_and_follows_its_add_on() {
     let added = with_rail(host());
     let (mut harness, host, _scratch) = stage_of(added, Filter::default(), Theme::Dark, BOARD);
@@ -553,9 +537,8 @@ fn a_line_of_the_rail_shows_its_clips_at_once_and_follows_its_add_on() {
     assert_eq!(order(&harness), [2, 7], "without an answer of the add-on");
     assert_eq!(host.take_done(), [], "which was not asked");
     settle(&mut harness);
-    let said = headings(&harness);
-    assert!(said.iter().any(|said| said == "Aces, 2 clips"), "{said:?}");
-    assert!(harness.query_by_label_contains("Clips from any game with an ace").is_some());
+    let head = harness.query_by_label_contains("Clips from any game with an ace");
+    assert!(head.is_some(), "the head is the add-on's");
     // A clip joins the collection, then the collection is deleted.
     host.show("organise", "collections", About::None, collections(&[2, 7, 15]));
     harness.step();

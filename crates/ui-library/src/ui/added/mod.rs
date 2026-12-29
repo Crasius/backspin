@@ -5,8 +5,9 @@
 //!   the wall.
 //! - [`mod@heading`]: the line over a group, one form for every game.
 //! - `cards`: what stands on a clip's card.
-//! - `rail`: the list at the wall's left; `scope` the clips a line of it shows alone.
-//! - `views`: the heads over the wall and a group's own heading.
+//! - `rail`: the list at the wall's left; `scope` the clips a line of it shows alone, their head
+//!   over the wall, and the lines as a list of the filter.
+//! - `views`: a picked game's heads over the wall and a group's own heading.
 //! - `tools`: how the picked game is grouped, and the add-ons' buttons over the wall.
 //! - `menu`: the entries in the clip menu and in the menu of a day or a group.
 //!
@@ -28,10 +29,8 @@ pub use self::walls::Choices;
 pub(crate) struct State {
     pub walls: walls::Walls,
     pub cards: cards::Cards,
-    /// What an add-on put on the wall in place of all clips.
-    pub scope: Option<scope::Scope>,
-    /// Whether an add-on puts a section into the rail, as of the last frame of the page.
-    pub has_rail: bool,
+    /// What the add-ons' lists beside the wall say, and what a line of them shows on it.
+    pub lists: scope::Lists,
     /// The user closed the rail; the app keeps it.
     pub is_rail_closed: bool,
     /// The height the heads over the wall took when they were drawn last.
@@ -39,8 +38,8 @@ pub(crate) struct State {
 }
 
 impl State {
-    /// The add-on whose clips stand on the wall in place of all, and its key for them.
-    pub fn shown(&self) -> Option<(&str, &str)> {
-        self.scope.as_ref().map(|scope| (scope.addon.as_str(), scope.shows.key.as_str()))
+    /// Whether an add-on puts something into the rail.
+    pub fn has_rail(&self) -> bool {
+        !self.lists.read.is_empty()
     }
 }

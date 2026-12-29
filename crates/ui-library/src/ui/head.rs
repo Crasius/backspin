@@ -76,7 +76,9 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>) {
 
 /// Opens the rail; without room for it beside the details panel, that closes.
 fn rail_button(ui: &mut Ui, page: &mut Page<'_>) {
-    let tip = t!("head.show_rail");
+    let words = page.state.added.lists.words().map(|(show, _)| show.to_owned());
+    let words = words.filter(|words| !words.is_empty());
+    let tip = words.as_deref().unwrap_or_else(|| t!("head.show_rail"));
     if HeadButton::new(icons::SIDEBAR_SIMPLE, (tip, tip)).show(ui).clicked() {
         page.state.added.is_rail_closed = false;
         if super::rail_is_hidden(ui, page.state) {

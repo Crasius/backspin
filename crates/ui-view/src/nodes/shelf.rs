@@ -35,6 +35,10 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         });
         let look = Row { label: &all.label, trailing: &all.count, is_selected: all.is_shown };
         items::plain_row(d, ui, &response, &look, WORDS_X);
+        if all.takes_focus {
+            response.request_focus();
+            response.scroll_to_me(None);
+        }
         d.lines.push(items::Line::everything(line));
         if response.clicked() {
             d.painter.parts.show_everything();

@@ -237,6 +237,8 @@
     }
   },
   "rail": {
+    "all_count": "Todos los clips, {count}",
+    "hide": "Ocultar la barra lateral (Ctrl+B)",
     "back": "Volver a hoy",
     "back_tip": "Ir a los clips más recientes",
     "name": "Ir a una fecha"

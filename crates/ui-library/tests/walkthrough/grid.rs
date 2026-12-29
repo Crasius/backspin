@@ -30,6 +30,11 @@ pub fn plain(scratch: &Scratch) -> App {
     app
 }
 
+/// [`plain`] with the add-on for collections and tags.
+pub fn organised(scratch: &Scratch) -> App {
+    App { settings: plain(scratch).settings, ..App::organised(scratch, HeldWrites::open()) }
+}
+
 #[test]
 fn every_row_holds_round_width_by_233_tiles_that_fill_it() {
     let scratch = Scratch::new("rows");

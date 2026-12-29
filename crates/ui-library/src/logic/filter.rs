@@ -1,4 +1,5 @@
-//! What the user narrows the wall to: a game and, within it, that game's own sub-filters (the
+//! What the user narrows the wall to: a line of an add-on's list beside it ([`Own`]: the rail picks
+//! it, the popover's field too), a game and, within it, that game's own sub-filters (the
 //! facets of its sessions, the kind of moment, how the clip was saved), a tag, where the clip is
 //! (on this PC, also or only in the cloud: [`super::place::Where`]), the favourites, and a search.
 //! Pure predicates on one entry,
@@ -23,7 +24,7 @@ use bsp_model::clip::kinds::{self, MarkerKind};
 use bsp_model::clip::{ClipKind, Facet, FacetKind};
 use bsp_model::game::GameId;
 use bsp_store::library::ClipEntry;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::moment::{self, Moment};
 use super::place::Where;
@@ -31,6 +32,9 @@ use super::place::Where;
 /// One thing the wall is narrowed by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Field {
+    /// A line of an add-on's list ([`Own`]); the wall's head names it, so it has no chip. Its words
+    /// are the add-on's ([`super::choices::Options`]), none are here.
+    Own,
     Game,
     /// A fact of the clip's session (its mode, map, scenario); of the chosen game.
     Facet(FacetKind),
@@ -48,6 +52,7 @@ impl Field {
     /// The field's name in the filter and on its chip.
     pub fn label(self) -> &'static str {
         match self {
+            Self::Own => "",
             Self::Game => t!("field.game"),
             Self::Facet(kind) => kind.label(),
             Self::Moment => t!("field.moment"),
@@ -62,6 +67,7 @@ impl Field {
     /// an empty wall offers.
     pub fn any_label(self) -> String {
         match self {
+            Self::Own => String::new(),
             Self::Game => t!("any.game").to_owned(),
             Self::Facet(kind) => t!("any.facet", kinds = inside(kind.plural())),
             Self::Moment => t!("any.moment").to_owned(),
@@ -73,9 +79,40 @@ impl Field {
     }
 }
 
+/// A line of an add-on's list beside the wall, by the add-on's own key for it
+/// (`backspin_contract::view::Shows::key`): the wall shows its clips in place of all.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+pub struct Own {
+    /// Empty for one that was picked before the list was an add-on's: whoever has the key has it.
+    pub addon: String,
+    pub key: String,
+}
+
+impl Own {
+    pub fn new(addon: impl Into<String>, key: impl Into<String>) -> Self {
+        Self { addon: addon.into(), key: key.into() }
+    }
+}
+
+impl<'de> Deserialize<'de> for Own {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Kept {
+            Key(String),
+            Own { addon: String, key: String },
+        }
+        Ok(match Kept::deserialize(from)? {
+            Kept::Key(key) => Self { addon: String::new(), key },
+            Kept::Own { addon, key } => Self { addon, key },
+        })
+    }
+}
+
 /// One value of a field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
+    Own(Own),
     Game(GameId),
     Facet(Facet),
     Moment(Moment),
@@ -87,6 +124,7 @@ pub enum Pick {
 impl Pick {
     pub fn field(&self) -> Field {
         match self {
+            Self::Own(_) => Field::Own,
             Self::Game(_) => Field::Game,
             Self::Facet(facet) => Field::Facet(facet.kind),
             Self::Moment(_) => Field::Moment,
@@ -138,6 +176,9 @@ impl SubFilter {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Filter {
+    /// Only the clips a line of an add-on's list shows; `None` is all clips.
+    #[serde(alias = "collection")]
+    pub own: Option<Own>,
     /// Only the starred clips.
     pub favourites: bool,
     /// Only the clips of this game; `None` is "All games".
@@ -163,18 +204,25 @@ impl Filter {
         self.fields().next().is_some()
     }
 
-    /// The fields that narrow the wall, in the order their chips stand: the game, its
-    /// sub-filters, the tag, the place, the favourites.
+    /// The fields that narrow the wall, in the order their chips stand: the add-on's line, the
+    /// game, its sub-filters, the tag, the place, the favourites.
     pub fn fields(&self) -> impl Iterator<Item = Field> + '_ {
         let facets = FacetKind::ALL.into_iter().map(Field::Facet);
         let rest = [Field::Moment, Field::SavedAs, Field::Tag, Field::Place, Field::Favourites];
-        let order = std::iter::once(Field::Game).chain(facets).chain(rest);
+        let order = [Field::Own, Field::Game].into_iter().chain(facets).chain(rest);
         order.filter(|&field| self.is_set(field))
+    }
+
+    /// The fields the popover sets on top of the line the rail picks: they stand as chips and count
+    /// on the filter button; the line says itself in the wall's head.
+    pub fn narrowings(&self) -> impl Iterator<Item = Field> + '_ {
+        self.fields().filter(|&field| field != Field::Own)
     }
 
     /// Whether `field` narrows the wall.
     pub fn is_set(&self, field: Field) -> bool {
         match field {
+            Field::Own => self.own.is_some(),
             Field::Game => self.game.is_some(),
             Field::Facet(kind) => self.sub.facet(kind).is_some(),
             Field::Moment => self.sub.moment.is_some(),
@@ -188,6 +236,7 @@ impl Filter {
     /// Whether the wall is narrowed to `pick`.
     pub fn holds(&self, pick: &Pick) -> bool {
         match pick {
+            Pick::Own(own) => self.own.as_ref() == Some(own),
             Pick::Game(game) => self.game.as_ref() == Some(game),
             Pick::Facet(facet) => self.sub.facet(facet.kind) == Some(facet.value.as_str()),
             Pick::Moment(moment) => self.sub.moment.as_ref() == Some(moment),
@@ -200,6 +249,7 @@ impl Filter {
     /// Narrows the wall to `pick`; another game drops the sub-filters of the one before.
     pub fn pick(&mut self, pick: Pick) {
         match pick {
+            Pick::Own(own) => self.own = Some(own),
             Pick::Game(game) => {
                 if self.game.as_ref() != Some(&game) {
                     self.sub = SubFilter::default();
@@ -217,6 +267,7 @@ impl Filter {
     /// Stops narrowing by `field`; without the game its sub-filters go too.
     pub fn drop_field(&mut self, field: Field) {
         match field {
+            Field::Own => self.own = None,
             Field::Game => {
                 self.game = None;
                 self.sub = SubFilter::default();
@@ -246,14 +297,16 @@ impl Filter {
 
     /// Whether `other` keeps across restarts what this filter keeps: all but the search.
     pub fn same_kept(&self, other: &Self) -> bool {
-        self.favourites == other.favourites
+        self.own == other.own
+            && self.favourites == other.favourites
             && self.game == other.game
             && self.tag == other.tag
             && self.place == other.place
             && self.sub == other.sub
     }
 
-    /// Whether `entry`, whose video is on this PC when `here`, passes every field.
+    /// Whether `entry`, whose video is on this PC when `here`, passes every field but the add-on's
+    /// line, which the derived view checks against the clips it shows.
     pub fn in_scope(&self, entry: &ClipEntry, here: bool) -> bool {
         let sidecar = &entry.sidecar;
         let place = || Where::of(here, &sidecar.copies);

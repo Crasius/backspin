@@ -63,7 +63,13 @@ pub(in crate::ui) fn on_filter(page: &Page<'_>) -> Vec<Rc<Added>> {
 pub(in crate::ui) fn run(page: &Page<'_>, added: &Added) {
     let Some(places) = page.places else { return };
     let clips = page.order().iter().map(|clip| Id(clip.as_u128())).collect();
-    places.run(added, About::Wall { clips, filter: wall_filter(page) });
+    places.run(added, About::Wall { clips, filter: wall_filter(page, added) });
+}
+
+/// What `added` itself shows on the wall, by its own key.
+fn shown_of(page: &Page<'_>, added: &Added) -> Option<String> {
+    let own = page.filter.own.as_ref().filter(|own| own.addon == added.addon)?;
+    (!own.key.is_empty()).then(|| own.key.clone())
 }
 
 impl Tools {
@@ -86,8 +92,8 @@ impl Tools {
     }
 }
 
-/// The page's filter in the add-ons' words.
-fn wall_filter(page: &Page<'_>) -> WallFilter {
+/// The page's filter in the words of the add-on that `added` is from.
+fn wall_filter(page: &Page<'_>, added: &Added) -> WallFilter {
     let (filter, sub) = (&*page.filter, &page.filter.sub);
     let session = FacetKind::ALL.into_iter().filter_map(|kind| {
         let name = match kind {
@@ -114,6 +120,7 @@ fn wall_filter(page: &Page<'_>) -> WallFilter {
             Where::OnlyCopy => Kept { is_here: false, has_copy: true },
         }),
         session: session.collect(),
+        shown: shown_of(page, added),
     }
 }
 

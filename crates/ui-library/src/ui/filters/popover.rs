@@ -4,7 +4,7 @@
 //!   sub-filters, Tag) with the field's value at its right end; then Favourites, which is on or
 //!   off, and at the bottom what add-ons do with the filter (`Contribution::needs_filter`: Save as
 //!   collection) and Clear all. A click or Enter on a field opens its values at the right; the open
-//!   field stays lit.
+//!   field stays lit. An add-on's list ([`Field::Own`]) stands first once it has a line.
 //! - **Right, the values** of the open field: first the row that stops narrowing by it ("All
 //!   maps"), then each value with its clip count, the most used first; the chosen one carries
 //!   the check, and a click on it takes it back. A list longer than [`MAX_ROWS`] scrolls and gets
@@ -303,10 +303,10 @@ fn fields(ui: &Ui, frame: Rect, shown: &Shown<'_>, open: &mut Open, drawn: &mut 
         let value = shown.chips.iter().find(|chip| chip.field == field);
         let value = value.map_or("", |chip| chip.value.as_str());
         let is_open = field == open.field;
-        let look = Look { label: field.label(), tail: Tail::Into(value), is_lit: is_open };
+        let look = Look { label: &list.name, tail: Tail::Into(value), is_lit: is_open };
         let response = row(ui, (id().with(("field", field)), row_at(top)), &look, shown);
         response.widget_info(|| {
-            let mut info = WidgetInfo::selected(Role::Button, true, is_open, field.label());
+            let mut info = WidgetInfo::selected(Role::Button, true, is_open, &list.name);
             info.current_text_value = Some(value.to_owned());
             info
         });
@@ -335,7 +335,7 @@ fn fields(ui: &Ui, frame: Rect, shown: &Shown<'_>, open: &mut Open, drawn: &mut 
         let rect = row_at(own + layout::float(index) * ROW);
         let words = added.contribution.title.as_str();
         let id = id().with(("own", index));
-        if shown.filter.is_scoped() {
+        if shown.filter.narrowings().next().is_some() {
             let look = Look { label: words, tail: Tail::Check(false), is_lit: false };
             let response = row(ui, (id, rect), &look, shown);
             response.widget_info(|| WidgetInfo::labeled(Role::Button, true, words));

@@ -4,6 +4,8 @@
 //!   to, with Change folder (bsp-app opens the clip folder's setting); without a save hotkey, Set
 //!   a hotkey first;
 //! - only Favourites on with no favourite: back to all clips;
+//! - a line of an add-on's list with no clip yet: the add-on's words and its way back
+//!   (`added::scope::empty`);
 //! - a filter or a search that leaves nothing: the sentence names what narrows the wall, and
 //!   the ways on are the filters whose removal alone shows clips again
 //!   (`Derived::ways_back`), each one click ("All maps", "Clear search"), then Show all clips,
@@ -49,6 +51,8 @@ fn say(ui: &mut egui::Ui, page: &mut Page<'_>, view: &mut View<'_>) {
             page.filter.fields().eq([Field::Favourites]) && !page.filter.is_searching();
         if page.model.shown().is_empty() {
             no_clips_yet(ui, page, view);
+        } else if added::scope::empty(ui, page) {
+            // Its own words stand there.
         } else if only_favourites {
             no_favourites(ui, page);
         } else {
@@ -111,10 +115,13 @@ fn narrowed_by(page: &Page<'_>) -> String {
     }
 }
 
-fn way_label(narrowing: Narrowing) -> String {
+fn way_label(page: &Page<'_>, narrowing: Narrowing) -> String {
     match narrowing {
         Narrowing::Search => t!("empty.match.clear_search").to_owned(),
-        Narrowing::Field(field) => field.any_label(),
+        Narrowing::Field(field) => {
+            let list = page.derived.choices().0.list(field);
+            list.map_or_else(|| field.any_label(), |list| list.any.clone())
+        }
     }
 }
 
@@ -122,7 +129,7 @@ fn no_match(ui: &mut egui::Ui, page: &mut Page<'_>) {
     let detail = t!("empty.match.detail", filters = narrowed_by(page));
     let narrowings = page.filter.fields().count() + usize::from(page.filter.is_searching());
     let back: Vec<Narrowing> = page.derived.ways_back().iter().copied().take(WAYS).collect();
-    let mut labels: Vec<String> = back.iter().copied().map(way_label).collect();
+    let mut labels: Vec<String> = back.iter().map(|way| way_label(page, *way)).collect();
     // One filter alone is all there is to drop: its own button says so.
     if back.is_empty() || narrowings > 1 {
         labels.push(t!("empty.show_all").to_owned());

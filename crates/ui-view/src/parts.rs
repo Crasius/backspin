@@ -31,6 +31,8 @@ pub struct Everything {
     pub count: String,
     /// It stands there now.
     pub is_shown: bool,
+    /// It takes the keyboard in this frame: the line that had it is gone.
+    pub takes_focus: bool,
 }
 
 /// The app's own parts a view can hold.

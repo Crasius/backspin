@@ -8,13 +8,21 @@
 #[cfg(test)]
 mod audit;
 #[cfg(test)]
+#[path = "../walkthrough/collections/file.rs"]
+#[expect(dead_code, reason = "the walkthroughs' helpers; these tests only write the file")]
+mod file;
+#[cfg(test)]
 #[path = "../walkthrough/held.rs"]
 #[expect(dead_code, reason = "the walkthroughs' helpers; these tests hold no write")]
 mod held;
 #[cfg(test)]
 #[path = "../walkthrough/host.rs"]
-#[expect(dead_code, reason = "the walkthroughs' helpers; these tests have no add-on")]
+#[expect(dead_code, reason = "the walkthroughs' helpers; these tests have the one real add-on")]
 mod host;
+#[cfg(test)]
+#[path = "../walkthrough/stage.rs"]
+#[expect(dead_code, reason = "the walkthroughs' helpers; these tests look at no saved value")]
+mod stage;
 #[cfg(test)]
 #[path = "../walkthrough/support.rs"]
 #[expect(dead_code, reason = "the walkthroughs' helpers; these tests need the page alone")]

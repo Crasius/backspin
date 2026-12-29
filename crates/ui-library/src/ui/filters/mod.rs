@@ -53,7 +53,7 @@ pub(super) fn button(ui: &mut Ui, page: &mut Page<'_>) {
     if page.state.filters.open.as_ref().is_some_and(|open| !open.was_drawn_before(pass)) {
         page.state.filters.close();
     }
-    let active = page.filter.fields().count();
+    let active = page.filter.narrowings().count();
     let is_open = page.state.filters.open.is_some();
     // Under an open popover the tooltip would cover its first row: the lit button shows none.
     let words = (t!("filters.button"), t!("filters.button_name"));

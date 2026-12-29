@@ -300,7 +300,7 @@ impl Library {
 
     /// The add-on whose clips stand on the wall in place of all, and its key for them.
     pub fn shown_of(&self) -> Option<(&str, &str)> {
-        self.state.added.shown()
+        self.filter.own.as_ref().map(|own| (own.addon.as_str(), own.key.as_str()))
     }
 
     /// Takes what was read, settles the writes and starts the next one in a frame that does not
@@ -336,7 +336,6 @@ impl Library {
 
     /// One frame's [`Page`] over the page's parts.
     fn page(&mut self) -> Page<'_> {
-        let now = self.sources.clock.wall_now();
         let today = self.today();
         Page {
             model: &self.model,

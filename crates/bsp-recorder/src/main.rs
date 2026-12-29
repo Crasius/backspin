@@ -4,6 +4,8 @@
 //!
 //! Started with `--export <job file>` the binary is an export worker instead
 //! ([`bsp_recorder::export`]): one export, then the end, and nothing of the recorder starts.
+//! Started with `--media <job file>` it makes something from clips for an add-on
+//! ([`bsp_recorder::media`]), as a worker of the same kind.
 //! Started with `--check-codec` it tries one codec instead ([`bsp_recorder::control::codecs::check`]): the
 //! recorder starts itself so.
 
@@ -20,6 +22,9 @@ use bsp_recorder::{Launch, PipelineStart};
 fn main() -> ExitCode {
     if let Some(job) = bsp_recorder::export::job_file(std::env::args_os().skip(1)) {
         return bsp_recorder::export::run(&job);
+    }
+    if let Some(job) = bsp_recorder::media::job_file(std::env::args_os().skip(1)) {
+        return bsp_recorder::media::run(&job);
     }
     if let Some(tried) = bsp_recorder::control::codecs::check::run(std::env::args_os().skip(1)) {
         return tried;

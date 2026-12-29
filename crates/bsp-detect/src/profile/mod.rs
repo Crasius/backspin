@@ -1,5 +1,5 @@
 //! Game profiles (rule `detect`, DT-03, DT-08): everything game-specific a detector reads is data
-//! in the game's package, `addons/<id>/game/hud/<code>/`, never a code path keyed on
+//! in the game's integration crate, `crates/game-<id>/hud/<language>/`, never a code path keyed on
 //! a game's name.
 //!
 //! A profile folder holds `profile.json` (regions, colour classes, rule thresholds, the action

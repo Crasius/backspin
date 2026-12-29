@@ -1,21 +1,10 @@
-//! The languages the user set in Windows. An add-on's module knows none of them: its host tells it
-//! the language.
-#![cfg_attr(
-    windows,
-    expect(unsafe_code, reason = "the user's display languages come from kernel32")
-)]
+//! The languages the user set in Windows.
+#![expect(unsafe_code, reason = "the user's display languages come from kernel32")]
 
-#[cfg(windows)]
 use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
-
-#[cfg(not(windows))]
-pub(crate) fn preferred_tags() -> Vec<String> {
-    Vec::new()
-}
 
 /// The tags of the user's Windows display languages, the preferred first; empty when Windows
 /// names none.
-#[cfg(windows)]
 pub(crate) fn preferred_tags() -> Vec<String> {
     let (mut count, mut length) = (0_u32, 0_u32);
     // SAFETY: a null buffer with length 0 asks for the length only; both numbers are live locals.

@@ -1,0 +1,272 @@
+//! What is known of a match: plain data, in the words the user reads.
+
+use backspin::prelude::*;
+
+/// Something with a face: a champion, an item, a map.
+#[data]
+#[derive(Default, Eq)]
+pub struct Thing {
+    /// Its name among the add-on's pictures (`champion-Ahri`), one per picture.
+    pub key: String,
+    /// What the user reads.
+    pub name: String,
+}
+
+impl Thing {
+    pub fn new(key: impl Into<String>, name: impl Into<String>) -> Self {
+        Self { key: key.into(), name: name.into() }
+    }
+}
+
+/// How a match ended for the user.
+#[data]
+#[derive(Copy, Default, Eq)]
+pub enum Outcome {
+    /// It is over and nobody said how.
+    #[default]
+    Unknown,
+    Running,
+    Won,
+    Lost,
+    Draw,
+    /// A place among several teams, from 1.
+    Place {
+        place: u8,
+        won: bool,
+    },
+    /// It ended before it counted.
+    Remake,
+}
+
+impl Outcome {
+    /// Whether the game has said how it ended.
+    pub fn is_told(self) -> bool {
+        !matches!(self, Self::Unknown | Self::Running)
+    }
+
+    pub fn won(self) -> bool {
+        matches!(self, Self::Won | Self::Place { won: true, .. })
+    }
+
+    pub fn lost(self) -> bool {
+        matches!(self, Self::Lost | Self::Place { won: false, .. })
+    }
+
+    pub fn tone(self) -> Tone {
+        match self {
+            Self::Running => Tone::Accent,
+            _ if self.won() => Tone::Good,
+            _ if self.lost() => Tone::Bad,
+            _ => Tone::Neutral,
+        }
+    }
+
+    /// `Victory`, `3rd place`; `None` while nobody said.
+    pub fn word(self) -> Option<String> {
+        let word = match self {
+            Self::Unknown => return None,
+            Self::Running => "Playing now",
+            Self::Won => "Victory",
+            Self::Lost => "Defeat",
+            Self::Draw => "Draw",
+            Self::Remake => "Remake",
+            Self::Place { place: 1, .. } => "1st place",
+            Self::Place { place: 2, .. } => "2nd place",
+            Self::Place { place: 3, .. } => "3rd place",
+            Self::Place { place, .. } => return Some(format!("{place}th place")),
+        };
+        Some(word.to_owned())
+    }
+}
+
+/// Kills, deaths and assists.
+#[data]
+#[derive(Copy, Default, Eq)]
+pub struct Kda {
+    pub kills: u32,
+    pub deaths: u32,
+    pub assists: u32,
+}
+
+impl Kda {
+    pub const fn new(kills: u32, deaths: u32, assists: u32) -> Self {
+        Self { kills, deaths, assists }
+    }
+}
+
+/// `12/3/9`.
+impl std::fmt::Display for Kda {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}/{}", self.kills, self.deaths, self.assists)
+    }
+}
+
+/// A number a game counts, with its name: `7.1`, `CS per minute`.
+#[data]
+#[derive(Default, Eq)]
+pub struct Stat {
+    pub value: String,
+    pub label: String,
+}
+
+impl Stat {
+    pub fn new(value: impl ToString, label: &str) -> Self {
+        Self { value: value.to_string(), label: label.to_owned() }
+    }
+}
+
+/// A match in short: what its heading, its row and a card say. It stands on every clip of it
+/// ([`InMatch`]), so another add-on, or a library without this one's own files, still knows it.
+#[data]
+#[derive(Default)]
+#[serde(default)]
+pub struct Match {
+    /// Unique in its game; [`crate::Matches`] gives it.
+    pub id: String,
+    /// What the match is known by: the champion played, the map.
+    pub who: Thing,
+    /// `Ranked Solo`, `Competitive`; may be empty.
+    pub mode: String,
+    pub started: Time,
+    /// When it was last seen running.
+    pub ended: Time,
+    /// By the game's own clock.
+    pub length: Span,
+    pub outcome: Outcome,
+    pub kda: Kda,
+    /// The rounds won and lost, in a game that counts them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rounds: Option<(u32, u32)>,
+    /// What the player had at the end.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Thing>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stats: Vec<Stat>,
+}
+
+impl Match {
+    /// `Victory`, `Victory 13-8`; the rounds alone while nobody said who won.
+    pub fn result(&self) -> Option<String> {
+        let rounds = self.rounds.map(|(won, lost)| format!("{won}-{lost}"));
+        match (self.outcome.word(), rounds) {
+            (Some(word), Some(rounds)) => Some(format!("{word} {rounds}")),
+            (word, rounds) => word.or(rounds),
+        }
+    }
+
+    /// `Ranked Solo · 31 min`.
+    pub fn about(&self) -> String {
+        let minutes = self.length.millis() / 60_000;
+        let length = (minutes > 0).then(|| format!("{minutes} min"));
+        let parts = [Some(self.mode.clone()), length].into_iter().flatten();
+        parts.filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+    }
+
+    /// `Ahri 12/3/9 · Victory`.
+    pub fn in_one_line(&self) -> String {
+        let result = self.result().map(|result| format!(" · {result}"));
+        format!("{} {}{}", self.who.name, self.kda, result.unwrap_or_default())
+    }
+}
+
+/// The rest of a match: what only its page shows.
+#[data]
+#[derive(Default)]
+#[serde(default)]
+pub struct Detail {
+    /// The user's own team first.
+    pub teams: Vec<Team>,
+    /// The kills the user had a part in, in their order.
+    pub kills: Vec<Kill>,
+}
+
+#[data]
+#[derive(Default)]
+#[serde(default)]
+pub struct Team {
+    /// `Blue team`.
+    pub name: String,
+    pub players: Vec<Player>,
+}
+
+#[data]
+#[derive(Default)]
+#[serde(default)]
+pub struct Player {
+    pub name: String,
+    pub who: Thing,
+    pub kda: Kda,
+    /// One more number the game counts: `214 CS`.
+    pub line: String,
+    pub items: Vec<Thing>,
+    pub is_user: bool,
+}
+
+/// The user's part in a kill.
+#[data]
+#[derive(Copy, Default, Eq)]
+pub enum Part {
+    #[default]
+    Kill,
+    Death,
+    Assist,
+}
+
+impl Part {
+    /// The kind of a clip's moment it is.
+    pub fn moment(self) -> &'static str {
+        match self {
+            Self::Kill => "kill",
+            Self::Death => "death",
+            Self::Assist => "assist",
+        }
+    }
+}
+
+/// Who killed whom.
+#[data]
+#[derive(Default)]
+#[serde(default)]
+pub struct Kill {
+    pub at: Time,
+    /// The same on the game's clock.
+    pub clock: Span,
+    pub part: Part,
+    /// `None` for a tower, a minion, a fall.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub killer: Option<Thing>,
+    pub victim: Thing,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub helpers: Vec<Thing>,
+    /// Which kill of the user's run it is, from 1; zero for what is no kill of theirs.
+    pub nth: u8,
+    /// What the game calls a run of so many: `Triple kill`; empty for the first.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub run: String,
+}
+
+/// What a clip knows of its match. Any add-on reads it with
+/// `clip.fact_from::<InMatch>("league-of-legends")`.
+#[fact("match")]
+#[derive(Default)]
+pub struct InMatch {
+    pub of: Match,
+    /// The kills around this clip, also those of a run that began before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kills: Vec<Kill>,
+}
+
+/// A match began. For any add-on that works by matches; the game stands in Backspin's word for it
+/// (`league-of-legends`).
+#[event("matches/started")]
+pub struct MatchStarted {
+    pub game: String,
+    pub of: Match,
+}
+
+/// A match is over. Its clips carry its result by now, but for one that is still being cut.
+#[event("matches/ended")]
+pub struct MatchEnded {
+    pub game: String,
+    pub of: Match,
+}

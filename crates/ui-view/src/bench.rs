@@ -113,20 +113,7 @@ impl Bench {
     pub fn new(place: Place) -> Self {
         let host = Host::default();
         let places = Rc::new(Places::new(Box::new(host.clone()), Box::new(NothingKept)));
-        let contribution = Contribution {
-            id: "view".into(),
-            place,
-            title: "Sample".into(),
-            icon: None,
-            game: None,
-            submenu: None,
-            key: None,
-            order: 0,
-            needs_video: false,
-            one_clip: false,
-            asks: false,
-            runs: false,
-        };
+        let contribution = Contribution::new("view", place, "Sample");
         let added = Added { addon: "sample".into(), addon_name: "Sample".into(), contribution };
         let about = About::None;
         places.show(&added, about.clone());

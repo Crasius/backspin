@@ -118,6 +118,7 @@ fn sidecar_round_trips() {
         brought_back: true,
         moved_from: vec![crate::addon::AddonId::cloud_s3()],
         input_removed: true,
+        ext: [("league/match".to_owned(), "gaF4AQ==".to_owned())].into(),
         collections: vec![CollectionId::from_u128(9), CollectionId::from_u128(4)],
         rounds: vec![RoundMark { at: TimeSpan::from_secs(4), state: RoundState::Over }],
         matches: vec![MatchMark {

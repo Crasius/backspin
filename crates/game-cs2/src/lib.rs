@@ -18,7 +18,7 @@ mod tracker;
 bsp_i18n::catalog!("en", "de", "es");
 
 use bsp_i18n::text;
-use bsp_integration::{Code, Game, GsiDef, GsiTrackerDef, SourceAbout};
+use bsp_integration::{Game, GsiDef, GsiTrackerDef, SourceAbout};
 use bsp_model::game::GameSource;
 
 pub use mode::{Cs2Mode, MODES};
@@ -30,12 +30,10 @@ pub use tracker::Cs2Tracker;
 
 /// Counter-Strike 2 (crate doc).
 pub const GAME: Game = Game {
-    words: &WORDS,
     id: "cs2",
     name: "Counter-Strike 2",
     executables: &["cs2.exe"],
     steam_app_id: Some(730),
-    art_credit: None,
     modes: &MODES,
     rounds: true,
     round_ends: &["round_win", "match_win"],
@@ -52,20 +50,12 @@ pub const GAME: Game = Game {
         config_dir: &["game", "csgo", "cfg"],
         config_dir_may_be_missing: false,
         launch_option: None,
-        components: &[
-            "provider",
-            "map",
-            "round",
-            "player_id",
-            "player_state",
-            "player_weapons",
-            "player_match_stats",
-        ],
+        components: &["provider", "map", "round", "player_id", "player_state", "player_weapons"],
+        tracker: GsiTrackerDef::of::<Cs2Tracker>(),
     }),
     poll: None,
     stats: None,
     log: None,
     report: None,
     hud: None,
-    code: Code { push: Some(GsiTrackerDef::of::<Cs2Tracker>()), ..Code::NONE },
 };

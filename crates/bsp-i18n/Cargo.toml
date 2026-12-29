@@ -20,7 +20,5 @@ icu_locale_core.workspace = true
 icu_plurals.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-
 # The one call that names the user's display languages (src/platform).
-[target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Globalization"] }

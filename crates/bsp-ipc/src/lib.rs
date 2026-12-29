@@ -6,9 +6,11 @@
 //! - [`addon`]: an add-on's control pipe, carrying the contract's messages
 //!   (`bsp_addon::message`), and the pipe and single-instance names by the add-on's id. No
 //!   message of any pipe carries a key.
+//! - [`host`]: the add-on host's pipe, carrying the contract's `link` messages.
 //! - [`data`]: a stream's data pipe on the wire: a block request, an answer's head and bytes.
 //! - [`held`]: the map of what an add-on holds of a track, the bytes of a track's map pipe.
-//! - [`frame`]: a `u32` little-endian length and the body, at most 1 MiB, with typed errors.
+//! - [`frame`]: a `u32` little-endian length and the body, at most 1 MiB (64 MiB on the host's
+//!   pipe), with typed errors.
 //! - [`PipeServer`] and [`PipeClient`], one per protocol: [`IpcServer`] (recorder) and
 //!   [`IpcClient`] (app, add-ons); [`AddonServer`] (an add-on) and [`AddonClient`] (app). A
 //!   named pipe in byte mode with overlapped I/O. Only the current user can open it (a DACL from
@@ -28,6 +30,7 @@ mod client;
 pub mod data;
 pub mod frame;
 pub mod held;
+pub mod host;
 mod instance;
 #[cfg(test)]
 mod pipe_tests;
@@ -41,12 +44,14 @@ pub use addon::{
     addon_pipe_name,
 };
 pub use client::{BUSY_WAIT, ClientEvent, DisconnectReason, IpcClient, PipeClient, PipeEvent};
-pub use instance::{APP, RECORDER, SingleInstance};
+pub use host::{HostClient, HostEvent, HostPipe, HostServer, host_pipe_name};
+pub use instance::{APP, HOST, RECORDER, SingleInstance};
 pub use protocol::export::{
     DecodeLack, EXPORT_PAUSE, EXPORT_RESUME, ExportStep, GAIN_UNCHANGED, SoundAsk, Undecodable,
     VideoAsk,
 };
 pub use protocol::export::{EXPORT_ARG, EXPORT_CANCEL, ExportFailure, ExportJob, ExportNotice};
+pub use protocol::media::{MEDIA_ARG, MEDIA_WHOLE, MediaNotice};
 pub use protocol::{Command, Notice, Protocol, RecorderPipe, RunningProgram};
 pub use server::{
     ClientId, FromClient, IpcServer, MAX_CLIENTS, NoticeSender, PipeSender, PipeServer,

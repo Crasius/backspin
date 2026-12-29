@@ -11,6 +11,9 @@
 //!   opens the quick settings under it (`quick`), so it always takes the pointer
 //!   ([`title_bar::hole`]) and is cut, or left out, before it takes the row's last
 //!   [`HEAD_DRAG_ROOM`] between the library's controls and itself: that stretch drags the window.
+//!   While an add-on that is on has a page, the navigation stands after the mark (`host::pages`); an
+//!   add-on's page wears this head too, without the library's controls. A word of an add-on
+//!   (`Place::Status`) stands before the state.
 //! - **Settings**: the sidebar and the section ([`sidebar`]).
 //! - **Viewer**: the clip stage's overlay over the library (`stage`, `ui_editor`'s `viewer`). The
 //!   library stays drawn under it where it was, behind its scrim ([`behind`]): it takes neither the
@@ -30,7 +33,7 @@
 
 #[cfg(test)]
 mod head_room_tests;
-mod mark;
+pub mod mark;
 pub mod sidebar;
 
 use bsp_i18n::{Text, t, text};
@@ -45,12 +48,19 @@ use ui_widgets::feedback::status_line::StatusLine;
 use ui_widgets::focus;
 use ui_widgets::layout::{panel, row as state_row};
 
+use super::host::Host;
+use super::host::pages::{self, Tab};
+use super::nav::Page;
+
 /// The date rail's width, which the head keeps clear of while it stands.
 const RAIL_WIDTH: f32 = 72.0;
 /// How far a page of the stage rises while it reveals (our own number).
 pub const SLIDE: f32 = 16.0;
 /// Between the app's mark and what follows (our own number).
 const MARK_GAP: f32 = tokens::GAP_14;
+/// What the navigation's tabs leave of the row: the library's narrowest controls, the drag room and
+/// the gear (our own number). With less they are one list.
+const NAVIGATION_KEEP: f32 = 560.0;
 /// The narrowest state that still says something (our own number).
 const STATE_MIN: f32 = 96.0;
 /// The state button's room beside its words, which its hover fill takes (our own number).
@@ -60,6 +70,8 @@ pub const QUICK_SETTINGS: Text = text!("quick.name");
 
 /// What the user did in the library head this frame.
 pub struct Head {
+    /// A page of the navigation was picked (`host::pages`).
+    pub page: Option<Page>,
     /// The gear was clicked.
     pub gear: bool,
     /// The recorder's state, the button of the quick settings; `None` while the row has no room
@@ -67,14 +79,25 @@ pub struct Head {
     pub state: Option<Response>,
 }
 
+/// The add-ons' part of the library head: their pages, the page shown, and what draws their words.
+pub struct AddonHead<'a> {
+    pub host: &'a Host,
+    pub pages: &'a [Tab],
+    pub current: Page,
+    pub pictures: &'a mut dyn ui_view::Pictures,
+}
+
 /// The library's page head at the top of `ui` showing `state` and `library`'s controls; the
-/// state button stays lit while the quick settings are open (`is_quick_open`).
+/// state button stays lit while the quick settings are open (`is_quick_open`). On an add-on's page
+/// there is no `library`, and nothing of it in the head.
 pub fn library_head(
     ui: &mut Ui,
     (state, is_quick_open): (&StatusLine, bool),
-    library: &mut Library,
+    mut library: Option<&mut Library>,
+    addons: AddonHead<'_>,
 ) -> Head {
-    let rail = if library.has_rail() { RAIL_WIDTH } else { 0.0 };
+    let has_rail = library.as_ref().is_some_and(|library| library.has_rail());
+    let rail = if has_rail { RAIL_WIDTH } else { 0.0 };
     // The rail's room from the page's right edge; the caption buttons' room is the head's own.
     let rail_edge = ui.max_rect().right() - tokens::HEAD_PAD - rail;
     panel::page_head(ui, |ui| {
@@ -102,8 +125,16 @@ pub fn library_head(
                 .max_rect(middle)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        library.show_head(&mut controls);
+        controls.spacing_mut().item_spacing.x = tokens::HEAD_GAP;
+        let page = pages::navigation(&mut controls, addons.pages, addons.current, NAVIGATION_KEEP);
+        if let Some(library) = &mut library {
+            library.show_head(&mut controls);
+        }
         let used = controls.min_rect().right();
+        let status = Rect::from_min_max(
+            pos2((used + HEAD_DRAG_ROOM).min(free_right), row.top()),
+            pos2(free_right, row.bottom()),
+        );
         let room = (free_right - used - tokens::HEAD_GAP).max(0.0);
         let natural = state.width(&ends) + 2.0 * STATE_PAD;
         // A hole in the caption, the state leaves the drag room free (module doc).
@@ -123,8 +154,12 @@ pub fn library_head(
                 response
             }
         });
+        let mut status = ends.new_child(UiBuilder::new().max_rect(status.with_max_x(
+            button.as_ref().map_or(free_right, |button| button.rect.left() - tokens::HEAD_GAP),
+        )));
+        pages::status(&mut status, addons.host, addons.pictures);
         ui.advance_cursor_after_rect(row);
-        Head { gear: gear.clicked(), state: button }
+        Head { page, gear: gear.clicked(), state: button }
     })
 }
 

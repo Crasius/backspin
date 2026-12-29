@@ -14,11 +14,9 @@
 
 use bsp_i18n::Text;
 use bsp_model::game::GameSource;
-use bsp_model::kept::{self, Str};
-use serde::{Deserialize, Serialize};
 
 /// What one source of a game delivers (module doc).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceAbout {
     pub source: GameSource,
     /// What it delivers, in player words: "Your kills and deaths". At most six words (the
@@ -26,12 +24,11 @@ pub struct SourceAbout {
     pub delivers: Text,
     /// The ids of the kinds it fires; empty for a source that only gates (a log that states the
     /// match, its mode and its rounds).
-    #[serde(default, deserialize_with = "kept::texts")]
-    pub fires: &'static [Str],
+    pub fires: &'static [&'static str],
 }
 
 /// One part of the HUD that a game's screen rules read (module doc).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HudElement {
     /// What the player calls it: "Kill feed". At most three words.
     pub name: Text,
@@ -39,27 +36,22 @@ pub struct HudElement {
     pub place: Text,
     pub role: ElementRole,
     /// The sections of the HUD profiles that read it.
-    #[serde(deserialize_with = "kept::list")]
     pub parts: &'static [HudPart],
 }
 
 /// What a HUD element gives the screen rules.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ElementRole {
     /// It fires these kinds.
-    #[serde(deserialize_with = "kept::texts")]
-    Fires(&'static [Str]),
+    Fires(&'static [&'static str]),
     /// It only times the kind of this id, which another element fires.
-    #[serde(deserialize_with = "kept::text")]
-    Times(Str),
+    Times(&'static str),
     /// It shows while the player is out, and the rules rest meanwhile.
     Pauses,
 }
 
 /// A section of a HUD profile (`bsp_detect::profile`): the rule that reads an element.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HudPart {
     /// Words with a name (`banner`).
     Banner,

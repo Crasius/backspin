@@ -1,4 +1,4 @@
-//! The event kinds Overwatch declares: what its HUD profiles name (`game/hud/<code>/`, the
+//! The event kinds Overwatch declares: what its HUD profiles name (`hud/<code>/`, the
 //! elimination notice), each kind with its words, its mark, its shipped clip values and its
 //! weight (`bsp_model::event`, module `def`).
 //!

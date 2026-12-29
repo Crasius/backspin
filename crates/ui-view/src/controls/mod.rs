@@ -2,7 +2,13 @@
 //! click, a drag, a drop or has a menu.
 //!
 //! A control draws itself at the cursor of the `ui` it gets, so it stands in a view's layout and in
-//! a settings row alike. What the user makes of it shows at once ([`crate::state`]).
+//! a settings row alike. What the user makes of it shows at once ([`crate::controls::state`]).
+
+pub(crate) mod drag;
+pub(crate) mod field;
+pub(crate) mod menus;
+pub(crate) mod picker;
+pub(crate) mod state;
 
 use backspin_contract::view::{Choice, Kind, Node, On, Value, Weight};
 use bsp_i18n::t;
@@ -18,8 +24,8 @@ use ui_widgets::controls::{dropdown, menu, slider, toggles};
 use ui_widgets::elide;
 use ui_widgets::layout::row;
 
+use crate::look;
 use crate::painter::Drawer;
-use crate::{drag, field, look, menus, picker, state};
 
 /// Beside the words of a dropdown: 12 before them, 8 to the 12 wide chevron, 10 after it.
 const DROPDOWN_ROOM: f32 = 42.0;

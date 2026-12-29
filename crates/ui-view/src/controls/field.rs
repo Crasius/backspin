@@ -13,8 +13,8 @@ use ui_theme::{pointer, text};
 use ui_widgets::controls::field;
 use ui_widgets::controls::options::{self, Lead, Look, ROW, Step};
 
+use crate::controls::state::Draft;
 use crate::painter::Drawer;
-use crate::state::Draft;
 use crate::{controls, look};
 
 /// The most rows offered at once.

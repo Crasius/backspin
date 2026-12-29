@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
-use backspin_contract::clip::{ClipId, Time};
+use backspin_contract::clip::{ClipId, Span, Time};
 use backspin_contract::link::{About, Condition, FromHost, GAME_INTERFACE, ToHost, Who};
 use backspin_contract::message::{FromAddon, GameRun, Level, RunId, Ticket, ViewId, topic};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, Target};
@@ -477,6 +477,37 @@ fn a_video_nobody_clicked_for_waits_for_the_end_of_the_game() {
     recorder.send(ToHost::Running(Vec::new()));
 
     assert_eq!(begins.recv().unwrap(), ClipId(1), "it begins again after the game");
+}
+
+#[test]
+fn a_loop_that_one_click_began_waits_for_the_end_of_the_game() {
+    let place = Place::new("loop");
+    let copy = |ticket, clip| {
+        let op = MediaOp::Portable { clip: ClipId(clip), max_height: 720, max_bytes: Some(1) };
+        does(ticket, Op::Media(op))
+    };
+    let woke = FromAddon::Log { level: Level::Info, text: "woke".to_owned() };
+    let module = Module::new(setup())
+        .on("Show", "", vec![shown()])
+        .on("Act", "", vec![does(1, Op::Sleep(Span(0)))])
+        .on("Done", "", vec![copy(2, 1), woke])
+        .on("Run", "", vec![copy(3, 2)]);
+    place.package("own", &module.made(), Some(setup()));
+    let ((began, begins), (ends, is_over)) = (channel(), channel());
+    let media = Copies { began, ends: Arc::new(Mutex::new(is_over)) };
+    let _host = place.host(Limits::default(), Seams { media: Box::new(media), ..Seams::default() });
+    let (app, recorder) = (place.app(Who::Tool), place.app(Who::Recorder));
+    app.switch("own", true);
+    recorder.send(ToHost::Running(vec![run(1, 0)]));
+
+    click(&app, "own");
+    app.until(|notice| matches!(notice, FromHost::Log { .. }).then_some(()));
+    let (addon, contribution) = ("own".to_owned(), "page".to_owned());
+    app.send(ToHost::Run { addon, contribution, about: About::None });
+
+    // One video at a time: had the first begun, this one would come after it.
+    assert_eq!(begins.recv().unwrap(), ClipId(2), "it waits, and a click does not");
+    ends.send(()).unwrap();
 }
 
 #[test]

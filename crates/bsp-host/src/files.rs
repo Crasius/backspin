@@ -60,16 +60,17 @@ pub(crate) fn install(
         let found = packages::read(folder, false).ok_or_else(|| t!("install.none").to_owned())?;
         found.problem.clone().map_or(Ok(found), Err)
     };
-    // A developer builds right into its place.
+    // A developer builds right into its place; what is in it has the same bounds.
     let is_there =
         fs::canonicalize(&to).is_ok_and(|to| fs::canonicalize(from).is_ok_and(|own| own == to));
+    let mut room = Room { files: MOST_FILES, bytes: MOST_IN_ALL };
     if is_there {
+        walk(from, None, &mut room).map_err(failed)?;
         return judged(&to);
     }
     let on_its_way = OnItsWay::new(paths).map_err(failed)?;
     let new = on_its_way.0.join(&id);
-    let mut room = Room { files: MOST_FILES, bytes: MOST_IN_ALL };
-    copy(from, &new, &mut room).map_err(failed)?;
+    walk(from, Some(&new), &mut room).map_err(failed)?;
     let found = judged(&new)?;
     swap(&new, &to, &on_its_way.0.join("before")).map_err(failed)?;
     Ok(Found { folder: to, ..found })
@@ -123,18 +124,19 @@ struct Room {
     bytes: u64,
 }
 
-fn copy(from: &Path, to: &Path, room: &mut Room) -> io::Result<()> {
+/// Goes through all of a package while there is room for it, and copies it to `to`, if anywhere.
+fn walk(from: &Path, to: Option<&Path>, room: &mut Room) -> io::Result<()> {
     let full = || io::Error::from(io::ErrorKind::FileTooLarge);
-    fs::create_dir_all(to)?;
+    to.map_or(Ok(()), fs::create_dir_all)?;
     for item in fs::read_dir(from)? {
         let item = item?;
         room.files = room.files.checked_sub(1).ok_or_else(full)?;
-        let (kind, to) = (item.file_type()?, to.join(item.file_name()));
+        let (kind, to) = (item.file_type()?, to.map(|to| to.join(item.file_name())));
         if kind.is_dir() {
-            copy(&item.path(), &to, room)?;
+            walk(&item.path(), to.as_deref(), room)?;
         } else if kind.is_file() {
             room.bytes = room.bytes.checked_sub(item.metadata()?.len()).ok_or_else(full)?;
-            fs::copy(item.path(), to)?;
+            to.map_or(Ok(0), |to| fs::copy(item.path(), to))?;
         }
     }
     Ok(())
@@ -333,6 +335,15 @@ mod tests {
             }
         };
         refused(&many, "too large");
+
+        // The same where a developer builds: right in its place.
+        many();
+        for own in fs::read_dir(from.join("pictures")).unwrap() {
+            let own = own.unwrap();
+            fs::copy(own.path(), works.folder.join("pictures").join(own.file_name())).unwrap();
+        }
+        let said = put_in(&works.folder, &scratch.paths).unwrap_err();
+        assert!(said.contains("too large"), "{said}");
     }
 
     #[test]

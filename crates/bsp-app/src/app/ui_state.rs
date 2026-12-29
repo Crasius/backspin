@@ -352,9 +352,11 @@ mod tests {
                 writes: parts.writes,
             }
         };
-        let library = UiState::default().library(sources()).with_rail(false).with_grouping(ui_library::Choices(
-            [("cs2".to_owned(), "matches/wall-by-match-cs2".to_owned())].into(),
-        ));
+        let library = UiState::default().library(sources()).with_rail(false).with_grouping(
+            ui_library::Choices(
+                [("cs2".to_owned(), "matches/wall-by-match-cs2".to_owned())].into(),
+            ),
+        );
         let mut state = UiState::default();
         state.keep_library(&library);
         assert!(UiState::default().differs(&state));

@@ -290,6 +290,24 @@ fn open_asks_the_add_on_for_its_page_and_start_again_dials_a_stopped_one() {
     assert!(host.take_told().contains(&again), "a new start");
 }
 
+/// Regression: the page kept the last view of an add-on that ended, and nothing in it answered.
+#[test]
+fn a_page_whose_add_on_ends_says_so_and_starts_it_again() {
+    let host = both();
+    let mut stage = started("addons-page-ends", &host);
+    switch(&mut stage);
+    let page = its_page(&mut stage);
+    stage.open(page);
+    assert!(shows(&stage, "Your bucket"));
+    host.stop(ID, "unreachable");
+    stage.settle();
+    assert!(!shows(&stage, "Your bucket"));
+    host.take_told();
+    click(&mut stage, "Start again");
+    let again = ToHost::Reload { addon: ID.to_owned() };
+    assert!(host.take_told().contains(&again), "a new start");
+}
+
 /// The page of an add-on that has not answered yet says so and asks for no frame; its answer shows
 /// the view. That an answer wakes the window is the line's (`host::line::pipe`).
 #[test]

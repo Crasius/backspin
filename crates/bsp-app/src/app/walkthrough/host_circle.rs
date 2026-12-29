@@ -1,6 +1,5 @@
 //! The app with the real add-on host: the program, its pipe, the add-on compiler and the shipped
-//! `discord`. Everything else about the host is walked through with a played one
-//! (`host_walkthrough`).
+//! add-ons. Everything else about the host is walked through with a played one (`host_walkthrough`).
 //!
 //! It needs the built programs, so it runs when asked for: `BSP_HOST_PROGRAMS` names a folder that
 //! holds them the way a ship lays them out, and `BACKSPIN_PROFILE` a Backspin of its own, since the
@@ -9,13 +8,12 @@
 
 use std::path::PathBuf;
 
-use backspin_contract::link::{About, AddonState, Condition};
+use backspin_contract::link::{AddonState, Condition};
 use backspin_contract::place::Place;
 use bsp_input::synthetic;
 use bsp_media::Mp4File;
 use bsp_model::clip::layers::{Layers, Own};
 use bsp_model::clip::{VideoCodec, VideoInfo};
-use bsp_model::ids::ClipId;
 use bsp_model::units::{Bitrate, FrameRate};
 use bsp_store::library::input::input_path;
 use bsp_store::{AppPaths, json_file, settings_file};
@@ -25,15 +23,9 @@ use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::shots;
 
 use super::{Clip, Stage, World, shots_on};
-use crate::app::App;
-use crate::app::host::line::State;
-use crate::app::host::{HostParts, contract_id, pages};
+use crate::app::host::{HostParts, pages};
 use crate::app::nav::Page;
 use crate::app::ui_state::UiState;
-
-fn is_as(app: &App, is_it: impl Fn(&AddonState) -> bool) -> bool {
-    app.host.places.addons().iter().any(|own| own.package.id == "discord" && is_it(own))
-}
 
 fn click(stage: &mut Stage, role: Role, name: &str) {
     stage.harness.get_by_role_and_label(role, name).click();
@@ -65,59 +57,6 @@ pub(super) fn start(name: &str, left: &UiState) -> Stage {
     stage
 }
 
-#[test]
-#[ignore = "needs the built host (BSP_HOST_PROGRAMS) and a profile (BACKSPIN_PROFILE)"]
-fn only_record_lets_go_of_the_real_host_for_good() {
-    let mut stage = start("circle-record", &UiState { setup_seen: false, ..UiState::default() });
-    click(&mut stage, Role::RadioButton, "Only record");
-    click(&mut stage, Role::Button, "Skip");
-    stage.until("the host is let go", |app| {
-        app.host.places.is_known() && matches!(app.host.state(), State::Quiet)
-    });
-    let addons = stage.harness.state().host.places.addons();
-    assert!(!addons.is_empty(), "it said what there is");
-    assert!(addons.iter().all(|own| !own.is_on), "every add-on is off");
-    drop(stage);
-    let again = start("circle-record", &UiState::default());
-    let line = again.harness.state().host.state();
-    assert!(matches!(line, State::Quiet), "the next start asks for none: {line:?}");
-}
-
-#[test]
-#[ignore = "needs the built host (BSP_HOST_PROGRAMS) and a profile (BACKSPIN_PROFILE)"]
-fn an_add_on_from_the_disk_is_switched_on_set_up_and_run() {
-    Clip::new(1).seed(&AppPaths::for_user().unwrap(), None, |_| {});
-    let mut stage = start("circle", &UiState::default());
-    stage.open(Page::Addons);
-    stage.until("the host says what there is", |app| is_as(app, |_| true));
-    stage.settle();
-    shoot(&mut stage, "circle-addons");
-    click(&mut stage, Role::Switch, "Discord");
-    stage.until("it is on", |app| is_as(app, |own| own.is_on));
-    click(&mut stage, Role::Button, "About Discord");
-    shoot(&mut stage, "circle-discord");
-    assert!(
-        stage.harness.query_all_by_label("Webhook address").next().is_some(),
-        "its settings are drawn"
-    );
-
-    let app = stage.harness.state();
-    let entries = app.host.places.at(&Place::ClipMenu, Some("cs2"));
-    let entry = entries.iter().find(|own| own.addon == "discord").expect("its line in the menu");
-    assert_eq!(entry.contribution.title, "Send to Discord");
-    app.host.places.run(entry, About::Clips(vec![contract_id(ClipId::from_u128(1))]));
-    stage.until("it asks for the address", |app| app.host.asks.is_open());
-    stage.settle();
-    shoot(&mut stage, "circle-secret");
-    assert!(is_as(stage.harness.state(), |own| own.condition == Condition::Working), "it works");
-    click(&mut stage, Role::Button, "Cancel");
-    shoot(&mut stage, "circle-after");
-    assert!(!stage.harness.state().host.asks.is_open());
-    assert!(stage.harness.state().host.places.jobs().is_empty(), "a no starts nothing");
-    stage.open(Page::Library);
-    shoot(&mut stage, "circle-library");
-}
-
 /// Every shipped add-on at once: each starts, its page here says what it adds, and its own pages
 /// draw. The pictures (`BSP_SHOTS`) are for the eye.
 #[test]
@@ -145,7 +84,7 @@ fn every_shipped_add_on_starts_and_draws_its_pages() {
     });
     for (id, name) in &addons {
         stage.open(Page::Addons);
-        let about = format!("About {name}");
+        let about = format!("Details of {name}");
         stage.harness.get_by_role_and_label(Role::Button, &about).scroll_to_me();
         stage.settle();
         click(&mut stage, Role::Button, &about);

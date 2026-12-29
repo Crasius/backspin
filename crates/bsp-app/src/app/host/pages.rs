@@ -316,8 +316,10 @@ pub fn settings_page(
     let addon = addons.iter().find(|own| own.package.id == added.addon);
     let shows = app.host.places.show(&added, About::None).is_some();
     let asked = match addon.map(|own| &own.condition) {
-        Some(Condition::Paused(why)) => stopped(ui, below, (&added.addon, why)),
-        Some(Condition::Stopped(why)) if !shows => stopped(ui, below, (&added.addon, why)),
+        // Nothing answers what the user would do in the view it showed last.
+        Some(Condition::Paused(why) | Condition::Stopped(why)) => {
+            stopped(ui, below, (&added.addon, why))
+        }
         _ if !shows => {
             say(ui, below, t!("addons.page_starting"));
             None
@@ -332,7 +334,7 @@ pub fn settings_page(
 
 /// Why the add-on shows nothing, with the way to start it again under it.
 fn stopped(ui: &mut Ui, rect: Rect, (addon, why): (&str, &str)) -> Option<Asked> {
-    say(ui, rect, &t!("addons.stopped_why", why));
+    say(ui, rect, &t!("link.stopped", reason = why));
     let size = vec2(160.0, tokens::ROW_CONTROL);
     let below = Rect::from_center_size(rect.center() + vec2(0.0, 40.0), size);
     let again = ui_widgets::within(ui, below, |ui| Button::secondary(t!("start_again")).show(ui));

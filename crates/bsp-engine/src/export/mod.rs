@@ -59,10 +59,13 @@ mod blend;
 pub mod codec_check;
 pub mod compose;
 mod control;
+#[cfg(feature = "drawn-video")]
+pub mod drawn;
 mod encode;
 mod fit;
 mod frames;
 mod job;
+mod layers;
 mod mix;
 mod paint;
 mod pick;
@@ -83,6 +86,7 @@ use blend::Nv12;
 use encode::Stage;
 use fit::Target;
 use frames::{Overlay, Pass, Scaled};
+use layers::Layers;
 use paint::Painter;
 use scale::Scaler;
 use source::{Clip, Input};
@@ -113,6 +117,7 @@ pub fn run(
     let clip = Clip::open(&job.source, job.range)?;
     let target = Target::resolve(&job.video, &job.sound, &clip)?;
     let mut overlay = overlay(job, &clip)?;
+    let mut layers = job.layers.as_deref().map(Layers::open).transpose()?;
     let mut scaled = scaled(&clip, &target);
     if let Some(folder) = job.destination.parent() {
         std::fs::create_dir_all(folder).map_err(ExportError::Destination)?;
@@ -147,6 +152,7 @@ pub fn run(
             clip: &clip,
             pick: &target.pick,
             overlay: overlay.as_mut(),
+            layers: layers.as_mut(),
             scaled: scaled.as_mut(),
             clock,
             control,
@@ -176,7 +182,8 @@ pub fn run(
         passes,
         plan: target.plan,
         pass_bytes,
-        rasters: overlay.as_ref().map_or(0, |overlay| overlay.painter.rasters()),
+        rasters: overlay.as_ref().map_or(0, |overlay| overlay.painter.rasters())
+            + layers.as_ref().map_or(0, Layers::rasters),
         timings,
     })
 }
@@ -194,7 +201,7 @@ fn overlay(job: &Job, clip: &Clip) -> Result<Option<Overlay>, ExportError> {
     });
     match opened {
         Err(ExportError::NoInput | ExportError::NothingToDraw)
-            if matches!(job.video, Video::Preset { .. }) =>
+            if matches!(job.video, Video::Preset { .. }) || job.layers.is_some() =>
         {
             Ok(None)
         }

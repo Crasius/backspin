@@ -33,6 +33,7 @@ use bsp_model::clip::Facet;
 use bsp_model::event::{Event, RoundState};
 use bsp_model::time::Timestamp;
 
+use crate::clips::known::Ext;
 use crate::recording::feed::FeedProducer;
 use crate::recording::writer::{RecordingOutcome, WriterParts};
 

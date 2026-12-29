@@ -2,7 +2,7 @@
 
 use backspin::prelude::*;
 
-use crate::known::{Kill, Part};
+use crate::known::{InMatch, Kill, Part};
 use crate::{MatchGame, Matches, Thing};
 
 /// How far a moment and its kill may lie apart: a game tells them once a second, and both come
@@ -85,7 +85,7 @@ pub fn title(clip: &Clip, kills: &[Kill]) -> Option<String> {
 impl<G: MatchGame> Matches<G> {
     /// Names for the kills on the player's timeline, and who fell while the pointer rests on one.
     pub(crate) fn marks(&self, clip: &Clip) -> Vec<Mark> {
-        let Some((_, kills)) = self.of_clip(clip) else { return Vec::new() };
+        let Some(InMatch { kills, .. }) = self.of_clip(clip) else { return Vec::new() };
         let marks = told(clip, &kills).into_iter().filter_map(|(moment, at)| {
             let kill = kills.get(at)?;
             let killer = kill.killer.as_ref().map(|killer| killer.name.as_str());

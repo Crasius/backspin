@@ -19,7 +19,9 @@ use std::rc::Rc;
 use backspin::prelude::*;
 
 use crate::MatchGame;
-use crate::known::{Detail, InMatch, Kill, Match, MatchEnded, MatchStarted, Outcome, Part, Thing};
+use crate::known::{
+    Detail, InMatch, Kda, Kill, Match, MatchEnded, MatchStarted, Outcome, Part, Standing, Thing,
+};
 use crate::page::Looking;
 
 /// How long after its end a clip of a match may still be cut (our own number).
@@ -135,7 +137,8 @@ impl<G: MatchGame> Matches<G> {
         seen.outcome = Outcome::Running;
         let shows = self.live.read(|live| live.of.as_ref().map(shown)) != Some(shown(&seen));
         if shows || has_new_kills {
-            recorder::now(&InMatch { of: seen.clone(), kills: Vec::new() });
+            let cut = Some(Standing::of(&seen));
+            recorder::now(&InMatch { of: seen.clone(), cut, kills: Vec::new() });
             self.live.set(Live { of: Some(seen.clone()), detail: detail.clone() });
         }
         if is_new {
@@ -276,9 +279,9 @@ impl<G: MatchGame> Matches<G> {
         })
     }
 
-    /// The match a clip is of, as it is known now.
-    pub fn of_clip(&self, clip: &Clip) -> Option<(Match, Vec<Kill>)> {
-        let InMatch { of, kills } = clip.fact()?;
+    /// What a clip knows of its match, with the match as it is known now.
+    pub fn of_clip(&self, clip: &Clip) -> Option<InMatch> {
+        let InMatch { of, cut, kills } = clip.fact()?;
         let live = self.live.read(|live| live.of.clone().filter(|live| live.id == of.id));
         let known = match live {
             Some(live) => Some(self.as_shown(live)),
@@ -288,7 +291,7 @@ impl<G: MatchGame> Matches<G> {
         if of.outcome == Outcome::Running && self.playing().is_none() {
             of.outcome = Outcome::Unknown;
         }
-        Some((of, kills))
+        Some(InMatch { of, cut, kills })
     }
 
     /// A match its game no longer runs is not shown as running.
@@ -443,22 +446,44 @@ fn is_of(clip: &Clip, of: &Match) -> bool {
     (to - from).millis() * 2 > clip.length.millis()
 }
 
-fn settle_clip(clip: &Clip, of: &Match, kills: &[Kill], is_over: bool) {
+fn settle_clip(clip: &Clip, of: &Match, all: &[Kill], is_over: bool) {
     if !is_of(clip, of) {
         return;
     }
     let had = clip.fact::<InMatch>();
     let kills = match &had {
         Some(had) if clip.origin == Origin::Export => had.kills.clone(),
-        _ => around(clip, kills),
+        _ => around(clip, all),
     };
     let is_same = had.as_ref().is_some_and(|had| {
         // While it runs, its numbers are read from the match and not from its clips.
         had.kills == kills && (!is_over || had.of == *of)
     });
     if !is_same {
-        clip.set_fact(&InMatch { of: of.clone(), kills });
+        // How it stood at the cut is written once.
+        let cut = match had {
+            Some(had) => had.cut,
+            None => standing(clip, of, all, is_over),
+        };
+        clip.set_fact(&InMatch { of: of.clone(), cut, kills });
     }
+}
+
+/// How the match stood when `clip` was cut, for one nobody told at that time: its last numbers
+/// after its end, else what its kills count up to.
+fn standing(clip: &Clip, of: &Match, kills: &[Kill], is_over: bool) -> Option<Standing> {
+    if is_over && clip.ends() >= of.ended {
+        return Some(Standing::of(of));
+    }
+    if kills.is_empty() {
+        return None;
+    }
+    let count = |part: Part| {
+        let own = kills.iter().filter(|kill| kill.part == part && kill.at <= clip.ends());
+        u32::try_from(own.count()).unwrap_or(u32::MAX)
+    };
+    let kda = Kda::new(count(Part::Kill), count(Part::Death), count(Part::Assist));
+    Some(Standing { kda, rounds: None, length: (clip.ends() - of.started).min(of.length) })
 }
 
 /// The kills `clip` shows, with those that led up to its first: the third of a run tells all

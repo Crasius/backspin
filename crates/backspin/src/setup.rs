@@ -19,7 +19,7 @@ use std::rc::Rc;
 use backspin_contract::clip::{Clip, ClipId, Moment, Span};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::message::topic;
-use backspin_contract::package::{Permission, Wish};
+use backspin_contract::package::{Permission, Theme, Wish};
 use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject};
 use backspin_contract::view::{Icon, Picture, Tone};
 use backspin_contract::{Blob, decode, package};
@@ -449,6 +449,15 @@ impl<T: 'static> Setup<T> {
             action.start(this, event)
         });
         self.heard.push((E::TOPIC, heard));
+    }
+
+    /// Colours of its own for its pages; the user can pick them for the whole app too.
+    ///
+    /// ```ignore
+    /// app.theme(Theme::dark([("frame", "#0a1420"), ("text_primary", "#f0e6d2"), ("accent", "#c8aa6e")]));
+    /// ```
+    pub fn theme(&mut self, theme: Theme) {
+        self.says.theme = Some(theme);
     }
 
     /// Goes on working while no window is open and none of its games runs. An add-on that does

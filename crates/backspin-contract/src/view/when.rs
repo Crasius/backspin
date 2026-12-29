@@ -68,6 +68,16 @@ impl Cond {
         }
     }
 
+    /// Whether it asks for `state` somewhere.
+    pub fn asks(&self, state: State) -> bool {
+        match self {
+            Self::Is(own) => *own == state,
+            Self::Live { .. } | Self::Wide { .. } | Self::High { .. } => false,
+            Self::Within(_, own) | Self::Not(own) => own.asks(state),
+            Self::All(all) | Self::Any(all) => all.iter().any(|own| own.asks(state)),
+        }
+    }
+
     /// How deep it is.
     pub fn depth(&self) -> usize {
         match self {

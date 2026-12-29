@@ -11,6 +11,7 @@ use backspin_contract::{Blob, encode};
 use super::seen::{Eyes, words};
 use super::{Place, SHOTS, Shot, TestApp};
 use crate::Addon;
+use crate::action::Carried;
 
 /// What an empty place shows.
 pub(super) static NOTHING: LazyLock<Node> = LazyLock::new(Node::default);
@@ -142,19 +143,23 @@ impl<T: Addon> Shown<'_, T> {
         self.does(name, On::Drop, Value::Drop(dropped))
     }
 
-    /// Drags what is called `item` onto, before or after what is called `name`. When that refuses
+    /// Drags what is called `item`, and what is picked with it, onto, before or after what is
+    /// called `name`. When that refuses
     /// it, why comes back; the handler hears of the drop all the same.
     ///
     /// # Panics
     /// When the one cannot be dragged or the other takes nothing there.
     pub fn drag(&mut self, item: &str, spot: Spot, name: &str) -> Result<(), String> {
-        let item = self.node(item).look.drags.clone();
-        let item = item.unwrap_or_else(|| panic!("it cannot be dragged"));
+        let carried = self.node(item).look.carries();
+        let (item, others) = carried.unwrap_or_else(|| panic!("it cannot be dragged"));
+        let (item, others) = (item.to_owned(), others.into_iter().map(str::to_owned).collect());
+        let all = Carried { item, others, spot };
         let takes = self.node(name).look.takes.clone().unwrap_or_default();
         let says = if spot == Spot::On { &takes.items } else { &takes.beside };
         assert!(!says.is_empty(), "`{name}` takes nothing there");
-        let refused = takes.refusal(&item, spot).map(str::to_owned);
-        let dropped = view::Drop { item: Some(item), spot, ..view::Drop::default() };
+        let refused = all.all().find_map(|own| takes.refusal(own, spot)).map(str::to_owned);
+        let Carried { item, others, .. } = all;
+        let dropped = view::Drop { item: Some(item), others, spot, ..view::Drop::default() };
         self.does(name, On::Drop, Value::Drop(dropped));
         refused.map_or(Ok(()), Err)
     }

@@ -9,6 +9,7 @@ use backspin_contract::view::{Kind, Look, Node, State};
 
 use super::{Here, Nature, Widget};
 use crate::geometry::{Rect, Size};
+use crate::hands::drops::Beside;
 use crate::id::Id;
 use crate::look::LEAST_WORDS;
 use crate::paint::outline::{self, Traced};
@@ -218,6 +219,8 @@ fn touch<'d, S: Stage<'d>>(
         || !look.hands.is_empty()
         || look.does.is_some()
         || !look.menu.is_empty()
+        || look.drags.is_some()
+        || look.takes.is_some()
         || !look.said().is_empty()
         || look.disabled_because.is_some();
     if !answers {
@@ -240,6 +243,8 @@ fn touch<'d, S: Stage<'d>>(
     };
     let reach = view.reach(on, at, reach);
     let touch = view.stage.touch(on, &reach);
+    view.offer(on, (look, &part.on), id, (reach.rect, Beside::default()));
+    view.told_of_drops(at, look, id);
     if let Some(keys) = touch.by_key {
         view.click_on(on, at, keys);
     }

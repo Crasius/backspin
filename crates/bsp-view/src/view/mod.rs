@@ -28,10 +28,12 @@ use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
 use std::rc::Rc;
 
-use backspin_contract::view::{Align, Kind, Letters, Node, On, Room, Value};
+use backspin_contract::view::{Align, Axis, Kind, Letters, Node, On, Room, Value};
 
 use crate::alive::Alive;
 use crate::geometry::{Inset, Rect};
+use crate::hands::ahead::{Drag, makes_room};
+use crate::hands::drops::{Among, Beside, Ordered};
 use crate::hands::under::Under;
 use crate::id::{Id, Mix};
 use crate::kind::{Gives, Stands, Widget, column, nature, table, widget};
@@ -66,6 +68,10 @@ pub struct View<'d, S> {
     pub(crate) lined: HashSet<usize, BuildHasherDefault<Mix>>,
     pub(crate) alive: Alive<'d>,
     pub(crate) under: Under,
+    /// What can be dragged or takes something.
+    pub(crate) order: Vec<Ordered<'d>>,
+    /// Something is carried, or was a moment ago.
+    pub(crate) drag: Option<Box<Drag<'d>>>,
     /// What is done to all around the node being drawn, from the outermost, as the pointer finds it.
     pub(crate) groups: Vec<Group>,
     pub(crate) given: Given,
@@ -80,6 +86,9 @@ pub(crate) struct Given {
     pub width: f32,
     pub set: Letters,
     pub ink: Option<Rgba>,
+    /// Where the node being drawn stands, and where its parts do.
+    pub stands: Among,
+    pub holds: Among,
 }
 
 /// A length an add-on names.
@@ -194,6 +203,19 @@ pub fn is_control(node: &Node) -> bool {
     matches!(nature(node).stands, Stands::Control)
 }
 
+/// How the parts of a node stand that asks for this room.
+fn parts_beside(node: &Node, own: &Own) -> Beside {
+    let said = own.room.as_deref();
+    let is_across = match node.kind {
+        Kind::Wrap | Kind::Grid { .. } => true,
+        Kind::Row => said.and_then(|own| own.runs) != Some(Axis::Down),
+        Kind::Scroll => said.and_then(|own| own.scrolls).unwrap_or_default().way == Axis::Across,
+        _ => said.and_then(|own| own.runs) == Some(Axis::Across) && !column::is_settings_card(node),
+    };
+    let [across, down] = own.gap;
+    Beside { is_across, gap: if is_across { across } else { down }, is_open: makes_room(node) }
+}
+
 /// Whether a click on a node does something.
 pub fn takes_click(node: &Node) -> bool {
     node.action(On::Click).is_some() || node.look.shows.is_some()
@@ -226,6 +248,8 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             lined: HashSet::default(),
             alive: Alive::default(),
             under: Under::default(),
+            order: Vec::new(),
+            drag: None,
             groups: Vec::new(),
             given: Given::default(),
             due: None,
@@ -347,9 +371,12 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     }
 
     /// The children of `node` that take room, each with its id. One that is on its way out is still
-    /// among them.
+    /// among them, and what is carried stands where it goes.
     pub(crate) fn children(&mut self, node: &'d Node, id: Id) -> Vec<(&'d Node, Id)> {
         let mut all: Vec<_> = children(node, id).collect();
+        if let Some(drag) = &self.drag {
+            drag.order(id, &mut all);
+        }
         if self.alive.is_on {
             all.retain(|(child, _)| self.own(child).presence > 0.0);
         }

@@ -6,14 +6,16 @@
 //! opens over a view is left out.
 
 use std::any::Any;
+use std::sync::Arc;
 
 use backspin_contract::drawing;
 use backspin_contract::view::{
     Align, Axis, Cursor, Icon, Keys, Kind, Node, Picture, Shows, TextStyle, Tone, Value, WordLine,
 };
 use bsp_view::{
-    Color, Event, Floating, Group, Id, Letters, Measured, Paint, Piece, Pos, Reach, Rect as Room,
-    Rgba, Role, Round, Scrolled, Size, Slide, Stage, Surface, Touch, View, World, look,
+    Carried, Color, Event, Floating, Group, Id, Letters, Measured, Paint, Piece, Pos, Reach,
+    Rect as Room, Rgba, Role, Round, Scrolled, Size, Slide, Stage, Surface, Touch, View, World,
+    look,
 };
 
 use crate::canvas::{Canvas, Corners, Ink, Rect, dark, faded, tone};
@@ -490,6 +492,10 @@ impl<'d> Stage<'d> for Drawer<'_> {
 
     fn touch(&mut self, (): &mut (), _: &Reach<'d>) -> Touch {
         Touch::default()
+    }
+
+    fn carried(&self, (): &()) -> Option<Arc<Carried>> {
+        None
     }
 
     fn events(&mut self, (): &()) -> Vec<Event> {

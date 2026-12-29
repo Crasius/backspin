@@ -1,0 +1,229 @@
+//! The examples of `design.md`.
+
+use backspin::prelude::*;
+
+type Id = u32;
+
+#[data]
+struct Match {
+    id: Id,
+    champion: String,
+    is_won: bool,
+    day: String,
+}
+
+#[derive(Default)]
+struct Matches {
+    matches: State<Vec<Match>>,
+    gain: State<f64>,
+    stars: State<f64>,
+    mode: State<usize>,
+    is_open: State<bool>,
+    picked: State<Vec<Id>>,
+}
+
+impl Addon for Matches {
+    fn setup(app: &mut Setup<Self>) {
+        app.page("matches", "Matches", Self::page);
+    }
+}
+
+impl Matches {
+    fn page(&self) -> View {
+        column(each(self.matches.get(), |own| own.id, |own| self.card(&own)))
+    }
+
+    fn card(&self, own: &Match) -> View {
+        row((
+            picture(letters(&own.champion)).size(40.0),
+            label(&own.champion).grow(),
+            button("Play").hidden().when(within("match", Hover | FocusWithin), Painted::shown),
+        ))
+        .group("match")
+        .pad(Space::Medium)
+        .corners(Corners::Card)
+        .fill(Color::Surface)
+        .edge(1.0, Color::Line)
+        .when(own.is_won, |look| look.edge(1.0, Tone::Good))
+        .when(Hover, |look| look.fill(Color::HOVER))
+        .when(Pressed, |look| look.scale(0.99))
+        .when(narrow(420.0), |look| look.pad(Space::Small))
+        .eases(120)
+        .on_click(Self::open.with(own.id))
+    }
+
+    fn dashboard(&self) -> View {
+        grid(1, self.cards()).cells_from(280.0).gap(Space::Medium)
+    }
+
+    fn cards(&self) -> Vec<View> {
+        vec![stat(14, "Kills"), stat(6, "Deaths")]
+    }
+
+    fn beside(&self) -> View {
+        column((self.list(), self.details()))
+            .when(wide(760.0), |own| own.across().gap(Space::Large))
+    }
+
+    fn list(&self) -> View {
+        text("list").width(share(0.4))
+    }
+
+    fn details(&self) -> View {
+        text("details").grow()
+    }
+
+    fn cover(&self) -> View {
+        stack((
+            picture(asset("pictures/map.png")).width(share(1.0)),
+            chip("Ace").at(1.0, 0.0).shift(-8.0, 8.0),
+            title("Mirage").at(0.0, 1.0).shift(12.0, -12.0),
+        ))
+        .ratio(16.0 / 9.0)
+        .corners(Corners::Card)
+        .cuts()
+    }
+
+    fn more(&self) -> View {
+        let more = flag("more");
+        column((
+            button("Details").on_click(more.flip()),
+            self.details().when(more.is_off(), Roomed::gone).eases(160),
+        ))
+    }
+
+    fn pulse(&self) -> View {
+        let beat = clock("beat", millis(1200)).repeats();
+        icon(Icon::RECORD).opacity(beat.over(1.0, 0.3))
+    }
+
+    fn clicks(&self, own: &Match) -> View {
+        self.card(own)
+            .on(Click, Self::open.with(own.id))
+            .on(Click.ctrl(), Self::add.with(own.id))
+            .on(Click.middle(), Self::queue.with(own.id))
+            .on(DoubleClick, Self::rename.with(own.id))
+            .on(Key::DELETE, Self::remove.with(own.id))
+    }
+
+    fn strip(&self) -> View {
+        drawing(Drawing::new(600.0, 40.0)).on(Drag, Self::scrub).on(Wheel.ctrl(), Self::zoom)
+    }
+
+    fn scrub(&self, hand: HandAt) {
+        if hand.phase == Phase::End {
+            info(format!("from {} to {}", hand.from[0], hand.at[0]));
+        }
+    }
+
+    fn filter(&self) -> View {
+        let open = flag("filter").of(&self.is_open);
+        button("Filter").opens(&open, self.list()).on_click(open.flip())
+    }
+
+    fn stars(&self) -> View<f64> {
+        range("How good was it?", &self.stars, 0.0..=5.0).step(1.0).by(Turn::Cells(5)).face(|at| {
+            let star = |own: u8| {
+                let is_on = at.at_least(own);
+                icon(Icon::STAR).ink(Color::Faint).when(is_on, |own| own.ink(Tone::Warning))
+            };
+            row((1..=5).map(star).collect::<Vec<_>>())
+        })
+    }
+
+    fn modes(&self) -> View {
+        let one = |(at, name): (usize, &'static str)| {
+            let tile = label(name)
+                .pad(Space::Medium)
+                .corners(Corners::Card)
+                .edge(1.0, Color::Line)
+                .when(Checked, |own| own.edge(2.0, Tone::Accent));
+            pickable(name, self.mode.get() == at, tile).on_click(Self::pick.with(at))
+        };
+        walk(
+            Walk::Across,
+            row(["Fast", "Good"].into_iter().enumerate().map(one).collect::<Vec<_>>()),
+        )
+    }
+
+    fn map(&self) -> View {
+        drawing(Drawing::new(200.0, 200.0)).area("a", |own| {
+            own.polygon([[20.0, 20.0], [90.0, 24.0], [80.0, 90.0]])
+                .fill(Color::Tone(Tone::Accent).faded(0.2))
+                .when(Hover, |own| own.fill(Color::Tone(Tone::Accent).faded(0.4)))
+                .named("Site A, 14 kills")
+                .on_click(Self::site.with("a"))
+        })
+    }
+
+    fn crosshair(&self, days: Vec<String>, kills: Vec<f32>) -> View {
+        let over = pointer("kills").steps(days.len());
+        stack((
+            kit::spark(kills),
+            divider().at(over.x().over(0.0, 1.0), 0.0),
+            text(over.names(days)).at(0.0, 0.0),
+        ))
+        .group("kills")
+        .named("Kills a day")
+    }
+
+    fn week(&self) -> View {
+        let day = |name: &'static str| {
+            let all = self.matches.get().into_iter().filter(|own| own.day == name);
+            column((title(name), each(all, |own| own.id, |own| self.movable(&own))))
+                .takes_items(format!("Move to {name}"), Self::moved_to.with(name))
+                .when(DropOver, |own| own.fill(Color::HOVER))
+        };
+        row((day("Saturday"), day("Sunday")))
+    }
+
+    fn movable(&self, own: &Match) -> View {
+        card(label(&own.champion))
+            .drags(own.id)
+            .drags_with(self.picked.get())
+            .drags_as(chip(&own.champion))
+            .takes_order("Move here", Self::moved_beside.with(own.id))
+    }
+
+    fn moved_to(&self, _: &'static str, _: Carried) {}
+    fn moved_beside(&self, _: Id, _: Carried) {}
+    fn open(&self, _: Id) {}
+    fn add(&self, _: Id) {}
+    fn queue(&self, _: Id) {}
+    fn rename(&self, _: Id) {}
+    fn remove(&self, _: Id) {}
+    fn pick(&self, at: usize) {
+        self.mode.set(at);
+    }
+    fn site(&self, _: &'static str) {}
+    fn zoom(&self, _: HandAt) {}
+}
+
+fn tile(own: Style) -> Style {
+    own.pad(Space::Medium).corners(Corners::Card).fill(Color::Surface)
+}
+
+fn player(name: &str, kills: u32) -> View {
+    row((picture(letters(name)).round().size(28.0), label(name).grow(), text(kills).number()))
+        .styled(tile)
+        .when(Hover, |own| own.fill(Color::HOVER))
+}
+
+fn counter(name: &str) -> View {
+    let count = local(name, 0);
+    let more = count.clone();
+    button(format!("{name}: {}", count.get())).on_click(move || more.update(|own| *own += 1))
+}
+
+#[test]
+fn play_appears_under_the_pointer() {
+    let mut app = backspin::test::TestApp::<Matches>::new();
+    let mut page = app.page("matches");
+    let ahri = Match { id: 1, champion: "Ahri".into(), is_won: true, day: "Saturday".into() };
+    page.outside(|app| app.addon(|own| own.matches.set(vec![ahri])));
+    assert!(!page.sees("Play"));
+    page.hovers("Ahri");
+    assert!(page.sees("Play"));
+    page.sized(380.0, 700.0).shot("narrow");
+    page.by_hand("Ahri", Click.ctrl());
+}

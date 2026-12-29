@@ -2,6 +2,7 @@
 
 use std::any::Any;
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use backspin_contract::drawing::Shape;
 use backspin_contract::view::{
@@ -13,6 +14,7 @@ use crate::alive::World;
 use crate::geometry::{Pos, Rect, Size};
 use crate::hands::Event;
 use crate::hands::above::Floating;
+use crate::hands::drops::Carried;
 use crate::id::Id;
 use crate::look;
 use crate::paint::surface::{Frame, Group, Rgba, Surface};
@@ -151,9 +153,15 @@ pub trait Stage<'d>: Sized {
 
     /// What the user does in this frame with the node of `reach`, which stands under everything
     /// drawn after it. The painter also gives what its look has for every painter alike: the
-    /// tooltip, the menu, dragging and dropping, its name for a screen reader ([`Reach::name`]) and
+    /// tooltip, the menu, the drag that begins there ([`Look::drags`]), its name for a screen reader
+    /// ([`Reach::name`]) and
     /// what it is there ([`Reach::is`]). One without hands answers with nothing.
     fn touch(&mut self, on: &mut Self::Floor, reach: &Reach<'d>) -> Touch;
+
+    /// What the hand carries over the app, if this view has anything to do with it
+    /// ([`Carried::is_of`]). Who takes it and how the view looks meanwhile is the core's; once the
+    /// view is drawn the painter asks it what comes of a drop ([`View::lands`]).
+    fn carried(&self, on: &Self::Floor) -> Option<Arc<Carried>>;
 
     /// What the pointer did since the last frame, in its order. The core asks once a frame, and only
     /// for a view that has more to say about hands than a click.
@@ -557,7 +565,8 @@ impl<'d> Reach<'d> {
             is_clickable,
             is_selected,
             is_under: true,
-            is_stop: is_clickable,
+            // The arrows move what can be dragged.
+            is_stop: is_clickable || look.drags.is_some(),
             takes_wheel: false,
             takes_arrows: false,
             is: Is::Button,
@@ -568,7 +577,6 @@ impl<'d> Reach<'d> {
 
 /// What the user did with something in this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[expect(clippy::struct_excessive_bools, reason = "each says something of its own")]
 pub struct Touch {
     pub is_hovered: bool,
     /// Let go over it, or Enter or Space on it.
@@ -577,23 +585,6 @@ pub struct Touch {
     pub is_double_clicked: bool,
     /// Enter or Space on it, or a screen reader, and what is held with it.
     pub by_key: Option<Keys>,
-    /// It is what the hand carries ([`Look::drags`]).
-    pub is_carried: bool,
-    pub dropping: Dropping,
-}
-
-/// What is carried over the app, for a node that takes things ([`Look::takes`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Dropping {
-    /// Nothing, or nothing it takes.
-    #[default]
-    None,
-    /// Something it takes is on its way.
-    Can,
-    /// It would get it if the hand let go now.
-    Over,
-    /// The same, but it says why it does not take it.
-    Refused,
 }
 
 /// A room that scrolls.

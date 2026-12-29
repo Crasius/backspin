@@ -26,14 +26,14 @@ use ui_theme::theme::tokens::TypeRole;
 use ui_theme::theme::{self, Palette};
 use ui_widgets::layout::page;
 
-use crate::controls::drag::{self, Target};
+use crate::controls::drag;
 use crate::controls::menus;
 use crate::limits::{self, Refused};
 use crate::nodes::items::{self, Line};
 use crate::nodes::words;
 use crate::parts::{Parts, Pictures};
 use crate::places::{Added, Places};
-use crate::stage::{area, eid};
+use crate::stage::{area, eid, lifted, scrolling};
 
 /// What a view needs of the app to be drawn.
 ///
@@ -74,8 +74,6 @@ pub(crate) struct Hand<'d, 'a> {
     pub naming: Option<&'d str>,
     /// The lines of the trees in this view, for the keyboard.
     pub lines: Vec<Line<'d>>,
-    /// The innermost node under what is dragged that takes it.
-    pub target: Option<Target<'d>>,
     /// The room of the place the view stands in, as far as it is seen.
     pub place: bsp_view::Size,
     /// The ids egui has for the app's own controls ([`Self::knows`]).
@@ -153,6 +151,7 @@ impl Painter<'_> {
         d.finish(ui);
         items::keys(&mut d, ui);
         drag::land(&mut d, ui);
+        lifted::follows(&mut d, ui);
     }
 
     /// The keys of a view that work on the whole page while nobody types: those of its root's menu,
@@ -236,7 +235,9 @@ impl Painter<'_> {
             });
         } else {
             let salt = view_id(ui, added, about);
-            page::area("page of an add-on").id_salt(eid(salt)).show(ui, |ui| {
+            let area = page::area("page of an add-on").id_salt(eid(salt));
+            let id = scrolling::known(ui, eid(salt));
+            scrolling::show_carried(area, ui, (id, false), |ui| {
                 head(ui);
                 if let Some(node) = node {
                     self.node(ui, added, about, node);
@@ -282,7 +283,6 @@ impl<'d, 'a> Hand<'d, 'a> {
             level: 0,
             naming: None,
             lines: Vec::new(),
-            target: None,
             place: bsp_view::Size::default(),
             controls: HashMap::new(),
         };

@@ -62,6 +62,7 @@ impl Counted {
 #[serde(default)]
 pub struct Refuses {
     pub items: Vec<String>,
+    /// Without a word they are none of its business, and what is around it may take them.
     pub because: String,
     /// Only before and after it, or only on it; anywhere without it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -85,10 +86,12 @@ pub struct Takes {
     /// Empty when it takes nothing of that kind.
     #[serde(skip_serializing_if = "is_default")]
     pub items: String,
-    /// Said over its upper and lower edge, where an item is dropped before or after it instead
-    /// of on it: `Move here`. Empty when there is no order. With the keyboard, Alt and the arrows
-    /// do the same to a focused line: up and down past its neighbour, right into the line above,
-    /// left behind the line it is in.
+    /// Said over its edges, where an item is dropped before or after it instead of on it: `Move
+    /// here`. Empty when there is no order. They are the upper and the lower one, or the left and
+    /// the right one where its neighbours stand beside it. With the keyboard, Alt and the arrows do
+    /// the same: along the way past a neighbour, the other way into what stands beside the one it
+    /// is in. A [`super::Kind::Item`] goes up and down past its neighbour, right into the line
+    /// above, left behind the line it is in.
     #[serde(skip_serializing_if = "is_default")]
     pub beside: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -116,6 +119,9 @@ pub struct Drop {
     /// What a node of this add-on carries ([`Look::drags`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
+    /// What went with it ([`Look::drags_too`]), in their order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<String>,
     #[serde(skip_serializing_if = "is_default")]
     pub spot: Spot,
     /// The key of what the wall shows, when the user takes the clips out of it with this drop

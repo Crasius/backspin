@@ -243,8 +243,17 @@ pub struct Moved {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Carried {
     pub item: String,
+    /// What was picked and went with it (`.drags_with(..)`), in their order.
+    pub others: Vec<String>,
     /// On it, or before or after it when it says `.takes_beside(..)`.
     pub spot: Spot,
+}
+
+impl Carried {
+    /// All of it: what was under the pointer, then what went with it.
+    pub fn all(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.item.as_str()).chain(self.others.iter().map(String::as_str))
+    }
 }
 
 /// The handler of `action`, where nothing happens in the app at once: a field, a command.

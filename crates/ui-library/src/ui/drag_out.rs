@@ -21,7 +21,7 @@ use crate::logic::words;
 /// Starts the drag of the tiles of `clips`.
 pub(super) fn carry(ctx: &Context, clips: &[ClipId]) {
     let clips = clips.iter().map(|clip| backspin_contract::clip::ClipId(clip.as_u128()));
-    Carried::Clips(clips.collect()).carry(ctx);
+    ui_view::carry(ctx, Carried::Clips(clips.collect()));
 }
 
 /// The clips a drag of tiles carries now.
@@ -65,7 +65,7 @@ pub(super) fn badge(ui: &Ui) {
         .fixed_pos(pointer + egui::vec2(12.0, -28.0))
         .interactable(false)
         .show(ui.ctx(), |ui| {
-            style::popup_frame(&palette).show(ui, |ui| {
+            style::words_frame(&palette).show(ui, |ui| {
                 let words = words::clips(clips.len());
                 let ink = palette.text_strong;
                 let galley = text::line(ui, &words, TypeRole::Control.font(), ink, 200.0);

@@ -1,12 +1,13 @@
 # Add-ons
 
-An add-on is one struct with plain methods. `setup` says where it adds something, the methods do it, and Backspin draws it with its own widgets, so it looks and behaves like the rest of the app without a line about looks.
+An add-on is one struct with plain methods. `setup` says where it adds something, the methods do it, and Backspin draws it with its own widgets, so it looks and behaves like the rest of the app without a line about looks. When you want your own, [design.md](design.md) has the words for it.
 
 | Page | What it answers |
 |---|---|
 | This page | From nothing to an add-on in your Backspin, in five minutes |
 | [places.md](places.md) | Where an add-on can add something, with the line that does it |
 | [views.md](views.md) | How a view is built, and why it is always up to date |
+| [design.md](design.md) | Your own look: states such as hover, motion, layout, every kind of click, controls and drawings of your own |
 | [reference.md](reference.md) | What a `Clip`, a `Heading`, an error and the others hold, and the names of the icons |
 | [games.md](games.md) | What each game writes on its clips, and how you read it |
 | [cookbook.md](cookbook.md) | Settings, the internet, long work, videos, other add-ons, tests |

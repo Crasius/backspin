@@ -13,8 +13,8 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
 use backspin_contract::place::Place;
 use backspin_contract::view::{
-    BoardPart, Counted, Drop, Icon, Kind, MenuEntry, Node, On, Picture, Reaction, Refuses, Shows,
-    Sizing, Spot, Takes, TextStyle, Tone, Value, Weight,
+    Axis, BoardPart, Counted, Drop, Icon, Kind, MenuEntry, Node, On, Picture, Reaction, Refuses,
+    Room, Scrolls, Shows, Sizing, Spot, Takes, TextStyle, Tone, Value, Weight,
 };
 use bsp_model::settings::Theme;
 use egui::accesskit::{Role, Toggled};
@@ -497,13 +497,197 @@ fn clips_from_the_wall_are_dropped_on_a_line() {
     let best = harness.get_by_label("Best").rect().center();
     harness.drag_at(pos2(500.0, 380.0));
     harness.run();
-    Carried::Clips(vec![ClipId(4), ClipId(5)]).carry(&harness.ctx);
+    crate::carry(&harness.ctx, Carried::Clips(vec![ClipId(4), ClipId(5)]));
     harness.hover_at(best);
     harness.run();
     harness.drop_at(best);
     harness.run();
     let drop = Drop { clips: vec![ClipId(4), ClipId(5)], ..Drop::default() };
     assert_eq!(done(&harness), [(32, Value::Drop(drop))]);
+}
+
+/// A board of two columns beside each other: cards that are put in order in one and taken by both.
+fn cards(picked: &[&str]) -> Node {
+    let card = |name: &str, action: u32| {
+        let mut own = node(Kind::Card, vec![text(TextStyle::Label, name)]);
+        own.key = name.into();
+        own.look.drags = Some(name.to_lowercase());
+        own.look.drags_too = picked.iter().map(|own| (*own).to_owned()).collect();
+        own.look.takes = Some(Takes { beside: "Move here".into(), ..Takes::default() });
+        on(own, On::Drop, action)
+    };
+    let column = |name: &str, action: u32, all: Vec<Node>| {
+        let mut own = node(Kind::Column, all);
+        own.key = name.into();
+        own.look.width = Some(240.0);
+        own.look.takes = Some(Takes { items: format!("Move to {name}"), ..Takes::default() });
+        on(own, On::Drop, action)
+    };
+    let first = vec![card("Clutch", 1), card("Ace", 2), card("Flick", 3)];
+    let all = vec![column("Later", 10, first), column("Done", 20, vec![card("Wallbang", 4)])];
+    node(Kind::Row, all)
+}
+
+fn dropped(item: &str, others: &[&str], spot: Spot) -> Value {
+    let others = others.iter().map(|own| (*own).to_owned()).collect();
+    Value::Drop(Drop { item: Some(item.into()), others, spot, ..Drop::default() })
+}
+
+/// Where the card stands: a screen reader finds its button, and the words in it.
+fn card_at(harness: &Harness<'_, Bench>, name: &str) -> egui::Rect {
+    harness.get_by_role_and_label(Role::Button, name).rect()
+}
+
+fn carries(harness: &mut Harness<'_, Bench>, from: &str, to: egui::Pos2) {
+    harness.drag_at(card_at(harness, from).center());
+    harness.run();
+    harness.hover_at(card_at(harness, from).center() + vec2(12.0, 0.0));
+    harness.run();
+    harness.hover_at(to);
+    harness.run();
+}
+
+fn lets_go(harness: &mut Harness<'_, Bench>, at: egui::Pos2) -> Vec<(u32, Value)> {
+    harness.drop_at(at);
+    harness.run();
+    done(harness)
+}
+
+#[test]
+fn a_card_is_dropped_among_others_and_into_the_next_column() {
+    let mut harness = bench(cards(&[]));
+    let top = card_at(&harness, "Clutch").center_top() + vec2(0.0, 2.0);
+    carries(&mut harness, "Flick", top);
+    shots::save(&mut harness, "drag-card-dark").expect("the shot is written");
+    let hint = egui::AreaState::load(&harness.ctx, egui::Id::unique("ui-view drop hint"));
+    let high = hint.and_then(|own| own.size).expect("it says what a drop does").y;
+    let words = ui_theme::theme::tokens::TypeRole::Body.font().size;
+    assert!(high >= words + 12.0, "room above and below the words: {high} for {words}");
+    assert_eq!(lets_go(&mut harness, top), [(1, dropped("flick", &[], Spot::Before))]);
+
+    let foot = card_at(&harness, "Wallbang").center_bottom() - vec2(0.0, 2.0);
+    carries(&mut harness, "Ace", foot);
+    assert_eq!(lets_go(&mut harness, foot), [(4, dropped("ace", &[], Spot::After))]);
+}
+
+#[test]
+fn a_card_that_says_so_is_something_else_in_the_hand() {
+    let mut board = cards(&["clutch", "ace"]);
+    for own in board.children.iter_mut().flat_map(|own| &mut own.children) {
+        let short = Kind::Chip { text: format!("{} in the hand", own.key), icon: None };
+        own.look.drags_as = Some(Box::new(short.into()));
+    }
+    let mut harness = bench(board);
+    assert!(harness.query_by_label_contains("in the hand").is_none(), "nothing is carried");
+    let foot = card_at(&harness, "Wallbang").center_bottom() - vec2(0.0, 2.0);
+    carries(&mut harness, "Clutch", foot);
+    shots::save(&mut harness, "drag-chip-dark").expect("the shot is written");
+    let short = harness.get_by_label("Clutch in the hand").rect();
+    assert!(short.expand(1.0).contains(foot), "{short:?} is where the hand is: {foot:?}");
+    assert_eq!(lets_go(&mut harness, foot), [(4, dropped("clutch", &["ace"], Spot::After))]);
+    assert!(harness.query_by_label_contains("in the hand").is_none(), "it let go");
+}
+
+#[test]
+fn between_two_cards_nobody_else_gets_the_drop_and_put_back_it_stays() {
+    let mut harness = bench(cards(&[]));
+    let (clutch, ace) = (card_at(&harness, "Clutch"), card_at(&harness, "Ace"));
+    let gap = ace.top() - clutch.bottom();
+    assert!(gap > 2.0, "the cards of a column stand apart: {gap}");
+    let between = pos2(ace.center().x, clutch.bottom() + gap * 0.75);
+    carries(&mut harness, "Flick", between);
+    assert_eq!(lets_go(&mut harness, between), [(2, dropped("flick", &[], Spot::Before))]);
+
+    let home = ace.center() + vec2(0.0, 4.0);
+    carries(&mut harness, "Ace", home);
+    assert_eq!(lets_go(&mut harness, home), [], "the column does not get it either");
+}
+
+#[test]
+fn cards_in_a_row_go_left_and_right_of_each_other() {
+    let first = cards(&[]).children.into_iter().next().expect("a column");
+    let mut harness = bench(node(Kind::Row, first.children));
+    let right = card_at(&harness, "Ace").right_top() + vec2(-3.0, 2.0);
+    carries(&mut harness, "Clutch", right);
+    assert_eq!(lets_go(&mut harness, right), [(2, dropped("clutch", &[], Spot::After))]);
+}
+
+#[test]
+fn what_is_picked_goes_together_and_what_is_not_goes_alone() {
+    let mut harness = bench(cards(&["clutch", "flick"]));
+    let top = card_at(&harness, "Wallbang").center_top() + vec2(0.0, 2.0);
+    for (name, item, others) in [("Flick", "flick", &["clutch"][..]), ("Ace", "ace", &[])] {
+        carries(&mut harness, name, top);
+        let told = lets_go(&mut harness, top);
+        assert_eq!(told, [(4, dropped(item, others, Spot::Before))], "{name}");
+    }
+}
+
+#[test]
+fn alt_and_an_arrow_move_a_card_as_a_drop_does() {
+    let mut harness = bench(cards(&[]));
+    harness.get_by_role_and_label(Role::Button, "Ace").focus();
+    harness.run();
+    let ways = [
+        (Key::ArrowUp, 1, Spot::Before),
+        (Key::ArrowDown, 3, Spot::After),
+        (Key::ArrowRight, 20, Spot::On),
+    ];
+    for (key, action, spot) in ways {
+        harness.key_press_modifiers(Modifiers::ALT, key);
+        harness.run();
+        assert_eq!(done(&harness), [(action, dropped("ace", &[], spot))], "{key:?}");
+    }
+    harness.key_press_modifiers(Modifiers::ALT, Key::ArrowLeft);
+    harness.run();
+    assert_eq!(done(&harness), [], "there is no column before the first");
+}
+
+#[test]
+fn a_room_goes_on_while_a_card_is_carried_near_its_end() {
+    let card = |at: u32| {
+        let name = format!("Card {at}");
+        let mut own = node(Kind::Card, vec![text(TextStyle::Label, &name)]);
+        own.key.clone_from(&name);
+        own.look.drags = Some(name);
+        own
+    };
+    let mut harness = bench(node(Kind::Scroll, (0..40).map(card).collect()));
+    let from = card_at(&harness, "Card 1").center();
+    let before = card_at(&harness, "Card 3").top();
+    let foot = harness.ctx.content_rect().center_bottom() - vec2(0.0, 30.0);
+    carries(&mut harness, "Card 1", from + vec2(20.0, 0.0));
+    harness.hover_at(foot);
+    // It goes on for as long as there is more of it.
+    harness.run_steps(20);
+    let now = harness.query_by_role_and_label(Role::Button, "Card 3");
+    assert!(now.is_none_or(|own| own.rect().top() < before), "it stands where it stood");
+}
+
+#[test]
+fn a_room_that_snaps_comes_to_rest_where_a_part_begins() {
+    let slide = |at: u32| {
+        let mut own = node(Kind::Card, vec![text(TextStyle::Label, &format!("Slide {at}"))]);
+        own.look.width = Some(200.0);
+        own
+    };
+    let mut all = node(Kind::Scroll, (0..8).map(slide).collect());
+    let scrolls = Scrolls { way: Axis::Across, snaps: true, ..Scrolls::default() };
+    all.look.room = Some(Box::new(Room { scrolls: Some(scrolls), ..Room::default() }));
+    let mut harness = bench(all);
+    let left = |harness: &Harness<'_, Bench>, name: &str| harness.get_by_label(name).rect().left();
+    let (first, second) = (left(&harness, "Slide 0"), left(&harness, "Slide 1"));
+    harness.hover_at(harness.get_by_label("Slide 1").rect().center());
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(-130.0, 0.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    harness.run();
+    let now = left(&harness, "Slide 1");
+    assert!((now - first).abs() < 1.0, "{now}, not {first}; it came from {second}");
 }
 
 fn rows(first: u32, made: u32) -> Node {

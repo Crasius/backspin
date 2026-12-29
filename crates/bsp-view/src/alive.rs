@@ -186,6 +186,9 @@ pub(crate) struct Alive<'d> {
     pub is_moving: bool,
 }
 
+/// Beside the id of a node: what is in the hand in place of it.
+const IN_HAND: &str = "in the hand";
+
 /// Whether a look says something only this part of the core knows.
 fn is_said(look: &Look) -> bool {
     look.paint.is_some()
@@ -196,6 +199,7 @@ fn is_said(look: &Look) -> bool {
         || has_hands(look)
         || look.above.is_some()
         || look.comes_into_view
+        || look.drags_as.is_some()
         || look.is_busy
         || look.is_read_only
         || look.invalid_because.is_some()
@@ -254,6 +258,9 @@ impl<'d> Alive<'d> {
         if let Some(above) = &look.above {
             self.enter(&above.node, id.with("above"), around);
         }
+        if let Some(own) = &look.drags_as {
+            self.enter(own, id.with(IN_HAND), around);
+        }
     }
 
     fn parts(&mut self, shapes: &'d [Shape], id: Id, around: Option<usize>) {
@@ -290,6 +297,15 @@ impl<'d> Alive<'d> {
 
     pub fn find_part(&self, part: &Part) -> Option<usize> {
         self.by_node.get(&std::ptr::from_ref(part).addr()).copied()
+    }
+
+    /// What is in the hand in place of what a drag carries as `item`.
+    pub fn held_as(&self, item: &str) -> Option<(&'d Node, Id)> {
+        self.entries.iter().find_map(|own| {
+            let look = own.what.look();
+            let node = look.drags_as.as_deref().filter(|_| look.drags.as_deref() == Some(item))?;
+            Some((node, own.id.with(IN_HAND)))
+        })
     }
 
     pub fn entry(&self, at: usize) -> Option<Entry<'d>> {
@@ -551,6 +567,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             self.stage.keep::<Arc<Mutex<Kept>>>(on, own, None);
         }
         self.given.width = width;
+        self.look_ahead(on, node, id);
     }
 
     /// The room `node` asks for, `None` when it says nothing about it.

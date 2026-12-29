@@ -27,13 +27,29 @@ fn shoot(name: &str, (theme, look): (Theme, &str), (width, room): (f32, &str)) {
     shots::save(&mut harness, &format!("kit-{name}-{room}-{look}")).expect("the shot is written");
 }
 
+/// One look at a time, each a test of its own: they are drawn beside each other.
+fn draws(theme: (Theme, &str), room: (f32, &str)) {
+    for (name, _) in ALL {
+        shoot(name, theme, room);
+    }
+}
+
 #[test]
-fn every_component_is_drawn_wide_and_narrow_in_both_themes() {
-    std::thread::scope(|all| {
-        for theme in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
-            for room in [(620.0, "wide"), (330.0, "narrow")] {
-                all.spawn(move || ALL.iter().for_each(|(name, _)| shoot(name, theme, room)));
-            }
-        }
-    });
+fn every_component_is_drawn_wide_and_dark() {
+    draws((Theme::Dark, "dark"), (620.0, "wide"));
+}
+
+#[test]
+fn every_component_is_drawn_wide_and_light() {
+    draws((Theme::Light, "light"), (620.0, "wide"));
+}
+
+#[test]
+fn every_component_is_drawn_narrow_and_dark() {
+    draws((Theme::Dark, "dark"), (330.0, "narrow"));
+}
+
+#[test]
+fn every_component_is_drawn_narrow_and_light() {
+    draws((Theme::Light, "light"), (330.0, "narrow"));
 }

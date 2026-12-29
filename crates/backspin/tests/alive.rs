@@ -46,6 +46,12 @@ impl Board {
                 column((title, button("Pause").on_click(time.flip())))
             }
             "wrong" => button("Go").trailing("3"),
+            "many" => {
+                let wave = || (0..5_000_u16).map(|at| (f32::from(at) / 40.0).sin());
+                let two = kit::chart("Two").line("a", wave()).line("b", wave());
+                column((kit::chart("One").line("a", wave()), two, kit::spark(wave())))
+            }
+            "large" => column((0..10_001).map(|_| text("a")).collect::<Vec<_>>()),
             _ => row(("nothing", "here")),
         }
     }
@@ -304,6 +310,18 @@ fn a_word_that_does_nothing_there_is_an_error_with_its_place() {
     assert_eq!(*level, Level::Error);
     assert!(text.contains(".trailing(..)") && text.contains("`button`"), "{text}");
     assert!(text.contains("alive.rs:") && text.contains("item(..)"), "{text}");
+}
+
+#[test]
+fn a_view_the_app_would_refuse_is_an_error_and_a_chart_of_many_numbers_is_none() {
+    let mut many = app("many");
+    many.page("board");
+    assert!(many.logged().is_empty(), "{:?}", many.logged());
+    let mut large = app("large");
+    large.page("board");
+    let (level, text) = large.logged().first().unwrap();
+    assert_eq!(*level, Level::Error);
+    assert!(text.contains("does not show this") && text.contains("10000 nodes"), "{text}");
 }
 
 #[test]

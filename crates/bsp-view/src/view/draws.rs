@@ -2,14 +2,14 @@
 
 use backspin_contract::view::{Node, On, State, Value};
 
-use super::{View, takes_click};
+use super::{View, parts_beside, takes_click};
 use crate::geometry::{Inset, Rect};
 use crate::id::Id;
 use crate::kind::{Here, Owner, Stands, Widget as _, nature, table, widget};
 use crate::look;
 use crate::paint::surface::Group;
 use crate::paint::{Ground, Seen};
-use crate::stage::{Color, Dropping, Paint, Reach, Round, Stage};
+use crate::stage::{Color, Paint, Reach, Round, Stage};
 
 #[expect(clippy::multiple_inherent_impl, reason = "sizes and drawing are two topics")]
 impl<'d, S: Stage<'d>> View<'d, S> {
@@ -26,15 +26,26 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         table::line_up(self, on, node, id);
         let own = self.own(node);
         let before = self.give(&own, Some(rect.width()));
-        if let Some(at) = self.alive.find(node) {
-            self.lively(on, (node, id, at), rect, own.pad);
-        } else {
-            S::inside(self, on, node, id, rect, |view, on| {
-                let here = view.stand(on, (node, id), (rect, own.pad), None);
-                widget!(node, widget => widget.draw(view, on, here));
-            });
+        self.given.stands = before.holds;
+        self.given.holds = before.holds.of_parts(id, parts_beside(node, &own), rect.min);
+        match self.glides(on, id, rect, before.holds) {
+            Some(shift) => {
+                let group = Group { shift, ..Group::of(rect.min) };
+                S::group(self, on, &group, |view, on| view.drawn(on, (node, id), rect, own.pad));
+            }
+            None => self.drawn(on, (node, id), rect, own.pad),
         }
         self.given = before;
+    }
+
+    fn drawn(&mut self, on: &mut S::Floor, (node, id): (&'d Node, Id), rect: Rect, pad: Inset) {
+        if let Some(at) = self.alive.find(node) {
+            return self.lively(on, (node, id, at), rect, pad);
+        }
+        S::inside(self, on, node, id, rect, |view, on| {
+            let here = view.stand(on, (node, id), (rect, pad), None);
+            widget!(node, widget => widget.draw(view, on, here));
+        });
     }
 
     /// Draws a node that has an entry of its own: what it does with the hand on it comes first, for
@@ -142,20 +153,13 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             Some(at) if self.alive.has_hands => self.reach(on, at, reach),
             _ => reach,
         });
-        let is_clickable = reach.as_ref().is_some_and(|own| own.is_clickable);
+        // What can be taken in the hand answers it as what can be clicked does.
+        let is_used = |own: &Reach<'_>| own.is_clickable || own.look.drags.is_some();
+        let is_used = reach.as_ref().is_some_and(is_used);
+        self.ordered(node, own_id);
         let owner = reach.map(|reach| {
             let touch = self.stage.touch(on, &reach);
-            for (state, is_so) in [
-                (State::Dragged, touch.is_carried),
-                (State::CanDrop, touch.dropping != Dropping::None),
-                (State::DropOver, touch.dropping == Dropping::Over),
-                (State::DropRefused, touch.dropping == Dropping::Refused),
-            ] {
-                // A drag of its own hands is noted before it is drawn.
-                if state != State::Dragged || node.look.drags.is_some() {
-                    self.is_in(node, state, is_so);
-                }
-            }
+            self.offered(on, node, id, reach.rect);
             match at {
                 // Who a pointer is for is found when all of the view is drawn.
                 Some(at) if self.alive.has_hands => {
@@ -174,7 +178,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             }
             Owner { id: own_id, is_hovered: touch.is_hovered }
         });
-        let owner = owner.filter(|_| is_clickable);
+        let owner = owner.filter(|_| is_used);
         let is_card = matches!(stands, Stands::Card);
         let is_bare = matches!(stands, Stands::Bare);
         let round = if is_card { Round::Medium } else { Round::Control };

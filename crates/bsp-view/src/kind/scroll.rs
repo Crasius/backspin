@@ -71,6 +71,7 @@ impl Widget for Scroll {
             column::stacked(view, on, (node, id), (width - pad.across()).max(0.0)) + pad.down()
         };
         S::scroll(view, on, scroll, long, |view, on, whole| {
+            view.given.holds.from = whole.min;
             let inner = whole.inset(pad);
             if how.way == Axis::Down {
                 if how.snaps {

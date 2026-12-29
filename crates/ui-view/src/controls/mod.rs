@@ -16,8 +16,8 @@ pub(crate) mod menus;
 pub(crate) mod picker;
 pub(crate) mod typed;
 
-use backspin_contract::view::{Choice, Kind, Look, Node, On, Reaction, Value, Weight};
-use bsp_view::{Dropping, Id, Pill, pill};
+use backspin_contract::view::{Choice, Kind, Look, Node, On, Value, Weight};
+use bsp_view::{Id, Pill, pill};
 use egui::{Response, Sense, Ui, Vec2, vec2};
 use ui_theme::text;
 use ui_theme::theme::icons;
@@ -32,7 +32,7 @@ use ui_widgets::elide;
 use crate::look;
 use crate::nodes::words;
 use crate::painter::{Drawer, Hand};
-use crate::stage::eid;
+use crate::stage::{area, eid};
 
 /// Beside the words of a dropdown: 12 before them, 8 to the 12 wide chevron, 10 after it.
 const DROPDOWN_ROOM: f32 = 42.0;
@@ -257,7 +257,8 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
             Kind::Button { label, .. } | Kind::Menu { label, .. } => label.is_empty(),
             _ => false,
         };
-        attend(&mut d.stage, ui, (&node.look, &node.on, &node.look.hint), response, is_said);
+        d.offered(ui, node, id, area(response.rect));
+        attend(&mut d.stage, ui, (&node.look, &node.look.hint), response, is_said);
     }
 }
 
@@ -494,25 +495,20 @@ pub(crate) fn clicked(d: &mut Drawer<'_, '_>, ui: &Ui, node: &Node, response: &R
 }
 
 /// What everything a hand reaches can have beside what it is: a tooltip, a menu with its keys,
-/// something to carry away and something to drop on it. `is_said`: it says its hint itself. Whether
-/// it is what is carried now, and whether it takes what is.
+/// and something to carry away. `is_said`: it says its hint itself.
 pub(crate) fn attend<'d>(
     hand: &mut Hand<'d, '_>,
     ui: &Ui,
-    (look, on, hint): (&'d Look, &'d [Reaction], &'d str),
+    (look, hint): (&'d Look, &'d str),
     response: Response,
     is_said: bool,
-) -> (bool, Dropping) {
-    let (mut is_carried, mut dropping) = (false, Dropping::None);
+) {
     if !look.menu.is_empty() {
         menus::show(hand, ui, &response, &look.menu);
         menus::keys(hand, ui, &look.menu, response.has_focus());
     }
-    if let Some(item) = &look.drags {
-        is_carried = drag::carry(hand, &response, item);
-    }
-    if let Some(takes) = &look.takes {
-        dropping = drag::offer(hand, ui, (takes, on), &response);
+    if look.drags.is_some() {
+        drag::drags(hand, &response, look);
     }
     if let Some(because) = &look.disabled_because {
         if !because.is_empty() {
@@ -521,5 +517,4 @@ pub(crate) fn attend<'d>(
     } else if !is_said && !hint.is_empty() {
         response.on_hover_text(hint);
     }
-    (is_carried, dropping)
 }

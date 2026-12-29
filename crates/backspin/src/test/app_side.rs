@@ -8,7 +8,7 @@ use backspin_contract::op::{ClipOp, Fault, FaultKind, Media, MediaOp, Offer, Rec
 use backspin_contract::package::Permission;
 use backspin_contract::place::Content;
 use backspin_contract::storage::{Published, StorageOp};
-use backspin_contract::{Blob, answer, decode};
+use backspin_contract::{Blob, answer, decode, limits};
 
 use super::{FOREIGN, Op, TestApp, missing, put};
 use crate::Addon;
@@ -44,6 +44,10 @@ impl<T: Addon> TestApp<T> {
             }
             FromAddon::Shown { view, revision, content } => match decode(&content.0) {
                 Ok(content) => {
+                    if let Err(why) = limits::content(&content) {
+                        let text = format!("the app does not show this: {why}");
+                        self.logged.push((Level::Error, text));
+                    }
                     if let Content::View(node) = &content {
                         self.eyes.entry(view).or_default().look_at(&node.look.lives);
                     }

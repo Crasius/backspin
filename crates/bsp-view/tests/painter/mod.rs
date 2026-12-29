@@ -13,8 +13,8 @@ use backspin_contract::view::{
     Button, Cursor, Keys, Kind, Node, On, Reaction, Shows, TextStyle, Value,
 };
 use bsp_view::{
-    Color, Event, Floating, Group, Id, Measured, Paint, Pos, Reach, Rect, Rgba, Role, Scrolled,
-    Size, Slide, Stage, Surface, Touch, View, Words, World,
+    Carried, Color, Event, Floating, Group, Id, Landing, Measured, Paint, Pos, Reach, Rect, Rgba,
+    Role, Scrolled, Size, Slide, Stage, Surface, Touch, View, Words, World,
 };
 
 pub const LETTER: f32 = 7.0;
@@ -41,6 +41,10 @@ pub struct Tiny {
     pub events: Vec<Event>,
     pub pointer: Option<Pos>,
     pub keys: Vec<(&'static str, Keys)>,
+    /// What the hand carries, whether it lets go of it now, and what comes of that.
+    pub carried: Option<Arc<Carried>>,
+    pub lets_go: bool,
+    pub landing: Option<Landing>,
     pub focus: Option<Id>,
     /// Where Tab stops, in the order it is drawn.
     stops: Vec<Id>,
@@ -291,6 +295,10 @@ impl<'d> Stage<'d> for Tiny {
         Touch { is_hovered: is_clicked, is_clicked, by_key, ..Touch::default() }
     }
 
+    fn carried(&self, _: &Floor) -> Option<Arc<Carried>> {
+        self.carried.clone()
+    }
+
     fn events(&mut self, _: &Floor) -> Vec<Event> {
         self.events.clone()
     }
@@ -424,7 +432,13 @@ impl Tiny {
         let height = view.high(&floor, node, id, width);
         view.draw(&mut floor, node, id, page.with_bottom(height.max(page.max.y)));
         view.finish(&mut floor);
+        let lets_go = std::mem::take(&mut view.stage.lets_go);
+        let landing = view.lands(&floor, None, lets_go);
         let mut own = view.stage;
+        own.landing = landing;
+        if lets_go {
+            own.carried = None;
+        }
         own.reached.append(&mut own.lifted);
         if own.over == had_over && !own.drawn.is_empty() {
             // It is drawn anew in each frame it is open.

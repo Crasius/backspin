@@ -45,6 +45,7 @@ pub use alive::World;
 pub use geometry::{Pos, Rect, Size};
 pub use hands::Event;
 pub use hands::above::Floating;
+pub use hands::drops::{Carried, Landing, Mark, scrolls_at};
 pub use id::Id;
 pub use kind::chip::{Pill, pill};
 pub use kind::column::is_settings_card;
@@ -52,7 +53,7 @@ pub use kind::item::has_carets;
 pub use paint::surface::{Along, Filled, Form, Frame, Group, Rgba, Surface};
 pub use plain::plain;
 pub use stage::{
-    Color, Dropping, Is, Letters, Measured, Paint, Piece, Reach, Role, Round, Said, Scrolled,
-    Slide, Stage, Touch, Words,
+    Color, Is, Letters, Measured, Paint, Piece, Reach, Role, Round, Said, Scrolled, Slide, Stage,
+    Touch, Words,
 };
 pub use view::{View, child_id, children, gap, gives_way, is_control, takes_click};

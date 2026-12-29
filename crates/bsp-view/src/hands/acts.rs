@@ -74,6 +74,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     /// under way asks for another frame.
     pub fn finish(&mut self, on: &mut S::Floor) {
         if !self.alive.is_on {
+            self.moves(on);
             return;
         }
         let now = self.alive.world.now;
@@ -112,7 +113,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             self.done(on, &act);
         }
         self.point(&over, pointer);
-        let has_typed = self.typed(on);
+        let has_typed = self.typed(on) || self.moves(on);
         self.flows();
         self.walks();
         let ticked = {

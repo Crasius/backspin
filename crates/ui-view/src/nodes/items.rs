@@ -228,7 +228,8 @@ fn draw_line<'d>(
     let own = d.stage.knows(response.id);
     d.keyed(node, own);
     let look = &node.look;
-    controls::attend(&mut d.stage, ui, (look, &node.on, &look.hint), response, false);
+    d.offered(ui, node, id, area(response.rect));
+    controls::attend(&mut d.stage, ui, (look, &look.hint), response, false);
 }
 
 /// Paints a line's name from `left` to a little before `right`; whether it was cut.

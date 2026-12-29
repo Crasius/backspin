@@ -37,8 +37,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ("game-*", &["bsp-model", "bsp-integration"], &[]),
     (
         "bsp-games",
-        &["bsp-model", "bsp-integration", "bsp-store", "game-*"],
-        &["backspin-contract", "bsp-detect"],
+        &["bsp-model", "bsp-integration", "bsp-store", "backspin-contract", "game-*"],
+        &["bsp-detect"],
     ),
     // The clip trigger policy, pure: the engine's runs, the match report's replay and the app's
     // split of a long recording decide by it.

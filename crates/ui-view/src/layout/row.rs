@@ -53,9 +53,10 @@ pub(super) fn row_widths<'d>(
     let room = room - gaps(all.len(), look::gap(node));
     let leasts: Vec<f32> = all.iter().map(|(at, id)| least(d, ui, at, *id)).collect();
     let is_line = node.look.align == Align::Baseline;
+    let is_exact = is_line || node.look.align == Align::Center;
     let own = |((at, id), least): (&(&'d Node, Id), &f32)| match grows(at) {
         by if by > 0.0 => *least,
-        _ if is_line => exactly_wide(d, ui, at, *id),
+        _ if is_exact => exactly_wide(d, ui, at, *id),
         _ => wide(d, ui, at, *id),
     };
     let mut widths: Vec<f32> = all.iter().zip(&leasts).map(own).collect();
@@ -76,13 +77,13 @@ pub(super) fn row_widths<'d>(
         }
         return widths;
     }
-    share(&all, &mut widths, &leasts, (room, is_line));
+    share(&all, &mut widths, &leasts, (room, is_exact));
     widths
 }
 
 /// Gives the room no child took to those that grow, by their share, none less than its least and
-/// none more than its most; in whole points except in a line of words.
-fn share(all: &[(&Node, Id)], widths: &mut [f32], leasts: &[f32], (room, is_line): (f32, bool)) {
+/// none more than its most; in whole points except where the row stands exactly.
+fn share(all: &[(&Node, Id)], widths: &mut [f32], leasts: &[f32], (room, is_exact): (f32, bool)) {
     let mut open: Vec<usize> =
         all.iter().enumerate().filter(|(_, (node, _))| grows(node) > 0.0).map(|at| at.0).collect();
     while !open.is_empty() {
@@ -102,7 +103,7 @@ fn share(all: &[(&Node, Id)], widths: &mut [f32], leasts: &[f32], (room, is_line
             let most = node.look.max_width.unwrap_or(f32::INFINITY);
             let own = left * grows(node) / weight;
             let taken = own.clamp(*least, most.max(*least));
-            *width = if is_line { taken } else { taken.floor() };
+            *width = if is_exact { taken } else { taken.floor() };
             if (*width - own).abs() > 1.0 {
                 settled = Some(*at);
                 break;

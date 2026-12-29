@@ -1,0 +1,15 @@
+# What Clippy asks of an add-on. The rules of the app beside this folder are about its own threads
+# and its drawing and mean nothing here.
+too-many-lines-threshold = 80
+
+allow-dbg-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+allow-unwrap-in-tests = true
+
+disallowed-methods = [
+    { path = "std::thread::sleep", reason = "the whole add-on stands still meanwhile; `app::sleep(secs(1)).await` does not" },
+    { path = "std::time::Instant::now", reason = "a test cannot let its time pass; take `app::now()`" },
+    { path = "std::time::SystemTime::now", reason = "a test cannot let its time pass; take `app::now()`" },
+]

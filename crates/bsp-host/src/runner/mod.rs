@@ -21,13 +21,14 @@
 
 pub(crate) mod clicks;
 pub(crate) mod code;
+pub(crate) mod input;
 pub(crate) mod mail;
 pub(crate) mod window;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{BufReader, Cursor, Read, Seek};
+use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
@@ -44,10 +45,7 @@ use backspin_contract::op::{Answer, Op, Question, Words};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::{Blob, decode, encode};
-use bsp_input::demo;
-use bsp_input::shared::Recorded;
 use bsp_model::time::{WallTime, utc_offset_minutes_at};
-use bsp_store::library::input::input_path;
 use bsp_wasm::{Instance, Limits, thread_time};
 
 use crate::core::{Event, STORAGE, Stored, clock};
@@ -58,21 +56,15 @@ use crate::net::http::Lines;
 use crate::permission;
 use crate::runner::clicks::{Clicks, Turn};
 use crate::runner::code::Codes;
+use crate::runner::input::Inputs;
 use crate::runner::mail::{Letter, Mail, Taken};
 use crate::runner::window::Windows;
 
 /// How many bits of a revision are the add-on's own; the start stands above them.
 const OWN_BITS: u32 = 32;
 
-/// The recorded input of a clip, open to read; the made-up clip's is in memory.
-type Input = Recorded<Box<dyn Track>>;
-
-pub(crate) trait Track: Read + Seek + Send {}
-impl<T: Read + Seek + Send> Track for T {}
 /// The largest language file that is read; ours have a few KB, and it lies in the add-on's memory.
 const WORDS: u64 = 1 << 20;
-/// Clips whose input stays open for an add-on: the one that plays, and the one before it.
-const INPUTS: usize = 2;
 
 /// What every add-on's thread reads.
 pub(crate) struct Shared {
@@ -120,7 +112,7 @@ pub(crate) struct Run {
     pub(crate) refused: Arc<RwLock<Vec<Permission>>>,
     pub(crate) stored: Stored,
     /// The input it asked for last.
-    pub(crate) inputs: Mutex<VecDeque<(ClipId, Input)>>,
+    pub(crate) inputs: Inputs,
     pub(crate) usage: Arc<Usage>,
     pub(crate) mail: Arc<Mail>,
     pub(crate) life: Arc<Life>,
@@ -192,41 +184,14 @@ impl Run {
                 let stored = self.stored.read().unwrap_or_else(PoisonError::into_inner);
                 Answer::Storage(stored.clone().map(Box::new))
             }
-            // Lane host answers these from the clip's companion file.
             Question::AboutInput(clip) => {
-                Answer::AboutInput(self.input(clip, |own| Some(own.about().clone())).map(Box::new))
+                Answer::AboutInput(self.inputs.about(&self.shared.library, clip).map(Box::new))
             }
             Question::Input { clip, from, to } => {
-                Answer::Input(self.input(clip, |own| own.between(from, to).ok()).map(Box::new))
+                let input = self.inputs.between(&self.shared.library, clip, (from, to));
+                Answer::Input(input.map(Box::new))
             }
         }
-    }
-
-    /// Reads the recorded input of a clip, which stays open for the next question ([`INPUTS`]).
-    fn input<T>(&self, clip: ClipId, read: impl FnOnce(&mut Input) -> Option<T>) -> Option<T> {
-        let mut inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
-        let at = inputs.iter().position(|(own, _)| *own == clip);
-        let mut input = if let Some((_, input)) = at.and_then(|at| inputs.remove(at)) {
-            input
-        } else {
-            let track: Box<dyn Track> = if clip == ClipId::SAMPLE {
-                Box::new(Cursor::new(demo::file()?))
-            } else {
-                let held = self.shared.library.get(clip).filter(|held| held.has_input)?;
-                // Most clips have none.
-                Box::new(BufReader::new(File::open(input_path(&held.video)).ok()?))
-            };
-            Recorded::new(track).ok()?
-        };
-        let said = read(&mut input);
-        inputs.truncate(INPUTS - 1);
-        inputs.push_front((clip, input));
-        said
-    }
-
-    /// Closes the files of recorded input.
-    fn forget_inputs(&self) {
-        self.inputs.lock().unwrap_or_else(PoisonError::into_inner).clear();
     }
 
     /// Whether the package asked for what a question needs and the user lets it.
@@ -373,11 +338,11 @@ impl Runner {
                     ToAddon::Hide(view) => {
                         self.asked.remove(view);
                         if self.asked.is_empty() {
-                            self.run.forget_inputs();
+                            self.run.inputs.forget();
                         }
                     }
                     // The file may be another one by now.
-                    ToAddon::Changed(Changed::Clips(_)) => self.run.forget_inputs(),
+                    ToAddon::Changed(Changed::Clips(_)) => self.run.inputs.forget(),
                     _ => {}
                 }
                 Some(message)

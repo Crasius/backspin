@@ -352,6 +352,7 @@ impl Link for Stage {
             ToHost::Answer { ask, result } => self.answered(ask, result),
             ToHost::ClipsChanged(clips) => {
                 self.0.clips.borrow_mut().look(&clips);
+                self.0.addons.borrow().iter().for_each(|own| own.kept.clips_changed());
                 self.clips_changed(&clips);
             }
             ToHost::Switch { addon, is_on } => {

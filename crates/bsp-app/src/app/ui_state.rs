@@ -401,7 +401,8 @@ mod tests {
         saved.library.pick(Pick::Game(GameId::new("cs2")));
         assert!(UiState::default().differs(&saved), "a game");
         let map = Facet { kind: FacetKind::Map, value: "de_nuke".to_owned() };
-        for pick in [Pick::Facet(map), Pick::SavedAs(ClipKind::Auto)] {
+        for pick in [Pick::Facet(map), Pick::SavedAs(ClipKind::Auto), Pick::Tag("funny".to_owned())]
+        {
             let mut narrowed = saved.clone();
             narrowed.library.pick(pick.clone());
             assert!(saved.differs(&narrowed), "{pick:?}");
@@ -481,6 +482,7 @@ mod tests {
             Pick::Facet(map),
             Pick::Moment(triple),
             Pick::SavedAs(ClipKind::Auto),
+            Pick::Tag("scrim".to_owned()),
         ] {
             expected.library.pick(pick);
         }

@@ -44,7 +44,7 @@ pub(crate) fn wide<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) 
 }
 
 fn end_width<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) -> f32 {
-    let own = layout::wide(d, ui, node, id);
+    let own = layout::exactly_wide(d, ui, node, id);
     if controls::is_control(node) { own.max(BUTTON) } else { own.min(NOTE) }
 }
 

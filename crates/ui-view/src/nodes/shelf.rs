@@ -51,7 +51,5 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         }
         top = row.bottom() + PARTED;
     }
-    let had_carets = std::mem::replace(&mut d.has_carets, true);
     layout::column(d, ui, node, id, Rect::from_min_max(pos2(rect.left(), top), rect.max));
-    d.has_carets = had_carets;
 }

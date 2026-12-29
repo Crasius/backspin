@@ -384,11 +384,15 @@ pub(crate) fn tokens(d: &Drawer<'_, '_>, ui: &mut Ui, node: &Node, id: Id, rect:
         }
         ui.data_mut(|data| data.insert_temp(asked, pass));
     }
+    // `lost_focus` says so for two passes; the add-on hears of it once.
+    let (held_id, has_focus) = (id.with("held"), field.has_focus());
+    let had_focus = ui.data(|data| data.get_temp::<bool>(held_id)).unwrap_or(false);
+    ui.data_mut(|data| data.insert_temp(held_id, has_focus));
     let is_entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
     if is_entered && !typed.trim().is_empty() {
         d.act(node, On::Submit, Value::Text(std::mem::take(&mut typed)));
         field.request_focus();
-    } else if field.lost_focus() {
+    } else if had_focus && !has_focus {
         d.act(node, On::Leave, Value::None);
     }
     ui.data_mut(|data| data.insert_temp(typed_id, typed));

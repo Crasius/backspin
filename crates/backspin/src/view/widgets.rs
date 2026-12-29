@@ -27,7 +27,8 @@ pub fn column(children: impl Children) -> View {
     parent(Kind::Column, children)
 }
 
-/// Side by side, going on in the next line.
+/// Side by side, going on in the next line. A `.height(..)` is that of the first line, in whose
+/// middle they stand.
 pub fn wrap(children: impl Children) -> View {
     parent(Kind::Wrap, children)
 }

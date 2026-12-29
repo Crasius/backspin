@@ -32,7 +32,7 @@ use egui::{Id, Layout, Rect, ScrollArea, Ui, UiBuilder, vec2};
 use ui_theme::theme::tokens;
 
 pub(crate) use column::{column, stacked};
-pub(crate) use size::{high, least, wide};
+pub(crate) use size::{exactly_wide, high, least, wide};
 
 use crate::controls::{self, picker};
 use crate::look;

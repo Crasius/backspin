@@ -64,6 +64,23 @@ pub(crate) fn wide<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) 
     own
 }
 
+/// [`wide`] without rounding, for words and buttons that stand in a line of words or of pills: what
+/// follows one starts where it ends.
+pub(crate) fn exactly_wide<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) -> f32 {
+    let is_plain = node.look.width.is_none() && node.look.max_width.is_none();
+    match &node.kind {
+        _ if !is_plain || look::pad(node) > 0.0 => wide(d, ui, node, id),
+        Kind::Text { .. } | Kind::ShownCount => words::wide(d, ui, node),
+        Kind::Row if node.look.align == Align::Baseline => {
+            let all = parts_of(d, node, id);
+            let gaps = gaps(all.len(), look::gap(node));
+            all.into_iter().map(|(at, id)| exactly_wide(d, ui, at, id)).sum::<f32>() + gaps
+        }
+        _ if controls::is_control(node) => controls::size(ui, node).x,
+        _ => wide(d, ui, node, id),
+    }
+}
+
 /// The least width at which `node` can still be read.
 pub(crate) fn least<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) -> f32 {
     if let Some(width) = node.look.width {
@@ -108,7 +125,8 @@ pub(crate) fn least<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id)
 
 /// The height of `node` at `width`.
 pub(crate) fn high<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id, width: f32) -> f32 {
-    if let Some(height) = node.look.height {
+    // A wrap's is the one of its first line.
+    if let Some(height) = node.look.height.filter(|_| node.kind != Kind::Wrap) {
         return height;
     }
     let width = width.min(node.look.max_width.unwrap_or(f32::INFINITY));

@@ -15,7 +15,6 @@ use bsp_model::time::Clock;
 #[cfg(test)]
 use super::threadless;
 use super::{Live, LiveStart, Resume, capture, feeds, open_device};
-#[cfg(test)]
 use crate::frame::encode::{self, ChromaGpu};
 use crate::health::{self, REBUILD_TRIES, RebuildStep};
 

@@ -7,14 +7,17 @@
 //!   (`ui_theme::theme::look`) does not reach the shapes: a drawing is a picture, and an export
 //!   draws the same one.
 
-use backspin_contract::drawing::{Anchor, Color, Drawing, Shape};
+use backspin_contract::drawing::{Anchor, Color, Dot, Drawing, Face, Shape, curve};
 use egui::epaint::{Mesh, PathShape, PathStroke, RectShape, Vertex, WHITE_UV};
-use egui::{Align2, Color32, Painter, Pos2, Rect, Stroke, Vec2, pos2, vec2};
+use egui::{Align2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Stroke, Vec2, pos2, vec2};
+use ui_theme::theme::fonts::{self, TextWeight};
 use ui_theme::theme::{Palette, icons, tokens::TypeRole};
 
 use crate::look;
 use crate::parts::{Pictures, Shown};
 
+/// The longest straight piece of a curved line, in points.
+const PIECE: f32 = 2.0;
 /// The width over which the edge of a trail fades, in points.
 const FEATHER: f32 = 1.0;
 /// The steps of a quarter circle in a rounded corner.
@@ -116,6 +119,25 @@ impl Hand {
                 let stroke = self.stroke(*line, palette);
                 self.painter.circle(self.at(*at), radius * self.scale, filled(*fill), stroke);
             }
+            Shape::Ink { points, edge } => {
+                let edge = edge.map(|(beyond, own)| (beyond * self.scale, color(own, palette)));
+                self.ink(points, edge);
+            }
+            Shape::Glow { at, size, round, reach, color: own } => {
+                let (round, reach) = (round * self.scale, reach * self.scale);
+                self.painter.add(glow(self.room(*at, *size), round, (reach, color(*own, palette))));
+            }
+            Shape::Cut { at, size, shapes } => {
+                let clip = self.painter.clip_rect().intersect(self.room(*at, *size));
+                let hand = Hand { painter: self.painter.with_clip_rect(clip), ..*self };
+                for shape in shapes {
+                    hand.shape(shape, ink);
+                }
+            }
+            Shape::Word { center, text, size, most, color: own, face, is_bold } => {
+                let font = FontId::new(size * self.scale, self.family(*face, *is_bold));
+                self.word(self.at(*center), (text, font), most * self.scale, color(*own, palette));
+            }
             Shape::Text { at, text, size, color: own, align } => {
                 // Whole half points: a drawing that is sized needs no new glyphs in every frame.
                 let size = (size * self.scale * 2.0).round().max(2.0) / 2.0;
@@ -137,6 +159,51 @@ impl Hand {
                 }
             }
         }
+    }
+
+    fn ink(&self, points: &[Dot], edge: Option<(f32, Color32)>) {
+        let drawn = curve(points, PIECE / self.scale);
+        let line = |wider: f32, own: Option<Color32>| {
+            let point = |dot: &Dot| {
+                let [red, green, blue, alpha] = dot.color;
+                let color = own.map_or_else(
+                    || Color32::from_rgba_unmultiplied(red, green, blue, alpha),
+                    |own| own.gamma_multiply_u8(alpha),
+                );
+                (self.at(dot.at), dot.width * self.scale + wider, color)
+            };
+            strip(drawn.iter().map(point).collect())
+        };
+        if let Some((beyond, color)) = edge {
+            self.painter.add(line(2.0 * beyond, Some(color)));
+        }
+        self.painter.add(line(0.0, None));
+    }
+
+    fn family(&self, face: Face, is_bold: bool) -> FontFamily {
+        let (weight, axis) =
+            if is_bold { (TextWeight::Bold, 700) } else { (TextWeight::Medium, 500) };
+        // Segoe UI has no weight between its two files.
+        let file = match face {
+            Face::App => None,
+            Face::Bahnschrift => Some("bahnschrift.ttf"),
+            Face::SegoeUi if is_bold => Some("segoeuib.ttf"),
+            Face::SegoeUi => Some("segoeui.ttf"),
+        };
+        let own = file.and_then(|file| fonts::system_face(self.painter.ctx(), file, axis));
+        own.unwrap_or_else(|| fonts::family(weight))
+    }
+
+    /// `text` with the middle of its capitals at `center`, smaller when it is wider than `most`.
+    fn word(&self, center: Pos2, (text, mut font): (&str, FontId), most: f32, color: Color32) {
+        let set = |font: &FontId| self.painter.layout_no_wrap(text.to_owned(), font.clone(), color);
+        let mut words = set(&font);
+        if words.size().x > most && most > 0.0 {
+            font.size *= most / words.size().x;
+            words = set(&font);
+        }
+        let middle = vec2(words.size().x / 2.0, fonts::optical_center(&self.painter, &font));
+        self.painter.galley(center - middle, words, color);
     }
 
     /// A filled polygon of any outline that does not cross itself.
@@ -199,28 +266,37 @@ fn rounded(rect: Rect, round: f32) -> Vec<Pos2> {
 /// A line of `width` along `points` whose strength runs from `from` to `to` over its length. One
 /// strip with soft edges, so that no joint is darker than the line.
 fn trail(points: &[Pos2], width: f32, color: Color32, (from, to): (f32, f32)) -> Mesh {
-    let mut mesh = Mesh::default();
-    let mut path: Vec<Pos2> = points.to_vec();
-    path.dedup_by(|next, last| next.distance_sq(*last) < 1e-4);
-    let whole: f32 = path.iter().zip(path.iter().skip(1)).map(|(a, b)| a.distance(*b)).sum();
-    if path.len() < 2 || whole <= 0.0 {
-        return mesh;
-    }
-    let (inner, outer) = ((width - FEATHER).max(0.0) / 2.0, (width + FEATHER) / 2.0);
-    // A line thinner than the feather is as wide as it, and as much fainter.
-    let thin = (width / FEATHER).min(1.0);
+    let whole: f32 = points.iter().zip(points.iter().skip(1)).map(|(a, b)| a.distance(*b)).sum();
     let mut gone = 0.0;
     let mut before: Option<Pos2> = None;
-    for (at, &point) in path.iter().enumerate() {
+    let drawn = points.iter().map(|&point| {
         gone += before.map_or(0.0, |before| before.distance(point));
+        before = Some(point);
+        let strength = (from + (to - from) * gone / whole.max(f32::EPSILON)).clamp(0.0, 1.0);
+        (point, width, color.gamma_multiply(strength))
+    });
+    strip(drawn.collect())
+}
+
+/// A line through points, each with the line's width and colour there: one strip with soft edges.
+fn strip(mut path: Vec<(Pos2, f32, Color32)>) -> Mesh {
+    let mut mesh = Mesh::default();
+    path.dedup_by(|next, last| next.0.distance_sq(last.0) < 1e-4);
+    if path.len() < 2 {
+        return mesh;
+    }
+    let mut before: Option<Pos2> = None;
+    for (at, &(point, width, color)) in path.iter().enumerate() {
+        let (inner, outer) = ((width - FEATHER).max(0.0) / 2.0, width.max(FEATHER) / 2.0 + FEATHER / 2.0);
+        // A line thinner than the feather is as wide as it, and as much fainter.
+        let thin = (width / FEATHER).min(1.0);
         let into = before.map(|before| (point - before).normalized());
-        let out = path.get(at + 1).map(|after| (*after - point).normalized());
+        let out = path.get(at + 1).map(|after| (after.0 - point).normalized());
         let first = into.or(out).unwrap_or_default();
         let along = (first + out.or(into).unwrap_or_default()).normalized();
         // The outside of a sharp bend is cut off at twice the width.
         let across = along.rot90() / first.dot(along).max(0.5);
-        let strength = (from + (to - from) * gone / whole).clamp(0.0, 1.0) * thin;
-        let own = color.gamma_multiply(strength);
+        let own = color.gamma_multiply(thin);
         let none = Color32::TRANSPARENT;
         for (off, color) in [(-outer, none), (-inner, own), (inner, own), (outer, none)] {
             mesh.vertices.push(Vertex { pos: point + across * off, uv: WHITE_UV, color });
@@ -234,6 +310,25 @@ fn trail(points: &[Pos2], width: f32, color: Color32, (from, to): (f32, f32)) ->
             mesh.add_triangle(above, above + 1, below);
             mesh.add_triangle(above + 1, below + 1, below);
         }
+    }
+    mesh
+}
+
+/// Light around `rect`: `color` at its edge, clear `reach` outside it.
+fn glow(rect: Rect, round: f32, (reach, color): (f32, Color32)) -> Mesh {
+    let mut mesh = Mesh::default();
+    // A corner of any size, so that both outlines have the same points.
+    let round = round.max(0.01);
+    let ends = rounded(rect, round).into_iter().zip(rounded(rect.expand(reach), round + reach));
+    for (near, far) in ends {
+        mesh.colored_vertex(near, color);
+        mesh.colored_vertex(far, Color32::TRANSPARENT);
+    }
+    let count = u32::try_from(mesh.vertices.len()).unwrap_or(0);
+    for near in (0..count).step_by(2) {
+        let next = (near + 2) % count;
+        mesh.add_triangle(near, near + 1, next);
+        mesh.add_triangle(near + 1, next + 1, next);
     }
     mesh
 }

@@ -1,0 +1,21 @@
+[package]
+name = "mouse-overlay"
+description = "Draws how your mouse moved over the clip."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[package.metadata.backspin]
+name = "Mouse trail"
+icon = "mouse"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin.workspace = true

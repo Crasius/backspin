@@ -115,7 +115,7 @@ impl Library {
         if let Some(lacks) = question.needs().filter(|own| !self.may.borrow().contains(own)) {
             let asks = format!("needs `app.may(Permission::{lacks:?}, \"..\")` in `setup`");
             run::warn_once(&backspin_contract::name_of(&question), &asks);
-            return run::nothing(&question);
+            return question.unanswered();
         }
         match question {
             Question::Now => Answer::Now(self.world.now.get()),
@@ -853,6 +853,25 @@ impl<T: Addon> TestApp<T> {
         Shown { app: self, view }
     }
 
+    /// What this add-on puts into the places that `view` of another one opens; `None` where it
+    /// draws nothing.
+    ///
+    /// ```ignore
+    /// let page = league.page("matches").tree().clone();
+    /// assert!(tips.fills(&page).unwrap().sees("Buy boots"));
+    /// ```
+    pub fn fills(&mut self, view: &Node) -> Option<Shown<'_, T>> {
+        let setup = self.setup();
+        let filled = regions(view).into_iter().find(|(name, _)| {
+            setup.contributions.iter().any(|own| own.place == Place::Region((*name).clone()))
+        });
+        let (name, about) = filled?;
+        let (place, about) = (Place::Region(name.clone()), Subject::Own(about.clone()));
+        let view = self.show(&place, None, about);
+        let draws = matches!(self.shown.get(&view), Some((_, Content::View(_))));
+        draws.then(|| Shown { app: self, view })
+    }
+
     /// The sheet that is open.
     ///
     /// # Panics
@@ -1432,6 +1451,15 @@ fn rows(node: &Node) -> Vec<&PickRow> {
         _ => &[],
     };
     own.iter().chain(node.children.iter().flat_map(rows)).collect()
+}
+
+/// The places a view opens to others, with what each is about.
+fn regions(node: &Node) -> Vec<(&String, &Blob)> {
+    let own = match &node.kind {
+        Kind::Region { name, subject } => Some((name, subject)),
+        _ => None,
+    };
+    own.into_iter().chain(node.children.iter().flat_map(regions)).collect()
 }
 
 /// An empty value takes the old one away, as everywhere in the contract.

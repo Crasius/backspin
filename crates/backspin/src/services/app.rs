@@ -66,7 +66,7 @@ pub fn open_clip_at(clip: ClipId, at: Span) {
 /// Shows these clips on the wall under a title.
 pub fn open_wall(title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>) {
     let (title, clips) = (title.into(), clips.into_iter().collect());
-    open(Target::Wall(Shows { title, clips, key: String::new() }));
+    open(Target::Wall(Shows { title, clips, key: String::new(), empty: None }));
 }
 
 /// Opens an address in the browser.

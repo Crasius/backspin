@@ -81,7 +81,7 @@ fn new_name<'t>(typed: &'t str, rows: &[PickRow]) -> Option<&'t str> {
 }
 
 pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect: Rect) {
-    let Kind::Picker { rows, placeholder, create } = &node.kind else { return };
+    let Kind::Picker { rows, placeholder, create, .. } = &node.kind else { return };
     let typed_id = id.with("typed");
     let mut typed = ui.data(|data| data.get_temp::<String>(typed_id)).unwrap_or_default();
     let field_rect = Rect::from_min_size(rect.min, vec2(rect.width(), tokens::HEAD_CONTROL));
@@ -90,7 +90,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
     });
     let is_entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
     let fitting = fitting(&typed, rows.iter().map(|row| row.label.as_str()));
-    let offer = create.as_deref().zip(new_name(&typed, rows));
+    let offer = create.as_ref().zip(new_name(&typed, rows));
     let foot = if offer.is_some() { LINE + ROW } else { 0.0 };
     let list = Rect::from_min_max(
         pos2(rect.left(), field_rect.bottom() + FIELD_GAP),
@@ -122,7 +122,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         }
         let place = pos2(rect.left(), below + LINE);
         let place = Rect::from_min_size(place, vec2(rect.width(), ROW));
-        let label = t!("picker.create", offer, name);
+        let label = offer.label.replace("{name}", name);
         let look = Look { lead: Lead::Icon(icons::PLUS), icon: None, label: &label, tail: "" };
         let response = options::row(ui, (id.with("create"), place), &look);
         ids.push(response.id);

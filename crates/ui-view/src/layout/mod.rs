@@ -169,7 +169,7 @@ fn layers<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect:
         let part = match child.look.align {
             Align::Center => 0.5,
             Align::End => 1.0,
-            Align::Auto | Align::Start | Align::Stretch => 0.0,
+            Align::Auto | Align::Start | Align::Stretch | Align::Baseline => 0.0,
         };
         let size = vec2(width, height);
         let at = rect.min + ((rect.size() - size) * part).floor();

@@ -17,7 +17,6 @@
     "name": "Ancho de la parte izquierda"
   },
   "picker": {
-    "create": "{offer} «{name}»",
     "search": "Buscar"
   },
   "progress": "Progreso",

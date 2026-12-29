@@ -519,8 +519,7 @@ fn move_line(d: &Drawer<'_, '_>, at: usize, pressed: &impl Fn(Modifiers, Key) ->
         let Some(to) = to.and_then(|to| lines.get(to)) else { continue };
         let Some(takes) = &to.node.look.takes else { continue };
         let says = if spot == Spot::On { &takes.items } else { &takes.beside };
-        let is_open = !says.is_empty() && !takes.refuses.contains(item);
-        if is_open && pressed(Modifiers::ALT, key) {
+        if !says.is_empty() && pressed(Modifiers::ALT, key) {
             let drop = Drop { item: Some(item.clone()), spot, ..Drop::default() };
             d.act(to.node, On::Drop, Value::Drop(drop));
             return true;

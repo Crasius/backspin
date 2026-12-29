@@ -1,7 +1,7 @@
 //! The one table of every settings row ("Search settings" filters across all pages from the same
 //! row definitions): each page's groups in the order and the lines they are drawn in, each group's
 //! title and head, and each row's label and hint. The pages draw from it (`super::pages`,
-//! `super::game`), and the sidebar's search filters it ([`matches()`], [`search`]), so a row
+//! `super::game`), and the sidebar's search filters it ([`matches()`], `super::search`), so a row
 //! the user finds is the row the page shows, with the same words.
 //!
 //! A row names its control by [`RowId`] (`row_id`), which also names the field whose messages show
@@ -15,7 +15,6 @@
 //! game can own ([`RowId::game_field`], [`shows`]).
 
 mod row_id;
-pub(crate) mod search;
 mod show;
 
 pub(crate) use row_id::RowId;

@@ -150,6 +150,12 @@ pub struct Filter {
     pub sub: SubFilter,
     #[serde(skip)]
     pub search: String,
+    /// The collection and the tag the wall was narrowed to, for the add-on that has them: the file
+    /// keeps them as they were, and the wall reads neither.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collection: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<serde_json::Value>,
 }
 
 impl Filter {

@@ -123,7 +123,7 @@ fn every_kind_is_drawn() {
         shoot(&format!("{id}-narrow"), || gallery::page(id), vec2(480.0, 560.0));
     }
     shoot("rail", gallery::rail, vec2(320.0, 420.0));
-    for (theme, name) in [(Theme::Dark, "gallery-dark"), (Theme::Light, "gallery-light")] {
+    for (theme, name) in [(Theme::Dark, "every-kind-dark"), (Theme::Light, "every-kind-light")] {
         let size = vec2(1440.0, 1640.0);
         let mut harness = Bench::harness(gallery::page("all"), Place::Page, theme, size);
         harness.state_mut().beside("beside", gallery::beside());

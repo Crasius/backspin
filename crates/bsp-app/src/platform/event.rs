@@ -1,5 +1,6 @@
 //! Win32 events the app shares by name with another process: the event that says a storage's pipe
-//! is there (`crate::app` `addons`) and the one a second start waits on (`crate::second_start`). Whichever side comes first creates one, the other opens it.
+//! is there (`crate::app` `addons`) and the one a second start waits on (`crate::second_start`).
+//! Whichever side comes first creates one, the other opens it.
 #![expect(unsafe_code, reason = "Win32 event calls; each unsafe block makes one call")]
 
 use std::io;

@@ -2,7 +2,7 @@
 #
 #   pwsh -File scripts/v2.ps1                 build what changed, then start the app
 #   pwsh -File scripts/v2.ps1 -Recorder       its recorder too
-#   pwsh -File scripts/v2.ps1 -NewLibrary     begin anew: the invented library and the first screen
+#   pwsh -File scripts/v2.ps1 -NewLibrary     begin anew with the invented library
 #   pwsh -File scripts/v2.ps1 -NoStart        only build
 #
 # Everything lies in `dist\v2`: the programs, and every add-on of `addons\` as a package in
@@ -143,6 +143,6 @@ if ($Recorder) {
     if ($installed) { Write-Host '  The installed recorder runs too: quit one of them before you play, or a game is recorded twice.' -ForegroundColor Yellow }
 }
 Start-Process (Join-Path $dist 'Backspin.exe')
-Step 'Backspin 2 is starting. Its first screen asks what it should do; -NewLibrary has it ask again.'
+Step 'Backspin 2 is starting.'
 if (-not $Recorder) { Write-Host '  Its recorder does not run: -Recorder starts it, or "Start recorder" in the app.' }
 Write-Host '  An add-on of your own: cd addons; .\backspin new my-addon'

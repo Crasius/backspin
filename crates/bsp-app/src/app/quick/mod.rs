@@ -18,14 +18,14 @@
 //!   one button, "Start recording" with the record knob and "Click to start" while no long
 //!   recording runs, "Stop recording" with the stop knob, the red edge and "12:34 · click to stop"
 //!   after the red dot while one runs (the status's `RecorderState::Recording` and its time), sent
-//!   as `Command::StartRecording` or `Command::StopRecording` of the one shown. It follows the recorder as the switch does, through the same
-//!   [`Pending`], [`ANSWER_BOUND`] and refusal toast; one toggle waits at a time, so the other card
-//!   rests disabled meanwhile. It is enabled exactly when the recorder would take the toggle: while
-//!   its status names a game in front (the engine refuses a toggle without a game), else "Records
-//!   while a game runs"; without a recorder it rests disabled.
+//!   as `Command::StartRecording` or `Command::StopRecording` of the one shown. It follows the
+//!   recorder as the switch does, through the same [`Pending`], [`ANSWER_BOUND`] and refusal toast;
+//!   one toggle waits at a time, so the other card rests disabled meanwhile. It is enabled exactly
+//!   when the recorder would take the toggle: while its status names a game in front (the engine
+//!   refuses a toggle without a game), else "Records while a game runs"; without a recorder it
+//!   rests disabled.
 //!
 //! Under the head, from the top:
-//!
 //! - **Games**: one tile per running game, each with its Steam header (Settings, Games) over its
 //!   name, or the game sign on the plain fill without one; the switched-off game that runs has its
 //!   tile too, its dot an empty ring, so a recognized game always shows. A tile picks the game
@@ -111,7 +111,7 @@ pub enum Asked {
     Microphone(usize),
     Apply,
     Undo,
-    /// A storage's row: the page of the add-on at this place of the host's list.
+    /// A storage's row: its page.
     Storage(String),
     AllSettings,
 }

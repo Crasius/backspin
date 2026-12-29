@@ -125,8 +125,8 @@ fn nothing_a_lost_host_said_comes_after_it_was_forgotten() {
     assert!(places.take_asked().is_empty(), "its question");
 }
 
-/// Regression: what came was held against the line there was before the old notices were passed over,
-/// so the Welcome of a host that connected meanwhile was thrown away with them.
+/// Regression: what came was held against the line there was before the old notices were passed
+/// over, so the Welcome of a host that connected meanwhile was thrown away with them.
 #[test]
 fn a_new_hosts_welcome_comes_through_while_the_old_notices_are_passed_over() {
     let line = AtomicU64::new(NO_LINE);

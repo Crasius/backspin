@@ -99,10 +99,27 @@ What you did not have to write: nobody registers the page anywhere else, nobody 
 | `backspin new <name>` | A new add-on that already does something, with its test. It asks what it starts with: a `page`, groups on the `wall`, an entry in a `clip`'s menu, a `command` with a key, or a `theme` |
 | `backspin dev [name]` | Builds on every save and hands the result to the running Backspin. The add-on's log and its errors stand in the terminal |
 | `backspin test [name..]` | Runs its tests, and names what a language lacks. No Backspin, no game, no internet, no waiting |
-| `backspin shot [name..]` | Draws every view a test hands over with `.shot("a name")`, dark or with `--light`, into `target/shots` |
+| `backspin preview [name..]` | A window with every view a test hands over with `.shot("a name")`, new on every save, and with the kit's components. Backspin does not have to run |
+| `backspin shot [name..]` | Draws the same views into `target/shots`, dark or with `--light` |
 | `backspin pack [name..]` | Makes the package others can install, and says what it adds, under which ids, and what it may do |
 
 Without a name it is the add-on whose folder you are in.
+
+### See a view without Backspin
+
+A test already has the clips and the state that make a view worth a look. Hand it over there with `app.page("week").shot("a full week")`, once for each way it can stand: `app.page("week").sized(380.0, 700.0).hovers("One more").shot("narrow")`.
+
+It is drawn as it stands in the test: with the room `sized` gives it, the pointer where `hovers` puts it, the keyboard where `focuses` puts it, and every clock where `passes` left it.
+
+`backspin preview` keeps these views open while you work:
+
+- **On a save** it builds and shows the new ones, about a second later. If the build fails, the view before stays and the error stands over it.
+- **Widths and Dark/Light** are in the head. Pull the edge of the view for any other width.
+- **States** puts every state the view can be in side by side: hover, pressed, focus, disabled and what else it answers to.
+- **Inspect** (F12) says of what is under the pointer where you wrote it, how large it is and which line of its look counts. A click holds it.
+- **A click in the view** says at the foot what your add-on would get. The kit's components answer it.
+
+For pictures of the same, `backspin shot --states hover,focus --widths 380,1100` draws one of each: `narrow-0380-hover.png`.
 
 ## What is in the folder
 

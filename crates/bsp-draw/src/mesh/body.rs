@@ -140,6 +140,12 @@ impl Body {
 
     /// The area whose outline was made with [`Self::point`]; one may be bent inwards.
     pub fn area(&mut self) {
+        self.area_as_thin_as(f32::INFINITY);
+    }
+
+    /// One whose thinnest part is this wide: there its soft edges come from both sides, and must not
+    /// run into each other.
+    pub fn area_as_thin_as(&mut self, least: f32) {
         if self.hole.is_none() {
             self.find_hole();
         }
@@ -152,7 +158,7 @@ impl Body {
             return;
         }
         // What of a thin one lies inside covers less, so that as much is seen as there is of it.
-        let inside = (own / long).min(0.5);
+        let inside = (own / long).min(0.5).min(least * 0.48);
         let cover = if inside < 0.5 { own / (long * (inside + 0.5) / 2.0) } else { 1.0 };
         let is_convex = self.hole.is_none() && super::walk::is_convex(&self.outline);
         self.finish(Soft { inside, outside: 0.5, cover: cover.min(1.0) }, is_convex);

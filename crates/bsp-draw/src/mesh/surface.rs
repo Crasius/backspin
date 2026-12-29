@@ -194,6 +194,7 @@ impl Sides {
         let least = wide.min(high) / 2.0;
         self.corners = self.corners.map(|own| if own < SHARP { 0.0 } else { own.min(least) });
         let is_there = |side: usize| self.width.get(side % 4).is_some_and(|own| *own > 0.0);
+        let thinnest = self.width.iter().copied().filter(|own| *own > 0.0).fold(f32::MAX, f32::min);
         if (0..4).all(is_there) {
             for corner in 0..4 {
                 self.corner(corner, false, &mut |at| body.point(at));
@@ -202,7 +203,7 @@ impl Sides {
             for corner in (0..4).rev() {
                 self.corner(corner, true, &mut |at| body.point(at));
             }
-            body.area();
+            body.area_as_thin_as(thinnest);
         } else {
             // Sides beside each other are one form, which runs out at the corner of one that is not
             // there.
@@ -214,7 +215,7 @@ impl Sides {
                 for corner in (first..=first + count).rev() {
                     self.corner(corner, true, &mut |at| body.point(at));
                 }
-                body.area();
+                body.area_as_thin_as(thinnest);
             }
         }
         flat(mesh, body, colour);

@@ -16,6 +16,17 @@ fn clips_of(subject: &mut Subject) -> Option<&mut Vec<Clip>> {
     }
 }
 
+/// Whether both are the same thing, however much of it changed.
+pub(crate) fn is_about_the_same(before: &Subject, now: &Subject) -> bool {
+    match (before, now) {
+        (Subject::Clip(before), Subject::Clip(now)) => before.id == now.id,
+        (Subject::Clips(before), Subject::Clips(now)) => {
+            before.iter().map(|clip| clip.id).eq(now.iter().map(|clip| clip.id))
+        }
+        _ => before == now,
+    }
+}
+
 /// Puts the clips that came ahead before those of the subject.
 pub(crate) fn join(ahead: Vec<Clip>, subject: &mut Subject) {
     if let Some(clips) = clips_of(subject) {

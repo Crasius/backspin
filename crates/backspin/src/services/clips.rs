@@ -10,6 +10,8 @@
 //!
 //! A view that reads clips is drawn again when they change.
 
+use std::rc::Rc;
+
 use backspin_contract::clip::{Clip, ClipId, Described, Moment, Span, Time};
 use backspin_contract::op::{Answer, ClipOp, Media, Op, Query, Question};
 use backspin_contract::view::Picture;
@@ -17,6 +19,7 @@ use backspin_contract::{Blob, decode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use super::every;
 use crate::media::File;
 use crate::run;
 
@@ -49,6 +52,12 @@ pub fn described() -> Described {
 /// Looks for clips: `clips::find().game("cs2").favourites().all()`. The newest come first.
 pub fn find() -> Find {
     Find(Query::default())
+}
+
+/// Every clip, the newest first, for what is worked out of the whole library. The add-on holds
+/// them from the first call on, and a change reads only the clips it is about again.
+pub fn every() -> Rc<Vec<Clip>> {
+    every::now()
 }
 
 /// A search in the library.

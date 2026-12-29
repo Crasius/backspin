@@ -144,7 +144,7 @@ fn tags(clips: &[Clip]) -> Vec<String> {
 impl Organise {
     pub(crate) fn index(&self) -> Rc<Index> {
         self.index.get(|| {
-            let (clips, words) = (clips::find().all(), clips::described());
+            let (clips, words) = (clips::every(), clips::described());
             self.shelf.read(|shelf| Index::new(&shelf.tree, &clips, words, app::now()))
         })
     }

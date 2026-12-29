@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 
+use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::message::{Changed, FromAddon, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Op, Question, Words};
 use backspin_contract::place::{Content, Subject};
@@ -188,6 +189,38 @@ fn a_click_means_what_the_user_saw_up_to_one_picture_back() {
     assert_eq!(counter().count.get(), 1);
     run::handle(ToAddon::Hide(VIEW));
     assert!(click(3).is_empty(), "the view is gone");
+}
+
+#[test]
+fn a_click_on_a_clip_that_changed_meanwhile_counts_and_one_on_another_clip_does_not() {
+    #[derive(Default)]
+    struct Titles(State<Vec<String>>);
+    impl Titles {
+        fn picked(&self, title: String) {
+            self.0.update(|all| all.push(title));
+        }
+    }
+    impl Addon for Titles {
+        fn setup(app: &mut Setup<Self>) {
+            app.clip_details("Title", |_, clip| {
+                button(&clip.title).on_click(Self::picked.with(clip.title.clone()))
+            })
+            .id("title");
+        }
+    }
+    program::begin::<Titles>("titles", std::rc::Rc::new(|question| question.unanswered()));
+    let show = |id: u128, title: &str| {
+        let clip = Clip { id: ClipId(id), title: title.to_owned(), ..Clip::default() };
+        let (view, contribution) = (VIEW, "title".to_owned());
+        run::handle(ToAddon::Show { view, contribution, subject: Subject::Clip(Box::new(clip)) })
+    };
+    assert_eq!(shown(&show(1, "Ace")), [(1, vec!["Ace".into()])]);
+    show(1, "Clutch");
+    click(1);
+    show(2, "Other");
+    click(2);
+    click(3);
+    assert_eq!(inject::<Titles>().0.get(), ["Ace", "Other"]);
 }
 
 #[test]

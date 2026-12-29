@@ -18,7 +18,7 @@ use crate::state::Readers;
 /// struct Shelves { all: Saved<Vec<Shelf>>, counts: Memo<Counts> }
 ///
 /// fn counts(&self) -> Rc<Counts> {
-///     self.counts.get(|| Counts::of(&self.all.get(), &clips::find().all()))
+///     self.counts.get(|| Counts::of(&self.all.get(), &clips::every()))
 /// }
 /// ```
 ///

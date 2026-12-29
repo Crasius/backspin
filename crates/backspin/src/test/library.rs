@@ -198,7 +198,7 @@ impl Library {
                 && query.fact.as_ref().is_none_or(|fact| has_fact(clip, fact))
         };
         let mut clips: Vec<Clip> = self.world.clips.borrow().iter().filter(fits).cloned().collect();
-        clips.sort_by_key(|clip| std::cmp::Reverse(clip.created));
+        clips.sort_by_key(|clip| std::cmp::Reverse((clip.created, clip.id)));
         clips.truncate(query.limit.map_or(usize::MAX, |limit| limit as usize));
         clips
     }

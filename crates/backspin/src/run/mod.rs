@@ -334,11 +334,18 @@ fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: 
         rows: BTreeMap::new(),
     };
     with(|own| {
-        // The same view with another subject goes on counting, so an old click cannot hit it.
         let mut views = own.views.borrow_mut();
-        let revision = views.get(&view).map_or(0, |live| live.revision);
-        let rows = views.remove(&view).map(|live| live.rows).unwrap_or_default();
-        views.insert(view, Live { revision, rows, ..live });
+        let mut live = live;
+        if let Some(was) = views.remove(&view) {
+            // The same view with another subject goes on counting, so an old click cannot hit it.
+            // One on what only changed meanwhile means what it did.
+            live.revision = was.revision;
+            if was.name == live.name && subject::is_about_the_same(&was.subject, &live.subject) {
+                live.handlers = was.handlers;
+            }
+            live.rows = was.rows;
+        }
+        views.insert(view, live);
         own.stale.borrow_mut().insert(view);
     });
 }
@@ -517,8 +524,9 @@ fn serve(program: &Rc<dyn Program>, call: u64, asked: Asked) {
 }
 
 fn outside_changed(changed: &Changed) {
-    if matches!(changed, Changed::Clips(_)) {
+    if let Changed::Clips(clips) = changed {
         crate::input::forget();
+        crate::services::every::changed(clips);
     }
     if *changed == Changed::Language {
         with(|own| {
@@ -587,6 +595,18 @@ pub(crate) fn say(message: FromAddon) {
     with(|own| own.out.borrow_mut().push(message));
 }
 
+/// Whoever is drawn right now is drawn again when `outside` changes.
+fn reads(outside: Outside) {
+    if let Some(view) = drawing() {
+        with(|own| own.readers.borrow_mut().entry(outside).or_default().insert(view));
+    }
+}
+
+/// [`reads`] for the clips the add-on holds itself.
+pub(crate) fn reads_clips() {
+    reads(Outside::Clips);
+}
+
 /// Asks for a fact; a view that asks is drawn again when the fact changes.
 pub(crate) fn ask(question: Question) -> Answer {
     let outside = match &question {
@@ -602,8 +622,8 @@ pub(crate) fn ask(question: Question) -> Answer {
         | Question::AboutInput(_)
         | Question::Input { .. } => None,
     };
-    if let (Some(view), Some(outside)) = (drawing(), outside) {
-        with(|own| own.readers.borrow_mut().entry(outside).or_default().insert(view));
+    if let Some(outside) = outside {
+        reads(outside);
     }
     if let Question::Saved(name) = &question
         && let Some(value) = with(|own| own.unsent.borrow().get(name).cloned())

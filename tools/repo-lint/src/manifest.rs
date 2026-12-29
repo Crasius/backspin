@@ -16,23 +16,39 @@ use crate::repo::Crate;
 /// each game's integration crate, one row for all of them, and only `bsp-games` may
 /// depend on them, so a new game adds no row.
 const DIRECTION: &[(&str, &[&str], &[&str])] = &[
-    // Layer 0: the add-on contract as plain data, and the domain model.
-    ("bsp-i18n", &[], &[]),
+    // Layer 0: the add-on contract as plain data, the reading of language files, and the domain
+    // model.
     ("backspin-contract", &[], &[]),
+    ("backspin-words", &[], &[]),
+    ("bsp-i18n", &["backspin-words"], &[]),
     ("bsp-model", &[], &[]),
     // Layer 1.
     ("bsp-testkit", &["bsp-model"], &[]),
     ("bsp-ring", &["bsp-model"], &["bsp-testkit"]),
     ("bsp-store", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
-    ("bsp-input", &["bsp-model"], &["bsp-testkit"]),
+    ("bsp-input", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-ipc", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-integration", &["bsp-model"], &[]),
+    // The add-ons' side: the macros and the SDK. An add-on knows `backspin` and nothing else here,
+    // so neither may use a crate of the app.
+    ("backspin-macros", &["backspin-words"], &[]),
+    ("backspin", &["backspin-contract", "backspin-macros", "backspin-words"], &[]),
     // Layer 2: the games' integrations and their registry.
     ("game-*", &["bsp-model", "bsp-integration"], &[]),
-    ("bsp-games", &["bsp-model", "bsp-integration", "bsp-store", "game-*"], &["bsp-detect"]),
+    (
+        "bsp-games",
+        &["bsp-model", "bsp-integration", "bsp-store", "game-*"],
+        &["backspin-contract", "bsp-detect"],
+    ),
     // The clip trigger policy, pure: the engine's runs, the match report's replay and the app's
     // split of a long recording decide by it.
     ("bsp-policy", &["bsp-model"], &[]),
+    // An add-on's view as a picture, without a window: for an export and for what add-ons make.
+    ("bsp-draw", &["backspin-contract", "bsp-input"], &[]),
+    // The sandbox around an add-on's module, and the program that compiles a module and ends: the
+    // compiler is in no program that stays.
+    ("bsp-wasm", &["backspin-contract"], &[]),
+    ("bsp-addon-compile", &["backspin-contract", "bsp-wasm"], &[]),
     // Layer 3.
     ("bsp-gpu", &["bsp-model"], &["bsp-testkit"]),
     ("bsp-audio", &["bsp-model"], &["bsp-testkit"]),
@@ -56,6 +72,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     (
         "bsp-engine",
         &[
+            "backspin-contract",
+            "bsp-draw",
             "bsp-model",
             "bsp-ring",
             "bsp-store",
@@ -78,6 +96,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     (
         "bsp-recorder",
         &[
+            "backspin-contract",
             "bsp-model",
             "bsp-store",
             "bsp-ipc",
@@ -86,13 +105,20 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-engine",
             "bsp-input",
         ],
-        &["bsp-testkit", "bsp-cloud", "bsp-host", "bsp-wasm"],
+        // Its tests play the whole line: a real host, a real module, a real video.
+        &["bsp-testkit", "bsp-cloud", "bsp-host", "bsp-media", "bsp-studio", "bsp-wasm"],
     ),
     // Layers 7 to 9: the UI crates.
     // The theme without a window: what the widgets and an add-on's view stand on.
     ("ui-theme", &["bsp-model"], &[]),
     ("ui-base", &["bsp-model", "bsp-store", "ui-theme"], &[]),
     ("ui-widgets", &["bsp-model", "bsp-store", "ui-theme"], &[]),
+    // What add-ons make of clips, through the recorder's export worker.
+    (
+        "bsp-studio",
+        &["backspin-contract", "bsp-draw", "bsp-ipc", "bsp-media", "bsp-model", "bsp-store"],
+        &["bsp-testkit"],
+    ),
     // The storages of add-ons that keep clips elsewhere; only the add-on host links them (RL019,
     // module `base`).
     (
@@ -108,6 +134,27 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         ],
         &["bsp-testkit"],
     ),
+    // The add-on host (bin backspin-host, shipped as Backspin Host.exe): the one program that runs
+    // add-ons. No crate of the recorder or the app may link it (RL019, module `base`).
+    (
+        "bsp-host",
+        &[
+            "backspin-contract",
+            "bsp-cloud",
+            "bsp-events",
+            "bsp-games",
+            "bsp-input",
+            "bsp-ipc",
+            "bsp-model",
+            "bsp-storage",
+            "bsp-store",
+            "bsp-studio",
+            "bsp-wasm",
+        ],
+        &["bsp-media", "bsp-testkit"],
+    ),
+    // What an add-on shows, drawn with the app's own widgets.
+    ("ui-view", &["backspin-contract", "ui-theme", "ui-widgets"], &["backspin", "bsp-model"]),
     (
         "ui-player",
         &["bsp-model", "bsp-media", "bsp-decode", "ui-theme", "ui-base"],
@@ -119,6 +166,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     (
         "ui-library",
         &[
+            "backspin-contract",
+            "ui-view",
             "bsp-model",
             "bsp-store",
             "bsp-ipc",
@@ -134,6 +183,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     (
         "ui-editor",
         &[
+            "backspin-contract",
+            "ui-view",
             "bsp-model",
             "bsp-store",
             "bsp-input",
@@ -174,15 +225,17 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-media",
             "bsp-decode",
             "backspin-contract",
+            "bsp-draw",
             "ui-theme",
             "ui-base",
             "ui-widgets",
+            "ui-view",
             "ui-player",
             "ui-library",
             "ui-editor",
             "ui-settings",
         ],
-        &["bsp-testkit"],
+        &["bsp-input", "bsp-testkit"],
     ),
     // The setup (bin backspin-setup, shipped as Backspin Setup.exe): its own
     // window on the app's theme and widgets; it links no program it installs.
@@ -193,10 +246,33 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // The anti-cheat proof: the product's reads through bsp-capture, run against the
     // pattern window in its ignored test.
     ("ac-proof", &["bsp-capture"], &["bsp-model", "bsp-testkit"]),
+    // The add-on author's command (`cargo backspin`), and the two that draw an invented library.
+    (
+        "backspin-tool",
+        &[
+            "backspin",
+            "backspin-contract",
+            "backspin-words",
+            "bsp-ipc",
+            "bsp-model",
+            "bsp-store",
+            "bsp-wasm",
+            "ui-theme",
+            "ui-view",
+            "ui-widgets",
+        ],
+        &[],
+    ),
+    (
+        "demo-library",
+        &["backspin", "backspin-contract", "bsp-input", "bsp-model", "bsp-store"],
+        &[],
+    ),
+    ("sample-clips", &["bsp-engine", "bsp-model"], &[]),
 ];
 
 /// The words of every crate that shows any: layer 0 below the whole table, so no row names it. It
-/// uses no workspace crate itself.
+/// uses only `backspin-words`, which add-ons read their words with too.
 const WORDS_CRATE: &str = "bsp-i18n";
 
 /// The workspace crates a member may depend on: any kind, and dev-only.

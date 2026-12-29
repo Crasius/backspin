@@ -379,7 +379,9 @@ impl<T: 'static> Setup<T> {
     ) -> More<'_> {
         let more = self.do_it(named(&action), place, title, move |this, subject| {
             let (clips, filter) = match subject {
-                Subject::Clips(clips) | Subject::Library { clips, .. } => (clips, WallFilter::default()),
+                Subject::Clips(clips) | Subject::Library { clips, .. } => {
+                    (clips, WallFilter::default())
+                }
                 Subject::Wall { clips, filter } => (clips, filter),
                 Subject::Clip(clip) => (vec![*clip], WallFilter::default()),
                 _ => Default::default(),

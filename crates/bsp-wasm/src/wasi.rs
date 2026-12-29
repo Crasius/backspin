@@ -144,7 +144,8 @@ mod tests {
     }
 
     fn run(code: &str) {
-        module("", code).unwrap().handle(&ToAddon::Setup).unwrap();
+        let mut own = module("", code).expect("it starts");
+        own.handle(&ToAddon::Setup).expect("it finds what it looks for");
     }
 
     #[test]

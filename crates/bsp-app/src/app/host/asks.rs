@@ -150,7 +150,7 @@ fn take(app: &mut App, ctx: &Context, asked: Asked) {
     let now = ctx.input(|input| input.time);
     match asked.what {
         Wanted::ToSend { .. }
-        | Wanted::Op(Op::Confirm { .. } | Op::SetSecret { .. } | Op::Clips(ClipOp::Delete(_))) => {
+        | Wanted::Op(Op::Confirm { .. } | Op::AskSecret { .. } | Op::Clips(ClipOp::Delete(_))) => {
             app.host.asks.questions.push_back(asked);
         }
         Wanted::Op(Op::Tell { text, is_error, opens }) => {
@@ -315,12 +315,14 @@ pub fn show(app: &mut App, ctx: &Context) {
             let name = name_of(app, &question.addon);
             let size = ByteSize::from_bytes(*bytes).to_string();
             let what = match clip.as_deref() {
-                _ if clips.is_empty() && *knows_user => t!("ask.send.knows").to_owned(),
+                _ if clips.is_empty() && *knows_user => None,
                 // A storage, before the first clip is picked.
-                _ if clips.is_empty() => t!("ask.send.as_set_up").to_owned(),
-                Some(clip) if clips.len() == 1 => t!("ask.send.clip", clip, size),
-                _ => t!("ask.send.clips", count = clips.len(), size),
+                _ if clips.is_empty() => Some(t!("ask.send.as_set_up").to_owned()),
+                Some(clip) if clips.len() == 1 => Some(t!("ask.send.clip", clip, size)),
+                _ => Some(t!("ask.send.clips", count = clips.len(), size)),
             };
+            let knows = knows_user.then(|| t!("ask.send.knows"));
+            let what: Vec<&str> = what.as_deref().into_iter().chain(knows).collect();
             to_send(ctx, (&question, &name, is_new), &what, to)
         }
         Wanted::Op(Op::Clips(ClipOp::Delete(clips))) => {
@@ -340,7 +342,7 @@ pub fn show(app: &mut App, ctx: &Context) {
                 is_new,
             },
         ),
-        Wanted::Op(Op::SetSecret { name, .. }) => secret(app, ctx, (&question, name, is_new)),
+        Wanted::Op(Op::AskSecret { name }) => secret(app, ctx, (&question, name, is_new)),
         Wanted::Op(_) => Answer::No,
     };
     match answer {
@@ -402,21 +404,22 @@ fn delete(
     answer
 }
 
-/// "Send to discord.com?": `what` goes there, and that the yes holds for this address.
+/// "Send to discord.com?": the lines of `what` goes there, and that the yes holds for this address.
 fn to_send(
     ctx: &Context,
     (question, name, is_new): (&Asked, &str, bool),
-    what: &str,
+    what: &[&str],
     to: &str,
 ) -> Answer {
     let title = t!("ask.send.title", to);
     let from_now_on = t!("ask.send.from_now_on", name, to);
+    let lines: Vec<&str> = what.iter().copied().chain([&*from_now_on]).collect();
     dialog::ask(
         ctx,
         &Question {
             id: id(question),
             title: &title,
-            lines: &[what, &from_now_on],
+            lines: &lines,
             yes: t!("ask.send.yes"),
             is_destructive: false,
             focus: Focus::No,

@@ -181,9 +181,14 @@ impl Secret {
     /// Asks the user for it, if it is not set.
     pub async fn ask_once(&self) -> crate::Result {
         if !self.is_set() {
-            run::work_only(Op::SetSecret { name: self.0.clone(), value: None }).await?;
+            run::work_only(Op::AskSecret { name: self.0.clone() }).await?;
         }
         Ok(())
+    }
+
+    /// Forgets it, as when a server no longer knows it: [`Secret::ask_once`] then asks anew.
+    pub fn forget(&self) {
+        run::order(Op::ForgetSecret { name: self.0.clone() });
     }
 
     /// The name it is kept under, for a place that takes one: [`crate::storage::S3::key`].

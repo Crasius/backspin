@@ -864,7 +864,7 @@ impl Core {
             }
             ToHost::SetSecret { addon, name, value } => {
                 let Some(own) = self.addons.get(&addon) else { return };
-                if let Err(error) = own.keep.set_secret(&name, value, By::User) {
+                if let Err(error) = own.keep.set_secret(&name, value) {
                     self.not_kept(&addon, &error);
                 }
                 self.changed(&addon, Changed::Settings);
@@ -926,10 +926,14 @@ impl Core {
         first.map(|(id, _)| id.clone())
     }
 
-    /// Whoever reads a game.
+    /// Whoever reads a game. One we bring only our own add-on, also while it is off: what a game says
+    /// may hold the user's session with its maker (the report of a VALORANT match).
     fn reader(&self, game: &str) -> Option<String> {
+        let brings = |own: &Own| own.games.iter().any(|own| own == game);
+        let is_one_of_ours = self.addons.values().any(|own| own.found.is_ours && brings(own));
         self.first(|own| {
-            own.games.iter().any(|own| own == game)
+            brings(own)
+                && (own.found.is_ours || !is_one_of_ours)
                 && own.package.setup.provides.iter().any(|own| own == GAME_INTERFACE)
                 && permission::allow(&own.package, &own.choice.refused, &Permission::Game).is_ok()
         })
@@ -1327,8 +1331,8 @@ impl Core {
                 self.answer(&key, done(written));
                 self.changed(&key.addon, Changed::Settings);
             }
-            Op::SetSecret { name, value: Some(value) } => {
-                let written = own.keep.set_secret(&name, value, By::AddOn);
+            Op::ForgetSecret { name } => {
+                let written = own.keep.set_secret(&name, String::new());
                 self.answer(&key, done(written));
                 self.changed(&key.addon, Changed::Settings);
                 self.storage_changed(&key.addon);
@@ -1366,6 +1370,14 @@ impl Core {
             }
             Op::Recorder(op) => self.start_order(&key, op, recorder),
             Op::Storage(op) => self.storage_op(key, op),
+            Op::Open(Target::Url(address)) if own.keep.knows_user() => {
+                let own = own.for_requests();
+                self.work(key, move |work| {
+                    own.may_tell(&address, "browser", work)?;
+                    work.ask_app(Op::Open(Target::Url(address)))?;
+                    Ok(Blob::default())
+                });
+            }
             Op::SignIn(service) => {
                 let own = own.for_requests();
                 // The user began anew: the page of the last one leads nowhere.
@@ -1377,9 +1389,9 @@ impl Core {
                 self.work(key, move |work| sign_in::sign_in(service, &own, work));
             }
             Op::SignOut { secret } => {
-                let keep = Arc::clone(&own.keep);
+                let own = own.for_requests();
                 self.work(key, move |work| {
-                    keep.sign_out(&secret);
+                    own.keep.sign_out(&secret, &|url| own.may_dial(url));
                     work.send(Event::SecretChanged(work.addon().to_owned()));
                     Ok(Blob::default())
                 });
@@ -1389,7 +1401,7 @@ impl Core {
             }
             // Its thread kept them already.
             Op::Save { .. } | Op::KeepPicture { .. } => {}
-            Op::SetSecret { value: None, .. }
+            Op::AskSecret { .. }
             | Op::Confirm { .. }
             | Op::Tell { .. }
             | Op::Open(_)

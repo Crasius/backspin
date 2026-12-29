@@ -17,6 +17,10 @@
 //! Where the tokens come from lies beside the add-on's data (`sign-in/<name>.json`), with nothing
 //! secret in it: a new start of the host renews without the add-on.
 //!
+//! Every request of a sign-in, also the renewal nobody asked for and the one that ends it, goes only
+//! where the add-on may go at that moment ([`MayDial`]). Signing out without that forgets the
+//! sign-in here, and the service is not told.
+//!
 //! # The browser
 //! [`sign_in`] listens on a free port of 127.0.0.1 until one request for `/callback` comes with the
 //! `state` this attempt sent. Anything else that knocks is answered and forgotten, so another page
@@ -53,7 +57,7 @@ use ureq::http::Response;
 
 use crate::core::{Event, clock};
 use crate::library::fault;
-use crate::net::http::{Address, Own};
+use crate::net::http::Own;
 use crate::work::Work;
 
 /// The longest one request for tokens takes (our own).
@@ -87,6 +91,9 @@ pub(crate) struct SignIns {
     held: Mutex<HashMap<String, Held>>,
 }
 
+/// Whether the add-on may reach this address now.
+pub(crate) type MayDial<'a> = &'a dyn Fn(&str) -> Result<(), Fault>;
+
 /// What a request for a token came to.
 pub(crate) enum Token {
     /// The secret is no sign-in.
@@ -116,7 +123,7 @@ impl SignIns {
     }
 
     /// The access token of the sign-in `name`, renewed when the last one ran out (module doc).
-    pub(crate) fn token(&self, name: &str) -> Result<Token, Fault> {
+    pub(crate) fn token(&self, name: &str, may: MayDial<'_>) -> Result<Token, Fault> {
         let mut all = self.held();
         if !all.contains_key(name) {
             let service = json_file::load_json::<Option<SignIn>>(&self.file(name)).value;
@@ -135,6 +142,7 @@ impl SignIns {
         let Some(refresh) = &own.refresh else {
             return Err(fault(FaultKind::NotAllowed, t!("sign_in.nobody")));
         };
+        may(&own.service.tokens)?;
         let spent = RefreshToken::new(refresh.expose().to_owned());
         match self.refreshed(&own.service, &spent) {
             Ok(tokens) => self.take(name, own, &tokens).map(Token::Is),
@@ -235,7 +243,7 @@ impl SignIns {
     }
 
     /// Ends the sign-in `name` at the service and forgets it, whatever the service answers.
-    pub(crate) fn sign_out(&self, name: &str) {
+    pub(crate) fn sign_out(&self, name: &str, may: MayDial<'_>) {
         // Loads it, should nobody have used it since the start.
         let _loaded = self.held().contains_key(name) || {
             let service = json_file::load_json::<Option<SignIn>>(&self.file(name)).value;
@@ -246,7 +254,9 @@ impl SignIns {
             })
         };
         let own = self.held().remove(name);
-        if let Some(Held { service, refresh: Some(refresh), .. }) = own {
+        if let Some(Held { service, refresh: Some(refresh), .. }) = own
+            && may(&service.ends).is_ok()
+        {
             let form = form_urlencoded::Serializer::new(String::new())
                 .append_pair("client_id", &service.client)
                 .append_pair("token", refresh.expose())
@@ -322,7 +332,8 @@ fn client(service: &SignIn, redirect: Option<String>) -> Result<Client, Fault> {
 /// Has the user sign in (module doc). It returns once the browser came back.
 pub(crate) fn sign_in(service: SignIn, own: &Own, work: &Work) -> Result<Blob, Fault> {
     for address in [&service.page, &service.tokens, &service.ends] {
-        own.check(&Address::read(address)?)?;
+        own.may_dial(address)?;
+        own.may_tell(address, "sign-in", work)?;
     }
     let unstarted = |error: io::Error| fault(FaultKind::Failed, format!("{}", error.kind()));
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(unstarted)?;

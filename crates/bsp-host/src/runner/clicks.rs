@@ -77,9 +77,7 @@ impl Clicks {
     pub(crate) fn begins(&mut self, ticket: Ticket, op: &Op, turn: Turn) {
         let answer = match op {
             Op::Sleep(_) => Answer::Late,
-            Op::Confirm { .. } | Op::PickFolder { .. } | Op::SetSecret { value: None, .. } => {
-                Answer::OfUser
-            }
+            Op::Confirm { .. } | Op::PickFolder { .. } | Op::AskSecret { .. } => Answer::OfUser,
             _ if turn.is_first => Answer::Awaited,
             _ => Answer::Passed,
         };

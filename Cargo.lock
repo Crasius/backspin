@@ -661,6 +661,7 @@ dependencies = [
  "bsp-wasm",
  "serde_json",
  "windows",
+ "winresource",
 ]
 
 [[package]]
@@ -926,6 +927,7 @@ dependencies = [
  "tracing",
  "ureq",
  "wat",
+ "winresource",
 ]
 
 [[package]]

@@ -52,4 +52,8 @@ bsp-model = { workspace = true, features = ["test-support"] }
 bsp-store = { workspace = true, features = ["test-support"] }
 # The tests compile their modules themselves.
 bsp-wasm = { workspace = true, features = ["compile"] }
-wat = "1"
+wat.workspace = true
+
+[build-dependencies]
+# The icon and the version details of Backspin Host.exe (build.rs).
+winresource.workspace = true

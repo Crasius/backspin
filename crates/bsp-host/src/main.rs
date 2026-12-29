@@ -1,8 +1,12 @@
 //! `Backspin Host.exe` (`bsp_host`): one per user and profile, started by the app or the recorder
 //! when an add-on is needed. A second one ends at once: the first serves everybody.
+//!
+//! It takes no arguments and refuses any before it touches a thing of the user's: whoever tries
+//! `--help` must not get a host on their own clips.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -30,6 +34,12 @@ fn program(folder: &Path, shipped: &str, built: &str) -> PathBuf {
 }
 
 fn main() -> ExitCode {
+    if let Some(unknown) = std::env::args_os().nth(1) {
+        let (unknown, host) = (unknown.display(), "Backspin Host takes no arguments");
+        // Without a console there is nobody to read it; the exit code says enough then.
+        let _unread = writeln!(std::io::stderr(), "{host}, and does not know `{unknown}`");
+        return ExitCode::FAILURE;
+    }
     // Kept until the end: it is what makes this the only one.
     let _instance = match SingleInstance::acquire(HOST) {
         Ok(Some(instance)) => instance,

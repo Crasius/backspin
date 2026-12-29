@@ -37,6 +37,7 @@ pub mod parts;
 pub mod pictures;
 pub mod pipe;
 pub mod sentences;
+mod storages;
 pub mod values;
 
 use std::path::{Path, PathBuf};
@@ -199,6 +200,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
         ctx.request_repaint();
     }
     pictures::follow(app, ctx, is_new);
+    storages::follow(app);
     if app.host.looks.follow(&app.host.places) {
         dress(app, ctx);
     }

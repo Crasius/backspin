@@ -213,6 +213,29 @@ fn a_job_ends_with_its_outcome_or_with_the_addon_and_a_switch_off_shuts_it_down(
     assert!(addons.link(ID).is_none());
 }
 
+/// The add-on host's storage has the place of the program of its id, whatever that one's switch
+/// says, and gives it back.
+#[test]
+fn a_storage_of_the_host_takes_the_place_of_the_program_of_its_id() {
+    let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
+    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
+    let storage = || bsp_addon::manifest::Manifest { exe: None, ..fake::manifest(ID) };
+    addons.follow(&switched_on(ID));
+    ready(&addons, ID);
+
+    assert!(addons.host_runs(vec![storage()]));
+    until("the program to end", || dial.sent().last() == Some(&ToAddon::Shutdown));
+    assert!(!addons.host_runs(vec![storage()]), "nothing new");
+    addons.follow(&AddonSettings::default());
+    ready(&addons, ID);
+    assert_eq!((addons.listed().len(), addons.is_hosted(ID)), (1, true));
+    assert_eq!(addons.link(ID).unwrap().addon.exe, None);
+
+    assert!(addons.host_runs(Vec::new()));
+    addons.follow(&AddonSettings::default());
+    assert!(addons.link(ID).is_none() && addons.listed()[0].id() == Some(ID));
+}
+
 /// A surface that takes the pictures and draws nothing.
 #[derive(Default)]
 struct NoSurface {

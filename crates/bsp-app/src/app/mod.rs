@@ -579,6 +579,9 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.announce_window(ctx);
         self.every_pass(ctx);
+        if self.window.went_down(ctx) {
+            crate::platform::give_memory_back();
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {

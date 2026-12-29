@@ -1111,7 +1111,7 @@ impl Core {
         let has = |ids: &[_]| clips.is_empty() || ids.iter().any(|id| clips.contains(id));
         let is_about = |about: &About| match about {
             About::Clip(id) | About::Frames { clip: id, .. } => has(&[*id]),
-            About::Clips(ids) => has(ids),
+            About::Clips(ids) | About::Wall { clips: ids, .. } => has(ids),
             About::Library(game) => {
                 clips.is_empty()
                     || clips

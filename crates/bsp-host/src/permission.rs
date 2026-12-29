@@ -36,6 +36,11 @@ fn allow(package: &Package, refused: &[Permission], asked: &Permission) -> Resul
     Err(fault(FaultKind::NotAllowed, text))
 }
 
+/// Whether `package` asked for it and the user did not take it back.
+pub(crate) fn is_allowed(package: &Package, refused: &[Permission], asked: &Permission) -> bool {
+    allow(package, refused, asked).is_ok()
+}
+
 /// The hosts an add-on may reach right now.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Hosts(Vec<Permission>);

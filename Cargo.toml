@@ -162,6 +162,8 @@ png = { version = "0.18", default-features = false }
 eframe = { version = "0.37", default-features = false, features = ["glow", "accesskit", "default_fonts", "clipboard"] }
 egui = { version = "0.37", default-features = false, features = ["default_fonts", "monochrome_emoji_fonts"] }
 egui_kittest = "0.37"
+# The QR codes add-ons show (ui-view): text to modules, no pictures and no dependencies.
+qrcodegen = "1.8"
 # The window handle behind eframe's CreationContext, for the integrated caption (ui-base platform).
 raw-window-handle = "0.6"
 glow = "0.17"

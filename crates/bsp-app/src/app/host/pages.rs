@@ -102,23 +102,29 @@ pub fn navigation(ui: &mut Ui, pages: &[Tab], current: Page, keep: f32) -> Optio
 /// The words of add-ons in the window's head, at the right end of `ui` leftwards.
 pub fn status(ui: &mut Ui, host: &Host, pictures: &mut dyn Pictures) {
     for added in host.places.at(&Place::Status, None) {
-        let size = vec2(STATUS_WIDTH.min(ui.available_width()), tokens::HEAD_CONTROL);
+        let Some(content) = host.places.show(&added, About::None) else { continue };
+        let Content::View(node) = &*content else { continue };
+        let mut parts = NoParts;
+        let mut painter = Painter { places: &host.places, pictures, parts: &mut parts };
+        let width = painter.width(ui, &added, &About::None, node);
+        // Half a word says nothing: without the room for all of it, it stays away.
+        if width == 0.0 || width > STATUS_WIDTH.min(ui.available_width()) {
+            continue;
+        }
+        let size = vec2(width, tokens::HEAD_CONTROL);
         let right = ui.available_rect_before_wrap();
         let place = Rect::from_min_size(
             egui::pos2(right.right() - size.x, right.center().y - size.y / 2.0),
             size,
         );
-        let mut parts = NoParts;
-        let mut painter = Painter { places: &host.places, pictures, parts: &mut parts };
         let mut child = ui.new_child(
             UiBuilder::new()
                 .id_salt((&added.addon, &added.contribution.id))
                 .max_rect(place)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        if painter.view(&mut child, &added, &About::None) {
-            ui.advance_cursor_after_rect(place);
-        }
+        painter.node(&mut child, &added, &About::None, node);
+        ui.advance_cursor_after_rect(place);
     }
 }
 

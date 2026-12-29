@@ -166,7 +166,8 @@ pub fn curve(points: &[Dot], step: f32) -> Vec<Dot> {
     for (at, &to) in points.iter().enumerate() {
         let back = |by: usize| at.checked_sub(by).and_then(|at| points.get(at)).copied();
         if let Some(from) = back(1) {
-            let ends = [back(2).unwrap_or(from), from, to, points.get(at + 1).copied().unwrap_or(to)];
+            let ends =
+                [back(2).unwrap_or(from), from, to, points.get(at + 1).copied().unwrap_or(to)];
             let apart = (to.at[0] - from.at[0]).hypot(to.at[1] - from.at[1]);
             let pieces = (1..MOST).find(|own| f32::from(*own) * step >= apart).unwrap_or(MOST);
             for piece in 1..pieces {

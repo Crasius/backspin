@@ -25,6 +25,7 @@ use serde::de::DeserializeOwned;
 use crate::action::{Handler, Task};
 use crate::error::{Error, Result};
 use crate::event::{Event, SettingsChanged};
+use crate::jobs::Progress;
 use crate::sheet::OpenSheet;
 
 /// Draws a place for its subject; the handlers of what it drew go into the list.
@@ -84,6 +85,7 @@ enum Outside {
     Settings,
     Running,
     Words,
+    Storage,
 }
 
 /// A view on the screen.
@@ -424,6 +426,7 @@ fn outside_changed(changed: &Changed) {
         Changed::Settings => Outside::Settings,
         Changed::Running => Outside::Running,
         Changed::Language => Outside::Words,
+        Changed::Storage => Outside::Storage,
         // Only this add-on writes what it saved, and it tells its readers itself.
         Changed::Saved(_) => return,
     };
@@ -456,6 +459,11 @@ pub(crate) fn ask(question: Question) -> Answer {
         Question::Settings { .. } | Question::HasSecret(_) => Some(Outside::Settings),
         Question::Running => Some(Outside::Running),
         Question::Words => Some(Outside::Words),
+<<<<<<< HEAD
+=======
+        Question::Storage => Some(Outside::Storage),
+        Question::Now | Question::Offset(_) | Question::Saved(_) => None,
+>>>>>>> v2
         // What was recorded changes only with its clip, and the view is about that.
         Question::Now
         | Question::Offset(_)
@@ -599,6 +607,16 @@ impl<R> Ask<R> {
         decode(&blob.await?.0).ok()
     }
 
+    /// Waits for the result and shows how far it is until then.
+    pub(crate) async fn with_progress(mut self, shown: Option<Progress>) -> Result<R> {
+        if let Some(shown) = shown {
+            while let Some(part) = self.progress::<f32>().await {
+                shown.part(part);
+            }
+        }
+        self.await
+    }
+
     pub(crate) fn number(&self) -> u64 {
         self.ticket.0
     }
@@ -623,6 +641,7 @@ impl<R> Drop for Ask<R> {
     fn drop(&mut self) {
         let Some(own) = self.runtime.upgrade() else { return };
         own.waiting.borrow_mut().remove(&self.ticket);
+        own.watched.borrow_mut().remove(&self.ticket);
         if self.waiting.borrow().result.is_none() {
             own.out.borrow_mut().push(FromAddon::Cancel(self.ticket));
         }

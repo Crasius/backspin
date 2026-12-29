@@ -287,7 +287,8 @@ fn strip(mut path: Vec<(Pos2, f32, Color32)>) -> Mesh {
     }
     let mut before: Option<Pos2> = None;
     for (at, &(point, width, color)) in path.iter().enumerate() {
-        let (inner, outer) = ((width - FEATHER).max(0.0) / 2.0, width.max(FEATHER) / 2.0 + FEATHER / 2.0);
+        let (inner, outer) =
+            ((width - FEATHER).max(0.0) / 2.0, width.max(FEATHER) / 2.0 + FEATHER / 2.0);
         // A line thinner than the feather is as wide as it, and as much fainter.
         let thin = (width / FEATHER).min(1.0);
         let into = before.map(|before| (point - before).normalized());

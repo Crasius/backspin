@@ -982,6 +982,7 @@ dependencies = [
  "base64 0.23.1",
  "bsp-cloud",
  "bsp-events",
+ "bsp-input",
  "bsp-ipc",
  "bsp-model",
  "bsp-store",
@@ -4417,6 +4418,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
+
+[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5662,6 +5669,7 @@ dependencies = [
 name = "ui-library"
 version = "0.7.3"
 dependencies = [
+ "backspin-contract",
  "bsp-decode",
  "bsp-i18n",
  "bsp-media",
@@ -5675,6 +5683,7 @@ dependencies = [
  "tracing-subscriber",
  "ui-base",
  "ui-theme",
+ "ui-view",
  "ui-widgets",
 ]
 
@@ -5745,10 +5754,13 @@ dependencies = [
 name = "ui-view"
 version = "0.7.3"
 dependencies = [
+ "backspin",
  "backspin-contract",
+ "bsp-i18n",
  "bsp-model",
  "egui",
  "egui_kittest",
+ "qrcodegen",
  "serde",
  "serde_json",
  "tracing",

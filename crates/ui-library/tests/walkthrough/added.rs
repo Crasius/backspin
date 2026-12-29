@@ -1,0 +1,528 @@
+//! What add-ons put on the wall: groups with their headings among several games and alone, the words
+//! on cards, entries in the clip menu, keys, the choice of a grouping, and that nothing moves under
+//! the user's hand. The host is played (`crate::host`).
+
+use std::fs;
+use std::sync::Arc;
+
+use backspin_contract::clip::ClipId as Id;
+use backspin_contract::link::About;
+use backspin_contract::place::{Badge, Card, Content, Contribution, Group, Heading, Place};
+use backspin_contract::view::{
+    Icon, Kind, MenuEntry, Node, Picture, Shows, Space, TextStyle, Tone, Value, Weight,
+};
+use bsp_media::RgbaImage;
+use bsp_model::game::GameId;
+use bsp_model::settings::Theme;
+use egui::accesskit::Role;
+use egui::{Key, Modifiers, MouseWheelUnit, Vec2, pos2, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use ui_library::logic::filter::{Filter, Pick};
+use ui_library::{Choices, PictureSource, Unplayable};
+use ui_theme::test_support::{clip_audit, shots};
+
+use crate::host::{Done, Host, Painted, adds, slope};
+use crate::support::{self, App, Clip, HeldWrites, Scratch, card_rect, cards, settle, wheel};
+
+const LEAGUE: &str = "league-of-legends";
+const VALORANT: &str = "valorant";
+const KOVAAKS: &str = "kovaaks";
+const BOARD: Vec2 = vec2(1440.0, 900.0);
+const SMALLEST: Vec2 = vec2(960.0, 640.0);
+
+/// The clips: an evening of several games, a match over midnight, and days before the add-ons.
+fn clips() -> Vec<Clip> {
+    let at = |id: u128, game: &'static str, minutes: i64| Clip::new(id).of(game).at(minutes);
+    let mut clips = vec![
+        at(1, "cs2", 5),
+        at(2, LEAGUE, 20),
+        at(3, LEAGUE, 30).titled(None).with(&["kill", "kill"]),
+        at(4, LEAGUE, 42),
+        at(5, LEAGUE, 70),
+        at(6, LEAGUE, 85),
+        at(15, "the-finals", 240),
+        at(16, "the-finals", 250),
+        at(17, LEAGUE, 300),
+        at(18, KOVAAKS, 400),
+        at(19, KOVAAKS, 410),
+        at(20, LEAGUE, 1278),
+        at(21, LEAGUE, 1300),
+        at(22, "cs2", 1500),
+        at(23, "cs2", 1510),
+        at(24, "the-finals", 1520),
+        at(30, KOVAAKS, 4000),
+        at(31, KOVAAKS, 4010),
+    ];
+    clips.extend((7..15).map(|id| at(id, VALORANT, 80 + i64::try_from(id).unwrap() * 7)));
+    clips.extend((40..52).map(|id| at(id, "cs2", 5800 + i64::try_from(id).unwrap() * 9)));
+    clips
+}
+
+fn badge(text: &str, tone: Tone) -> Badge {
+    Badge { text: text.to_owned(), tone, ..Badge::default() }
+}
+
+fn group(key: &str, clips: impl IntoIterator<Item = u128>, heading: Heading) -> Group {
+    let clips = clips.into_iter().map(Id).collect();
+    Group { key: key.to_owned(), clips, heading, ..Group::default() }
+}
+
+/// "Ahri  Ranked · 31 min  Victory" and the build.
+fn match_of(champion: &str, line: &str, is_won: bool) -> Heading {
+    let chip = if is_won { badge("Victory", Tone::Good) } else { badge("Defeat", Tone::Bad) };
+    let items = ["Luden's Echo", "Sorcerer's Shoes", "Shadowflame", "Rabadon's Deathcap"];
+    Heading {
+        title: champion.to_owned(),
+        picture: Some(Picture::Asset(champion.to_owned())),
+        line: line.to_owned(),
+        chips: vec![chip],
+        pictures: items.map(|item| (Picture::Asset(item.to_owned()), item.to_owned())).into(),
+        alone: None,
+    }
+}
+
+fn league() -> Vec<Group> {
+    let details =
+        MenuEntry { label: "Copy build".to_owned(), action: Some(7), ..MenuEntry::default() };
+    let mut first = group(
+        "m1",
+        [2, 3, 4],
+        match_of("Ahri", "Ranked Solo \u{b7} 31 min \u{b7} 12 / 3 / 8", true),
+    );
+    first.menu = vec![details];
+    vec![
+        first,
+        group("m2", [5, 6], match_of("Jinx", "ARAM \u{b7} 18 min", false)),
+        group("m3", [17], match_of("Lux", "Ranked Solo \u{b7} 27 min", true)),
+        group("m4", [20, 21], match_of("Miss Fortune", "Ranked Flex \u{b7} 34 min", true)),
+    ]
+}
+
+/// A host and what its add-ons put where.
+type Added = (Host, Vec<(&'static str, Vec<Contribution>)>);
+
+fn host() -> Added {
+    let host = Host::default();
+    let runs = |own: Contribution| Contribution { runs: true, ..own };
+    let send = Contribution {
+        needs_video: true,
+        ..adds("send", Place::ClipMenu, "Send to Discord", None)
+    };
+    let addons = vec![
+        (
+            "league",
+            vec![
+                adds("wall", Place::Wall, "By match", Some(LEAGUE)),
+                adds("cards", Place::Card, "", Some(LEAGUE)),
+                Contribution {
+                    asks: true,
+                    ..adds("match", Place::ClipMenu, "Match", Some(LEAGUE))
+                },
+            ],
+        ),
+        ("valorant", vec![adds("wall", Place::Wall, "By match", Some(VALORANT))]),
+        ("kovaaks", vec![adds("wall", Place::Wall, "By scenario", Some(KOVAAKS))]),
+        (
+            "discord",
+            vec![
+                Contribution { key: Some("Ctrl+D".to_owned()), ..runs(send) },
+                adds("cards", Place::Card, "", None),
+            ],
+        ),
+    ];
+    let library = |game: &str| About::Library(game.to_owned());
+    host.show("league", "wall", library(LEAGUE), Content::Groups(league()));
+    let jett = Heading {
+        title: "Jett".to_owned(),
+        picture: Some(Picture::Asset("Jett".to_owned())),
+        line: "Ascent \u{b7} Competitive \u{b7} 13 : 9".to_owned(),
+        chips: vec![badge("Victory", Tone::Good)],
+        ..Heading::default()
+    };
+    host.show(
+        "valorant",
+        "wall",
+        library(VALORANT),
+        Content::Groups(vec![group("v1", 7..15, jett)]),
+    );
+    let scenario = Heading {
+        title: "1w6ts reload".to_owned(),
+        line: "Best 1,042".to_owned(),
+        ..Heading::default()
+    };
+    let scenario = group("1w6ts", [18, 19, 30, 31], scenario);
+    host.show("kovaaks", "wall", library(KOVAAKS), Content::Groups(vec![scenario]));
+    let entries = ["Open match page", "Copy match id"].map(|label| MenuEntry {
+        label: label.to_owned(),
+        action: Some(if label.starts_with("Open") { 1 } else { 2 }),
+        ..MenuEntry::default()
+    });
+    host.show("league", "match", About::Clips(vec![Id(2)]), Content::Menu(entries.into()));
+    host.cards(
+        "league",
+        "cards",
+        vec![Card {
+            clip: Id(3),
+            title: "Double kill with Ahri".to_owned(),
+            line: "Mid \u{b7} level 11 \u{b7} against Syndra".to_owned(),
+            ..Card::default()
+        }],
+    );
+    let sent = Badge {
+        icon: Some(Icon("link_simple".into())),
+        hint: "Sent to #clips".to_owned(),
+        ..Badge::default()
+    };
+    let sending = Badge {
+        progress: Some(0.6),
+        hint: "Sending".to_owned(),
+        icon: Some(Icon("arrow_up".into())),
+        ..Badge::default()
+    };
+    let card = |clip: u128, badges: Vec<Badge>| Card { clip: Id(clip), badges, ..Card::default() };
+    let own = vec![
+        card(4, vec![sent.clone()]),
+        card(8, vec![sending]),
+        card(23, vec![sent, badge("2 replies", Tone::Accent)]),
+    ];
+    host.cards("discord", "cards", own);
+    (host, addons)
+}
+
+/// A line that shows `clips` on the wall.
+fn shows(label: &str, clips: &[u128]) -> Node {
+    let kind = Kind::Button {
+        label: label.to_owned(),
+        icon: Some(Icon("stack".into())),
+        weight: Weight::Quiet,
+        is_busy: false,
+    };
+    let clips = clips.iter().copied().map(Id).collect();
+    let mut node = Node::from(kind);
+    node.look.shows = Some(Shows { title: label.to_owned(), clips, key: label.to_owned() });
+    node
+}
+
+/// The section "Collections" an add-on puts into the rail.
+fn collections(aces: &[u128]) -> Content {
+    let mut list = Node::from(Kind::Column);
+    list.look.gap = Some(Space::None);
+    list.children = vec![
+        shows("Highlights", &[1, 2, 7, 15, 40]),
+        shows("Aces", aces),
+        shows("For the montage", &[5, 9, 31]),
+    ];
+    let mut new = Node::from(Kind::Button {
+        label: String::new(),
+        icon: Some(Icon("plus".into())),
+        weight: Weight::Quiet,
+        is_busy: false,
+    });
+    new.look.hint = "New collection".to_owned();
+    list.tools = vec![new];
+    Content::View(list)
+}
+
+/// A line of words as a view.
+fn line(words: &str) -> Content {
+    let kind = Kind::Text { text: words.to_owned(), style: TextStyle::Body };
+    Content::View(Node::from(kind))
+}
+
+/// The add-on `organise`, with the rail's section and the head over what it shows, and League's
+/// head over its own wall.
+fn with_rail((host, mut addons): Added) -> Added {
+    let own = vec![
+        adds("collections", Place::Rail, "Collections", None),
+        adds("rules", Place::ShownHead, "", None),
+    ];
+    addons.push(("organise", own));
+    addons.push(("records", vec![adds("record", Place::WallHead, "", Some(LEAGUE))]));
+    host.show("organise", "collections", About::None, collections(&[2, 7]));
+    let rules = "Clips from any game with an ace, and 1 added by hand";
+    host.show("organise", "rules", About::Shown("Aces".to_owned()), line(rules));
+    let record = "7 matches, 5 won, most kills with Ahri";
+    host.show("records", "record", About::Game(LEAGUE.to_owned()), line(record));
+    (host, addons)
+}
+
+/// Pictures of two colours each, so tiles are told apart.
+fn colours() -> PictureSource {
+    Arc::new(|video, _, width| {
+        fs::metadata(video).map_err(|_| Unplayable::Missing)?;
+        let name = video.file_name().unwrap().to_string_lossy().into_owned();
+        let seed = name.bytes().fold(3, |sum: u32, byte| sum.wrapping_mul(33) ^ u32::from(byte));
+        let size = [usize::try_from(width).unwrap(), usize::try_from(width * 9 / 16).unwrap()];
+        let pixels = slope(size, seed).pixels.iter().flat_map(|pixel| pixel.to_array()).collect();
+        Ok(RgbaImage { width, height: width * 9 / 16, pixels })
+    })
+}
+
+/// The page over [`clips`] with the add-ons of [`host`].
+fn stage(theme: Theme, size: Vec2) -> (Harness<'static, App>, Host, Scratch) {
+    stage_with(Filter::default(), theme, size)
+}
+
+fn stage_with(filter: Filter, theme: Theme, size: Vec2) -> (Harness<'static, App>, Host, Scratch) {
+    stage_of(host(), filter, theme, size)
+}
+
+fn stage_of(
+    (host, addons): Added,
+    filter: Filter,
+    theme: Theme,
+    size: Vec2,
+) -> (Harness<'static, App>, Host, Scratch) {
+    let scratch = Scratch::new("added");
+    for clip in clips() {
+        clip.write(&scratch.paths());
+    }
+    let mut app = App::filtered(&scratch, HeldWrites::open(), colours(), filter);
+    app.added = Some((host.clone(), host.places(&addons), Painted::default()));
+    let mut harness = support::harness_in(app, size, theme);
+    settle(&mut harness);
+    (harness, host, scratch)
+}
+
+fn order(harness: &Harness<'_, App>) -> Vec<u128> {
+    cards(harness).iter().map(|(clip, _)| clip.as_u128()).collect()
+}
+
+fn headings(harness: &Harness<'_, App>) -> Vec<String> {
+    let nodes = harness.get_all_by_role(Role::Heading);
+    nodes.filter_map(|node| node.accesskit_node().label()).collect()
+}
+
+/// The filter with `game` picked.
+fn only(game: &str) -> Filter {
+    let mut filter = Filter::default();
+    filter.pick(Pick::Game(GameId::new(game)));
+    filter
+}
+
+#[test]
+fn groups_of_several_games_stand_in_one_stream_under_one_kind_of_line() {
+    let (harness, _host, _scratch) = stage(Theme::Dark, vec2(1440.0, 3000.0));
+    let shown = order(&harness);
+    assert_eq!(shown[..6], [1, 2, 3, 4, 5, 6]);
+    assert_eq!(shown[6..14], [7, 8, 9, 10, 11, 12, 13, 14], "the match in the add-on's order");
+    let said = headings(&harness);
+    assert_eq!(said[0], "Today, 21 clips");
+    assert!(said[1].starts_with("Ahri, Ranked Solo"), "{said:?}");
+    assert!(said[1].contains("Victory") && said[1].ends_with("3 clips"));
+    assert!(!said.iter().any(|said| said.starts_with("Lux")), "one clip has no heading: {said:?}");
+    let card = harness.get_by_label_contains("Round 17,").accesskit_node().label().unwrap();
+    assert!(card.contains("Lux, Ranked Solo"), "its card says it: {card}");
+    let midnight = said.iter().find(|said| said.starts_with("Miss Fortune")).unwrap();
+    assert!(midnight.contains("Thu to Fri"), "{midnight}");
+    let sittings = said.iter().filter(|said| said.starts_with("1w6ts reload")).count();
+    assert_eq!(sittings, 2, "a scenario stands in each of its evenings");
+}
+
+#[test]
+fn a_picked_game_stands_as_its_add_on_says_until_the_user_wants_days() {
+    let (mut harness, _host, _scratch) = stage_with(only(LEAGUE), Theme::Dark, BOARD);
+    assert_eq!(order(&harness), [2, 3, 4, 5, 6, 17, 20, 21], "its matches in its order");
+    assert!(headings(&harness)[0].starts_with("Ahri"), "and no day over them");
+    harness.get_by_label("By day").click();
+    settle(&mut harness);
+    assert_eq!(headings(&harness)[0], "Today, 7 clips");
+    let kept = harness.state().library.grouping().clone();
+    assert_eq!(kept, Choices([(LEAGUE.to_owned(), String::new())].into()), "the app keeps it");
+}
+
+#[test]
+fn nothing_moves_under_the_hand_and_a_filter_leaves_no_empty_group() {
+    let (mut harness, host, _scratch) = stage(Theme::Dark, BOARD);
+    let before = cards(&harness);
+    harness.hover_at(card_rect(&harness, 5).center());
+    harness.step();
+    let mut other = league();
+    other[1].clips = vec![Id(4), Id(5), Id(6)];
+    other[0].clips = vec![Id(2), Id(3)];
+    let about = About::Library(LEAGUE.to_owned());
+    host.show("league", "wall", about, Content::Groups(other));
+    harness.step();
+    harness.step();
+    let placed = |cards: &[_]| cards.iter().map(|&(clip, rect)| (clip, rect)).collect::<Vec<_>>();
+    assert_eq!(placed(&cards(&harness)), placed(&before), "the pointer is on a clip");
+    harness.hover_at(pos2(4.0, 890.0));
+    settle(&mut harness);
+    let said = headings(&harness);
+    assert!(said[1].ends_with("2 clips"), "it moves once the pointer is off: {said:?}");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    harness.run();
+    harness.event(egui::Event::Text("Round 5".to_owned()));
+    settle(&mut harness);
+    let said = headings(&harness);
+    assert!(!said.iter().any(|said| said.starts_with("Jinx")), "{said:?}");
+}
+
+#[test]
+fn the_tile_in_view_keeps_its_place_when_groups_come_above_it() {
+    let (mut harness, host, _scratch) = stage(Theme::Dark, SMALLEST);
+    harness.hover_at(pos2(4.0, 300.0));
+    wheel(&mut harness, MouseWheelUnit::Point, 700.0);
+    let first = cards(&harness)[0];
+    let about = About::Library(LEAGUE.to_owned());
+    host.show("league", "wall", about, Content::Groups(Vec::new()));
+    settle(&mut harness);
+    let now = card_rect(&harness, first.0.as_u128());
+    assert!((now.top() - first.1.top()).abs() < 1.0, "{first:?} went to {now:?}");
+}
+
+#[test]
+fn the_clip_menu_holds_the_add_ons_entries_for_one_clip_and_for_a_selection() {
+    let (mut harness, host, _scratch) = stage(Theme::Dark, BOARD);
+    support::choose(&mut harness, 2, "Send to Discord");
+    let ran = |clips: &[u128]| Done::Ran {
+        contribution: "send".to_owned(),
+        about: About::Clips(clips.iter().map(|&clip| Id(clip)).collect()),
+    };
+    assert_eq!(host.take_done(), [ran(&[2])]);
+    support::choose(&mut harness, 2, "Copy match id");
+    let acted = Done::Acted {
+        contribution: "match".to_owned(),
+        about: About::Clips(vec![Id(2)]),
+        action: 2,
+        value: Value::None,
+    };
+    assert_eq!(host.take_done(), [acted]);
+    // A selection over two games keeps what fits both, and the key acts on all of it.
+    for id in [1, 2] {
+        harness.remove_cursor();
+        harness.run();
+        harness.get_by_label_contains(&format!("Round {id},")).click_modifiers(Modifiers::COMMAND);
+        harness.run();
+    }
+    harness.get_by_label_contains("Round 1,").click_secondary();
+    harness.run();
+    assert!(harness.query_by_role_and_label(Role::MenuItem, "Send to Discord").is_some());
+    assert!(harness.query_by_role_and_label(Role::MenuItem, "Match").is_none(), "League's alone");
+    harness.key_press(Key::Escape);
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    harness.run();
+    assert_eq!(host.take_done(), [ran(&[1, 2])]);
+}
+
+#[test]
+fn a_groups_own_menu_acts_and_an_add_on_that_is_off_leaves_the_plain_wall() {
+    let (mut harness, host, _scratch) = stage(Theme::Dark, BOARD);
+    harness.get_by_label_contains("Ahri, Ranked").click_secondary();
+    harness.run();
+    harness.get_by_role_and_label(Role::MenuItem, "Copy build").click();
+    harness.run();
+    let about = About::Library(LEAGUE.to_owned());
+    let contribution = "wall".to_owned();
+    let acted = Done::Acted { contribution, about, action: 7, value: Value::None };
+    assert_eq!(host.take_done(), [acted]);
+    host.set(&[]);
+    harness.remove_cursor();
+    harness.step();
+    settle(&mut harness);
+    let said = headings(&harness);
+    assert!(said.iter().all(|said| said.contains("day")), "days alone: {said:?}");
+    let mut sorted = clips();
+    sorted.sort_by_key(|clip| clip.minutes_ago);
+    let by_time: Vec<u128> = sorted.iter().map(|clip| clip.id).collect();
+    let mut shown = order(&harness);
+    shown.sort_by_key(|id| by_time.iter().position(|known| known == id));
+    assert_eq!(shown[..], by_time[..shown.len()], "and nothing left out");
+}
+
+#[test]
+fn a_line_of_the_rail_shows_its_clips_at_once_and_follows_its_add_on() {
+    let added = with_rail(host());
+    let (mut harness, host, _scratch) = stage_of(added, Filter::default(), Theme::Dark, BOARD);
+    assert!(harness.query_by_label("Collections").is_some());
+    harness.get_by_label_contains("Aces").click();
+    harness.step();
+    harness.step();
+    assert_eq!(order(&harness), [2, 7], "without an answer of the add-on");
+    assert_eq!(host.take_done(), [], "which was not asked");
+    settle(&mut harness);
+    let said = headings(&harness);
+    assert!(said.iter().any(|said| said == "Aces, 2 clips"), "{said:?}");
+    assert!(harness.query_by_label_contains("Clips from any game with an ace").is_some());
+    // A clip joins the collection, then the collection is deleted.
+    host.show("organise", "collections", About::None, collections(&[2, 7, 15]));
+    harness.step();
+    settle(&mut harness);
+    assert_eq!(order(&harness), [2, 7, 15]);
+    host.show("organise", "collections", About::None, line("Nothing yet"));
+    harness.step();
+    settle(&mut harness);
+    assert!(order(&harness).len() > 10, "all clips again: {:?}", order(&harness));
+    host.set(&[]);
+    harness.step();
+    settle(&mut harness);
+    assert!(harness.query_by_label("All clips").is_none(), "no rail without add-ons");
+}
+
+#[test]
+fn the_grouped_wall_holds_at_every_window_of_the_audit() {
+    let added = with_rail(host());
+    let (mut harness, _host, _scratch) = stage_of(added, only(LEAGUE), Theme::Dark, BOARD);
+    let findings = clip_audit::audit(&mut harness, "the rail and a head", &clip_audit::WINDOWS);
+    assert_eq!(findings, Vec::<String>::new());
+    let (mut harness, _host, _scratch) = stage(Theme::Dark, BOARD);
+    let findings = clip_audit::audit(&mut harness, "grouped wall", &clip_audit::WINDOWS);
+    assert_eq!(findings, Vec::<String>::new());
+}
+
+type Scene = fn(&mut Harness<'static, App>);
+
+const SCENES: [(&str, Option<&str>, Scene); 10] = [
+    ("1-mixed", None, |_| {}),
+    ("2-lit", None, |harness| {
+        harness.hover_at(card_rect(harness, 3).center());
+        harness.step();
+        harness.step();
+    }),
+    ("3-league", Some(LEAGUE), |_| {}),
+    ("7-valorant", Some(VALORANT), |_| {}),
+    ("8-rail", None, |_| {}),
+    ("9-rail-aces", None, |harness| {
+        harness.get_by_label_contains("Aces").click();
+        settle(harness);
+        harness.remove_cursor();
+        settle(harness);
+    }),
+    ("9-rail-league", Some(LEAGUE), |_| {}),
+    ("4-menu", None, |harness| {
+        harness.get_by_label_contains("Round 2,").click_secondary();
+        harness.run();
+        harness.run();
+    }),
+    ("5-scrolled", None, |harness| {
+        harness.hover_at(pos2(4.0, 300.0));
+        wheel(harness, MouseWheelUnit::Point, 420.0);
+    }),
+    ("6-heading", None, |harness| {
+        harness.hover_at(harness.get_by_label_contains("Ahri, Ranked").rect().center());
+        harness.step();
+        harness.step();
+    }),
+];
+
+#[test]
+#[ignore = "shots: only writes its shots with BSP_SHOTS set; run with --ignored"]
+fn the_wall_with_add_ons_in_both_themes_at_two_windows() {
+    assert!(std::env::var_os(shots::VAR).is_some(), "set {} to a folder for the shots", shots::VAR);
+    // `BSP_SCENES`: the scenes to draw, by a part of their names; all without it.
+    let wanted = std::env::var("BSP_SCENES").unwrap_or_default();
+    let is_wanted = |scene: &str| wanted.split(',').any(|part| scene.contains(part));
+    for (scene, game, set_up) in SCENES.into_iter().filter(|(scene, ..)| is_wanted(scene)) {
+        for (theme, look) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+            for (size, window) in [(BOARD, "1440"), (SMALLEST, "960")] {
+                let added = if scene.contains("rail") { with_rail(host()) } else { host() };
+                let (mut harness, _host, _scratch) =
+                    stage_of(added, game.map(only).unwrap_or_default(), theme, size);
+                set_up(&mut harness);
+                shots::save(&mut harness, &format!("wall-{scene}-{look}-{window}")).unwrap();
+            }
+        }
+    }
+}

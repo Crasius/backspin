@@ -2,6 +2,8 @@
 //! the sheet of the app's frame, over a temp library of synthetic clips, and asserts state and
 //! geometry, never pixels. Each frame also runs `ui_theme`'s accessibility check.
 //!
+//! - [`added`]: what add-ons put on the wall: groups, cards, menus, keys and the choice of a
+//!   grouping, over a played host ([`host`]).
 //! - [`collections`]: the rail (Ctrl+B, picking, create, rename, reorder and reparent by drag and
 //!   by keyboard, a refused cycle, clips dropped on a row), the quick add of C, the rule line and
 //!   its popover, the filter's Collection field and Save as collection, the delete question, the
@@ -29,9 +31,12 @@
 //!   entries in the clip menu and the delete dialog's "also there".
 //! - [`states`]: the empty library, no favourites and no match with their ways on, the card of a
 //!   clip that cannot play, and the layout checks.
+//! - [`wall_measure`]: what the groups cost a frame of the scrolling wall (a tool, not a test).
 //!
 //! Each module is `#[cfg(test)]` so the test exemptions in `clippy.toml` cover its helpers too.
 
+#[cfg(test)]
+mod added;
 #[cfg(test)]
 mod collections;
 #[cfg(test)]
@@ -45,6 +50,8 @@ mod grid;
 #[cfg(test)]
 mod held;
 #[cfg(test)]
+mod host;
+#[cfg(test)]
 mod interaction;
 #[cfg(test)]
 mod places;
@@ -56,3 +63,5 @@ mod states;
 mod support;
 #[cfg(test)]
 mod wall;
+#[cfg(test)]
+mod wall_measure;

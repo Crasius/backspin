@@ -61,6 +61,8 @@ pub enum Changed {
     Saved(String),
     Running,
     Language,
+    /// How its storage does; while clips go up at most once a second.
+    Storage,
 }
 
 /// What an add-on wants done.
@@ -117,9 +119,6 @@ pub mod topic {
     /// A game started or ended. [`super::GameRun`].
     pub const GAME_STARTED: &str = "backspin/game-started";
     pub const GAME_ENDED: &str = "backspin/game-ended";
-    /// The user picked something on a game's source the add-on declared
-    /// ([`crate::package::Source`]). [`super::Fed`].
-    pub const FED: &str = "backspin/fed";
 }
 
 /// A run of a game, from its start to its end.
@@ -130,14 +129,4 @@ pub struct GameRun {
     pub started: crate::clip::Time,
     /// Zero while it runs.
     pub ended: crate::clip::Time,
-}
-
-/// What a declared source of a game delivered.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Fed {
-    pub game: String,
-    /// The source's name in the add-on.
-    pub source: String,
-    pub data: Blob,
-    pub at: crate::clip::Time,
 }

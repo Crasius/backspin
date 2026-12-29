@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{Clip, ClipId, Span, Time};
 use crate::package::Permission;
+use crate::storage::{SignIn, StorageOp, StorageState};
 use crate::view::{Node, Picture, Shows};
 use crate::{Blob, input, is_default};
 
@@ -35,6 +36,8 @@ pub enum Question {
     Running,
     /// Its own language file's words, in the user's language.
     Words,
+    /// How its storage does ([`crate::storage`]).
+    Storage,
     /// What was recorded of the mouse and the keys in a clip.
     AboutInput(ClipId),
     /// The mouse and the keys in a stretch of it.
@@ -66,6 +69,7 @@ impl Question {
             Self::HasSecret(_) => Answer::HasSecret(false),
             Self::Running => Answer::Running(None),
             Self::Words => Answer::Words(None),
+            Self::Storage => Answer::Storage(None),
             Self::AboutInput(_) => Answer::AboutInput(None),
             Self::Input { .. } => Answer::Input(None),
         }
@@ -84,6 +88,8 @@ pub enum Answer {
     HasSecret(bool),
     Running(Option<String>),
     Words(Option<Blob>),
+    /// `None` for an add-on without a storage.
+    Storage(Option<Box<StorageState>>),
     /// Nothing for a clip without recorded input.
     AboutInput(Option<Box<input::About>>),
     Input(Option<Box<input::Input>>),
@@ -130,6 +136,13 @@ pub enum Op {
     SetSecret {
         name: String,
         value: Option<String>,
+    },
+    /// Has the user sign in to a service in the browser; the secret of that name is set then.
+    /// Nothing.
+    SignIn(SignIn),
+    /// Ends a sign-in at the service and forgets it here. Nothing.
+    SignOut {
+        secret: String,
     },
     /// Keeps a picture; the app shows it as [`Picture::Kept`].
     KeepPicture {
@@ -211,6 +224,9 @@ pub enum Op {
 
     // The recorder.
     Recorder(RecorderOp),
+
+    /// Its own storage.
+    Storage(StorageOp),
 
     // Other add-ons.
     /// Calls a method of an interface another add-on provides. The method's result as a blob.
@@ -464,6 +480,8 @@ pub enum FaultKind {
     Lost,
     /// The user said no.
     Declined,
+    /// There is no room for it.
+    Full,
 }
 
 impl std::fmt::Display for Fault {
@@ -477,7 +495,11 @@ impl std::error::Error for Fault {}
 impl Op {
     /// Whether it sends a clip's video or picture off this PC ([`Permission::SendClips`]).
     pub fn sends_clips(&self) -> bool {
-        let Self::Http(request) = self else { return false };
+        let request = match self {
+            Self::Http(request) => request,
+            Self::Storage(StorageOp::Send(_) | StorageOp::Put { .. }) => return true,
+            _ => return false,
+        };
         match &request.body {
             Body::File(_) => true,
             Body::Form { files, .. } => !files.is_empty(),
@@ -503,6 +525,8 @@ impl Op {
                 Some(Permission::Game)
             }
             Self::Recorder(_) => Some(Permission::Record),
+            Self::Storage(_) => Some(Permission::Storage),
+            Self::SignIn(own) => Some(Permission::Internet(host_of(&own.tokens).to_owned())),
             _ => None,
         }
     }

@@ -3,7 +3,7 @@
 //!
 //! ```ignore
 //! /// What the user reads is the field's own comment: the first line is its name, the rest says more.
-//! #[derive(Settings, Default)]
+//! #[derive(Settings)]
 //! struct Prefs {
 //!     /// Make a video after each evening
 //!     #[setting(default = true)]
@@ -18,9 +18,13 @@
 //!
 //! let prefs = settings::<Prefs>();
 //! ```
+//!
+//! `Prefs::default()` has the shipped values, so a test says only what it changes:
+//! `app.settings(&Prefs { longest: 30, ..Prefs::default() })`.
 
 use backspin_contract::op::{Answer, Op, Question};
 use backspin_contract::package::{Setting, SettingValue};
+use backspin_contract::storage::SignIn;
 use backspin_contract::view::Choice;
 use backspin_contract::{Blob, decode, encode};
 use serde::de::DeserializeOwned;
@@ -34,7 +38,7 @@ pub use backspin_macros::{Choices, Settings};
 pub trait Settings: Serialize + DeserializeOwned + 'static {
     #[doc(hidden)]
     fn fields() -> Vec<Setting>;
-    /// The values while the user changed none.
+    /// The values while the user changed none; `Default` gives the same.
     #[doc(hidden)]
     fn unchanged() -> Self;
 }
@@ -105,6 +109,22 @@ impl Secret {
             run::work_only(Op::SetSecret { name: self.0.clone(), value: None }).await?;
         }
         Ok(())
+    }
+
+    /// The name it is kept under, for a place that takes one: [`crate::storage::S3::key`].
+    pub fn name(&self) -> String {
+        self.0.clone()
+    }
+
+    /// Has the user sign in to a service in the browser. The secret is then the service's token of
+    /// the hour, for `.secret_header("Authorization", "Bearer ", &secret)`.
+    pub async fn sign_in(&self, service: SignIn) -> crate::Result {
+        run::work_only(Op::SignIn(SignIn { secret: self.0.clone(), ..service })).await
+    }
+
+    /// Ends a sign-in, at the service and here.
+    pub async fn sign_out(&self) -> crate::Result {
+        run::work_only(Op::SignOut { secret: self.0.clone() }).await
     }
 
     /// Where it goes in a request: the host puts the secret in its place.

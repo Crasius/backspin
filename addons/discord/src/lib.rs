@@ -43,7 +43,7 @@ impl Discord {
 
         let job = jobs::start("Sending to Discord");
         let video = match clip.bytes > MOST_BYTES {
-            true => media::portable(&clip, 1080, Some(MOST_BYTES), &job).await?,
+            true => media::portable(&clip).at_most(MOST_BYTES).progress(&job).await?,
             false => clip.video(),
         };
         let mut post = http::post(&prefs.webhook).file("file", "clip.mp4", video).progress(&job);

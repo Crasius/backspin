@@ -30,15 +30,17 @@ $built = Join-Path $repo 'target\ship'
 $env:BACKSPIN_PROFILE = 'v2'
 Set-Location $repo
 
-# Each program: its crate, what Cargo calls it, what it ships as (bsp_model::exe).
+# Each program: its crate, what Cargo calls it, what it ships as (bsp_model::exe). The one with
+# the compiler of add-ons is built apart: in one build its compiler would land in the host too.
 $programs = @(
     @{ Crate = 'bsp-app'; Built = 'backspin.exe'; Exe = 'Backspin.exe' }
     @{ Crate = 'bsp-recorder'; Built = 'backspin-recorder.exe'; Exe = 'Backspin Recorder.exe' }
     @{ Crate = 'bsp-host'; Built = 'backspin-host.exe'; Exe = 'Backspin Host.exe' }
     @{ Crate = 'bsp-addon-compile'; Built = 'backspin-addon-compile.exe'; Exe = 'Backspin Add-on Compiler.exe' }
 )
-# What only this script runs.
-$tools = 'backspin-tool', 'sample-clips', 'demo-library'
+# What only this script runs, and with which of the two it is built.
+$plain = 'bsp-app', 'bsp-recorder', 'bsp-host', 'sample-clips', 'demo-library'
+$compiling = 'bsp-addon-compile', 'backspin-tool'
 
 function Step([string]$text) { Write-Host "`n$text" -ForegroundColor Cyan }
 
@@ -47,7 +49,8 @@ function Fail([string]$text) {
     exit 1
 }
 
-# Runs a build where the guard is, under it, and shows its output either way.
+# Runs a build, under the guard where there is one, and shows what matters of its output. Gives
+# back whether it succeeded.
 function Invoke-Build([string]$folder, [string[]]$command) {
     $sh = Join-Path $env:ProgramFiles 'Git\bin\sh.exe'
     if ((Test-Path $Guard) -and (Test-Path $sh)) {
@@ -56,15 +59,17 @@ function Invoke-Build([string]$folder, [string[]]$command) {
         & $sh $Guard run --cwd ($folder -replace '\\', '/') --log ($log -replace '\\', '/') -- @command |
             Where-Object { $_ -match 'WAIT|PAUSE|KILL' } | ForEach-Object { Write-Host "  $_" }
         $code = $LASTEXITCODE
-        Get-Content $log | Where-Object { $code -ne 0 -or $_ -match '^(\w.*\d+\.\d+\.\d+  \(| {2}(adds|may|in) )' }
+        # A package says in a few lines what it is; of a build only a failure is worth reading.
+        $lines = Get-Content $log | Where-Object { $code -ne 0 -or $_ -match '^(\S.* \d+\.\d+\.\d+  \(|  (adds|may ) )' }
+        $lines | Select-Object -Last 200 | ForEach-Object { Write-Host $_ }
     } else {
         Push-Location $folder
         $exe, $rest = $command
-        & $exe @rest
+        & $exe @rest | ForEach-Object { Write-Host $_ }
         $code = $LASTEXITCODE
         Pop-Location
     }
-    if ($code -ne 0) { Fail "The build failed; the reason stands above." }
+    return $code -eq 0
 }
 
 # Ends what runs from `dist\v2`, and nothing else. The app is asked first, so it saves.
@@ -86,8 +91,12 @@ if ((rustup target list --installed) -notcontains 'wasm32-wasip1') {
 }
 
 Step 'Building the programs'
-$packages = (@($programs.Crate) + $tools) | ForEach-Object { '-p', $_ }
-Invoke-Build $repo (@('cargo', 'build', '--profile', 'ship') + $packages)
+foreach ($crates in $plain, $compiling) {
+    $packages = $crates | ForEach-Object { '-p', $_ }
+    if (-not (Invoke-Build $repo (@('cargo', 'build', '--profile', 'ship') + $packages))) {
+        Fail 'The build failed; the reason stands above.'
+    }
+}
 
 Stop-Prototype
 New-Item -ItemType Directory -Force $dist | Out-Null
@@ -98,7 +107,11 @@ foreach ($program in $programs) {
 Step 'Building the add-ons'
 $addons = Join-Path $repo 'addons'
 $packed = Join-Path $dist 'addons2'
-Invoke-Build $addons @((Join-Path $built 'cargo-backspin.exe') -replace '\\', '/'; 'pack'; '--all'; '--to'; $packed -replace '\\', '/')
+$pack = ("$built\cargo-backspin.exe", 'pack', '--all', '--to', $packed) -replace '\\', '/'
+if (-not (Invoke-Build $addons $pack)) {
+    # The others are there, and so is the last good package of the one that did not build.
+    Write-Host '  An add-on was left as it was; the reason stands above.' -ForegroundColor Yellow
+}
 # An add-on that is gone from the checkout goes here too.
 Get-ChildItem -Directory $packed | Where-Object { -not (Test-Path (Join-Path $addons $_.Name)) } | Remove-Item -Recurse -Force
 

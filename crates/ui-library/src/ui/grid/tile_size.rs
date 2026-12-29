@@ -9,8 +9,7 @@
 use bsp_model::settings::TileSize;
 use egui::{Context, Event, Key, Modifiers, MouseWheelUnit, Rect, Ui};
 
-use super::DrawnCard;
-use crate::ui::{Action, Page, View, tile};
+use crate::ui::{Action, Page, View};
 
 /// Trackpad points (Ctrl+pinch) per tile size step: the app zoom's pace (`ui_theme::zoom`).
 const POINTS_PER_STEP: f32 = 50.0;
@@ -20,7 +19,7 @@ const POINTS_PER_STEP: f32 = 50.0;
 pub(super) struct Pending(f32);
 
 /// Ctrl+wheel, Ctrl+Plus/Minus and Ctrl+0 over the wall `area`, or while a tile has the
-/// keyboard (`is_focused`, [`tile_has_focus`]): the tile size steps, this frame's wall takes it
+/// keyboard (`is_focused`): the tile size steps, this frame's wall takes it
 /// and the app saves it (module doc). Never while the page draws disabled under the Viewer: the
 /// gestures are the app zoom's there.
 pub(super) fn resize(
@@ -85,16 +84,6 @@ fn wheel_notches(ctx: &Context) -> f32 {
                 _ => None,
             })
             .sum()
-    })
-}
-
-/// Whether a tile of last frame's wall `drawn` has the keyboard. By the tiles' ids, not by
-/// `Context::read_response` of the focused widget: that response of a widget which took the
-/// focus this frame and is not drawn yet loses it the focus (the rail's in-place rename of a new
-/// collection did).
-pub(super) fn tile_has_focus(ctx: &Context, drawn: &[DrawnCard]) -> bool {
-    ctx.memory(egui::Memory::focused).is_some_and(|id| {
-        drawn.iter().filter_map(|card| card.clip).any(|clip| tile::tile_id(clip) == id)
     })
 }
 

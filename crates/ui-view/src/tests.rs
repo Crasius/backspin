@@ -9,6 +9,7 @@ use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::shots;
 
 use crate::bench::{Bench, node, on, text};
+use crate::gallery;
 
 fn button(label: &str, weight: Weight) -> Node {
     node(Kind::Button { label: label.into(), icon: None, weight, is_busy: false }, Vec::new())
@@ -35,10 +36,8 @@ fn grow(mut node: Node) -> Node {
 }
 
 fn match_row(name: &str, line: &str, (word, tone): (&str, Tone), action: u32) -> Node {
-    let words = grow(node(
-        Kind::Column,
-        vec![text(TextStyle::Label, name), text(TextStyle::Small, line)],
-    ));
+    let words =
+        grow(node(Kind::Column, vec![text(TextStyle::Label, name), text(TextStyle::Small, line)]));
     let row = node(
         Kind::Row,
         vec![
@@ -92,8 +91,7 @@ fn shoot(name: &str, make: impl Fn() -> Node, size: egui::Vec2) {
 
 #[test]
 fn a_page_shows_rows_and_a_click_comes_back() {
-    let mut harness =
-        Bench::harness(first_page(), Place::Page, Theme::Dark, vec2(900.0, 520.0));
+    let mut harness = Bench::harness(first_page(), Place::Page, Theme::Dark, vec2(900.0, 520.0));
     harness.get_by_label("Make a video").click();
     harness.run();
     assert_eq!(harness.state().done(), [(7, Value::None)]);
@@ -101,4 +99,12 @@ fn a_page_shows_rows_and_a_click_comes_back() {
     harness.run();
     assert_eq!(harness.state().done(), [(1, Value::None)], "the card behind its words");
     shoot("first", first_page, vec2(900.0, 520.0));
+}
+
+/// Every kind on the pages of a played add-on.
+#[test]
+fn every_kind_is_drawn() {
+    for id in ["controls", "words", "settings", "states", "matches", "sheet", "layout"] {
+        shoot(id, || gallery::page(id), vec2(900.0, 640.0));
+    }
 }

@@ -60,6 +60,11 @@ pub enum Place {
     // The player.
     /// A panel beside the player. Subject: the clip. Content: a view.
     PlayerPanel,
+    /// A part of the clip's details beside the player, above its moments and its sound. Subject:
+    /// the clip. Content: a view that brings its own heading. The [`Node::tools`] of its root stand
+    /// in the head of the details. One with [`crate::view::Look::is_alone`] has the whole room for
+    /// that long. The keys of its nodes ([`crate::view::Look::key`]) work in the whole player.
+    PlayerDetails,
     /// More moments on the timeline, or more about those there. Subject: the clip. Content: marks.
     Moments,
     /// A lane of its own under the timeline. Subject: the clip. Content: marks.
@@ -193,8 +198,8 @@ pub struct Contribution {
     /// The app checks it too.
     #[serde(default, skip_serializing_if = "is_default")]
     pub needs_input: bool,
-    /// A wall tool that is only there while the user narrows the wall with the app's filter
-    /// ([`WallFilter`]). The app checks it too; the search is no filter.
+    /// A wall tool that works on the app's filter ([`WallFilter`]): it stands in the filter's
+    /// popover, above Clear all, and rests while nothing narrows the wall. The search is no filter.
     #[serde(default, skip_serializing_if = "is_default")]
     pub needs_filter: bool,
     /// Only for one clip. On a selection of several it is not there; one that is asked for its

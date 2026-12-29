@@ -1,10 +1,12 @@
 //! End to end through the built program: a copy of `backspin-setup.exe` with a
 //! payload of small fixture files appended, as `ci/pack-setup.sh` appends the real one, installs
 //! headless into a temp folder with two add-ons, runs again keeping one, updates an install whose
-//! add-ons were programs of their own (before Backspin 2), then uninstalls from the installed copy, which hands over to a copy in the temp folder (`bsp_setup::handover`). Every step checks
-//! the folder and the Uninstall entry under a registry root of the test's own
+//! add-ons were programs of their own (before Backspin 2), then uninstalls from the installed copy,
+//! which hands over to a copy in the temp folder (`bsp_setup::handover`). Every step checks the
+//! folder and the Uninstall entry under a registry root of the test's own
 //! (`BSP_SETUP_REGISTRY_ROOT`) and a Start menu folder of its own (`BSP_SETUP_START_MENU`), so the
 //! user's entries are never touched. Nothing it starts opens a window.
+#![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

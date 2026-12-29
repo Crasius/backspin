@@ -2,8 +2,8 @@
 //! dialog's "also delete the copy" asks the storage first and deletes the clip here only once the
 //! storage reports the copy gone; an upload entry picked on a clip of a selection uploads every
 //! selected clip; a running Bring back stops from the clip's menu, shows how far it is on the
-//! clip's card and, once the storage moved the clip back, the card has no cloud mark; one whose copy
-//! stays ends with a warning.
+//! clip's card and, once the storage moved the clip back, the card has no cloud mark; one whose
+//! copy stays ends with a warning.
 
 use std::sync::Arc;
 

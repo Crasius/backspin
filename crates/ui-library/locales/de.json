@@ -63,6 +63,7 @@
     "game": "Spiel",
     "moment": "Moment",
     "saved_as": "Gespeichert als",
+    "tag": "Tag",
     "place": "Ort",
     "favourites": "Favoriten"
   },
@@ -71,6 +72,7 @@
     "facet": "Alle {kinds}",
     "moment": "Alle Momente",
     "saved_as": "Alle Arten",
+    "tag": "Alle Tags",
     "place": "Überall",
     "favourites": "Nicht nur Favoriten"
   },

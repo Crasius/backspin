@@ -4,7 +4,6 @@ use bsp_store::library::ClipEntry;
 
 use super::{Field, Filter, Pick, Search, search_text};
 use crate::logic::moment::Moment;
-use crate::logic::place::Where;
 use crate::logic::tests::{clip, kill, valued};
 
 fn map(value: &str) -> Facet {
@@ -63,8 +62,7 @@ fn the_sub_filters_narrow_together_with_and() {
 
 #[test]
 fn a_field_holds_one_value_and_another_game_drops_the_sub_filters() {
-    let mut filter =
-        picked([game("cs2"), Pick::Facet(map("de_nuke")), Pick::Place(Where::AlsoCopied)]);
+    let mut filter = picked([game("cs2"), Pick::Facet(map("de_nuke")), Pick::Tag("a".to_owned())]);
     filter.favourites = true;
     filter.pick(Pick::Facet(map("de_mirage")));
     assert!(
@@ -75,11 +73,7 @@ fn a_field_holds_one_value_and_another_game_drops_the_sub_filters() {
     assert!(filter.is_set(Field::Facet(FacetKind::Map)), "the same game keeps them");
     filter.pick(game("kovaaks"));
     let fields: Vec<Field> = filter.fields().collect();
-    assert_eq!(
-        fields,
-        [Field::Game, Field::Place, Field::Favourites],
-        "the place is no sub-filter"
-    );
+    assert_eq!(fields, [Field::Game, Field::Tag, Field::Favourites], "the tag is no sub-filter");
     filter.pick(Pick::SavedAs(ClipKind::Recording));
     filter.drop_field(Field::Game);
     assert!(!filter.is_set(Field::SavedAs), "no game, no sub-filter");
@@ -109,6 +103,7 @@ fn the_whole_filter_persists_but_the_search_does_not_and_any_saved_state_loads()
         Pick::Facet(map("de_nuke")),
         Pick::Moment(triple()),
         Pick::SavedAs(ClipKind::Auto),
+        Pick::Tag("mirage".to_owned()),
     ]);
     filter.favourites = true;
     filter.search = "cashout".to_owned();
@@ -117,11 +112,11 @@ fn the_whole_filter_persists_but_the_search_does_not_and_any_saved_state_loads()
     assert!(back.same_kept(&filter) && back.search.is_empty(), "all but the search: {json}");
     assert!(!back.same_kept(&back.without(Field::Moment)), "a sub-filter is kept state too");
     assert!(filter.is_searching() && !Filter::default().is_searching());
-    // What the app wrote before the sub-filters, with a tag, which narrows no more.
+    // What the app wrote before the sub-filters.
     let before: Filter =
         serde_json::from_str(r#"{"favourites":true,"game":"cs2","tag":"mirage"}"#).unwrap();
     let fields: Vec<Field> = before.fields().collect();
-    assert_eq!(fields, [Field::Game, Field::Favourites]);
+    assert_eq!(fields, [Field::Game, Field::Tag, Field::Favourites]);
     assert_eq!(before.game, Some(GameId::new("cs2")));
     let old: Filter = serde_json::from_str(r#"{"shelf":{"game":"cs2"},"chip":"auto"}"#).unwrap();
     assert_eq!(old, Filter::default(), "a state of the old rail loads as the whole library");

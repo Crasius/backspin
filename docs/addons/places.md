@@ -115,6 +115,7 @@ What an entry opens with `sheet::popup` stands at the clip it was picked on, and
 | Line | What the user sees | Your method |
 |---|---|---|
 | `app.player_panel("Match", Self::panel)` | A panel beside the player | `fn panel(&self, clip: &Clip) -> View` |
+| `app.player_details("Tags", Self::tags)` | A part of the clip's details beside the player, under a heading of its own | `fn tags(&self, clip: &Clip) -> View` |
 | `app.moments(Self::moments)` | More on the timeline, or more words about what is there | `fn moments(&self, clip: &Clip) -> Vec<Mark>` |
 | `app.lane("Economy", Self::lane)` | A lane of its own under the timeline | `fn lane(&self, clip: &Clip) -> Vec<Mark>` |
 | `app.overlay("id", "Title", Self::paint)` | A layer over the picture, in the player and in an export | `fn paint(&self, clip: &Clip, frame: &Frame) -> Drawing` |

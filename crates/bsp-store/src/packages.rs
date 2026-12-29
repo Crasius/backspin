@@ -37,6 +37,8 @@ use crate::json_file::{self, LoadNote};
 
 /// The folder of the shipped packages, beside the programs.
 pub const SHIPPED_FOLDER: &str = "addons2";
+/// What the description of an uninstalled add-on is called until its folder is gone ([`uninstall`]).
+const UNINSTALLED_FILE: &str = "addon.json.uninstalled";
 
 /// The largest description and the largest code of a package (ours).
 pub const MOST_DESCRIPTION: u64 = 1 << 20;
@@ -112,6 +114,43 @@ fn old_switches(paths: &AppPaths) -> AddonSettings {
         switches.set_enabled(AddonId::cloud_s3(), true);
     }
     switches
+}
+
+/// Uninstalls the package in `folder`: its description's name goes in one step, and from then on
+/// nobody finds the add-on, not even while Windows still holds one of its files. The rest goes with
+/// the host, or with the next [`sweep`]. What the add-on kept is not in there and stays.
+pub fn uninstall(folder: &Path) -> io::Result<()> {
+    fs::rename(folder.join(PACKAGE_FILE), folder.join(UNINSTALLED_FILE))
+}
+
+/// Deletes what is left of uninstalled add-ons ([`sweep_package`]).
+pub fn sweep(paths: &AppPaths, programs: &Path) {
+    for root in [programs.join(SHIPPED_FOLDER), paths.user_packages_dir()] {
+        let Ok(listing) = fs::read_dir(root) else { continue };
+        for folder in listing.flatten().map(|item| item.path()) {
+            sweep_package(&folder);
+        }
+    }
+}
+
+/// Deletes the folder of an uninstalled add-on; an installed one stays. The renamed description
+/// goes last, so a folder Windows still holds a file of is found again.
+pub fn sweep_package(folder: &Path) {
+    let mark = folder.join(UNINSTALLED_FILE);
+    if !mark.is_file() || folder.join(PACKAGE_FILE).exists() {
+        return;
+    }
+    let Ok(listing) = fs::read_dir(folder) else { return };
+    let mut is_empty = true;
+    for item in listing.flatten().filter(|item| item.path() != mark) {
+        let is_folder = item.file_type().is_ok_and(|kind| kind.is_dir());
+        let gone =
+            if is_folder { fs::remove_dir_all(item.path()) } else { fs::remove_file(item.path()) };
+        is_empty &= gone.is_ok();
+    }
+    if is_empty && fs::remove_dir_all(folder).is_ok() {
+        tracing::info!("the folder of an uninstalled add-on is gone");
+    }
 }
 
 fn in_folder(folder: &Path, is_ours: bool) -> Vec<Found> {
@@ -364,6 +403,38 @@ mod tests {
                 ("tomorrow", false, true),
             ]
         );
+    }
+
+    /// An uninstalled add-on is found no more at once, also while a file of it is held; the sweep
+    /// deletes its folder once nothing holds it, and touches no installed add-on.
+    #[test]
+    fn an_uninstalled_add_on_is_gone_at_once_and_its_folder_with_a_sweep() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let scratch = Scratch::new("packages-uninstall");
+        let paths = scratch.paths();
+        let programs = paths.local_dir().join("programs");
+        let shipped = programs.join(SHIPPED_FOLDER);
+        for id in ["s3-storage", "network-share"] {
+            put(&shipped, id, &format!(r#"{{"id":"{id}","name":"{id}","contract":{CONTRACT}}}"#));
+        }
+        let folder = shipped.join("s3-storage");
+        let code = folder.join(CODE_FILE);
+        fs::write(&code, "code").unwrap();
+        fs::create_dir_all(folder.join("locales")).unwrap();
+        // As Windows holds a file that is in use: nobody may delete it.
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(&code).unwrap();
+
+        uninstall(&folder).unwrap();
+        let ids = || -> Vec<String> {
+            find(&paths, &programs).into_iter().map(|own| own.package.id).collect()
+        };
+        assert_eq!(ids(), ["network-share"]);
+        sweep(&paths, &programs);
+        assert!(code.is_file(), "a held file stays for the next sweep");
+        drop(held);
+        sweep(&paths, &programs);
+        assert!(!folder.exists());
+        assert_eq!(ids(), ["network-share"], "an installed one stays");
     }
 
     #[test]

@@ -18,9 +18,9 @@
 //! Escape closes the menu. [`open_sub_below`] opens a menu with one sub menu open and its first
 //! entry focused (the X key). An item with [`Entry::variants`] is a choice itself as well: its click
 //! and Enter pick it, and its sub menu, which opens on the pointer and on Right, holds the other
-//! ways to do the same ("Share link" with a quality). An open sub menu belongs to its item's words: it stays with them when
-//! an entry comes or goes above. There is one level; what would be a second one stands in the same
-//! list under a line of its own ([`Entry::Caption`]).
+//! ways to do the same ("Share link" with a quality). An open sub menu belongs to its item's words:
+//! it stays with them when an entry comes or goes above. There is one level; what would be a second
+//! one stands in the same list under a line of its own ([`Entry::Caption`]).
 //!
 //! **Values and digits** (the export menu): an item can carry two value columns
 //! ([`Entry::columns`], what a preset makes of this clip) and a digit ([`Entry::digit`]) drawn as a

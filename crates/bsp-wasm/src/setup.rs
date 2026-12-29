@@ -137,9 +137,11 @@ fn subject_for(own: &Contribution) -> Option<Subject> {
         Place::WallHead | Place::GameSettings => Subject::Game(game),
         Place::Wall => Subject::Library { game, clips: vec![one] },
         Place::Card | Place::ClipMenu | Place::GroupMenu => Subject::Clips(vec![one]),
-        Place::Details | Place::PlayerPanel | Place::Moments | Place::Lane => {
-            Subject::Clip(Box::new(one))
-        }
+        Place::Details
+        | Place::PlayerPanel
+        | Place::PlayerDetails
+        | Place::Moments
+        | Place::Lane => Subject::Clip(Box::new(one)),
         Place::Overlay => {
             let drawn = Box::new(own.layer.clone().unwrap_or_default().at_first(1080.0));
             let clip = Box::new(one);

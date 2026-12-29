@@ -13,11 +13,11 @@
 //!   an export never waits for one that says nothing any more.
 //! - **No file** comes of a clip no layer draws anything over.
 //! - **A cancel** ends the wait at once ([`Stop`]).
-//! - **A video made outside the app** (a public link's) has the same layers: the host names the clip
-//!   and a file ([`Places::take_to_draw`]), a thread of its own waits for them as an export's does,
-//!   and the host hears whether anything is drawn. Each drawing brings its result over a channel of
-//!   its own ([`ForHost`]): the next host numbers its asks from the start again, so the number alone
-//!   does not say whose a late result is.
+//! - **A video made outside the app** (a public link's) has the same layers: the host names the
+//!   clip and a file ([`Places::take_to_draw`]), a thread of its own waits for them as an export's
+//!   does, and the host hears whether anything is drawn. Each drawing brings its result over a
+//!   channel of its own ([`ForHost`]): the next host numbers its asks from the start again, so the
+//!   number alone does not say whose a late result is.
 
 use std::fs::File;
 use std::io::{self, BufWriter};

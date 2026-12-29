@@ -1,7 +1,7 @@
 //! What add-ons add to a game's page in the settings: a tab of its own beside the game's
-//! ([`ui_settings::GamePart`]), drawn here with the add-on's view about that game. After them stands
-//! one tab for the settings of add-ons a game can have too (`manage::values`), where one that is on
-//! has any: an add-on of no game on every game's page, a game's add-on on its game's.
+//! ([`ui_settings::GamePart`]), drawn here with the add-on's view about that game. After them
+//! stands one tab for the settings of add-ons a game can have too (`manage::values`), where one
+//! that is on has any: an add-on of no game on every game's page, a game's add-on on its game's.
 //!
 //! [`brought`]: the games they bring.
 
@@ -40,7 +40,7 @@ pub fn follow(app: &mut App) {
     });
     let mut all: Vec<GamePart> = own.collect();
     all.extend(with_settings(&app.host.brought.settings));
-    app.settings.set_game_parts(all);
+    app.settings.added().set_parts(all);
 }
 
 /// The tab of the settings a game can have too: one for all games, or one for each game whose
@@ -59,7 +59,7 @@ fn with_settings(settings: &[OfGames]) -> Vec<GamePart> {
 
 /// After the settings drew: the part whose tab is open.
 pub fn show(app: &mut App, ui: &mut Ui) {
-    let Some((game, at, rect)) = app.settings.shown_part() else { return };
+    let Some((game, at, rect)) = app.settings.added().shown_part() else { return };
     match parts(&app.host).into_iter().nth(at) {
         Some(added) => {
             let about = About::Game(game.as_str().to_owned());

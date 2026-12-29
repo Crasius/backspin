@@ -274,6 +274,7 @@ impl App {
 
     /// Retention once the first scan is in and no game runs; the figures when the clips changed.
     fn after_library(&mut self, ctx: &egui::Context) {
+        self.addons_kept.storage.follow(&self.library);
         if self.library.is_loading() {
             return;
         }
@@ -285,7 +286,6 @@ impl App {
             let storage = (&settings.storage, self.paths.clip_move_file());
             self.retention.start((&entries, &addons), storage, now, link, ctx, &self.background);
         }
-        self.addons_kept.storage.follow(&self.library);
         let count = self.library.entries().len();
         if self.usage_of != Some(count) {
             // Clips came or went in a way that names none.

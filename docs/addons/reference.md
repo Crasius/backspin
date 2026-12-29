@@ -199,7 +199,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.needs_video()` | Only for clips whose video lies on this PC. |
 | `.needs_track(track: Track)` | Only for clips with this track of sound: `.needs_track(Track::Microphone)`. |
 | `.needs_input()` | A layer that draws from the clip's recorded mouse and keys: only for clips that have them. |
-| `.needs_filter()` | A wall tool that is only there while the user narrows the wall with the filter, for one that works with `OnWall::filter`. |
+| `.needs_filter()` | A wall tool that works with `OnWall::filter`: it stands in the filter, above Clear all, and rests while nothing narrows the wall. |
 | `.id(id: &str)` | The name the app keeps the user's choices about it under. |
 
 ## A page, after `app.page(..)`
@@ -284,6 +284,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.busy(own: bool)` | A button that is at work. |
 | `.hue(own: u32)` | The place of a `super::tick` among its kind: the app gives neighbours different colours. |
 | `.by_itself(own: impl Into<String>)` | Why a `super::tick` is on without the user, `Auto`: it cannot be switched then. |
+| `.shortcut(key: impl Into<String>)` | Its key, `Ctrl+Z`: it does what a click does, in `app.player_details`. |
+| `.listed_as(does: impl Into<String>)` | What its key does, as the player's list of keys says it: `Add to collection`. |
 | `.alone(is_alone: bool)` | Stands alone in its place for as long as this says so: the root of a view in which the user opened a list to find something in. |
 | `.in_one_line()` | Clips in one line that scrolls sideways. |
 

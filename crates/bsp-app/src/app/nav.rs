@@ -50,7 +50,7 @@ pub enum Page {
     Own(Slot),
     /// An add-on's page in the settings (`host::pages`).
     OwnSettings(Slot),
-    /// One add-on: what it adds, may do and needs (`host::manage::details`).
+    /// The settings of an add-on that brings no page for them (`host::manage::values`).
     OneAddon(Slot),
 }
 
@@ -97,6 +97,13 @@ impl History {
         }
         self.at += 1;
         Some(self.current())
+    }
+
+    /// An add-on is gone, and `is_its` page leaves the history with it. The page shown is not one
+    /// of them.
+    pub fn forget(&mut self, is_its: impl Fn(&Page) -> bool) {
+        self.at -= self.entries[..self.at].iter().filter(|page| is_its(page)).count();
+        self.entries.retain(|page| !is_its(page));
     }
 
     /// Carries out the user's `choice`.
@@ -153,6 +160,7 @@ pub fn read_input(ctx: &Context, section: Section) -> Option<Move> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::host::Slot;
     use super::{History, MAX_ENTRIES, Move, Page, Section};
 
     #[test]
@@ -178,6 +186,22 @@ mod tests {
         history.back();
         history.go(Move::Open(Page::Library));
         assert_eq!(history.forward(), None, "a new page drops the entries ahead");
+    }
+
+    #[test]
+    fn an_uninstalled_add_on_leaves_the_history_and_the_others_move_up() {
+        let page = |at| Page::OwnSettings(Slot::nth(at));
+        let mut history = History::new(Page::Library);
+        for page in [page(0), page(2), page(1), Page::Addons, page(2)] {
+            history.open(page);
+        }
+        history.back();
+        history.forget(|own| *own == page(1));
+        assert_eq!(history.current(), Page::Addons);
+        assert_eq!(history.forward(), Some(page(2)));
+        history.back();
+        assert_eq!(history.back(), Some(page(2)));
+        assert_eq!(history.back(), Some(page(0)));
     }
 
     #[test]

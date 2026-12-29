@@ -1,4 +1,4 @@
-//! The eight pages, drawn from one row table ([`table`]) that the search reads too ([`table::search`]).
+//! The eight pages, drawn from one row table ([`table`]) that the search reads too ([`search`]).
 //!
 //! - **The head**: every page stands under the app's one page head
 //!   (`ui_widgets::layout::panel::page_head_in`), fixed while the page scrolls: the page's title
@@ -20,7 +20,7 @@
 //! - **A restart that waits**: while a game runs, a change that restarts its replay buffer is not
 //!   saved until the user says so; a bar under the page says what Apply does ([`hold`]).
 //! - **The search**: while the sidebar's search holds a word, the area shows every row on every
-//!   page that the words find, live, grouped by page ([`table::search`]).
+//!   page that the words find, live, grouped by page ([`search`]).
 //! - **About**: the app's own head (its mark, name and version, the build line, the publisher)
 //!   over the page's lines of groups, its licences and the rows for bug reports ([`about`]); the
 //!   third-party licences in a dialog of their own (`about::licences`), and the activity log in
@@ -34,7 +34,6 @@
 //! (egui scrolls to nothing by itself).
 
 pub(crate) mod about;
-mod addon_keys;
 pub(crate) mod art;
 pub(crate) mod bind;
 mod card;
@@ -43,6 +42,7 @@ pub(crate) mod export;
 pub(crate) mod game;
 pub(crate) mod games;
 pub(crate) mod hold;
+pub(crate) mod search;
 pub(crate) mod table;
 mod wrap;
 
@@ -187,13 +187,13 @@ pub(crate) fn page(ui: &mut Ui, page: &mut SettingsPage, which: Page, query: &st
     let rest = Rect::from_min_max(pos2(above.left(), band.bottom()), above.max);
     let mut below = body.new_child(UiBuilder::new().max_rect(rest));
     let is_games = which == Page::Games && table::normalized(query).is_none();
-    page.part_at = if is_games { game::part(&below, page) } else { None };
-    let is_part = page.part_at.is_some();
+    page.added.part_at = if is_games { game::part(&below, page) } else { None };
+    let is_part = page.added.part_at.is_some();
     let mut area = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         follow_focus(ui, &mut page.view);
         if let Some(query) = table::normalized(query) {
-            table::search::show(ui, page, &query, now);
+            search::show(ui, page, &query, now);
         } else if which == Page::Games {
             match page.view.game.clone() {
                 Some(game) => game::show(ui, page, &game, now),
@@ -206,7 +206,7 @@ pub(crate) fn page(ui: &mut Ui, page: &mut SettingsPage, which: Page, query: &st
         } else {
             lines(ui, page, which, now);
             if which == Page::Keys {
-                addon_keys::show(ui, page);
+                bind::addon_keys::show(ui, page);
             }
         }
     };
@@ -231,7 +231,7 @@ pub(crate) fn page(ui: &mut Ui, page: &mut SettingsPage, which: Page, query: &st
 /// own head (its way back, tabs and actions), or the gallery's title with Detection.
 fn head(ui: &mut Ui, page: &mut SettingsPage, (which, query): (Page, &str), now: f64) {
     if table::normalized(query).is_some() {
-        panel::head_title(ui, table::search::TITLE.get());
+        panel::head_title(ui, search::TITLE.get());
     } else if which == Page::Games {
         if let Some(game) = page.view.game.clone() {
             game::head(ui, page, &game, now);

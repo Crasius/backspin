@@ -324,6 +324,16 @@ impl<T: 'static> Setup<T> {
         self.about_clip(Place::PlayerPanel, title, view)
     }
 
+    /// A part of the clip's details beside the player, above its moments and its sound. It brings
+    /// its own heading; the tools of its root stand in the head of the details.
+    pub fn player_details<V: IntoView>(
+        &mut self,
+        title: &str,
+        view: impl Fn(&T, &Clip) -> V + 'static,
+    ) -> More<'_> {
+        self.about_clip(Place::PlayerDetails, title, view)
+    }
+
     fn about_clip<V: IntoView>(
         &mut self,
         place: Place,

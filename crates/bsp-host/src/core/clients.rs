@@ -146,7 +146,7 @@ impl Core {
             }
             ToHost::CancelJob(job) => self.cancel_job(job),
             ToHost::Install { path } => self.install(client, Path::new(&path)),
-            ToHost::Remove { addon } => self.remove(&addon),
+            ToHost::Remove { addon } => self.remove(client, &addon),
             ToHost::Reload { addon } => self.reload(&addon),
             ToHost::Running(runs) => self.games_changed(runs),
             ToHost::Heard { ask, game, data } => self.heard(client, ask, &game, data),

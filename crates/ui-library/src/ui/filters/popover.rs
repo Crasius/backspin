@@ -1,9 +1,10 @@
 //! The filter's popover (module doc of `super`): two panes in the context menu's look.
 //!
 //! - **Left, the fields**: one row per list the library offers now (Game, the chosen game's
-//!   sub-filters, the places) with the field's value at its right end; then Favourites, which is on
-//!   or off, and at the bottom Clear all. A click or Enter on a field opens its values at the
-//!   right; the open field stays lit.
+//!   sub-filters, Tag) with the field's value at its right end; then Favourites, which is on or
+//!   off, and at the bottom what add-ons do with the filter (`Contribution::needs_filter`: Save as
+//!   collection) and Clear all. A click or Enter on a field opens its values at the right; the open
+//!   field stays lit.
 //! - **Right, the values** of the open field: first the row that stops narrowing by it ("All
 //!   maps"), then each value with its clip count, the most used first; the chosen one carries
 //!   the check, and a click on it takes it back. A list longer than [`MAX_ROWS`] scrolls and gets
@@ -22,6 +23,8 @@
 //! [`MAX_ROWS`] value rows at the right; a searched list keeps that height while the user types, so
 //! the popover does not shrink under the pointer.
 
+use std::rc::Rc;
+
 use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{
@@ -32,6 +35,7 @@ use ui_theme::pointer;
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, Palette, icons, motion, style};
+use ui_view::Added;
 use ui_widgets::controls::field::{self, SearchLook};
 use ui_widgets::{focus, glyph};
 
@@ -39,6 +43,7 @@ use crate::logic::choices::{Choices, Options};
 use crate::logic::derived::Chip;
 use crate::logic::filter::{Field, Filter, Pick};
 use crate::logic::words;
+use crate::ui::added::tools;
 use crate::ui::{Page, layout};
 
 /// From the popover's outer edge to its rows (the menu's 1 px edge and 4 px), a row's height
@@ -91,6 +96,8 @@ enum Act {
     Drop(Field),
     Favourites,
     Clear,
+    /// The add-on's entry at this place of [`Shown::own`].
+    Added(usize),
 }
 
 impl Open {
@@ -139,6 +146,8 @@ struct Shown<'a> {
     filter: &'a Filter,
     palette: Palette,
     has_search: bool,
+    /// What add-ons do with the filter; it rests while nothing narrows the wall.
+    own: &'a [Rc<Added>],
 }
 
 /// What one frame of the popover drew: the rows the keyboard walks, and what the user asked.
@@ -196,6 +205,7 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, owner: &Response) {
         open.query.clear();
     }
     open.find(list, lists);
+    let own = tools::on_filter(page);
     let shown = Shown {
         choices,
         lists,
@@ -204,6 +214,7 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, owner: &Response) {
         filter: page.filter,
         palette: theme::palette(ctx),
         has_search,
+        own: &own,
     };
     let frame = place(owner.rect, size(&shown, &open), ctx.content_rect());
     let mut drawn = Drawn::default();
@@ -241,6 +252,13 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, owner: &Response) {
         Some(Act::Drop(field)) => page.filter.drop_field(field),
         Some(Act::Favourites) => page.filter.favourites = !page.filter.favourites,
         Some(Act::Clear) => page.filter.clear(),
+        Some(Act::Added(index)) => {
+            if let Some(added) = own.get(index) {
+                tools::run(page, added);
+            }
+            hide(ctx);
+            return;
+        }
         None => {}
     }
     page.state.filters.open = Some(open);
@@ -248,9 +266,14 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, owner: &Response) {
     page.derive();
 }
 
+/// The rows of what add-ons do with the filter.
+fn foot(shown: &Shown<'_>) -> f32 {
+    layout::float(shown.own.len()) * ROW
+}
+
 /// The popover's size from this frame's lists (module doc).
 fn size(shown: &Shown<'_>, open: &Open) -> Vec2 {
-    let fields = layout::float(shown.choices.lists().len() + 1) * ROW + RULE + ROW;
+    let fields = layout::float(shown.choices.lists().len() + 1) * ROW + RULE + ROW + foot(shown);
     let values = if shown.has_search {
         tokens::HEAD_CONTROL + SEARCH_GAP + layout::float(MAX_ROWS) * ROW
     } else {
@@ -304,9 +327,31 @@ fn fields(ui: &Ui, frame: Rect, shown: &Shown<'_>, open: &mut Open, drawn: &mut 
         drawn.act = Some(Act::Favourites);
     }
     let bottom = frame.bottom() - PAD - ROW;
+    let own = bottom - foot(shown);
     let line = Stroke::new(1.0, shown.palette.line);
-    ui.painter().hline(left..=right, bottom - RULE / 2.0, line);
+    ui.painter().hline(left..=right, own - RULE / 2.0, line);
     ui.painter().vline(right + RULE / 2.0, frame.top() + PAD..=frame.bottom() - PAD, line);
+    for (index, added) in shown.own.iter().enumerate() {
+        let rect = row_at(own + layout::float(index) * ROW);
+        let words = added.contribution.title.as_str();
+        let id = id().with(("own", index));
+        if shown.filter.is_scoped() {
+            let look = Look { label: words, tail: Tail::Check(false), is_lit: false };
+            let response = row(ui, (id, rect), &look, shown);
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, words));
+            drawn.stop(open, &response, true);
+            if response.clicked() {
+                drawn.act = Some(Act::Added(index));
+            }
+        } else {
+            let response = ui.interact(rect, id, Sense::hover());
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, false, words));
+            let ink = shown.palette.text_control.gamma_multiply(tokens::DISABLED_ALPHA);
+            let words = text::line(ui, words, TypeRole::Body.font(), ink, f32::INFINITY);
+            let at = pos2(rect.left() + ROW_PAD, rect.center().y - words.size().y / 2.0);
+            ui.painter().galley(at, words, ink);
+        }
+    }
     clear_all(ui, row_at(bottom), shown, open, drawn);
 }
 

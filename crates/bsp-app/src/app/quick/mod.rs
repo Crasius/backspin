@@ -42,6 +42,8 @@
 //!   and at each tile (a change for every game made while believing it was the game's own is easy
 //!   to miss); All games is a choice in the same dropdown. Without a running game the rows show and
 //!   write the defaults.
+//! - **The add-ons' rows** for the picked game (`Place::Quick`) follow, each named as the add-on
+//!   names it, with the add-on's view in the control's place.
 //! - **The Apply bar**: while a change waits because it would restart a running game's replay
 //!   buffer, the foot says what Apply does, with Undo and Apply, the pages' own hold. Closing the
 //!   popover keeps the change waiting (the Settings pages show the same bar), and the state line in
@@ -58,19 +60,23 @@ pub(in crate::app) mod popover;
 pub(in crate::app) mod space;
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
+use backspin_contract::link::About;
+use backspin_contract::place::Place;
 use bsp_i18n::{Text, t, text};
 use bsp_ipc::{Command, Notice};
 use bsp_model::game::GameId;
 use bsp_model::stats::RecorderState;
 use bsp_model::time::TimeSpan;
-use egui::{Context, Response, TextureHandle};
+use egui::{Context, Response, TextureHandle, Ui};
 use ui_settings::logic::lists::{KEEP_SECS, span_choices};
 use ui_settings::quick::{
     Microphones, Scope, apply_held, game_art, held, is_held, microphones_for, open_add_game,
     open_game, set_microphone, undo_held,
 };
 use ui_settings::{GameTab, RecorderLink, Section, SettingsPage};
+use ui_view::{Added, NoParts, Painter};
 use ui_widgets::feedback::status_line::{Dot, StatusLine};
 
 use self::space::SpaceRow;
@@ -225,6 +231,8 @@ pub struct Facts {
     /// What Apply does, while a change waits.
     pub held: Option<String>,
     pub spaces: Vec<SpaceRow>,
+    /// The add-ons' rows for the picked game, drawn by the caller.
+    pub own: Vec<Rc<Added>>,
 }
 
 impl Facts {
@@ -359,6 +367,10 @@ fn facts(app: &mut App, ctx: &Context) -> Facts {
         span_choices(&KEEP_SECS, length).current
     });
     Facts {
+        own: {
+            let game = game.as_ref().map(|(game, _)| game.as_str());
+            app.host.places.at(&Place::Quick, game)
+        },
         spaces: space::rows(app),
         buffer: front.as_ref().map(|(_, is_on)| wanted(Switch::Buffer).unwrap_or(*is_on)),
         off: off_game,
@@ -392,7 +404,16 @@ pub fn show(app: &mut App, ctx: &Context, owner: Option<&Response>) -> Option<As
     }
     let by_keyboard = app.quick.open?;
     let facts = facts(app, ctx);
-    let drawn = popover::show(ctx, owner, (&facts, &mut app.settings), by_keyboard);
+    let about = facts.game.as_ref().map_or(About::None, |(game, _)| {
+        About::Game(game.as_str().to_owned())
+    });
+    let places = &app.host.places;
+    let pictures = &mut app.pictures;
+    let mut own = |ui: &mut Ui, added: &Added| {
+        let mut painter = Painter { places, pictures: &mut *pictures, parts: &mut NoParts };
+        painter.view(ui, added, &about);
+    };
+    let drawn = popover::show(ctx, owner, (&facts, &mut app.settings, &mut own), by_keyboard);
     app.quick.open = Some(false);
     if drawn.closes {
         app.quick.close(ctx);

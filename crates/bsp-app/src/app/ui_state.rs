@@ -47,6 +47,11 @@ pub struct UiState {
     /// The overlay page's backdrop per scope (`ui_settings::Backdrops`): a view preference of the
     /// overlay editor, so it lives here and not in the settings.
     pub overlay_backdrops: Backdrops,
+    /// The pieces of add-ons the user hid, by `<add-on>/<contribution>` (`super::host::details`).
+    pub hidden_pieces: Vec<String>,
+    /// The first start is through (`super::host::first`). A file from before it says nothing, and
+    /// its user needs none: only a new user has no file (`super::parts`).
+    pub setup_seen: bool,
 }
 
 impl Default for UiState {
@@ -62,6 +67,8 @@ impl Default for UiState {
             collections_rail: true,
             without_sub_collections: Vec::new(),
             overlay_backdrops: Backdrops::default(),
+            hidden_pieces: Vec::new(),
+            setup_seen: true,
         }
     }
 }
@@ -80,6 +87,8 @@ impl UiState {
             || !same_levels(&self.levels, &other.levels)
             || !self.playback.same(other.playback)
             || self.overlay_backdrops != other.overlay_backdrops
+            || self.hidden_pieces != other.hidden_pieces
+            || self.setup_seen != other.setup_seen
     }
 
     /// Takes the editor's levels when the user changed one; allocates nothing otherwise.
@@ -137,16 +146,24 @@ pub struct WindowWatch {
     seen: Option<Seen>,
     /// Input time of the last move or resize not read yet.
     changed_at: Option<f64>,
+    is_down: bool,
 }
 
 impl WindowWatch {
     pub fn new(window: Option<PlacedWindow>) -> Self {
-        Self { window, seen: None, changed_at: None }
+        Self { window, seen: None, changed_at: None, is_down: false }
     }
 
     /// Whether the window is on screen as it was restored ([`PlacedWindow::is_up`]).
     pub fn is_up(&self) -> bool {
         self.window.as_ref().is_none_or(PlacedWindow::is_up)
+    }
+
+    /// Once per pass, in its logic: whether the window was minimized since the last one.
+    pub fn went_down(&mut self, ctx: &egui::Context) -> bool {
+        let is_down = ctx.input(|input| input.viewport().minimized == Some(true));
+        let was_down = std::mem::replace(&mut self.is_down, is_down);
+        is_down && !was_down
     }
 
     /// Once per drawn pass: the restore's last step while it is due, then the placement to keep,

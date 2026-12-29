@@ -1,14 +1,16 @@
 //! What turns under every add-on: takes a message, runs what it means, draws again what read a
 //! changed value, and hands back everything that came of it.
 //!
-//! An add-on is one thread, so there is one [`Runtime`] per thread, and a test has its own.
+//! An add-on is one thread, and everything its author calls finds the [`Runtime`] that is current
+//! there. In the module that is always the same one. A test can have several add-ons: each has a
+//! runtime of its own, which is current while that add-on works ([`enter`]).
 
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 
@@ -17,11 +19,13 @@ use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, Vie
 use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::view::Value;
-use backspin_contract::{Blob, decode, encode};
+use backspin_contract::{Blob, decode, encode, name_of, try_encode};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::action::{Handler, Task};
 use crate::error::{Error, Result};
+use crate::event::{Event, SettingsChanged};
 use crate::sheet::OpenSheet;
 
 /// Draws a place for its subject; the handlers of what it drew go into the list.
@@ -44,30 +48,34 @@ pub(crate) type Calling = Pin<Box<dyn Future<Output = Result<Blob>>>>;
 pub(crate) type Host = Rc<dyn Fn(Question) -> Answer>;
 
 thread_local! {
-    static RUNTIME: Runtime = Runtime::default();
+    static CURRENT: RefCell<Rc<Runtime>> = RefCell::default();
 }
 
 #[derive(Default)]
 pub(crate) struct Runtime {
+    /// The add-on's id.
+    id: RefCell<String>,
     host: RefCell<Option<Host>>,
     program: RefCell<Option<Rc<dyn Program>>>,
     out: RefCell<Vec<FromAddon>>,
     tickets: Cell<u64>,
-    waiting: RefCell<HashMap<Ticket, Rc<RefCell<Waiting>>>>,
+    waiting: RefCell<BTreeMap<Ticket, Rc<RefCell<Waiting>>>>,
     /// What was asked for without waiting, until it is done: its failure is said all the same.
-    ordered: RefCell<HashMap<Ticket, String>>,
-    tasks: RefCell<HashMap<u64, Job>>,
+    ordered: RefCell<BTreeMap<Ticket, String>>,
+    tasks: RefCell<BTreeMap<u64, Job>>,
     awake: Arc<Awake>,
-    views: RefCell<HashMap<ViewId, Live>>,
+    views: RefCell<BTreeMap<ViewId, Live>>,
     drawing: Cell<Option<ViewId>>,
     stale: RefCell<BTreeSet<ViewId>>,
-    readers: RefCell<HashMap<Outside, HashSet<ViewId>>>,
-    instances: RefCell<HashMap<TypeId, Rc<dyn Any>>>,
-    sheets: RefCell<HashMap<String, Rc<OpenSheet>>>,
+    readers: RefCell<BTreeMap<Outside, BTreeSet<ViewId>>>,
+    instances: RefCell<BTreeMap<TypeId, Rc<dyn Any>>>,
+    sheets: RefCell<BTreeMap<String, Rc<OpenSheet>>>,
+    /// What was warned of, so a wall of clips says it once.
+    warned: RefCell<BTreeSet<String>>,
 }
 
 /// Something outside the add-on that a view can read.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Outside {
     Clips,
     Settings,
@@ -81,14 +89,14 @@ struct Live {
     name: String,
     draw: Draw,
     owner: Rc<dyn Any>,
-    subject: Subject,
+    subject: Rc<Subject>,
     revision: u64,
     /// The handlers of the last two answers: a click may still be about the one before.
     handlers: [(u64, Vec<Handler>); 2],
     /// What was sent last, so an unchanged view is not sent again.
     last: Vec<u8>,
     /// The rows a list was asked for, by its key.
-    rows: HashMap<String, (u32, u32)>,
+    rows: BTreeMap<String, (u32, u32)>,
 }
 
 /// A task with what the user started it by, for the words of its error.
@@ -117,28 +125,58 @@ impl Wake for Wakes {
 }
 
 fn with<R>(use_it: impl FnOnce(&Runtime) -> R) -> R {
-    RUNTIME.with(use_it)
+    let own = CURRENT.with_borrow(Rc::clone);
+    use_it(&own)
 }
 
-/// Starts a runtime over: a test calls it with its host.
-pub(crate) fn begin(program: Rc<dyn Program>, host: Host) {
+/// Makes a runtime the current one until the guard is dropped.
+pub(crate) fn enter(own: &Rc<Runtime>) -> Entered {
+    Entered(CURRENT.replace(Rc::clone(own)))
+}
+
+/// See [`enter`]; it holds the runtime that was current before.
+#[must_use = "the runtime is left when it is dropped"]
+pub(crate) struct Entered(Rc<Runtime>);
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        CURRENT.replace(Rc::clone(&self.0));
+    }
+}
+
+/// Makes a new runtime the current one from here on.
+pub(crate) fn fresh() -> Rc<Runtime> {
+    let own = Rc::new(Runtime::default());
+    CURRENT.replace(Rc::clone(&own));
+    own
+}
+
+/// Who the current runtime works for and who answers it.
+pub(crate) fn begin(id: &str, host: Host) {
     with(|own| {
+        id.clone_into(&mut own.id.borrow_mut());
         own.host.replace(Some(host));
-        own.program.replace(Some(program));
-        own.out.take();
-        own.waiting.take();
-        own.ordered.take();
-        own.tasks.take();
-        own.views.take();
-        own.stale.take();
-        own.readers.take();
-        own.sheets.take();
     });
 }
 
-/// Forgets what earlier add-ons of this thread made.
-pub(crate) fn forget_instances() {
-    with(|own| own.instances.take());
+/// The add-on is ready to take messages.
+pub(crate) fn work_for(program: Rc<dyn Program>) {
+    with(|own| own.program.replace(Some(program)));
+}
+
+/// Drops everything the add-on holds, while its runtime is still there to be told.
+pub(crate) fn end() {
+    with(|own| {
+        own.tasks.take();
+        own.sheets.take();
+        own.views.take();
+        own.program.take();
+        own.instances.take();
+    });
+}
+
+pub(crate) fn id() -> String {
+    with(|own| own.id.borrow().clone())
 }
 
 /// Takes a message and everything it leads to.
@@ -159,16 +197,28 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
         ToAddon::Progress { ticket, data } => progress(ticket, data),
         ToAddon::Event { topic, data } => {
             for task in program.event(&topic, &data) {
-                spawn(topic.clone(), Some(task));
+                spawn(topic.as_str(), Some(task));
             }
         }
         ToAddon::Call { call, interface, method, args } => {
             answer(&program, call, &interface, &method, args);
         }
-        ToAddon::Changed(changed) => outside_changed(&changed),
+        ToAddon::Changed(changed) => {
+            outside_changed(&changed);
+            if changed == Changed::Settings {
+                tell_own(&program, SettingsChanged);
+            }
+        }
     }
     settle();
     with(|own| own.out.take())
+}
+
+/// Tells the add-on something of its own.
+pub(crate) fn tell_own<E: Event>(program: &Rc<dyn Program>, event: E) {
+    for task in program.event(E::TOPIC, &event.write()) {
+        spawn(E::TOPIC, Some(task));
+    }
 }
 
 fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: Subject) {
@@ -184,11 +234,11 @@ fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: 
         name: contribution,
         draw,
         owner,
-        subject,
+        subject: Rc::new(subject),
         revision: 0,
         handlers: Default::default(),
         last: Vec::new(),
-        rows: HashMap::new(),
+        rows: BTreeMap::new(),
     };
     with(|own| {
         // The same view with another subject goes on counting, so an old click cannot hit it.
@@ -241,11 +291,12 @@ fn poll(id: u64) {
     }
 }
 
-fn failed(what: String, error: &Error) {
+/// Says that something did not work, to the user in a line and to the log in full.
+pub(crate) fn failed(what: impl Into<String>, error: &Error) {
     // What the user declined is no failure.
     if error.kind() != Some(FaultKind::Declined) {
         let (text, detail) = (error.text().to_owned(), error.detail());
-        say(FromAddon::Failed { what, text, detail });
+        say(FromAddon::Failed { what: what.into(), text, detail });
     }
 }
 
@@ -270,7 +321,7 @@ fn draw(view: ViewId) {
     let found = with(|own| {
         let views = own.views.borrow();
         let live = views.get(&view)?;
-        Some((Rc::clone(&live.draw), live.subject.clone()))
+        Some((Rc::clone(&live.draw), Rc::clone(&live.subject)))
     });
     let Some((draw, subject)) = found else { return };
     let mut handlers = Vec::new();
@@ -356,34 +407,37 @@ fn outside_changed(changed: &Changed) {
 fn renew_subjects(changed: &[ClipId]) {
     let views = with(|own| own.views.borrow().keys().copied().collect::<Vec<_>>());
     for view in views {
-        let Some(old) = with(|own| own.views.borrow().get(&view).map(|live| live.subject.clone())) else {
-            continue;
-        };
-        let new = renewed(&old, changed);
-        if new != old {
-            with(|own| {
-                if let Some(live) = own.views.borrow_mut().get_mut(&view) {
-                    live.subject = new;
-                }
-            });
-            redraw([view]);
-        }
+        let old = with(|own| own.views.borrow().get(&view).map(|live| Rc::clone(&live.subject)));
+        let Some(old) = old else { continue };
+        let Some(new) = renewed(&old, changed).filter(|new| *new != *old) else { continue };
+        with(|own| {
+            if let Some(live) = own.views.borrow_mut().get_mut(&view) {
+                live.subject = Rc::new(new);
+            }
+        });
+        redraw([view]);
     }
 }
 
-fn renewed(subject: &Subject, changed: &[ClipId]) -> Subject {
-    let now = |clip: &Clip| {
-        let is_it = changed.is_empty() || changed.contains(&clip.id);
-        is_it.then(|| crate::clips::get(clip.id)).flatten().unwrap_or_else(|| clip.clone())
-    };
+/// The subject with its clips as they are now; `None` when it has none of those that changed. A
+/// clip that is gone leaves a list, and a view about it alone keeps what it had.
+fn renewed(subject: &Subject, changed: &[ClipId]) -> Option<Subject> {
+    let is_it = |clip: &Clip| changed.is_empty() || changed.contains(&clip.id);
     match subject {
-        Subject::Clip(clip) => Subject::Clip(Box::new(now(clip))),
-        Subject::Clips(clips) => Subject::Clips(clips.iter().map(now).collect()),
+        Subject::Clip(clip) if is_it(clip) => {
+            crate::clips::get(clip.id).map(|clip| Subject::Clip(Box::new(clip)))
+        }
+        Subject::Clips(clips) if clips.iter().any(is_it) => {
+            let now = |clip: &Clip| {
+                if is_it(clip) { crate::clips::get(clip.id) } else { Some(clip.clone()) }
+            };
+            Some(Subject::Clips(clips.iter().filter_map(now).collect()))
+        }
         Subject::Library { game, .. } => {
             let clips = crate::clips::find().game(game).all();
-            Subject::Library { game: game.clone(), clips }
+            Some(Subject::Library { game: game.clone(), clips })
         }
-        other => other.clone(),
+        _ => None,
     }
 }
 
@@ -410,7 +464,7 @@ pub(crate) fn ask(question: Question) -> Answer {
         Question::Settings { .. } | Question::HasSecret(_) => Some(Outside::Settings),
         Question::Running => Some(Outside::Running),
         Question::Words => Some(Outside::Words),
-        Question::Now | Question::Saved(_) => None,
+        Question::Now | Question::Offset(_) | Question::Saved(_) => None,
     };
     if let (Some(view), Some(outside)) = (drawing(), outside) {
         with(|own| own.readers.borrow_mut().entry(outside).or_default().insert(view));
@@ -426,6 +480,7 @@ pub(crate) fn ask(question: Question) -> Answer {
 pub(crate) fn nothing(question: &Question) -> Answer {
     match question {
         Question::Now => Answer::Now(backspin_contract::clip::Time(0)),
+        Question::Offset(_) => Answer::Offset(0),
         Question::Clip(_) => Answer::Clip(None),
         Question::Clips(_) => Answer::Clips(Vec::new()),
         Question::Settings { .. } => Answer::Settings(None),
@@ -442,18 +497,35 @@ pub(crate) fn go_on() -> Vec<FromAddon> {
     with(|own| own.out.take())
 }
 
-fn next() -> u64 {
+/// A number no other ticket, task or sheet of this add-on has.
+pub(crate) fn next() -> u64 {
     with(|own| {
         own.tickets.set(own.tickets.get() + 1);
         own.tickets.get()
     })
 }
 
+/// `value` as bytes to keep or to send. When its type refuses that, the failure is said and
+/// nothing goes out, so an empty value never stands for one that could not be written.
+pub(crate) fn written<T: Serialize + ?Sized>(what: &str, value: &T) -> Option<Blob> {
+    match try_encode(value) {
+        Ok(bytes) => Some(Blob(bytes)),
+        Err(error) => {
+            failed(what, &Error::from(error).context(format!("`{what}` could not be saved")));
+            None
+        }
+    }
+}
+
 /// Has the app do something nobody waits for.
 pub(crate) fn order(op: Op) {
-    if is_refused(&op) {
-        return;
+    if !is_refused(&op) {
+        order_even_now(op);
     }
+}
+
+/// [`order`] of the SDK itself, also while a view is being drawn.
+pub(crate) fn order_even_now(op: Op) {
     let ticket = Ticket(next());
     with(|own| own.ordered.borrow_mut().insert(ticket, name_of(&op)));
     say(FromAddon::Do { ticket, op });
@@ -461,25 +533,6 @@ pub(crate) fn order(op: Op) {
 
 fn is_refused(op: &Op) -> bool {
     drawing().is_some() && only_reads(&format!("asked for `{}`", name_of(op)))
-}
-
-/// `Clips`, `Http`: what kind of operation it is, for the developer.
-fn name_of(op: &Op) -> String {
-    /// Takes the first word and no more, so the thousand clips behind it are never written.
-    struct FirstWord(String);
-
-    impl std::fmt::Write for FirstWord {
-        fn write_str(&mut self, words: &str) -> std::fmt::Result {
-            let end = words.find(|c: char| !c.is_alphanumeric());
-            self.0.push_str(words.split_at(end.unwrap_or(words.len())).0);
-            end.map_or(Ok(()), |_| Err(std::fmt::Error))
-        }
-    }
-
-    let mut word = FirstWord(String::new());
-    // It ends early on purpose.
-    std::fmt::write(&mut word, format_args!("{op:?}")).unwrap_or_default();
-    word.0
 }
 
 /// Whether a view is being drawn, which may only read; then `what` it did instead is said to the
@@ -539,6 +592,7 @@ pub(crate) fn close_sheet(id: &str) {
 
 /// An operation the app works on. Awaiting it gives its result, dropping it cancels it.
 pub struct Ask<R> {
+    runtime: Weak<Runtime>,
     ticket: Ticket,
     waiting: Rc<RefCell<Waiting>>,
     read: fn(Blob) -> Result<R>,
@@ -588,14 +642,13 @@ impl<R> Future for Ask<R> {
 impl<R> Drop for Ask<R> {
     fn drop(&mut self) {
         let is_open = self.waiting.borrow().result.is_none();
-        let end = |own: &Runtime| {
-            own.waiting.borrow_mut().remove(&self.ticket);
-            if is_open {
-                own.out.borrow_mut().push(FromAddon::Cancel(self.ticket));
-            }
-        };
-        // The runtime itself may be what is being dropped, at the end of its thread.
-        RUNTIME.try_with(end).unwrap_or_default();
+        // It ends in its own runtime, which another test's may have taken the place of, or which
+        // may itself be what is being dropped.
+        let Some(own) = self.runtime.upgrade() else { return };
+        own.waiting.borrow_mut().remove(&self.ticket);
+        if is_open {
+            own.out.borrow_mut().push(FromAddon::Cancel(self.ticket));
+        }
     }
 }
 
@@ -610,16 +663,24 @@ pub(crate) fn work_only(op: Op) -> Ask<()> {
 }
 
 fn start<R>(op: Op, read: fn(Blob) -> Result<R>) -> Ask<R> {
+    let runtime = CURRENT.with_borrow(Rc::downgrade);
     let ticket = Ticket(next());
     let waiting = Rc::new(RefCell::new(Waiting::default()));
     if is_refused(&op) {
         let text = "A view cannot start work".to_owned();
         waiting.borrow_mut().result = Some(Err(Fault { kind: FaultKind::NotAllowed, text }));
-        return Ask { ticket, waiting, read };
+        return Ask { runtime, ticket, waiting, read };
     }
     with(|own| own.waiting.borrow_mut().insert(ticket, Rc::clone(&waiting)));
     say(FromAddon::Do { ticket, op });
-    Ask { ticket, waiting, read }
+    Ask { runtime, ticket, waiting, read }
+}
+
+/// A warning about `what`, the first time only.
+pub(crate) fn warn_once(what: &str, text: &str) {
+    if with(|own| own.warned.borrow_mut().insert(what.to_owned())) {
+        log(Level::Warning, format!("`{what}` {text}"));
+    }
 }
 
 pub(crate) fn log(level: Level, text: impl Into<String>) {

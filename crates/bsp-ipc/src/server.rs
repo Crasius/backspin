@@ -17,6 +17,9 @@
 //! - Outbox per slot, [`OUTBOX_CAPACITY`] frames. When it is full the notice is dropped for that
 //!   client and counted ([`NoticeSender::dropped_notices`]): the recorder never waits on the app
 //!   (AGENTS.md, Invariants). A broadcast encodes once and shares the bytes between the slots.
+//!   A pipe whose every notice counts ([`Protocol::NOTICES`] is `None`, the add-on host's) drops
+//!   none: whoever makes many waits for room ([`PipeSender::await_room`]), and a client with
+//!   [`MOST_WAITING`] bytes unread is not reading at all and is let go.
 //! - Commands from all slots to the dispatch thread, [`COMMAND_CAPACITY`] entries. When it is
 //!   full a slot thread waits, which only stops reading from that app (back-pressure on the app,
 //!   never on the recorder).
@@ -25,15 +28,16 @@
 //! [`crate::Notice::CommandFailed`]) and the connection stays; a frame over the size limit closes
 //! that connection.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::marker::PhantomData;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use crate::IpcError;
-use crate::frame::encode;
+use crate::frame::{FrameDecoder, encode_as};
 use crate::platform::{
     Connect, Event, EventReset, Instance, Pipe, PipeSecurity, current_user_sid, is_name_taken,
 };
@@ -53,6 +57,11 @@ pub const MAX_CLIENTS: usize = 4;
 pub const OUTBOX_CAPACITY: usize = 64;
 /// Commands queued for the dispatch thread. Our own limit.
 pub const COMMAND_CAPACITY: usize = 64;
+/// Bytes that may wait for a client before [`PipeSender::await_room`] waits. Our own limit.
+const ROOMY: usize = 8 << 20;
+/// Bytes that may wait for a client that gets every notice before the server lets it go: it has
+/// not read for long. Our own limit.
+pub const MOST_WAITING: usize = 256 << 20;
 /// Slot threads only shuffle bytes and decode small JSON messages.
 const SLOT_STACK_BYTES: usize = 256 * 1024;
 
@@ -82,8 +91,62 @@ type Outgoing = (ClientId, Arc<[u8]>);
 
 struct Slot {
     client: AtomicU64,
-    outbox: SyncSender<Outgoing>,
+    outbox: Mutex<Outbox>,
+    /// Told whenever the outbox got shorter or its client left.
+    roomier: Condvar,
     wake: Event,
+    /// Its client reads no more (module doc, Queues): ends the session.
+    let_go: Event,
+}
+
+/// What waits for a slot's client.
+#[derive(Default)]
+struct Outbox {
+    frames: VecDeque<Outgoing>,
+    bytes: usize,
+}
+
+impl Slot {
+    fn outbox(&self) -> MutexGuard<'_, Outbox> {
+        self.outbox.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Queues a frame unless the outbox is full (`most` frames; without it, [`MOST_WAITING`]).
+    fn queue(&self, client: ClientId, frame: Arc<[u8]>, most: Option<usize>) -> bool {
+        let mut outbox = self.outbox();
+        let fits = match most {
+            Some(most) => outbox.frames.len() < most,
+            None => outbox.bytes < MOST_WAITING,
+        };
+        if fits {
+            outbox.bytes += frame.len();
+            outbox.frames.push_back((client, frame));
+        } else if most.is_none() {
+            self.let_go.set();
+        }
+        fits
+    }
+
+    /// The next frame for `client`; those of an earlier client are thrown away.
+    fn next(&self, client: ClientId) -> Option<Arc<[u8]>> {
+        let mut outbox = self.outbox();
+        let mut found = None;
+        while let Some((to, frame)) = outbox.frames.pop_front() {
+            outbox.bytes -= frame.len();
+            if to == client {
+                found = Some(frame);
+                break;
+            }
+        }
+        drop(outbox);
+        self.roomier.notify_all();
+        found
+    }
+
+    fn clear(&self) {
+        *self.outbox() = Outbox::default();
+        self.roomier.notify_all();
+    }
 }
 
 struct Shared {
@@ -97,14 +160,13 @@ struct Shared {
 
 impl Shared {
     /// Queues a frame for one slot without waiting; false (and counted) when it is full.
-    fn push(&self, slot: &Slot, client: ClientId, frame: Arc<[u8]>) -> bool {
-        if slot.outbox.try_send((client, frame)).is_ok() {
-            slot.wake.set();
-            true
-        } else {
+    fn push<P: Protocol>(&self, slot: &Slot, client: ClientId, frame: Arc<[u8]>) -> bool {
+        let queued = slot.queue(client, frame, P::NOTICES);
+        if !queued {
             self.dropped.fetch_add(1, Ordering::Relaxed);
-            false
         }
+        slot.wake.set();
+        queued
     }
 }
 
@@ -123,11 +185,11 @@ impl<P> Clone for PipeSender<P> {
 impl<P: Protocol> PipeSender<P> {
     /// Queues `notice` for every connected client. Fails only when it cannot be encoded.
     pub fn broadcast(&self, notice: &P::Notice) -> Result<(), IpcError> {
-        let frame: Arc<[u8]> = encode(notice)?.into();
+        let frame: Arc<[u8]> = encode_as(P::BODY, notice)?.into();
         for slot in &self.shared.slots {
             let client = slot.client.load(Ordering::Acquire);
             if client != NO_CLIENT {
-                self.shared.push(slot, ClientId(client), Arc::clone(&frame));
+                self.shared.push::<P>(slot, ClientId(client), Arc::clone(&frame));
             }
         }
         Ok(())
@@ -141,8 +203,19 @@ impl<P: Protocol> PipeSender<P> {
             .iter()
             .find(|s| s.client.load(Ordering::Acquire) == client.0)
             .ok_or(IpcError::NotConnected(client))?;
-        let frame = encode(notice)?.into();
-        if self.shared.push(slot, client, frame) { Ok(()) } else { Err(IpcError::QueueFull) }
+        let frame = encode_as(P::BODY, notice)?.into();
+        if self.shared.push::<P>(slot, client, frame) { Ok(()) } else { Err(IpcError::QueueFull) }
+    }
+
+    /// Waits while a lot waits for `client`; returns at once for one that is gone. For a thread
+    /// that makes many notices, never for the one that serves the commands.
+    pub fn await_room(&self, client: ClientId) {
+        let own = |slot: &&Slot| slot.client.load(Ordering::Acquire) == client.0;
+        let Some(slot) = self.shared.slots.iter().find(own) else { return };
+        let mut outbox = slot.outbox();
+        while outbox.bytes > ROOMY && own(&slot) {
+            outbox = slot.roomier.wait(outbox).unwrap_or_else(PoisonError::into_inner);
+        }
     }
 
     /// The clients connected now.
@@ -187,12 +260,14 @@ impl<P: Protocol> PipeServer<P> {
     ) -> Result<Self, IpcError> {
         let pipes = create_instances(name)?;
         let mut slots = Vec::with_capacity(MAX_CLIENTS);
-        let mut outboxes = Vec::with_capacity(MAX_CLIENTS);
         for _ in 0..MAX_CLIENTS {
-            let (outbox, queued) = sync_channel(OUTBOX_CAPACITY);
-            let wake = Event::new(EventReset::Auto)?;
-            slots.push(Slot { client: AtomicU64::new(NO_CLIENT), outbox, wake });
-            outboxes.push(queued);
+            slots.push(Slot {
+                client: AtomicU64::new(NO_CLIENT),
+                outbox: Mutex::default(),
+                roomier: Condvar::new(),
+                wake: Event::new(EventReset::Auto)?,
+                let_go: Event::new(EventReset::Manual)?,
+            });
         }
         let shared = Arc::new(Shared {
             slots,
@@ -214,11 +289,10 @@ impl<P: Protocol> PipeServer<P> {
                 .name("bsp-ipc-dispatch".to_owned())
                 .spawn(move || dispatch(&arrived, on))?,
         );
-        for (index, (pipe, outbox)) in pipes.into_iter().zip(outboxes).enumerate() {
+        for (index, pipe) in pipes.into_iter().enumerate() {
             let worker = SlotWorker::<P> {
                 index,
                 pipe,
-                outbox,
                 shared: Arc::clone(&shared),
                 commands: commands.clone(),
             };
@@ -298,7 +372,6 @@ fn dispatch<C>(
 struct SlotWorker<P: Protocol> {
     index: usize,
     pipe: Pipe,
-    outbox: Receiver<Outgoing>,
     shared: Arc<Shared>,
     commands: SyncSender<(ClientId, FromClient<P::Command>)>,
 }
@@ -316,10 +389,13 @@ impl<P: Protocol> SlotWorker<P> {
             }
             let client = ClientId(shared.next_client.fetch_add(1, Ordering::Relaxed));
             // Frames queued for the previous client of this slot are not for this one.
-            while self.outbox.try_recv().is_ok() {}
+            slot.clear();
+            slot.let_go.reset();
             slot.client.store(client.0, Ordering::Release);
             let end = self.serve(client, slot);
             slot.client.store(NO_CLIENT, Ordering::Release);
+            // Whoever waits for room waits for nobody now.
+            slot.clear();
             self.pipe.disconnect();
             if matches!(end, SessionEnd::Stopped) {
                 return;
@@ -332,32 +408,24 @@ impl<P: Protocol> SlotWorker<P> {
     }
 
     fn serve(&mut self, client: ClientId, slot: &Slot) -> SessionEnd {
-        let (outbox, commands, shared) = (&self.outbox, &self.commands, &self.shared);
-        let next_out = || {
-            loop {
-                match outbox.try_recv() {
-                    Ok((to, frame)) if to == client => return Some(frame),
-                    Ok(_) => {}
-                    Err(_) => return None,
-                }
-            }
-        };
-        let on_input = |decoder: &mut crate::frame::FrameDecoder| {
+        let (commands, shared) = (&self.commands, &self.shared);
+        let next_out = || slot.next(client);
+        let on_input = |decoder: &mut FrameDecoder| {
             decoder.drain::<P::Command>(|message| match message {
                 Ok(command) => {
                     // Fails only when the dispatch thread is gone, i.e. the server stops.
                     let _stopping = commands.send((client, FromClient::Command(command)));
                 }
                 Err(e) => {
-                    let answer = P::undecodable(e.to_string());
-                    if let Ok(frame) = encode(&answer) {
-                        shared.push(slot, client, frame.into());
+                    let answer = P::undecodable(e);
+                    if let Ok(frame) = encode_as(P::BODY, &answer) {
+                        shared.push::<P>(slot, client, frame.into());
                     }
                 }
             })
         };
-        let signals = Signals { stop: &shared.stop, wake: &slot.wake };
-        session::run(&mut self.pipe, &signals, next_out, on_input)
+        let signals = Signals { stop: &shared.stop, leave: &slot.let_go, wake: &slot.wake };
+        session::run(&mut self.pipe, P::BODY, &signals, next_out, on_input)
     }
 }
 

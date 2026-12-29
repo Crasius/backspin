@@ -49,8 +49,9 @@ use crate::{AppPaths, at_path, atomic};
 /// parsed without them). 8: the places a clip was moved away from (an index of version 7 may hold
 /// a sidecar parsed without them, and its place would upload the clip again). 9: the mark of a
 /// removed input track (an index of version 8 may hold a sidecar parsed without it, and an add-on
-/// would bring the track back).
-const INDEX_VERSION: u32 = 9;
+/// would bring the track back). 10: the facts of add-ons of sidecar version 8 (an index of version 9
+/// may hold a sidecar parsed without them).
+const INDEX_VERSION: u32 = 10;
 
 /// The index as it is read.
 #[derive(Deserialize)]

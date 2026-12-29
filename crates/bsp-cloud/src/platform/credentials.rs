@@ -58,8 +58,6 @@ use crate::TargetId;
 
 use crate::secret::{MAX_BLOB, S3Keys, Secret};
 
-/// The root the product's credentials live under.
-const OWNER_ROOT: &str = "Backspin/cloud";
 /// The user name every credential carries: a label, never a key.
 const USER_LABEL: &str = "Backspin";
 
@@ -117,13 +115,18 @@ pub struct KeyStore {
 }
 
 impl KeyStore {
-    /// The store of the user's targets.
+    /// The store of the user's targets, of this profile (`bsp_model::profile`).
     pub fn owner() -> Self {
         Self {
-            root: OWNER_ROOT.to_owned(),
+            root: format!("{}/cloud", bsp_model::profile::named()),
             #[cfg(any(test, feature = "test-support"))]
             memory: None,
         }
+    }
+
+    /// The store of the secrets of the platform's add-on `id`, of this profile.
+    pub fn of_addon(id: &str) -> Self {
+        Self { root: format!("{}/addon/{id}", bsp_model::profile::named()), ..Self::owner() }
     }
 
     /// A store under a root of a test's own.

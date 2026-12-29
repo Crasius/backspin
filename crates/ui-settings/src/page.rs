@@ -14,6 +14,7 @@ pub mod quick;
 mod saved;
 mod wire;
 
+pub use self::addons::GamePart;
 pub use self::addons::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use self::kinds::{Action, Page, Section, Setup};
@@ -132,6 +133,9 @@ pub struct SettingsPage {
     pub(crate) keyboards: input::Keyboards,
     /// The places off this PC that keep copies of the clips (`addons`).
     pub(crate) places: addons::Places,
+    /// The add-ons' parts of games' pages ([`Self::set_game_parts`]).
+    pub(crate) parts: Vec<GamePart>,
+    pub(crate) part_at: Option<(GameId, usize, egui::Rect)>,
 }
 
 impl SettingsPage {
@@ -215,6 +219,8 @@ impl SettingsPage {
             utc_offset_minutes,
             keyboards: input::Keyboards::default(),
             places: addons::Places::default(),
+            parts: Vec::new(),
+            part_at: None,
         }
     }
 
@@ -245,13 +251,31 @@ impl SettingsPage {
         self.action.take()
     }
 
+    /// Opens the folder picker in `start`, for what the shell asks beside the settings.
+    pub fn pick_folder(
+        &self,
+        start: &std::path::Path,
+        ctx: &Context,
+    ) -> std::sync::mpsc::Receiver<ui_base::platform::PickedFolder> {
+        (self.pick_folder)(start, ctx)
+    }
+
+    /// The parts add-ons have on games' pages, each a tab of its own beside the game's.
+    pub fn set_game_parts(&mut self, parts: Vec<GamePart>) {
+        self.parts = parts;
+    }
+
+    /// The part whose tab [`Self::show`] left empty for the shell this frame: the game, the place
+    /// in the list the shell gave, and where the part goes.
+    pub fn shown_part(&mut self) -> Option<(GameId, usize, egui::Rect)> {
+        self.part_at.take()
+    }
+
     /// Takes the size of the monitor the window is on, when egui knows it and it changed.
     fn take_screen(&mut self, ctx: &Context) {
-        let viewport = ctx.input(|input| input.viewport().clone());
-        let (Some(points), Some(scale)) = (viewport.monitor_size, viewport.native_pixels_per_point)
-        else {
-            return;
-        };
+        let Some(points) = ctx.input(|input| input.viewport().monitor_size) else { return };
+        // The display scale and the app's own zoom: egui divides by both.
+        let scale = ctx.pixels_per_point();
         let screen = FrameSize::new(pixels(points.x * scale), pixels(points.y * scale));
         if screen != self.screen && screen.width > 0 && screen.height > 0 {
             self.screen = screen;

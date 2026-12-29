@@ -48,7 +48,7 @@ pub(crate) fn event(topic: Option<LitStr>, input: &Item) -> syn::Result<TokenStr
                 ::backspin::contract::decode(&data.0).ok()
             }
             fn write(&self) -> ::backspin::contract::Blob {
-                ::backspin::contract::Blob(::backspin::contract::encode(self))
+                ::backspin::event::written(self)
             }
         }
     })

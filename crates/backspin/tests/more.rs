@@ -1,0 +1,98 @@
+//! What an add-on keeps by a key, what it hears of itself, and the menus it makes for clips.
+
+use backspin::prelude::*;
+use backspin::test::{TestApp, clip};
+
+#[data]
+#[derive(Default)]
+struct Note {
+    text: String,
+}
+
+/// What a clip was saved in.
+#[fact]
+struct Played {
+    map: String,
+}
+
+#[derive(Settings)]
+struct Prefs {
+    /// Loud
+    loud: bool,
+}
+
+#[derive(Default)]
+struct Notes {
+    notes: SavedMap<Note>,
+    heard: State<Vec<String>>,
+    drawn: std::cell::Cell<u32>,
+}
+
+impl Addon for Notes {
+    fn setup(app: &mut Setup<Self>) {
+        app.settings::<Prefs>();
+        app.page("mirage", "Mirage", Self::mirage);
+        app.clip_entries("Note", Self::entries);
+        app.on(Self::starts);
+        app.on(Self::settings_changed);
+        app.may(Permission::Game, "to say what was played");
+    }
+}
+
+impl Notes {
+    fn mirage(&self) -> View {
+        self.drawn.set(self.drawn.get() + 1);
+        text(self.notes.get("mirage").map_or("nothing".to_owned(), |note| note.text))
+    }
+
+    fn entries(&self, clips: &[Clip]) -> Vec<Entry> {
+        let one = clips.first().and_then(ClipExt::fact::<Played>);
+        one.map(|own| entry(format!("Note on {}", own.map), Self::write.with(own.map)))
+            .into_iter()
+            .collect()
+    }
+
+    fn write(&self, map: String) {
+        self.notes.set(&map, &Note { text: format!("about {map}") });
+    }
+
+    fn starts(&self, _: Started) {
+        self.heard.update(|heard| heard.push("started".to_owned()));
+    }
+
+    fn settings_changed(&self, _: SettingsChanged) {
+        self.heard.update(|heard| heard.push(format!("loud: {}", settings::<Prefs>().loud)));
+    }
+}
+
+#[test]
+fn a_view_is_drawn_again_when_the_value_of_its_key_changes_and_not_for_another() {
+    let mut app = TestApp::<Notes>::new();
+    assert!(app.page("mirage").sees("nothing"));
+    app.addon(|own| own.write("nuke".to_owned()));
+    app.addon(|own| assert_eq!(own.drawn.get(), 1, "another key's value is nothing to it"));
+    app.addon(|own| own.write("mirage".to_owned()));
+    assert!(app.page("mirage").sees("about mirage"));
+    app.addon(|own| own.notes.remove("mirage"));
+    assert!(app.page("mirage").sees("nothing"));
+    assert_eq!(app.sample().saved.len(), 1, "what is removed is gone from the disk");
+}
+
+#[test]
+fn an_entry_made_for_a_clip_does_its_work_with_what_the_recorder_wrote_on_it() {
+    let mut app = TestApp::<Notes>::new();
+    let plain = app.clip(clip("cs2"));
+    app.addon(|_| recorder::now(&Played { map: "mirage".to_owned() }));
+    let played = app.saves_clip(clip("cs2"));
+    app.pick_entry("Note on mirage", [played]);
+    app.addon(|own| assert_eq!(own.notes.get("mirage").unwrap().text, "about mirage"));
+    assert!(app.clip_now(plain).facts.is_empty(), "a clip from before is left alone");
+}
+
+#[test]
+fn it_hears_that_it_starts_and_that_its_settings_changed() {
+    let mut app = TestApp::<Notes>::new();
+    app.settings(&Prefs { loud: true });
+    app.addon(|own| assert_eq!(own.heard.get(), ["started", "loud: true"]));
+    assert!(app.setup().listens.is_empty(), "the host has nothing to tell it");
+}

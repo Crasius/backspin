@@ -20,7 +20,7 @@
 //! ```
 
 use backspin_contract::op::{Answer, Op, Question};
-use backspin_contract::package::Setting;
+use backspin_contract::package::{Setting, SettingValue};
 use backspin_contract::view::Choice;
 use backspin_contract::{Blob, decode, encode};
 use serde::de::DeserializeOwned;
@@ -37,6 +37,12 @@ pub trait Settings: Serialize + DeserializeOwned + 'static {
     /// The values while the user changed none.
     #[doc(hidden)]
     fn unchanged() -> Self;
+}
+
+/// The shipped value of a field as the app shows it.
+#[doc(hidden)]
+pub fn shipped(value: &impl Serialize) -> SettingValue {
+    decode(&encode(value)).unwrap_or_default()
 }
 
 /// An enum the user picks a variant of. Written by `#[derive(Choices)]`.
@@ -71,7 +77,9 @@ fn read<S: Settings>(game: Option<String>) -> S {
 pub fn change_settings<S: Settings>(change: impl FnOnce(&mut S)) {
     let mut own: S = settings();
     change(&mut own);
-    run::order(Op::SaveSettings { game: None, value: Blob(encode(&own)) });
+    if let Some(value) = run::written("The settings", &own) {
+        run::order(Op::SaveSettings { game: None, value });
+    }
 }
 
 /// A secret: a password, a key, an address with a key in it. Windows keeps it; the add-on uses

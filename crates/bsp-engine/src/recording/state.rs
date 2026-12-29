@@ -116,6 +116,7 @@ pub(crate) mod tests {
             brought_back: false,
             moved_from: Vec::new(),
             input_removed: false,
+            ext: std::collections::BTreeMap::new(),
             collections: Vec::new(),
             rounds: Vec::new(),
             matches: Vec::new(),

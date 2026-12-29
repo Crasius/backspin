@@ -5,6 +5,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::op::Track;
 use crate::view::{Icon, Tone};
 use crate::{Blob, is_default};
 
@@ -47,9 +48,18 @@ impl<'de> Deserialize<'de> for ClipId {
             let text = String::deserialize(deserializer)?;
             return text.parse().map_err(serde::de::Error::custom);
         }
-        let Blob(bytes) = Blob::deserialize(deserializer)?;
-        let bytes = bytes.try_into().map_err(|_| serde::de::Error::custom("not a clip's id"))?;
-        Ok(Self(u128::from_be_bytes(bytes)))
+        struct Read;
+        impl serde::de::Visitor<'_> for Read {
+            type Value = ClipId;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a clip's id")
+            }
+            fn visit_bytes<E: serde::de::Error>(self, bytes: &[u8]) -> Result<ClipId, E> {
+                let id = bytes.try_into().map_err(|_| E::invalid_length(bytes.len(), &self))?;
+                Ok(ClipId(u128::from_be_bytes(id)))
+            }
+        }
+        deserializer.deserialize_bytes(Read)
     }
 }
 
@@ -86,6 +96,11 @@ pub const fn secs(count: i64) -> Span {
 /// `count` minutes.
 pub const fn mins(count: i64) -> Span {
     secs(count * 60)
+}
+
+/// `count` hours.
+pub const fn hours(count: i64) -> Span {
+    mins(count * 60)
 }
 
 /// `count` milliseconds.
@@ -178,6 +193,7 @@ pub struct Clip {
     pub game_name: String,
     #[serde(default)]
     pub title: String,
+    /// When its first picture was taken.
     #[serde(default)]
     pub created: Time,
     #[serde(default)]
@@ -192,10 +208,14 @@ pub struct Clip {
     /// Whether its video lies on this PC; a clip moved to a storage does not.
     #[serde(default)]
     pub is_here: bool,
+    /// The tracks of its sound.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracks: Vec<Track>,
     /// Whether a storage has a copy of it.
     #[serde(default, skip_serializing_if = "is_default")]
     pub has_copy: bool,
-    /// What the game said of its session, each in the game's own word: `mode`, `map`, `scenario`.
+    /// What the game said of its session, each under the game's own name for it: `map`: `Mirage`.
+    /// Backspin carries the words and gives none a meaning.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub session: BTreeMap<String, String>,
     /// The words the user or an add-on put on it.
@@ -215,12 +235,12 @@ pub struct Clip {
 pub struct Moment {
     /// The kind, in the words of whoever found it (`kill`, `highscore`).
     pub kind: String,
+    /// The kinds it is as well: a `headshot` counts as a `kill` ([`Moment::is`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counts_as: Vec<String>,
     /// What the user reads: `Triple kill`.
     #[serde(default)]
     pub label: String,
-    /// The kinds it is as well: a `headshot` is a `kill` too.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub counts_as: Vec<String>,
     /// How many of them it stands for, when it sums up others: a streak of three kills is one
     /// moment with 3. Zero for what is just itself.
     #[serde(default, skip_serializing_if = "is_default")]
@@ -236,4 +256,11 @@ pub struct Moment {
     pub icon: Option<Icon>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub tone: Tone,
+}
+
+impl Moment {
+    /// Whether it is of this kind or counts as it: a `headshot` is a `kill`.
+    pub fn is(&self, kind: &str) -> bool {
+        self.kind == kind || self.counts_as.iter().any(|own| own == kind)
+    }
 }

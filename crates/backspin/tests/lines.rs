@@ -174,3 +174,15 @@ fn a_test_may_end_while_the_add_on_still_works() {
     });
     test.join().unwrap();
 }
+
+#[test]
+fn an_app_that_ends_takes_only_its_own_work_with_it() {
+    let is_job = |op: &Op| matches!(op, Op::Job { .. });
+    let mut first = TestApp::<Shelves>::new();
+    first.pick("Work", []);
+    let mut second = TestApp::<Shelves>::new();
+    second.pick("Work", []);
+    drop(first);
+    second.clip(clip("cs2"));
+    assert!(second.holds(is_job));
+}

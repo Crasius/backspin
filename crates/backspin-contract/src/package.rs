@@ -17,6 +17,15 @@ use crate::is_default;
 use crate::place::Contribution;
 use crate::view::{Choice, Icon};
 
+/// Whether `id` can name an add-on: words of small letters and digits with `-` between them, at
+/// most 48 characters. It is then safe as a folder, a file and a part of a name.
+pub fn is_id(id: &str) -> bool {
+    let is_word = |word: &str| {
+        !word.is_empty() && word.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    };
+    id.len() <= 48 && id.split('-').all(is_word)
+}
+
 /// `addon.json`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -68,6 +77,39 @@ pub struct Setup {
     pub games: Vec<String>,
 }
 
+impl Setup {
+    /// What is wrong with it, a sentence for each; `pack` and a test refuse it with these.
+    pub fn problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut ids = std::collections::BTreeSet::new();
+        for own in &self.contributions {
+            let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+            if own.id.is_empty() || !own.id.chars().all(is_plain) {
+                problems.push(format!(
+                    "`{}` is no id: letters without accents, digits, `-`, `_` and `.`",
+                    own.id
+                ));
+            }
+            if !ids.insert(&own.id) {
+                problems.push(format!(
+                    "two things are called `{}`: give one of them another name with `.id(\"..\")`",
+                    own.id
+                ));
+            }
+        }
+        let keys: std::collections::BTreeSet<_> = self.settings.iter().map(|own| &own.key).collect();
+        for own in &self.settings {
+            if own.needs.as_ref().is_some_and(|needs| !keys.contains(needs)) {
+                problems.push(format!("the setting `{}` needs one that does not exist", own.key));
+            }
+        }
+        for wish in self.permissions.iter().filter(|wish| wish.reason.trim().is_empty()) {
+            problems.push(format!("the user is not told why it wants {:?}", wish.permission));
+        }
+        problems
+    }
+}
+
 /// A permission with the reason the user reads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wish {
@@ -82,9 +124,10 @@ pub enum Permission {
     Internet(String),
     /// Send a clip's video or picture to the hosts it may reach.
     SendClips,
-    /// Read a folder: `steam:730/game/csgo` for a game's install, `appdata:Name` for a
-    /// program's data, `backspin:earlier` for what Backspin kept itself before an add-on did
-    /// (`collections.json`), and nothing else of it. Never written.
+    /// Read a folder: `steam:730/game/csgo` for a game's install, `riot:league_of_legends` for
+    /// one of Riot's by its product name, `appdata:Name` for a program's data, `backspin:earlier`
+    /// for what Backspin kept itself before an add-on did (`collections.json`), and nothing else
+    /// of it. Never written.
     Files(String),
     /// Offer a clip to other devices at home.
     HomeNetwork,
@@ -125,6 +168,8 @@ pub struct Setting {
     #[serde(skip_serializing_if = "is_default")]
     pub group: String,
     pub kind: SettingKind,
+    /// The shipped value: what the app shows while the user changed nothing.
+    pub default: SettingValue,
     /// Whether a game can have a value of its own.
     #[serde(skip_serializing_if = "is_default")]
     pub is_per_game: bool,
@@ -138,14 +183,92 @@ pub struct Setting {
 pub enum SettingKind {
     #[default]
     Switch,
-    Number { min: f64, max: f64, step: f64, unit: String },
-    Text { placeholder: String },
+    Number {
+        min: f64,
+        max: f64,
+        step: f64,
+        unit: String,
+    },
+    Text {
+        placeholder: String,
+    },
     /// Kept by Windows; the add-on never sees the value.
-    Secret { placeholder: String },
+    Secret {
+        placeholder: String,
+    },
     /// One of the variants of an enum: its names, and what the user reads.
-    Choice { values: Vec<String>, choices: Vec<Choice> },
+    Choice {
+        values: Vec<String>,
+        choices: Vec<Choice>,
+    },
     Folder,
     Key,
+}
+
+/// A setting's value as it stands in the add-on's settings: a switch as true or false, a number,
+/// everything else as text (a choice by its name). It is written bare, so the add-on's own
+/// struct reads it: `15`, never `15.0`, for a whole number.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SettingValue {
+    Switch(bool),
+    Number(f64),
+    Text(String),
+}
+
+impl Default for SettingValue {
+    fn default() -> Self {
+        Self::Switch(false)
+    }
+}
+
+/// The settings of an add-on by their keys: what the blobs of
+/// [`crate::link::AddonState::settings`] and [`crate::link::ToHost::SaveSettings`] hold.
+pub type SettingValues = std::collections::BTreeMap<String, SettingValue>;
+
+impl Serialize for SettingValue {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        /// Up to here a float holds every whole number.
+        const WHOLE: f64 = 9_007_199_254_740_992.0;
+        match self {
+            Self::Switch(is_on) => serializer.serialize_bool(*is_on),
+            #[expect(clippy::cast_possible_truncation, reason = "a whole number in range")]
+            Self::Number(number) if number.fract() == 0.0 && number.abs() <= WHOLE => {
+                serializer.serialize_i64(*number as i64)
+            }
+            Self::Number(number) => serializer.serialize_f64(*number),
+            Self::Text(text) => serializer.serialize_str(text),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SettingValue {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Read;
+        impl serde::de::Visitor<'_> for Read {
+            type Value = SettingValue;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("true, false, a number or a text")
+            }
+            fn visit_bool<E>(self, is_on: bool) -> Result<SettingValue, E> {
+                Ok(SettingValue::Switch(is_on))
+            }
+            #[expect(clippy::cast_precision_loss, reason = "no setting is that large")]
+            fn visit_i64<E>(self, number: i64) -> Result<SettingValue, E> {
+                Ok(SettingValue::Number(number as f64))
+            }
+            #[expect(clippy::cast_precision_loss, reason = "no setting is that large")]
+            fn visit_u64<E>(self, number: u64) -> Result<SettingValue, E> {
+                Ok(SettingValue::Number(number as f64))
+            }
+            fn visit_f64<E>(self, number: f64) -> Result<SettingValue, E> {
+                Ok(SettingValue::Number(number))
+            }
+            fn visit_str<E>(self, text: &str) -> Result<SettingValue, E> {
+                Ok(SettingValue::Text(text.to_owned()))
+            }
+        }
+        deserializer.deserialize_any(Read)
+    }
 }
 
 /// Names and colours that replace the theme's own, by role, as `#rrggbb` or `#rrggbbaa`.
@@ -158,4 +281,33 @@ pub struct Theme {
     /// The corner of a card in points; the others follow it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub radius: Option<u8>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{decode, encode};
+
+    #[test]
+    fn a_settings_value_reads_as_the_type_the_add_on_gave_it() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        struct Own {
+            by_itself: bool,
+            longest: u32,
+            share: f32,
+            place: String,
+        }
+        let values = SettingValues::from([
+            ("by_itself".to_owned(), SettingValue::Switch(true)),
+            ("longest".to_owned(), SettingValue::Number(60.0)),
+            ("share".to_owned(), SettingValue::Number(0.5)),
+            ("place".to_owned(), SettingValue::Text("Top".to_owned())),
+        ]);
+        let bytes = encode(&values);
+        let own = Own { by_itself: true, longest: 60, share: 0.5, place: "Top".to_owned() };
+        assert_eq!(decode::<Own>(&bytes).unwrap(), own);
+        assert_eq!(decode::<SettingValues>(&bytes).unwrap(), values);
+        let json = serde_json::to_string(&values).unwrap();
+        assert_eq!(serde_json::from_str::<SettingValues>(&json).unwrap(), values);
+    }
 }

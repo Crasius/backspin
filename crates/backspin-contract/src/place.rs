@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{Clip, ClipId, Moment, Origin, Span};
 use crate::drawing::Drawing;
+use crate::op::Track;
 use crate::view::{Icon, MenuEntry, Node, Picture, Tone};
 use crate::{Blob, is_default};
 
@@ -105,6 +106,9 @@ pub struct Contribution {
     /// Only for clips whose video lies on this PC. The app checks it without asking.
     #[serde(default, skip_serializing_if = "is_default")]
     pub needs_video: bool,
+    /// Only for clips with this track of sound ([`Clip::tracks`]). The app checks it too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_track: Option<Track>,
     /// Only for one clip, not for a selection of several.
     #[serde(default, skip_serializing_if = "is_default")]
     pub one_clip: bool,
@@ -114,6 +118,27 @@ pub struct Contribution {
     /// Whether it runs when picked, or only shows something.
     #[serde(default, skip_serializing_if = "is_default")]
     pub runs: bool,
+}
+
+impl Contribution {
+    /// One that shows something; what else it says is set after.
+    pub fn new(id: impl Into<String>, place: Place, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            place,
+            title: title.into(),
+            icon: None,
+            game: None,
+            submenu: None,
+            key: None,
+            order: 0,
+            needs_video: false,
+            needs_track: None,
+            one_clip: false,
+            asks: false,
+            runs: false,
+        }
+    }
 }
 
 /// What a place is about at the moment.

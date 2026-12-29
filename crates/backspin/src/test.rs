@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use backspin_contract::clip::{Clip, ClipId, Time};
+use backspin_contract::clip::{Clip, ClipId, Span, Time};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::message::{Changed, FromAddon, GameRun, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{

@@ -808,6 +808,12 @@ pub fn asset(path: impl Into<String>) -> Picture {
     Picture::Asset(path.into())
 }
 
+/// The first letters of a name, for a face whose picture is not here (yet):
+/// `picture(letters("Ahri")).round()`.
+pub fn letters(name: impl Into<String>) -> Picture {
+    Picture::Letters(name.into())
+}
+
 /// A small rounded word.
 pub fn chip(text: impl Into<String>) -> View {
     View::of(Kind::Chip { text: text.into(), icon: None })

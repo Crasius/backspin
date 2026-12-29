@@ -139,7 +139,9 @@ pub trait ClipExt {
     fn picture(&self) -> Picture;
     /// Its picture at a time.
     fn picture_at(&self, at: Span) -> Picture;
-    /// When its last picture was taken.
+    /// When its first picture was taken; for a video made from other clips, when it was made.
+    fn starts(&self) -> Time;
+    /// When its last picture was played.
     fn ends(&self) -> Time;
     /// Its moments of a kind, with those that count as it: a headshot is a `kill` too.
     fn moments_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Moment>;
@@ -201,8 +203,12 @@ impl ClipExt for Clip {
         Picture::ClipAt(self.id, at)
     }
 
+    fn starts(&self) -> Time {
+        self.created
+    }
+
     fn ends(&self) -> Time {
-        self.created + self.length
+        self.starts() + self.length
     }
 
     fn moments_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Moment> {

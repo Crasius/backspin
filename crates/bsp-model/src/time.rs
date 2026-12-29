@@ -249,6 +249,12 @@ pub fn utc_offset_minutes() -> i32 {
     crate::platform::utc_offset_minutes()
 }
 
+/// Minutes to add to UTC for local time at `time`, by the rules Windows has for that year; 0 when
+/// Windows cannot tell.
+pub fn utc_offset_minutes_at(time: WallTime) -> i32 {
+    crate::platform::utc_offset_minutes_at(time.as_unix_millis())
+}
+
 /// The production clock: `QueryPerformanceCounter` and `GetSystemTimePreciseAsFileTime`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct QpcClock;

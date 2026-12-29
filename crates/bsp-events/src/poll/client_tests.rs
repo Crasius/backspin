@@ -203,8 +203,8 @@ fn a_get_sends_its_one_header_and_a_get_without_one_sends_none() {
     let root = ca("Test Root");
     let (port, heads) = recording_server(&root, vec![OK_JSON, OK_JSON]);
     let mut client = client(port, &root);
-    let header = Some(("Authorization", "Basic c2VjcmV0"));
-    assert_eq!(client.fetch_with("/entitlements", header), Ok(&b"{\"a\":1}"[..]));
+    let header = [("Authorization", "Basic c2VjcmV0")];
+    assert_eq!(client.fetch_with("/entitlements", &header), Ok(&b"{\"a\":1}"[..]));
     assert!(client.request.is_empty(), "no credential stays in the client");
     assert_eq!(client.fetch("/plain"), Ok(&b"{\"a\":1}"[..]));
     let with = heads.recv().unwrap();

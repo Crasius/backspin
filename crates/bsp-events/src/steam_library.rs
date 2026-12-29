@@ -61,6 +61,22 @@ pub(crate) fn install_dirs(
         .collect()
 }
 
+/// The folder of the installed Steam app `app_id`, whose install folder Steam's own manifest of the
+/// app names (`appmanifest_<id>.acf`), in the libraries of the Steam folder `steam`.
+pub fn steam_app_folder(steam: &Path, app_id: u32) -> Option<PathBuf> {
+    // The folder's name is not known yet; each of these is a library's `steamapps/common/_`.
+    let places = install_dirs(&read_libraries(steam), steam, app_id, "_");
+    places.iter().filter_map(|place| place.parent()).find_map(|common| {
+        let manifest = common.with_file_name(format!("appmanifest_{app_id}.acf"));
+        let manifest = vdf::parse(&read_small(&manifest).ok()?).ok()?;
+        let name = manifest.get("AppState")?.get("installdir")?.as_text()?.to_owned();
+        let folder = common.join(&name);
+        // The name is one folder's, and nothing leads out of the library.
+        let is_name = Path::new(&name).file_name().is_some_and(|own| own == name.as_str());
+        (is_name && folder.is_dir()).then_some(folder)
+    })
+}
+
 /// A text file of at most [`MAX_SMALL_FILE`] bytes: Steam's library list, a GSI config file.
 pub(crate) fn read_small(path: &Path) -> io::Result<String> {
     let file = File::open(path)?;

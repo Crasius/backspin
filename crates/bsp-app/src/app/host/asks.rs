@@ -22,15 +22,17 @@ use backspin_contract::package::{Setting, SettingKind};
 use backspin_contract::place::{Contribution, Place};
 use bsp_i18n::t;
 use bsp_model::units::ByteSize;
-use egui::{Context, Id, Key, Modifiers};
+use egui::{Area, Context, Id, Key, Modifiers, Order, Pos2, vec2};
 use ui_base::platform::PickedFolder;
-use ui_theme::theme::tokens;
+use ui_theme::pointer;
+use ui_theme::theme::{self, style, tokens};
 use ui_theme::toasts::{ToastAction, WaysOut};
 use ui_view::places::Wanted;
 use ui_view::{Added, Asked, NoParts, Painter};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::field;
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
+use ui_widgets::layout::panel;
 
 use super::{library_id, pages};
 use crate::app::nav::{Move, Page};
@@ -64,6 +66,10 @@ enum Folder {
 struct Sheet {
     ask: u64,
     title: String,
+    /// Where the user clicked, for a small one that opens there ([`Op::Sheet::is_popup`]).
+    ///
+    /// [`Op::Sheet::is_popup`]: Op::Sheet
+    at: Option<Pos2>,
     /// The dialog as a place the painter draws.
     added: Added,
 }
@@ -143,11 +149,12 @@ fn take(app: &mut App, ctx: &Context, asked: Asked) {
             done(app, ask);
         }
         Wanted::Op(Op::PickFolder { .. }) => pick(app, ctx, Folder::Ask(ask)),
-        Wanted::Op(Op::Sheet { id, title, .. }) => {
+        Wanted::Op(Op::Sheet { id, title, is_popup, .. }) => {
             let contribution = Contribution::new(id, Place::Sheet, title.clone());
             let addon_name = name_of(app, &asked.addon);
             let added = Added { addon: asked.addon, addon_name, contribution };
-            app.host.asks.sheets.push(Sheet { ask, title, added });
+            let at = ctx.input(|input| input.pointer.latest_pos()).filter(|_| is_popup);
+            app.host.asks.sheets.push(Sheet { ask, title, at, added });
         }
         Wanted::Op(Op::CloseSheet { id }) => {
             let is_it = |sheet: &Sheet| {
@@ -426,6 +433,12 @@ fn show_sheet(app: &mut App, ctx: &Context) {
         parts: &mut NoParts,
     };
     let tallest = (ctx.content_rect().height() - 2.0 * tokens::SPACE_3XL).max(1.0);
+    if let Some(at) = sheet.at {
+        if popup(ctx, sheet, at, (&mut painter, tallest)) {
+            close_newest(app, ctx);
+        }
+        return;
+    }
     let modal = dialog::show(ctx, Id::unique(("add-on dialog", sheet.ask)), dialog::WIDTH, |ui| {
         ui.set_max_height(tallest);
         dialog::title(ui, &sheet.title);
@@ -438,9 +451,41 @@ fn show_sheet(app: &mut App, ctx: &Context) {
         && !modal.any_popup_open
         && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
     if modal.inner || escaped {
-        let ask = sheet.ask;
-        app.host.asks.sheets.pop();
-        done(app, ask);
+        close_newest(app, ctx);
+    }
+}
+
+fn close_newest(app: &mut App, ctx: &Context) {
+    if let Some(sheet) = app.host.asks.sheets.pop() {
+        done(app, sheet.ask);
         ctx.request_repaint();
     }
+}
+
+/// A small dialog at what the user clicked, without a scrim; whether the user closed it: Escape, or
+/// a press beside it.
+fn popup(
+    ctx: &Context,
+    sheet: &Sheet,
+    at: Pos2,
+    (painter, tallest): (&mut Painter<'_>, f32),
+) -> bool {
+    let palette = theme::palette(ctx);
+    let area = Area::new(Id::unique(("add-on popup", sheet.ask)))
+        .order(Order::Foreground)
+        .fixed_pos(at + vec2(0.0, tokens::SPACE_S))
+        .constrain_to(ctx.content_rect().shrink(tokens::SPACE_S));
+    let shown = area.show(ctx, |ui| {
+        style::popup_frame(&palette).inner_margin(tokens::SPACE_M).show(ui, |ui| {
+            ui.set_width(tokens::MENU_WIDTH);
+            ui.set_max_height(tallest);
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            if !sheet.title.is_empty() {
+                panel::group_title(ui, &sheet.title);
+            }
+            painter.view(ui, &sheet.added, &About::None);
+        });
+    });
+    ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+        || pointer::closes_popup(ctx, shown.response.rect, None)
 }

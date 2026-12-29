@@ -30,6 +30,8 @@ pub enum ToAddon {
     /// whenever an add-on starts.
     Setup,
     /// A place appears. The add-on answers now and again whenever its answer changes.
+    /// When clips of its subject change, the host sends it again for the same view with the clips
+    /// as they are now.
     Show { view: ViewId, contribution: String, subject: Subject },
     /// The place is gone.
     Hide(ViewId),

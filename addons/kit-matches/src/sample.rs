@@ -32,9 +32,19 @@ pub fn play<G: MatchGame>(app: &mut TestApp<G>, of: &Match, detail: &Detail, cut
         let detail = Detail { kills, teams: detail.teams.clone() };
         app.addon(|_| Matches::<G>::own().now(seen, detail));
     };
-    say(app, secs(1), Outcome::Running);
+    let mut said = secs(1);
+    say(app, said, Outcome::Running);
+    // A game says something all the time; every five minutes is enough to be believed.
+    let mut say_until = |app: &mut TestApp<G>, to: Span| {
+        while said + mins(5) < to {
+            said = said + mins(5);
+            say(app, said, Outcome::Running);
+        }
+        said = said.max(to);
+    };
     for cut in cuts {
         let to = cut.from + cut.length;
+        say_until(app, to);
         say(app, to, Outcome::Running);
         let mut moments: Vec<Moment> = detail
             .kills
@@ -44,9 +54,8 @@ pub fn play<G: MatchGame>(app: &mut TestApp<G>, of: &Match, detail: &Detail, cut
             .chain(cut.moments.iter().map(|(kind, at)| moment(kind, *at)))
             .collect();
         moments.sort_by_key(|moment| moment.at);
-        let created = of.started + if cut.origin == Origin::Recording { cut.from } else { to };
         app.saves_clip(Clip {
-            created,
+            created: of.started + cut.from,
             length: cut.length,
             origin: cut.origin,
             favourite: cut.is_favourite,
@@ -56,9 +65,8 @@ pub fn play<G: MatchGame>(app: &mut TestApp<G>, of: &Match, detail: &Detail, cut
             ..backspin::test::clip(G::GAME)
         });
     }
-    if of.outcome.is_told() {
-        say(app, of.length, of.outcome);
-    }
+    say_until(app, of.length);
+    say(app, of.length, if of.outcome.is_told() { of.outcome } else { Outcome::Running });
     app.game_ends(G::GAME);
 }
 

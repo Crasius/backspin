@@ -5,7 +5,8 @@
 //! its skeleton while it opens, and the state of a clip that does not play, with its reason and its
 //! ways out (UW-08). A click plays or pauses, a double-click in the panel enters full screen; in
 //! full screen it stays two clicks. Over the clip stands its input overlay's mouse pad
-//! (`super::overlay::parts`), drawn live and never part of the video.
+//! (`super::overlay::parts`), drawn live and never part of the video, and below it the layers of
+//! add-ons (`super::layers`).
 //!
 //! In the Viewer the picture drags the clip's file out as a file: a press that moves past egui's
 //! click distance asks for the file drag once ([`drags_out`]); a press that stays put is still a
@@ -131,6 +132,7 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, frame: Frame)
     } else {
         placeholder(ui, stage, rect);
     }
+    super::layers::show(ui, stage, rect, frame);
     super::overlay::parts(ui, stage, rect, frame);
 }
 

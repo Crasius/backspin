@@ -60,7 +60,7 @@ fn show<S: Sheet>(title: String, sheet: S, is_popup: bool) {
         return;
     }
     let sheet = Rc::new(sheet);
-    let id = format!("sheet:{:p}", Rc::as_ptr(&sheet));
+    let id = format!("sheet:{}", run::next());
     let drawn = Rc::clone(&sheet);
     let open = OpenSheet {
         draw: Rc::new(move |_, handlers| Content::View(drawn.view().into_node(handlers))),
@@ -69,12 +69,8 @@ fn show<S: Sheet>(title: String, sheet: S, is_popup: bool) {
     run::open_sheet(id.clone(), Rc::new(open));
 
     let running = run::spawn(id.clone(), Some(Box::pin(async move { sheet.run().await })));
-    let closed = run::work_only(Op::Sheet {
-        id: id.clone(),
-        title,
-        subject: Blob::default(),
-        is_popup,
-    });
+    let closed =
+        run::work_only(Op::Sheet { id: id.clone(), title, subject: Blob::default(), is_popup });
     run::keep_instance(Rc::new(Newest(id.clone())));
     let wait = async move {
         let result = closed.await;

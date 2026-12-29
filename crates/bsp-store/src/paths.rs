@@ -241,6 +241,46 @@ impl AppPaths {
         self.local.join(ADDONS_FOLDER).join(id.as_str())
     }
 
+    /// The packages the user installed ([`crate::packages`]), one folder each. Nothing is created.
+    pub fn user_packages_dir(&self) -> PathBuf {
+        self.local.join(ADDONS_FOLDER)
+    }
+
+    /// What the user chose about the add-ons ([`crate::packages::Choices`]).
+    pub fn addon_choices_file(&self) -> PathBuf {
+        self.config.join("addons.json")
+    }
+
+    /// The settings of the add-on `id`, for all games and per game, which the add-on host writes.
+    pub fn addon_settings_file(&self, id: &str) -> PathBuf {
+        self.config.join("addon-settings").join(format!("{id}.json"))
+    }
+
+    /// What the add-on host keeps for the add-on `id`: its saved values and pictures.
+    pub fn addon_data_dir(&self, id: &str) -> PathBuf {
+        self.local.join("addon-data").join(id)
+    }
+
+    /// A picture the add-on `id` kept (`Picture::Kept(name)`); the add-on host writes it, whole.
+    pub fn kept_picture_file(&self, id: &str, name: &str) -> PathBuf {
+        self.addon_data_dir(id).join("pictures").join(crate::packages::file_name(name))
+    }
+
+    /// What the add-ons' views showed last, a cache of the app (`bsp-app`, `host::kept`).
+    pub fn addon_views_dir(&self) -> PathBuf {
+        self.local.join("cache").join("addon-views")
+    }
+
+    /// The files of videos on their way for add-ons; the add-on host empties it at its start.
+    pub fn studio_dir(&self) -> PathBuf {
+        self.local.join("cache").join("studio")
+    }
+
+    /// The modules of add-ons compiled on this PC; a cache of the add-on host.
+    pub fn compiled_addons_dir(&self) -> PathBuf {
+        self.local.join("cache").join("addon-code")
+    }
+
     /// `Ok` when the replay buffer's ring file would live on an SSD, so SSD mode may be offered
     /// and used: no seek penalty, on a bus that is not USB, SD or MMC. An
     /// [`io::ErrorKind::Unsupported`] error says why the drive is not one; any other error means

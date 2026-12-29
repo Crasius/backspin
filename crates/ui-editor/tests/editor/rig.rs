@@ -82,6 +82,8 @@ pub struct Shell {
     pub actions: Vec<EditorAction>,
     /// The room above the stage: the app's caption strip in the shots.
     pub top: f32,
+    /// The add-ons' places, once a walkthrough brings a host (`added`).
+    pub added: Option<ui_view::Places>,
 }
 
 impl Shell {
@@ -153,6 +155,7 @@ impl Rig {
             library: vec![entry.clone()],
             actions: Vec::new(),
             top: setup.top,
+            added: None,
         };
         let (theme, palette) = if setup.is_light {
             (egui::Theme::Light, bsp_model::settings::Theme::Light)
@@ -349,7 +352,12 @@ fn frame(ui: &mut egui::Ui, shell: &mut Shell) {
     let page = Rect::from_min_max(pos2(whole.left(), whole.top() + shell.top), whole.max);
     let mut stage = ui.new_child(UiBuilder::new().id_salt("stage").max_rect(page));
     stage.set_clip_rect(page);
-    let shown = editor.show(&mut stage, &mut shell.toasts);
+    let (mut pictures, mut parts) = (ui_view::NoPictures, ui_view::NoParts);
+    let painter = shell.added.as_ref().map(|places| {
+        places.begin_frame();
+        ui_view::Painter { places, pictures: &mut pictures, parts: &mut parts }
+    });
+    let shown = editor.show(&mut stage, &mut shell.toasts, painter);
     shell.toast_rect = ui_widgets::feedback::toast::show(ui.ctx(), &mut shell.toasts, shown.toasts);
     shell.places = Some(shown.places);
     for action in shown.actions {

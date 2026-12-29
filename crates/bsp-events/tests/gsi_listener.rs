@@ -8,67 +8,26 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::mpsc::{self, Receiver};
 
 use bsp_events::gsi::{GsiError, GsiListener};
-use bsp_integration::GsiPayload;
-
-use games::{FIRST, Health, Kills, SECOND};
+use bsp_integration::{Game, GsiDef};
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
-/// Two push games: `FIRST` posts with app id 730 and a health, `SECOND` with 570 and kills.
-mod games {
-    use std::marker::PhantomData;
-    use std::vec::Drain;
-
-    use bsp_integration::{Game, GsiDef, GsiTracker, GsiTrackerDef};
-    use bsp_model::event::Event;
-    use bsp_model::time::Timestamp;
-    use serde::Deserialize;
-
-    #[derive(Debug, Deserialize)]
-    pub struct Health {
-        pub health: Option<i64>,
+const fn game(id: &'static str, app: u32) -> Game {
+    Game {
+        gsi: Some(GsiDef {
+            install_dir: id,
+            config_dir: &["cfg"],
+            config_dir_may_be_missing: false,
+            launch_option: None,
+            components: &["provider"],
+        }),
+        ..Game::listed(id, id, &[], Some(app))
     }
-
-    #[derive(Debug, Deserialize)]
-    pub struct Kills {
-        pub kills: Option<i64>,
-    }
-
-    /// A tracker that emits nothing: the listener's tests look at the payloads only.
-    #[derive(Debug)]
-    pub struct Quiet<T>(Vec<Event>, PhantomData<fn() -> T>);
-
-    impl<T> Default for Quiet<T> {
-        fn default() -> Self {
-            Self(Vec::new(), PhantomData)
-        }
-    }
-
-    impl<T: for<'de> Deserialize<'de> + std::fmt::Debug + Send + 'static> GsiTracker for Quiet<T> {
-        type Payload = T;
-
-        fn feed(&mut self, _payload: &T, _at: Timestamp) -> Drain<'_, Event> {
-            self.0.drain(..)
-        }
-    }
-
-    const fn game(id: &'static str, app: u32, tracker: GsiTrackerDef) -> Game {
-        Game {
-            gsi: Some(GsiDef {
-                install_dir: id,
-                config_dir: &["cfg"],
-                config_dir_may_be_missing: false,
-                launch_option: None,
-                components: &["provider"],
-                tracker,
-            }),
-            ..Game::listed(id, id, &[], Some(app))
-        }
-    }
-
-    pub static FIRST: Game = game("first", 730, GsiTrackerDef::of::<Quiet<Health>>());
-    pub static SECOND: Game = game("second", 570, GsiTrackerDef::of::<Quiet<Kills>>());
 }
+
+/// Two push games: `FIRST` posts with app id 730 and a health, `SECOND` with 570 and kills.
+static FIRST: Game = game("first", 730);
+static SECOND: Game = game("second", 570);
 
 /// A body of `FIRST` with our token and `health`.
 fn first(health: i64) -> Vec<u8> {
@@ -82,11 +41,17 @@ fn second(kills: &str) -> Vec<u8> {
         .into_bytes()
 }
 
-fn start() -> (GsiListener, Receiver<GsiPayload>) {
+/// A listener for both games, whose payloads are what their health or kills say; one that says
+/// neither is not of its game's shape.
+fn start() -> (GsiListener, Receiver<(&'static str, i64)>) {
     let (sender, receiver) = mpsc::channel();
-    let listener = GsiListener::start(0, TOKEN, vec![&FIRST, &SECOND], move |payload| {
+    let listener = GsiListener::start(0, TOKEN, vec![&FIRST, &SECOND], move |game, body| {
+        let body: serde_json::Value = serde_json::from_str(body).expect("the envelope read");
+        let key = if game.id == "first" { "health" } else { "kills" };
+        let Some(count) = body[key].as_i64() else { return false };
         // The test may have stopped listening; then the payload has no reader.
-        let _no_reader = sender.send(payload);
+        let _no_reader = sender.send((game.id, count));
+        true
     })
     .expect("a free port on 127.0.0.1");
     (listener, receiver)
@@ -134,8 +99,7 @@ fn posts_with_our_token_reach_the_sink_over_one_kept_alive_connection() {
     assert!(post(&mut stream, &first(74)).starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(post(&mut stream, &first(0)).starts_with("HTTP/1.1 200 OK\r\n"));
     let (one, two) = (payloads.recv().unwrap(), payloads.recv().unwrap());
-    let health = |p: &GsiPayload| p.get::<Health>().and_then(|body| body.health);
-    assert_eq!((health(&one), health(&two)), (Some(74), Some(0)));
+    assert_eq!((one, two), (("first", 74), ("first", 0)));
     let stats = listener.stats();
     assert_eq!((stats.connections, stats.requests, stats.payloads), (1, 2, 2));
 }
@@ -170,11 +134,8 @@ fn each_game_reaches_the_sink_as_its_own_payload_and_others_are_refused() {
     let mut stream = connect(&listener);
     assert!(post(&mut stream, &second("3")).starts_with("HTTP/1.1 200 "));
     assert!(post(&mut stream, &first(74)).starts_with("HTTP/1.1 200 "));
-    let got: Vec<GsiPayload> = payloads.iter().take(2).collect();
-    let games: Vec<&str> = got.iter().map(|payload| payload.game().as_str()).collect();
-    assert_eq!(games, ["second", "first"]);
-    let kills = got.first().and_then(|payload| payload.get::<Kills>()).and_then(|body| body.kills);
-    assert_eq!(kills, Some(3), "parsed as the second game's own payload");
+    let got: Vec<_> = payloads.iter().take(2).collect();
+    assert_eq!(got, [("second", 3), ("first", 74)], "each by its own game");
     // Our token, but a game we never configured, or no app id at all.
     let other = format!(r#"{{"provider":{{"appid":440}},"auth":{{"token":"{TOKEN}"}}}}"#);
     assert!(post(&mut stream, other.as_bytes()).starts_with("HTTP/1.1 400 "));
@@ -225,7 +186,7 @@ fn oversized_unframed_and_other_requests_are_refused_and_closed() {
 fn a_taken_port_is_a_typed_error() {
     let blocker = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = blocker.local_addr().unwrap().port();
-    let result = GsiListener::start(port, TOKEN, vec![&FIRST], |_| {});
+    let result = GsiListener::start(port, TOKEN, vec![&FIRST], |_, _| true);
     assert!(
         matches!(result, Err(GsiError::PortInUse { port: p }) if p == port),
         "{:?}",

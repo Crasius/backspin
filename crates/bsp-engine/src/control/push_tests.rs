@@ -3,33 +3,31 @@
 //! through the real control and disk paths (the harness of `detect_tests`); a CS2 payload's round
 //! state reaches the trigger policy before its events, and only in a mode the user
 //! allows; the clips and the recording of a CS2 match are filed under its mode and map
-//! (`crate::clips::facets`). The payloads come as the listener's sink sends them, parsed by the game's own
-//! integration from JSON (`GsiTrackerDef::parse`) and sent as `ControlMessage::Gsi` stamped on
-//! arrival; no listener runs and no config file is written.
+//! (`crate::clips::facets`). The payloads come as the listener's sink sends them: the game's own
+//! code says what the JSON means (`bsp_integration::GameAsk::Push`), sent as
+//! `ControlMessage::Gsi` stamped on arrival; no listener runs and no config file is written.
 
 use std::collections::BTreeSet;
 
+use bsp_integration::GameAsk;
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::EventSource;
 use bsp_model::game::SourceState;
 
 use super::detect_tests::{Harness, KILL, at, markers, near, settings};
 use super::*;
+use crate::test_kinds::said;
 
 const OWNER: &str = "76561198000000001";
 
-/// `body` as a payload of the registered push game `id`, parsed as the listener parses it.
-fn parsed(id: &str, body: &str) -> GsiPayload {
-    let game = bsp_games::by_id(&GameId::new(id)).expect("a registered game");
-    let gsi = game.gsi.as_ref().expect("a push game");
-    gsi.tracker.parse(game.game_id(), body.as_bytes()).expect("the game's payload")
-}
+/// What a push game posts: its id and the JSON.
+pub(super) struct Payload(&'static str, String);
 
 /// The player's Dota 2 payload with `kills`, in one match on Radiant.
-fn dota(kills: i64) -> GsiPayload {
-    parsed(
+fn dota(kills: i64) -> Payload {
+    Payload(
         "dota-2",
-        &format!(
+        format!(
             r#"{{"provider":{{"appid":570}},
                 "map":{{"matchid":"7000000001","win_team":"none"}},
                 "player":{{"steamid":"{OWNER}","team_name":"radiant","kills":{kills},
@@ -40,21 +38,21 @@ fn dota(kills: i64) -> GsiPayload {
 
 /// The player's CS2 payload on CT in a live competitive match: the round in `phase`
 /// (`freezetime`, `live`, `over`) with `kills` so far; a decided round was won by CT.
-pub(super) fn cs2(phase: &str, kills: i64) -> GsiPayload {
+pub(super) fn cs2(phase: &str, kills: i64) -> Payload {
     cs2_in("competitive", phase, kills)
 }
 
 /// [`cs2`] in a match whose `map.mode` is `mode`.
-fn cs2_in(mode: &str, phase: &str, kills: i64) -> GsiPayload {
+fn cs2_in(mode: &str, phase: &str, kills: i64) -> Payload {
     cs2_on(mode, "de_mirage", phase, kills)
 }
 
 /// [`cs2_in`] on the map `map`.
-fn cs2_on(mode: &str, map: &str, phase: &str, kills: i64) -> GsiPayload {
+fn cs2_on(mode: &str, map: &str, phase: &str, kills: i64) -> Payload {
     let won = if phase == "over" { r#","win_team":"CT""# } else { "" };
-    parsed(
+    Payload(
         "cs2",
-        &format!(
+        format!(
             r#"{{"provider":{{"appid":730,"steamid":"{OWNER}"}},
                 "map":{{"mode":"{mode}","name":"{map}","phase":"live"}},
                 "round":{{"phase":"{phase}"{won}}},
@@ -65,12 +63,12 @@ fn cs2_on(mode: &str, map: &str, phase: &str, kills: i64) -> GsiPayload {
 }
 
 /// CS2's payload in the main menu: no map.
-fn cs2_menu() -> GsiPayload {
+fn cs2_menu() -> Payload {
     let body = format!(
         r#"{{"provider":{{"appid":730,"steamid":"{OWNER}"}},
             "player":{{"steamid":"{OWNER}","activity":"menu"}}}}"#
     );
-    parsed("cs2", &body)
+    Payload("cs2", body)
 }
 
 /// The facets of a CS2 match in `mode` on `map`, as a sidecar holds them.
@@ -88,9 +86,15 @@ pub(super) fn installed(games: &[&str]) -> Settings {
 }
 
 /// The listener received `payload` at `secs`.
-pub(super) fn post(harness: &mut Harness, payload: GsiPayload, secs: i64) {
+pub(super) fn post(harness: &mut Harness, payload: Payload, secs: i64) {
     harness.run_to(at(secs));
-    harness.control.handle(ControlMessage::Gsi(Box::new(payload), at(secs)));
+    arrive(harness, payload, at(secs));
+}
+
+/// [`post`] without a wake of the control thread before it.
+pub(super) fn arrive(harness: &mut Harness, Payload(game, body): Payload, at: Timestamp) {
+    let said = said(&*harness.code(game), GameAsk::Push { body, at });
+    harness.control.handle(ControlMessage::Gsi(GameId::new(game), Box::new(said), at));
 }
 
 #[test]
@@ -183,9 +187,9 @@ fn a_recording_is_filed_under_the_match_at_its_start_and_each_later_one() {
         .unwrap();
     assert_eq!(slot(&harness), Some(filed("Wingman", "de_vertigo")), "the match at its start");
     let now = at(10);
-    harness.control.handle(ControlMessage::Gsi(Box::new(cs2_menu()), now));
+    arrive(&mut harness, cs2_menu(), now);
     assert_eq!(slot(&harness), Some(filed("Wingman", "de_vertigo")), "the menu changes nothing");
-    harness.control.handle(ControlMessage::Gsi(Box::new(cs2_in("casual", "live", 0)), now));
+    arrive(&mut harness, cs2_in("casual", "live", 0), now);
     assert_eq!(slot(&harness), Some(filed("Casual", "de_mirage")), "the next match");
 
     // The game closes in the match: its tracker hears no menu, and the log ends the stretch.

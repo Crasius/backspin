@@ -12,6 +12,7 @@
 //!   holds each kind's words, mark and weight itself, so the library reads no declaration.
 //! - **Facets.** The draft's, which the control thread reads from its log when it cuts the clip
 //!   or starts the recording (`crate::clips::facets`).
+//! - **What add-ons know.** The draft's, as facets (`crate::clips::known`).
 
 use bsp_media::TrackSpec;
 use bsp_model::clip::{
@@ -23,6 +24,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{HNS_PER_SEC, TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
 
+use crate::clips::known::Ext;
 use crate::clips::timeline::Tracks;
 
 /// Who and what a new file is.
@@ -39,6 +41,8 @@ pub(crate) struct Draft {
     pub(crate) title: Option<String>,
     /// The facts of the game session the file is filed under (`crate::clips::facets`).
     pub(crate) facets: Vec<Facet>,
+    /// What the add-ons said was true at the cut (`crate::clips::known`).
+    pub(crate) known: Ext,
     /// The event kinds the game declares (`bsp_integration::Game::events`): what a marker's kind
     /// counts as and the streaks over it ([`mark`]); empty for a game without declarations.
     pub(crate) events: &'static [&'static EventDef],
@@ -92,6 +96,7 @@ pub(crate) fn draft(draft: &Draft, tracks: &Tracks) -> Sidecar {
         brought_back: false,
         moved_from: Vec::new(),
         input_removed: false,
+        ext: draft.known.clone(),
         collections: Vec::new(),
         rounds: Vec::new(),
         matches: Vec::new(),
@@ -171,6 +176,7 @@ mod tests {
             bitrate: None,
             title: None,
             facets: Vec::new(),
+            known: Ext::new(),
             events: cs2_events(),
         };
         let mut sidecar = draft(&info, &tracks);
@@ -230,6 +236,7 @@ mod tests {
             bitrate: None,
             title: None,
             facets: Vec::new(),
+            known: Ext::new(),
             events: cs2_events(),
         };
         let mut sidecar = draft(&info, &tracks);

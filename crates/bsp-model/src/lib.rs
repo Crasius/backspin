@@ -16,6 +16,7 @@
 //! - [`profile`]: which Backspin on this PC this process belongs to, and its names.
 //! - [`addon`]: an add-on's id and its switch, the only thing the base stores about one.
 //!   A clip's copies on an add-on's targets are in [`clip::copy`].
+//! - [`media_job`]: what is made from clips for an add-on, as the export worker's job.
 //! - `scratch` (feature `test-support`): a test process's word that its files are scratch, which
 //!   the writers that flush to the disk read.
 //!
@@ -32,6 +33,7 @@ pub mod exe;
 pub mod game;
 pub mod ids;
 pub mod kept;
+pub mod media_job;
 #[cfg_attr(not(windows), path = "platform/portable.rs")]
 mod platform;
 pub mod profile;

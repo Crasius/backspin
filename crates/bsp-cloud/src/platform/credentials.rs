@@ -124,6 +124,11 @@ impl KeyStore {
         }
     }
 
+    /// The store of the secrets of the platform's add-on `id`, of this profile.
+    pub fn of_addon(id: &str) -> Self {
+        Self { root: format!("{}/addon/{id}", bsp_model::profile::named()), ..Self::owner() }
+    }
+
     /// A store under a root of a test's own.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_tests(root: &str) -> Self {

@@ -196,7 +196,7 @@ pub fn action_command(
             PipelineCommand::SaveClip { length: Some(recording.short_clip_length), at }
         }
         HotkeyAction::ToggleReplayBuffer => PipelineCommand::ToggleReplayBuffer,
-        HotkeyAction::ToggleRecording => PipelineCommand::ToggleRecording { at },
+        HotkeyAction::ToggleRecording => PipelineCommand::ToggleRecording { at, sees_it: false },
         HotkeyAction::Bookmark => PipelineCommand::Bookmark { at },
     }
 }
@@ -407,7 +407,7 @@ impl ControlLoop {
                 self.run_command(PipelineCommand::ToggleReplayBuffer, Some(client));
             }
             Command::ToggleRecording => {
-                self.run_command(PipelineCommand::ToggleRecording { at }, Some(client));
+                self.run_command(PipelineCommand::ToggleRecording { at, sees_it: false }, Some(client));
             }
             Command::Bookmark => self.run_command(PipelineCommand::Bookmark { at }, Some(client)),
             Command::ReloadSettings => {
@@ -672,7 +672,7 @@ mod tests {
         );
         assert_eq!(
             action_command(HotkeyAction::ToggleRecording, &recording, at),
-            PipelineCommand::ToggleRecording { at }
+            PipelineCommand::ToggleRecording { at, sees_it: false }
         );
     }
 }

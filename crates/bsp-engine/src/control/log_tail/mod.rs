@@ -78,13 +78,14 @@ pub(super) fn follow(control: &mut Control) {
         .collect();
     let (sender, clock) = (control.sender.clone(), control.clock.clone());
     let now = clock.now();
+    let codes = control.codes.clone();
     let start = |game: &'static Game, def: &'static LogDef| {
         let path = log_path(def).map_err(|why| {
             let every = RETRY_EVERY.as_millis() / 1000;
             t!("source.again", why, every = every.to_string())
         })?;
         let sink = sink(sender.clone(), clock.clone());
-        LogTailThread::start(game.game_id(), def, path, sink)
+        LogTailThread::start(game.game_id(), codes(game), path, sink)
             .map(|thread| Box::new(thread) as Box<dyn LogWorker>)
             .map_err(|error| t!("source.log_thread", error = error.to_string()))
     };
@@ -191,8 +192,13 @@ fn entered(control: &mut Control, run: usize, current: &LogMatch, arrival: Arriv
     let map = current.facets.iter().find(|facet| facet.kind == FacetKind::Map);
     let map = map.map(|facet: &Facet| facet.value.as_str());
     let started = arrival.time_of(current.started);
+    let integration = control.scope.integration(control.runs[run].game());
+    let Some(mode) = integration.and_then(|game| game.mode(&current.mode)) else {
+        tracing::warn!("{}: a mode it does not declare", label(control.runs[run].game()));
+        return control.runs[run].facts.left();
+    };
     let facts = &mut control.runs[run].facts;
-    if facts.entered(started, current.mode, current.key.as_deref(), map) {
+    if facts.entered(started, mode, current.key.as_deref(), map) {
         let game = control.runs[run].game().clone();
         let map = map.unwrap_or("unknown");
         tracing::info!("{}: match mode {}, map {map}", label(&game), current.mode_value);

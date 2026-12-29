@@ -164,8 +164,7 @@ pub fn numbers(minions: u32, length: Span, kda: Kda, team_kills: u32) -> Vec<Sta
         let a_minute = f64::from(minions) * 60.0 / length.secs();
         numbers.push(Stat::new(format!("{a_minute:.1}"), "CS per minute"));
     }
-    if team_kills > 0 {
-        let part = (kda.kills + kda.assists) * 100 / team_kills;
+    if let Some(part) = ((kda.kills + kda.assists) * 100).checked_div(team_kills) {
         numbers.push(Stat::new(format!("{} %", part.min(100)), "Kill participation"));
     }
     numbers
@@ -274,11 +273,8 @@ impl Listed {
     }
 
     fn build(&self) -> Vec<Thing> {
-        let mut items: Vec<&Item> = self
-            .items
-            .iter()
-            .filter(|item| !item.consumable && item.slot != WARD)
-            .collect();
+        let mut items: Vec<&Item> =
+            self.items.iter().filter(|item| !item.consumable && item.slot != WARD).collect();
         items.sort_by_key(|own| own.slot);
         items.into_iter().map(|own| item(own.id, &own.display_name)).collect()
     }

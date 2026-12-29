@@ -1,0 +1,23 @@
+[package]
+name = "bsp-draw"
+description = "Draws an add-on's view as a picture without a window: covers and title cards of videos."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin-contract.workspace = true
+# Shaping as egui shapes the app's own words.
+harfrust.workspace = true
+# The painter (its tiny-skia) and the reader of the app's icons, which are SVG.
+resvg.workspace = true
+skrifa.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+image.workspace = true

@@ -1,5 +1,10 @@
 //! What an add-on reads from a clip.
 
+#![expect(
+    clippy::unused_self,
+    reason = "handlers and views are methods that take what they are handed, as in any add-on"
+)]
+
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip};
 

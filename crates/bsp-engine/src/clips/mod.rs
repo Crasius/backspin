@@ -25,6 +25,7 @@ pub(crate) mod check;
 pub(crate) mod disk;
 pub(crate) mod facets;
 pub(crate) mod input;
+pub(crate) mod known;
 pub(crate) mod platform;
 #[cfg(test)]
 pub(crate) mod save_measure_tests;

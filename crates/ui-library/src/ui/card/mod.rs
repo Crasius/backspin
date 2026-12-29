@@ -351,7 +351,8 @@ fn linked(ui: &Ui, (id, frame, at): (Id, Rect, egui::Pos2), link: SharedClip) {
     let (ground, color) = if link.is_blocked {
         (Color32::from_black_alpha(PILL_ALPHA), theme::DARK.warning)
     } else {
-        (theme::DARK.accent, white())
+        let on_picture = theme::on_picture(ui.ctx());
+        (on_picture.accent, on_picture.on_accent)
     };
     let painter = ui.painter();
     painter.circle_filled(disc.center(), PILL_HEIGHT / 2.0, ground);

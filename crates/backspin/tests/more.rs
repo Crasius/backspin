@@ -1,5 +1,11 @@
 //! What an add-on keeps by a key, what it hears of itself, and the menus it makes for clips.
 
+#![expect(
+    clippy::unused_self,
+    clippy::needless_pass_by_value,
+    reason = "handlers and views are methods that take what they are handed, as in any add-on"
+)]
+
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip};
 
@@ -22,13 +28,13 @@ struct Prefs {
 }
 
 #[derive(Default)]
-struct Notes {
+struct Notebook {
     notes: SavedMap<Note>,
     heard: State<Vec<String>>,
     drawn: std::cell::Cell<u32>,
 }
 
-impl Addon for Notes {
+impl Addon for Notebook {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
         app.page("mirage", "Mirage", Self::mirage);
@@ -40,7 +46,7 @@ impl Addon for Notes {
     }
 }
 
-impl Notes {
+impl Notebook {
     fn mirage(&self) -> View {
         self.drawn.set(self.drawn.get() + 1);
         text(self.notes.get("mirage").map_or("nothing".to_owned(), |note| note.text))
@@ -76,7 +82,7 @@ impl Notes {
 
 #[test]
 fn a_view_is_drawn_again_when_the_value_of_its_key_changes_and_not_for_another() {
-    let mut app = TestApp::<Notes>::new();
+    let mut app = TestApp::<Notebook>::new();
     assert!(app.page("mirage").sees("nothing"));
     app.addon(|own| own.write("nuke".to_owned()));
     app.addon(|own| assert_eq!(own.drawn.get(), 1, "another key's value is nothing to it"));
@@ -89,7 +95,7 @@ fn a_view_is_drawn_again_when_the_value_of_its_key_changes_and_not_for_another()
 
 #[test]
 fn an_entry_made_for_a_clip_does_its_work_with_what_the_recorder_wrote_on_it() {
-    let mut app = TestApp::<Notes>::new();
+    let mut app = TestApp::<Notebook>::new();
     let plain = app.clip(clip("cs2"));
     app.addon(|_| recorder::now(&Played { map: "mirage".to_owned() }));
     let played = app.saves_clip(clip("cs2"));
@@ -100,7 +106,7 @@ fn an_entry_made_for_a_clip_does_its_work_with_what_the_recorder_wrote_on_it() {
 
 #[test]
 fn it_hears_that_it_starts_and_that_its_settings_changed() {
-    let mut app = TestApp::<Notes>::new();
+    let mut app = TestApp::<Notebook>::new();
     app.settings(&Prefs { loud: true });
     app.addon(|own| assert_eq!(own.heard.get(), ["started", "loud: true"]));
     assert!(app.setup().listens.is_empty(), "the host has nothing to tell it");
@@ -108,7 +114,7 @@ fn it_hears_that_it_starts_and_that_its_settings_changed() {
 
 #[test]
 fn a_heading_is_about_the_clips_that_stand_under_it() {
-    let mut app = TestApp::<Notes>::new();
+    let mut app = TestApp::<Notebook>::new();
     app.addon(|_| recorder::now(&Played { map: "mirage".to_owned() }));
     let clips: Vec<ClipId> = (0..3).map(|_| app.saves_clip(clip("cs2"))).collect();
     assert_eq!(app.wall("cs2")[0].heading.line, "3 clips");

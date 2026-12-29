@@ -537,7 +537,8 @@
       "make_clips": "Agregar clips nuevos",
       "delete_clips": "Eliminar clips",
       "record": "Iniciar y detener grabaciones",
-      "game": "Notar lo que pasa en el juego"
+      "game": "Notar lo que pasa en el juego",
+      "input": "Ver tus teclas y movimientos del mouse grabados"
     },
     "stopped": "Se detuvo. Se inicia de nuevo cuando lo necesites.",
     "paused": "Se detuvo varias veces y está en pausa.",
@@ -558,6 +559,8 @@
     "open": "Abrir",
     "open_of": "Abrir {name}",
     "foot": "{needs} · Versión {version}",
+    "program_ended": "Su programa se cerró.",
+    "no_answer": "Su programa no respondió.",
     "jobs": "Add-ons trabajando"
   },
   "ask": {

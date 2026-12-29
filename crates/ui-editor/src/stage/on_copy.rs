@@ -95,7 +95,11 @@ pub(super) fn show(editor: &mut Editor, ui: &mut Ui, picture: Rect) {
         if let Some(part) = job.fraction.filter(|_| !failed) {
             let hair = |part: f32| Rect::from_min_size(line.min, vec2(line.width() * part, HAIR));
             ui.painter().rect_filled(hair(1.0), 0, Color32::from_white_alpha(TRACK_ALPHA));
-            ui.painter().rect_filled(hair(part.clamp(0.0, 1.0)), 0, theme::DARK.accent);
+            ui.painter().rect_filled(
+                hair(part.clamp(0.0, 1.0)),
+                0,
+                theme::on_picture(ui.ctx()).accent,
+            );
         }
         // The plate is dark in both themes.
         let ink = if failed { theme::DARK.warning } else { theme::DARK.text_primary };

@@ -118,6 +118,7 @@ mod tests {
     use crate::{Engine, Instance, Limits, Trap, Unusable};
 
     /// A module with 32 MB that runs `code` at every message and answers with nothing.
+    #[expect(clippy::unwrap_in_result, reason = "the module of the test is sound")]
     fn module(table: &str, code: &str) -> Result<Instance, Unusable> {
         let wasi = r#"(import "wasi_snapshot_preview1""#;
         let module = wat::parse_str(format!(
@@ -140,6 +141,7 @@ mod tests {
         Instance::new(&engine, &code, limits, |question| question.unanswered())
     }
 
+    #[expect(clippy::unwrap_in_result, reason = "the module of the test is sound")]
     fn run(code: &str) -> Result<(), Trap> {
         module("", code).expect("it can start").handle(&ToAddon::Setup).map(drop)
     }

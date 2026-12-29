@@ -45,11 +45,11 @@ use bsp_store::json_file::LoadNote;
 use bsp_store::library::view::storage_by_game;
 use egui::{CentralPanel, Frame, Rect, Ui, UiBuilder, Vec2, ViewportBuilder, pos2, vec2};
 use ui_base::frame_stats::FrameStats;
-use ui_base::platform::{self, PlacedWindow, WindowPlacement, title_bar};
+use ui_base::platform::{self, PlacedWindow, title_bar};
 use ui_base::runtime::Background;
 use ui_editor::EditorAction;
 use ui_library::{Library, Sources, View};
-use ui_settings::{Frames, Level, LibraryClip, SettingsPage, Setup};
+use ui_settings::{Level, LibraryClip, SettingsPage, Setup};
 use ui_theme::theme::{self, tokens};
 use ui_theme::toasts::Toasts;
 use ui_theme::zoom::{self, Zoom};
@@ -177,8 +177,9 @@ pub struct App {
     window_up: Option<WindowUp>,
 }
 
-/// The add-ons as the user left them.
+/// The add-ons as the user left them, with the places they gave the app's own overlay before.
 fn host_of(parts: &mut Parts, ctx: &egui::Context) -> Host {
+    parts.ui_state.value.take_old_places(&parts.settings.settings.overlay.defaults);
     let state = &parts.ui_state.value;
     let line = std::mem::replace(&mut parts.host, host::HostParts::none());
     let mut host = Host::new(line, ctx, !state.setup_seen);
@@ -194,13 +195,10 @@ impl App {
         set_language(parts.settings.settings.general.language.over(parts.language));
         let moves = addons::moving::Moves::new(&mut parts);
         let host = host_of(&mut parts, ctx);
-        parts.ui_state.value.take_old_places(&parts.settings.settings.overlay.defaults);
+        let (is_caption, placed) = dress_window(cc, &parts, &host.looks);
         let Parts {
             paths, settings, ui_state, clock, utc_offset_minutes, pictures, recorder, ..
         } = parts;
-        let look = (settings.settings.general.theme, parts.reduced_motion);
-        let (is_caption, placed) = dress_window(cc, look, ui_state.value.window);
-        theme::look::wear(ctx, host.looks.worn());
         let background = Background::new(ctx.clone());
         let sources = Sources {
             paths: paths.clone().with_storage(&settings.settings.storage),
@@ -229,8 +227,6 @@ impl App {
             free_space: parts.free_space,
             buffer_drive: parts.buffer_drive,
             playback: ui_player::hardware::full_chroma,
-            frames: backdrop_frames(&sources.pictures),
-            backdrops: ui_state.value.overlay_backdrops.clone(),
         };
         let mut app = Self {
             preview: PlayerPreview::new(ctx, Arc::clone(&clock), &paths),
@@ -244,7 +240,7 @@ impl App {
             splits: split::Splits::new(files),
             recodes: recodes::Recodes::new(paths.local_dir()),
             exports: exports::Exports::new(ctx, &clock, paths.local_dir(), parts.layers),
-            stage: Stage::new(ctx, editor, parts.editor_sound, &ui_state.value),
+            stage: Stage::new(ctx, editor, parts.editor_out, &ui_state.value),
             clock,
             background,
             library: ui_state.value.library(sources.clone()),
@@ -372,15 +368,13 @@ impl App {
     }
 
     /// A new clips folder gets a library of its own; the editor follows the opt-in to verdict
-    /// labels, the input overlay's defaults and the keys each game records.
+    /// labels, the layers' switches and the export presets.
     fn follow_settings(&mut self) {
         // The next clip and still decode on the settings' GPU.
         bsp_decode::select(self.settings.settings().general.gpu.as_ref());
         self.stage.set_labels(self.settings.settings().auto_clips.verdict_labels);
-        self.stage.set_overlay_defaults(&self.settings.settings().overlay);
         self.stage.set_layer_defaults(&self.settings.settings().layers);
         self.stage.set_presets(&self.settings.settings().export.presets);
-        self.stage.set_recorded_keys(self.settings.settings());
         let storage = &self.settings.settings().storage;
         let paths = self.paths.clone().with_storage(storage);
         if paths.clips_dir() != self.sources.paths.clips_dir() {
@@ -416,17 +410,12 @@ impl App {
             let clips = self.library.entries().iter().map(|entry| {
                 let sidecar = &entry.sidecar;
                 LibraryClip {
-                    id: entry.id,
                     game: sidecar.game.clone(),
-                    game_name: sidecar.game_name.clone(),
-                    title: ui_library::logic::words::title(sidecar),
                     created: sidecar.created,
-                    duration: sidecar.duration,
                     video: entry.video_path.clone(),
-                    is_here: self.library.is_here(entry.id),
                 }
             });
-            self.settings.set_clips(clips.collect());
+            self.settings.set_clips(&clips.collect::<Vec<_>>());
         }
     }
 
@@ -730,9 +719,6 @@ impl eframe::App for App {
         self.ui_state.keep_levels(self.stage.editor().levels());
         self.ui_state.playback = self.stage.editor().playback();
         self.ui_state.keep_player(self.stage.editor());
-        if self.ui_state.overlay_backdrops != *self.settings.backdrops() {
-            self.ui_state.overlay_backdrops.clone_from(self.settings.backdrops());
-        }
         let built = self.clock.now().since(started);
         self.frame_stats.finish(ui, frame, built, &mut self.ui_state.frame_stats);
         // Also in the pass that closes the window: the exit waits for this write.
@@ -740,22 +726,23 @@ impl eframe::App for App {
     }
 }
 
-/// The look and the window before the first frame: the theme in `look` (the setting and whether
-/// motion is reduced), the widgets' styles, the integrated caption, then the `saved` placement.
-/// The caption goes first: putting the window back afterwards keeps its saved height. Whether
-/// the caption is the window's, and the placed window to watch.
+/// The look and the window before the first frame: the theme (the setting and whether motion is
+/// reduced), the widgets' styles, the integrated caption, then the saved placement and what an
+/// add-on changes of the look. The caption goes first: putting the window back afterwards keeps its
+/// saved height. Whether the caption is the window's, and the placed window to watch.
 fn dress_window(
     cc: &eframe::CreationContext<'_>,
-    (theme_setting, reduced_motion): (bsp_model::settings::Theme, bool),
-    saved: Option<WindowPlacement>,
+    parts: &Parts,
+    looks: &Looks,
 ) -> (bool, Option<PlacedWindow>) {
-    theme::install(&cc.egui_ctx, theme_setting, reduced_motion);
+    theme::install(&cc.egui_ctx, parts.settings.settings.general.theme, parts.reduced_motion);
     ui_widgets::install(&cc.egui_ctx);
     let is_caption = platform::integrate_caption(cc);
     let placed = PlacedWindow::of(cc);
     if let Some(window) = &placed {
-        window.restore(saved);
+        window.restore(parts.ui_state.value.window);
     }
+    theme::look::wear(&cc.egui_ctx, looks.worn());
     (is_caption, placed)
 }
 
@@ -782,19 +769,4 @@ fn storages(
     let ctx = ctx.clone();
     let wake = Arc::new(move || ctx.request_repaint());
     Addons::new(dial, wake, Arc::clone(clock))
-}
-
-/// The overlay page's frames (`ui_settings::Frames`): the library's picture source, which decodes
-/// on the GPU's decoder; a clip that does not decode gives no picture, and the page shows its
-/// default.
-fn backdrop_frames(pictures: &ui_library::PictureSource) -> Frames {
-    let pictures = Arc::clone(pictures);
-    Arc::new(move |video, moment, width| {
-        let image = pictures(video, moment, width).ok()?;
-        Some(bsp_store::library::picture::Picture {
-            width: image.width,
-            height: image.height,
-            pixels: image.pixels,
-        })
-    })
 }

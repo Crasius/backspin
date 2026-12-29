@@ -1,8 +1,68 @@
 # Reference
 
-What you can call and the types you meet first, written from the code by a test. The editor shows the same words, and more: every place is a method of `Setup` (type `app.`), every widget a function of the prelude.
+What you can call and the types you meet first, written from the code by a test. The editor shows the same words. Every place is a method of `Setup`: [places.md](places.md), or type `app.`.
 
 Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
+
+## Widgets
+
+| | |
+|---|---|
+| `entry(label: impl Into<String>, action: impl Action<T,(), M>) -> Entry` | An entry of a menu: `entry("Rename", Self::rename.with(id))`. |
+| `submenu(label: impl Into<String>, entries: impl IntoIterator<Item = Entry>) -> Entry` | An entry that opens more of them. |
+| `separator() -> Entry` | A line between two groups of a menu's entries. |
+| `row(children: impl Children) -> View` | Side by side. |
+| `column(children: impl Children) -> View` | Below each other. |
+| `wrap(children: impl Children) -> View` | Side by side, going on in the next line. |
+| `grid(columns: u16, children: impl Children) -> View` | In so many columns, line after line. |
+| `table(rows: impl Children) -> View` | Rows below each other whose parts line up in columns, each as wide as it needs to be: `table(players.iter().map(\|own\| row((label(&own.name), text(own.kda)))).collect::<Vec<_>>())`. |
+| `stack(children: impl Children) -> View` | Over each other. |
+| `split(share: f32, first: impl IntoView, second: impl IntoView) -> View` | Two parts with a handle between them; the first gets this share of the width. |
+| `scroll(children: impl Children) -> View` | Scrolls when it is higher than its space. |
+| `card(children: impl Children) -> View` | A surface with padding. |
+| `section(title: impl Into<String>, children: impl Children) -> View` | A headed part of a page. |
+| `setting(label: impl Into<String>, control: impl IntoView) -> View` | A line of a settings page: its name on the left, the control on the right. |
+| `spacer() -> View` | Pushes its neighbours apart. |
+| `divider() -> View` | A thin line between two parts. |
+| `text(text: impl Into<String>) -> View` | Words, over as many lines as they need. |
+| `small(text: impl Into<String>) -> View` | Words that explain, a size smaller. |
+| `label(text: impl Into<String>) -> View` | The name of a row. |
+| `heading(text: impl Into<String>) -> View` | The head of a card. |
+| `title(text: impl Into<String>) -> View` | The head of a page. |
+| `display(text: impl Into<String>) -> View` | One big number. |
+| `icon(icon: Icon) -> View` | One of the app's icons: `icon(Icon::TROPHY)`. |
+| `picture(picture: Picture) -> View` | A picture: `picture(asset("pictures/ahri.png")).size(48.0)`. |
+| `asset(path: impl Into<String>) -> Picture` | A picture of the package: `asset("pictures/ahri.png")`. |
+| `letters(name: impl Into<String>) -> Picture` | The first letters of a name, for a face whose picture is not here (yet): `picture(letters("Ahri")).round()`. |
+| `chip(text: impl Into<String>) -> View` | A small rounded word. |
+| `stat(value: impl ToString, label: impl Into<String>) -> View` | A big number and what it counts. |
+| `progress(part: impl Into<Option<f32>>) -> View` | How far something is, 0 to 1; `None` only runs. |
+| `skeleton() -> View` | Stands for content that is on its way. |
+| `empty(icon: Icon, title: impl Into<String>, text: impl Into<String>) -> View` | Nothing here yet, and what to do about it. |
+| `qr(data: impl Into<String>) -> View` | A QR code, dark on light in every theme. |
+| `drawing(drawing: Drawing) -> View` | A drawing of your own, scaled to the space it gets. |
+| `button(label: impl Into<String>) -> View` | Does something: `button("Reload").on_click(Self::reload)`. |
+| `link(label: impl Into<String>, url: impl Into<String>) -> View` | Opens an address in the browser. |
+| `toggle(value: &impl Bind<bool>) -> View<bool>` | A switch that follows a value of the add-on. |
+| `switch(is_on: bool) -> View<bool>` | A switch without a value of its own: `switch(is_on).on_change(Self::switched)`. |
+| `check(label: impl Into<String>, value: &impl Bind<bool>) -> View<bool>` | A box to check that follows a value. |
+| `field(value: &impl Bind<String>) -> View<String>` | A line to type in that follows a value. |
+| `text_field(text: impl Into<String>) -> View<String>` | A line to type in without a value of its own; `View::on_submit` gets the text. |
+| `number(value: &impl Bind<f64>, range: std::ops::RangeInclusive<f64>) -> View<f64>` | A number with its two arrows that follows a value. |
+| `slider(value: &impl Bind<f64>, range: std::ops::RangeInclusive<f64>) -> View<f64>` | A slider that follows a value. |
+| `select(own: impl IntoIterator<Item = impl Into<Choice>>, chosen: impl Into<Option<usize>>) -> View<usize>` | One of several, from a list that opens; the value is the place in the choices. |
+| `segments(own: impl IntoIterator<Item = impl Into<Choice>>, value: &impl Bind<usize>) -> View<usize>` | One of a few, side by side. |
+| `tabs(own: impl IntoIterator<Item = impl Into<Choice>>, value: &impl Bind<usize>) -> View<usize>` | The heads of a page's parts; the value is the place of the open one. |
+| `menu(label: impl Into<String>, own: impl IntoIterator<Item = Entry>) -> View` | A button that opens entries. |
+| `list(count: usize, row_height: f32, make: impl Fn(usize) -> I) -> View` | Many rows of one height. |
+| `keyed_list(key: &str, count: usize, row_height: f32, make: impl Fn(usize) -> I) -> View` | `list` with a name, for a view with more than one. |
+| `item(label: impl Into<String>, lines: impl Children) -> View` | A line of a list or a tree; `lines` are the lines below it, which the app folds. |
+| `board(size: [f32 ; 2], parts: impl IntoIterator<Item = BoardPart>) -> View<Placed>` | Parts the user moves and sizes, on a board of `size` in units of your own. |
+| `board_part((key, label): (impl Into<String>, impl Into<String>), at: [f32 ; 2], size: [f32 ; 2], drawing: Drawing) -> BoardPart` | A part of a `board`: its key, what a screen reader calls it, its corner, its size and what it looks like. |
+| `picker(placeholder: impl Into<String>, rows: impl IntoIterator<Item = PickRow>) -> View<Picked>` | Rows to pick from while typing. |
+| `pick_row(key: impl ToString, label: impl Into<String>, is_on: impl Into<Option<bool>>) -> PickRow` | A row of a `picker`; `is_on` is `None` when it holds for some of what this is about. |
+| `clip_grid(clips: impl IntoIterator<Item = ClipId>) -> View` | Clips as the library shows them, with their pictures and menus. |
+| `player(clip: ClipId) -> View` | The app's player with a clip. |
 
 ## The app and the PC
 
@@ -116,6 +176,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.icon(icon: Icon)` | One of the app's icons. |
 | `.game(game: &str)` | Only for this game: its clips, its page in the settings. |
 | `.key(key: &str)` | Its key, `Ctrl+Shift+M`. |
+| `.action(name: &str)` | What it does, by a name that stays. |
 | `.submenu(name: &str)` | The submenu it stands in; entries of several add-ons can share one. |
 | `.order(order: i32)` | Before others when lower; zero says nothing. |
 | `.stands(across: f32, down: f32)` | Where a layer smaller than the picture stands until the user moves it: across and down, from 0 (left, top) to 1 (right, bottom). |
@@ -124,6 +185,128 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.needs_input()` | A layer that draws from the clip's recorded mouse and keys: only for clips that have them. |
 | `.needs_filter()` | A wall tool that is only there while the user narrows the wall with the filter, for one that works with `OnWall::filter`. |
 | `.id(id: &str)` | The name the app keeps the user's choices about it under. |
+
+## A page, after `app.page(..)`
+
+`AddedPage`: A page that was just added, to say more about it.
+
+| | |
+|---|---|
+| `.icon(icon: Icon)` | One of the app's icons. |
+| `.key(key: &str)` | Opens it from every page: `Ctrl+Shift+A`. |
+| `.order(order: i32)` | Before others when lower; zero says nothing. |
+| `.when(stands: impl Fn(&T) -> bool + 'static)` | Only in the navigation while this is so, for a page that has nothing to show at first. |
+
+## What follows a widget
+
+`View`: A piece of a view. `V` is what its `on_change` brings: the text of a field, the state of a toggle; nothing for most.
+
+| | |
+|---|---|
+| `.about(value: &impl Serialize)` | What this one is about, for those who fill it: an id, or any data of the add-on's own. |
+| `.key(key: impl ToString)` | Keeps its state (what is typed, how far it is scrolled) when its neighbours change. |
+| `.on_click(action: impl Action<T,(), M>)` | What a click does. |
+| `.on_open(action: impl Action<T,(), M>)` | What a double click does. |
+| `.takes_clips(says: impl Into<String>, action: impl Action<T, Vec<ClipId>, M>)` | Takes clips that are dropped on it; `says` stands under the pointer: `Add to Aces`. |
+| `.moves_clips(says: impl Into<String>, action: impl Action<T, Moved, M>)` | Takes clips the user moves here with Shift, out of what the wall shows (`View::shows`): `Move to Aces`. |
+| `.takes_items(says: impl Into<String>, action: impl Action<T, Carried, M>)` | Takes what other views of this add-on carry (`View::drags`): `Move into Aces`. |
+| `.takes_beside(says: impl Into<String>)` | Items can go before and after it too, for lines the user puts in order: `Move here`. |
+| `.refuses(items: impl IntoIterator<Item = impl ToString>, because: impl Into<String>)` | The items that cannot be dropped here, and why. |
+| `.shows(key: impl ToString, title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>)` | Puts these clips on the wall when it is clicked, at once and without asking the add-on. |
+| `.renamed(action: impl Action<T, String, M>)` | Lets the user type over its label, with F2 or a double click; the handler gets the new one. |
+| `.renaming(is_renaming: bool)` | Asks for its name right now: the label is a field with the keyboard in it for as long as this says so. |
+| `.tools(tools: impl Children)` | Buttons at the end of an `item` while the pointer is over it; at the end of the heading of a `section` and of a rail section, always. |
+| `.trailing(own: impl ToString)` | At the end of an `item`: a count. |
+| `.closed()` | The lines of an `item` are folded until the user opens it. |
+| `.drags(item: impl ToString)` | Lets it be dragged; a drop gets `item` as `Dropped::Item`. |
+| `.menu(entries: impl IntoIterator<Item = Entry>)` | Its menu on a right click. |
+| `.gap(gap: Space)` | Between its children. |
+| `.pad(pad: Space)` | Around its children. |
+| `.align(align: Align)` | Where its children stand across the direction they run in. |
+| `.grow()` | Takes the space left over. |
+| `.width(width: f32)` | In points. |
+| `.height(height: f32)` | In points. |
+| `.max_width(width: f32)` | No wider than this, in points. |
+| `.size(side: f32)` | A square of this side, for a picture or an icon. |
+| `.tone(tone: Tone)` | What its colour says: `.tone(Tone::Good)`. |
+| `.strong()` | Bolder. |
+| `.muted()` | One step back, for words that matter less. |
+| `.number()` | Digits of one width, for numbers that stand below each other. |
+| `.round()` | A picture as a circle. |
+| `.one_line()` | One line, cut with an ellipsis when it is too long. |
+| `.selected(is_selected: bool)` | Looks picked, for a row or a card among others. |
+| `.disabled(because: impl Into<String>)` | Cannot be used, and says why. |
+| `.hint(hint: impl Into<String>)` | Its tooltip; what a screen reader says of an icon or a picture. |
+| `.icon(own: Icon)` | The icon of a button, a chip, a menu, an item or a field. |
+| `.primary()` | The one button that matters here. |
+| `.quiet()` | A button without a surface until the pointer is over it. |
+| `.danger()` | A button that takes something away for good. |
+| `.busy(own: bool)` | A button that is at work. |
+| `.in_one_line()` | Clips in one line that scrolls sideways. |
+| `.on_change(action: impl Action<T, V, M>)` | What a change does: the handler gets the new value. |
+| `.placeholder(own: impl Into<String>)` | What stands in it while it is empty. |
+| `.on_submit(action: impl Action<T, String, M>)` | What Enter does: the handler gets the text. |
+| `.suggests(own: impl IntoIterator<Item = impl Into<String>>)` | Offered while the user types. |
+| `.lines(own: u16)` | A text area of this many lines. |
+| `.focused()` | Takes the keyboard when it appears. |
+| `.on_pick(action: impl Action<T, Picked, M>)` | What switching a row does. |
+| `.on_create(offer: impl Into<String>, action: impl Action<T, String, M>)` | What typing a name no row has does, and what the offer is called: `Create`. |
+| `.step(own: f32)` | Parts land on multiples of it. |
+| `.picked(key: impl Into<String>)` | The part that has its handles, by its key. |
+| `.overlapping()` | A part may be dropped on another one. |
+| `.on_place(action: impl Action<T, Placed, M>)` | What the end of a drag does. |
+| `.on_pick(action: impl Action<T, Picked, M>)` | What a click on a part does: show it as the picked one. |
+| `.step(own: f64)` | How far an arrow or a key goes. |
+| `.unit(own: impl Into<String>)` | What stands behind the number: `s`, `%`. |
+
+## A drawing: `drawing(..)`
+
+`Drawing`: Shapes in the order they are drawn, with the size they were made for; the app scales them to the space they get.
+
+| | |
+|---|---|
+| `size: [f32 ; 2]` |  |
+| `shapes: Vec<Shape>` |  |
+| `Drawing::new(width: f32, height: f32)` | An empty one of this size; the points of its shapes begin at its top left. |
+| `.shape(shape: Shape)` | Any `Shape`, for what has no method here. |
+| `.line(points: Vec<[f32 ; 2]>, width: f32, color: impl Into<Color>)` | A line through these points. |
+| `.rect(at: [f32 ; 2], size: [f32 ; 2], round: f32, fill: impl Into<Color>)` | A filled rectangle: its top left, its size, how round its corners are. |
+| `.circle(at: [f32 ; 2], radius: f32, fill: impl Into<Color>)` | A filled circle around `at`. |
+| `.shade(at: [f32 ; 2], size: [f32 ; 2], strength: f32)` | Goes dark towards its foot, to `strength` from 0 to 1, so that words stand out on a picture. |
+| `.text(at: [f32 ; 2], text: impl Into<String>, size: f32, color: impl Into<Color>)` | Words whose top left is `at`. |
+
+## A colour in it
+
+`Color`: A colour of the theme, or one of the add-on's own.
+
+| | |
+|---|---|
+| `Color::Tone(Tone)` | A tone of the theme, which follows light, dark and the user's theme. |
+| `Color::Text` | The theme's words, from strong to faint. |
+| `Color::Muted` | Words that explain. |
+| `Color::Faint` | Words that hardly matter. |
+| `Color::Line` | The theme's lines. |
+| `Color::Surface` | The theme's cards. |
+| `Color::Rgba(u8, u8, u8, u8)` | Red, green, blue, alpha. |
+
+## A shape in it: `.shape(..)`
+
+`Shape`: One shape. Points are logical points from the drawing's top left.
+
+| | |
+|---|---|
+| `Shape::Line { points: Vec<[f32 ; 2]>, width: f32, color: Color }` | A line through points. |
+| `Shape::Trail { points: Vec<[f32 ; 2]>, width: f32, color: Color, from: f32, to: f32 }` | A line whose strength runs from its first point to its last, for a trail that fades. |
+| `Shape::Polygon { points: Vec<[f32 ; 2]>, fill: Color }` | A filled area whose corners are the points. |
+| `Shape::Rect { at: [f32 ; 2], size: [f32 ; 2], round: f32, fill: Option<Color>, line: Option<(f32, Color)> }` | A rectangle, filled, with a line around it, or both. |
+| `Shape::Circle { at: [f32 ; 2], radius: f32, fill: Option<Color>, line: Option<(f32, Color)> }` | The same as a circle. |
+| `Shape::Ink { points: Packed<Dot>, edge: Option<(f32, Color)> }` | A smooth line whose width and colour change from point to point: ink, the trail of a mouse. |
+| `Shape::Glow { at: [f32 ; 2], size: [f32 ; 2], round: f32, reach: f32, color: Color }` | Light around a rectangle: `color` at its edge, gone `reach` points outside it. |
+| `Shape::Cut { at: [f32 ; 2], size: [f32 ; 2], shapes: Vec<Shape> }` | Shapes of which only what lies in a rectangle shows: a glass filled half way. |
+| `Shape::Word { center: [f32 ; 2], text: String, size: f32, most: f32, color: Color, face: Face, is_bold: bool }` | What stands on a key or a badge: the middle of its capitals is `center`, and it is drawn smaller when it is wider than `most`. |
+| `Shape::Text { at: [f32 ; 2], text: String, size: f32, color: Color, align: Anchor }` | Words; `align` says which point of them stands at `at`. |
+| `Shape::Icon { at: [f32 ; 2], size: f32, icon: Icon, color: Color }` | One of the app's icons. |
+| `Shape::Picture { at: [f32 ; 2], size: [f32 ; 2], picture: Picture, round: f32 }` | A picture that fills the rectangle. |
 
 ## A clip
 
@@ -298,10 +481,10 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
-| `.icon(icon: Icon)` |  |
-| `.checked(is_checked: bool)` |  |
-| `.danger()` |  |
-| `.disabled(because: impl Into<String>)` |  |
+| `.icon(icon: Icon)` | One of the app's icons. |
+| `.checked(is_checked: bool)` | With a check mark. |
+| `.danger()` | Drawn as something that cannot be taken back. |
+| `.disabled(because: impl Into<String>)` | Cannot be picked, and says why. |
 | `.key(key: impl Into<String>)` | Its key, `Del` or `Ctrl+Shift+N`, while what has the menu has the focus. |
 
 ## A picture
@@ -395,6 +578,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `Permission::Internet(String)` | A host by its name, `discord.com`; `*.example.com` for all below it, with at least two words behind the `*.`. |
+| `Permission::Entered(String)` | The address the user entered into this setting of the add-on, a text or a secret, by its key: that scheme, host and port and no other, as it stands there at the moment of the request. |
 | `Permission::SendClips` | Send a clip's video or picture to the hosts it may reach. |
 | `Permission::Files(String)` | Read a folder: `steam:730/game/csgo` for a game's install, `riot:league_of_legends` for one of Riot's by its product name, `appdata:Name` for another program's data, `backspin:earlier` for what Backspin kept itself before an add-on did (`collections.json`), and nothing else of it. |
 | `Permission::HomeNetwork` | Offer a clip to other devices at home. |

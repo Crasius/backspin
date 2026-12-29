@@ -23,8 +23,8 @@ use crate::app::nav::{Page, Section};
 const ID: &str = "cloud-s3";
 
 /// The app on `world` with `settings`, two clips and the storage in memory, once it is ready.
-fn start(world: World, settings: Settings) -> (Stage, Arc<FakeDial>) {
-    world.write_settings(&settings);
+fn start(world: World, settings: &Settings) -> (Stage, Arc<FakeDial>) {
+    world.write_settings(settings);
     world.write_clips(&[Clip::new(1).real(), Clip::new(2).real()]);
     world.recorder.set_status(RecorderState::WaitingForGame, Vec::new());
     world.recorder.serve();
@@ -77,7 +77,7 @@ fn told(dial: &FakeDial) -> Vec<String> {
 
 #[test]
 fn the_app_and_its_storage_follow_the_language_without_a_restart() {
-    let (mut stage, dial) = start(World::new("language"), Settings::default());
+    let (mut stage, dial) = start(World::new("language"), &Settings::default());
     let library = names(&stage);
     assert_eq!(stage.state_line(), "Waiting for a game");
 
@@ -121,7 +121,7 @@ fn the_app_and_its_storage_follow_the_language_without_a_restart() {
 fn a_start_in_german_greets_the_storage_in_german() {
     let mut settings = Settings::default();
     settings.general.language = LanguageChoice::Of(Language::of_tag("de").unwrap());
-    let (stage, dial) = start(World::new("language-start"), settings);
+    let (stage, dial) = start(World::new("language-start"), &settings);
     has(&stage, &["Einstellungen", "Schnelleinstellungen"]);
     assert_eq!(told(&dial), ["de"]);
 }

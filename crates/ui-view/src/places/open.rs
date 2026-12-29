@@ -1,0 +1,58 @@
+//! One open view: what is known of it, and the key it is found and kept under.
+
+use std::rc::Rc;
+
+use backspin_contract::clip::Span;
+use backspin_contract::link::About;
+use backspin_contract::message::ViewId;
+use backspin_contract::place::Content;
+
+/// A view the host was told to show.
+pub(super) struct Open {
+    pub(super) view: ViewId,
+    /// What was asked for last; the key has the subject without its moment ([`subject`]).
+    pub(super) about: About,
+    /// `content` is from before a pause in the asking.
+    pub(super) is_old: bool,
+    pub(super) asked_in: u64,
+    /// The revision `content` answers to; zero while no action may be sent for it.
+    pub(super) revision: u64,
+    pub(super) content: Option<Rc<Content>>,
+    /// Whether the whole content was asked for again and has not come yet.
+    pub(super) is_asked_again: bool,
+    /// How often the add-on answered ([`super::Places::answers`]).
+    pub(super) answers: u64,
+    /// Something was done in it that the add-on has not answered.
+    pub(super) has_acted: bool,
+}
+
+/// Whose view it is, which one, and what it is about ([`subject`]).
+pub(super) type Key = (String, String, About);
+
+/// What a view is about whatever the moment: one frame of a layer is the same view as the next
+/// (the doc of [`super`]).
+pub(super) fn subject(about: &About) -> About {
+    match about {
+        &About::Frames { clip, size, step_us, count: 1, .. } => {
+            About::Frames { clip, size, from: Span::default(), step_us, count: 1 }
+        }
+        about => about.clone(),
+    }
+}
+
+/// Under which name a view is kept for the next start: those of the first frame that are not
+/// about one clip or a stretch of frames.
+pub(super) fn kept_name((addon, contribution, about): &Key) -> Option<String> {
+    let about = match about {
+        About::None => String::new(),
+        About::Whether => "?".to_owned(),
+        About::Game(game) | About::Library(game) => game.clone(),
+        About::Clip(_)
+        | About::Clips(_)
+        | About::Shown(_)
+        | About::Wall { .. }
+        | About::Frames { .. }
+        | About::Own(_) => return None,
+    };
+    (!contribution.starts_with("sheet:")).then(|| format!("{addon}/{contribution}/{about}"))
+}

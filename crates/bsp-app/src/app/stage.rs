@@ -67,7 +67,7 @@ use super::addons::ui::Streaming;
 use super::exports::Exports;
 use super::ui_state::UiState;
 use ui_library::logic::words;
-use ui_player::{Env, Player, Sound};
+use ui_player::{Env, Player, Sound, Surface};
 use ui_theme::toasts::Toasts;
 use ui_view::Painter;
 
@@ -130,11 +130,16 @@ pub struct Stage {
 }
 
 impl Stage {
-    /// The app's one editor on `env`, with its own player on `sound` decoding on the app's GPU,
-    /// and the levels, the listening level and the speed the app kept.
-    pub fn new(ctx: &egui::Context, env: EditorEnv, sound: Sound, kept: &UiState) -> Self {
+    /// The app's one editor on `env`, with its own player on `sound` and `surface` decoding on the
+    /// app's GPU, and the levels, the listening level and the speed the app kept.
+    pub fn new(
+        ctx: &egui::Context,
+        env: EditorEnv,
+        (sound, surface): (Sound, Box<dyn Surface>),
+        kept: &UiState,
+    ) -> Self {
         let clock = Arc::clone(&env.clock);
-        let player = Player::new(Env::new(ctx, Arc::clone(&clock), sound));
+        let player = Player::with_surface(Env::new(ctx, Arc::clone(&clock), sound), surface);
         let mut editor = Editor::new(env, player);
         editor.set_levels(kept.levels.clone());
         editor.set_playback(kept.playback);
@@ -206,11 +211,6 @@ impl Stage {
         self.editor.set_labels(Labels::opted_in(opted_in));
     }
 
-    /// The input overlay of the clips without their own, from the settings.
-    pub fn set_overlay_defaults(&mut self, defaults: &bsp_model::settings::OverlaySettings) {
-        self.editor.set_overlay_defaults(defaults);
-    }
-
     /// The layers' switches of the clips without their own, from the settings.
     pub fn set_layer_defaults(&mut self, defaults: &bsp_model::settings::LayerSettings) {
         self.editor.set_layer_defaults(defaults);
@@ -219,12 +219,6 @@ impl Stage {
     /// The export presets the editor's Export list offers, from the settings.
     pub fn set_presets(&mut self, presets: &[bsp_model::settings::ExportPreset]) {
         self.editor.set_presets(presets);
-    }
-
-    /// The keys each game records ("Keys to record"), from the settings: the key picker marks the
-    /// open clip's game's others.
-    pub fn set_recorded_keys(&mut self, settings: &bsp_model::settings::Settings) {
-        self.editor.set_recorded_keys(|game| settings.recording_for(game).input_keys);
     }
 
     /// Opens clip `id` of `library` in the hidden editor, ahead of a click; the stage stays

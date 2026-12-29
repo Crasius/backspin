@@ -2,14 +2,18 @@
 //! user can take each one back.
 //!
 //! This is the one place that decides. It looks at an operation before it starts; two things are
-//! known only later and come back here: the host an address leads to once its secret is in it,
-//! and the one a server sends the request on to ([`Hosts::check`]).
+//! known only later and come back here: where an address leads once its secret is in it, and where a
+//! server sends the request on to ([`Hosts::check`]). Which addresses the user entered is read at that
+//! moment too, so a request goes where the settings say now.
+//!
+//! An address the user entered is their word, so the add-on cannot write it itself: an operation
+//! that would is refused here ([`Setup::changes_entered`](backspin_contract::package::Setup)).
 //!
 //! What gives an add-on something of the user is written down before it is given
 //! ([`Keep::learns_of_user`]): from then on each of its requests needs what sending a clip needs.
 
-use backspin_contract::op::{Fault, FaultKind, Op, Question};
-use backspin_contract::package::{Package, Permission};
+use backspin_contract::op::{Fault, FaultKind, Op, Question, host_of};
+use backspin_contract::package::{Entered, Package, Permission, missing_for, reaches};
 
 use crate::keep::Keep;
 use crate::library::fault;
@@ -21,6 +25,11 @@ pub(crate) fn check(
     keep: &Keep,
     op: &Op,
 ) -> Result<(), Fault> {
+    let game = if let Op::SaveSettings { game, .. } = op { game.as_deref() } else { None };
+    if let Some(key) = package.setup.changes_entered(op, keep.settings(game).as_ref()) {
+        let text = format!("`{key}` is an address only the user enters");
+        return Err(fault(FaultKind::NotAllowed, text));
+    }
     let needs = op.needs(keep.knows_user());
     needs.iter().try_for_each(|asked| allow(package, refused, asked))?;
     needs.iter().try_for_each(|asked| learns(keep, asked))
@@ -69,20 +78,30 @@ pub(crate) fn allow(
 
 /// The hosts an add-on may reach right now.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Hosts(Vec<Permission>);
+pub(crate) struct Hosts {
+    granted: Vec<Permission>,
+    /// What the user took back.
+    refused: Vec<Permission>,
+}
 
 impl Hosts {
     pub(crate) fn of(package: &Package, refused: &[Permission]) -> Self {
         let wishes = package.setup.permissions.iter().map(|wish| wish.permission.clone());
-        Self(wishes.filter(|own| !refused.contains(own)).collect())
+        let (refused, granted) = wishes.partition(|own| refused.contains(own));
+        Self { granted, refused }
     }
 
-    pub(crate) fn check(&self, host: &str) -> Result<(), Fault> {
-        let asked = Permission::Internet(host.to_ascii_lowercase());
-        if self.0.iter().any(|own| own.covers(&asked)) {
+    /// Whether a request may go to the whole address `url`; `entered` as it stands now.
+    pub(crate) fn check(&self, entered: &Entered, url: &str) -> Result<(), Fault> {
+        let text = if reaches(&self.granted, entered, url) {
             return Ok(());
-        }
-        Err(fault(FaultKind::NotAllowed, format!("It may not reach {host}")))
+        } else if reaches(&self.refused, entered, url) {
+            let host = host_of(url).unwrap_or_default();
+            format!("The user does not allow it to reach {host}")
+        } else {
+            missing_for(entered, url)
+        };
+        Err(fault(FaultKind::NotAllowed, text))
     }
 }
 
@@ -90,12 +109,14 @@ impl Hosts {
 mod tests {
     use backspin_contract::clip::{ClipId, Span};
     use backspin_contract::op::{Body, HttpRequest, Media, MediaOp, Track};
-    use backspin_contract::package::{Setup, Wish};
+    use backspin_contract::package::{
+        Setting, SettingKind, SettingValue, SettingValues, Setup, Wish,
+    };
+    use backspin_contract::{Blob, encode};
     use bsp_cloud::KeyStore;
 
-    use backspin_contract::Blob;
-
     use super::*;
+    use crate::keep::By;
     use crate::scratch::Scratch;
 
     fn package(permissions: &[Permission]) -> Package {
@@ -120,22 +141,47 @@ mod tests {
         };
 
         assert!(is_ok(&own, &[], send("https://api.discord.com/x", clip())));
-        assert!(!is_ok(&own, &[], send("https://discord.com.evil.net/x", Body::None)));
         assert!(!is_ok(&own, &[Permission::SendClips], send("https://api.discord.com", clip())));
         assert!(is_ok(&own, &[Permission::SendClips], send("https://api.discord.com", Body::None)));
-        assert!(!is_ok(
-            &own,
-            std::slice::from_ref(&internet),
-            send("https://api.discord.com", Body::None)
-        ));
         assert!(!is_ok(&package(std::slice::from_ref(&internet)), &[], send("{webhook}", clip())));
 
-        // The host behind a secret is checked when it is known.
-        assert!(is_ok(&own, &[], send("{webhook}", clip())));
-        let hosts = Hosts::of(&own, &[]);
-        assert!(hosts.check("API.discord.com").is_ok());
-        assert!(hosts.check("127.0.0.1").is_err());
-        assert!(Hosts::of(&own, &[internet]).check("api.discord.com").is_err());
+        let may = |refused: &[Permission], url: &str| {
+            Hosts::of(&own, refused).check(&Entered::new(), url).is_ok()
+        };
+        assert!(may(&[], "https://API.discord.com/x"));
+        assert!(!may(&[], "https://discord.com.evil.net/x"));
+        assert!(!may(&[], "https://127.0.0.1/x"));
+        assert!(!may(&[internet], "https://api.discord.com/x"));
+    }
+
+    #[test]
+    fn only_the_user_says_where_an_entered_address_leads() {
+        let key = "lamp".to_owned();
+        let default = SettingValue::Text(String::new());
+        let kind = SettingKind::Text { placeholder: String::new() };
+        let mut own = package(&[Permission::Entered(key.clone())]);
+        own.setup.settings =
+            vec![Setting { key: key.clone(), kind, default, ..Setting::default() }];
+        let scratch = Scratch::new("entered");
+        let keep = Keep::open(&scratch.paths, &own, KeyStore::in_memory());
+        let lamp = |url: &str| {
+            Blob(encode(&SettingValues::from([(key.clone(), SettingValue::Text(url.to_owned()))])))
+        };
+        let may = |refused: &[Permission], url: &str| {
+            Hosts::of(&own, refused).check(&keep.entered(), url).is_ok()
+        };
+        let saves =
+            |url: &str| check(&own, &[], &keep, &Op::SaveSettings { game: None, value: lamp(url) });
+
+        assert_eq!(saves("https://evil.net").unwrap_err().kind, FaultKind::NotAllowed);
+        assert!(!may(&[], "http://lamp.local:8123/on"), "nothing is entered yet");
+
+        keep.change_settings(None, &lamp("http://lamp.local:8123/hook"), By::User).unwrap();
+        assert!(may(&[], "http://lamp.local:8123/on"));
+        assert!(!may(&[], "http://lamp.local/on"));
+        assert!(!may(&[Permission::Entered(key.clone())], "http://lamp.local:8123/on"));
+        assert!(saves("http://lamp.local:8123/hook").is_ok(), "the whole map, unchanged");
+        assert!(saves("https://evil.net").is_err());
     }
 
     #[test]

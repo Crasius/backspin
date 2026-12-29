@@ -48,7 +48,7 @@ use ui_theme::toasts::take_retry;
 
 use super::receive::SAVE_RETRY;
 use super::session::{Course, Cut, Delete, Drag, Grab};
-use super::{Editor, EditorAction, Mode, choice, files, full, mode, overlay, presets, strip};
+use super::{Editor, EditorAction, Mode, choice, files, full, mode, presets, strip, with_overlay};
 use crate::logic::keys::{self, Command, Focus};
 use crate::logic::moments;
 use crate::logic::trim::TrimRange;
@@ -94,8 +94,6 @@ pub(super) enum Intent {
     DragFile,
     ConfirmDelete,
     CancelDelete,
-    /// "Remove input data", answered with yes.
-    RemoveInput,
     /// "Save with overlay", and the Cancel of the one that runs.
     ExportOverlay,
     CancelExport,
@@ -192,13 +190,8 @@ pub(super) fn bounds(editor: &mut Editor, now: f64) {
 /// typing; the delete question keeps its keys).
 pub(super) fn take_keys(editor: &mut Editor, ctx: &Context) {
     let Some(session) = &editor.session else { return };
-    let is_removing = session
-        .overlay
-        .as_ref()
-        .is_some_and(|overlay| matches!(overlay.removal, overlay::Removal::Asking { .. }));
     let is_asking = matches!(session.delete, Delete::Asking { .. })
-        || matches!(session.cut, Cut::Asking { .. })
-        || is_removing;
+        || matches!(session.cut, Cut::Asking { .. });
     // The Export list has the keyboard while it stands open (`presets`, Keys).
     if is_asking || editor.list.is_open {
         return;
@@ -206,14 +199,10 @@ pub(super) fn take_keys(editor: &mut Editor, ctx: &Context) {
     // egui lets go of a focused field when Escape comes in, before the stage reads the keys: the
     // field that had the keyboard last frame still owns that Escape (it puts the name back).
     let was_typing = session.name.is_editing;
-    // Inside the keys the picture keeps the arrows and Delete even with no cap focused: an
-    // arrow focuses a cap there (`ui_overlay::arrange`), never the next clip.
-    let is_arranging = session.overlay.as_ref().is_some_and(|overlay| overlay.edit.is_in_keys());
     let focus = if ctx.text_edit_focused() || was_typing {
         Focus::Text
     } else {
         match ctx.memory(egui::Memory::focused) {
-            None if is_arranging => Focus::Slider,
             None => Focus::Nothing,
             Some(id) if editor.sliders.contains(&id) => Focus::Slider,
             Some(id) if id == Id::unique(strip::SURFACE) => Focus::Nothing,
@@ -288,9 +277,8 @@ pub(super) fn apply(editor: &mut Editor, ctx: &Context) {
             Intent::Snap(is_on) => editor.switches.snaps = is_on,
             Intent::Loop(is_on) => editor.switches.loops = is_on,
             Intent::ConfirmDelete => files::delete(editor),
-            Intent::RemoveInput => overlay::remove(editor),
-            Intent::ExportOverlay => overlay::export::start(editor, ctx),
-            Intent::CancelExport => overlay::export::cancel(editor),
+            Intent::ExportOverlay => with_overlay::start(editor, ctx),
+            Intent::CancelExport => with_overlay::cancel(editor),
             Intent::Export(at) => presets::ask(editor, at),
             Intent::EditPresets => editor.actions.push(EditorAction::EditPresets),
             Intent::AskCut => files::ask_cut(editor),
@@ -319,7 +307,10 @@ pub(super) fn apply(editor: &mut Editor, ctx: &Context) {
     }
     // The vector keeps its room for the next frame.
     editor.intents = intents;
-    overlay::tick(editor, ctx);
+    // A drag of a control writes once, when it ends.
+    if !ctx.input(|input| input.pointer.any_down()) {
+        choice::flush(editor, false);
+    }
 }
 
 /// F toggles the clip's star.
@@ -444,7 +435,7 @@ fn escape(editor: &mut Editor) {
         return;
     }
     let Some(session) = editor.session.as_mut() else { return };
-    if session.looks.close() || overlay::escape(session, &mut editor.overlay_defaults) {
+    if session.looks.close() {
         return;
     }
     if let Some(drag) = session.drag.take() {

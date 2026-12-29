@@ -161,7 +161,7 @@ fn the_check_names_every_fault() {
             "de: `a.gone` is missing",
             "de: `a.new` is not in en",
             "de: `a.save` takes {\"nam\"}, en takes {\"name\"}",
-            "de: `n` has an amount without `one`",
+            "de: `n` has an amount without `one`; `de` needs one {..} other {..}",
             "en: no code says `a.gone`",
         ]
     );

@@ -1,23 +1,11 @@
-//! The input overlay's defaults: how the overlay of a clip without its own
-//! looks, for every game and per game.
+//! How the input overlay looked that the app drew itself, for every game and per game: read, and
+//! written back as it was, for what still needs it. The add-ons that draw the overlay now start with
+//! its look (`crate::clip::overlay::of_addon`), and the video of a link has it in its picture.
 //!
-//! - **Two things, two homes.** Whether input is recorded, which keys and whether their press
-//!   depth, are recording values (`RecordingSettings::input`, `input_keys` and `input_depth`):
-//!   the recorder takes the switch and the keys at once and the depth when a session starts. How the layer looks on a clip is here, and
-//!   only the app reads it.
 //! - **Three homes, the nearest wins.** Each home is a whole overlay (the switch, the places,
 //!   the sizes, the looks, the shown keys): a clip's own (its sidecar's), else its game's
 //!   ([`OverlaySettings::games`]), else the one for all games ([`OverlaySettings::defaults`]);
-//!   [`OverlaySettings::of_clip`]. The popover's "Applies to" writes one of them.
-//! - **A home of its own stays until it is reset.** A game has a look of its own from the moment
-//!   the user makes one ([`OverlaySettings::set_for_game`]) until they reset it
-//!   ([`OverlaySettings::reset_game`]), also while it equals the default, as a game's own
-//!   recording value does (`per_game`). So a change to the default
-//!   ([`OverlaySettings::set_for_all`]) reaches every game and clip without one of its own and
-//!   no other.
-//! - **Off by default.** The all-games default has the layer off with both parts ready, the pad
-//!   as Plate and the keyboard as Fill with the keys of Left hand (the user's picks): nothing
-//!   shows on a clip until the user turns it on for that clip or for a game.
+//!   [`OverlaySettings::of_clip`]. Whether it shows says [`super::LayerSettings`].
 //! - **In the file.** The section `overlay`: `{"defaults": {...}, "games": {"cs2": {...}}}`. A
 //!   file without it has the defaults and no game; a section in a shape this build cannot read
 //!   (a newer version's, or the first version's look values, which were replaced) loads as
@@ -57,21 +45,9 @@ impl OverlaySettings {
         sidecar.overlay.as_ref().unwrap_or_else(|| self.for_game(&sidecar.game))
     }
 
-    /// Makes `overlay` the own overlay of `game`; it stays, also while it equals the default,
-    /// until [`OverlaySettings::reset_game`].
+    /// Makes `overlay` the own overlay of `game`; it stays, also while it equals the default.
     pub fn set_for_game(&mut self, game: &GameId, overlay: InputOverlay) {
         self.games.insert(game.clone(), overlay.normalized());
-    }
-
-    /// `game` follows the default again ("Reset to the default").
-    pub fn reset_game(&mut self, game: &GameId) {
-        self.games.remove(game);
-    }
-
-    /// Makes `overlay` the default for all games. The games with an overlay of their own keep
-    /// it.
-    pub fn set_for_all(&mut self, overlay: InputOverlay) {
-        self.defaults = overlay.normalized();
     }
 
     /// The overlays with every place and cap in its bounds.
@@ -88,7 +64,7 @@ impl OverlaySettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clip::overlay::{CapPreset, KeysPreset, KeysStyle, MousePreset, MouseStyle};
+    use crate::clip::overlay::{KeysPreset, KeysStyle, MousePreset, MouseStyle};
     use crate::settings::Settings;
 
     #[test]
@@ -107,32 +83,6 @@ mod tests {
         let (old, own) = (read("sidecar_v1.json"), read("sidecar_v4_depth.json"));
         assert_eq!(overlay.of_clip(&old), &on, "a cs2 clip without its own follows the game's");
         assert_eq!(overlay.of_clip(&own), own.overlay.as_ref().unwrap(), "its own wins");
-    }
-
-    /// Scopes: a game's own overlay stays until it is reset, also while it equals the
-    /// default, and a change to the default leaves it alone.
-    #[test]
-    fn a_games_own_overlay_stays_until_it_is_reset_and_the_default_reaches_only_the_others() {
-        let (cs2, finals) = (GameId::new("cs2"), GameId::new("the-finals"));
-        let mut overlay = OverlaySettings::default();
-        overlay.set_for_game(&cs2, InputOverlay::default());
-        assert!(overlay.game_has_own(&cs2), "equal to the default, and still its own");
-        assert!(!overlay.game_has_own(&finals));
-
-        let mut wide = InputOverlay { on: true, ..InputOverlay::default() };
-        wide.keys.preset = CapPreset::Minimal;
-        overlay.set_for_all(wide.clone());
-        assert_eq!(overlay.for_game(&finals), &wide, "a game without its own follows");
-        assert_eq!(overlay.for_game(&cs2), &InputOverlay::default(), "cs2 keeps its own");
-
-        let settings = Settings { overlay, ..Settings::default() }.normalized();
-        assert!(settings.overlay.game_has_own(&cs2), "normalizing keeps the entry");
-        let json = serde_json::to_string(&settings).unwrap();
-        let mut overlay = serde_json::from_str::<Settings>(&json).unwrap().overlay;
-        assert!(overlay.game_has_own(&cs2), "and so does the file");
-
-        overlay.reset_game(&cs2);
-        assert_eq!((overlay.for_game(&cs2), overlay.games.len()), (&wide, 0), "back one step");
     }
 
     #[test]

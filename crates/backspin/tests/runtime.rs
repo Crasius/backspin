@@ -282,9 +282,9 @@ fn a_view_that_does_more_than_read_is_refused_with_a_line_that_names_it() {
     assert_eq!(
         said,
         [
-            "`naughty` changed a `State` while it was being drawn. A view only reads: do it in a handler.",
-            "`naughty` asked for `Clips` while it was being drawn. A view only reads: do it in a handler.",
-            "`naughty` started work while it was being drawn. A view only reads: do it in a handler.",
+            "`Keeper::naughty` changed a `State` while it was being drawn. A view only reads: do it in a handler.",
+            "`Keeper::naughty` asked for `Clips` while it was being drawn. A view only reads: do it in a handler.",
+            "`Keeper::naughty` started work while it was being drawn. A view only reads: do it in a handler.",
         ]
     );
 }

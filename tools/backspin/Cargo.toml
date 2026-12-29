@@ -32,12 +32,12 @@ bsp-ipc.workspace = true
 bsp-model.workspace = true
 # The folder the user's own add-ons lie in.
 bsp-store.workspace = true
-# Tells when a file of the add-on was saved; without its defaults, which are for macOS.
-notify = { version = "9", default-features = false }
+# Tells when a file of the add-on was saved.
+notify.workspace = true
 # `shot`: the app's widgets, drawn off the screen.
 egui.workspace = true
 egui_kittest = { workspace = true, features = ["wgpu", "snapshot"] }
 image.workspace = true
-ui-theme = { workspace = true, features = ["test-support"] }
+ui-theme.workspace = true
 ui-view.workspace = true
 ui-widgets.workspace = true

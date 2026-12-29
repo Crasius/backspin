@@ -1,0 +1,131 @@
+//! From a package to a module that runs ([`Codes`]).
+//!
+//! A compiled module is machine code with every right of this process, so only our own compiler's
+//! work is loaded: the shipped add-ons' file from the program folder, where it lies beside the
+//! programs themselves, and for everybody else the file this host had made from `addon.wasm`, in
+//! its own cache. An `addon.cwasm` in a stranger's package is never looked at.
+//!
+//! The cache names a file by the module's digest and the engine, so a new version of an add-on or
+//! of Backspin makes a new file and never writes over one that runs; the add-on's older ones go.
+//! The compiler is a program of its own (`bsp-addon-compile`): it is large, nobody else needs it,
+//! and it runs for a moment.
+
+use std::fs;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use bsp_store::packages::{CODE_FILE, COMPILED_FILE};
+use bsp_wasm::{Code, Engine};
+use ring::digest;
+
+use crate::platform;
+
+/// The engine whose files the cache holds; a new one gets a new word.
+const ENGINE: &str = "wasmtime48";
+/// `CREATE_NO_WINDOW`: the compiler never flashes a console.
+const NO_WINDOW: u32 = 0x0800_0000;
+
+/// Turns a module into machine code.
+pub trait Compile: Send + Sync {
+    /// Compiles `wasm` into `code`, which is whole or not there; the error is for the log.
+    fn compile(&self, wasm: &Path, code: &Path) -> Result<(), String>;
+}
+
+/// The compiler beside the host.
+pub struct Compiler(PathBuf);
+
+impl Compiler {
+    /// The compiler in the folder `programs`, under its shipped name or cargo's.
+    pub fn beside(programs: &Path) -> Self {
+        let shipped = programs.join(bsp_model::exe::ADDON_COMPILER);
+        let built = programs.join("backspin-addon-compile.exe");
+        Self(if shipped.exists() || !built.exists() { shipped } else { built })
+    }
+}
+
+impl Compile for Compiler {
+    #[expect(clippy::disallowed_methods, reason = "a thread of its own waits for the compiler")]
+    fn compile(&self, wasm: &Path, code: &Path) -> Result<(), String> {
+        let mut command = Command::new(&self.0);
+        command.arg(wasm).arg(code).creation_flags(NO_WINDOW);
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+        let done = command.output().map_err(|error| format!("{}: {error}", self.0.display()))?;
+        if done.status.success() {
+            return Ok(());
+        }
+        let said = String::from_utf8_lossy(&done.stderr).trim().to_owned();
+        // Its own bounds ended it.
+        let silent = || format!("its code is too much work to compile ({})", done.status);
+        Err(if said.is_empty() { silent() } else { said })
+    }
+}
+
+/// Loads modules, and has them compiled when it must (module doc).
+pub(crate) struct Codes {
+    pub(crate) engine: Engine,
+    cache: PathBuf,
+    compiler: Box<dyn Compile>,
+}
+
+impl Codes {
+    pub(crate) fn new(engine: Engine, cache: PathBuf, compiler: Box<dyn Compile>) -> Self {
+        Self { engine, cache, compiler }
+    }
+
+    /// The module of the package `id` in `folder`; the error is for the log.
+    pub(crate) fn load(&self, id: &str, folder: &Path, is_ours: bool) -> Result<Code, String> {
+        if is_ours {
+            match self.open(&folder.join(COMPILED_FILE)) {
+                Ok(code) => return Ok(code),
+                Err(error) => tracing::info!("{id} is compiled on this PC: {error}"),
+            }
+        }
+        let wasm = folder.join(CODE_FILE);
+        let module = fs::read(&wasm).map_err(|error| format!("{CODE_FILE}: {error}"))?;
+        let digest = digest::digest(&digest::SHA256, &module);
+        let name = hex(digest.as_ref().get(..12).unwrap_or_default());
+        let file = self.cache.join(format!("{id}.{name}.{ENGINE}.cwasm"));
+        if let Ok(code) = self.open(&file) {
+            return Ok(code);
+        }
+        fs::create_dir_all(&self.cache).map_err(|error| error.to_string())?;
+        self.compiler.compile(&wasm, &file)?;
+        self.forget_but(id, Some(&file));
+        self.open(&file)
+    }
+
+    fn open(&self, file: &Path) -> Result<Code, String> {
+        if !file.exists() {
+            return Err("no compiled file".to_owned());
+        }
+        platform::load(&self.engine, file)
+    }
+
+    /// Removes the compiled files of an add-on that is gone.
+    pub(crate) fn forget(&self, id: &str) {
+        self.forget_but(id, None);
+    }
+
+    /// Removes the compiled files of `id` but `file`; one that still runs stays until the next
+    /// time.
+    fn forget_but(&self, id: &str, file: Option<&Path>) {
+        let Ok(files) = fs::read_dir(&self.cache) else { return };
+        let files = files.flatten().map(|item| item.path());
+        for old in files.filter(|old| Some(old.as_path()) != file) {
+            let name = old.file_name().map(|name| name.to_string_lossy().into_owned());
+            if name.is_some_and(|name| name.split('.').next() == Some(id)) {
+                let _in_use = fs::remove_file(&old);
+            }
+        }
+    }
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        // Writing into a String cannot fail.
+        let _written = write!(text, "{byte:02x}");
+        text
+    })
+}

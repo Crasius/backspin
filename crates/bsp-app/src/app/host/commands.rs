@@ -4,9 +4,9 @@
 //!   first entry is always chosen: typing and Enter is enough.
 //! - The add-ons' own actions come first, then the pages. An entry of an add-on names it at its
 //!   right end, before its key.
-//! - **An action's key** ([`Contribution::key`]) runs it from every page. The app's own keys are
-//!   read before, so an add-on takes none of them away; while something is typed, or a question
-//!   stands, only the search field and the question have the keys.
+//! - **An action's key** ([`Contribution::key`]) runs it from every page, and a page's key opens it.
+//!   The app's own keys are read before, so an add-on takes none of them away; while something is
+//!   typed, or a question stands, only the search field and the question have the keys.
 //!
 //! [`Contribution::key`]: backspin_contract::place::Contribution::key
 
@@ -20,6 +20,7 @@ use egui::{
     Align2, Context, EventFilter, Id, Key, KeyboardShortcut, Modal, Modifiers, Rect, ScrollArea,
     Sense, Ui, WidgetInfo, pos2, vec2,
 };
+use ui_theme::keys::consume_shortcut;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons, style};
 use ui_view::Added;
@@ -73,7 +74,7 @@ struct Entry {
 /// add-on's action by its key.
 pub fn show(app: &mut App, ctx: &Context) {
     let is_asked = app.host.asks.is_open();
-    if ctx.input_mut(|input| input.consume_shortcut(&OPEN)) && !is_asked {
+    if ctx.input_mut(|input| consume_shortcut(input, OPEN)) && !is_asked {
         app.host.commands.open = match app.host.commands.open.take() {
             Some(_) => None,
             None => Some(Search::default()),
@@ -96,12 +97,19 @@ pub fn show(app: &mut App, ctx: &Context) {
     if is_asked || types {
         return;
     }
-    let pressed = app.host.places.at(&Place::Command, None).into_iter().find(|added| {
+    let is_pressed = |added: &Rc<Added>| {
         let key = added.contribution.key.as_deref().and_then(key_text::read);
-        key.is_some_and(|key| ctx.input_mut(|input| input.consume_shortcut(&key)))
+        key.is_some_and(|key| ctx.input_mut(|input| consume_shortcut(input, key)))
+    };
+    let action = app.host.places.at(&Place::Command, None).into_iter().find(is_pressed);
+    let does = action.map(Does::Run).or_else(|| {
+        let mut pages = app.host.places.at(&Place::Page, None);
+        pages.retain(|added| added.contribution.key.is_some() && app.host.places.stands(added));
+        let page = pages.into_iter().find(is_pressed)?;
+        Some(Does::Open(Page::Own(app.host.slot(&page.addon, &page.contribution.id))))
     });
-    if let Some(added) = pressed {
-        run(app, ctx, Does::Run(added));
+    if let Some(does) = does {
+        run(app, ctx, does);
     }
 }
 
@@ -132,11 +140,12 @@ fn entries(app: &mut App) -> Vec<Entry> {
             does: Does::Run(added),
         });
     }
-    let mut page = |label: &str, icon, whose: &str, page| {
+    let mut page = |label: &str, icon, whose: &str, key: Option<&String>, page| {
         let (label, whose) = (label.to_owned(), whose.to_owned());
-        entries.push(Entry { label, icon, whose, key: String::new(), does: Does::Open(page) });
+        let key = key.cloned().unwrap_or_default();
+        entries.push(Entry { label, icon, whose, key, does: Does::Open(page) });
     };
-    page(t!("command.clips"), icons::FILM_STRIP, "", Page::Library);
+    page(t!("command.clips"), icons::FILM_STRIP, "", None, Page::Library);
     for (place, icon) in [(Place::Page, icons::STACK), (Place::Settings, icons::GEAR)] {
         for added in app.host.places.at(&place, None) {
             if !app.host.places.stands(&added) {
@@ -150,14 +159,15 @@ fn entries(app: &mut App) -> Vec<Entry> {
             } else {
                 (own, added.addon_name.as_str())
             };
-            page(label, super::own_icon(&added).unwrap_or(icon), whose, to);
+            let key = added.contribution.key.as_ref();
+            page(label, super::own_icon(&added).unwrap_or(icon), whose, key, to);
         }
     }
     let settings = t!("settings.name");
     for section in Section::ALL {
-        page(section.label(), icons::GEAR, settings, Page::Settings(section));
+        page(section.label(), icons::GEAR, settings, None, Page::Settings(section));
     }
-    page(super::list::TITLE.get(), icons::STACK, settings, Page::Addons);
+    page(super::list::TITLE.get(), icons::STACK, settings, None, Page::Addons);
     entries
 }
 

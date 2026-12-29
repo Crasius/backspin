@@ -11,41 +11,36 @@
 //!                                   └─► work (files, http, media), library
 //! ```
 //!
-//! - [`core`]: the state and who may do what when; [`runner`]: an add-on at work; [`mail`]: what
-//!   waits for it; [`window`]: what waits for a window that reads slowly.
+//! - [`core`]: the state and who may do what when; [`permission`]: the one place that says no.
+//! - [`runner`]: an add-on at work, from its code ([`runner::code`]) over what waits for it
+//!   ([`runner::mail`]) to what waits for a window that reads slowly ([`runner::window`]).
 //! - [`library`]: the clips in memory and every change of a sidecar; [`keep`]: settings, saved
-//!   values, pictures, secrets; [`files`], [`http`], [`offer`]: the world outside;
-//!   [`permission`]: the one place that says no; [`places`]: where the user said yes.
-//! - [`code`]: from `addon.wasm` to machine code, by our own compiler only.
-//! - [`seams`]: where the making of videos is put in, and [`studio`], which makes them.
+//!   values, pictures, secrets.
+//! - [`net`] and [`files`]: the world outside; [`sign_in`]: the user's sign-in at an add-on's
+//!   service.
+//! - [`work`]: what takes a while; [`seams`]: where the making of videos is put in, and
+//!   [`work::studio`], which makes them.
 //! - `core::storage`: where an add-on's clips go besides this PC; the engine behind it is
-//!   `bsp_storage::storage`. [`sign_in`]: the user's sign-in at an add-on's service.
+//!   `bsp_storage::storage`.
 //!
 //! **What an add-on can break.** Its own instance, nothing else: it has no pointer into this
 //! process and no call but the contract's; it gets so much memory and processor time
 //! (`bsp_wasm::Limits`); and its end takes everything it started along. What the host itself does
 //! for it stands in this crate alone.
 
-mod code;
 mod core;
 mod files;
-mod http;
 mod keep;
 mod library;
-mod mail;
-mod offer;
+mod net;
 mod permission;
-mod pictures;
-mod places;
+mod platform;
 mod runner;
 #[cfg(test)]
 mod scratch;
 mod seams;
 mod sign_in;
-mod studio;
 mod takeover;
-mod times;
-mod window;
 mod work;
 
 use std::io;
@@ -61,18 +56,18 @@ use bsp_store::{AppPaths, settings_file};
 use bsp_wasm::{Engine, Limits};
 
 pub use crate::core::Storages;
-pub use code::{Compile, Compiler};
+pub use library::pictures::Pictures;
 pub use library::{Clips, Held, Librarian, Library};
-pub use pictures::Pictures;
+pub use runner::code::{Compile, Compiler};
 pub use seams::{MediaWork, Seams};
-pub use studio::StudioWork;
 pub use work::Work;
+pub use work::studio::StudioWork;
 
-use crate::code::Codes;
 use crate::core::{Core, Event, Parts};
-use crate::http::Lines;
+use crate::net::http::Lines;
 use crate::runner::Shared;
-use crate::window::Windows;
+use crate::runner::code::Codes;
+use crate::runner::window::Windows;
 
 bsp_i18n::catalog!("en", "de", "es");
 

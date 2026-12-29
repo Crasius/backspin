@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Highlights",
-    "description": "Une los mejores momentos de una partida o una noche en un video."
+    "description": "Une los mejores momentos de una noche en un video."
   },
   "settings": {
     "after_match": {

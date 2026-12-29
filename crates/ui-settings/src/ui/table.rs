@@ -240,34 +240,6 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         per_game: false,
     },
     GroupDef {
-        page: Page::Recording,
-        line: 2,
-        right: false,
-        title: text!("group.overlay"),
-        head: Some(Words::Fixed(text!("group.overlay_head"))),
-        rows: &[
-            row(RowId::OverlayOwn, text!("row.overlay_own"), None),
-            found(
-                row(RowId::OverlayOn, text!("row.overlay_on"), Some(text!("row.overlay_on_hint"))),
-                text!("row.overlay_on_also"),
-            ),
-            found(
-                row(RowId::OverlayMouse, text!("row.overlay_mouse"), None),
-                text!("row.overlay_mouse_also"),
-            ),
-            found(
-                row(RowId::OverlayKeys, text!("page.keys"), None),
-                text!("row.overlay_keys_also"),
-            ),
-            found(
-                row(RowId::OverlayEdit, text!("row.overlay_edit"), None),
-                text!("row.overlay_edit_also"),
-            ),
-        ],
-        section: None,
-        per_game: false,
-    },
-    GroupDef {
         page: Page::Audio,
         line: 0,
         right: false,

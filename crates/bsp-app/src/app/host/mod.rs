@@ -346,7 +346,7 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
         }
         Asked::Values(Changed::Value(whose, value)) => save(&app.host, whose, value),
         Asked::Values(Changed::Secret(addon, name, value)) => {
-            app.host.places.send(ToHost::SetSecret { addon, name, value });
+            app.host.places.keep_secrets(&addon, vec![(name, value)]);
         }
         Asked::Values(Changed::Folder(whose)) => asks::pick_for(app, ctx, whose),
     }

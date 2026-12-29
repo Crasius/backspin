@@ -23,10 +23,11 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use backspin_contract::encode;
-use backspin_contract::link::{About, ToHost};
+use backspin_contract::link::{About, AddonState, ToHost};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, Op, Target};
 use backspin_contract::package::{Setting, SettingKind, SettingValue};
 use backspin_contract::place::{Contribution, Place};
+use backspin_contract::view::Tone;
 use bsp_i18n::t;
 use bsp_model::units::ByteSize;
 use egui::{Context, Id, Key, Modifiers, Rect, Ui, Vec2};
@@ -122,9 +123,11 @@ pub fn follow(app: &mut App, ctx: &Context) {
     }
     let now = ctx.input(|input| input.time);
     for (addon, words) in app.host.places.take_failed() {
-        let name = name_of(app, &addon);
-        let said =
-            if words.is_empty() { t!("ask.failed", name) } else { format!("{name}: {words}") };
+        let said = if words.is_empty() {
+            t!("ask.failed", name = name_of(app, &addon))
+        } else {
+            said_by(app, &addon, words)
+        };
         let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), said.clone()));
         app.toasts.error(now, said, ways);
     }
@@ -154,13 +157,15 @@ fn take(app: &mut App, ctx: &Context, asked: Asked) {
         | Wanted::Op(Op::Confirm { .. } | Op::AskSecret { .. } | Op::Clips(ClipOp::Delete(_))) => {
             app.host.asks.questions.push_back(asked);
         }
-        Wanted::Op(Op::Tell { text, is_error, opens }) => {
-            let said = format!("{}: {text}", name_of(app, &asked.addon));
-            if is_error {
-                let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), said.clone()));
-                app.toasts.error(now, said, ways);
-            } else {
-                app.toasts.success(now, said, opens.and_then(opens_link));
+        Wanted::Op(Op::Tell { text, tone, opens }) => {
+            let said = said_by(app, &asked.addon, text);
+            match tone {
+                Tone::Bad => {
+                    let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), said.clone()));
+                    app.toasts.error(now, said, ways);
+                }
+                Tone::Good => app.toasts.success(now, said, opens.and_then(opens_link)),
+                _ => app.toasts.info(now, said),
             }
             done(app, ask);
         }
@@ -202,6 +207,15 @@ fn at_hand(ctx: &Context) -> Picked {
     let pointer = ctx.input(|input| input.pointer.latest_pos());
     let at = pointer.unwrap_or_else(|| ctx.content_rect().center());
     Picked { rect: Rect::from_center_size(at, Vec2::ZERO), from: None }
+}
+
+/// What an add-on says, after its name. One that came with Backspin speaks for Backspin.
+fn said_by(app: &App, addon: &str, text: String) -> String {
+    let is_ours = |own: &AddonState| own.package.id == addon && own.is_ours;
+    if app.host.places.addons().iter().any(is_ours) {
+        return text;
+    }
+    format!("{}: {text}", name_of(app, addon))
 }
 
 /// The quiet line's way to an address.
@@ -480,8 +494,7 @@ fn secret(app: &mut App, ctx: &Context, (question, key, is_new): (&Asked, &str, 
     let (is_yes, is_no) = modal.inner;
     if is_yes {
         let value = std::mem::take(&mut app.host.asks.secret).trim().to_owned();
-        let (addon, name) = (question.addon.clone(), key.to_owned());
-        app.host.places.send(ToHost::SetSecret { addon, name, value });
+        app.host.places.keep_secrets(&question.addon, vec![(key.to_owned(), value)]);
         Answer::Yes
     } else if is_no || modal.should_close() {
         Answer::No

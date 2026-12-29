@@ -181,10 +181,12 @@ impl Link for FakeHost {
                 self.0.addons.borrow_mut().retain(|own| own.package.id != *addon);
                 self.list();
             }
-            ToHost::SetSecret { addon, name, value } => self.change(addon, |addon| {
-                addon.secrets.retain(|own| own != name);
-                if !value.is_empty() {
-                    addon.secrets.push(name.clone());
+            ToHost::SetSecrets { addon, values } => self.change(addon, |addon| {
+                for (name, value) in values {
+                    addon.secrets.retain(|own| own != name);
+                    if !value.is_empty() {
+                        addon.secrets.push(name.clone());
+                    }
                 }
             }),
             ToHost::SaveSettings { addon, game, clip: None, values } => {

@@ -4,7 +4,7 @@
 use std::sync::atomic::AtomicUsize;
 
 use backspin_contract::op::{Fault, FaultKind, RecorderOp};
-use bsp_integration::Said;
+use bsp_integration::{LogQuery, Reach, Reached, Said};
 use bsp_ipc::{ClientId, HostServer};
 use bsp_model::game::GameId;
 use bsp_model::time::QpcClock;
@@ -152,6 +152,43 @@ fn an_add_on_that_works_in_the_background_has_a_host_before_any_game_runs() {
     let (_host, heard) = served.recv().unwrap();
     assert!(matches!(next(&heard).1, ToHost::Hello { who: Who::Recorder, .. }));
     assert_eq!(next(&heard).1, ToHost::Running(Vec::new()));
+}
+
+/// Regression-prone (`AGENTS.md`, Secrets): a match report's session goes over the line, and no
+/// text made of its messages, or of an answer that does not read, holds it.
+#[test]
+fn no_text_of_the_line_holds_a_credential() {
+    const MARKER: &str = "s3cr3t-Marker-7781";
+    let holds = |text: &str| {
+        let numbers = format!("{:?}", MARKER.as_bytes());
+        text.contains(MARKER) || text.contains(numbers.trim_matches(['[', ']']))
+    };
+    let (serves, up) = mpsc::channel();
+    let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
+    stage.link.needs(Needs::Games);
+    let code = stage.link.code(kovaaks());
+    let of = LogQuery::new(&MARKER);
+    let got = vec![Reached::Loopback(Ok(MARKER.to_owned()))];
+    let asked = thread::spawn(move || code.ask(GameAsk::Report { of, got }));
+    let (host, heard) = up.recv().unwrap();
+    let (client, question) = loop {
+        if let (client, question @ ToHost::Heard { .. }) = next(&heard) {
+            break (client, question);
+        }
+    };
+    assert!(!holds(&format!("{question:?}")), "the question's text");
+    let ToHost::Heard { ask, data, .. } = question else { unreachable!() };
+    assert!(data.0.windows(MARKER.len()).any(|part| part == MARKER.as_bytes()), "it is in there");
+
+    let header = ("Authorization".to_owned(), MARKER.to_owned());
+    let reach = Reach::Loopback { port: 1, path: MARKER.to_owned(), header };
+    let whole = Answered { ask, result: Ok(Blob(encode(&GameAnswer::Reach(reach)))) };
+    assert!(!holds(&format!("{whole:?}")), "the answer's text");
+    // A reader names a variant it does not know, so such an answer is the worst one.
+    let answer = Some(Answered { ask, result: Ok(Blob(encode(&MARKER))) });
+    host.send(client, &FromHost::Step { addon: String::new(), ops: Vec::new(), answer }).unwrap();
+    let GameAnswer::Gone(why) = asked.join().unwrap() else { panic!("it read") };
+    assert!(!holds(&why), "the reason");
 }
 
 /// While no add-on with code is on, nothing starts a host.

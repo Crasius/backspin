@@ -166,6 +166,33 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
 /// The folder was set up with the program that did this before the host: its clips go on without a
 /// word from the user.
 #[test]
+fn the_question_says_whether_the_add_on_heard_or_saw_the_user() {
+    for knows in [false, true] {
+        let place = Place::new("knows");
+        let nas = place.paths.local_dir().join("nas");
+        fs::create_dir_all(&nas).unwrap();
+        share(&place, &nas);
+        if knows {
+            let data = place.paths.addon_data_dir("network-share");
+            fs::create_dir_all(&data).unwrap();
+            fs::write(data.join("knows-user"), "").unwrap();
+        }
+        let name = if knows { "knows" } else { "knows-not" };
+        let (seams, _pipe) = storages(name, KeyStore::in_memory());
+        let _host = place.host(Limits::default(), seams);
+        let app = place.app(Who::App);
+
+        app.switch("network-share", true);
+
+        let told = app.until(|notice| match notice {
+            FromHost::AskToSend { knows_user, .. } => Some(knows_user),
+            _ => None,
+        });
+        assert_eq!(told, knows);
+    }
+}
+
+#[test]
 fn a_place_from_before_the_host_goes_on_without_a_question() {
     let place = Place::new("before");
     let nas = place.paths.local_dir().join("nas");

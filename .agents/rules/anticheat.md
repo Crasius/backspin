@@ -7,6 +7,7 @@ paths:
   - "crates/bsp-integration/**"
   - "crates/bsp-games/**"
   - "crates/game-*/**"
+  - "addons/kit-game/**"
   - "crates/bsp-engine/**"
   - "crates/bsp-recorder/**"
   - "crates/bsp-gpu/**"
@@ -33,7 +34,7 @@ Game capture tools that hook the graphics API inject a DLL or a Vulkan layer int
 - Why: low-level input hooks and synthetic input are classic macro and aimbot vectors and are what anti-cheats flag first. A write to a keyboard goes through the channel its configurator uses for actuation points, remaps and macros, and asking a board for its depth can cost the game a key press.
 - Enforced by: RL016; the HID handle is opened with `GENERIC_READ` only. RL016 denies `HidD_SetOutputReport` and `HidD_SetFeature` everywhere, and every write access or write call in a file that names a `HidD_*`/`HidP_*` call (`tools/repo-lint/README.md`).
 
-**AC-04 Official integrations only.** Game events come from documented, publisher-supported channels: CS2 and Dota 2 Game State Integration (a `gamestate_integration_*.cfg` file in the game's `cfg` folder, Valve's documented mechanism), the League of Legends Live Client Data API on `127.0.0.1:2999`, a publisher's own services a game integration calls (first Riot's for VALORANT), and others listed with their source and hosts in `docs/games.md`. An exception, for the recorder's VALORANT integration only, although Riot documents none of these channels: VALORANT's own text log `ShooterGame.log` (read shared, never written), the Riot Client's local API on `127.0.0.1` (port and password from its lockfile) and Riot's `pd` match details, called with the player's own session. The risk is recorded in `docs/games.md`, VALORANT. Never parse game memory, capture or decrypt network traffic (no Npcap, no WinDivert), read encrypted or anti-cheat-protected files, or modify game files beyond the documented integration file.
+**AC-04 Official integrations only.** Game events come from documented, publisher-supported channels: CS2 and Dota 2 Game State Integration (a `gamestate_integration_*.cfg` file in the game's `cfg` folder, Valve's documented mechanism), the League of Legends Live Client Data API on `127.0.0.1:2999`, a publisher's own services a game integration calls (first Riot's for VALORANT), and others listed with their source and hosts in `docs/games.md`. An exception, for the VALORANT integration only, although Riot documents none of these channels: VALORANT's own text log `ShooterGame.log` (read shared, never written), the Riot Client's local API on `127.0.0.1` (port and password from its lockfile) and Riot's `pd` match details, called with the player's own session. The risk is recorded in `docs/games.md`, VALORANT. Never parse game memory, capture or decrypt network traffic (no Npcap, no WinDivert), read encrypted or anti-cheat-protected files, or modify game files beyond the documented integration file.
 - Why: the publisher sanctions its own API; everything else is reverse engineering of a protected product.
 - Enforced by: review of each integration's sources and hosts against `docs/games.md` (AC-08).
 

@@ -7,8 +7,8 @@ use backspin_contract::view::{Kind, Node, TextStyle, Tone};
 use bsp_model::settings::Theme;
 use egui::vec2;
 
-use crate::bench::{Bench, node, text};
-use crate::gallery;
+use crate::tests::bench::{Bench, node, text};
+use crate::tests::gallery;
 use crate::tests::match_row;
 
 const FRAMES: usize = 400;

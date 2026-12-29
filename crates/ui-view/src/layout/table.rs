@@ -7,7 +7,7 @@
 use backspin_contract::view::{Kind, Node};
 use egui::{Id, Ui};
 
-use crate::layout::{address, child_id, grows, least, wide};
+use super::{address, child_id, grows, least, wide};
 use crate::painter::Drawer;
 
 /// A column's width and its least one.

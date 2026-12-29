@@ -1,6 +1,10 @@
 //! What a view does, played through the app's side of the pipe; with `BSP_SHOTS` set, the pictures
 //! people look at.
 
+mod bench;
+mod gallery;
+mod measure;
+
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
 use backspin_contract::place::Place;
@@ -16,8 +20,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use ui_theme::test_support::shots;
 
 use crate::Carried;
-use crate::bench::{Bench, node, on, text};
-use crate::gallery;
+use crate::tests::bench::{Bench, node, on, text};
 
 fn button(label: &str, weight: Weight) -> Node {
     node(Kind::Button { label: label.into(), icon: None, weight, is_busy: false }, Vec::new())

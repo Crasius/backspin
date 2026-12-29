@@ -25,13 +25,13 @@ use ui_theme::theme::tokens::TypeRole;
 use ui_theme::theme::{self, Palette};
 use ui_widgets::layout::page;
 
-use crate::drag::{self, Target};
-use crate::items::{self, Line};
+use crate::controls::drag::{self, Target};
 use crate::layout;
 use crate::limits::{self, Refused};
+use crate::nodes::items::{self, Line};
+use crate::nodes::words;
 use crate::parts::{Parts, Pictures};
 use crate::places::{Added, Places};
-use crate::words;
 
 /// What a view needs of the app to be drawn.
 ///

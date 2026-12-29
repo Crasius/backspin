@@ -23,9 +23,9 @@ use egui::{
 };
 use ui_theme::theme::tokens::{self, TypeRole};
 
+use crate::controls::state;
 use crate::drawing::{self, Ink};
 use crate::painter::Drawer;
-use crate::state;
 
 /// How near a stop an edge lands on it, in points: as the player's layers do.
 const NEAR: f32 = 8.0;

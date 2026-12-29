@@ -18,7 +18,7 @@ use std::rc::Rc;
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::Node;
-use bsp_view::{Beside, Id, View, gives_way};
+use bsp_view::{Id, View, gives_way};
 use egui::accesskit::Role;
 use egui::{Rect, Sense, Ui, vec2};
 use ui_theme::text;
@@ -26,7 +26,7 @@ use ui_theme::theme::tokens::TypeRole;
 use ui_theme::theme::{self, Palette};
 use ui_widgets::layout::page;
 
-use crate::controls::drag::{self, Over};
+use crate::controls::drag;
 use crate::controls::menus;
 use crate::limits::{self, Refused};
 use crate::nodes::items::{self, Line};
@@ -74,10 +74,6 @@ pub(crate) struct Hand<'d, 'a> {
     pub naming: Option<&'d str>,
     /// The lines of the trees in this view, for the keyboard.
     pub lines: Vec<Line<'d>>,
-    /// The innermost node under what is dragged that takes it.
-    pub target: Option<Over<'d>>,
-    /// How the neighbours of the node being drawn stand ([`View::stands_beside`]).
-    pub beside: Beside,
     /// The room of the place the view stands in, as far as it is seen.
     pub place: bsp_view::Size,
     /// The ids egui has for the app's own controls ([`Self::knows`]).
@@ -155,7 +151,7 @@ impl Painter<'_> {
         d.finish(ui);
         items::keys(&mut d, ui);
         drag::land(&mut d, ui);
-        lifted::follows(ui);
+        lifted::follows(&mut d, ui);
     }
 
     /// The keys of a view that work on the whole page while nobody types: those of its root's menu,
@@ -287,8 +283,6 @@ impl<'d, 'a> Hand<'d, 'a> {
             level: 0,
             naming: None,
             lines: Vec::new(),
-            target: None,
-            beside: Beside::default(),
             place: bsp_view::Size::default(),
             controls: HashMap::new(),
         };

@@ -1133,6 +1133,7 @@ Look
   key_does?: String
   drags?: Option<String>
   drags_too?: Vec<String>
+  drags_as?: Option<Box<Node>>
   takes?: Option<Takes>
   shows?: Option<Shows>
   menu?: Vec<MenuEntry>

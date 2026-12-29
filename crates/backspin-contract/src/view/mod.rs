@@ -212,6 +212,10 @@ pub struct Look {
     /// is not among them goes alone ([`Look::carries`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drags_too: Vec<String>,
+    /// What is under the pointer while it is dragged; itself as it stands where this says nothing.
+    /// No hand reaches it there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drags_as: Option<Box<Node>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub takes: Option<Takes>,
     /// The clips a click puts on the wall.
@@ -281,6 +285,9 @@ impl Look {
         hands.chain(lives).for_each(&mut *change);
         if let Some(own) = &mut self.above {
             own.node.each_action(change);
+        }
+        if let Some(own) = &mut self.drags_as {
+            own.each_action(change);
         }
     }
 
@@ -373,11 +380,13 @@ impl Node {
         1 + self.children.iter().map(Self::count).sum::<usize>()
     }
 
-    /// It and all in it: what it holds, its tools, and what opens over them.
+    /// It and all in it: what it holds, its tools, what opens over them and what is in the hand in
+    /// place of them.
     pub fn each<'a>(&'a self, look: &mut impl FnMut(&'a Self)) {
         look(self);
         let above = self.look.above.as_deref().map(|own| &own.node);
-        for own in self.children.iter().chain(&self.tools).chain(above) {
+        let in_hand = self.look.drags_as.as_deref();
+        for own in self.children.iter().chain(&self.tools).chain(above).chain(in_hand) {
             own.each(look);
         }
     }

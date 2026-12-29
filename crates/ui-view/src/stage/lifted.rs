@@ -2,7 +2,8 @@
 //!
 //! A node that is dragged is drawn once more, where the pointer is: its finished shapes are kept
 //! from the first frame it is carried in, so it stays in the hand while its place scrolls away, and
-//! its add-on is asked nothing. Where it stood it fades, unless it says itself how it looks there
+//! its add-on is asked nothing. One that says what is in the hand in place of it has that drawn
+//! there (`.drags_as(..)`). Where it stands it fades, unless it says itself how it looks there
 //! (`.when(Dragged, ..)`).
 //!
 //! **Bound**: the shapes of the nodes that go together, for as long as they are carried.
@@ -15,14 +16,18 @@ use egui::emath::TSTransform;
 use egui::epaint::shape_transform::adjust_colors;
 use egui::epaint::{ClippedShape, Shape};
 use egui::layers::{PaintList, ShapeIdx};
-use egui::{Align2, Context, DragAndDrop, Id, LayerId, Order, Rect, Ui, Vec2, vec2};
-use ui_theme::theme;
+use egui::{Align2, Context, DragAndDrop, Id, LayerId, Order, Rect, Ui, UiBuilder, Vec2, vec2};
 use ui_theme::theme::tokens::{self, TypeRole};
+
+use crate::painter::Drawer;
+use crate::stage::area;
 
 /// How much of it is left where it stood.
 const LEFT: f32 = 0.35;
 /// How much of what is under it shows through it in the hand.
 const HELD: f32 = 0.92;
+/// The widest that is drawn there in place of it.
+const WIDEST: f32 = 360.0;
 /// How far a shade reaches out of it.
 const SHADE: f32 = 24.0;
 
@@ -99,7 +104,7 @@ fn fade(own: &mut Shape) {
 
 /// Draws what is in the hand where the pointer is, once in a frame, and forgets it when the hand
 /// let go.
-pub(crate) fn follows(ui: &Ui) {
+pub(crate) fn follows(d: &mut Drawer<'_, '_>, ui: &Ui) {
     let ctx = ui.ctx();
     let Some(mut own) = ctx.data(|data| data.get_temp::<Lifted>(lifted_id())) else { return };
     let carried = DragAndDrop::payload::<Carried>(ctx);
@@ -111,21 +116,35 @@ pub(crate) fn follows(ui: &Ui) {
     let Some(hand) = ctx.pointer_latest_pos().filter(|_| own.drawn != frame) else { return };
     let grab = ctx.data(|data| data.get_temp::<Vec2>(grab_id())).unwrap_or_default();
     // Under the words about the drop, over everything else.
-    let mut painter = ctx.layer_painter(LayerId::new(Order::Foreground, lifted_id()));
-    painter.set_opacity(HELD);
-    let corner = hand - grab;
-    let there = TSTransform::from_translation(corner.to_vec2());
-    for shape in own.shapes.iter() {
-        let mut shape = shape.clone();
-        shape.transform(there);
-        painter.with_clip_rect(shape.clip_rect).add(shape.shape);
-    }
+    let layer = LayerId::new(Order::Foreground, lifted_id());
+    let place = if let Some((node, id)) = d.in_hand() {
+        let width = d.wide(ui, node, id).min(WIDEST);
+        let size = vec2(width, d.high(ui, node, id, width));
+        // The hand has it where it had the whole of it.
+        let place = Rect::from_min_size(hand - grab * size / own.size.max(Vec2::splat(1.0)), size);
+        let builder = UiBuilder::new().layer_id(layer).max_rect(place);
+        let mut ui = Ui::new(ctx.clone(), lifted_id(), builder);
+        ui.multiply_opacity(HELD);
+        d.draw(&mut ui, node, id, area(place));
+        place
+    } else {
+        let mut painter = ctx.layer_painter(layer);
+        painter.set_opacity(HELD);
+        let corner = hand - grab;
+        let there = TSTransform::from_translation(corner.to_vec2());
+        for shape in own.shapes.iter() {
+            let mut shape = shape.clone();
+            shape.transform(there);
+            painter.with_clip_rect(shape.clip_rect).add(shape.shape);
+        }
+        Rect::from_min_size(corner, own.size)
+    };
     if !others.is_empty() {
-        let palette = theme::palette(ctx);
-        let at = corner + vec2(own.size.x, 0.0);
-        painter.circle_filled(at, tokens::SPACE_M, palette.accent);
-        let font = TypeRole::Small.font();
-        painter.text(at, Align2::CENTER_CENTER, others.len() + 1, font, palette.on_accent);
+        let (painter, palette) = (ctx.layer_painter(layer), d.stage.palette);
+        painter.circle_filled(place.right_top(), tokens::SPACE_M, palette.accent);
+        let (font, count) = (TypeRole::Small.font(), others.len() + 1);
+        let middle = Align2::CENTER_CENTER;
+        painter.text(place.right_top(), middle, count, font, palette.on_accent);
     }
     own.drawn = frame;
     ctx.data_mut(|data| data.insert_temp(lifted_id(), own));

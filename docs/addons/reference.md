@@ -436,6 +436,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.on(trigger: G, reaction: impl Action<T, G::Brings, M>)` | What a hand does, and what happens then: a method, something in the app, or both. |
 | `.drags(item: impl ToString)` | Lets it be dragged. |
 | `.drags_with(picked: impl IntoIterator<Item = impl ToString>)` | All that is picked goes together when one of them is dragged: `.drags(own.id)` with `.drags_with(&self.picked.get())`. |
+| `.drags_as(what: impl IntoView)` | What is under the pointer while it is dragged, for one that is too large to look past: `.drags_as(chip(&own.name))`. |
 | `.takes_items(says: impl Into<String>, action: impl Action<T, Carried, M>)` | Takes what other views of this add-on carry (`Alive::drags`). |
 | `.takes_beside(says: impl Into<String>)` | Items can go before and after it too, for what the user puts in order: `Move here`. |
 | `.takes_order(says: impl Into<String>, action: impl Action<T, Carried, M>)` | Items go before and after it alone, not on it: `.takes_order("Move here", Self::put)`. |

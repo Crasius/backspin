@@ -559,11 +559,33 @@ fn a_card_is_dropped_among_others_and_into_the_next_column() {
     let top = card_at(&harness, "Clutch").center_top() + vec2(0.0, 2.0);
     carries(&mut harness, "Flick", top);
     shots::save(&mut harness, "drag-card-dark").expect("the shot is written");
+    let hint = egui::AreaState::load(&harness.ctx, egui::Id::unique("ui-view drop hint"));
+    let high = hint.and_then(|own| own.size).expect("it says what a drop does").y;
+    let words = ui_theme::theme::tokens::TypeRole::Body.font().size;
+    assert!(high >= words + 12.0, "room above and below the words: {high} for {words}");
     assert_eq!(lets_go(&mut harness, top), [(1, dropped("flick", &[], Spot::Before))]);
 
     let foot = card_at(&harness, "Wallbang").center_bottom() - vec2(0.0, 2.0);
     carries(&mut harness, "Ace", foot);
     assert_eq!(lets_go(&mut harness, foot), [(4, dropped("ace", &[], Spot::After))]);
+}
+
+#[test]
+fn a_card_that_says_so_is_something_else_in_the_hand() {
+    let mut board = cards(&["clutch", "ace"]);
+    for own in board.children.iter_mut().flat_map(|own| &mut own.children) {
+        let short = Kind::Chip { text: format!("{} in the hand", own.key), icon: None };
+        own.look.drags_as = Some(Box::new(short.into()));
+    }
+    let mut harness = bench(board);
+    assert!(harness.query_by_label_contains("in the hand").is_none(), "nothing is carried");
+    let foot = card_at(&harness, "Wallbang").center_bottom() - vec2(0.0, 2.0);
+    carries(&mut harness, "Clutch", foot);
+    shots::save(&mut harness, "drag-chip-dark").expect("the shot is written");
+    let short = harness.get_by_label("Clutch in the hand").rect();
+    assert!(short.expand(1.0).contains(foot), "{short:?} is where the hand is: {foot:?}");
+    assert_eq!(lets_go(&mut harness, foot), [(4, dropped("clutch", &["ace"], Spot::After))]);
+    assert!(harness.query_by_label_contains("in the hand").is_none(), "it let go");
 }
 
 #[test]

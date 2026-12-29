@@ -62,6 +62,7 @@ impl Counted {
 #[serde(default)]
 pub struct Refuses {
     pub items: Vec<String>,
+    /// Without a word they are none of its business, and what is around it may take them.
     pub because: String,
     /// Only before and after it, or only on it; anywhere without it.
     #[serde(skip_serializing_if = "Option::is_none")]

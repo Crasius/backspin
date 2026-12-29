@@ -183,7 +183,9 @@ A drag tells you its start, its end, and of what is between them as much as you 
 
 ## Drag and drop
 
-What carries a name can be dragged, and what takes it says so. The app does the rest: the picture under the pointer, the words beside it, the line between two cards, scrolling at the edge of a list, and the keyboard.
+What carries a name can be dragged, and what takes it says so. The app does the rest: the picture under the pointer, the words beside it, the neighbours that make room, scrolling at the edge of a list, and the keyboard.
+
+![Two cards on their way into the next column](pictures/drag.webp)
 
 ```rust
 fn week(&self) -> View {
@@ -202,6 +204,7 @@ fn movable(&self, own: &Match) -> View {
     card(label(&own.champion))
         .drags(own.id)
         .drags_with(self.picked.get())
+        .drags_as(chip(&own.champion))
         .takes_order("Move here", Self::moved_beside.with(own.id))
 }
 ```
@@ -212,15 +215,18 @@ Your handler gets a `Carried`: `.item`, or `.all()` with what was picked and wen
 |---|---|
 | `.drags(own.id)` | take it in the hand |
 | `.drags_with(picked)` | take all that is picked, when it is one of them |
+| `.drags_as(chip(&own.champion))` | see past what they carry: this is under the pointer in place of the whole card |
 | `.takes_items("Move to Sunday", ..)` | drop on it |
 | `.takes_order("Move here", ..)` | drop before and after it |
 | both, with `.takes_beside("Move here")` for the order | do either: at the edges beside it, in the middle on it |
-| `.refuses([own.id], None, "It cannot go into itself")` | read why not |
+| `.refuses([own.id], None, "It cannot go into itself")` | read why not; with `""` it is left to what is around it |
 | `.takes_clips(\|count\| format!("Add {count}"), ..)` | drop clips from the wall |
 
 - Before and after are above and below in a column, left and right in a row, a `wrap` and a `grid`. You do not say which.
+- While a card is over the edge of another, the view is laid out as it will be after the drop: the neighbours glide aside, and the card stands there already, pale. When the user lets go it stays there until your handler has changed the state. If the handler changes nothing, all of it glides back.
+- What comes from another view of yours has no card in this one, so a line marks its place.
 - Alt and the arrows do the same as a drop: past the neighbour, or into the next column.
-- `Dragged`, `CanDrop`, `DropOver` and `DropRefused` are states like any other. Without a word from you what is dragged fades where it was.
+- `Dragged`, `CanDrop`, `DropOver` and `DropRefused` are states like any other. Without a word from you what is dragged fades where it stands.
 - An `area` of a `drawing` is dragged and takes things with the same words. It stays where it is while it is carried.
 - For parts that go anywhere on a surface there is `board`; for a hand of your own, `.on(Drag, ..)`.
 

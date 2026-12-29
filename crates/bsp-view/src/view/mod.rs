@@ -32,6 +32,7 @@ use backspin_contract::view::{Align, Axis, Kind, Letters, Node, On, Room, Value}
 
 use crate::alive::Alive;
 use crate::geometry::{Inset, Rect};
+use crate::hands::ahead::{Drag, makes_room};
 use crate::hands::drops::{Among, Beside, Ordered};
 use crate::hands::under::Under;
 use crate::id::{Id, Mix};
@@ -69,6 +70,8 @@ pub struct View<'d, S> {
     pub(crate) under: Under,
     /// What can be dragged or takes something.
     pub(crate) order: Vec<Ordered<'d>>,
+    /// Something is carried, or was a moment ago.
+    pub(crate) drag: Option<Box<Drag<'d>>>,
     /// What is done to all around the node being drawn, from the outermost, as the pointer finds it.
     pub(crate) groups: Vec<Group>,
     pub(crate) given: Given,
@@ -210,7 +213,7 @@ fn parts_beside(node: &Node, own: &Own) -> Beside {
         _ => said.and_then(|own| own.runs) == Some(Axis::Across) && !column::is_settings_card(node),
     };
     let [across, down] = own.gap;
-    Beside { is_across, gap: if is_across { across } else { down } }
+    Beside { is_across, gap: if is_across { across } else { down }, is_open: makes_room(node) }
 }
 
 /// Whether a click on a node does something.
@@ -246,6 +249,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             alive: Alive::default(),
             under: Under::default(),
             order: Vec::new(),
+            drag: None,
             groups: Vec::new(),
             given: Given::default(),
             due: None,
@@ -367,9 +371,12 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     }
 
     /// The children of `node` that take room, each with its id. One that is on its way out is still
-    /// among them.
+    /// among them, and what is carried stands where it goes.
     pub(crate) fn children(&mut self, node: &'d Node, id: Id) -> Vec<(&'d Node, Id)> {
         let mut all: Vec<_> = children(node, id).collect();
+        if let Some(drag) = &self.drag {
+            drag.order(id, &mut all);
+        }
         if self.alive.is_on {
             all.retain(|(child, _)| self.own(child).presence > 0.0);
         }

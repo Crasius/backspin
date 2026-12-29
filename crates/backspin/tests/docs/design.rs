@@ -181,6 +181,7 @@ impl Matches {
         card(label(&own.champion))
             .drags(own.id)
             .drags_with(self.picked.get())
+            .drags_as(chip(&own.champion))
             .takes_order("Move here", Self::moved_beside.with(own.id))
     }
 

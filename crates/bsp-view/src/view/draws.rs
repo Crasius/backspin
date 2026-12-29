@@ -27,16 +27,25 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let own = self.own(node);
         let before = self.give(&own, Some(rect.width()));
         self.given.stands = before.holds;
-        self.given.holds = before.holds.of_parts(id, parts_beside(node, &own));
-        if let Some(at) = self.alive.find(node) {
-            self.lively(on, (node, id, at), rect, own.pad);
-        } else {
-            S::inside(self, on, node, id, rect, |view, on| {
-                let here = view.stand(on, (node, id), (rect, own.pad), None);
-                widget!(node, widget => widget.draw(view, on, here));
-            });
+        self.given.holds = before.holds.of_parts(id, parts_beside(node, &own), rect.min);
+        match self.glides(on, id, rect, before.holds) {
+            Some(shift) => {
+                let group = Group { shift, ..Group::of(rect.min) };
+                S::group(self, on, &group, |view, on| view.drawn(on, (node, id), rect, own.pad));
+            }
+            None => self.drawn(on, (node, id), rect, own.pad),
         }
         self.given = before;
+    }
+
+    fn drawn(&mut self, on: &mut S::Floor, (node, id): (&'d Node, Id), rect: Rect, pad: Inset) {
+        if let Some(at) = self.alive.find(node) {
+            return self.lively(on, (node, id, at), rect, pad);
+        }
+        S::inside(self, on, node, id, rect, |view, on| {
+            let here = view.stand(on, (node, id), (rect, pad), None);
+            widget!(node, widget => widget.draw(view, on, here));
+        });
     }
 
     /// Draws a node that has an entry of its own: what it does with the hand on it comes first, for
@@ -150,9 +159,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         self.ordered(node, own_id);
         let owner = reach.map(|reach| {
             let touch = self.stage.touch(on, &reach);
-            if let Some(at) = at {
-                self.carried_to(at, &node.look, touch);
-            }
+            self.offered(on, node, id, reach.rect);
             match at {
                 // Who a pointer is for is found when all of the view is drawn.
                 Some(at) if self.alive.has_hands => {

@@ -1,9 +1,9 @@
-//! What the hand carries over the app and lets go of: who would get it, where on them, and what is
-//! said about it.
+//! What the hand carries over the app and lets go of: what a node makes of it, where on it, and what
+//! is said about it.
 //!
 //! A painter knows what is carried (its framework holds it, and the wall puts clips there too),
-//! where the pointer is, and when the hand lets go. The rest is here, so that every painter drops
-//! alike:
+//! where the pointer is, and when the hand lets go. The rest is here, in [`super::landing`] and in
+//! [`super::ahead`], so that every painter drops alike:
 //!
 //! - **What a node takes is known before anything is dragged** ([`Takes`]): the words under the
 //!   pointer and the mark on the node are there in the same frame, and the add-on only hears of the
@@ -18,11 +18,11 @@
 //! - **A room that scrolls goes on** while something is carried near its edge ([`scrolls_at`]).
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::view::{Drop, Keys, Look, Node, On, Spot, State, Takes, Value};
+use backspin_contract::view::{Drop, Keys, Look, Node, On, Refuses, Spot, Takes, Value};
 
 use crate::geometry::{Pos, Rect};
 use crate::id::Id;
-use crate::stage::{Dropping, Stage, Touch};
+use crate::stage::Stage;
 use crate::view::View;
 
 /// What is under the pointer while it drags.
@@ -37,13 +37,15 @@ pub enum Carried {
     },
 }
 
-/// How the neighbours of a node stand ([`View::stands_beside`]).
+/// How the neighbours of a node stand.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Beside {
     /// Left and right of it, not above and below.
     pub is_across: bool,
     /// What is between it and them, in points.
     pub gap: f32,
+    /// They make room for what goes between them ([`super::ahead`]).
+    pub is_open: bool,
 }
 
 /// A node that takes something, where the pointer is.
@@ -52,6 +54,8 @@ pub struct Target<'d> {
     pub takes: &'d Takes,
     pub rect: Rect,
     pub beside: Beside,
+    /// Where on it, once that is settled; else the pointer says it.
+    pub held: Option<Spot>,
 }
 
 /// What a node is for what the hand carries.
@@ -78,7 +82,12 @@ pub struct Landing {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mark {
     Around(Rect),
-    Line { from: Pos, to: Pos },
+    Line {
+        from: Pos,
+        to: Pos,
+    },
+    /// Nothing: the place itself is open, and what is carried stands there already.
+    Open,
 }
 
 impl Carried {
@@ -89,28 +98,37 @@ impl Carried {
         Some(Self::Item { addon: addon.to_owned(), item: item.to_owned(), others })
     }
 
-    /// Whether it is, or goes with, what a node of `addon` carries as `own`.
-    pub fn holds(&self, addon: &str, own: &str) -> bool {
+    /// Whether a view of `addon` has anything to do with it.
+    pub fn is_of(&self, addon: &str) -> bool {
+        match self {
+            Self::Clips(_) => true,
+            Self::Item { addon: from, .. } => from == addon,
+        }
+    }
+
+    /// Whether it is, or goes with, what a node of its add-on carries as `own`.
+    pub fn holds(&self, own: &str) -> bool {
         match self {
             Self::Clips(_) => false,
-            Self::Item { addon: from, item, others } => {
-                from == addon && (item == own || others.iter().any(|other| other == own))
+            Self::Item { item, others, .. } => {
+                item == own || others.iter().any(|other| other == own)
             }
         }
     }
 
-    /// What a node of `addon` that looks like this is for it.
-    pub fn is_for(&self, addon: &str, look: &Look) -> Use {
+    /// What a node that looks like this is for it, in a view it is for ([`Self::is_of`]).
+    pub fn is_for(&self, look: &Look) -> Use {
         let Some(takes) = &look.takes else { return Use::None };
         let is_taken = match self {
             Self::Clips(_) => !takes.clips.is_empty() || !takes.moves.is_empty(),
-            Self::Item { addon: from, item, .. } => {
-                from == addon
-                    && !item.is_empty()
-                    && !(takes.items.is_empty() && takes.beside.is_empty())
+            Self::Item { item, .. } => {
+                // Refused without a word, it is for what is around the node.
+                let leaves = |own: &Refuses| own.because.is_empty() && own.items.contains(item);
+                let is_of_no_use = takes.items.is_empty() && takes.beside.is_empty();
+                !(item.is_empty() || is_of_no_use || takes.refuses.iter().any(leaves))
             }
         };
-        let is_itself = || look.drags.as_deref().is_some_and(|own| self.holds(addon, own));
+        let is_itself = || look.drags.as_deref().is_some_and(|own| self.holds(own));
         match is_taken {
             false => Use::None,
             true if takes.refuses.is_empty() && is_itself() => Use::Itself,
@@ -174,7 +192,10 @@ impl Target<'_> {
     }
 
     /// On it, or before or after it at its edges, where it has an order.
-    fn spot(&self, at: Pos) -> Spot {
+    pub(super) fn spot(&self, at: Pos) -> Spot {
+        if let Some(own) = self.held {
+            return own;
+        }
         let Rect { min, max } = self.rect;
         let (from, to, at) =
             if self.beside.is_across { (min.x, max.x, at.x) } else { (min.y, max.y, at.y) };
@@ -230,15 +251,17 @@ pub fn scrolls_at(at: f32, (from, to): (f32, f32)) -> f32 {
 pub(crate) struct Among {
     /// What they all stand in.
     parent: Option<Id>,
-    beside: Beside,
+    /// Where that begins; it moves when it scrolls.
+    pub from: Pos,
+    pub beside: Beside,
     /// The innermost node around them that takes something, in [`View::order`].
     around: Option<usize>,
 }
 
 impl Among {
     /// Of the parts of the node `id`, which stands there itself.
-    pub fn of_parts(self, id: Id, beside: Beside) -> Self {
-        Self { parent: Some(id), beside, around: self.around }
+    pub fn of_parts(self, id: Id, beside: Beside, from: Pos) -> Self {
+        Self { parent: Some(id), from, beside, around: self.around }
     }
 }
 
@@ -261,28 +284,6 @@ const WAYS: [(&str, bool, bool); 4] = [
 
 #[expect(clippy::multiple_inherent_impl, reason = "what the hands do stands in files of its own")]
 impl<'d, S: Stage<'d>> View<'d, S> {
-    /// How the neighbours of the node being drawn stand: for a painter that is asked for a drop on it
-    /// ([`Target::beside`]).
-    pub const fn stands_beside(&self) -> Beside {
-        self.given.stands.beside
-    }
-
-    /// Notes what the hand carries to the entry `at` or has taken of it, for a look that waits for
-    /// it.
-    pub(crate) fn carried_to(&mut self, at: usize, look: &Look, touch: Touch) {
-        for (state, is_so) in [
-            (State::Dragged, touch.is_carried),
-            (State::CanDrop, touch.dropping != Dropping::None),
-            (State::DropOver, touch.dropping == Dropping::Over),
-            (State::DropRefused, touch.dropping == Dropping::Refused),
-        ] {
-            // A drag of its own hands is noted before it is drawn.
-            if state != State::Dragged || look.drags.is_some() {
-                self.alive.tell(at, state, is_so);
-            }
-        }
-    }
-
     /// Notes a node with something to drag or to take, before its parts are drawn.
     pub(crate) fn ordered(&mut self, node: &'d Node, id: Id) {
         if node.look.drags.is_none() && node.look.takes.is_none() {
@@ -351,7 +352,7 @@ fn beyond<'d>(
 
 #[cfg(test)]
 mod tests {
-    use backspin_contract::view::{Counted, Kind, Refuses};
+    use backspin_contract::view::{Counted, Kind};
 
     use super::*;
 
@@ -366,7 +367,8 @@ mod tests {
     const ROOM: Rect = Rect::new(Pos::new(0.0, 100.0), Pos::new(200.0, 140.0));
 
     fn at(carried: &Carried, takes: &Takes, is_across: bool, pos: [f32; 2]) -> Landing {
-        let on = Target { takes, rect: ROOM, beside: Beside { is_across, gap: 8.0 } };
+        let beside = Beside { is_across, gap: 8.0, is_open: false };
+        let on = Target { takes, rect: ROOM, beside, held: None };
         carried.lands(&on, Pos::new(pos[0], pos[1]), None)
     }
 
@@ -418,7 +420,7 @@ mod tests {
         let mut look = Look { drags: Some("two".into()), ..Look::default() };
         look.drags_too = ["one", "two", "three"].map(String::from).to_vec();
         let all = Carried::by("a", &look).expect("it is dragged");
-        assert!(all.holds("a", "two") && all.holds("a", "three") && !all.holds("b", "three"));
+        assert!(all.holds("two") && all.holds("three") && !all.holds("four"));
         let mut own = takes("Into it", "");
         let landing = at(&all, &own, false, [50.0, 120.0]);
         assert_eq!(landing.drop.item.as_deref(), Some("two"));
@@ -440,32 +442,34 @@ mod tests {
         let says = |own: &str| Counted { one: own.into(), many: format!("{own} {{count}}") };
         let clips = Carried::Clips(vec![ClipId(4), ClipId(5)]);
         let both = Takes { clips: says("Add"), moves: says("Move"), ..Takes::default() };
-        let on = Target { takes: &both, rect: ROOM, beside: Beside::default() };
+        let on = Target { takes: &both, rect: ROOM, beside: Beside::default(), held: None };
         assert_eq!(clips.lands(&on, ROOM.min, None).says, "Add 2");
         let moved = clips.lands(&on, ROOM.min, Some("aces".into()));
         assert_eq!((moved.says.as_str(), moved.drop.from.as_deref()), ("Move 2", Some("aces")));
         let look = |takes: &Takes| Look { takes: Some(takes.clone()), ..Look::default() };
-        assert_eq!(clips.is_for("b", &look(&both)), Use::Takes);
-        assert_eq!(item("one").is_for("a", &look(&both)), Use::None);
+        assert!(clips.is_of("b") && item("one").is_of("a") && !item("one").is_of("b"));
+        assert_eq!(clips.is_for(&look(&both)), Use::Takes);
+        assert_eq!(item("one").is_for(&look(&both)), Use::None);
         let items = look(&takes("Into it", ""));
-        assert_eq!(item("one").is_for("a", &items), Use::Takes);
-        assert_eq!(item("one").is_for("b", &items), Use::None);
-        assert_eq!(clips.is_for("a", &items), Use::None);
+        assert_eq!(item("one").is_for(&items), Use::Takes);
+        assert_eq!(clips.is_for(&items), Use::None);
     }
 
     #[test]
     fn what_is_in_the_hand_is_no_place_for_itself_unless_it_says_why() {
         let mut own = Look { drags: Some("one".into()), ..Look::default() };
         own.takes = Some(takes("", "Move here"));
-        assert_eq!(item("one").is_for("a", &own), Use::Itself);
-        assert_eq!(item("two").is_for("a", &own), Use::Takes);
+        assert_eq!(item("one").is_for(&own), Use::Itself);
+        assert_eq!(item("two").is_for(&own), Use::Takes);
         let both =
             Carried::Item { addon: "a".into(), item: "two".into(), others: vec!["one".into()] };
-        assert_eq!(both.is_for("a", &own), Use::Itself, "it goes with the other");
+        assert_eq!(both.is_for(&own), Use::Itself, "it goes with the other");
         let because = "It cannot go into itself".into();
         let refuses = Refuses { items: vec!["one".into()], because, beside: None };
         own.takes.as_mut().expect("it takes some").refuses.push(refuses);
-        assert_eq!(item("one").is_for("a", &own), Use::Takes, "it says so under the pointer");
+        assert_eq!(item("one").is_for(&own), Use::Takes, "it says so under the pointer");
+        own.takes.as_mut().expect("it takes some").refuses[0].because.clear();
+        assert_eq!(item("one").is_for(&own), Use::None, "not a word: it is for what is around it");
     }
 
     #[test]
@@ -490,11 +494,11 @@ mod tests {
         let [first, second] = ["first", "second"].map(|own| node(own, takes("Into it", ""), false));
         let cards = ["one", "two", "three", "four"].map(|own| node(own, takes("", "Here"), true));
         let id = |own: &str| Id::of(own);
-        let way = |is_across| Beside { is_across, gap: 0.0 };
-        let of_row = Among::default().of_parts(id("row"), way(true));
+        let way = |is_across| Beside { is_across, ..Beside::default() };
+        let of_row = Among::default().of_parts(id("row"), way(true), Pos::default());
         let in_column = |name: &str, around: usize| Among {
             around: Some(around),
-            ..of_row.of_parts(id(name), way(false))
+            ..of_row.of_parts(id(name), way(false), Pos::default())
         };
         let ordered = |node, stands| Ordered { node, id: id("any"), stands };
         let [one, two, three, four] = &cards;

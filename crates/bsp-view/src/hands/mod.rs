@@ -6,13 +6,16 @@
 //! - [`keyboard`]: whom it reaches, where Tab stops, what the keys do.
 //! - [`turning`]: numbers and places that are turned, with [`turns`] for what a hand makes of one.
 //! - [`above`]: what opens over a node.
-//! - [`drops`]: what is carried over the app, who gets it and where on them.
+//! - [`drops`]: what is carried over the app, and what a node makes of it. [`landing`]: who gets it.
+//!   [`ahead`]: how a view looks while it is on its way.
 
 pub(crate) mod above;
 pub(crate) mod acts;
+pub(crate) mod ahead;
 pub(crate) mod drops;
 pub(crate) mod gestures;
 mod keyboard;
+pub(crate) mod landing;
 mod turning;
 pub(crate) mod turns;
 pub(crate) mod under;

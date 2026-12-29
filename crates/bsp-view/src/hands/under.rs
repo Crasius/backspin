@@ -144,11 +144,12 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let is_dragged = kept.hands.dragged() == Some(id);
         let is_pressed = kept.hands.presses(id) && is_over;
         let turns = turned(what.look()).is_some();
+        let is_carried = self.carries(what.look());
         let memory = kept.nodes.entry(id).or_default();
         for (state, is_so) in [
             (State::Hover, can_be_used && is_ours && (is_over || is_dragged)),
             (State::Pressed, can_be_used && (is_pressed || (is_dragged && turns))),
-            (State::Dragged, is_dragged && !turns),
+            (State::Dragged, is_carried || (is_dragged && !turns)),
             (State::Focus, is_focus),
             (State::FocusSeen, is_focus && is_seen),
             (State::FocusWithin, is_focus || is_within),

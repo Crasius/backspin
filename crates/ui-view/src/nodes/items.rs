@@ -17,7 +17,7 @@ mod naming;
 
 use backspin_contract::view::{Kind, Node, On, Value};
 use bsp_i18n::t;
-use bsp_view::{Beside, Id, takes_click};
+use bsp_view::{Id, takes_click};
 use egui::accesskit::Role;
 use egui::{Color32, DragAndDrop, EventFilter, Rect, Response, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -228,9 +228,8 @@ fn draw_line<'d>(
     let own = d.stage.knows(response.id);
     d.keyed(node, own);
     let look = &node.look;
-    // Lines stand edge to edge, one below the other.
-    d.stage.beside = Beside::default();
-    controls::attend(&mut d.stage, ui, (look, &node.on, &look.hint), response, false);
+    d.offered(ui, node, id, area(response.rect));
+    controls::attend(&mut d.stage, ui, (look, &look.hint), response, false);
 }
 
 /// Paints a line's name from `left` to a little before `right`; whether it was cut.

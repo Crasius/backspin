@@ -143,7 +143,8 @@ fn look(own: &Look, level: usize, size: &mut Size) -> Result<(), Refused> {
         return Err(Refused::Broken);
     }
     entries(&own.menu, level, size);
-    own.above.as_deref().map_or(Ok(()), |own| node(&own.node, level + 1, size))
+    let above = own.above.as_deref().map(|own| &own.node);
+    above.into_iter().chain(own.drags_as.as_deref()).try_for_each(|own| node(own, level + 1, size))
 }
 
 fn paint(own: &Paint, size: &mut Size) -> bool {
@@ -658,6 +659,7 @@ mod tests {
             ("a room", Look { room: least(9.0), ..rest() }, Ok(())),
             ("one below nothing", Look { room: least(-9.0), ..rest() }, broken),
             ("what opens over it", Look { above: above(deep_node()), ..rest() }, large),
+            ("what is in the hand", Look { drags_as: Some(deep_node().into()), ..rest() }, large),
         ];
         for (name, look, expected) in cases {
             let part = Shape::Part(Box::new(Part { look: look.clone(), ..Part::default() }));

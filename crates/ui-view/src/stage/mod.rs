@@ -14,25 +14,26 @@ pub(crate) mod scrolling;
 pub(crate) mod surface;
 
 use std::any::Any;
+use std::sync::Arc;
 
 use backspin_contract::drawing;
 use backspin_contract::link::About;
 use backspin_contract::view::{Cursor, Keys, Kind, Node, Shows, Value};
 use bsp_i18n::t;
 use bsp_view::{
-    Color, Event, Floating, Group, Id, Measured, Paint, Pos, Reach, Rect, Rgba, Role, Round,
-    Scrolled, Slide, Stage, Touch, View, Words, World, is_control, look as core,
+    Carried, Color, Event, Floating, Group, Id, Measured, Paint, Pos, Reach, Rect, Rgba, Role,
+    Round, Scrolled, Slide, Stage, Touch, View, Words, World, is_control, look as core,
 };
 use egui::{
-    Color32, CornerRadius, Layout, PointerButton, Pos2, Rangef, Stroke, StrokeKind, Ui, UiBuilder,
-    accesskit, pos2,
+    Color32, CornerRadius, DragAndDrop, Layout, PointerButton, Pos2, Rangef, Stroke, StrokeKind,
+    Ui, UiBuilder, accesskit, pos2,
 };
 use ui_theme::theme::motion;
 use ui_theme::theme::tokens;
 use ui_widgets::controls::splitter::{self, Axis, Bounds};
 use ui_widgets::layout::{page, panel, row};
 
-use crate::controls::{self, drag, picker, typed};
+use crate::controls::{self, picker, typed};
 use crate::look;
 use crate::nodes::{board, card, found, items, sentence, settings, shelf, shows, words};
 use crate::painter::{self, Hand};
@@ -349,10 +350,9 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
         if node.look.disabled_because.is_some() {
             ui.disable();
         }
-        view.stage.beside = view.stands_beside();
         // The app's own line of a list stays where it is: its words are under the pointer.
         let is_line = matches!(node.kind, Kind::Item { .. });
-        if !is_line && drag::is_carried(ui.ctx(), &view.stage.added.addon, &node.look) {
+        if !is_line && view.is_carried(node) {
             lifted::draw(&mut ui, rect(own), &node.look, |ui| then(view, ui));
         } else {
             then(view, &mut ui);
@@ -414,16 +414,18 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
         let response = hands::touch(ui, reach, self.known(reach.id));
         let is_mouse = response.clicked_by(PointerButton::Primary);
         let keys = ui.input(|input| hands::held(input.modifiers));
-        let mut touch = Touch {
+        controls::attend(self, ui, (reach.look, reach.hint), response.clone(), false);
+        Touch {
             is_hovered: response.hovered(),
             is_clicked: response.clicked(),
             is_double_clicked: response.double_clicked(),
             by_key: (response.clicked() && !is_mouse).then_some(keys),
-            ..Touch::default()
-        };
-        let node = (reach.look, reach.on, reach.hint);
-        (touch.is_carried, touch.dropping) = controls::attend(self, ui, node, response, false);
-        touch
+        }
+    }
+
+    fn carried(&self, ui: &Ui) -> Option<Arc<Carried>> {
+        let own = DragAndDrop::payload::<Carried>(ui.ctx())?;
+        own.is_of(&self.added.addon).then_some(own)
     }
 
     fn events(&mut self, ui: &Ui) -> Vec<Event> {

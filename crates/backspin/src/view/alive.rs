@@ -151,6 +151,16 @@ pub trait Alive: Painted {
         self
     }
 
+    /// What is under the pointer while it is dragged, for one that is too large to look past:
+    /// `.drags_as(chip(&own.name))`. No hand reaches it there.
+    #[must_use]
+    fn drags_as(mut self, what: impl IntoView) -> Self {
+        let what: View = what.into_view();
+        let parts = self.parts();
+        parts.look.drags_as = Some(Box::new(what.into_node(parts.handlers)));
+        self
+    }
+
     /// Takes what other views of this add-on carry ([`Alive::drags`]). `says` stands under the
     /// pointer: `Move into Aces`.
     #[must_use]
@@ -165,8 +175,8 @@ pub trait Alive: Painted {
     }
 
     /// Items can go before and after it too, for what the user puts in order: `Move here`. That is
-    /// above and below in a column, left and right in a row, a wrap and a grid. Alt and the arrows
-    /// do the same.
+    /// above and below in a column, left and right in a row, a wrap and a grid. The neighbours make
+    /// room where it goes. Alt and the arrows do the same.
     #[must_use]
     fn takes_beside(mut self, says: impl Into<String>) -> Self {
         takes(&mut self).beside = says.into();
@@ -187,7 +197,8 @@ pub trait Alive: Painted {
 
     /// The items that cannot be dropped here, and why; `beside` for before and after it alone, or
     /// for on it alone. A drop comes all the same, and the handler says no with the same words. Of
-    /// several that go together one is enough.
+    /// several that go together one is enough. With `""` they are for what is around it: the cards
+    /// of a board leave its columns to each other.
     #[must_use]
     fn refuses(
         mut self,

@@ -8,7 +8,7 @@ use crate::id::Id;
 use crate::look;
 use crate::plain::Parts;
 use crate::stage::Stage;
-use crate::view::{View, children, gap};
+use crate::view::{Long, View};
 
 /// Lines of small pills stand a little wider apart than the pills in them.
 const PILL_LINES: f32 = look::MEDIUM;
@@ -87,14 +87,24 @@ fn placed<'d, S: Stage<'d>>(
     (node, id): (&'d Node, Id),
     room: Rect,
 ) -> (Vec<(&'d Node, Id, Rect)>, f32) {
-    let gap = gap(node);
+    let own = view.own(node);
+    let [gap, line_gap] = own.gap;
     let is_pills = node.children.iter().any(|child| chip::pill(child).is_some());
-    let line_gap = if is_pills { PILL_LINES } else { gap };
-    let first = node.look.height.filter(|_| matches!(node.kind, Kind::Wrap)).unwrap_or(0.0);
+    let has_line_gap = own.room.as_deref().is_some_and(|own| own.gap.is_some());
+    let line_gap = if is_pills && !has_line_gap { PILL_LINES } else { line_gap };
+    let first = match own.height {
+        Some(Long::Points(height)) if matches!(node.kind, Kind::Wrap) => height,
+        _ => 0.0,
+    };
     let mut placed: Vec<(&Node, Id, Rect)> = Vec::new();
     let (mut at, mut line_start, mut line) = (room.min, 0, first);
-    for (child, id) in children(node, id).filter(|own| !matches!(own.0.kind, Kind::Spacer)) {
-        let width = view.exactly_wide(on, child, id).min(room.width());
+    let all = view.children(node, id).into_iter();
+    for (child, id) in all.filter(|own| !matches!(own.0.kind, Kind::Spacer)) {
+        let named = view.own(child);
+        let width = match named.width {
+            Some(long @ Long::Share(_)) => named.clamped(long.of(room.width())).floor(),
+            _ => view.exactly_wide(on, child, id).min(room.width()),
+        };
         let height = view.high(on, child, id, width);
         if at.x > room.min.x && at.x + width > room.max.x + 0.5 {
             centre_line(placed.get_mut(line_start..), line);

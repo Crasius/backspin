@@ -101,6 +101,8 @@ pub(crate) struct Here<'d> {
     pub rect: Rect,
     /// Itself, when it can be clicked: a screen reader has heard its words then.
     pub owner: Option<Owner>,
+    /// The corners the add-on names, for what fills all of its room.
+    pub corners: Option<[u8; 4]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -198,7 +200,9 @@ macro_rules! widget {
             Kind::Grid { columns } => run!(Grid { columns: *columns }),
             Kind::Table => run!(Table),
             Kind::Stack => run!(Stack),
-            Kind::Split { share } => run!(Split { share: *share }),
+            Kind::Split { share, is_down, least } => {
+                run!(Split { share: *share, is_down: *is_down, least: *least })
+            }
             Kind::Columns { least } => run!(Columns { least: *least }),
             Kind::Scroll => run!(Scroll),
             Kind::Card => run!(Card),
@@ -206,7 +210,7 @@ macro_rules! widget {
             Kind::Setting { label } => run!(Setting { label }),
             Kind::Message { .. } => run!(Message),
             Kind::Figures(_) | Kind::Meter { .. } | Kind::Level(_) => run!(Reading),
-            Kind::Text { text, style } => run!(Text { text, style: *style }),
+            Kind::Text { text, style, runs } => run!(Text { words: text, style: *style, runs }),
             Kind::ShownCount => run!(ShownCount),
             Kind::Icon(icon) => run!(Icon(icon)),
             Kind::Picture(picture) => run!(Picture(picture)),
@@ -242,8 +246,15 @@ macro_rules! widget {
                 run!(Finds { is_finder: matches!(&$node.kind, Kind::Finder { .. }) })
             }
             Kind::Sentence { .. } => run!(Sentence),
-            Kind::List { count, row_height, first } => {
-                run!(List { count: *count, row_height: *row_height, first: *first })
+            Kind::List { count, row_height, first, heights, heads, has_head } => {
+                run!(List {
+                    count: *count,
+                    row_height: *row_height,
+                    first: *first,
+                    heights,
+                    heads,
+                    has_head: *has_head,
+                })
             }
             Kind::Clips { clips, in_one_line } => {
                 run!(Clips { clips, in_one_line: *in_one_line })
@@ -278,7 +289,7 @@ pub(crate) fn widest<'d, S: Stage<'d>>(
     on: &S::Floor,
     (node, id): (&'d Node, Id),
 ) -> f32 {
-    let all = crate::view::children(node, id);
+    let all = view.children(node, id).into_iter();
     all.map(|(at, id)| view.wide(on, at, id)).fold(0.0, f32::max)
 }
 
@@ -288,6 +299,7 @@ pub(crate) fn least_of_widest<'d, S: Stage<'d>>(
     on: &S::Floor,
     (node, id): (&'d Node, Id),
 ) -> f32 {
-    let all = crate::view::children(node, id);
-    all.map(|(at, id)| view.least(on, at, id)).fold(0.0, f32::max) + 2.0 * crate::view::pad(node)
+    let pad = view.own(node).pad.across();
+    let all = view.children(node, id).into_iter();
+    all.map(|(at, id)| view.least(on, at, id)).fold(0.0, f32::max) + pad
 }

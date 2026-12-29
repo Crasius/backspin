@@ -1,14 +1,20 @@
 //! Children side by side: who gets the width, and what happens where there is not enough of it.
+//!
+//! Those with a rank go first, whole ones and the highest rank before the others. Then each gives
+//! way down to its least width, and a row that is still too wide goes on in the next line. One that
+//! runs down is a column.
 
-use backspin_contract::view::{Align, Kind, Look, Node};
+use backspin_contract::view::{Align, Axis, Kind, Look, Node, Spread};
 
-use super::{Here, Nature, Widget, text, wrap};
+use super::{Here, Nature, Widget, column, least_of_widest, text, widest, wrap};
 use crate::geometry::{Pos, Rect, Size};
 use crate::id::Id;
 use crate::look::{self, LEAST_WORDS};
 use crate::plain::Parts;
 use crate::stage::Stage;
-use crate::view::{View, address, child_id, gap, gaps, gives_way, grows, pad, takes_click};
+use crate::view::{
+    Long, Own, View, address, before_each, child_id, gives_way, stands, takes_click,
+};
 
 pub(crate) struct Row;
 
@@ -30,11 +36,10 @@ impl Widget for Row {
         (node, id): (&'d Node, Id),
         is_exact: bool,
     ) -> f32 {
-        let all = parts_of(view, node, id);
-        let gaps = gaps(all.len(), gap(node));
-        let wide =
-            |(at, id)| if is_exact { view.exactly_wide(on, at, id) } else { view.wide(on, at, id) };
-        all.into_iter().map(wide).sum::<f32>() + gaps
+        if runs(view, node) == Axis::Down {
+            return widest(view, on, (node, id));
+        }
+        wide(view, on, (node, id), is_exact)
     }
 
     fn least<'d, S: Stage<'d>>(
@@ -43,12 +48,10 @@ impl Widget for Row {
         on: &S::Floor,
         (node, id): (&'d Node, Id),
     ) -> f32 {
-        if node.look.align == Align::Baseline {
-            return view.wide(on, node, id).min(LEAST_WORDS);
+        if runs(view, node) == Axis::Down {
+            return least_of_widest(view, on, (node, id));
         }
-        let all = parts_of(view, node, id);
-        let gaps = gaps(all.len(), gap(node));
-        all.into_iter().map(|(at, id)| view.least(on, at, id)).sum::<f32>() + gaps + 2.0 * pad(node)
+        least_wide(view, on, (node, id))
     }
 
     fn high<'d, S: Stage<'d>>(
@@ -58,20 +61,18 @@ impl Widget for Row {
         (node, id): (&'d Node, Id),
         width: f32,
     ) -> f32 {
-        if goes_on(view, on, (node, id), width) {
-            return wrap::high(view, on, (node, id), width);
+        if runs(view, node) == Axis::Down {
+            return column::stacked(view, on, (node, id), width);
         }
-        let widths = widths(view, on, (node, id), width);
-        let all = parts_of(view, node, id).into_iter().zip(widths);
-        all.map(|((at, id), width)| view.high(on, at, id, width)).fold(0.0, f32::max)
+        high(view, on, (node, id), width)
     }
 
     fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
         let at = (here.node, here.id);
-        if goes_on(view, on, at, here.rect.width()) {
-            wrap::draw(view, on, at, here.rect);
+        if runs(view, here.node) == Axis::Down {
+            column::column(view, on, at, here.rect);
         } else {
-            side_by_side(view, on, at, here.rect);
+            draw(view, on, at, here.rect);
         }
     }
 
@@ -80,16 +81,139 @@ impl Widget for Row {
     }
 }
 
+/// Which way the children of a row or a column run.
+pub(crate) fn runs<'d, S: Stage<'d>>(view: &mut View<'d, S>, node: &'d Node) -> Axis {
+    let own = view.room(node).and_then(|own| own.runs);
+    let usual = if matches!(node.kind, Kind::Row) { Axis::Across } else { Axis::Down };
+    own.unwrap_or(usual)
+}
+
+/// How wide the children of `node` are beside each other.
+pub(crate) fn wide<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    on: &S::Floor,
+    (node, id): (&'d Node, Id),
+    is_exact: bool,
+) -> f32 {
+    let all = parts_of(view, node, id);
+    let gaps = gaps(view, node, &all);
+    let wide = |Part { node, id, own }: Part<'d>| {
+        let wide = if is_exact { view.exactly_wide(on, node, id) } else { view.wide(on, node, id) };
+        wide * own.presence
+    };
+    all.into_iter().map(wide).sum::<f32>() + gaps
+}
+
+/// The least width of `node` with its children beside each other, and with its pad.
+pub(crate) fn least_wide<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    on: &S::Floor,
+    (node, id): (&'d Node, Id),
+) -> f32 {
+    if node.look.align == Align::Baseline {
+        return view.wide(on, node, id).min(LEAST_WORDS);
+    }
+    // Those with a rank need no room.
+    let mut all = parts_of(view, node, id);
+    all.retain(|own| own.rank().is_none());
+    least(view, on, node, &all) + view.own(node).pad.across()
+}
+
+/// How high the children of `node` are beside each other.
+pub(crate) fn high<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    on: &S::Floor,
+    (node, id): (&'d Node, Id),
+    width: f32,
+) -> f32 {
+    let all = fitting(view, on, (node, id), width);
+    if goes_on(view, on, node, &all, width) {
+        return wrap::high(view, on, (node, id), width);
+    }
+    let widths = widths(view, on, node, &all, width);
+    let all = all.into_iter().zip(widths);
+    all.map(|(own, width)| view.high(on, own.node, own.id, width)).fold(0.0, f32::max)
+}
+
+/// Draws them in `rect`.
+pub(crate) fn draw<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    on: &mut S::Floor,
+    at: (&'d Node, Id),
+    rect: Rect,
+) {
+    let all = fitting(view, on, at, rect.width());
+    if goes_on(view, on, at.0, &all, rect.width()) {
+        wrap::draw(view, on, at, rect);
+    } else {
+        side_by_side(view, on, at.0, all, rect);
+    }
+}
+
+/// A child of a row, and what it asks of the layout.
+struct Part<'d> {
+    node: &'d Node,
+    id: Id,
+    own: Own,
+}
+
+impl Part<'_> {
+    fn rank(&self) -> Option<u16> {
+        self.own.room.as_deref().and_then(|own| own.rank)
+    }
+}
+
 /// The parts of a row, each with its id: its children, and the empty places in a row whose parts
 /// stand in columns ([`super::table`]).
-fn parts_of<'d, S: Stage<'d>>(view: &View<'d, S>, row: &'d Node, id: Id) -> Vec<(&'d Node, Id)> {
-    let is_there = |child: &Node| {
-        !matches!(child.kind, Kind::Nothing) || view.widths.contains_key(&address(child))
-    };
-    let all = row.children.iter().enumerate();
-    all.filter(|(_, child)| is_there(child))
-        .map(|(index, child)| (child, child_id(child, id, index)))
-        .collect()
+fn parts_of<'d, S: Stage<'d>>(view: &mut View<'d, S>, row: &'d Node, id: Id) -> Vec<Part<'d>> {
+    let mut all = Vec::with_capacity(row.children.len());
+    for (index, node) in row.children.iter().enumerate() {
+        if matches!(node.kind, Kind::Nothing) && !view.columns.contains_key(&address(node)) {
+            continue;
+        }
+        let own = view.own(node);
+        if own.presence > 0.0 {
+            all.push(Part { node, id: child_id(node, id, index), own });
+        }
+    }
+    all
+}
+
+/// The parts that have room in `room`: those with a rank go until the others fit.
+fn fitting<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    on: &S::Floor,
+    (row, id): (&'d Node, Id),
+    room: f32,
+) -> Vec<Part<'d>> {
+    let mut all = parts_of(view, row, id);
+    while let Some(most) = all.iter().filter_map(Part::rank).max() {
+        if least(view, on, row, &all) <= room + 0.5 {
+            break;
+        }
+        // Of two with the same rank the later one goes first.
+        let Some(at) = all.iter().rposition(|own| own.rank() == Some(most)) else { break };
+        all.remove(at);
+    }
+    all
+}
+
+/// The gaps between the parts of a row, together.
+fn gaps<'d, S: Stage<'d>>(view: &mut View<'d, S>, row: &'d Node, all: &[Part<'d>]) -> f32 {
+    let gap = view.own(row).gap[0];
+    before_each(all.iter().map(|own| own.own.presence)).into_iter().sum::<f32>() * gap
+}
+
+/// The least width of the parts of a row beside each other.
+fn least<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    on: &S::Floor,
+    row: &'d Node,
+    all: &[Part<'d>],
+) -> f32 {
+    let own = |own: &Part<'d>| view.least(on, own.node, own.id) * own.own.presence;
+    let least: f32 = all.iter().map(own).sum();
+    least + gaps(view, row, all)
 }
 
 /// Whether a row has no room for its parts beside each other: a button past the edge is one that
@@ -97,37 +221,39 @@ fn parts_of<'d, S: Stage<'d>>(view: &View<'d, S>, row: &'d Node, id: Id) -> Vec<
 fn goes_on<'d, S: Stage<'d>>(
     view: &mut View<'d, S>,
     on: &S::Floor,
-    (row, id): (&'d Node, Id),
+    row: &'d Node,
+    all: &[Part<'d>],
     room: f32,
 ) -> bool {
     if view.lined.contains(&address(row)) || row.look.align == Align::Baseline {
         return false;
     }
-    let all = parts_of(view, row, id);
-    let gaps = gaps(all.len(), gap(row));
-    let least: f32 = all.into_iter().map(|(at, id)| view.least(on, at, id)).sum();
-    least + gaps > room + 0.5
+    least(view, on, row, all) > room + 0.5
 }
 
-/// The widths of a row's children in `room`.
+/// The widths of a row's parts in `room`, each as wide as it is when all of it is there.
 fn widths<'d, S: Stage<'d>>(
     view: &mut View<'d, S>,
     on: &S::Floor,
-    (node, id): (&'d Node, Id),
+    node: &'d Node,
+    all: &[Part<'d>],
     room: f32,
 ) -> Vec<f32> {
-    let all = parts_of(view, node, id);
-    let room = room - gaps(all.len(), gap(node));
-    let leasts: Vec<f32> = all.iter().map(|(at, id)| view.least(on, at, *id)).collect();
+    let room = room - gaps(view, node, all);
+    let leasts: Vec<f32> = all.iter().map(|own| view.least(on, own.node, own.id)).collect();
     let is_line = node.look.align == Align::Baseline;
     let is_exact = is_line || node.look.align == Align::Center;
-    let own = |((at, id), least): (&(&'d Node, Id), &f32)| match grows(at) {
-        by if by > 0.0 => *least,
-        _ if is_exact => view.exactly_wide(on, at, *id),
-        _ => view.wide(on, at, *id),
+    let own = |(part, least): (&Part<'d>, &f32)| match part.own.width {
+        _ if part.own.grow > 0.0 => *least,
+        Some(long @ Long::Share(_)) => part.own.clamped(long.of(room)),
+        _ if is_exact => view.exactly_wide(on, part.node, part.id),
+        _ => view.wide(on, part.node, part.id),
     };
     let mut widths: Vec<f32> = all.iter().zip(&leasts).map(own).collect();
-    let taken: f32 = widths.iter().sum();
+    let there = |widths: &[f32]| -> f32 {
+        widths.iter().zip(all).map(|(width, own)| width * own.own.presence).sum()
+    };
+    let taken = there(&widths);
     if taken > room && is_line {
         let mut left = room;
         for own in &mut widths {
@@ -144,32 +270,32 @@ fn widths<'d, S: Stage<'d>>(
         }
         return widths;
     }
-    share(&all, &mut widths, &leasts, (room, is_exact));
+    share(all, &mut widths, &leasts, (room, is_exact));
     widths
 }
 
 /// Gives the room no child took to those that grow, by their share, none less than its least and
 /// none more than its most; in whole points except where the row stands exactly.
-fn share(all: &[(&Node, Id)], widths: &mut [f32], leasts: &[f32], (room, is_exact): (f32, bool)) {
+fn share(all: &[Part<'_>], widths: &mut [f32], leasts: &[f32], (room, is_exact): (f32, bool)) {
     let mut open: Vec<usize> =
-        all.iter().enumerate().filter(|(_, (node, _))| grows(node) > 0.0).map(|at| at.0).collect();
+        all.iter().enumerate().filter(|(_, own)| own.own.grow > 0.0).map(|(at, _)| at).collect();
     while !open.is_empty() {
         let is_fixed = |at: &usize| !open.contains(at);
+        let widths_there = widths.iter().zip(all).map(|(width, own)| width * own.own.presence);
         let fixed: f32 =
-            widths.iter().enumerate().filter(|(at, _)| is_fixed(at)).map(|(_, width)| width).sum();
-        let weight: f32 =
-            open.iter().filter_map(|at| all.get(*at)).map(|(node, _)| grows(node)).sum();
+            widths_there.enumerate().filter(|(at, _)| is_fixed(at)).map(|(_, width)| width).sum();
+        let grows = |own: &Part<'_>| own.own.grow * own.own.presence;
+        let weight: f32 = open.iter().filter_map(|at| all.get(*at)).map(grows).sum();
         let left = (room - fixed).max(0.0);
         let mut settled = None;
         for at in &open {
-            let (Some((node, _)), Some(width), Some(least)) =
+            let (Some(part), Some(width), Some(least)) =
                 (all.get(*at), widths.get_mut(*at), leasts.get(*at))
             else {
                 continue;
             };
-            let most = node.look.max_width.unwrap_or(f32::INFINITY);
-            let own = left * grows(node) / weight;
-            let taken = own.clamp(*least, most.max(*least));
+            let own = left * part.own.grow / weight;
+            let taken = own.clamp(*least, part.own.most[0].max(*least));
             *width = if is_exact { taken } else { taken.floor() };
             if (*width - own).abs() > 1.0 {
                 settled = Some(*at);
@@ -182,30 +308,57 @@ fn share(all: &[(&Node, Id)], widths: &mut [f32], leasts: &[f32], (room, is_exac
     }
 }
 
+/// Where children begin, and what is between them beside their gap, where `left` is over.
+pub(crate) fn spread(way: Spread, left: f32, count: usize) -> (f32, f32) {
+    #[expect(clippy::cast_precision_loss, reason = "a row's children")]
+    let count = count as f32;
+    if left <= 0.0 || count < 1.0 {
+        return (0.0, 0.0);
+    }
+    match way {
+        Spread::Start => (0.0, 0.0),
+        Spread::Center => ((left / 2.0).floor(), 0.0),
+        Spread::End => (left, 0.0),
+        Spread::Between if count < 2.0 => (0.0, 0.0),
+        Spread::Between => (0.0, left / (count - 1.0)),
+        Spread::Around => (left / count / 2.0, left / count),
+    }
+}
+
 fn side_by_side<'d, S: Stage<'d>>(
     view: &mut View<'d, S>,
     on: &mut S::Floor,
-    (node, id): (&'d Node, Id),
+    node: &'d Node,
+    all: Vec<Part<'d>>,
     rect: Rect,
 ) {
-    let widths = widths(view, on, (node, id), rect.width());
-    let gap = gap(node);
+    let widths = widths(view, on, node, &all, rect.width());
+    let row = view.own(node);
     let is_level = match node.look.align {
         Align::Baseline => true,
         Align::Auto => stands_on_one_line(node),
         Align::Start | Align::Center | Align::End | Align::Stretch => false,
     };
-    let mut left = rect.min.x;
-    let mut boxes = Vec::new();
-    for ((child, id), width) in parts_of(view, node, id).into_iter().zip(widths) {
-        let is_tall = node.look.align == Align::Stretch || gives_way(child);
+    let before = before_each(all.iter().map(|own| own.own.presence));
+    let taken: f32 = widths.iter().zip(&all).map(|(width, own)| width * own.own.presence).sum();
+    let left = rect.width() - taken - before.iter().sum::<f32>() * row.gap[0];
+    let way = row.room.as_deref().and_then(|own| own.spread).unwrap_or_default();
+    let (first, between) = spread(way, left, all.len());
+    let mut left = rect.min.x + first;
+    let mut boxes = Vec::with_capacity(all.len());
+    let mut folds = Vec::new();
+    for ((part, width), before) in all.into_iter().zip(widths).zip(before) {
+        left += (row.gap[0] + between) * before;
+        let Part { node: child, id, own } = part;
+        let align = stands(&own, node.look.align);
+        let is_tall = align == Align::Stretch || gives_way(child);
         let height = if is_tall {
             rect.height()
         } else {
             view.high(on, child, id, width).min(rect.height())
         };
         let room = rect.height() - height;
-        let top = match node.look.align {
+        let top = match align {
             Align::Start | Align::Stretch => 0.0,
             Align::End => room,
             Align::Auto => (room / 2.0).floor(),
@@ -213,14 +366,22 @@ fn side_by_side<'d, S: Stage<'d>>(
             Align::Center | Align::Baseline => room / 2.0,
         };
         let at = Pos::new(left, rect.min.y + top);
-        boxes.push((child, id, Rect::sized(at, Size::new(width, height))));
-        left += width + gap;
+        let place = Rect::sized(at, Size::new(width, height));
+        left += width * own.presence;
+        if own.presence < 1.0 {
+            folds.push((child, id, place, place.with_right(left)));
+        } else {
+            boxes.push((child, id, place));
+        }
     }
     if is_level {
         level(view, on, &mut boxes);
     }
     for (child, id, rect) in boxes {
         view.draw(on, child, id, rect);
+    }
+    for (child, id, rect, seen) in folds {
+        S::cut(view, on, seen, |view, on| view.draw(on, child, id, rect));
     }
 }
 

@@ -1,241 +1,15 @@
-//! The smallest painter there can be, and a view of every kind drawn by it: letters of one width, a
-//! list of the words it drew as its pixels, one finger as its hand. What it needs is all a painter
-//! needs; a new one starts here.
+//! A view of every kind drawn by the smallest painter there can be (`painter`).
 
-use std::any::{Any, TypeId};
-use std::collections::HashMap;
-use std::sync::Arc;
+mod painter;
 
 use backspin_contract::Blob;
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
 use backspin_contract::view::{
-    BoardPart, Figure, Icon, Kind, MenuEntry, Node, On, Phrase, PickRow, Picture, Reaction, Shows,
-    TextStyle, Value, Weight,
+    BoardPart, Figure, Icon, Kind, MenuEntry, On, Phrase, PickRow, Picture, TextStyle, Value,
+    Weight,
 };
-use bsp_view::{
-    Id, Measured, Paint, Pos, Reach, Rect, Role, Size, Slide, Stage, Touch, View, Words,
-};
-
-const LETTER: f32 = 7.0;
-const LINE: f32 = 16.0;
-const CONTROL: f32 = 32.0;
-const PAGE: Rect = Rect::new(Pos::new(0.0, 0.0), Pos::new(640.0, 480.0));
-
-#[derive(Default)]
-struct Tiny {
-    drawn: Vec<(String, Rect)>,
-    /// How many places of something that is not here yet it drew.
-    quiet: usize,
-    /// What a finger reaches, from the bottom up, and what it is on in this frame. Who lies on top is
-    /// known when a frame is over, so it is found in the one before.
-    reached: Vec<(Id, Rect)>,
-    pressed: Option<Id>,
-    memory: HashMap<(Id, TypeId), Arc<dyn Any + Send + Sync>>,
-    sent: Vec<(u32, Value)>,
-}
-
-#[expect(clippy::cast_precision_loss, reason = "a few letters")]
-fn long(text: &str) -> f32 {
-    text.chars().count() as f32 * LETTER
-}
-
-/// What a node says itself, without its children.
-fn own_words(node: &Node) -> String {
-    Node::from(node.kind.clone()).words().join(" ")
-}
-
-impl Tiny {
-    fn touched(&mut self, id: Id, rect: Rect) -> bool {
-        self.reached.push((id, rect));
-        self.pressed == Some(id)
-    }
-
-    fn write(&mut self, text: &str, rect: Rect) {
-        self.drawn.push((text.to_owned(), rect));
-    }
-}
-
-/// A floor is what of it shows.
-impl<'d> Stage<'d> for Tiny {
-    type Floor = Rect;
-
-    #[expect(clippy::cast_precision_loss, reason = "a few lines")]
-    fn measure(&mut self, _: &Rect, words: &Words<'_>, width: f32) -> Measured {
-        let (whole, width) = (long(words.text), width.max(LETTER));
-        let fits = |lines: &usize| words.is_one_line || whole <= *lines as f32 * width;
-        let lines = (1..100).find(fits).unwrap_or(100);
-        Measured { size: Size::new(whole.min(width), lines as f32 * LINE), baseline: 12.0, lines }
-    }
-
-    fn own_wide(_: &mut View<'d, Self>, _: &Rect, node: &'d Node, _: Id) -> f32 {
-        long(&own_words(node)) + LINE
-    }
-
-    fn own_high(view: &mut View<'d, Self>, on: &Rect, node: &'d Node, id: Id, width: f32) -> f32 {
-        CONTROL + view.stacked(on, node, id, width)
-    }
-
-    /// A line of words that is pressed as one, over whatever lies in it.
-    fn own(view: &mut View<'d, Self>, on: &mut Rect, node: &'d Node, id: Id, rect: Rect) {
-        let line = rect.with_bottom(rect.max.y.min(rect.min.y + CONTROL));
-        let is_pressed = view.stage.touched(id, line);
-        if let Kind::Toggle { is_on, .. } = &node.kind {
-            if is_pressed {
-                let now = !view.shown(on, id, is_on);
-                view.changed(on, id, (is_on, now));
-                view.act(node, On::Change, Value::Bool(now));
-            }
-            let says = if view.shown(on, id, is_on) { "on" } else { "off" };
-            view.stage.write(says, line);
-        } else if is_pressed {
-            view.clicked(on, node);
-        }
-        view.stage.write(&own_words(node), line);
-        view.column(on, node, id, rect.with_top(line.max.y));
-    }
-
-    fn settings_high(
-        view: &mut View<'d, Self>,
-        on: &Rect,
-        rows: &[(&'d Node, Id)],
-        width: f32,
-    ) -> f32 {
-        rows.iter().map(|(node, id)| Self::own_high(view, on, node, *id, width)).sum()
-    }
-
-    fn settings(view: &mut View<'d, Self>, on: &mut Rect, rows: &[(&'d Node, Id)], rect: Rect) {
-        let mut top = rect.min.y;
-        for (node, id) in rows {
-            let bottom = top + Self::own_high(view, on, node, *id, rect.width());
-            Self::own(view, on, node, *id, rect.with_top(top).with_bottom(bottom));
-            top = bottom;
-        }
-    }
-
-    fn paint(&mut self, _: &mut Rect, what: Paint<'_>) {
-        match what {
-            Paint::Words { words, rect, .. } => self.write(words.text, rect),
-            Paint::Title { text, rect } | Paint::Chip { text, rect, .. } => self.write(text, rect),
-            Paint::Skeleton { .. } => self.quiet += 1,
-            Paint::Plate { .. }
-            | Paint::Line { .. }
-            | Paint::Disc { .. }
-            | Paint::Icon { .. }
-            | Paint::Picture { .. }
-            | Paint::Drawing { .. }
-            | Paint::Bar { .. }
-            | Paint::Code { .. } => {}
-        }
-    }
-
-    fn inside(
-        view: &mut View<'d, Self>,
-        on: &mut Rect,
-        _: &'d Node,
-        _: Id,
-        _: Rect,
-        then: impl FnOnce(&mut View<'d, Self>, &mut Rect),
-    ) {
-        then(view, on);
-    }
-
-    fn cut(
-        view: &mut View<'d, Self>,
-        on: &mut Rect,
-        rect: Rect,
-        then: impl FnOnce(&mut View<'d, Self>, &mut Rect),
-    ) {
-        then(view, &mut on.cut(rect));
-    }
-
-    fn scroll(
-        view: &mut View<'d, Self>,
-        on: &mut Rect,
-        _: Id,
-        rect: Rect,
-        high: impl FnOnce(&mut View<'d, Self>, &Rect, f32) -> f32,
-        draw: impl FnOnce(&mut View<'d, Self>, &mut Rect, Rect),
-    ) {
-        let whole = rect.with_bottom(rect.min.y + high(view, on, rect.width()));
-        Self::cut(view, on, rect, |view, on| draw(view, on, whole));
-    }
-
-    fn seen(&self, on: &Rect) -> Rect {
-        *on
-    }
-
-    fn touch(&mut self, _: &mut Rect, reach: Reach<'d>) -> Touch {
-        let is_clicked = self.touched(reach.id, reach.rect);
-        Touch { is_hovered: is_clicked, is_clicked, is_double_clicked: false }
-    }
-
-    fn slide(&mut self, _: &mut Rect, _: Id, slide: Slide) -> f32 {
-        slide.width
-    }
-
-    fn came(&mut self, _: &Rect, _: Id) -> Option<bool> {
-        None
-    }
-
-    fn says(&mut self, _: &mut Rect, _: Rect, _: Role, _: &str) {}
-
-    fn recall<T: Any + Clone + Send + Sync>(&self, _: &Rect, id: Id) -> Option<T> {
-        self.memory.get(&(id, TypeId::of::<T>()))?.downcast_ref().cloned()
-    }
-
-    fn keep<T: Any + Clone + Send + Sync>(&mut self, _: &Rect, id: Id, value: Option<T>) {
-        let key = (id, TypeId::of::<T>());
-        match value {
-            Some(value) => drop(self.memory.insert(key, Arc::new(value))),
-            None => drop(self.memory.remove(&key)),
-        }
-    }
-
-    fn send(&mut self, action: u32, value: Value) {
-        self.sent.push((action, value));
-    }
-
-    fn keep_typed(&mut self, _: &Rect, _: &[String]) {}
-
-    fn opens_under(&mut self, _: Id, _: Rect) {}
-
-    fn show(&mut self, _: &Shows) {}
-
-    fn is_shown(&self, _: &Shows) -> bool {
-        false
-    }
-
-    fn shown_count(&self) -> String {
-        "3 clips".to_owned()
-    }
-}
-
-/// The next frame of `node`, with a finger at `press`; what the painter has after it.
-fn frame(mut stage: Tiny, node: &Node, press: Option<Pos>) -> Tiny {
-    let reached = std::mem::take(&mut stage.reached);
-    let on_top = |at: Pos| reached.iter().rev().find(|(_, rect)| rect.holds(at)).map(|own| own.0);
-    (stage.pressed, stage.drawn, stage.quiet) = (press.and_then(on_top), Vec::new(), 0);
-    let mut view = View::new(stage, 0);
-    let id = Id::of("view");
-    let mut floor = PAGE;
-    let height = view.high(&floor, node, id, PAGE.width());
-    view.draw(&mut floor, node, id, PAGE.with_bottom(height.max(PAGE.max.y)));
-    view.stage
-}
-
-fn text(text: &str) -> Node {
-    Kind::Text { text: text.into(), style: TextStyle::Body }.into()
-}
-
-fn on(kind: Kind, on: On, action: u32) -> Node {
-    Node { on: vec![Reaction { on, action }], ..kind.into() }
-}
-
-fn with(mut node: Node, children: Vec<Node>) -> Node {
-    node.children = children;
-    node
-}
+use painter::{PAGE, Tiny, frame, on, text, with};
 
 /// The kind after `own`, and nothing after the last: no kind can be left out here and compile.
 #[expect(clippy::too_many_lines, reason = "one arm per kind")]
@@ -250,7 +24,7 @@ fn after(own: &Kind) -> Option<Kind> {
         Kind::Wrap => Kind::Grid { columns: 2 },
         Kind::Grid { .. } => Kind::Table,
         Kind::Table => Kind::Stack,
-        Kind::Stack => Kind::Split { share: 0.4 },
+        Kind::Stack => Kind::Split { share: 0.4, is_down: false, least: [0.0; 2] },
         Kind::Split { .. } => Kind::Columns { least: 200.0 },
         Kind::Columns { .. } => Kind::Scroll,
         Kind::Scroll => Kind::Card,
@@ -266,7 +40,7 @@ fn after(own: &Kind) -> Option<Kind> {
         Kind::Meter { .. } => Kind::Level(0.9),
         Kind::Level(_) => Kind::Spacer,
         Kind::Spacer => Kind::Divider,
-        Kind::Divider => Kind::Text { text: "a text".into(), style: TextStyle::Small },
+        Kind::Divider => Kind::text("a text", TextStyle::Small),
         Kind::Text { .. } => Kind::ShownCount,
         Kind::ShownCount => Kind::Icon(icon()),
         Kind::Icon(_) => Kind::Picture(Picture::Clip(ClipId(1))),
@@ -350,7 +124,7 @@ fn after(own: &Kind) -> Option<Kind> {
             most: 0,
             is_one: false,
         },
-        Kind::Picker { .. } => Kind::List { count: 5, row_height: 24.0, first: 0 },
+        Kind::Picker { .. } => list(5),
         Kind::List { .. } => Kind::Clips { clips: vec![ClipId(1)], in_one_line: true },
         Kind::Clips { .. } => Kind::Player(ClipId(1)),
         Kind::Player(_) => Kind::Region { name: "region".into(), subject: Blob::default() },
@@ -364,6 +138,12 @@ fn after(own: &Kind) -> Option<Kind> {
         Kind::Board { .. } => return None,
     };
     Some(next)
+}
+
+/// So many rows of 24 points.
+fn list(count: u32) -> Kind {
+    let (heights, heads, has_head) = (Vec::new(), Vec::new(), false);
+    Kind::List { count, row_height: 24.0, first: 0, heights, heads, has_head }
 }
 
 /// Whether a kind is there for what stands in it.
@@ -422,9 +202,7 @@ fn a_click_reaches_what_lies_on_top_and_a_change_shows_before_the_answer() {
     let toggle = on(Kind::Toggle { label: "sound".into(), is_on: false }, On::Change, 2);
     let card = with(on(Kind::Card, On::Click, 1), vec![text("a card"), toggle]);
     let view = with(Kind::Column.into(), vec![card]);
-    let at = |stage: &Tiny, words: &str| {
-        stage.drawn.iter().find(|(own, _)| own == words).map(|(_, rect)| rect.center())
-    };
+    let at = |stage: &Tiny, words: &str| stage.at(words).map(|own| own.center());
     let stage = frame(Tiny::default(), &view, None);
     assert!(at(&stage, "off").is_some() && stage.sent.is_empty());
     let (card, sound) = (at(&stage, "a card"), at(&stage, "sound"));
@@ -438,7 +216,7 @@ fn a_click_reaches_what_lies_on_top_and_a_change_shows_before_the_answer() {
 
 #[test]
 fn a_long_list_draws_what_shows_and_asks_once_for_the_rows_it_misses() {
-    let list = on(Kind::List { count: 1_000, row_height: 24.0, first: 0 }, On::Change, 5);
+    let list = on(list(1_000), On::Change, 5);
     let list = with(list, vec![text("the first")]);
     let stage = frame(Tiny::default(), &list, None);
     let rows = stage.drawn.len() + stage.quiet;

@@ -25,16 +25,16 @@ impl Picture<'_> {
     }
 
     /// Its size in a room `room` wide, where its look gives none or one side.
-    fn size(&self, look: &Look, room: f32) -> Size {
+    fn size(&self, sides: [Option<f32>; 2], room: f32) -> Size {
         let is_wide = self.is_wide();
         let ratio = if is_wide { 16.0 / 9.0 } else { 1.0 };
-        let size = match (look.width, look.height) {
-            (Some(width), Some(height)) => Size::new(width, height),
-            (Some(width), None) => Size::new(width, width / ratio),
-            (None, Some(height)) => Size::new(height * ratio, height),
-            (None, None) if is_wide && room.is_finite() => Size::new(room, (room / ratio).floor()),
-            (None, None) if is_wide => Size::new(4.0 * SIDE, 4.0 * SIDE / ratio),
-            (None, None) => Size::square(SIDE),
+        let size = match sides {
+            [Some(width), Some(height)] => Size::new(width, height),
+            [Some(width), None] => Size::new(width, width / ratio),
+            [None, Some(height)] => Size::new(height * ratio, height),
+            [None, None] if is_wide && room.is_finite() => Size::new(room, (room / ratio).floor()),
+            [None, None] if is_wide => Size::new(4.0 * SIDE, 4.0 * SIDE / ratio),
+            [None, None] => Size::square(SIDE),
         };
         if size.x > room { size.times(room / size.x) } else { size }
     }
@@ -49,12 +49,12 @@ impl Widget for Picture<'_> {
 
     fn wide<'d, S: Stage<'d>>(
         &self,
-        _: &mut View<'d, S>,
+        view: &mut View<'d, S>,
         _: &S::Floor,
         (node, _): (&'d Node, Id),
         _: bool,
     ) -> f32 {
-        self.size(&node.look, f32::INFINITY).x
+        self.size(view.sides(node), f32::INFINITY).x
     }
 
     fn least<'d, S: Stage<'d>>(
@@ -68,12 +68,12 @@ impl Widget for Picture<'_> {
 
     fn high<'d, S: Stage<'d>>(
         &self,
-        _: &mut View<'d, S>,
+        view: &mut View<'d, S>,
         _: &S::Floor,
         (node, _): (&'d Node, Id),
         width: f32,
     ) -> f32 {
-        self.size(&node.look, width).y
+        self.size(view.sides(node), width).y
     }
 
     fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
@@ -85,7 +85,9 @@ impl Widget for Picture<'_> {
         if !name.is_empty() {
             view.stage.says(on, rect, Role::Picture, name);
         }
-        let round = if look.is_round {
+        let round = if let Some(own) = here.corners {
+            Round::Own(own)
+        } else if look.is_round {
             Round::Full
         } else if rect.height() <= SMALL {
             Round::Tile

@@ -39,7 +39,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ("backspin-macros", &["backspin-words"], &[]),
     ("backspin", &["backspin-contract", "backspin-macros", "backspin-words"], &[]),
     // Where everything in an add-on's view stands, whatever paints it.
-    ("bsp-view", &["backspin-contract"], &[]),
+    ("bsp-view", &["backspin-contract"], &["backspin"]),
     // Layer 2: the games' integrations and their registry.
     ("game-*", &["bsp-model", "bsp-integration"], &[]),
     (

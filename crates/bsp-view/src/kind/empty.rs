@@ -9,7 +9,7 @@ use crate::id::Id;
 use crate::look::{self, EMPTY_ICON, EMPTY_MARK as MARK, EMPTY_TOP as TOP, LEAST_BLOCK};
 use crate::plain::Parts;
 use crate::stage::{Color, Letters, Paint, Role, Said, Stage, Words};
-use crate::view::{View, children};
+use crate::view::View;
 
 /// Between the parts.
 const GAP: f32 = look::MEDIUM;
@@ -24,13 +24,8 @@ pub(crate) struct Empty<'a> {
 
 impl<'a> Empty<'a> {
     fn lines(&self) -> [Words<'a>; 2] {
-        let line = |text, letters, color| Words {
-            text,
-            letters,
-            is_strong: false,
-            is_one_line: false,
-            color,
-        };
+        let line =
+            |text, letters, color| Words { is_one_line: false, ..Words::of(text, letters, color) };
         [
             line(self.title, Letters::Style(TextStyle::Lead), Color::Text),
             line(self.text, Letters::Style(TextStyle::Body), Color::Muted),
@@ -54,7 +49,7 @@ fn ways<'d, S: Stage<'d>>(
     (node, id): (&'d Node, Id),
 ) -> Size {
     let mut size = Size::default();
-    for (child, id) in children(node, id) {
+    for (child, id) in view.children(node, id) {
         let width = view.wide(on, child, id);
         let gap = if size.x > 0.0 { GAP } else { 0.0 };
         size = Size::new(size.x + gap + width, size.y.max(view.high(on, child, id, width)));
@@ -96,10 +91,10 @@ impl Widget for Empty<'_> {
     ) -> f32 {
         let [title, text] = self.sizes(view, on, width);
         let own = TOP + MARK + GAP + title.y + GAP + text.y;
-        if children(node, id).next().is_some() {
-            own + GAP + ways(view, on, (node, id)).y
-        } else {
+        if view.children(node, id).is_empty() {
             own
+        } else {
+            own + GAP + ways(view, on, (node, id)).y
         }
     }
 
@@ -135,7 +130,7 @@ impl Widget for Empty<'_> {
         }
         let ways = ways(view, on, (node, id));
         let mut left = x(ways.x);
-        for (child, id) in children(node, id) {
+        for (child, id) in view.children(node, id) {
             let own = view.wide(on, child, id);
             let place = Rect::sized(Pos::new(left, top), Size::new(own, ways.y));
             view.draw(on, child, id, place);

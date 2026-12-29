@@ -5,10 +5,11 @@
 
 use std::borrow::Cow;
 
-use backspin_contract::view::{Align, Look, Node, Space, TextStyle};
+use backspin_contract::view::{Align, Dist, Letters as Set, Look, Node, Space, TextStyle};
 
 use crate::geometry::{Pos, Rect, Size};
 use crate::stage::{Color, Letters, Words};
+use crate::surface::Rgba;
 
 pub const TINY: f32 = 4.0;
 pub const SMALL: f32 = 8.0;
@@ -49,6 +50,9 @@ pub const LEAST_BLOCK: f32 = 140.0;
 /// How wide a part of the app likes to be: a list, clips, the player.
 pub const APP_PART: f32 = 480.0;
 
+/// How strong quiet words are in an ink of the add-on's own.
+const QUIET: f32 = 0.7;
+
 pub const fn space(space: Space) -> f32 {
     match space {
         Space::None => 0.0,
@@ -56,6 +60,14 @@ pub const fn space(space: Space) -> f32 {
         Space::Small => SMALL,
         Space::Medium => MEDIUM,
         Space::Large => LARGE,
+    }
+}
+
+/// A distance in points.
+pub const fn dist(own: Dist) -> f32 {
+    match own {
+        Dist::Named(own) => space(own),
+        Dist::Points(own) => own,
     }
 }
 
@@ -75,19 +87,30 @@ pub const fn is_one_line(style: TextStyle, look: &Look) -> bool {
 }
 
 /// A text as its style and its look have it. Figures have one width in every style, so
-/// [`Look::is_number`] needs nothing more.
-pub const fn words<'a>(text: &'a str, style: TextStyle, look: &Look) -> Words<'a> {
+/// [`Look::is_number`] needs nothing more. `set` is what is said of the letters of all around it,
+/// and `ink` the colour of all that names none.
+pub(crate) fn words<'a>(
+    text: &'a str,
+    style: TextStyle,
+    look: &Look,
+    (set, ink): (Set, Option<Rgba>),
+) -> Words<'a> {
     let is_quiet = look.is_muted || (matches!(style, TextStyle::Small) && !look.is_strong);
-    let rest = match (is_quiet, look.is_strong) {
-        (true, _) => Color::Muted,
-        (false, true) => Color::Strong,
-        (false, false) => Color::Text,
+    let rest = match (ink, is_quiet, look.is_strong) {
+        // One step back from it, as the theme's quiet words are from its others.
+        (Some(ink), true, _) => Color::Own(ink.faded(QUIET)),
+        (Some(ink), false, _) => Color::Own(ink),
+        (None, true, _) => Color::Muted,
+        (None, false, true) => Color::Strong,
+        (None, false, false) => Color::Text,
     };
     Words {
         text,
+        pieces: &[],
+        set,
         letters: Letters::Style(style),
         is_strong: look.is_strong,
-        is_one_line: is_one_line(style, look),
+        is_one_line: is_one_line(style, look) && set.most_lines.is_none(),
         color: Color::toned(look.tone, rest),
     }
 }
@@ -97,12 +120,6 @@ pub const fn words<'a>(text: &'a str, style: TextStyle, look: &Look) -> Words<'a
 pub fn words_at(rect: Rect, size: Size, is_centred: bool) -> Pos {
     let x = if is_centred { rect.center().x - size.x / 2.0 } else { rect.min.x };
     Pos::new(x, rect.min.y + ((rect.height() - size.y) / 2.0).max(0.0).floor())
-}
-
-/// What a node without words of its own is called: its name, or what the pointer reads there.
-pub fn said(node: &Node) -> &str {
-    let Look { name, hint, .. } = &node.look;
-    if name.is_empty() { hint } else { name }
 }
 
 /// What a screen reader calls a node that can be clicked: its hint, else all its words.

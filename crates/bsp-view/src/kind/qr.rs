@@ -14,8 +14,8 @@ const SIDE: f32 = 200.0;
 pub(crate) struct Qr<'a>(pub &'a str);
 
 impl Qr<'_> {
-    fn side(look: &Look, room: f32) -> f32 {
-        look.width.or(look.height).unwrap_or(SIDE).min(room)
+    fn side([width, height]: [Option<f32>; 2], room: f32) -> f32 {
+        width.or(height).unwrap_or(SIDE).min(room)
     }
 }
 
@@ -26,12 +26,12 @@ impl Widget for Qr<'_> {
 
     fn wide<'d, S: Stage<'d>>(
         &self,
-        _: &mut View<'d, S>,
+        view: &mut View<'d, S>,
         _: &S::Floor,
         (node, _): (&'d Node, Id),
         _: bool,
     ) -> f32 {
-        Self::side(&node.look, f32::INFINITY)
+        Self::side(view.sides(node), f32::INFINITY)
     }
 
     fn least<'d, S: Stage<'d>>(
@@ -45,12 +45,12 @@ impl Widget for Qr<'_> {
 
     fn high<'d, S: Stage<'d>>(
         &self,
-        _: &mut View<'d, S>,
+        view: &mut View<'d, S>,
         _: &S::Floor,
         (node, _): (&'d Node, Id),
         width: f32,
     ) -> f32 {
-        Self::side(&node.look, width)
+        Self::side(view.sides(node), width)
     }
 
     fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {

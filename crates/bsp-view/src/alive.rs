@@ -1,0 +1,548 @@
+//! What of a view changes without the add-on: the states of its nodes, the values that live in the
+//! app, and looks on their way.
+//!
+//! - [`Alive`] is one frame: who stands around whom ([`Entry`]), found once at its start, so that a
+//!   node asked for its width out of the middle of a layout still knows its group.
+//! - [`Kept`] is what outlives the frame, under the id of the view's root.
+//! - [`Eyes`] answers a condition for a node where it stands ([`Around`]).
+//!
+//! **What moves nobody.** A room is asked for without what the hand does, a paint with it, so a
+//! layout never waits for the pointer. The states of the hand are those of the frame before until
+//! the node is drawn.
+//!
+//! **At rest nothing runs**: a frame is asked for only while a value or a look is on its way.
+//!
+//! **Bound**: one memory per node with a look of its own that was drawn in the last frame.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use backspin_contract::drawing::{Drawing, Part, Shape};
+use backspin_contract::view::{
+    Around, Behaviour, Cond, Kind, Lives, Look, Node, On, Paint, Point, Range, Reaction, Room,
+    State, eased,
+};
+
+use crate::acts::Flow;
+use crate::geometry::Size;
+use crate::hands::Hands;
+use crate::id::Id;
+use crate::paint::Seen;
+use crate::stage::Stage;
+use crate::view::{ByNode, View, address, child_id, is_control};
+
+/// What is around a view in this frame, as far as only the painter knows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a state of its own")]
+pub struct World {
+    /// In seconds; it only grows.
+    pub now: f64,
+    /// The room of the place the view stands in, as far as it is seen.
+    pub place: Size,
+    pub is_light: bool,
+    /// The user wants less motion.
+    pub is_still: bool,
+    /// Another window is in front.
+    pub is_behind: bool,
+    pub game_runs: bool,
+    /// The add-ons are being started again.
+    pub is_host_gone: bool,
+}
+
+/// A node with something of its own to say, or a part of a drawing.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum What<'d> {
+    Node(&'d Node),
+    Part(&'d Part),
+}
+
+impl<'d> What<'d> {
+    pub fn look(self) -> &'d Look {
+        match self {
+            Self::Node(own) => &own.look,
+            Self::Part(own) => &own.look,
+        }
+    }
+
+    pub fn on(self) -> &'d [Reaction] {
+        match self {
+            Self::Node(own) => &own.on,
+            Self::Part(own) => &own.on,
+        }
+    }
+
+    pub fn action(self, on: On) -> Option<u32> {
+        self.on().iter().find(|own| own.on == on).map(|own| own.action)
+    }
+
+    fn is_by_itself(self, state: State) -> Option<bool> {
+        match self {
+            Self::Node(own) => own.is_by_itself(state),
+            Self::Part(own) => own.is_by_itself(state),
+        }
+    }
+
+    /// Whether the app draws it and does what the hand does to it.
+    pub fn is_control(self) -> bool {
+        matches!(self, Self::Node(own) if is_control(own) || matches!(own.kind, Kind::Item { .. }))
+    }
+}
+
+/// Where one of them stands.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Entry<'d> {
+    pub what: What<'d>,
+    pub id: Id,
+    /// The nearest one around it.
+    pub around: Option<usize>,
+}
+
+/// Which states a node is in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct States(u32);
+
+impl States {
+    pub const fn has(self, state: State) -> bool {
+        self.0 & (1 << state as u32) != 0
+    }
+
+    pub const fn put(&mut self, state: State, is_so: bool) {
+        let bit = 1 << state as u32;
+        self.0 = if is_so { self.0 | bit } else { self.0 & !bit };
+    }
+}
+
+/// What is remembered of a node.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Memory {
+    /// The frame it was asked for last, and the one it was drawn in last.
+    seen_in: u64,
+    drawn_in: u64,
+    /// When it came.
+    came: f64,
+    pub states: States,
+    look: Option<Run>,
+    fold: Option<Fold>,
+    /// What the user turned it to ([`Behaviour::Range`], [`Behaviour::Point`]).
+    pub turned: Option<[f64; 2]>,
+    /// Where it was when the hand began to turn it.
+    pub turn_from: [f64; 2],
+    /// Whether it has come into view since it began to say so.
+    pub has_come: bool,
+    /// Where Tab stops in it ([`Behaviour::Walk`]).
+    pub walk_stop: Option<Id>,
+    /// Whether what stands over it was there in the last frame, and since when the pointer rests on
+    /// it.
+    pub was_open: bool,
+    pub rests_since: Option<f64>,
+}
+
+/// A look on its way.
+#[derive(Clone, Debug)]
+struct Run {
+    /// What it goes to, as the add-on says it: a value that runs in it is no new way.
+    to: Paint,
+    from: Seen,
+    since: f64,
+    last: Seen,
+}
+
+/// A node that folds away or unfolds.
+#[derive(Clone, Copy, Debug)]
+struct Fold {
+    is_gone: bool,
+    from: f32,
+    since: f64,
+}
+
+/// What of a view outlives a frame.
+#[derive(Debug, Default)]
+pub(crate) struct Kept {
+    frame: u64,
+    pub lives: Lives,
+    pub nodes: HashMap<Id, Memory>,
+    pub hands: Hands,
+    pub flow: Option<Flow>,
+    /// Who takes the wheel where the pointer is.
+    pub wheel: Option<Id>,
+}
+
+/// One frame of a view (module doc).
+#[derive(Default)]
+pub(crate) struct Alive<'d> {
+    entries: Vec<Entry<'d>>,
+    by_node: ByNode<usize, usize>,
+    kept: Arc<Mutex<Kept>>,
+    pub world: World,
+    /// Whether any node has more than what every view has always had. Without it nothing here is
+    /// asked.
+    pub is_on: bool,
+    /// Whether any has hands of its own: then the core finds out who a hand is for.
+    pub has_hands: bool,
+    pub is_moving: bool,
+}
+
+/// Whether a look says something only this part of the core knows.
+fn is_said(look: &Look) -> bool {
+    look.paint.is_some()
+        || look.room.is_some()
+        || !look.when.is_empty()
+        || look.appears.is_some()
+        || !look.group.is_empty()
+        || has_hands(look)
+        || look.above.is_some()
+        || look.comes_into_view
+        || look.is_busy
+        || look.is_read_only
+        || look.invalid_because.is_some()
+}
+
+/// Whether its words are values that live in the app.
+fn has_live_words(node: &Node) -> bool {
+    matches!(&node.kind, Kind::Text { runs, .. } if runs.iter().any(|own| own.says.is_some()))
+}
+
+const fn has_hands(look: &Look) -> bool {
+    !look.hands.is_empty() || look.does.is_some()
+}
+
+impl<'d> Alive<'d> {
+    /// Finds who stands around whom in the tree of `root`.
+    pub fn of(root: &'d Node, id: Id, kept: Arc<Mutex<Kept>>, world: World) -> Self {
+        let mut own = Self { kept, world, ..Self::default() };
+        own.is_on = !root.look.lives.is_empty();
+        own.enter(root, id, None);
+        if own.is_on {
+            let (now, is_still) = (world.now, world.is_still);
+            let mut kept = own.kept();
+            kept.lives.follow(&root.look.lives, now);
+            if is_still {
+                kept.lives.stand_still();
+            }
+        } else {
+            own.entries.clear();
+            own.by_node.clear();
+        }
+        own
+    }
+
+    fn enter(&mut self, node: &'d Node, id: Id, around: Option<usize>) {
+        let look = &node.look;
+        let is_said = is_said(look) || has_live_words(node);
+        self.is_on |= is_said;
+        self.has_hands |= has_hands(look);
+        // Whoever takes a click by itself keeps it from what is around it.
+        let takes = !node.on.is_empty() || !look.menu.is_empty() || look.shows.is_some();
+        let around = if is_said || takes || is_control(node) {
+            Some(self.put(What::Node(node), id, around, address(node)))
+        } else {
+            around
+        };
+        for (at, child) in node.children.iter().enumerate() {
+            self.enter(child, child_id(child, id, at), around);
+        }
+        for (at, tool) in node.tools.iter().enumerate() {
+            self.enter(tool, id.with(("tool", at)), around);
+        }
+        if let Kind::Drawing(Drawing { shapes, .. }) = &node.kind {
+            self.parts(shapes, id.with("parts"), around);
+        }
+        if let Some(above) = &look.above {
+            self.enter(&above.node, id.with("above"), around);
+        }
+    }
+
+    fn parts(&mut self, shapes: &'d [Shape], id: Id, around: Option<usize>) {
+        for (at, shape) in shapes.iter().enumerate() {
+            match shape {
+                Shape::Cut { shapes, .. } => self.parts(shapes, id.with(at), around),
+                Shape::Part(part) => {
+                    let id = if part.key.is_empty() { id.with(at) } else { id.with(&part.key) };
+                    self.is_on = true;
+                    self.has_hands |= has_hands(&part.look) || !part.on.is_empty();
+                    let address = std::ptr::from_ref::<Part>(part).addr();
+                    let around = Some(self.put(What::Part(part), id, around, address));
+                    self.parts(&part.shapes, id, around);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn put(&mut self, what: What<'d>, id: Id, around: Option<usize>, address: usize) -> usize {
+        let at = self.entries.len();
+        self.entries.push(Entry { what, id, around });
+        self.by_node.insert(address, at);
+        at
+    }
+
+    pub fn kept(&self) -> MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn find(&self, node: &Node) -> Option<usize> {
+        if self.is_on { self.by_node.get(&address(node)).copied() } else { None }
+    }
+
+    pub fn find_part(&self, part: &Part) -> Option<usize> {
+        self.by_node.get(&std::ptr::from_ref(part).addr()).copied()
+    }
+
+    pub fn entry(&self, at: usize) -> Option<Entry<'d>> {
+        self.entries.get(at).copied()
+    }
+
+    /// The entry that had this id in the frame before.
+    pub fn with_id(&self, id: Id) -> Option<usize> {
+        self.entries.iter().position(|own| own.id == id)
+    }
+
+    /// It and all that stand around it, from it outwards.
+    pub fn chain(&self, at: Option<usize>) -> impl Iterator<Item = (usize, Entry<'d>)> + '_ {
+        let step = |(_, own): &(usize, Entry<'d>)| {
+            let around = own.around?;
+            Some((around, self.entry(around)?))
+        };
+        std::iter::successors(at.and_then(|at| Some((at, self.entry(at)?))), step)
+    }
+
+    fn eyes<'a>(&'a self, kept: &'a Kept, at: usize, width: f32) -> Eyes<'a, 'd> {
+        Eyes { alive: self, kept, at, width }
+    }
+
+    /// The room `at` asks for where `width` is given to what it stands in. `None` when it says
+    /// nothing.
+    pub fn room(&self, at: usize, width: f32) -> Option<Room> {
+        let look = self.entry(at)?.what.look();
+        let says = look.room.is_some() || look.when.iter().any(|own| own.room != Room::default());
+        says.then(|| look.now(&self.eyes(&self.kept(), at, width), false).1)
+    }
+
+    /// How much of a node is there, from 0 for one that is gone to 1; in between it folds.
+    pub fn presence(&mut self, at: usize, is_gone: bool) -> f32 {
+        let target = if is_gone { 0.0 } else { 1.0 };
+        let Some(entry) = self.entry(at) else { return target };
+        let Some(ease) = entry.what.look().ease.filter(|_| !self.world.is_still) else {
+            return target;
+        };
+        let now = self.world.now;
+        let mut kept = self.kept();
+        let frame = kept.frame;
+        let memory = kept.nodes.entry(entry.id).or_default();
+        memory.seen_in = frame;
+        let fold = memory.fold.get_or_insert(Fold { is_gone, from: target, since: f64::MIN });
+        let share = |fold: &Fold, to: f32| {
+            let (part, is_moving) = eased(ease, now - fold.since);
+            (if is_moving { fold.from + (to - fold.from) * part } else { to }, is_moving)
+        };
+        if fold.is_gone != is_gone {
+            let was = share(fold, 1.0 - target).0;
+            *fold = Fold { is_gone, from: was, since: now };
+        }
+        let (part, is_moving) = share(fold, target);
+        drop(kept);
+        self.is_moving |= is_moving;
+        // It may go a little beyond its end; a room cannot.
+        part.clamp(0.0, 1.0)
+    }
+
+    /// What `look` asks of the eyes of `at`.
+    pub fn ask<R>(&self, at: usize, width: f32, ask: impl FnOnce(&dyn Around) -> R) -> R {
+        ask(&self.eyes(&self.kept(), at, width))
+    }
+
+    /// The paint of `at` in this frame; `find` makes one that is seen of what the add-on says. The
+    /// second one is where the pointer finds it: without what the hand does to it.
+    pub fn paint(
+        &mut self,
+        (at, width): (usize, f32),
+        find: impl Fn(&Paint, &dyn Around) -> Seen,
+    ) -> (Seen, Option<Seen>) {
+        let Some(entry) = self.entry(at) else { return Default::default() };
+        let look = entry.what.look();
+        let now = self.world.now;
+        let mut kept = self.kept();
+        let eyes = self.eyes(&kept, at, width);
+        let (said, _) = look.now(&eyes, true);
+        let target = find(&said, &eyes);
+        let is_of_the_hand = look.when.iter().any(|own| own.on.is_of_the_hand());
+        let rests = is_of_the_hand.then(|| find(&look.now(&eyes, false).0, &eyes));
+        let appears = look.appears.as_deref().filter(|_| !self.world.is_still);
+        let begins = appears.map(|own| {
+            let mut paint = said.clone();
+            paint.lay(own.from.clone());
+            (find(&paint, &eyes), own.ease, f64::from(own.after_ms) / 1000.0)
+        });
+        let frame = kept.frame;
+        let memory = kept.nodes.entry(entry.id).or_default();
+        // One that was not there in the frame before is new, and where it comes from is its own
+        // look unless it says how it appears.
+        if memory.drawn_in == 0 || memory.drawn_in + 1 < frame {
+            (memory.came, memory.look) = (now, None);
+        }
+        (memory.seen_in, memory.drawn_in) = (frame, frame);
+        let mut is_moving = false;
+        let mut seen = target;
+        if let Some(ease) = look.ease.filter(|_| !self.world.is_still) {
+            let run = memory.look.get_or_insert_with(|| Run {
+                to: said.clone(),
+                from: seen.clone(),
+                since: f64::MIN,
+                last: seen.clone(),
+            });
+            if run.to != said {
+                *run = Run { to: said, from: run.last.clone(), since: now, last: run.last.clone() };
+            }
+            let (part, is_under_way) = eased(ease, now - run.since);
+            if is_under_way {
+                seen = run.from.toward(&seen, part);
+            }
+            run.last.clone_from(&seen);
+            is_moving |= is_under_way;
+        }
+        if let Some((from, ease, after)) = begins {
+            let (part, is_under_way) = eased(ease, (now - memory.came - after).max(0.0));
+            if is_under_way {
+                seen = from.toward(&seen, part);
+            }
+            is_moving |= is_under_way;
+        }
+        drop(kept);
+        self.is_moving |= is_moving;
+        (seen, rests)
+    }
+
+    /// Remembers something of `at`, which is drawn in this frame.
+    pub fn note(&self, at: usize, note: impl FnOnce(&mut Memory)) {
+        let Some(entry) = self.entry(at) else { return };
+        let mut kept = self.kept();
+        let frame = kept.frame;
+        let memory = kept.nodes.entry(entry.id).or_default();
+        memory.seen_in = frame;
+        note(memory);
+    }
+
+    /// The frame is drawn: what was not in it is forgotten.
+    pub fn end(&self) {
+        let mut kept = self.kept();
+        let frame = kept.frame;
+        kept.nodes.retain(|_, own| own.seen_in == frame);
+        kept.frame += 1;
+    }
+
+    /// Before the first frame anything is drawn in.
+    pub fn begin(&self) {
+        let mut kept = self.kept();
+        kept.frame = kept.frame.max(1);
+    }
+}
+
+/// A node where it stands, asked by a condition.
+struct Eyes<'a, 'd> {
+    alive: &'a Alive<'d>,
+    kept: &'a Kept,
+    at: usize,
+    width: f32,
+}
+
+impl Around for Eyes<'_, '_> {
+    fn is(&self, state: State) -> bool {
+        let Some(entry) = self.alive.entry(self.at) else { return false };
+        if let Some(is_so) = entry.what.is_by_itself(state) {
+            return is_so;
+        }
+        let world = &self.alive.world;
+        match state {
+            State::Light => world.is_light,
+            State::Dark => !world.is_light,
+            State::LessMotion => world.is_still,
+            State::WindowBehind => world.is_behind,
+            State::GameRuns => world.game_runs,
+            State::HostGone => world.is_host_gone,
+            State::Open => entry.what.look().above.as_deref().is_some_and(|own| {
+                let flag = self.kept.lives.number(&own.flag, world.now);
+                flag.is_some_and(|now| now > 0.0)
+            }),
+            _ => self.kept.nodes.get(&entry.id).is_some_and(|own| own.states.has(state)),
+        }
+    }
+
+    fn live(&self, key: &str) -> Option<[f32; 2]> {
+        if !key.is_empty() {
+            return self.kept.lives.get(key, self.alive.world.now);
+        }
+        let mut chain = self.alive.chain(Some(self.at));
+        let own = chain.find_map(|(_, own)| Some((own.id, turned(own.what.look())?)));
+        let (id, (key, at)) = own?;
+        if !key.is_empty() {
+            return self.live(key);
+        }
+        let now = self.kept.nodes.get(&id).and_then(|own| own.turned).unwrap_or(at);
+        #[expect(clippy::cast_possible_truncation, reason = "a look is drawn with these")]
+        let now = now.map(|own| own as f32);
+        Some(now)
+    }
+
+    fn room(&self) -> [f32; 2] {
+        [self.width, self.alive.world.place.y]
+    }
+
+    fn within(&self, name: &str, cond: &Cond) -> Option<bool> {
+        let around = self.alive.entry(self.at)?.around;
+        let mut chain = self.alive.chain(around);
+        let (at, _) = chain.find(|(_, own)| own.what.look().group == name)?;
+        cond.holds(&Self { at, ..*self })
+    }
+}
+
+/// The value a look turns, by its name and as it says it.
+pub(crate) fn turned(look: &Look) -> Option<(&str, [f64; 2])> {
+    match look.does.as_deref()? {
+        Behaviour::Range(Range { live, at, .. }) => Some((live, [*at, 0.0])),
+        Behaviour::Point(Point { live, at, .. }) => Some((live, *at)),
+        Behaviour::Press
+        | Behaviour::Toggle { .. }
+        | Behaviour::Pick { .. }
+        | Behaviour::Walk { .. } => None,
+    }
+}
+
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "what lives in a view stands in a file of its own"
+)]
+impl<'d, S: Stage<'d>> View<'d, S> {
+    /// Begins a frame of the tree of `node`, which has `width` points. Before anything is asked of
+    /// it: a view that is only measured begins as well.
+    pub fn begin(&mut self, on: &S::Floor, node: &'d Node, id: Id, width: f32) {
+        let own = id.with("alive");
+        let world = self.stage.world(on);
+        // Most views have nothing that is alive, and then none of this is kept.
+        let before = self.stage.recall::<Arc<Mutex<Kept>>>(on, own);
+        let is_new = before.is_none();
+        self.alive = Alive::of(node, id, before.unwrap_or_default(), world);
+        if self.alive.is_on {
+            self.alive.begin();
+            if is_new {
+                let kept = Arc::clone(&self.alive.kept);
+                self.stage.keep(on, own, Some(kept));
+            }
+        } else if !is_new {
+            self.stage.keep::<Arc<Mutex<Kept>>>(on, own, None);
+        }
+        self.given.width = width;
+    }
+
+    /// The room `node` asks for, `None` when it says nothing about it.
+    pub(crate) fn room(&mut self, node: &Node) -> Option<Rc<Room>> {
+        let at = self.alive.find(node)?;
+        let key = (address(node), self.given.width.to_bits());
+        if let Some(room) = self.rooms.get(&key) {
+            return room.clone();
+        }
+        let room = self.alive.room(at, self.given.width).map(Rc::new);
+        self.rooms.insert(key, room.clone());
+        room
+    }
+}

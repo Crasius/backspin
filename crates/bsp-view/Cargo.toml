@@ -15,3 +15,6 @@ doctest = false
 
 [dependencies]
 backspin-contract.workspace = true
+
+[dev-dependencies]
+backspin.workspace = true

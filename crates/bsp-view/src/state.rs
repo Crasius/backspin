@@ -54,6 +54,19 @@ where
     theirs.clone()
 }
 
+/// What the control `id` shows now, for whoever only looks.
+pub(crate) fn peek<'d, S: Stage<'d>, T>(view: &View<'d, S>, on: &S::Floor, id: Id, theirs: &T) -> T
+where
+    T: Clone + PartialEq + Send + Sync + 'static,
+{
+    let pending = view.stage.recall::<Pending<T>>(on, pending_id(id));
+    let last = pending.and_then(|mut own| {
+        let is_under_way = own.follow(theirs, view.answers);
+        own.sent.pop().filter(|_| is_under_way)
+    });
+    last.unwrap_or_else(|| theirs.clone())
+}
+
 /// What [`View::changed`] does.
 pub(crate) fn changed<'d, S: Stage<'d>, T>(
     view: &mut View<'d, S>,

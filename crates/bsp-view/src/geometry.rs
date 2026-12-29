@@ -1,5 +1,9 @@
 //! Places and sizes in points, y running down.
 
+use backspin_contract::view::Pads;
+
+use crate::look;
+
 /// A place.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pos {
@@ -19,6 +23,43 @@ pub struct Size {
 pub struct Rect {
     pub min: Pos,
     pub max: Pos,
+}
+
+/// The space inside each side of a rectangle.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Inset {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+impl Inset {
+    pub const fn all(own: f32) -> Self {
+        Self { top: own, right: own, bottom: own, left: own }
+    }
+
+    pub const fn of(own: &Pads) -> Self {
+        Self {
+            top: look::dist(own.top),
+            right: look::dist(own.right),
+            bottom: look::dist(own.bottom),
+            left: look::dist(own.left),
+        }
+    }
+
+    /// As far outside as it is inside.
+    pub fn back(self) -> Self {
+        Self { top: -self.top, right: -self.right, bottom: -self.bottom, left: -self.left }
+    }
+
+    pub fn across(self) -> f32 {
+        self.left + self.right
+    }
+
+    pub fn down(self) -> f32 {
+        self.top + self.bottom
+    }
 }
 
 impl Pos {
@@ -80,6 +121,14 @@ impl Rect {
         )
     }
 
+    #[must_use]
+    pub(crate) fn inset(self, by: Inset) -> Self {
+        Self::new(
+            Pos::new(self.min.x + by.left, self.min.y + by.top),
+            Pos::new(self.max.x - by.right, self.max.y - by.bottom),
+        )
+    }
+
     /// Moved down by `by`.
     #[must_use]
     pub fn lower(self, by: f32) -> Self {
@@ -89,6 +138,11 @@ impl Rect {
     #[must_use]
     pub const fn with_left(self, x: f32) -> Self {
         Self { min: Pos::new(x, self.min.y), ..self }
+    }
+
+    #[must_use]
+    pub const fn with_right(self, x: f32) -> Self {
+        Self { max: Pos::new(x, self.max.y), ..self }
     }
 
     #[must_use]

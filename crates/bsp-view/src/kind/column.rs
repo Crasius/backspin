@@ -1,7 +1,7 @@
 //! Children below each other: how wide each one is, the gaps between them, and who gets the height.
-//! A card is a column on a surface.
+//! A card is a column on a surface. One that runs across is a row.
 
-use backspin_contract::view::{Align, Kind, Look, Node, TextStyle};
+use backspin_contract::view::{Align, Axis, Kind, Look, Node, TextStyle};
 
 use super::{Here, InCard, Nature, Stands, Widget, item, least_of_widest, nature, row, widest};
 use crate::geometry::{Pos, Rect, Size};
@@ -9,7 +9,7 @@ use crate::id::Id;
 use crate::look;
 use crate::plain::Parts;
 use crate::stage::Stage;
-use crate::view::{View, children, gap, gives_way, grows, is_block};
+use crate::view::{Long, View, before_each, gives_way, stands};
 
 /// The parts of a view that are not one group: the sections of a page.
 const SECTIONS: f32 = 20.0;
@@ -29,9 +29,13 @@ impl Widget for Column {
         view: &mut View<'d, S>,
         on: &S::Floor,
         at: (&'d Node, Id),
-        _: bool,
+        is_exact: bool,
     ) -> f32 {
-        widest(view, on, at)
+        if runs_across(view, at.0) {
+            row::wide(view, on, at, is_exact)
+        } else {
+            widest(view, on, at)
+        }
     }
 
     fn least<'d, S: Stage<'d>>(
@@ -40,7 +44,11 @@ impl Widget for Column {
         on: &S::Floor,
         at: (&'d Node, Id),
     ) -> f32 {
-        least_of_widest(view, on, at)
+        if runs_across(view, at.0) {
+            row::least_wide(view, on, at)
+        } else {
+            least_of_widest(view, on, at)
+        }
     }
 
     fn high<'d, S: Stage<'d>>(
@@ -77,9 +85,13 @@ impl Widget for Card {
         view: &mut View<'d, S>,
         on: &S::Floor,
         at: (&'d Node, Id),
-        _: bool,
+        is_exact: bool,
     ) -> f32 {
-        widest(view, on, at)
+        if runs_across(view, at.0) {
+            row::wide(view, on, at, is_exact)
+        } else {
+            widest(view, on, at)
+        }
     }
 
     fn least<'d, S: Stage<'d>>(
@@ -88,7 +100,11 @@ impl Widget for Card {
         on: &S::Floor,
         at: (&'d Node, Id),
     ) -> f32 {
-        least_of_widest(view, on, at)
+        if runs_across(view, at.0) {
+            row::least_wide(view, on, at)
+        } else {
+            least_of_widest(view, on, at)
+        }
     }
 
     fn high<'d, S: Stage<'d>>(
@@ -108,6 +124,11 @@ impl Widget for Card {
     fn plain(&self, _: &mut Look, parts: Parts<'_>) -> Option<(Kind, Vec<Node>)> {
         Some((Kind::Card, parts.read()))
     }
+}
+
+/// Whether the children of a column stand beside each other. A card of settings stays one.
+fn runs_across<'d, S: Stage<'d>>(view: &mut View<'d, S>, node: &'d Node) -> bool {
+    row::runs(view, node) == Axis::Across && !is_settings_card(node)
 }
 
 /// Whether a node is a row of a card of settings wherever it stands.
@@ -133,11 +154,14 @@ pub(crate) fn across<'d, S: Stage<'d>>(
     (node, id): (&'d Node, Id),
     room: f32,
 ) -> (f32, f32) {
-    let most = node.look.width.or(node.look.max_width).unwrap_or(f32::INFINITY).min(room);
-    if align == Align::Stretch || (align == Align::Auto && is_block(node)) {
+    let own = view.own(node);
+    let align = stands(&own, align);
+    let named = own.width.map(|width| own.clamped(width.of(room))).or_else(|| own.fixed());
+    let most = named.unwrap_or(own.most[0]).min(room);
+    if align == Align::Stretch || (align == Align::Auto && view.is_block(node)) {
         return (0.0, most);
     }
-    let width = view.wide(on, node, id).min(most);
+    let width = named.unwrap_or_else(|| view.wide(on, node, id)).min(most);
     let offset = match align {
         Align::Center => ((room - width) / 2.0).floor(),
         Align::End => room - width,
@@ -151,6 +175,8 @@ pub(crate) fn across<'d, S: Stage<'d>>(
 struct Part<'n> {
     nodes: Vec<(&'n Node, Id)>,
     is_card: bool,
+    /// How much of it is there: less than 1 while it folds.
+    presence: f32,
 }
 
 impl<'n> Part<'n> {
@@ -160,16 +186,20 @@ impl<'n> Part<'n> {
     }
 }
 
-fn parts(node: &Node, id: Id) -> Vec<Part<'_>> {
+fn parts<'d, S: Stage<'d>>(view: &mut View<'d, S>, node: &'d Node, id: Id) -> Vec<Part<'d>> {
+    let nodes = view.children(node, id);
     if is_settings_card(node) {
-        return vec![Part { nodes: children(node, id).collect(), is_card: true }];
+        return vec![Part { nodes, is_card: true, presence: 1.0 }];
     }
-    let mut parts: Vec<Part<'_>> = Vec::new();
-    for child in children(node, id) {
+    let mut parts: Vec<Part<'d>> = Vec::new();
+    for child in nodes {
         let is_card = is_row(child.0);
         match parts.last_mut() {
             Some(last) if is_card && last.is_card => last.nodes.push(child),
-            _ => parts.push(Part { nodes: vec![child], is_card }),
+            _ => {
+                let presence = if is_card { 1.0 } else { view.own(child.0).presence };
+                parts.push(Part { nodes: vec![child], is_card, presence });
+            }
         }
     }
     parts
@@ -205,16 +235,27 @@ fn between(before: &Part<'_>, after: &Part<'_>, rest: f32) -> f32 {
 }
 
 /// The parts of a column with the gap before each.
-fn spaced(node: &Node, id: Id) -> Vec<(f32, Part<'_>)> {
-    let rest = gap(node);
-    let mut spaced: Vec<(f32, Part<'_>)> = Vec::new();
-    for part in parts(node, id) {
+fn spaced<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    node: &'d Node,
+    id: Id,
+) -> Vec<(f32, Part<'d>)> {
+    let own = view.own(node);
+    let (rest, is_said) = (own.gap[1], own.is_gap_said);
+    let mut spaced: Vec<(f32, Part<'d>)> = Vec::new();
+    for part in parts(view, node, id) {
         let gap = match spaced.last() {
             None => 0.0,
-            Some(_) if node.look.gap.is_some() => rest,
+            Some(_) if is_said => rest,
             Some((_, last)) => between(last, &part, rest),
         };
         spaced.push((gap, part));
+    }
+    if spaced.iter().any(|(_, part)| part.presence < 1.0) {
+        let there: Vec<f32> = spaced.iter().map(|(_, part)| part.presence).collect();
+        for ((gap, _), part) in spaced.iter_mut().zip(before_each(there)) {
+            *gap *= part;
+        }
     }
     spaced
 }
@@ -248,12 +289,32 @@ pub(crate) fn stacked<'d, S: Stage<'d>>(
     (node, id): (&'d Node, Id),
     width: f32,
 ) -> f32 {
+    if runs_across(view, node) {
+        return row::high(view, on, (node, id), width);
+    }
     let mut height = 0.0;
-    for (gap, part) in spaced(node, id) {
+    for (gap, part) in spaced(view, node, id) {
         let own = part_across(view, on, node.look.align, &part, width).1;
-        height += gap + part_high(view, on, &part, own);
+        height += gap + part_high(view, on, &part, own) * part.presence;
     }
     height
+}
+
+/// How far down each part of a column begins in `rect`: where a scroll comes to rest.
+pub(crate) fn starts<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    on: &S::Floor,
+    (node, id): (&'d Node, Id),
+    rect: Rect,
+) -> Vec<f32> {
+    let mut top = 0.0;
+    let mut all = Vec::new();
+    for (gap, part) in spaced(view, node, id) {
+        let width = part_across(view, on, node.look.align, &part, rect.width()).1;
+        all.push(top + gap);
+        top += gap + part_high(view, on, &part, width) * part.presence;
+    }
+    all
 }
 
 /// Children below each other in `rect`, those that grow taking what is left of its height.
@@ -263,60 +324,98 @@ pub(crate) fn column<'d, S: Stage<'d>>(
     (node, id): (&'d Node, Id),
     rect: Rect,
 ) {
+    if runs_across(view, node) {
+        return row::draw(view, on, (node, id), rect);
+    }
     let align = node.look.align;
-    let all = spaced(node, id);
+    let all = spaced(view, node, id);
     let across = |(_, part): &(f32, Part<'d>)| part_across(view, on, align, part, rect.width());
     let places: Vec<(f32, f32)> = all.iter().map(across).collect();
     let high = |((_, part), (_, width)): (&(f32, Part<'d>), &(f32, f32))| {
-        part_high(view, on, part, *width)
+        let share = part.single().and_then(|(node, _)| match view.own(node).height {
+            Some(long @ Long::Share(_)) => Some(long.of(rect.height())),
+            _ => None,
+        });
+        share.unwrap_or_else(|| part_high(view, on, part, *width)) * part.presence
     };
     let mut heights: Vec<f32> = all.iter().zip(&places).map(high).collect();
     let taken = all.iter().map(|(gap, _)| gap).sum::<f32>() + heights.iter().sum::<f32>();
-    settle(&all, &mut heights, rect.height() - taken);
+    let grows: Vec<f32> = all.iter().map(|(_, part)| grow(view, part)).collect();
+    let mut left = rect.height() - taken;
+    if settle(&all, &grows, &mut heights, left) {
+        left = 0.0;
+    }
+    let way = view.room(node).and_then(|own| own.spread).unwrap_or_default();
+    let (first, between) = row::spread(way, left, all.len());
     let was_centred = std::mem::replace(&mut view.is_centred, align == Align::Center);
     let had_carets = view.has_carets;
     if !matches!(node.kind, Kind::Item { .. }) {
         // The list beside the wall keeps their room, so its lines stand still when one gets lines.
         view.has_carets = matches!(node.kind, Kind::Shelf { .. }) || item::has_carets(node);
     }
-    let mut top = rect.min.y;
-    for (((gap, part), (left, width)), height) in all.into_iter().zip(places).zip(heights) {
-        top += gap;
+    let mut top = rect.min.y + first;
+    let mut held = Vec::new();
+    for (at, ((gap, part), (left, width))) in all.into_iter().zip(places).enumerate() {
+        let height = heights.get(at).copied().unwrap_or_default();
+        top += if at > 0 { gap + between } else { gap };
         let own = Rect::sized(Pos::new(rect.min.x + left, top), Size::new(width, height));
+        top += height;
         match part.single() {
+            Some((child, id)) if part.presence < 1.0 => {
+                // It stands as it does when all of it is there, and what has no room yet is cut.
+                let whole = own.with_bottom(own.min.y + height / part.presence.max(0.01));
+                S::cut(view, on, own, |view, on| view.draw(on, child, id, whole));
+            }
+            Some((child, id)) if sticks(view, child) => held.push((child, id, own)),
             Some((child, id)) => view.draw(on, child, id, own),
             None => S::settings(view, on, &part.nodes, own),
         }
-        top += height;
+    }
+    // Over all that passes under them.
+    for (child, id, own) in held {
+        let seen = view.stage.seen(on).min.y;
+        let down = (seen - own.min.y).clamp(0.0, (rect.max.y - own.max.y).max(0.0));
+        view.draw(on, child, id, own.lower(down));
     }
     view.is_centred = was_centred;
     view.has_carets = had_carets;
 }
 
-/// Hands out `extra` height: more to those that grow, less for those that give way.
-fn settle(all: &[(f32, Part<'_>)], heights: &mut [f32], extra: f32) {
+/// Whether a node stays at the top of what scrolls while its part of it passes.
+fn sticks<'d, S: Stage<'d>>(view: &mut View<'d, S>, node: &Node) -> bool {
+    view.room(node).and_then(|own| own.sticks).unwrap_or_default()
+}
+
+/// The share of the height left over that a part takes.
+fn grow<'d, S: Stage<'d>>(view: &mut View<'d, S>, part: &Part<'d>) -> f32 {
+    let Some((node, _)) = part.single() else { return 0.0 };
+    let own = view.grows(node);
+    if gives_way(node) { own.max(1.0) } else { own }
+}
+
+/// Hands out `extra` height: more to those that grow, less for those that give way. Whether anybody
+/// took it.
+fn settle(all: &[(f32, Part<'_>)], grows: &[f32], heights: &mut [f32], extra: f32) -> bool {
     let gives = |part: &Part<'_>| part.single().is_some_and(|(node, _)| gives_way(node));
     if extra > 0.0 {
-        let grow = |part: &Part<'_>| {
-            let own = part.single().map_or(0.0, |(node, _)| grows(node));
-            if gives(part) { own.max(1.0) } else { own }
-        };
-        let weight: f32 = all.iter().map(|(_, part)| grow(part)).sum();
-        if weight > 0.0 {
-            for ((_, part), height) in all.iter().zip(heights) {
-                *height += (extra * grow(part) / weight).floor();
-            }
+        let weight: f32 = grows.iter().sum();
+        if weight <= 0.0 {
+            return false;
         }
-    } else if extra < 0.0 {
-        let all = || all.iter().map(|(_, part)| gives(part));
-        let give: f32 = all().zip(heights.iter()).filter(|at| at.0).map(|(_, height)| height).sum();
-        if give > 0.0 {
-            let part = (-extra / give).min(1.0);
-            for (gives, height) in all().zip(heights) {
-                if gives {
-                    *height -= *height * part;
-                }
+        for (grow, height) in grows.iter().zip(heights) {
+            *height += (extra * grow / weight).floor();
+        }
+        return true;
+    }
+    let all = || all.iter().map(|(_, part)| gives(part));
+    let give: f32 = all().zip(heights.iter()).filter(|at| at.0).map(|(_, height)| height).sum();
+    if extra < 0.0 && give > 0.0 {
+        let part = (-extra / give).min(1.0);
+        for (gives, height) in all().zip(heights) {
+            if gives {
+                *height -= *height * part;
             }
         }
     }
+    true
 }

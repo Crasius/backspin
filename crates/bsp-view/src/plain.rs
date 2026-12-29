@@ -40,9 +40,9 @@ impl Parts<'_> {
 
 /// `look` without what a hand would do, and without a length that is none: whoever draws a picture
 /// may be given a view nobody has looked at.
-fn still(look: &Look) -> Look {
+fn still(look: &Look) -> Box<Look> {
     let length = |own: Option<f32>| own.filter(|own| own.is_finite()).map(|own| own.max(0.0));
-    Look {
+    Box::new(Look {
         width: length(look.width),
         height: length(look.height),
         max_width: length(look.max_width),
@@ -60,11 +60,11 @@ fn still(look: &Look) -> Look {
         // What stands for a picture that is missing is made of it.
         hint: look.hint.clone(),
         ..Look::default()
-    }
+    })
 }
 
 pub(crate) fn text(text: &str, style: TextStyle) -> Node {
-    Kind::Text { text: text.to_owned(), style }.into()
+    Kind::text(text, style).into()
 }
 
 pub(crate) fn muted(mut node: Node) -> Node {

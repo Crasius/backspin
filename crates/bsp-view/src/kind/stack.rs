@@ -1,5 +1,6 @@
 //! Children over each other: blocks fill the room, anything else stands in the corner or the
-//! middle its own alignment names.
+//! middle its own alignment names, or at the shares of the room its paint names, where the hand and
+//! the values in the app can move it.
 
 use backspin_contract::view::{Align, Kind, Look, Node};
 
@@ -9,7 +10,7 @@ use crate::id::Id;
 use crate::look;
 use crate::plain::Parts;
 use crate::stage::Stage;
-use crate::view::{View, children, is_block};
+use crate::view::{Long, View, stands};
 
 pub(crate) struct Stack;
 
@@ -44,22 +45,39 @@ impl Widget for Stack {
         (node, id): (&'d Node, Id),
         width: f32,
     ) -> f32 {
-        children(node, id).map(|(at, id)| view.high(on, at, id, width)).fold(0.0, f32::max)
+        let all = view.children(node, id).into_iter();
+        all.map(|(at, id)| view.high(on, at, id, width)).fold(0.0, f32::max)
     }
 
     fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
         let rect = here.rect;
-        for (child, id) in children(here.node, here.id) {
-            let align = child.look.align;
-            if is_block(child) && !matches!(align, Align::Center | Align::End) {
+        for (child, id) in view.children(here.node, here.id) {
+            let own = view.own(child);
+            let align = stands(&own, child.look.align);
+            let at = view.stands_at(child);
+            let has_size = own.width.is_some() || own.height.is_some();
+            let fills = view.is_block(child) && !matches!(align, Align::Center | Align::End);
+            if fills && at.is_none() && !has_size {
                 view.draw(on, child, id, rect);
                 continue;
             }
-            let width = view.wide(on, child, id).min(rect.width());
-            let height = view.high(on, child, id, width).min(rect.height());
-            let part = look::before(align);
-            let left = ((rect.width() - width) * part).floor();
-            let top = ((rect.height() - height) * part).floor();
+            let named = own.width.map(|width| own.clamped(width.of(rect.width())));
+            let width = match named {
+                Some(width) => width,
+                None if fills => rect.width(),
+                None => view.wide(on, child, id).min(rect.width()),
+            };
+            let height = match own.height {
+                Some(long @ Long::Share(_)) => long.of(rect.height()),
+                Some(Long::Points(height)) => height,
+                None if fills => rect.height(),
+                None => view.high(on, child, id, width).min(rect.height()),
+            };
+            let room = [rect.width() - width, rect.height() - height];
+            let [left, top] = match at {
+                Some([across, down]) => [room[0] * across, room[1] * down],
+                None => room.map(|room| (room * look::before(align)).floor()),
+            };
             let at = Pos::new(rect.min.x + left, rect.min.y + top);
             view.draw(on, child, id, Rect::sized(at, Size::new(width, height)));
         }

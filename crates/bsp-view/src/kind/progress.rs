@@ -51,7 +51,8 @@ impl Widget for Progress {
 
     fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
         let rect = Rect::around(here.rect.center(), Size::new(here.rect.width(), BAR.y));
-        view.stage.paint(on, Paint::Bar { part: self.0, rect, name: look::said(here.node) });
+        let (name, color) = (here.node.look.said(), view.given.ink);
+        view.stage.paint(on, Paint::Bar { part: self.0, rect, name, color });
     }
 
     fn plain(&self, _: &mut Look, _: Parts<'_>) -> Option<(Kind, Vec<Node>)> {

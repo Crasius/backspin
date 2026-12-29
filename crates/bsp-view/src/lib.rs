@@ -26,23 +26,36 @@
 
 #![forbid(unsafe_code)]
 
+mod above;
+mod acts;
+mod alive;
 pub mod board;
 mod geometry;
+mod hands;
 mod id;
 mod kind;
 pub mod look;
+mod outline;
+mod paint;
 mod plain;
 mod stage;
 pub mod state;
+mod surface;
+mod turns;
 mod view;
 
+pub use above::Floating;
+pub use alive::World;
 pub use geometry::{Pos, Rect, Size};
+pub use hands::Event;
 pub use id::Id;
 pub use kind::chip::{Pill, pill};
 pub use kind::column::is_settings_card;
 pub use kind::item::has_carets;
 pub use plain::plain;
 pub use stage::{
-    Color, Letters, Measured, Paint, Reach, Role, Round, Said, Slide, Stage, Touch, Words,
+    Color, Is, Letters, Measured, Paint, Piece, Reach, Role, Round, Said, Scrolled, Slide, Stage,
+    Touch, Words,
 };
+pub use surface::{Along, Filled, Form, Frame, Group, Rgba, Surface};
 pub use view::{View, child_id, children, gap, gives_way, is_control, takes_click};

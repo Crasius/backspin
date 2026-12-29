@@ -9,7 +9,7 @@ use crate::id::Id;
 use crate::look;
 use crate::plain::Parts;
 use crate::stage::{Paint, Stage};
-use crate::view::{View, gap};
+use crate::view::View;
 
 /// The title and the gap below it.
 const HEAD: f32 = 26.0;
@@ -83,6 +83,6 @@ fn head<'d, S: Stage<'d>>(
         let height = view.high(on, tool, id, width);
         let place = Pos::new(right - width, middle - height / 2.0);
         view.draw(on, tool, id, Rect::sized(place, Size::new(width, height)));
-        right -= width + gap(node).min(look::SMALL);
+        right -= width + view.own(node).gap[0].min(look::SMALL);
     }
 }

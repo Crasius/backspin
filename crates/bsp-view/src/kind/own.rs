@@ -314,8 +314,9 @@ impl Widget for Clips<'_> {
 
     fn plain(&self, _: &mut Look, _: Parts<'_>) -> Option<(Kind, Vec<Node>)> {
         let picture = |clip: &ClipId| {
-            let look = Look { width: Some(CLIP), ..Look::default() };
-            Node { look, ..Kind::Picture(Picture::Clip(*clip)).into() }
+            let mut own = Node::from(Kind::Picture(Picture::Clip(*clip)));
+            own.look.width = Some(CLIP);
+            own
         };
         let kind = if self.in_one_line { Kind::Row } else { Kind::Wrap };
         Some((kind, self.clips.iter().map(picture).collect()))

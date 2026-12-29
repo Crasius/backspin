@@ -1,13 +1,14 @@
 //! Children below each other that scroll when they are higher than the room, beside the gutter of
-//! the bar.
+//! the bar; or beside each other, across.
 
-use backspin_contract::view::{Kind, Look, Node};
+use backspin_contract::view::{Axis, Kind, Look, Node};
 
 use super::{Gives, Here, Nature, Widget, column, least_of_widest, widest};
+use crate::geometry::{Pos, Rect, Size};
 use crate::id::Id;
 use crate::plain::Parts;
-use crate::stage::Stage;
-use crate::view::{View, pad};
+use crate::stage::{Scrolled, Stage};
+use crate::view::{View, gaps};
 
 pub(crate) struct Scroll;
 
@@ -47,15 +48,49 @@ impl Widget for Scroll {
 
     fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
         let Here { node, id, rect, .. } = here;
-        let pad = pad(node);
+        let own = view.own(node);
+        let (pad, rest) = (own.pad, own.gap);
+        let how = own.room.as_deref().and_then(|own| own.scrolls).unwrap_or_default();
         // Its pad scrolls with what is in it.
-        let room = rect.shrink(-pad);
-        let high = |view: &mut View<'d, S>, on: &S::Floor, width: f32| {
-            let inner = (width - 2.0 * pad).max(0.0);
-            column::stacked(view, on, (node, id), inner) + 2.0 * pad
+        let room = rect.inset(pad.back());
+        let stops_id = id.with("stops");
+        let stops = if how.snaps {
+            view.stage.recall::<Vec<f32>>(on, stops_id).unwrap_or_default()
+        } else {
+            Vec::new()
         };
-        S::scroll(view, on, id, room, high, |view, on, rect| {
-            column::column(view, on, (node, id), rect.shrink(pad));
+        let scroll = Scrolled { id, rect: room, how, stops: &stops };
+        let long = |view: &mut View<'d, S>, on: &S::Floor, width: f32| {
+            if how.way == Axis::Across {
+                let gap = |all: usize| gaps(all, rest[0]);
+                let all = view.children(node, id);
+                let count = all.len();
+                let wide: f32 = all.into_iter().map(|(at, id)| view.wide(on, at, id)).sum();
+                return wide + gap(count) + pad.across();
+            }
+            column::stacked(view, on, (node, id), (width - pad.across()).max(0.0)) + pad.down()
+        };
+        S::scroll(view, on, scroll, long, |view, on, whole| {
+            let inner = whole.inset(pad);
+            if how.way == Axis::Down {
+                if how.snaps {
+                    let stops = column::starts(view, on, (node, id), inner);
+                    view.stage.keep(on, stops_id, Some(stops));
+                }
+                return column::column(view, on, (node, id), inner);
+            }
+            let (mut left, mut stops) = (inner.min.x, Vec::new());
+            for (child, id) in view.children(node, id) {
+                let width = view.wide(on, child, id);
+                stops.push(left - inner.min.x);
+                let place =
+                    Rect::sized(Pos::new(left, inner.min.y), Size::new(width, inner.height()));
+                view.draw(on, child, id, place);
+                left += width + rest[0];
+            }
+            if how.snaps {
+                view.stage.keep(on, stops_id, Some(stops));
+            }
         });
     }
 

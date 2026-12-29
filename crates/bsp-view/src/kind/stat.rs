@@ -1,12 +1,13 @@
 //! A big number over what it counts.
 
-use backspin_contract::view::{Kind, Look, Node, TextStyle};
+use backspin_contract::view::{Kind, Letters as Set, Look, Node, TextStyle};
 
 use super::{Here, Nature, Widget};
 use crate::geometry::{Rect, Size};
 use crate::id::Id;
 use crate::plain::Parts;
 use crate::stage::{Color, Letters, Paint, Role, Said, Stage, Words};
+use crate::surface::Rgba;
 use crate::view::View;
 
 /// Between the number and its words.
@@ -18,16 +19,11 @@ pub(crate) struct Stat<'a> {
 }
 
 impl<'a> Stat<'a> {
-    fn lines(&self, look: &Look) -> [Words<'a>; 2] {
-        let line = |text, letters, color| Words {
-            text,
-            letters,
-            is_strong: false,
-            is_one_line: true,
-            color,
-        };
+    fn lines(&self, look: &Look, (set, ink): (Set, Option<Rgba>)) -> [Words<'a>; 2] {
+        let line = |text, letters, color| Words::of(text, letters, color);
+        let rest = ink.map_or(Color::Text, Color::Own);
         [
-            line(self.value, Letters::Figure, Color::toned(look.tone, Color::Text)),
+            Words { set, ..line(self.value, Letters::Figure, Color::toned(look.tone, rest)) },
             line(self.label, Letters::Style(TextStyle::Small), Color::Muted),
         ]
     }
@@ -39,7 +35,8 @@ impl<'a> Stat<'a> {
         look: &Look,
         width: f32,
     ) -> [Size; 2] {
-        self.lines(look).map(|words| view.stage.measure(on, &words, width).size)
+        let given = (view.given.set, view.given.ink);
+        self.lines(look, given).map(|words| view.stage.measure(on, &words, width).size)
     }
 }
 
@@ -84,7 +81,8 @@ impl Widget for Stat<'_> {
         view.stage.says(on, rect, Role::Words, &format!("{} {}", self.value, self.label));
         let sizes = self.sizes(view, on, look, rect.width());
         let mut top = rect.min.y;
-        for (words, size) in self.lines(look).into_iter().zip(sizes) {
+        let given = (view.given.set, view.given.ink);
+        for (words, size) in self.lines(look, given).into_iter().zip(sizes) {
             let rect = Rect::sized(rect.with_top(top).min, Size::new(rect.width(), size.y));
             let is_centred = view.is_centred;
             view.stage.paint(on, Paint::Words { words, rect, is_centred, said: Said::Not });

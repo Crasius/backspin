@@ -69,7 +69,7 @@ impl Widget for Chip<'_> {
     }
 
     fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
-        let Here { node, id, rect, owner } = here;
+        let Here { node, id, rect, owner, .. } = here;
         if pill(node).is_some() {
             return S::own(view, on, node, id, rect);
         }

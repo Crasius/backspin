@@ -3,12 +3,19 @@
 use std::any::Any;
 use std::borrow::Cow;
 
-use backspin_contract::drawing::Drawing;
-use backspin_contract::view::{Icon, Node, Picture, Shows, TextStyle, Tone, Value};
+use backspin_contract::drawing::Shape;
+use backspin_contract::view::{
+    Cursor, Icon, Keys, Letters as Set, Look, Node, Picture, Reaction, Scrolls, Shows, TextStyle,
+    Tone, Value, WordLine,
+};
 
+use crate::above::Floating;
+use crate::alive::World;
 use crate::geometry::{Pos, Rect, Size};
+use crate::hands::Event;
 use crate::id::Id;
 use crate::look;
+use crate::surface::{Frame, Group, Rgba, Surface};
 use crate::view::{View, is_clickable};
 
 /// A painter (crate doc). `'d` is the tree's: a painter may keep its nodes until the frame ends.
@@ -25,6 +32,16 @@ pub trait Stage<'d>: Sized {
     /// How large `words` are in a room `width` wide; the same answer in every frame, and
     /// [`Paint::Words`] draws them as large.
     fn measure(&mut self, on: &Self::Floor, words: &Words<'_>, width: f32) -> Measured;
+
+    /// Where the pieces of `words` stand when they are drawn in `rect`: each by its place among
+    /// them, once for every line it is on.
+    fn pieces(
+        &mut self,
+        on: &Self::Floor,
+        words: &Words<'_>,
+        rect: Rect,
+        is_centred: bool,
+    ) -> Vec<(usize, Rect)>;
 
     // Its own parts: the app's controls, a tree's lines, clips, the player.
 
@@ -65,6 +82,22 @@ pub trait Stage<'d>: Sized {
     /// Draws `what` over what was drawn before it.
     fn paint(&mut self, on: &mut Self::Floor, what: Paint<'_>);
 
+    /// What one of the theme's colours is.
+    fn tint(&self, own: Color) -> Rgba;
+
+    /// What a colour of an add-on is in the user's theme. The core has asked itself already what
+    /// [`Hue::Ink`](backspin_contract::drawing::Hue::Ink) is; here it is the theme's words.
+    fn color(&self, own: backspin_contract::drawing::Color) -> Rgba;
+
+    /// Calls `then` once with a floor on which all that is drawn turns, grows, moves and fades as one
+    /// ([`Group`]). What stands there is touched where the core says, whatever is done to it.
+    fn group(
+        view: &mut View<'d, Self>,
+        on: &mut Self::Floor,
+        group: &Group,
+        then: impl FnOnce(&mut View<'d, Self>, &mut Self::Floor),
+    );
+
     // Rooms.
 
     /// Calls `then` once with the floor of `node` in `rect`. What is in a node that says why it
@@ -86,30 +119,77 @@ pub trait Stage<'d>: Sized {
         then: impl FnOnce(&mut View<'d, Self>, &mut Self::Floor),
     );
 
-    /// Scrolls down in `rect`, the room of the node `id`: asks `high` for the height at the width it
-    /// leaves beside its bar, and calls `draw` once with all of that room, wherever it was scrolled
-    /// to.
+    /// Scrolls in a room: asks `long` how high all of it is at the width it leaves beside its bar, or
+    /// how wide where it scrolls across, and calls `draw` once with all of that, wherever it was
+    /// scrolled to.
     fn scroll(
         view: &mut View<'d, Self>,
         on: &mut Self::Floor,
-        id: Id,
-        rect: Rect,
-        high: impl FnOnce(&mut View<'d, Self>, &Self::Floor, f32) -> f32,
+        scroll: Scrolled<'_>,
+        long: impl FnOnce(&mut View<'d, Self>, &Self::Floor, f32) -> f32,
         draw: impl FnOnce(&mut View<'d, Self>, &mut Self::Floor, Rect),
     );
 
     /// What of this floor is on the screen, or may be.
     fn seen(&self, on: &Self::Floor) -> Rect;
 
+    /// All of the window the view is in.
+    fn window(&self, on: &Self::Floor) -> Rect;
+
+    /// Calls `then` once with a floor over all others, the hand's too where it takes any.
+    fn above(
+        view: &mut View<'d, Self>,
+        on: &mut Self::Floor,
+        floating: Floating,
+        then: impl FnOnce(&mut View<'d, Self>, &mut Self::Floor),
+    );
+
+    /// Whether the user closes it in this frame: Escape, or a press beside it and its anchor.
+    fn closes(&mut self, on: &Self::Floor, floating: Floating) -> bool;
+
     // Hands.
 
     /// What the user does in this frame with the node of `reach`, which stands under everything
     /// drawn after it. The painter also gives what its look has for every painter alike: the
-    /// tooltip, the menu, dragging and dropping, and its name for a screen reader
-    /// ([`Reach::name`]). One without hands answers with nothing.
-    fn touch(&mut self, on: &mut Self::Floor, reach: Reach<'d>) -> Touch;
+    /// tooltip, the menu, dragging and dropping, its name for a screen reader ([`Reach::name`]) and
+    /// what it is there ([`Reach::is`]). One without hands answers with nothing.
+    fn touch(&mut self, on: &mut Self::Floor, reach: &Reach<'d>) -> Touch;
 
-    /// The handle between two parts; the place the user gave it, or the one it has.
+    /// What the pointer did since the last frame, in its order. The core asks once a frame, and only
+    /// for a view that has more to say about hands than a click.
+    fn events(&mut self, on: &Self::Floor) -> Vec<Event>;
+
+    /// Where the pointer is.
+    fn pointer(&self, on: &Self::Floor) -> Option<Pos>;
+
+    /// Whether nothing of another floor lies over this one at `at`: a popup, another window.
+    fn is_free(&self, on: &Self::Floor, at: Pos) -> bool;
+
+    /// Whether Ctrl, Shift and Alt are down.
+    fn keys(&self, on: &Self::Floor) -> Keys;
+
+    /// Whether `key`, in the form of [`backspin_contract::keys`] without what is held with it, was
+    /// pressed in this frame while nobody types it, and `takes` says yes to what is held: then
+    /// nobody else gets it.
+    fn key(&mut self, on: &Self::Floor, key: &str, takes: &dyn Fn(Keys) -> bool) -> Option<Keys>;
+
+    /// Where what has the keyboard stands, if it is on this floor, and whether the user moves with
+    /// it: when the app draws its ring.
+    fn focus(&self, on: &Self::Floor) -> Option<(Rect, bool)>;
+
+    /// Whether the node touched as `id` ([`Self::touch`]) has the keyboard.
+    fn has_focus(&self, on: &Self::Floor, id: Id) -> bool;
+
+    /// Gives it the keyboard.
+    fn focus_on(&mut self, on: &Self::Floor, id: Id);
+
+    /// The pointer looks like this, for this frame.
+    fn cursor(&mut self, on: &Self::Floor, own: Cursor);
+
+    /// Scrolls what stands around this floor until `rect` is seen.
+    fn scroll_to(&mut self, on: &mut Self::Floor, rect: Rect);
+
+    /// The handle between two parts; what the user made of [`Slide::first`], or that.
     fn slide(&mut self, on: &mut Self::Floor, id: Id, slide: Slide) -> f32;
 
     /// Whether the user came to the place `id` in this frame: `true` once it is on the screen, `false`
@@ -130,8 +210,19 @@ pub trait Stage<'d>: Sized {
 
     // What it knows of the app, and tells it.
 
-    /// Sends the add-on its own number of what the user did, with what goes with it.
-    fn send(&mut self, action: u32, value: Value);
+    /// What is around the view in this frame.
+    fn world(&self, on: &Self::Floor) -> World;
+
+    /// Draws the view again in so many seconds, or in the next frame.
+    fn again(&mut self, on: &Self::Floor, seconds: f64);
+
+    /// A number in the user's language, with so many digits behind the point.
+    fn number(&self, own: f64, digits: u8) -> String;
+
+    /// Sends the add-on its own number of what the user did, with what goes with it. One that is
+    /// `by_itself` came of where the pointer is or of the middle of a drag: the user has decided
+    /// nothing yet, so nothing opens in answer to it.
+    fn send(&mut self, action: u32, value: Value, by_itself: bool);
 
     /// Has the app keep what is typed into its own fields for `secrets`, all of them or, while one is
     /// empty, none, and empties the fields. The core never sees it.
@@ -163,11 +254,38 @@ pub enum Letters {
 #[derive(Clone, Copy, Debug)]
 pub struct Words<'a> {
     pub text: &'a str,
+    /// Where they are not all set alike: these, one after the other, and `text` is empty.
+    pub pieces: &'a [Piece<'a>],
     pub letters: Letters,
+    /// What is said of them beyond that; the size of a piece is its own.
+    pub set: Set,
     pub is_strong: bool,
     /// One line, cut with an ellipsis; else they go on in the next.
     pub is_one_line: bool,
     pub color: Color,
+}
+
+impl<'a> Words<'a> {
+    /// One line, all of it set alike.
+    pub fn of(text: &'a str, letters: Letters, color: Color) -> Self {
+        let (is_strong, is_one_line, set) = (false, true, Set::default());
+        Self { text, pieces: &[], letters, set, is_strong, is_one_line, color }
+    }
+}
+
+/// Words set in their own way among others.
+#[derive(Clone, Debug)]
+pub struct Piece<'a> {
+    pub text: Cow<'a, str>,
+    /// Before them, as high as they are.
+    pub icon: Option<&'a Icon>,
+    pub color: Color,
+    /// Behind them.
+    pub fill: Option<Rgba>,
+    pub set: Set,
+    pub line: Option<WordLine>,
+    /// They have the room of this, the widest they come to while they run; empty for their own.
+    pub widest: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -197,6 +315,10 @@ pub enum Color {
     Line,
     /// As far from the page as can be: the ring of a selected card.
     Inverse,
+    /// The page.
+    Ground,
+    /// One the core has found already.
+    Own(Rgba),
 }
 
 impl Color {
@@ -213,6 +335,7 @@ impl Color {
 /// How round corners are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Round {
+    None,
     /// A small picture's.
     Tile,
     Small,
@@ -222,17 +345,21 @@ pub enum Round {
     Medium,
     /// As round as can be.
     Full,
+    /// The add-on's own, in points: top left, top right, bottom right, bottom left.
+    Own([u8; 4]),
 }
 
 impl Round {
-    /// The radius in points.
+    /// The radius in points; of the top left corner where each has its own.
     pub const fn radius(self) -> f32 {
         match self {
+            Self::None => 0.0,
             Self::Tile => 4.0,
             Self::Small => 6.0,
             Self::Control => 8.0,
             Self::Medium => 10.0,
             Self::Full => 255.0,
+            Self::Own([own, ..]) => own as f32,
         }
     }
 }
@@ -309,10 +436,23 @@ pub enum Paint<'a> {
         round: Round,
         name: &'a str,
     },
-    /// As large as fits into `rect`, in the middle of it.
-    Drawing {
-        drawing: &'a Drawing,
+    /// Shapes of a drawing, which end at the edges of `frame`. A [`Shape::Part`] is not among them:
+    /// the core draws it as a [`Self::Surface`] and what is in it. `ink` is what
+    /// [`Hue::Ink`](backspin_contract::drawing::Hue::Ink) stands for in them.
+    Shapes {
+        shapes: &'a [Shape],
+        frame: Frame,
+        ink: Rgba,
+    },
+    /// A form with a ground, a line and a shade of the add-on's own.
+    Surface(&'a Surface),
+    /// What the app shows by itself on the surface of the node `of` ([`Stage::touch`]): its ring
+    /// while the user moves with the keyboard, and where `is_felt` the hand over it and on it.
+    Felt {
         rect: Rect,
+        corners: [f32; 4],
+        of: Id,
+        is_felt: bool,
     },
     /// The app's small rounded word, `is_marked` while it is selected or a hand is over it.
     Chip {
@@ -322,11 +462,13 @@ pub enum Paint<'a> {
         rect: Rect,
         is_marked: bool,
     },
-    /// How far something is; without a number it only runs. `name` may be empty.
+    /// How far something is; without a number it only runs. `name` may be empty. The theme's accent
+    /// where it names no colour.
     Bar {
         part: Option<f32>,
         rect: Rect,
         name: &'a str,
+        color: Option<Rgba>,
     },
     /// The place of content that is on its way.
     Skeleton {
@@ -342,15 +484,52 @@ pub enum Paint<'a> {
     },
 }
 
-/// A node a hand can do something with.
-#[derive(Clone, Copy, Debug)]
+/// Something a hand can do something with: a node, or a part of a drawing.
+#[derive(Clone, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "each says something of its own")]
 pub struct Reach<'d> {
-    pub node: &'d Node,
+    pub look: &'d Look,
+    pub on: &'d [Reaction],
+    /// The words of its tooltip.
+    pub hint: &'d str,
     pub id: Id,
+    /// Where it is seen, or the box around that.
     pub rect: Rect,
     /// A click on it does something, else it only has a tooltip, a menu, or is dragged.
     pub is_clickable: bool,
     pub is_selected: bool,
+    /// Whether the pointer finds it, for a form that does not fill its box; one it does not find
+    /// still has the keyboard and a name.
+    pub is_under: bool,
+    /// Tab stops at it.
+    pub is_stop: bool,
+    /// It takes the wheel in this frame, and what scrolls around it does not.
+    pub takes_wheel: bool,
+    pub is: Is,
+    /// What a screen reader calls it.
+    pub name: Cow<'d, str>,
+}
+
+/// What something is for a screen reader, and what it says there.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Is {
+    #[default]
+    Button,
+    Link,
+    /// On, off, or on for some.
+    Switch(Option<bool>),
+    /// One of several.
+    Choice(bool),
+    /// A number between two others, in the words a user reads.
+    Number {
+        at: f64,
+        least: f64,
+        most: f64,
+        step: f64,
+        words: String,
+    },
+    /// Something with a name that does nothing by itself.
+    Words,
 }
 
 impl<'d> Reach<'d> {
@@ -363,13 +542,23 @@ impl<'d> Reach<'d> {
             || look.drags.is_some()
             || look.takes.is_some()
             || !look.hint.is_empty()
-            || look.disabled_because.is_some();
-        answers.then_some(Self { node, id, rect, is_clickable, is_selected })
-    }
-
-    /// What a screen reader calls it.
-    pub fn name(&self) -> Cow<'d, str> {
-        look::name_of(self.node)
+            || look.disabled_because.is_some()
+            || !look.hands.is_empty()
+            || look.does.is_some();
+        answers.then(|| Self {
+            look,
+            on: &node.on,
+            hint: &look.hint,
+            id,
+            rect,
+            is_clickable,
+            is_selected,
+            is_under: true,
+            is_stop: is_clickable,
+            takes_wheel: false,
+            is: Is::Button,
+            name: look::name_of(node),
+        })
     }
 }
 
@@ -381,15 +570,30 @@ pub struct Touch {
     pub is_clicked: bool,
     /// The second of two clicks.
     pub is_double_clicked: bool,
+    /// Enter or Space on it, or a screen reader, and what is held with it.
+    pub by_key: Option<Keys>,
 }
 
-/// A handle between two parts side by side.
+/// A room that scrolls.
+#[derive(Clone, Copy, Debug)]
+pub struct Scrolled<'a> {
+    /// The node, whose floor it is.
+    pub id: Id,
+    pub rect: Rect,
+    pub how: Scrolls,
+    /// Where it comes to rest, how far along the way it scrolls, for one that snaps.
+    pub stops: &'a [f32],
+}
+
+/// A handle between two parts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Slide {
     /// Where the hand takes it.
     pub rect: Rect,
+    /// The first part is above the second, and it is its height that changes.
+    pub is_down: bool,
     /// The width of the first part, its least and its most, and the one a double click gives back.
-    pub width: f32,
+    pub first: f32,
     pub least: f32,
     pub most: f32,
     pub usual: f32,

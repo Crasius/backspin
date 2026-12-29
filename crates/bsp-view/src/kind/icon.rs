@@ -18,12 +18,12 @@ impl Widget for Icon<'_> {
 
     fn wide<'d, S: Stage<'d>>(
         &self,
-        _: &mut View<'d, S>,
+        view: &mut View<'d, S>,
         _: &S::Floor,
         (node, _): (&'d Node, Id),
         _: bool,
     ) -> f32 {
-        node.look.height.unwrap_or(look::ICON)
+        view.sides(node)[1].unwrap_or(look::ICON)
     }
 
     fn least<'d, S: Stage<'d>>(
@@ -37,19 +37,19 @@ impl Widget for Icon<'_> {
 
     fn high<'d, S: Stage<'d>>(
         &self,
-        _: &mut View<'d, S>,
+        view: &mut View<'d, S>,
         _: &S::Floor,
         (node, _): (&'d Node, Id),
         _: f32,
     ) -> f32 {
-        node.look.width.unwrap_or(look::ICON)
+        view.sides(node)[0].unwrap_or(look::ICON)
     }
 
     fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
         let look = &here.node.look;
         let rest = if look.is_muted { Color::Muted } else { Color::Control };
         let (center, side) = (here.rect.center(), here.rect.width().min(here.rect.height()));
-        let color = Color::toned(look.tone, rest);
+        let color = Color::toned(look.tone, view.given.ink.map_or(rest, Color::Own));
         view.stage.paint(on, Paint::Icon { icon: self.0, center, side, color, may_be_sign: true });
         if here.owner.is_none() && !look.hint.is_empty() {
             view.stage.says(on, here.rect, Role::Picture, &look.hint);

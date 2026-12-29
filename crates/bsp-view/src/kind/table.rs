@@ -2,16 +2,17 @@
 //!
 //! Before anything asks how wide such a row is, every part gets the width of the widest one in its
 //! column, and the least width of its column, so all rows share out their room alike. A part that
-//! is not there ([`Kind::Nothing`]) leaves its place empty.
+//! is not there ([`Kind::Nothing`]) leaves its place empty. A table can say itself how wide its
+//! columns are ([`Said`]).
 
-use backspin_contract::view::{Kind, Look, Node};
+use backspin_contract::view::{Column as Said, Kind, Look, Node};
 
 use super::{Here, Nature, Widget, column, least_of_widest, widest};
 use crate::id::Id;
 use crate::look;
 use crate::plain::Parts;
 use crate::stage::Stage;
-use crate::view::{View, address, child_id, grows};
+use crate::view::{View, address, child_id};
 
 /// A column's width and its least one.
 type Column = (f32, f32);
@@ -89,15 +90,30 @@ pub(crate) fn line_up<'d, S: Stage<'d>>(
             let id = child_id(part, row_id, at);
             // One that grows starts from its least width; it does not widen the others.
             let least = view.least(on, part, id);
-            let own = if grows(part) > 0.0 { least } else { view.wide(on, part, id) };
+            let own = if view.grows(part) > 0.0 { least } else { view.wide(on, part, id) };
             *column = (column.0.max(own), column.1.max(least));
         }
     }
+    let said = view.room(node).and_then(|own| own.columns.clone()).unwrap_or_default();
+    let mut shares = Vec::with_capacity(columns.len());
+    for (column, said) in columns.iter_mut().zip(&said) {
+        let (width, least) = *column;
+        let (own, share) = match *said {
+            Said::Points(own) => ((own, own), 0.0),
+            Said::Share(share) => ((least, least), share),
+            Said::Fit => ((width, least), 0.0),
+            Said::Between(from, to) => ((width.clamp(from, to.max(from)), least.max(from)), 0.0),
+        };
+        *column = own;
+        shares.push(share);
+    }
     for (_, row) in rows() {
         view.lined.insert(address(row));
-        for (part, (width, least)) in row.children.iter().zip(&columns) {
-            view.widths.insert(address(part), *width);
-            view.leasts.insert(address(part), *least);
+        for (at, (part, column)) in row.children.iter().zip(&columns).enumerate() {
+            view.columns.insert(address(part), *column);
+            if let Some(share) = shares.get(at) {
+                view.shares.insert(address(part), *share);
+            }
         }
     }
     if is_list {

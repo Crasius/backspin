@@ -21,12 +21,12 @@ impl Widget for Board {
 
     fn wide<'d, S: Stage<'d>>(
         &self,
-        _: &mut View<'d, S>,
+        view: &mut View<'d, S>,
         _: &S::Floor,
         (node, _): (&'d Node, Id),
         _: bool,
     ) -> f32 {
-        drawing::fitted(&node.look, self.size, f32::INFINITY).x
+        drawing::fitted(view, node, self.size, f32::INFINITY).x
     }
 
     fn least<'d, S: Stage<'d>>(
@@ -40,12 +40,12 @@ impl Widget for Board {
 
     fn high<'d, S: Stage<'d>>(
         &self,
-        _: &mut View<'d, S>,
+        view: &mut View<'d, S>,
         _: &S::Floor,
         (node, _): (&'d Node, Id),
         width: f32,
     ) -> f32 {
-        drawing::fitted(&node.look, self.size, width).y
+        drawing::fitted(view, node, self.size, width).y
     }
 
     fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {

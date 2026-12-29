@@ -32,6 +32,7 @@ mod known;
 mod library;
 mod places;
 mod results;
+mod seen;
 mod shown;
 
 use std::cell::Cell;
@@ -92,6 +93,8 @@ pub struct TestApp<T> {
     returned: Vec<(u64, Result<Blob, Fault>)>,
     views: u64,
     shown: BTreeMap<ViewId, (u64, Content)>,
+    /// What the user does with each view besides the clicks.
+    eyes: BTreeMap<ViewId, seen::Eyes>,
     did: Vec<Op>,
     failed: Vec<String>,
     details: Vec<String>,
@@ -247,6 +250,7 @@ impl<T: Addon> TestApp<T> {
             details: Vec::new(),
             logged: Vec::new(),
             looked_at: Default::default(),
+            eyes: BTreeMap::new(),
             published: Vec::new(),
             replies: VecDeque::new(),
             says_no: false,

@@ -8,6 +8,7 @@ use backspin_contract::place::Content;
 use backspin_contract::view::{self, BoardPart, Kind, MenuEntry, Node, On, PickRow, Spot, Value};
 use backspin_contract::{Blob, encode};
 
+use super::seen::{Eyes, words};
 use super::{Place, SHOTS, Shot, TestApp};
 use crate::Addon;
 
@@ -33,9 +34,17 @@ impl<T: Addon> Shown<'_, T> {
         }
     }
 
-    /// Its words from top to bottom, one text to a line.
+    /// The words the user sees from top to bottom, one text to a line: none of what is folded or
+    /// shows only under the pointer.
     pub fn text(&self) -> String {
-        self.tree().words().join("\n")
+        self.seen().join("\n")
+    }
+
+    fn seen(&self) -> Vec<&str> {
+        match self.app.eyes.get(&self.view) {
+            Some(eyes) => words(self.tree(), eyes),
+            None => words(self.tree(), &Eyes::default()),
+        }
     }
 
     /// Whether the add-on shows nothing here.
@@ -73,9 +82,9 @@ impl<T: Addon> Shown<'_, T> {
         self
     }
 
-    /// Whether these words stand in it.
+    /// Whether the user sees these words in it.
     pub fn sees(&self, words: &str) -> bool {
-        self.tree().words().iter().any(|own| own.contains(words))
+        self.seen().iter().any(|own| own.contains(words))
     }
 
     /// What is called so: a line, a button, a text; its hint and its name for a screen reader
@@ -92,7 +101,10 @@ impl<T: Addon> Shown<'_, T> {
     /// # Panics
     /// When nothing of that name can be clicked.
     pub fn click(&mut self, name: &str) -> &mut Self {
-        self.does(name, On::Click, Value::None)
+        match find(self.tree(), name, On::Click) {
+            Some(action) => self.act(action, Value::None),
+            None => self.by_hand(name, crate::view::Click),
+        }
     }
 
     /// Clicks an entry or a button that belongs to what is called `name`: `Delete` of a line.
@@ -216,7 +228,7 @@ impl<T: Addon> Shown<'_, T> {
         self.change(On::Change, Value::Text(text.to_owned()))
     }
 
-    fn act(&mut self, action: u32, value: Value) -> &mut Self {
+    pub(super) fn act(&mut self, action: u32, value: Value) -> &mut Self {
         let revision = self.app.shown.get(&self.view).map_or(0, |(revision, _)| *revision);
         self.app.tell(ToAddon::Act { view: self.view, revision, action, value });
         self
@@ -236,13 +248,31 @@ fn find(node: &Node, name: &str, on: On) -> Option<u32> {
         })
     });
     let in_menu = in_menu.flatten();
-    in_menu
-        .or_else(|| node.children.iter().chain(&node.tools).find_map(|child| find(child, name, on)))
+    let above = node.look.above.as_deref().map(|own| &own.node);
+    let mut inside = node.children.iter().chain(&node.tools).chain(above);
+    in_menu.or_else(|| inside.find_map(|child| find(child, name, on)))
 }
 
 /// The first node, from the top, that has this name itself and not by something in it.
 fn named<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
-    let own = match &node.kind {
+    let is_it =
+        |own: &Node| own_name(own) == name || own.look.hint == name || own.look.name == name;
+    find_node(node, &is_it)
+}
+
+/// The first node, from the top, for which this is so.
+pub(super) fn find_node<'a>(node: &'a Node, is_it: &impl Fn(&Node) -> bool) -> Option<&'a Node> {
+    if is_it(node) {
+        return Some(node);
+    }
+    let above = node.look.above.as_deref().map(|own| &own.node);
+    let mut inside = node.children.iter().chain(&node.tools).chain(above);
+    inside.find_map(|child| find_node(child, is_it))
+}
+
+/// What a node is called by its own words.
+pub(super) fn own_name(node: &Node) -> &str {
+    match &node.kind {
         Kind::Item { label, .. }
         | Kind::Setting { label }
         | Kind::Button { label, .. }
@@ -256,11 +286,7 @@ fn named<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
         Kind::Section { title } | Kind::Empty { title, .. } => title,
         Kind::Shelf { one, .. } => one,
         _ => "",
-    };
-    if own == name || node.look.hint == name || node.look.name == name {
-        return Some(node);
     }
-    node.children.iter().chain(&node.tools).find_map(|child| named(child, name))
 }
 
 fn parts(node: &Node) -> Vec<&BoardPart> {

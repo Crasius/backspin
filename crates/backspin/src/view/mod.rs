@@ -13,24 +13,55 @@
 //! - A view is a value: put it in a variable, return it from a method, choose with `if`.
 //! - Colours are tones and spaces are names, so every view fits the app and its themes.
 
+mod alive;
+mod area;
 mod controls;
+mod faces;
+pub mod hands;
+pub mod kit;
+mod live;
 mod look;
 mod menu;
+mod rich;
+mod style;
+mod when;
 mod widgets;
 
 use std::marker::PhantomData;
+use std::panic::Location;
 
 use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::place::Subject;
 use backspin_contract::view::{
-    Counted, Drop as Dropped, EmptyWall, Icon, Kind, Look, Node, On, Reaction, Refuses, Shows,
-    Takes,
+    Counted, Drop as Dropped, EmptyWall, Icon, Kind, Look, Node, On, Paint, Reaction, Refuses,
+    Room, Shows, Takes,
 };
 
 use crate::action::{Action, Carried, FromValue, Handler, Moved, both, erase, erase_drop};
+use crate::run;
+pub use alive::Alive;
+use alive::{Parts, keep};
+pub use area::{Area, Path, path};
 pub use controls::{Picked, Placed, Set};
+pub use faces::{Pointing, Ranging, pickable, point, pressable, range, toggleable, walk};
+pub use hands::{
+    Click, Does, DoubleClick, Drag, Hold, Key, PointerOver, Press, Release, SingleClick, Trigger,
+    Wheel,
+};
+pub(crate) use live::Draft;
+pub use live::{
+    Clock, Flag, Number, Pointer, Read, Reading, clock, each, flag, local, pointer, scope, value,
+};
 pub(crate) use menu::entries;
 pub use menu::{Entry, entry, separator, submenu};
+pub use rich::{IntoPiece, Piece, Words, piece};
+pub use style::{Fills, Painted, Paints, Roomed, Style, share};
+pub use when::{
+    Busy, CanDrop, Checked, Condition, Dark, Disabled, Draft as Unsent, Dragged, DropOver,
+    DropRefused, Empty, Focus, FocusSeen, FocusWithin, GameRuns, HostGone, Hover, Invalid,
+    LessMotion, Light, Mixed, Open, Pressed, ReadOnly, Renaming, Selected, While, WindowBehind,
+    high, low, narrow, wide, within,
+};
 pub use widgets::{
     Shelf, asset, board, board_part, button, card, check, chip, clips, column, columns, display,
     divider, drawing, empty, field, figure, figures, finder, flash, grid, heading, hour, icon,
@@ -51,6 +82,10 @@ pub struct View<V = ()> {
     on: Vec<(On, Handler)>,
     menu: Vec<Entry>,
     tools: Vec<View>,
+    /// What the numbers of actions in `look` and `kind` stand for until the tree is put together:
+    /// the place in this list.
+    handlers: Vec<Handler>,
+    made: &'static Location<'static>,
     value: PhantomData<V>,
 }
 
@@ -62,6 +97,7 @@ impl Default for View {
 
 #[expect(clippy::multiple_inherent_impl, reason = "how it looks stands in a file of its own")]
 impl<V> View<V> {
+    #[track_caller]
     pub(crate) fn of(kind: Kind) -> Self {
         Self {
             kind,
@@ -71,8 +107,21 @@ impl<V> View<V> {
             on: Vec::new(),
             menu: Vec::new(),
             tools: Vec::new(),
+            handlers: Vec::new(),
+            made: Location::caller(),
             value: PhantomData,
         }
+    }
+
+    /// Keeps a handler for something in its kind or its look; the number that stands for it there.
+    pub(crate) fn keep(&mut self, handler: Handler) -> u32 {
+        keep(&mut self.handlers, handler)
+    }
+
+    /// Says to the developer that a word does nothing on what this is.
+    #[track_caller]
+    fn misused(&self, word: &str, fits: &str) {
+        run::misused(word, &self.kind, fits, Location::caller());
     }
 
     pub(crate) fn kind_mut(&mut self) -> &mut Kind {
@@ -88,26 +137,33 @@ impl<V> View<V> {
             on: self.on,
             menu: self.menu,
             tools: self.tools,
+            handlers: self.handlers,
+            made: self.made,
             value: PhantomData,
         }
     }
 
     /// The tree as the app gets it, its handlers put into the list.
     pub(crate) fn into_node(self, handlers: &mut Vec<Handler>) -> Node {
-        let mut look = self.look;
-        look.menu = entries(self.menu, handlers);
-        let mut kind = self.kind;
-        if let Kind::Menu { entries: own, .. } = &mut kind {
-            *own = std::mem::take(&mut look.menu);
+        let mut own = Node { kind: self.kind, look: Box::new(self.look), ..Node::default() };
+        if !self.handlers.is_empty() {
+            let first = u32::try_from(handlers.len()).unwrap_or(u32::MAX);
+            handlers.extend(self.handlers);
+            own.each_action(&mut |action| *action += first);
         }
-        let on = self
-            .on
-            .into_iter()
-            .map(|(on, handler)| Reaction { on, action: keep(handlers, handler) })
-            .collect();
-        let children = self.children.into_iter().map(|child| child.into_node(handlers)).collect();
-        let tools = self.tools.into_iter().map(|tool| tool.into_node(handlers)).collect();
-        Node { kind, look, children, tools, key: self.key, on }
+        own.look.menu = entries(self.menu, handlers);
+        if let Kind::Menu { entries: all, .. } = &mut own.kind {
+            *all = std::mem::take(&mut own.look.menu);
+        }
+        let on = self.on.into_iter();
+        own.on = on.map(|(on, one)| Reaction { on, action: keep(handlers, one) }).collect();
+        own.children = self.children.into_iter().map(|child| child.into_node(handlers)).collect();
+        own.tools = self.tools.into_iter().map(|tool| tool.into_node(handlers)).collect();
+        own.key = self.key;
+        if cfg!(debug_assertions) {
+            own.source = format!("{}:{}", self.made.file(), self.made.line());
+        }
+        own
     }
 
     /// Keeps its state (what is typed, how far it is scrolled) when its neighbours change.
@@ -120,7 +176,7 @@ impl<V> View<V> {
     /// What a click does.
     #[must_use]
     pub fn on_click<T: 'static, M: 'static>(self, action: impl Action<T, (), M>) -> Self {
-        self.handled(On::Click, erase(action))
+        alive::with(self, (On::Click, Click), action)
     }
 
     /// What happens when the user comes to it: `true` once it is on the screen, `false` when the
@@ -133,7 +189,7 @@ impl<V> View<V> {
     /// What a double click does.
     #[must_use]
     pub fn on_open<T: 'static, M: 'static>(self, action: impl Action<T, (), M>) -> Self {
-        self.handled(On::Open, erase(action))
+        alive::with(self, (On::Open, DoubleClick), action)
     }
 
     /// What the `×` does that stands on a chip then; for [`tokens`] the handler gets the word.
@@ -285,18 +341,24 @@ impl<V> View<V> {
 
     /// At the end of an [`item`]: a count.
     #[must_use]
+    #[track_caller]
     pub fn trailing(mut self, own: impl ToString) -> Self {
         if let Kind::Item { trailing, .. } = &mut self.kind {
             *trailing = own.to_string();
+        } else {
+            self.misused("trailing", "`item(..)`");
         }
         self
     }
 
     /// The lines of an [`item`] are folded until the user opens it.
     #[must_use]
+    #[track_caller]
     pub fn closed(mut self) -> Self {
         if let Kind::Item { starts_closed, .. } = &mut self.kind {
             *starts_closed = true;
+        } else {
+            self.misused("closed", "`item(..)`");
         }
         self
     }
@@ -317,11 +379,33 @@ impl<V> View<V> {
 
     /// One view has one handler for each thing a user does; a second one runs after the first.
     fn handled(mut self, on: On, handler: Handler) -> Self {
+        self.answers(on, handler);
+        self
+    }
+}
+
+impl<V> Painted for View<V> {
+    fn paint_mut(&mut self) -> &mut Paint {
+        self.look.paint.get_or_insert_default()
+    }
+}
+
+impl<V> Roomed for View<V> {
+    fn room_mut(&mut self) -> &mut Room {
+        self.look.room.get_or_insert_default()
+    }
+}
+
+impl<V> Alive for View<V> {
+    fn parts(&mut self) -> Parts<'_> {
+        Parts { look: &mut self.look, handlers: &mut self.handlers }
+    }
+
+    fn answers(&mut self, on: On, handler: Handler) {
         match self.on.iter_mut().find(|(own, _)| *own == on) {
             Some((_, own)) => *own = both(own.clone(), handler),
             None => self.on.push((on, handler)),
         }
-        self
     }
 }
 
@@ -333,11 +417,6 @@ pub(crate) fn counted(says: impl Fn(usize) -> String) -> Counted {
     let written = crate::words::integer(NUMBER.try_into().unwrap_or_default());
     let many = says(NUMBER).replace(&written, COUNT).replace(&NUMBER.to_string(), COUNT);
     Counted { one: says(1), many }
-}
-
-fn keep(handlers: &mut Vec<Handler>, handler: Handler) -> u32 {
-    handlers.push(handler);
-    u32::try_from(handlers.len() - 1).unwrap_or(u32::MAX)
 }
 
 /// What can stand as children: a tuple, an array, a `Vec`, an `Option`, one view.
@@ -357,12 +436,14 @@ impl<V> IntoView for View<V> {
 }
 
 impl IntoView for &str {
+    #[track_caller]
     fn into_view(self) -> View {
         text(self)
     }
 }
 
 impl IntoView for String {
+    #[track_caller]
     fn into_view(self) -> View {
         text(self)
     }

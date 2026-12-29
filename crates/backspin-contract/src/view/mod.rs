@@ -34,10 +34,10 @@ pub use kind::{
 };
 pub use live::{Amount, Curve, Ease, Follows, Live, LiveValue, Motion};
 pub use style::{
-    Axis, Corners, Cursor, Dist, Edge, Fill, Fit, Length, Letters, Pads, Paint, Room, Scrolls,
-    Shade, Sides, Spread, Stop, Track,
+    Axis, Column, Corners, Cursor, Dist, Edge, Fill, Fit, Length, Letters, Pads, Paint, Room,
+    Scrolls, Shade, Sides, Spread, Stop,
 };
-pub use when::{Cond, State, When};
+pub use when::{Around, Cond, State, When};
 
 /// One of the app's icons, by its name (`trophy`); the SDK has a constant for each. A name the
 /// app does not know is drawn as a plain dot.
@@ -259,7 +259,7 @@ pub struct Look {
 }
 
 impl Look {
-    fn each_action(&mut self, change: &mut impl FnMut(&mut u32)) {
+    pub(crate) fn each_action(&mut self, change: &mut impl FnMut(&mut u32)) {
         entries(&mut self.menu, change);
         let hands = self.hands.iter_mut().filter_map(|own| own.action.as_mut());
         let lives = self.lives.iter_mut().filter_map(|own| own.action.as_mut());
@@ -301,7 +301,7 @@ pub struct Node {
     pub source: String,
 }
 
-fn reactions(all: &mut [Reaction], change: &mut impl FnMut(&mut u32)) {
+pub(crate) fn reactions(all: &mut [Reaction], change: &mut impl FnMut(&mut u32)) {
     for own in all {
         change(&mut own.action);
     }
@@ -314,15 +314,11 @@ fn entries(all: &mut [MenuEntry], change: &mut impl FnMut(&mut u32)) {
     }
 }
 
-fn shapes(all: &mut [Shape], change: &mut impl FnMut(&mut u32)) {
+pub(crate) fn shapes(all: &mut [Shape], change: &mut impl FnMut(&mut u32)) {
     for own in all {
         match own {
             Shape::Cut { shapes: inside, .. } => shapes(inside, change),
-            Shape::Part(own) => {
-                reactions(&mut own.on, change);
-                own.look.each_action(change);
-                shapes(&mut own.shapes, change);
-            }
+            Shape::Part(own) => own.each_action(change),
             _ => {}
         }
     }
@@ -383,6 +379,14 @@ impl Node {
     }
 
     fn collect_words<'a>(&'a self, words: &mut Vec<&'a str>) {
+        self.own_words(words);
+        for child in &self.children {
+            child.collect_words(words);
+        }
+    }
+
+    /// The words it says itself, without those of its children.
+    pub fn own_words<'a>(&'a self, words: &mut Vec<&'a str>) {
         match &self.kind {
             Kind::Text { text, runs, .. } => {
                 words.push(text);
@@ -434,9 +438,6 @@ impl Node {
                 words.extend(choices.iter().map(|choice| choice.label.as_str()));
             }
             _ => {}
-        }
-        for child in &self.children {
-            child.collect_words(words);
         }
     }
 }

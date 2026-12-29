@@ -6,6 +6,7 @@ use backspin_contract::clip::{Clip, Span};
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, Media, MediaOp, Offer, RecorderOp, SignIn};
 use backspin_contract::package::Permission;
+use backspin_contract::place::Content;
 use backspin_contract::storage::{Published, StorageOp};
 use backspin_contract::{Blob, answer, decode};
 
@@ -43,6 +44,9 @@ impl<T: Addon> TestApp<T> {
             }
             FromAddon::Shown { view, revision, content } => match decode(&content.0) {
                 Ok(content) => {
+                    if let Content::View(node) = &content {
+                        self.eyes.entry(view).or_default().look_at(&node.look.lives);
+                    }
                     self.shown.insert(view, (revision, content));
                 }
                 Err(error) => self.logged.push((Level::Error, error.to_string())),

@@ -1,11 +1,13 @@
 //! What the runtime holds for a view and for the add-on between two turns: the rows a list is asked
-//! for, the open sheets and the instances made once.
+//! for, what the components of a view remember, the open sheets and the instances made once.
 
-use std::any::TypeId;
+use std::any::{Any, TypeId};
+use std::cell::RefCell;
 use std::rc::Rc;
 
-use backspin_contract::message::Level;
+use backspin_contract::message::{Level, ViewId};
 use backspin_contract::op::FaultKind;
+use backspin_contract::place::Content;
 use backspin_contract::view::Value;
 
 use super::{drawing, failed, log, redraw, with};
@@ -13,6 +15,8 @@ use crate::action::Handler;
 use crate::error::Error;
 use crate::services::app;
 use crate::sheet::OpenSheet;
+use crate::state::State;
+use crate::view::Draft;
 
 /// Whether a view is being drawn, which may only read; then `what` it did instead is said to the
 /// developer and must not happen.
@@ -29,6 +33,96 @@ pub(crate) fn only_reads(what: &str) -> bool {
         format!("`{name}` {what} while it was being drawn. A view only reads: do it in a handler."),
     );
     true
+}
+
+/// What a component remembers, and whether the view still asked for it when it was drawn last.
+pub(super) struct Local {
+    value: Box<dyn Any>,
+    is_asked: bool,
+}
+
+/// The view begins to be drawn: what it names from here on is its own.
+pub(super) fn begin_names(view: ViewId) {
+    with(|own| {
+        own.lives.take();
+        own.scope.take();
+        if let Some(live) = own.views.borrow_mut().get_mut(&view) {
+            live.locals.values_mut().for_each(|own| own.is_asked = false);
+        }
+    });
+}
+
+/// The view is drawn: what it named goes with it to the app, and what no component of it asked for
+/// any more is forgotten.
+pub(super) fn end_names(view: ViewId, content: &mut Content, handlers: &mut Vec<Handler>) {
+    let lives = with(|own| own.lives.take());
+    let gone = with(|own| {
+        let mut views = own.views.borrow_mut();
+        let locals = &mut views.get_mut(&view)?.locals;
+        Some(locals.extract_if(.., |_, own| !own.is_asked).collect::<Vec<_>>())
+    });
+    // What an author keeps may do something when it goes, so nothing is borrowed here.
+    drop(gone);
+    let Content::View(node) = content else { return };
+    let lives = lives.into_iter().map(|own| {
+        let mut own = own.borrow_mut();
+        own.live.action = own.handler.take().map(|handler| {
+            handlers.push(handler);
+            u32::try_from(handlers.len() - 1).unwrap_or(u32::MAX)
+        });
+        own.live.clone()
+    });
+    node.look.lives = lives.collect();
+}
+
+/// The value in the app that is called so in the scope the view stands in; `make` gets its whole
+/// name.
+pub(crate) fn live(name: &str, make: impl FnOnce(String) -> Draft) -> Rc<RefCell<Draft>> {
+    with(|own| {
+        let key = format!("{}{name}", own.scope.borrow());
+        let mut lives = own.lives.borrow_mut();
+        if let Some(same) = lives.iter().find(|own| own.borrow().live.key == key) {
+            return Rc::clone(same);
+        }
+        let made = Rc::new(RefCell::new(make(key)));
+        lives.push(Rc::clone(&made));
+        made
+    })
+}
+
+/// The value of the add-on that is called so in the scope the view stands in, as it was left; a new
+/// one that is `start` at first. Outside of a view there is nothing it could belong to, so each is
+/// new there.
+pub(crate) fn local<T: 'static>(name: &str, start: T) -> State<T> {
+    let Some(view) = drawing() else { return State::new(start) };
+    with(|own| {
+        let key = format!("{}{name}", own.scope.borrow());
+        let mut views = own.views.borrow_mut();
+        let Some(live) = views.get_mut(&view) else { return State::new(start) };
+        if let Some(own) = live.locals.get_mut(&key)
+            && let Some(value) = own.value.downcast_ref::<State<T>>()
+        {
+            own.is_asked = true;
+            return value.clone();
+        }
+        let made = State::new(start);
+        live.locals.insert(key, Local { value: Box::new(made.clone()), is_asked: true });
+        made
+    })
+}
+
+/// Runs `make` with names of its own ([`live`], [`local`]).
+pub(crate) fn scoped<R>(id: &str, make: impl FnOnce() -> R) -> R {
+    let before = with(|own| {
+        let mut scope = own.scope.borrow_mut();
+        let before = scope.len();
+        scope.push_str(id);
+        scope.push('/');
+        before
+    });
+    let made = make();
+    with(|own| own.scope.borrow_mut().truncate(before));
+    made
 }
 
 /// The rows a list is asked for; the first ones until the app said.

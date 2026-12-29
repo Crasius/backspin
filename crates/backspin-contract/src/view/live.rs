@@ -126,6 +126,23 @@ pub struct Ease {
 
 impl Ease {
     pub const LONGEST: u16 = 10_000;
+
+    /// A little beyond its end, and back.
+    pub const fn spring(ms: u16) -> Self {
+        Self { ms, curve: Curve::Spring }
+    }
+
+    /// As fast at each moment: what goes on and on.
+    pub const fn even(ms: u16) -> Self {
+        Self { ms, curve: Curve::Even }
+    }
+}
+
+impl From<u16> for Ease {
+    /// In milliseconds, quick at first: what answers the user.
+    fn from(ms: u16) -> Self {
+        Self { ms, curve: Curve::Out }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

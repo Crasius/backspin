@@ -1,23 +1,43 @@
 //! How a widget stands and looks: what follows any of them.
 
-use backspin_contract::view::{Align, Icon, Kind, Space, Tone, Weight};
+use backspin_contract::drawing::Drawing;
+use backspin_contract::view::{Align, Dist, Icon, Kind, Length, Pads, Room, Tone, Weight};
 
+use super::area::Area;
+use super::style::named;
 use super::{IntoView, View};
 use crate::settings::Secret;
 
+/// Points and nothing more.
+fn plain(own: &Length) -> Option<f32> {
+    (!own.is_share && own.to.follows.is_none()).then_some(own.to.at)
+}
+
 impl<V> View<V> {
-    /// Between its children.
+    /// Between its children: `.gap(Space::Small)`, `.gap(6.0)`.
     #[must_use]
-    pub fn gap(mut self, gap: Space) -> Self {
-        self.look.gap = Some(gap);
+    pub fn gap(mut self, gap: impl Into<Dist>) -> Self {
+        let gap = gap.into();
+        self.look.gap = named(gap);
+        self.set_room(|room| room.gap = named(gap).is_none().then_some([gap; 2]));
         self
     }
 
-    /// Around its children.
+    /// Around its children: `.pad(Space::Large)`, `.pad(Pads::of(12.0, 6.0))`.
     #[must_use]
-    pub fn pad(mut self, pad: Space) -> Self {
-        self.look.pad = Some(pad);
+    pub fn pad(mut self, pad: impl Into<Pads>) -> Self {
+        let pad = pad.into();
+        let space = named(pad.top).filter(|_| Pads::from(pad.top) == pad);
+        self.look.pad = space;
+        self.set_room(|room| room.pad = space.is_none().then_some(pad));
         self
+    }
+
+    /// Changes its room, which it only has once something says more than the older words can.
+    fn set_room(&mut self, change: impl FnOnce(&mut Room)) {
+        let mut room = self.look.room.take().unwrap_or_default();
+        change(&mut room);
+        self.look.room = (*room != Room::default()).then_some(room);
     }
 
     /// Where its children stand across the direction they run in.
@@ -34,17 +54,21 @@ impl<V> View<V> {
         self
     }
 
-    /// In points.
+    /// In points, `.width(240.0)`, or a share of the room it is given, `.width(share(0.5))`.
     #[must_use]
-    pub fn width(mut self, width: f32) -> Self {
-        self.look.width = Some(width);
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        let width = width.into();
+        self.look.width = plain(&width);
+        self.set_room(|room| room.width = plain(&width).is_none().then_some(width));
         self
     }
 
-    /// In points.
+    /// As [`View::width`].
     #[must_use]
-    pub fn height(mut self, height: f32) -> Self {
-        self.look.height = Some(height);
+    pub fn height(mut self, height: impl Into<Length>) -> Self {
+        let height = height.into();
+        self.look.height = plain(&height);
+        self.set_room(|room| room.height = plain(&height).is_none().then_some(height));
         self
     }
 
@@ -164,6 +188,7 @@ impl<V> View<V> {
 
     /// The icon of a button, a chip, a menu, an item or a field.
     #[must_use]
+    #[track_caller]
     pub fn icon(mut self, own: Icon) -> Self {
         if let Kind::Button { icon, .. }
         | Kind::Chip { icon, .. }
@@ -174,58 +199,90 @@ impl<V> View<V> {
         | Kind::Field { icon, .. } = &mut self.kind
         {
             *icon = Some(own);
+        } else {
+            self.misused(
+                "icon",
+                "`button`, `chip`, `menu`, `item`, `tick`, `sentence` and `field`",
+            );
         }
         self
     }
 
     /// The one button that matters here.
     #[must_use]
+    #[track_caller]
     pub fn primary(self) -> Self {
         self.weight(Weight::Primary)
     }
 
     /// A button without a surface until the pointer is over it.
     #[must_use]
+    #[track_caller]
     pub fn quiet(self) -> Self {
         self.weight(Weight::Quiet)
     }
 
     /// A button that takes something away for good.
     #[must_use]
+    #[track_caller]
     pub fn danger(self) -> Self {
         self.weight(Weight::Danger)
     }
 
+    #[track_caller]
     fn weight(mut self, own: Weight) -> Self {
         if let Kind::Button { weight, .. } = &mut self.kind {
             *weight = own;
+        } else {
+            self.misused("primary/quiet/danger", "`button(..)`");
         }
         self
     }
 
-    /// A button that is at work.
+    /// It is at work: a button turns, and `.when(Busy, ..)` holds.
     #[must_use]
     pub fn busy(mut self, own: bool) -> Self {
-        if let Kind::Button { is_busy, .. } = &mut self.kind {
-            *is_busy = own;
+        match &mut self.kind {
+            Kind::Button { is_busy, .. } => *is_busy = own,
+            _ => self.look.is_busy = own,
         }
+        self
+    }
+
+    /// It can be read, marked and copied, and not changed.
+    #[must_use]
+    pub fn read_only(mut self) -> Self {
+        self.look.is_read_only = true;
+        self
+    }
+
+    /// What scrolls around it goes to where it is seen, once, when this begins to be true.
+    #[must_use]
+    pub fn comes_into_view(mut self, now: bool) -> Self {
+        self.look.comes_into_view = now;
         self
     }
 
     /// The place of a [`super::tick`] among its kind: the app gives neighbours different colours.
     #[must_use]
+    #[track_caller]
     pub fn hue(mut self, own: u32) -> Self {
         if let Kind::Tick { hue, .. } = &mut self.kind {
             *hue = Some(own);
+        } else {
+            self.misused("hue", "`tick(..)`");
         }
         self
     }
 
     /// Why a [`super::tick`] is on without the user, `Auto`: it cannot be switched then.
     #[must_use]
+    #[track_caller]
     pub fn by_itself(mut self, own: impl Into<String>) -> Self {
         if let Kind::Tick { by_itself, .. } = &mut self.kind {
             *by_itself = own.into();
+        } else {
+            self.misused("by_itself", "`tick(..)`");
         }
         self
     }
@@ -254,9 +311,79 @@ impl<V> View<V> {
 
     /// Clips in one line that scrolls sideways.
     #[must_use]
+    #[track_caller]
     pub fn in_one_line(mut self) -> Self {
         if let Kind::Clips { in_one_line, .. } = &mut self.kind {
             *in_one_line = true;
+        } else {
+            self.misused("in_one_line", "`clip_grid(..)`");
+        }
+        self
+    }
+
+    /// A place in a [`drawing`](super::drawing) that can do what a view can: it has a look with
+    /// states, is clicked and dragged, and has a name. It lies over what is drawn before it.
+    ///
+    /// ```ignore
+    /// drawing(map).area("a", |own| {
+    ///     own.polygon(SITE_A).fill(Tone::Accent).named("Site A").on_click(Self::site)
+    /// })
+    /// ```
+    #[must_use]
+    #[track_caller]
+    pub fn area(mut self, key: impl ToString, make: impl FnOnce(Area) -> Area) -> Self {
+        let own = make(Area::new(key)).into_shape(&mut self.handlers);
+        self.draw("area", |drawing| drawing.shapes.push(own));
+        self
+    }
+
+    /// More shapes, over what a [`drawing`](super::drawing) has so far.
+    #[must_use]
+    #[track_caller]
+    pub fn draws(mut self, own: Drawing) -> Self {
+        self.draw("draws", |drawing| drawing.shapes.extend(own.shapes));
+        self
+    }
+
+    /// The points of a [`drawing`](super::drawing) are spread over the whole room it is given,
+    /// across and down each by itself, while lines, letters and icons keep their size: a chart as
+    /// wide as its card.
+    #[must_use]
+    #[track_caller]
+    pub fn spread_out(mut self) -> Self {
+        self.draw("spread_out", |drawing| drawing.is_spread = true);
+        self
+    }
+
+    #[track_caller]
+    fn draw(&mut self, word: &str, change: impl FnOnce(&mut Drawing)) {
+        if let Kind::Drawing(own) = &mut self.kind {
+            change(own);
+        } else {
+            self.misused(word, "`drawing(..)`");
+        }
+    }
+
+    /// The parts of a [`split`](super::split) stand below each other.
+    #[must_use]
+    #[track_caller]
+    pub fn split_down(mut self) -> Self {
+        if let Kind::Split { is_down, .. } = &mut self.kind {
+            *is_down = true;
+        } else {
+            self.misused("split_down", "`split(..)`");
+        }
+        self
+    }
+
+    /// The least either part of a [`split`](super::split) has, in points.
+    #[must_use]
+    #[track_caller]
+    pub fn at_least(mut self, first: f32, second: f32) -> Self {
+        if let Kind::Split { least, .. } = &mut self.kind {
+            *least = [first, second];
+        } else {
+            self.misused("at_least", "`split(..)`");
         }
         self
     }

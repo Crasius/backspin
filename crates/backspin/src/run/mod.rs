@@ -27,7 +27,7 @@ use backspin_contract::clip::Clip;
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
 use backspin_contract::place::{Content, Subject};
-use backspin_contract::view::Value;
+use backspin_contract::view::{Phase, Value};
 use backspin_contract::{Blob, encode, name_of, try_encode};
 use serde::Serialize;
 
@@ -36,13 +36,16 @@ use crate::error::{Error, Result};
 use crate::event::{Event, MenuAsked, SettingsChanged};
 use crate::interface::Asked;
 use crate::sheet::OpenSheet;
+use crate::view::Draft;
 use crate::words::Learned;
 pub use ask::Ask;
 pub(crate) use ask::{call, work, work_only};
+use held::Local;
 pub(crate) use held::{
-    close_sheet, injected, keep_instance, only_reads, open_sheet, rows_handler, rows_of,
+    close_sheet, injected, keep_instance, live, local, only_reads, open_sheet, rows_handler,
+    rows_of, scoped,
 };
-pub(crate) use notes::{log, say_once, warn_once};
+pub(crate) use notes::{log, misused, out_of_place, say_once, warn_once};
 pub(crate) use words::words;
 
 /// Draws a place for its subject; the handlers of what it drew go into the list.
@@ -106,6 +109,9 @@ pub(crate) struct Runtime {
     /// Clips that came ahead of the view they are for.
     ahead: RefCell<BTreeMap<ViewId, Vec<Clip>>>,
     drawing: Cell<Option<ViewId>>,
+    /// The values in the app that the view being drawn has named, and the room its names stand in.
+    lives: RefCell<Vec<Rc<RefCell<Draft>>>>,
+    scope: RefCell<String>,
     stale: RefCell<BTreeSet<ViewId>>,
     readers: RefCell<BTreeMap<Outside, BTreeSet<ViewId>>>,
     words: Cell<InUse>,
@@ -159,6 +165,10 @@ struct Live {
     last: Vec<u8>,
     /// The rows a list was asked for, by its key.
     rows: BTreeMap<String, (u32, u32)>,
+    /// What the components in it remember, by its name.
+    locals: BTreeMap<String, Local>,
+    /// Who heard the start of what the user's hand is doing hears its end, whatever is shown then.
+    grips: BTreeMap<u32, Handler>,
 }
 
 /// A task with what the user started it by, for the words of its error.
@@ -348,6 +358,8 @@ fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: 
         handlers: VecDeque::new(),
         last: Vec::new(),
         rows: BTreeMap::new(),
+        locals: BTreeMap::new(),
+        grips: BTreeMap::new(),
     };
     with(|own| {
         let mut views = own.views.borrow_mut();
@@ -360,6 +372,8 @@ fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: 
                 live.handlers = was.handlers;
             }
             live.rows = was.rows;
+            live.locals = was.locals;
+            live.grips = was.grips;
         }
         views.insert(view, live);
         own.stale.borrow_mut().insert(view);
@@ -368,16 +382,37 @@ fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: 
 
 fn act(view: ViewId, revision: u64, action: u32, value: Value) {
     let found = with(|own| {
-        let views = own.views.borrow();
-        let live = views.get(&view)?;
-        let (_, handlers) = live.handlers.iter().find(|(own, _)| *own == revision)?;
-        let handler = Rc::clone(handlers.get(action as usize)?);
+        let mut views = own.views.borrow_mut();
+        let live = views.get_mut(&view)?;
+        let handler = gripped(live, (revision, action), &value)?;
         Some((handler, Rc::clone(&live.owner), live.name.clone()))
     });
     // A click on something that was drawn over many times since: what it meant is gone.
     let Some((handler, owner, name)) = found else { return };
     let task = working_at(&name, || handler(&owner, value));
     spawn(name, task);
+}
+
+/// The handler of an action. A hand that goes on, a drag, keeps the one it began with, whatever
+/// the view shows meanwhile: whoever heard its start hears its end.
+fn gripped(live: &mut Live, (revision, action): (u64, u32), value: &Value) -> Option<Handler> {
+    let grip = match value {
+        Value::Hand(hand) if hand.grip != 0 => Some((hand.grip, hand.phase)),
+        _ => None,
+    };
+    if let Some((grip, phase)) = grip {
+        let is_over = matches!(phase, Phase::End | Phase::Cancel);
+        let own = if is_over { live.grips.remove(&grip) } else { live.grips.get(&grip).cloned() };
+        if own.is_some() {
+            return own;
+        }
+    }
+    let (_, handlers) = live.handlers.iter().find(|(own, _)| *own == revision)?;
+    let handler = Rc::clone(handlers.get(action as usize)?);
+    if let Some((grip, Phase::Start)) = grip {
+        live.grips.insert(grip, Rc::clone(&handler));
+    }
+    Some(handler)
 }
 
 /// Runs `work` as a part of the contribution or the sheet `name`.
@@ -460,7 +495,9 @@ fn draw(view: ViewId) {
         own.drawing.set(Some(view));
         own.reads_words.set(None);
     });
-    let content = draw(&subject, &mut handlers);
+    held::begin_names(view);
+    let mut content = draw(&subject, &mut handlers);
+    held::end_names(view, &mut content, &mut handlers);
     with(|own| {
         own.drawing.set(None);
         let mut views = own.views.borrow_mut();

@@ -9,13 +9,14 @@
 //! item(..).renamed(Self::rename.with(id))          // fn rename(&self, id: MatchId, name: String)
 //! ```
 
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::future::Future;
+use std::panic::Location;
 use std::pin::Pin;
 use std::rc::Rc;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::view::{self, Spot, Value};
+use backspin_contract::view::{self, Effect, HandAt, Spot, Value};
 
 use crate::error::{Error, Result};
 use crate::run;
@@ -51,18 +52,33 @@ pub mod way {
     pub struct Bound<M>(std::marker::PhantomData<M>);
     pub struct BoundPlainWith;
     pub struct BoundAsyncWith;
+    pub struct Bare;
+    pub struct InTheApp;
+    pub struct Both<M>(std::marker::PhantomData<M>);
 }
 
 /// Something that can handle an `A` for an add-on `T`. Written for you: see the module.
 #[diagnostic::on_unimplemented(
     message = "this is not a handler for a value of type `{A}`",
     label = "not a handler here",
-    note = "a handler is a method of your add-on: `fn name(&self)` or `fn name(&self, value: {A})`, either of them `async`, returning nothing or `Result`"
+    note = "a handler is a method of your add-on, `fn name(&self)` or `fn name(&self, value: {A})`, either of them `async`, returning nothing or `Result`; a closure without a value, `move || ..`; something in the app, `more.flip()`; or both, `(more.flip(), Self::name)`"
 )]
 pub trait Action<T, A, M>: 'static {
     /// Runs it; what an `async` one has left to do comes back.
     #[doc(hidden)]
     fn start(&self, this: Rc<T>, value: A) -> Option<Task>;
+
+    /// What it does in the app at once.
+    #[doc(hidden)]
+    fn does(&self) -> Option<Effect> {
+        None
+    }
+
+    /// Whether the add-on is told at all.
+    #[doc(hidden)]
+    fn is_heard(&self) -> bool {
+        true
+    }
 }
 
 fn ended(result: Result) -> Option<Task> {
@@ -111,6 +127,18 @@ where
     fn start(&self, this: Rc<T>, value: A) -> Option<Task> {
         let handler = self.clone();
         Some(Box::pin(async move { handler(&this, value).await.into_result() }))
+    }
+}
+
+/// A closure that holds what it needs, for a component that belongs to no add-on:
+/// `.on_click(move || count.update(|own| *own += 1))`.
+impl<A, F, O> Action<(), A, way::Bare> for F
+where
+    F: Fn() -> O + 'static,
+    O: Outcome,
+{
+    fn start(&self, _: Rc<()>, _: A) -> Option<Task> {
+        ended(self().into_result())
     }
 }
 
@@ -185,7 +213,7 @@ macro_rules! from_value {
     )*};
 }
 
-from_value!(bool: Bool, String: Text, f64: Number, Vec<ClipId>: Clips);
+from_value!(bool: Bool, String: Text, f64: Number, Vec<ClipId>: Clips, HandAt: Hand);
 
 impl FromValue for () {
     fn from_value(_: Value) -> Option<Self> {
@@ -219,9 +247,23 @@ pub struct Carried {
     pub spot: Spot,
 }
 
+/// The handler of `action`, where nothing happens in the app at once: a field, a command.
+#[track_caller]
+pub(crate) fn erase<T, A, M>(action: impl Action<T, A, M>) -> Handler
+where
+    T: 'static,
+    A: FromValue,
+    M: 'static,
+{
+    if action.does().is_some() {
+        run::out_of_place(Location::caller());
+    }
+    erased(action)
+}
+
 /// `action` with its types put away. It runs on the struct the view belongs to; a handler of
 /// another struct runs on that struct's one instance ([`crate::inject`]).
-pub(crate) fn erase<T, A, M>(action: impl Action<T, A, M>) -> Handler
+fn erased<T, A, M>(action: impl Action<T, A, M>) -> Handler
 where
     T: 'static,
     A: FromValue,
@@ -231,6 +273,17 @@ where
         Some(value) => start(&action, owner, value),
         None => ended(Err(Error::new("The app sent a value this handler does not take"))),
     })
+}
+
+/// The handler of `action`, if the add-on is told, and what it does in the app.
+pub(crate) fn parts<T, A, M>(action: impl Action<T, A, M>) -> (Option<Handler>, Option<Effect>)
+where
+    T: 'static,
+    A: FromValue,
+    M: 'static,
+{
+    let does = action.does();
+    (action.is_heard().then(|| erased(action)), does)
 }
 
 /// [`erase`] for one of the ways something can be dropped; `read` leaves the others alone.
@@ -254,6 +307,9 @@ where
     T: 'static,
     M: 'static,
 {
+    // A closure without a value belongs to nobody.
+    let nobody: Rc<dyn Any> = Rc::new(());
+    let owner = if TypeId::of::<T>() == TypeId::of::<()>() { &nobody } else { owner };
     let this = match Rc::clone(owner).downcast::<T>() {
         Ok(this) => this,
         Err(_) => match run::injected::<T>() {

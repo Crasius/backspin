@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{HandAt, Icon};
+use super::{Effect, HandAt, Icon};
 use crate::clip::ClipId;
 use crate::is_default;
 
@@ -169,6 +169,9 @@ pub struct MenuEntry {
     /// The action it runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<u32>,
+    /// What happens in the app at once.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub does: Vec<Effect>,
 }
 
 /// What the user did to a node.

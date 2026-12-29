@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Paint, Room};
+use super::{Behaviour, Kind, Look, Node, Paint, Room};
 use crate::is_default;
 
 /// A look for as long as something holds.
@@ -77,6 +77,103 @@ impl Cond {
                 1 + all.iter().map(Self::depth).max().unwrap_or_default()
             }
         }
+    }
+}
+
+/// A node where it stands, for whoever asks whether something holds for it.
+pub trait Around {
+    fn is(&self, state: State) -> bool;
+    /// What the value of this name is now, of the nearest range for an empty one.
+    fn live(&self, key: &str) -> Option<f32>;
+    /// The room it is asked for ([`Cond::Wide`]) and the height of the place ([`Cond::High`]).
+    fn room(&self) -> [f32; 2];
+    /// The nearest node around it with this name.
+    fn group(&self, name: &str) -> Option<&dyn Around>;
+}
+
+impl Cond {
+    /// Whether it holds. `None` when it asks for what nobody knows: a state of a later version, a
+    /// value that is not there, a group it does not stand in. That changes no look, whatever stands
+    /// around the question.
+    pub fn holds(&self, own: &dyn Around) -> Option<bool> {
+        let [wide, high] = own.room();
+        match self {
+            Self::Is(State::Newer) => None,
+            Self::Is(state) => Some(own.is(*state)),
+            Self::Live { key, from, to } => own.live(key).map(|now| *from <= now && now <= *to),
+            Self::Wide { from, below } => Some(*from <= wide && wide < *below),
+            Self::High { from, below } => Some(*from <= high && high < *below),
+            Self::Within(name, cond) => cond.holds(own.group(name)?),
+            Self::Not(cond) => cond.holds(own).map(|is_so| !is_so),
+            Self::All(all) => joined(all, own, false),
+            Self::Any(all) => joined(all, own, true),
+        }
+    }
+}
+
+/// One that is `decides` decides; else what nobody knows leaves all of them open.
+fn joined(all: &[Cond], own: &dyn Around, decides: bool) -> Option<bool> {
+    let mut is_known = true;
+    for cond in all {
+        match cond.holds(own) {
+            Some(is_so) if is_so == decides => return Some(decides),
+            Some(_) => {}
+            None => is_known = false,
+        }
+    }
+    is_known.then_some(!decides)
+}
+
+impl Look {
+    /// What its paint and its room are now. Without `hands` it is what they would be if nothing the
+    /// hand does did anything: where the pointer finds the node.
+    pub fn now(&self, own: &dyn Around, hands: bool) -> (Paint, Room) {
+        let mut paint = self.paint.as_deref().cloned().unwrap_or_default();
+        let mut room = self.room.as_deref().cloned().unwrap_or_default();
+        for when in &self.when {
+            let is_of_the_hand = when.on.is_of_the_hand();
+            if (is_of_the_hand && !hands) || when.on.holds(own) != Some(true) {
+                continue;
+            }
+            paint.lay(when.paint.clone());
+            if !is_of_the_hand {
+                room.lay(when.room.clone());
+            }
+        }
+        (paint, room)
+    }
+
+    /// Whether something the hand does would show it: Tab reaches it then although it is hidden.
+    pub fn can_be_revealed(&self) -> bool {
+        let shows = |own: &When| own.paint.is_hidden == Some(false) && own.on.is_of_the_hand();
+        self.when.iter().any(shows)
+    }
+}
+
+impl Node {
+    /// Whether it is in this state by what it says itself; `None` for what only the app knows.
+    pub fn is_by_itself(&self, state: State) -> Option<bool> {
+        let look = &self.look;
+        let is_on = match (look.does.as_deref(), &self.kind) {
+            (Some(Behaviour::Toggle { is_on }), _) => Some(*is_on),
+            (Some(Behaviour::Pick { is_on }), _)
+            | (
+                _,
+                Kind::Toggle { is_on, .. } | Kind::Check { is_on, .. } | Kind::Tick { is_on, .. },
+            ) => Some(Some(*is_on)),
+            _ => None,
+        };
+        Some(match state {
+            State::Selected => look.is_selected,
+            State::Checked => is_on == Some(Some(true)),
+            State::Mixed => is_on == Some(None),
+            State::Renaming => look.is_renaming,
+            State::Invalid => look.invalid_because.is_some(),
+            State::ReadOnly => look.is_read_only,
+            State::Disabled => look.disabled_because.is_some(),
+            State::Busy => look.is_busy || matches!(self.kind, Kind::Button { is_busy: true, .. }),
+            _ => return None,
+        })
     }
 }
 
@@ -190,7 +287,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cond, State};
+    use super::*;
 
     #[test]
     fn a_condition_is_of_the_hand_as_soon_as_a_part_of_it_is() {
@@ -201,6 +298,70 @@ mod tests {
         assert!(Cond::Any(vec![narrow(), Cond::Not(Box::new(inside.clone()))]).is_of_the_hand());
         assert_eq!(Cond::Not(Box::new(inside)).depth(), 3);
         assert_eq!(Cond::default().depth(), 1);
+    }
+
+    /// A node that is in one state, 400 points wide, in a group `card` that is hovered.
+    struct Here(State);
+
+    impl Around for Here {
+        fn is(&self, state: State) -> bool {
+            self.0 == state
+        }
+        fn live(&self, key: &str) -> Option<f32> {
+            (key == "gain").then_some(40.0)
+        }
+        fn room(&self) -> [f32; 2] {
+            [400.0, 900.0]
+        }
+        fn group(&self, name: &str) -> Option<&dyn Around> {
+            (name == "card").then_some(&Here(State::Hover))
+        }
+    }
+
+    #[test]
+    fn what_nobody_knows_changes_no_look() {
+        let live = |key: &str, from| Cond::Live { key: key.into(), from, to: 100.0 };
+        let within = |name: &str| Cond::Within(name.into(), Box::new(Cond::Is(State::Hover)));
+        let not = |own| Cond::Not(Box::new(own));
+        let selected = || Cond::Is(State::Selected);
+        let cases = [
+            (selected(), Some(true)),
+            (Cond::Is(State::Hover), Some(false)),
+            (within("card"), Some(true)),
+            (within("table"), None),
+            (not(within("table")), None),
+            (not(Cond::Is(State::Newer)), None),
+            (Cond::Wide { from: 0.0, below: 400.0 }, Some(false)),
+            (Cond::Wide { from: 400.0, below: f32::INFINITY }, Some(true)),
+            (live("gain", 40.0), Some(true)),
+            (live("gain", 40.5), Some(false)),
+            (live("tone", 0.0), None),
+            (Cond::Any(vec![live("tone", 0.0), selected()]), Some(true)),
+            (Cond::Any(vec![live("tone", 0.0), Cond::Is(State::Busy)]), None),
+            (Cond::All(vec![live("tone", 0.0), Cond::Is(State::Busy)]), Some(false)),
+            (Cond::default(), Some(true)),
+            (Cond::Any(Vec::new()), Some(false)),
+        ];
+        for (cond, expected) in cases {
+            assert_eq!(cond.holds(&Here(State::Selected)), expected, "{cond:?}");
+        }
+    }
+
+    #[test]
+    fn a_hand_moves_nothing_and_is_left_out_where_the_pointer_looks() {
+        let paint = |scale: f32| Paint { scale: Some(scale.into()), ..Paint::default() };
+        let room = Room { grow: Some(1.0), ..Room::default() };
+        let on = |state, own| When { on: Cond::Is(state), paint: paint(own), room: room.clone() };
+        let look = Look {
+            when: vec![on(State::Hover, 2.0)],
+            paint: Some(Box::new(paint(1.0))),
+            ..Look::default()
+        };
+        assert_eq!(look.now(&Here(State::Hover), true), (paint(2.0), Room::default()));
+        assert_eq!(look.now(&Here(State::Hover), false), (paint(1.0), Room::default()));
+        let selected = Look { when: vec![on(State::Selected, 3.0)], ..look };
+        assert_eq!(selected.now(&Here(State::Selected), false), (paint(3.0), room.clone()));
+        assert_eq!(selected.now(&Here(State::Busy), true), (paint(1.0), Room::default()));
     }
 
     #[test]

@@ -7,8 +7,8 @@
 use crate::drawing::{Drawing, Outline, Part, Shape, Step};
 use crate::place::Content;
 use crate::view::{
-    Amount, Behaviour, Cond, Dist, Fill, Follows, Gesture, Hand, Kind, Length, Live, LiveValue,
-    Look, MenuEntry, Node, Paint, Room, Run, Track, When,
+    Amount, Behaviour, Column, Cond, Dist, Fill, Follows, Gesture, Hand, Kind, Length, Live,
+    LiveValue, Look, MenuEntry, Node, Paint, Room, Run, When,
 };
 
 /// The most nodes of a view, with its menus' entries, its choices and the shapes it draws. A long
@@ -157,14 +157,14 @@ fn room(own: &Room, size: &mut Size) -> bool {
     let bounds = [own.least_width, own.least_height, own.most_width, own.most_height];
     let others = [own.ratio, own.grow, own.least_cell];
     let sides = bounds.into_iter().chain(others).flatten().chain(spaces);
-    let tracks = own.tracks.iter().flatten().all(|own| match *own {
-        Track::Points(own) | Track::Share(own) => is_side(own),
-        Track::Between(least, most) => is_side(least) && is_side(most),
-        Track::Fit => true,
+    let are_columns = own.columns.iter().flatten().all(|own| match *own {
+        Column::Points(own) | Column::Share(own) => is_side(own),
+        Column::Between(least, most) => is_side(least) && is_side(most),
+        Column::Fit => true,
     });
-    size.nodes += own.tracks.as_ref().map_or(0, Vec::len);
+    size.nodes += own.columns.as_ref().map_or(0, Vec::len);
     let lengths = [&own.width, &own.height].into_iter().flatten();
-    tracks
+    are_columns
         && sides.into_iter().all(is_side)
         && lengths.into_iter().all(|Length { to, .. }| to.at >= 0.0 && amount(to, size))
 }

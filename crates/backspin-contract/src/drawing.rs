@@ -203,6 +203,15 @@ pub struct Part {
     pub on: Vec<Reaction>,
 }
 
+impl Part {
+    /// Every number of an action in it, as [`crate::view::Node::each_action`].
+    pub fn each_action(&mut self, change: &mut impl FnMut(&mut u32)) {
+        crate::view::reactions(&mut self.on, change);
+        self.look.each_action(change);
+        crate::view::shapes(&mut self.shapes, change);
+    }
+}
+
 /// The form of a [`Part`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Outline {

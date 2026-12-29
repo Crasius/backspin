@@ -135,7 +135,7 @@ pub struct Room {
     /// The columns of a [`super::Kind::Grid`] or a [`super::Kind::Table`], in place of what these
     /// say themselves.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tracks: Option<Vec<Track>>,
+    pub columns: Option<Vec<Column>>,
     /// As many equal columns as have at least this width, for a grid.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub least_cell: Option<f32>,
@@ -177,7 +177,7 @@ impl Room {
             runs,
             spread,
             stands,
-            tracks,
+            columns,
             least_cell,
             span,
             scrolls,
@@ -199,7 +199,7 @@ impl Room {
         put(&mut self.runs, runs);
         put(&mut self.spread, spread);
         put(&mut self.stands, stands);
-        put(&mut self.tracks, tracks);
+        put(&mut self.columns, columns);
         put(&mut self.least_cell, least_cell);
         put(&mut self.span, span);
         put(&mut self.scrolls, scrolls);
@@ -234,15 +234,15 @@ impl From<f32> for Length {
     }
 }
 
-/// How wide a column is.
+/// How wide a column of a grid or a table is.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Track {
+pub enum Column {
     Points(f32),
     /// Its share of what the others leave, but never less than what stands in it needs.
     Share(f32),
     /// As wide as the widest part in it.
     Fit,
-    /// As [`Track::Fit`], but at least and at most so wide.
+    /// As [`Column::Fit`], but at least and at most so wide.
     Between(f32, f32),
 }
 

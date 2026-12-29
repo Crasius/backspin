@@ -329,6 +329,11 @@ impl<T: Serialize + DeserializeOwned + 'static> Default for SavedMap<T> {
 pub trait Bind<V>: Clone + 'static {
     fn bound(&self) -> V;
     fn put(&self, value: V);
+    /// Its name in the app, for one that lives there ([`crate::view::value`]).
+    #[doc(hidden)]
+    fn live(&self) -> Option<String> {
+        None
+    }
 }
 
 impl<V: Clone + 'static> Bind<V> for State<V> {
@@ -361,7 +366,7 @@ macro_rules! plain {
     )*};
 }
 
-plain!(bool f64 usize String);
+plain!(bool f64 usize String [f64; 2]);
 
 #[cfg(test)]
 mod tests {

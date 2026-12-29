@@ -3,7 +3,7 @@
 use backspin_contract::view::{Icon, MenuEntry};
 
 use super::keep;
-use crate::action::{Action, Handler, erase};
+use crate::action::{Action, Handler, parts};
 
 /// An entry of a menu.
 #[derive(Default)]
@@ -13,13 +13,15 @@ pub struct Entry {
     entries: Vec<Entry>,
 }
 
-/// An entry of a menu: `entry("Rename", Self::rename.with(id))`.
+/// An entry of a menu: `entry("Rename", Self::rename.with(id))`, `entry("Show all", all.flip())`.
 pub fn entry<T: 'static, M: 'static>(
     label: impl Into<String>,
     action: impl Action<T, (), M>,
 ) -> Entry {
-    let own = MenuEntry { label: label.into(), ..MenuEntry::default() };
-    Entry { own, handler: Some(erase(action)), entries: Vec::new() }
+    let (handler, does) = parts(action);
+    let does = does.into_iter().collect();
+    let own = MenuEntry { label: label.into(), does, ..MenuEntry::default() };
+    Entry { own, handler, entries: Vec::new() }
 }
 
 /// An entry that opens more of them.

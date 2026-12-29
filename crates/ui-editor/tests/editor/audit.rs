@@ -7,7 +7,6 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::Labels;
 use ui_theme::test_support::clip_audit::WINDOWS;
 
-use crate::file::Collections;
 use crate::rig::Rig;
 
 /// Every filled rect of the last frame, with its fill.
@@ -72,7 +71,6 @@ fn the_stages_states_fit_every_window_in_german() {
 
 fn audit_stages(tag: &str) {
     let mut rig = Rig::open(&format!("audit-{tag}"), Labels::Off);
-    rig.organise(&Collections::new());
     let mut found = rig.audit(tag, "viewer", &WINDOWS);
 
     rig.press(Key::F2);

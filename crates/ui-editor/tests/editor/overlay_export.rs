@@ -24,7 +24,6 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::overlay_export::{ExportDone, ExportFailure, Exporter};
 use ui_editor::{EditorAction, Labels};
 
-use crate::file::Collections;
 use crate::fixture;
 use crate::overlay::{click, overlay_of, written};
 use crate::rig::{BOARD, Rig, Setup};
@@ -79,7 +78,6 @@ fn open(name: &str, exporter: Exporter) -> Rig {
     let mut rig = Rig::new(name, BOARD, setup);
     fixture::add_input(&rig.entry, 3, 7);
     rig.open_entry(rig.entry.clone());
-    rig.organise(&Collections::new());
     rig.settle("the input track", |shell| overlay_of(shell.editor()).is_ready());
     rig
 }

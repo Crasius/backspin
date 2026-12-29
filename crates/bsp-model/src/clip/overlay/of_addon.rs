@@ -13,8 +13,8 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Backdrop, Cap, CapKey, CapPreset, DepthShows, InputOverlay, KeyFont, KeysBackdrop, KeysPart,
-    KeysPreset, KeysStyle, MouseCap, MousePart, MousePreset, MouseStyle, Rgb, Rgba, Sensitivity,
-    SpeedShows, TrailMode,
+    KeysPreset, KeysStyle, MouseCap, MousePart, MousePreset, MouseStyle, PLACE_UNIT, Place, Rgb,
+    Rgba, Sensitivity, SpeedShows, TrailMode,
 };
 
 const MOUSE: &str = "mouse-overlay";
@@ -32,6 +32,42 @@ pub fn values(addon: &str, overlay: &InputOverlay) -> Option<Map<String, Value>>
     match own {
         Value::Object(values) => Some(values),
         _ => None,
+    }
+}
+
+/// Where the user put the parts of `overlay`, by add-on and layer; a part that never moved is left
+/// to its add-on. A layer's height is the whole keyboard's, where the old place had one key's.
+pub fn places(overlay: &InputOverlay) -> Vec<((String, String), Place)> {
+    let InputOverlay { mouse, keys, .. } = overlay;
+    let named = |addon: &str, layer: &str, place| ((addon.to_owned(), layer.to_owned()), place);
+    let mut all = Vec::new();
+    if mouse.place != MousePart::default().place {
+        all.push(named(MOUSE, "pad", mouse.place));
+    }
+    if keys.place != KeysPart::default().place {
+        let cells = keys.shown().into_iter().map(|cap| match keys.place_of(cap.key) {
+            Some(cell) => (cell.y, cell.y + cell.h),
+            None => (4 * line(cap.key), 4 * line(cap.key) + 4),
+        });
+        let (top, end) = cells.fold((u8::MAX, 0), |(a, b), (top, end)| (a.min(top), b.max(end)));
+        let quarters = u32::from(end.saturating_sub(top).max(4));
+        let height = u32::from(keys.place.height) * quarters / 4;
+        let height = u16::try_from(height).unwrap_or(PLACE_UNIT).min(PLACE_UNIT);
+        all.push(named(KEYS, "keys", Place { height, ..keys.place }));
+    }
+    all
+}
+
+/// The line of the board a key stands in, from the F keys down; the mouse beside its lower half.
+const fn line(key: CapKey) -> u8 {
+    let CapKey::Key(key) = key else { return 3 };
+    match key.make_code() {
+        0x01 | 0x3B..=0x44 | 0x57 | 0x58 => 0,
+        0x02..=0x0E | 0x29 => 1,
+        0x0F..=0x1B | 0x2B => 2,
+        0x1C | 0x1E..=0x28 | 0x3A => 3,
+        0x2A | 0x2C..=0x36 => 4,
+        _ => 5,
     }
 }
 
@@ -227,6 +263,17 @@ mod tests {
         assert_eq!((&keys["keys"], &keys["key"]), (&json!("LeftHand"), &json!("Graphite")));
         assert_eq!((&keys["key_strength"], &keys["pressed"]), (&json!(80), &json!("White")));
         assert_eq!(values("discord", &overlay), None);
+    }
+
+    #[test]
+    fn a_part_the_user_moved_keeps_its_middle_and_its_size() {
+        let mut overlay = InputOverlay::default();
+        assert_eq!(places(&overlay), []);
+        overlay.mouse.place.x = 1200;
+        overlay.keys.place = Place { x: 5000, y: 9000, height: 500 };
+        let moved = places(&overlay);
+        assert_eq!(moved[0].1, overlay.mouse.place);
+        assert_eq!((moved[1].0.1.as_str(), moved[1].1.height), ("keys", 2500), "five lines");
     }
 
     #[test]

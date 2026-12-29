@@ -201,8 +201,8 @@ pub mod prelude {
         check, chip, clips as clip_grid, column, display, divider, drawing, empty, entry, field,
         grid, heading, icon, item, keyed_list, label, letters, link, list, menu, number, pick_row,
         picker, picture, player, progress, qr, row, scroll, section, segments, select, separator,
-        setting, skeleton, slider, small, spacer, split, stack, stat, submenu, switch, table, tabs,
-        text, text_field, title, toggle, wrap,
+        setting, sign, skeleton, slider, small, spacer, split, stack, stat, submenu, switch, table,
+        tabs, text, text_field, title, toggle, wrap,
     };
     pub use crate::words::{Text, t, text};
     pub use crate::{

@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use backspin_contract::clip::ClipId;
+use backspin_contract::clip::{ClipId, Moment};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::view::{
     BoardPart, Choice, Icon, Kind, On, PickRow, Picture, Sizing, TextStyle, Weight,
@@ -122,6 +122,12 @@ pub fn display(text: impl Into<String>) -> View {
 /// One of the app's icons: `icon(Icon::TROPHY)`.
 pub fn icon(icon: Icon) -> View {
     View::of(Kind::Icon(icon))
+}
+
+/// The sign of something that happens in a clip, in the colour it has on the timeline:
+/// `sign(moment)`.
+pub fn sign(moment: &Moment) -> View {
+    icon(moment.icon.clone().unwrap_or(Icon::CIRCLE)).tone(moment.tone)
 }
 
 /// A picture: `picture(asset("pictures/ahri.png")).size(48.0)`.

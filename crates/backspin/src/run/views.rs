@@ -1,0 +1,166 @@
+//! The views on the screen: what each shows, how it is drawn, and which handler a click is for.
+
+use std::any::Any;
+use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
+
+use backspin_contract::message::{FromAddon, ViewId};
+use backspin_contract::place::Subject;
+use backspin_contract::view::{Phase, Value};
+use backspin_contract::{Blob, encode};
+
+use super::held::{self, Local};
+use super::{Draw, Program, passed_over, spawn, subject, with, working_at};
+use crate::action::Handler;
+
+/// The answers of a view a click still finds its handler in (our own). A view that reads its storage
+/// or a state is drawn several times in a row when a clip is through, before the app has shown one of
+/// them.
+const ANSWERS: usize = 8;
+
+/// A view on the screen.
+pub(super) struct Live {
+    /// Which contribution.
+    pub(super) name: String,
+    /// The method that draws it, for a message to the author; empty where there is none.
+    pub(super) method: String,
+    pub(super) draw: Draw,
+    pub(super) owner: Rc<dyn Any>,
+    pub(super) subject: Rc<Subject>,
+    pub(super) revision: u64,
+    /// The handlers of the last [`ANSWERS`] answers, newest first: a click may still be about one
+    /// before.
+    pub(super) handlers: VecDeque<(u64, Vec<Handler>)>,
+    /// What was sent last, so an unchanged view is not sent again.
+    pub(super) last: Vec<u8>,
+    /// The rows a list was asked for, by its key.
+    pub(super) rows: BTreeMap<String, (u32, u32)>,
+    /// What the components in it remember, by its name.
+    pub(super) locals: BTreeMap<String, Local>,
+    /// Who heard the start of what the user's hand is doing hears its end, whatever is shown then.
+    pub(super) grips: BTreeMap<u32, Handler>,
+}
+
+pub(super) fn show(
+    program: &Rc<dyn Program>,
+    view: ViewId,
+    contribution: String,
+    subject: Subject,
+) {
+    if subject == Subject::Newer {
+        passed_over(&contribution);
+    }
+    let sheet = with(|own| own.sheets.borrow().get(&contribution).cloned());
+    let (draw, owner) = match sheet {
+        Some(sheet) => (Rc::clone(&sheet.draw), Rc::clone(&sheet.owner)),
+        None => match program.draw(&contribution) {
+            Some(draw) => (draw, program.owner()),
+            None => {
+                return crate::warn(format!(
+                    "The app asked for `{contribution}`, which is not in `setup`"
+                ));
+            }
+        },
+    };
+    let live = Live {
+        method: program.method(&contribution).unwrap_or_default(),
+        name: contribution,
+        draw,
+        owner,
+        subject: Rc::new(subject),
+        revision: 0,
+        handlers: VecDeque::new(),
+        last: Vec::new(),
+        rows: BTreeMap::new(),
+        locals: BTreeMap::new(),
+        grips: BTreeMap::new(),
+    };
+    with(|own| {
+        let mut views = own.views.borrow_mut();
+        let mut live = live;
+        if let Some(was) = views.remove(&view) {
+            // The same view with another subject goes on counting, so an old click cannot hit it.
+            // One on what only changed meanwhile means what it did.
+            live.revision = was.revision;
+            if was.name == live.name && subject::is_about_the_same(&was.subject, &live.subject) {
+                live.handlers = was.handlers;
+            }
+            live.rows = was.rows;
+            live.locals = was.locals;
+            live.grips = was.grips;
+        }
+        views.insert(view, live);
+        own.stale.borrow_mut().insert(view);
+    });
+}
+
+pub(super) fn act(view: ViewId, revision: u64, action: u32, value: Value) {
+    let found = with(|own| {
+        let mut views = own.views.borrow_mut();
+        let live = views.get_mut(&view)?;
+        let handler = gripped(live, (revision, action), &value)?;
+        Some((handler, Rc::clone(&live.owner), live.name.clone()))
+    });
+    // A click on something that was drawn over many times since: what it meant is gone.
+    let Some((handler, owner, name)) = found else { return };
+    let task = working_at(&name, || handler(&owner, value));
+    spawn(name, task);
+}
+
+/// The handler of an action. A hand that goes on, a drag, keeps the one it began with, whatever
+/// the view shows meanwhile: whoever heard its start hears its end.
+fn gripped(live: &mut Live, (revision, action): (u64, u32), value: &Value) -> Option<Handler> {
+    let grip = match value {
+        Value::Hand(hand) if hand.grip != 0 => Some((hand.grip, hand.phase)),
+        _ => None,
+    };
+    if let Some((grip, phase)) = grip {
+        let is_over = matches!(phase, Phase::End | Phase::Cancel);
+        let own = if is_over { live.grips.remove(&grip) } else { live.grips.get(&grip).cloned() };
+        if own.is_some() {
+            return own;
+        }
+    }
+    let (_, handlers) = live.handlers.iter().find(|(own, _)| *own == revision)?;
+    let handler = Rc::clone(handlers.get(action as usize)?);
+    if let Some((grip, Phase::Start)) = grip {
+        live.grips.insert(grip, Rc::clone(&handler));
+    }
+    Some(handler)
+}
+
+pub(super) fn draw(view: ViewId) {
+    let found = with(|own| {
+        let views = own.views.borrow();
+        let live = views.get(&view)?;
+        Some((Rc::clone(&live.draw), Rc::clone(&live.subject)))
+    });
+    let Some((draw, subject)) = found else { return };
+    let mut handlers = Vec::new();
+    with(|own| {
+        own.drawing.set(Some(view));
+        own.reads_words.set(None);
+    });
+    held::begin_names(view);
+    let mut content = draw(&subject, &mut handlers);
+    held::end_names(view, &mut content, &mut handlers);
+    with(|own| {
+        own.drawing.set(None);
+        let mut views = own.views.borrow_mut();
+        let Some(live) = views.get_mut(&view) else { return };
+        let bytes = encode(&content);
+        let content = if live.revision > 0 && bytes == live.last {
+            // The same picture whose handlers may mean something newer: a click from before still
+            // finds the old ones.
+            Blob::default()
+        } else {
+            live.last.clone_from(&bytes);
+            Blob(bytes)
+        };
+        live.revision += 1;
+        live.handlers.truncate(ANSWERS - 1);
+        live.handlers.push_front((live.revision, handlers));
+        let revision = live.revision;
+        own.out.borrow_mut().push(FromAddon::Shown { view, revision, content });
+    });
+}

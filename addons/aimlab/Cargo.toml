@@ -1,6 +1,5 @@
 [package]
 name = "aimlab"
-description = "Highscore clips of your runs, from the results Aimlabs keeps on this PC."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +7,6 @@ license-file.workspace = true
 publish.workspace = true
 
 [package.metadata.backspin]
-name = "Aimlabs"
 icon = "target"
 
 [lib]

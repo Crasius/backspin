@@ -571,6 +571,21 @@ fn a_click_that_shows_clips_needs_no_answer_and_stays_lit() {
     assert_eq!(is_lit, Some(true));
 }
 
+#[test]
+fn a_row_without_room_goes_on_in_the_next_line_and_every_button_can_be_pressed() {
+    let names = ["Export the whole film", "Send it to a friend", "Put it on the wall"];
+    let press = |(at, name): (u32, &&str)| on(button(name, Weight::Normal), On::Click, at);
+    let row = node(Kind::Row, (0..).zip(&names).map(press).collect());
+    let mut harness = Bench::harness(row, Place::Page, Theme::Dark, vec2(380.0, 300.0));
+    for (at, name) in (0..).zip(names) {
+        let rect = harness.get_by_label(name).rect();
+        assert!(rect.right() <= 380.0, "{name}: {rect:?}");
+        harness.get_by_label(name).click();
+        harness.run();
+        assert_eq!(done(&harness), [(at, Value::None)]);
+    }
+}
+
 /// The parts of table rows stand in columns, also where a row leaves one out.
 #[test]
 fn a_table_lines_its_rows_up() {

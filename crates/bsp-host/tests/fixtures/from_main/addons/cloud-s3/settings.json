@@ -1,0 +1,62 @@
+{
+  "upload_after": {
+    "count": 2,
+    "unit": "weeks"
+  },
+  "kinds": {
+    "auto_clips": false,
+    "manual_clips": true,
+    "recordings": true
+  },
+  "targets": [
+    {
+      "id": "s3-1",
+      "name": "My clips",
+      "kind": {
+        "type": "s3",
+        "provider": "backblaze_b2",
+        "endpoint": "https://s3.eu-central-003.example.com",
+        "region": "eu-central-003",
+        "bucket": "clips",
+        "prefix": "games/pc",
+        "addressing": "path"
+      },
+      "after_upload": "remove",
+      "last_check": {
+        "at": 1797100000000,
+        "can_delete": false,
+        "stores_crc64nvme": true
+      }
+    }
+  ],
+  "network": {
+    "rate_limit": 30000000,
+    "quiet_line": 10000000,
+    "line": 50000000,
+    "metered": true,
+    "hours": [
+      {
+        "days": 31,
+        "start": 1320,
+        "end": 390
+      },
+      {
+        "days": 96,
+        "start": 60,
+        "end": 540
+      }
+    ],
+    "measured": {
+      "at": 1797000000000,
+      "interface": 1689399632855040,
+      "upload": 41000000,
+      "download": 212000000
+    },
+    "by_hand": {
+      "rate_limit": true
+    }
+  },
+  "playback": {
+    "cache_budget": 7516192768
+  }
+}

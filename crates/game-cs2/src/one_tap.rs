@@ -25,6 +25,7 @@
 //! recorder logs no payloads, so the evidence is the `one_tap` markers in the clips' sidecars.
 
 use bsp_model::time::{TimeSpan, Timestamp};
+use serde::{Deserialize, Serialize};
 
 use crate::payload::{Cs2Player, Cs2Weapon};
 
@@ -36,7 +37,7 @@ const QUIET: TimeSpan = TimeSpan::from_millis(500);
 const KILL_AFTER: TimeSpan = TimeSpan::from_millis(200);
 
 /// The magazine count of the weapon in hand and the candidate shot (module doc).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub(super) struct OneTapWatch {
     in_hand: Option<InHand>,
     /// The arrival of the last payload whose magazine dropped.
@@ -46,7 +47,7 @@ pub(super) struct OneTapWatch {
 }
 
 /// The weapon in hand as the last payload showed it.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 struct InHand {
     key: String,
     name: String,

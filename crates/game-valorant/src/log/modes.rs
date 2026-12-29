@@ -18,6 +18,7 @@
 
 use bsp_i18n::{Text, text};
 use bsp_model::game::ModeDef;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 const fn mode(key: &'static str, label: Text, on_by_default: bool) -> ModeDef {
     ModeDef { key, label, in_a_match: label, on_by_default, switch: true }
@@ -87,8 +88,9 @@ const MAPS: [(&str, &str); 18] = [
 ];
 
 /// A match's mode as its log names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Mode {
+    #[serde(serialize_with = "key_of", deserialize_with = "of_key")]
     pub(crate) def: &'static ModeDef,
     pub(crate) rounds: bool,
 }
@@ -106,6 +108,18 @@ impl Mode {
             known.map_or(other, |(_, at, rounds)| Mode { def: &MODES[*at], rounds: *rounds });
         Some((mode, folder))
     }
+}
+
+/// `def` by its key, for the memory of the log's reader (`bsp_integration::Memory`).
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde hands a field by reference")]
+fn key_of<S: Serializer>(def: &&'static ModeDef, to: S) -> Result<S::Ok, S::Error> {
+    to.serialize_str(def.key)
+}
+
+fn of_key<'de, D: Deserializer<'de>>(from: D) -> Result<&'static ModeDef, D::Error> {
+    let key = String::deserialize(from)?;
+    let known = MODES.iter().find(|def| def.key == key);
+    known.ok_or_else(|| de::Error::custom("no mode has this key"))
 }
 
 /// The map the code name `code` stands for (module doc, Maps).

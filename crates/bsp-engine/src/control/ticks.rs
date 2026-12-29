@@ -76,7 +76,7 @@ use super::live::{self, Live};
 use super::run::front::MAX_RUNS;
 use super::session::Input;
 use super::{
-    Control, DISK_EVERY, clips, effects, games, integrations, log_tail, meter, polls, report,
+    Control, DISK_EVERY, clips, effects, games, integrations, late, log_tail, meter, polls, report,
     settings, sources, stats,
 };
 
@@ -132,7 +132,7 @@ pub(super) fn tick(control: &mut Control) {
 fn watch(control: &mut Control, now: Timestamp) {
     let events = control.watcher.as_mut().map(|w| w.scan_all(now)).unwrap_or_default();
     for event in events {
-        follow_watcher(control, event, now);
+        late::watched(control, event, now);
     }
     // A run the catalog ended between scans makes room too.
     if control.runs.len() < MAX_RUNS && !control.waiting.is_empty() {

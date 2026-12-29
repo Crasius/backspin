@@ -4,8 +4,11 @@
 //!
 //! - **A round** asks the game's code (`bsp_integration::GameAsk::Round`), gets each body it names
 //!   and asks again, at most [`MAX_GETS`] times (our own number), until the code says what the
-//!   round meant, at the time the last body came. The thread starts the code's tracker anew when it
-//!   starts, and tells it when the API went silent, so the next match begins with a baseline.
+//!   round meant, at the time the last body came. The thread keeps what the code has to know the
+//!   next time (`bsp_integration::PollMemory`): nothing when it starts, and it has the code start
+//!   over when the API went silent, so the next match begins with a baseline.
+//! - **No answer.** A code that is gone is no news of the game: the round counts as if it had not
+//!   been, and the next one goes on from the same memory.
 //! - **Rate.** One round per second, counted from the end of the round before, so a slow API
 //!   never stacks rounds (our own budget: the trigger policy's clips are seconds long, and a
 //!   round costs the game two small JSON answers over a kept connection).
@@ -27,15 +30,17 @@
 //! - **Counters** of rounds and their outcomes are in [`PollStats`].
 
 use std::io;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use bsp_i18n::t;
-use bsp_integration::{GameAnswer, GameAsk, GameCode, LoopbackGet, PollDef, RoundError, Said};
-use bsp_model::game::{GameId, GameSource};
+use bsp_integration::{
+    GameAnswer, GameAsk, GameCode, LoopbackGet, PollDef, PollMemory, RoundError, Said,
+};
+use bsp_model::game::GameId;
 use bsp_model::time::Timestamp;
 
 use crate::poll::client::{ApiClient, Timeouts};
@@ -87,6 +92,10 @@ impl Counters {
     }
 }
 
+/// What came of a round: what the code says and when its last body came; `None` without an answer
+/// of the code (module doc, No answer).
+type Round = Result<Option<(Said, Timestamp)>, RoundError>;
+
 /// How the last round went, for the state changes the sink hears of.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Link {
@@ -101,47 +110,67 @@ pub struct PollThread {
     counters: Arc<Counters>,
     /// Dropped to stop the thread: the closed channel ends its wait between rounds.
     stop: Option<Sender<()>>,
+    /// Stopped too, so the round in flight waits for no answer any more.
+    code: Option<Arc<dyn GameCode>>,
     thread: JoinHandle<()>,
 }
 
 impl PollThread {
     /// Polls `game`'s API `def` once a second (module doc), asks its `code` what each round means
-    /// and hands every update to `sink`; `now` is the engine's clock.
-    pub fn start(
+    /// and hands every update to `sink`; `now` is the engine's clock. `arrive` gives a mark of each
+    /// round as it begins, which goes to the sink with what the code says of the round, or is
+    /// dropped when it says nothing: so the engine knows that something is on its way.
+    pub fn start<M: Send + 'static>(
         game: GameId,
         def: &PollDef,
         code: Arc<dyn GameCode>,
-        now: impl Fn() -> Timestamp + Send + 'static,
-        sink: impl FnMut(PollUpdate) + Send + 'static,
+        (now, arrive): (impl Fn() -> Timestamp + Send + 'static, impl Fn() -> M + Send + 'static),
+        mut sink: impl FnMut(PollUpdate, Option<M>) + Send + 'static,
     ) -> Result<Self, PollError> {
         let root = PinnedRoot::from_pem(def.root_pem).map_err(PollError::Tls)?;
         let mut client =
             ApiClient::new(def.port, root, Timeouts::LOOPBACK).map_err(PollError::Tls)?;
-        code.ask(GameAsk::Start(GameSource::LocalApiPoll));
         let asked = Arc::clone(&code);
+        let mut memory = PollMemory::default();
+        let went_silent = Arc::new(AtomicBool::new(false));
+        let is_silent = Arc::clone(&went_silent);
+        let mark = Arc::new(Mutex::new(None));
+        let marked = Arc::clone(&mark);
         let read = move || {
-            let said = round(&*asked, &mut client, &now);
+            *marked.lock().unwrap_or_else(PoisonError::into_inner) = Some(arrive());
+            let is_ready = !is_silent.load(Ordering::Relaxed)
+                || started_over(&*asked, &mut memory, &is_silent);
+            let said =
+                if is_ready { round(&*asked, &mut memory, &mut client, &now) } else { Ok(None) };
             if said.is_err() {
                 // The server may have restarted with the next match (module doc, States).
                 client.disconnect();
             }
+            if !matches!(said, Ok(Some(_))) {
+                marked.lock().unwrap_or_else(PoisonError::into_inner).take();
+            }
             said
         };
-        let mut sink = sink;
         let heard = move |update: PollUpdate| {
-            if matches!(update, PollUpdate::Silent(_)) {
-                code.ask(GameAsk::Silent);
-            }
-            sink(update);
+            let mark = match update {
+                PollUpdate::Said(..) => mark.lock().unwrap_or_else(PoisonError::into_inner).take(),
+                PollUpdate::Silent(_) => {
+                    went_silent.store(true, Ordering::Relaxed);
+                    None
+                }
+                _ => None,
+            };
+            sink(update, mark);
         };
-        Self::spawn(game, read, heard)
+        let thread = Self::spawn(game, read, heard)?;
+        Ok(Self { code: Some(code), ..thread })
     }
 
     /// Runs `round` once a second on a thread of its own; [`PollThread::start`] passes the game's
     /// round over the client, the tests one of their own.
     fn spawn(
         game: GameId,
-        round: impl FnMut() -> Result<Said, RoundError> + Send + 'static,
+        round: impl FnMut() -> Round + Send + 'static,
         sink: impl FnMut(PollUpdate) + Send + 'static,
     ) -> Result<Self, PollError> {
         let counters = Arc::new(Counters::default());
@@ -155,7 +184,7 @@ impl PollThread {
             .name(name)
             .spawn(move || run(&thread_game, round, wait, &thread_counters, sink))
             .map_err(PollError::Thread)?;
-        Ok(Self { game, counters, stop: Some(stop), thread })
+        Ok(Self { game, counters, stop: Some(stop), code: None, thread })
     }
 
     /// The game whose API it polls.
@@ -170,6 +199,7 @@ impl PollThread {
     /// Asks the thread to end after its round in flight and returns at once (module doc, Stop).
     pub fn stop(&mut self) {
         self.stop = None;
+        self.code.iter().for_each(|code| code.stop());
     }
 
     /// Whether the thread ended: after [`PollThread::stop`], once its round in flight returned.
@@ -179,41 +209,56 @@ impl PollThread {
 
     /// Stops the thread if [`PollThread::stop`] did not, waits until it ended and returns its
     /// final counters; at once when [`PollThread::is_finished`].
-    pub fn join(self) -> PollStats {
-        let Self { counters, stop, thread, .. } = self;
-        drop(stop);
+    pub fn join(mut self) -> PollStats {
+        self.stop();
+        let Self { counters, thread, .. } = self;
         // An error is a panic of the sink on the poll thread, already reported there.
         let _sink_panicked = thread.join();
         counters.snapshot()
     }
 }
 
-/// One round (module doc, A round).
+/// One round (module doc, A round) from `memory`, which follows it.
 fn round(
     code: &dyn GameCode,
+    memory: &mut PollMemory,
     api: &mut dyn LoopbackGet,
     now: &impl Fn() -> Timestamp,
-) -> Result<Said, RoundError> {
+) -> Round {
     let mut got = Vec::new();
     for _ in 0..=MAX_GETS {
-        match code.ask(GameAsk::Round { got: got.clone(), at: now() }) {
+        let at = now();
+        match code.ask(GameAsk::Round { got: got.clone(), at, memory: memory.clone() }) {
             GameAnswer::Get(path) => {
                 let body = api.get(&path).map(|body| String::from_utf8_lossy(body).into_owned());
                 got.push((path, body));
             }
-            GameAnswer::Said(said) => return Ok(said),
-            GameAnswer::NoRound(error) => return Err(error),
-            GameAnswer::Gone(why) => return Err(RoundError::Failed(why)),
+            GameAnswer::Said(said, kept) => {
+                *memory = kept;
+                return Ok(Some((said, at)));
+            }
+            GameAnswer::NoRound(error, kept) => {
+                *memory = kept;
+                return Err(error);
+            }
             _ => break,
         }
     }
-    Err(RoundError::Failed(t!("poll.round").to_owned()))
+    Ok(None)
+}
+
+/// Has the code start over after the API went silent (`is_silent`); false without an answer.
+fn started_over(code: &dyn GameCode, memory: &mut PollMemory, is_silent: &AtomicBool) -> bool {
+    let GameAnswer::Silent(anew) = code.ask(GameAsk::Silent(memory.clone())) else { return false };
+    *memory = anew;
+    is_silent.store(false, Ordering::Relaxed);
+    true
 }
 
 /// Runs `round` until `wait`, called between rounds, says to stop (module doc, States).
 fn run(
     game: &GameId,
-    mut round: impl FnMut() -> Result<Said, RoundError>,
+    mut round: impl FnMut() -> Round,
     mut wait: impl FnMut() -> bool,
     counters: &Counters,
     mut sink: impl FnMut(PollUpdate),
@@ -223,13 +268,14 @@ fn run(
     loop {
         bump(&counters.rounds);
         match round() {
-            Ok(said) => {
+            Ok(None) => {}
+            Ok(Some((said, at))) => {
                 bump(&counters.answered);
                 if link != Link::Answering {
                     sink(PollUpdate::Answering(game.clone()));
                 }
                 link = Link::Answering;
-                sink(PollUpdate::Said(game.clone(), said));
+                sink(PollUpdate::Said(game.clone(), said, at));
             }
             Err(RoundError::NotAnswering | RoundError::Pending) => {
                 bump(&counters.unanswered);
@@ -255,7 +301,6 @@ fn run(
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-    use std::sync::Mutex;
 
     use bsp_model::clip::FacetKind;
 
@@ -266,7 +311,7 @@ mod tests {
 
     impl GameCode for Scripted {
         fn ask(&self, ask: GameAsk) -> GameAnswer {
-            let GameAsk::Round { got, at } = ask else { panic!("{ask:?}") };
+            let GameAsk::Round { got, at, .. } = ask else { panic!("{ask:?}") };
             let got: Vec<_> = got.iter().map(|(path, body)| format!("{path}={body:?}")).collect();
             let (answers, asked) = &mut *self.0.lock().unwrap();
             asked.push(format!("{} {}", at.as_hns(), got.join(" ")));
@@ -283,7 +328,7 @@ mod tests {
     }
 
     /// The code gets each body it names, a missing one as such, with the time it came; an add-on
-    /// that ended is a failure in its words, and one that never has enough ends the round.
+    /// that ended is no news of the game, and one that never has enough ends the round.
     #[test]
     fn a_round_gets_what_the_code_names_until_it_says_what_it_meant() {
         let get = |path: &str| GameAnswer::Get(path.to_owned());
@@ -294,16 +339,17 @@ mod tests {
                 clock.set(clock.get() + 1);
                 Timestamp::from_hns(clock.get())
             };
-            let said = round(&code, &mut Api, &now);
+            let said = round(&code, &mut PollMemory::default(), &mut Api, &now);
             (said, code.0.into_inner().unwrap().1)
         };
-        let (said, asked) = ask(vec![get("/a"), get("/b"), GameAnswer::Said(data("one"))]);
-        assert_eq!(said, Ok(data("one")));
+        let last = GameAnswer::Said(data("one"), PollMemory::default());
+        let (said, asked) = ask(vec![get("/a"), get("/b"), last]);
+        assert_eq!(said, Ok(Some((data("one"), Timestamp::from_hns(3)))));
         assert_eq!(asked, ["1 ", r#"2 /a=Ok("1")"#, r#"3 /a=Ok("1") /b=Err(NotAnswering)"#]);
         let (said, _) = ask(vec![GameAnswer::Gone("it ended".to_owned())]);
-        assert_eq!(said, Err(RoundError::Failed("it ended".to_owned())));
+        assert_eq!(said, Ok(None));
         let (said, asked) = ask(vec![get("/a"); 100]);
-        assert!(matches!(said, Err(RoundError::Failed(_))) && asked.len() == MAX_GETS + 1);
+        assert!(said == Ok(None) && asked.len() == MAX_GETS + 1);
     }
 
     /// What a round said of the match `map`.
@@ -317,7 +363,7 @@ mod tests {
             PollUpdate::Answering(game) => format!("{} answering", game.as_str()),
             PollUpdate::Silent(game) => format!("{} silent", game.as_str()),
             PollUpdate::Failed(game, reason) => format!("{} failed: {reason}", game.as_str()),
-            PollUpdate::Said(game, said) => {
+            PollUpdate::Said(game, said, _) => {
                 format!("{} {}", game.as_str(), said.facet(FacetKind::Map).unwrap())
             }
         }
@@ -326,17 +372,18 @@ mod tests {
     #[test]
     fn the_sink_hears_when_the_api_comes_goes_and_fails_once_each() {
         let game = GameId::new("league-of-legends");
+        let data = |map| Ok(Some((data(map), Timestamp::default())));
         let missing = || Err(RoundError::NotAnswering);
         let malformed = || Err(RoundError::Failed("malformed".to_owned()));
         let script = vec![
             missing(),
             missing(),
-            Ok(data("one")),
-            Ok(data("two")),
+            data("one"),
+            data("two"),
             missing(),
             malformed(),
             malformed(),
-            Ok(data("three")),
+            data("three"),
         ];
         let mut left = script.len();
         let mut script = script.into_iter();

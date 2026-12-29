@@ -430,6 +430,7 @@ fn start_recording(control: &mut Control, at: usize) -> Result<(), String> {
         recording.mark_match(&facets, now);
     }
     control.recording = Some((number, recording));
+    control.late.recording_began = now;
     Ok(())
 }
 

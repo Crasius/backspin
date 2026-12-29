@@ -378,9 +378,10 @@ pub(super) fn waits(control: &Control) -> bool {
 /// What has to be taken before `message` (module doc, A step and Turns).
 pub(super) fn before(message: &ControlMessage) -> Option<Until> {
     match message {
+        ControlMessage::Late(message, _) => before(message),
         ControlMessage::Gsi(_, said, _) => said.step.map(Until::Step),
         ControlMessage::Poll(update, _) => match &**update {
-            PollUpdate::Said(_, said) => said.step.map(Until::Step),
+            PollUpdate::Said(_, said, _) => said.step.map(Until::Step),
             _ => None,
         },
         ControlMessage::Command(

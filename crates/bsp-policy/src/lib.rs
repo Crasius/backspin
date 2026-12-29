@@ -350,18 +350,33 @@ impl TriggerPolicy {
     /// groups that are due go first; only then is the open group finished, so it never pushes a
     /// due group out of the full queue (module doc).
     pub fn poll(&mut self, now: Timestamp) -> Option<ClipRequest> {
-        if let Some(request) = self.next_due(now) {
+        self.poll_heard(now, now)
+    }
+
+    /// [`Self::poll`] at `now` while the events are known only up to `heard`, since some are still
+    /// on their way: what a later one could change waits for it, but never past the time the
+    /// replay buffer would lose the clip's start.
+    pub fn poll_heard(&mut self, heard: Timestamp, now: Timestamp) -> Option<ClipRequest> {
+        if let Some(request) = self.next_due(heard, now) {
             return Some(request);
         }
-        if self.open.as_ref().is_some_and(|open| now >= self.final_at(open)) {
+        let is_final = |open: &Group| heard >= self.final_at(open) || self.leaves(open, now);
+        if self.open.as_ref().is_some_and(is_final) {
             self.finish_open();
         }
-        self.next_due(now)
+        self.next_due(heard, now)
+    }
+
+    /// Whether the replay buffer is about to lose the start of `group` at `now`.
+    fn leaves(&self, group: &Group, now: Timestamp) -> bool {
+        now >= group.start + self.limit
     }
 
     /// The next waiting final group that is due at `now`, as a request.
-    fn next_due(&mut self, now: Timestamp) -> Option<ClipRequest> {
-        if self.ready.front().is_none_or(|group| now < group.end) {
+    fn next_due(&mut self, heard: Timestamp, now: Timestamp) -> Option<ClipRequest> {
+        let is_due =
+            |group: &Group| heard >= group.end || (now >= group.end && self.leaves(group, now));
+        if !self.ready.front().is_some_and(is_due) {
             return None;
         }
         let group = self.ready.pop_front()?;

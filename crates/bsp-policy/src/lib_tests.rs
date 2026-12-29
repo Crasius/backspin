@@ -253,6 +253,22 @@ fn a_group_is_final_before_its_start_leaves_the_replay_buffer() {
     assert_eq!(windows(&requests)[1], (at(194), at(214)), "a later kill opens a new group");
 }
 
+/// While what the game said lately is still on its way, nothing it could change is final, but the
+/// replay buffer's limit goes by the real time: the clip is there at the same second as when every
+/// event came at once.
+#[test]
+fn a_group_waits_for_events_that_are_on_their_way_until_its_start_leaves_the_replay_buffer() {
+    let mut policy = policy(&AutoClipSettings::default());
+    kill(&mut policy, 100);
+    kill(&mut policy, 102);
+    assert_eq!(policy.poll_heard(at(102), at(170)), None, "a kill at 110 may be on its way");
+    kill(&mut policy, 110);
+    assert_eq!(policy.poll_heard(at(110), at(202)), None);
+    let clip = policy.poll_heard(at(110), at(203)).expect("the buffer loses its start");
+    assert_eq!(((clip.start, clip.end), clip.markers.len()), ((at(88), at(114)), 3));
+    assert_eq!(policy.poll(at(400)), None, "once");
+}
+
 /// Module doc, A streak is counted, never sent: the policy counts a group's moments, and no
 /// source sends an event of a streak's kind. One that came anyway is no moment: it takes no
 /// part, whatever its target says, and adds no count. An event of a kind the game does not

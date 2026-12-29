@@ -7,7 +7,7 @@
 //! report, which these tests keep switched off. The watch
 //! runs a tail without a thread (`log_tail::Ran`), so no log is read.
 
-use bsp_integration::{Game, GameAnswer, GameAsk, GameCode, LogLine, LogSaid};
+use bsp_integration::{Game, LogLine, LogSaid};
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::game::{GameSource, SourceState};
 use bsp_model::time::WallTime;
@@ -72,39 +72,28 @@ fn round_ended(secs: i64, round: u32) -> String {
     )
 }
 
-/// The game's log as the tail thread hands it over: one run of its code for the session.
-struct Log {
-    code: Arc<dyn GameCode>,
+/// The tail watches the game's log and the file reads.
+fn start_log(harness: &mut Harness) {
+    let start = |game: &'static Game, _| Ok(Box::new(Ran(game.game_id())) as Box<dyn LogWorker>);
+    let fail = |what: &str, why: String| panic!("{what}: {why}");
+    harness.control.log.follow(&[valorant()], at(0), start, fail);
+    send(harness, LogUpdate::Reading(GameId::new(VALORANT)), 1);
 }
 
-impl Log {
-    /// The tail watches the game and the file reads.
-    fn start(harness: &mut Harness) -> Self {
-        let start =
-            |game: &'static Game, _| Ok(Box::new(Ran(game.game_id())) as Box<dyn LogWorker>);
-        let fail = |what: &str, why: String| panic!("{what}: {why}");
-        harness.control.log.follow(&[valorant()], at(0), start, fail);
-        let code = harness.code(VALORANT);
-        code.ask(GameAsk::Start(GameSource::LogFile));
-        send(harness, LogUpdate::Reading(GameId::new(VALORANT)), 1);
-        Self { code }
+/// The tail read `lines` at `secs`, as its thread hands them over: their facts in one update, then
+/// a report query.
+fn read_log(harness: &mut Harness, lines: &[String], secs: i64) {
+    let mut facts = Vec::new();
+    let mut reports = Vec::new();
+    let lines = lines.iter().cloned().map(LogLine::Line).collect();
+    for LogSaid { facts: some, query, .. } in harness.games.logged(VALORANT, lines) {
+        facts.extend(some);
+        reports.extend(query);
     }
-
-    /// The tail read `lines` at `secs`: their facts in one update, then a report query.
-    fn read(&mut self, harness: &mut Harness, lines: &[String], secs: i64) {
-        let mut facts = Vec::new();
-        let mut reports = Vec::new();
-        let lines = lines.iter().cloned().map(LogLine::Line).collect();
-        let GameAnswer::Log(said) = self.code.ask(GameAsk::Log(lines)) else { panic!("a log") };
-        for LogSaid { facts: some, query, .. } in said {
-            facts.extend(some);
-            reports.extend(query);
-        }
-        let game = GameId::new(VALORANT);
-        send(harness, LogUpdate::Facts(game.clone(), facts), secs);
-        for query in reports {
-            send(harness, LogUpdate::Report(game.clone(), query), secs);
-        }
+    let game = GameId::new(VALORANT);
+    send(harness, LogUpdate::Facts(game.clone(), facts), secs);
+    for query in reports {
+        send(harness, LogUpdate::Report(game.clone(), query), secs);
     }
 }
 
@@ -144,19 +133,19 @@ fn log_state(harness: &mut Harness) -> Option<SourceState> {
 #[test]
 fn each_round_of_a_logged_match_is_one_clip_with_its_kills_and_the_matchs_facets() {
     let mut harness = Harness::new("log-rounds", VALORANT, kills_on());
-    let mut log = Log::start(&mut harness);
+    start_log(&mut harness);
     let kill = declared(VALORANT, KILL);
     harness.detect(kill, 3);
-    log.read(&mut harness, &entered(5, BOMB, "Ascent"), 11);
+    read_log(&mut harness, &entered(5, BOMB, "Ascent"), 11);
     harness.run_to(at(12));
     assert_eq!(log_state(&mut harness), Some(SourceState::Receiving));
     harness.detect(kill, 20);
     harness.detect(kill, 25);
-    log.read(&mut harness, &[round_ended(60, 0)], 61);
+    read_log(&mut harness, &[round_ended(60, 0)], 61);
     harness.detect(kill, 62);
     harness.detect(kill, 80);
     harness.detect(kill, 81);
-    log.read(&mut harness, &[round_ended(120, 1)], 121);
+    read_log(&mut harness, &[round_ended(120, 1)], 121);
     harness.run_to(at(140));
     let clips = harness.auto_clips(2);
     assert_eq!(moments(&clips[0]), [KILL; 3], "round 0 with the kill after its end");
@@ -183,8 +172,8 @@ fn a_logged_deathmatch_kept_off_makes_no_clip_and_its_facts_stay_for_the_report(
     deathmatch_on.integrations.set_auto_clips_in(&valorant().game_id(), deathmatch, true);
     for (name, settings, clips) in [("log-off", kills_on(), 0), ("log-on", deathmatch_on, 1)] {
         let mut harness = Harness::new(name, VALORANT, settings);
-        let mut log = Log::start(&mut harness);
-        log.read(&mut harness, &entered(5, DEATHMATCH, "Pitt"), 11);
+        start_log(&mut harness);
+        read_log(&mut harness, &entered(5, DEATHMATCH, "Pitt"), 11);
         let kill = declared(VALORANT, KILL);
         for secs in [20, 22, 24] {
             harness.detect(kill, secs);
@@ -197,7 +186,7 @@ fn a_logged_deathmatch_kept_off_makes_no_clip_and_its_facts_stay_for_the_report(
             round_ended(101, 0),
             line(120, "LogPlatformSessionManager: Loopstate changed from INGAME to MENUS"),
         ];
-        log.read(&mut harness, &end, 121);
+        read_log(&mut harness, &end, 121);
         harness.run_to(at(150));
         let recent = harness.control.holder_run().events.within(at(0), at(150)).count();
         if clips == 0 {

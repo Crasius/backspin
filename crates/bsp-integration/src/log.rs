@@ -37,6 +37,8 @@ use bsp_model::time::WallTime;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::Memory;
+
 /// A game's text log (module doc).
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct LogDef {
@@ -87,7 +89,7 @@ pub enum LogFact {
 }
 
 /// What a game crate implements for its log (module doc, A tracker).
-pub trait LogTracker: Default + fmt::Debug + Send + 'static {
+pub trait LogTracker: Default + fmt::Debug + Serialize + DeserializeOwned + Send + 'static {
     /// The facts the whole line `line` (without its line end) adds to what it has read.
     fn feed(&mut self, line: &str) -> Drain<'_, LogFact>;
 
@@ -127,6 +129,7 @@ impl fmt::Debug for LogQuery {
 pub trait DynLogTracker: fmt::Debug + Send {
     fn feed(&mut self, line: &str, out: &mut dyn FnMut(LogFact));
     fn report_query(&mut self) -> Option<LogQuery>;
+    fn memory(&self) -> Memory;
 }
 
 impl<T: LogTracker> DynLogTracker for T {
@@ -137,27 +140,36 @@ impl<T: LogTracker> DynLogTracker for T {
     fn report_query(&mut self) -> Option<LogQuery> {
         LogTracker::report_query(self)
     }
+
+    fn memory(&self) -> Memory {
+        Memory::keep(self)
+    }
 }
 
 /// A tracker type, erased.
 #[derive(Clone, Copy, Debug)]
 pub struct LogTrackerDef {
-    make: fn() -> Box<dyn DynLogTracker>,
+    recall: fn(&Memory) -> Box<dyn DynLogTracker>,
 }
 
 impl LogTrackerDef {
     pub const fn of<T: LogTracker>() -> Self {
-        Self { make: make::<T> }
+        Self { recall: recall::<T> }
     }
 
     /// A new tracker that has read nothing: for a new tail and a new file.
     pub fn tracker(self) -> Box<dyn DynLogTracker> {
-        (self.make)()
+        self.recall(&Memory::default())
+    }
+
+    /// The tracker that kept `memory`.
+    pub fn recall(self, memory: &Memory) -> Box<dyn DynLogTracker> {
+        (self.recall)(memory)
     }
 }
 
-fn make<T: LogTracker>() -> Box<dyn DynLogTracker> {
-    Box::<T>::default()
+fn recall<T: LogTracker>(memory: &Memory) -> Box<dyn DynLogTracker> {
+    Box::new(memory.recall::<T>())
 }
 
 #[cfg(test)]

@@ -1,0 +1,203 @@
+{
+  "version": 3,
+  "recording": {
+    "codec": "av1",
+    "frame_rate": 144,
+    "resolution": "native",
+    "rate_control": {
+      "preset": "balanced"
+    },
+    "replay_buffer": 1200000000,
+    "buffer_with_game": true,
+    "buffer_storage": "ssd",
+    "clip_length": 1200000000,
+    "short_clip_length": 300000000,
+    "full_chroma": false,
+    "capture": "game_window",
+    "cursor": false,
+    "sharp_regions": [],
+    "input": true,
+    "input_keys": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      42,
+      44,
+      45,
+      46,
+      47,
+      56,
+      57,
+      58
+    ],
+    "input_depth": true
+  },
+  "audio": {
+    "system": false,
+    "microphone": false,
+    "microphone_device": null,
+    "bitrate": 192000
+  },
+  "per_game": {},
+  "hotkeys": {
+    "bindings": {
+      "save_clip": {
+        "modifiers": 0,
+        "input": {
+          "key": 119
+        }
+      },
+      "save_short_clip": {
+        "modifiers": 4,
+        "input": {
+          "key": 119
+        }
+      },
+      "toggle_replay_buffer": {
+        "modifiers": 1,
+        "input": {
+          "key": 120
+        }
+      },
+      "toggle_recording": {
+        "modifiers": 0,
+        "input": {
+          "key": 120
+        }
+      },
+      "bookmark": {
+        "modifiers": 0,
+        "input": {
+          "key": 118
+        }
+      }
+    }
+  },
+  "storage": {
+    "clips_folder": null,
+    "auto_clip_budget": 107374182400,
+    "recording_budget": 322122547200,
+    "max_age_days": null
+  },
+  "auto_clips": {
+    "disabled_games": [],
+    "verdict_labels": false
+  },
+  "integrations": {
+    "installed": [],
+    "gsi_port": 52317,
+    "games": {}
+  },
+  "general": {
+    "start_with_windows": false,
+    "clip_sound": true,
+    "gpu": null,
+    "theme": "dark",
+    "language": "system"
+  },
+  "library": {
+    "best_clip_big": true,
+    "hover_preview": "moments",
+    "sort": "newest_first",
+    "tile_size": "medium"
+  },
+  "overlay": {
+    "defaults": {
+      "on": false,
+      "mouse": {
+        "on": true,
+        "place": {
+          "x": 9000,
+          "y": 8100,
+          "height": 2204
+        },
+        "style": {
+          "preset": "plate"
+        }
+      },
+      "keys": {
+        "on": true,
+        "place": {
+          "x": 1700,
+          "y": 8400,
+          "height": 407
+        },
+        "style": {
+          "preset": "fill"
+        },
+        "preset": "left_hand"
+      }
+    }
+  },
+  "addons": {
+    "backspin-cloud": {
+      "enabled": true
+    },
+    "cloud-s3": {
+      "enabled": true
+    },
+    "share": {
+      "enabled": true
+    }
+  },
+  "export": {
+    "presets": [
+      {
+        "id": "discord",
+        "name": "Discord",
+        "limit": {
+          "size": 20000000
+        },
+        "picture": "as_it_fits",
+        "frame_rate": "as_it_fits",
+        "codec": "h264",
+        "sound": "mixed",
+        "sound_bitrate": 128000,
+        "overlay": true
+      },
+      {
+        "id": "youtube",
+        "name": "YouTube",
+        "limit": {
+          "bitrate": 24000000
+        },
+        "picture": "1440p",
+        "frame_rate": "60",
+        "codec": "h264",
+        "sound": "mixed",
+        "sound_bitrate": 192000,
+        "overlay": true
+      },
+      {
+        "id": "compact",
+        "name": "Compact",
+        "limit": {
+          "bitrate": 8000000
+        },
+        "picture": "1080p",
+        "frame_rate": "60",
+        "codec": "h264",
+        "sound": "mixed",
+        "sound_bitrate": 160000,
+        "overlay": true
+      }
+    ],
+    "folder": null,
+    "reveal": true
+  }
+}

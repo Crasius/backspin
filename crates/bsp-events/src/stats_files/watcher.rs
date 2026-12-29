@@ -10,7 +10,7 @@
 //!   failure. A file of a run the player did not finish (`StatsError::Unfinished`) is dropped.
 //! - **The game's code** names the run files and reads them (`bsp_integration::GameAsk::Series`,
 //!   `Run`). While it is gone nothing is taken as seen: the new files are asked about again at the
-//!   next look, so a run is judged late and never lost. Of the names of the folder only those that
+//!   next look, so a run is judged late and never lost, and nobody is told. Of the names of the folder only those that
 //!   start like the new run's are asked about, [`NAMES`] at a time (our own number).
 //! - **Earlier runs.** A run's series is the one its file states (`StatsRun::series`). Its best
 //!   comes from two places, each asked once per series: the run files written before the new
@@ -78,12 +78,15 @@ pub(super) enum Found {
     HistoryUnread(String),
 }
 
+/// The game's code gave no answer (module doc, The game's code).
+struct Gone;
+
 /// Why the earlier runs of a new one were not all read.
 enum Unread {
     /// A stop ended it (module doc, Stop).
     Stopped,
-    /// The game's code is gone, and why.
-    Gone(String),
+    /// The game's code is gone.
+    Gone,
 }
 
 /// A new file that did not read yet.
@@ -102,8 +105,8 @@ pub(super) struct Watcher {
     /// The newest write of the listings so far; `None` before the first.
     seen: Option<WallTime>,
     pending: Vec<Pending>,
-    /// Why the game's code did not name the new files of the last listing, while it did not.
-    gone: Option<String>,
+    /// The game's code did not name the new files of the last listing.
+    is_gone: bool,
     /// The best score of each series judged so far, by `StatsRun::series`.
     best: HashMap<String, f64>,
 }
@@ -111,13 +114,13 @@ pub(super) struct Watcher {
 impl Watcher {
     pub(super) fn new(code: Arc<dyn GameCode>, has_history: bool) -> Self {
         let (pending, best) = (Vec::new(), HashMap::new());
-        Self { code, has_history, seen: None, pending, gone: None, best }
+        Self { code, has_history, seen: None, pending, is_gone: false, best }
     }
 
     /// Whether a new file waits to be read again (module doc, Still being written, The game's
     /// code).
     pub(super) fn has_pending(&self) -> bool {
-        !self.pending.is_empty() || self.gone.is_some()
+        !self.pending.is_empty() || self.is_gone
     }
 
     /// Takes a listing of the folder: the first is the baseline; of each later one the new run
@@ -133,15 +136,11 @@ impl Watcher {
         let is_pending = |entry: &Entry| self.pending.iter().any(|p| p.name == entry.name);
         let mut new: Vec<&Entry> =
             listing.iter().filter(|entry| is_pending(entry) || entry.written > seen).collect();
-        let series = match self.series(new.iter().map(|entry| entry.name.clone()).collect()) {
-            Ok(series) => series,
-            Err(why) if self.gone.as_ref() == Some(&why) => return Vec::new(),
-            Err(why) => {
-                self.gone = Some(why.clone());
-                return vec![Found::Failed(why)];
-            }
+        let Ok(series) = self.series(new.iter().map(|entry| entry.name.clone()).collect()) else {
+            self.is_gone = true;
+            return Vec::new();
         };
-        self.gone = None;
+        self.is_gone = false;
         self.seen = Some(newest.map_or(seen, |newest| newest.max(seen)));
         let series: HashMap<String, String> = new
             .iter()
@@ -176,28 +175,26 @@ impl Watcher {
         found
     }
 
-    /// What the names of `names` tell of their series, one per name; why not, when the game's code
-    /// is gone.
-    fn series(&self, names: Vec<String>) -> Result<Vec<Option<String>>, String> {
+    /// What the names of `names` tell of their series, one per name.
+    fn series(&self, names: Vec<String>) -> Result<Vec<Option<String>>, Gone> {
         if names.is_empty() {
             return Ok(Vec::new());
         }
         let count = names.len();
         match self.code.ask(GameAsk::Series(names)) {
             GameAnswer::Series(series) if series.len() == count => Ok(series),
-            GameAnswer::Gone(why) => Err(why),
-            _ => Err(t!("stats.no_series").to_owned()),
+            _ => Err(Gone),
         }
     }
 
     /// The run of the file `entry` whose text is `text`; without the game's code it reads as one
     /// still being written.
     fn run(&self, entry: &Entry, text: String) -> Result<StatsRun, (StatsError, String)> {
-        match self.code.ask(asked(entry, text)) {
-            GameAnswer::Run(run) => run.map_err(|error| (error.clone(), error.to_string())),
-            GameAnswer::Gone(why) => Err((StatsError::Incomplete, why)),
-            _ => Err((StatsError::Incomplete, t!("stats.no_series").to_owned())),
-        }
+        let run = match self.code.ask(asked(entry, text)) {
+            GameAnswer::Run(run) => run,
+            _ => Err(StatsError::Incomplete),
+        };
+        run.map_err(|error| (error.clone(), error.to_string()))
     }
 
     /// `entry` no longer waits to be read again.
@@ -239,7 +236,10 @@ impl Watcher {
             let in_folder = match self.earlier_best((entry, prefix), &run, listing, reads) {
                 Ok(in_folder) => in_folder,
                 Err(Unread::Stopped) => return found,
-                Err(Unread::Gone(why)) => return self.wait_for(entry, why).into_iter().collect(),
+                Err(Unread::Gone) => {
+                    let why = StatsError::Incomplete.to_string();
+                    return self.wait_for(entry, why).into_iter().collect();
+                }
             };
             let recorded = match self.has_history {
                 true if reads.stop() => return found,
@@ -283,7 +283,7 @@ impl Watcher {
         let mut best: Option<f64> = None;
         for files in earlier.chunks(NAMES) {
             let names = files.iter().map(|own| own.name.clone()).collect();
-            let series = self.series(names).map_err(Unread::Gone)?;
+            let series = self.series(names).map_err(|Gone| Unread::Gone)?;
             let of_series =
                 files.iter().zip(series).filter(|(_, own)| own.as_deref() == Some(prefix));
             for (file, _) in of_series {
@@ -293,8 +293,7 @@ impl Watcher {
                 let Ok(text) = reads.file(&file.name) else { continue };
                 let earlier = match self.code.ask(asked(file, text)) {
                     GameAnswer::Run(earlier) => earlier.ok(),
-                    GameAnswer::Gone(why) => return Err(Unread::Gone(why)),
-                    _ => None,
+                    _ => return Err(Unread::Gone),
                 };
                 if let Some(earlier) = earlier.filter(|earlier| earlier.series == run.series) {
                     best = Some(best.map_or(earlier.score, |best| best.max(earlier.score)));

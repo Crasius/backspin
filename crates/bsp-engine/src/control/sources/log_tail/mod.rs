@@ -26,8 +26,9 @@
 //!   dropped.
 //! - **Seen** ([`LogWatch::seen`], for `super::integrations`): since when each game's file reads,
 //!   cleared when it fails, and its failure until it reads again.
-//! - **The sink** stamps each update on arrival with both clocks and hands it to the bounded
-//!   control channel with `try_send`; a full channel drops it, logged with the label.
+//! - **The sink** hands each update to the bounded control channel with `try_send`; a full channel
+//!   drops it, logged with the label. Its arrival is stamped with both clocks as its lines are read,
+//!   and holds its game (`crate::holds`) until the control thread has taken what they said.
 
 mod watch;
 
@@ -42,13 +43,13 @@ use bsp_model::game::{GameId, GameProfile, GameSource};
 use bsp_model::settings::AutoClipSettings;
 use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 
-use crate::clock::SharedClock;
 use crate::stats_files::Arrival;
 
 #[cfg(test)]
 pub(in crate::control) use self::watch::tests::Ran;
 pub(in crate::control) use self::watch::{LogWatch, LogWorker};
 use crate::control::{Control, ControlMessage, clips};
+use crate::holds::Hold;
 
 /// How long a game whose tail did not start waits for the next try (module doc, When).
 pub(in crate::control) const RETRY_EVERY: TimeSpan = TimeSpan::from_secs(30);
@@ -78,14 +79,18 @@ pub(in crate::control) fn follow(control: &mut Control) {
         .collect();
     let (sender, clock) = (control.sender.clone(), control.clock.clone());
     let now = clock.now();
-    let codes = control.codes.clone();
+    let (codes, holds) = (control.codes.clone(), control.late.holds.clone());
     let start = |game: &'static Game, def: &'static LogDef| {
         let path = log_path(def).map_err(|why| {
             let every = RETRY_EVERY.as_millis() / 1000;
             t!("source.again", why, every = every.to_string())
         })?;
-        let sink = sink(sender.clone(), clock.clone());
-        LogTailThread::start(game.game_id(), codes(game), path, sink)
+        let (now, holds, id) = (clock.clone(), holds.clone(), game.game_id());
+        let arrive = move || {
+            let arrival = Arrival { at: now.now(), wall: now.wall_now() };
+            (arrival, holds.hold(&id, arrival.at))
+        };
+        LogTailThread::start(game.game_id(), codes(game), path, arrive, sink(sender.clone()))
             .map(|thread| Box::new(thread) as Box<dyn LogWorker>)
             .map_err(|error| t!("source.log_thread", error = error.to_string()))
     };
@@ -205,19 +210,18 @@ fn entered(control: &mut Control, run: usize, current: &LogMatch, arrival: Arriv
     }
 }
 
-/// A tail thread's sink: each update stamped on arrival into the control channel (module doc,
-/// The sink).
+/// A tail thread's sink into the control channel (module doc, The sink).
 fn sink(
     sender: SyncSender<ControlMessage>,
-    clock: SharedClock,
-) -> impl FnMut(LogUpdate) + Send + 'static {
-    move |update: LogUpdate| {
-        let arrival = Arrival { at: clock.now(), wall: clock.wall_now() };
-        let message = ControlMessage::Log(Box::new(update), arrival);
-        if let Err(TrySendError::Full(ControlMessage::Log(update, _))) = sender.try_send(message) {
+) -> impl FnMut(LogUpdate, &(Arrival, Hold)) + Send + 'static {
+    move |update, (arrival, hold)| {
+        let game = update.game().clone();
+        let message = ControlMessage::Log(Box::new(update), *arrival);
+        let message = ControlMessage::Late(Box::new(message), hold.again());
+        if let Err(TrySendError::Full(_)) = sender.try_send(message) {
             tracing::warn!(
                 "the control thread is behind; a log update was dropped: {}",
-                label(update.game())
+                label(&game)
             );
         }
     }

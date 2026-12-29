@@ -14,7 +14,7 @@
 //!   they spectate, `player` holds `team2`, `team3`, ... with every player (the `Player` node of
 //!   `Dota2GSI`); none of the typed fields is then at the top, so such a payload reports nothing.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// One POST body of Dota 2.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -31,14 +31,14 @@ pub struct Dota2Map {
 }
 
 /// A match id as either type the sources show (module doc).
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum MatchId {
     Text(String),
     Number(i64),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
     Radiant,

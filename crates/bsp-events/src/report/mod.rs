@@ -40,7 +40,6 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use bsp_i18n::t;
 use bsp_integration::{
     GameAnswer, GameAsk, GameCode, HeaderValue, LogQuery, MatchReport, Reach, Reached, ReportDef,
     ReportError, ReportIo, Secret,
@@ -73,6 +72,8 @@ pub struct ReportThread {
     game: GameId,
     /// Dropped to stop the thread: the closed channel ends its wait between attempts.
     stop: Option<Sender<()>>,
+    /// Stopped too, so an attempt waits for no answer any more.
+    code: Option<Arc<dyn GameCode>>,
     thread: JoinHandle<()>,
 }
 
@@ -87,11 +88,13 @@ impl ReportThread {
         sink: impl FnOnce(ReportUpdate) + Send + 'static,
     ) -> std_io::Result<Self> {
         let mut io = Machinery::new(def);
+        let asked = Arc::clone(&code);
         let attempt = move || {
-            let fetched = fetch(&*code, &mut io, &query);
+            let fetched = fetch(&*asked, &mut io, &query);
             (fetched, io.take_notes())
         };
-        Self::spawn(game, attempt, sink)
+        let thread = Self::spawn(game, attempt, sink)?;
+        Ok(Self { code: Some(code), ..thread })
     }
 
     /// Runs `attempt` by the schedule on a thread of its own; [`ReportThread::start`] passes the
@@ -114,7 +117,7 @@ impl ReportThread {
                     sink(update);
                 }
             })?;
-        Ok(Self { game, stop: Some(stop), thread })
+        Ok(Self { game, stop: Some(stop), code: None, thread })
     }
 
     /// The game whose match it fetches.
@@ -125,6 +128,7 @@ impl ReportThread {
     /// Asks the thread to end before its next attempt and returns at once (module doc, Stop).
     pub fn stop(&mut self) {
         self.stop = None;
+        self.code.iter().for_each(|code| code.stop());
     }
 
     /// Whether the thread ended: with its result handed over, or stopped.
@@ -134,9 +138,9 @@ impl ReportThread {
 
     /// Stops the thread if [`ReportThread::stop`] did not and waits until it ended; at once
     /// when [`ReportThread::is_finished`].
-    pub fn join(self) {
-        let Self { stop, thread, .. } = self;
-        drop(stop);
+    pub fn join(mut self) {
+        self.stop();
+        let Self { thread, .. } = self;
         // An error is a panic of the sink on the fetch thread, already reported there.
         let _sink_panicked = thread.join();
     }
@@ -144,7 +148,8 @@ impl ReportThread {
 
 /// One attempt: the game's code names each step it needs (`bsp_integration::GameAnswer::Reach`),
 /// `io` makes it, and the code is asked again with all it got. What the steps got, credentials
-/// among it, lives for this one attempt.
+/// among it, lives for this one attempt. Without an answer of the code the next attempt of the
+/// schedule asks again.
 fn fetch(
     code: &dyn GameCode,
     io: &mut dyn ReportIo,
@@ -155,11 +160,10 @@ fn fetch(
         match code.ask(GameAsk::Report { of: query.clone(), got: got.clone() }) {
             GameAnswer::Reach(step) => got.push(reached(io, step)),
             GameAnswer::Report(report) => return report,
-            GameAnswer::Gone(why) => return Err(ReportError::Failed(why)),
             _ => break,
         }
     }
-    Err(ReportError::Failed(t!("report.steps").to_owned()))
+    Err(ReportError::NotYet)
 }
 
 fn reached(io: &mut dyn ReportIo, step: Reach) -> Reached {

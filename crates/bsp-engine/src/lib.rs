@@ -174,6 +174,7 @@ pub mod export;
 mod frame;
 mod gsi;
 mod health;
+mod holds;
 mod platform;
 mod poll;
 mod recording;

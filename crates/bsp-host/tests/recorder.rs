@@ -103,6 +103,26 @@ fn a_question_nobody_answers_is_answered_at_once() {
     assert_eq!(fault(3), FaultKind::Missing);
 }
 
+/// A question under way when the host ends has no answer but the end of the line, which the recorder
+/// asks the next host after.
+#[test]
+fn a_host_that_ends_leaves_a_question_open() {
+    let place = Place::new("open");
+    let now = RecorderOp::Now { name: "score".to_owned(), value: Blob(vec![2]) };
+    let module = Module::new(setup()).on("Call", "", vec![does(1, now)]);
+    let (host, _app, recorder) = started(&place, module);
+    hear(&recorder, 41, "game");
+    recorder.until(|notice| matches!(notice, FromHost::Step { answer: None, .. }).then_some(()));
+
+    drop(host);
+
+    let answers = recorder.notices.iter().filter(|notice| match notice {
+        FromHost::Step { answer, .. } => answer.is_some(),
+        _ => false,
+    });
+    assert_eq!(answers.count(), 0);
+}
+
 #[test]
 fn a_recording_is_let_go_by_its_own_name_when_its_add_on_is_switched_off() {
     let place = Place::new("order");

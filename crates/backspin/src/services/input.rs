@@ -35,7 +35,8 @@ const AHEAD: Span = secs(1);
 #[derive(Default)]
 struct Held {
     about: RefCell<Option<(ClipId, Option<Rc<About>>)>>,
-    input: RefCell<Option<(ClipId, Rc<Input>)>>,
+    /// With the time it was asked from: a recording that began later has nothing before.
+    input: RefCell<Option<(ClipId, Span, Rc<Input>)>>,
 }
 
 /// What was recorded of a clip's input; nothing when none was, or without
@@ -57,9 +58,9 @@ pub fn about(clip: &Clip) -> Option<Rc<About>> {
 pub fn between(clip: &Clip, from: Span, to: Span) -> Option<Rc<Input>> {
     let from = Span(from.0.max(-LEAD.0));
     let held = inject::<Held>();
-    if let Some((id, input)) = &*held.input.borrow()
+    if let Some((id, asked, input)) = &*held.input.borrow()
         && *id == clip.id
-        && input.from <= from
+        && *asked <= from
         && input.to > to
     {
         return Some(Rc::clone(input));
@@ -67,7 +68,7 @@ pub fn between(clip: &Clip, from: Span, to: Span) -> Option<Rc<Input>> {
     let question = Question::Input { clip: clip.id, from, to: to + AHEAD };
     let Answer::Input(Some(input)) = run::ask(question) else { return None };
     let input = Rc::new(*input);
-    held.input.replace(Some((clip.id, Rc::clone(&input))));
+    held.input.replace(Some((clip.id, from, Rc::clone(&input))));
     Some(input)
 }
 

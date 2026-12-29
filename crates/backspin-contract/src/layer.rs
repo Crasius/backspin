@@ -17,11 +17,14 @@
 //!
 //! [`Contribution`]: crate::place::Contribution
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::input::Key;
-use crate::is_default;
 use crate::package::{SettingValue, SettingValues};
+use crate::{decode, encode, is_default};
+
+pub use crate::package::{SettingValue as Value, SettingValues as Values};
 
 /// The picture's width and its height in the units of a [`Spot`].
 pub const PICTURE: u16 = 10_000;
@@ -89,6 +92,19 @@ pub struct Look {
     pub label: String,
     /// Every value of the layer, also those no row shows.
     pub values: SettingValues,
+}
+
+impl Look {
+    /// A look whose values are the fields of `values`, a struct of numbers, switches and texts.
+    pub fn of(id: impl Into<String>, label: impl Into<String>, values: &impl Serialize) -> Self {
+        let values = decode(&encode(values)).unwrap_or_default();
+        Self { id: id.into(), label: label.into(), values }
+    }
+
+    /// The values as such a struct.
+    pub fn values_as<T: DeserializeOwned>(&self) -> Result<T, crate::Malformed> {
+        decode(&encode(&self.values))
+    }
 }
 
 /// Rows under a heading.

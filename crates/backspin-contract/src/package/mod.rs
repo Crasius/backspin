@@ -12,6 +12,7 @@
 //! it answered ([`Setup`]). So the app can draw its entries, the recorder can know its game and
 //! the user can read what it may do, all without starting it.
 
+pub(crate) mod address;
 mod permission;
 mod rule;
 mod setting;

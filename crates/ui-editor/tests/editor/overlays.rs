@@ -1,7 +1,7 @@
-//! The two overlays the app ships behind the stage, as in the app, and beside them the add-on for
-//! collections and tags where a walkthrough has some: the add-ons themselves, compiled
-//! into the test, with a host that reads the clip's recorded input ([`Overlays`]); and what they drew,
-//! read back from their drawings ([`keys_of`]).
+//! The add-ons the app ships for a clip behind the stage, as in the app: the two overlays and the
+//! one for collections and tags, themselves, compiled into the test, with a host that reads the
+//! clip's recorded input ([`Overlays`]); and what the overlays drew, read back from their drawings
+//! ([`keys_of`]).
 
 use std::path::Path;
 
@@ -32,32 +32,19 @@ pub struct Overlays {
     stage: Stage,
     pub places: Places,
     language: &'static str,
-    /// Whether the add-on for collections and tags is with them, which writes into clips' files.
-    is_organised: bool,
     /// What they keep lies apart from the clips.
     _kept: TempDir,
 }
 
 impl Overlays {
-    pub fn over(name: &str, clips: &Path) -> Self {
-        Self::beside(name, clips, None)
-    }
-
-    /// With the collections `held` in the user's file, and the add-on for them and the tags.
-    pub fn organised(name: &str, clips: &Path, held: &Collections) -> Self {
-        Self::beside(name, clips, Some(held))
-    }
-
-    fn beside(name: &str, clips: &Path, held: Option<&Collections>) -> Self {
+    /// With the collections `held` in the user's file.
+    pub fn over(name: &str, clips: &Path, held: &Collections) -> Self {
         let kept = TempDir::new(&format!("{name}-app"));
         let of = |folder: &str| kept.path().join(folder);
         let paths = AppPaths::new(of("config"), of("local"), clips.to_path_buf());
-        let mut stage = Stage::new(paths.clone(), Time(fixture::NOW.as_unix_millis()));
-        if let Some(held) = held {
-            held.save(&paths);
-            stage = stage.with::<organise::TheAddon>("organise", "Collections and tags", "stack");
-        }
-        let stage = stage
+        held.save(&paths);
+        let stage = Stage::new(paths, Time(fixture::NOW.as_unix_millis()))
+            .with::<organise::TheAddon>("organise", "Collections and tags", "stack")
             .with::<mouse_overlay::MouseOverlay>("mouse-overlay", "Mouse overlay", "mouse")
             .with::<keyboard_overlay::KeyboardOverlay>(
                 "keyboard-overlay",
@@ -65,7 +52,7 @@ impl Overlays {
                 "keyboard",
             );
         let places = stage.places();
-        Self { stage, places, language: "en", is_organised: held.is_some(), _kept: kept }
+        Self { stage, places, language: "en", _kept: kept }
     }
 
     /// Takes what the host said; the add-ons speak the app's language.
@@ -76,9 +63,7 @@ impl Overlays {
             self.places.send(ToHost::Language(language.to_owned()));
         }
         self.places.begin_frame();
-        if self.is_organised {
-            crate::organise::follow(&self.places, editor);
-        }
+        crate::organise::follow(&self.places, editor);
     }
 
     /// The files of `clip` are others than before.

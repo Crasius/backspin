@@ -13,7 +13,6 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::{EditorAction, Labels, Mode, Neighbour, OpenClip, Shows};
 use ui_player::PlayerState;
 
-use crate::file::Collections;
 use crate::fixture;
 use crate::rig::{BOARD, Rig, Setup};
 
@@ -95,8 +94,8 @@ fn field_value(rig: &Rig, name: &str) -> Option<String> {
 #[test]
 fn the_viewer_has_the_boards_parts_and_no_trim_controls() {
     let (mut rig, _) = viewer("viewer-parts");
-    rig.organise(&Collections::new());
     rig.settle("the three strips", |shell| shell.editor().held_strips() == 3);
+    rig.settle_on_label("Collections");
     for words in ["Counter-Strike 2, today 22:20", "2 of 3", "0:00 / 0:03", HINT] {
         assert!(rig.harness.query_by_label(words).is_some(), "{words}");
     }
@@ -395,7 +394,6 @@ fn the_name_field_renames_the_clip_and_escape_puts_the_name_back() {
 #[test]
 fn a_tag_is_added_with_its_field_and_taken_off_with_its_cross() {
     let mut rig = Rig::open("viewer-tags", Labels::Off);
-    rig.organise(&Collections::new());
     rig.harness.get_by_role_and_label(Role::Button, "Find or create a tag").click();
     rig.harness.run_steps(2);
     let field = rig.harness.get_by_role_and_label(Role::TextInput, "Find or create a tag");
@@ -419,7 +417,6 @@ fn a_tag_is_added_with_its_field_and_taken_off_with_its_cross() {
 #[test]
 fn the_viewer_adds_multiple_tags_in_one_edit_and_undo_restores_the_original_list() {
     let mut rig = Rig::open("batch-tags", Labels::Off);
-    rig.organise(&Collections::new());
     rig.harness.get_by_role_and_label(Role::Button, "All Tags").click();
     rig.harness.run_steps(3);
     let field = rig.harness.get_by_role_and_label(Role::TextInput, "Find or create a tag");

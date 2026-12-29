@@ -16,10 +16,10 @@ use crate::rig::Rig;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the add-on's part of the rig stands beside it")]
 impl Rig {
-    /// Brings the add-on, with the collections `held` in the user's file.
+    /// Starts the add-ons anew, with the collections `held` in the user's file.
     pub fn organise(&mut self, held: &Collections) {
-        let overlays = Overlays::organised(&self.name, self.dir.path(), held);
-        self.harness.state_mut().overlays = Some(overlays);
+        let overlays = Overlays::over(&self.name, self.dir.path(), held);
+        self.harness.state_mut().overlays = overlays;
         self.settle_tree("what the add-on shows", |tree| {
             tree.query_by_label("Collections").is_some()
         });

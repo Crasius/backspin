@@ -1,6 +1,6 @@
 //! The host and the origin of a whole address, each read and written in one way.
 
-use crate::package::is_host;
+use super::is_host;
 
 /// The host of a whole address in small letters, without its port. `None` for a text that two
 /// programs could read as two hosts, and for an address whose host is still a secret's name.

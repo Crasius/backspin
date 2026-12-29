@@ -10,10 +10,10 @@
 
 use serde::{Deserialize, Serialize};
 
-pub use crate::address::{host_of, origin_of};
 use crate::clip::{Clip, ClipId, Described, Span, Time, secs};
 use crate::message::{GameRun, RunId, Ticket};
 use crate::package::Permission;
+pub use crate::package::address::{host_of, origin_of};
 use crate::storage::{StorageOp, StorageState};
 use crate::view::{Node, Picture, Shows, Tone};
 use crate::{Blob, input, is_default};

@@ -26,10 +26,16 @@
 //! - **What the user switches is shown at once** ([`Places::switch`], [`Places::allow`],
 //!   [`Places::save_settings`]) and stands until the host's own list says otherwise. A list the
 //!   host sent before it heard of a switch does not turn it back ([`Places::set_addons`]).
+//! - **A new host is a new beginning.** What the one before asked, and the jobs it ran, end with it
+//!   ([`Places::take_host_gone`]); an answer to one of its questions goes nowhere.
+//! - **A frame takes a bounded part** of what the host sent ([`MOST_MESSAGES`], [`MOST_BYTES`]);
+//!   the rest is there in the next one.
+//! - A view that is too large is not shown ([`crate::limits`]), and one that was kept is thrown
+//!   away.
 //! - The pipe is behind [`Link`], so a test plays the host.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -43,11 +49,14 @@ use backspin_contract::view::Value;
 use backspin_contract::{Blob, decode, encode};
 use ui_theme::theme::look::Look;
 
-use crate::looks;
+use crate::{limits, looks};
 
 /// How many frames a view stays open that nobody asks for: scrolling back and forth over an edge
 /// must not close and open it.
 const KEEP_FRAMES: u64 = 90;
+/// The messages of the host one frame takes, and the bytes of views after which it takes no more.
+const MOST_MESSAGES: usize = 256;
+const MOST_BYTES: usize = 1 << 20;
 
 /// The way to the host.
 pub trait Link {
@@ -60,6 +69,7 @@ pub trait Link {
 /// What views showed when the app ran last, so the first frame is whole.
 pub trait Kept {
     fn load(&self, key: &str) -> Option<Vec<u8>>;
+    /// Keeps `content` for the next start; an empty one throws away what was kept.
     fn keep(&self, key: &str, content: &[u8]);
 }
 
@@ -126,6 +136,8 @@ pub struct Places {
     open: RefCell<HashMap<Key, Open>>,
     keys: RefCell<HashMap<ViewId, Key>>,
     asked: RefCell<Vec<Asked>>,
+    /// The questions of this host that nobody has answered.
+    waiting: RefCell<HashSet<u64>>,
     cancelled: RefCell<Vec<u64>>,
     /// The host that asked and worked is gone since the last look.
     is_host_gone: Cell<bool>,
@@ -154,6 +166,7 @@ impl Places {
             open: RefCell::default(),
             keys: RefCell::default(),
             asked: RefCell::default(),
+            waiting: RefCell::default(),
             cancelled: RefCell::default(),
             is_host_gone: Cell::new(false),
             changed_clips: RefCell::default(),
@@ -171,8 +184,17 @@ impl Places {
         let frame = self.frame.get() + 1;
         self.frame.set(frame);
         let mut changed = false;
+        let (mut messages, mut bytes) = (0, 0);
         while let Some(message) = self.link.receive() {
+            messages += 1;
+            if let FromHost::Shown { content, .. } = &message {
+                bytes += content.0.len();
+            }
             changed |= self.take(message);
+            if messages == MOST_MESSAGES || bytes >= MOST_BYTES {
+                changed = true;
+                break;
+            }
         }
         let old: Vec<Key> = {
             let open = self.open.borrow();
@@ -213,9 +235,11 @@ impl Places {
             | FromHost::Release(_)
             | FromHost::Silent(_) => return false,
             FromHost::Ask { ask, addon, op } => {
+                self.waiting.borrow_mut().insert(ask);
                 self.asked.borrow_mut().push(Asked { ask, addon, what: Wanted::Op(op) });
             }
             FromHost::AskToSend { ask, addon, clips, bytes, to } => {
+                self.waiting.borrow_mut().insert(ask);
                 let what = Wanted::ToSend { clips, bytes, to };
                 self.asked.borrow_mut().push(Asked { ask, addon, what });
             }
@@ -228,7 +252,10 @@ impl Places {
                     all.clear();
                 }
             }
-            FromHost::CancelAsk(ask) => self.cancelled.borrow_mut().push(ask),
+            FromHost::CancelAsk(ask) => {
+                self.waiting.borrow_mut().remove(&ask);
+                self.cancelled.borrow_mut().push(ask);
+            }
             FromHost::Jobs(jobs) => *self.jobs.borrow_mut() = jobs,
             FromHost::Failed { addon, text, .. } => {
                 self.switched.borrow_mut().remove(&addon);
@@ -380,11 +407,42 @@ impl Places {
         open.revision = revision;
         open.is_asked_again = false;
         open.is_old = false;
-        open.content = Some(Rc::new(content));
+        let is_refused = limits::content(&content).err();
         if let Some(name) = kept_name(key) {
-            self.kept.keep(&name, bytes);
+            self.kept.keep(&name, if is_refused.is_some() { &[] } else { bytes });
         }
+        let content = match (is_refused, content) {
+            (None, content) => content,
+            (Some(why), Content::View(_)) => {
+                tracing::warn!(addon = key.0, contribution = key.1, ?why, "a view is not shown");
+                limits::refused(why, &self.name_of(&key.0))
+            }
+            (Some(why), _) => {
+                tracing::warn!(addon = key.0, contribution = key.1, ?why, "it is not shown");
+                Content::Nothing
+            }
+        };
+        open.content = Some(Rc::new(content));
         true
+    }
+
+    /// The name the user knows an add-on by.
+    fn name_of(&self, id: &str) -> String {
+        let addons = self.addons();
+        let own = addons.iter().find(|addon| addon.package.id == id);
+        own.map_or(id, |addon| &addon.package.name).to_owned()
+    }
+
+    /// What a view showed when the app ran last. One that does not read or is too large is thrown
+    /// away: it would do the same at every start.
+    fn kept(&self, key: &Key) -> Option<Rc<Content>> {
+        let name = kept_name(key)?;
+        let content = decode::<Content>(&self.kept.load(&name)?).ok();
+        let content = content.filter(|content| limits::content(content).is_ok());
+        if content.is_none() {
+            self.kept.keep(&name, &[]);
+        }
+        content.map(Rc::new)
     }
 
     /// Who adds something to a place, in order; with a game, those for that game or for all.
@@ -439,8 +497,7 @@ impl Places {
         }
         self.views.set(self.views.get() + 1);
         let view = ViewId(self.views.get());
-        let kept = kept_name(&key).and_then(|name| self.kept.load(&name));
-        let content = kept.and_then(|bytes| decode(&bytes).ok()).map(Rc::new);
+        let content = self.kept(&key);
         self.keys.borrow_mut().insert(view, key.clone());
         let open = Open {
             view,
@@ -510,6 +567,7 @@ impl Places {
     /// The host is gone: its questions and its jobs are nobody's any more.
     pub fn forget_host(&self) {
         self.asked.borrow_mut().clear();
+        self.waiting.borrow_mut().clear();
         self.cancelled.borrow_mut().clear();
         self.jobs.borrow_mut().clear();
         self.is_host_gone.set(true);
@@ -526,7 +584,12 @@ impl Places {
         self.changed_clips.take()
     }
 
+    /// Answers a question once; one whose add-on waits no longer, or whose host is gone, is not
+    /// answered.
     pub fn answer(&self, ask: u64, result: Result<Vec<u8>, Fault>) {
+        if !self.waiting.borrow_mut().remove(&ask) {
+            return;
+        }
         self.link.send(ToHost::Answer { ask, result: result.map(Blob) });
     }
 
@@ -663,6 +726,88 @@ mod tests {
         (host, places, added, view)
     }
 
+    fn confirm() -> Op {
+        let text = |own: &str| own.to_owned();
+        Op::Confirm { title: text("Delete?"), text: text(""), yes: text("Delete"), is_danger: true }
+    }
+
+    #[test]
+    fn what_a_host_asked_ends_with_it_and_the_next_one_may_ask_under_the_same_number() {
+        let (host, places, ..) = page();
+        let ask = || FromHost::Ask { ask: 1, addon: "matches".to_owned(), op: confirm() };
+        let says = |message| host.next.borrow_mut().push_back(message);
+        says(ask());
+        says(FromHost::Jobs(vec![JobState::default()]));
+        places.begin_frame();
+        assert_eq!((places.take_asked().len(), places.jobs().len()), (1, 1));
+
+        says(FromHost::Welcome { contract: 1, addons: places.addons().to_vec() });
+        places.begin_frame();
+        assert!(places.take_host_gone(), "the app puts the old question away");
+        assert!(places.take_asked().is_empty() && places.jobs().is_empty());
+        assert!(!places.take_host_gone(), "once");
+        places.answer(1, Ok(Vec::new()));
+        let answers = || {
+            let is_answer = |said: &&ToHost| matches!(said, ToHost::Answer { .. });
+            host.said.borrow().iter().filter(is_answer).count()
+        };
+        assert_eq!(answers(), 0, "the new host never hears an answer to the old one");
+
+        says(ask());
+        places.begin_frame();
+        assert_eq!(places.take_asked().len(), 1);
+        places.answer(1, Ok(Vec::new()));
+        places.answer(1, Ok(Vec::new()));
+        assert_eq!(answers(), 1, "once");
+    }
+
+    #[test]
+    fn a_frame_takes_a_part_of_a_flood_and_says_there_is_more() {
+        let (host, places, ..) = page();
+        for _ in 0..=MOST_MESSAGES {
+            host.next.borrow_mut().push_back(FromHost::Resting(ViewId(99)));
+        }
+        assert!(places.begin_frame());
+        assert_eq!(host.next.borrow().len(), 1);
+        assert!(!places.begin_frame());
+
+        let (host, places, _, view) = page();
+        for revision in 1..=4 {
+            host.shows(view, revision, words(&"a".repeat(MOST_BYTES / 2)));
+        }
+        assert!(places.begin_frame());
+        assert_eq!(host.next.borrow().len(), 2, "large views count by their size");
+    }
+
+    /// Keeps in memory.
+    #[derive(Clone, Default)]
+    struct InMemory(Rc<RefCell<HashMap<String, Vec<u8>>>>);
+
+    impl Kept for InMemory {
+        fn load(&self, key: &str) -> Option<Vec<u8>> {
+            self.0.borrow().get(key).cloned()
+        }
+
+        fn keep(&self, key: &str, content: &[u8]) {
+            self.0.borrow_mut().insert(key.to_owned(), content.to_vec());
+        }
+    }
+
+    #[test]
+    fn a_kept_view_that_is_too_large_or_does_not_read_is_thrown_away() {
+        let large = Node { children: vec![Node::default(); limits::NODES], ..Node::default() };
+        for bytes in [encode(&Content::View(large)), b"no content at all".to_vec()] {
+            let kept = InMemory::default();
+            kept.keep("matches/page/", &bytes);
+            let places = Places::new(Box::new(ByHand::default()), Box::new(kept.clone()));
+            let contribution = Contribution::new("page", Place::Page, "Matches");
+            let (addon, addon_name) = ("matches".to_owned(), "Matches".to_owned());
+            let added = Added { addon, addon_name, contribution };
+            assert_eq!(places.show(&added, About::None), None);
+            assert_eq!(kept.load("matches/page/").as_deref(), Some([].as_slice()));
+        }
+    }
+
     #[test]
     fn an_unchanged_view_answers_to_its_newest_revision() {
         let (host, places, added, view) = page();
@@ -759,7 +904,9 @@ mod tests {
         let (host, places, ..) = page();
         let says = |is_on| {
             let mut addons = places.addons().to_vec();
-            addons.iter_mut().for_each(|addon| addon.is_on = is_on);
+            for addon in &mut addons {
+                addon.is_on = is_on;
+            }
             host.next.borrow_mut().push_back(FromHost::Addons(addons));
             places.begin_frame();
             places.addons()[0].is_on

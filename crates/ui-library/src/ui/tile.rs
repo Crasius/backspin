@@ -239,6 +239,27 @@ pub(crate) fn tile_id(clip: ClipId) -> Id {
     Id::unique(("library tile", clip))
 }
 
+/// The words on the picture: a hero's title, a lit tile's title and length, and what an add-on says.
+fn on_picture(ui: &Ui, tile: &Tile<'_>, is_lit: bool, pictures: Option<&mut (dyn Pictures + '_)>) {
+    let frame = tile.rect;
+    if tile.is_hero {
+        words(ui, frame, HERO_WORDS, (tile.title(), t!("tile.best")), 0.0);
+        return;
+    }
+    let line = tile.under(is_lit);
+    let lift = line.as_ref().map_or(0.0, |_| UNDER_PICTURE + UNDER_GAP);
+    if is_lit {
+        let length = tile.entry.sidecar.duration.to_string();
+        words(ui, frame, HOVER_WORDS, (tile.title(), &length), lift);
+    } else if line.is_some() {
+        let height = UNDER_TOP + UNDER_PICTURE + HOVER_WORDS.bottom;
+        picture::gradient(ui, frame, height, picture::GRADIENT_ALPHA);
+    }
+    if let Some(line) = line {
+        under(ui, frame, &line, pictures);
+    }
+}
+
 pub(super) fn show(
     ui: &mut Ui,
     tile: &Tile<'_>,
@@ -275,21 +296,8 @@ pub(super) fn show(
             response.has_focus() || folder_button.as_ref().is_some_and(Response::has_focus);
         let is_menu_open = menu::is_open(ui, &response);
         let is_lit = (is_pointed || has_keyboard) && broken.is_none();
-        if tile.is_hero && broken.is_none() {
-            words(ui, frame, HERO_WORDS, (tile.title(), t!("tile.best")), 0.0);
-        } else if broken.is_none() {
-            let line = tile.under(is_lit);
-            let lift = line.as_ref().map_or(0.0, |_| UNDER_PICTURE + UNDER_GAP);
-            if is_lit {
-                let length = tile.entry.sidecar.duration.to_string();
-                words(ui, frame, HOVER_WORDS, (tile.title(), &length), lift);
-            } else if line.is_some() {
-                let height = UNDER_TOP + UNDER_PICTURE + HOVER_WORDS.bottom;
-                picture::gradient(ui, frame, height, picture::GRADIENT_ALPHA);
-            }
-            if let Some(line) = line {
-                under(ui, frame, &line, pictures);
-            }
+        if broken.is_none() {
+            on_picture(ui, tile, is_lit, pictures);
         }
         rings(ui, tile, (is_lit || is_menu_open || tile.is_shown || is_selected, frame));
         let mut ask = None;

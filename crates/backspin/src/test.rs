@@ -44,8 +44,8 @@ use backspin_contract::package::{Permission, Setup};
 use backspin_contract::place::{
     Card, Content, Contribution, Group, Mark, Place, Subject, WallFilter,
 };
-use backspin_contract::storage::{SignIn, Storage, StorageState};
-use backspin_contract::view::{self, Kind, Node, On, PickRow, Spot, Value};
+use backspin_contract::storage::{Published, SignIn, Storage, StorageOp, StorageState};
+use backspin_contract::view::{self, Kind, MenuEntry, Node, On, PickRow, Spot, Value};
 use backspin_contract::{Blob, decode, encode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -754,13 +754,23 @@ impl<T: Addon> TestApp<T> {
     /// # Panics
     /// When it shows none of that name.
     pub fn pick_entry(&mut self, label: &str, clips: impl IntoIterator<Item = ClipId>) {
+        let (view, menu) = self.clip_menu(clips);
+        self.choose(view, &menu, label);
+    }
+
+    /// The words of the menu the add-on makes for these clips; a submenu says its own.
+    pub fn entries(&mut self, clips: impl IntoIterator<Item = ClipId>) -> Vec<String> {
+        self.clip_menu(clips).1.into_iter().map(|entry| entry.label).collect()
+    }
+
+    fn clip_menu(&mut self, clips: impl IntoIterator<Item = ClipId>) -> (ViewId, Vec<MenuEntry>) {
         let clips = clips.into_iter().map(|id| self.clip_now(id)).collect();
         let view = self.show(&Place::ClipMenu, None, Subject::Clips(clips));
         let menu = match self.shown.get(&view) {
             Some((_, Content::Menu(entries))) => entries.clone(),
             _ => Vec::new(),
         };
-        self.choose(view, &menu, label);
+        (view, menu)
     }
 
     /// Picks an entry from the menu of a group on the wall.
@@ -778,7 +788,7 @@ impl<T: Addon> TestApp<T> {
         self.choose(view, &menu.unwrap_or_else(|| panic!("no group `{key}`")), label);
     }
 
-    fn choose(&mut self, view: ViewId, menu: &[backspin_contract::view::MenuEntry], label: &str) {
+    fn choose(&mut self, view: ViewId, menu: &[MenuEntry], label: &str) {
         let action = entry(menu, label);
         let action = action.unwrap_or_else(|| panic!("no entry `{label}` to pick"));
         let revision = self.shown.get(&view).map_or(0, |(revision, _)| *revision);
@@ -1138,6 +1148,14 @@ impl<T: Addon> TestApp<T> {
                 Ok(encode(&self.picked_folder.clone().filter(|_| !self.says_no)))
             }
             Op::Media(op) => Ok(self.media(op)),
+            // What lies there has the clip's own number; no clip here is one of another PC.
+            Op::Storage(StorageOp::Publish { clip, .. }) => Ok(encode(&Published {
+                video: format!("video-{}", clip.0),
+                length: self.clip_now(*clip).length,
+                ..Published::default()
+            })),
+            Op::Storage(StorageOp::ClipsOf(_)) => Ok(encode(&Vec::<(String, ClipId)>::new())),
+            Op::Storage(StorageOp::BringBack) => Ok(encode(&0_u32)),
             Op::ReadFile { root, path } => {
                 let files = self.library.files.borrow();
                 let file = files.get(&(root.clone(), path.clone()));
@@ -1558,8 +1576,8 @@ fn put(all: &mut BTreeMap<String, Blob>, name: &str, value: &Blob) {
     }
 }
 
-fn entry(entries: &[backspin_contract::view::MenuEntry], name: &str) -> Option<u32> {
-    let of = |own: &backspin_contract::view::MenuEntry| {
+fn entry(entries: &[MenuEntry], name: &str) -> Option<u32> {
+    let of = |own: &MenuEntry| {
         if own.label == name { own.action } else { entry(&own.entries, name) }
     };
     entries.iter().find_map(of)

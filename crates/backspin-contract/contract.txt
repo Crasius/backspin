@@ -584,6 +584,7 @@ Storage
   line?: Option<Line>
   closed?: Option<String>
   space?: Option<Space>
+  keeps?: Vec<String>
 Target
   | S3 (S3)
   | Folder (Folder)
@@ -630,6 +631,11 @@ StorageState
   run?: Option<Upload>
   failed?: Option<Failed>
   speed?: Option<u32>
+  missing?: u32
+  bringing?: Option<Bringing>
+Bringing
+  done?: u32
+  total?: u32
 Failed
   clips?: u32
   because?: String
@@ -658,6 +664,26 @@ StorageOp
   | TryAgain
   | Measure
   | Send (Vec<ClipId>)
+  | BringBack
+  | Publish clip: ClipId quality: Quality
+  | Discard (Vec<String>)
+  | ClipsOf (Vec<String>)
+Quality
+  | Original
+  | High
+  | Balanced
+  | Small
+Published
+  video?: String
+  picture?: Option<String>
+  preview?: Option<String>
+  previews?: u32
+  is_encoded?: bool
+  length?: Span
+  width?: u32
+  height?: u32
+  fps?: f64
+  codecs?: String
 Begin
   name: String
   bytes: u64
@@ -688,6 +714,9 @@ ReadAddress
   bytes: u64
   etag: String
   holds: Span
+ObjectAddress
+  object: String
+  address: ReadAddress
 SignIn
   secret: String
   page: String

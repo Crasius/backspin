@@ -17,9 +17,10 @@ use bsp_store::logging::{self, HOST_LOG};
 fn seams() -> Seams {
     let programs = std::env::current_exe().ok();
     let programs = programs.as_deref().and_then(Path::parent).unwrap_or(Path::new(""));
-    let media = Box::new(StudioWork::new(program(programs, RECORDER, "backspin-recorder.exe")));
+    let recorder = program(programs, RECORDER, "backspin-recorder.exe");
+    let media = Box::new(StudioWork::new(recorder.clone()));
     // It fails only where the user has no name, and then nothing of Backspin has a pipe.
-    Seams { media, storages: Storages::of_user().ok() }
+    Seams { media, storages: Storages::of_user(recorder).ok() }
 }
 
 /// One of our programs under its shipped name, or under cargo's in a build's folder.

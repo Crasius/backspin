@@ -43,6 +43,20 @@
     "gone": "Der Clip ist nicht mehr in der Bibliothek.",
     "no_clip": "{clip} ist kein Clip."
   },
+  "links": {
+    "stopped": "Es wurde kein Link erstellt.",
+    "not_begun": "Die Datei für den Link ließ sich nicht anlegen: {error}.",
+    "not_uploaded": "Der Clip wurde nicht hochgeladen, deshalb wurde kein Link erstellt.",
+    "not_read": "Die Datei für den Link ließ sich nicht lesen: {error}.",
+    "unknown": "Das Video dieses Clips lässt sich nicht im Browser abspielen.",
+    "full": "Dein Speicher ist voll, deshalb wurde kein Link erstellt. Schaffe Platz oder hol dir mehr Speicher.",
+    "not_sent": "Die Datei für den Link wurde nicht hochgeladen: {error}.",
+    "disk_full": "Der Datenträger ist voll, deshalb ließ sich die Datei für den Link nicht erstellen.",
+    "no_encoder": "Deine Grafikkarte kann diese Kopie gerade nicht erstellen.",
+    "failed": "Die Datei für den Link ließ sich nicht erstellen.",
+    "original_instead": "{why} Teile den Clip stattdessen in Originalqualität.",
+    "watched": "über seinen Link wird er dort noch angesehen"
+  },
   "program": {
     "other_contract": "{addon} spricht Vertrag {contract}; die App bot {offered} an."
   },
@@ -201,7 +215,8 @@
       "place": "der Netzwerkfreigabe",
       "place_first": "Die Netzwerkfreigabe",
       "at": "auf der Netzwerkfreigabe",
-      "no_delete": "Auf dieser Netzwerkfreigabe lassen sich keine Dateien löschen."
+      "no_delete": "Auf dieser Netzwerkfreigabe lassen sich keine Dateien löschen.",
+      "no_list": "Ein Ordner sagt nicht, welche Clips dort liegen."
     },
     "bucket": {
       "addon": "Das Speicher-Add-on",
@@ -233,7 +248,8 @@
       "give_up": "Aufgeben eines Uploads",
       "unfinished": "Frage nach offenen Uploads",
       "read": "Lesen des Clips",
-      "delete": "Löschen der Datei"
+      "delete": "Löschen der Datei",
+      "list": "Auflisten der Clips"
     },
     "signed": {
       "no_answer": "das Add-on gab keine brauchbare Antwort",
@@ -254,6 +270,8 @@
       "busy": "der Speicher ist überlastet",
       "refused": "der Speicher hat abgelehnt",
       "whole_file": "der Speicher schickte die ganze Datei"
-    }
+    },
+    "not_written": "Der Clips-Ordner ließ sich nicht beschreiben ({error}).",
+    "not_looked": "Die Suche nach Clips ließ sich nicht starten: {error}."
   }
 }

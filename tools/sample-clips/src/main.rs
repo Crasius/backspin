@@ -5,8 +5,8 @@
 //! line of JSON goes to standard output ([`Said`]), with what a sidecar says about a video; the
 //! data of the library is the caller's.
 //!
-//! A file that ends in `.jpg` gets one frame, that of its first moment: a picture for the shots of a
-//! wall, without the graphics card and without a line of output.
+//! A file that ends in `.jpg` gets one frame, that of its first moment: a picture for the shots of
+//! a wall, without the graphics card and without a line of output.
 //!
 //! Nothing here is footage or a picture of a game: every frame is polygons of this program, and a
 //! game's id only picks the kind of scene and its colours ([`brush::Look`]). The same line of a

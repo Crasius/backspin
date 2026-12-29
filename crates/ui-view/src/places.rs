@@ -175,7 +175,7 @@ impl Places {
                 return self.shown(view, revision, &content.0);
             }
             FromHost::Resting(_) | FromHost::Log { .. } => return false,
-            // The recorder's.
+            // For the recorder; the host sends the app none of them.
             FromHost::Read { .. }
             | FromHost::Step { .. }
             | FromHost::Order { .. }

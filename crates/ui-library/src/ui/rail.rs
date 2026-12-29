@@ -109,11 +109,14 @@ pub struct Mark {
 }
 
 /// The marks of `sections` on `today` (module doc): each day of the last week, and the newest
-/// day of each older month.
+/// day of each older month. None where an add-on's own order takes the days' place.
 pub fn marks(sections: &[Section], today: Day) -> Vec<Mark> {
     let mut marks: Vec<Mark> = Vec::new();
     let mut month: Option<(i32, u8)> = None;
-    for (index, section) in sections.iter().enumerate() {
+    if sections.first().is_some_and(|first| !first.opens_day) {
+        return marks;
+    }
+    for (index, section) in sections.iter().enumerate().filter(|(_, section)| section.opens_day) {
         let day = section.day;
         if words::is_recent(day, today) {
             marks.push(Mark {
@@ -165,7 +168,7 @@ pub(super) fn show(
     let travel = (track.height() - THUMB.y).max(1.0);
     // Where the thumb's top stands while the view's top is at content y `y`.
     let thumb_at = |y: f32| track.top() + share(y, place.range) * travel;
-    let current = layout.day_at(place.offset).unwrap_or_default();
+    let current = layout.section_at(place.offset).unwrap_or_default();
     let label_height = text::rows_height(ui.ctx(), &TypeRole::Small.font_at(LABEL_SIZE), 1);
     // A mark's words stand centred on the thumb at its day.
     let mark_down = (THUMB.y - label_height) / 2.0;
@@ -176,7 +179,7 @@ pub(super) fn show(
     let mut words = Vec::new();
     let mut lit_rect = None;
     for (index, mark) in all.iter().enumerate() {
-        let Some(top) = layout.day_top(mark.section) else {
+        let Some(top) = layout.section_top(mark.section) else {
             continue;
         };
         let y = thumb_at(top) + mark_down;
@@ -355,6 +358,7 @@ pub(super) fn back_to_today(ui: &mut Ui, centre_x: f32, bottom: f32) -> bool {
 mod tests {
     use super::marks;
     use crate::logic::derived::Section;
+    use crate::logic::groups::Over;
     use crate::logic::words::Day;
 
     fn section(month: u8, day: u8) -> Section {
@@ -362,6 +366,8 @@ mod tests {
             label: String::new(),
             count: String::new(),
             day: Day { year: 2026, month, day },
+            opens_day: true,
+            over: Over::Day,
             range: 0..1,
         }
     }

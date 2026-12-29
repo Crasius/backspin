@@ -4,7 +4,13 @@
     "yesterday": "Yesterday",
     "this_year": "{weekday}, {day} {month}",
     "earlier": "{day} {month} {year}",
-    "at": "{day} {time}"
+    "at": "{day} {time}",
+    "both": "{first} to {last}"
+  },
+  "group": {
+    "slide_left": "Earlier clips",
+    "slide_right": "More clips",
+    "more": "More for this group"
   },
   "weekday": {
     "monday": "Monday",
@@ -291,6 +297,9 @@
     }
   },
   "wall": {
+    "all_clips": "All clips",
+    "by_day": "By day",
+    "grouping": "Group clips",
     "name": "Clips",
     "loading": "Loading clips…"
   },
@@ -439,6 +448,7 @@
     },
     "why": {
       "small_already": "The clip is already this small.",
+      "no_track": "The clip has no such sound track.",
       "not_here": "The video is not on this PC.",
       "one_at_a_time": "One clip at a time.",
       "not_all_here": "A selected clip's video is not on this PC.",

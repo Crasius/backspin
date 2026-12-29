@@ -76,7 +76,11 @@ pub struct Asked {
 pub enum Wanted {
     Op(Op),
     /// Whether these clips may go to an address, once for each address.
-    ToSend { clips: Vec<ClipId>, bytes: u64, to: String },
+    ToSend {
+        clips: Vec<ClipId>,
+        bytes: u64,
+        to: String,
+    },
 }
 
 struct Open {
@@ -87,6 +91,10 @@ struct Open {
     content: Option<Rc<Content>>,
     /// Whether the whole content was asked for again and has not come yet.
     is_asked_again: bool,
+    /// How often the add-on answered ([`Places::answers`]).
+    answers: u64,
+    /// Something was done in it that the add-on has not answered.
+    has_acted: bool,
 }
 
 type Key = (String, String, About);
@@ -110,6 +118,8 @@ pub struct Places {
     changed_clips: RefCell<Option<Vec<ClipId>>>,
     jobs: RefCell<Vec<JobState>>,
     failed: RefCell<Vec<(String, String)>>,
+    /// How often each add-on failed at something.
+    failures: RefCell<HashMap<String, u64>>,
     /// What the user hid, by `<add-on>/<contribution>`.
     hidden: RefCell<Vec<String>>,
 }
@@ -132,6 +142,7 @@ impl Places {
             changed_clips: RefCell::default(),
             jobs: RefCell::default(),
             failed: RefCell::default(),
+            failures: RefCell::default(),
             hidden: RefCell::default(),
         }
     }
@@ -174,7 +185,14 @@ impl Places {
             FromHost::Shown { view, revision, content } => {
                 return self.shown(view, revision, &content.0);
             }
-            FromHost::Resting(_) | FromHost::Log { .. } => return false,
+            FromHost::Resting(_)
+            | FromHost::Log { .. }
+            // The recorder's own; the app has another pipe.
+            | FromHost::Read { .. }
+            | FromHost::Step { .. }
+            | FromHost::Order { .. }
+            | FromHost::Release(_)
+            | FromHost::Silent(_) => return false,
             FromHost::Ask { ask, addon, op } => {
                 self.asked.borrow_mut().push(Asked { ask, addon, what: Wanted::Op(op) });
             }
@@ -195,6 +213,7 @@ impl Places {
             FromHost::Jobs(jobs) => *self.jobs.borrow_mut() = jobs,
             FromHost::Failed { addon, text, .. } => {
                 self.switched.borrow_mut().remove(&addon);
+                *self.failures.borrow_mut().entry(addon.clone()).or_default() += 1;
                 self.failed.borrow_mut().push((addon, text));
             }
         }
@@ -274,7 +293,8 @@ impl Places {
         }
         added.sort_by_key(|added| added.contribution.order);
         // A view of an add-on that is off is gone at once.
-        let is_off = |key: &&Key| !addons.iter().any(|addon| addon.is_on && addon.package.id == key.0);
+        let is_off =
+            |key: &&Key| !addons.iter().any(|addon| addon.is_on && addon.package.id == key.0);
         let gone: Vec<Key> = self.open.borrow().keys().filter(is_off).cloned().collect();
         for key in gone {
             self.close(&key);
@@ -310,14 +330,17 @@ impl Places {
         let Some(key) = keys.get(&view) else { return false };
         let mut open = self.open.borrow_mut();
         let Some(open) = open.get_mut(key) else { return false };
-        // As before, with newer actions.
+        open.answers += 1;
+        let has_acted = std::mem::take(&mut open.has_acted);
+        // As before, with newer actions. After something the user did that is an answer too: what
+        // they changed was not taken over.
         if bytes.is_empty() {
             if open.revision > 0 && open.revision + 1 == revision {
                 open.revision = revision;
             } else {
                 self.ask_again(key, open);
             }
-            return false;
+            return has_acted;
         }
         let content = match decode::<Content>(bytes) {
             Ok(content) => content,
@@ -385,6 +408,8 @@ impl Places {
             revision: 0,
             content: content.clone(),
             is_asked_again: false,
+            answers: 0,
+            has_acted: false,
         };
         all.insert(key, open);
         content
@@ -401,12 +426,21 @@ impl Places {
     }
 
     fn act_key(&self, key: &Key, action: u32, value: Value) {
-        let open = self.open.borrow();
-        let Some(open) = open.get(key) else { return };
+        let mut open = self.open.borrow_mut();
+        let Some(open) = open.get_mut(key) else { return };
         // What was kept from an earlier run has no actions until the add-on has answered.
         if open.revision > 0 {
+            open.has_acted = true;
             self.link.send(ToHost::Act { view: open.view, revision: open.revision, action, value });
         }
+    }
+
+    /// A number that rises with every answer of the add-on in a view, and with every failure it
+    /// reports: until then a control shows what the user made of it.
+    pub fn answers(&self, added: &Added, about: &About) -> u64 {
+        let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
+        let answers = self.open.borrow().get(&key).map_or(0, |open| open.answers);
+        answers + self.failures.borrow().get(&added.addon).copied().unwrap_or(0)
     }
 
     /// Picks a contribution that runs: a menu entry, a command, a tool.

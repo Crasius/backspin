@@ -152,6 +152,7 @@ impl Run {
                 Answer::Running(running.clone())
             }
             Question::Words => Answer::Words(self.words()),
+            Question::Storage => Answer::Storage(None),
             // Lane host answers these from the clip's companion file.
             Question::AboutInput(clip) => {
                 Answer::AboutInput(self.input(clip, |own| Some(own.about().clone())).map(Box::new))

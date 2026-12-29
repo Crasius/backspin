@@ -39,8 +39,18 @@ pub trait Parts {
     /// The player with `clip`, filling `ui`.
     fn player(&mut self, ui: &mut Ui, clip: ClipId);
 
-    /// Puts clips on the wall: a node with [`Shows`] was clicked.
-    fn show_on_wall(&mut self, shows: &Shows);
+    /// Puts clips on the wall: a node of `addon` with [`Shows`] was clicked.
+    fn show_on_wall(&mut self, addon: &str, shows: &Shows);
+
+    /// The [`Shows::key`] of what the wall shows of `addon` right now: its node is lit, and Shift
+    /// takes clips that are dropped somewhere else out of it.
+    fn on_wall(&self, addon: &str) -> Option<String>;
+
+    /// Opens an address in the browser: a link was clicked. Only `http` and `https` come here.
+    fn open_url(&mut self, url: &str);
+
+    /// Closes what the view stands in, when it is a sheet or a popover: a picker's Enter.
+    fn close(&mut self);
 }
 
 /// Pictures for a place that has none to give: every one is missing.
@@ -66,5 +76,13 @@ impl Parts for NoParts {
 
     fn player(&mut self, _: &mut Ui, _: ClipId) {}
 
-    fn show_on_wall(&mut self, _: &Shows) {}
+    fn show_on_wall(&mut self, _: &str, _: &Shows) {}
+
+    fn on_wall(&self, _: &str) -> Option<String> {
+        None
+    }
+
+    fn open_url(&mut self, _: &str) {}
+
+    fn close(&mut self) {}
 }

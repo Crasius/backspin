@@ -57,20 +57,27 @@
 //! fetches, re-encodes and sends up again. The app asks once before it starts (`bsp-app`,
 //! `recodes`).
 //!
+//! **What other add-ons put here** (`super::added::menu`) stands last before Delete, under a
+//! separator of its own.
+//!
 //! **Export** opens one entry per preset beside it, with what the clip becomes and its digit, then
 //! "Edit presets…" (`bsp_model::settings::columns` decides the columns and which entries rest). X
 //! on the tile opens the menu with it open ([`open_export_below`]); 1 to 9 then pick a preset.
 
+use backspin_contract::place::Place;
 use bsp_i18n::{Text, t, text};
 use bsp_model::clip::VideoCodec;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{Columns, ExportPreset, RecordingSettings, Taken, Template, columns};
 use egui::{Response, Ui};
+use ui_view::Places;
 use ui_widgets::controls::menu::{self, Entry, Menu, Pick};
 
+use super::added::menu as added;
 use super::card::{self, Copies, Offer, Variant};
 use super::tile::Ask;
+use crate::logic::Model;
 
 /// What the menu of one clip depends on.
 #[expect(clippy::struct_excessive_bools, reason = "one flag per state the menu reads")]
@@ -95,6 +102,23 @@ pub(super) struct Facts<'a> {
     /// for a clip outside the selection.
     pub joined: &'a [ClipId],
     pub export: Export<'a>,
+    /// The places add-ons fill; none without them.
+    pub added: Option<Added<'a>>,
+}
+
+/// Who fills the menu, and the library its clips are of (`super::added::menu::Target`).
+#[derive(Clone, Copy)]
+pub(super) struct Added<'a> {
+    pub places: &'a Places,
+    pub model: &'a Model,
+}
+
+/// What add-ons put into the menu `facts` describe, while it is open.
+fn lines(facts: &Facts<'_>) -> Vec<added::Line> {
+    let Some(Added { places, model }) = facts.added else { return Vec::new() };
+    let own = std::slice::from_ref(&facts.clip);
+    let clips = if facts.many.is_some() { facts.joined } else { own };
+    added::lines(&added::Target { places, place: Place::ClipMenu, model, clips }, true)
 }
 
 /// What the menu of a selected clip knows of the selection, two clips or more (module doc).
@@ -333,6 +357,17 @@ pub(super) fn show(ui: &Ui, owner: &Response, facts: &Facts<'_>) -> Option<Ask> 
     let of_addons = offers.iter().zip(&beside).enumerate().map(addon_row);
     let (sharing, stored): (Vec<_>, Vec<_>) =
         of_addons.zip(&offers).partition(|(_, offer)| offer.is_sharing);
+    let lines = lines(facts);
+    let line_entries = added::beside(&lines);
+    let line_menus = added::menus(&line_entries);
+    if !lines.is_empty() {
+        // Before the separator that stands over Delete.
+        let at = rows.len() - 2;
+        let own = added::rows(&lines, &line_menus).into_iter().enumerate();
+        let own = own.map(|(index, row)| (row, Some(Ask::Added(index, None))));
+        let own: Vec<_> = std::iter::once((Entry::Separator, None)).chain(own).collect();
+        rows.splice(at..at, own);
+    }
     if !stored.is_empty() {
         // Before the separator that stands over Delete.
         let at = rows.len() - 2;
@@ -358,6 +393,7 @@ pub(super) fn show(ui: &Ui, owner: &Response, facts: &Facts<'_>) -> Option<Ask> 
         }
         Pick { entry, sub } => match (rows.into_iter().nth(entry).and_then(|(_, ask)| ask), sub) {
             (Some(Ask::Addon(index, _)), sub) => Some(Ask::Addon(index, sub)),
+            (Some(Ask::Added(index, _)), sub) => Some(Ask::Added(index, sub)),
             (ask, None) => ask,
             (_, Some(_)) => None,
         },
@@ -540,6 +576,7 @@ mod tests {
             copies: None,
             joined: &[],
             export: Export { presets: &[], taken: Taken::Many, recordings: None, game: None },
+            added: None,
         }
     }
 

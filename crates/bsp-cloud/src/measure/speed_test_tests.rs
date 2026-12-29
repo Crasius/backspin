@@ -361,6 +361,7 @@ fn a_game_that_starts_mid_test_stops_it_at_once_and_the_next_one_clears_up() {
         size: UPLOAD_MAX,
         part_size: PART,
         checksum: false,
+        clip: None,
     };
     bench.line.begin(&plan, None).unwrap();
     assert_eq!(clear_leftovers(&bench.line), Ok(1));

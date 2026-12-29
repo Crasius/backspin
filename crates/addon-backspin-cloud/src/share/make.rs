@@ -401,6 +401,7 @@ impl Maker<'_> {
             upload_id: Some(upload),
             held: Vec::new(),
             checksum: false,
+            clip: None,
         };
         if let Err(error) = CloudTarget::new(self.ways.clone()).abort(&session) {
             tracing::info!("An unfinished file of a link stays until it runs out: {error}");

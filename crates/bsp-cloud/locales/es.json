@@ -103,6 +103,7 @@
     "no_cut": "la división de la subida no es válida",
     "unfinished_gone": "la copia sin terminar ya no existe",
     "damaged": "llegó dañado",
+    "other_clip": "ya hay otro clip con el nombre {name}",
     "other_size": "la carpeta de red tiene {held} bytes; las partes, {sent}",
     "past_end": "la lectura empieza después del final de la copia",
     "writing_part": "Escribir la parte {part}",

@@ -379,6 +379,7 @@ fn net_a_part_address_that_ran_out_is_asked_for_again() {
             size: ByteSize::from_bytes(1000),
             part_size: ByteSize::from_bytes(5_242_880),
             checksum: false,
+            clip: None,
         };
         let session = target.begin(&plan, None).expect("it begins");
         let send = || {

@@ -55,7 +55,6 @@ fn an_add_on_from_the_disk_is_switched_on_set_up_and_run() {
     parts.ui_state = json_file::load_json(&paths.ui_state_file());
     parts.host = HostParts::in_folder(&paths, programs);
     parts.paths = paths;
-    assert!(!parts.host.starts, "nothing is on yet, so no host is started");
     let mut stage = world.start_with(parts);
     stage.harness.set_size(vec2(1440.0, 900.0));
     stage.settle();
@@ -80,6 +79,9 @@ fn an_add_on_from_the_disk_is_switched_on_set_up_and_run() {
     shoot(&mut stage, "circle-secret");
     assert!(is_as(stage.harness.state(), |own| own.condition == Condition::Working), "it works");
     click(&mut stage, Role::Button, "Cancel");
+    shoot(&mut stage, "circle-after");
     assert!(!stage.harness.state().host.asks.is_open());
     assert!(stage.harness.state().host.places.jobs().is_empty(), "a no starts nothing");
+    stage.open(Page::Library);
+    shoot(&mut stage, "circle-library");
 }

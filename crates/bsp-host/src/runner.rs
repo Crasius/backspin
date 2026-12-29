@@ -362,6 +362,7 @@ fn subject(about: About, library: &Library) -> Option<Subject> {
     };
     Some(match about {
         About::None => Subject::None,
+        About::Whether => Subject::Whether,
         About::Game(game) => Subject::Game(game),
         About::Clip(id) => Subject::Clip(clip(id)?),
         About::Clips(ids) => Subject::Clips(held(&ids)),

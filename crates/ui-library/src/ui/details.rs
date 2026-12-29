@@ -1,29 +1,30 @@
 //! The details panel: 360 wide at the wall's right, the wall reflowing beside it. "Clip details"
 //! with the clip's favourite star (the toggle every favourite shows, `buttons::favourite`) and the
-//! close button, the clip's picture, its Name (Rename and F2 focus it), its Tags as chips with a
-//! field to add one and the most used tags it lacks as suggestions, Game, Recorded, Length and
-//! Size, and at the bottom Previous clip and Next clip. Every change saves at once through the
+//! close button, the clip's picture, its Name (Rename and F2 focus it), what add-ons add
+//! (`Place::Details`), each part under its title, Game, Recorded, Length and Size, and at the bottom Previous clip and Next clip. Every change saves at once through the
 //! page's writes; the name when the field is left or Enter is pressed. Whether the panel is open
 //! outlives a restart (the app keeps it). While it is open and no text field has the keyboard, Up
 //! and Down step to the previous and next clip, and a click on a tile shows that clip here.
 
+use backspin_contract::link::About;
+use backspin_contract::place::{Content, Place};
 use bsp_i18n::t;
-use bsp_model::clip::tags;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
 use egui::{
-    Id, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
+    Key, Modifiers, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2,
+    pos2, vec2,
 };
 use ui_theme::keys;
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::{self, Button};
-use ui_widgets::controls::chips::{self, TagGround};
 use ui_widgets::controls::field;
 use ui_widgets::layout::panel;
 
-use super::{Page, picture};
+use super::added::views;
+use super::{Page, View, picture};
 use crate::logic::{Change, words};
 
 /// The panel's width, its left line, its padding and the gap between its blocks (`width: 360px;
@@ -41,14 +42,6 @@ const LABEL: f32 = 16.0;
 const LABEL_GAP: f32 = 8.0;
 /// Between a footer button's words and its key cap (`.bt`: `gap: 8px`).
 const FOOTER_HINT_GAP: f32 = 8.0;
-/// The tag box: 8 inside, chips 8 apart; the field's least width (`min-width: 80px`) and its
-/// words 4 in (`padding: 0 4px`).
-const BOX_PAD: f32 = 8.0;
-const CHIP_GAP: f32 = 8.0;
-const TAG_FIELD_MIN: f32 = 80.0;
-const TAG_FIELD_PAD: i8 = 4;
-/// How many suggestions show.
-const SUGGESTIONS: usize = 3;
 /// The footer's buttons, 8 apart.
 const FOOTER_GAP: f32 = tokens::SPACE_S;
 
@@ -57,7 +50,6 @@ const FOOTER_GAP: f32 = tokens::SPACE_S;
 pub(crate) enum Focus {
     None,
     Name,
-    Tag,
 }
 
 /// The panel's state: open or not, the clip it shows and the fields' drafts.
@@ -69,7 +61,6 @@ pub(crate) struct Details {
     /// The tag of the language [`Self::name`] was taken in: a clip without a title of the user's
     /// is named by its events, and a draft in the words of another language would be a rename.
     named_in: &'static str,
-    tag: String,
     focus: Option<Focus>,
 }
 
@@ -97,11 +88,10 @@ impl Details {
         }
         if is_other {
             self.clip = Some(entry.id);
-            self.tag.clear();
         }
     }
 
-    /// Opens the panel on `entry` with `focus` (Edit details, Rename, Add tag).
+    /// Opens the panel on `entry` with `focus` (Edit details, Rename).
     pub fn open_on(&mut self, entry: &ClipEntry, focus: Focus) {
         self.is_open = true;
         self.show_clip(entry);
@@ -119,7 +109,7 @@ pub(super) fn split(full: Rect, is_open: bool) -> (Rect, Option<Rect>) {
 }
 
 /// Draws the panel into `rect`.
-pub(super) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>) {
+pub(super) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>, view: &mut View<'_>) {
     let palette = theme::palette(ui.ctx());
     ui.painter().rect_filled(rect, 0, palette.panel);
     ui.painter().vline(rect.left() + 0.5, rect.y_range(), Stroke::new(1.0, palette.line));
@@ -133,14 +123,18 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>) {
         return;
     };
     page.state.details.show_clip(&entry);
-    let below = inner.with_min_y(inner.top() + HEAD + GAP);
+    let below = Rect::from_min_max(
+        pos2(inner.left(), inner.top() + HEAD + GAP),
+        pos2(inner.right(), inner.bottom() - tokens::BAR_CONTROL - GAP),
+    );
     let mut ui = ui.new_child(UiBuilder::new().id_salt("library details").max_rect(below));
-    ui.spacing_mut().item_spacing = vec2(0.0, GAP);
-    picture_block(&mut ui, page, &entry);
-    name_block(&mut ui, page, &entry);
-    tags_block(&mut ui, page, &entry);
-    let end = inner.bottom() - tokens::BAR_CONTROL;
-    facts(&mut ui, end, &entry, (page.offset_minutes, page.today));
+    ScrollArea::vertical().auto_shrink(false).show(&mut ui, |ui| {
+        ui.spacing_mut().item_spacing = vec2(0.0, GAP);
+        picture_block(ui, page, &entry);
+        name_block(ui, page, &entry);
+        added(ui, page, view, &entry);
+        facts(ui, &entry, (page.offset_minutes, page.today));
+    });
     footer(&mut ui, inner, page, (&order, entry.id));
     steps(&ui, page, (&order, entry.id));
 }
@@ -266,138 +260,28 @@ fn name_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry) {
     });
 }
 
-/// Tags: the box with the chips and the field to add one, then the suggestions.
-fn tags_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry) {
-    let own = entry.sidecar.tags.clone();
-    let suggested: Vec<String> =
-        page.tags.suggestions(&own, SUGGESTIONS).map(str::to_owned).collect();
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = LABEL_GAP;
-        label(ui, t!("details.tags"));
-        let palette = theme::palette(ui.ctx());
-        let width = ui.available_width();
-        let top = ui.cursor().top();
-        let inner_width = width - 2.0 * BOX_PAD;
-        let height = box_height(ui, &own, inner_width);
-        let rect = Rect::from_min_size(pos2(ui.cursor().left(), top), vec2(width, height));
-        ui.painter().rect(
-            rect,
-            tokens::RADIUS_CONTROL,
-            palette.field,
-            Stroke::new(1.0, palette.line_strong),
-            StrokeKind::Inside,
-        );
-        let mut child = ui.new_child(UiBuilder::new().max_rect(rect.shrink(BOX_PAD)));
-        child.spacing_mut().item_spacing = Vec2::splat(CHIP_GAP);
-        // Rows as high as the chips: the theme's 32 px interact height would centre them 2 lower
-        // than the box pad.
-        child.spacing_mut().interact_size.y = tokens::CONTROL_HEIGHT_SMALL;
-        let mut removed = None;
-        child.horizontal_wrapped(|ui| {
-            for tag in &own {
-                if chips::tag_chip(ui, tag, TagGround::Field).remove.clicked() {
-                    removed = Some(tag.clone());
-                }
+/// What add-ons say about the clip, each part under its title. Nothing while they say nothing.
+fn added(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>, entry: &ClipEntry) {
+    let Some(places) = page.places else { return };
+    let about = About::Clip(backspin_contract::clip::ClipId(entry.id.as_u128()));
+    for added in places.at(&Place::Details, Some(entry.sidecar.game.as_str())) {
+        let Some(content) = places.show(&added, about.clone()) else { continue };
+        let Content::View(node) = &*content else { continue };
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = LABEL_GAP;
+            if !added.contribution.title.is_empty() {
+                label(ui, &added.contribution.title);
             }
-            let slot = field_slot(ui);
-            tag_field(ui, slot, page, (entry.id, &own));
+            let room = ui.available_rect_before_wrap();
+            let room = room.with_max_y(f32::INFINITY);
+            let height = views::draw(ui, room, (page, view), (&added, &about), node);
+            ui.allocate_space(vec2(room.width(), height));
         });
-        ui.advance_cursor_after_rect(rect);
-        if let Some(tag) = removed {
-            page.changes.push((entry.id, Change::Tags(tags::without_tag(own.clone(), &tag))));
-        }
-        if !suggested.is_empty() {
-            // One row as high as the chips (`ui.horizontal` would take the taller interact
-            // height and push what follows down).
-            let row = vec2(width, tokens::CONTROL_HEIGHT_SMALL);
-            let layout = egui::Layout::left_to_right(egui::Align::Center);
-            ui.allocate_ui_with_layout(row, layout, |ui| {
-                ui.spacing_mut().item_spacing.x = CHIP_GAP;
-                for tag in &suggested {
-                    if chips::suggestion_chip(ui, tag).clicked() {
-                        page.changes
-                            .push((entry.id, Change::Tags(tags::with_tag(own.clone(), tag))));
-                    }
-                }
-            });
-        }
-    });
-}
-
-/// Where the tag field goes in the box's wrapping row: the rest of the chips' last row, or a row
-/// of its own under them when less than its least width is left (as [`box_height`] counts).
-fn field_slot(ui: &Ui) -> Rect {
-    let remaining = ui.available_rect_before_wrap();
-    let row = tokens::CONTROL_HEIGHT_SMALL;
-    let (left, top) = if remaining.width() >= TAG_FIELD_MIN {
-        (remaining.left(), remaining.top())
-    } else {
-        (ui.max_rect().left(), remaining.top() + row + CHIP_GAP)
-    };
-    Rect::from_min_max(pos2(left, top), pos2(ui.max_rect().right(), top + row))
-}
-
-/// The field that adds a tag to clip `id` holding `own`, in `slot`. It is drawn into the slot,
-/// not added to the wrapping row: that would move it down for a rounding overshoot.
-fn tag_field(ui: &mut Ui, slot: Rect, page: &mut Page<'_>, (id, own): (ClipId, &[String])) {
-    let details = &mut page.state.details;
-    let response = ui_widgets::within(ui, slot, |ui| {
-        // The theme's floor for a text edit's height is the interact height; this one is the
-        // chips' 28.
-        ui.spacing_mut().interact_size.y = tokens::CONTROL_HEIGHT_SMALL;
-        // egui paints the hint in the weak text colour: every hint is the dim text.
-        ui.visuals_mut().weak_text_color = Some(theme::palette(ui.ctx()).text_faint);
-        ui.add(
-            TextEdit::singleline(&mut details.tag)
-                .id(Id::unique("library add tag"))
-                .hint_text(t!("details.add_tag"))
-                .font(TypeRole::Body.font())
-                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(TAG_FIELD_PAD, 0)))
-                .align(egui::Align2::LEFT_CENTER)
-                .min_size(slot.size())
-                .desired_width(slot.width()),
-        )
-    });
-    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(t!("details.add_tag")));
-    if details.focus == Some(Focus::Tag) {
-        response.request_focus();
-        details.focus = None;
-    }
-    let entered = response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-    if entered && !details.tag.trim().is_empty() {
-        let next = tags::with_tag(own.to_vec(), &details.tag);
-        details.tag.clear();
-        if next != own {
-            page.changes.push((id, Change::Tags(next)));
-        }
-        response.request_focus();
     }
 }
 
-/// The tag box's height for `own` chips and the field in `width` (rows of 28, 8 apart).
-fn box_height(ui: &Ui, own: &[String], width: f32) -> f32 {
-    let mut rows = 1_usize;
-    let mut x = 0.0;
-    for tag in own {
-        let chip = text::line(ui, tag, TypeRole::Chip.font(), egui::Color32::WHITE, f32::INFINITY)
-            .size()
-            .x
-            + 36.0;
-        if x > 0.0 && x + chip > width {
-            rows += 1;
-            x = 0.0;
-        }
-        x += chip + CHIP_GAP;
-    }
-    if x > 0.0 && x + TAG_FIELD_MIN > width {
-        rows += 1;
-    }
-    let rows_f = super::layout::float(rows);
-    2.0 * BOX_PAD + rows_f * tokens::CONTROL_HEIGHT_SMALL + (rows_f - 1.0) * CHIP_GAP
-}
-
-/// Game, Recorded, Length and Size: those that end above `end`, the footer's top, in a low window.
-fn facts(ui: &mut Ui, end: f32, entry: &ClipEntry, (offset_minutes, today): (i32, words::Day)) {
+/// Game, Recorded, Length and Size.
+fn facts(ui: &mut Ui, entry: &ClipEntry, (offset_minutes, today): (i32, words::Day)) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let sidecar = &entry.sidecar;
@@ -408,9 +292,7 @@ fn facts(ui: &mut Ui, end: f32, entry: &ClipEntry, (offset_minutes, today): (i32
             (t!("details.length"), &sidecar.duration.to_string()),
             (t!("details.size"), &entry.size.to_string()),
         ] {
-            if ui.cursor().top() + tokens::DETAIL_ROW <= end {
-                panel::detail_row(ui, name, value);
-            }
+            panel::detail_row(ui, name, value);
         }
     });
 }

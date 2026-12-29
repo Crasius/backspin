@@ -259,6 +259,12 @@ impl<G: MatchGame> Matches<G> {
         (app::running_game().as_deref() == Some(G::GAME)).then_some(of)
     }
 
+    /// Whether there is anything to look back at.
+    pub(crate) fn has_matches(&self) -> bool {
+        self.live.read(|live| live.of.is_some())
+            || self.history.read(|history| !history.matches.is_empty())
+    }
+
     /// Every match, the newest first.
     pub fn all(&self) -> Vec<Match> {
         let live = self.live.read(|live| live.of.clone()).map(|of| self.as_shown(of));

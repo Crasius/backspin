@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
 use bsp_addon_kit::copies::run::{self, Ended, Package, Parts, Setup};
+use bsp_addon_kit::view::Pages;
 
 use crate::addon;
 use crate::desk::ShareDesk;
@@ -40,7 +41,7 @@ pub fn serve(setup: Setup) -> io::Result<Ended> {
         Parts {
             desk: ShareDesk::new(ground.paths.clone(), ground.keys.clone(), model),
             place: Arc::new(SharePlaces::new(ground.paths, ground.keys)),
-            pages: Box::new(move || ui::page(Arc::clone(&shown), post.clone())),
+            shows: Arc::new(Pages::new(move || ui::page(Arc::clone(&shown), post.clone()))),
         }
     })
 }

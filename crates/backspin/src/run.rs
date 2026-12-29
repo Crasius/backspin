@@ -460,9 +460,12 @@ pub(crate) fn ask(question: Question) -> Answer {
         Question::Running => Some(Outside::Running),
         Question::Words => Some(Outside::Words),
         Question::Storage => Some(Outside::Storage),
-        Question::Now | Question::Offset(_) | Question::Saved(_) => None,
         // What was recorded changes only with its clip, and the view is about that.
-        Question::AboutInput(_) | Question::Input { .. } => None,
+        Question::Now
+        | Question::Offset(_)
+        | Question::Saved(_)
+        | Question::AboutInput(_)
+        | Question::Input { .. } => None,
     };
     if let (Some(view), Some(outside)) = (drawing(), outside) {
         with(|own| own.readers.borrow_mut().entry(outside).or_default().insert(view));

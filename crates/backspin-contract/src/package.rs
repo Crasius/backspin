@@ -79,10 +79,14 @@ pub struct Setup {
     /// The games it brings, each as the JSON `bsp-integration` reads.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub games: Vec<String>,
-    /// Colours and corners. The user can pick them for the whole app; the add-on's own pages wear
-    /// them always.
+    /// Colours and corners the user can pick for the whole app.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<Theme>,
+    /// Colours of the add-on's own surfaces: its pages, its sheets and its panels beside the
+    /// player. The corners stay the app's, and so does everything of the add-on that stands among
+    /// the app's own things: cards, menus, headings, settings. The user can switch it off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look: Option<Theme>,
 }
 
 impl Setup {
@@ -368,8 +372,10 @@ mod tests {
         let json = serde_json::to_string(&package).unwrap();
         assert!(!json.contains("theme"), "{json}");
         package.setup.theme = Some(Theme::dark([("accent", "#ffd23f")]));
+        package.setup.look = Some(Theme::both([], [("frame", "#f0e6d2")]));
         let json = serde_json::to_string(&package).unwrap();
         assert!(json.contains(r##""theme":{"dark":{"accent":"#ffd23f"}}"##), "{json}");
+        assert!(json.contains(r##""look":{"light":{"frame":"#f0e6d2"}}"##), "{json}");
         assert_eq!(serde_json::from_str::<Package>(&json).unwrap(), package);
     }
 }

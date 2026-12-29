@@ -7,13 +7,6 @@
 //! also when the filter or the day changed. A switch of the language builds all of it again from
 //! the clips at hand: nothing is read from the disk, and what the wall shows stays where it is.
 //!
-//! # The picked collection
-//!
-//! A collection narrows the wall by its members, which the page's collection index counts
-//! ([`super::collections::Index`]). The page hands them over with [`Derived::scope`] under a key
-//! (the index's version, the collection and its switch); a new key rebuilds the order, the same key
-//! costs a comparison. The filter's Collection list comes the same way.
-//!
 //! # Arrivals (US-04)
 //!
 //! While the user is scrolled down, a clip that arrives (new to the model: the recorder's save, the
@@ -37,13 +30,12 @@ use std::ops::Range;
 use bsp_i18n::{Language, language, t};
 use bsp_model::clip::ClipKind;
 use bsp_model::clip::words::facet as said;
-use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
 
 use super::Model;
-use super::choices::{Choices, Options};
-use super::filter::{self, Field, Filter, Pick, Search};
+use super::choices::Choices;
+use super::filter::{self, Field, Filter, Search};
 use super::groups::{self, Arranged, Group, Groups, Over};
 use super::moment::Moment;
 use super::place::Where;
@@ -106,10 +98,6 @@ pub enum Narrowing {
     Search,
 }
 
-/// What the members of the picked collection were handed over under (module doc, The picked
-/// collection): the index's version, the collection and whether it shows its sub-collections.
-pub type ScopeKey = (u64, Option<CollectionId>, bool);
-
 struct Stamp {
     version: u64,
     offset_minutes: i32,
@@ -138,17 +126,11 @@ pub struct Derived {
     choices_version: u64,
     chips: Vec<Chip>,
     ways_back: Vec<Narrowing>,
-    /// The picked collection's members, and the key they came under (module doc).
-    members: Option<HashSet<ClipId>>,
-    scope: Option<ScopeKey>,
-    /// A new key handed new members over since the last update: the order and the chips are
-    /// built again. Not a new filter: the index's version rises with the library's changes,
-    /// whose arrivals still wait (module doc, Arrivals).
+    /// What stands on the wall changed since the last update without a new filter: the order and
+    /// the chips are built again, and arrivals still wait (module doc, Arrivals).
     rescoped: bool,
     /// The clips an add-on put on the wall in place of all ([`Self::show_only`]).
     only: Option<HashSet<ClipId>>,
-    /// The filter's Collection list, while there is a collection.
-    collections: Option<Options>,
     /// What the add-ons group, and what they say on the cards of single clips (module doc,
     /// Groups).
     groups: Groups,
@@ -190,12 +172,10 @@ impl Derived {
         if version_changed || game_changed || language_changed {
             self.remote.clone_from(model.remote());
             self.choices = Choices::of(shown, filter.game.as_ref(), &self.remote);
-            self.choices.set_collections(self.collections.clone());
             self.choices_version += 1;
         }
         if version_changed || filter_changed || rescoped || language_changed {
-            self.chips =
-                filter.narrowings().map(|field| chip(filter, &self.choices, field)).collect();
+            self.chips = filter.fields().map(|field| chip(filter, &self.choices, field)).collect();
         }
         if words_changed {
             self.texts = shown.iter().map(|entry| texts(entry, offset_minutes)).collect();
@@ -212,25 +192,6 @@ impl Derived {
         let filter = filter.clone();
         self.stamp = Some(Stamp { version, offset_minutes, today, filter, language });
         true
-    }
-
-    /// Hands over the picked collection's members and the filter's Collection list under `key`
-    /// (module doc, The picked collection); both are asked for only when the key is new.
-    pub fn scope(
-        &mut self,
-        key: ScopeKey,
-        members: impl FnOnce() -> Option<HashSet<ClipId>>,
-        list: impl FnOnce() -> Option<Options>,
-    ) {
-        if self.scope == Some(key) {
-            return;
-        }
-        self.scope = Some(key);
-        self.members = members();
-        self.collections = list();
-        self.choices.set_collections(self.collections.clone());
-        self.choices_version += 1;
-        self.rescoped = true;
     }
 
     /// Only these clips stand on the wall, further narrowed by the filter; `None` for all.
@@ -273,10 +234,8 @@ impl Derived {
             let is_found =
                 self.texts.get(index).is_some_and(|texts| search.matches(&texts.haystack));
             let here = !self.remote.contains(&entry.id);
-            let is_member = filter.collection.is_none()
-                || self.members.as_ref().is_some_and(|members| members.contains(&entry.id));
             let is_shown = self.only.as_ref().is_none_or(|only| only.contains(&entry.id));
-            (is_found && is_member && is_shown && filter.in_scope(entry, here)).then_some(index)
+            (is_found && is_shown && filter.in_scope(entry, here)).then_some(index)
         })
     }
 
@@ -287,11 +246,9 @@ impl Derived {
         if !self.order.is_empty() || shown.is_empty() || !self.held.is_empty() {
             return Vec::new();
         }
-        let last = [Field::Game, Field::Collection];
-        let fields = filter.fields().filter(|field| !last.contains(field)).map(Narrowing::Field);
+        let fields = filter.fields().filter(|field| *field != Field::Game).map(Narrowing::Field);
         let search = filter.is_searching().then_some(Narrowing::Search);
         let game = filter.game.is_some().then_some(Narrowing::Field(Field::Game));
-        let collection = filter.collection.is_some().then_some(Narrowing::Field(Field::Collection));
         let helps = |narrowing: &Narrowing| {
             let wider = match *narrowing {
                 Narrowing::Field(field) => filter.without(field),
@@ -299,7 +256,7 @@ impl Derived {
             };
             self.passing(shown, &wider).next().is_some()
         };
-        fields.chain(search).chain(game).chain(collection).filter(helps).collect()
+        fields.chain(search).chain(game).filter(helps).collect()
     }
 
     fn select(
@@ -433,11 +390,6 @@ fn chip(filter: &Filter, choices: &Choices, field: Field) -> Chip {
         choices.moment_label(picked).map_or_else(|| picked.bare_label(), str::to_owned)
     };
     let (prefix, value) = match field {
-        Field::Collection => {
-            let picked = filter.collection.map(Pick::Collection);
-            let label = picked.and_then(|pick| choices.label_of(&pick));
-            (field.label(), name(label))
-        }
         Field::Game => {
             let game = filter.game.as_ref();
             ("", name(game.map(|game| choices.game_name(game).unwrap_or(game.as_str()))))
@@ -445,7 +397,6 @@ fn chip(filter: &Filter, choices: &Choices, field: Field) -> Chip {
         Field::Facet(kind) => (field.label(), name(sub.facet(kind).map(|value| said(kind, value)))),
         Field::Moment => (field.label(), sub.moment.as_ref().map(moment).unwrap_or_default()),
         Field::SavedAs => (field.label(), name(sub.saved_as.map(ClipKind::label))),
-        Field::Tag => (field.label(), name(filter.tag.as_deref())),
         Field::Place => {
             (field.label(), filter.place.map(Where::label).unwrap_or_default().to_owned())
         }
@@ -478,7 +429,7 @@ mod tests {
 
     use bsp_model::game::GameId;
 
-    use super::{Derived, Hold, Narrowing};
+    use super::{Derived, Groups, Hold, Narrowing};
     use crate::logic::filter::{Field, Filter, Pick};
     use crate::logic::moment::Moment;
     use crate::logic::tests::{clip, kill, marker};
@@ -566,11 +517,11 @@ mod tests {
         let further = Hold::Before(ClipId::from_u128(200));
         assert!(!derived.update(&model, &filter, (TODAY, 0), further), "scrolling changes nothing");
         assert_eq!(ids(&derived, &model), [1, 2, 3, 200, 300], "still, while scrolled down");
-        // The collections' index builds again after a library change, often a frame after the
-        // arrival: its new key is no new filter (a saved clip joins the wall then).
-        derived.scope((1, None, true), || None, || None);
-        assert!(derived.update(&model, &filter, (TODAY, 0), further), "the new members are taken");
-        assert_eq!(ids(&derived, &model), [1, 2, 3, 200, 300], "still waiting after a new scope");
+        // The add-ons answer after a library change, often a frame after the arrival: that is no
+        // new filter (a saved clip joins the wall then).
+        derived.group(Groups::default());
+        assert!(derived.update(&model, &filter, (TODAY, 0), further), "the groups are taken");
+        assert_eq!(ids(&derived, &model), [1, 2, 3, 200, 300], "still waiting after an answer");
         assert!(derived.update(&model, &filter, (TODAY, 0), Hold::None));
         assert_eq!(ids(&derived, &model), [0, 1, 2, 3, 200, 300], "back at the top it shows");
     }

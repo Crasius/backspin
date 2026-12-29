@@ -165,8 +165,13 @@ impl Desk for ShareDesk {
     type Mail = Mail;
 
     /// Removes the temp files of copies no young journal names.
-    const SWEEP: bsp_addon_kit::copies::Sweep = sweep_leftovers;
-    const CHECKSUM: bool = true;
+    fn sweep(&self) -> bsp_addon_kit::copies::Sweep {
+        sweep_leftovers
+    }
+
+    fn checksum(&self) -> bool {
+        true
+    }
 
     fn rules(&self) -> CloudSettings {
         self.settings.as_rules()
@@ -194,15 +199,16 @@ impl Desk for ShareDesk {
         place.last_check.is_none().then_some(WaitReason::NotTested)
     }
 
-    fn waits_text(&self, reason: WaitReason) -> Text {
-        match reason {
+    fn waits_text(&self, reason: WaitReason) -> Kept {
+        let words: Text = match reason {
             WaitReason::NoTarget => text!("waits.no_place"),
             WaitReason::KeysMissing => text!("waits.no_password"),
             WaitReason::NotTested => text!("waits.not_tested"),
             WaitReason::NoRecorder => text!("waits.no_recorder"),
             WaitReason::Paused => text!("waits.paused"),
             other => other.message(),
-        }
+        };
+        words.into()
     }
 
     fn target(&self) -> Result<Arc<dyn Target>, Kept> {

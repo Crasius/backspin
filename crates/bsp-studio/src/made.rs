@@ -27,10 +27,14 @@ use bsp_model::time::TimeSpan;
 use bsp_store::library::picture::{self, Stamp};
 use bsp_store::library::{self, ClipEntry, input};
 
+use crate::pictures;
 use crate::{Result, Scratch, Studio, Work, failed, fault};
 
 /// What the worker writes every sound track as.
 const SOUND: (u32, u8) = (48_000, 2);
+
+/// No cover is wider: the widest video the encoders write.
+const WIDEST: u32 = 4_096;
 
 pub(crate) fn time(span: Span) -> TimeSpan {
     TimeSpan::from_millis(span.0)
@@ -149,7 +153,7 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
 
 /// The cover's picture: its bytes, and a file of them for the worker.
 fn cover_file(studio: &Studio, cover: &Cover, work: Work<'_>) -> Result<(Vec<u8>, Scratch)> {
-    let bytes = studio.library.picture(work.addon, &cover.picture);
+    let bytes = pictures::bytes(studio, (&cover.picture, WIDEST), work)?;
     let bytes = bytes.ok_or_else(|| fault(FaultKind::Missing, "The cover is not there"))?;
     let file = studio.scratch(work.addon, "cover")?;
     std::fs::write(&file.0, &bytes).map_err(|error| failed("The cover", &error))?;
@@ -182,7 +186,7 @@ pub(crate) fn copied(
 }
 
 /// Runs `job` in the worker.
-fn media(studio: &Studio, job: &MediaJob, work: Work<'_>) -> Result<MediaMade> {
+pub(crate) fn media(studio: &Studio, job: &MediaJob, work: Work<'_>) -> Result<MediaMade> {
     let text = job.to_json().map_err(|error| failed("The job", &error))?;
     let file = studio.scratch(work.addon, "json")?;
     studio.line.run((MEDIA_ARG, &text, &file), work.cancel, &mut |line| {

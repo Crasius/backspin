@@ -1,6 +1,7 @@
 //! The messages between the add-on host and an export worker that makes something from clips: the
 //! recorder's binary started with [`MEDIA_ARG`] and a job file (`bsp_model::media_job`), one
-//! process per job. It joins parts of clips, and it copies a clip with other sound.
+//! process per job. It joins parts of clips, copies a clip with other sound, or makes a picture of one
+//! frame.
 //!
 //! It is the app's export worker with another kind of job, so everything beside the job and the
 //! last word is as in [`super::export`]: standard input takes the same words, its end means

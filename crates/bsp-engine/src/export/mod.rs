@@ -11,8 +11,9 @@
 //! - **A kept picture** ([`Video::Keep`]): the clip's video as bytes, its tracks mixed into one
 //!   (`keep`). Nothing below on decoding and encoding applies to it.
 //!
-//! Two jobs for add-ons run beside it on the same parts: [`compose`] joins stretches of several
-//! clips with a cover before them, [`resound`] copies a clip with other sound in one track.
+//! Three jobs for add-ons run beside it on the same parts: [`compose`] joins stretches of several
+//! clips with a cover before them, [`resound`] copies a clip with other sound in one track, and
+//! [`still`] makes a picture of one frame.
 //!
 //! [`run`] is the whole export, on the thread that calls it:
 //!
@@ -69,6 +70,7 @@ pub mod resound;
 mod scale;
 mod source;
 mod spool;
+pub mod still;
 #[cfg(test)]
 mod tests;
 mod write;

@@ -116,7 +116,7 @@ impl Drop for Turn<'_> {
     }
 }
 
-fn cancelled() -> Fault {
+pub(crate) fn cancelled() -> Fault {
     fault(FaultKind::Failed, "It was cancelled")
 }
 

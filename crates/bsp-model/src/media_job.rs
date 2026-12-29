@@ -19,6 +19,7 @@ use crate::units::ByteSize;
 pub enum MediaJob {
     Compose(ComposeJob),
     Resound(ResoundJob),
+    Still(StillJob),
 }
 
 /// Parts of clips one after another in one new file.
@@ -67,16 +68,30 @@ pub struct ResoundJob {
     pub sound: PathBuf,
 }
 
+/// One frame of a clip as a picture file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StillJob {
+    pub video: PathBuf,
+    /// The frame shown then; before the first and behind the last one, that one.
+    pub at: TimeSpan,
+    /// A bitmap file. It is written over what is there.
+    pub destination: PathBuf,
+    /// The picture is no wider, and never wider than the clip.
+    pub width: u32,
+}
+
 /// A finished [`MediaJob`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaMade {
+    /// Zero for a [`StillJob`].
     pub duration: TimeSpan,
     pub bytes: ByteSize,
+    /// For a [`StillJob`] the clip's, with the picture's own size.
     pub video: VideoInfo,
     /// The sound tracks of the new file, in its order.
     pub tracks: Vec<AudioTrackKind>,
     /// Where each part went, in the job's order; a part that lies outside its clip is `None`.
-    /// Empty for a [`ResoundJob`].
+    /// Empty for every other job.
     #[serde(default)]
     pub parts: Vec<Option<PlacedPart>>,
 }

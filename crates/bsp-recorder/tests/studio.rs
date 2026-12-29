@@ -91,11 +91,18 @@ fn an_addon_gets_a_video_a_copy_and_other_sound_from_the_real_worker() {
     let library = Arc::new(Folder { dir: folder, clips: known, kept: Mutex::default() });
     let recorder = Recorder(PathBuf::from(env!("CARGO_BIN_EXE_backspin-recorder")));
     let own = dir.join("on its way");
-    let studio = Studio::new(library, Box::new(recorder), Arc::new(QpcClock), own).unwrap();
+    let studio =
+        Studio::new(Arc::<Folder>::clone(&library), Box::new(recorder), Arc::new(QpcClock), own)
+            .unwrap();
 
     let words = Kind::Text { text: "Best of today".to_owned(), style: TextStyle::Display };
-    let view = Box::new(Node::from(words));
+    let moment = Kind::Picture(Picture::ClipAt(ClipId(1), secs(1)));
+    let children = vec![moment.into(), words.into()];
+    let view = Box::new(Node { children, ..Node::from(Kind::Stack) });
     run(&studio, MediaOp::Draw { name: "cover".to_owned(), view, size: [1_280, 720] });
+    let cover = picture::decode(&library.kept.lock().unwrap()["cover"], 1_280).unwrap();
+    let lit = cover.pixels.as_chunks::<4>().0.iter().filter(|pixel| pixel[..3] != [14; 3]);
+    assert!(lit.count() > 1_280 * 600, "the clip's frame fills it");
     let part = |id, from, to| Part { clip: ClipId(id), from: Span(from), to: Span(to) };
     let compose = Compose {
         title: "Best of today".to_owned(),

@@ -3,7 +3,8 @@
 //!
 //! - **Who does the work.** Everything that writes a video is a job of the export worker
 //!   ([`worker`]), a process of its own, so a fault in an encoder never ends the host. Reading
-//!   sound and drawing a picture need no graphics card and happen here.
+//!   sound and drawing a picture need no graphics card and happen here; only a frame of a clip
+//!   in a picture is the worker's.
 //! - **One video at a time**, in the order they were asked for, whoever asks: the graphics card
 //!   has few encoder sessions, and the recorder needs one.
 //! - **What comes out.** A new clip lies in the library with its sidecar and its picture before the
@@ -51,7 +52,8 @@ pub trait Library: Send + Sync {
     fn place(&self, sidecar: &Sidecar) -> io::Result<PathBuf>;
     /// A new clip lies complete in its folder.
     fn added(&self, entry: ClipEntry);
-    /// A picture as `addon` may see it, as the bytes of its JPEG or PNG file.
+    /// A picture as `addon` may see it, as the bytes of its JPEG or PNG file. A clip's frame at
+    /// a time (`Picture::ClipAt`) is the studio's own work and never asked for.
     fn picture(&self, addon: &str, picture: &Picture) -> Option<Vec<u8>>;
     /// Keeps a picture (a JPEG) as `addon`'s own under `name`.
     fn keep_picture(&self, addon: &str, name: &str, picture: Vec<u8>) -> Result;
@@ -149,7 +151,7 @@ impl Studio {
                 portable::portable(self, clip, (max_height, max_bytes), work).map(Made::File)
             }
             MediaOp::Draw { name, view, size } => {
-                pictures::draw(self, work.addon, &name, (&view, size)).map(|()| Made::Nothing)
+                pictures::draw(self, &name, (&view, size), work).map(|()| Made::Nothing)
             }
             MediaOp::ReadSound { clip, track, from, count } => {
                 sound::read(self, (clip, track), from, count).map(Made::Samples)

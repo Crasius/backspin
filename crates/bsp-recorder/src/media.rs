@@ -1,7 +1,7 @@
 //! The export worker for add-ons: this binary started as `Backspin Recorder.exe --media <job file>`
 //! by the add-on host (the messages are `bsp_ipc::protocol::media`, the jobs
-//! `bsp_model::media_job`). It joins parts of clips into one video, or copies a clip with other
-//! sound in one track.
+//! `bsp_model::media_job`). It joins parts of clips into one video, copies a clip with other
+//! sound in one track, or makes a picture of one frame.
 //!
 //! Everything else is as in [`crate::export`], whose words, tuning and graphics card it takes: a
 //! process of its own beside a game, one job, one line per notice, and the end of its input ends
@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use bsp_engine::export::{Control, ExportError, compose, resound};
+use bsp_engine::export::{Control, ExportError, compose, resound, still};
 use bsp_ipc::{ExportFailure, MEDIA_ARG, MediaNotice};
 use bsp_model::media_job::{MediaJob, MediaMade};
 use bsp_model::settings::GpuChoice;
@@ -46,6 +46,7 @@ fn make(
     match job {
         MediaJob::Compose(job) => compose::run(job, adapter, watch, told),
         MediaJob::Resound(job) => resound::run(job, watch, told),
+        MediaJob::Still(job) => still::run(job, adapter),
     }
 }
 

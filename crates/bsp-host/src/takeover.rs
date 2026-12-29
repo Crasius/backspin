@@ -475,6 +475,20 @@ mod tests {
         assert_eq!(own.secret("password").unwrap().unwrap().expose(), "test-word");
     }
 
+    /// A link as the add-on reads it.
+    #[derive(Deserialize)]
+    struct Read {
+        video: String,
+        clip: Option<contract::ClipId>,
+        made: ReadMade,
+    }
+
+    #[derive(Deserialize)]
+    struct ReadMade {
+        published: Published,
+        bytes: u64,
+    }
+
     #[test]
     fn a_sign_in_and_the_links_go_on_without_the_browser() {
         let scratch = Scratch::new("takeover-cloud");
@@ -492,10 +506,9 @@ mod tests {
         let folder = scratch.paths.addon_dir(&AddonId::new("backspin-cloud").unwrap());
         atomic::write(&folder.join("shares.json"), shares.as_bytes()).unwrap();
         let taken = take_over("backspin-cloud", &scratch.paths, &store, &own).unwrap().unwrap();
-        let links: Value = decode(&own.saved(LINKS).unwrap().0).unwrap();
-        let link = &links[0];
-        assert_eq!((&link["video"], &link["made"]["bytes"]), (&json!("video"), &json!(9)));
-        assert_eq!(link["made"]["published"]["is_encoded"], json!(true));
+        let links: Vec<Read> = decode(&own.saved(LINKS).unwrap().0).unwrap();
+        let [Read { video, clip: Some(contract::ClipId(7)), made }] = &links[..] else { panic!() };
+        assert_eq!((&**video, made.bytes, made.published.is_encoded), ("video", 9, true));
         let files = std::fs::read_to_string(folder.join("links.json")).unwrap();
         assert!(["old", "video", "strip"].iter().all(|own| files.contains(own)), "{files}");
         let account = Signed { account: "account-0123".to_owned() };

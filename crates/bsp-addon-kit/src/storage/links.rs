@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use backspin_contract::clip::Span;
 use backspin_contract::storage::{Published, Quality};
-use bsp_cloud::journal::Journal;
+use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::{Problem, RemoteRef, Session, Target};
 use bsp_cloud::transfer::{FileUpload, Transfer, TransferError};
@@ -558,6 +558,10 @@ impl Maker<'_> {
             Ok(uploaded) => {
                 self.files.made(self.account, &uploaded.remote.object);
                 made.push(uploaded.remote.object.clone());
+                // The next file of this link starts without it: it names an upload that ended.
+                if let Err(error) = journal::remove(&journal) {
+                    tracing::debug!("The journal of a link's file stays: {error}");
+                }
                 Ok(uploaded.remote.object)
             }
             Err(error) => {

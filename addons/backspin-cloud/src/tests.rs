@@ -113,6 +113,12 @@ fn made(id: u8) -> String {
     format!(r#"{{"id":"0197f0aa-0000-7000-8000-00000000000{id}","url":"{PAGE}{id}"}}"#)
 }
 
+/// The look at the account and its room, which follows what takes space.
+fn has_room(app: &mut TestApp<Cloud>) {
+    app.answer_http(200, ACCOUNT);
+    app.answer_http(200, ROOM);
+}
+
 /// A link from its first copy to its end: a rename reaches the page with the next copy, an edited
 /// clip is shared anew, and the place holds the files as long as the link lives.
 #[test]
@@ -121,6 +127,7 @@ fn a_clip_has_one_link_and_the_place_holds_its_files() {
     let clip = app.clip(Clip { title: "Ace".into(), bytes: 9, ..clip("cs2") });
     assert_eq!(app.entries([clip]), ["Share link"]);
     app.answer_http(200, made(1));
+    has_room(&mut app);
     app.pick_entry("Balanced", [clip]);
     assert_eq!(copied(&app), [format!("{PAGE}1")]);
     let video = format!("video-{}", clip.0);
@@ -141,6 +148,7 @@ fn a_clip_has_one_link_and_the_place_holds_its_files() {
     assert_eq!(app.entries([clip]), ["Share link", "Stop sharing"], "it is another video now");
     app.answer_http(200, made(2));
     app.answer_http(204, "");
+    has_room(&mut app);
     app.pick_entry("Original quality", [clip]);
     let ended = "DELETE shares/0197f0aa-0000-7000-8000-000000000001".to_owned();
     assert!(asked(&app).contains(&ended), "{:?}", asked(&app));

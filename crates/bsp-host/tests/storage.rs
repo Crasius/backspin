@@ -2,6 +2,8 @@
 //! listener on loopback, the secrets lie in memory. Nothing here meets the user's places, keys or
 //! accounts.
 
+#![expect(clippy::unwrap_used, clippy::panic, reason = "a test fails by panicking")]
+
 mod support;
 
 use std::collections::VecDeque;
@@ -110,7 +112,7 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     assert_eq!(to, nas.display().to_string());
     app.send(ToHost::Answer { ask, result: Err(Default::default()) });
     // The next window asks nothing: the user said no.
-    let states = |app: &App| app.state("network-share", |own| own.is_on);
+    let states = |app: &App| app.state("network-share", |own| own.storage.is_some());
     states(&place.app(Who::App));
     assert_eq!(videos_in(&nas), Vec::<PathBuf>::new());
 
@@ -119,7 +121,7 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     app.switch("network-share", true);
     let ask = asked(&app).0;
     app.answer(ask, encode(&true));
-    app.state("network-share", |own| own.is_on);
+    app.state("network-share", |own| own.storage.is_some());
     moves_clip(&pipe).unwrap();
     assert_eq!(fs::read(&videos_in(&nas)[0]).unwrap(), vec![7; 5000]);
     drop(first);
@@ -130,7 +132,7 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     let (seams, pipe) = storages("again", KeyStore::in_memory());
     let _host = place.host(Limits::default(), seams);
     let app = place.app(Who::App);
-    app.state("network-share", |own| own.is_on);
+    app.state("network-share", |own| own.storage.is_some());
     assert!(moves_clip(&pipe).is_ok());
 }
 

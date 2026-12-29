@@ -100,10 +100,6 @@ fn net_a_clip_goes_to_the_address_the_add_on_signs_and_comes_back() {
     assert_eq!((copy.addon.as_str(), copy.target.as_str()), ("backspin-cloud", "ada"));
     assert_eq!(service.held(copy.detail["object"].as_str().unwrap()), Some(rig.bytes.clone()));
 
-    fs::remove_file(&rig.video).unwrap();
-    rig.app_does(BRING_BACK).unwrap();
-    assert_eq!(fs::read(&rig.video).unwrap(), rig.bytes);
-
     // A new PC has none of the clips: the user has them brought back, and they lie there.
     let folder = rig.video.parent().unwrap();
     fs::remove_dir_all(folder).unwrap();

@@ -520,7 +520,9 @@ impl Default for CloudPlayback {
 }
 
 impl CloudPlayback {
-    fn normalized(self) -> Self {
+    /// Within what a cache can hold.
+    #[must_use]
+    pub fn normalized(self) -> Self {
         Self {
             cache_budget: self.cache_budget.clamp(ByteSize::from_mib(512), ByteSize::from_gib(512)),
         }

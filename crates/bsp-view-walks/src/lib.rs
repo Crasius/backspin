@@ -66,6 +66,9 @@ macro_rules! walks {
             what_cannot_be_used_hears_no_hand
             a_tip_comes_when_the_pointer_rests_and_goes_with_it
             a_switch_shows_what_the_user_made_of_it_before_the_add_on_answers
+            a_drag_says_what_it_ends_on
+            a_chart_brings_the_number_under_the_hand_and_the_one_the_arrows_went_to
+            the_names_of_the_columns_stand_above_the_rows_and_nothing_is_asked_for_twice
         );
     };
     ($screen:ty: $($walk:ident)*) => {

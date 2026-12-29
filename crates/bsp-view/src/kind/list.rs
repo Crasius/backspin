@@ -142,7 +142,11 @@ impl List<'_> {
             });
         }
         let made = node.children.len().saturating_sub(usize::from(self.has_head));
-        let have = self.first..self.first.saturating_add(u32::try_from(made).unwrap_or(u32::MAX));
+        let end = self.first.saturating_add(u32::try_from(made).unwrap_or(u32::MAX));
+        // The head is here as well; where it stands right above, there is nothing to ask for.
+        let above = self.first.checked_sub(1).filter(|_| self.has_head);
+        let is_right_above = above.is_some() && self.head_before(self.first) == above;
+        let have = self.first - u32::from(is_right_above)..end;
         ask(view, on, (node, id), wanted(&have, &seen, self.count));
     }
 

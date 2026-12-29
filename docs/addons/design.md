@@ -85,6 +85,7 @@ Colours have names, not numbers: `Tone::Good`, `Color::Surface`, `Color::Tone(To
 
 - Join them with `&`, `|` and `!`: `.when(Hover & !Selected, ..)`.
 - `within("match", Hover)` asks the nearest view around it with `.group("match")`. That is how a button appears while the pointer is anywhere on its card.
+- `anywhere("Tide", Hover)` asks all that say `.group("Tide")`, wherever they stand: the line of a team in a chart lights up while the pointer is on its name below it, and the other way round.
 - A look under the pointer changes paint only. `.when(Hover, |own| own.width(..))` does not compile, because a card that grows would push its neighbour under the pointer.
 - `narrow` and `wide` ask for the room this view has, not for the window. The same card is right on a page and in the panel beside the player.
 
@@ -110,9 +111,10 @@ fn pulse(&self) -> View {
 | Side by side, below each other | `row`, `column`, `wrap`; `.gap(..)`, `.pad(..)`, `.align(..)`, `.spread(..)` |
 | As many columns as fit | `grid(1, ..).cells_from(280.0)`; one that takes two: `.span(2)` |
 | Rows whose parts line up | `table(..)`, or `.columns([Column::Points(40.0), Column::Share(1.0), Column::Fit])` |
-| Over each other | `stack(..)`, each at its place: `.at(1.0, 0.0)` is the top right |
+| Over each other | `stack(..)`, each at its place: `.at(1.0, 0.0)` is the top right. `.by(0.5, 0.0)` says which point of it stands there, its middle for a sign over a place on a map |
 | How large | `.width(240.0)`, `.width(share(0.5))`, `.grow()`, `.min_width(..)`, `.max_width(..)`, `.ratio(16.0 / 9.0)` |
-| Longer than the room | `scroll(..)`, `list(..)`; a head that stays: `.sticks()` |
+| Longer than the room | `scroll(..)`, across with `.scrolls(Scrolls::across())`; a head that stays: `.sticks()` |
+| Thousands of rows | `list(count, 32.0, \|at\| ..)` makes those in view; `.head(..)` for the names of its columns |
 
 A page that is two columns where there is room and one where there is not:
 
@@ -160,10 +162,10 @@ One of these lines answers, never two: a click with Ctrl runs `add` alone. A dra
 | `Hold` | `Hold.ms(900)` |
 | `Drag` | `Drag.with_path()` for a pen |
 | `Wheel` | What is around it does not scroll then |
-| `PointerOver` | For what you want to know, not for a look |
+| `PointerOver` | The handler gets a `bool`: it comes or it goes. For what you want to know, not for a look |
 | `Key::DELETE`, `Key::S.ctrl()` | While the view has the keyboard |
 
-The handler gets a `HandAt` when it wants one: the place in points and in shares, where it began, how far it went, the keys.
+The handler gets a `HandAt` when it wants one: the place in points and in shares, where it began, how far it went, the keys, and in `.over` the key of the area it is on: the port a cable is let go over.
 
 ```rust
 fn strip(&self) -> View {
@@ -250,11 +252,12 @@ fn more(&self) -> View {
 |---|---|
 | `flag("more")` | On or off: `.flip()`, `.on()`, `.off()` go into `.on_click(..)`, `.is_on()` and `.is_off()` into `.when(..)` |
 | `value("gain", 40.0, 0.0..=100.0)` | A number that a `range` turns and other parts follow |
-| `clock("time", secs(2))` | Runs from 0 to 1; `.repeats()`, `.on_end(..)` |
-| `pointer("chart")` | Where the pointer is over the view with that `.group(..)`; `.steps(7)` lets it stop at seven places, also by the arrow keys |
+| `place("spot", [0.5, 0.5], [0.0..=1.0, 0.0..=1.0])` | Two of them: a place that a `point` moves; `.x()` and `.y()` |
+| `clock("time", secs(2))` | Runs from 0 to 1; `.repeats()`, `.on_end(..)`. A `range` over it winds it while it runs |
+| `pointer("chart")` | Where the pointer is over the view with that `.group(..)`; `.steps(7)` lets it stop at seven places, also by the arrow keys, and `.on(Click, over.picks(Self::round))` brings the number of the one it is at |
 | `local("count", 0)` | A value of your add-on that belongs to this view and goes with it |
 
-A look follows a value: `.turn(at.over(-135.0, 135.0))`, `.opacity(beat.along([..]))`. Words do too: `text(gain.says("{} %"))`.
+A look follows a value: `.turn(at.over(-135.0, 135.0))`, `.opacity(beat.along([..]))`. Words do too, `text(gain.says("{} %"))`, and colours: `.fill(gain.colors([(50.0, Tone::Good), (90.0, Tone::Bad)]))`.
 
 To keep one for tomorrow, tie it to a `State` or a `Saved`: `flag("filter").of(&self.is_open)`.
 
@@ -330,7 +333,7 @@ fn map(&self) -> View {
 }
 ```
 
-Its form is a `.rect(..)`, `.circle(..)`, `.ring(..)`, `.polygon(..)` or a `.path(path([0.0, 40.0]).line([20.0, 10.0]))`. `.trim(0.0, 0.72)` draws a part of its line, as a progress does.
+Its form is a `.rect(..)`, `.circle(..)`, `.ring(..)`, `.polygon(..)` or a `.path(path([0.0, 40.0]).line([20.0, 10.0]))`. `.trim(0.0, 0.72)` draws a part of its line, as a progress does. What an area is shifted by counts in the units of the drawing.
 
 A line that follows the pointer over a chart, and the day it is on:
 
@@ -395,3 +398,13 @@ fn play_appears_under_the_pointer() {
     page.by_hand("Ahri", Click.ctrl());
 }
 ```
+
+| You write | The user |
+|---|---|
+| `.click("Save")`, `.by_hand("Ahri", Click.ctrl())` | does it to what is called so, by its words, its `.named(..)` or its key |
+| `.hovers("Ahri")`, `.hovers_at("Gold", [0.8, 0.5])` | rests on it, or on a place of it |
+| `.drag("Ahri", Spot::Before, "Jinx")` | carries one to the other and lets go |
+| `.drags_over("Ahri", Spot::On, "Sunday")` | still holds it there: for a picture of what is in the hand |
+| `.turns("Gain", 40.0)`, `.points("Colour", [0.2, 0.9])` | moves a `range` or a `point` |
+| `.types_in("Search", "ahri")` | types into the field of that name |
+| `.passes(secs(2))`, `.less_motion()`, `.sized(380.0, 700.0)` | waits, asked Windows for less motion, has so much room |

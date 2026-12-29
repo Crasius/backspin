@@ -240,6 +240,9 @@ impl Matches {
             stack((text("under"), text("over").at(1.0, 0.0))).width(240.0).ratio(16.0 / 9.0),
             text("half").width(share(0.5)).min_width(20.0).max_width(200.0),
             scroll((text("a head").sticks(), text("more"))).height(80.0),
+            scroll((text("a lane"), text("more"))).scrolls(Scrolls::across()),
+            stack(text("a sign").at(0.4, 0.2).by(0.5, 0.0)),
+            list(2000, 32.0, |at| text(at)).head(text("Round")).height(80.0),
         ));
         column((looks, states, layout, self.hands(), self.values(), self.controls()))
     }
@@ -270,16 +273,28 @@ impl Matches {
         let gain = value("words gain", 40.0, 0.0..=100.0);
         let time = clock("words time", secs(2)).repeats();
         let over = pointer("words chart").steps(7);
+        let spot = place("words spot", [0.5, 0.5], [0.0..=1.0, 0.0..=1.0]);
         let count = local("words count", 0);
-        column((
+        let flags = row((
             button("Flip").on_click(more.flip()),
             button("On").on_click(more.on()),
             button("Off").on_click(more.off()),
             text("shown").when(more.is_off(), Roomed::gone),
             text("hidden").when(more.is_on(), Roomed::gone),
+        ));
+        column((
+            flags,
             text(gain.says("{} %")).turn(gain.over(-135.0, 135.0)),
             text("beat").opacity(time.along([(0.0, 0.2), (1.0, 1.0)])),
-            text("where").group("words chart").opacity(over.x().over(0.0, 1.0)),
+            text("where")
+                .group("words chart")
+                .opacity(over.x().over(0.0, 1.0))
+                .on(Click, over.picks(Self::pick)),
+            text("lit").when(anywhere("words chart", Hover), Painted::shown),
+            text("hot").fill(gain.colors([(50.0, Tone::Good), (90.0, Tone::Bad)])),
+            point("Spot", &spot, [0.0..=1.0, 0.0..=1.0])
+                .face(|x, _| text("a spot").opacity(x.over(0.2, 1.0))),
+            range("Time", &time, 0.0..=1.0).face(|_| text("wound")),
             text(count.get().to_string()),
         ))
     }
@@ -352,6 +367,13 @@ fn play_appears_under_the_pointer() {
     assert!(page.sees("Play"));
     page.sized(380.0, 700.0).shot("narrow");
     page.by_hand("Ahri", Click.ctrl());
+}
+
+#[test]
+fn every_word_of_a_test_does_something() {
+    let mut app = backspin::test::TestApp::<Matches>::new();
+    app.page("words").hovers_at("Kills a day", [0.8, 0.5]).points("Colour", [0.2, 0.9]);
+    app.page("words").turns("Gain", 40.0).less_motion().passes(secs(2));
 }
 
 #[test]

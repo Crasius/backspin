@@ -10,11 +10,11 @@
 
 use backspin_contract::packed::Packed;
 use backspin_contract::view::{
-    Behaviour, Button, Effect, Gesture, HandAt, Heard as Told, Keys, On, Phase, Place as At, Value,
-    answering,
+    Behaviour, Button, Effect, Gesture, HandAt, Heard as Told, Keys, Look, On, Phase, Place as At,
+    Value, answering,
 };
 
-use super::under::{Place, Under};
+use super::under::Under;
 use super::{Act, Did, Done, Hands, Heard, Taker, Whom};
 use crate::alive::{Entry, What};
 use crate::geometry::Pos;
@@ -167,7 +167,23 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         };
         let ((at, part), (from, _)) = (place.of(act.at), place.of(act.from));
         let Act { button, keys, .. } = *act;
-        HandAt { at, part, from, phase, button, keys, grip, ..HandAt::default() }
+        let over = self.key_over(act.who).to_owned();
+        HandAt { at, part, over, from, phase, button, keys, grip, ..HandAt::default() }
+    }
+
+    /// The key of the topmost the pointer is on that has one, besides `who` and what is in it.
+    fn key_over(&self, who: Id) -> &'d str {
+        let all = self.under.over.iter().rev();
+        let mut others = all.filter(|at| self.alive.chain(Some(**at)).all(|own| own.1.id != who));
+        others.find_map(|at| self.alive.entry(*at)?.what.key()).unwrap_or_default()
+    }
+
+    /// Where a key clicks: the stop the arrows went to, and the middle of what has none.
+    fn clicked_at(&self, at: usize, look: &Look) -> Pos {
+        let Some(place) = self.under.places.get(&at) else { return Pos::default() };
+        let kept = self.alive.kept();
+        let stop = kept.lives.stop(&look.group, self.alive.world.now);
+        stop.map_or_else(|| place.middle(), |stop| place.at(stop))
     }
 
     fn done(&mut self, on: &S::Floor, act: &Act) {
@@ -280,7 +296,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         if let Some(hand) = hand.and_then(|at| look.hands.get(at)) {
             self.does(&hand.does);
             let Some(action) = hand.action else { return false };
-            let middle = self.under.places.get(&at).map(Place::middle).unwrap_or_default();
+            let middle = self.clicked_at(at, look);
             let did = Did::Click;
             let act = Act { who: id, did, at: middle, from: middle, button: Button::Left, keys };
             let hand = self.hand_at(&act, Phase::Whole, 0);
@@ -316,7 +332,12 @@ impl<'d, S: Stage<'d>> View<'d, S> {
 
     /// Values that follow the pointer over what is called so.
     fn point(&mut self, over: &[Taker<'d>], pointer: Option<Pos>) {
+        let left_at = self.alive.kept().left_at.take();
         let Some(pointer) = pointer else { return };
+        if left_at == Some(pointer) {
+            self.alive.kept().left_at = left_at;
+            return;
+        }
         let mut is_new = false;
         for own in over {
             let group = &own.what.look().group;

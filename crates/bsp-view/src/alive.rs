@@ -24,7 +24,7 @@ use backspin_contract::view::{
     State, eased,
 };
 
-use crate::geometry::Size;
+use crate::geometry::{Pos, Size};
 use crate::hands::Hands;
 use crate::hands::acts::Flow;
 use crate::id::Id;
@@ -82,6 +82,15 @@ impl<'d> What<'d> {
             Self::Node(own) => own.is_by_itself(state),
             Self::Part(own) => own.is_by_itself(state),
         }
+    }
+
+    /// What its author calls it, where it has a name among others.
+    pub fn key(self) -> Option<&'d str> {
+        let own = match self {
+            Self::Node(own) => &own.key,
+            Self::Part(own) => &own.key,
+        };
+        Some(own.as_str()).filter(|own| !own.is_empty())
     }
 
     /// Whether the app draws it and does what the hand does to it.
@@ -172,6 +181,9 @@ pub(crate) struct Kept {
     pub flow: Option<Flow>,
     /// Who takes the wheel where the pointer is.
     pub wheel: Option<Id>,
+    /// Where the pointer rested when the arrows moved a value that follows it: the value is the
+    /// keyboard's until the pointer moves.
+    pub left_at: Option<Pos>,
 }
 
 /// One frame of a view (module doc).
@@ -179,6 +191,8 @@ pub(crate) struct Kept {
 pub(crate) struct Alive<'d> {
     entries: Vec<Entry<'d>>,
     by_node: ByNode<usize, usize>,
+    /// All with one name ([`Look::group`]).
+    groups: HashMap<&'d str, Vec<usize>>,
     kept: Arc<Mutex<Kept>>,
     pub world: World,
     /// Whether any node has more than what every view has always had. Without it nothing here is
@@ -240,6 +254,7 @@ impl<'d> Alive<'d> {
             }
         } else {
             own.entries.clear();
+            own.groups.clear();
             own.by_node.clear();
         }
         own
@@ -295,6 +310,10 @@ impl<'d> Alive<'d> {
 
     fn put(&mut self, entry: Entry<'d>, address: usize) -> usize {
         let at = self.entries.len();
+        let look: &'d Look = entry.what.look();
+        if !look.group.is_empty() {
+            self.groups.entry(&look.group).or_default().push(at);
+        }
         self.entries.push(entry);
         self.by_node.insert(address, at);
         at
@@ -568,6 +587,12 @@ impl Around for Eyes<'_, '_> {
         let mut chain = self.alive.chain(around);
         let (at, _) = chain.find(|(_, own)| own.what.look().group == name)?;
         cond.holds(&Self { at, ..*self })
+    }
+
+    fn anywhere(&self, name: &str, cond: &Cond) -> Option<bool> {
+        let all = self.alive.groups.get(name)?;
+        let mut answers = all.iter().filter_map(|at| cond.holds(&Self { at: *at, ..*self }));
+        Some(answers.any(|own| own))
     }
 }
 

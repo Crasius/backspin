@@ -202,8 +202,8 @@ pub mod prelude {
         Align, BoardPart, Choice, Icon, Phrase, PickRow, Picture, Shows, Sizing, Space, Spot, Tone,
     };
     pub use crate::contract::view::{
-        Amount, Column, Corners, Cursor, Curve, Ease, Fill, HandAt, Letters, Pads, Phase, Scrolls,
-        Side, Sides, Spread, TextStyle, Turn, Walk,
+        Amount, Axis, Column, Corners, Cursor, Curve, Dist, Ease, Fill, HandAt, Letters, Pads,
+        Phase, Scrolls, Side, Sides, Spread, TextStyle, Turn, Walk,
     };
     pub use crate::event::{
         ClipSaved, Event, GameEnded, GameStarted, MenuAsked, SettingsChanged, Started, event,
@@ -219,10 +219,11 @@ pub mod prelude {
         Alive, Area, Busy, CanDrop, Checked, Click, Clock, Condition, Dark, Disabled, DoubleClick,
         Drag, Dragged, DropOver, DropRefused, Empty, Flag, Focus, FocusSeen, FocusWithin, GameRuns,
         Hold, HostGone, Hover, Invalid, Key, LessMotion, Light, Mixed, Number, Open, Painted,
-        Paints, Piece, Pointer, PointerOver, Press, Pressed, Read, ReadOnly, Reading, Release,
-        Renaming, Roomed, Selected, SingleClick, Style, Unsent, Wheel, WindowBehind, Words, clock,
-        each, flag, high, kit, local, low, narrow, path, pickable, piece, point, pointer,
-        pressable, range, scope, share, toggleable, value, walk, wide, within,
+        Paints, Piece, Pointer, PointerOver, Position, Press, Pressed, Read, ReadOnly, Reading,
+        Release, Renaming, Roomed, Selected, SingleClick, Style, Unsent, Wheel, WindowBehind,
+        Words, anywhere, clock, each, flag, high, kit, local, low, narrow, path, pickable, piece,
+        place, point, pointer, pressable, range, scope, share, toggleable, value, walk, wide,
+        within,
     };
     pub use crate::view::{
         Children, Entry, IntoView, Picked, Placed, Set, Shelf, View, asset, board, board_part,

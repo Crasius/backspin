@@ -55,6 +55,7 @@ pub mod way {
     pub struct Bare;
     pub struct InTheApp;
     pub struct Both<M>(std::marker::PhantomData<M>);
+    pub struct Picks<M>(std::marker::PhantomData<M>);
 }
 
 /// Something that can handle an `A` for an add-on `T`. Written for you: see the module.

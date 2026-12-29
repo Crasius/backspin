@@ -23,7 +23,8 @@ pub struct Live {
     /// It runs to a new value instead of jumping there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ease: Option<Ease>,
-    /// Hears when the user changed it: [`super::Value::Bool`] or [`super::Value::Number`].
+    /// Hears when the user changed it: [`super::Value::Bool`], [`super::Value::Number`] or
+    /// [`super::Value::Point`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<u32>,
 }
@@ -34,6 +35,8 @@ pub enum LiveValue {
     /// Off is 0, on is 1.
     Flag(bool),
     Number(f64),
+    /// Two numbers, across and down: what a [`super::Behaviour::Point`] moves.
+    Place([f64; 2]),
     /// From 0 to 1 in `ms` milliseconds, for as long as it runs.
     Clock {
         ms: u32,

@@ -36,6 +36,12 @@ impl Place {
         (own, part)
     }
 
+    /// This far across it, in shares, in the middle of its height, where it is seen.
+    pub(super) fn at(&self, across: f32) -> Pos {
+        let at = Pos::new(self.rect.width().mul_add(across, self.rect.min.x), self.rect.center().y);
+        self.groups.iter().rev().fold(at, |at, own| own.at(at))
+    }
+
     /// The middle of it, where it is seen.
     pub(super) fn middle(&self) -> Pos {
         self.groups.iter().rev().fold(self.rect.center(), |at, own| own.at(at))
@@ -51,6 +57,8 @@ pub(crate) struct Under {
     /// there is a link's in its words.
     pub(super) tops: Vec<(Option<usize>, bool)>,
     pub places: ByNode<usize, Place>,
+    /// All the pointer is on, from the bottom up.
+    pub(super) over: Vec<usize>,
     /// Those the keyboard reaches, in the order they are drawn, with the id the painter knows them
     /// by.
     pub(super) stops: Vec<(usize, Id)>,
@@ -100,7 +108,11 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         }
         let groups = self.groups.clone();
         self.under.places.insert(at, Place { rect, frame, groups });
-        is_on.last().copied().unwrap_or_default()
+        let is_over = is_on.last().copied().unwrap_or_default();
+        if is_over {
+            self.under.over.push(at);
+        }
+        is_over
     }
 
     /// Whether the place of each event lies in `rect`, and at last the pointer.

@@ -90,6 +90,11 @@ impl<'a, S: Screen> Walk<'a, S> {
         self.screen.find(words).is_some()
     }
 
+    /// How often the add-on has shown something new.
+    pub fn answered(&self) -> u64 {
+        self.page.revision()
+    }
+
     pub fn is_moving(&self) -> bool {
         self.screen.is_moving()
     }

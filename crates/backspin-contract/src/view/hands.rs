@@ -186,6 +186,10 @@ pub struct HandAt {
     pub at: [f32; 2],
     /// The same in shares of the node: 1 is its right, and its foot.
     pub part: [f32; 2],
+    /// The key of what lies under the hand besides what it drags, the topmost one that has a key:
+    /// the port a cable ends on. An area has the one of `.area(key, ..)`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub over: String,
     /// Where it began.
     #[serde(skip_serializing_if = "is_default")]
     pub from: [f32; 2],

@@ -6,17 +6,17 @@
 //!
 //! [`Look::now`]: backspin_contract::view::Look::now
 
-use std::time::Duration;
-
+use backspin_contract::clip::Span;
 use backspin_contract::drawing::{Part, Shape};
 use backspin_contract::place::{Content, Place};
 use backspin_contract::view::{
     Around, Behaviour, Button, Cond, Effect, Gesture, Hand, HandAt, Heard, Keys, Kind, Live,
-    LiveValue, Lives, Look, MenuEntry, Need, Node, On, Point, Range, Reaction, State, Value,
-    answering,
+    LiveValue, Lives, Look, MenuEntry, Need, Node, On, Point, Range, Reaction, Spot, State, Takes,
+    Value, answering,
 };
 
-use super::{Shot, Shown};
+use super::shown::{carries, takes_there};
+use super::{InHand, OnIt, Shot, Shown};
 use crate::Addon;
 use crate::view::Trigger;
 
@@ -27,10 +27,13 @@ pub(super) struct Eyes {
     /// In seconds since the test began.
     now: f64,
     /// The name of what the pointer is over, and of what has the keyboard.
-    hovered: Option<String>,
+    pub(super) hovered: Option<OnIt>,
     focused: Option<String>,
     /// Where the test says so; [`SIZE`] otherwise.
     size: Option<[f32; 2]>,
+    /// What the hand holds and has not let go, and the keys of all that goes with it.
+    pub held: Option<(InHand, Vec<String>)>,
+    is_still: bool,
 }
 
 /// A page of the window the app opens with.
@@ -45,8 +48,17 @@ impl Eyes {
         self.lives.follow(lives, self.now);
     }
 
-    fn does(&mut self, effects: &[Effect]) -> Vec<Heard> {
+    pub(super) fn does(&mut self, effects: &[Effect]) -> Vec<Heard> {
         effects.iter().filter_map(|own| self.lives.does(own, self.now)).collect()
+    }
+
+    fn turned(&mut self, key: &str, to: [f64; 2]) -> Option<Heard> {
+        self.lives.turned(key, to, self.now)
+    }
+
+    /// The pointer is on the view or the area that says `.group(name)`, at these shares of it.
+    pub(super) fn points(&mut self, group: &str, at: [f32; 2]) {
+        self.lives.point(group, at);
     }
 
     fn size(&self) -> [f32; 2] {
@@ -59,15 +71,18 @@ impl Eyes {
             self.begins_here(own);
         }
         let (hovered, focused) = (self.hovered.clone(), self.focused.clone());
-        Shot { place, content: Content::View(tree), size: self.size, hovered, focused }
+        let held = self.held.as_ref().map(|own| own.0.clone());
+        let (content, size, is_still) = (Content::View(tree), self.size, self.is_still);
+        Shot { place, content, size, hovered, focused, held, is_still }
     }
 
     #[expect(clippy::cast_possible_truncation, reason = "a clock's share is drawn with it")]
     fn begins_here(&self, live: &mut Live) {
-        let Some([now, _]) = self.lives.place(&live.key, self.now) else { return };
+        let Some([now, down]) = self.lives.place(&live.key, self.now) else { return };
         match &mut live.value {
             LiveValue::Flag(is_on) => *is_on = now != 0.0,
             LiveValue::Number(at) => *at = now,
+            LiveValue::Place(at) => *at = [now, down],
             LiveValue::Clock { is_running, at, .. } => {
                 // The user may have stopped it, or it is over: then it is there a moment later too.
                 let later = self.lives.place(&live.key, self.now + MOMENT);
@@ -79,9 +94,66 @@ impl Eyes {
     }
 }
 
-/// A node where it stands.
+/// What a look belongs to.
+#[derive(Clone, Copy)]
+pub(super) enum What<'a> {
+    Node(&'a Node),
+    /// An area of a drawing.
+    Part(&'a Part),
+}
+
+impl<'a> What<'a> {
+    pub fn look(self) -> &'a Look {
+        match self {
+            Self::Node(own) => &own.look,
+            Self::Part(own) => &own.look,
+        }
+    }
+
+    fn is_by_itself(self, state: State) -> Option<bool> {
+        match self {
+            Self::Node(own) => own.is_by_itself(state),
+            Self::Part(own) => own.is_by_itself(state),
+        }
+    }
+
+    pub fn is_called(self, name: &str) -> bool {
+        match self {
+            Self::Node(own) => is_called(own, name),
+            Self::Part(own) => own.key == name || own.look.said() == name,
+        }
+    }
+
+    /// Hands all that lies in it to `look`, down to where that is `true`; returns whether it was.
+    pub fn any(self, look: &mut impl FnMut(Self) -> bool) -> bool {
+        match self {
+            Self::Node(own) => {
+                let above = own.look.above.as_deref().map(|own| &own.node);
+                let mut nodes = own.children.iter().chain(&own.tools).chain(above);
+                let shapes = if let Kind::Drawing(own) = &own.kind { &own.shapes[..] } else { &[] };
+                any_part(shapes, look) || nodes.any(|own| look(Self::Node(own)))
+            }
+            Self::Part(own) => any_part(&own.shapes, look),
+        }
+    }
+
+    /// Whether it is called so, or something in it.
+    fn holds(self, name: &str) -> bool {
+        self.is_called(name) || self.any(&mut |own| own.holds(name))
+    }
+}
+
+fn any_part<'a>(all: &'a [Shape], look: &mut impl FnMut(What<'a>) -> bool) -> bool {
+    all.iter().any(|own| match own {
+        Shape::Cut { shapes, .. } => any_part(shapes, look),
+        Shape::Part(own) => look(What::Part(own)),
+        _ => false,
+    })
+}
+
+/// Something that has a look, where it stands.
 struct Stand<'a> {
-    node: &'a Node,
+    what: What<'a>,
     around: Option<&'a Self>,
     eyes: &'a Eyes,
     width: f32,
@@ -93,30 +165,63 @@ pub fn is_called(node: &Node, name: &str) -> bool {
     super::shown::own_name(node) == name || node.look.hint == name || node.look.name == name
 }
 
-fn holds(node: &Node, name: Option<&String>) -> bool {
-    let Some(name) = name else { return false };
-    let mut is_in = false;
-    node.each(&mut |own| is_in |= is_called(own, name));
-    is_in
+impl Stand<'_> {
+    /// What it is for what the hand holds.
+    fn is_for_the_hand(&self, state: State) -> bool {
+        let Some((InHand { spot, over, .. }, keys)) = &self.eyes.held else { return false };
+        let What::Node(node) = self.what else { return false };
+        let look = &node.look;
+        let refuses = |spot: Spot| {
+            let takes = look.takes.as_ref();
+            keys.iter().any(|own| takes.is_some_and(|takes| takes.refusal(own, spot).is_some()))
+        };
+        let is_over = || {
+            let target = takes_there(node, over, *spot);
+            target.is_some_and(|own| std::ptr::eq(own, node))
+        };
+        match state {
+            State::Dragged => look.drags.as_ref().is_some_and(|own| keys.contains(own)),
+            State::CanDrop => {
+                let takes = |own: &&Takes| !own.items.is_empty() || !own.beside.is_empty();
+                look.takes.as_ref().is_some_and(|own| takes(&own)) && !refuses(Spot::On)
+            }
+            State::DropOver => is_over() && !refuses(*spot),
+            State::DropRefused => is_over() && refuses(*spot),
+            _ => false,
+        }
+    }
+
+    /// Whether `cond` holds for one that says `.group(name)`, of this one and all in it; `None`
+    /// when none does.
+    fn any_of(&self, name: &str, cond: &Cond) -> Option<bool> {
+        let mut found = (self.what.look().group == name).then(|| cond.holds(self) == Some(true));
+        self.what.any(&mut |what| {
+            let own = Stand { what, around: Some(self), eyes: self.eyes, width: self.width };
+            found = own.any_of(name, cond).map_or(found, |own| Some(own || found == Some(true)));
+            false
+        });
+        found
+    }
 }
 
 impl Around for Stand<'_> {
     fn is(&self, state: State) -> bool {
-        if let Some(is_so) = self.node.is_by_itself(state) {
+        if let Some(is_so) = self.what.is_by_itself(state) {
             return is_so;
         }
-        let focused = self.eyes.focused.as_ref();
+        let (hovered, focused) = (self.eyes.hovered.as_ref(), self.eyes.focused.as_ref());
         match state {
             State::Hover => {
-                self.node.look.disabled_because.is_none()
-                    && holds(self.node, self.eyes.hovered.as_ref())
+                self.what.look().disabled_because.is_none()
+                    && hovered.is_some_and(|own| self.what.holds(&own.name))
             }
             State::Focus | State::FocusSeen => {
-                focused.is_some_and(|name| is_called(self.node, name))
+                focused.is_some_and(|name| self.what.is_called(name))
             }
-            State::FocusWithin => holds(self.node, focused),
+            State::FocusWithin => focused.is_some_and(|name| self.what.holds(name)),
             State::Dark => true,
-            _ => false,
+            State::LessMotion => self.eyes.is_still,
+            _ => self.is_for_the_hand(state),
         }
     }
 
@@ -125,7 +230,7 @@ impl Around for Stand<'_> {
         if !key.is_empty() {
             return self.eyes.lives.get(key, self.eyes.now);
         }
-        match self.node.look.does.as_deref() {
+        match self.what.look().does.as_deref() {
             Some(Behaviour::Range(own)) if own.live.is_empty() => Some([own.at as f32, 0.0]),
             Some(Behaviour::Point(own)) if own.live.is_empty() => {
                 Some(own.at.map(|own| own as f32))
@@ -143,13 +248,22 @@ impl Around for Stand<'_> {
 
     fn within(&self, name: &str, cond: &Cond) -> Option<bool> {
         let around = self.around?;
-        if around.node.look.group == name { cond.holds(around) } else { around.within(name, cond) }
+        let is_it = around.what.look().group == name;
+        if is_it { cond.holds(around) } else { around.within(name, cond) }
+    }
+
+    fn anywhere(&self, name: &str, cond: &Cond) -> Option<bool> {
+        let mut root = self;
+        while let Some(around) = root.around {
+            root = around;
+        }
+        root.any_of(name, cond)
     }
 }
 
 /// Hands every node that is seen to `look`, from the top.
 fn walk<'a>(own: &Stand<'_>, node: &'a Node, look: &mut impl FnMut(&'a Node)) {
-    let (paint, room) = own.node.look.now(own, true);
+    let (paint, room) = node.look.now(own, true);
     let is_hidden = paint.is_hidden == Some(true)
         && !(node.look.can_be_revealed() && own.is(State::FocusWithin));
     if room.is_gone == Some(true) || is_hidden {
@@ -166,13 +280,14 @@ fn walk<'a>(own: &Stand<'_>, node: &'a Node, look: &mut impl FnMut(&'a Node)) {
     let tools = if own.is(State::Hover) { node.tools.as_slice() } else { &[] };
     let inside = node.children.iter().chain(tools).chain(above.map(|own| &own.node));
     for child in inside {
-        walk(&Stand { node: child, around: Some(own), eyes: own.eyes, width }, child, look);
+        let what = What::Node(child);
+        walk(&Stand { what, around: Some(own), eyes: own.eyes, width }, child, look);
     }
 }
 
 pub(super) fn words<'a>(tree: &'a Node, eyes: &Eyes) -> Vec<&'a str> {
     let mut words = Vec::new();
-    let root = Stand { node: tree, around: None, eyes, width: eyes.size()[0] };
+    let root = Stand { what: What::Node(tree), around: None, eyes, width: eyes.size()[0] };
     walk(&root, tree, &mut |node| node.own_words(&mut words));
     words
 }
@@ -183,53 +298,87 @@ struct Met<'a> {
     on: &'a [Reaction],
 }
 
-/// What is called so and answers this hand, from the top; what happens then.
-fn meets(node: &Node, name: &str, hand: (&Gesture, Keys)) -> Option<(Option<u32>, Vec<Effect>)> {
+/// What happens then: the number of the action, and what it does in the app.
+type Answer = (Option<u32>, Vec<Effect>);
+
+/// What came of a hand on something that is called by a name.
+enum Found {
+    Nothing,
+    /// It is there, and neither it nor what it lies in answers so far.
+    Silent,
+    Answers(Answer),
+}
+
+impl Found {
+    /// What does not answer goes on to what it lies in, whose answer is `own`.
+    fn or_around(self, own: impl FnOnce() -> Option<Answer>) -> Self {
+        if let Self::Silent = self { own().map_or(Self::Silent, Self::Answers) } else { self }
+    }
+
+    /// The first of `all` that answers.
+    fn first(all: impl Iterator<Item = Self>) -> Self {
+        let mut found = Self::Nothing;
+        for own in all {
+            match own {
+                Self::Answers(_) => return own,
+                Self::Silent => found = own,
+                Self::Nothing => {}
+            }
+        }
+        found
+    }
+}
+
+/// What is called so and answers this hand, from the top; as in the app what it does not answer goes
+/// to what it lies in.
+fn meets(node: &Node, name: &str, hand: (&Gesture, Keys)) -> Found {
+    let own = || answer(&Met { look: &node.look, on: &node.on }, hand);
     let is_it = is_called(node, name) || node.words().first() == Some(&name);
-    let own = is_it.then(|| answer(&Met { look: &node.look, on: &node.on }, hand)).flatten();
-    let own = own.or_else(|| match &node.kind {
+    if is_it && let Some(own) = own() {
+        return Found::Answers(own);
+    }
+    let of_kind =
+        if let Kind::Menu { entries, .. } = &node.kind { entries.as_slice() } else { &[] };
+    let drawn = match &node.kind {
         Kind::Drawing(drawn) => part(&drawn.shapes, name, hand),
         Kind::Text { runs, .. } => {
             let link = runs.iter().find(|own| own.text == name && own.action.is_some());
-            link.map(|own| (own.action, Vec::new()))
+            link.map_or(Found::Nothing, |own| Found::Answers((own.action, Vec::new())))
         }
-        _ => None,
-    });
-    let own = own.or_else(|| {
-        let of_kind =
-            if let Kind::Menu { entries, .. } = &node.kind { entries.as_slice() } else { &[] };
-        entry(node.look.menu.iter().chain(of_kind), name)
-    });
+        _ => Found::Nothing,
+    };
+    let in_menu = entry(node.look.menu.iter().chain(of_kind), name);
+    let in_menu = in_menu.map_or(Found::Nothing, Found::Answers);
     let above = node.look.above.as_deref().map(|own| &own.node);
-    let mut inside = node.children.iter().chain(&node.tools).chain(above);
-    own.or_else(|| inside.find_map(|child| meets(child, name, hand)))
+    let children = node.children.iter().chain(&node.tools).chain(above);
+    let children = children.map(|child| meets(child, name, hand));
+    let itself = if is_it { Found::Silent } else { Found::Nothing };
+    Found::first([itself, drawn, in_menu].into_iter().chain(children)).or_around(own)
 }
 
 /// The entry of a menu that is called so.
-fn entry<'a>(
-    mut all: impl Iterator<Item = &'a MenuEntry>,
-    name: &str,
-) -> Option<(Option<u32>, Vec<Effect>)> {
+fn entry<'a>(mut all: impl Iterator<Item = &'a MenuEntry>, name: &str) -> Option<Answer> {
     all.find_map(|own| {
         let is_it = own.label == name && (own.action.is_some() || !own.does.is_empty());
         if is_it { Some((own.action, own.does.clone())) } else { entry(own.entries.iter(), name) }
     })
 }
 
-fn part(all: &[Shape], name: &str, hand: (&Gesture, Keys)) -> Option<(Option<u32>, Vec<Effect>)> {
-    all.iter().find_map(|shape| match shape {
+fn part(all: &[Shape], name: &str, hand: (&Gesture, Keys)) -> Found {
+    Found::first(all.iter().map(|shape| match shape {
         Shape::Cut { shapes, .. } => part(shapes, name, hand),
         Shape::Part(own) => {
-            let Part { key, look, on, .. } = own.as_ref();
-            let is_it = key == name || look.said() == name;
-            let answer = is_it.then(|| answer(&Met { look, on }, hand)).flatten();
-            answer.or_else(|| part(&own.shapes, name, hand))
+            let is_it = What::Part(own).is_called(name);
+            let itself = if is_it { Found::Silent } else { Found::Nothing };
+            let inside = part(&own.shapes, name, hand);
+            Found::first([inside, itself].into_iter())
+                .or_around(|| answer(&Met { look: &own.look, on: &own.on }, hand))
         }
-        _ => None,
-    })
+        _ => Found::Nothing,
+    }))
 }
 
-fn answer(met: &Met<'_>, (what, keys): (&Gesture, Keys)) -> Option<(Option<u32>, Vec<Effect>)> {
+fn answer(met: &Met<'_>, (what, keys): (&Gesture, Keys)) -> Option<Answer> {
     if met.look.disabled_because.is_some() {
         return None;
     }
@@ -256,14 +405,8 @@ fn same(own: &Gesture, asked: &Gesture) -> bool {
 }
 
 impl<T: Addon> Shown<'_, T> {
-    fn eyes(&mut self) -> &mut Eyes {
+    pub(super) fn eyes(&mut self) -> &mut Eyes {
         self.app.eyes.entry(self.view).or_default()
-    }
-
-    /// The pointer rests on what is called so.
-    pub fn hovers(&mut self, name: &str) -> &mut Self {
-        self.eyes().hovered = Some(name.to_owned());
-        self
     }
 
     /// The keyboard is on what is called so.
@@ -278,29 +421,53 @@ impl<T: Addon> Shown<'_, T> {
         self
     }
 
-    /// So much time goes by for what moves in the view: a clock runs, and the add-on hears of its
-    /// end. The test itself waits for nothing.
-    pub fn passes(&mut self, time: Duration) -> &mut Self {
+    /// The hand holds what is called `item`, and what is picked with it, over what is called `name`,
+    /// and has not let go: the looks of a drag, and in a picture what is in the hand and the place
+    /// that opens. [`Shown::drag`] is the whole of it.
+    ///
+    /// # Panics
+    /// When the one cannot be dragged or the other takes nothing there.
+    pub fn drags_over(&mut self, item: &str, spot: Spot, name: &str) -> &mut Self {
+        let own = carries(self.tree(), item).and_then(|own| own.look.carries());
+        let (first, others) = own.unwrap_or_else(|| panic!("`{item}` cannot be dragged"));
+        let keys = std::iter::once(first).chain(others).map(str::to_owned).collect();
+        assert!(takes_there(self.tree(), name, spot).is_some(), "`{name}` takes nothing there");
+        self.eyes().held = Some((InHand { item: item.into(), spot, over: name.into() }, keys));
+        self
+    }
+
+    /// The user asked Windows for less motion.
+    pub fn less_motion(&mut self) -> &mut Self {
+        self.eyes().is_still = true;
+        self
+    }
+
+    /// So much time goes by for what moves in the view, `page.passes(secs(2))`: a clock runs, and
+    /// the add-on hears of its end. The test itself waits for nothing.
+    pub fn passes(&mut self, time: Span) -> &mut Self {
         let eyes = self.eyes();
-        eyes.now += time.as_secs_f64();
+        eyes.now += time.secs();
         let heard = eyes.lives.tick(eyes.now).heard;
         self.hears(heard);
         self
     }
 
-    fn hears(&mut self, heard: Vec<Heard>) {
+    pub(super) fn hears(&mut self, heard: Vec<Heard>) {
         for (action, value) in heard {
             self.act(action, value);
         }
     }
 
     /// Does something with a hand to what is called so: `by_hand("Ace", Click.ctrl())`. What is
-    /// drawn in a drawing is called by its name or its key.
+    /// drawn in a drawing is called by its name or its key. After [`Shown::hovers_at`] the hand is
+    /// there.
     ///
     /// # Panics
     /// When nothing of that name answers it.
     pub fn by_hand(&mut self, name: &str, trigger: impl Trigger) -> &mut Self {
-        self.by_hand_at(name, trigger, HandAt::default())
+        let hovered = self.eyes().hovered.as_ref().filter(|own| own.name == name);
+        let part = hovered.and_then(|own| own.at).unwrap_or_default();
+        self.by_hand_at(name, trigger, HandAt { part, ..HandAt::default() })
     }
 
     /// [`Shown::by_hand`] with what the handler gets: where, how far, which part of a drag.
@@ -311,13 +478,33 @@ impl<T: Addon> Shown<'_, T> {
         let (what, held) = trigger.into_gesture();
         let [ctrl, shift, alt] = [held.ctrl, held.shift, held.alt].map(|own| own == Need::Yes);
         at.keys = Keys { ctrl, shift, alt };
-        let met = meets(self.tree(), name, (&what, at.keys));
-        let (action, does) =
-            met.unwrap_or_else(|| panic!("nothing called `{name}` answers {what:?}"));
+        let Found::Answers((action, does)) = meets(self.tree(), name, (&what, at.keys)) else {
+            panic!("nothing called `{name}` answers {what:?}")
+        };
         let heard = self.eyes().does(&does);
         self.hears(heard);
+        let value = if what == Gesture::Hover { Value::Bool(true) } else { Value::Hand(at) };
         match action {
-            Some(action) => self.act(action, Value::Hand(at)),
+            Some(action) => self.act(action, value),
+            None => self,
+        }
+    }
+
+    /// Moves what is called so to a place: a `point(..)`.
+    ///
+    /// # Panics
+    /// When there is none of that name.
+    pub fn points(&mut self, name: &str, to: [f64; 2]) -> &mut Self {
+        let found = super::shown::find_node(self.tree(), &|own| {
+            is_called(own, name) && matches!(own.look.does.as_deref(), Some(Behaviour::Point(_)))
+        });
+        let node = found.unwrap_or_else(|| panic!("nothing called `{name}` can be moved"));
+        let Some(Behaviour::Point(own)) = node.look.does.as_deref() else { return self };
+        let (live, action) = (own.live.clone(), node.action(On::Change));
+        let heard = self.eyes().turned(&live, to);
+        self.hears(heard.into_iter().collect());
+        match action {
+            Some(action) => self.act(action, Value::Point(to)),
             None => self,
         }
     }
@@ -364,9 +551,10 @@ mod tests {
         eyes.now = 2.0;
         eyes.does(&[Effect::Flip("stopped".into())]);
         eyes.now = 4.0;
-        (eyes.size, eyes.hovered) = (Some([380.0, 700.0]), Some("Ace".into()));
+        let ace = Some(OnIt { name: "Ace".into(), at: None });
+        (eyes.size, eyes.hovered) = (Some([380.0, 700.0]), ace.clone());
         let shot = eyes.hands_over(Place::Page, tree);
-        assert_eq!((shot.size, shot.hovered.as_deref()), (Some([380.0, 700.0]), Some("Ace")));
+        assert_eq!((shot.size, shot.hovered), (Some([380.0, 700.0]), ace));
         let Content::View(tree) = shot.content else { panic!("a view") };
         let values: Vec<LiveValue> = tree.look.lives.into_iter().map(|own| own.value).collect();
         let expected =

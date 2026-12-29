@@ -1286,6 +1286,7 @@ Phase
 HandAt
   at?: [f32;2]
   part?: [f32;2]
+  over?: String
   from?: [f32;2]
   by?: [f32;2]
   path?: Packed<Place>
@@ -1472,6 +1473,7 @@ Live
 LiveValue
   | Flag (bool)
   | Number (f64)
+  | Place ([f64;2])
   | Clock ms: u32 is_running: bool repeats?: bool at?: f32
   | Pointer over: String stops?: Vec<f32>
 Amount
@@ -1507,6 +1509,7 @@ Paint
   scale?: Option<Amount>
   shift?: Option<[Amount;2]>
   at?: Option<[Amount;2]>
+  by?: Option<[f32;2]>
   cuts?: Option<bool>
   part?: Option<[Amount;4]>
   is_hidden?: Option<bool>
@@ -1525,6 +1528,7 @@ Room
   runs?: Option<Axis>
   spread?: Option<Spread>
   stands?: Option<Align>
+  align?: Option<Align>
   columns?: Option<Vec<Column>>
   least_cell?: Option<f32>
   span?: Option<u16>
@@ -1574,6 +1578,7 @@ Fill
   | Color (Color)
   | Along angle: f32 stops: Vec<Stop>
   | Around at: [f32;2] reach: f32 stops: Vec<Stop>
+  | Follows at: Amount stops: Vec<Stop>
   | Turning at: [f32;2] stops: Vec<Stop>
   | Picture picture: Picture fit?: Fit focus?: Option<[f32;2]>
 Stop
@@ -1621,6 +1626,7 @@ Cond
   | Wide from: f32 below: f32
   | High from: f32 below: f32
   | Within (String) (Box<Cond>)
+  | Anywhere (String) (Box<Cond>)
   | All (Vec<Cond>)
   | Any (Vec<Cond>)
   | Not (Box<Cond>)

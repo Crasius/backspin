@@ -181,6 +181,10 @@ fn paint(own: &Paint, size: &mut Size) -> bool {
         size.nodes += 1;
         match fill {
             Fill::Color(_) | Fill::Picture { .. } => true,
+            Fill::Follows { at, stops } => {
+                size.points += stops.len();
+                amount(at, size) && stops.iter().all(|own| own.at.is_finite())
+            }
             Fill::Along { stops, .. }
             | Fill::Around { stops, .. }
             | Fill::Turning { stops, .. } => {
@@ -192,7 +196,8 @@ fn paint(own: &Paint, size: &mut Size) -> bool {
     let pairs = [&own.shift, &own.at].into_iter().flatten().flatten();
     let pairs = pairs.chain(own.part.iter().flatten());
     let amounts = [&own.opacity, &own.turn, &own.scale].into_iter().flatten().chain(pairs);
-    is_filled && amounts.into_iter().all(|own| amount(own, size))
+    let is_placed = own.by.iter().flatten().all(|own| is_near(*own));
+    is_filled && is_placed && amounts.into_iter().all(|own| amount(own, size))
 }
 
 fn room(own: &Room, size: &mut Size) -> bool {
@@ -241,7 +246,7 @@ fn cond(own: &Cond, size: &mut Size) -> bool {
         Cond::Wide { from, below } | Cond::High { from, below } => {
             !from.is_nan() && !below.is_nan()
         }
-        Cond::Within(_, own) | Cond::Not(own) => cond(own, size),
+        Cond::Within(_, own) | Cond::Anywhere(_, own) | Cond::Not(own) => cond(own, size),
         Cond::All(all) | Cond::Any(all) => all.iter().all(|own| cond(own, size)),
     }
 }
@@ -257,6 +262,7 @@ fn live(own: &Live, size: &mut Size) -> bool {
     match &own.value {
         LiveValue::Flag(_) => true,
         LiveValue::Number(own) => own.is_finite(),
+        LiveValue::Place(own) => own.iter().all(|own| own.is_finite()),
         LiveValue::Clock { ms, at, .. } => *ms > 0 && at.is_finite(),
         LiveValue::Pointer { stops, .. } => {
             size.points += stops.len();

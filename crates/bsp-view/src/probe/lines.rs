@@ -50,6 +50,7 @@ fn of_paint(own: &Paint) -> Vec<(&'static str, bool)> {
         scale,
         shift,
         at,
+        by,
         cuts,
         part,
         is_hidden,
@@ -66,6 +67,7 @@ fn of_paint(own: &Paint) -> Vec<(&'static str, bool)> {
         ("scale", scale.is_some()),
         ("shift", shift.is_some()),
         ("at", at.is_some()),
+        ("by", by.is_some()),
         ("cuts", cuts.is_some()),
         ("part", part.is_some()),
         ("hidden", is_hidden.is_some()),
@@ -88,6 +90,7 @@ fn of_room(own: &Room) -> Vec<(&'static str, bool)> {
         runs,
         spread,
         stands,
+        align,
         columns,
         least_cell,
         span,
@@ -111,6 +114,7 @@ fn of_room(own: &Room) -> Vec<(&'static str, bool)> {
         ("across or down", runs.is_some()),
         ("spread", spread.is_some()),
         ("stands", stands.is_some()),
+        ("align", align.is_some()),
         ("columns", columns.is_some()),
         ("cells_from", least_cell.is_some()),
         ("span", span.is_some()),
@@ -150,6 +154,7 @@ fn words(own: &Cond) -> String {
         Cond::Wide { from, below } => between(["wide", "narrow"], *from, *below),
         Cond::High { from, below } => between(["high", "low"], *from, *below),
         Cond::Within(name, own) => format!("within({name:?}, {})", words(own)),
+        Cond::Anywhere(name, own) => format!("anywhere({name:?}, {})", words(own)),
         Cond::Not(own) => match &**own {
             Cond::All(all) | Cond::Any(all) if all.len() > 1 => format!("!({})", words(own)),
             _ => format!("!{}", words(own)),
@@ -178,6 +183,7 @@ mod tests {
             (Cond::All(vec![any.clone(), is(State::Busy)]), "(Hover | Focus) & Busy"),
             (not(any.clone()), "!(Hover | Focus)"),
             (Cond::Within("card".into(), Box::new(any)), "within(\"card\", Hover | Focus)"),
+            (Cond::Anywhere("a".into(), Box::new(is(State::Busy))), "anywhere(\"a\", Busy)"),
             (Cond::Wide { from: 0.0, below: 520.0 }, "narrow(520)"),
             (Cond::Wide { from: 520.0, below: f32::INFINITY }, "wide(520)"),
             (Cond::High { from: 0.0, below: 300.5 }, "low(300.5)"),
@@ -204,6 +210,9 @@ mod tests {
             [400.0, 300.0]
         }
         fn within(&self, _: &str, _: &Cond) -> Option<bool> {
+            None
+        }
+        fn anywhere(&self, _: &str, _: &Cond) -> Option<bool> {
             None
         }
     }

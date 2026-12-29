@@ -140,6 +140,7 @@ pub fn point(
 ) -> Pointing {
     let own = Point {
         at: value.bound(),
+        live: value.live().unwrap_or_default(),
         least: [*across.start(), *down.start()],
         most: [*across.end(), *down.end()],
         ..Point::default()

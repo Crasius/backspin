@@ -3,9 +3,11 @@ use backspin_contract::view::{Align, Corners, Space, Tone};
 
 use super::spark::{ends, line, place, shade, under};
 use super::{Example, example};
+use crate::action::Action;
+use crate::view::live::picks;
 use crate::view::{
-    Alive, Children, FocusWithin, Hover, IntoView, Painted, Pointer, Read, View, column, drawing,
-    pointer, row, share, small, spacer, stack, text, within,
+    Alive, Children, Click, FocusWithin, Hover, IntoView, Painted, Pointer, Read, View, column,
+    drawing, pointer, row, share, small, spacer, stack, text, within,
 };
 
 /// Lines over the same steps, as wide as its room. The pointer and the arrows go from step to step,
@@ -18,7 +20,7 @@ use crate::view::{
 ///     .line("Deaths", [8.0, 11.0, 6.0])
 /// ```
 pub fn chart(name: impl Into<String>) -> Chart {
-    Chart { name: name.into(), names: Vec::new(), lines: Vec::new(), high: 160.0 }
+    Chart { name: name.into(), names: Vec::new(), lines: Vec::new(), high: 160.0, picks: None }
 }
 
 /// See [`chart`].
@@ -28,7 +30,11 @@ pub struct Chart {
     names: Vec<String>,
     lines: Vec<Line>,
     high: f32,
+    picks: Option<Box<Picks>>,
 }
+
+/// Puts what a click does on the lines; it gets where the pointer goes to, and the number there.
+type Picks = dyn FnOnce(View, Vec<(f32, usize)>) -> View;
 
 struct Line {
     name: String,
@@ -68,8 +74,14 @@ impl Chart {
     }
 
     /// The height of the lines, in points.
-    pub const fn height(mut self, points: f32) -> Self {
+    pub fn height(mut self, points: f32) -> Self {
         self.high = points;
+        self
+    }
+
+    /// A click on a step, or Enter on the one the arrows went to: `Self::jump` gets its number.
+    pub fn on_pick<T: 'static, M: 'static>(mut self, action: impl Action<T, usize, M>) -> Self {
+        self.picks = Some(Box::new(move |view, stops| view.on(Click, picks(action, stops))));
         self
     }
 
@@ -185,6 +197,13 @@ impl IntoView for Chart {
         let follows = self.at_the_pointer(ends, &over, &steps).into_iter().map(seen);
         let plot = stack(std::iter::once(self.drawn(ends)).chain(follows).collect::<Vec<_>>());
         let plot = plot.group(&group).named(self.name.clone()).height(self.high).grow();
+        let plot = match self.picks {
+            Some(own) => {
+                let places = steps.iter().map(|at| (share_of(*at, count), *at));
+                own(plot, places.collect())
+            }
+            None => plot,
+        };
         let words = |own: String| small(own).muted().one_line();
         let sides = column((words(number(ends[1])), spacer(), words(number(ends[0]))));
         let sides = sides.height(self.high).align(Align::End);

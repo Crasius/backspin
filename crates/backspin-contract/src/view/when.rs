@@ -43,6 +43,8 @@ pub enum Cond {
     },
     /// For the nearest node around it with this name ([`super::Look::group`]).
     Within(String, Box<Cond>),
+    /// For one of all in the view with this name, wherever they stand.
+    Anywhere(String, Box<Cond>),
     All(Vec<Cond>),
     Any(Vec<Cond>),
     Not(Box<Cond>),
@@ -87,7 +89,7 @@ impl Cond {
         match self {
             Self::Is(own) => own.is_of_the_hand(),
             Self::Live { .. } | Self::Wide { .. } | Self::High { .. } => false,
-            Self::Within(_, own) | Self::Not(own) => own.is_of_the_hand(),
+            Self::Within(_, own) | Self::Anywhere(_, own) | Self::Not(own) => own.is_of_the_hand(),
             Self::All(all) | Self::Any(all) => all.iter().any(Self::is_of_the_hand),
         }
     }
@@ -97,7 +99,7 @@ impl Cond {
         match self {
             Self::Is(own) => *own == state,
             Self::Live { .. } | Self::Wide { .. } | Self::High { .. } => false,
-            Self::Within(_, own) | Self::Not(own) => own.asks(state),
+            Self::Within(_, own) | Self::Anywhere(_, own) | Self::Not(own) => own.asks(state),
             Self::All(all) | Self::Any(all) => all.iter().any(|own| own.asks(state)),
         }
     }
@@ -106,7 +108,7 @@ impl Cond {
     pub fn depth(&self) -> usize {
         match self {
             Self::Is(_) | Self::Live { .. } | Self::Wide { .. } | Self::High { .. } => 1,
-            Self::Within(_, own) | Self::Not(own) => 1 + own.depth(),
+            Self::Within(_, own) | Self::Anywhere(_, own) | Self::Not(own) => 1 + own.depth(),
             Self::All(all) | Self::Any(all) => {
                 1 + all.iter().map(Self::depth).max().unwrap_or_default()
             }
@@ -127,6 +129,7 @@ impl Cond {
             Self::Wide { from, below } => Some(*from <= wide && wide < *below),
             Self::High { from, below } => Some(*from <= high && high < *below),
             Self::Within(name, cond) => own.within(name, cond),
+            Self::Anywhere(name, cond) => own.anywhere(name, cond),
             Self::Not(cond) => cond.holds(own).map(|is_so| !is_so),
             Self::All(all) => joined(all, own, false),
             Self::Any(all) => joined(all, own, true),
@@ -144,6 +147,8 @@ pub trait Around {
     fn room(&self) -> [f32; 2];
     /// Whether `cond` holds for the nearest node around it with this name.
     fn within(&self, name: &str, cond: &Cond) -> Option<bool>;
+    /// Whether it holds for one of all in the view with this name; `None` when there is none.
+    fn anywhere(&self, name: &str, cond: &Cond) -> Option<bool>;
 }
 
 /// One that is `decides` decides; else what nobody knows leaves all of them open.
@@ -343,6 +348,9 @@ mod tests {
         fn within(&self, name: &str, cond: &Cond) -> Option<bool> {
             if name == "card" { cond.holds(&Here(State::Hover)) } else { None }
         }
+        fn anywhere(&self, name: &str, cond: &Cond) -> Option<bool> {
+            self.within(name, cond)
+        }
     }
 
     #[test]
@@ -357,6 +365,7 @@ mod tests {
             (within("card"), Some(true)),
             (within("table"), None),
             (not(within("table")), None),
+            (Cond::Anywhere("card".into(), Box::new(Cond::Is(State::Hover))), Some(true)),
             (not(Cond::Is(State::Newer)), None),
             (Cond::Wide { from: 0.0, below: 400.0 }, Some(false)),
             (Cond::Wide { from: 400.0, below: f32::INFINITY }, Some(true)),

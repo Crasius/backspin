@@ -68,7 +68,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         if before.map(f64::to_bits) != to.map(f64::to_bits) {
             let has_live = self.alive.kept().lives.place(key, 0.0).is_some();
             if has_live {
-                let told = self.alive.kept().lives.turned(key, to);
+                let told = self.alive.kept().lives.turned(key, to, self.alive.world.now);
                 if let Some(told) = told {
                     self.tell(told);
                 }

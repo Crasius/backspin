@@ -21,7 +21,7 @@ struct Held {
     /// What it is, or where it goes to; the second one is how far down a pointer is.
     at: [f64; 2],
     /// It is on its way there from this since then.
-    from: Option<(f64, f64)>,
+    from: Option<([f64; 2], f64)>,
     /// A clock: whether it runs, and since when it does from `at`.
     runs_since: Option<f64>,
     /// What the user made of it and the add-on has not said since: one of these in a new view is an
@@ -36,13 +36,14 @@ const MOST: usize = 256;
 impl Held {
     fn new(live: &Live, now: f64) -> Self {
         let (at, runs) = match &live.value {
-            LiveValue::Flag(is_on) => (f64::from(u8::from(*is_on)), false),
-            LiveValue::Number(at) => (*at, false),
-            LiveValue::Clock { at, is_running, .. } => (f64::from(*at), *is_running),
-            LiveValue::Pointer { .. } => (0.0, false),
+            LiveValue::Flag(is_on) => ([f64::from(u8::from(*is_on)), 0.0], false),
+            LiveValue::Number(at) => ([*at, 0.0], false),
+            LiveValue::Place(at) => (*at, false),
+            LiveValue::Clock { at, is_running, .. } => ([f64::from(*at), 0.0], *is_running),
+            LiveValue::Pointer { .. } => ([0.0; 2], false),
         };
         let runs_since = runs.then_some(now);
-        Self { live: live.clone(), at: [at, 0.0], from: None, runs_since, sent: Vec::new() }
+        Self { live: live.clone(), at, from: None, runs_since, sent: Vec::new() }
     }
 
     fn length(&self) -> Option<(f64, bool)> {
@@ -63,18 +64,18 @@ impl Held {
             return [at, 0.0];
         }
         let Some(((from, since), ease)) = self.from.zip(self.live.ease) else { return self.at };
-        let part = share(ease, now - since);
-        [from + (self.at[0] - from) * f64::from(part), self.at[1]]
+        let part = f64::from(share(ease, now - since));
+        std::array::from_fn(|axis| from[axis] + (self.at[axis] - from[axis]) * part)
     }
 
     /// Goes to `to`, in the time its ease takes.
-    fn go(&mut self, to: f64, now: f64) {
+    fn go(&mut self, to: [f64; 2], now: f64) {
         if let Some(runs) = self.runs_since.as_mut() {
             *runs = now;
         } else if self.live.ease.is_some() {
-            self.from = Some((self.now(now)[0], now));
+            self.from = Some((self.now(now), now));
         }
-        self.at[0] = to;
+        self.at = to;
     }
 
     /// Whether the add-on says again what the user made of it earlier.
@@ -95,6 +96,7 @@ impl Held {
         self.sent.push(self.at);
         let value = match self.live.value {
             LiveValue::Flag(_) => Value::Bool(self.at[0] != 0.0),
+            LiveValue::Place(_) => Value::Point(self.at),
             _ => Value::Number(self.at[0]),
         };
         Some((self.live.action?, value))
@@ -154,9 +156,9 @@ impl Lives {
                             own.at[0] = if at == 0.0 { shown } else { f64::from(at) };
                             own.runs_since = is_running.then_some(now);
                         }
-                        LiveValue::Flag(_) | LiveValue::Number(_) => {
+                        LiveValue::Flag(_) | LiveValue::Number(_) | LiveValue::Place(_) => {
                             if !own.is_echo(new.at) {
-                                own.go(new.at[0], now);
+                                own.go(new.at, now);
                             }
                         }
                     }
@@ -199,21 +201,26 @@ impl Lives {
         let before = own.at[0];
         if own.length().is_some() {
             if let Some(to) = to {
-                own.go(to, now);
+                own.go([to, 0.0], now);
             } else {
                 own.at[0] = own.now(now)[0];
                 own.runs_since = own.runs_since.is_none().then_some(now);
             }
             return None;
         }
-        own.go(to.unwrap_or(if before == 0.0 { 1.0 } else { 0.0 }), now);
+        own.go([to.unwrap_or(if before == 0.0 { 1.0 } else { 0.0 }), own.at[1]], now);
         if own.at[0].to_bits() == before.to_bits() { None } else { own.heard() }
     }
 
-    /// The user turned the number of this name; it is there at once.
-    pub fn turned(&mut self, key: &str, to: [f64; 2]) -> Option<Heard> {
+    /// The user turned the number of this name; it is there at once. A clock goes on from there, and
+    /// says nothing: what it says is that it came to its end.
+    pub fn turned(&mut self, key: &str, to: [f64; 2], now: f64) -> Option<Heard> {
         let own = self.find(key)?;
         (own.at, own.from) = (to, None);
+        if own.length().is_some() {
+            own.runs_since = own.runs_since.map(|_| now);
+            return None;
+        }
         own.heard()
     }
 
@@ -250,6 +257,16 @@ impl Lives {
             own.at[0] = next;
         }
         is_new
+    }
+
+    /// How far across the pointer over the group of this name stands, for one that has stops.
+    #[expect(clippy::cast_possible_truncation, reason = "a share is no finer than this")]
+    pub fn stop(&self, group: &str, now: f64) -> Option<f32> {
+        let own = self.0.iter().find(|own| {
+            let LiveValue::Pointer { over, stops } = &own.live.value else { return false };
+            over == group && !stops.is_empty()
+        })?;
+        Some(own.now(now)[0] as f32)
     }
 
     /// Lets time pass, once a frame.
@@ -305,7 +322,7 @@ mod tests {
         lives.follow(&said(40.0), 0.0);
         let flipped = lives.does(&Effect::Flip("open".into()), 0.0);
         assert_eq!(flipped, Some((1, Value::Bool(true))));
-        assert_eq!(lives.turned("gain", [55.0, 0.0]), Some((1, Value::Number(55.0))));
+        assert_eq!(lives.turned("gain", [55.0, 0.0], 0.0), Some((1, Value::Number(55.0))));
         lives.follow(&said(40.0), 1.0);
         assert_eq!((lives.number("open", 1.0), lives.number("gain", 1.0)), (Some(1.0), Some(55.0)));
         lives.follow(&said(10.0), 2.0);
@@ -325,11 +342,11 @@ mod tests {
         };
         said(&mut lives, 40.0);
         for at in [41.0, 42.0, 43.0] {
-            lives.turned("gain", [at, 0.0]);
+            lives.turned("gain", [at, 0.0], 0.0);
         }
         assert_eq!([41.0, 43.0].map(|at| said(&mut lives, at)), [Some(43.0); 2]);
         assert_eq!(said(&mut lives, 41.0), Some(41.0), "that is no echo any more");
-        lives.turned("gain", [90.0, 0.0]);
+        lives.turned("gain", [90.0, 0.0], 0.0);
         assert_eq!(said(&mut lives, 50.0), Some(50.0), "the add-on's own word");
     }
 
@@ -386,5 +403,17 @@ mod tests {
         assert_eq!(lives.get("x", 0.0), Some([1.0, 0.5]));
         assert!(lives.step("chart", -2));
         assert_eq!(lives.get("x", 0.0), Some([0.0, 0.5]));
+    }
+
+    #[test]
+    fn a_clock_that_is_wound_goes_on_from_there() {
+        let mut lives = Lives::default();
+        lives.follow(&[live("time", clock(true, false)), live("stands", clock(false, false))], 0.0);
+        let at = |lives: &Lives, key: &str, now| lives.number(key, now);
+        assert_eq!(at(&lives, "time", 1.0), Some(0.5));
+        assert_eq!(lives.turned("time", [0.25, 0.0], 1.0), None, "it is not at its end");
+        assert_eq!(at(&lives, "time", 1.5), Some(0.5));
+        assert_eq!(lives.turned("stands", [0.75, 0.0], 1.0), None);
+        assert_eq!(at(&lives, "stands", 9.0), Some(0.75));
     }
 }

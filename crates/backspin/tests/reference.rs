@@ -11,26 +11,42 @@ use syn::{Attribute, FnArg, Item, ItemImpl, Signature, TraitItem, Type, Visibili
 
 /// What a beginner meets, in the order they meet it: the heading, the type, and the traits whose
 /// methods it has besides its own.
-const TYPES: [(&str, &str, &[&str]); 40] = [
+const TYPES: [(&str, &str, &[&str]); 52] = [
     ("A place, after the line that adds it", "More", &[]),
     ("A page, after `app.page(..)`", "AddedPage", &[]),
     ("What follows a widget", "View", &[]),
     ("How a view, an area and a `when(..)` look", "Painted", &[]),
     ("The room of a view, and of a `when(..)` that is not of the hand", "Roomed", &[]),
     ("States, motion, hands, drag and drop, of a view and an area", "Alive", &[]),
+    (
+        "Words with a look of their own in a line: `text((piece(\"Ace\").strong(), \" on Mirage\"))`",
+        "Piece",
+        &[],
+    ),
+    ("What stands between things and around them: `.gap(..)`, `.pad(..)`", "Pads", &[]),
+    ("How round something is: `.corners(..)`", "Corners", &[]),
+    ("A ground that is no plain colour: `.fill(..)`", "Fill", &[]),
+    ("How words are set: `.letters(..)`", "Letters", &[]),
+    ("The letters themselves", "Face", &[]),
+    ("Which way a `scroll` goes: `.scrolls(..)`", "Scrolls", &[]),
     ("A drawing: `drawing(..)`", "Drawing", &[]),
     ("A colour in it", "Color", &[]),
     ("A shape in it: `.shape(..)`", "Shape", &[]),
     ("The line around a shape", "Stroke", &[]),
     ("A part of a drawing with a look and hands: `.area(key, |own| ..)`", "Area", &[]),
     ("A line or an outline: `path(from)`", "Path", &[]),
+    ("A key: `.on(Key::S.ctrl(), Self::save)`", "Key", &[]),
     ("What a hand did: `.on(Drag, Self::scrub)`", "HandAt", &[]),
+    ("A number the user turns: `range(name, value, within)`", "Ranging", &[]),
+    ("How the pointer turns it: `.by(..)`", "Turn", &[]),
+    ("A place the user moves: `point(name, value, within)`", "Pointing", &[]),
     ("What was dropped: `.takes_items(says, Self::put)`", "Carried", &[]),
     ("On or off, in the app: `flag(name)`", "Flag", &[]),
     ("A number in the app: `value(name, now, within)`", "Number", &[]),
+    ("Two numbers in the app: `place(name, now, within)`", "Position", &[]),
     ("Time that runs in the app: `clock(name, length)`", "Clock", &[]),
     ("The pointer over a group: `pointer(name)`", "Pointer", &[]),
-    ("What each of the four can be asked, and `over.x()` too", "Read", &[]),
+    ("What each of them can be asked, and `over.x()` too", "Read", &[]),
     ("A clip", "Clip", &["ClipExt"]),
     ("Finding clips: `clips::find()`", "Find", &[]),
     ("A point in time", "Time", &["TimeExt"]),
@@ -105,8 +121,12 @@ fn written(root: &Path) -> String {
     }
     for (heading, name, traits) in TYPES {
         let (about, rows) = described(&items, name, traits);
-        assert!(!rows.is_empty(), "`{name}` is not there any more");
         writeln!(page, "\n## {heading}\n\n`{name}`: {about}").unwrap();
+        if name == "Key" {
+            writeln!(page, "\n{}", keys(root)).unwrap();
+            continue;
+        }
+        assert!(!rows.is_empty(), "`{name}` is not there any more");
         table(&mut page, rows);
     }
     let icons = backspin::contract::icons::ALL.iter();
@@ -118,6 +138,17 @@ fn written(root: &Path) -> String {
     )
     .unwrap();
     page
+}
+
+/// The names of the keys, which a macro makes, with the methods of one.
+fn keys(root: &Path) -> String {
+    let source = std::fs::read_to_string(root.join("src/view/hands.rs")).unwrap();
+    let list = source.split("\nkeys! {").nth(1).and_then(|own| own.split("\n}").next()).unwrap();
+    let names = list.split_whitespace().filter(|own| !own.starts_with('"'));
+    let names: Vec<String> = names.map(|own| format!("`Key::{own}`")).collect();
+    let held =
+        "`.ctrl()`, `.shift()` and `.alt()` ask for the keys held with it, `.alone()` for none.";
+    format!("{}\n\n{held}", names.join(", "))
 }
 
 /// Everything a file declares, or a folder with those in it: `mod.rs` first, the others by name.

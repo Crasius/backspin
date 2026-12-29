@@ -78,6 +78,12 @@ pub trait Painted: Sized {
         self
     }
 
+    /// One step back, for words that matter less, in a `when`.
+    #[must_use]
+    fn muted(self) -> Self {
+        self.ink(Color::Muted)
+    }
+
     /// The line around it, inside its room: `.edge(1.0, Color::Line)`, or on one side,
     /// `.edge(Sides::bottom(1.0), Color::Line)`. Along the outline of an area it is the line itself.
     #[must_use]
@@ -143,10 +149,20 @@ pub trait Painted: Sized {
     }
 
     /// Where it stands in its [`stack`](super::stack), across and down: 0 at the start, 1 at the
-    /// end, `.at(0.5, 0.5)` in the middle.
+    /// end, `.at(0.5, 0.5)` in the middle. It stays inside: at 1 its own right edge is at the end.
+    /// `.by(..)` puts another point of it there.
     #[must_use]
     fn at(mut self, across: impl Into<Amount>, down: impl Into<Amount>) -> Self {
         self.paint_mut().at = Some([across.into(), down.into()]);
+        self
+    }
+
+    /// Which point of itself stands at [`Painted::at`], in shares of itself: words that begin at a
+    /// third of a time line, `.at(0.33, 0.5).by(0.0, 0.5)`, a mark whose middle is on the place of a
+    /// value, `.at(x.over(0.0, 1.0), 0.0).by(0.5, 0.0)`.
+    #[must_use]
+    fn by(mut self, across: f32, down: f32) -> Self {
+        self.paint_mut().by = Some([across, down]);
         self
     }
 
@@ -193,6 +209,9 @@ pub trait Painted: Sized {
         self
     }
 }
+
+/// How bold strong words are.
+const STRONG: u16 = 600;
 
 /// What changes where something stands and how much room it takes.
 pub trait Roomed: Sized {
@@ -297,6 +316,13 @@ pub trait Roomed: Sized {
         self
     }
 
+    /// Where its children stand across the direction they run in: `.align(Align::Center)`.
+    #[must_use]
+    fn align(mut self, own: Align) -> Self {
+        self.room_mut().align = Some(own);
+        self
+    }
+
     /// Where it stands itself across the direction it runs in, whatever its parent says.
     #[must_use]
     fn stands(mut self, own: Align) -> Self {
@@ -340,7 +366,8 @@ pub trait Roomed: Sized {
         self
     }
 
-    /// How a [`scroll`](super::scroll) scrolls.
+    /// How a [`scroll`](super::scroll) scrolls: `.scrolls(Scrolls::across())`, or
+    /// `.scrolls(Scrolls::down().following())` for a chat.
     #[must_use]
     fn scrolls(mut self, own: Scrolls) -> Self {
         self.room_mut().scrolls = Some(own);
@@ -361,11 +388,18 @@ pub trait Roomed: Sized {
         self
     }
 
-    /// How its words are set: `.letters(Letters::default().size(32.0).weight(800))`.
+    /// How its words are set: `.letters(32.0)` for their size alone,
+    /// `.letters(Letters::default().weight(800).spacing(-0.02))` for the rest.
     #[must_use]
-    fn letters(mut self, own: Letters) -> Self {
-        self.room_mut().letters.get_or_insert_default().lay(own);
+    fn letters(mut self, own: impl Into<Letters>) -> Self {
+        self.room_mut().letters.get_or_insert_default().lay(own.into());
         self
+    }
+
+    /// Bolder, in a `when`: `.when(Selected, |own| own.strong())`.
+    #[must_use]
+    fn strong(self) -> Self {
+        self.letters(Letters { weight: Some(STRONG), ..Letters::default() })
     }
 }
 

@@ -45,11 +45,12 @@ impl Laid<'_> {
 }
 
 impl Grid {
-    /// The columns in `room`, and a cell's width: a grid with less room has fewer.
-    fn cells(&self, room: f32, gap: f32) -> Vec<f32> {
+    /// The columns in `room`, and a cell's width: a grid whose cells need `least` has fewer where
+    /// they have less.
+    fn cells(&self, (room, least): (f32, f32), gap: f32) -> Vec<f32> {
         let cell = |columns: u16| (room - f32::from(columns - 1) * gap) / f32::from(columns);
         let mut columns = self.columns.max(1);
-        while columns > 1 && cell(columns) < LEAST_BLOCK {
+        while columns > 1 && cell(columns) < least {
             columns -= 1;
         }
         vec![cell(columns).max(0.0).floor(); usize::from(columns)]
@@ -74,7 +75,11 @@ impl Grid {
                 let whole = room - f32::from(count - 1) * own.gap[0];
                 vec![(whole / f32::from(count)).max(0.0).floor(); usize::from(count)]
             }
-            (None, None) => self.cells(room, own.gap[0]),
+            (None, None) => {
+                let all = view.children(node, id).into_iter();
+                let least = all.map(|(node, id)| view.least(on, node, id)).fold(0.0, f32::max);
+                self.cells((room, least.min(LEAST_BLOCK)), own.gap[0])
+            }
         };
         let mut rows: Vec<Vec<Cell<'d>>> = Vec::new();
         let mut at = columns.len();
@@ -212,13 +217,27 @@ impl Widget for Grid {
                 let Cell { node: child, id, .. } = *cell;
                 let left = rect.min.x + laid.left(cell);
                 view.in_room(width, |view| {
-                    let align = node.look.align;
-                    let (offset, own) = column::across(view, on, align, (child, id), width);
-                    // Cards beside each other are as high as the highest.
-                    let is_tall = matches!(child.kind, Kind::Card)
-                        || stands(&view.own(child), Align::Auto) == Align::Stretch;
-                    let own_height = if is_tall { height } else { view.high(on, child, id, own) };
-                    let at = Pos::new(left + offset, top);
+                    let align = view.align(node);
+                    // Its cells run across, so one says itself where it stands in the height.
+                    let (offset, wide) = column::across(view, on, align, (child, id), width);
+                    let own = view.own(child);
+                    let stands = stands(&own, Align::Auto);
+                    // Cards beside each other are as high as the highest, unless one says otherwise.
+                    let is_tall = match stands {
+                        Align::Auto => matches!(child.kind, Kind::Card),
+                        own => own == Align::Stretch,
+                    };
+                    let own_height = if is_tall {
+                        height.min(own.most[1])
+                    } else {
+                        view.high(on, child, id, wide)
+                    };
+                    let down = match stands {
+                        Align::Center => ((height - own_height) / 2.0).floor(),
+                        Align::End => height - own_height,
+                        _ => 0.0,
+                    };
+                    let (own, at) = (wide, Pos::new(left + offset, top + down));
                     view.draw(on, child, id, Rect::sized(at, Size::new(own, own_height)));
                 });
             }

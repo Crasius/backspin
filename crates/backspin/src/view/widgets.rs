@@ -445,6 +445,28 @@ pub fn keyed_list<I: IntoView>(
     parent(kind, rows).key(key).grow().handled(On::Change, run::rows_handler(key.to_owned()))
 }
 
+impl View {
+    /// Stays at the top of a [`list`] while the rows pass below it: the names of its columns. It is
+    /// as high as a row unless it says a height itself. The rows keep their numbers.
+    #[must_use]
+    #[track_caller]
+    pub fn head(mut self, head: impl IntoView) -> Self {
+        let Kind::List { count, row_height, first, heights, heads, has_head } = &mut self.kind
+        else {
+            self.misused("head", "`list(..)`");
+            return self;
+        };
+        let head = head.into_view();
+        if !*has_head {
+            heights.push((1, head.look.height.unwrap_or(*row_height)));
+            heads.push(0);
+            (*count, *first, *has_head) = (*count + 1, *first + 1, true);
+            self.children.insert(0, head);
+        }
+        self
+    }
+}
+
 /// A line of a list or a tree; `lines` are the lines below it, which the app folds.
 #[track_caller]
 pub fn item(label: impl Into<String>, lines: impl Children) -> View {

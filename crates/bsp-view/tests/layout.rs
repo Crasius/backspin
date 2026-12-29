@@ -1,0 +1,88 @@
+//! Where an add-on's words put things, on the smallest painter.
+
+mod painter;
+
+use backspin::prelude::*;
+use backspin::test::TestApp;
+use bsp_view::{Filled, Rgba};
+use painter::{LETTER, Tiny};
+
+/// Shows whatever a test makes.
+#[derive(Default)]
+struct Any;
+
+type Make = fn() -> View;
+
+const STACK: Make = || {
+    let word = |own: &'static str| text(own).at(0.5, 0.0);
+    let all = stack((word("ab"), word("cd").by(0.0, 0.0), word("ef").by(1.0, 0.0)));
+    column(all.width(200.0).height(60.0))
+};
+const BOARD: Make = || {
+    let columns = column((text("one"), text("two").height(40.0)));
+    let columns = columns.when(wide(300.0), |own| own.across().align(Align::End));
+    column(columns.width(400.0))
+};
+const LANES: Make = || {
+    let lanes = scroll((text("lane").width(700.0), text("next"))).scrolls(Scrolls::across());
+    column(row((text("name").width(60.0), lanes.grow())).gap(0.0).width(200.0).height(16.0))
+};
+const LEVEL: Make = || {
+    let level = value("level", 75.0, 0.0..=100.0);
+    let ends = [Color::Rgba(0, 0, 0, 255), Color::Rgba(200, 100, 0, 255)];
+    let fill = level.colors([(50.0, ends[0]), (100.0, ends[1])]);
+    column(()).size(10.0).fill(fill)
+};
+
+impl Addon for Any {
+    fn setup(app: &mut Setup<Self>) {
+        for (name, make) in [("stack", STACK), ("board", BOARD), ("lanes", LANES), ("level", LEVEL)]
+        {
+            app.page(name, name, move |_: &Self| make());
+        }
+    }
+}
+
+fn drawn(name: &str) -> Tiny {
+    let mut app = TestApp::<Any>::new();
+    let tree = app.page(name).tree().clone();
+    Tiny::default().next(&tree)
+}
+
+#[track_caller]
+fn left(stage: &Tiny, words: &str) -> f32 {
+    stage.at(words).expect("it is drawn").min.x
+}
+
+#[test]
+fn what_stands_in_a_stack_says_which_point_of_it_stands_there() {
+    let stage = drawn("stack");
+    let (middle, wide) = (100.0, 2.0 * LETTER);
+    let lefts = ["ab", "cd", "ef"].map(|own| left(&stage, own));
+    assert_eq!(lefts, [middle - wide / 2.0, middle, middle - wide]);
+}
+
+#[test]
+fn a_column_that_is_a_row_where_it_is_wide_says_there_where_its_children_stand() {
+    let stage = drawn("board");
+    let [one, two] = ["one", "two"].map(|own| stage.at(own).expect("it is drawn"));
+    assert!(one.min.x < two.min.x, "beside each other");
+    assert!(one.min.y > two.min.y, "the low one at the foot");
+}
+
+#[test]
+fn what_scrolls_across_stays_beside_what_names_it() {
+    let stage = drawn("lanes");
+    let [name, lane, next] = ["name", "lane", "next"].map(|own| stage.at(own).expect("drawn"));
+    assert_eq!(
+        (name.min.y.to_bits(), lane.min.x.to_bits()),
+        (lane.min.y.to_bits(), 60_f32.to_bits())
+    );
+    assert!(next.min.x > 700.0, "as wide as it likes");
+}
+
+#[test]
+fn a_colour_follows_a_value() {
+    let fills = drawn("level").surfaces.into_iter().flat_map(|own| own.fills).collect::<Vec<_>>();
+    assert_eq!(fills, [Filled::Color(Rgba([100, 50, 0, 255]))], "half of the way between two");
+}

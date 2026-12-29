@@ -29,6 +29,12 @@ pub(crate) enum Page {
     Tip,
     /// A switch with a face of its own.
     Switch,
+    /// A cable that is drawn to a port.
+    Ports,
+    /// A line whose places the pointer and the arrows go to.
+    Chart,
+    /// Many rows with the names of their columns.
+    Rounds,
 }
 
 #[derive(Default)]
@@ -63,6 +69,13 @@ impl Board {
             Page::Tiles => self.tiles(),
             Page::Tip => column((text("14 kills").tip(text("two with a knife")), text("below"))),
             Page::Switch => self.switch(),
+            Page::Ports => Self::ports(),
+            Page::Chart => {
+                let over = pointer("plot").stops([0.0, 0.25, 0.5, 0.75, 1.0]);
+                let plot = text("a plot").width(200.0).height(20.0).group("plot");
+                column(plot.on(Click, over.picks(Self::minute)))
+            }
+            Page::Rounds => list(200, 20.0, |at| text(format!("round {at}"))).head(text("Round")),
         }
     }
 
@@ -114,6 +127,18 @@ impl Board {
                     .area("chest", |own| {
                         own.circle([20.0, 20.0], 10.0).on_click(Self::said.with("chest"))
                     })
+            }),
+            text("under it"),
+        ))
+    }
+
+    fn ports() -> View {
+        let map = drawing(Drawing::new(100.0, 100.0)).width(200.0).height(200.0);
+        let port = |left: f32| move |own: Area| own.circle([left, 80.0], 10.0).fill(Tone::Accent);
+        column((
+            text("over it"),
+            map.area("in", port(20.0)).area("out", port(80.0)).area("cable", |own| {
+                own.circle([50.0, 20.0], 10.0).fill(Tone::Warning).on(Drag, Self::ends)
             }),
             text("under it"),
         ))
@@ -179,6 +204,16 @@ impl Board {
 
     fn placed(&self, what: &'static str, hand: HandAt) {
         self.say(format!("{what} at {:?}", hand.at.map(f32::round)));
+    }
+
+    fn ends(&self, hand: HandAt) {
+        if hand.phase == Phase::End {
+            self.say(format!("on {:?}", hand.over));
+        }
+    }
+
+    fn minute(&self, at: usize) {
+        self.say(format!("minute {at}"));
     }
 
     fn turned(&self, to: f64) {

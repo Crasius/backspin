@@ -336,7 +336,7 @@ fn each_state<'a>(
     match cond {
         Cond::Is(state) => each(group, *state),
         Cond::Live { .. } | Cond::Wide { .. } | Cond::High { .. } => {}
-        Cond::Within(name, own) => each_state(own, Some(name), each),
+        Cond::Within(name, own) | Cond::Anywhere(name, own) => each_state(own, Some(name), each),
         Cond::Not(own) => each_state(own, group, each),
         Cond::All(all) | Cond::Any(all) => {
             for own in all {

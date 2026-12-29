@@ -214,3 +214,38 @@ pub fn a_switch_shows_what_the_user_made_of_it_before_the_add_on_answers<S: Scre
     walk.rests();
     assert!(walk.sees("on") && !walk.sees("not saved yet"));
 }
+
+pub fn a_drag_says_what_it_ends_on<S: Screen>() {
+    let mut app = board(Page::Ports);
+    let mut walk = Walk::<S>::on(&mut app);
+    let (over, under) = (walk.find("over it"), walk.find("under it"));
+    let top = f32::midpoint(over.max.y, under.min.y) - 100.0;
+    let at = |x: f32, y: f32| Pos::new(2.0f32.mul_add(x, over.min.x), 2.0f32.mul_add(y, top));
+    for (to, port) in [((80.0, 80.0), "out"), ((20.0, 80.0), "in"), ((50.0, 50.0), "")] {
+        walk.drags(at(50.0, 20.0), &[at(50.0, 60.0), at(to.0, to.1)]).rests();
+        assert_eq!(walk.heard(), [format!("on {port:?}")]);
+    }
+}
+
+/// Regression: a key reported the middle of the chart, and not where the arrows had gone.
+pub fn a_chart_brings_the_number_under_the_hand_and_the_one_the_arrows_went_to<S: Screen>() {
+    let mut app = board(Page::Chart);
+    let mut walk = Walk::<S>::on(&mut app);
+    let plot = walk.find("a plot");
+    let at = |part: f32| Pos::new(200.0f32.mul_add(part, plot.min.x), plot.center().y);
+    walk.clicks(at(0.3)).rests();
+    assert_eq!(walk.heard(), ["minute 1"], "the nearest one");
+    walk.key("Tab").key("ArrowRight").key("ArrowRight").key("Enter");
+    assert_eq!(walk.heard(), ["minute 3"]);
+}
+
+/// Regression: a list whose head stands right above its first row asked for rows without an end.
+pub fn the_names_of_the_columns_stand_above_the_rows_and_nothing_is_asked_for_twice<S: Screen>() {
+    let mut app = board(Page::Rounds);
+    let mut walk = Walk::<S>::on(&mut app);
+    let (head, first) = (walk.at("Round"), walk.at("round 0"));
+    assert_eq!((first.y - head.y).round().to_bits(), 20_f32.to_bits());
+    let answered = walk.answered();
+    walk.passes(0.2);
+    assert_eq!(walk.answered(), answered, "all it needs is here");
+}

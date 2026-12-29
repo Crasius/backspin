@@ -31,6 +31,7 @@ mod happens;
 mod known;
 mod library;
 mod places;
+mod pointer;
 mod results;
 mod seen;
 mod shown;
@@ -46,6 +47,7 @@ use backspin_contract::message::{Changed, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Fault, FaultKind, HttpReply};
 use backspin_contract::package::Setup;
 use backspin_contract::place::Content;
+use backspin_contract::view::Spot;
 use serde::Serialize;
 
 use crate::Addon;
@@ -59,7 +61,7 @@ pub use bare::Bare;
 use library::{Library, put};
 #[doc(hidden)]
 pub use seen::is_called;
-pub use shown::Shown;
+pub use shown::{Shown, carries, takes_there};
 use shown::{entry, regions};
 
 /// A clip of a game, ready to be filled: `Clip { title: "Ace".into(), ..clip("cs2") }`.
@@ -143,8 +145,30 @@ pub struct Shot {
     /// The room the test gave it, where it gave one.
     pub size: Option<[f32; 2]>,
     /// What the pointer rests on and what has the keyboard, by the names [`is_called`] knows.
-    pub hovered: Option<String>,
+    pub hovered: Option<OnIt>,
     pub focused: Option<String>,
+    /// What the hand holds and has not let go.
+    pub held: Option<InHand>,
+    /// The user asked for less motion.
+    pub is_still: bool,
+}
+
+/// What the pointer of a test rests on.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, serde::Deserialize)]
+pub struct OnIt {
+    pub name: String,
+    /// Where on it, in shares of it, when the test said so.
+    pub at: Option<[f32; 2]>,
+}
+
+/// What a test holds in the hand, over what: both by a name, as in [`Shot::hovered`].
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct InHand {
+    pub item: String,
+    pub spot: Spot,
+    pub over: String,
 }
 
 #[expect(clippy::multiple_inherent_impl, reason = "what a test does with the app stands by topic")]

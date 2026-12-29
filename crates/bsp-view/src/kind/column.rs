@@ -146,7 +146,7 @@ pub fn is_settings_card(node: &Node) -> bool {
         && node.children.iter().all(|child| !matches!(nature(child).in_card, InCard::Never))
 }
 
-/// Where a child of a column stands across it: its offset and its width.
+/// Where a child of a column that stands so stands across it: its offset and its width.
 pub(crate) fn across<'d, S: Stage<'d>>(
     view: &mut View<'d, S>,
     on: &S::Floor,
@@ -155,7 +155,6 @@ pub(crate) fn across<'d, S: Stage<'d>>(
     room: f32,
 ) -> (f32, f32) {
     let own = view.own(node);
-    let align = stands(&own, align);
     let named = own.width.map(|width| own.clamped(width.of(room))).or_else(|| own.fixed());
     let most = named.unwrap_or(own.most[0]).min(room);
     if align == Align::Stretch || (align == Align::Auto && view.is_block(node)) {
@@ -279,7 +278,9 @@ fn part_across<'d, S: Stage<'d>>(
     part: &Part<'d>,
     room: f32,
 ) -> (f32, f32) {
-    part.single().map_or((0.0, room), |child| across(view, on, align, child, room))
+    let Some(child) = part.single() else { return (0.0, room) };
+    let align = stands(&view.own(child.0), align);
+    across(view, on, align, child, room)
 }
 
 /// The height the children of `node` take below each other at `width`.
@@ -293,8 +294,9 @@ pub(crate) fn stacked<'d, S: Stage<'d>>(
         return row::high(view, on, (node, id), width);
     }
     let mut height = 0.0;
+    let align = view.align(node);
     for (gap, part) in spaced(view, node, id) {
-        let own = part_across(view, on, node.look.align, &part, width).1;
+        let own = part_across(view, on, align, &part, width).1;
         height += gap + part_high(view, on, &part, own) * part.presence;
     }
     height
@@ -309,8 +311,9 @@ pub(crate) fn starts<'d, S: Stage<'d>>(
 ) -> Vec<f32> {
     let mut top = 0.0;
     let mut all = Vec::new();
+    let align = view.align(node);
     for (gap, part) in spaced(view, node, id) {
-        let width = part_across(view, on, node.look.align, &part, rect.width()).1;
+        let width = part_across(view, on, align, &part, rect.width()).1;
         all.push(top + gap);
         top += gap + part_high(view, on, &part, width) * part.presence;
     }
@@ -327,7 +330,7 @@ pub(crate) fn column<'d, S: Stage<'d>>(
     if runs_across(view, node) {
         return row::draw(view, on, (node, id), rect);
     }
-    let align = node.look.align;
+    let align = view.align(node);
     let all = spaced(view, node, id);
     let across = |(_, part): &(f32, Part<'d>)| part_across(view, on, align, part, rect.width());
     let places: Vec<(f32, f32)> = all.iter().map(across).collect();

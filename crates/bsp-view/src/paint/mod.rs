@@ -27,6 +27,7 @@ pub(crate) struct Seen {
     pub scale: f32,
     pub shift: [f32; 2],
     pub at: Option<[f32; 2]>,
+    pub by: Option<[f32; 2]>,
     pub cuts: bool,
     /// What of it is seen, in shares: from the left, the top, to the right, the foot.
     pub part: Option<[f32; 4]>,
@@ -47,6 +48,7 @@ impl Default for Seen {
             scale: 1.0,
             shift: [0.0; 2],
             at: None,
+            by: None,
             cuts: false,
             part: None,
             is_hidden: false,
@@ -91,6 +93,7 @@ pub(crate) fn seen(
             Filled::Around { at: *at, reach: *reach, stops: stops(own) }
         }
         Fill::Turning { at, stops: own } => Filled::Turning { at: *at, stops: stops(own) },
+        Fill::Follows { at, stops: all } => Filled::Color(at_value(at.now(own), &stops(all))),
         Fill::Picture { picture, fit, focus } => Filled::Picture {
             picture: picture.clone(),
             fit: *fit,
@@ -122,10 +125,21 @@ pub(crate) fn seen(
         scale: amount(&paint.scale, 1.0),
         shift: two(&paint.shift).unwrap_or_default(),
         at: two(&paint.at),
+        by: paint.by,
         cuts: paint.cuts.unwrap_or_default(),
         part: paint.part.as_ref().map(|all| all.each_ref().map(|one| one.now(own))),
         is_hidden: paint.is_hidden.unwrap_or_default(),
         cursor: paint.cursor,
+    }
+}
+
+/// The colour at `at` among colours at rising numbers, mixed between two of them.
+fn at_value(at: f32, stops: &[(f32, Rgba)]) -> Rgba {
+    let next = stops.partition_point(|(own, _)| *own <= at);
+    match (next.checked_sub(1).and_then(|at| stops.get(at)), stops.get(next)) {
+        (Some((from, low)), Some((to, high))) => low.toward(*high, (at - from) / (to - from)),
+        (Some((_, own)), None) | (None, Some((_, own))) => *own,
+        (None, None) => Rgba::CLEAR,
     }
 }
 
@@ -191,6 +205,7 @@ impl Seen {
                 }
                 (_, to) => to,
             },
+            by: to.by,
             // What comes is there at once, and what goes stays until it is gone.
             is_hidden: self.is_hidden && to.is_hidden,
             cuts: to.cuts,

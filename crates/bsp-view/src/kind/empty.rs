@@ -100,7 +100,7 @@ impl Widget for Empty<'_> {
 
     fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
         let Here { node, id, rect, .. } = here;
-        let is_centred = view.is_centred || node.look.align == Align::Center;
+        let is_centred = view.is_centred || view.align(node) == Align::Center;
         let x = |width: f32| if is_centred { rect.center().x - width / 2.0 } else { rect.min.x };
         let mark = Rect::sized(Pos::new(x(MARK), rect.min.y + TOP), Size::square(MARK));
         let center = mark.center();

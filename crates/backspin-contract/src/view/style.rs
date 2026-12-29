@@ -49,6 +49,10 @@ pub struct Paint {
     /// 1 at the end, 0.5 in the middle.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<[Amount; 2]>,
+    /// Which point of itself stands there, in shares of itself; the same shares without a word, so
+    /// that it stays inside: at 1 its right edge is at the right edge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<[f32; 2]>,
     /// What stands over its edges is cut.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cuts: Option<bool>,
@@ -78,6 +82,7 @@ impl Paint {
             scale,
             shift,
             at,
+            by,
             cuts,
             part,
             is_hidden,
@@ -93,6 +98,7 @@ impl Paint {
         put(&mut self.scale, scale);
         put(&mut self.shift, shift);
         put(&mut self.at, at);
+        put(&mut self.by, by);
         put(&mut self.cuts, cuts);
         put(&mut self.part, part);
         put(&mut self.is_hidden, is_hidden);
@@ -138,6 +144,9 @@ pub struct Room {
     /// Where it stands itself across the direction it runs in, whatever its parent says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stands: Option<Align>,
+    /// Where its children stand across the direction they run in, in place of [`super::Look::align`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<Align>,
     /// The columns of a [`super::Kind::Grid`] or a [`super::Kind::Table`], in place of what these
     /// say themselves.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -183,6 +192,7 @@ impl Room {
             runs,
             spread,
             stands,
+            align,
             columns,
             least_cell,
             span,
@@ -205,6 +215,7 @@ impl Room {
         put(&mut self.runs, runs);
         put(&mut self.spread, spread);
         put(&mut self.stands, stands);
+        put(&mut self.align, align);
         put(&mut self.columns, columns);
         put(&mut self.least_cell, least_cell);
         put(&mut self.span, span);
@@ -417,7 +428,66 @@ impl<D: Into<Dist>> From<D> for Pads {
     }
 }
 
+impl Scrolls {
+    /// Its children stand beside each other and go sideways.
+    pub fn across() -> Self {
+        Self { way: Axis::Across, ..Self::default() }
+    }
+
+    /// Its children stand below each other, as without a word.
+    pub fn down() -> Self {
+        Self::default()
+    }
+
+    /// It comes to rest where a child of it begins.
+    #[must_use]
+    pub const fn snapping(mut self) -> Self {
+        self.snaps = true;
+        self
+    }
+
+    /// It stays at its end when something is added there, for as long as the user is at the end: a
+    /// chat, a log.
+    #[must_use]
+    pub const fn following(mut self) -> Self {
+        self.follows_end = true;
+        self
+    }
+}
+
+impl From<f32> for Letters {
+    /// So large, in points, and as they are else.
+    fn from(size: f32) -> Self {
+        Self { size: Some(size), ..Self::default() }
+    }
+}
+
 impl Pads {
+    /// At the top, the right, the foot and the left.
+    pub fn each<D: Into<Dist>>([top, right, bottom, left]: [D; 4]) -> Self {
+        Self { top: top.into(), right: right.into(), bottom: bottom.into(), left: left.into() }
+    }
+
+    /// Only above.
+    pub fn top(own: impl Into<Dist>) -> Self {
+        Self { top: own.into(), ..Self::default() }
+    }
+
+    /// Only at its foot.
+    pub fn bottom(own: impl Into<Dist>) -> Self {
+        Self { bottom: own.into(), ..Self::default() }
+    }
+
+    /// Only at its left.
+    pub fn left(own: impl Into<Dist>) -> Self {
+        Self { left: own.into(), ..Self::default() }
+    }
+
+    /// Only at its right.
+    pub fn right(own: impl Into<Dist>) -> Self {
+        Self { right: own.into(), ..Self::default() }
+    }
+
     /// `across` at the left and the right, `down` at the top and the foot.
     pub fn of(across: impl Into<Dist>, down: impl Into<Dist>) -> Self {
         let (across, down) = (across.into(), down.into());
@@ -477,6 +547,11 @@ pub enum Fill {
     Around {
         at: [f32; 2],
         reach: f32,
+        stops: Vec<Stop>,
+    },
+    /// One colour, that of these at which a value stands now; between two of them it is mixed.
+    Follows {
+        at: Amount,
         stops: Vec<Stop>,
     },
     /// The way a clock runs around a point, from the top: a colour wheel, a ring that fades.

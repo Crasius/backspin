@@ -21,8 +21,10 @@ use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use backspin_contract::clip::Span;
+use backspin_contract::drawing::Color;
 use backspin_contract::view::{
-    Amount, Cond, Ease, Effect, Follows, Form, Live, LiveValue, Run, Says, Value,
+    Amount, Cond, Ease, Effect, Fill, Follows, Form, HandAt, Live, LiveValue, Run, Says, Stop,
+    Value,
 };
 
 use super::hands::Does;
@@ -30,7 +32,7 @@ use super::rich::Piece;
 use super::style::Style;
 use super::when::While;
 use super::{IntoView, View};
-use crate::action::{Action, FromValue, Handler, both, parts};
+use crate::action::{Action, FromValue, Handler, Task, both, parts, way};
 use crate::run;
 use crate::state::{Bind, State};
 
@@ -211,6 +213,71 @@ impl Bind<f64> for Number {
     }
 }
 
+/// Two numbers in the app, across and down, which a [`point`](super::point) moves and looks outside
+/// of it follow: a colour, the part of a picture that is seen, a stick.
+///
+/// ```ignore
+/// let at = place("at", [0.5, 0.5], [0.0..=1.0, 0.0..=1.0]);
+/// row((point("Focus", &at, [0.0..=1.0, 0.0..=1.0]).face(|_, _| frame()), text(at.x().says("{}"))))
+/// ```
+pub fn place(name: impl ToString, start: [f64; 2], within: [RangeInclusive<f64>; 2]) -> Position {
+    let within = within.map(RangeInclusive::into_inner);
+    Position { own: declare(name, LiveValue::Place(start)), within }
+}
+
+/// See [`place`].
+#[derive(Clone)]
+pub struct Position {
+    own: Own,
+    within: [(f64, f64); 2],
+}
+
+impl Position {
+    /// Runs to a new place instead of jumping there.
+    #[must_use]
+    pub fn eases(self, ease: impl Into<Ease>) -> Self {
+        self.own.borrow_mut().live.ease = Some(ease.into());
+        self
+    }
+
+    /// Hears when the user moved it.
+    #[must_use]
+    pub fn on_change<T: 'static, M: 'static>(self, reaction: impl Action<T, [f64; 2], M>) -> Self {
+        heard(&self.own, reaction);
+        self
+    }
+
+    /// How far across it is.
+    pub fn x(&self) -> Reading {
+        Reading::new(self.key(), self.bound()[0], self.within[0])
+    }
+
+    /// How far down it is.
+    pub fn y(&self) -> Reading {
+        Reading::new(self.key(), self.bound()[1], self.within[1]).down()
+    }
+
+    fn key(&self) -> String {
+        self.own.borrow().live.key.clone()
+    }
+}
+
+impl Bind<[f64; 2]> for Position {
+    fn bound(&self) -> [f64; 2] {
+        match self.own.borrow().live.value {
+            LiveValue::Place(at) => at,
+            _ => self.within.map(|own| own.0),
+        }
+    }
+
+    /// The app has it already.
+    fn put(&self, _: [f64; 2]) {}
+
+    fn live(&self) -> Option<String> {
+        Some(self.key())
+    }
+}
+
 /// Runs from 0 to 1 in this time: a spinner, a title that comes in, a playhead.
 ///
 /// ```ignore
@@ -276,6 +343,23 @@ impl Clock {
     }
 }
 
+/// `range("Time", &time, 0.0..=1.0)` winds it, and it goes on from there.
+impl Bind<f64> for Clock {
+    fn bound(&self) -> f64 {
+        match self.0.borrow().live.value {
+            LiveValue::Clock { at, .. } => at.into(),
+            _ => 0.0,
+        }
+    }
+
+    /// The app has it already.
+    fn put(&self, _: f64) {}
+
+    fn live(&self) -> Option<String> {
+        Some(self.key())
+    }
+}
+
 impl Read for Clock {
     fn reading(&self) -> Reading {
         let at = match self.0.borrow().live.value {
@@ -297,6 +381,24 @@ pub fn pointer(group: impl ToString) -> Pointer {
     let over = group.to_string();
     let start = LiveValue::Pointer { over: over.clone(), stops: Vec::new() };
     Pointer(declare(format!("pointer {over}"), start))
+}
+
+/// See [`Pointer::picks`]: places across, and the number of each.
+pub(super) struct Picks<F> {
+    action: F,
+    stops: Vec<(f32, usize)>,
+}
+
+pub(super) const fn picks<F>(action: F, stops: Vec<(f32, usize)>) -> Picks<F> {
+    Picks { action, stops }
+}
+
+impl<T: 'static, M: 'static, F: Action<T, usize, M>> Action<T, HandAt, way::Picks<M>> for Picks<F> {
+    fn start(&self, this: Rc<T>, hand: HandAt) -> Option<Task> {
+        let near = |own: &&(f32, usize)| (own.0 - hand.part[0]).abs();
+        let at = self.stops.iter().min_by(|a, b| near(a).total_cmp(&near(b)))?.1;
+        self.action.start(this, at)
+    }
 }
 
 /// See [`pointer`].
@@ -346,6 +448,20 @@ impl Pointer {
     /// How far down it is.
     pub fn y(&self) -> Reading {
         Reading { is_down: true, ..self.x() }
+    }
+
+    /// What happens on the stop it is at, for a gesture on the view with its name: `Self::jump`
+    /// gets the number of the stop. `.group("gold").on(Click, over.picks(Self::jump))`. Enter does
+    /// it where the arrows went.
+    pub fn picks<T: 'static, M: 'static>(
+        &self,
+        action: impl Action<T, usize, M>,
+    ) -> impl Action<T, HandAt, way::Picks<M>> {
+        let stops = match &self.0.borrow().live.value {
+            LiveValue::Pointer { stops, .. } => stops.clone(),
+            _ => Vec::new(),
+        };
+        picks(action, stops.into_iter().zip(0..).collect())
     }
 }
 
@@ -416,6 +532,19 @@ pub trait Read {
         Self: Sized,
     {
         self.reading().follow(points.into_iter().map(|(value, own)| [value, own]).collect())
+    }
+
+    /// A colour that goes with it, `(value, colour)`, the values rising, mixed between two of them:
+    /// `.fill(level.colors([(0.0, Tone::Good), (80.0, Tone::Warning), (100.0, Tone::Bad)]))`.
+    fn colors<C>(&self, stops: impl IntoIterator<Item = (f32, C)>) -> Fill
+    where
+        Self: Sized,
+        C: Into<Color>,
+    {
+        let own = self.reading();
+        let ends = vec![[own.least, own.least], [own.most, own.most]];
+        let stops = stops.into_iter().map(Stop::from).collect();
+        Fill::Follows { at: own.follow(ends), stops }
     }
 
     /// Words that say it while it changes: `text(gain.says("{} %"))`. Their room is that of the

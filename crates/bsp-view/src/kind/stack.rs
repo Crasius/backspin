@@ -81,11 +81,11 @@ impl Widget for Stack {
                 None if fills => rect.height(),
                 None => view.high(on, child, id, width).min(rect.height()),
             };
-            let room = [rect.width() - width, rect.height() - height];
-            let [left, top] = match at {
-                Some([across, down]) => [room[0] * across, room[1] * down],
-                None => room.map(|room| (room * look::before(align)).floor()),
-            };
+            let (whole, size) = ([rect.width(), rect.height()], [width, height]);
+            let [left, top] = [0, 1].map(|axis| match at {
+                Some((at, by)) => whole[axis] * at[axis] - size[axis] * by[axis],
+                None => ((whole[axis] - size[axis]) * look::before(align)).floor(),
+            });
             let at = Pos::new(rect.min.x + left, rect.min.y + top);
             let was_centred = std::mem::replace(&mut view.is_centred, align == Align::Center);
             view.draw(on, child, id, Rect::sized(at, Size::new(width, height)));

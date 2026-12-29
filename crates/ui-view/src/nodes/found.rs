@@ -6,9 +6,11 @@
 //! **Finder.** The field has the keyboard from the start and keeps it after a pick. One line is
 //! marked: the first, or the one the arrows went to. Enter picks the marked line once the user
 //! walked; before that the add-on gets the words, so a line that is still from the words before
-//! is never picked. In a room of a fixed height the lines scroll in what is left of it.
+//! is never picked. In a room of a fixed height the lines scroll in what is left of it. A line is a
+//! [`Kind::Tick`] or any other view: one that does something on a click is walked to as well, and
+//! what does nothing, a heading or the words that nothing was found, only stands there.
 
-use backspin_contract::view::{Kind, Node, On, Value};
+use backspin_contract::view::{Button, Gesture, Hand, Kind, Node, On, Value};
 use bsp_view::state::Draft;
 use bsp_view::{Id, children};
 use egui::accesskit::Role;
@@ -154,11 +156,25 @@ fn switch(d: &mut Drawer<'_, '_>, ui: &Ui, (node, id): (&Node, Id)) {
     d.act(node, On::Change, Value::Bool(next));
 }
 
+/// Whether the arrows of a finder stop at this line.
+fn is_picked(line: &Node) -> bool {
+    let look = &line.look;
+    let is_clicked = |own: &Hand| own.what == Gesture::Click(Button::Left);
+    let answers = matches!(line.kind, Kind::Tick { .. })
+        || line.action(On::Click).is_some()
+        || look.does.is_some()
+        || look.hands.iter().any(is_clicked);
+    answers && look.disabled_because.is_none()
+}
+
+/// The lines of a finder, each with its height.
+type Lines<'d> = [(&'d Node, Id, f32)];
+
 /// What a finder keeps while it is on the screen.
 #[derive(Clone, Default)]
 struct Found {
     draft: Draft,
-    /// The place of the marked line, and whether the user went there.
+    /// The place of the marked line among those that are picked, and whether the user went there.
     marked: usize,
     has_walked: bool,
 }
@@ -180,7 +196,22 @@ pub(crate) fn finder_high<'d>(
     width: f32,
 ) -> f32 {
     let tools = tools_high(d, ui, node, id, width);
-    tokens::HEAD_CONTROL + GAP + tools + d.stacked(ui, node, id, width)
+    let lines: f32 = lines(d, ui, node, id, width).iter().map(|own| own.2).sum();
+    tokens::HEAD_CONTROL + GAP + tools + lines
+}
+
+fn lines<'d>(
+    d: &mut Drawer<'d, '_>,
+    ui: &Ui,
+    node: &'d Node,
+    id: Id,
+    width: f32,
+) -> Vec<(&'d Node, Id, f32)> {
+    let high = |(line, id): (&'d Node, Id)| {
+        let is_tick = matches!(line.kind, Kind::Tick { .. });
+        (line, id, if is_tick { TICK } else { d.high(ui, line, id, width) })
+    };
+    children(node, id).map(high).collect()
 }
 
 pub(crate) fn finder<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect: Rect) {
@@ -214,9 +245,11 @@ pub(crate) fn finder<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id
     if is_reset {
         (found.marked, found.has_walked) = (0, false);
     }
-    let lines: Vec<(&Node, Id)> = children(node, id).collect();
-    let has_walked = keys(d, ui, node, (&field, &mut found), &lines);
-    found.marked = found.marked.min(lines.len().saturating_sub(1));
+    let lines = lines(d, ui, node, id, rect.width());
+    let picked: Vec<(&Node, Id)> =
+        lines.iter().filter(|own| is_picked(own.0)).map(|own| (own.0, own.1)).collect();
+    let has_walked = keys(d, ui, node, (&field, &mut found), &picked);
+    found.marked = found.marked.min(picked.len().saturating_sub(1));
     let mut top = place.bottom() + GAP;
     for (at, tool) in node.tools.iter().enumerate().filter(|(_, tool)| tool.kind != Kind::Nothing) {
         let own = id.with(("tool", at));
@@ -228,7 +261,8 @@ pub(crate) fn finder<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id
         top = place.bottom() + GAP;
     }
     let room = rect.with_min_y(top);
-    let clicked = draw_lines(d, ui, (&lines, id), room, (&found, is_reset, has_walked));
+    let marked = picked.get(found.marked).map(|own| own.1);
+    let clicked = draw_lines(d, ui, (&lines, id), room, (marked, is_reset, has_walked));
     if clicked {
         field.request_focus();
     }
@@ -261,7 +295,10 @@ fn keys(
     if ui.input(|input| input.key_pressed(Key::Enter)) {
         field.request_focus();
         match lines.get(found.marked).filter(|_| found.has_walked) {
-            Some(line) => switch(d, ui, *line),
+            Some(line) if matches!(line.0.kind, Kind::Tick { .. }) => switch(d, ui, *line),
+            Some((line, _)) => {
+                d.clicked(ui, line);
+            }
             None => {
                 d.act(node, On::Submit, Value::Text(found.draft.text.clone()));
             }
@@ -284,12 +321,12 @@ fn keys(
 fn draw_lines<'d>(
     d: &mut Drawer<'d, '_>,
     ui: &mut Ui,
-    (lines, id): (&[(&'d Node, Id)], Id),
+    (lines, id): (&Lines<'d>, Id),
     room: Rect,
-    (found, is_reset, has_walked): (&Found, bool, bool),
+    (marked, is_reset, has_walked): (Option<Id>, bool, bool),
 ) -> bool {
     #[expect(clippy::cast_precision_loss, reason = "the lines of a list")]
-    let (count, marked) = (lines.len() as f32, found.marked as f32);
+    let count = lines.len() as f32;
     let height = room.height().max(LEAST.min(count) * TICK);
     let mut area = ScrollArea::vertical()
         .id_salt(eid(id.with("lines")))
@@ -299,27 +336,53 @@ fn draw_lines<'d>(
     if is_reset {
         area = area.vertical_scroll_offset(0.0);
     } else if has_walked {
-        let middle = marked * TICK - (height - TICK) * 0.5;
+        let before = lines.iter().take_while(|own| Some(own.1) != marked).map(|own| own.2);
+        let middle = before.sum::<f32>() - (height - TICK) * 0.5;
         area = area.vertical_scroll_offset(middle.max(0.0));
     }
     let mut is_clicked = false;
     ui_widgets::within(ui, room, |ui| {
         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        area.show_rows(ui, TICK, lines.len(), |ui, range| {
-            for at in range {
-                let Some((line, id)) = lines.get(at) else { continue };
-                let size = vec2(ui.available_width(), TICK);
-                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                let is_on = line.look.disabled_because.is_none();
-                ui.add_enabled_ui(is_on, |ui| {
-                    tick(d, ui, (line, *id), rect, at == found.marked);
-                });
-                let own = ui.ctx().read_response(eid(id.with("tick")));
-                is_clicked |= own.is_some_and(|own| own.clicked());
+        area.show_viewport(ui, |ui, seen| {
+            let size = vec2(ui.available_width(), lines.iter().map(|own| own.2).sum());
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            let mut top = 0.0;
+            for (line, id, high) in lines {
+                let place = Rect::from_min_size(pos2(0.0, top), vec2(size.x, *high));
+                top += high;
+                if seen.y_range().intersects(place.y_range()) {
+                    let place = place.translate(rect.min.to_vec2());
+                    is_clicked |= draw_line(d, ui, (line, *id), place, marked == Some(*id));
+                }
             }
         });
     });
     is_clicked
+}
+
+/// One line of a finder; whether it was clicked.
+fn draw_line<'d>(
+    d: &mut Drawer<'d, '_>,
+    ui: &mut Ui,
+    (line, id): (&'d Node, Id),
+    rect: Rect,
+    is_marked: bool,
+) -> bool {
+    if matches!(line.kind, Kind::Tick { .. }) {
+        ui_widgets::within(ui, rect, |ui| {
+            ui.add_enabled_ui(line.look.disabled_because.is_none(), |ui| {
+                tick(d, ui, (line, id), rect, is_marked);
+            });
+        });
+        let own = ui.ctx().read_response(eid(id.with("tick")));
+        return own.is_some_and(|own| own.clicked());
+    }
+    if is_marked {
+        ui.painter().rect_filled(rect, tokens::RADIUS_CONTROL, d.stage.palette.field);
+    }
+    d.draw(ui, line, id, area(rect));
+    let is_released = ui.input(|input| input.pointer.primary_clicked());
+    is_released && is_picked(line) && ui.rect_contains_pointer(rect)
 }
 
 /// The room inside the box of small words, between them, and the least a field needs beside them.

@@ -3,8 +3,6 @@
 
 #![expect(clippy::needless_pass_by_value, reason = "a handler gets what it is about")]
 
-use std::time::Duration;
-
 use backspin::contract::message::Level;
 use backspin::contract::view::{Behaviour, HandAt, LiveValue, Node, Value};
 use backspin::prelude::*;
@@ -285,10 +283,10 @@ fn a_switch_with_a_face_and_a_link_in_words_are_heard() {
 fn a_clock_runs_without_the_add_on_which_hears_its_end() {
     let mut app = app("title");
     let mut page = app.page("board");
-    assert!(page.sees("Ace") && !page.passes(Duration::from_millis(1500)).sees("Ace"));
-    page.click("Pause").passes(Duration::from_secs(60));
+    assert!(page.sees("Ace") && !page.passes(millis(1500)).sees("Ace"));
+    page.click("Pause").passes(secs(60));
     assert_eq!(heard(&mut page), [""; 0], "it stands");
-    page.click("Pause").passes(Duration::from_millis(500)).passes(Duration::from_secs(60));
+    page.click("Pause").passes(millis(500)).passes(secs(60));
     assert_eq!(heard(&mut page), ["over"]);
 }
 
@@ -333,4 +331,76 @@ fn while_it_is_worked_on_each_view_says_where_it_was_made() {
     assert!(tree.source.replace('\\', "/").contains("tests/alive.rs"), "{}", tree.source);
     assert_eq!(line(&tree.children[0]), line(tree) + 1);
     assert_eq!(line(&tree.children[1]), line(tree) + 2);
+}
+
+/// What the hand and the values of a view do, for a test.
+#[derive(Default)]
+struct Hands {
+    gain: State<f64>,
+    typed: State<String>,
+    seen: State<Vec<String>>,
+}
+
+impl Addon for Hands {
+    fn setup(app: &mut Setup<Self>) {
+        app.page("hands", "Hands", Self::page);
+    }
+}
+
+impl Hands {
+    fn page(&self) -> View {
+        let at = place("at", [0.5, 0.5], [0.0..=1.0, 0.0..=1.0]).on_change(Self::moved);
+        let line = |name: &'static str| {
+            let look = |own: Paints| own.opacity(0.5);
+            card(row((
+                label(name),
+                small("Held").hidden().when(within(name, Dragged), Painted::shown),
+            )))
+            .group(name)
+            .drags(name)
+            .takes_order("Move here", |_: &Self, _: Carried| {})
+            .when(DropOver, look)
+        };
+        column((
+            range("Gain", &self.gain, 0.0..=100.0).face(|_| text("gain")),
+            field(&self.typed).placeholder("A name"),
+            point("Stick", &at, [0.0..=1.0, 0.0..=1.0]).face(|_, _| text("stick")),
+            text("On the left")
+                .when(at.x().below(0.4), Roomed::strong)
+                .when(at.x().at_least(0.4), Roomed::gone),
+            drawing(Drawing::new(20.0, 20.0))
+                .area("y", |own| own.rect([0.0; 2], [9.0; 2]).named("Button Y"))
+                .on(Key::RIGHT, Self::walked),
+            text("Calm").hidden().when(LessMotion, Painted::shown),
+            line("One"),
+            line("Two"),
+        ))
+    }
+
+    fn moved(&self, [x, _]: [f64; 2]) {
+        self.seen.update(|own| own.push(format!("at {x}")));
+    }
+
+    fn walked(&self) {
+        self.seen.update(|own| own.push("walked".into()));
+    }
+}
+
+#[test]
+fn a_test_has_the_hands_of_a_user() {
+    let mut app = TestApp::<Hands>::new();
+    let mut page = app.page("hands");
+    page.types("Ace");
+    page.types_in("A name", "Aces");
+    assert!(!page.sees("On the left"));
+    page.points("Stick", [0.2, 0.9]);
+    assert!(page.sees("On the left"), "it follows in the app");
+    page.by_hand("Button Y", Key::RIGHT);
+    assert!(!page.sees("Calm") && page.less_motion().sees("Calm"));
+    assert!(!page.sees("Held"));
+    assert!(page.drags_over("One", Spot::After, "Two").sees("Held"));
+    app.addon(|own| {
+        assert_eq!(own.typed.get(), "Aces", "the field, not the number above it");
+        assert_eq!(own.seen.get(), ["at 0.2", "walked"]);
+    });
 }

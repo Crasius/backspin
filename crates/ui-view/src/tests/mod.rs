@@ -6,6 +6,7 @@ mod gallery;
 mod kit;
 mod measure;
 mod pages;
+mod palette;
 mod sorting;
 mod walks;
 

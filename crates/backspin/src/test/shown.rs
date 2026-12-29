@@ -159,20 +159,18 @@ impl<T: Addon> Shown<'_, T> {
     /// # Panics
     /// When the one cannot be dragged or the other takes nothing there.
     pub fn drag(&mut self, item: &str, spot: Spot, name: &str) -> Result<(), String> {
-        let from = around(self.tree(), item, &|own| own.look.carries().is_some());
-        let carried = from.and_then(|own| own.look.carries());
+        let carried = carries(self.tree(), item).and_then(|own| own.look.carries());
         let (item, others) = carried.unwrap_or_else(|| panic!("`{item}` cannot be dragged"));
         let (item, others) = (item.to_owned(), others.into_iter().map(str::to_owned).collect());
         let all = Carried { item, others, spot };
-        let says = |own: &Takes| if spot == Spot::On { &own.items } else { &own.beside }.is_empty();
-        let takes = |own: &Node| own.look.takes.as_ref().is_some_and(|own| !says(own));
-        let target = around(self.tree(), name, &takes);
+        let target = takes_there(self.tree(), name, spot);
         let target = target.unwrap_or_else(|| panic!("`{name}` takes nothing there"));
         let action = target.action(On::Drop).expect("what takes something says what happens then");
         let takes = target.look.takes.clone().unwrap_or_default();
         let refused = all.all().find_map(|own| takes.refusal(own, spot)).map(str::to_owned);
         let Carried { item, others, .. } = all;
         let dropped = view::Drop { item: Some(item), others, spot, ..view::Drop::default() };
+        self.eyes().held = None;
         self.act(action, Value::Drop(dropped));
         refused.map_or(Ok(()), Err)
     }
@@ -246,8 +244,32 @@ impl<T: Addon> Shown<'_, T> {
     }
 
     /// Types into the first field.
+    ///
+    /// # Panics
+    /// When there is none.
     pub fn types(&mut self, text: &str) -> &mut Self {
-        self.change(On::Change, Value::Text(text.to_owned()))
+        let field = find_node(self.tree(), &is_field).and_then(|own| own.action(On::Change));
+        let action = field.expect("there is a field that says what is typed");
+        self.act(action, Value::Text(text.to_owned()))
+    }
+
+    /// Types into the field that is called so: by its name, its hint or what stands in it while it
+    /// is empty.
+    ///
+    /// # Panics
+    /// When there is none.
+    pub fn types_in(&mut self, name: &str, text: &str) -> &mut Self {
+        let is_it = |own: &Node| {
+            let (Kind::Field { placeholder: hint, .. } | Kind::Finder { placeholder: hint, .. }) =
+                &own.kind
+            else {
+                return false;
+            };
+            hint == name || is_called(own, name)
+        };
+        let field = find_node(self.tree(), &is_it).and_then(|own| own.action(On::Change));
+        let action = field.unwrap_or_else(|| panic!("there is no field called `{name}`"));
+        self.act(action, Value::Text(text.to_owned()))
     }
 
     /// Does what the tree has this number for, as the app does: for a program that shows the view
@@ -290,6 +312,24 @@ fn find(node: &Node, name: &str, on: On) -> Option<u32> {
 /// The first node, from the top, that has this name itself and not by something in it.
 fn named<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
     find_node(node, &|own| is_called(own, name))
+}
+
+/// What is dragged with what is called so.
+#[doc(hidden)]
+pub fn carries<'a>(tree: &'a Node, name: &str) -> Option<&'a Node> {
+    around(tree, name, &|own| own.look.carries().is_some())
+}
+
+/// What takes something else there with what is called so.
+#[doc(hidden)]
+pub fn takes_there<'a>(tree: &'a Node, name: &str, spot: Spot) -> Option<&'a Node> {
+    let says = |own: &Takes| !if spot == Spot::On { &own.items } else { &own.beside }.is_empty();
+    around(tree, name, &|own| own.look.takes.as_ref().is_some_and(says))
+}
+
+/// Whether something is typed into it.
+const fn is_field(own: &Node) -> bool {
+    matches!(own.kind, Kind::Field { .. } | Kind::Finder { .. } | Kind::Secret { .. })
 }
 
 /// The innermost one for which this is so, of what is called `name` and all it lies in.

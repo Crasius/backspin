@@ -1,7 +1,7 @@
 //! Whom the keyboard reaches, where Tab stops in a walk, and what the keys do.
 
 use backspin_contract::view::{
-    Behaviour, Button, Gesture, Keys, LiveValue, Node, Phase, Value, Walk, answering,
+    Behaviour, Button, Gesture, Keys, Node, Phase, Value, Walk, answering,
 };
 
 use super::under::Place;
@@ -108,7 +108,11 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         if has_stops {
             for (key, by) in [("ArrowLeft", -1), ("ArrowRight", 1)] {
                 if self.stage.key(on, key, &any).is_some() {
-                    has_gone |= self.alive.kept().lives.step(&look.group, by);
+                    let mut kept = self.alive.kept();
+                    if kept.lives.step(&look.group, by) {
+                        kept.left_at = self.under.pointer;
+                        has_gone = true;
+                    }
                 }
             }
         }
@@ -117,13 +121,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
 
     /// Whether a value follows the pointer over `group` from one place to the next.
     pub(crate) fn has_stops_over(&self, group: &str) -> bool {
-        let root = self.alive.entry(0).map(|own| own.what.look());
-        root.is_some_and(|look| {
-            look.lives.iter().any(|own| match &own.value {
-                LiveValue::Pointer { over, stops } => over == group && !stops.is_empty(),
-                _ => false,
-            })
-        })
+        self.alive.kept().lives.stop(group, self.alive.world.now).is_some()
     }
 
     /// Who of the walk `walk` is next to who has the keyboard.

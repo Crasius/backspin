@@ -110,7 +110,7 @@ pub(crate) fn least_wide<'d, S: Stage<'d>>(
     on: &S::Floor,
     (node, id): (&'d Node, Id),
 ) -> f32 {
-    if node.look.align == Align::Baseline {
+    if view.align(node) == Align::Baseline {
         return view.wide(on, node, id).min(LEAST_WORDS);
     }
     // Those with a rank need no room.
@@ -225,7 +225,7 @@ fn goes_on<'d, S: Stage<'d>>(
     all: &[Part<'d>],
     room: f32,
 ) -> bool {
-    if view.lined.contains(&address(row)) || row.look.align == Align::Baseline {
+    if view.lined.contains(&address(row)) || view.align(row) == Align::Baseline {
         return false;
     }
     least(view, on, row, all) > room + 0.5
@@ -241,8 +241,9 @@ fn widths<'d, S: Stage<'d>>(
 ) -> Vec<f32> {
     let room = room - gaps(view, node, all);
     let leasts: Vec<f32> = all.iter().map(|own| view.least(on, own.node, own.id)).collect();
-    let is_line = node.look.align == Align::Baseline;
-    let is_exact = is_line || node.look.align == Align::Center;
+    let align = view.align(node);
+    let is_line = align == Align::Baseline;
+    let is_exact = is_line || align == Align::Center;
     let own = |(part, least): (&Part<'d>, &f32)| match part.own.width {
         _ if part.own.grow > 0.0 => *least,
         Some(long @ Long::Share(_)) => part.own.clamped(long.of(room)),
@@ -334,7 +335,8 @@ fn side_by_side<'d, S: Stage<'d>>(
 ) {
     let widths = widths(view, on, node, &all, rect.width());
     let row = view.own(node);
-    let is_level = match node.look.align {
+    let align = view.align(node);
+    let is_level = match align {
         Align::Baseline => true,
         Align::Auto => stands_on_one_line(node),
         Align::Start | Align::Center | Align::End | Align::Stretch => false,
@@ -350,7 +352,7 @@ fn side_by_side<'d, S: Stage<'d>>(
     for ((part, width), before) in all.into_iter().zip(widths).zip(before) {
         left += (row.gap[0] + between) * before;
         let Part { node: child, id, own } = part;
-        let align = stands(&own, node.look.align);
+        let align = stands(&own, align);
         let is_tall = align == Align::Stretch || gives_way(child);
         let height = if is_tall {
             rect.height()

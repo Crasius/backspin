@@ -150,7 +150,11 @@ fn part<'d, S: Stage<'d>>(view: &mut View<'d, S>, on: &mut S::Floor, part: &'d P
         return;
     }
     let center = part.around.map_or(around.center(), |own| frame.at(own));
-    let group = |own: &crate::paint::Seen| Group { around: center, ..own.group(around) };
+    // It is moved in the units of the drawing, like all that is said in one.
+    let group = |own: &crate::paint::Seen| {
+        let shift = own.shift.map(|own| own * frame.scale);
+        Group { around: center, shift, ..own.group(around) }
+    };
     let opacity = if shows { seen.opacity } else { 0.0 };
     let now = Group { opacity, ..group(&seen) };
     let still = Group { opacity: 1.0, ..rests.as_ref().map_or(now, group) };

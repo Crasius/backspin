@@ -338,16 +338,25 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         })
     }
 
-    /// Where `node` stands in the stack it is in, in shares of the room it leaves; `None` for one
-    /// that says nothing about it.
-    pub(crate) fn stands_at(&mut self, node: &'d Node) -> Option<[f32; 2]> {
+    /// Where `node` stands in the stack it is in, in shares of the stack, and which point of the node
+    /// stands there, in shares of the node; `None` for one that says nothing about it.
+    pub(crate) fn stands_at(&mut self, node: &'d Node) -> Option<([f32; 2], [f32; 2])> {
         let at = self.alive.find(node)?;
         let look = &node.look;
         let says = |own: &backspin_contract::view::Paint| own.at.is_some();
         let is_said = look.paint.as_deref().is_some_and(says)
             || look.when.iter().any(|own| says(&own.paint))
             || look.appears.as_deref().is_some_and(|own| says(&own.from));
-        if is_said { self.paint_of(at).0.at } else { None }
+        if !is_said {
+            return None;
+        }
+        let paint = self.paint_of(at).0;
+        paint.at.map(|at| (at, paint.by.unwrap_or(at)))
+    }
+
+    /// Where the children of `node` stand across the direction they run in.
+    pub(crate) fn align(&mut self, node: &Node) -> Align {
+        self.room(node).and_then(|own| own.align).unwrap_or(node.look.align)
     }
 
     /// Does `then` in a room of its own, `width` wide: what stands in it is asked how it looks there.

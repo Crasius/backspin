@@ -49,7 +49,8 @@ pub use hands::{
 };
 pub(crate) use live::Draft;
 pub use live::{
-    Clock, Flag, Number, Pointer, Read, Reading, clock, each, flag, local, pointer, scope, value,
+    Clock, Flag, Number, Pointer, Position, Read, Reading, clock, each, flag, local, place,
+    pointer, scope, value,
 };
 pub(crate) use menu::entries;
 pub use menu::{Entry, entry, separator, submenu};
@@ -58,8 +59,8 @@ pub use style::{Fills, Painted, Paints, Roomed, Style, share};
 pub use when::{
     Busy, CanDrop, Checked, Condition, Dark, Disabled, Dragged, DropOver, DropRefused, Empty,
     Focus, FocusSeen, FocusWithin, GameRuns, HostGone, Hover, Invalid, LessMotion, Light, Mixed,
-    Open, Pressed, ReadOnly, Renaming, Selected, Unsent, While, WindowBehind, high, low, narrow,
-    wide, within,
+    Open, Pressed, ReadOnly, Renaming, Selected, Unsent, While, WindowBehind, anywhere, high, low,
+    narrow, wide, within,
 };
 pub use widgets::{
     Shelf, asset, board, board_part, button, card, check, chip, clips, column, columns, display,

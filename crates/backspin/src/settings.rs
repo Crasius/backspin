@@ -20,7 +20,7 @@
 //! ```
 
 use backspin_contract::op::{Answer, Op, Question};
-use backspin_contract::package::Setting;
+use backspin_contract::package::{Setting, SettingValue};
 use backspin_contract::view::Choice;
 use backspin_contract::{Blob, decode, encode};
 use serde::de::DeserializeOwned;
@@ -37,6 +37,12 @@ pub trait Settings: Serialize + DeserializeOwned + 'static {
     /// The values while the user changed none.
     #[doc(hidden)]
     fn unchanged() -> Self;
+}
+
+/// The shipped value of a field as the app shows it.
+#[doc(hidden)]
+pub fn shipped(value: &impl Serialize) -> SettingValue {
+    decode(&encode(value)).unwrap_or_default()
 }
 
 /// An enum the user picks a variant of. Written by `#[derive(Choices)]`.

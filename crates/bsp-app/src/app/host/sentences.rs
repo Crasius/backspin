@@ -121,6 +121,7 @@ mod tests {
         let files = |root: &str| permission(&Permission::Files(root.to_owned()));
         assert_eq!(files("appdata:FPSAimTrainer/stats"), "Read files of FPSAimTrainer");
         assert_eq!(files("steam:730/game/csgo"), "Read the game's files");
+        assert_eq!(files("backspin:earlier"), "Read the collections you made before");
         let host = Permission::Internet("*.leagueoflegends.com".to_owned());
         assert_eq!(permission(&host), "Connect to leagueoflegends.com");
     }

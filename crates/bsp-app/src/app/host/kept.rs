@@ -45,7 +45,12 @@ impl Folder {
                 let mut waiting = HashMap::from([first]);
                 waiting.extend(written.try_iter());
                 for (name, content) in waiting {
-                    let _not_kept = bsp_store::atomic::write(&folder.join(name), &content);
+                    let file = folder.join(name);
+                    let _not_kept = if content.is_empty() {
+                        std::fs::remove_file(&file)
+                    } else {
+                        bsp_store::atomic::write(&file, &content)
+                    };
                 }
             }
         });
@@ -88,6 +93,13 @@ impl Kept for Folder {
     fn keep(&self, key: &str, content: &[u8]) {
         let name = file_name(key);
         let mut views = self.views.borrow_mut();
+        if content.is_empty() {
+            if let (Some(_), Some(writes)) = (views.remove(&name), &self.writes) {
+                // The writer ends only with the app.
+                let _ended = writes.send((name, Vec::new()));
+            }
+            return;
+        }
         let is_same = views.get(&name).is_some_and(|known| known == content);
         let has_room = views.len() < MOST || views.contains_key(&name);
         if is_same || content.len() > LARGEST || !has_room {
@@ -114,6 +126,8 @@ mod tests {
         let kept = Folder::open(folder.clone());
         assert_eq!(kept.load(key).as_deref(), Some(b"last".as_slice()));
         assert_eq!(kept.load("matches/card/league-of-legends"), None, "another view");
+        kept.keep(key, &[]);
+        assert_eq!(kept.load(key), None, "thrown away");
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

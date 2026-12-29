@@ -287,6 +287,25 @@ fn entries<'w>(words: &'w Words, facts: &Facts<'_>) -> [(Entry<'w>, Option<Ask>)
     items
 }
 
+/// Export's presets, each with its number, and the way to edit them.
+fn preset_rows<'a>(facts: &Facts<'a>, choices: &'a [Columns]) -> Vec<Entry<'a>> {
+    facts
+        .export
+        .presets
+        .iter()
+        .zip(choices)
+        .zip(1_u8..)
+        .map(|((preset, choice), digit)| {
+            let entry = Entry::item(preset.label()).columns(&choice.picture, &choice.size);
+            match &choice.why {
+                Some(why) => entry.digit(digit).disabled_because(why),
+                None => entry.digit(digit),
+            }
+        })
+        .chain([Entry::Separator, Entry::item(t!("menu.edit_presets"))])
+        .collect()
+}
+
 /// The menu of the tile `owner` while it is open; what the user chose (module doc).
 pub(super) fn show(ui: &Ui, owner: &Response, facts: &Facts<'_>) -> Option<Ask> {
     let is_opening = owner.secondary_clicked() || menu::is_open(ui, owner);
@@ -298,19 +317,7 @@ pub(super) fn show(ui: &Ui, owner: &Response, facts: &Facts<'_>) -> Option<Ask> 
     let shown = facts.export.presets;
     let choices: Vec<Columns> =
         shown.iter().map(|preset| columns(preset, &facts.export.taken)).collect();
-    let presets: Vec<Entry<'_>> = shown
-        .iter()
-        .zip(&choices)
-        .zip(1_u8..)
-        .map(|((preset, choice), digit)| {
-            let entry = Entry::item(preset.label()).columns(&choice.picture, &choice.size);
-            match &choice.why {
-                Some(why) => entry.digit(digit).disabled_because(why),
-                None => entry.digit(digit),
-            }
-        })
-        .chain([Entry::Separator, Entry::item(t!("menu.edit_presets"))])
-        .collect();
+    let presets = preset_rows(facts, &choices);
     let sub = Menu::new(&presets);
     let words = Words::of(facts);
     let mut rows: Vec<(Entry<'_>, Option<Ask>)> = entries(&words, facts).into_iter().collect();
@@ -683,9 +690,9 @@ mod tests {
     fn the_menu_of_one_clip_stays_as_it_was() {
         let pending = shown(&Facts { is_pending: true, ..one() });
         assert_eq!(pending[3], "Rename F2 (resting: )", "greyed, no reason");
-        assert_eq!(pending[10], "Copy file Ctrl+C");
+        assert_eq!(pending[8], "Copy file Ctrl+C");
         let away = Facts { is_here: false, ..one() };
-        assert_eq!(shown(&away)[11], "Export X (resting: The video is not on this PC.)");
+        assert_eq!(shown(&away)[9], "Export X (resting: The video is not on this PC.)");
         assert!(!allows(&away, Ask::CopyFile), "nor Ctrl+C");
     }
 

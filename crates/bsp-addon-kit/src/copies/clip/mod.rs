@@ -28,7 +28,7 @@ use super::{Files, Place};
 use crate::library;
 
 /// What the clip's threads share (module doc).
-pub(crate) struct Site {
+pub struct Site {
     pub(crate) paths: AppPaths,
     pub(crate) clock: Arc<dyn Clock>,
     /// How the waits of the clip's threads follow `clock`.

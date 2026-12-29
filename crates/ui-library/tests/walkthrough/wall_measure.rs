@@ -103,6 +103,7 @@ fn turn(harness: &mut Harness<'_, App>) -> (Vec<Duration>, usize) {
                 source: MouseWheelSource::Wheel,
                 modifiers: Modifiers::NONE,
             });
+            #[expect(clippy::disallowed_methods, reason = "a measurement is about real time")]
             let start = Instant::now();
             harness.step();
             times.push(start.elapsed());

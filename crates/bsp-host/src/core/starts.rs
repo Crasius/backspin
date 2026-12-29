@@ -28,6 +28,7 @@ const FAULTS: usize = 3;
 
 const FAULTS_IN: TimeSpan = TimeSpan::from_secs(600);
 
+#[expect(clippy::multiple_inherent_impl, reason = "the core's part for starts and ends")]
 impl Core {
     pub(super) fn start_background(&mut self) {
         let works = |own: &Own| own.package.setup.works_in_background;

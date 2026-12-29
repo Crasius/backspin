@@ -14,6 +14,7 @@ use crate::files;
 use crate::keep::Keep;
 use crate::net::places::Places;
 
+#[expect(clippy::multiple_inherent_impl, reason = "the core's part for packages")]
 impl Core {
     pub(super) fn find_addons(&mut self) {
         let (choices, note) = Choices::load(&self.parts.paths, true);

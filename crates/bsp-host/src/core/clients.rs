@@ -39,6 +39,7 @@ pub(super) struct Open {
     pub(super) about: About,
 }
 
+#[expect(clippy::multiple_inherent_impl, reason = "the core's part for its clients")]
 impl Core {
     pub(super) fn send(&self, client: ClientId, message: &FromHost) {
         if let Err(error) = self.parts.shared.windows.app.send(client, message) {

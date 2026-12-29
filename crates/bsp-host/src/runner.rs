@@ -316,7 +316,7 @@ impl Runner {
     fn opened(&mut self, letter: Letter) -> Option<ToAddon> {
         match letter {
             Letter::Show { view, contribution, about, is_again } => {
-                let clips = self.run.shared.library.clips();
+                let clips = clips_for(&about, &self.run.shared.library);
                 let own = Asked {
                     contribution: contribution.clone(),
                     about: identity(&about, &clips),
@@ -341,7 +341,8 @@ impl Runner {
                 Some(ToAddon::Show { view, contribution, subject })
             }
             Letter::Run { contribution, about, .. } => {
-                let subject = subject(about, &self.run.shared.library.clips())?;
+                let clips = clips_for(&about, &self.run.shared.library);
+                let subject = subject(about, &clips)?;
                 self.sees(&subject);
                 Some(ToAddon::Run { contribution, subject })
             }
@@ -509,6 +510,21 @@ fn identity(about: &About, clips: &Clips) -> u64 {
     hasher.finish()
 }
 
+/// The library, for what is about clips. Anything else is shown while the first scan after the
+/// start still reads it, which takes a while for a large one.
+fn clips_for(about: &About, library: &Library) -> Arc<Clips> {
+    match about {
+        About::None | About::Whether | About::Game(_) | About::Shown(_) | About::Own(_) => {
+            Arc::default()
+        }
+        About::Clip(_)
+        | About::Clips(_)
+        | About::Wall { .. }
+        | About::Library(_)
+        | About::Frames { .. } => library.clips(),
+    }
+}
+
 /// The clips of a list, by their versions; none for anything else.
 fn listed(about: &About, clips: &Clips) -> Vec<(ClipId, u64)> {
     let own = |held: &Arc<Held>| (held.clip.id, held.version);
@@ -587,6 +603,15 @@ mod tests {
     use std::sync::mpsc::channel;
 
     use super::*;
+
+    #[test]
+    fn what_is_about_no_clip_does_not_wait_for_the_library() {
+        // Nothing ever reads this one.
+        let library = Library::default();
+        for about in [About::None, About::Game("cs2".to_owned()), About::Own(Blob::default())] {
+            assert!(clips_for(&about, &library).get(ClipId(1)).is_none());
+        }
+    }
 
     #[test]
     fn a_start_that_is_over_writes_nothing_and_its_end_waits_for_what_it_writes() {

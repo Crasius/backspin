@@ -96,7 +96,7 @@ fn a_question_nobody_answers_is_answered_at_once() {
     assert_eq!(fault(1), FaultKind::Missing);
     // It ends in the middle of the answer.
     hear(&recorder, 2, "game");
-    assert_eq!(fault(2), FaultKind::Failed);
+    assert_eq!(fault(2), FaultKind::Lost);
     recorder.until(|notice| matches!(notice, FromHost::Silent(own) if own == "game").then_some(()));
     app.switch("game", false);
     hear(&recorder, 3, "game");

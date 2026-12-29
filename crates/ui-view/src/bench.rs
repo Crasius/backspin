@@ -123,9 +123,11 @@ impl Bench {
             key: None,
             order: 0,
             needs_video: false,
+            needs_track: None,
             one_clip: false,
             asks: false,
             runs: false,
+            stands: None,
         };
         let added = Added { addon: "sample".into(), addon_name: "Sample".into(), contribution };
         let about = About::None;

@@ -44,7 +44,20 @@ pub(crate) struct Drawer<'d, 'a> {
     pub heights: HashMap<(usize, u32), f32>,
 }
 
-impl Painter<'_> {
+impl<'a> Painter<'a> {
+    fn drawer<'d>(&'d mut self, ui: &Ui, (added, about): (&'d Added, &'d About)) -> Drawer<'d, 'a> {
+        Drawer {
+            added,
+            about,
+            palette: theme::palette(ui.ctx()),
+            setting: None,
+            is_centred: false,
+            widths: HashMap::new(),
+            heights: HashMap::new(),
+            painter: self,
+        }
+    }
+
     /// Shows a contribution's view and sends what the user does to it. Nothing while there is
     /// nothing. Whether something stands there now.
     pub fn view(&mut self, ui: &mut Ui, added: &Added, about: &About) -> bool {
@@ -57,16 +70,7 @@ impl Painter<'_> {
     /// Draws a node that came inside something else: a heading of a group, a mark's detail.
     pub fn node(&mut self, ui: &mut Ui, added: &Added, about: &About, node: &Node) {
         let id = view_id(ui, added, about);
-        let mut drawer = Drawer {
-            added,
-            about,
-            palette: theme::palette(ui.ctx()),
-            setting: None,
-            is_centred: false,
-            widths: HashMap::new(),
-            heights: HashMap::new(),
-            painter: self,
-        };
+        let mut drawer = self.drawer(ui, (added, about));
         let width = ui.available_width();
         let natural = layout::high(&mut drawer, ui, node, id, width);
         let room = ui.available_height();
@@ -74,6 +78,19 @@ impl Painter<'_> {
         let height = if fills && room.is_finite() { room } else { natural };
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         layout::draw(&mut drawer, ui, node, id, rect);
+    }
+
+    /// The height a node takes at `width`: for a place that has to know before it draws, as the
+    /// preview over the timeline does.
+    pub fn height(
+        &mut self,
+        ui: &Ui,
+        (added, about): (&Added, &About),
+        node: &Node,
+        width: f32,
+    ) -> f32 {
+        let id = view_id(ui, added, about);
+        layout::high(&mut self.drawer(ui, (added, about)), ui, node, id, width)
     }
 
     /// A whole page below the app's page head: with the pages' padding, scrolling when it is

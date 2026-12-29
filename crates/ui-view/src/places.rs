@@ -537,9 +537,11 @@ mod tests {
             key: None,
             order: 0,
             needs_video: false,
+            needs_track: None,
             one_clip: false,
             asks: false,
             runs: false,
+            stands: None,
         };
         let setup = Setup { contributions: vec![own], ..Setup::default() };
         let package = Package { id: "matches".to_owned(), setup, ..Package::default() };
@@ -589,7 +591,8 @@ mod tests {
     fn a_list_from_before_a_switch_does_not_turn_it_back_and_a_failure_does() {
         let (host, places, ..) = page();
         let says = |is_on| {
-            let addons = places.addons().iter().map(|addon| AddonState { is_on, ..addon.clone() });
+            let addons = places.addons();
+            let addons = addons.iter().map(|addon| AddonState { is_on, ..addon.clone() });
             host.next.borrow_mut().push_back(FromHost::Addons(addons.collect()));
             places.begin_frame();
             places.addons()[0].is_on

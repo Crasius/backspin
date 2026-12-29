@@ -11,6 +11,9 @@
 //! - **A kept picture** ([`Video::Keep`]): the clip's video as bytes, its tracks mixed into one
 //!   (`keep`). Nothing below on decoding and encoding applies to it.
 //!
+//! Two jobs for add-ons run beside it on the same parts: [`compose`] joins stretches of several
+//! clips with a cover before them, [`resound`] copies a clip with other sound in one track.
+//!
 //! [`run`] is the whole export, on the thread that calls it:
 //!
 //! 1. **Resolve** (`source`, `fit`): the part of the clip the job names, and what the job
@@ -53,6 +56,7 @@
 
 mod blend;
 pub mod codec_check;
+pub mod compose;
 mod control;
 mod encode;
 mod fit;
@@ -61,6 +65,7 @@ mod job;
 mod mix;
 mod paint;
 mod pick;
+pub mod resound;
 mod scale;
 mod source;
 mod spool;

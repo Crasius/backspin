@@ -33,6 +33,11 @@ impl Pictures {
         folders.insert(addon.to_owned(), folder.to_owned());
     }
 
+    /// The add-on is gone.
+    pub(crate) fn forget(&self, addon: &str) {
+        self.folders.write().unwrap_or_else(PoisonError::into_inner).remove(addon);
+    }
+
     /// The file of a picture as `addon` may see it; `None` for one that is made from a video.
     pub(crate) fn file(&self, addon: &str, picture: &Picture) -> Option<PathBuf> {
         match picture {

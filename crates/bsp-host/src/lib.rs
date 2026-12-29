@@ -12,7 +12,7 @@
 //! ```
 //!
 //! - [`core`]: the state and who may do what when; [`runner`]: an add-on at work; [`mail`]: what
-//!   waits for it.
+//!   waits for it; [`window`]: what waits for a window that reads slowly.
 //! - [`library`]: the clips in memory and every change of a sidecar; [`keep`]: settings, saved
 //!   values, pictures, secrets; [`files`], [`http`], [`offer`]: the world outside;
 //!   [`permission`]: the one place that says no.
@@ -39,6 +39,8 @@ mod runner;
 mod scratch;
 mod seams;
 mod studio;
+mod times;
+mod window;
 mod work;
 
 use std::io;
@@ -63,6 +65,7 @@ use crate::code::Codes;
 use crate::core::{Core, Event, Parts};
 use crate::http::Lines;
 use crate::runner::Shared;
+use crate::window::Windows;
 
 /// Where the secrets of an add-on lie, by its id.
 pub type Secrets = Box<dyn Fn(&str) -> KeyStore + Send>;
@@ -128,8 +131,7 @@ impl Host {
         let shared = Arc::new(Shared {
             codes: Codes::new(engine, paths.compiled_addons_dir(), compiler),
             library,
-            views: runner::Views::default(),
-            app: server.notices().clone(),
+            windows: Arc::new(Windows::new(server.notices().clone())),
             running: RwLock::default(),
             language: RwLock::new("en".to_owned()),
             limits,

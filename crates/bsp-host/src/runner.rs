@@ -1,15 +1,19 @@
 //! An add-on at work ([`Run`]): one thread that owns its instance, takes its mail one letter at a
 //! time and hands on what comes of it.
 //!
-//! - **What a view shows goes straight to the app's pipe** from here, unopened and in order; a
-//!   thread that made more than the app has read yet waits before it takes the next letter, so
-//!   only the add-on that floods is slowed. Everything else goes to the core.
+//! - **What a view shows goes straight to its window** from here, unopened and in order
+//!   ([`crate::window`]). Everything else goes to the core, which an add-on cannot run away from
+//!   ([`Mail::may_say`]).
 //! - **Its questions are answered here too**, from memory: the clips, its settings, its saved
 //!   values.
 //! - **A revision says which start it belongs to** ([`Run::told`]): the SDK counts from one after
 //!   every start, and a click on what an earlier start drew must not reach a handler of this one.
 //! - **A view is asked again only when what it is about changed**: the clips a letter names are
-//!   filled in when it is its turn, and the same bytes as last time are not sent.
+//!   filled in when it is its turn, and not when each is the version the view knows.
+//! - **What a start keeps and shows counts only while it is the living one** ([`Life`]): the core
+//!   ends a start before the next one begins, and a handler that comes back later writes nothing.
+//! - **A click stands behind everything that comes of it** ([`Click`]): what the add-on says in the
+//!   turn of the click, and in the turn of each answer to an operation that began in such a turn.
 //! - **After a trap the instance is gone.** Its module would still answer, with a state that broke
 //!   in the middle; so the thread ends with it, and the next start has a new one.
 
@@ -18,21 +22,20 @@ use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::BufReader;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use backspin_contract::clip::{Clip, ClipId, Time};
-use backspin_contract::link::{About, FromHost};
+use backspin_contract::link::About;
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, FaultKind, Op, Question};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::{Blob, encode};
 use bsp_input::shared::Recorded;
-use bsp_ipc::{ClientId, HostPipe, PipeSender};
 use bsp_model::time::{WallTime, utc_offset_minutes_at};
 use bsp_store::library::input::input_path;
 use bsp_wasm::{Instance, Limits, thread_time};
@@ -41,10 +44,11 @@ use crate::code::Codes;
 use crate::core::Event;
 use crate::http::Lines;
 use crate::keep::Keep;
-use crate::library::{Library, fault};
-use crate::mail::{Letter, Mail};
+use crate::library::{Clips, Library, fault};
+use crate::mail::{Click, Letter, Mail, Taken};
 use crate::permission;
 use crate::pictures::Pictures;
+use crate::window::Windows;
 
 /// How many bits of a revision are the add-on's own; the start stands above them.
 const OWN_BITS: u32 = 32;
@@ -54,15 +58,11 @@ type Input = Recorded<BufReader<File>>;
 /// Clips whose input stays open for an add-on: the one that plays, and the one before it.
 const INPUTS: usize = 2;
 
-/// The host's view and whose it is: the client and its own number for it.
-pub(crate) type Views = Mutex<HashMap<ViewId, (ClientId, ViewId)>>;
-
 /// What every add-on's thread reads.
 pub(crate) struct Shared {
     pub(crate) codes: Codes,
     pub(crate) library: Library,
-    pub(crate) views: Views,
-    pub(crate) app: PipeSender<HostPipe>,
+    pub(crate) windows: Arc<Windows>,
     /// The game that runs, by its id.
     pub(crate) running: RwLock<Option<String>>,
     pub(crate) language: RwLock<String>,
@@ -79,6 +79,22 @@ pub(crate) struct Usage {
     pub(crate) cpu_ms: AtomicU64,
 }
 
+/// Whether a start is the living one of its add-on (module doc).
+#[derive(Default)]
+pub(crate) struct Life(Mutex<bool>);
+
+impl Life {
+    /// Does `it` unless the start is over; the end waits meanwhile.
+    pub(crate) fn while_living<T>(&self, it: impl FnOnce() -> T) -> Option<T> {
+        let is_over = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        (!*is_over).then(it)
+    }
+
+    pub(crate) fn end(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    }
+}
+
 /// One start of an add-on.
 pub(crate) struct Run {
     pub(crate) package: Arc<Package>,
@@ -90,6 +106,9 @@ pub(crate) struct Run {
     pub(crate) inputs: Mutex<VecDeque<(ClipId, Input)>>,
     pub(crate) usage: Arc<Usage>,
     pub(crate) mail: Arc<Mail>,
+    pub(crate) life: Arc<Life>,
+    /// Whether it ever had clips, so it hears of their changes.
+    pub(crate) has_clips: Arc<AtomicBool>,
     pub(crate) shared: Arc<Shared>,
     pub(crate) events: Sender<Event>,
     /// Which start it is, counted over all add-ons.
@@ -105,7 +124,7 @@ impl Run {
         thread.spawn(move || {
             let why = Runner::new(&own).and_then(|mut runner| runner.work()).err();
             own.mail.close();
-            own.usage.memory.store(0, Ordering::Relaxed);
+            own.life.while_living(|| own.usage.memory.store(0, Ordering::Relaxed));
             own.send(Event::Ended { addon: own.package.id.clone(), run: own.run, why });
         })?;
         Ok(())
@@ -128,6 +147,9 @@ impl Run {
 
     fn answer(&self, question: Question) -> Answer {
         let clips = || self.shared.library.clips();
+        if matches!(question, Question::Clip(_) | Question::Clips(_)) {
+            self.has_clips.store(true, Ordering::SeqCst);
+        }
         if !self.may_ask(&question) {
             return question.unanswered();
         }
@@ -210,12 +232,20 @@ pub(crate) fn now() -> Time {
     Time(i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
 }
 
+/// An open view.
+struct Asked {
+    contribution: String,
+    /// What it was last asked with ([`identity`]).
+    about: u64,
+}
+
 /// What a start works with, on its own thread.
 struct Runner {
     run: Arc<Run>,
     instance: Instance,
-    /// The bytes each view was last asked with, as a number.
-    asked: HashMap<ViewId, u64>,
+    asked: HashMap<ViewId, Asked>,
+    /// The click behind each open operation that has one.
+    clicks: HashMap<Ticket, Click>,
     /// The processor time of earlier starts.
     cpu_before: u64,
 }
@@ -229,44 +259,73 @@ impl Runner {
         let instance = Instance::new(&shared.codes.engine, &code, shared.limits, answers);
         let instance = instance.map_err(|error| error.to_string())?;
         let cpu_before = run.usage.cpu_ms.load(Ordering::Relaxed);
-        Ok(Self { run: Arc::clone(run), instance, asked: HashMap::new(), cpu_before })
+        Ok(Self {
+            run: Arc::clone(run),
+            instance,
+            asked: HashMap::new(),
+            clicks: HashMap::new(),
+            cpu_before,
+        })
     }
 
     fn work(&mut self) -> Result<(), String> {
-        self.give(&ToAddon::Setup)?;
+        self.give(&ToAddon::Setup, None)?;
         self.run.send(Event::Began { addon: self.run.package.id.clone(), run: self.run.run });
-        while let Some(letter) = self.run.mail.take() {
-            if let Some(message) = self.opened(letter) {
-                self.give(&message)?;
+        while let Some(taken) = self.run.mail.take() {
+            match taken {
+                Taken::Letter(letter) => {
+                    let by = self.behind(&letter);
+                    if let Some(message) = self.opened(letter) {
+                        self.give(&message, by)?;
+                    }
+                }
+                // With a view open it stays, so nobody has to think about it.
+                Taken::Quiet(until) if self.asked.is_empty() => {
+                    let (addon, run) = (self.run.package.id.clone(), self.run.run);
+                    self.run.send(Event::Quiet { addon, run, until });
+                }
+                Taken::Quiet(_) => {}
             }
         }
         Ok(())
+    }
+
+    /// The click behind a letter (module doc).
+    fn behind(&mut self, letter: &Letter) -> Option<Click> {
+        match letter {
+            Letter::Act { click, .. } | Letter::Run { click, .. } => Some(*click),
+            Letter::Message(ToAddon::Done { ticket, .. }) => self.clicks.remove(ticket),
+            Letter::Message(ToAddon::Progress { ticket, .. }) => self.clicks.get(ticket).copied(),
+            Letter::Message(_) | Letter::Show { .. } => None,
+        }
     }
 
     /// The message a letter means now; `None` for one that means nothing any more.
     fn opened(&mut self, letter: Letter) -> Option<ToAddon> {
         match letter {
             Letter::Show { view, contribution, about, is_again } => {
-                let Some(subject) = subject(about, &self.run.shared.library) else {
-                    // Its clip is gone: the place is empty until the clip is back.
-                    self.asked.remove(&view);
-                    self.show(view, self.run.told(0), Blob(encode(&Content::Nothing)));
-                    return None;
-                };
-                let mut hasher = DefaultHasher::new();
-                encode(&subject).hash(&mut hasher);
-                let hash = hasher.finish();
-                let was = self.asked.insert(view, hash);
-                if is_again && was == Some(hash) {
+                let clips = self.run.shared.library.clips();
+                let own =
+                    Asked { contribution: contribution.clone(), about: identity(&about, &clips) };
+                let known = own.about;
+                let was = self.asked.insert(view, own);
+                if is_again && was.is_some_and(|was| was.about == known) {
                     return None;
                 }
+                let Some(subject) = subject(about, &clips) else {
+                    // Its clip is gone: the place is empty until the clip is back.
+                    self.show(view, 0, Blob(encode(&Content::Nothing)));
+                    return None;
+                };
+                self.sees(&subject);
                 Some(ToAddon::Show { view, contribution, subject })
             }
-            Letter::Run { contribution, about } => {
-                let subject = subject(about, &self.run.shared.library)?;
+            Letter::Run { contribution, about, .. } => {
+                let subject = subject(about, &self.run.shared.library.clips())?;
+                self.sees(&subject);
                 Some(ToAddon::Run { contribution, subject })
             }
-            Letter::Message(ToAddon::Act { view, revision, action, value }) => {
+            Letter::Act { view, revision, action, value, .. } => {
                 let revision = self.run.own(revision)?;
                 Some(ToAddon::Act { view, revision, action, value })
             }
@@ -287,54 +346,98 @@ impl Runner {
         }
     }
 
-    fn give(&mut self, message: &ToAddon) -> Result<(), String> {
+    /// Remembers whether the add-on got clips to see.
+    fn sees(&self, subject: &Subject) {
+        let has = matches!(
+            subject,
+            Subject::Clip(_)
+                | Subject::Clips(_)
+                | Subject::Library { .. }
+                | Subject::Wall { .. }
+                | Subject::Frames { .. }
+        );
+        if has {
+            self.run.has_clips.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// What a message calls, as its author named it.
+    fn called<'a>(&'a self, message: &'a ToAddon) -> &'a str {
+        let title = |id: &'a str| {
+            let all = &self.run.package.setup.contributions;
+            let own = all.iter().find(|own| own.id == id && !own.title.is_empty());
+            own.map_or(id, |own| &own.title)
+        };
+        match message {
+            ToAddon::Show { contribution, .. } | ToAddon::Run { contribution, .. } => {
+                title(contribution)
+            }
+            ToAddon::Act { view, .. } => {
+                self.asked.get(view).map_or("a click", |own| title(&own.contribution))
+            }
+            ToAddon::Event { topic, .. } => topic,
+            ToAddon::Call { method, .. } => method,
+            ToAddon::Setup => "setup",
+            ToAddon::Done { .. } | ToAddon::Progress { .. } => "after a wait",
+            ToAddon::Hide(_) | ToAddon::Changed(_) => "after a change",
+        }
+    }
+
+    fn give(&mut self, message: &ToAddon, by: Option<Click>) -> Result<(), String> {
         let answers = self.instance.handle(message);
         let usage = &self.run.usage;
         let memory = u64::try_from(self.instance.memory()).unwrap_or(u64::MAX);
         usage.memory.store(memory, Ordering::Relaxed);
         let worked = u64::try_from(thread_time().as_millis()).unwrap_or(u64::MAX);
         usage.cpu_ms.store(self.cpu_before.saturating_add(worked), Ordering::Relaxed);
-        self.deliver(answers.map_err(|trap| trap.to_string())?);
+        self.deliver(answers.map_err(|trap| format!("'{}': {trap}", self.called(message)))?, by);
         Ok(())
     }
 
-    fn deliver(&self, said: Vec<FromAddon>) {
+    fn deliver(&mut self, said: Vec<FromAddon>, by: Option<Click>) {
         let mut others = Vec::new();
         for said in said {
-            match said {
-                FromAddon::Shown { view, revision, content } => {
-                    self.show(view, self.run.told(revision), content);
+            match &said {
+                FromAddon::Do { ticket, .. } => {
+                    if let Some(click) = by {
+                        self.clicks.insert(*ticket, click);
+                    }
                 }
+                FromAddon::Cancel(ticket) => drop(self.clicks.remove(ticket)),
+                _ => {}
+            }
+            match said {
+                FromAddon::Shown { view, revision, content } => self.show(view, revision, content),
                 // What it keeps for itself is written here, so the next value of the same name
                 // waits for this one.
                 FromAddon::Do { ticket, op: Op::Save { name, value } } => {
-                    self.kept(ticket, &name, self.run.keep.save(&name, &value));
+                    self.kept(ticket, &name, |keep| keep.save(&name, &value));
                 }
                 FromAddon::Do { ticket, op: Op::KeepPicture { name, data } } => {
-                    self.kept(ticket, &name, self.run.keep.keep_picture(&name, &data));
+                    self.kept(ticket, &name, |keep| keep.keep_picture(&name, &data));
                 }
-                FromAddon::Log { level, text } => self.log(level, text),
+                FromAddon::Log { level, text } => {
+                    self.log(level, &text);
+                    others.push(FromAddon::Log { level, text });
+                }
                 other => others.push(other),
             }
         }
         if !others.is_empty() {
+            self.run.mail.may_say();
             let (addon, run) = (self.run.package.id.clone(), self.run.run);
-            self.run.send(Event::Said { addon, run, said: others });
+            self.run.send(Event::Said { addon, run, by, said: others });
         }
     }
 
+    /// `revision` is the add-on's own.
     fn show(&self, view: ViewId, revision: u64, content: Blob) {
-        let views = self.run.shared.views.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some((client, view)) = views.get(&view).copied() else { return };
-        drop(views);
-        let app = &self.run.shared.app;
-        if let Err(error) = app.send(client, &FromHost::Shown { view, revision, content }) {
-            tracing::debug!("a view had nobody to go to: {error}");
-        }
-        app.await_room(client);
+        let told = self.run.told(revision);
+        self.run.life.while_living(|| self.run.shared.windows.show(view, told, content));
     }
 
-    fn kept(&self, ticket: Ticket, name: &str, written: std::io::Result<()>) {
+    fn kept(&self, ticket: Ticket, name: &str, write: impl FnOnce(&Keep) -> std::io::Result<()>) {
+        let Some(written) = self.run.life.while_living(|| write(&self.run.keep)) else { return };
         let result = written.map(|()| Blob::default()).map_err(|error| {
             tracing::warn!("{}: `{name}` was not kept: {error}", self.run.package.id);
             fault(FaultKind::Failed, format!("`{name}` was not kept: {error}"))
@@ -342,7 +445,7 @@ impl Runner {
         self.run.mail.send(Letter::Message(ToAddon::Done { ticket, result }));
     }
 
-    fn log(&self, level: Level, text: String) {
+    fn log(&self, level: Level, text: &str) {
         let addon = &self.run.package.id;
         match level {
             Level::Debug => tracing::debug!("{addon}: {text}"),
@@ -350,15 +453,27 @@ impl Runner {
             Level::Warning => tracing::warn!("{addon}: {text}"),
             Level::Error => tracing::error!("{addon}: {text}"),
         }
-        self.run.send(Event::Wrote { addon: addon.clone(), level, text });
     }
 }
 
+/// What a view is about right now, as a number: the clips by their versions, not their bytes.
+fn identity(about: &About, clips: &Clips) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    about.hash(&mut hasher);
+    let mut version = |id: &ClipId| clips.get(*id).map(|held| held.version).hash(&mut hasher);
+    match about {
+        About::Clip(id) | About::Frames { clip: id, .. } => version(id),
+        About::Clips(ids) | About::Wall { clips: ids, .. } => ids.iter().for_each(version),
+        About::Library(game) => clips.of_game(game).for_each(|held| version(&held.clip.id)),
+        About::None | About::Whether | About::Game(_) | About::Shown(_) | About::Own(_) => {}
+    }
+    hasher.finish()
+}
+
 /// What a letter is about, with the clips filled in; `None` when its one clip is gone.
-fn subject(about: About, library: &Library) -> Option<Subject> {
-    let clip = |id: ClipId| library.get(id).map(|held| Box::new(held.clip.clone()));
+fn subject(about: About, clips: &Clips) -> Option<Subject> {
+    let clip = |id: ClipId| clips.get(id).map(|held| Box::new(held.clip.clone()));
     let held = |ids: &[ClipId]| -> Vec<Clip> {
-        let clips = library.clips();
         ids.iter().filter_map(|id| clips.get(*id)).map(|held| held.clip.clone()).collect()
     };
     Some(match about {
@@ -368,7 +483,7 @@ fn subject(about: About, library: &Library) -> Option<Subject> {
         About::Clip(id) => Subject::Clip(clip(id)?),
         About::Clips(ids) => Subject::Clips(held(&ids)),
         About::Library(game) => {
-            let clips = library.clips().of_game(&game);
+            let clips = clips.of_game(&game).map(|held| held.clip.clone()).collect();
             Subject::Library { game, clips }
         }
         #[expect(clippy::cast_precision_loss, reason = "a picture's size in points")]
@@ -380,4 +495,31 @@ fn subject(about: About, library: &Library) -> Option<Subject> {
         About::Wall { clips, filter } => Subject::Wall { clips: held(&clips), filter },
         About::Own(own) => Subject::Own(own),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use super::*;
+
+    #[test]
+    fn a_start_that_is_over_writes_nothing_and_its_end_waits_for_what_it_writes() {
+        let (life, written) = (Arc::new(Life::default()), Arc::new(Mutex::new(Vec::new())));
+        let ending = life.while_living(|| {
+            let (own, written, (began, is_there)) =
+                (Arc::clone(&life), Arc::clone(&written), channel());
+            let ending = thread::spawn(move || {
+                began.send(()).unwrap();
+                own.end();
+                written.lock().unwrap().push("the next start");
+            });
+            is_there.recv().unwrap();
+            written.lock().unwrap().push("the old one");
+            ending
+        });
+        ending.unwrap().join().unwrap();
+        assert_eq!(life.while_living(|| written.lock().unwrap().push("too late")), None);
+        assert_eq!(*written.lock().unwrap(), ["the old one", "the next start"]);
+    }
 }

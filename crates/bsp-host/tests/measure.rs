@@ -149,20 +149,22 @@ struct Heard {
     first: Option<Duration>,
     last: Duration,
     bytes: usize,
-    /// How often each view showed something new.
-    views: BTreeMap<u64, u32>,
+    /// The bytes each view showed; none for one that looks as before.
+    views: BTreeMap<u64, usize>,
 }
 
 fn listen(app: &App, began: Instant) -> Heard {
     const QUIET: Duration = Duration::from_millis(700);
     let mut heard = Heard::default();
-    while let Ok(notice) = app.notices.recv_timeout(QUIET) {
+    let mut wait = Duration::from_secs(10);
+    while let Ok(notice) = app.notices.recv_timeout(wait) {
+        wait = QUIET;
         match notice {
             FromHost::Shown { view, content, .. } => {
                 heard.last = began.elapsed();
                 heard.first.get_or_insert(heard.last);
                 heard.bytes += content.0.len();
-                *heard.views.entry(view.0).or_default() += 1;
+                *heard.views.entry(view.0).or_default() += content.0.len();
             }
             FromHost::Resting(view) => println!("view {} lost its add-on", view.0),
             _ => {}
@@ -269,12 +271,26 @@ fn a_clip_changes_in_a_large_library() {
             && !matches!(&own.about, About::Library(other) | About::Game(other) if other != game)
     };
     let (wall, others): (Vec<_>, Vec<_>) = every.into_iter().partition(on_the_wall);
+    let began = running.began;
     show(&app, &wall);
-    say("the wall after the start", &listen(&app, running.began));
+    app.shown_any();
+    println!("  the first of the wall {:.1?} after the start", began.elapsed());
+    listen(&app, began);
 
     let entry = library::scan(&paths()).entries.into_iter();
     let mut entry = entry.max_by_key(|own| (own.sidecar.game.as_str() == game, own.id)).unwrap();
+    // What each add-on worked since its start, in milliseconds.
+    let worked = || -> BTreeMap<String, u64> {
+        let tool = App::connect(&host_pipe_name().unwrap(), Who::Tool).unwrap();
+        tool.until(|notice| match notice {
+            FromHost::Welcome { addons, .. } => {
+                Some(addons.into_iter().map(|own| (own.package.id, own.cpu_ms)).collect())
+            }
+            _ => None,
+        })
+    };
     let mut change = |what: &str| {
+        let before = worked();
         for _ in 0..5 {
             entry = library::update_sidecar(&entry, |own| own.favourite = !own.favourite).unwrap();
             let began = Instant::now();
@@ -283,10 +299,16 @@ fn a_clip_changes_in_a_large_library() {
             let heard = listen(&app, began);
             say(what, &heard);
             let own = |view: &u64| wall.iter().chain(&others).nth(*view as usize - 1);
-            let names: Vec<_> = heard.views.keys().filter_map(own).collect();
-            let names = names.iter().map(|own| format!("{}/{}", own.addon, own.contribution));
+            let names = heard.views.iter().filter_map(|(view, bytes)| Some((own(view)?, bytes)));
+            let names = names.map(|(own, bytes)| {
+                format!("{}/{} {} KB", own.addon, own.contribution, bytes / 1024)
+            });
             println!("    {}", names.collect::<Vec<_>>().join(", "));
         }
+        let now = worked();
+        let each = now.iter().map(|(id, ms)| (id, ms - before.get(id).copied().unwrap_or(0)));
+        let each = each.filter(|(_, ms)| *ms > 0).map(|(id, ms)| format!("{id} {} ms", ms / 5));
+        println!("    processor time of each change: {}", each.collect::<Vec<_>>().join(", "));
     };
     change("a change with the wall open");
     println!("  {}", running.memory());

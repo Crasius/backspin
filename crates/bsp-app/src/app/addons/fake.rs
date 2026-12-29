@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ui_theme::test_support::wait::Wake;
 
+use backspin_contract::drawing::Drawing;
 use backspin_contract::link::AddonState;
 use backspin_contract::place::Place;
 use backspin_contract::view::{Icon, Kind, Look, Node, Space, TextStyle, Weight};
@@ -78,10 +79,17 @@ pub fn stand_in() -> Node {
         setting("Secret key", vec![field("The key", true)]),
         setting("Upload this clip", vec![button("Cancel", None, Weight::Normal), upload]),
     ];
-    let (text, style) = ("Upload a copy (stand-in)".to_owned(), TextStyle::Heading);
-    let title = node(Kind::Text { text, style });
-    let page = with(Kind::Column, std::iter::once(title).chain(rows).collect());
-    Node { look: Look { gap: Some(Space::Medium), ..Look::default() }, ..page }
+    let (text, style) = ("Upload a copy (stand-in)".to_owned(), TextStyle::Lead);
+    // The title stands on the very line main's stand-in had it on, for the pictures: a section's
+    // tool, whose middle is the head's.
+    let title = Node {
+        look: Look { width: Some(192.0), ..Look::default() },
+        tools: vec![node(Kind::Text { text, style })],
+        ..node(Kind::Section { title: String::new() })
+    };
+    let below = node(Kind::Drawing(Drawing::new(1.0, 9.0)));
+    let page = with(Kind::Column, [title, below].into_iter().chain(rows).collect());
+    Node { look: Look { gap: Some(Space::None), ..Look::default() }, ..page }
 }
 
 /// The answer of the storage `id` to the greeting.

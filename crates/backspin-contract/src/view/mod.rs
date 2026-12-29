@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::clip::{ClipId, Span};
 use crate::is_default;
 pub use action::{Drop, MenuEntry, On, Reaction, Shows, Spot, Takes, Value};
-pub use kind::{BoardPart, Choice, Kind, PickRow, Sizing};
+pub use kind::{BoardPart, Choice, Figure, Kind, PickRow, Sizing};
 
 /// One of the app's icons, by its name (`trophy`); the SDK has a constant for each. A name the
 /// app does not know is drawn as a plain dot.
@@ -73,6 +73,8 @@ pub enum TextStyle {
     Label,
     /// The head of a card or a section.
     Heading,
+    /// The head of a sheet.
+    Lead,
     /// The head of a page.
     Title,
     /// One big number.
@@ -147,9 +149,24 @@ pub struct Look {
     /// handler that refuses a name leaves it set.
     #[serde(skip_serializing_if = "is_default")]
     pub is_renaming: bool,
-    /// Said why it cannot be used.
+    /// Said why it cannot be used; empty where something beside it says so.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disabled_because: Option<String>,
+    /// What a screen reader calls a control whose own words do not say enough: `Try the clips
+    /// again` for one of two buttons `Try again`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub name: String,
+    /// What the minus and the plus of a number do, for a screen reader: `Slower`, `Faster`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signs: Option<[String; 2]>,
+    /// The other words a button has at times: it is as wide as the longest from the start.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub room_for: Vec<String>,
+    /// The secrets a click keeps before the add-on hears of it, by their names: those typed into
+    /// the [`Kind::Secret`]s of this view. All of them or, while one is empty, none; the fields are
+    /// empty after it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keeps: Vec<String>,
     /// The words of its tooltip; a picture's or an icon's name for a screen reader.
     #[serde(skip_serializing_if = "is_default")]
     pub hint: String,
@@ -217,6 +234,18 @@ impl Node {
                 words.push(text);
             }
             Kind::Section { title } => words.push(title),
+            Kind::Message { text } | Kind::Flash { text, .. } => words.push(text),
+            Kind::Meter { text, detail, .. } => {
+                words.push(text);
+                if !detail.is_empty() {
+                    words.push(detail);
+                }
+            }
+            Kind::Figures(figures) => {
+                for Figure { value, label } in figures {
+                    words.extend(value.as_deref().into_iter().chain([label.as_str()]));
+                }
+            }
             Kind::Setting { label }
             | Kind::Button { label, .. }
             | Kind::Link { label }

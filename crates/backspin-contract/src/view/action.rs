@@ -133,6 +133,9 @@ pub enum On {
     Create,
     /// A double click.
     Open,
+    /// The user came to it: with [`Value::Bool`] true once it is on the screen, with false when
+    /// the pointer is back in the window, as after a look at the browser.
+    Arrive,
 }
 
 /// What a node does when the user does something to it.

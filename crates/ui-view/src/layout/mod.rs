@@ -17,6 +17,7 @@
 //!   ([`column::Part`]).
 
 mod column;
+mod columns;
 mod grid;
 mod list;
 mod row;
@@ -25,7 +26,7 @@ mod split;
 mod table;
 
 use backspin_contract::link::About;
-use backspin_contract::view::{Align, Kind, Node};
+use backspin_contract::view::{Align, Kind, Node, On, Value};
 use egui::{Id, Layout, Rect, ScrollArea, Ui, UiBuilder, vec2};
 use ui_theme::theme::tokens;
 
@@ -34,7 +35,7 @@ pub(crate) use size::{high, least, wide};
 
 use crate::controls::{self, picker};
 use crate::look;
-use crate::nodes::{board, items, settings, shows, words};
+use crate::nodes::{board, card, items, settings, shows, words};
 use crate::painter::{self, Drawer};
 
 /// The children that take room, each with its id.
@@ -81,6 +82,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
+    arrive(d, ui, node, id);
     table::line_up(d, ui, node, id);
     let is_control = controls::is_control(node);
     let layout = if is_control {
@@ -130,6 +132,11 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         Kind::Grid { columns } => grid::cells(d, ui, node, id, (inner, *columns)),
         Kind::Stack => layers(d, ui, node, id, inner),
         Kind::Split { share } => split::draw(d, ui, node, id, (*share, inner)),
+        Kind::Columns { least } => columns::show(d, ui, node, id, (*least, inner)),
+        Kind::Message { text } => card::message(d, ui, node, text),
+        Kind::Figures(_) | Kind::Meter { .. } | Kind::Level(_) => {
+            settings::draw(d, ui, &[(node, id)], inner);
+        }
         Kind::Scroll => scroll(d, ui, node, id),
         Kind::Section { title } => {
             let head = inner.with_max_y(inner.top() + settings::SECTION_HEAD);
@@ -150,6 +157,24 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
             painter::draw_region(d, ui, (name, &about), look::gap(node));
         }
         _ => column(d, ui, node, id, inner),
+    }
+}
+
+/// Tells the add-on that the user came to `node`: it is on the screen, or the pointer is back in the
+/// window. What the app kept from an earlier run says nothing yet, so it is heard with the first
+/// answer.
+fn arrive(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, id: Id) {
+    if node.action(On::Arrive).is_none() || !d.painter.places.hears(d.added, d.about) {
+        return;
+    }
+    let (at, pass) = (id.with("arrived"), ui.ctx().cumulative_pass_nr());
+    let has_pointer = ui.input(|input| input.pointer.has_pointer());
+    let before = ui.data(|data| data.get_temp::<(u64, bool)>(at));
+    ui.data_mut(|data| data.insert_temp(at, (pass, has_pointer)));
+    match before.filter(|(last, _)| last + 1 >= pass) {
+        None => _ = d.act(node, On::Arrive, Value::Bool(true)),
+        Some((_, false)) if has_pointer => _ = d.act(node, On::Arrive, Value::Bool(false)),
+        Some(_) => {}
     }
 }
 

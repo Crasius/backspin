@@ -809,6 +809,7 @@ TextStyle
   | Small
   | Label
   | Heading
+  | Lead
   | Title
   | Display
 Align
@@ -839,6 +840,10 @@ Look
   is_selected?: bool
   is_renaming?: bool
   disabled_because?: Option<String>
+  name?: String
+  signs?: Option<[String;2]>
+  room_for?: Vec<String>
+  keeps?: Vec<String>
   hint?: String
   drags?: Option<String>
   takes?: Option<Takes>
@@ -891,6 +896,7 @@ On
   | Pick
   | Create
   | Open
+  | Arrive
 Reaction
   on: On
   action: u32
@@ -910,6 +916,9 @@ Choice
   label?: String
   icon?: Option<Icon>
   hint?: String
+Figure
+  value?: Option<String>
+  label?: String
 Kind
   | Nothing
   | Row
@@ -919,18 +928,24 @@ Kind
   | Table
   | Stack
   | Split share: f32
+  | Columns least: f32
   | Scroll
   | Card
   | Section title: String
   | Setting label: String
   | Spacer
   | Divider
+  | Message text: String
+  | Figures (Vec<Figure>)
+  | Meter text: String detail?: String part: f32
+  | Level (f32)
   | Text text: String style?: TextStyle
   | Icon (Icon)
   | Picture (Picture)
   | Chip text: String icon?: Option<Icon>
   | Stat value: String label: String
   | Progress (Option<f32>)
+  | Flash text: String times: u32
   | Skeleton
   | Empty icon: Icon title: String text: String
   | Qr (String)
@@ -940,7 +955,10 @@ Kind
   | Toggle label?: String is_on: bool
   | Check label: String is_on: bool
   | Field text: String placeholder?: String is_secret?: bool lines?: u16 suggestions?: Vec<String> takes_focus?: bool icon?: Option<Icon>
+  | Secret name: String placeholder?: String is_shown?: bool
   | Number value: f64 min: f64 max: f64 step: f64 unit?: String
+  | Rate value: f64 min: f64 max: f64
+  | Hour (u16)
   | Slider value: f64 min: f64 max: f64 step: f64 unit?: String
   | Select choices: Vec<Choice> chosen?: Option<u32>
   | Segments choices: Vec<Choice> chosen?: Option<u32>

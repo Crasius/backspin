@@ -132,7 +132,7 @@ fn draw_text(
 ) {
     let align = if d.is_centred { Align::Center } else { Align::LEFT };
     let (galley, ink) = galley(ui, &d.palette, (words, style), node, (rect.width(), align));
-    let is_heading = matches!(style, TextStyle::Title | TextStyle::Heading);
+    let is_heading = matches!(style, TextStyle::Title | TextStyle::Lead | TextStyle::Heading);
     let role = if is_heading { Role::Heading } else { Role::Label };
     // A text that is a control itself has said its words already.
     let response = owner.cloned().unwrap_or_else(|| name(ui, rect, role, words));

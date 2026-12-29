@@ -537,6 +537,18 @@ impl Places {
         self.act_key(&(addon.to_owned(), id.to_owned(), About::None), action, value);
     }
 
+    /// Whether the add-on hears what the user does in a view now: it has answered in this run.
+    pub fn hears(&self, added: &Added, about: &About) -> bool {
+        let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
+        self.open.borrow().get(&key).is_some_and(|open| open.revision > 0)
+    }
+
+    /// Has the host keep a secret the user typed for `addon`.
+    pub fn keep_secret(&self, addon: &str, name: &str, value: String) {
+        let (addon, name) = (addon.to_owned(), name.to_owned());
+        self.link.send(ToHost::SetSecret { addon, name, value });
+    }
+
     /// Says where on the screen the last [`Self::run`] or [`Self::act`] was picked, and what gets
     /// the focus back when what it opens there closes.
     pub fn picked_at(&self, rect: Rect, from: Option<Id>) {

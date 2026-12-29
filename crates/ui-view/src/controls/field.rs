@@ -116,17 +116,7 @@ fn editor<'d>(
     let name = controls::name(d, node);
     let name = if name.is_empty() { own.placeholder } else { name };
     let named = (own.placeholder, name);
-    let is_settings_row = ui.layout().prefer_right_to_left();
-    let high = node.look.height.unwrap_or(size(ui, own.lines).y);
-    let room = ui.available_width();
-    let wide = match node.look.width {
-        Some(width) => width.min(room),
-        None if is_settings_row => tokens::ROW_FIELD_WIDTH
-            .min(room - tokens::ROW_LABEL_KEEP)
-            .max(tokens::ROW_STEPPER_WIDTH),
-        None => room,
-    };
-    let size = vec2(wide, high);
+    let size = room(ui, node, own.lines);
     if own.lines > 1 {
         return field::text_area(ui, words, named, size);
     }
@@ -135,6 +125,22 @@ fn editor<'d>(
         (Some(icon), false) => field::icon_field(ui, words, named, (icon, size)),
         (None, false) => field::text_field(ui, words, named, size),
     }
+}
+
+/// The size of a field with this many lines at the cursor of `ui`; in a settings row the label
+/// keeps its place beside it.
+pub(crate) fn room(ui: &Ui, node: &Node, lines: u16) -> Vec2 {
+    let is_settings_row = ui.layout().prefer_right_to_left();
+    let high = node.look.height.unwrap_or(size(ui, lines).y);
+    let room = ui.available_width();
+    let wide = match node.look.width {
+        Some(width) => width.min(room),
+        None if is_settings_row => tokens::ROW_FIELD_WIDTH
+            .min(room - tokens::ROW_LABEL_KEEP)
+            .max(tokens::ROW_STEPPER_WIDTH),
+        None => room,
+    };
+    vec2(wide, high)
 }
 
 /// What the words so far could become: those that start with them first, then those that hold them.

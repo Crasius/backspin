@@ -18,16 +18,24 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `table(rows: impl Children) -> View` | Rows below each other whose parts line up in columns, each as wide as it needs to be: `table(players.iter().map(\|own\| row((label(&own.name), text(own.kda)))).collect::<Vec<_>>())`. |
 | `stack(children: impl Children) -> View` | Over each other. |
 | `split(share: f32, first: impl IntoView, second: impl IntoView) -> View` | Two parts with a handle between them; the first gets this share of the width. |
+| `columns(least: f32, first: impl IntoView, second: impl IntoView) -> View` | Two halves of a page of settings, side by side; below each other where one of them would get less than `least`. |
 | `scroll(children: impl Children) -> View` | Scrolls when it is higher than its space. |
 | `card(children: impl Children) -> View` | A surface with padding. |
 | `section(title: impl Into<String>, children: impl Children) -> View` | A headed part of a page. |
 | `setting(label: impl Into<String>, control: impl IntoView) -> View` | A line of a settings page: its name on the left, the control on the right. |
+| `message(text: impl Into<String>) -> View` | In a card of settings, a line about the rows above it with the sign of its tone: `message(t!("test.failed")).tone(Tone::Bad)`. |
+| `figures(own: impl IntoIterator<Item = Figure>) -> View` | In a card of settings, big numbers over what they count, in even columns: `figures([figure(3, "Waiting"), figure(None, "Uploaded")])`. |
+| `figure(value: impl Into<Option<u32>>, label: impl Into<String>) -> Figure` | A number of `figures`; `None` while it is not known. |
+| `meter(part: f32, text: impl Into<String>) -> View` | In a card of settings, how far something is, 0 to 1, below words that say it. |
+| `level(part: f32) -> View` | In a card of settings, how much of something is used, 0 to 1. |
+| `flash(text: impl Into<String>, times: u32) -> View` | A word that shows for a moment with a check mark, whenever `times` has risen: `Saved`. |
 | `spacer() -> View` | Pushes its neighbours apart. |
 | `divider() -> View` | A thin line between two parts. |
 | `text(text: impl Into<String>) -> View` | Words, over as many lines as they need. |
 | `small(text: impl Into<String>) -> View` | Words that explain, a size smaller. |
 | `label(text: impl Into<String>) -> View` | The name of a row. |
 | `heading(text: impl Into<String>) -> View` | The head of a card. |
+| `lead(text: impl Into<String>) -> View` | The head of a sheet. |
 | `title(text: impl Into<String>) -> View` | The head of a page. |
 | `display(text: impl Into<String>) -> View` | One big number. |
 | `icon(icon: Icon) -> View` | One of the app's icons: `icon(Icon::TROPHY)`. |
@@ -49,6 +57,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `check(label: impl Into<String>, value: &impl Bind<bool>) -> View<bool>` | A box to check that follows a value. |
 | `field(value: &impl Bind<String>) -> View<String>` | A line to type in that follows a value. |
 | `text_field(text: impl Into<String>) -> View<String>` | A line to type in without a value of its own; `View::on_submit` gets the text. |
+| `secret_field(secret: &Secret) -> View<bool>` | Where the user types a secret on a page of your own. |
+| `rate(value: &impl Bind<f64>, range: std::ops::RangeInclusive<f64>) -> View<f64>` | A rate in bits a second that follows a value; the user picks the unit beside it. |
+| `hour(minute: u16) -> View<f64>` | A time of the day by whole hours, in minutes from midnight; `on_change` gets the new one. |
 | `number(value: &impl Bind<f64>, range: std::ops::RangeInclusive<f64>) -> View<f64>` | A number with its two arrows that follows a value. |
 | `slider(value: &impl Bind<f64>, range: std::ops::RangeInclusive<f64>) -> View<f64>` | A slider that follows a value. |
 | `select(own: impl IntoIterator<Item = impl Into<Choice>>, chosen: impl Into<Option<usize>>) -> View<usize>` | One of several, from a list that opens; the value is the place in the choices. |
@@ -214,6 +225,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.about(value: &impl Serialize)` | What this one is about, for those who fill it: an id, or any data of the add-on's own. |
 | `.key(key: impl ToString)` | Keeps its state (what is typed, how far it is scrolled) when its neighbours change. |
 | `.on_click(action: impl Action<T,(), M>)` | What a click does. |
+| `.on_arrive(action: impl Action<T, bool, M>)` | What happens when the user comes to it: `true` once it is on the screen, `false` when the pointer is back in the window, as after a look at the browser. |
 | `.on_open(action: impl Action<T,(), M>)` | What a double click does. |
 | `.takes_clips(says: impl Into<String>, action: impl Action<T, Vec<ClipId>, M>)` | Takes clips that are dropped on it; `says` stands under the pointer: `Add to Aces`. |
 | `.moves_clips(says: impl Into<String>, action: impl Action<T, Moved, M>)` | Takes clips the user moves here with Shift, out of what the wall shows (`View::shows`): `Move to Aces`. |
@@ -241,6 +253,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.overlapping()` | A part may be dropped on another one. |
 | `.on_place(action: impl Action<T, Placed, M>)` | What the end of a drag does. |
 | `.on_pick(action: impl Action<T, Picked, M>)` | What a click on a part does: show it as the picked one. |
+| `.shown()` | The letters of a `secret_field` show: for the half of a key that is no secret, as an access key's id. |
+| `.signs(less: impl Into<String>, more: impl Into<String>)` | What the minus and the plus do, for a screen reader: `.signs("Slower", "Faster")`. |
 | `.step(own: f64)` | How far an arrow or a key goes. |
 | `.unit(own: impl Into<String>)` | What stands behind the number: `s`, `%`. |
 | `.gap(gap: Space)` | Between its children. |
@@ -258,6 +272,11 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.round()` | A picture as a circle. |
 | `.one_line()` | One line, cut with an ellipsis when it is too long. |
 | `.selected(is_selected: bool)` | Looks picked, for a row or a card among others. |
+| `.named(name: impl Into<String>)` | What a screen reader calls a control whose own words do not say enough: `Try the clips again` for one of two buttons `Try again`. |
+| `.room_for(others: impl IntoIterator<Item = impl Into<String>>)` | The other words a button has at times, so that it is as wide as the longest from the start. |
+| `.keeps(secrets: impl IntoIterator<Item = &'s Secret>)` | The secrets a click on it keeps before its handler runs, as they stand in this view's `secret_field`s: all of them or, while one is empty, none. |
+| `.fix(button: impl IntoView)` | The button at the end of a `message` that does something about it. |
+| `.detail(own: impl Into<String>)` | Quieter words at the end of a `meter`: `3 of 12`. |
 | `.disabled(because: impl Into<String>)` | Cannot be used, and says why. |
 | `.hint(hint: impl Into<String>)` | Its tooltip; what a screen reader says of an icon or a picture. |
 | `.icon(own: Icon)` | The icon of a button, a chip, a menu, an item or a field. |

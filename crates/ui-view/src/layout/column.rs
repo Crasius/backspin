@@ -5,7 +5,7 @@ use egui::{Id, Rect, Ui, pos2, vec2};
 use ui_theme::theme::tokens;
 
 use super::{children, draw, gives_way, grows, high, wide};
-use crate::nodes::{items, settings, words};
+use crate::nodes::{card, items, settings, words};
 use crate::painter::Drawer;
 use crate::{controls, look};
 
@@ -58,26 +58,30 @@ pub(super) fn is_block(node: &Node) -> bool {
     }
 }
 
-/// What stands as one in a column: a node, or settings that follow each other.
+/// What stands as one in a column: a node, or the rows of a card of settings, which are the
+/// settings that follow each other and all that a card with them holds.
 pub(crate) struct Part<'n> {
     pub nodes: Vec<(&'n Node, Id)>,
+    is_card: bool,
 }
 
 impl<'n> Part<'n> {
-    /// The node, unless it is a run of settings.
+    /// The node, unless it is a card of settings.
     fn single(&self) -> Option<(&'n Node, Id)> {
-        let first = self.nodes.first().copied();
-        first.filter(|(node, _)| !matches!(node.kind, Kind::Setting { .. }))
+        self.nodes.first().copied().filter(|_| !self.is_card)
     }
 }
 
 fn parts(node: &Node, id: Id) -> Vec<Part<'_>> {
+    if look::is_settings_card(node) {
+        return vec![Part { nodes: children(node, id).collect(), is_card: true }];
+    }
     let mut parts: Vec<Part<'_>> = Vec::new();
     for child in children(node, id) {
-        let is_setting = matches!(child.0.kind, Kind::Setting { .. });
+        let is_card = card::is_row(&child.0.kind);
         match parts.last_mut() {
-            Some(last) if is_setting && last.single().is_none() => last.nodes.push(child),
-            _ => parts.push(Part { nodes: vec![child] }),
+            Some(last) if is_card && last.is_card => last.nodes.push(child),
+            _ => parts.push(Part { nodes: vec![child], is_card }),
         }
     }
     parts
@@ -89,10 +93,18 @@ fn between(before: &Part<'_>, after: &Part<'_>, rest: f32) -> f32 {
         let is_section = |part: &Part<'_>| {
             part.single().is_some_and(|(node, _)| matches!(node.kind, Kind::Section { .. }))
         };
-        return if is_section(before) || is_section(after) { SECTIONS } else { rest };
+        let is_about = |part: &Part<'_>| {
+            part.single().is_some_and(|(node, _)| matches!(node.kind, Kind::Message { .. }))
+        };
+        return match () {
+            () if is_about(after) => 0.0,
+            () if is_section(before) || is_section(after) => SECTIONS,
+            () => rest,
+        };
     };
     match (&before.kind, &after.kind) {
-        (Kind::Item { .. }, Kind::Item { .. }) => 0.0,
+        // A line about what stands above it keeps close to that.
+        (Kind::Item { .. }, Kind::Item { .. }) | (_, Kind::Message { .. }) => 0.0,
         (Kind::Section { .. }, _) | (_, Kind::Section { .. }) => SECTIONS,
         (Kind::Text { .. }, Kind::Text { style: TextStyle::Small, .. })
         | (

@@ -29,9 +29,10 @@ pub use controls::{Picked, Placed};
 pub(crate) use menu::entries;
 pub use menu::{Entry, entry, separator, submenu};
 pub use widgets::{
-    asset, board, board_part, button, card, check, chip, clips, column, display, divider, drawing,
-    empty, field, grid, heading, icon, item, keyed_list, label, letters, link, list, menu, number,
-    pick_row, picker, picture, player, progress, qr, row, scroll, section, segments, select,
+    asset, board, board_part, button, card, check, chip, clips, column, columns, display, divider,
+    drawing, empty, field, figure, figures, flash, grid, heading, hour, icon, item, keyed_list,
+    label, lead, letters, level, link, list, menu, message, meter, number, pick_row, picker,
+    picture, player, progress, qr, rate, row, scroll, secret_field, section, segments, select,
     setting, sign, skeleton, slider, small, spacer, split, stack, stat, switch, table, tabs, text,
     text_field, title, toggle, wrap,
 };
@@ -116,6 +117,13 @@ impl<V> View<V> {
     #[must_use]
     pub fn on_click<T: 'static, M: 'static>(self, action: impl Action<T, (), M>) -> Self {
         self.handled(On::Click, erase(action))
+    }
+
+    /// What happens when the user comes to it: `true` once it is on the screen, `false` when the
+    /// pointer is back in the window, as after a look at the browser.
+    #[must_use]
+    pub fn on_arrive<T: 'static, M: 'static>(self, action: impl Action<T, bool, M>) -> Self {
+        self.handled(On::Arrive, erase(action))
     }
 
     /// What a double click does.

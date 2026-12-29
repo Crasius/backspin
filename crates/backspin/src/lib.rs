@@ -198,11 +198,12 @@ pub mod prelude {
     pub use crate::time::{Day, TimeExt};
     pub use crate::view::{
         Children, Entry, IntoView, Picked, Placed, View, asset, board, board_part, button, card,
-        check, chip, clips as clip_grid, column, display, divider, drawing, empty, entry, field,
-        grid, heading, icon, item, keyed_list, label, letters, link, list, menu, number, pick_row,
-        picker, picture, player, progress, qr, row, scroll, section, segments, select, separator,
-        setting, sign, skeleton, slider, small, spacer, split, stack, stat, submenu, switch, table,
-        tabs, text, text_field, title, toggle, wrap,
+        check, chip, clips as clip_grid, column, columns, display, divider, drawing, empty, entry,
+        field, figure, figures, flash, grid, heading, hour, icon, item, keyed_list, label, lead,
+        letters, level, link, list, menu, message, meter, number, pick_row, picker, picture,
+        player, progress, qr, rate, row, scroll, secret_field, section, segments, select,
+        separator, setting, sign, skeleton, slider, small, spacer, split, stack, stat, submenu,
+        switch, table, tabs, text, text_field, title, toggle, wrap,
     };
     pub use crate::words::{Text, t, text};
     pub use crate::{

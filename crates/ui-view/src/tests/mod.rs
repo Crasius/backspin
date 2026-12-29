@@ -4,6 +4,7 @@
 mod bench;
 mod gallery;
 mod measure;
+mod pages;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;

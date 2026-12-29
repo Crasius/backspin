@@ -54,6 +54,7 @@ pub fn permission(permission: &Permission) -> String {
                 let name = name.split(['/', '\\']).next().unwrap_or(name);
                 t!("addon.may.files_of", name)
             }
+            Some(("backspin", _)) => t!("addon.may.files_earlier").to_owned(),
             _ => t!("addon.may.files").to_owned(),
         },
         Permission::HomeNetwork => t!("addon.may.home_network").to_owned(),
@@ -64,6 +65,7 @@ pub fn permission(permission: &Permission) -> String {
         Permission::Game => t!("addon.may.game").to_owned(),
         Permission::Storage => t!("addon.may.storage").to_owned(),
         Permission::Input => t!("addon.may.input").to_owned(),
+        Permission::Sound => t!("addon.may.sound").to_owned(),
     }
 }
 

@@ -202,6 +202,8 @@ impl<M: Send + 'static> Moves<M> {
             ToAddon::QueryStatus => self.board.answer(client),
             ToAddon::Pause => self.paused = true,
             ToAddon::Resume => self.paused = false,
+            // What has no switch of its own ends with the program it is part of.
+            ToAddon::Shutdown if !self.has_switch => {}
             ToAddon::Shutdown => {
                 tracing::info!("Shutdown requested by {client}.");
                 return true;

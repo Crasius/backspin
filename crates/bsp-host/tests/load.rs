@@ -2,6 +2,8 @@
 //! `backspin pack --all` (`scripts/v2.ps1`); `BSP_PROGRAMS` names the folder their `addons2` lies
 //! in, so this runs when asked for.
 
+#![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};

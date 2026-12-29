@@ -20,7 +20,9 @@ const CONTROL_SHARE: f32 = 0.62;
 
 fn words(node: &Node) -> (&str, Option<&str>) {
     let Kind::Setting { label } = &node.kind else { return ("", None) };
-    (label, Some(node.look.hint.as_str()).filter(|hint| !hint.is_empty()))
+    // Why a setting cannot be used stands where it is seen without looking for it.
+    let hint = node.look.disabled_because.as_ref().unwrap_or(&node.look.hint);
+    (label, Some(hint.as_str()).filter(|hint| !hint.is_empty()))
 }
 
 /// The room the controls of a row take in a row `width` wide.
@@ -117,7 +119,15 @@ pub(crate) fn section_head<'d>(
     id: Id,
     rect: Rect,
 ) {
-    ui_widgets::within(ui, rect, |ui| panel::group_title(ui, title));
+    // Over a card the title stands a little in from its edge; over anything else it stands on it.
+    let is_over_card = node
+        .children
+        .iter()
+        .find(|child| child.kind != Kind::Nothing)
+        .is_some_and(|first| matches!(first.kind, Kind::Setting { .. } | Kind::Card));
+    let inset = if is_over_card { 0.0 } else { panel::GROUP_INSET };
+    let words = rect.with_min_x(rect.left() - inset);
+    ui_widgets::within(ui, words, |ui| panel::group_title(ui, title));
     let mut right = rect.right();
     let middle = rect.top() + (rect.height() - tokens::SPACE_S) / 2.0;
     for (at, tool) in node.tools.iter().enumerate().rev() {

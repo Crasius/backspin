@@ -209,7 +209,7 @@ impl Addon for Listener {
     fn setup(app: &mut Setup<Self>) {
         kit_game::install(app, &game_league::GAME).seen(|_, seen| {
             let heard = (seen.source, seen.path.to_owned(), seen.body.len());
-            HEARD.with(|own| own.borrow_mut().push(heard));
+            HEARD.with_borrow_mut(|own| own.push(heard));
         });
     }
 }
@@ -229,7 +229,7 @@ fn an_add_on_that_listens_along_hears_every_body_once() {
     loop {
         let ask = GameAsk::Round { got: got.clone(), at: at(1) };
         let GameAnswer::Get(path) = app.other(kit_game::ask(ask)).unwrap() else { break };
-        assert!(HEARD.with(|own| own.borrow().is_empty()), "the round is not whole yet");
+        assert!(HEARD.with_borrow(Vec::is_empty), "the round is not whole yet");
         let body = bodies.iter().find(|(own, _)| *own == path).expect("a known path").1.clone();
         got.push((path, Ok(body)));
     }
@@ -239,8 +239,8 @@ fn an_add_on_that_listens_along_hears_every_body_once() {
             (GameSource::LocalApiPoll, path.clone(), body.as_ref().map_or(0, String::len))
         })
         .collect();
-    assert_eq!(HEARD.with(|own| own.take()), of);
+    assert_eq!(HEARD.take(), of);
     app.other(kit_game::ask(GameAsk::Silent)).unwrap();
     let silence = (GameSource::LocalApiPoll, String::new(), 0);
-    assert_eq!(HEARD.with(|own| own.take()), [silence]);
+    assert_eq!(HEARD.take(), [silence]);
 }

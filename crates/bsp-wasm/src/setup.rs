@@ -5,7 +5,7 @@
 //! common, and refused when it does not say the same.
 
 use backspin_contract::clip::{Clip, ClipId, Time};
-use backspin_contract::message::{FromAddon, Level, ToAddon};
+use backspin_contract::message::{FromAddon, GameRun, Level, RunId, ToAddon};
 use backspin_contract::op::{Answer, Question};
 use backspin_contract::package::Setup;
 

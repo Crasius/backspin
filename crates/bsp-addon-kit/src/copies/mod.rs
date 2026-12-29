@@ -278,6 +278,9 @@ pub trait Shows: Send + Sync {
     /// [`Desk::show`] had something new, or the language is another.
     fn draw_again(&self);
 
+    /// The sidecar of the clip `clip` changed; the apps at the pipe hear it anyway.
+    fn clip_changed(&self, _clip: &str) {}
+
     /// Closes everything; the copies end next.
     fn close_all(&self);
 }

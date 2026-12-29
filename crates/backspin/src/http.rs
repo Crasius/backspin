@@ -156,7 +156,7 @@ impl Request {
             self.asked.body = Body::Form { fields: self.fields, files: self.files };
         }
         let host = if self.asked.secrets.is_empty() {
-            host_of(&self.asked.url).to_owned()
+            host_of(&self.asked.url).unwrap_or_else(|| "The server".to_owned())
         } else {
             "The server".to_owned()
         };

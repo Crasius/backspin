@@ -5,7 +5,7 @@
 
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
-use backspin_contract::op::Op;
+use backspin_contract::op::{ClipOp, Op};
 use backspin_contract::package::{self, Package, Permission};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, TextStyle, Weight};
@@ -131,13 +131,6 @@ fn a_question_names_who_asks_and_the_answer_goes_back() {
     assert!(stage.harness.query_by_label("Send to discord.com?").is_some());
     assert!(stage.harness.query_by_label_contains("Discord sends to discord.com").is_some());
     click(&mut stage, Role::Button, "Send");
-    let answers = |host: &FakeHost, ask: u64| {
-        let told = host.take_told();
-        told.into_iter().find_map(|said| match said {
-            ToHost::Answer { ask: own, result } if own == ask => Some(result.is_ok()),
-            _ => None,
-        })
-    };
     assert_eq!(answers(&host, 7), Some(true));
 
     let op = Op::Confirm {
@@ -150,6 +143,98 @@ fn a_question_names_who_asks_and_the_answer_goes_back() {
     stage.settle();
     press(&mut stage, Modifiers::NONE, Key::Escape);
     assert_eq!(answers(&host, 8), Some(false), "Escape is a no");
+
+    let op = Op::Confirm {
+        title: "Backspin Update".to_owned(),
+        text: "It is ready.".to_owned(),
+        yes: "Install".to_owned(),
+        is_danger: false,
+    };
+    host.say(FromHost::Ask { ask: 9, addon: "highlights".to_owned(), op });
+    stage.settle();
+    assert!(stage.harness.query_by_label("From the add-on Highlights").is_some(), "it signs");
+    press(&mut stage, Modifiers::NONE, Key::Enter);
+    assert_eq!(answers(&host, 9), Some(false), "a stray Enter is a no");
+}
+
+/// What the user answered to `ask`, when they did.
+fn answers(host: &FakeHost, ask: u64) -> Option<bool> {
+    host.take_told().into_iter().find_map(|said| match said {
+        ToHost::Answer { ask: own, result } if own == ask => Some(result.is_ok()),
+        _ => None,
+    })
+}
+
+#[test]
+fn clips_an_add_on_wants_gone_are_asked_for_and_deleted_as_the_users_own() {
+    let host = host();
+    let mut stage = start("host-delete", &host, &UiState::default());
+    click(&mut stage, Role::Tab, "Match history");
+    let delete = |clip| {
+        let clips = vec![host::contract_id(ClipId::from_u128(clip))];
+        let op = Op::Clips(ClipOp::Delete(clips));
+        FromHost::Ask { ask: 7, addon: "highlights".to_owned(), op }
+    };
+    host.say(delete(2));
+    stage.settle();
+    press(&mut stage, Modifiers::NONE, Key::Enter);
+    assert_eq!(answers(&host, 7), Some(false), "the question starts on Cancel");
+    assert_eq!(stage.harness.state().library.entries().len(), 3);
+
+    let video = |stage: &Stage| {
+        let entry = stage.harness.state().library.entry(ClipId::from_u128(2)).unwrap();
+        entry.video_path.clone()
+    };
+    let video = video(&stage);
+    host.say(delete(2));
+    stage.settle();
+    click(&mut stage, Role::Button, "Delete");
+    assert_eq!(answers(&host, 7), Some(true));
+    stage.until("the clip gone", |app| app.library.entries().len() == 2);
+    assert!(!video.exists());
+}
+
+#[test]
+fn a_new_host_begins_with_an_empty_screen() {
+    let host = host();
+    let mut stage = start("host-again", &host, &UiState::default());
+    let job = JobState { id: 1, addon: "highlights".to_owned(), ..JobState::default() };
+    host.jobs(vec![job]);
+    let op = Op::Confirm {
+        title: "Delete the film?".to_owned(),
+        text: String::new(),
+        yes: "Delete".to_owned(),
+        is_danger: true,
+    };
+    host.say(FromHost::Ask { ask: 3, addon: "highlights".to_owned(), op });
+    stage.settle();
+    assert!(stage.harness.state().host.asks.is_open());
+    assert_eq!(stage.harness.state().host.places.jobs().len(), 1);
+
+    let addons = stage.harness.state().host.places.addons().as_ref().clone();
+    host.say(FromHost::Welcome { contract: backspin_contract::CONTRACT, addons });
+    stage.settle();
+    assert!(!stage.harness.state().host.asks.is_open(), "nobody waits for the answer any more");
+    assert!(stage.harness.state().host.places.jobs().is_empty());
+    assert_eq!(answers(&host, 3), None, "and the new host is not told one");
+}
+
+#[test]
+fn a_clip_an_add_on_changed_is_read_again_and_not_the_library() {
+    let host = host();
+    let mut stage = start("host-changed", &host, &UiState::default());
+    let clip = ClipId::from_u128(2);
+    let entry = stage.harness.state().library.entry(clip).unwrap().clone();
+    bsp_store::library::rename(&entry, "Ace on Mirage").unwrap();
+    // Nobody named this one: only a look at the whole folder would find it.
+    Clip::new(9).seed(&stage.harness.state().sources.paths, None, |_| {});
+    host.say(FromHost::ClipsChanged(vec![host::contract_id(clip)]));
+    stage.until("the new title", |app| {
+        let entry = app.library.entry(clip).unwrap();
+        ui_library::logic::words::title(&entry.sidecar) == "Ace on Mirage"
+    });
+    stage.settle();
+    assert_eq!(stage.harness.state().library.entries().len(), 3, "the folder was left alone");
 }
 
 #[test]

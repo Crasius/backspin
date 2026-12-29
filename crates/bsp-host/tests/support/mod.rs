@@ -56,7 +56,13 @@ impl Place {
         }
         let paths = AppPaths::new(config, local, clips);
         let programs = root.join("programs");
-        Self { root, paths, programs, pipe: format!(r"\\.\pipe\{own}"), keys: KeyStore::in_memory() }
+        Self {
+            root,
+            paths,
+            programs,
+            pipe: format!(r"\\.\pipe\{own}"),
+            keys: KeyStore::in_memory(),
+        }
     }
 
     /// Puts a package among the shipped ones: `wasm`, and the setup it says or the one given.

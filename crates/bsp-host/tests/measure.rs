@@ -1,91 +1,107 @@
-//! What the host costs: its start, its memory with many add-ons, and the way from a click to the
-//! new picture. It prints numbers and judges nothing.
+//! What the host costs: its start, its memory, the way from a click to the new picture, and a
+//! change of one clip in a large library. It prints numbers and judges nothing.
 //!
 //! ```text
-//! BSP_HOST_EXE=<backspin-host.exe> BSP_ADDON_WASM=<module with a page and a button> \
-//! BACKSPIN_PROFILE=measure cargo test --release -p bsp-host --test measure -- --ignored --nocapture
+//! BACKSPIN_PROFILE=measure BSP_HOST_EXE=<backspin-host.exe> BSP_PROGRAMS=<folder with addons2> \
+//! BSP_ADDON_WASM=<module with a page and a button> \
+//! cargo test --release -p bsp-host --test measure -- --ignored --nocapture --test-threads 1
 //! ```
+//!
+//! The clips are those of the profile's own folder, which something else fills before (the
+//! invented ones of `scripts/v2.ps1`, for one).
 
+#![expect(clippy::unwrap_used, clippy::panic, reason = "a test fails by panicking")]
 #![expect(clippy::print_stdout, reason = "a measurement is read on the console")]
+#![expect(clippy::disallowed_methods, reason = "it reads the real clock and waits for a process")]
 
 mod support;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use backspin_contract::link::{About, ToHost, Who};
+use backspin_contract::link::{About, FromHost, ToHost, Who};
 use backspin_contract::message::ViewId;
-use backspin_contract::package::Package;
+use backspin_contract::place::Place as Where;
 use backspin_contract::view::Value;
 use bsp_ipc::host_pipe_name;
-use bsp_store::AppPaths;
 use bsp_store::packages::{COMPILED_FILE, Choice, Choices, SHIPPED_FOLDER};
+use bsp_store::{AppPaths, library};
 use bsp_wasm::Engine;
+use support::all::{All, View};
 use support::{App, write_package};
 
 fn given(name: &str) -> PathBuf {
     std::env::var_os(name).unwrap_or_else(|| panic!("{name} is not set")).into()
 }
 
-/// The host with `count` copies of the module, all switched on.
+/// The folders of the profile `measure`; no other is ever touched.
+fn paths() -> AppPaths {
+    assert_eq!(bsp_model::profile::profile(), Some("measure"), "it has a profile of its own");
+    AppPaths::for_user().unwrap()
+}
+
+/// A folder with the host's program, for its packages beside it.
+fn programs() -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("bsp-host-measure-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join(SHIPPED_FOLDER)).unwrap();
+    std::fs::copy(given("BSP_HOST_EXE"), folder.join("backspin-host.exe")).unwrap();
+    folder
+}
+
 struct Running {
     host: Child,
     began: Instant,
     folder: PathBuf,
-    package: Option<Package>,
 }
 
 impl Running {
-    fn start(count: usize) -> Self {
-        assert!(bsp_model::profile::profile().is_some(), "it measures in a profile of its own");
-        let folder = std::env::temp_dir().join(format!("bsp-host-measure-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let program = folder.join("backspin-host.exe");
-        std::fs::copy(given("BSP_HOST_EXE"), &program).unwrap();
+    fn start(folder: PathBuf) -> Self {
+        let began = Instant::now();
+        let host = Command::new(folder.join("backspin-host.exe")).spawn().unwrap();
+        Self { host, began, folder }
+    }
+
+    /// The host with `count` copies of the module, all switched on, and the views of their pages.
+    fn copies(count: usize) -> (Self, Vec<View>) {
+        let folder = programs();
         let module = std::fs::read(given("BSP_ADDON_WASM")).unwrap();
         let engine = Engine::new().unwrap();
         let (code, setup) = (engine.compile(&module).unwrap(), engine.setup_of(&module).unwrap());
         let mut choices = Choices::default();
-        let mut package = None;
+        let mut views = Vec::new();
         for number in 0..count {
             let id = format!("own-{number}");
             let folder = folder.join(SHIPPED_FOLDER).join(&id);
-            package = Some(write_package(&folder, &id, &module, setup.clone()));
+            write_package(&folder, &id, &module, setup.clone());
             std::fs::write(folder.join(COMPILED_FILE), &code).unwrap();
-            choices.addons.insert(id, Choice { is_on: Some(true), ..Choice::default() });
+            choices.addons.insert(id.clone(), Choice { is_on: Some(true), ..Choice::default() });
+            let contribution = setup.contributions[0].id.clone();
+            views.push(View { addon: id, contribution, place: Where::Page, about: About::None });
         }
-        choices.save(&AppPaths::for_user().unwrap()).unwrap();
-        let began = Instant::now();
-        let host = Command::new(&program).spawn().unwrap();
-        Self { host, began, folder, package }
+        choices.save(&paths()).unwrap();
+        (Self::start(folder), views)
     }
 
-    fn app(&self) -> App {
-        loop {
-            // It is a measurement: the first moment the pipe is there is what it waits for.
-            if let Some(app) = App::connect(&host_pipe_name().unwrap(), Who::App) {
-                return app;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
+    /// The host with every shipped add-on, all switched on.
+    fn shipped() -> (Self, All) {
+        let folder = programs();
+        copy(&given("BSP_PROGRAMS").join(SHIPPED_FOLDER), &folder.join(SHIPPED_FOLDER));
+        let all = All::switched_on(&paths(), &folder);
+        (Self::start(folder), all)
     }
 
-    fn page(&self) -> String {
-        self.package.as_ref().unwrap().setup.contributions[0].id.clone()
-    }
-
-    /// Working set and private memory in KB.
-    fn memory(&self) -> (u64, u64) {
+    /// The memory of the process, once it is quiet.
+    fn memory(&self) -> String {
         let ask = format!(
-            "$p = Get-Process -Id {}; \"$($p.WorkingSet64) $($p.PrivateMemorySize64)\"",
+            "$p = Get-Process -Id {}; '{{0:n1}} MB private, {{1:n1}} MB working set, {{2}} threads' \
+             -f ($p.PrivateMemorySize64 / 1MB), ($p.WorkingSet64 / 1MB), $p.Threads.Count",
             self.host.id()
         );
         let said = Command::new("powershell").args(["-NoProfile", "-Command", &ask]).output();
-        let said = String::from_utf8(said.unwrap().stdout).unwrap();
-        let mut numbers = said.split_whitespace().map(|own| own.parse::<u64>().unwrap() / 1024);
-        (numbers.next().unwrap(), numbers.next().unwrap())
+        String::from_utf8(said.unwrap().stdout).unwrap().trim().to_owned()
     }
 }
 
@@ -93,40 +109,110 @@ impl Drop for Running {
     fn drop(&mut self) {
         let _gone = self.host.kill();
         let _gone = self.host.wait();
-        remove(&self.folder);
+        if let Err(error) = std::fs::remove_dir_all(&self.folder) {
+            println!("{} stays: {error}", self.folder.display());
+        }
     }
 }
 
-fn remove(folder: &Path) {
-    if let Err(error) = std::fs::remove_dir_all(folder) {
-        println!("{} stays: {error}", folder.display());
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for item in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let to = to.join(item.file_name());
+        if item.path().is_dir() {
+            copy(&item.path(), &to);
+        } else {
+            std::fs::copy(item.path(), to).unwrap();
+        }
     }
+}
+
+fn app() -> App {
+    loop {
+        // The first moment the pipe is there is what it measures.
+        if let Some(app) = App::connect(&host_pipe_name().unwrap(), Who::App) {
+            return app;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn show(app: &App, views: &[View]) {
+    for (view, own) in (1..).zip(views) {
+        app.show(view, &own.addon, &own.contribution, own.about.clone());
+    }
+}
+
+/// What the app hears of its views until it is quiet for a moment.
+#[derive(Default)]
+struct Heard {
+    first: Option<Duration>,
+    last: Duration,
+    bytes: usize,
+    /// How often each view showed something new.
+    views: BTreeMap<u64, u32>,
+}
+
+fn listen(app: &App, began: Instant) -> Heard {
+    const QUIET: Duration = Duration::from_millis(700);
+    let mut heard = Heard::default();
+    while let Ok(notice) = app.notices.recv_timeout(QUIET) {
+        match notice {
+            FromHost::Shown { view, content, .. } => {
+                heard.last = began.elapsed();
+                heard.first.get_or_insert(heard.last);
+                heard.bytes += content.0.len();
+                *heard.views.entry(view.0).or_default() += 1;
+            }
+            FromHost::Resting(view) => println!("view {} lost its add-on", view.0),
+            _ => {}
+        }
+    }
+    heard
+}
+
+fn say(what: &str, heard: &Heard) {
+    println!(
+        "  {what}: {} views, first after {:.1?}, last after {:.1?}, {} KB",
+        heard.views.len(),
+        heard.first.unwrap_or_default(),
+        heard.last,
+        heard.bytes / 1024
+    );
 }
 
 #[test]
 #[ignore = "measure: start and memory of the host"]
 fn start_and_memory() {
     for count in [0, 1, 10, 30] {
-        let running = Running::start(count);
-        let app = running.app();
-        let connected = running.began.elapsed();
-        for number in 0..count {
-            app.show(1 + number as u64, &format!("own-{number}"), &running.page(), About::None);
-        }
-        let mut first = None;
-        for number in 0..count {
-            app.shown_any();
-            if number == 0 {
-                first = Some(running.began.elapsed());
-            }
-        }
-        let all = running.began.elapsed();
-        let (working, private) = running.memory();
-        println!(
-            "{count:>2} add-ons: pipe after {connected:?}, first view after {first:?}, all after \
-             {all:?}, working set {working} KB, private {private} KB"
-        );
+        let (running, views) = Running::copies(count);
+        let app = app();
+        let pipe = running.began.elapsed();
+        show(&app, &views);
+        let heard = listen(&app, running.began);
+        println!("{count} copies of a small add-on awake: pipe after {pipe:.1?}");
+        say("shown", &heard);
+        println!("  {}", running.memory());
     }
+    let (running, all) = Running::shipped();
+    let app = app();
+    let pipe = running.began.elapsed();
+    let views = all.views("cs2");
+    println!(
+        "{} shipped add-ons on, {} clips: pipe after {pipe:.1?}",
+        all.packages.len(),
+        all.clips.len()
+    );
+    listen(&app, running.began);
+    println!("  nothing shown: {}", running.memory());
+    let page = views.iter().position(|own| own.place == Where::Page).unwrap();
+    show(&app, &views[page..=page]);
+    listen(&app, running.began);
+    println!("  one awake: {}", running.memory());
+    let began = Instant::now();
+    show(&app, &views);
+    say("every view of all of them", &listen(&app, began));
+    println!("  all awake: {}", running.memory());
 }
 
 fn round_trips(app: &App, name: &str) {
@@ -140,18 +226,18 @@ fn round_trips(app: &App, name: &str) {
         took.push(began.elapsed());
     }
     took.sort();
-    let at = |part: f64| took[(part * (COUNT - 1) as f64) as usize];
-    println!("{name}: p50 {:?}, p99 {:?}, max {:?}", at(0.5), at(0.99), at(1.0));
+    let (half, most, all) = (took[COUNT / 2], took[COUNT * 99 / 100], took[COUNT - 1]);
+    println!("{name}: p50 {half:.1?}, p99 {most:.1?}, max {all:.1?}");
 }
 
 #[test]
 #[ignore = "measure: from a click to the new view"]
 fn from_a_click_to_the_new_view() {
-    let running = Running::start(1);
-    let app = running.app();
-    app.show(1, "own-0", &running.page(), About::None);
+    let (_running, views) = Running::copies(1);
+    let app = app();
+    show(&app, &views);
     round_trips(&app, "idle");
-    app.show(1, "own-0", &running.page(), About::None);
+    show(&app, &views);
     let stop = AtomicBool::new(false);
     std::thread::scope(|scope| {
         for _ in 0..std::thread::available_parallelism().map_or(8, usize::from) {
@@ -164,4 +250,51 @@ fn from_a_click_to_the_new_view() {
         round_trips(&app, "all cores busy");
         stop.store(true, Ordering::Relaxed);
     });
+}
+
+#[test]
+#[ignore = "measure: a change of one clip in a large library"]
+fn a_clip_changes_in_a_large_library() {
+    let (running, all) = Running::shipped();
+    let app = app();
+    let mut games: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, game) in &all.clips {
+        *games.entry(game).or_default() += 1;
+    }
+    let (game, count) = games.into_iter().max_by_key(|(_, count)| *count).unwrap();
+    println!("{} clips, {count} of them of {game}", all.clips.len());
+    let every = all.views(game);
+    let on_the_wall = |own: &View| {
+        matches!(own.place, Where::Wall | Where::Card | Where::Rail | Where::WallHead)
+            && !matches!(&own.about, About::Library(other) | About::Game(other) if other != game)
+    };
+    let (wall, others): (Vec<_>, Vec<_>) = every.into_iter().partition(on_the_wall);
+    show(&app, &wall);
+    say("the wall after the start", &listen(&app, running.began));
+
+    let entry = library::scan(&paths()).entries.into_iter();
+    let mut entry = entry.max_by_key(|own| (own.sidecar.game.as_str() == game, own.id)).unwrap();
+    let mut change = |what: &str| {
+        for _ in 0..5 {
+            entry = library::update_sidecar(&entry, |own| own.favourite = !own.favourite).unwrap();
+            let began = Instant::now();
+            let clip = backspin_contract::clip::ClipId(entry.id.as_u128());
+            app.send(ToHost::ClipsChanged(vec![clip]));
+            let heard = listen(&app, began);
+            say(what, &heard);
+            let own = |view: &u64| wall.iter().chain(&others).nth(*view as usize - 1);
+            let names: Vec<_> = heard.views.keys().filter_map(own).collect();
+            let names = names.iter().map(|own| format!("{}/{}", own.addon, own.contribution));
+            println!("    {}", names.collect::<Vec<_>>().join(", "));
+        }
+    };
+    change("a change with the wall open");
+    println!("  {}", running.memory());
+
+    for (view, own) in (1 + wall.len() as u64..).zip(&others) {
+        app.show(view, &own.addon, &own.contribution, own.about.clone());
+    }
+    listen(&app, Instant::now());
+    change("a change with every view of all add-ons open");
+    println!("  {}", running.memory());
 }

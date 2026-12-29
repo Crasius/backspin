@@ -84,7 +84,7 @@ pub(crate) fn draw(
     owner: Option<&Response>,
 ) {
     match &node.kind {
-        Kind::Text { text, style } => draw_text(d, ui, node, (text, *style), rect),
+        Kind::Text { text, style } => draw_text(d, ui, node, (text, *style), (rect, owner)),
         Kind::Chip { text, icon } => {
             chip(node, text, icon.as_ref()).show(ui);
             let is_lit = owner.is_some_and(egui::Response::hovered);
@@ -121,13 +121,14 @@ fn draw_text(
     ui: &Ui,
     node: &Node,
     (words, style): (&str, TextStyle),
-    rect: Rect,
+    (rect, owner): (Rect, Option<&Response>),
 ) {
     let align = if d.is_centred { Align::Center } else { Align::LEFT };
     let (galley, ink) = galley(ui, &d.palette, (words, style), node, (rect.width(), align));
     let is_heading = matches!(style, TextStyle::Title | TextStyle::Heading);
     let role = if is_heading { Role::Heading } else { Role::Label };
-    let response = name(ui, rect, role, words);
+    // A text that is a control itself has said its words already.
+    let response = owner.cloned().unwrap_or_else(|| name(ui, rect, role, words));
     if galley.elided {
         response.on_hover_text(words);
     }
@@ -139,7 +140,9 @@ fn draw_text(
         } else {
             rect.center().x
         };
-        ui.painter().galley(pos2(left, rect.top()), galley, ink);
+        // In a room higher than it, a list's row, it stands in the middle.
+        let top = rect.top() + ((rect.height() - galley.size().y) / 2.0).max(0.0).floor();
+        ui.painter().galley(pos2(left, top), galley, ink);
     }
 }
 

@@ -16,6 +16,7 @@ use std::sync::mpsc::{Receiver, channel};
 use backspin_contract::CONTRACT;
 use backspin_contract::link::{FromHost, ToHost, Who};
 use backspin_contract::message::{GameRun, RunId};
+use backspin_contract::op::RecorderOp;
 use backspin_contract::package::Package;
 use bsp_cloud::KeyStore;
 use bsp_host::{Compile, Host, Launch, Seams};
@@ -68,6 +69,8 @@ struct Stage {
     there: Arc<dyn GameCode>,
     _app: HostClient,
     notices: Receiver<FromHost>,
+    /// What the engine gets.
+    engine: Receiver<FromHost>,
     _host: Host,
 }
 
@@ -106,10 +109,15 @@ impl Stage {
 
         let start = Box::new(|| panic!("the host is there"));
         let link = HostLink::new(pipe, start, Arc::new(QpcClock)).unwrap();
+        let (heard, engine) = channel();
         let numbers = AtomicU64::new(1);
-        link.listen(move |_| numbers.fetch_add(1, Ordering::Relaxed));
+        link.listen(move |said| {
+            let _over = heard.send(said);
+            numbers.fetch_add(1, Ordering::Relaxed)
+        });
         let (here, there) = (Native::new(game(id)), link.code(game(id)));
-        let stage = Self { root, clips, link, here, there, _app: app, notices, _host: host };
+        let stage =
+            Self { root, clips, link, here, there, _app: app, notices, engine, _host: host };
         stage.until(|notice| match notice {
             FromHost::Addons(addons) | FromHost::Welcome { addons, .. } => {
                 addons.iter().any(|own| own.package.id == id && own.is_on).then_some(())
@@ -186,7 +194,7 @@ fn moments(answers: &[GameAnswer]) -> Vec<&str> {
     said.flatten().map(|event| event.kind.as_str()).collect()
 }
 
-fn posts(id: &str, fixtures: &str, names: &[&str]) {
+fn posts(id: &str, fixtures: &str, names: &[&str]) -> Stage {
     let stage = Stage::new(id);
     let posts = names
         .iter()
@@ -195,6 +203,7 @@ fn posts(id: &str, fixtures: &str, names: &[&str]) {
     let start = GameAsk::Start(GameSource::LocalApiPush);
     let answers = stage.both(std::iter::once(start).chain(posts));
     assert!(moments(&answers).contains(&"kill"), "{:?}", moments(&answers));
+    stage
 }
 
 #[test]
@@ -210,7 +219,22 @@ fn games_that_post_say_the_same_from_their_add_on() {
         "round_over_ct_win.json",
         "gameover_ct_win.json",
     ];
-    posts("cs2", "game-cs2", &names);
+    let stage = posts("cs2", "game-cs2", &names);
+    // The next match, with the numbers of the player, which go into the clips from now on.
+    let mut post: serde_json::Value =
+        serde_json::from_str(&fixture("game-cs2", "live_kill.json")).unwrap();
+    post["map"]["name"] = "de_nuke".into();
+    post["player"]["match_stats"] =
+        serde_json::json!({ "kills": 5, "assists": 3, "deaths": 2, "mvps": 0, "score": 12 });
+    stage.both([GameAsk::Push { body: post.to_string(), at: at(100) }]);
+    let mut facts = stage.engine.try_iter().filter_map(|said| match said {
+        FromHost::Step { ops, .. } => ops.into_iter().find_map(|op| match op {
+            RecorderOp::Now { name, .. } => Some(name),
+            _ => None,
+        }),
+        _ => None,
+    });
+    assert!(facts.any(|name| name.ends_with("match")), "the match goes into the clips");
     let names = [
         "menu.json",
         "playing_start.json",

@@ -1,17 +1,19 @@
 //! Files and folders for add-ons: the packages the user puts in ([`install`]), and what an add-on
 //! reads of the folders it named (`Permission::Files`).
 //!
-//! - **A package is put in whole or not at all**: it is copied beside its place first, and only
-//!   then takes it. A link inside it is not followed.
+//! - **A package is judged before it takes its place** ([`install`]): it is copied beside the
+//!   others, read there as everybody will read it, and only then swapped in, so the version that is
+//!   there works on when the new one does not. A link inside it is not followed.
 //! - **An add-on reads below its folder and nowhere else** ([`below`]): a path that goes up or
 //!   leaves through a link is refused.
 
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use backspin_contract::op::{Fault, FaultKind};
-use backspin_contract::package::{Package, is_id};
+use backspin_contract::package::is_id;
 use backspin_contract::{Blob, encode};
 use bsp_store::AppPaths;
 use bsp_store::packages::{self, Found, PACKAGE_FILE};
@@ -21,17 +23,23 @@ use crate::library::fault;
 /// The largest file an add-on reads at once: it lies in its memory as a whole.
 const MOST_BYTES: u64 = 32 << 20;
 
-/// Puts the package at `from` into the user's add-ons; the error is for the user.
+/// The most a package holds, files and folders together, and their bytes (ours).
+const MOST_FILES: usize = 500;
+const MOST_IN_ALL: u64 = 64 << 20;
+
+/// Puts the package at `from` into the user's add-ons; the error is for the user. It copies files,
+/// so it is work for a thread of its own.
 pub(crate) fn install(
     from: &Path,
     paths: &AppPaths,
     is_shipped: impl Fn(&str) -> bool,
 ) -> Result<Found, String> {
+    // One after another: two of the same id would meet on their way.
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     // The picker may name the file inside.
     let from = if from.ends_with(PACKAGE_FILE) { from.parent().unwrap_or(from) } else { from };
-    let bytes = fs::read(from.join(PACKAGE_FILE)).map_err(|_| "This is no add-on".to_owned())?;
-    let package = serde_json::from_slice::<Package>(&bytes)
-        .map_err(|_| "The add-on's description is damaged".to_owned())?;
+    let package = packages::described(from).ok_or("This is no add-on")??;
     let id = package.id;
     if !is_id(&id) {
         return Err("The add-on has no usable id".to_owned());
@@ -40,28 +48,65 @@ pub(crate) fn install(
         return Err(format!("{} comes with Backspin already", package.name));
     }
     let to = paths.user_packages_dir().join(&id);
-    let copied = put(from, &to).map_err(|error| {
+    let failed = |error: io::Error| {
         tracing::error!("{id} was not installed: {error}");
-        format!("{} could not be copied", package.name)
-    });
-    copied?;
-    let found = packages::read(&to, false).ok_or("This is no add-on")?;
-    match found.problem {
-        Some(problem) => Err(problem),
-        None => Ok(found),
+        match error.kind() {
+            io::ErrorKind::FileTooLarge => format!("{} is too large for an add-on", package.name),
+            _ => format!("{} could not be copied", package.name),
+        }
+    };
+    let judged = |folder: &Path| {
+        let found = packages::read(folder, false).ok_or("This is no add-on")?;
+        found.problem.clone().map_or(Ok(found), Err)
+    };
+    // A developer builds right into its place.
+    let is_there =
+        fs::canonicalize(&to).is_ok_and(|to| fs::canonicalize(from).is_ok_and(|own| own == to));
+    if is_there {
+        return judged(&to);
+    }
+    let on_its_way = OnItsWay::new(paths).map_err(failed)?;
+    let new = on_its_way.0.join(&id);
+    let mut room = Room { files: MOST_FILES, bytes: MOST_IN_ALL };
+    copy(from, &new, &mut room).map_err(failed)?;
+    let found = judged(&new)?;
+    swap(&new, &to, &on_its_way.0.join("before")).map_err(failed)?;
+    Ok(Found { folder: to, ..found })
+}
+
+/// The folder of a package that is not judged yet, beside the user's add-ons so that a move is
+/// enough. What is in it goes with this.
+struct OnItsWay(PathBuf);
+
+impl OnItsWay {
+    fn new(paths: &AppPaths) -> io::Result<Self> {
+        let folder = paths.user_packages_dir().with_extension("new");
+        remove(&folder)?;
+        fs::create_dir_all(paths.user_packages_dir())?;
+        fs::create_dir_all(&folder)?;
+        Ok(Self(folder))
     }
 }
 
-/// Copies the folder `from` to `to`, in the place of what is there.
-fn put(from: &Path, to: &Path) -> io::Result<()> {
-    if fs::canonicalize(from)? == fs::canonicalize(to).unwrap_or_default() {
-        return Ok(());
+impl Drop for OnItsWay {
+    fn drop(&mut self) {
+        if let Err(error) = remove(&self.0) {
+            tracing::warn!("what was left of an installation stays: {error}");
+        }
     }
-    let new = to.with_extension("new");
-    remove(&new)?;
-    copy(from, &new)?;
-    remove(to)?;
-    fs::rename(&new, to)
+}
+
+/// Puts the folder `new` in the place of `to`, which goes to `before`, or leaves `to` as it is.
+fn swap(new: &Path, to: &Path, before: &Path) -> io::Result<()> {
+    let had_one = to.exists();
+    if had_one {
+        fs::rename(to, before)?;
+    }
+    fs::rename(new, to).inspect_err(|_| {
+        if had_one && let Err(error) = fs::rename(before, to) {
+            tracing::error!("the version before did not come back: {error}");
+        }
+    })
 }
 
 fn remove(folder: &Path) -> io::Result<()> {
@@ -71,14 +116,23 @@ fn remove(folder: &Path) -> io::Result<()> {
     }
 }
 
-fn copy(from: &Path, to: &Path) -> io::Result<()> {
+/// What a package may still hold.
+struct Room {
+    files: usize,
+    bytes: u64,
+}
+
+fn copy(from: &Path, to: &Path, room: &mut Room) -> io::Result<()> {
+    let full = || io::Error::from(io::ErrorKind::FileTooLarge);
     fs::create_dir_all(to)?;
     for item in fs::read_dir(from)? {
         let item = item?;
+        room.files = room.files.checked_sub(1).ok_or_else(full)?;
         let (kind, to) = (item.file_type()?, to.join(item.file_name()));
         if kind.is_dir() {
-            copy(&item.path(), &to)?;
+            copy(&item.path(), &to, room)?;
         } else if kind.is_file() {
+            room.bytes = room.bytes.checked_sub(item.metadata()?.len()).ok_or_else(full)?;
             fs::copy(item.path(), to)?;
         }
     }
@@ -235,6 +289,49 @@ mod tests {
         assert!(put_in(&from, &scratch.paths).is_err());
         package(&from, "../tags", "1");
         assert!(put_in(&from, &scratch.paths).is_err());
+    }
+
+    #[test]
+    fn a_package_that_cannot_be_used_leaves_the_version_that_works() {
+        let scratch = Scratch::new("judged");
+        let from = scratch.paths.local_dir().join("from");
+        package(&from, "tags", "1");
+        let works = put_in(&from, &scratch.paths).unwrap();
+        let refused = |change: &dyn Fn(), why: &str| {
+            fs::remove_dir_all(&from).unwrap();
+            package(&from, "tags", "2");
+            change();
+            let said = put_in(&from, &scratch.paths).unwrap_err();
+            assert!(said.contains(why), "{said}");
+            let there = packages::read(&works.folder, false).unwrap();
+            assert_eq!((there.package.version.as_str(), &there.problem), ("1", &None));
+            assert!(!scratch.paths.user_packages_dir().with_extension("new").exists());
+        };
+
+        let description = from.join(PACKAGE_FILE);
+        refused(&|| fs::write(&description, "{").unwrap(), "damaged");
+        let of_tomorrow = || {
+            let own = r#"{"id":"tags","contract":99,"contributions":[]}"#;
+            fs::write(&description, own).unwrap();
+        };
+        refused(&of_tomorrow, "newer Backspin");
+        let too_wide = || {
+            let own = fs::read_to_string(&description).unwrap();
+            let wide = r#""permissions":[{"permission":{"Files":"appdata:."},"reason":"x"}]}"#;
+            fs::write(&description, own.replace('}', &format!(",{wide}"))).unwrap();
+        };
+        refused(&too_wide, "appdata:.");
+        let large = || {
+            let file = fs::File::create(from.join("film.bin")).unwrap();
+            file.set_len(MOST_IN_ALL + 1).unwrap();
+        };
+        refused(&large, "too large");
+        let many = || {
+            for own in 0..=MOST_FILES {
+                fs::write(from.join("pictures").join(own.to_string()), "").unwrap();
+            }
+        };
+        refused(&many, "too large");
     }
 
     #[test]

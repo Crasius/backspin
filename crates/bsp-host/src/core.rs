@@ -15,7 +15,7 @@
 
 mod storage;
 
-use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
@@ -39,7 +39,7 @@ use bsp_store::packages::{self, Choice, Choices, Found};
 use crate::Secrets;
 use crate::files;
 use crate::http;
-use crate::keep::Keep;
+use crate::keep::{self, Keep};
 use crate::library::{ClipsChanged, Librarian, fault};
 use crate::mail::{Letter, Mail};
 use crate::offer;
@@ -133,6 +133,11 @@ pub(crate) enum Event {
         place: String,
     },
     Clips(ClipsChanged),
+    /// A package the client asked for lies in its place, or why it does not.
+    Installed {
+        client: ClientId,
+        result: Result<Found, String>,
+    },
     /// The host shall end.
     Stop,
 }
@@ -424,6 +429,7 @@ impl Core {
                 }
             }
             Event::Clips(changed) => self.clips_changed(changed),
+            Event::Installed { client, result } => self.installed(client, result),
             Event::Stop => self.is_over = true,
         }
     }
@@ -911,11 +917,19 @@ impl Core {
 
     // Packages that come and go.
 
-    fn install(&mut self, client: ClientId, path: &Path) {
-        let done = files::install(path, &self.parts.paths, |id| {
-            self.addons.get(id).is_some_and(|own| own.found.is_ours)
+    fn install(&self, client: ClientId, path: &Path) {
+        let ours = self.addons.iter().filter(|(_, own)| own.found.is_ours);
+        let ours: BTreeSet<String> = ours.map(|(id, _)| id.clone()).collect();
+        let (path, paths) = (path.to_owned(), self.parts.paths.clone());
+        let events = self.parts.events.clone();
+        self.pool.run(move || {
+            let result = files::install(&path, &paths, |id| ours.contains(id));
+            let _ending = events.send(Event::Installed { client, result });
         });
-        match done {
+    }
+
+    fn installed(&mut self, client: ClientId, result: Result<Found, String>) {
+        match result {
             Ok(found) => {
                 let id = found.package.id.clone();
                 let choice = self.addons.get(&id).map(|own| own.choice.clone()).unwrap_or_default();
@@ -1478,7 +1492,5 @@ fn show(view: ViewId, open: &Open, is_again: bool) -> Letter {
 }
 
 fn done(written: std::io::Result<()>) -> Result<Blob, Fault> {
-    written
-        .map(|()| Blob::default())
-        .map_err(|error| fault(FaultKind::Failed, format!("It was not saved: {error}")))
+    written.map(|()| Blob::default()).map_err(|error| keep::fault_of("It", &error))
 }

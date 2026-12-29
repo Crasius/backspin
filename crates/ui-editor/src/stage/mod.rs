@@ -647,12 +647,8 @@ impl Editor {
         {
             overlay::back_to_details(session);
         }
-        let overlay_export = self.exports.row(
-            session,
-            &self.overlay_defaults,
-            self.layers.is_there,
-            tick.now,
-        );
+        let overlay_export =
+            self.exports.row(session, &self.overlay_defaults, self.layers.is_there, tick.now);
         self.sliders.clear();
         let mut stage = Stage {
             player: &mut self.player,

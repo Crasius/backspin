@@ -97,11 +97,9 @@ fn settle(shape: &mut Shape, palette: &Palette) {
         | Shape::Icon { color, .. } => fix(color),
         Shape::Rect { fill, line, .. } | Shape::Circle { fill, line, .. } => {
             fill.iter_mut().for_each(fix);
-            if let Some((_, color)) = line {
-                fix(color);
-            }
+            line.iter_mut().map(|(_, color)| color).for_each(fix);
         }
-        Shape::Ink { edge, .. } => edge.iter_mut().for_each(|(_, color)| fix(color)),
+        Shape::Ink { edge, .. } => edge.iter_mut().map(|(_, color)| color).for_each(fix),
         Shape::Cut { shapes, .. } => {
             for shape in shapes {
                 settle(shape, palette);

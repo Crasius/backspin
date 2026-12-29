@@ -32,6 +32,7 @@ use bsp_addon_kit::export::{Exporter, Program};
 use bsp_addon_kit::pacing::Pacing;
 use bsp_addon_kit::storage::{Asked, Ground, Signs, Storage, name_in_sidecars};
 use bsp_cloud::KeyStore;
+use bsp_cloud::secret::Secret;
 use bsp_cloud::wait::StopSignal;
 use bsp_ipc::{addon_instance, addon_pipe_name, default_pipe_name};
 use bsp_model::addon::AddonId;
@@ -107,7 +108,7 @@ fn place_of(target: &Target, name: &str, keep: &Keep) -> Option<Where> {
     let print = |names: &[&String]| {
         let secrets = names.iter().map(|name| keep.secret(name).ok().flatten());
         let secrets: Option<Vec<_>> = secrets.collect();
-        Some(print_of(secrets?.iter().map(|secret| secret.expose())))
+        Some(print_of(secrets?.iter().map(Secret::expose)))
     };
     match target {
         Target::S3(own) => {
@@ -124,10 +125,7 @@ fn place_of(target: &Target, name: &str, keep: &Keep) -> Option<Where> {
         }
         Target::Folder(own) => {
             let path = own.path.trim();
-            let print = match own.user.is_empty() {
-                true => String::new(),
-                false => print(&[&own.password])?,
-            };
+            let print = if own.user.is_empty() { String::new() } else { print(&[&own.password])? };
             let place = Where { key: format!("folder {path}#{print}"), to: path.to_owned() };
             (!path.is_empty()).then_some(place)
         }
@@ -176,6 +174,7 @@ fn nobody(answer: &SyncSender<Result<Blob, Fault>>) {
     let _hung_up = answer.try_send(Err(fault(FaultKind::Unreachable, "Backspin ends")));
 }
 
+#[expect(clippy::multiple_inherent_impl, reason = "the core's part for storages")]
 impl Core {
     /// Gives the add-ons in `ids`, which nobody chose anything about yet, what the user had before
     /// them. The user said yes to those places when they were set up.

@@ -15,8 +15,8 @@ use ui_base::platform::{PickExe, PickFolder, PickPicture};
 use ui_base::runtime::{COLD_BUDGET_BYTES, ColdTier};
 use ui_editor::{ClipFiles, DiskFiles};
 use ui_library::{PictureSource, Sources, Unplayable, Writes};
-use ui_player::Sound;
 use ui_player::stills::{RgbaImage, StillError};
+use ui_player::{GlSurface, Sound, Surface};
 
 use super::addons::dial::PipeDial;
 use super::addons::link::Dial;
@@ -76,8 +76,10 @@ pub struct Parts {
     pub recorder: Recorder,
     /// How the threads of exports get what add-ons draw over a clip.
     pub layers: Layers,
-    /// The editor's sound: the default output device in the app, none in the walkthroughs.
-    pub editor_sound: Sound,
+    /// Where the editor's sound and its video go: the default output device and egui's GL context
+    /// in the app. The walkthroughs have no sound, and a picture test, whose renderer runs no GL
+    /// callback, draws the video as a texture.
+    pub editor_out: (Sound, Box<dyn Surface>),
     /// The disk tier of the editor's timeline strips; `None` keeps them in memory only.
     pub strips: Option<Arc<ColdTier>>,
     /// Windows' "Animation effects" is off.
@@ -192,7 +194,7 @@ impl Parts {
             addons: AddonParts::none(),
             host: HostParts::none(),
             recorder,
-            editor_sound: Sound::Device,
+            editor_out: (Sound::Device, Box::<GlSurface>::default()),
             strips,
             reduced_motion: ui_base::platform::prefers_reduced_motion(),
             text_scale: ui_base::platform::text_scale(),

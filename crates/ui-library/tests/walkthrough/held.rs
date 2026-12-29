@@ -5,7 +5,6 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bsp_model::collection::Collections;
 use bsp_model::ids::ClipId;
 use bsp_store::library::{ClipEntry, DeleteOutcome, Trigger};
 use ui_library::{DiskWrites, Writes};
@@ -48,34 +47,14 @@ impl HeldWrites {
 }
 
 impl Writes for HeldWrites {
-    fn set_favourite(
-        &self,
-        entry: &ClipEntry,
-        is_favourite: bool,
-        known: Option<&Collections>,
-    ) -> io::Result<ClipEntry> {
+    fn set_favourite(&self, entry: &ClipEntry, is_favourite: bool) -> io::Result<ClipEntry> {
         self.pass()?;
-        DiskWrites.set_favourite(entry, is_favourite, known)
+        DiskWrites.set_favourite(entry, is_favourite)
     }
 
-    fn set_tags(
-        &self,
-        entry: &ClipEntry,
-        tags: &[String],
-        known: Option<&Collections>,
-    ) -> io::Result<ClipEntry> {
+    fn rename(&self, entry: &ClipEntry, title: &str) -> io::Result<ClipEntry> {
         self.pass()?;
-        DiskWrites.set_tags(entry, tags, known)
-    }
-
-    fn rename(
-        &self,
-        entry: &ClipEntry,
-        title: &str,
-        known: Option<&Collections>,
-    ) -> io::Result<ClipEntry> {
-        self.pass()?;
-        DiskWrites.rename(entry, title, known)
+        DiskWrites.rename(entry, title)
     }
 
     fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {

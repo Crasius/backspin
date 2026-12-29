@@ -14,7 +14,7 @@
 //!   to `EXIT_WAIT` for it; a cut-off trim leaves no file, the writer is atomic.
 //! - **The parts of a split**: each a trimmed save, all from one opening of the recording
 //!   (`bsp_media::Trimmer`), since opening one walks every fragment.
-//! - **Writes to a clip's own files** ([`Writes`]): rename, the favourite, the tags, labels, its
+//! - **Writes to a clip's own files** ([`Writes`]): rename, the favourite, labels, its
 //!   own input overlay, the removal of its input data, the cut of its video and the delete. They
 //!   run one at a time in the order the user made them, each on the entry the previous one left (a
 //!   rename moves the files the next write touches), so no write undoes another (UW-05).
@@ -220,8 +220,6 @@ pub enum Op {
     Favourite(bool),
     /// "Trim this clip": the clip's video cut down to the kept part.
     Cut(CutPlan),
-    /// The user's tags, in their one spelling (`bsp_model::clip::tags`).
-    Tags(Vec<String>),
     Label(Label),
     /// Deleted for good, after the label, if any.
     Delete(Option<Label>),
@@ -236,7 +234,6 @@ pub enum OpKind {
     Rename,
     Favourite,
     Cut,
-    Tags,
     Label,
     Delete,
     Overlay,
@@ -249,7 +246,6 @@ impl Op {
             Self::Rename(_) => OpKind::Rename,
             Self::Favourite(_) => OpKind::Favourite,
             Self::Cut(_) => OpKind::Cut,
-            Self::Tags(_) => OpKind::Tags,
             Self::Label(_) => OpKind::Label,
             Self::Delete(_) => OpKind::Delete,
             Self::Overlay(_) => OpKind::Overlay,
@@ -283,11 +279,6 @@ impl Writes {
         self.latest.entry(entry.id).or_insert_with(|| entry.clone());
         self.queue.push_back((entry.id, op));
         self.next(jobs);
-    }
-
-    /// A later edit already contains all tags from the one that just finished.
-    pub fn tags_queued(&self, id: ClipId) -> bool {
-        self.queue.iter().any(|(clip, op)| *clip == id && matches!(op, Op::Tags(_)))
     }
 
     /// Takes the result of the running write: the newest entry of its clip is the one it left.
@@ -349,9 +340,6 @@ fn write(entry: &ClipEntry, op: Op, files: &dyn ClipFiles) -> Result<Written, Ke
             .map(written),
         // The cut words its own failures: they come from the trim, the check or the swap.
         Op::Cut(plan) => return files.cut(entry, &plan).map(written),
-        Op::Tags(tags) => {
-            files.update_sidecar(entry, &mut |sidecar| sidecar.tags.clone_from(&tags)).map(written)
-        }
         Op::Label(label) => labelled(entry, Some(label)).map(written),
         Op::Overlay(overlay) => files
             .update_sidecar(entry, &mut |sidecar| {

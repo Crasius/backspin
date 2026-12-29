@@ -112,8 +112,6 @@ fn the_viewer_has_the_boards_parts_and_no_trim_controls() {
         "Next moment (L)",
         "Mute (M)",
         "Full screen",
-        "Find or create a tag",
-        "Find or create a collection",
     ];
     for name in buttons {
         assert!(has_button(&rig, name), "{name}");
@@ -388,53 +386,6 @@ fn the_name_field_renames_the_clip_and_escape_puts_the_name_back() {
     assert_eq!(field_value(&rig, NAME).as_deref(), Some("Ace on Mirage"), "the name comes back");
     rig.harness.run_steps(2);
     assert_eq!(rig.shell().actions.len(), renames, "nothing written");
-}
-
-#[test]
-fn a_tag_is_added_with_its_field_and_taken_off_with_its_cross() {
-    let mut rig = Rig::open("viewer-tags", Labels::Off);
-    rig.harness.get_by_role_and_label(Role::Button, "Find or create a tag").click();
-    rig.harness.run_steps(2);
-    let field = rig.harness.get_by_role_and_label(Role::TextInput, "Find or create a tag");
-    assert!(field.is_focused(), "the new tag's field takes the keyboard");
-    field.type_text("Clutch");
-    rig.harness.step();
-    rig.press(Key::Enter);
-    rig.settle("the tag", |shell| {
-        shell.editor().clip().is_some_and(|clip| clip.sidecar.tags == ["clutch"])
-    });
-    rig.harness.run_steps(2);
-    assert!(rig.harness.query_by_role_and_label(Role::Label, "clutch").is_some(), "its chip");
-    assert!(has_button(&rig, "Done Tags"), "more tags can be added without reopening");
-
-    rig.harness.get_by_role_and_label(Role::Button, "Remove tag clutch").click();
-    rig.settle("the tag taken off", |shell| {
-        shell.editor().clip().is_some_and(|clip| clip.sidecar.tags.is_empty())
-    });
-}
-
-#[test]
-fn the_viewer_adds_multiple_tags_in_one_edit_and_undo_restores_the_original_list() {
-    let mut rig = Rig::open("batch-tags", Labels::Off);
-    rig.harness.get_by_role_and_label(Role::Button, "All Tags").click();
-    rig.harness.run_steps(3);
-    let field = rig.harness.get_by_role_and_label(Role::TextInput, "Find or create a tag");
-    field.type_text("Clutch, ace attempt, CLUTCH");
-    rig.harness.step();
-    rig.press(Key::Enter);
-    rig.settle("both tags", |shell| {
-        shell.editor().clip().is_some_and(|c| c.sidecar.tags == ["clutch", "ace-attempt"])
-    });
-    rig.harness.run_steps(2);
-    assert!(
-        rig.harness.get_by_role_and_label(Role::TextInput, "Find or create a tag").is_focused()
-    );
-    rig.press(Key::Escape);
-    rig.harness.run_steps(2);
-    rig.press_with(Modifiers::CTRL, Key::Z);
-    rig.settle("tags undone", |shell| {
-        shell.editor().clip().is_some_and(|c| c.sidecar.tags.is_empty())
-    });
 }
 
 #[test]

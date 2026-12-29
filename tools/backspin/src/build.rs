@@ -21,53 +21,54 @@ pub(crate) enum Speed {
     Soon,
 }
 
-/// Builds the modules of `projects`, each with its file. All of them lie in one workspace, so
-/// cargo builds what they share once.
-pub(crate) fn modules<'a>(
-    projects: &[&'a Project],
-    speed: Speed,
-) -> Result<Vec<(&'a Project, PathBuf)>> {
-    let with_code = projects.iter().filter_map(|own| Some((*own, own.code.as_ref()?)));
-    let with_code: Vec<_> = with_code.collect();
-    let Some((_, first)) = with_code.first() else { return Ok(Vec::new()) };
+impl Speed {
+    /// What cargo calls the folder it builds into.
+    fn folder(self) -> &'static str {
+        match self {
+            Self::Small => "release",
+            Self::Soon => "debug",
+        }
+    }
+}
+
+/// Builds the modules of `projects`. All of them lie in one workspace, so cargo builds what they
+/// share once.
+pub(crate) fn modules(projects: &[&Project], speed: Speed) -> Result {
+    let with_code: Vec<_> = projects.iter().filter(|own| own.code.is_some()).collect();
+    let Some(first) = with_code.first().and_then(|own| own.code.as_ref()) else { return Ok(()) };
     let mut cargo = cargo(first, "build");
     cargo.args(["--lib", "--target", TARGET, "--config", STACK]);
-    let folder = match speed {
-        Speed::Small => {
-            cargo.arg("--release");
-            "release"
-        }
+    match speed {
+        Speed::Small => cargo.arg("--release"),
+        // Without them a module is ten times the size and takes longer to load than to build.
         Speed::Soon => {
-            // Without them a module is ten times the size and takes longer to load than to build.
-            cargo.args([
-                "--config",
-                "profile.dev.opt-level=1",
-                "--config",
-                "profile.dev.debug=false",
-            ]);
-            "debug"
+            let quick = ["profile.dev.opt-level=1", "profile.dev.debug=false"];
+            cargo.args(quick.iter().flat_map(|own| ["--config", own]))
         }
     };
-    for (own, _) in &with_code {
+    for own in &with_code {
         cargo.args(["-p", &own.package.id]);
     }
-    if !succeeds(&mut cargo)? {
-        return Err(if has_target() {
-            "it does not build; the compiler says above where".to_owned()
-        } else {
-            format!("add-ons are built for {TARGET}; get it once: rustup target add {TARGET}")
-        });
+    if succeeds(&mut cargo)? {
+        return Ok(());
     }
-    let built = first.target.join(TARGET).join(folder);
-    let modules = with_code.iter().map(|(own, _)| {
-        let file = built.join(format!("{}.wasm", own.package.id.replace('-', "_")));
-        if file.is_file() {
-            return Ok((*own, file));
-        }
-        let manifest = own.folder.join("Cargo.toml");
-        Err(format!("{}: `[lib]` needs crate-type = [\"cdylib\", \"rlib\"]", manifest.display()))
-    });
-    modules.collect()
+    Err(if has_target() {
+        "it does not build; the compiler says above where".to_owned()
+    } else {
+        format!("add-ons are built for {TARGET}; get it once: rustup target add {TARGET}")
+    })
+}
+
+/// The module cargo built for `own`; `None` without code.
+pub(crate) fn module_of(own: &Project, speed: Speed) -> Result<Option<PathBuf>> {
+    let Some(code) = &own.code else { return Ok(None) };
+    let file = format!("{}.wasm", own.package.id.replace('-', "_"));
+    let file = code.target.join(TARGET).join(speed.folder()).join(file);
+    if file.is_file() {
+        return Ok(Some(file));
+    }
+    let manifest = code.manifest.display();
+    Err(format!("{manifest}: `[lib]` needs crate-type = [\"cdylib\", \"rlib\"]"))
 }
 
 /// Whether the target is installed; asked only when something failed.

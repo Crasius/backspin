@@ -4,7 +4,6 @@
 //!   to, with Change folder (bsp-app opens the clip folder's setting); without a save hotkey, Set
 //!   a hotkey first;
 //! - only Favourites on with no favourite: back to all clips;
-//! - a collection with no clip yet: how clips get in, and Go to all clips (`super::collections`);
 //! - a filter or a search that leaves nothing: the sentence names what narrows the wall, and
 //!   the ways on are the filters whose removal alone shows clips again
 //!   (`Derived::ways_back`), each one click ("All maps", "Clear search"), then Show all clips,
@@ -34,7 +33,6 @@ pub(super) fn show(ui: &mut egui::Ui, page: &mut Page<'_>, view: &mut View<'_>) 
             page.filter.fields().eq([Field::Favourites]) && !page.filter.is_searching();
         if page.model.shown().is_empty() {
             no_clips_yet(ui, page, view);
-        } else if super::collections::empty_state(ui, page) {
         } else if only_favourites {
             no_favourites(ui, page);
         } else {

@@ -1,4 +1,4 @@
-//! The wall's filter (the game and tag lists in one place): the head's square button after the
+//! The wall's filter (its lists in one place): the head's square button after the
 //! search (`ui_widgets::controls::dropdown::HeadButton`), its popover, and a chip per active filter
 //! in a slim row over the wall.
 //!
@@ -10,7 +10,7 @@
 //!   Escape, a press outside and the window losing the focus close the popover (`popover`,
 //!   Closing from outside); Escape gives the focus back to the button.
 //! - **The popover** ([`popover`]) holds every filter: at the left the fields (Game, the chosen
-//!   game's sub-filters, Tag), each with its value, then Favourites and Clear all; at the right the
+//!   game's sub-filters, the places), each with its value, then Favourites and Clear all; at the right the
 //!   values of the open field with their clip counts, the most used first, and a search over a long
 //!   list. A pick stays in the popover, so the user combines filters in one visit while the wall
 //!   follows behind it.
@@ -53,7 +53,7 @@ pub(super) fn button(ui: &mut Ui, page: &mut Page<'_>) {
     if page.state.filters.open.as_ref().is_some_and(|open| !open.was_drawn_before(pass)) {
         page.state.filters.close();
     }
-    let active = page.filter.narrowings().count();
+    let active = page.filter.fields().count();
     let is_open = page.state.filters.open.is_some();
     // Under an open popover the tooltip would cover its first row: the lit button shows none.
     let words = (t!("filters.button"), t!("filters.button_name"));

@@ -139,6 +139,9 @@ fn entries(app: &mut App) -> Vec<Entry> {
     page(t!("command.clips"), icons::FILM_STRIP, "", Page::Library);
     for (place, icon) in [(Place::Page, icons::STACK), (Place::Settings, icons::GEAR)] {
         for added in app.host.places.at(&place, None) {
+            if !app.host.places.stands(&added) {
+                continue;
+            }
             let slot = app.host.slot(&added.addon, &added.contribution.id);
             let to = if place == Place::Page { Page::Own(slot) } else { Page::OwnSettings(slot) };
             let own = &added.contribution.title;

@@ -159,10 +159,10 @@ fn the_lane_and_the_section_are_there_only_for_a_clip_with_input_data() {
     assert!(places.controls.top() >= places.lane.bottom() + 8.0, "under the lane");
     let head = rig.harness.get_by_role_and_label(Role::Heading, "Overlay").rect();
     let size = rig.harness.get_by_label_contains("Size: ").rect();
-    let tags = rig.harness.get_by_role_and_label(Role::Label, "Tags").rect();
+    let moments = rig.harness.get_by_role_and_label(Role::Heading, "Moments").rect();
     assert!(
-        size.bottom() < head.top() && head.bottom() < tags.top(),
-        "overlay stays reachable above tags"
+        size.bottom() < head.top() && head.bottom() < moments.top(),
+        "overlay stays reachable above the moments"
     );
     assert!(places.aside.contains_rect(head));
     assert!(rig.harness.query_by_label("Follows All games").is_some());

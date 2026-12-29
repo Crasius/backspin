@@ -10,7 +10,7 @@
 use std::rc::Rc;
 
 use backspin_contract::link::About;
-use backspin_contract::place::Place;
+use backspin_contract::place::{Content, Place};
 use bsp_i18n::t;
 use egui::{Id, Rect, Ui, UiBuilder, vec2};
 use ui_theme::theme::{self, tokens};
@@ -56,9 +56,11 @@ fn title(added: &Added) -> String {
     if own.is_empty() { added.addon_name.clone() } else { own.clone() }
 }
 
-/// The add-ons' pages in the navigation, or those in the settings.
+/// The add-ons' pages in the navigation, or those in the settings. A page that has nothing to
+/// show yet says so and is left out.
 pub fn tabs(host: &mut Host, place: &Place) -> Vec<Tab> {
-    let all = host.places.at(place, None);
+    let mut all = host.places.at(place, None);
+    all.retain(|added| host.places.stands(added));
     all.iter()
         .map(|added| {
             let slot = host.slot(&added.addon, &added.contribution.id);

@@ -31,6 +31,8 @@ pub const GAME_ASK: &str = "ask";
 pub enum About {
     #[default]
     None,
+    /// Only whether it is there now ([`crate::place::Subject::Whether`]).
+    Whether,
     Game(String),
     Clip(ClipId),
     Clips(Vec<ClipId>),

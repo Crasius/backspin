@@ -713,6 +713,7 @@ dependencies = [
 name = "bsp-addon-kit"
 version = "0.7.3"
 dependencies = [
+ "backspin-contract",
  "bsp-addon",
  "bsp-cloud",
  "bsp-decode",
@@ -722,10 +723,13 @@ dependencies = [
  "bsp-model",
  "bsp-store",
  "egui",
+ "ring",
+ "serde",
  "serde_json",
  "tracing",
  "ui-theme",
  "ui-widgets",
+ "ureq",
  "windows",
  "windows-sys 0.61.2",
 ]

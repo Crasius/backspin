@@ -20,7 +20,6 @@ use std::rc::Rc;
 
 use backspin_contract::clip::{Clip, ClipId, Moment, Span};
 use backspin_contract::drawing::Drawing;
-use backspin_contract::message::topic;
 use backspin_contract::op::Track;
 use backspin_contract::package::{Permission, Theme, Wish};
 use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject, WallFilter};
@@ -38,6 +37,7 @@ use crate::storage::Storage;
 use crate::view::{Entry, IntoView, View, clip_of, entries};
 
 type Drawn<T> = Rc<dyn Fn(&Rc<T>, &Subject, &mut Vec<Handler>) -> Content>;
+type Stands<T> = Rc<dyn Fn(&T) -> bool>;
 type Runs<T> = Rc<dyn Fn(Rc<T>, Subject) -> Option<Task>>;
 type Heard<T> = Rc<dyn Fn(Rc<T>, &Blob) -> Option<Task>>;
 type Served<T> = Rc<dyn Fn(Rc<T>, &str, Blob) -> Option<Calling>>;
@@ -48,6 +48,8 @@ pub(crate) struct Added<T> {
     /// Whether its id was made from its handler.
     has_own_id: bool,
     pub(crate) drawn: Option<Drawn<T>>,
+    /// Whether it is there now ([`AddedPage::when`]).
+    pub(crate) stands: Option<Stands<T>>,
     pub(crate) runs: Option<Runs<T>>,
 }
 
@@ -126,6 +128,35 @@ impl<'a> More<'a> {
     pub fn id(self, id: &str) -> Self {
         id.clone_into(&mut self.0.id);
         *self.1 = true;
+        self
+    }
+}
+
+/// A page that was just added, to say more about it.
+pub struct AddedPage<'a, T>(&'a mut Added<T>);
+
+#[expect(clippy::return_self_not_must_use, reason = "each says its word on the page itself")]
+impl<T> AddedPage<'_, T> {
+    pub fn icon(self, icon: Icon) -> Self {
+        self.0.contribution.icon = Some(icon);
+        self
+    }
+
+    /// Before others when lower; zero says nothing.
+    pub fn order(self, order: i32) -> Self {
+        self.0.contribution.order = order;
+        self
+    }
+
+    /// Only in the navigation while this is so, for a page that has nothing to show at first. It
+    /// is asked again when something it read changes: a value of the add-on, clips, settings.
+    ///
+    /// ```ignore
+    /// app.page("matches", "Matches", Self::page).when(Self::has_matches);
+    /// ```
+    pub fn when(self, stands: impl Fn(&T) -> bool + 'static) -> Self {
+        self.0.contribution.asks = true;
+        self.0.stands = Some(Rc::new(stands));
         self
     }
 }
@@ -234,8 +265,11 @@ impl<T: 'static> Setup<T> {
         id: &str,
         title: &str,
         view: impl Fn(&T) -> V + 'static,
-    ) -> More<'_> {
-        self.view(Name::Given(id.to_owned()), Place::Page, title, view)
+    ) -> AddedPage<'_, T> {
+        let at = self.added.len();
+        self.view(Name::Given(id.to_owned()), Place::Page, title, view);
+        #[expect(clippy::indexing_slicing, reason = "the page added a line above")]
+        AddedPage(&mut self.added[at])
     }
 
     /// Something to do from the command search, and by a key: `.key("Ctrl+M")`.
@@ -668,7 +702,7 @@ impl<T> Added<T> {
             Name::Handler(own) => (joined(&place, &own), false),
         };
         let contribution = Contribution::new(id, place, title);
-        Self { contribution, has_own_id, drawn: None, runs: None }
+        Self { contribution, has_own_id, drawn: None, stands: None, runs: None }
     }
 }
 

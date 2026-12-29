@@ -8,10 +8,10 @@ use std::rc::Rc;
 use backspin_contract::clip::{Moment, Span};
 use backspin_contract::drawing::{Anchor, Color, Drawing, Shape};
 use backspin_contract::link::{About, AddonState, FromHost, ToHost};
-use backspin_contract::package::Package;
+use backspin_contract::package::{Package, Setting, SettingChoice, SettingKind, SettingValue};
 use backspin_contract::place::{Content, Contribution, Mark, Place};
 use backspin_contract::view::{Icon, Kind, Look, Node, TextStyle, Tone};
-use backspin_contract::{Blob, encode};
+use backspin_contract::{Blob, decode, encode};
 use bsp_model::clip::Sidecar;
 use bsp_model::clip::layers::{Layers, Own};
 use bsp_model::settings::LayerSettings;
@@ -100,6 +100,16 @@ impl Host {
         host.0.borrow_mut().shows = shows;
         host.say(vec![AddonState { package, is_on: true, ..AddonState::default() }]);
         host
+    }
+
+    /// What the last list of add-ons said of "Matches".
+    fn said(&self) -> AddonState {
+        let told = self.0.borrow();
+        let said = told.queue.iter().rev().find_map(|message| match message {
+            FromHost::Addons(own) => own.first().cloned(),
+            _ => None,
+        });
+        said.expect("the add-on is known")
     }
 
     fn say(&self, addons: Vec<AddonState>) {
@@ -463,6 +473,70 @@ fn the_user_says_which_layers_stand_over_a_clip_and_over_all_clips_of_its_game()
     choose(&mut rig, "Whose overlay", "This clip");
     click(&mut rig, Role::Button, "Follow the wider choice again");
     assert_eq!(kept(&mut rig).layers, Own::Follows, "it follows its game");
+}
+
+/// The settings the app told the host to keep: for which game or clip, and the values.
+fn kept_settings(host: &Host) -> Vec<(Option<String>, bool, Changes)> {
+    let told = host.0.borrow();
+    let saved = told.sent.iter().filter_map(|message| match message {
+        ToHost::SaveSettings { game, clip, values, .. } => {
+            Some((game.clone(), clip.is_some(), decode(&values.0).unwrap()))
+        }
+        _ => None,
+    });
+    saved.collect()
+}
+
+type Changes = std::collections::BTreeMap<String, Option<SettingValue>>;
+
+#[test]
+fn the_look_of_a_layer_is_set_beside_the_clip_for_it_and_for_its_game() {
+    let host = with_layers();
+    let choice = |own: &str| SettingChoice {
+        value: own.into(),
+        label: own.into(),
+        ..SettingChoice::default()
+    };
+    let look = Setting {
+        key: "look".into(),
+        label: "Look".into(),
+        kind: SettingKind::Choice { choices: vec![choice("Card"), choice("Bare")] },
+        default: SettingValue::Text("Card".into()),
+        is_per_game: true,
+        ..Setting::default()
+    };
+    let switch = |key: &str, label: &str, needs: Option<&str>| Setting {
+        key: key.into(),
+        label: label.into(),
+        kind: SettingKind::Switch,
+        default: SettingValue::Switch(false),
+        needs: needs.map(str::to_owned),
+        is_per_game: true,
+        ..Setting::default()
+    };
+    let mut addon = host.said();
+    addon.package.setup.settings =
+        vec![look, switch("own", "Your own look", None), switch("bold", "Bold", Some("own"))];
+    addon.package.setup.contributions.push(contribution("names", Place::Settings, "Names"));
+    host.say(vec![addon]);
+    let (mut rig, _dir) = open("layer-look", Mode::Viewer, &host);
+    rig.press(Key::T);
+    rig.harness.run_steps(4);
+    click(&mut rig, Role::Button, "Look of Score");
+    assert!(rig.harness.query_by_label("Bold").is_none(), "its switch is off");
+    click(&mut rig, Role::Switch, "Your own look");
+    let own: Changes = [("own".to_owned(), Some(SettingValue::Switch(true)))].into();
+    assert_eq!(kept_settings(&host), [(None, true, own.clone())]);
+    assert!(rig.harness.query_by_label("Bold").is_some(), "shown before the file is read again");
+    shot(&mut rig, "layer-look");
+
+    choose(&mut rig, "Whose overlay", "Counter-Strike 2");
+    assert!(rig.harness.query_by_label("Bold").is_none(), "the game has none of it");
+    choose(&mut rig, "Look", "Bare");
+    let bare: Changes = [("look".to_owned(), Some(SettingValue::Text("Bare".into())))].into();
+    assert_eq!(kept_settings(&host)[1], (Some("cs2".to_owned()), false, bare));
+    click(&mut rig, Role::Button, "Names");
+    assert!(rig.took(|own| matches!(own, EditorAction::OpenPage(addon, _) if addon == "matches")));
 }
 
 #[test]

@@ -512,6 +512,8 @@ fn old_looks(own: &Sidecar) -> impl Iterator<Item = (String, Blob)> {
 
 #[cfg(test)]
 mod tests {
+    use backspin_contract::decode;
+
     use super::*;
     use crate::scratch::Scratch;
 
@@ -555,6 +557,36 @@ mod tests {
         assert_eq!(changed, [ClipId(1), ClipId(2)]);
         assert_eq!(result.unwrap_err().text, "2 of 3 clips are done. The clip is gone");
         assert_eq!(desk.library.get(ClipId(2)).unwrap().clip.tags, ["best"]);
+    }
+
+    /// A clip from when the app drew the overlay looks as it did, until the user gives it a look of
+    /// its own; its file keeps the old one.
+    #[test]
+    fn a_clips_old_look_is_a_fact_of_the_add_ons_until_it_has_one_of_its_own() {
+        let scratch = Scratch::new("old-looks");
+        let mut desk = desk(&scratch, &[1]);
+        let file = scratch.paths.clips_dir().join("cs2/1.json");
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        json["overlay"] = serde_json::json!({ "mouse": { "style": { "preset": "heat" } } });
+        std::fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
+        desk.scan();
+        let looks = |desk: &Desk| -> Vec<serde_json::Value> {
+            let clip = desk.library.get(ClipId(1)).unwrap().clip.clone();
+            let facts =
+                clip.facts.iter().filter(|(name, _)| name.as_str() == "mouse-overlay/settings");
+            facts.map(|(_, own)| decode(&own.0).unwrap()).collect()
+        };
+        assert_eq!(looks(&desk), [serde_json::json!({ "look": "Heat" })]);
+
+        let own = Blob(encode(&serde_json::json!({ "look": "Ink" })));
+        let values = vec![(ClipId(1), own)];
+        let op = ClipOp::SetFacts { name: CLIP_SETTINGS.to_owned(), values };
+        desk.change("mouse-overlay", &op).1.unwrap();
+        assert_eq!(looks(&desk), [serde_json::json!({ "look": "Ink" })]);
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(json["overlay"]["mouse"]["style"]["preset"], "heat");
     }
 
     #[test]

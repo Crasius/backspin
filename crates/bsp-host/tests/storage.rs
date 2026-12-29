@@ -339,7 +339,7 @@ fn the_network_share_works_from_its_settings_to_its_page() {
 
     let values = serde_json::json!({ "folder": nas.display().to_string() });
     let (addon, values) = ("network-share".to_owned(), Blob(encode(&values)));
-    app.send(ToHost::SaveSettings { addon, game: None, values });
+    app.send(ToHost::SaveSettings { addon, game: None, clip: None, values });
     let (ask, _) = asked(&app);
     app.answer(ask, encode(&true));
     let state = app.state("network-share", |own| own.storage.is_some());

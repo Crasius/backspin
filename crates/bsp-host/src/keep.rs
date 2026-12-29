@@ -278,6 +278,8 @@ fn write_or_remove(file: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use backspin_contract::package::{Setting, Setup};
+    use bsp_model::clip::overlay::{MousePreset, MouseStyle};
+    use bsp_model::game::GameId;
     use serde_json::json;
 
     use super::*;
@@ -317,6 +319,28 @@ mod tests {
         let back = Blob(encode(&json!({"longest": null})));
         keep(&scratch).change_settings(Some("cs2"), &back).unwrap();
         assert_eq!(read(keep(&scratch).settings(Some("cs2")))["longest"], json!(60));
+    }
+
+    /// The look the user gave the overlay the app drew itself is the first one of its add-on, once:
+    /// what they change there afterwards stays, whatever the old settings say.
+    #[test]
+    fn the_old_look_is_read_at_the_first_start_and_never_again() {
+        let scratch = Scratch::new("old-look");
+        let mut settings = settings_file::load(&scratch.paths).settings;
+        settings.overlay.defaults.mouse.style = MouseStyle::Preset(MousePreset::Heat);
+        let mut own = settings.overlay.defaults.clone();
+        own.mouse.style = MouseStyle::Preset(MousePreset::Ink);
+        settings.overlay.set_for_game(&GameId::new("cs2"), own);
+        settings_file::save(&scratch.paths, &settings).unwrap();
+        let open = || {
+            let package = Package { id: "mouse-overlay".into(), ..Package::default() };
+            Keep::open(&scratch.paths, &package, KeyStore::in_memory())
+        };
+        assert_eq!(read(open().settings(None)), json!({"look": "Heat"}));
+        assert_eq!(read(open().settings(Some("cs2"))), json!({"look": "Ink"}));
+        let back = Blob(encode(&json!({"look": null})));
+        open().change_settings(None, &back).unwrap();
+        assert_eq!(open().settings(None), None, "taken back, and it stays so");
     }
 
     #[test]

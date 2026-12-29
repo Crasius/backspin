@@ -526,6 +526,8 @@
       "storage": "Un lugar para tus clips",
       "region": "Dentro de otro add-on"
     },
+    "look": "Usar los colores propios del complemento",
+    "look_where": "En sus páginas, diálogos y paneles",
     "may": {
       "title": "Lo que puede hacer",
       "internet": "Conectarse a {host}",

@@ -974,14 +974,14 @@ fn e2e_pattern_window_clip_and_recording_decode_with_every_frame_and_aligned_aud
     let buffered = engine.status().stats;
     let span = Footprint::start(luid, &engine);
     gpu_load_phase(gpu.as_mut(), "recording");
-    engine.command(PipelineCommand::ToggleRecording { at: start });
+    engine.command(PipelineCommand::ToggleRecording { at: start, sees_it: false });
     let at = metered(&mut recording, frames(8), seam::await_recorded);
     engine.command(PipelineCommand::Bookmark { at });
     let at = metered(&mut recording, frames(2), seam::await_recorded);
     let measured = span.end(&engine);
     gpu_load_phase(gpu.as_mut(), "saving");
     engine.command(PipelineCommand::SaveClip { length: Some(TimeSpan::from_secs(5)), at });
-    engine.command(PipelineCommand::ToggleRecording { at });
+    engine.command(PipelineCommand::ToggleRecording { at, sees_it: false });
     // The auto clip: kills 3 s and 2 s ago, its group final a second from now (`settings`).
     // Handed over after the stop, on the same channel as the commands: an event that arrives
     // while the recording runs marks it and makes no auto clip.

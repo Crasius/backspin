@@ -29,5 +29,5 @@ png.workspace = true
 [dev-dependencies]
 bsp-i18n = { workspace = true, features = ["test-support"] }
 # The tests run the rules on the shipped THE FINALS profile, found through the registry.
-bsp-games.workspace = true
+bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-testkit.workspace = true

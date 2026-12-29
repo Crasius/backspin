@@ -114,7 +114,7 @@ fn it_hears_that_it_starts_and_that_its_settings_changed() {
 
 #[test]
 fn a_heading_is_about_the_clips_that_stand_under_it() {
-    let mut app = TestApp::<Notes>::new();
+    let mut app = TestApp::<Notebook>::new();
     app.addon(|_| recorder::now(&Played { map: "mirage".to_owned() }));
     let clips: Vec<ClipId> = (0..3).map(|_| app.saves_clip(clip("cs2"))).collect();
     assert_eq!(app.wall("cs2")[0].heading.line, "3 clips");

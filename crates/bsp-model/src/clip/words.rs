@@ -8,13 +8,13 @@
 //!   use stand for it. A kind nobody declares, and a word a game has since renamed, read as kept.
 //! - **Who knows the words**: the kinds of older files (`super::legacy`), which hold the base's
 //!   bookmark, are this crate's. A game's own come from the registry, which knows every game
-//!   (`bsp_games::name_words`): a program that shows clips hands them over once at its start
-//!   ([`know_games`]). This crate depends on no game, so without them a game's own words read as
+//!   (`bsp_games::name_words`): a program that shows clips hands them over at its start, and again
+//!   when it learned of another game ([`know_games`]). This crate depends on no game, so without them a game's own words read as
 //!   kept.
 //!
 //! **Bound**: one entry per kind and mode the games declare, for the process.
 
-use std::sync::OnceLock;
+use std::sync::{PoisonError, RwLock, RwLockReadGuard};
 
 use bsp_i18n::Text;
 
@@ -24,30 +24,33 @@ use crate::event::{EventDef, ValueWords, Words};
 use crate::game::ModeDef;
 
 /// The kinds and the match modes the games declare (module doc).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Declared {
     kinds: Vec<&'static EventDef>,
     modes: Vec<&'static ModeDef>,
 }
 
-static GAMES: OnceLock<Declared> = OnceLock::new();
+static GAMES: RwLock<Declared> = RwLock::new(Declared { kinds: Vec::new(), modes: Vec::new() });
 
-/// Takes the `kinds` and `modes` of every game, whose words clips keep (module doc). The first
-/// call counts: the games are compiled in, so another one brings nothing new.
+fn games() -> RwLockReadGuard<'static, Declared> {
+    GAMES.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Takes the `kinds` and `modes` of every game, whose words clips keep (module doc), in the place
+/// of those it had.
 pub fn know_games(
     kinds: impl IntoIterator<Item = &'static EventDef>,
     modes: impl IntoIterator<Item = &'static ModeDef>,
 ) {
-    GAMES.get_or_init(|| Declared {
-        kinds: kinds.into_iter().collect(),
-        modes: modes.into_iter().collect(),
-    });
+    let known = Declared { kinds: kinds.into_iter().collect(), modes: modes.into_iter().collect() };
+    *GAMES.write().unwrap_or_else(PoisonError::into_inner) = known;
 }
 
 /// The words of every declared kind of the id `id`, the older files' first.
 fn declared(id: &str) -> impl Iterator<Item = (Words, Option<ValueWords>)> {
-    let games = GAMES.get().into_iter().flat_map(|games| &games.kinds);
-    let own = games.filter(move |def| def.id == id).map(|def| (def.words, def.value));
+    let games = games();
+    let own = games.kinds.iter().filter(|def| def.id == id).map(|def| (def.words, def.value));
+    let own: Vec<_> = own.collect();
     legacy::words(id).into_iter().chain(own)
 }
 
@@ -67,8 +70,7 @@ pub fn facet(kind: FacetKind, value: &str) -> &str {
     if kind != FacetKind::Mode {
         return value;
     }
-    let modes = GAMES.get().into_iter().flat_map(|games| &games.modes);
-    said(value, modes.map(|mode| mode.label))
+    said(value, games().modes.iter().map(|mode| mode.label))
 }
 
 fn said(kept: &str, mut texts: impl Iterator<Item = Text>) -> &str {

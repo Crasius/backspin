@@ -5,7 +5,8 @@
 //! the sidecar markers, clip titles, the library's filter and ranking.
 //!
 //! - **Plain data.** A definition is a `'static` constant without heap data, so an event can
-//!   carry a reference to it across the pipeline's threads without an allocation.
+//!   carry a reference to it across the pipeline's threads without an allocation. A package
+//!   brings the same definitions as JSON ([`crate::kept`]).
 //! - **Three notions** say how a kind is handled:
 //!   - A kind *counts as* another ([`EventDef::counts_as`]): a headshot as a kill, a one-tap as
 //!     a headshot and so as a kill ([`EventDef::ancestors`]). It decides which switches a moment
@@ -33,15 +34,18 @@
 use bsp_i18n::{Text, text};
 use serde::{Deserialize, Serialize};
 
+use crate::kept::{self, Str};
 use crate::time::TimeSpan;
 
 /// One kind of event (module doc).
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventDef {
     /// Its name in settings files and sidecars (module doc, Ids).
-    pub id: &'static str,
+    #[serde(deserialize_with = "kept::text")]
+    pub id: Str,
     pub words: Words,
     /// How its value reads; `None` for a kind whose events carry none.
+    #[serde(default)]
     pub value: Option<ValueWords>,
     /// Its look on the filmstrip.
     pub mark: Mark,
@@ -49,7 +53,8 @@ pub struct EventDef {
     pub clip: ClipDefault,
     pub role: Role,
     /// The id of the kind of the same game it counts as (module doc, Three notions).
-    pub counts_as: Option<&'static str>,
+    #[serde(default, deserialize_with = "kept::maybe_text")]
+    pub counts_as: Option<Str>,
     /// Its place in titles and in the day's ranking (module doc, Weights).
     pub weight: u8,
 }
@@ -89,7 +94,7 @@ impl Iterator for Ancestors<'_> {
 
 /// A kind's words, in every language its game brings. A clip's file keeps the English ones
 /// (`Text::source`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Words {
     /// One event: the settings row, the marker's label and the log ("Kill", "Round won").
     pub one: Text,
@@ -101,15 +106,17 @@ pub struct Words {
     /// The settings row's second line ("You won a round as your team's last player alive"):
     /// only what the label does not say already. `None` for a kind whose label says it all
     /// ("Kill") and for one whose hint the settings build (a streak's from its condition).
+    #[serde(default)]
     pub hint: Option<Text>,
 }
 
 /// How a value reads: a streak's count as "3K", five as "Ace".
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ValueWords {
     /// The words of a value without a name of its own; `{n}` stands for the value.
     pub pattern: Text,
     /// The values with a name of their own.
+    #[serde(default, deserialize_with = "kept::list")]
     pub named: &'static [(u32, Text)],
 }
 
@@ -144,7 +151,7 @@ pub enum Mark {
 
 /// What a kind's target does as shipped: whether it makes a clip, and the seconds its clip
 /// shows before and after the event.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClipDefault {
     pub enabled: bool,
     pub pre_roll: TimeSpan,
@@ -165,7 +172,8 @@ impl ClipDefault {
 }
 
 /// What a kind's events are (module doc, Three notions).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Role {
     /// Something that happened at its time: a kill, a round won, a finished run.
     Moment,
@@ -174,11 +182,13 @@ pub enum Role {
     /// Three notions).
     Streak {
         /// The id of the kind of the same game it counts.
-        of: &'static str,
+        #[serde(deserialize_with = "kept::text")]
+        of: Str,
         /// The counts the user chooses from where the game reports rounds, ascending, the
         /// last one standing for itself and everything above it ("5 or more"); each reads
         /// through the kind's [`ValueWords`]. Empty for a streak that goes by a least count
         /// alone.
+        #[serde(default, deserialize_with = "kept::list")]
         tiers: &'static [u32],
     },
 }

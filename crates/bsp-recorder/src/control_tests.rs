@@ -818,7 +818,7 @@ fn a_lock_stops_the_pipeline_and_the_unlock_starts_it_with_the_recording_that_ra
     let back = harness.clock.now();
     harness.push(ControlMsg::Presence(PresenceEvent::Unlock));
     let _started = harness.started();
-    let resumed = Call::Command(PipelineCommand::ToggleRecording { at: back });
+    let resumed = Call::Command(PipelineCommand::ToggleRecording { at: back, sees_it: false });
     assert_eq!(harness.calls.recv().unwrap(), resumed);
     harness.stop(|h| h.send(&Command::Shutdown));
 }

@@ -60,7 +60,8 @@ impl Addon for Organise {
     fn setup(app: &mut Setup<Self>) {
         app.rail("Collections", Self::rail).icon(Icon::STACK);
         app.shown_head(Self::head);
-        app.command("New collection", Self::create.with(None)).key("Ctrl+N").icon(Icon::PLUS);
+        let new = app.command("New collection", Self::create.with(None));
+        new.id("new-collection").key("Ctrl+N").icon(Icon::PLUS);
         app.clip_menu("Add to collection…", Self::pick_collections).key("C").icon(Icon::STACK);
         app.clip_menu("Tags…", Self::pick_tags).key("T").icon(Icon::TAG);
         app.clip_details("Tags", Self::tags);

@@ -115,7 +115,7 @@ impl MediaWork for Endless {
         Ok(Blob::default())
     }
 
-    fn temp_file(&self, _: &str, _: &str) -> Option<PathBuf> {
+    fn temp_file(&self, _: &str, _: &str) -> Option<(PathBuf, Vec<ClipId>)> {
         None
     }
 

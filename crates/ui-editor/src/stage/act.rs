@@ -17,11 +17,12 @@
 //!   volume, M, Up and Down set it. A volume step or a move of the slider unmutes, as the web's
 //!   video players do: the user who turns the sound up wants to hear it.
 //! - **Escape**, the first that applies: in full screen the keys sheet, then a popup, the menu or
-//!   a preview closes (`full`); a drag of a layer is given up (`layers`), else the looks close; a drag is given up (the range
-//!   goes back, UI-07); a list an add-on has open in the details closes; in full screen Trim goes back to the Viewer, staying in full screen, and the Viewer
-//!   leaves full screen; then the page goes back: Trim to the Viewer it came from with its points
-//!   kept (UW-07). The Viewer drops a pending cut before returning to the library. The delete question and the trim question take
-//!   their own keys while they are open.
+//!   a preview closes (`full`); a drag of a layer is given up (`layers`), else the looks close; a
+//!   drag is given up (the range goes back, UI-07); a list an add-on has open in the details closes;
+//!   in full screen Trim goes back to the Viewer, staying in full screen, and the Viewer leaves full
+//!   screen; then the page goes back: Trim to the Viewer it came from with its points kept (UW-07).
+//!   The Viewer drops a pending cut before returning to the library. The delete question and the
+//!   trim question take their own keys while they are open.
 //! - **Keys in full screen** are the Viewer's with I and O, which go to Trim and set their point
 //!   (`keys`, Full screen); "?" opens the keys sheet, F2 leaves full screen for the Name field. A
 //!   key stops the end card's countdown and answers with its pill or the play flash (`full`).

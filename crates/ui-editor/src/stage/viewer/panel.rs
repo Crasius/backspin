@@ -9,7 +9,6 @@
 //! instead (why, and what ends it) where that fits. Its words end in an ellipsis where they would
 //! not fit, and a row that leaves them less than [`WORDS_ROOM`] keeps only its icon and "Try
 //! again" as an icon.
-
 //!
 //! **Panels of add-ons.** While an add-on has something to say beside this clip, tabs under the
 //! facts switch between the clip's own details and its panel ([`pages`]); where the tabs do not fit

@@ -48,7 +48,7 @@ use crate::Secrets;
 use crate::clicks::Click;
 use crate::files;
 use crate::http;
-use crate::keep::{self, Keep};
+use crate::keep::{self, By, Keep};
 use crate::library::{ClipsChanged, Librarian, fault};
 use crate::mail::{Letter, Mail};
 use crate::offer;
@@ -845,14 +845,14 @@ impl Core {
             }
             ToHost::SaveSettings { addon, game, clip: None, values } => {
                 let Some(own) = self.addons.get(&addon) else { return };
-                if let Err(error) = own.keep.change_settings(game.as_deref(), &values) {
+                if let Err(error) = own.keep.change_settings(game.as_deref(), &values, By::User) {
                     self.not_kept(&addon, &error);
                 }
                 self.changed(&addon, Changed::Settings);
             }
             ToHost::SetSecret { addon, name, value } => {
                 let Some(own) = self.addons.get(&addon) else { return };
-                if let Err(error) = own.keep.set_secret(&name, value) {
+                if let Err(error) = own.keep.set_secret(&name, value, By::User) {
                     self.not_kept(&addon, &error);
                 }
                 self.changed(&addon, Changed::Settings);
@@ -1309,12 +1309,12 @@ impl Core {
                 }
             }
             Op::SaveSettings { game, value } => {
-                let written = own.keep.change_settings(game.as_deref(), &value);
+                let written = own.keep.change_settings(game.as_deref(), &value, By::AddOn);
                 self.answer(&key, done(written));
                 self.changed(&key.addon, Changed::Settings);
             }
             Op::SetSecret { name, value: Some(value) } => {
-                let written = own.keep.set_secret(&name, value);
+                let written = own.keep.set_secret(&name, value, By::AddOn);
                 self.answer(&key, done(written));
                 self.changed(&key.addon, Changed::Settings);
                 self.storage_changed(&key.addon);
@@ -1815,6 +1815,7 @@ impl Core {
             settings: own.keep.settings(None).unwrap_or_default(),
             games: own.keep.games(),
             secrets: own.keep.secrets_set(),
+            entered: own.keep.entered(),
             memory: own.usage.memory.load(Ordering::Relaxed),
             cpu_ms: own.usage.cpu_ms.load(Ordering::Relaxed),
             is_ours: own.found.is_ours,

@@ -6,6 +6,9 @@
 //!   nothing else.
 //! - **Which match a clip is of.** The recorder writes what the game says into each clip it cuts.
 //!   A clip from before that, or cut after the end, is of the match that ran during most of it.
+//! - **Which run of the game it is played in.** The end of a run is told once its last clips are
+//!   written. The user may have started the game again by then and play the next match, so a match
+//!   keeps its run ([`RunId`]), and only what closes that one ends it.
 //! - **How often.** A game reports every second. What the user would not see is not told on, so a
 //!   wall of clips is not grouped anew each second: the length counts in minutes, and numbers
 //!   such as the minions move with it.
@@ -16,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
+use backspin::contract::message::RunId;
 use backspin::prelude::*;
 
 use crate::MatchGame;
@@ -45,6 +49,8 @@ struct History {
 #[derive(Default)]
 struct Live {
     of: Option<Match>,
+    /// The run of the game it is played in, once Backspin knows it.
+    run: Option<RunId>,
     detail: Detail,
 }
 
@@ -121,6 +127,12 @@ impl<G: MatchGame> Matches<G> {
             Some(last) => (last.id, last.started),
             None => (self.new_id(seen.started), seen.started),
         };
+        let known_run = self.live.read(|live| live.run);
+        // One that goes on after the game was started again is of the new run.
+        let run = known_run
+            .filter(|_| runs::<G>(known_run))
+            .or_else(|| app::run_of(G::GAME).map(|run| run.id))
+            .or(known_run);
         seen.ended = now;
         for kill in &mut detail.kills {
             let same = |own: &&Kill| own.clock == kill.clock && own.victim == kill.victim;
@@ -130,19 +142,19 @@ impl<G: MatchGame> Matches<G> {
 
         if seen.outcome.is_told() {
             if is_new {
-                publish(MatchStarted { game: G::GAME.to_owned(), of: seen.clone() });
+                publish(MatchStarted { game: G::GAME.to_owned(), run, of: seen.clone() });
             }
-            return self.end(seen, detail);
+            return self.end(seen, detail, run);
         }
         seen.outcome = Outcome::Running;
         let shows = self.live.read(|live| live.of.as_ref().map(shown)) != Some(shown(&seen));
-        if shows || has_new_kills {
+        if shows || has_new_kills || run != known_run {
             let cut = Some(Standing::of(&seen));
             recorder::now(&InMatch { of: seen.clone(), cut, kills: Vec::new() });
-            self.live.set(Live { of: Some(seen.clone()), detail: detail.clone() });
+            self.live.set(Live { of: Some(seen.clone()), run, detail: detail.clone() });
         }
         if is_new {
-            publish(MatchStarted { game: G::GAME.to_owned(), of: seen.clone() });
+            publish(MatchStarted { game: G::GAME.to_owned(), run, of: seen.clone() });
         }
         if has_new_kills {
             self.settle(&seen, &detail.kills, false);
@@ -154,7 +166,7 @@ impl<G: MatchGame> Matches<G> {
     pub fn gone(&self) {
         if let Some((mut of, detail)) = self.running() {
             of.outcome = Outcome::Unknown;
-            self.end(of, detail);
+            self.end(of, detail, self.live.read(|live| live.run));
         }
     }
 
@@ -162,19 +174,19 @@ impl<G: MatchGame> Matches<G> {
     pub fn running(&self) -> Option<(Match, Detail)> {
         let latest = self.latest.borrow().clone();
         latest.or_else(|| {
-            let Live { of, detail } = self.live.get();
+            let Live { of, detail, .. } = self.live.get();
             Some((of?, detail))
         })
     }
 
-    fn end(&self, of: Match, detail: Detail) {
+    fn end(&self, of: Match, detail: Detail, run: Option<RunId>) {
         self.latest.take();
         self.live.set(Live::default());
         self.details.set(&of.id, &detail);
         self.history.update(|history| history.put(of.clone()));
         recorder::no_longer::<InMatch>();
         self.settle(&of, &detail.kills, true);
-        publish(MatchEnded { game: G::GAME.to_owned(), of });
+        publish(MatchEnded { game: G::GAME.to_owned(), run, of });
         self.get_pictures();
     }
 
@@ -249,7 +261,7 @@ impl<G: MatchGame> Matches<G> {
     }
 
     pub(crate) fn game_ended(&self, GameEnded(run): GameEnded) {
-        if run.game == G::GAME {
+        if run.game == G::GAME && !runs::<G>(self.live.read(|live| live.run)) {
             self.gone();
         }
     }
@@ -258,8 +270,8 @@ impl<G: MatchGame> Matches<G> {
 
     /// The running match, while its game runs.
     pub fn playing(&self) -> Option<Match> {
-        let of = self.live.read(|live| live.of.clone())?;
-        (app::running_game().as_deref() == Some(G::GAME)).then_some(of)
+        let (of, run) = self.live.read(|live| Some((live.of.clone()?, live.run)))?;
+        (app::running_game().as_deref() == Some(G::GAME) && runs::<G>(run)).then_some(of)
     }
 
     /// Whether there is anything to look back at.
@@ -408,6 +420,12 @@ impl History {
         }
         id.to_string()
     }
+}
+
+/// Whether this run of the game still runs; of one Backspin did not know, whether any does.
+fn runs<G: MatchGame>(run: Option<RunId>) -> bool {
+    let mut open = app::running_games().into_iter().filter(|own| own.game == G::GAME);
+    open.any(|own| run.is_none_or(|run| run == own.id))
 }
 
 /// `of` without what moves every second.

@@ -109,10 +109,12 @@ mod tests {
 
     use super::*;
 
+    const HOOK: &str = "https://discord.com/api/webhooks/1/x";
+
     #[test]
     fn a_clip_goes_to_the_channel_and_says_so() {
         let mut app = TestApp::<Discord>::new();
-        app.secret("webhook");
+        app.secret("webhook", HOOK);
         app.answer_http(200, "");
         let ace = app.clip(Clip { title: "Ace".into(), bytes: 4_000_000, ..clip("cs2") });
 
@@ -136,7 +138,7 @@ mod tests {
         let says = |with_title, with_match| {
             let mut app = TestApp::<Discord>::new();
             app.settings(&Prefs { with_title, with_match, ..Prefs::default() });
-            app.secret("webhook");
+            app.secret("webhook", HOOK);
             app.answer_http(200, "");
             let ace = Clip { title: "Ace".into(), ..clip("league-of-legends") };
             let ace = app.clip(in_match(ace, &of));
@@ -157,7 +159,7 @@ mod tests {
         let sends = |largest| {
             let mut app = TestApp::<Discord>::new();
             app.settings(&Prefs { largest, ..Prefs::default() });
-            app.secret("webhook");
+            app.secret("webhook", HOOK);
             app.answer_http(200, "");
             let own = app.clip(Clip { bytes: 40_000_000, ..clip("cs2") });
             app.pick("Send to Discord", [own]);
@@ -174,26 +176,24 @@ mod tests {
     #[test]
     fn the_user_is_asked_once_for_each_channel() {
         let mut app = TestApp::<Discord>::new();
-        let mut asked_after_a_clip = |is_new_channel| {
-            if is_new_channel {
-                app.secret("webhook");
-            }
+        let mut asked_after_a_clip = |channel| {
+            app.secret("webhook", &format!("https://discord.com/api/webhooks/{channel}"));
             app.answer_http(200, "");
             let own = app.clip(clip("cs2"));
             app.pick("Send to Discord", [own]);
             assert_eq!(app.failed(), [""; 0]);
             app.questions().len()
         };
-        assert_eq!(asked_after_a_clip(true), 1);
-        assert_eq!(asked_after_a_clip(false), 1);
-        assert_eq!(asked_after_a_clip(true), 2);
-        assert_eq!(asked_after_a_clip(false), 2);
+        assert_eq!(asked_after_a_clip("1/x"), 1);
+        assert_eq!(asked_after_a_clip("1/x"), 1);
+        assert_eq!(asked_after_a_clip("2/y"), 2);
+        assert_eq!(asked_after_a_clip("2/y"), 2);
     }
 
     #[test]
     fn a_no_is_asked_once_and_the_clip_stays_here() {
         let mut app = TestApp::<Discord>::new();
-        app.secret("webhook");
+        app.secret("webhook", HOOK);
         app.says_no();
         let ace = app.clip(clip("cs2"));
 
@@ -207,7 +207,7 @@ mod tests {
     #[test]
     fn a_refusal_is_said_in_one_line() {
         let mut app = TestApp::<Discord>::new();
-        app.secret("webhook");
+        app.secret("webhook", HOOK);
         app.answer_http(404, "Unknown Webhook");
         let ace = app.clip(Clip { bytes: 1, ..clip("cs2") });
 

@@ -441,6 +441,8 @@
     "may": {
       "title": "What it may do",
       "internet": "Connect to {host}",
+      "entered": "Reach the address you entered under {name} ({host})",
+      "entered_nothing": "Reach the address you entered under {name} (no address entered yet)",
       "this_pc": "Talk to a program on this PC",
       "send_clips": "Send clips off this PC",
       "storage": "Copy clips to the place you set up",

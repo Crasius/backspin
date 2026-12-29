@@ -17,6 +17,8 @@
     "late": "{host} did not answer in time",
     "broke_off": "{host} broke off its answer",
     "unsure": "{host} did not say whether it arrived; look there before you send it again",
+    "not_at_home": "{host} is no address an add-on may reach. Outside your home it must begin with https://",
+    "sent_on": "{host} sends the request on to {to}, where it may not go",
     "this_pc": "The program on this PC does not answer",
     "this_pc_late": "The program on this PC did not answer in time"
   },

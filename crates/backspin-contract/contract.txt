@@ -1238,6 +1238,20 @@ Value
   | Set key: String value: u32
   | Placed key: String at: [f32;2] size: [f32;2]
   | Newer (and whatever is newer)
+Fill
+  | Color (Color)
+  | Along angle: f32 stops: Vec<Stop>
+  | Around at: [f32;2] reach: f32 stops: Vec<Stop>
+  | Follows at: Amount stops: Vec<Stop>
+  | Turning at: [f32;2] stops: Vec<Stop>
+  | Picture picture: Picture fit?: Fit focus?: Option<[f32;2]>
+Stop
+  at?: f32
+  color?: Color
+Fit
+  | Cover
+  | Whole
+  | Stretch
 Hand
   what?: Gesture
   held?: Held
@@ -1575,20 +1589,6 @@ Sides
   right?: f32
   bottom?: f32
   left?: f32
-Fill
-  | Color (Color)
-  | Along angle: f32 stops: Vec<Stop>
-  | Around at: [f32;2] reach: f32 stops: Vec<Stop>
-  | Follows at: Amount stops: Vec<Stop>
-  | Turning at: [f32;2] stops: Vec<Stop>
-  | Picture picture: Picture fit?: Fit focus?: Option<[f32;2]>
-Stop
-  at?: f32
-  color?: Color
-Fit
-  | Cover
-  | Whole
-  | Stretch
 Edge
   width?: Sides
   color?: Color

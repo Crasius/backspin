@@ -9,6 +9,7 @@
 //! to it ([`When`]), hands ([`Hand`]) and a behaviour of its own ([`Behaviour`]).
 
 mod action;
+mod fill;
 mod hands;
 pub mod icons;
 mod kind;
@@ -25,6 +26,7 @@ use crate::is_default;
 pub use action::{
     Counted, Drop, EmptyWall, MenuEntry, On, Reaction, Refuses, Shows, Spot, Takes, Value,
 };
+pub use fill::{Fill, Fit, Stop};
 pub use hands::{
     Above, Behaviour, Button, Effect, Gesture, Hand, HandAt, Held, Keys, Need, Phase, Place, Point,
     Range, Side, Turn, Walk, answering,
@@ -36,8 +38,8 @@ pub use kind::{
 pub use live::{Amount, Curve, Ease, Follows, Live, LiveValue, Motion};
 pub use lives::{Heard, Lives, Ticked, eased};
 pub use style::{
-    Axis, Column, Corners, Cursor, Dist, Edge, Fill, Fit, Length, Letters, Pads, Paint, Room,
-    Scrolls, Shade, Sides, Spread, Stop,
+    Axis, Column, Corners, Cursor, Dist, Edge, Length, Letters, Pads, Paint, Room, Scrolls, Shade,
+    Sides, Spread,
 };
 pub use when::{Around, Cond, State, When};
 

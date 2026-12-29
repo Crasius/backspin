@@ -118,6 +118,11 @@ fn speaking(name: &str, left: &UiState, tag: &str, page: &str) -> Stage {
 fn shoot(stage: &mut Stage, name: &str) {
     // The pointer rests in a corner, so nothing is hovered.
     stage.harness.hover_at(pos2(2.0, 898.0));
+    save(stage, name);
+}
+
+/// [`shoot`] with the pointer where it is.
+fn save(stage: &mut Stage, name: &str) {
     for (theme, look) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
         ui_theme::theme::activate(&stage.harness.ctx, theme);
         stage.settle();
@@ -191,7 +196,13 @@ fn the_prototype_in_german() {
     drop(stage);
 
     let mut left = UiState { library_rail: true, ..UiState::default() };
-    shoot(&mut speaking("german-wall", &left, "de", "CS2-Matches"), "german-wall");
+    let mut stage = speaking("german-wall", &left, "de", "CS2-Matches");
+    shoot(&mut stage, "german-wall");
+    let clip = richest(&stage, "league-of-legends");
+    let (_, card) = stage.cards().into_iter().find(|(id, _)| *id == clip).expect("its card");
+    stage.click_at(card.center(), PointerButton::Secondary);
+    save(&mut stage, "german-menu");
+    drop(stage);
     for (game, page) in [("cs2", "CS2-Matches"), ("league-of-legends", "League-Matches")] {
         left.library.clear();
         left.library.pick(Pick::Game(GameId::new(game)));
@@ -207,6 +218,12 @@ fn the_prototype_in_german() {
             stage.open(Page::Library);
             open_with_layers(&mut stage);
             shoot(&mut stage, "german-player");
+            stage.harness.get_by_role_and_label(Role::Tab, "Momente").click();
+            stage.settle();
+            // The fourth moment's sign on the timeline.
+            stage.move_to(pos2(713.0, 661.0));
+            stage.settle();
+            save(&mut stage, "german-tab");
         } else {
             stage.open(Page::Addons);
             shoot(&mut stage, "german-addons");

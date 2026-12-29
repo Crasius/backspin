@@ -156,8 +156,11 @@ pub fn point(
 pub struct Pointing {
     name: String,
     own: Point,
-    follows: Box<dyn FnOnce(View<[f64; 2]>) -> View<[f64; 2]>>,
+    follows: Box<Follows>,
 }
+
+/// Puts what is heard on the face.
+type Follows = dyn FnOnce(View<[f64; 2]>) -> View<[f64; 2]>;
 
 impl Pointing {
     /// How far an arrow goes, and where it lands, across and down.

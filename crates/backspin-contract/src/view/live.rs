@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::Paint;
+use super::{Around, Paint};
 use crate::is_default;
 
 /// A value that lives in the app under its name in the view, for as long as the view is open.
@@ -70,6 +70,19 @@ pub struct Amount {
     pub at: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follows: Option<Box<Follows>>,
+}
+
+impl Amount {
+    /// What it is now for a node that stands there: what it follows, or what it says itself where
+    /// nobody knows that value.
+    pub fn now(&self, own: &dyn Around) -> f32 {
+        let follows = self.follows.as_deref();
+        let now = follows.and_then(|follows| {
+            let [across, down] = own.live(&follows.key)?;
+            follows.of(if follows.is_down { down } else { across })
+        });
+        now.unwrap_or(self.at)
+    }
 }
 
 impl From<f32> for Amount {

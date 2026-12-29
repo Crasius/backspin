@@ -21,6 +21,10 @@ pub struct Shown<'a, T> {
     pub(super) view: ViewId,
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "what a hand does to it stands in a file of its own"
+)]
 impl<T: Addon> Shown<'_, T> {
     /// The tree as the app has it now.
     ///
@@ -228,7 +232,9 @@ impl<T: Addon> Shown<'_, T> {
         self.change(On::Change, Value::Text(text.to_owned()))
     }
 
-    pub(super) fn act(&mut self, action: u32, value: Value) -> &mut Self {
+    /// Does what the tree has this number for, as the app does: for a program that shows the view
+    /// itself.
+    pub fn act(&mut self, action: u32, value: Value) -> &mut Self {
         let revision = self.app.shown.get(&self.view).map_or(0, |(revision, _)| *revision);
         self.app.tell(ToAddon::Act { view: self.view, revision, action, value });
         self

@@ -95,9 +95,9 @@ impl Piece {
         self.said_as(Form::Number(digits))
     }
 
-    /// Seconds as `1:05`.
+    /// Seconds as `1:05`, and as `1:02:05` once there are hours.
     #[must_use]
-    pub fn as_time(self) -> Self {
+    pub fn in_minutes(self) -> Self {
         self.said_as(Form::Time)
     }
 

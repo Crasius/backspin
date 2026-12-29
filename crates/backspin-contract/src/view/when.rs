@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Behaviour, Kind, Look, Node, Paint, Room};
+use super::{Behaviour, Kind, Look, Paint, Room};
 use crate::is_default;
 
 /// A look for as long as something holds.
@@ -78,20 +78,7 @@ impl Cond {
             }
         }
     }
-}
 
-/// A node where it stands, for whoever asks whether something holds for it.
-pub trait Around {
-    fn is(&self, state: State) -> bool;
-    /// What the value of this name is now, of the nearest range for an empty one.
-    fn live(&self, key: &str) -> Option<f32>;
-    /// The room it is asked for ([`Cond::Wide`]) and the height of the place ([`Cond::High`]).
-    fn room(&self) -> [f32; 2];
-    /// The nearest node around it with this name.
-    fn group(&self, name: &str) -> Option<&dyn Around>;
-}
-
-impl Cond {
     /// Whether it holds. `None` when it asks for what nobody knows: a state of a later version, a
     /// value that is not there, a group it does not stand in. That changes no look, whatever stands
     /// around the question.
@@ -100,15 +87,29 @@ impl Cond {
         match self {
             Self::Is(State::Newer) => None,
             Self::Is(state) => Some(own.is(*state)),
-            Self::Live { key, from, to } => own.live(key).map(|now| *from <= now && now <= *to),
+            Self::Live { key, from, to } => {
+                own.live(key).map(|[now, _]| *from <= now && now <= *to)
+            }
             Self::Wide { from, below } => Some(*from <= wide && wide < *below),
             Self::High { from, below } => Some(*from <= high && high < *below),
-            Self::Within(name, cond) => cond.holds(own.group(name)?),
+            Self::Within(name, cond) => own.within(name, cond),
             Self::Not(cond) => cond.holds(own).map(|is_so| !is_so),
             Self::All(all) => joined(all, own, false),
             Self::Any(all) => joined(all, own, true),
         }
     }
+}
+
+/// A node where it stands, for whoever asks whether something holds for it.
+pub trait Around {
+    fn is(&self, state: State) -> bool;
+    /// What the value of this name is now, across and down where it has two; for an empty one what
+    /// the nearest range or point is.
+    fn live(&self, key: &str) -> Option<[f32; 2]>;
+    /// The room it is asked for ([`Cond::Wide`]) and the height of the place ([`Cond::High`]).
+    fn room(&self) -> [f32; 2];
+    /// Whether `cond` holds for the nearest node around it with this name.
+    fn within(&self, name: &str, cond: &Cond) -> Option<bool>;
 }
 
 /// One that is `decides` decides; else what nobody knows leaves all of them open.
@@ -124,57 +125,45 @@ fn joined(all: &[Cond], own: &dyn Around, decides: bool) -> Option<bool> {
     is_known.then_some(!decides)
 }
 
-impl Look {
-    /// What its paint and its room are now. Without `hands` it is what they would be if nothing the
-    /// hand does did anything: where the pointer finds the node.
-    pub fn now(&self, own: &dyn Around, hands: bool) -> (Paint, Room) {
-        let mut paint = self.paint.as_deref().cloned().unwrap_or_default();
-        let mut room = self.room.as_deref().cloned().unwrap_or_default();
-        for when in &self.when {
-            let is_of_the_hand = when.on.is_of_the_hand();
-            if (is_of_the_hand && !hands) || when.on.holds(own) != Some(true) {
-                continue;
-            }
-            paint.lay(when.paint.clone());
-            if !is_of_the_hand {
-                room.lay(when.room.clone());
-            }
+/// See [`Look::now`].
+pub(super) fn now(look: &Look, own: &dyn Around, hands: bool) -> (Paint, Room) {
+    let mut paint = look.paint.as_deref().cloned().unwrap_or_default();
+    let mut room = look.room.as_deref().cloned().unwrap_or_default();
+    for when in &look.when {
+        let is_of_the_hand = when.on.is_of_the_hand();
+        if (is_of_the_hand && !hands) || when.on.holds(own) != Some(true) {
+            continue;
         }
-        (paint, room)
+        paint.lay(when.paint.clone());
+        if !is_of_the_hand {
+            room.lay(when.room.clone());
+        }
     }
-
-    /// Whether something the hand does would show it: Tab reaches it then although it is hidden.
-    pub fn can_be_revealed(&self) -> bool {
-        let shows = |own: &When| own.paint.is_hidden == Some(false) && own.on.is_of_the_hand();
-        self.when.iter().any(shows)
-    }
+    (paint, room)
 }
 
-impl Node {
-    /// Whether it is in this state by what it says itself; `None` for what only the app knows.
-    pub fn is_by_itself(&self, state: State) -> Option<bool> {
-        let look = &self.look;
-        let is_on = match (look.does.as_deref(), &self.kind) {
-            (Some(Behaviour::Toggle { is_on }), _) => Some(*is_on),
-            (Some(Behaviour::Pick { is_on }), _)
-            | (
-                _,
-                Kind::Toggle { is_on, .. } | Kind::Check { is_on, .. } | Kind::Tick { is_on, .. },
-            ) => Some(Some(*is_on)),
-            _ => None,
-        };
-        Some(match state {
-            State::Selected => look.is_selected,
-            State::Checked => is_on == Some(Some(true)),
-            State::Mixed => is_on == Some(None),
-            State::Renaming => look.is_renaming,
-            State::Invalid => look.invalid_because.is_some(),
-            State::ReadOnly => look.is_read_only,
-            State::Disabled => look.disabled_because.is_some(),
-            State::Busy => look.is_busy || matches!(self.kind, Kind::Button { is_busy: true, .. }),
-            _ => return None,
-        })
-    }
+/// See [`super::Node::is_by_itself`]; `kind` is that of a node.
+pub(crate) fn is_by_itself(look: &Look, kind: Option<&Kind>, state: State) -> Option<bool> {
+    let is_on = match (look.does.as_deref(), kind) {
+        (Some(Behaviour::Toggle { is_on }), _) => Some(*is_on),
+        (Some(Behaviour::Pick { is_on }), _)
+        | (
+            _,
+            Some(Kind::Toggle { is_on, .. } | Kind::Check { is_on, .. } | Kind::Tick { is_on, .. }),
+        ) => Some(Some(*is_on)),
+        _ => None,
+    };
+    Some(match state {
+        State::Selected => look.is_selected,
+        State::Checked => is_on == Some(Some(true)),
+        State::Mixed => is_on == Some(None),
+        State::Renaming => look.is_renaming,
+        State::Invalid => look.invalid_because.is_some(),
+        State::ReadOnly => look.is_read_only,
+        State::Disabled => look.disabled_because.is_some(),
+        State::Busy => look.is_busy || matches!(kind, Some(Kind::Button { is_busy: true, .. })),
+        _ => return None,
+    })
 }
 
 /// What a node can be in, by itself or with others. The app knows all of them; what only the add-on
@@ -307,14 +296,14 @@ mod tests {
         fn is(&self, state: State) -> bool {
             self.0 == state
         }
-        fn live(&self, key: &str) -> Option<f32> {
-            (key == "gain").then_some(40.0)
+        fn live(&self, key: &str) -> Option<[f32; 2]> {
+            (key == "gain").then_some([40.0, 7.0])
         }
         fn room(&self) -> [f32; 2] {
             [400.0, 900.0]
         }
-        fn group(&self, name: &str) -> Option<&dyn Around> {
-            (name == "card").then_some(&Here(State::Hover))
+        fn within(&self, name: &str, cond: &Cond) -> Option<bool> {
+            if name == "card" { cond.holds(&Here(State::Hover)) } else { None }
         }
     }
 

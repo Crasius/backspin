@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::is_default;
 use crate::packed::{Packed, Row};
-use crate::view::{Amount, Icon, Look, Picture, Reaction, Tone};
+use crate::view::when::is_by_itself;
+use crate::view::{Amount, Icon, Look, Picture, Reaction, State, Tone};
 
 /// A colour of the theme, or one of the add-on's own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -204,6 +205,11 @@ pub struct Part {
 }
 
 impl Part {
+    /// As [`crate::view::Node::is_by_itself`].
+    pub fn is_by_itself(&self, state: State) -> Option<bool> {
+        is_by_itself(&self.look, None, state)
+    }
+
     /// Every number of an action in it, as [`crate::view::Node::each_action`].
     pub fn each_action(&mut self, change: &mut impl FnMut(&mut u32)) {
         crate::view::reactions(&mut self.on, change);

@@ -15,7 +15,7 @@ mod kind;
 mod live;
 mod lives;
 mod style;
-mod when;
+pub(crate) mod when;
 
 use serde::{Deserialize, Serialize};
 
@@ -275,6 +275,18 @@ impl Look {
     pub fn said(&self) -> &str {
         if self.name.is_empty() { &self.hint } else { &self.name }
     }
+
+    /// What its paint and its room are now. Without `hands` it is what they would be if nothing the
+    /// hand does did anything: where the pointer finds the node.
+    pub fn now(&self, own: &dyn Around, hands: bool) -> (Paint, Room) {
+        when::now(self, own, hands)
+    }
+
+    /// Whether something the hand does would show it: Tab reaches it then although it is hidden.
+    pub fn can_be_revealed(&self) -> bool {
+        let shows = |own: &When| own.paint.is_hidden == Some(false) && own.on.is_of_the_hand();
+        self.when.iter().any(shows)
+    }
 }
 
 /// One piece of a view.
@@ -336,6 +348,11 @@ impl Node {
     /// The action of `on`.
     pub fn action(&self, on: On) -> Option<u32> {
         self.on.iter().find(|own| own.on == on).map(|own| own.action)
+    }
+
+    /// Whether it is in this state by what it says itself; `None` for what only the app knows.
+    pub fn is_by_itself(&self, state: State) -> Option<bool> {
+        when::is_by_itself(&self.look, Some(&self.kind), state)
     }
 
     /// How many nodes the tree has.

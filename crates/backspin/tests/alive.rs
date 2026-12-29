@@ -1,7 +1,7 @@
 //! What a view does by itself, and what the add-on hears of the user's hands: states, values that
 //! live in the app, gestures, faces, areas of a drawing and what a component remembers.
 
-#![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+#![expect(clippy::needless_pass_by_value, reason = "a handler gets what it is about")]
 
 use std::time::Duration;
 
@@ -36,10 +36,10 @@ fn counter() -> View {
 impl Board {
     fn page(&self) -> View {
         match self.which.get() {
-            "details" => self.details(),
+            "details" => Self::details(),
             "rows" => self.rows(),
             "faces" => self.faces(),
-            "map" => self.map(),
+            "map" => Self::map(),
             "title" => {
                 let time = clock("time", secs(2)).on_end(Self::said.with("over"));
                 let title = text("Ace").when(time.at_least(0.5), Painted::hidden);
@@ -50,7 +50,7 @@ impl Board {
         }
     }
 
-    fn details(&self) -> View {
+    fn details() -> View {
         let more = flag("more").on_change(Self::opened);
         column((
             button("Details").on_click(more.flip()),
@@ -109,7 +109,7 @@ impl Board {
         ))
     }
 
-    fn map(&self) -> View {
+    fn map() -> View {
         drawing(Drawing::new(100.0, 100.0)).area("a", |own| {
             own.rect([10.0, 10.0], [30.0, 30.0])
                 .fill(Tone::Accent)

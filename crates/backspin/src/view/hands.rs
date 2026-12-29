@@ -299,13 +299,7 @@ impl<T: 'static, A, M, F: Action<T, A, M>> Action<T, A, way::Both<M>> for (Does,
     }
 
     fn does(&self) -> Option<Effect> {
-        self.0.does_in_the_app()
-    }
-}
-
-impl Does {
-    fn does_in_the_app(&self) -> Option<Effect> {
-        Some(self.0.clone())
+        Some(self.0.0.clone())
     }
 }
 

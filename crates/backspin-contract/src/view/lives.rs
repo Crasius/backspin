@@ -24,7 +24,14 @@ struct Held {
     from: Option<(f64, f64)>,
     /// A clock: whether it runs, and since when it does from `at`.
     runs_since: Option<f64>,
+    /// What the user made of it and the add-on has not said since: one of these in a new view is an
+    /// echo, and the user is further by now.
+    sent: Vec<[f64; 2]>,
 }
+
+/// The most of [`Held::sent`] that are remembered; an echo of an older one counts as the add-on's
+/// own word.
+const MOST: usize = 256;
 
 impl Held {
     fn new(live: &Live, now: f64) -> Self {
@@ -34,7 +41,8 @@ impl Held {
             LiveValue::Clock { at, is_running, .. } => (f64::from(*at), *is_running),
             LiveValue::Pointer { .. } => (0.0, false),
         };
-        Self { live: live.clone(), at: [at, 0.0], from: None, runs_since: runs.then_some(now) }
+        let runs_since = runs.then_some(now);
+        Self { live: live.clone(), at: [at, 0.0], from: None, runs_since, sent: Vec::new() }
     }
 
     fn length(&self) -> Option<(f64, bool)> {
@@ -69,7 +77,22 @@ impl Held {
         self.at[0] = to;
     }
 
-    fn heard(&self) -> Option<Heard> {
+    /// Whether the add-on says again what the user made of it earlier.
+    fn is_echo(&mut self, said: [f64; 2]) -> bool {
+        let same = self.sent.iter().position(|own| own.map(f64::to_bits) == said.map(f64::to_bits));
+        match same {
+            Some(at) => drop(self.sent.drain(..=at)),
+            None => self.sent.clear(),
+        }
+        same.is_some()
+    }
+
+    /// The user made this of it.
+    fn heard(&mut self) -> Option<Heard> {
+        if self.sent.len() == MOST {
+            self.sent.remove(0);
+        }
+        self.sent.push(self.at);
         let value = match self.live.value {
             LiveValue::Flag(_) => Value::Bool(self.at[0] != 0.0),
             _ => Value::Number(self.at[0]),
@@ -131,7 +154,11 @@ impl Lives {
                             own.at[0] = if at == 0.0 { shown } else { f64::from(at) };
                             own.runs_since = is_running.then_some(now);
                         }
-                        LiveValue::Flag(_) | LiveValue::Number(_) => own.go(new.at[0], now),
+                        LiveValue::Flag(_) | LiveValue::Number(_) => {
+                            if !own.is_echo(new.at) {
+                                own.go(new.at[0], now);
+                            }
+                        }
                     }
                 }
                 own
@@ -150,6 +177,12 @@ impl Lives {
         Some(own.now(now).map(|own| own as f32))
     }
 
+    /// The same, as exactly as it is kept.
+    pub fn place(&self, key: &str, now: f64) -> Option<[f64; 2]> {
+        let own = self.0.iter().find(|own| own.live.key == key)?;
+        Some(own.now(now))
+    }
+
     /// What the number of this name is.
     pub fn number(&self, key: &str, now: f64) -> Option<f64> {
         let own = self.0.iter().find(|own| own.live.key == key)?;
@@ -165,12 +198,11 @@ impl Lives {
         let own = self.find(key)?;
         let before = own.at[0];
         if own.length().is_some() {
-            match to {
-                Some(to) => own.go(to, now),
-                None => {
-                    own.at[0] = own.now(now)[0];
-                    own.runs_since = if own.runs_since.is_some() { None } else { Some(now) };
-                }
+            if let Some(to) = to {
+                own.go(to, now);
+            } else {
+                own.at[0] = own.now(now)[0];
+                own.runs_since = own.runs_since.is_none().then_some(now);
             }
             return None;
         }
@@ -197,7 +229,7 @@ impl Lives {
             let near = |own: &&f32| (**own - at[0]).abs();
             let across = stops.iter().min_by(|a, b| near(a).total_cmp(&near(b)));
             let at = [across.copied().unwrap_or(at[0]), at[1]].map(f64::from);
-            is_new |= own.at != at;
+            is_new |= own.at.map(f64::to_bits) != at.map(f64::to_bits);
             own.at = at;
         }
         is_new
@@ -281,6 +313,24 @@ mod tests {
         lives.follow(&said(10.0)[1..], 3.0);
         assert_eq!(lives.number("open", 3.0), None, "nobody names it any more");
         assert_eq!(lives.does(&Effect::Set("gain".into(), 10.0), 3.0), None, "it is that already");
+    }
+
+    /// Regression: while the user turned a knob, the add-on's answer to an earlier place took it back.
+    #[test]
+    fn an_echo_of_an_earlier_change_does_not_undo_a_later_one() {
+        let mut lives = Lives::default();
+        let said = |lives: &mut Lives, at| {
+            lives.follow(&[live("gain", LiveValue::Number(at))], 0.0);
+            lives.number("gain", 0.0)
+        };
+        said(&mut lives, 40.0);
+        for at in [41.0, 42.0, 43.0] {
+            lives.turned("gain", [at, 0.0]);
+        }
+        assert_eq!([41.0, 43.0].map(|at| said(&mut lives, at)), [Some(43.0); 2]);
+        assert_eq!(said(&mut lives, 41.0), Some(41.0), "that is no echo any more");
+        lives.turned("gain", [90.0, 0.0]);
+        assert_eq!(said(&mut lives, 50.0), Some(50.0), "the add-on's own word");
     }
 
     #[test]

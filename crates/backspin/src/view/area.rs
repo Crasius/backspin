@@ -38,12 +38,11 @@ impl Alive for Area {
 
     fn answers(&mut self, on: On, handler: Handler) {
         let same = self.part.on.iter().find(|own| own.on == on);
-        match same.and_then(|own| self.handlers.get_mut(own.action as usize)) {
-            Some(before) => *before = both(before.clone(), handler),
-            None => {
-                let action = keep(&mut self.handlers, handler);
-                self.part.on.push(Reaction { on, action });
-            }
+        if let Some(before) = same.and_then(|own| self.handlers.get_mut(own.action as usize)) {
+            *before = both(before.clone(), handler);
+        } else {
+            let action = keep(&mut self.handlers, handler);
+            self.part.on.push(Reaction { on, action });
         }
     }
 }

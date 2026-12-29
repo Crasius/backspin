@@ -1202,6 +1202,7 @@ MenuEntry
   entries?: Vec<MenuEntry>
   note?: String
   action?: Option<u32>
+  does?: Vec<Effect>
 On
   | Click
   | Change
@@ -1491,6 +1492,7 @@ Motion
   from?: Paint
   ease?: Ease
   after_ms?: u16
+Heard = (u32, Value)
 Paint
   fill?: Option<Vec<Fill>>
   ink?: Option<Color>
@@ -1519,7 +1521,7 @@ Room
   runs?: Option<Axis>
   spread?: Option<Spread>
   stands?: Option<Align>
-  tracks?: Option<Vec<Track>>
+  columns?: Option<Vec<Column>>
   least_cell?: Option<f32>
   span?: Option<u16>
   scrolls?: Option<Scrolls>
@@ -1530,7 +1532,7 @@ Room
 Length
   to?: Amount
   is_share?: bool
-Track
+Column
   | Points (f32)
   | Share (f32)
   | Fit

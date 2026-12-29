@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use backspin_contract::drawing::{Part, Shape};
 use backspin_contract::view::{
-    Around, Behaviour, Button, Effect, Gesture, Hand, HandAt, Heard, Keys, Kind, Live, Lives, Look,
-    MenuEntry, Need, Node, On, Reaction, State, Value, answering,
+    Around, Behaviour, Button, Cond, Effect, Gesture, Hand, HandAt, Heard, Keys, Kind, Live, Lives,
+    Look, MenuEntry, Need, Node, On, Point, Range, Reaction, State, Value, answering,
 };
 
 use super::Shown;
@@ -88,13 +88,18 @@ impl Around for Stand<'_> {
     }
 
     #[expect(clippy::cast_possible_truncation, reason = "a look is drawn with these")]
-    fn live(&self, key: &str) -> Option<f32> {
+    fn live(&self, key: &str) -> Option<[f32; 2]> {
         if !key.is_empty() {
-            return self.eyes.lives.get(key, self.eyes.now).map(|[own, _]| own);
+            return self.eyes.lives.get(key, self.eyes.now);
         }
         match self.node.look.does.as_deref() {
-            Some(Behaviour::Range(own)) if own.live.is_empty() => Some(own.at as f32),
-            Some(Behaviour::Range(own)) => self.live(&own.live),
+            Some(Behaviour::Range(own)) if own.live.is_empty() => Some([own.at as f32, 0.0]),
+            Some(Behaviour::Point(own)) if own.live.is_empty() => {
+                Some(own.at.map(|own| own as f32))
+            }
+            Some(Behaviour::Range(Range { live, .. }) | Behaviour::Point(Point { live, .. })) => {
+                self.live(live)
+            }
             _ => self.around?.live(key),
         }
     }
@@ -103,9 +108,9 @@ impl Around for Stand<'_> {
         [self.width, self.eyes.size[1]]
     }
 
-    fn group(&self, name: &str) -> Option<&dyn Around> {
+    fn within(&self, name: &str, cond: &Cond) -> Option<bool> {
         let around = self.around?;
-        if around.node.look.group == name { Some(around) } else { around.group(name) }
+        if around.node.look.group == name { cond.holds(around) } else { around.within(name, cond) }
     }
 }
 
@@ -121,7 +126,7 @@ fn walk<'a>(own: &Stand<'_>, node: &'a Node, look: &mut impl FnMut(&'a Node)) {
     let given = room.width.filter(|own| !own.is_share).map(|own| own.to.at);
     let width = given.or(node.look.width).unwrap_or(own.width);
     let above = node.look.above.as_deref().filter(|above| {
-        let is_open = own.live(&above.flag).is_some_and(|now| now > 0.0);
+        let is_open = own.live(&above.flag).is_some_and(|[now, _]| now > 0.0);
         if above.flag.is_empty() { own.is(State::Hover) || own.is(State::Focus) } else { is_open }
     });
     // The tools of a line show under the pointer.

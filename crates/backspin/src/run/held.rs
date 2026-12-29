@@ -84,9 +84,9 @@ pub(crate) fn live(name: &str, make: impl FnOnce(String) -> Draft) -> Rc<RefCell
         if let Some(same) = lives.iter().find(|own| own.borrow().live.key == key) {
             return Rc::clone(same);
         }
-        let made = Rc::new(RefCell::new(make(key)));
-        lives.push(Rc::clone(&made));
-        made
+        let new = Rc::new(RefCell::new(make(key)));
+        lives.push(Rc::clone(&new));
+        new
     })
 }
 
@@ -120,9 +120,9 @@ pub(crate) fn scoped<R>(id: &str, make: impl FnOnce() -> R) -> R {
         scope.push('/');
         before
     });
-    let made = make();
+    let all = make();
     with(|own| own.scope.borrow_mut().truncate(before));
-    made
+    all
 }
 
 /// The rows a list is asked for; the first ones until the app said.

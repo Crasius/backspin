@@ -2,8 +2,8 @@
 # else of the app, exactly like an add-on somebody else writes.
 [workspace]
 resolver = "3"
-members = ["*/"]
-exclude = ["target", ".cargo"]
+# A theme or a game that is only read from the screen is data: `addon.json` without code.
+members = ["*/src/.."]
 
 [workspace.package]
 version = "0.1.0"

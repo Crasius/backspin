@@ -8,7 +8,7 @@ use crate::drawing::{Anchor, Color, Drawing, Shape};
 use crate::message::{Changed, FromAddon, Ticket, ToAddon, ViewId};
 use crate::op::{Fault, FaultKind, Track};
 use crate::package::{Package, Permission, Setting, SettingKind, Setup, Wish};
-use crate::place::{Content, Contribution, Does, Place, Subject};
+use crate::place::{Content, Contribution, Does, Place, Subject, Topic};
 use crate::view::{Choice, Icon, Kind, Look, Node, On, Reaction, Tone, Value};
 use crate::{Blob, decode, encode};
 
@@ -83,6 +83,7 @@ fn package() -> Package {
         title: "Send".into(),
         icon: None,
         game: None,
+        group: Some(Topic::Named("matches".into())),
         submenu: None,
         action: None,
         key: None,

@@ -3,6 +3,7 @@
 
 use bsp_integration::Said;
 use bsp_model::game::GameId;
+use bsp_model::time::Timestamp;
 
 /// What a poll thread reports (module `thread`, States).
 #[derive(Debug)]
@@ -14,8 +15,8 @@ pub enum PollUpdate {
     /// A round failed for another reason than an API that is not up (its certificate, its
     /// response); once until a round succeeds again.
     Failed(GameId, String),
-    /// What the game's code says of one round.
-    Said(GameId, Said),
+    /// What the game's code says of one round, whose last body came at this time.
+    Said(GameId, Said, Timestamp),
 }
 
 impl PollUpdate {
@@ -25,7 +26,7 @@ impl PollUpdate {
             Self::Answering(game)
             | Self::Silent(game)
             | Self::Failed(game, _)
-            | Self::Said(game, _) => game,
+            | Self::Said(game, ..) => game,
         }
     }
 }

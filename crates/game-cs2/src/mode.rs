@@ -21,9 +21,10 @@
 
 use bsp_i18n::{Text, text};
 use bsp_model::game::ModeDef;
+use serde::{Deserialize, Serialize};
 
 /// One match mode of CS2 (module doc).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Cs2Mode {
     /// Competitive and Premier (module doc, Premier is Competitive).
     Competitive,

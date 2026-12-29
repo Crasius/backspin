@@ -127,8 +127,8 @@ fn every_shipped_add_on_goes_on_answering_beside_bad_ones() {
         }
         app.send(ToHost::ClipsChanged((1..=100).map(ClipId).collect()));
         for (ask, game) in (first..).zip(&read) {
-            // `GameAsk::Silent`, which every game understands.
-            let data = Blob(encode(&"Silent"));
+            // `GameAsk::Series` of no name, which every game understands.
+            let data = Blob(encode(&BTreeMap::from([("Series", Vec::<String>::new())])));
             recorder.send(ToHost::Heard { ask, game: game.clone(), data });
         }
 

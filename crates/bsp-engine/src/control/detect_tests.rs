@@ -5,13 +5,12 @@
 //! The events come as the conversion thread sends them, `ControlMessage::Detected` with their
 //! game and stamped with their frame's time.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Weak, mpsc};
 
 use bsp_capture::{GameSighting, WatchEvent};
 use bsp_i18n::Text;
-use bsp_integration::{Game, GameCode};
+use bsp_integration::Game;
 use bsp_model::clip::Sidecar;
 use bsp_model::event::{ClipDefault, Confidence, EventDef, EventSource, Mark, Role, Words};
 use bsp_model::game::GameIntegration;
@@ -25,7 +24,7 @@ use super::*;
 use crate::clips::timeline::SessionSpecs;
 use crate::clips::timeline::tests::video_spec;
 use crate::ring::SharedRing;
-use crate::test_kinds::{declared, native_codes, no_host};
+use crate::test_kinds::{Speaking, declared, no_host};
 
 /// The ring holds 150 s of 60 fps video from time 0, a keyframe every second.
 const RING_FRAMES: i64 = 150 * 60;
@@ -102,8 +101,8 @@ pub(super) struct Harness {
     stages: Option<(TestStages, Filled)>,
     /// The game the scope puts in front ([`Harness::with_runs`]).
     focus: ScriptedFocus,
-    /// The code of each game a test let speak ([`Harness::code`]).
-    codes: BTreeMap<&'static str, Arc<dyn GameCode>>,
+    /// The games a test lets speak.
+    pub(super) games: Speaking,
 }
 
 /// The rings the test stages started, when their stages last began and the next frame of each.
@@ -186,15 +185,8 @@ impl Harness {
             stream: None,
             stages: None,
             focus: ScriptedFocus::default(),
-            codes: BTreeMap::new(),
+            games: Speaking::default(),
         }
-    }
-
-    /// The code of the registered game `id`, the same for every ask of a test, as a source's
-    /// thread holds it.
-    pub(super) fn code(&mut self, id: &str) -> Arc<dyn GameCode> {
-        let game = bsp_games::by_id(&GameId::new(id)).expect("a registered game");
-        Arc::clone(self.codes.entry(game.id).or_insert_with(|| native_codes()(game)))
     }
 
     /// The watcher sees `game` in its process `pid` now: its run begins, or is retargeted.
@@ -282,6 +274,7 @@ impl Harness {
         while self.clock.now() < until {
             self.clock.advance(TimeSpan::from_millis(250));
             self.encode();
+            late::release(&mut self.control);
             ticks::tick(&mut self.control);
             self.settle();
         }
@@ -308,7 +301,7 @@ impl Harness {
     /// Hands `message` to the control thread's state.
     fn take(&mut self, message: ControlMessage) {
         self.disk_reports += usize::from(matches!(message, ControlMessage::Disk(_)));
-        self.control.handle(message);
+        self.control.arrive(message);
     }
 
     /// Waits for the next message (a disk report or a fetch's result) and hands it on. It blocks

@@ -428,12 +428,50 @@ mod tests {
         }
     }
 
-    /// A Steam manifest needs the game's Steam app, a file below `AppData\Local` one name per
+    fn names_in(dir: &Path) -> Vec<String> {
+        let entries = std::fs::read_dir(dir).unwrap_or_else(|error| panic!("{dir:?}: {error}"));
+        let mut names: Vec<String> =
+            entries.map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    /// Every language folder of a HUD game's package (`addons/<id>/game/hud`) is one its crate
+    /// names, with files the profile's loader takes, whose manifest names them all; and every
+    /// package with a `hud` folder is a HUD game's.
+    #[test]
+    fn every_hud_folder_ships_whole() {
+        let addons = crates::folder("cs2").join("../..");
+        let mut with_hud = BTreeSet::new();
+        for game in games() {
+            let Some(hud) = game.hud.as_ref() else { continue };
+            let dir = crates::folder(game.id).join("hud");
+            let mut codes: Vec<&str> = hud.languages.iter().map(|language| language.code).collect();
+            codes.sort_unstable();
+            assert_eq!(names_in(&dir), codes, "{}: one language per folder", game.id);
+            for language in hud.languages {
+                let mut shipped: Vec<&str> = language.files.iter().map(|(name, _)| *name).collect();
+                shipped.sort_unstable();
+                assert_eq!(names_in(&dir.join(language.code)), shipped, "{}", game.id);
+                let profile = bsp_detect::Profile::for_game(game, Some(language.code));
+                assert!(profile.is_ok(), "{}: {profile:?}", game.id);
+            }
+            with_hud.insert(game.id.to_owned());
+        }
+        let has_hud = |name: &String| addons.join(name).join("game/hud").is_dir();
+        let folders: BTreeSet<String> = names_in(&addons).into_iter().filter(has_hud).collect();
+        assert_eq!(folders, with_hud, "every package with a hud folder is a HUD game's");
+    }
+
+    /// Every HUD game and only a HUD game declares what its screen rules need of its settings;
+    /// a Steam manifest needs the game's Steam app, a file below `AppData\Local` one name per
     /// folder.
     #[test]
-    fn every_hud_game_keeps_its_settings_where_they_can_be_read() {
+    fn every_hud_game_and_only_a_hud_game_declares_its_needs() {
         for game in games() {
-            let Some(needs) = hud_needs(&GameId::new(game.id)) else { continue };
+            let needs = hud_needs(&GameId::new(game.id));
+            assert_eq!(needs.is_some(), game.hud.is_some(), "{}", game.id);
+            let Some(needs) = needs else { continue };
             let files = [needs.language.map(|s| s.file), needs.colours.setting().map(|s| s.file)];
             for file in files.into_iter().flatten() {
                 match file {

@@ -58,7 +58,7 @@ pub struct RiotMatch {
 }
 
 /// The match the log follows.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 struct Match {
     entered: WallTime,
     /// Its mode and its facts, once the map-load line named them.
@@ -82,13 +82,14 @@ impl Match {
 }
 
 /// VALORANT's log reader (module doc).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct ValorantLog {
     current: Option<Match>,
     pd_host: Option<String>,
     client_version: Option<String>,
     /// The key of a match that is over and whose query is due.
     due: Option<String>,
+    #[serde(skip)]
     out: Vec<LogFact>,
 }
 

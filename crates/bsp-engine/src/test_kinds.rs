@@ -1,11 +1,16 @@
 //! The registered games for the crate's tests: the kinds they declare, by id, and their code in
 //! this process.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bsp_integration::{Game, GameAnswer, GameAsk, GameCode, Native, Said};
+use bsp_integration::{
+    Game, GameAnswer, GameAsk, GameCode, LogLine, LogSaid, Memory, Native, PollMemory, RoundError,
+    Said,
+};
 use bsp_model::event::EventDef;
 use bsp_model::game::GameId;
+use bsp_model::time::Timestamp;
 
 use crate::{GameCodes, HostSide, RunBook};
 
@@ -27,11 +32,61 @@ pub(crate) fn no_host() -> HostSide {
     HostSide { codes: native_codes(), tell: Arc::new(|_| {}), runs: RunBook::default() }
 }
 
-/// What `code` says of `ask`, which is one step of a tracker.
-pub(crate) fn said(code: &dyn GameCode, ask: GameAsk) -> Said {
-    match code.ask(ask) {
-        GameAnswer::Said(said) => said,
-        answer => panic!("{answer:?}"),
+/// The registered games as their sources' threads hear them: their code here, and what it has to
+/// know the next time.
+#[derive(Default)]
+pub(crate) struct Speaking {
+    pushed: BTreeMap<String, Memory>,
+    polled: BTreeMap<String, PollMemory>,
+    logged: BTreeMap<String, Memory>,
+}
+
+impl Speaking {
+    fn ask(game: &str, ask: GameAsk) -> GameAnswer {
+        let game = bsp_games::by_id(&GameId::new(game)).expect("a registered game");
+        Native::new(whole(game)).ask(ask)
+    }
+
+    /// What the code of `game` says of the payload `body`.
+    pub(crate) fn pushed(&mut self, game: &str, body: String, at: Timestamp) -> Said {
+        let memory = self.pushed.entry(game.to_owned()).or_default();
+        let ask = GameAsk::Push { bodies: vec![(body, at)], memory: memory.clone() };
+        let GameAnswer::Pushed(mut said, kept) = Self::ask(game, ask) else {
+            panic!("a push game")
+        };
+        *memory = kept;
+        said.remove(0).expect("a payload of the game")
+    }
+
+    /// What the code of `game` says of a round that got `got`.
+    pub(crate) fn round(
+        &mut self,
+        game: &str,
+        got: Vec<(String, Result<String, RoundError>)>,
+        at: Timestamp,
+    ) -> Said {
+        let memory = self.polled.entry(game.to_owned()).or_default();
+        let answer = Self::ask(game, GameAsk::Round { got, at, memory: memory.clone() });
+        let GameAnswer::Said(said, kept) = answer else { panic!("{answer:?}") };
+        *memory = kept;
+        said
+    }
+
+    /// The local API of `game` went silent.
+    pub(crate) fn silent(&mut self, game: &str) {
+        let memory = self.polled.entry(game.to_owned()).or_default();
+        let answer = Self::ask(game, GameAsk::Silent(memory.clone()));
+        let GameAnswer::Silent(kept) = answer else { panic!("{answer:?}") };
+        *memory = kept;
+    }
+
+    /// What the code of `game` says of more lines of its log.
+    pub(crate) fn logged(&mut self, game: &str, lines: Vec<LogLine>) -> Vec<LogSaid> {
+        let memory = self.logged.entry(game.to_owned()).or_default();
+        let answer = Self::ask(game, GameAsk::Log { lines, memory: memory.clone() });
+        let GameAnswer::Log(said, kept) = answer else { panic!("{answer:?}") };
+        *memory = kept;
+        said
     }
 }
 

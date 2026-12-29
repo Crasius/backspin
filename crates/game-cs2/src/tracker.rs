@@ -53,6 +53,7 @@ use bsp_integration::{GsiTracker, MatchInfo};
 use bsp_model::clip::FacetKind;
 use bsp_model::event::{Event, EventDef, EventSource, RoundState};
 use bsp_model::time::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use crate::events::{DEATH, HEADSHOT, KILL, MATCH_WIN, ONE_TAP, ROUND_WIN};
 use crate::mode::Cs2Mode;
@@ -65,7 +66,7 @@ use crate::payload::{
 const MAX_KILLS_PER_PAYLOAD: i64 = 10;
 
 /// Turns a stream of CS2 payloads into events.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Cs2Tracker {
     /// The match the payloads belong to.
     game: Option<MatchState>,
@@ -73,10 +74,11 @@ pub struct Cs2Tracker {
     owner: Option<OwnerState>,
     /// The player's shots for one-taps; it starts over with `owner`.
     shots: OneTapWatch,
+    #[serde(skip)]
     events: Vec<Event>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 struct MatchState {
     account: String,
     map: String,
@@ -92,7 +94,7 @@ struct MatchState {
     match_settled: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 struct OwnerState {
     round_kills: Option<i64>,
     round_killhs: Option<i64>,

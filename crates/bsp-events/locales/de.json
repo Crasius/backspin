@@ -9,7 +9,6 @@
     "unread": "das Protokoll des Spiels ließ sich nicht lesen: {error}"
   },
   "poll": {
-    "round": "Die Erweiterung des Spiels wurde mit der API des Spiels nicht fertig",
     "silent": "die API antwortet nicht",
     "status": "die API antwortete mit Status {status}",
     "tls": "die TLS-Verbindung ist fehlgeschlagen: {error}",
@@ -18,7 +17,6 @@
     "thread": "der Abfrage-Thread startet nicht: {error}"
   },
   "report": {
-    "steps": "Die Erweiterung des Spiels wurde mit den Matchdaten nicht fertig",
     "not_asked": "Die Matchdaten von {provider} ließen sich nicht abfragen",
     "file_unread": "Eine Datei von {provider} ließ sich nicht lesen",
     "no_connection": "Keine Verbindung zu {provider}",
@@ -30,7 +28,6 @@
     "local_certificate": "Das Zertifikat der lokalen API ist nicht das erwartete"
   },
   "stats": {
-    "no_series": "Die Erweiterung des Spiels hat nicht gesagt, welche Dateien Läufe sind",
     "none": "{game} schreibt keine Statistikdateien",
     "no_steam": "Steam wurde nicht gefunden",
     "no_app": "{game} hat keine Steam-App",

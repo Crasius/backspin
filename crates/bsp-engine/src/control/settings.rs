@@ -32,25 +32,18 @@
 //! - **Disk space** is checked at once after every change (`ticks`, Disk space): the threshold
 //!   follows the runs' ring budgets.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::sync::mpsc::{SyncSender, TrySendError};
-
 use bsp_i18n::Text;
-use bsp_integration::{Game, GameAnswer, GameAsk, GameCode};
 use bsp_model::settings::{HotkeyAction, Settings};
 use bsp_model::time::Clock;
 use bsp_policy::TriggerPolicy;
 
-use crate::GameCodes;
 use crate::clips::disk::DiskJob;
-use crate::clock::SharedClock;
 use crate::config::{self, LiveChange, Reaction};
 use crate::platform;
 
 use super::live::changes;
 use super::session::Input;
-use super::{Control, ControlMessage, GSI_RETRY_EVERY, clips, effects, report, sources, ticks};
+use super::{Control, GSI_RETRY_EVERY, clips, effects, report, sources, ticks};
 
 const BUFFER: Text = HotkeyAction::ToggleReplayBuffer.text();
 
@@ -179,51 +172,15 @@ fn start_up(control: &mut Control) {
 }
 
 pub(super) fn apply_gsi(control: &mut Control, settings: &Settings) {
-    let (sender, clock, codes) =
-        (control.sender.clone(), control.clock.clone(), control.codes.clone());
-    let sink = move || payloads(sender, clock, codes);
+    let payloads = control.payloads.clone();
     let mut failures = Vec::new();
     let fail = |what: &str, reason| failures.push((what.to_owned(), reason));
     let now = control.clock.now();
-    control.gsi.apply((&settings.integrations, now), &control.paths, sink, fail);
+    control.gsi.apply((&settings.integrations, now), &control.paths, || payloads.sink(), fail);
     for (what, reason) in failures {
         control.fail(&what, reason);
     }
     control.next_gsi_retry = now + GSI_RETRY_EVERY;
-}
-
-/// The listener's sink: each payload stamped on arrival, what the game's code says of it into the
-/// control channel. Whether it is a payload of its game goes back to the game; one that came while
-/// the code was gone counts as one, so the game goes on posting.
-fn payloads(
-    sender: SyncSender<ControlMessage>,
-    clock: SharedClock,
-    codes: GameCodes,
-) -> impl FnMut(&'static Game, &str) -> bool + Send + 'static {
-    let mut asked: BTreeMap<&'static str, Arc<dyn GameCode>> = BTreeMap::new();
-    let mut gone = None;
-    move |game, body| {
-        let at = clock.now();
-        let code = asked.entry(game.id).or_insert_with(|| codes(game));
-        let label = || crate::gsi::label(game);
-        let said = match code.ask(GameAsk::Push { body: body.to_owned(), at }) {
-            GameAnswer::Said(said) => said,
-            GameAnswer::Gone(why) => {
-                if gone.as_ref() != Some(&why) {
-                    tracing::warn!("{}: a payload was not read: {why}", label());
-                    gone = Some(why);
-                }
-                return true;
-            }
-            _ => return false,
-        };
-        gone = None;
-        let message = ControlMessage::Gsi(game.game_id(), Box::new(said), at);
-        if let Err(TrySendError::Full(_)) = sender.try_send(message) {
-            tracing::warn!("the control thread is behind; a payload was dropped: {}", label());
-        }
-        true
-    }
 }
 
 #[cfg(test)]

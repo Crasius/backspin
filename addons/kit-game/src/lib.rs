@@ -14,11 +14,12 @@
 //!   game is read from the screen alone needs no code.
 //! - **What it does.** The recorder listens to the game and asks what it heard means
 //!   (`bsp_integration::GameAsk`), over the interface [`NAME`]. The game's trackers answer here, in
-//!   the add-on, and keep what they saw between two questions. When the add-on starts anew they
-//!   begin with a baseline, so nothing that happened meanwhile becomes a moment.
+//!   the add-on; what they saw goes back with the answer and comes again with the next question
+//!   (`bsp_integration::Memory`). So an add-on that ends in the middle of a match loses none of it.
 //! - **Listening along** ([`Installed::seen`]). An add-on that wants more of the game's own words
-//!   than its moments gets every body, once, in the same turn: what it says with
-//!   `recorder::now` goes into the clip of the moment this body told of.
+//!   than its moments gets every body in the same turn: what it says with `recorder::now` goes into
+//!   the clip of the moment this body told of. A body whose answer was lost with the add-on's end
+//!   comes once more.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -30,7 +31,7 @@ use std::rc::Rc;
 use backspin::contract::{Blob, encode};
 use backspin::interface::{Interface, Provide};
 use backspin::prelude::*;
-use bsp_integration::{Game, GameAnswer, GameAsk, LogLine, Running, StatsRun};
+use bsp_integration::{Game, GameAnswer, GameAsk, LogLine, StatsRun, answer};
 use bsp_model::game::GameSource;
 
 /// The interface the recorder asks a game's add-on over.
@@ -96,7 +97,6 @@ type Hook = Rc<dyn Fn(&dyn Any, &Seen<'_>)>;
 #[derive(Default)]
 struct Reader {
     game: Cell<Option<&'static Game>>,
-    running: RefCell<Running>,
     hook: RefCell<Option<Hook>>,
 }
 
@@ -107,7 +107,7 @@ impl Reader {
         };
         let hook = self.hook.borrow().clone();
         let heard = hook.as_ref().map(|_| ask.clone());
-        let answer = self.running.borrow_mut().answer(game, ask);
+        let answer = answer(game, ask);
         if let (Some(hook), Some(heard)) = (hook, heard) {
             tell(own, &*hook, &heard, &answer);
         }
@@ -122,18 +122,22 @@ fn tell(own: &dyn Any, hook: &dyn Fn(&dyn Any, &Seen<'_>), heard: &GameAsk, answ
         hook(own, &Seen { source, path, body: body.as_bytes(), at: app::now(), run: None });
     };
     match (heard, answer) {
-        (GameAsk::Push { body, .. }, GameAnswer::Said(_)) => {
-            say(GameSource::LocalApiPush, "", body);
+        (GameAsk::Push { bodies, .. }, GameAnswer::Pushed(said, _)) => {
+            for ((body, _), said) in bodies.iter().zip(said) {
+                if said.is_some() {
+                    say(GameSource::LocalApiPush, "", body);
+                }
+            }
         }
-        (GameAsk::Round { got, .. }, GameAnswer::Said(_)) => {
+        (GameAsk::Round { got, .. }, GameAnswer::Said(..)) => {
             for (path, body) in got {
                 if let Ok(body) = body {
                     say(GameSource::LocalApiPoll, path, body);
                 }
             }
         }
-        (GameAsk::Silent, _) => say(GameSource::LocalApiPoll, "", ""),
-        (GameAsk::Log(lines), GameAnswer::Log(_)) => {
+        (GameAsk::Silent(_), _) => say(GameSource::LocalApiPoll, "", ""),
+        (GameAsk::Log { lines, .. }, GameAnswer::Log(..)) => {
             let lines = lines.iter().filter_map(|line| match line {
                 LogLine::Line(line) => Some(line.as_str()),
                 LogLine::NewFile => None,

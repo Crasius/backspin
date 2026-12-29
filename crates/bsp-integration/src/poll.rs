@@ -10,7 +10,8 @@
 //! - **A round is run again for each GET.** A game's code cannot wait (it runs in an add-on), so
 //!   the machinery hands a round the bodies it has: the first one it lacks ends the round with
 //!   [`RoundError::Pending`], is fetched, and the round runs again with it (`crate::GameAsk`).
-//!   A round passes `Pending` on as it came and forgets nothing for it.
+//!   Each time it starts from what it kept of the round before, so a run that was not finished
+//!   leaves no trace.
 //! - **A tracker** ([`PollTracker`]) turns snapshots into events
 //!   and starts over ([`PollTracker::reset`]) when the API goes silent or its thread starts, so
 //!   the next answer is a baseline. It may state facts of the match its snapshots show that the
@@ -27,7 +28,10 @@ use bsp_model::clip::FacetKind;
 use bsp_model::event::Event;
 use bsp_model::kept::{self, Str};
 use bsp_model::time::Timestamp;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+use crate::Memory;
 
 /// A game's poll API (module doc).
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -72,7 +76,7 @@ pub trait LoopbackGet {
 }
 
 /// What a game crate implements for its rounds (module doc, A round).
-pub trait PollRound: Default + Send + 'static {
+pub trait PollRound: Default + Serialize + DeserializeOwned + Send + 'static {
     type Snapshot: Send + 'static;
 
     /// One round's GETs and their parse. After an error the thread drops the connection, and
@@ -81,7 +85,9 @@ pub trait PollRound: Default + Send + 'static {
 }
 
 /// What a game crate implements to read events out of them (module doc, A tracker).
-pub trait PollTracker: Default + fmt::Debug + Send + 'static {
+pub trait PollTracker:
+    Default + fmt::Debug + Serialize + DeserializeOwned + Send + 'static
+{
     type Snapshot: 'static;
 
     /// The events `snapshot`, received at `at`, adds to what it has seen.
@@ -120,11 +126,16 @@ impl fmt::Debug for PollSnapshot {
 /// A game's round, its type put away.
 pub trait DynPollRound: Send {
     fn read(&mut self, api: &mut dyn LoopbackGet) -> Result<PollSnapshot, RoundError>;
+    fn memory(&self) -> Memory;
 }
 
 impl<R: PollRound> DynPollRound for R {
     fn read(&mut self, api: &mut dyn LoopbackGet) -> Result<PollSnapshot, RoundError> {
         PollRound::read(self, api).map(PollSnapshot::new)
+    }
+
+    fn memory(&self) -> Memory {
+        Memory::keep(self)
     }
 }
 
@@ -134,6 +145,7 @@ pub trait DynPollTracker: fmt::Debug + Send {
     fn feed(&mut self, snapshot: &PollSnapshot, at: Timestamp, out: &mut dyn FnMut(Event));
     fn reset(&mut self);
     fn facet(&self, kind: FacetKind) -> Option<&str>;
+    fn memory(&self) -> Memory;
 }
 
 impl<T: PollTracker> DynPollTracker for T {
@@ -150,13 +162,17 @@ impl<T: PollTracker> DynPollTracker for T {
     fn facet(&self, kind: FacetKind) -> Option<&str> {
         PollTracker::facet(self, kind)
     }
+
+    fn memory(&self) -> Memory {
+        Memory::keep(self)
+    }
 }
 
 /// A round and a tracker of one snapshot type, erased.
 #[derive(Clone, Copy, Debug)]
 pub struct PollTrackerDef {
-    round: fn() -> Box<dyn DynPollRound>,
-    tracker: fn() -> Box<dyn DynPollTracker>,
+    round: fn(&Memory) -> Box<dyn DynPollRound>,
+    tracker: fn(&Memory) -> Box<dyn DynPollTracker>,
 }
 
 impl PollTrackerDef {
@@ -170,21 +186,33 @@ impl PollTrackerDef {
 
     /// A new round, for a new poll thread.
     pub fn round(&self) -> Box<dyn DynPollRound> {
-        (self.round)()
+        (self.round)(&Memory::default())
     }
 
     /// A new tracker with no baseline.
     pub fn tracker(&self) -> Box<dyn DynPollTracker> {
-        (self.tracker)()
+        (self.tracker)(&Memory::default())
+    }
+
+    /// The round and the tracker that kept `memory`.
+    pub fn recall(&self, memory: &PollMemory) -> (Box<dyn DynPollRound>, Box<dyn DynPollTracker>) {
+        ((self.round)(&memory.round), (self.tracker)(&memory.tracker))
     }
 }
 
-fn round<R: PollRound>() -> Box<dyn DynPollRound> {
-    Box::<R>::default()
+/// What a poll source's code keeps between two rounds ([`Memory`]): its round's and its tracker's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PollMemory {
+    pub round: Memory,
+    pub tracker: Memory,
 }
 
-fn tracker<T: PollTracker>() -> Box<dyn DynPollTracker> {
-    Box::<T>::default()
+fn round<R: PollRound>(memory: &Memory) -> Box<dyn DynPollRound> {
+    Box::new(memory.recall::<R>())
+}
+
+fn tracker<T: PollTracker>(memory: &Memory) -> Box<dyn DynPollTracker> {
+    Box::new(memory.recall::<T>())
 }
 
 #[cfg(test)]
@@ -197,7 +225,7 @@ mod tests {
     static KILL: EventDef = EventDef { id: "kill", ..BOOKMARK };
 
     /// Reads one number per round.
-    #[derive(Default)]
+    #[derive(Default, Serialize, Deserialize)]
     struct Count;
 
     impl PollRound for Count {
@@ -209,8 +237,9 @@ mod tests {
     }
 
     /// A kill for every snapshot it is fed.
-    #[derive(Debug, Default)]
+    #[derive(Debug, Default, Serialize, Deserialize)]
     struct Eager {
+        #[serde(skip)]
         out: Vec<Event>,
     }
 

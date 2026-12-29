@@ -136,6 +136,7 @@ use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_policy::{ClipRequest, PolicyStats, TriggerPolicy};
 use bsp_store::library::{ClipEntry, FellBack};
 
+use crate::clips::budget::DayLimit;
 use crate::clips::disk::{ClipJob, DiskJob, DiskReport};
 use crate::clips::input::ClipInput;
 use crate::clips::sidecar::Draft;
@@ -152,7 +153,7 @@ use self::facts::{admitted, advance_rounds};
 use super::live::Live;
 use super::run::Run;
 use super::session::no_game;
-use super::{Control, integrations, report};
+use super::{Control, integrations, late, report};
 
 const SAVE_CLIP: Text = HotkeyAction::SaveClip.text();
 const BUFFER_OFF: Text = text!("clip.buffer_off");
@@ -301,7 +302,8 @@ fn on_event(control: &mut Control, run: usize, event: Event) {
     advance_rounds(control, run, event.time);
     control.runs[run].events.push(event);
     control.known.saw(control.runs[run].game(), event);
-    let recording = control.recording.as_ref().filter(|_| control.holder() == Some(run));
+    let recording = control.recording.as_ref();
+    let recording = recording.filter(|_| control.holder() == Some(run) && late::marks(control));
     match recording {
         Some((_, recording)) => recording.mark(event),
         None => decide(control, run, |policy| policy.on_event(&event)),
@@ -363,16 +365,18 @@ fn seconds(at: Timestamp) -> f64 {
 /// day (module doc, Auto clips per day).
 pub(super) fn poll_policies(control: &mut Control, now: Timestamp) {
     for run in 0..control.runs.len() {
-        poll_policy(control, run, now);
+        let heard = late::heard(control, control.runs[run].game(), now);
+        poll_policy(control, run, (heard, now));
     }
 }
 
-/// Saves every auto clip of the run at `run` that is due at `now`.
-fn poll_policy(control: &mut Control, run: usize, now: Timestamp) {
+/// Saves every auto clip of the run at `run` that is due at `now`, its game heard up to `heard`
+/// (`super::late`, Auto clips).
+fn poll_policy(control: &mut Control, run: usize, (heard, now): (Timestamp, Timestamp)) {
     let local_now = control.local_now();
     control.budget.roll(local_now);
-    advance_rounds(control, run, now);
-    while let Some(request) = decide(control, run, |policy| policy.poll(now)) {
+    advance_rounds(control, run, heard);
+    while let Some(request) = decide(control, run, |policy| policy.poll_heard(heard, now)) {
         save_auto(control, run, &request);
     }
 }
@@ -381,7 +385,7 @@ fn poll_policy(control: &mut Control, run: usize, now: Timestamp) {
 /// step ends what they wait for, or the policy is replaced (module doc, Pending auto clips).
 pub(super) fn flush_policy(control: &mut Control, run: usize) {
     let far = control.clock.now() + FLUSH_AHEAD;
-    poll_policy(control, run, far);
+    poll_policy(control, run, (far, far));
 }
 
 fn save_auto(control: &mut Control, run: usize, request: &ClipRequest) {
@@ -393,7 +397,7 @@ fn save_auto(control: &mut Control, run: usize, request: &ClipRequest) {
 /// Cuts the auto clip `request` of the run at `run`: a due one of its policy, or one of its
 /// match report (`super::report`, The cut).
 pub(super) fn cut_auto(
-    control: &Control,
+    control: &mut Control,
     run: usize,
     request: &ClipRequest,
 ) -> Result<Saved, String> {
@@ -404,24 +408,24 @@ pub(super) fn cut_auto(
         seconds(request.end),
         request.markers.len()
     );
-    let held = &control.runs[run];
-    if !held.session.buffering() {
+    if !control.runs[run].session.buffering() {
         tracing::info!("an auto clip was skipped: the replay buffer is off");
         return Ok(Saved::Skipped);
     }
     // A run's clip must hold its start, else it shows its first event (module doc, Stretches).
     let first = request.markers.first().map(|event| event.time);
     let anchor = request.holds.or(first).unwrap_or(request.end);
-    let saved = match held.live {
-        None => Ok(Saved::NotOnScreen),
-        Some(_) => save(control, run, ClipSource::Auto(request), Cut { anchor, least: None }),
+    let saved = if control.runs[run].live.is_some() {
+        save(control, run, ClipSource::Auto(request), Cut { anchor, least: None })
+    } else {
+        Ok(Saved::NotOnScreen)
     };
     if saved == Ok(Saved::NotOnScreen) {
         let kind =
             request.markers.first().map_or("event", |event| event.kind.def().words.one.source());
         tracing::info!(
             "an auto clip was skipped: {} {kind}, not on screen",
-            control.catalog.name_of(held.game())
+            control.catalog.name_of(control.runs[run].game())
         );
     }
     saved
@@ -476,7 +480,12 @@ fn tell_cut(
     }
 }
 
-fn save(control: &Control, run: usize, source: ClipSource<'_>, cut: Cut) -> Result<Saved, String> {
+fn save(
+    control: &mut Control,
+    run: usize,
+    source: ClipSource<'_>,
+    cut: Cut,
+) -> Result<Saved, String> {
     let held = &control.runs[run];
     let (settings, game) = (&held.settings, held.game());
     let Some(live) = held.live.as_ref() else {
@@ -553,11 +562,46 @@ fn save(control: &Control, run: usize, source: ClipSource<'_>, cut: Cut) -> Resu
         paths: control.paths.clone(),
         utc_offset_minutes: platform::utc_offset_minutes(),
     };
-    let job = match limit {
-        Some(limit) => DiskJob::Limited(Box::new(job), limit),
-        None => DiskJob::Clip(Box::new(job)),
+    let Some(job) = disk_job(control, run, source, (job, limit)) else {
+        return Ok(Saved::Clip(id));
     };
     if control.disk.submit(job) { Ok(Saved::Clip(id)) } else { Err(t!("clip.waiting").to_owned()) }
+}
+
+/// The work of the writer for `job`; `None` when a manual clip waits for what its game said before
+/// it (`super::late`).
+fn disk_job(
+    control: &mut Control,
+    run: usize,
+    source: ClipSource<'_>,
+    (job, limit): (ClipJob, Option<DayLimit>),
+) -> Option<DiskJob> {
+    let job = match (limit, source) {
+        (Some(limit), _) => return Some(DiskJob::Limited(Box::new(job), limit)),
+        (None, ClipSource::Auto(_)) => job,
+        (None, ClipSource::Manual { length, at }) => {
+            let game = control.runs[run].game().clone();
+            late::keep(control, &game, late::Clip { job, length, at })?
+        }
+    };
+    Some(DiskJob::Clip(Box::new(job)))
+}
+
+/// Writes a manual clip of `game` that waited for what the game said before it (`super::late`):
+/// what the events tell of it is told anew.
+pub(super) fn submit_late(control: &mut Control, game: &GameId, clip: late::Clip) {
+    let late::Clip { mut job, length, at } = clip;
+    if let Some(run) = control.run_of(game) {
+        let held = &control.runs[run];
+        let source = ClipSource::Manual { length, at };
+        let plan = plan_clip(source, &held.settings.recording, &held.events);
+        (job.events, job.labels, job.draft.title) = (plan.events, plan.labels, plan.title);
+        job.draft.facets = control.facets.within(game, plan.start, plan.end);
+        job.draft.known = control.known.at(game, at);
+    }
+    if !control.disk.submit(DiskJob::Clip(Box::new(job))) {
+        control.fail(SAVE_CLIP.get(), t!("clip.waiting").to_owned());
+    }
 }
 
 pub(super) fn disk_report(control: &mut Control, report: DiskReport) {

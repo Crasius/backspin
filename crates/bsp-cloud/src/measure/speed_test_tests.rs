@@ -177,6 +177,7 @@ struct Bench {
     wait: Until,
     line: Line,
     progress: Progress,
+    steps: Steps,
     lanes: Lanes,
 }
 
@@ -185,8 +186,8 @@ impl Bench {
         let clock = ManualClock::new(START, WallTime::from_unix_millis(1_794_500_000_000));
         let wait = Until { clock: clock.clone(), stop_at: Timestamp::from_hns(i64::MAX) };
         let line = Line::new(&clock, up_mbps);
-        let (progress, lanes) = (Progress::new(), Lanes::new(1));
-        Self { clock, wait, line, progress, lanes }
+        let (progress, steps, lanes) = (Progress::new(), Steps::new(), Lanes::new(1));
+        Self { clock, wait, line, progress, steps, lanes }
     }
 
     fn on_lanes(mut self, cap: usize) -> Self {
@@ -205,6 +206,7 @@ impl Bench {
             clock: &self.clock,
             wait: &self.wait,
             progress: &self.progress,
+            steps: &self.steps,
             lanes: &self.lanes,
             one_part_each: false,
         }
@@ -342,6 +344,18 @@ fn a_game_that_starts_mid_test_stops_it_at_once_and_the_next_one_clears_up() {
     bench.line.begin(&plan, None).unwrap();
     assert_eq!(clear_leftovers(&bench.line), Ok(1));
     assert_eq!(bench.unfinished(), 0);
+}
+
+/// The steps as the page reads them (`steps`): the upload from its start with nothing handed
+/// before it.
+#[test]
+fn the_steps_are_told_as_they_begin() {
+    let uploading = Bench::new(20).stopping_after(5);
+    let stopped = measure_line(&uploading.probe(), &mut Adapter::default());
+    assert_eq!(stopped, Err(MeasureError::Stopped));
+    let at = uploading.steps.now();
+    assert_eq!((at.step, at.sent), (Step::Uploading, 0));
+    assert!(at.since.since(START) < TimeSpan::from_millis(10), "at once: {:?}", at.since);
 }
 
 #[test]

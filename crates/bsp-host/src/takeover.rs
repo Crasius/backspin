@@ -15,40 +15,51 @@
 //! - **The journals and the copies** need nothing: the engine works in the same folder under the
 //!   same names (`bsp_store::packages::name_in_sidecars`). Only a bucket's copies were recorded
 //!   under an id of the old page, which the engine is told ([`Before`]).
-//! - **A secret moves.** The old entry goes once everything is written ([`Taken::clear`]): a spent
-//!   refresh token shown again would end the sign-in, and a key nobody sees any more would stay with
-//!   Windows for good. The old settings files stay.
+//! - **Going back works without typing anything.** Nothing of the old programs is changed: their
+//!   settings files and the entries of their secrets stay. The add-ons get copies of the keys and of
+//!   the login, so another bucket here leaves the old one its own. A refresh token is spent by each
+//!   use, so of that there is one: both programs keep the sign-in in the old entry
+//!   (`crate::net::sign_in::SignIns::take_over`).
 //! - **The public links** of Backspin Cloud lay in `shares.json` beside its settings. The add-on gets
 //!   them as its own list, and the engine the files that exist for them alone.
-//! - **The hours** were up to eight windows with days of the week; the first one counts, every day.
+//! - **What the user chose** the add-ons find as they save it themselves, to the bit a second and the
+//!   minute: the rules and the line ([`CHOSEN`]), the bucket ([`BUCKET`]), the folder ([`FOLDER`])
+//!   and what a link plays ([`SHARING`]). A speed limit counts when the user set it, as it did before.
 
 use std::io;
 
 use backspin_contract::clip::{self as contract, Span};
 use backspin_contract::op::SignIn;
-use backspin_contract::storage::{Folder, Published, S3, Signed, Target};
+use backspin_contract::storage::{
+    Age, AgeUnit, Days, Folder, Hours, Line, Published, Quality, Rules, S3, Signed, Target,
+};
 use backspin_contract::{Blob, encode};
-use bsp_cloud::KeyStore;
 use bsp_cloud::files::load_settings;
 use bsp_cloud::settings::{
-    AfterUpload, CloudSettings, NetworkLimits, TargetCheck, TargetId, TargetKind, UploadAge,
-    UploadKinds,
+    self as old, Addressing, AfterUpload, CloudSettings, NetworkLimits, S3Provider, TargetCheck,
+    TargetId, TargetKind, UploadAge, UploadKinds,
 };
 use bsp_model::addon::AddonId;
+use bsp_model::clip::InputOverlay;
 use bsp_model::ids::ClipId;
+use bsp_model::units::Bitrate;
 use bsp_storage::storage::{Before, keep_link_files};
 use bsp_store::packages::name_in_sidecars;
 use bsp_store::{AppPaths, json_file, settings_file};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use crate::keep::{By, Keep};
+use crate::keep::Keep;
 
 /// The add-ons that go on from a program before them.
 pub(crate) const STORAGES: [&str; 3] = ["s3-storage", "network-share", "backspin-cloud"];
 
 /// What the refresh token of Backspin Cloud was kept as.
 const SESSION: &str = "backspin-cloud.sign-in";
+/// The secret the add-on names for it.
+const ACCOUNT: &str = "account";
+/// The value the add-on of Backspin Cloud keeps of its account.
+const KNOWN: &str = "Known";
 /// Where that token is renewed and ended, and the app's id there.
 const CLOUD: &str = "https://cloud.backspin-clips.com/connect";
 const CLIENT: &str = "backspin-desktop";
@@ -66,7 +77,32 @@ struct Old {
     /// Backspin Cloud.
     after_upload: AfterUpload,
     network: NetworkLimits,
+    link_quality: Plays,
     account: Option<TargetId>,
+}
+
+/// What a link of Backspin Cloud played, also by the names of version 0.7.3.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Plays {
+    #[default]
+    #[serde(alias = "raw")]
+    Original,
+    High,
+    Balanced,
+    #[serde(alias = "everywhere")]
+    Small,
+}
+
+impl From<Plays> for Quality {
+    fn from(own: Plays) -> Self {
+        match own {
+            Plays::Original => Self::Original,
+            Plays::High => Self::High,
+            Plays::Balanced => Self::Balanced,
+            Plays::Small => Self::Small,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -114,6 +150,9 @@ struct OldLink {
 struct OldMade {
     clip: ClipId,
     video: OldVideo,
+    /// The input overlay in the picture.
+    #[serde(default)]
+    overlay: Option<InputOverlay>,
     played: Played,
     extras: Vec<String>,
 }
@@ -160,9 +199,24 @@ struct Link {
 struct Made {
     published: Published,
     bytes: u64,
+    /// As the app names what is drawn over a clip (`bsp_storage::storage::plays`).
+    layers: String,
 }
 
 const LINKS: &str = "Links";
+
+/// The rules and the line, as each of the three saves them.
+#[derive(Serialize)]
+struct Chosen {
+    rules: Rules,
+    line: Line,
+}
+
+/// The add-ons' own names for what they save (module doc).
+const CHOSEN: &str = "Chosen";
+const BUCKET: &str = "Bucket";
+const FOLDER: &str = "Share";
+const SHARING: &str = "Sharing";
 
 impl From<Played> for Published {
     fn from(own: Played) -> Self {
@@ -181,144 +235,126 @@ impl From<Played> for Published {
     }
 }
 
-/// What was taken over.
-pub(crate) struct Taken {
-    /// Whether the program was switched on.
-    pub(crate) is_on: bool,
-    /// Where its clips went, for the user's yes to it.
-    pub(crate) target: Option<Target>,
-    /// The old entry of the secrets, which are the add-on's now.
-    old: Option<String>,
+/// Gives the add-on `id` what the program before it knew: whether that was switched on, or `None`
+/// when there was none.
+pub(crate) fn take_over(id: &str, paths: &AppPaths, keep: &Keep) -> io::Result<Option<bool>> {
+    let was_there = match id {
+        "s3-storage" => bucket(paths, keep)?,
+        "network-share" => folder(paths, keep)?,
+        "backspin-cloud" => cloud(paths, keep)?,
+        _ => false,
+    };
+    let is_on = || settings_file::load(paths).settings.addons.enabled(name_in_sidecars(id));
+    Ok(was_there.then(is_on))
 }
 
-impl Taken {
-    /// Removes the old entry of the secrets, once the takeover is written (module doc).
-    pub(crate) fn clear(&self, store: &KeyStore) {
-        if let Some(old) = &self.old
-            && let Err(error) = store.forget_secret(old)
-        {
-            tracing::warn!("An old entry of a secret stays with Windows: {}", error.kind());
-        }
+/// Whether the add-on `id` has a place already: what is taken over is written last, so the user set
+/// it up themselves.
+pub(crate) fn is_set_up(id: &str, keep: &Keep) -> bool {
+    match id {
+        "s3-storage" => keep.saved(BUCKET).is_some(),
+        "network-share" => keep.saved(FOLDER).is_some(),
+        _ => keep.sign_ins().is_one(ACCOUNT),
     }
 }
 
-/// Gives the add-on `id` what the program before it knew; `None` when there was none. `store` is
-/// where the programs kept their secrets.
-pub(crate) fn take_over(
-    id: &str,
-    paths: &AppPaths,
-    store: &KeyStore,
-    keep: &Keep,
-) -> io::Result<Option<Taken>> {
-    let known = match id {
-        "s3-storage" => bucket(paths, store, keep)?,
-        "network-share" => folder(paths, store, keep)?,
-        "backspin-cloud" => cloud(paths, store, keep)?,
-        _ => None,
-    };
-    let Some((values, target, old)) = known else { return Ok(None) };
-    keep.change_settings(None, &Blob(encode(&values)), By::User)?;
-    let is_on = settings_file::load(paths).settings.addons.enabled(name_in_sidecars(id));
-    Ok(Some(Taken { is_on, target, old }))
+fn save(keep: &Keep, name: &str, value: &impl Serialize) -> io::Result<()> {
+    keep.save(name, &Blob(encode(value)))
 }
 
-/// The new settings, where the clips go, and the old entry of the secrets.
-type Known = Option<(Map<String, Value>, Option<Target>, Option<String>)>;
-
-fn bucket(paths: &AppPaths, store: &KeyStore, keep: &Keep) -> io::Result<Known> {
+fn bucket(paths: &AppPaths, keep: &Keep) -> io::Result<bool> {
     let old = load_settings(paths).settings;
     if old == CloudSettings::default() {
-        return Ok(None);
+        return Ok(false);
     }
-    let mut values = rules(old.upload_after, old.kinds);
-    line(&mut values, &old.network);
-    let Some(target) = old.targets.into_iter().next() else {
-        return Ok(Some((values, None, None)));
-    };
+    let target = old.targets.into_iter().next();
+    let after = target.as_ref().map(|own| own.after_upload).unwrap_or_default();
+    let rules = rules(old.upload_after, old.kinds, after);
+    save(keep, CHOSEN, &Chosen { rules, line: line(&old.network) })?;
+    let Some(target) = target else { return Ok(true) };
     let TargetKind::S3(own) = target.kind;
-    if let Some(keys) = store.load(&target.id)? {
+    if let Some(keys) = keep.secrets_before().load(&target.id)? {
         keep.set_secret("key_id", keys.access_key_id().to_owned())?;
         keep.set_secret("key", keys.secret_key().to_owned())?;
     }
-    put(
-        &mut values,
-        json!({
-            "endpoint": own.endpoint,
-            "bucket": own.bucket,
-            "folder": own.prefix,
-            "region": own.region,
-            "frees_space": target.after_upload == AfterUpload::Remove,
-        }),
-    );
+    let provider = match own.provider {
+        S3Provider::AmazonS3 => "AmazonS3",
+        S3Provider::BackblazeB2 => "BackblazeB2",
+        S3Provider::CloudflareR2 => "CloudflareR2",
+        S3Provider::MinIo => "MinIo",
+        S3Provider::Other => "Other",
+    };
+    let is_in_host = own.addressing == Addressing::VirtualHost;
+    let bucket = json!({
+        "provider": provider,
+        "name": target.name,
+        "endpoint": own.endpoint,
+        "region": own.region,
+        "bucket": own.bucket,
+        "folder": own.prefix,
+        "is_in_host": is_in_host,
+        "cache": old.playback.cache_budget.as_bytes(),
+    });
     // As the add-on says it.
     let place = Target::S3(S3 {
-        is_bucket_in_host: own.endpoint.ends_with(".amazonaws.com"),
         endpoint: own.endpoint,
         region: own.region,
         bucket: own.bucket,
         folder: own.prefix,
+        is_bucket_in_host: is_in_host,
         key_id: "key_id".to_owned(),
         key: "key".to_owned(),
     });
-    let entry = target.id.as_str().to_owned();
     let (check, measured) = (target.last_check, old.network.measured);
     let before = Before { name: Some(target.id), check, measured };
     before.keep(paths, &AddonId::cloud_s3(), &place)?;
-    Ok(Some((values, Some(place), Some(entry))))
+    save(keep, BUCKET, &bucket)?;
+    Ok(true)
 }
 
-fn folder(paths: &AppPaths, store: &KeyStore, keep: &Keep) -> io::Result<Known> {
+fn folder(paths: &AppPaths, keep: &Keep) -> io::Result<bool> {
     let id = AddonId::new(SHARE).ok_or(io::ErrorKind::InvalidInput)?;
-    let Some(old) = load(paths, &id) else { return Ok(None) };
-    let mut values = rules(old.upload_after, old.kinds);
-    let Some(own) = old.place else { return Ok(Some((values, None, None))) };
+    let Some(old) = load(paths, &id) else { return Ok(false) };
+    let after = old.place.as_ref().map(|own| own.after_upload).unwrap_or_default();
+    let rules = rules(old.upload_after, old.kinds, after);
+    save(keep, CHOSEN, &Chosen { rules, line: Line::default() })?;
+    let Some(own) = old.place else { return Ok(true) };
     let mut folder = Folder { path: own.folder.trim().to_owned(), ..Folder::default() };
-    let mut entry = None;
-    if own.access == Access::Saved
-        && let Some(login) = store.load_secret(SHARE)?
+    let signs_in = own.access == Access::Saved;
+    if signs_in
+        && let Some(login) = keep.secrets_before().load_secret(SHARE)?
         && let Some((user, password)) = login.expose().split_once('\n')
     {
         (folder.user, folder.password) = (user.to_owned(), "password".to_owned());
         keep.set_secret("password", password.to_owned())?;
-        entry = Some(SHARE.to_owned());
     }
-    put(
-        &mut values,
-        json!({
-            "folder": folder.path,
-            "signs_in": own.access == Access::Saved,
-            "user": folder.user,
-            "frees_space": own.after_upload == AfterUpload::Remove,
-        }),
-    );
-    let place = Target::Folder(folder);
+    let share = json!({ "folder": folder.path, "signs_in": signs_in, "user": folder.user });
     let before = Before { check: own.last_check, ..Before::default() };
-    before.keep(paths, &id, &place)?;
-    Ok(Some((values, Some(place), entry)))
+    before.keep(paths, &id, &Target::Folder(folder))?;
+    save(keep, FOLDER, &share)?;
+    Ok(true)
 }
 
-fn cloud(paths: &AppPaths, store: &KeyStore, keep: &Keep) -> io::Result<Known> {
+fn cloud(paths: &AppPaths, keep: &Keep) -> io::Result<bool> {
     let id = AddonId::new("backspin-cloud").ok_or(io::ErrorKind::InvalidInput)?;
-    let Some(old) = load(paths, &id) else { return Ok(None) };
-    let mut values = rules(old.upload_after, old.kinds);
-    line(&mut values, &old.network);
-    put(&mut values, json!({ "frees_space": old.after_upload == AfterUpload::Remove }));
-    let mut entry = None;
-    if let Some(refresh) = store.load_secret(SESSION)? {
-        // An attempt before this one gave it the token, which is spent by now.
-        if !keep.sign_ins().is_one("account") {
-            keep.sign_ins().take_over(&sign_in(), &refresh)?;
-        }
-        entry = Some(SESSION.to_owned());
-    }
+    let Some(old) = load(paths, &id) else { return Ok(false) };
+    let rules = rules(old.upload_after, old.kinds, old.after_upload);
+    save(keep, CHOSEN, &Chosen { rules, line: line(&old.network) })?;
+    save(keep, SHARING, &json!({ "quality": Quality::from(old.link_quality) }))?;
     links(paths, &id, keep)?;
-    let account = old.account.filter(TargetId::is_valid);
-    let place = account.map(|own| Target::Signed(Signed { account: own.as_str().to_owned() }));
-    if let Some(place) = &place {
+    if let Some(account) = old.account.filter(TargetId::is_valid) {
+        // What the service said last, so the page and the menus know the plan before its next word.
+        let file = paths.addon_dir(&id).join("account.json");
+        let seen = json_file::load_json::<Option<Value>>(&file).value;
+        save(keep, KNOWN, &json!({ "account": account.as_str(), "seen": seen }))?;
+        let place = Target::Signed(Signed { account: account.as_str().to_owned() });
         let before = Before { measured: old.network.measured, ..Before::default() };
-        before.keep(paths, &id, place)?;
+        before.keep(paths, &id, &place)?;
     }
-    Ok(Some((values, place, entry)))
+    if keep.secrets_before().load_secret(SESSION)?.is_some() {
+        keep.sign_ins().take_over(&sign_in(), SESSION)?;
+    }
+    Ok(true)
 }
 
 /// The public links (module doc).
@@ -335,7 +371,9 @@ fn links(paths: &AppPaths, id: &AddonId, keep: &Keep) -> io::Result<()> {
         let clip = old.made.as_ref().map(|made| made.clip).or(old.clip);
         let made = old.made.map(|made| {
             files.extend(made.extras.into_iter().map(|object| (old.account.clone(), object)));
-            Made { published: made.played.into(), bytes: made.video.size }
+            let named = made.overlay.map(|overlay| serde_json::to_string(&overlay));
+            let layers = named.and_then(Result::ok).unwrap_or_default();
+            Made { published: made.played.into(), bytes: made.video.size, layers }
         });
         own.push(Link {
             account: old.account.as_str().to_owned(),
@@ -354,12 +392,13 @@ fn links(paths: &AppPaths, id: &AddonId, keep: &Keep) -> io::Result<()> {
 /// The sign-in the refresh token belongs to, as the add-on names it.
 fn sign_in() -> SignIn {
     SignIn {
-        secret: "account".to_owned(),
+        secret: ACCOUNT.to_owned(),
         page: format!("{CLOUD}/authorize"),
         tokens: format!("{CLOUD}/token"),
         ends: format!("{CLOUD}/revoke"),
         client: CLIENT.to_owned(),
         scope: "offline_access".to_owned(),
+        ..SignIn::default()
     }
 }
 
@@ -369,37 +408,33 @@ fn load(paths: &AppPaths, id: &AddonId) -> Option<Old> {
     file.exists().then(|| json_file::load_json::<Old>(&file).value)
 }
 
-fn put(values: &mut Map<String, Value>, own: Value) {
-    if let Value::Object(own) = own {
-        values.extend(own);
+fn rules(age: UploadAge, kinds: UploadKinds, after: AfterUpload) -> Rules {
+    let unit = match age.unit {
+        old::AgeUnit::Days => AgeUnit::Days,
+        old::AgeUnit::Weeks => AgeUnit::Weeks,
+        old::AgeUnit::Months => AgeUnit::Months,
+    };
+    Rules {
+        after: Age { count: age.count, unit },
+        auto_clips: kinds.auto_clips,
+        own_clips: kinds.manual_clips,
+        recordings: kinds.recordings,
+        frees_space: after == AfterUpload::Remove,
     }
 }
 
-fn rules(age: UploadAge, kinds: UploadKinds) -> Map<String, Value> {
-    let mut values = Map::new();
-    put(
-        &mut values,
-        json!({
-            "after_days": age.span().as_millis() / 86_400_000,
-            "auto_clips": kinds.auto_clips,
-            "own_clips": kinds.manual_clips,
-            "recordings": kinds.recordings,
-        }),
-    );
-    values
-}
-
-fn line(values: &mut Map<String, Value>, own: &NetworkLimits) {
-    put(values, json!({ "is_limited": own.rate_limit.is_some(), "metered": own.metered }));
-    if let Some(most) = own.rate_limit {
-        put(values, json!({ "most": (most.as_bps() / 1_000_000).max(1) }));
-    }
-    if let Some(speed) = own.line {
-        put(values, json!({ "speed": (speed.as_bps() / 1_000_000).max(1) }));
-    }
-    if let Some(hours) = own.hours.first() {
-        let own = json!({ "has_hours": true, "from": hours.start / 60, "until": hours.end / 60 });
-        put(values, own);
+fn line(own: &NetworkLimits) -> Line {
+    let bps = |rate: Bitrate| u64::from(rate.as_bps());
+    let hours = own.hours.iter().map(|own| Hours {
+        days: Days::of((0..7).filter(|day| own.days.contains(*day))),
+        from: own.start,
+        to: own.end,
+    });
+    Line {
+        most: own.rate_limit.filter(|_| own.by_hand.rate_limit).map(bps),
+        speed: own.line.map(bps),
+        metered: own.metered,
+        hours: hours.collect(),
     }
 }
 
@@ -410,13 +445,20 @@ mod from_main;
 mod tests {
     use backspin_contract::decode;
     use backspin_contract::package::{Package, Setting, SettingKind, Setup};
+    use bsp_cloud::KeyStore;
     use bsp_cloud::secret::{S3Keys, Secret};
     use bsp_store::atomic;
 
     use super::*;
     use crate::scratch::Scratch;
+    use crate::world::World;
 
-    pub(super) fn keep(scratch: &Scratch, id: &str, secrets: &[&str]) -> Keep {
+    fn keep(scratch: &Scratch, id: &str, secrets: &[&str]) -> Keep {
+        keep_in(KeyStore::in_memory(), scratch, id, secrets)
+    }
+
+    /// The same over the user's `store`.
+    pub(super) fn keep_in(store: KeyStore, scratch: &Scratch, id: &str, secrets: &[&str]) -> Keep {
         let secret = |key: &&str| Setting {
             key: (*key).to_owned(),
             kind: SettingKind::Secret { placeholder: String::new() },
@@ -424,7 +466,7 @@ mod tests {
         };
         let setup = Setup { settings: secrets.iter().map(secret).collect(), ..Setup::default() };
         let package = Package { id: id.to_owned(), setup, ..Package::default() };
-        Keep::open(&scratch.paths, &package, KeyStore::in_memory())
+        Keep::open((&scratch.paths, &World::default()), &package, store)
     }
 
     fn wrote(scratch: &Scratch, name: &str, settings: &str) {
@@ -434,60 +476,109 @@ mod tests {
         atomic::write(&scratch.paths.settings_file(), switch.as_bytes()).unwrap();
     }
 
-    pub(super) fn values(keep: &Keep) -> Value {
-        Value::Object(decode(&keep.settings(None).unwrap().0).unwrap())
+    fn saved(keep: &Keep, name: &str) -> Value {
+        decode(&keep.saved(name).unwrap().0).unwrap()
+    }
+
+    #[derive(Deserialize)]
+    struct ReadChosen {
+        rules: Rules,
+        line: Line,
+    }
+
+    fn chosen(keep: &Keep) -> (Rules, Line) {
+        let own: ReadChosen = decode(&keep.saved(CHOSEN).unwrap().0).unwrap();
+        (own.rules, own.line)
     }
 
     #[test]
-    fn a_bucket_keeps_its_place_its_rules_and_its_keys() {
+    fn a_bucket_keeps_everything_the_user_set_and_the_old_keys_stay() {
         let scratch = Scratch::new("takeover-bucket");
         let own = keep(&scratch, "s3-storage", &["key_id", "key"]);
-        let store = KeyStore::in_memory();
-        let none = take_over("s3-storage", &scratch.paths, &store, &own).unwrap();
-        assert!(none.is_none(), "nothing was there before");
+        let take = || take_over("s3-storage", &scratch.paths, &own).unwrap();
+        assert_eq!(take(), None, "nothing was there before");
 
         wrote(
             &scratch,
             "cloud-s3",
             r#"{ "upload_after": { "count": 2, "unit": "weeks" },
-                 "targets": [{ "id": "main", "name": "B2", "after_upload": "remove", "kind":
-                    { "type": "s3", "endpoint": "s3.example.com", "bucket": "clips" } }],
-                 "network": { "rate_limit": 30000000, "by_hand": { "rate_limit": true },
-                    "hours": [{ "days": 127, "start": 60, "end": 480 }] } }"#,
+                 "targets": [{ "id": "main", "name": "My B2", "after_upload": "remove", "kind":
+                    { "type": "s3", "provider": "backblaze_b2", "endpoint": "s3.example.com",
+                      "region": "eu-1", "bucket": "clips", "addressing": "virtual_host" } }],
+                 "playback": { "cache_budget": 1073741824 },
+                 "network": { "rate_limit": 30500000, "by_hand": { "rate_limit": true },
+                    "line": 48250000, "metered": true,
+                    "hours": [{ "days": 31, "start": 1350, "end": 420 },
+                              { "days": 96, "start": 0, "end": 0 }] } }"#,
         );
-        let main = TargetId::new("main").unwrap();
+        let (main, store) = (TargetId::new("main").unwrap(), own.secrets_before());
         let keys = S3Keys::new("test-id".to_owned(), "test-key".to_owned()).unwrap();
         store.store(&main, &keys).unwrap();
 
-        let taken = take_over("s3-storage", &scratch.paths, &store, &own).unwrap().unwrap();
-        assert!(taken.is_on);
-        let Some(Target::S3(place)) = &taken.target else { panic!() };
-        assert_eq!((&*place.endpoint, &*place.folder), ("https://s3.example.com", "backspin"));
-        let values = values(&own);
-        let read = |key: &str| values[key].clone();
-        assert_eq!(read("after_days"), json!(14));
-        assert_eq!((read("bucket"), read("frees_space")), (json!("clips"), json!(true)));
-        assert_eq!((read("most"), read("from"), read("until")), (json!(30), json!(1), json!(8)));
+        assert_eq!(take(), Some(true));
+        assert!(is_set_up("s3-storage", &own));
+        let bucket = json!({
+            "provider": "BackblazeB2", "name": "My B2", "endpoint": "https://s3.example.com",
+            "region": "eu-1", "bucket": "clips", "folder": "backspin", "is_in_host": true,
+            "cache": 1_073_741_824,
+        });
+        assert_eq!(saved(&own, BUCKET), bucket);
+        let after = Age { count: 2, unit: AgeUnit::Weeks };
+        let (rules, line) = chosen(&own);
+        assert_eq!(rules, Rules { after, frees_space: true, ..Rules::default() });
+        let hours = vec![
+            Hours { days: Days::WEEKDAYS, from: 22 * 60 + 30, to: 7 * 60 },
+            Hours { days: Days::WEEKENDS, from: 0, to: 0 },
+        ];
+        let (most, speed) = (Some(30_500_000), Some(48_250_000));
+        assert_eq!(line, Line { most, speed, metered: true, hours });
         assert_eq!(own.secret("key").unwrap().unwrap().expose(), "test-key");
         assert_eq!(own.secret("key_id").unwrap().unwrap().expose(), "test-id");
+        assert!(store.load(&main).unwrap().is_some(), "the program before it goes on with them");
+    }
 
-        assert!(store.load(&main).unwrap().is_some(), "it goes once all is written");
-        taken.clear(&store);
-        assert!(store.load(&main).unwrap().is_none());
+    /// Older versions wrote what they had measured as the limit.
+    #[test]
+    fn a_limit_nobody_set_is_none() {
+        let own =
+            NetworkLimits { rate_limit: Some(Bitrate::from_mbps(30)), ..NetworkLimits::default() };
+        assert_eq!(line(&own), Line::default());
+    }
+
+    /// A file from before the network limits reads as it did, with the limits at their defaults.
+    #[test]
+    fn a_file_without_the_limits_reads_as_before() {
+        let scratch = Scratch::new("takeover-no-limits");
+        let own = keep(&scratch, "backspin-cloud", &[]);
+        wrote(
+            &scratch,
+            "backspin-cloud",
+            r#"{ "upload_after": { "count": 3, "unit": "days" },
+                "kinds": { "auto_clips": true, "manual_clips": false, "recordings": true },
+                "after_upload": "remove", "link_quality": "balanced",
+                "account": "account-0123" }"#,
+        );
+        assert_eq!(take_over("backspin-cloud", &scratch.paths, &own).unwrap(), Some(true));
+        let (rules, line) = chosen(&own);
+        let after = Age { count: 3, unit: AgeUnit::Days };
+        assert_eq!(rules.after, after);
+        assert!(rules.recordings && !rules.own_clips && rules.frees_space);
+        assert_eq!(line, Line::default());
+        assert_eq!(saved(&own, SHARING), json!({ "quality": "Balanced" }));
     }
 
     #[test]
     fn a_network_share_keeps_its_login() {
         let scratch = Scratch::new("takeover-share");
         let own = keep(&scratch, "network-share", &["password"]);
-        let store = KeyStore::in_memory();
         wrote(&scratch, SHARE, r#"{ "place": { "folder": "\\\\nas\\clips", "access": "saved" } }"#);
-        store.store_secret(SHARE, &Secret::new("NAS\\ada\ntest-word".to_owned())).unwrap();
-        let taken = take_over("network-share", &scratch.paths, &store, &own).unwrap().unwrap();
-        let Some(Target::Folder(place)) = taken.target else { panic!() };
-        assert_eq!((&*place.path, &*place.user), (r"\\nas\clips", r"NAS\ada"));
-        assert_eq!(values(&own)["user"], json!(r"NAS\ada"));
+        let (store, login) = (own.secrets_before(), "NAS\\ada\ntest-word");
+        store.store_secret(SHARE, &Secret::new(login.to_owned())).unwrap();
+        assert_eq!(take_over("network-share", &scratch.paths, &own).unwrap(), Some(true));
+        let share = json!({ "folder": r"\\nas\clips", "signs_in": true, "user": r"NAS\ada" });
+        assert_eq!(saved(&own, FOLDER), share);
         assert_eq!(own.secret("password").unwrap().unwrap().expose(), "test-word");
+        assert_eq!(store.load_secret(SHARE).unwrap().unwrap().expose(), login);
     }
 
     /// A link as the add-on reads it.
@@ -508,8 +599,9 @@ mod tests {
     fn a_sign_in_and_the_links_go_on_without_the_browser() {
         let scratch = Scratch::new("takeover-cloud");
         let own = keep(&scratch, "backspin-cloud", &[]);
-        let store = KeyStore::in_memory();
-        wrote(&scratch, "backspin-cloud", r#"{ "account": "account-0123" }"#);
+        let store = own.secrets_before();
+        let settings = r#"{ "account": "account-0123", "link_quality": "everywhere" }"#;
+        wrote(&scratch, "backspin-cloud", settings);
         store.store_secret(SESSION, &Secret::new("test-refresh".to_owned())).unwrap();
         let shares = r#"{ "links": [{ "account": "account-0123", "id": "a", "url": "https://a",
             "object": "video", "made": { "clip": "7", "video": { "size": 9, "modified": 1 },
@@ -520,7 +612,8 @@ mod tests {
             "leftovers": [{ "account": "account-0123", "object": "old" }] }"#;
         let folder = scratch.paths.addon_dir(&AddonId::new("backspin-cloud").unwrap());
         atomic::write(&folder.join("shares.json"), shares.as_bytes()).unwrap();
-        let taken = take_over("backspin-cloud", &scratch.paths, &store, &own).unwrap().unwrap();
+        assert_eq!(take_over("backspin-cloud", &scratch.paths, &own).unwrap(), Some(true));
+        assert_eq!(saved(&own, SHARING), json!({ "quality": "Small" }));
         let links: Vec<Read> = decode(&own.saved(LINKS).unwrap().0).unwrap();
         let [Read { video, clip: Some(contract::ClipId(7)), made }] = &links[..] else { panic!() };
         assert_eq!((&**video, made.bytes, made.published.is_encoded), ("video", 9, true));
@@ -528,11 +621,13 @@ mod tests {
         assert!(["old", "video", "strip"].iter().all(|own| files.contains(own)), "{files}");
         // Were it tried again, what the user did since would stay.
         own.save(LINKS, &Blob(vec![1])).unwrap();
-        take_over("backspin-cloud", &scratch.paths, &store, &own).unwrap().unwrap();
+        take_over("backspin-cloud", &scratch.paths, &own).unwrap();
         assert_eq!(own.saved(LINKS), Some(Blob(vec![1])));
-        let account = Signed { account: "account-0123".to_owned() };
-        assert_eq!(taken.target, Some(Target::Signed(account)));
-        assert!(own.has_secret("account") && own.sign_ins().is_one("account"));
-        assert!(own.secret("account").unwrap().is_none(), "nobody gets it out");
+        assert!(own.has_secret(ACCOUNT) && own.sign_ins().is_one(ACCOUNT));
+        assert!(own.secret(ACCOUNT).unwrap().is_none(), "nobody gets it out");
+        // The one token both programs have.
+        assert_eq!(store.load_secret(SESSION).unwrap().unwrap().expose(), "test-refresh");
+        own.sign_out(ACCOUNT, &|_| Err(backspin_contract::op::Fault::default()));
+        assert!(!own.has_secret(ACCOUNT) && store.load_secret(SESSION).unwrap().is_none());
     }
 }

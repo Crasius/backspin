@@ -37,9 +37,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use backspin_contract::clip::{Clip, ClipId, Time};
+use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::link::About;
 use backspin_contract::message::{
     Changed, FromAddon, GameRun, Level, PORTION, Ticket, ToAddon, ViewId,
@@ -47,22 +46,25 @@ use backspin_contract::message::{
 use backspin_contract::op::{Answer, Op, Question, Words};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Subject};
+use backspin_contract::storage::Plays;
 use backspin_contract::{Blob, decode, encode};
 use bsp_model::time::{WallTime, utc_offset_minutes_at};
 use bsp_storage::threads::NetworkThreads;
-use bsp_wasm::{Instance, Limits, thread_time};
+use bsp_store::{AppPaths, library};
+use bsp_wasm::{Limits, thread_time};
 
-use crate::core::{Event, STORAGE, Stored, clock};
+use crate::core::{Event, STORAGE, Stored};
 use crate::keep::{self, Keep};
 use crate::library::pictures::Pictures;
-use crate::library::{Clips, Held, Library};
+use crate::library::{Clips, Held, Library, clip_of};
 use crate::net::http::Lines;
 use crate::permission;
 use crate::runner::clicks::{Clicks, Turn};
-use crate::runner::code::Codes;
+use crate::runner::code::{Codes, Works};
 use crate::runner::input::Inputs;
 use crate::runner::mail::{Letter, Mail, Taken};
 use crate::runner::window::Windows;
+use crate::world::World;
 
 /// How many bits of a revision are the add-on's own; the start stands above them.
 const OWN_BITS: u32 = 32;
@@ -72,6 +74,7 @@ const WORDS: u64 = 1 << 20;
 
 /// What every add-on's thread reads.
 pub(crate) struct Shared {
+    pub(crate) paths: AppPaths,
     pub(crate) codes: Codes,
     pub(crate) library: Library,
     pub(crate) windows: Arc<Windows>,
@@ -83,6 +86,9 @@ pub(crate) struct Shared {
     pub(crate) limits: Limits,
     pub(crate) lines: Lines,
     pub(crate) pictures: Pictures,
+    pub(crate) world: World,
+    #[cfg(feature = "test-support")]
+    pub(crate) native: Option<crate::testing::Natives>,
 }
 
 /// What an add-on holds and used, for the Add-ons page.
@@ -107,6 +113,20 @@ impl Life {
     pub(crate) fn end(&self) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
     }
+}
+
+/// What public links to a clip play, for an add-on and its account.
+pub(crate) fn plays(
+    paths: &AppPaths,
+    clip: Option<&Held>,
+    whose: (&str, &str),
+) -> Option<Box<Plays>> {
+    let clip = clip?;
+    let entry = library::read_listed(&clip.video);
+    let entry = entry.inspect_err(|error| tracing::info!("No link to a clip: {error}")).ok()?;
+    let plays = bsp_storage::storage::plays(paths, &entry, whose);
+    let in_english = bsp_i18n::in_english(|| clip_of(&entry, clip.clip.is_here));
+    Some(Box::new(Plays { in_english, ..plays }))
 }
 
 /// One start of an add-on.
@@ -170,7 +190,7 @@ impl Run {
             return question.unanswered();
         }
         match question {
-            Question::Now => Answer::Now(now()),
+            Question::Now => Answer::Now(self.shared.world.wall()),
             Question::Offset(at) => {
                 Answer::Offset(utc_offset_minutes_at(WallTime::from_unix_millis(at.0)))
             }
@@ -190,6 +210,10 @@ impl Run {
             Question::Storage => {
                 let stored = self.stored.read().unwrap_or_else(PoisonError::into_inner);
                 Answer::Storage(stored.clone().map(Box::new))
+            }
+            Question::Plays { clip, account } => {
+                let own = (self.package.id.as_str(), account.as_str());
+                Answer::Plays(plays(&self.shared.paths, clips().get(clip).map(|held| &**held), own))
             }
             Question::AboutInput(clip) => {
                 Answer::AboutInput(self.inputs.about(&self.shared.library, clip).map(Box::new))
@@ -223,12 +247,6 @@ impl Run {
     }
 }
 
-#[expect(clippy::disallowed_methods, reason = "the clock an add-on asks for the time")]
-pub(crate) fn now() -> Time {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    Time(i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
-}
-
 /// An open view.
 struct Asked {
     contribution: String,
@@ -241,7 +259,7 @@ struct Asked {
 /// What a start works with, on its own thread.
 struct Runner {
     run: Arc<Run>,
-    instance: Instance,
+    works: Works,
     asked: HashMap<ViewId, Asked>,
     clicks: Clicks,
     /// The processor time of earlier starts.
@@ -250,16 +268,12 @@ struct Runner {
 
 impl Runner {
     fn new(run: &Arc<Run>) -> Result<Self, String> {
-        let shared = &run.shared;
-        let code = shared.codes.load(&run.package.id, &run.folder, run.is_ours)?;
         let own = Arc::clone(run);
-        let answers = move |question| own.answer(question);
-        let instance = Instance::new(&shared.codes.engine, &code, shared.limits, answers);
-        let instance = instance.map_err(|error| error.to_string())?;
+        let works = Works::load(run, move |question| own.answer(question))?;
         let cpu_before = run.usage.cpu_ms.load(Ordering::Relaxed);
         Ok(Self {
             run: Arc::clone(run),
-            instance,
+            works,
             asked: HashMap::new(),
             clicks: Clicks::default(),
             cpu_before,
@@ -299,9 +313,9 @@ impl Runner {
     fn behind(&mut self, letter: &Letter) -> Option<Turn> {
         match letter {
             Letter::Act { click, .. } | Letter::Run { click, .. } => {
-                Some(Turn::of(*click, clock()))
+                Some(Turn::of(*click, self.run.shared.world.now()))
             }
-            Letter::Message(message) => self.clicks.turn(message, clock()),
+            Letter::Message(message) => self.clicks.turn(message, self.run.shared.world.now()),
             Letter::Show { .. } => None,
         }
     }
@@ -401,9 +415,9 @@ impl Runner {
     }
 
     fn give(&mut self, message: &ToAddon, by: Option<Turn>) -> Result<(), String> {
-        let answers = self.instance.handle(message);
+        let answers = self.works.handle(message);
         let usage = &self.run.usage;
-        let memory = u64::try_from(self.instance.memory()).unwrap_or(u64::MAX);
+        let memory = u64::try_from(self.works.memory()).unwrap_or(u64::MAX);
         usage.memory.store(memory, Ordering::Relaxed);
         let worked = u64::try_from(thread_time().as_millis()).unwrap_or(u64::MAX);
         usage.cpu_ms.store(self.cpu_before.saturating_add(worked), Ordering::Relaxed);
@@ -454,6 +468,10 @@ impl Runner {
     /// `revision` is the add-on's own.
     fn show(&self, view: ViewId, revision: u64, content: Blob) {
         if view == STORAGE {
+            // It says what it said before.
+            if content.0.is_empty() {
+                return;
+            }
             let (addon, run) = (self.run.package.id.clone(), self.run.run);
             return self.run.send(Event::Declared { addon, run, content });
         }

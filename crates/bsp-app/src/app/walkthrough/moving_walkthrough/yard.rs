@@ -296,6 +296,17 @@ pub fn start_with(
     known: &[&'static str],
     change: impl FnOnce(&mut Parts),
 ) -> (Stage, Arc<Dials>) {
+    let (stage, dials, _) = start_beside(world, yard, known, change);
+    (stage, dials)
+}
+
+/// [`start_with`], and the host the app hears of its add-ons from.
+pub fn start_beside(
+    world: World,
+    yard: &Arc<Yard>,
+    known: &[&'static str],
+    change: impl FnOnce(&mut Parts),
+) -> (Stage, Arc<Dials>, FakeHost) {
     let dial = |id: &'static str| {
         let yard = Arc::clone(yard);
         (id, FakeDial::new(Arc::new(move |message: &ToStorage| yard.answer(id, message))))
@@ -316,7 +327,11 @@ pub fn start_with(
     let mut parts = world.parts();
     let standing = |own: &AddonState| if own.is_on { Standing::On } else { Standing::Off };
     let storages = states.iter().filter_map(|own| Storage::of(&own.package, standing(own)));
-    parts.addons = AddonParts { storages: storages.collect(), dial: Arc::clone(&dials) as _ };
+    parts.addons = AddonParts {
+        storages: storages.collect(),
+        missing: Vec::new(),
+        dial: Arc::clone(&dials) as _,
+    };
     parts.host = host.parts();
     change(&mut parts);
     let mut stage = world.start_with(parts);
@@ -329,7 +344,7 @@ pub fn start_with(
     stage.until("the recorder", |app| app.link.status().is_some());
     stage.settle();
     open_page(&mut stage, known[0]);
-    (stage, dials)
+    (stage, dials, host)
 }
 
 /// The page of the storage `id` in the settings.

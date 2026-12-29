@@ -27,7 +27,8 @@ const ID: &str = "cloud-s3";
 
 /// The storage `cloud-s3`, which is on, behind `dial`.
 pub(super) fn cloud(dial: &Arc<FakeDial>) -> AddonParts {
-    AddonParts { storages: vec![fake::storage(ID, "Cloud S3")], dial: Arc::clone(dial) as _ }
+    let storages = vec![fake::storage(ID, "Cloud S3")];
+    AddonParts { storages, missing: Vec::new(), dial: Arc::clone(dial) as _ }
 }
 
 /// The add-on in memory for the library: its menu holds the copy's delete, which goes well.

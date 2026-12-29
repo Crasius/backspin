@@ -23,6 +23,10 @@
 //! and over, which replaces the part before, so the test declares one [`PART`] a connection
 //! instead of [`UPLOAD_MAX`] and needs that little of the user's space until its abort.
 //!
+//! # The steps as they happen
+//! The probe's [`Steps`] hears each step as it begins: the clearing, and the upload at its start
+//! with the bytes handed so far.
+//!
 //! # Stopping
 //! Every read of the upload's body asks the [`Wait`]; the uploader also hangs up the target's
 //! connections. A stopped test returns `MeasureError::Stopped` at once and sends nothing more:
@@ -43,6 +47,7 @@ use bsp_i18n::kept;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::{Bitrate, ByteSize};
 
+use super::steps::{Step, Steps};
 use super::{MeasureError, rate_of};
 use crate::gate::Sample;
 use crate::pace::{Progress, stopped_error};
@@ -85,6 +90,8 @@ pub struct Probe<'a> {
     /// Counts the bytes handed to the target, which the quiet-line rule takes off as the
     /// uploader's own (`Progress::sent`).
     pub progress: &'a Progress,
+    /// Hears each step as it begins (module doc, The steps as they happen).
+    pub steps: &'a Steps,
     /// The lanes the uploads use: the upload runs on every one of them at once (module doc,
     /// The steps, 2).
     pub lanes: &'a Lanes,
@@ -93,6 +100,11 @@ pub struct Probe<'a> {
 }
 
 impl Probe<'_> {
+    /// The measurement enters `step` at `since`.
+    fn enter(&self, step: Step, since: Timestamp) {
+        self.steps.enter(step, since, self.progress.sent());
+    }
+
     fn failed(&self, error: TargetError) -> MeasureError {
         if self.wait.stopped() || error.is(Problem::Stopped) {
             MeasureError::Stopped
@@ -112,6 +124,7 @@ pub fn measure_line(
     probe: &Probe<'_>,
     counters: &mut dyn Counters,
 ) -> Result<LineMeasurement, MeasureError> {
+    probe.enter(Step::Starting, probe.clock.now());
     clear_leftovers(probe.target).map_err(|error| probe.failed(error))?;
     let first = counters.sample(probe.clock.now()).map_err(|error| {
         MeasureError::Line(kept!("measure.no_counters", error = error.to_string()))
@@ -225,6 +238,7 @@ fn send_parts(
     md5: Md5,
 ) -> Result<Bitrate, MeasureError> {
     let start = probe.clock.now();
+    probe.enter(Step::Uploading, start);
     let before = counters.sample(start).ok();
     let sending = Sending {
         probe,

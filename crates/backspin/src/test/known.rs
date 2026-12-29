@@ -6,7 +6,7 @@ use backspin_contract::clip::{Clip, ClipId, Described, Span, Time};
 use backspin_contract::message::{Changed, Ticket, ToAddon};
 use backspin_contract::op::{Fault, FaultKind, HttpReply, Query, Track};
 use backspin_contract::place::Content;
-use backspin_contract::storage::{Storage, StorageState};
+use backspin_contract::storage::{Plays, Storage, StorageState};
 use backspin_contract::{Blob, decode, encode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -260,6 +260,11 @@ impl<T: Addon> TestApp<T> {
     /// The user says no to every question from here on.
     pub fn says_no(&mut self) {
         self.says_no = true;
+    }
+
+    /// What public links to the clip play, as [`crate::storage::plays`] says it.
+    pub fn links_play(&mut self, clip: ClipId, plays: Plays) {
+        self.library.plays.borrow_mut().insert(clip, plays);
     }
 
     /// How the add-on's storage does, as [`crate::storage::state`] says it.

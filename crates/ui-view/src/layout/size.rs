@@ -5,14 +5,15 @@ use backspin_contract::link::About;
 use backspin_contract::view::{Align, Kind, Node};
 use egui::{Id, Rect, Ui, pos2, vec2};
 use ui_theme::theme::tokens;
+use ui_widgets::layout::page::two_columns;
 
 use super::column::stacked;
 use super::grid::{CELL_MIN, grid};
 use super::row::{goes_on, parts_of, row_widths, wrapped};
-use super::{address, children, gaps, list, split, table};
+use super::{address, children, columns, gaps, list, split, table};
 use crate::controls::{self, picker};
 use crate::look;
-use crate::nodes::{found, items, sentence, settings, shelf, shows, words};
+use crate::nodes::{card, found, items, sentence, settings, shelf, shows, words};
 use crate::painter::{self, Drawer};
 
 /// How wide a part of the app likes to be: a list, clips, the player.
@@ -54,7 +55,15 @@ pub(crate) fn wide<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) 
             found::WIDTH
         }
         Kind::Sentence { .. } => sentence::wide(d, ui, node, id),
-        Kind::List { .. } | Kind::Clips { .. } | Kind::Player(_) | Kind::Region { .. } => APP_PART,
+        Kind::Columns { least } => two_columns(*least),
+        Kind::Message { .. }
+        | Kind::Figures(_)
+        | Kind::Meter { .. }
+        | Kind::Level(_)
+        | Kind::List { .. }
+        | Kind::Clips { .. }
+        | Kind::Player(_)
+        | Kind::Region { .. } => APP_PART,
         Kind::Split { .. } => 2.0 * APP_PART,
         _ => children(node, id).map(|(at, id)| wide(d, ui, at, id)).fold(0.0, f32::max),
     };
@@ -115,6 +124,10 @@ pub(crate) fn least<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id)
         | Kind::Player(_)
         | Kind::Split { .. }
         | Kind::Setting { .. }
+        | Kind::Message { .. }
+        | Kind::Figures(_)
+        | Kind::Meter { .. }
+        | Kind::Level(_)
         | Kind::Empty { .. } => wide(d, ui, node, id).min(CELL_MIN),
         Kind::Progress(_) | Kind::Skeleton | Kind::Drawing(_) | Kind::Board { .. } => {
             wide(d, ui, node, id).min(words::LEAST)
@@ -178,6 +191,11 @@ pub(crate) fn high<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id, 
             children(node, id).map(|(at, id)| high(d, ui, at, id, inner)).fold(0.0, f32::max)
         }
         Kind::Split { share } => split::high(d, ui, node, id, (*share, inner)),
+        Kind::Columns { least } => columns::height(d, ui, node, id, (*least, inner)),
+        Kind::Message { text } => card::message_high(ui, node, text, inner),
+        Kind::Figures(_) | Kind::Meter { .. } | Kind::Level(_) => {
+            settings::high(d, ui, &[(node, id)], inner)
+        }
         Kind::Section { .. } => settings::SECTION_HEAD + stacked(d, ui, node, id, inner),
         Kind::Item { .. } => items::high(d, ui, node, id, inner),
         Kind::List { count, row_height, .. } => list::height(*count, *row_height),

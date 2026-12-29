@@ -13,6 +13,9 @@
 //!   the host, what the add-on keeps lies where it does there, and what the user had before is
 //!   taken over.
 //! - **What only the app can do** (a question, a line, a sheet) goes to the app as in the host.
+//! - **A storage** is what the test says ([`Stage::set_storage`]): what the user has done there is
+//!   told to it ([`Stage::asked_storages`]) and ends when it says so ([`Stage::end_storage`]).
+//!   Secrets lie in memory.
 //! - What takes a network, a video or a recorder is refused: those have tests of their own.
 
 #![forbid(unsafe_code)]
@@ -29,9 +32,12 @@ use backspin_contract::link::{About, AddonState, Condition, FromHost, ToHost};
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, ClipOp, Fault, FaultKind, Op, Question, Words};
 use backspin_contract::package::Package;
-use backspin_contract::place::{Content, Subject};
+use backspin_contract::place::{Content, Place, Subject};
+use backspin_contract::storage::{Plays, Storage, StorageOp, StorageState};
 use backspin_contract::view::Icon;
 use backspin_contract::{Blob, decode, encode};
+use bsp_cloud::KeyStore;
+use bsp_cloud::secret::Secret;
 use bsp_host::testing::{Clips, Kept};
 use bsp_store::AppPaths;
 use ui_view::{Link, Places};
@@ -43,6 +49,8 @@ pub struct Stage(Rc<Inner>);
 struct Inner {
     paths: AppPaths,
     clips: RefCell<Clips>,
+    /// The secrets of the user.
+    keys: KeyStore,
     now: Cell<Time>,
     /// `en` until the app says another one.
     language: RefCell<String>,
@@ -51,8 +59,28 @@ struct Inner {
     /// The questions the app has, and who waits for the answer.
     asked: RefCell<BTreeMap<u64, Waits>>,
     asks: Cell<u64>,
+    /// How the storages go, by the add-on, and what each says of itself.
+    storages: RefCell<BTreeMap<String, StorageState>>,
+    declared: RefCell<BTreeMap<String, Storage>>,
+    /// What storages were asked to do, for the test, and who waits for the end of it.
+    asked_storages: RefCell<Vec<StorageOp>>,
+    at_storages: RefCell<Vec<(String, Ticket)>>,
+    /// The world outside: what it answers, and what it was asked for since the test looked.
+    outside: RefCell<Rc<Outside>>,
+    /// What a public link to a clip plays.
+    plays: RefCell<Option<Plays>>,
+    went_out: RefCell<Vec<Op>>,
+    /// What add-ons answered a call of the host.
+    returned: RefCell<Vec<Result<Blob, Fault>>>,
     to_app: RefCell<VecDeque<FromHost>>,
 }
+
+/// How a test answers what goes to the internet, to the user's browser and to the clock; what it
+/// has no answer for waits.
+pub type Outside = dyn Fn(&Op) -> Option<Result<Blob, Fault>>;
+
+/// The view a storage says with where its clips go; those of the app count from one.
+const STORAGE: ViewId = ViewId(0);
 
 struct Own {
     state: RefCell<AddonState>,
@@ -93,12 +121,21 @@ impl Stage {
         Self(Rc::new(Inner {
             clips: RefCell::new(Clips::read(paths.clone())),
             paths,
+            keys: KeyStore::in_memory(),
             now: Cell::new(now),
             language: RefCell::new("en".to_owned()),
             addons: RefCell::default(),
             views: RefCell::default(),
             asked: RefCell::default(),
             asks: Cell::new(0),
+            storages: RefCell::default(),
+            declared: RefCell::default(),
+            asked_storages: RefCell::default(),
+            at_storages: RefCell::default(),
+            outside: RefCell::new(Rc::new(|_| None)),
+            plays: RefCell::default(),
+            went_out: RefCell::default(),
+            returned: RefCell::default(),
             to_app: RefCell::default(),
         }))
     }
@@ -106,31 +143,16 @@ impl Stage {
     /// With the add-on `T`, switched on, as its package names it.
     #[must_use]
     pub fn with<T: Addon>(self, id: &str, name: &str, icon: &str) -> Self {
-        let said_in = |language: &str| {
-            let words = Words { language: language.to_owned(), ..Words::default() };
-            let words = (language != "en").then(|| Box::new(words));
-            Package {
-                id: id.to_owned(),
-                name: name.to_owned(),
-                contract: backspin_contract::CONTRACT,
-                icon: Some(Icon(icon.to_owned().into())),
-                has_code: true,
-                setup: Bare::setup::<T>(move |question| match question {
-                    Question::Words => Answer::Words(words.clone()),
-                    question => question.unanswered(),
-                }),
-                ..Package::default()
-            }
-        };
-        let mut package = said_in("en");
-        for language in ["de", "es"] {
-            package.learns(language, said_in(language)).expect("one `setup` in every language");
-        }
-        let kept = Rc::new(Kept::open(&self.0.paths, &package));
-        let (inner, own) = (Rc::downgrade(&self.0), Rc::clone(&kept));
+        let package = package_of::<T>(id, name, icon);
+        let kept = Rc::new(
+            Kept::open(&self.0.paths, &package, self.keys()).expect("a folder of the test"),
+        );
+        let (inner, name, own) = (Rc::downgrade(&self.0), id.to_owned(), Rc::clone(&kept));
+        let mut added = package.setup.contributions.iter();
+        let storage = added.find(|own| own.place == Place::Storage).map(|own| own.id.clone());
         let bare = Bare::start::<T>(id, move |question| {
             let stage = inner.upgrade().map(Stage);
-            let answer = stage.as_ref().and_then(|stage| stage.answer(&question, &own));
+            let answer = stage.as_ref().and_then(|stage| stage.answer(&question, (&name, &own)));
             answer.unwrap_or_else(|| question.unanswered())
         });
         let condition = Condition::Working;
@@ -139,6 +161,10 @@ impl Stage {
         let own = Own { state: RefCell::new(state), bare, kept };
         self.0.addons.borrow_mut().push(Rc::new(own));
         self.list();
+        if let Some(contribution) = storage {
+            let subject = Subject::None;
+            self.tell(id, ToAddon::Show { view: STORAGE, contribution, subject });
+        }
         self
     }
 
@@ -165,8 +191,115 @@ impl Stage {
         }
     }
 
-    fn answer(&self, question: &Question, kept: &Kept) -> Option<Answer> {
+    /// The user's secrets: a test puts those of a program before the add-on there
+    /// ([`KeyStore::before`]) before it adds that one.
+    pub fn keys(&self) -> KeyStore {
+        self.0.keys.clone()
+    }
+
+    /// The user gave the add-on `id` this secret.
+    pub fn set_secret(&self, id: &str, name: &str, value: &str) {
+        self.set_secrets(id, vec![(name.to_owned(), value.to_owned())]);
+    }
+
+    fn set_secrets(&self, id: &str, values: Vec<(String, String)>) {
+        let Some(own) = self.addon(id) else { return };
+        for (name, value) in values {
+            own.kept.set_secret(&name, value).expect("the memory of the test");
+        }
+        self.tell(id, ToAddon::Changed(Changed::Settings));
+    }
+
+    pub fn has_secret(&self, id: &str, name: &str) -> bool {
+        self.addon(id).is_some_and(|own| own.kept.has_secret(name))
+    }
+
+    /// The storage `id` goes like this from now on, and the add-on hears it.
+    pub fn set_storage(&self, id: &str, state: StorageState) {
+        self.0.storages.borrow_mut().insert(id.to_owned(), state);
+        self.tell(id, ToAddon::Changed(Changed::Storage));
+    }
+
+    /// How the storage `id` goes.
+    pub fn state_of(&self, id: &str) -> StorageState {
+        self.0.storages.borrow().get(id).cloned().unwrap_or_default()
+    }
+
+    /// Where the clips of the storage `id` go and by which rules, once it says so.
+    pub fn storage(&self, id: &str) -> Option<Storage> {
+        self.0.declared.borrow().get(id).cloned()
+    }
+
+    /// What storages were asked to do since the last call.
+    pub fn asked_storages(&self) -> Vec<StorageOp> {
+        self.0.asked_storages.take()
+    }
+
+    /// Everything a storage was asked to do has ended like this.
+    pub fn end_storage(&self, result: &Result<Blob, Fault>) {
+        for (id, ticket) in self.0.at_storages.take() {
+            self.tell(&id, ToAddon::Done { ticket, result: result.clone() });
+        }
+    }
+
+    /// What storages were asked to do is this far.
+    pub fn storage_goes(&self, data: &Blob) {
+        let waits = self.0.at_storages.borrow().clone();
+        for (id, ticket) in waits {
+            self.tell(&id, ToAddon::Progress { ticket, data: data.clone() });
+        }
+    }
+
+    /// Whether the add-on `id` waits for the end of what it asked of its storage.
+    pub fn is_at_storage(&self, id: &str) -> bool {
+        self.0.at_storages.borrow().iter().any(|(own, _)| own == id)
+    }
+
+    /// A public link to any clip plays this.
+    pub fn set_plays(&self, plays: Plays) {
+        self.0.plays.replace(Some(plays));
+    }
+
+    /// The user was signed in in the program before the add-on, which kept its token as `name`.
+    pub fn sign_in_before(&self, name: &str) {
+        let token = Secret::new("a token".to_owned());
+        self.keys().before().store_secret(name, &token).expect("the memory of the test");
+    }
+
+    /// From now on the world outside answers like this. A sign-in it lets through leaves its secret,
+    /// one that ends takes it away.
+    pub fn outside(&self, answers: impl Fn(&Op) -> Option<Result<Blob, Fault>> + 'static) {
+        self.0.outside.replace(Rc::new(answers));
+    }
+
+    /// What add-ons asked of the world outside since the last call.
+    pub fn went_out(&self) -> Vec<Op> {
+        self.0.went_out.take()
+    }
+
+    /// Calls `method` of an interface the add-on `id` provides, as the host does; what it returned
+    /// at once.
+    pub fn call(
+        &self,
+        id: &str,
+        (interface, method): (&str, &str),
+        args: Blob,
+    ) -> Option<Result<Blob, Fault>> {
+        let (interface, method) = (interface.to_owned(), method.to_owned());
+        let call = self.0.asks.get() + 1;
+        self.0.asks.set(call);
+        self.tell(id, ToAddon::Call { call, interface, method, args, shape: 0 });
+        self.0.returned.borrow_mut().pop()
+    }
+
+    fn answer(&self, question: &Question, (id, kept): (&str, &Kept)) -> Option<Answer> {
         match question {
+            Question::Storage => {
+                Some(Answer::Storage(self.0.storages.borrow().get(id).cloned().map(Box::new)))
+            }
+            Question::Plays { .. } => {
+                self.0.plays.borrow().clone().map(|own| Answer::Plays(Some(Box::new(own))))
+            }
             Question::Now => Some(Answer::Now(self.0.now.get())),
             // The messages themselves are read from the add-on's folder.
             Question::Words => {
@@ -209,6 +342,15 @@ impl Stage {
             .partition(|said| matches!(said, FromAddon::Do { .. }));
         for said in said.into_iter().chain(asked) {
             match said {
+                // Without a content it is as it was.
+                FromAddon::Shown { view: STORAGE, content, .. } if content.0.is_empty() => {}
+                FromAddon::Shown { view: STORAGE, content, .. } => {
+                    let mut declared = self.0.declared.borrow_mut();
+                    match decode::<Content>(&content.0) {
+                        Ok(Content::Storage(own)) => _ = declared.insert(id.to_owned(), *own),
+                        _ => _ = declared.remove(id),
+                    }
+                }
                 FromAddon::Shown { view, revision, content } => {
                     self.say(FromHost::Shown { view, revision, content });
                 }
@@ -218,10 +360,10 @@ impl Stage {
                 }
                 FromAddon::Log { level: Level::Error, text } => panic!("{id} says: {text}"),
                 FromAddon::Cancel(ticket) => self.cancel(id, ticket),
-                FromAddon::Setup(_)
-                | FromAddon::Log { .. }
-                | FromAddon::Publish { .. }
-                | FromAddon::Returned { .. } => {}
+                FromAddon::Returned { result, .. } => {
+                    self.0.returned.borrow_mut().push(result);
+                }
+                FromAddon::Setup(_) | FromAddon::Log { .. } | FromAddon::Publish { .. } => {}
             }
         }
     }
@@ -244,6 +386,11 @@ impl Stage {
                 }
                 result.map(|()| Blob::default())
             }
+            Op::Storage(op) => {
+                self.0.asked_storages.borrow_mut().push(op);
+                self.0.at_storages.borrow_mut().push((id.to_owned(), ticket));
+                return;
+            }
             Op::Tell { .. }
             | Op::Confirm { .. }
             | Op::Open(_)
@@ -251,6 +398,25 @@ impl Stage {
             | Op::Sheet { .. }
             | Op::CloseSheet { .. }
             | Op::Clips(ClipOp::Delete(_)) => return self.ask(id, ticket, op),
+            Op::Http(_)
+            | Op::SignIn(_)
+            | Op::SignOut { .. }
+            | Op::LeadOn { .. }
+            | Op::OpenAgain { .. }
+            | Op::Sleep(_) => {
+                let outside = Rc::clone(&self.0.outside.borrow());
+                let answer = outside(&op);
+                self.0.went_out.borrow_mut().push(op.clone());
+                let Some(answer) = answer else { return };
+                match op {
+                    Op::SignIn(own) if answer.is_ok() => {
+                        self.set_secret(id, &own.secret, "signed in");
+                    }
+                    Op::SignOut { secret } => self.set_secret(id, &secret, ""),
+                    _ => {}
+                }
+                answer
+            }
             op => Err(refused(FaultKind::Failed, format!("The stage has nobody for {op:?}"))),
         };
         self.tell(id, ToAddon::Done { ticket, result });
@@ -271,6 +437,7 @@ impl Stage {
     }
 
     fn cancel(&self, id: &str, ticket: Ticket) {
+        self.0.at_storages.borrow_mut().retain(|own| (own.0.as_str(), own.1) != (id, ticket));
         let mut asked = self.0.asked.borrow_mut();
         let gone = asked.extract_if(.., |_, own| own.addon == id && own.ticket == ticket);
         for (ask, _) in gone {
@@ -293,16 +460,10 @@ impl Stage {
 
     fn show(&self, view: ViewId, addon: String, contribution: String, about: About) {
         let subject = self.0.clips.borrow().subject(about.clone());
-        let mut views = self.0.views.borrow_mut();
-        let was = views.get(&view).and_then(|open| open.subject.as_ref());
-        if was.is_some() && was == subject.as_ref() {
-            return;
-        }
         let id = addon.clone();
         let own =
             Open { addon, contribution: contribution.clone(), about, subject: subject.clone() };
-        views.insert(view, own);
-        drop(views);
+        self.0.views.borrow_mut().insert(view, own);
         if let Some(subject) = subject {
             self.tell(&id, ToAddon::Show { view, contribution, subject });
             return;
@@ -312,7 +473,7 @@ impl Stage {
         self.say(FromHost::Shown { view, revision: 0, content });
     }
 
-    /// Every view about clips is shown again with the clips as they are now, and everybody hears
+    /// Every view about clips that are another now is shown again with the clips as they are now, and everybody hears
     /// of it.
     fn clips_changed(&self, clips: &[ClipId]) {
         let views: Vec<_> = {
@@ -330,7 +491,16 @@ impl Stage {
             {
                 open.subject = None;
             }
-            self.show(view, addon, contribution, about);
+            let subject = self.0.clips.borrow().subject(about.clone());
+            let is_as_before = self
+                .0
+                .views
+                .borrow()
+                .get(&view)
+                .is_some_and(|open| open.subject.is_some() && open.subject == subject);
+            if !is_as_before {
+                self.show(view, addon, contribution, about);
+            }
         }
     }
 
@@ -379,6 +549,7 @@ impl Link for Stage {
                 }
                 self.list();
             }
+            ToHost::SetSecrets { addon, values } => self.set_secrets(&addon, values),
             ToHost::Language(language) => {
                 self.0.language.replace(language);
                 // Its titles are in it too.
@@ -393,6 +564,31 @@ impl Link for Stage {
     fn receive(&self) -> Option<FromHost> {
         self.0.to_app.borrow_mut().pop_front()
     }
+}
+
+/// The package of the add-on `T` as `backspin pack` writes it, without its files.
+pub fn package_of<T: Addon>(id: &str, name: &str, icon: &str) -> Package {
+    let said_in = |language: &str| {
+        let words = Words { language: language.to_owned(), ..Words::default() };
+        let words = (language != "en").then(|| Box::new(words));
+        Package {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            contract: backspin_contract::CONTRACT,
+            icon: Some(Icon(icon.to_owned().into())),
+            has_code: true,
+            setup: Bare::setup::<T>(move |question| match question {
+                Question::Words => Answer::Words(words.clone()),
+                question => question.unanswered(),
+            }),
+            ..Package::default()
+        }
+    };
+    let mut package = said_in("en");
+    for language in ["de", "es"] {
+        package.learns(language, said_in(language)).expect("one `setup` in every language");
+    }
+    package
 }
 
 fn refused(kind: FaultKind, text: impl Into<String>) -> Fault {

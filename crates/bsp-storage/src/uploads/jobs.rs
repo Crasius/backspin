@@ -42,6 +42,7 @@
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+use bsp_cloud::measure::Steps;
 use bsp_cloud::pace::{Budget, Pace, Progress};
 use bsp_cloud::target::Target;
 use bsp_cloud::transfer::{Lanes, Transfer};
@@ -91,6 +92,8 @@ pub struct Seat {
     pub budget: Budget,
     pub stop: Arc<StopSignal>,
     pub progress: Arc<Progress>,
+    /// Where a measuring job stands (`super::measure`, The page).
+    pub steps: Arc<Steps>,
 }
 
 impl Seat {
@@ -155,6 +158,10 @@ impl Running {
 
     pub fn progress(&self) -> &Progress {
         &self.seat.progress
+    }
+
+    pub fn steps(&self) -> &Steps {
+        &self.seat.steps
     }
 }
 
@@ -292,6 +299,7 @@ impl Row {
             budget: self.budget.clone(),
             stop: Arc::new(StopSignal::on(timing)),
             progress: Arc::new(Progress::new()),
+            steps: Arc::new(Steps::new()),
         }
     }
 

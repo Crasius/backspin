@@ -63,8 +63,11 @@ use crate::permission::Hosts;
 use crate::runner::code::hex;
 use crate::seams::MediaWork;
 use crate::work::Work;
+use crate::world::World;
 
 const MOST_REDIRECTS: usize = 5;
+/// Who asks, unless the add-on names itself.
+const USER_AGENT: &str = concat!("Backspin/", env!("CARGO_PKG_VERSION"));
 /// The largest answer: it goes into the add-on's memory as a whole.
 const MOST_BYTES: u64 = 32 << 20;
 /// Our own: pictures of a page come from one server, a few at a time.
@@ -126,18 +129,26 @@ impl Own {
 
 /// The lines nobody uses at the moment (module doc).
 #[derive(Default)]
-pub(crate) struct Lines(Mutex<Vec<Arc<Line>>>);
+pub(crate) struct Lines {
+    unused: Mutex<Vec<Arc<Line>>>,
+    world: World,
+}
 
 impl Lines {
+    pub(crate) fn new(world: World) -> Self {
+        Self { unused: Mutex::default(), world }
+    }
+
     /// A kept connection may have been closed by the other side. A question can be asked
     /// again; what changes something goes out on a new one.
     fn take(&self, may_be_used: bool) -> Arc<Line> {
-        let kept = may_be_used.then(|| self.0.lock().unwrap_or_else(PoisonError::into_inner).pop());
+        let kept =
+            may_be_used.then(|| self.unused.lock().unwrap_or_else(PoisonError::into_inner).pop());
         kept.flatten().unwrap_or_else(|| Arc::new(Line::new(false, Timeouts::PRODUCT)))
     }
 
     fn give_back(&self, line: Arc<Line>) {
-        let mut lines = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut lines = self.unused.lock().unwrap_or_else(PoisonError::into_inner);
         if lines.len() < KEPT_LINES {
             lines.push(line);
         }
@@ -516,7 +527,11 @@ fn once(
     let hung = Arc::clone(&line);
     work.on_cancel(move || hung.hang_up());
     let mut head = Request::builder().method(filled.method.as_str());
-    head = head.uri(address.uri.clone());
+    head = head.uri(lines.world.dialled(&address.uri));
+    let names_itself = filled.headers.iter().any(|own| own.0.eq_ignore_ascii_case("user-agent"));
+    if !names_itself {
+        head = head.header("user-agent", USER_AGENT);
+    }
     for (name, value, _) in &filled.headers {
         head = head.header(name.as_str(), value.as_str());
     }

@@ -13,6 +13,7 @@
     reason = "a test fails by panicking"
 )]
 
+mod folder;
 mod rules;
 mod support;
 
@@ -22,8 +23,8 @@ use std::sync::Arc;
 
 use backspin_contract::decode;
 use backspin_contract::storage::{
-    Check, Doing, Folder, Line, Published, Quality, Rules, Signed, Storage as Said, StorageOp,
-    StorageState,
+    Age, AgeUnit, Check, Doing, Folder, Line, Published, Quality, Rules, Signed, Storage as Said,
+    StorageOp, StorageState,
 };
 use bsp_cloud::wait::StopSignal;
 use bsp_ipc::storage::message::Outcome;
@@ -37,8 +38,7 @@ use bsp_model::stats::RecorderState;
 use bsp_store::{AppPaths, settings_file};
 
 use self::support::service::Cloud;
-use self::support::worker::{STRIP, Work};
-use self::support::{NoSigns, Rig, in_game, videos_in};
+use self::support::{NoSigns, Rig, STRIP, Work, in_game, videos_in};
 
 /// The whole way of a folder: it is tested by itself, a clip that is due waits for the game, and
 /// what the add-on says next (a pause, another folder, no folder) holds at once.
@@ -48,14 +48,18 @@ fn net_a_folder_gets_the_clips_that_are_due_once_no_game_runs() {
     let nas = rig.dir.join("nas");
     let place = |path: &Path| {
         let folder = Folder { path: path.display().to_string(), ..Folder::default() };
-        let rules = Rules { after_days: 1, auto_clips: true, ..Rules::default() };
+        let rules = Rules {
+            after: Age { count: 1, unit: AgeUnit::Days },
+            auto_clips: true,
+            ..Rules::default()
+        };
         Some(Said { rules, ..Said::new("NAS", folder) })
     };
     assert!(rig.ask(StorageOp::Check).is_err(), "no place yet");
     rig.storage().declare(place(&nas));
     rig.recorder.heard(&rig.clock);
     let passed = rig.until(|state| matches!(state.check, Check::Passed { .. }));
-    assert!(matches!(passed.check, Check::Passed { can_delete: true, .. }));
+    assert!(matches!(passed.check, Check::Passed { can_delete: true, .. }) && passed.has_passed);
 
     rig.recorder.walk(&rig.clock, &in_game(), 120);
     assert_eq!(videos_in(&nas), Vec::<PathBuf>::new(), "nothing moves while a game runs");
@@ -65,6 +69,7 @@ fn net_a_folder_gets_the_clips_that_are_due_once_no_game_runs() {
     rig.recorder.walk(&rig.clock, &RecorderState::WaitingForGame, 61);
     assert_eq!(videos_in(&nas), Vec::<PathBuf>::new(), "the user paused it");
     rig.ask(StorageOp::Pause(false)).unwrap();
+    rig.ask(StorageOp::Show).unwrap();
     rig.until(|state| state.doing == Doing::UpToDate && state.stored == Some(1));
     let there = videos_in(&nas);
     assert_eq!(fs::read(&there[0]).unwrap(), rig.bytes);
@@ -75,6 +80,7 @@ fn net_a_folder_gets_the_clips_that_are_due_once_no_game_runs() {
 
     rig.storage().declare(place(&rig.dir.join("gone")));
     let failed = rig.until(|state| matches!(state.check, Check::Failed(_)));
+    assert!(!failed.has_passed, "it is another place");
     assert_eq!(failed.doing, Doing::NotReady);
     rig.storage().declare(None);
     rig.until(|state| *state == StorageState::default());
@@ -93,7 +99,7 @@ fn net_a_clip_goes_to_the_address_the_add_on_signs_and_comes_back() {
     };
     rig.storage().declare(place("ada"));
     rig.recorder.heard(&rig.clock);
-    rig.until(|state| matches!(state.check, Check::Passed { .. }));
+    rig.until(is_open);
 
     service.is_full(true);
     rig.ask(StorageOp::Send(vec![rig.clip()])).unwrap();
@@ -103,6 +109,7 @@ fn net_a_clip_goes_to_the_address_the_add_on_signs_and_comes_back() {
     service.is_full(false);
     rig.ask(StorageOp::TryAgain).unwrap();
     rig.ask(StorageOp::Send(vec![rig.clip()])).unwrap();
+    rig.ask(StorageOp::Show).unwrap();
     rig.until(|state| state.stored == Some(1) && state.going.is_empty());
     let copy = rig.copy().expect("the sidecar says where the copy is");
     assert_eq!((copy.addon.as_str(), copy.target.as_str()), ("backspin-cloud", "ada"));
@@ -120,7 +127,13 @@ fn net_a_clip_goes_to_the_address_the_add_on_signs_and_comes_back() {
 
     // Another account has nothing of it.
     rig.storage().declare(place("bob"));
+    rig.ask(StorageOp::Show).unwrap();
     rig.until(|state| state.stored == Some(0));
+}
+
+/// The place is open: a folder once its test passed, one that signs its addresses at once.
+fn is_open(state: &StorageState) -> bool {
+    state.doing != Doing::NotReady && !matches!(state.check, Check::Due | Check::Running)
 }
 
 /// A PC whose clip plays, made by `write`, with a place that signs addresses and is open.
@@ -132,7 +145,7 @@ fn sharing(write: impl FnOnce(&Path)) -> (Rig, Arc<Cloud>) {
     });
     rig.storage().declare(Some(playing(&[])));
     rig.recorder.heard(&rig.clock);
-    rig.until(|state| matches!(state.check, Check::Passed { .. }));
+    rig.until(is_open);
     (rig, service)
 }
 
@@ -148,8 +161,8 @@ fn publish(rig: &Rig, quality: Quality) -> Result<Published, String> {
     made.map(|made| decode(&made.0).unwrap()).map_err(|fault| fault.text)
 }
 
-/// A clip every browser plays is played as it lies there, with a picture and a strip of the link's
-/// own. As long as the link names the clip's file it stays, also when the video comes back; then
+/// A clip every browser plays is played as it lies there, with its picture and a strip of the
+/// link's own. As long as the link names the clip's file it stays, also when the video comes back; then
 /// what was made for the link goes, and nothing else.
 #[test]
 fn net_a_link_plays_the_clip_that_lies_there_and_holds_it() {
@@ -176,8 +189,9 @@ fn net_a_link_plays_the_clip_that_lies_there_and_holds_it() {
     assert_eq!(service.files(), files);
 
     rig.storage().declare(Some(playing(&[])));
-    service.until_files(files - 2);
+    service.until_files(files - 1);
     assert!(service.held(&link.video).is_some(), "the clip's own file is no link's");
+    assert!(service.held(link.picture.as_ref().unwrap()).is_some(), "nor is its picture");
 }
 
 /// A browser plays the first sound track alone, so a clip with two gets a file of its own with the

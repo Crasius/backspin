@@ -74,9 +74,14 @@ pub fn host(paths: AppPaths, now: WallTime, beside: Beside) -> HostParts {
         let stage = filed(paths, now)
             .with::<mouse_overlay::MouseOverlay>("mouse-overlay", "Mouse", "mouse")
             .with::<keyboard_overlay::KeyboardOverlay>("keyboard-overlay", "Keys", "keyboard");
-        Box::new(Staged { stage, beside, wake })
+        line_of(stage, beside, wake)
     };
     HostParts { line: Box::new(line), kept: Box::new(kept::Nothing), starts: true, programs: None }
+}
+
+/// The app's line to the add-ons on `stage`, which lists those `beside` them too.
+pub fn line_of(stage: Stage, beside: Beside, wake: Wake) -> Box<dyn Line> {
+    Box::new(Staged { stage, beside, wake })
 }
 
 /// The add-on for collections and tags alone.

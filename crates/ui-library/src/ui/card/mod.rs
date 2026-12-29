@@ -127,6 +127,13 @@ pub(super) struct Mark {
 }
 
 impl Mark {
+    /// The same while the card shows a job of an add-on's (`super::added::cards::Face::has_job`):
+    /// what can be done with the clip stays, and nothing of it is drawn or said.
+    pub fn aside(self) -> Self {
+        let Self { blocked, is_here, .. } = self;
+        Self { blocked, is_here, ..Self::default() }
+    }
+
     /// Whether its video plays now: from this PC, or from a copy that can be reached.
     pub fn plays(&self) -> bool {
         self.is_here || self.blocked.is_none()

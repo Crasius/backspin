@@ -107,7 +107,7 @@ impl Core {
         shared.running.write().unwrap_or_else(PoisonError::into_inner).clone_from(&self.games);
         for mut run in before.iter().filter(|run| !is_in(&self.games, run)).cloned() {
             if run.ended == Time::default() {
-                run.ended = crate::runner::now();
+                run.ended = self.parts.shared.world.wall();
             }
             self.ending.push(run.clone());
             let events = self.parts.events.clone();

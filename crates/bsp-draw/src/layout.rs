@@ -92,6 +92,7 @@ fn set(style: TextStyle, look: &Look) -> Set {
         TextStyle::Small => (12.0, 16.0, 400),
         TextStyle::Label => (14.0, 20.0, 500),
         TextStyle::Heading => (15.0, 20.0, 600),
+        TextStyle::Lead => (16.0, 22.0, 600),
         TextStyle::Title => (22.0, 30.0, 700),
         TextStyle::Display => (24.0, 30.0, 700),
     };

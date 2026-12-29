@@ -1,45 +1,65 @@
 {
   "addon": {
-    "name": "Netzwerkfreigabe",
-    "description": "Verschiebt deine Clips auf dein NAS oder einen anderen PC."
-  },
-  "groups": {
-    "place": "Wohin Clips kommen",
-    "clips": "Welche Clips"
-  },
-  "settings": {
-    "folder": {
-      "name": "Ordner",
-      "hint": "Auf deinem NAS oder einem anderen PC, so wie Windows ihn in der Adresszeile zeigt."
-    },
-    "signs_in": {
-      "name": "Er fragt nach Name und Passwort",
-      "hint": "Aus: Windows meldet dich an."
-    },
-    "user": "Benutzername",
-    "password": "Passwort",
-    "frees_space": {
-      "hint": "Das Video eines Clips verlässt diesen PC, sobald seine Kopie zurückgelesen und gleich ist. Es spielt aus dem Ordner, und du kannst es zurückholen.",
-      "name": "Platz auf diesem PC frei machen"
-    },
-    "after_days": {
-      "name": "Clips gehen nach",
-      "unit": "Tagen"
-    },
-    "auto_clips": "Clips, die Backspin gemacht hat",
-    "own_clips": "Deine eigenen Clips",
-    "recordings": "Lange Aufnahmen"
+    "name": "Netzwerkfreigabe (NAS)",
+    "description": "Bewahrt Kopien deiner Clips auf einer Netzwerkfreigabe oder einem NAS auf."
   },
   "page": {
-    "title": "Kopien",
-    "way": "Der Weg zum Ordner"
-  },
-  "empty": {
-    "title": "Noch kein Ordner",
-    "how": "Wähle einen auf der Seite des Add-ons."
+    "title": "Netzwerk (NAS)"
   },
   "may": {
-    "storage": "Kopiert deine Clips in den Ordner, den du wählst",
-    "send_clips": "um sie zu kopieren"
+    "network": "Verbindet sich nur mit dem Ordner, den du einträgst.",
+    "clips": "Kopiert die Clips, die deine Regeln auswählen, und die, die du selbst auswählst.",
+    "remove_videos": "Erst nach einer geprüften Kopie, und nur wenn du es einstellst oder selbst auslöst.",
+    "credentials": "Bewahrt das Passwort des Ordners in der Windows-Anmeldeinformationsverwaltung auf.",
+    "background": "Kopiert auch bei geschlossenem Backspin-Fenster. Automatische Kopien warten, solange ein Spiel läuft."
+  },
+  "uploads": {
+    "title": "Status",
+    "switch": "Clips verschieben",
+    "no_place": "Richte zuerst ein, wohin Clips sollen.",
+    "stored": "Auf der Freigabe"
+  },
+  "test": {
+    "saved": "Gespeichert. Der Test startet jetzt.",
+    "testing": "Ordner wird getestet…",
+    "failed": "Der Test ist fehlgeschlagen: {why}",
+    "again": "Erneut testen",
+    "save": "Speichern und testen",
+    "first": "Vor bestandenem Test wird nichts verschoben.",
+    "passed": "Erreichbar und beschreibbar.",
+    "passed_free": "Erreichbar und beschreibbar. {free} frei.",
+    "passed_no_delete": "Erreichbar und beschreibbar. Dateien lassen sich dort nicht löschen, Clips werden also nur auf diesem PC gelöscht.",
+    "passed_free_no_delete": "Erreichbar und beschreibbar. {free} frei. Dateien lassen sich dort nicht löschen, Clips werden also nur auf diesem PC gelöscht."
+  },
+  "place": {
+    "title": "Wohin Clips kommen",
+    "folder": "Ordner",
+    "folder_note": "Auf einem NAS oder einem anderen PC.",
+    "sign_in": "Anmelden mit",
+    "windows": "Windows-Anmeldung",
+    "login": "Benutzername und Passwort",
+    "user": "Benutzername",
+    "password": "Passwort",
+    "password_kept": "In den Windows-Anmeldeinformationen.",
+    "password_stored": "Gespeichert. Zum Ersetzen neu eingeben.",
+    "connection": "Verbindung"
+  },
+  "missing": {
+    "folder": "Gib den Ordner ein.",
+    "no_path": "Gib den Ordner als \\\\server\\freigabe\\ordner oder D:\\ordner ein.",
+    "user": "Gib den Benutzernamen ein.",
+    "password": "Gib das Passwort ein."
+  },
+  "rules": {
+    "what": "Was verschoben wird",
+    "age": "Clips verschieben, älter als",
+    "after": "Nach der Kopie",
+    "kept": "Das Video bleibt auf diesem PC; auf der Freigabe liegt eine Kopie.",
+    "remove_explained": "Nach einer geprüften Kopie wird das Video von diesem PC gelöscht, um Platz zu schaffen; die Kopie auf der Freigabe ist die Sicherung. Der Clip bleibt mit Bild, Titel und Tags in deiner Bibliothek und wird von der Freigabe abgespielt.",
+    "question": "Videos nach geprüfter Kopie entfernen?",
+    "confirm": "Nach der Kopie entfernen"
+  },
+  "size": {
+    "bytes": "{count} Bytes"
   }
 }

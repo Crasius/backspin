@@ -161,7 +161,7 @@ impl<T: Addon> TestApp<T> {
                 }))
             }
             Op::Storage(StorageOp::ClipsOf(_)) => Ok(answer::CLIPS_OF.write(&Vec::new())),
-            Op::Storage(StorageOp::BringBack) => Ok(answer::COUNT.write(&0)),
+            Op::Storage(StorageOp::BringBack | StorageOp::OnlyThere) => Ok(answer::COUNT.write(&0)),
             Op::ReadFile { root, path } => {
                 let files = self.library.files.borrow();
                 let file = files.get(&(root.clone(), path.clone()));

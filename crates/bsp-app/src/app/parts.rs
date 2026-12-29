@@ -10,6 +10,7 @@ use bsp_model::time::{Clock, QpcClock};
 use bsp_store::AppPaths;
 use bsp_store::json_file::{self, JsonLoad};
 use bsp_store::library::picture::Moment;
+use bsp_store::packages::{self, Missing};
 use bsp_store::settings_file::{self, SettingsLoad};
 use ui_base::platform::{PickExe, PickFolder, PickPicture};
 use ui_base::runtime::{COLD_BUDGET_BYTES, ColdTier};
@@ -35,6 +36,8 @@ const STRIP_FORMAT: u32 = 1;
 /// The storages the app starts with and how it reaches them (`super::addons`).
 pub struct AddonParts {
     pub storages: Vec<Storage>,
+    /// The add-ons that are on and are not installed any more (`addons::ui::places`).
+    pub missing: Vec<Missing>,
     pub dial: Arc<dyn Dial>,
 }
 
@@ -43,12 +46,13 @@ impl AddonParts {
     fn on_disk(paths: &AppPaths) -> Self {
         let exe = std::env::current_exe().unwrap_or_default();
         let programs = exe.parent().unwrap_or(Path::new(""));
-        Self { storages: addons::on_disk(paths, programs), ..Self::none() }
+        let missing = packages::missing(paths, programs);
+        Self { storages: addons::on_disk(paths, programs), missing, ..Self::none() }
     }
 
     /// No storage.
     pub fn none() -> Self {
-        Self { storages: Vec::new(), dial: Arc::new(PipeDial) }
+        Self { storages: Vec::new(), missing: Vec::new(), dial: Arc::new(PipeDial) }
     }
 }
 

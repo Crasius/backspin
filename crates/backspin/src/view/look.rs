@@ -2,7 +2,8 @@
 
 use backspin_contract::view::{Align, Icon, Kind, Space, Tone, Weight};
 
-use super::View;
+use super::{IntoView, View};
+use crate::settings::Secret;
 
 impl<V> View<V> {
     /// Between its children.
@@ -109,7 +110,38 @@ impl<V> View<V> {
         self
     }
 
-    /// Cannot be used, and says why.
+    /// The other words a button has at times, so that it is as wide as the longest from the start.
+    #[must_use]
+    pub fn room_for(mut self, others: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.look.room_for = others.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// The secrets a click on it keeps before its handler runs, as they stand in this view's
+    /// [`secret_field`](super::secret_field)s: all of them or, while one is empty, none.
+    #[must_use]
+    pub fn keeps<'s>(mut self, secrets: impl IntoIterator<Item = &'s Secret>) -> Self {
+        self.look.keeps = secrets.into_iter().map(Secret::name).collect();
+        self
+    }
+
+    /// The button at the end of a [`message`](super::message) that does something about it.
+    #[must_use]
+    pub fn fix(mut self, button: impl IntoView) -> Self {
+        self.children.push(button.into_view());
+        self
+    }
+
+    /// Quieter words at the end of a [`meter`](super::meter): `3 of 12`.
+    #[must_use]
+    pub fn detail(mut self, own: impl Into<String>) -> Self {
+        if let Kind::Meter { detail, .. } = &mut self.kind {
+            *detail = own.into();
+        }
+        self
+    }
+
+    /// Cannot be used, and says why. Empty where something beside it says so.
     #[must_use]
     pub fn disabled(mut self, because: impl Into<String>) -> Self {
         self.look.disabled_because = Some(because.into());

@@ -10,13 +10,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use backspin_contract::storage as said;
 use bsp_cloud::secret::S3Keys;
-use bsp_cloud::settings::{Addressing, S3Provider, S3Target as S3Settings};
+use bsp_cloud::settings::{Addressing, CloudPlayback, S3Provider, S3Target as S3Settings};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::s3::endpoint::{region_in_host, with_scheme};
 use bsp_cloud::target::share::{ShareLogin, ShareTarget};
 use bsp_cloud::target::{Problem, Target, TargetError};
 use bsp_cloud::{CloudCopy, TargetId};
-use bsp_i18n::{Kept, Text, kept, t, text};
+use bsp_i18n::{Kept, Text, text};
 use bsp_model::addon::AddonId;
 use bsp_model::units::ByteSize;
 use bsp_store::library::ClipEntry;
@@ -27,7 +27,7 @@ use super::memory::Standing;
 use super::missing::Known;
 use super::signed::{Shared, SignedTarget};
 use super::{Ground, Secrets};
-use crate::copies::{Files, Place, Words, run};
+use crate::copies::{Files, Kind, Place, Words, run};
 use crate::uploads::line::Address;
 
 /// The place by its kind, for one job or one stream.
@@ -73,10 +73,14 @@ impl Way {
         own: &run::Ground<Mail>,
         standing: Arc<Mutex<Standing>>,
     ) -> Self {
-        let journals = Files::new(&ground.paths, &ground.id).journals_dir();
+        let files = Files::new(&ground.paths, &ground.id);
+        let notes = (files.journals_dir(), files.speed_test());
         let signs = Arc::clone(&ground.signs);
         let known = Arc::new(Known::load(&ground.paths, &ground.id));
-        let signed = Shared::new(signs, Arc::clone(&own.clock), journals, Arc::clone(&known));
+        let post = own.post.clone();
+        let gone = Box::new(move || post.own(Mail::Gone));
+        let clock = Arc::clone(&own.clock);
+        let signed = Shared::new(signs, clock, notes, (Arc::clone(&known), gone));
         let (id, secret) = (ground.id.clone(), Arc::clone(&ground.secret));
         let way = Self { id, standing, secret, signed, known };
         way.look_for_secrets();
@@ -100,10 +104,16 @@ impl Way {
     }
 
     fn secret(&self, name: &str) -> Result<String, Kept> {
-        let read = (self.secret)(name)
-            .map_err(|error| kept!("storage.not_returned", error = error.to_string()))?;
-        read.map(|secret| secret.expose().trim().to_owned())
-            .ok_or_else(|| text!("storage.no_secret").into())
+        let read = (self.secret)(name).map_err(|error| {
+            let standing = self.standing();
+            words_of(&standing.said).not_returned(&standing.said.name, error.to_string())
+        })?;
+        read.map(|secret| secret.expose().trim().to_owned()).ok_or_else(|| self.no_secret())
+    }
+
+    fn no_secret(&self) -> Kept {
+        let standing = self.standing();
+        words_of(&standing.said).no_secret(&standing.said.name)
     }
 
     /// The place as a target (module doc); why there is none, in the user's words.
@@ -113,12 +123,12 @@ impl Way {
 
     /// The same by its kind.
     pub(super) fn reach(&self) -> Result<Reach, Kept> {
-        let (target, check) = {
+        let (target, check, name) = {
             let standing = self.standing();
             if let Some(why) = standing.why_not() {
                 return Err(why);
             }
-            (standing.said.target.clone(), standing.memory.check())
+            (standing.said.target.clone(), standing.memory.check(), standing.said.name.clone())
         };
         Ok(match &target {
             said::Target::S3(own) => {
@@ -127,14 +137,14 @@ impl Way {
             }
             said::Target::Folder(own) => Reach::Folder(Arc::new(self.folder(own)?)),
             said::Target::Signed(_) => {
-                Reach::Signed(Arc::new(SignedTarget::new(self.signed.clone())))
+                Reach::Signed(Arc::new(SignedTarget::new(self.signed.clone(), name)))
             }
         })
     }
 
     fn bucket(&self, own: &said::S3, stores: bool) -> Result<S3Target, Kept> {
         let keys = S3Keys::new(self.secret(&own.key_id)?, self.secret(&own.key)?)
-            .ok_or_else(|| text!("storage.no_secret"))?;
+            .ok_or_else(|| self.no_secret())?;
         S3Target::new(&bucket_of(own), &keys, stores).map_err(|error| error.what)
     }
 
@@ -143,7 +153,7 @@ impl Way {
             None
         } else {
             let login = ShareLogin::new(&own.user, self.secret(&own.password)?);
-            Some(login.ok_or_else(|| text!("storage.no_secret"))?)
+            Some(login.ok_or_else(|| self.no_secret())?)
         };
         ShareTarget::new(&own.path, login).map_err(|error| error.what)
     }
@@ -216,13 +226,19 @@ fn bucket_of(own: &said::S3) -> S3Settings {
 /// The place for the threads that serve the app (module doc).
 pub(super) struct Reached {
     way: Way,
-    words: &'static Words,
+    words: Words,
 }
 
 impl Reached {
     pub(super) fn new(way: Way) -> Self {
-        let words = words_of(&way.standing().said.target);
+        let words = words_of(&way.standing().said);
         Self { way, words }
+    }
+
+    /// The copy of `entry` where the next one would go.
+    fn own_copy(&self, entry: &ClipEntry) -> Option<CloudCopy> {
+        let target: TargetId = self.way.standing().target_id();
+        CloudCopy::on_addon(&entry.sidecar, self.way.id.as_str(), &target)
     }
 }
 
@@ -231,28 +247,44 @@ impl Place for Reached {
         self.way.id.clone()
     }
 
-    fn words(&self) -> &'static Words {
-        self.words
+    fn words(&self) -> &Words {
+        &self.words
     }
 
+    fn playback(&self) -> CloudPlayback {
+        let most = self.way.standing().said.cache.map(ByteSize::from_bytes);
+        most.map_or_else(CloudPlayback::default, |cache_budget| CloudPlayback { cache_budget })
+            .normalized()
+    }
+
+    /// A bucket is named with its place: "Backblaze B2 (backspin)".
     fn takes_clips(&self) -> Option<String> {
-        self.way.standing().open()
+        let standing = self.way.standing();
+        let name = standing.open()?;
+        Some(match &standing.said.target {
+            said::Target::S3(own) => format!("{name} ({})", own.bucket.trim()),
+            said::Target::Folder(_) | said::Target::Signed(_) => name,
+        })
     }
 
     fn may_delete(&self) -> bool {
-        self.way.standing().memory.check().is_some_and(|check| check.can_delete)
+        self.way.standing().can_delete() == Some(true)
     }
 
+    /// The copy of the account at hand, or else one of another, which [`Self::reach`] then names.
     fn copy_of(&self, entry: &ClipEntry) -> Option<CloudCopy> {
-        let target: TargetId = self.way.standing().target_id();
-        CloudCopy::on_addon(&entry.sidecar, self.way.id.as_str(), &target)
+        let own = self.own_copy(entry);
+        if self.words.kind() != Kind::Service {
+            return own;
+        }
+        own.or_else(|| CloudCopy::all_of(&entry.sidecar, self.way.id.as_str()).next())
     }
 
     fn current_copy(&self, entry: &ClipEntry) -> Result<Option<CloudCopy>, Kept> {
         if let Some(why) = self.way.standing().why_not() {
             return Err(why);
         }
-        Ok(self.copy_of(entry))
+        Ok(self.own_copy(entry))
     }
 
     fn keeps(&self, entry: &ClipEntry) -> Option<Text> {
@@ -263,52 +295,31 @@ impl Place for Reached {
         plays.then_some(text!("links.watched"))
     }
 
-    fn reach(&self, _copy: &CloudCopy) -> Result<Arc<dyn Target>, Kept> {
-        self.way.target()
+    fn reach(&self, copy: &CloudCopy) -> Result<Arc<dyn Target>, Kept> {
+        let label = {
+            let standing = self.way.standing();
+            if let Some(why) = standing.why_not() {
+                return Err(why);
+            }
+            if self.words.kind() == Kind::Service && copy.target != standing.target_id() {
+                return Err(self.words.other_account());
+            }
+            standing.said.name.clone()
+        };
+        let reached = self.way.reach().map_err(|error| self.words.unusable(&label, error))?;
+        Ok(reached.into_target())
     }
 }
 
-/// What a kind of place is called in the sentences of the loop.
-pub(super) fn words_of(target: &said::Target) -> &'static Words {
-    match target {
-        said::Target::S3(_) => &BUCKET,
-        said::Target::Folder(_) => &FOLDER,
-        said::Target::Signed(_) => &SERVICE,
-    }
+/// What the place of `said` is called in the sentences of the loop.
+pub(super) fn words_of(said: &said::Storage) -> Words {
+    let kind = match &said.target {
+        said::Target::S3(_) => Kind::Bucket,
+        said::Target::Folder(_) => Kind::Folder,
+        said::Target::Signed(_) => Kind::Service,
+    };
+    Words::new(kind, said.name.clone())
 }
-
-const FOLDER: Words = Words {
-    addon: text!("storage.folder.addon"),
-    place: text!("storage.folder.place"),
-    place_first: text!("storage.folder.place_first"),
-    at: text!("storage.folder.at"),
-    send: |name| t!("storage.move_to", name),
-    stop: text!("storage.stop_copy"),
-    going: |name| t!("storage.copying_to", name),
-    went: |name| t!("storage.moved_to", name),
-    no_delete: text!("storage.folder.no_delete"),
-};
-
-const BUCKET: Words = Words {
-    addon: text!("storage.bucket.addon"),
-    place: text!("storage.bucket.place"),
-    place_first: text!("storage.bucket.place_first"),
-    at: text!("storage.bucket.at"),
-    send: |name| t!("storage.upload_to", name),
-    stop: text!("storage.stop_upload"),
-    going: |name| t!("storage.uploading_to", name),
-    went: |name| t!("storage.moved_to", name),
-    no_delete: text!("storage.bucket.no_delete"),
-};
-
-const SERVICE: Words = Words {
-    addon: text!("storage.service.addon"),
-    place: text!("storage.service.place"),
-    place_first: text!("storage.service.place_first"),
-    at: text!("storage.service.at"),
-    no_delete: text!("storage.service.no_delete"),
-    ..BUCKET
-};
 
 #[cfg(test)]
 mod tests {

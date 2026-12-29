@@ -5,7 +5,8 @@
 //! - **The place is a view the host itself keeps open** ([`STORAGE`]): it is asked at every start
 //!   of the add-on, and again whenever it answers something else. The last answer stays when the
 //!   add-on ends by itself, so clips go on; it goes when the user switches the add-on off.
-//! - **Clips go only where the user said yes to**, once per add-on and place. A place is what the
+//! - **Clips go only where the user said yes to**, once per add-on and place; to a storage of ours
+//!   by setting it up, for it says nothing else than what stands on its page. A place is what the
 //!   add-on named and a fingerprint of the secrets it needs: another bucket or other keys are
 //!   another place. Until the yes the place is closed, and those clips that lie there still play.
 //!   A no holds until the user checks the place or tries again on the add-on's page.
@@ -29,9 +30,8 @@ use backspin_contract::message::{Changed, ToAddon, ViewId};
 use backspin_contract::op::{Fault, FaultKind, host_of};
 use backspin_contract::package::{Entered, Package, Permission};
 use backspin_contract::place::{Content, Place};
-use backspin_contract::storage::{SIGNS, Storage as Said, StorageOp, StorageState, Target};
+use backspin_contract::storage::{Making, SIGNS, Storage as Said, StorageOp, StorageState, Target};
 use backspin_contract::{Blob, answer, decode};
-use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
 use bsp_cloud::wait::StopSignal;
 use bsp_i18n::t;
@@ -41,7 +41,7 @@ use bsp_model::time::{Clock, QpcClock};
 use bsp_storage::copies::hands::{FilmStrip, film_strip};
 use bsp_storage::export::{Exporter, Program};
 use bsp_storage::pacing::Pacing;
-use bsp_storage::storage::{Asked, DrawsLayers, Ground, Signs, Storage};
+use bsp_storage::storage::{Asked, AsksConnection, DrawsLayers, Ground, Signs, Storage};
 use bsp_store::packages::name_in_sidecars;
 
 use super::asks::{Ask, Asker};
@@ -74,12 +74,10 @@ pub struct Storages {
     pub recorder_pipe: String,
     /// Stands behind an add-on's id in the names of its pipes; empty for the user's.
     pub named: String,
-    /// Where the storages kept their secrets before they were add-ons of the host
-    /// (`crate::takeover`).
-    pub before: KeyStore,
     /// Makes the files of public links (`bsp_storage::storage`), and their preview strips.
     pub exporter: Arc<dyn Exporter>,
     pub film_strip: FilmStrip,
+    pub connection: AsksConnection,
 }
 
 impl Storages {
@@ -90,9 +88,9 @@ impl Storages {
             pacing: Pacing::real(),
             recorder_pipe: default_pipe_name()?,
             named: String::new(),
-            before: KeyStore::owner(),
             exporter: Arc::new(Program(recorder)),
             film_strip,
+            connection: bsp_cloud::connection,
         })
     }
 }
@@ -254,47 +252,35 @@ fn nobody(answer: &SyncSender<Result<Blob, Fault>>) {
 
 #[expect(clippy::multiple_inherent_impl, reason = "the core's part for storages")]
 impl Core {
-    /// Gives the storages that are not `done` what the user had before them. The user said yes to
-    /// those places when they were set up. `new` are the add-ons nobody chose anything about yet.
+    /// Gives the storages that are not `done` what the user had before them. `new` are the add-ons
+    /// nobody chose anything about yet.
     pub(super) fn take_over(&mut self, new: &[String], done: &BTreeSet<String>) {
-        let Some(before) = self.parts.storages.as_ref().map(|own| own.before.clone()) else {
+        if self.parts.storages.is_none() {
             return;
-        };
+        }
         let mut is_saved = true;
         for id in takeover::STORAGES.map(str::to_owned) {
             let Some(own) = self.addons.get_mut(&id).filter(|_| !done.contains(&id)) else {
                 continue;
             };
             // The user set it up since the attempt that failed.
-            if !new.contains(&id) && own.keep.settings(None).is_some() {
-                self.taken.insert(id, None);
+            if !new.contains(&id) && takeover::is_set_up(&id, &own.keep) {
+                self.taken.insert(id);
                 continue;
             }
-            match takeover::take_over(&id, &self.parts.paths, &before, &own.keep) {
-                Ok(Some(known)) => {
-                    own.choice.is_on = own.choice.is_on.or(Some(known.is_on));
-                    let place =
-                        known.target.as_ref().and_then(|to| place_of(to, ("", None), &own.keep));
-                    own.choice.destinations.extend(place.map(|place| place.key));
+            match takeover::take_over(&id, &self.parts.paths, &own.keep) {
+                Ok(Some(is_on)) => {
+                    own.choice.is_on = own.choice.is_on.or(Some(is_on));
                     tracing::info!("{id} goes on where the program before it was");
-                    self.taken.insert(id, Some(known));
+                    self.taken.insert(id);
                     is_saved = false;
                 }
-                Ok(None) => _ = self.taken.insert(id, None),
+                Ok(None) => _ = self.taken.insert(id),
                 Err(error) => tracing::error!("What {id} knew before was not read: {error}"),
             }
         }
         if !is_saved {
             self.save_choices();
-        }
-    }
-
-    /// What was taken over is on the disk with the choices: the old secrets go.
-    pub(super) fn clear_taken(&mut self) {
-        let taken = std::mem::take(&mut self.taken);
-        let Some(storages) = &self.parts.storages else { return };
-        for known in taken.values().flatten() {
-            known.clear(&storages.before);
         }
     }
 
@@ -404,6 +390,7 @@ impl Core {
                 signs: Arc::new(signer),
                 exporter: storages.exporter,
                 film_strip: storages.film_strip,
+                connection: storages.connection,
                 layers: draws,
                 tell: Arc::new(move |state| {
                     let (addon, is_up) = (addon.clone(), state.is_some());
@@ -432,7 +419,10 @@ impl Core {
         let hosts = hosts_of(own);
         let place = place_of(&said.target, (&said.name, hosts.as_deref()), &own.keep);
         let place = place.filter(|_| is_allowed);
-        let unasked = place.filter(|place| !own.choice.destinations.contains(&place.key));
+        // Where a storage of ours goes the user said on its own page.
+        let is_answered =
+            |place: &Where| own.found.is_ours || own.choice.destinations.contains(&place.key);
+        let unasked = place.filter(|place| !is_answered(place));
         let is_refused = kept.refused.is_some()
             && kept.refused.as_ref() == unasked.as_ref().map(|place| &place.key);
         let closed = match &unasked {
@@ -561,7 +551,7 @@ impl Core {
         let work = Work::new(key.clone(), Arc::clone(&cancel), events.clone(), library);
         let stopped = Arc::clone(&stop);
         work.on_cancel(move || stopped.stop());
-        let told = Arc::new(move |part: f32| work.progress(answer::PART, &part));
+        let told = Arc::new(move |own: Making| work.progress(answer::MAKING, &own));
         let answer = Box::new(move |result| {
             let _ending = events.send(Event::Finished { key, result });
         });

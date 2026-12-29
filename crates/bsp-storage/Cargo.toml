@@ -10,6 +10,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# The recorder and its program that writes videos, played by a test (`testing`).
+test-support = ["bsp-media/test-support"]
+
 [dependencies]
 # What an add-on says about its storage (src/storage/).
 backspin-contract.workspace = true
@@ -46,12 +50,16 @@ windows = { workspace = true, features = [
 # The processor topology and the thread's CPU sets (src/platform/cpu.rs), as in ui-base; the
 # process of the window in front (src/platform/window.rs), as in the app's exports.
 windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]
+bsp-storage = { workspace = true, features = ["test-support"] }
 bsp-cloud = { workspace = true, features = ["test-support"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
@@ -60,10 +68,3 @@ bsp-media = { workspace = true, features = ["test-support"] }
 bsp-decode = { workspace = true, features = ["test-support"] }
 # What the engine writes into a log (tests/rules).
 tracing-subscriber.workspace = true
-# The change notification of the journals' folder (tests/support/platform.rs).
-windows-sys = { workspace = true, features = [
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Threading",
-] }

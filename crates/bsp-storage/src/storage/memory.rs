@@ -11,19 +11,22 @@ use std::io;
 use std::path::PathBuf;
 
 use backspin_contract::encode;
-use backspin_contract::storage::{Rules, Storage, Target};
+use backspin_contract::storage::{self as said, Hours, Line, Rules, Storage, Target};
+use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::{
     AfterUpload, AgeUnit, HandSet, LineMeasurement, NetworkLimits, TargetCheck, TimeWindow,
     UploadAge, UploadKinds, Weekdays,
 };
 use bsp_cloud::{CloudSettings, TargetId};
-use bsp_i18n::{Kept, text};
+use bsp_i18n::Kept;
 use bsp_model::addon::AddonId;
 use bsp_model::units::Bitrate;
 use bsp_store::AppPaths;
 use bsp_store::json_file::{load_json, save_json};
 use ring::digest;
 use serde::{Deserialize, Serialize};
+
+use super::place::words_of;
 
 /// What is kept (module doc).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,13 +188,35 @@ impl Standing {
         }
     }
 
+    /// The first thing that is missing before a clip can go there.
+    pub(super) fn missing(&self) -> Option<WaitReason> {
+        match () {
+            () if self.said.closed.is_some() => Some(WaitReason::ModuleOff),
+            () if !self.is_set_up() => Some(WaitReason::NoTarget),
+            () if !self.has_secrets => Some(WaitReason::KeysMissing),
+            () => self.is_untested().then_some(WaitReason::NotTested),
+        }
+    }
+
+    /// Its test did not pass yet. A place that signs its addresses needs none: whether the user is
+    /// signed in is all there is to find out, and the add-on says it.
+    pub(super) fn is_untested(&self) -> bool {
+        !self.is_signed() && self.memory.check().is_none()
+    }
+
+    /// Whether files can be deleted there; `None` before the test found out. A service that signs
+    /// addresses deletes too.
+    pub(super) fn can_delete(&self) -> Option<bool> {
+        self.is_signed().then_some(true).or_else(|| Some(self.memory.check()?.can_delete))
+    }
+
+    pub(super) fn is_signed(&self) -> bool {
+        matches!(self.said.target, Target::Signed(_))
+    }
+
     /// The place's name while a clip can go there.
     pub(super) fn open(&self) -> Option<String> {
-        let is_open = self.is_set_up()
-            && self.has_secrets
-            && self.said.closed.is_none()
-            && self.memory.check().is_some();
-        is_open.then(|| self.said.name.clone())
+        self.missing().is_none().then(|| self.said.name.clone())
     }
 
     pub(super) fn after_upload(&self) -> AfterUpload {
@@ -201,14 +226,14 @@ impl Standing {
     /// The user's limits on the line as the gates read them, with what the test found.
     pub(super) fn limits(&self) -> NetworkLimits {
         let line = self.said.line.clone().unwrap_or_default();
-        let mbit = |most: u32| Bitrate::from_mbps(most.clamp(1, 4000));
-        let hours =
-            line.hours.map(|own| TimeWindow { days: Weekdays::ALL, start: own.from, end: own.to });
+        let (low, high) = Line::SPEED;
+        let rate =
+            |bps: u64| Bitrate::from_bps(u32::try_from(bps.clamp(low, high)).unwrap_or(u32::MAX));
         let mut limits = NetworkLimits {
-            rate_limit: line.most.map(mbit),
-            line: line.speed.map(mbit),
+            rate_limit: line.most.map(rate),
+            line: line.speed.map(rate),
             metered: line.metered,
-            hours: hours.into_iter().collect(),
+            hours: line.hours.iter().copied().filter_map(window).take(Line::HOURS).collect(),
             measured: self.memory.own.measured,
             by_hand: HandSet { rate_limit: line.most.is_some() },
             ..NetworkLimits::default()
@@ -219,17 +244,34 @@ impl Standing {
 
     /// Why nothing is reached at the moment.
     pub(super) fn why_not(&self) -> Option<Kept> {
+        let words = words_of(&self.said);
         if !self.is_set_up() {
-            return Some(text!("storage.no_place").into());
+            return Some(words.no_place());
         }
-        (!self.has_secrets).then(|| text!("storage.no_secret").into())
+        if !self.has_secrets {
+            return Some(words.no_secret(&self.said.name));
+        }
+        self.said.away.clone().map(Kept::from)
     }
+}
+
+/// Hours as the gates read them; none without a day.
+fn window(own: Hours) -> Option<TimeWindow> {
+    let days: Vec<u8> = (0..7).filter(|day| own.days.has(*day)).collect();
+    let last = 24 * 60 - 1;
+    let (start, end) = (own.from.min(last), own.to.min(last));
+    (!days.is_empty()).then(|| TimeWindow { days: Weekdays::of(&days), start, end })
 }
 
 /// The rules as the plan reads them (`bsp_cloud::plan`).
 pub(super) fn rules(own: &Rules) -> CloudSettings {
+    let unit = match own.after.unit {
+        said::AgeUnit::Days => AgeUnit::Days,
+        said::AgeUnit::Weeks => AgeUnit::Weeks,
+        said::AgeUnit::Months => AgeUnit::Months,
+    };
     CloudSettings {
-        upload_after: UploadAge { count: own.after_days, unit: AgeUnit::Days },
+        upload_after: UploadAge { count: own.after.count.min(own.after.unit.most()), unit },
         kinds: UploadKinds {
             auto_clips: own.auto_clips,
             manual_clips: own.own_clips,
@@ -241,9 +283,58 @@ pub(super) fn rules(own: &Rules) -> CloudSettings {
 
 #[cfg(test)]
 mod tests {
-    use backspin_contract::storage::{Folder, S3, Signed};
+    use backspin_contract::storage::{Age, Days, Folder, S3, Signed};
+    use bsp_model::time::WallTime;
 
     use super::*;
+
+    /// The gates and the plan hold what the user set to the bit and the minute.
+    #[test]
+    fn the_line_and_the_rules_are_the_users_own() {
+        let hours = vec![
+            Hours { days: Days::WEEKDAYS, from: 22 * 60 + 30, to: 7 * 60 },
+            Hours { days: Days::of([]), from: 60, to: 120 },
+            Hours { days: Days::WEEKENDS, from: 0, to: 0 },
+        ];
+        let line = Line { most: Some(12_340_000), speed: Some(9), hours, ..Line::default() };
+        let said = Storage { line: Some(line), ..Storage::new("NAS", Folder::default()) };
+        let memory = Memory { path: PathBuf::new(), own: File::default() };
+        let limits = Standing::new(said, memory).limits();
+        assert_eq!(limits.rate_limit, Some(Bitrate::from_bps(12_340_000)));
+        assert_eq!(limits.line, Some(Bitrate::from_mbps(1)), "no line is slower");
+        let own = [
+            TimeWindow { days: Weekdays::WORKDAYS, start: 22 * 60 + 30, end: 7 * 60 },
+            TimeWindow { days: Weekdays::of(&[5, 6]), start: 0, end: 0 },
+        ];
+        assert_eq!(limits.hours, own);
+        let after = Age { count: 2, unit: said::AgeUnit::Weeks };
+        let plan = rules(&Rules { after, ..Rules::default() });
+        assert_eq!(plan.upload_after, UploadAge { count: 2, unit: AgeUnit::Weeks });
+    }
+
+    #[test]
+    fn the_s3_module_gate_names_what_is_missing_first() {
+        let set_up = S3 { endpoint: "https://e".into(), bucket: "b".into(), ..S3::default() };
+        let gate = |closed: bool, target: &S3, has_secrets: bool, is_tested: bool| {
+            let mut said = Storage::new("Private Cloud", target.clone());
+            said.closed = closed.then(|| "Off".to_owned());
+            let own = File {
+                check: is_tested.then_some(TargetCheck {
+                    at: WallTime::from_unix_millis(1),
+                    can_delete: true,
+                    stores_crc64nvme: false,
+                }),
+                ..File::default()
+            };
+            let memory = Memory { path: PathBuf::new(), own };
+            Standing { has_secrets, ..Standing::new(said, memory) }.missing()
+        };
+        assert_eq!(gate(false, &set_up, true, true), None);
+        assert_eq!(gate(true, &S3::default(), false, false), Some(WaitReason::ModuleOff));
+        assert_eq!(gate(false, &S3::default(), false, false), Some(WaitReason::NoTarget));
+        assert_eq!(gate(false, &set_up, false, false), Some(WaitReason::KeysMissing));
+        assert_eq!(gate(false, &set_up, true, false), Some(WaitReason::NotTested));
+    }
 
     /// What a sidecar says stays true: another password or another way to write the address is the
     /// same place, another bucket is another one.

@@ -4,6 +4,7 @@
 mod bench;
 mod gallery;
 mod measure;
+mod pages;
 mod sorting;
 
 use backspin_contract::clip::ClipId;

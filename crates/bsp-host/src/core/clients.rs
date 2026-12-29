@@ -18,7 +18,7 @@ use bsp_i18n::t;
 use bsp_ipc::ClientId;
 
 use super::asks::{Ask, Asker};
-use super::{Core, Own, Then, clock};
+use super::{Core, Own, Then};
 use crate::keep::By;
 use crate::library::fault;
 use crate::runner::clicks::Click;
@@ -136,9 +136,11 @@ impl Core {
                 }
                 self.changed(&addon, Changed::Settings);
             }
-            ToHost::SetSecret { addon, name, value } => {
+            ToHost::SetSecrets { addon, values } => {
                 let Some(own) = self.addons.get(&addon) else { return };
-                if let Err(error) = own.keep.set_secret(&name, value) {
+                let mut all = values.into_iter();
+                let kept = all.try_for_each(|(name, value)| own.keep.set_secret(&name, value));
+                if let Err(error) = kept {
                     self.not_kept(&addon, &error);
                 }
                 self.changed(&addon, Changed::Settings);
@@ -246,7 +248,7 @@ impl Core {
 
     pub(super) fn leave_later(&mut self) {
         if self.clients.is_empty() && !self.parts.stays && self.leaves.is_none() {
-            self.leaves = self.times.add(clock(), LINGER, Then::Leave);
+            self.leaves = self.times.add(self.now(), LINGER, Then::Leave);
         }
     }
 

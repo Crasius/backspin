@@ -12,7 +12,8 @@
 //!
 //! - **Asking is showing.** The first [`Places::show`] of a view tells the host to show it; a
 //!   view nobody asked for in [`KEEP_FRAMES`] frames is hidden again. No page opens or closes
-//!   anything.
+//!   anything. A clip's menu that opens again before that is asked for again: the add-on hears of
+//!   every opening, and what it said last stands meanwhile.
 //! - **Nothing waits.** The content is the last one the add-on sent; until the first one comes
 //!   it is what was kept from an earlier run ([`Kept`]), or nothing. When one arrives the app is
 //!   asked to repaint.
@@ -477,7 +478,21 @@ impl Places {
     /// What a contribution shows for a subject: its last content, or nothing yet.
     pub fn show(&self, added: &Added, about: About) -> Option<Rc<Content>> {
         let key = (added.addon.clone(), added.contribution.id.clone(), about);
+        self.open_again(added, &key);
         self.show_key(key)
+    }
+
+    /// Asks once more for a menu's entries when the menu opens again while its view still stands:
+    /// the add-on hears of every opening.
+    fn open_again(&self, added: &Added, key: &Key) {
+        let open = self.open.borrow();
+        let Some(open) = open.get(key).filter(|_| added.contribution.place == Place::ClipMenu)
+        else {
+            return;
+        };
+        if open.asked_in + 1 < self.frame.get() {
+            self.ask_for(key, open);
+        }
     }
 
     /// Whether a contribution is there now: one that decides it itself is asked, and is not there
@@ -532,6 +547,17 @@ impl Places {
 
     pub fn act_in_sheet(&self, addon: &str, id: &str, action: u32, value: Value) {
         self.act_key(&(addon.to_owned(), id.to_owned(), About::None), action, value);
+    }
+
+    /// Whether the add-on hears what the user does in a view now: it has answered in this run.
+    pub fn hears(&self, added: &Added, about: &About) -> bool {
+        let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
+        self.open.borrow().get(&key).is_some_and(|open| open.revision > 0)
+    }
+
+    /// Has the host keep the secrets the user typed for `addon`, by their names.
+    pub fn keep_secrets(&self, addon: &str, values: Vec<(String, String)>) {
+        self.link.send(ToHost::SetSecrets { addon: addon.to_owned(), values });
     }
 
     /// Says where on the screen the last [`Self::run`] or [`Self::act`] was picked, and what gets
@@ -731,15 +757,20 @@ mod tests {
 
     /// The places with one add-on's page open, and its view.
     fn page() -> (ByHand, Places, Rc<Added>, ViewId) {
+        open_at(&Place::Page)
+    }
+
+    /// The same at another place.
+    fn open_at(place: &Place) -> (ByHand, Places, Rc<Added>, ViewId) {
         let host = ByHand::default();
         let places = Places::new(Box::new(host.clone()), Box::new(NothingKept));
-        let own = Contribution::new("page", Place::Page, "Matches");
+        let own = Contribution::new("page", place.clone(), "Matches");
         let setup = Setup { contributions: vec![own], ..Setup::default() };
         let package = Package { id: "matches".to_owned(), setup, ..Package::default() };
         let addons = vec![AddonState { package, is_on: true, ..AddonState::default() }];
         host.next.borrow_mut().push_back(FromHost::Addons(addons));
         places.begin_frame();
-        let added = places.at(&Place::Page, None).remove(0);
+        let added = places.at(place, None).remove(0);
         assert_eq!(places.show(&added, About::None), None);
         let asked = host.said.borrow().last().cloned();
         let Some(ToHost::Show { view, .. }) = asked else { panic!("the view is asked for") };
@@ -749,6 +780,26 @@ mod tests {
     fn confirm() -> Op {
         let text = |own: &str| own.to_owned();
         Op::Confirm { title: text("Delete?"), text: text(""), yes: text("Delete"), is_danger: true }
+    }
+
+    /// Regression: only the first opening of a clip's menu told the add-on, so what it reads anew
+    /// when a menu opens stayed as old as the first one while the app stood open.
+    #[test]
+    fn an_add_on_hears_of_every_opening_of_a_menu_and_of_a_page_once() {
+        for (place, wanted) in [(&Place::ClipMenu, 2), (&Place::Page, 1)] {
+            let (host, places, added, view) = open_at(place);
+            host.shows(view, 1, words("one"));
+            for _ in 0..3 {
+                places.begin_frame();
+                assert!(places.show(&added, About::None).is_some());
+            }
+            assert_eq!(host.was_asked_to_show(), 1, "it stays open");
+            places.begin_frame();
+            places.begin_frame();
+            let stands = places.show(&added, About::None);
+            assert_eq!(stands.as_deref().map(title), Some("one"), "and says what it said");
+            assert_eq!(host.was_asked_to_show(), wanted);
+        }
     }
 
     #[test]

@@ -250,6 +250,25 @@ pub struct Rate<'a> {
     pub signs: (&'a str, &'a str),
 }
 
+/// [`rate`] in bits a second, from `low` to `high`, named `name` with the signs `signs`; the new
+/// one when the user changed it. For who has no [`Bitrate`].
+pub fn bits(
+    ui: &mut Ui,
+    bps: f64,
+    (low, high): (f64, f64),
+    (name, signs): (&str, (&str, &str)),
+) -> Option<f64> {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped to what a rate holds"
+    )]
+    let of = |bps: f64| Bitrate::from_bps(bps.round().clamp(0.0, f64::from(u32::MAX)) as u32);
+    let mut shown = of(bps);
+    let spec = Rate { name, range: (of(low), of(high)), signs };
+    rate(ui, &mut shown, &spec).then(|| f64::from(shown.as_bps()))
+}
+
 /// A bitrate as a [`number`] in a unit beside it (module doc), laid out right to left as a settings
 /// row's controls are: the unit at the right. Whether the user changed the rate.
 pub fn rate(ui: &mut Ui, rate: &mut Bitrate, spec: &Rate<'_>) -> bool {

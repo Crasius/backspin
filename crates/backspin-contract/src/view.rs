@@ -198,9 +198,10 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "is_default")]
         is_busy: bool,
     },
+    /// A button that shows it opens the browser. Where it leads the add-on says when it is clicked
+    /// (`Op::Open`), so the host asks what it asks of every address.
     Link {
         label: String,
-        url: String,
     },
     Toggle {
         #[serde(default, skip_serializing_if = "is_default")]
@@ -665,7 +666,7 @@ impl Node {
             Kind::Section { title } => words.push(title),
             Kind::Setting { label }
             | Kind::Button { label, .. }
-            | Kind::Link { label, .. }
+            | Kind::Link { label }
             | Kind::Toggle { label, .. }
             | Kind::Check { label, .. }
             | Kind::Menu { label, .. } => words.push(label),

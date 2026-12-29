@@ -167,7 +167,6 @@ pub fn run_library_actions(
             Action::CopyFiles(videos) => copy_files(&mut app.toasts, (now, window), &videos),
             Action::DragFiles(videos) => drag_out::run(app, (ctx, window), &videos),
             Action::OpenFolder(folder) => open_folder(&mut app.toasts, ctx, &folder),
-            Action::OpenLink(address) => open_link(&mut app.toasts, ctx, &address),
             Action::OpenSettings(SettingsSection::Hotkeys) => open_settings(app, Section::Hotkeys),
             Action::OpenSettings(SettingsSection::ClipFolder) => {
                 open_settings(app, Section::Storage);

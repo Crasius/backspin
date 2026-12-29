@@ -19,7 +19,7 @@ use backspin_contract::clip::{Clip, ClipId, Moment, Span};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::message::topic;
 use backspin_contract::op::Track;
-use backspin_contract::package::{Permission, Wish};
+use backspin_contract::package::{Permission, Theme, Wish};
 use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject};
 use backspin_contract::view::{Icon, Picture, Tone};
 use backspin_contract::{Blob, decode, name_of, package};
@@ -93,6 +93,13 @@ impl<'a> More<'a> {
     /// Before others when lower; zero says nothing.
     pub fn order(self, order: i32) -> Self {
         self.0.order = order;
+        self
+    }
+
+    /// Where a layer smaller than the picture stands until the user moves it: across and down, from
+    /// 0 (left, top) to 1 (right, bottom). `stands(1.0, 0.0)` is the top right corner.
+    pub fn stands(self, across: f32, down: f32) -> Self {
+        self.0.stands = Some([across, down]);
         self
     }
 
@@ -416,7 +423,9 @@ impl<T: 'static> Setup<T> {
     }
 
     /// A layer over the picture, in the player and in an export. The method paints one frame;
-    /// it is called ahead of time, never while the app draws.
+    /// it is called ahead of time, never while the app draws. A drawing as large as the frame
+    /// covers the picture; the user moves and sizes a smaller one, which first stands where
+    /// `.stands(1.0, 0.0)` says.
     pub fn overlay(
         &mut self,
         id: &str,
@@ -511,6 +520,15 @@ impl<T: 'static> Setup<T> {
             action.start(this, event)
         });
         self.heard.push((E::TOPIC, heard));
+    }
+
+    /// Colours of its own for its pages; the user can pick them for the whole app too.
+    ///
+    /// ```ignore
+    /// app.theme(Theme::dark([("frame", "#0a1420"), ("text_primary", "#f0e6d2"), ("accent", "#c8aa6e")]));
+    /// ```
+    pub fn theme(&mut self, theme: Theme) {
+        self.says.theme = Some(theme);
     }
 
     /// Goes on working while no window is open and none of its games runs. An add-on that does

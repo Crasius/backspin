@@ -33,6 +33,9 @@ pub(crate) fn shows(page: &SettingsPage, row: &RowDef) -> bool {
     if row.id == RowId::Move && !moving::is_shown(page) {
         return false;
     }
+    if row.id == RowId::Look && page.looks.names.is_empty() {
+        return false;
+    }
     match page.scope() {
         Some(_) => row.id.is_overlay() || row.id.game_field().is_some_and(is_offered),
         None => row.id != RowId::OverlayOwn && (row.id != RowId::KeepItIn || page.ssd.is_ssd()),

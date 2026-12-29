@@ -157,7 +157,10 @@ fn draw_picture(
     picture: &Picture,
     rect: Rect,
 ) {
-    let hint = &node.look.hint;
+    let hint = match picture {
+        Picture::Letters(name) if node.look.hint.is_empty() => name,
+        _ => &node.look.hint,
+    };
     if !hint.is_empty() {
         name(ui, rect, Role::Image, hint);
     }

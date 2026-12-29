@@ -173,7 +173,7 @@ pub(super) fn choice(
                 icons::CHECK,
                 mark.center(),
                 tokens::SPACE_L,
-                palette.knob,
+                palette.on_accent,
             );
         } else {
             ui.painter().rect_stroke(

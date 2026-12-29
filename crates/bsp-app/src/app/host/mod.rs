@@ -42,8 +42,8 @@ use backspin_contract::link::ToHost;
 use bsp_i18n::language;
 use bsp_model::ids::ClipId;
 use egui::Context;
-use ui_theme::theme::icons;
-use ui_view::{Added, Kept, Places};
+use ui_theme::theme::{icons, look};
+use ui_view::{Added, Kept, Looks, Places};
 
 use self::line::{Line, State};
 use self::list::Asked;
@@ -86,6 +86,8 @@ pub struct Host {
     pub commands: commands::Commands,
     pub first: first::First,
     pub drafts: values::Drafts,
+    /// The looks they bring, and the one the app wears.
+    pub looks: Looks,
     /// The language the host was told.
     told: Option<&'static str>,
 }
@@ -105,6 +107,7 @@ impl Host {
             commands: commands::Commands::default(),
             first: first::First::new(is_first_start),
             drafts: values::Drafts::default(),
+            looks: Looks::default(),
             told: None,
         }
     }
@@ -168,6 +171,9 @@ pub fn follow(app: &mut App, ctx: &Context) {
         ctx.request_repaint();
     }
     pictures::follow(app, ctx, is_new);
+    if app.host.looks.follow(&app.host.places) {
+        dress(app, ctx);
+    }
     let tag = language().tag;
     if app.host.places.is_known() && app.host.told != Some(tag) {
         app.host.told = Some(tag);
@@ -188,6 +194,16 @@ pub fn follow(app: &mut App, ctx: &Context) {
         _ => return,
     };
     super::actions::navigate(app, ctx, Move::Open(home));
+}
+
+/// Puts the look the user picked on, tells the settings which there are, and keeps the choice.
+pub fn dress(app: &mut App, ctx: &Context) {
+    let looks = &app.host.looks;
+    look::wear(ctx, looks.worn());
+    app.ui_state.look = looks.choice().cloned();
+    let names = looks.offered().iter().map(|offered| offered.name.clone()).collect();
+    app.settings.set_looks(ui_settings::Looks { names, worn: looks.worn_at() });
+    ctx.request_repaint();
 }
 
 /// What stands over every page: an add-on's dialogs and questions, and the command search. The

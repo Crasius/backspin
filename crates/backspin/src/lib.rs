@@ -202,7 +202,7 @@ pub mod prelude {
     pub use crate::contract::drawing::{Anchor, Color, Drawing, Shape};
     pub use crate::contract::message::GameRun;
     pub use crate::contract::op::{FaultKind, Media, Target, Track};
-    pub use crate::contract::package::Permission;
+    pub use crate::contract::package::{Permission, Theme};
     pub use crate::contract::place::Badge;
     pub use crate::contract::view::{Align, Choice, Icon, PickRow, Picture, Space, Spot, Tone};
     pub use crate::event::{

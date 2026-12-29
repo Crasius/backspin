@@ -116,6 +116,10 @@ pub struct Contribution {
     /// Whether it runs when picked, or only shows something.
     #[serde(default, skip_serializing_if = "is_default")]
     pub runs: bool,
+    /// Where an overlay smaller than the picture stands until the user moves it: across and down,
+    /// from 0 (left, top) to 1 (right, bottom). In the middle without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stands: Option<[f32; 2]>,
 }
 
 impl Contribution {
@@ -135,6 +139,7 @@ impl Contribution {
             one_clip: false,
             asks: false,
             runs: false,
+            stands: None,
         }
     }
 }

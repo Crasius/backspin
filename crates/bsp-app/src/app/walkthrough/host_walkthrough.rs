@@ -3,9 +3,9 @@
 //! the first start. With `BSP_SHOTS` set it writes each of them in the dark and the light look, at a
 //! large and the smallest window.
 
-use backspin_contract::link::{FromHost, JobState, ToHost};
+use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
 use backspin_contract::op::Op;
-use backspin_contract::package::Permission;
+use backspin_contract::package::{Package, Permission};
 use backspin_contract::view::{Kind, Node, TextStyle};
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
@@ -190,6 +190,52 @@ fn the_first_start_asks_once_and_sets_only_switches() {
     let mut parts = world.parts();
     assert!(parts.ui_state.value.setup_seen, "it is through for good");
     parts.host = host.parts();
+}
+
+/// The two themes that come with Backspin, as their packages say them, beside the other add-ons.
+fn with_themes() -> FakeHost {
+    let themes = [
+        include_str!("../../../../../addons/theme-hearth/addon.json"),
+        include_str!("../../../../../addons/theme-blueprint/addon.json"),
+    ];
+    let state = |json: &str| AddonState {
+        package: serde_json::from_str::<Package>(json).unwrap(),
+        is_on: true,
+        ..AddonState::default()
+    };
+    FakeHost::new(fake::addons().into_iter().chain(themes.map(state)).collect())
+        .with_view("matches/matches", words("Three wins today"))
+}
+
+#[test]
+fn a_theme_is_picked_in_the_settings_worn_at_once_and_kept() {
+    let host = with_themes();
+    let mut stage = start("host-look", &host, &UiState::default());
+    let ground = |stage: &Stage| ui_theme::theme::palette(&stage.harness.ctx).frame;
+    let own = ground(&stage);
+    stage.open(Page::Settings(Section::General));
+    click(&mut stage, Role::ComboBox, "Colours");
+    click(&mut stage, Role::MenuItemCheckBox, "Hearth");
+    let hearth = ground(&stage);
+    assert_ne!(hearth, own);
+
+    // The next start wears it before a host has said a word.
+    let world = stage.into_world();
+    let parts = world.parts();
+    let mut stage = world.start_with(parts);
+    stage.settle();
+    assert_eq!(ground(&stage), hearth);
+
+    // With the host the choice can be taken back.
+    let world = stage.into_world();
+    let mut parts = world.parts();
+    parts.host = with_themes().parts();
+    let mut stage = world.start_with(parts);
+    stage.settle();
+    stage.open(Page::Settings(Section::General));
+    click(&mut stage, Role::ComboBox, "Colours");
+    click(&mut stage, Role::MenuItemCheckBox, "Backspin");
+    assert_eq!(ground(&stage), own);
 }
 
 #[test]

@@ -21,6 +21,9 @@ bsp-media.workspace = true
 # The clip's input track: its file, the trail model and its mesh.
 bsp-input.workspace = true
 ui-theme.workspace = true
+# What add-ons add to the player, and their views.
+backspin-contract.workspace = true
+ui-view.workspace = true
 ui-base.workspace = true
 ui-widgets.workspace = true
 ui-player.workspace = true
@@ -49,5 +52,6 @@ bsp-input = { workspace = true, features = ["test-support"] }
 ui-editor = { workspace = true, features = ["test-support"] }
 ui-theme = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true
+serde_json.workspace = true
 # The stand-in frames of the shots (the fixture stills, `test_support`).
 image.workspace = true

@@ -146,9 +146,8 @@ fn a_tag_with_a_region_finds_its_language() {
 
 #[test]
 fn the_check_names_every_fault() {
-    let en = r#"{ "a": { "save": "Save {name}", "gone": "Gone" }, "n": "{n, plural, one {#} other {#}}" }"#;
-    let de =
-        r#"{ "a": { "save": "Speichern {nam}", "new": "Neu" }, "n": "{n, plural, other {#}}" }"#;
+    let en = r#"{ "a": { "save": "Save {name}", "gone": "Gone", "left": "{n} left" }, "n": "{n, plural, one {#} other {#}}" }"#;
+    let de = r#"{ "a": { "save": "Speichern {nam}", "new": "Neu", "left": "noch {n}" }, "n": "{n, plural, other {#}}" }"#;
     let code = r#"
         // t!("comment")
         let a = t!("a.save", name = list(1, ")")); format!("{a}");
@@ -157,6 +156,7 @@ fn the_check_names_every_fault() {
         );
         const C: Text = text!("a.none");
         let d = kept!("n", k = 1);
+        let e = message!("a.left");
     "#;
     let mut found = faults(&[("en", en), ("de", de)], &calls_in(code));
     found.sort();

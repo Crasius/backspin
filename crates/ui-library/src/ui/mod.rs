@@ -61,6 +61,7 @@ mod tile;
 
 use std::path::{Path, PathBuf};
 
+use backspin_contract::view::Shows;
 use bsp_model::clip::preview::PreviewPiece;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{
@@ -166,6 +167,8 @@ pub enum Action {
     },
     /// Open a folder in Explorer: the folder of a clip that cannot play.
     OpenFolder(PathBuf),
+    /// Open a web page: a link in an add-on's view was clicked.
+    OpenLink(String),
     OpenSettings(SettingsSection),
     /// The page wrote these to disk; the app updates what else shows the clip.
     Favourite(ClipId, bool),
@@ -399,6 +402,11 @@ pub(crate) fn has_details(state: &ViewState) -> bool {
 /// Opens or closes the details panel: the app keeps the user's choice across starts.
 pub(crate) fn set_details(state: &mut ViewState, is_open: bool) {
     state.details.set_open(is_open);
+}
+
+/// Puts the clips `addon` names in `shows` alone on the wall.
+pub(crate) fn show_of(page: &mut Page<'_>, addon: &str, shows: &Shows) {
+    added::scope::show_on_wall(page, addon, shows);
 }
 
 /// Draws the page into the rest of `ui`.

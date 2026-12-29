@@ -50,7 +50,7 @@ impl Matches {
     }
 
     async fn reload(&self) -> Result {
-        Ok(())
+        app::sleep(secs(1)).await
     }
 
     fn open(&self, id: Id) {

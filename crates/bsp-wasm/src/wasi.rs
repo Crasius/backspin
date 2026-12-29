@@ -132,7 +132,7 @@ mod tests {
                 {code}
                 (i64.or (i64.shl (i64.const 8) (i64.const 32)) (i64.const 1))))"#
         ))
-        .unwrap();
+        .expect("the module is written right");
         let engine = Engine::new()?;
         // What a call may work is far less than filling 4 GB takes.
         let limits = Limits { work: Duration::from_millis(200), ..Limits::default() };
@@ -141,7 +141,7 @@ mod tests {
     }
 
     fn run(code: &str) -> Result<(), Trap> {
-        module("", code).unwrap().handle(&ToAddon::Setup).map(drop)
+        module("", code).expect("it can start").handle(&ToAddon::Setup).map(drop)
     }
 
     #[test]

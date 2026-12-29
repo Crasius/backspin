@@ -60,5 +60,5 @@ fn a_wall_for_every_game_steps_back_for_the_one_of_a_game() {
     app.clip(played("kovaaks", "scenario", "Popcorn"));
     assert_eq!(app.wall("cs2")[0].key, "de_nuke");
     assert_eq!(app.wall("kovaaks")[0].key, "Popcorn");
-    assert!(app.wall_as("By map", "kovaaks").is_empty());
+    assert_eq!(app.wall_as("By map", "kovaaks"), []);
 }

@@ -26,6 +26,7 @@ use backspin_contract::CONTRACT;
 pub use backspin_contract::package::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE};
 use backspin_contract::package::{Package, Permission, is_id};
 use backspin_contract::place::Place;
+use backspin_contract::storage::STORAGE;
 use bsp_i18n::t;
 use bsp_integration::Description;
 use bsp_model::addon::{AddonId, AddonSettings};
@@ -156,6 +157,12 @@ fn problem_of(package: &Package, folder: &Path, name: &str, is_ours: bool) -> Op
     if package.contract != CONTRACT {
         let is_newer = package.contract > CONTRACT;
         let text = if is_newer { t!("package.newer") } else { t!("package.older") };
+        return Some(text.to_owned());
+    }
+    let (own, setup) = (package.setup.storage, &package.setup);
+    let is_storage = setup.contributions.iter().any(|own| own.place == Place::Storage);
+    if is_storage && own != STORAGE {
+        let text = if own > STORAGE { t!("package.newer") } else { t!("package.older") };
         return Some(text.to_owned());
     }
     if fs::metadata(folder.join(CODE_FILE)).is_ok_and(|own| own.len() > MOST_CODE) {
@@ -402,7 +409,7 @@ mod tests {
             let place = Contribution::new("place", Place::Storage, "NAS");
             let wish = Wish { permission: Permission::Storage, reason: "keep clips".to_owned() };
             let (contributions, permissions) = (vec![place], vec![wish]);
-            let setup = Setup { contributions, permissions, ..Setup::default() };
+            let setup = Setup { contributions, permissions, storage: STORAGE, ..Setup::default() };
             let package =
                 Package { id: id.to_owned(), contract: CONTRACT, setup, ..Package::default() };
             put(&shipped, id, &serde_json::to_string(&package).unwrap());

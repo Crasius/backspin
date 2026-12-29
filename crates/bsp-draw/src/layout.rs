@@ -116,7 +116,7 @@ const fn before(align: Align) -> f32 {
 /// The size of a picture in a room `room` wide.
 fn picture_size(node: &Node, picture: &Picture, room: f32) -> [f32; 2] {
     let ratio = match picture {
-        Picture::Clip(_) | Picture::ClipAt(..) => CLIP_RATIO,
+        Picture::Clip(_) | Picture::ClipAt { .. } => CLIP_RATIO,
         Picture::Asset(_) | Picture::Kept(_) | Picture::Game(_) | Picture::Letters(_) => 1.0,
     };
     let size = match (length(node.look.width), length(node.look.height)) {

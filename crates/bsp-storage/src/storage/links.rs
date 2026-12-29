@@ -10,9 +10,10 @@
 //! - **4:4:4.** Firefox, Safari and phones play 4:2:0 alone, not 4:4:4 and not 4:2:2 either. So
 //!   Original of a clip in another layout is encoded again in H.264 and 4:2:0, at the clip's own
 //!   size, frame rate and bitrate.
-//! - **The input overlay** is part of the picture when the app shows the clip with it
-//!   ([`shown_overlay`]). Drawing it in takes a new picture, so Original of such a clip is encoded
-//!   again as one in 4:4:4 is.
+//! - **What add-ons draw over the clip** is part of the picture when the app shows the clip with it
+//!   ([`Maker::layers`]): the app writes it into the job's folder, as for its own exports. Drawing it
+//!   in takes a new picture, so Original of such a clip is encoded again as one in 4:4:4 is. An
+//!   add-on that is off draws nothing.
 //! - **A clip only at the place** is downloaded into the job's folder first when a file is made of
 //!   it; to be played as it lies there, only its index and its keyframes are read.
 //! - **The picture** a page shows is a file of its own, also where the clip's own lies there: that
@@ -47,7 +48,7 @@ use bsp_media::codec::av1::Chroma;
 use bsp_media::codec::names::codecs_of;
 use bsp_media::{Mp4File, VideoSpec};
 use bsp_model::addon::AddonId;
-use bsp_model::clip::{InputOverlay, VideoCodec};
+use bsp_model::clip::VideoCodec;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{
     ClipFacts, Limit, Picture, RateCap, RateControl, Recode, RecordingSettings, Template,
@@ -55,11 +56,11 @@ use bsp_model::settings::{
 };
 use bsp_model::units::Bitrate;
 use bsp_store::json_file::{load_json, save_json};
-use bsp_store::library::input::input_path;
 use bsp_store::library::{ClipEntry, picture};
 use bsp_store::{AppPaths, settings_file};
 use serde::{Deserialize, Serialize};
 
+use super::DrawsLayers;
 use super::place::Way;
 use crate::copies::hands::{FilmStrip, Hands};
 use crate::export::{Exporter, NotMade, export};
@@ -231,19 +232,6 @@ fn facts_of(entry: &ClipEntry) -> ClipFacts {
     clip_facts(&entry.sidecar, entry.sidecar.duration, 1)
 }
 
-/// The input overlay in the picture of the clip of `entry`: the look from when the app drew it, the
-/// clip's own, else its game's, else the one of all games, switched as the layers that draw it now
-/// are. `None` while they are off, and for a clip without recorded input.
-fn shown_overlay(paths: &AppPaths, entry: &ClipEntry) -> Option<InputOverlay> {
-    if !input_path(&entry.video_path).is_file() {
-        return None;
-    }
-    let settings = settings_file::load(paths).settings;
-    let old = settings.overlay.of_clip(&entry.sidecar).clone();
-    let overlay = settings.layers.of_clip(&entry.sidecar).switch(old);
-    (overlay.on && (overlay.mouse.on || overlay.keys.on)).then_some(overlay)
-}
-
 fn video_of(file: &Mp4File) -> Option<&VideoSpec> {
     file.video_track().and_then(|at| file.track(at))?.spec.as_video()
 }
@@ -288,7 +276,7 @@ fn ask_of(recode: &Recode) -> VideoAsk {
 }
 
 /// What the exporter makes for `quality` of the clip of `entry`; `is_encoded` for an Original whose
-/// picture cannot stay as it is (module doc, 4:4:4 and The input overlay).
+/// picture cannot stay as it is (module doc, 4:4:4 and What add-ons draw).
 fn video_ask(quality: Quality, entry: &ClipEntry, is_encoded: bool) -> VideoAsk {
     match recode_of(quality) {
         Some(recode) => ask_of(&recode),
@@ -365,6 +353,7 @@ pub(super) struct Maker<'a> {
     pub(super) paths: &'a AppPaths,
     pub(super) exporter: &'a dyn Exporter,
     pub(super) film_strip: FilmStrip,
+    pub(super) layers: &'a DrawsLayers,
     pub(super) files: &'a LinkFiles,
     pub(super) account: &'a TargetId,
     pub(super) hands: &'a Hands<'a>,
@@ -393,21 +382,36 @@ impl Maker<'_> {
         quality: Quality,
         made: &mut Vec<String>,
     ) -> Result<Published, Kept> {
-        let overlay = shown_overlay(self.paths, entry);
         let work = WorkFolder::make(&folder(self.paths, &self.way.id))
             .map_err(|error| kept!("links.not_begun", error = error.to_string()))?;
+        let layers = self.layers(entry, &work)?;
         let file = self.hands.open(entry)?;
         let is_converted = quality == Quality::Original && !has_browser_chroma(&file);
         let is_as_it_lies = is_for_browsers(&file)
             && !is_converted
-            && overlay.is_none()
+            && layers.is_none()
             && recode_of(quality).is_none_or(|recode| is_already(entry, &file, &recode));
         if is_as_it_lies {
             self.as_it_lies(entry, file, &work, made)
         } else {
             drop(file);
-            let is_encoded = is_converted || overlay.is_some();
-            self.a_new_file(entry, (quality, overlay, is_encoded), &work, made)
+            let is_encoded = is_converted || layers.is_some();
+            self.a_new_file(entry, (quality, layers, is_encoded), &work, made)
+        }
+    }
+
+    /// The file with what add-ons draw over the clip; none when the user has them off for it, or
+    /// nothing is drawn.
+    fn layers(&self, entry: &ClipEntry, work: &WorkFolder) -> Result<Option<PathBuf>, Kept> {
+        let settings = settings_file::load(self.paths).settings;
+        if !settings.layers.of_clip(&entry.sidecar).on {
+            return Ok(None);
+        }
+        let file = work.0.join("layers.bin");
+        match (self.layers)(entry.id, &file, self.hands.stop) {
+            Ok(is_drawn) => Ok(is_drawn.then_some(file)),
+            Err(_) if self.hands.stop.stopped() => Err(STOPPED.into()),
+            Err(why) => Err(kept!("links.not_begun", error = why.text)),
         }
     }
 
@@ -446,7 +450,7 @@ impl Maker<'_> {
     fn a_new_file(
         &self,
         entry: &ClipEntry,
-        (quality, overlay, is_encoded): (Quality, Option<InputOverlay>, bool),
+        (quality, layers, is_encoded): (Quality, Option<PathBuf>, bool),
         work: &WorkFolder,
         made: &mut Vec<String>,
     ) -> Result<Published, Kept> {
@@ -459,10 +463,6 @@ impl Maker<'_> {
             let source = work.0.join("clip.mp4");
             self.steps.begin(1, steps);
             self.hands.download(entry, &source, told.as_ref())?;
-            if overlay.is_some() {
-                fs::copy(input_path(&entry.video_path), input_path(&source))
-                    .map_err(|error| kept!("links.not_begun", error = error.to_string()))?;
-            }
             source
         };
         let destination = work.0.join("link.mp4");
@@ -473,8 +473,7 @@ impl Maker<'_> {
             range: None,
             video: video_ask(quality, entry, is_encoded),
             sound: SoundAsk::Mix { bitrate: SOUND, gains: Vec::new() },
-            overlay,
-            layers: None,
+            layers,
         };
         let hears = (self.hands.stop, told.as_ref() as &dyn Fn(u64, u64));
         export((self.exporter, self.hands.in_front()), &work.0, &job, hears)

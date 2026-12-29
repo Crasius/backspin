@@ -29,7 +29,6 @@ use ui_widgets::layout::row;
 use ui_widgets::{elide, glyph};
 
 use super::contract_id;
-use super::keys::text;
 use crate::app::nav::{Move, Page, Section};
 use crate::app::{App, actions};
 
@@ -99,7 +98,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         return;
     }
     let is_pressed = |added: &Rc<Added>| {
-        let key = added.contribution.key.as_deref().and_then(text::read);
+        let key = added.contribution.key.as_deref().and_then(ui_view::shortcut);
         key.is_some_and(|key| ctx.input_mut(|input| consume_shortcut(input, key)))
     };
     let action = app.host.places.at(&Place::Command, None).into_iter().find(is_pressed);

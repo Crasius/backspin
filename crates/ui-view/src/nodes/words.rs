@@ -70,7 +70,7 @@ pub(crate) fn baseline(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, width: f32) -> 
 
 /// Whether a picture takes the whole width it can get: a clip's, when the view gives it no size.
 pub(crate) fn is_wide_picture(node: &Node, picture: &Picture) -> bool {
-    matches!(picture, Picture::Clip(_) | Picture::ClipAt(..))
+    matches!(picture, Picture::Clip(_) | Picture::ClipAt { .. })
         && node.look.width.is_none()
         && node.look.height.is_none()
 }
@@ -158,7 +158,7 @@ fn chip<'a>(
 /// square.
 fn picture_size(node: &Node, picture: &Picture, room: f32) -> Vec2 {
     let ratio = match picture {
-        Picture::Clip(_) | Picture::ClipAt(..) => 16.0 / 9.0,
+        Picture::Clip(_) | Picture::ClipAt { .. } => 16.0 / 9.0,
         Picture::Asset(_) | Picture::Kept(_) | Picture::Game(_) | Picture::Letters(_) => 1.0,
     };
     let size = match (node.look.width, node.look.height) {

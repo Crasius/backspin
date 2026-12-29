@@ -37,8 +37,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use backspin_contract::Blob;
-use backspin_contract::op::{Fault, FaultKind, Op, Target};
-use backspin_contract::storage::SignIn;
+use backspin_contract::op::{Fault, FaultKind, Op, SignIn, Target};
 use bsp_cloud::KeyStore;
 use bsp_cloud::http::{Line, Timeouts};
 use bsp_cloud::secret::Secret;

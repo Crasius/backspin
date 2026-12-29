@@ -13,8 +13,8 @@
 //!   (`super`), and the board edits the game's keys.
 
 use bsp_i18n::{Text, t, text};
-use bsp_input::keys::{self, KeyNames, Layout};
-use bsp_model::clip::overlay::{Cap, CapKey, KeySet};
+use bsp_input::keys::{self, Layout};
+use bsp_model::clip::overlay::KeySet;
 use bsp_model::game::GameId;
 use egui::{Id, Ui};
 use ui_theme::theme;
@@ -111,8 +111,7 @@ pub(crate) fn show(ui: &Ui, page: &mut SettingsPage, which: Page, now: f64) {
 /// The board's keys in their places: the keys the recorder can place on a cap
 /// (`keyboard::board_keys`), named as on a US board.
 fn drawing() -> Layout {
-    let caps: Vec<Cap> = keyboard::board_keys().map(|key| Cap::of(CapKey::Key(key))).collect();
-    keys::arrange(&caps, &[], &KeyNames::default())
+    keys::arrange(keyboard::board_keys())
 }
 
 /// The line under the drawing: how many keys are recorded.
@@ -131,21 +130,21 @@ fn draw(ui: &Ui, page: &mut SettingsPage, now: f64) -> bool {
         let mut set = before;
         let layout = page.view.input_keys.drawing.get_or_insert_with(drawing);
         let board: Vec<BoardKey<'_>> = layout
-            .caps
+            .keys
             .iter()
             .map(|cap| BoardKey {
                 cell: [cap.cell.x, cap.cell.y, u16::from(cap.cell.w), u16::from(cap.cell.h)],
                 label: &cap.label,
                 // Space is a bar without a word.
                 name: if cap.label.is_empty() { t!("key.play_cap") } else { &cap.label },
-                is_on: matches!(cap.key, CapKey::Key(key) if set.contains(key)),
+                is_on: set.contains(cap.key),
             })
             .collect();
         let grid = (layout.width, layout.height);
         let switched = keyboard::board(ui, &board, grid, t!("input.board"))
-            .and_then(|index| layout.caps.get(index))
+            .and_then(|index| layout.keys.get(index))
             .map(|cap| cap.key);
-        if let Some(CapKey::Key(key)) = switched {
+        if let Some(key) = switched {
             if set.contains(key) {
                 set.remove(key);
             } else {

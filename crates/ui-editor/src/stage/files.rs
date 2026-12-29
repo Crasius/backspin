@@ -6,7 +6,7 @@
 //! Trim saves in two ways and no third: a start and an end are in a file or nowhere.
 //! - **Save as new clip** (Enter) is the lossless export of the kept part to a new file beside the
 //!   source with the audio tracks whose keep switch is on. The source stays as it is.
-//! - **Both carry the input layer**: the cut of the clip's input track and the overlay's look go
+//! - **Both carry the input layer**: the cut of the clip's input track and what the add-ons keep of its look go
 //!   with the kept part, so the new clip's layer still switches on and off.
 //! - **Trim this clip** replaces the clip's own video with the same lossless cut ([`Op::Cut`]):
 //!   what lies outside the kept part, and a track whose keep switch is off, is gone for good. It

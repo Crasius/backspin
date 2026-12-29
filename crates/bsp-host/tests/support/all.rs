@@ -8,7 +8,7 @@ use std::path::Path;
 use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::link::{About, GAME_INTERFACE};
 use backspin_contract::package::{Package, Permission};
-use backspin_contract::place::Place as Where;
+use backspin_contract::place::{Does, Place as Where};
 use bsp_store::packages::{self, Choice, Choices};
 use bsp_store::{AppPaths, library};
 
@@ -66,8 +66,8 @@ impl All {
         let mut views = Vec::new();
         for own in &self.packages {
             for added in &own.setup.contributions {
-                // What runs is not shown, but for an entry that asks first.
-                if added.runs && !added.asks {
+                // What runs is not shown.
+                if added.does == Does::Runs {
                     continue;
                 }
                 let game = added.game.as_deref().unwrap_or(game);

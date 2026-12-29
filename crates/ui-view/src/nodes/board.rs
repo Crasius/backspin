@@ -255,7 +255,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         }
         if (response.clicked() || response.drag_started() || response.gained_focus()) && !is_picked
         {
-            d.act(node, On::Pick, Value::Picked(part.key.clone(), true));
+            d.act(node, On::Pick, Value::Picked { key: part.key.clone(), is_on: true });
         }
         let is_taken = !may_overlap
             && (turn.is_held || turn.is_done)

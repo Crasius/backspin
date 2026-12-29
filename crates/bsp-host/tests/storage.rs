@@ -17,11 +17,11 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use backspin_contract::link::{About, FromHost, ToHost, Who};
 use backspin_contract::message::{FromAddon, Ticket, ViewId};
-use backspin_contract::op::{Fault, HttpRequest, Op, Question, Target};
+use backspin_contract::op::{Fault, HttpRequest, Op, Question, SignIn, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
-use backspin_contract::storage::{Folder, SignIn, Signed, Storage, StorageOp};
-use backspin_contract::{Blob, encode};
+use backspin_contract::storage::{Folder, STORAGE, Signed, Storage, StorageOp};
+use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::TargetId;
@@ -48,7 +48,13 @@ fn may(permissions: &[Permission], contributions: Vec<Contribution>) -> Setup {
     let wish =
         |own: &Permission| Wish { permission: own.clone(), reason: "for the test".to_owned() };
     let permissions = permissions.iter().map(wish).collect();
-    Setup { permissions, contributions, works_in_background: true, ..Setup::default() }
+    Setup {
+        permissions,
+        contributions,
+        works_in_background: true,
+        storage: STORAGE,
+        ..Setup::default()
+    }
 }
 
 /// Storages with pipes of this test's own. The recorder's is one nobody serves, so nothing goes by
@@ -145,9 +151,14 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     states(&place.app(Who::App));
     assert_eq!(videos_in(&nas), Vec::<PathBuf>::new());
 
-    // Off and on is a new start, and the user is asked again.
+    // Off and on is a new start, and the user is asked again: in the newest window, and in the
+    // other one when that is closed without an answer.
+    let newest = place.app(Who::App);
+    states(&newest);
     app.switch("network-share", false);
     app.switch("network-share", true);
+    asked(&newest);
+    drop(newest);
     let ask = asked(&app).0;
     app.answer(ask, encode(&true));
     app.state("network-share", |own| own.storage.is_some());
@@ -652,9 +663,22 @@ fn the_network_share_works_from_its_settings_to_its_page() {
     app.send(ToHost::SaveSettings { addon, game: None, clip: None, values });
     let (ask, _) = asked(&app);
     app.answer(ask, encode(&true));
-    let state = app.state("network-share", |own| own.storage.is_some());
-    assert_eq!(state.storage.as_deref(), Some("share"));
-    page(&app, "It works");
+    // The page may say so before the host does, so one wait takes both.
+    let (mut name, mut works) = (None, false);
+    app.until(|notice| {
+        match notice {
+            FromHost::Addons(addons) => {
+                name = addons.into_iter().find_map(|own| own.storage).or(name.take());
+            }
+            FromHost::Shown { content, .. } => {
+                let content: Content = decode(&content.0).unwrap();
+                works |= format!("{content:?}").contains("It works");
+            }
+            _ => {}
+        }
+        (works && name.is_some()).then_some(())
+    });
+    assert_eq!(name.as_deref(), Some("share"));
     // It is loaded again under its open page, which goes on.
     app.send(ToHost::Reload { addon: "network-share".to_owned() });
     page(&app, "It works");

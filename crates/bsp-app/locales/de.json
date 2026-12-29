@@ -448,7 +448,6 @@
       "storage": "Clips an den Ort kopieren, den du einrichtest",
       "files_of": "Dateien von {name} lesen",
       "files": "Dateien des Spiels lesen",
-      "files_earlier": "Deine früheren Sammlungen lesen",
       "home_network": "Clips für Geräte zu Hause anbieten",
       "change_clips": "Deine Clips ändern",
       "make_clips": "Neue Clips hinzufügen",
@@ -492,6 +491,7 @@
     },
     "failed": "{name} konnte das nicht tun.",
     "no_picker": "Das Ordnerfenster ging nicht auf: {why}",
+    "not_drawn": "Das Overlay ließ sich nicht zeichnen",
     "send": {
       "title": "An {to} senden?",
       "clip": "„{clip}“, {size}, verlässt diesen PC.",

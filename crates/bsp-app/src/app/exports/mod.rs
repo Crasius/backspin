@@ -167,6 +167,11 @@ impl Exports {
         }
     }
 
+    /// The host waits no longer for the layers it asked for with the number `ask`.
+    pub(super) fn stop_drawing(&mut self, ask: u64) {
+        self.gatherer.stop(ask);
+    }
+
     /// How a thread asks for the layers of add-ons.
     #[cfg(test)]
     pub(super) fn layers(&self) -> layers::Layers {

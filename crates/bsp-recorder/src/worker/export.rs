@@ -48,23 +48,20 @@ pub fn job_file(mut args: impl Iterator<Item = OsString>) -> Option<PathBuf> {
     args.next().map(PathBuf::from)
 }
 
-/// Makes this process a worker: tunes it, takes the language and the graphics card of the settings
-/// and listens for the words on standard input (module doc).
+/// Makes this process a worker: tunes it, takes the graphics card of the settings and
+/// listens for the words on standard input (module doc).
 pub(crate) fn start() -> (Option<GpuChoice>, Arc<Control>) {
     // The tuning's result has no log to go to; an export at normal priority still works.
     let _tuning = process::tune();
-    let general = AppPaths::for_user()
-        .map(|paths| settings_file::load(&paths).settings.general)
-        .unwrap_or_default();
-    // The key caps of an overlay are drawn into the picture.
-    bsp_i18n::set_language(general.language.over(bsp_i18n::system_language()));
+    let paths = AppPaths::for_user().ok();
+    let gpu = paths.and_then(|paths| settings_file::load(&paths).settings.general.gpu);
     let control = Arc::new(Control::new());
     let heard = Arc::clone(&control);
     // Without the thread no word is heard; the export still ends on its own.
     let _listener = std::thread::Builder::new()
         .name("bsp-export-stdin".to_owned())
         .spawn(move || listen(io::stdin().lock(), &heard));
-    (general.gpu, control)
+    (gpu, control)
 }
 
 /// Runs the export of `job_file` and reports on standard output (module doc).
@@ -109,7 +106,7 @@ fn tell(out: &mut impl Write, notice: &ExportNotice) {
 
 /// The engine's job of the app's `job`, on the settings' `adapter`.
 fn engine_job(job: ExportJob, adapter: Option<GpuChoice>) -> Job {
-    let ExportJob { source, destination, range, video, sound, overlay, layers } = job;
+    let ExportJob { source, destination, range, video, sound, layers } = job;
     let video = match video {
         VideoAsk::AsSource => Video::AsSource,
         VideoAsk::Preset { codec, limit, picture, frame_rate } => {
@@ -122,7 +119,7 @@ fn engine_job(job: ExportJob, adapter: Option<GpuChoice>) -> Job {
         SoundAsk::Copy { keep } => Sound::Copy { keep },
         SoundAsk::Mix { bitrate, gains } => Sound::Mix { bitrate, gains },
     };
-    Job { source, destination, range, video, sound, overlay, layers, adapter }
+    Job { source, destination, range, video, sound, layers, adapter }
 }
 
 /// The notice of what the engine tells while it works.
@@ -177,8 +174,6 @@ pub(crate) fn failure(error: &ExportError) -> ExportFailure {
         Cause::FullChroma => ExportFailure::FullChroma,
         Cause::TenBit => ExportFailure::TenBit,
         Cause::Undecodable(error) => ExportFailure::Undecodable(undecodable(error)),
-        Cause::NoInput => ExportFailure::NoInput,
-        Cause::NothingToDraw => ExportFailure::NothingToDraw,
         Cause::NoEncoder => ExportFailure::NoEncoder,
         Cause::NoCodec => ExportFailure::NoCodec,
         Cause::TooLong => ExportFailure::TooLong,
@@ -210,7 +205,7 @@ const fn undecodable(error: DecodeError) -> Undecodable {
 
 #[cfg(test)]
 mod tests {
-    use bsp_model::clip::{InputOverlay, Trim, VideoCodec};
+    use bsp_model::clip::{Trim, VideoCodec};
     use bsp_model::settings::{Limit, Picture, Plan, RateCap};
     use bsp_model::time::TimeSpan;
     use bsp_model::units::{Bitrate, ByteSize, FrameRate, FrameSize};
@@ -224,8 +219,7 @@ mod tests {
             range: None,
             video: VideoAsk::AsSource,
             sound: SoundAsk::copy_all(),
-            overlay: Some(InputOverlay { on: true, ..InputOverlay::default() }),
-            layers: None,
+            layers: Some(PathBuf::from(r"C:\Clips\layers.bin")),
         }
     }
 
@@ -240,7 +234,6 @@ mod tests {
                 frame_rate: RateCap::AsItFits,
             },
             sound: SoundAsk::Mix { bitrate: Bitrate::from_kbps(128), gains: vec![100, 0] },
-            overlay: None,
             layers: None,
             ..overlay_job()
         }

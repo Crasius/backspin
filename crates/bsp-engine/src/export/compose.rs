@@ -20,6 +20,8 @@
 //! Progress, cancel and pause are the export's (`super::control`); a job that ends early leaves
 //! nothing.
 
+#[cfg(feature = "drawn-video")]
+pub mod drawn;
 mod picture;
 mod shape;
 pub(super) mod sound;
@@ -38,11 +40,11 @@ use bsp_model::media_job::{ComposeJob, MediaMade, PlacedPart};
 use bsp_model::settings::GpuChoice;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
-use super::blend::Nv12;
 use super::encode::Stage;
 use super::frames::{self, Part, each_frame};
 use super::mix::Mixed;
 use super::pick::Pick;
+use super::picture::blend::Nv12;
 use super::source::Clip;
 use super::spool::{Spool, SpoolReader};
 use super::{Control, ExportError, TOLD_EVERY};

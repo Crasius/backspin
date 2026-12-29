@@ -3,12 +3,11 @@
 
 use std::path::Path;
 
-use bsp_input::raster::Canvas;
 use bsp_model::units::FrameSize;
 
 use crate::export::ExportError;
-use crate::export::blend::Nv12;
-use crate::export::scale::Scaler;
+use crate::export::picture::blend::Nv12;
+use crate::export::picture::scale::Scaler;
 
 /// The widest cover that is read as it is; a wider one is scaled down while it is read.
 const WIDEST_COVER: u32 = 7680;
@@ -99,11 +98,9 @@ pub(super) fn cover(path: &Path, size: FrameSize) -> Result<Nv12, ExportError> {
             pixels.extend_from_slice(&[over(red), over(green), over(blue), alpha]);
         }
     }
-    let canvas = Canvas::of_pixels(width, height, pixels);
-    let canvas = canvas.ok_or(ExportError::Picture("a cover of its size"))?;
     let own = FrameSize::new(width, height);
     let mut picture = black(own);
-    picture.blend(&canvas, [0, 0]);
+    picture.blend(&pixels, [width, height], [0, 0]);
     Fitted::new(own, size).fit(&picture).cloned()
 }
 

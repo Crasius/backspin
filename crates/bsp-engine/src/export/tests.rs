@@ -1,5 +1,5 @@
-//! The export end to end, on pattern clips and made-up input only (`bsp_media::test_support`,
-//! `bsp_input::synthetic`): never a clip of the user's.
+//! The export end to end, on pattern clips and made-up layers only (`bsp_media::test_support`):
+//! never a clip of the user's.
 //!
 //! Without a graphics card, in the default test run:
 //! - [`the_decode_thread_hands_on_each_frame_the_pick_shows_from_the_keyframe_before_the_part`]
@@ -17,9 +17,9 @@
 //! With one (a D3D11 device, its vendor's hardware encoder and decoder), ignored by default;
 //! they open no window, and every frame they read back is decoded by the GPU's own decoder
 //!:
-//! - [`an_exported_clip_holds_the_overlay_at_its_places_and_the_clips_own_sound`]: "Save with
+//! - [`an_exported_clip_holds_the_layers_at_their_places_and_the_clips_own_sound`]: "Save with
 //!   overlay". The exported file is decoded again and three of its frames are held against the
-//!   clip's own frames with the overlay painted on them, inside each part and outside both; the
+//!   clip's own frames with the layers painted on them, inside each one and outside both; the
 //!   audio samples are the clip's, byte for byte, at the clip's times.
 //! - [`every_shipped_preset_exports_in_every_codec_the_card_offers`]: one export per codec and
 //!   shipped preset from a 1440p clip at 120 fps, the result probed and its first frame held
@@ -35,20 +35,17 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
 
+use backspin_contract::drawing::{Color, Drawing};
 use bsp_decode::test_support as decode_support;
-use bsp_input::synthetic;
+use bsp_draw::reel::{Reel, Stands, Stretch, Writer};
 use bsp_media::test_support::{self, AAC_FRAME, TempDir, fixture, frames};
 use bsp_media::{
     AudioDecoder, MediaError, Mp4File, SampleMeta, SampleSource, SourcedClip, SourcedTrack, Track,
 };
-use bsp_model::clip::overlay::{
-    CapCell, CapKey, CapPlace, KeyPos, KeysPreset, KeysStyle, MousePreset, MouseStyle, Place,
-};
-use bsp_model::clip::{AudioTrackKind, InputOverlay, Trim, VideoCodec};
+use bsp_model::clip::{AudioTrackKind, Trim, VideoCodec};
 use bsp_model::settings::{ExportPreset, Limit, Plan, RateControl};
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_model::units::{Bitrate, FrameRate};
-use bsp_store::library::input::input_path;
 
 use super::encode::Stream;
 use super::frames::{Part, decode, decoder_on, open_decoder};
@@ -56,26 +53,35 @@ use super::pick::Pick;
 use super::spool::SpoolReader;
 use super::*;
 
-/// An overlay with both parts on, sized for the fixture's small picture.
-fn overlay() -> InputOverlay {
-    let mut overlay = InputOverlay { on: true, ..InputOverlay::default() };
-    overlay.mouse.on = true;
-    overlay.mouse.style = MouseStyle::Preset(MousePreset::Plate);
-    overlay.mouse.place = Place { x: 2_000, y: 5_000, height: 4_000 };
-    overlay.keys.on = true;
-    overlay.keys.style = KeysStyle::Preset(KeysPreset::Fill);
-    overlay.keys.place = Place { x: 6_800, y: 5_000, height: 1_300 };
-    // One cap at a custom place: Space two key units wider than its home.
-    let space = CapCell { x: 15, y: 20, w: 33, h: 4 };
-    overlay.keys.places = vec![CapPlace { key: CapKey::Key(KeyPos::SPACE), cell: space }];
-    overlay
+const WHITE: Color = Color::Rgba(255, 255, 255, 255);
+const DARK: Color = Color::Rgba(20, 30, 60, 255);
+/// Where the two layers of [`layers`] stand on the fixture's picture of 320 by 180.
+const PAD: Area = [28, 54, 100, 126];
+const KEY: Area = [204, 70, 244, 110];
+
+/// What two add-ons draw over a clip, as the app writes it for an export: a dark pad that always
+/// shows, and a key that is white for twenty frames and dark for twenty.
+fn layers(dir: &TempDir) -> PathBuf {
+    let path = dir.join("layers.bin");
+    let file = std::fs::File::create(&path).unwrap();
+    let reel = Reel { size: [320.0, 180.0], step_us: 1_000_000 / test_support::FPS, layers: 2 };
+    let mut writer = Writer::new(file, &reel).unwrap();
+    let plate = |side, fill| Drawing::new(side, side).rect([0.0; 2], [side; 2], 4.0, fill);
+    let pad = (0..120).map(|_| plate(72.0, DARK)).collect();
+    let key = |frame: u32| plate(40.0, if (frame / 20).is_multiple_of(2) { WHITE } else { DARK });
+    let key = (0..120).map(key).collect();
+    for (layer, middle, frames) in [(0, [0.2, 0.5], pad), (1, [0.7, 0.5], key)] {
+        let stands = Stands { middle, point: 1.0 / 180.0 };
+        writer.add(&Stretch { layer, stands, first: 0, frames }).unwrap();
+    }
+    writer.finish().unwrap();
+    path
 }
 
-/// The fixture clip with one audio track per entry of `kinds` and a made-up input track.
+/// The fixture clip with one audio track per entry of `kinds`.
 fn pattern_clip(dir: &TempDir, kinds: &[AudioTrackKind]) -> PathBuf {
     let path = dir.join("clip.mp4");
     test_support::write_clip(&path, kinds, None);
-    std::fs::write(input_path(&path), synthetic::file(9, 7)).unwrap();
     path
 }
 
@@ -86,7 +92,7 @@ fn still() -> ManualClock {
 
 /// A clock whose every reading is [`TOLD_EVERY`] after the one before, so an export tells its
 /// progress after each frame.
-struct Stepping(ManualClock);
+pub(super) struct Stepping(pub ManualClock);
 
 impl Clock for Stepping {
     fn now(&self) -> Timestamp {
@@ -100,15 +106,14 @@ impl Clock for Stepping {
 }
 
 /// "Save with overlay" of `source` into `destination`.
-fn overlay_job(source: &Path, destination: PathBuf) -> Job {
+fn overlay_job(source: &Path, destination: PathBuf, layers: PathBuf) -> Job {
     Job {
         source: source.to_path_buf(),
         destination,
         range: None,
         video: Video::AsSource,
         sound: Sound::Copy { keep: Vec::new() },
-        overlay: Some(overlay()),
-        layers: None,
+        layers: Some(layers),
         adapter: None,
     }
 }
@@ -283,15 +288,6 @@ fn mean_luma(picture: &Nv12, [left, top, right, bottom]: Area) -> f64 {
     mean
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "pixels of a small test picture, clamped at 0"
-)]
-fn area([min, max]: [[f32; 2]; 2], inset: f32) -> Area {
-    [min[0] + inset, min[1] + inset, max[0] - inset, max[1] - inset].map(|at| at.max(0.0) as usize)
-}
-
 /// Every sample of `track` as its bytes.
 fn sample_bytes(file: &Mp4File, track: usize) -> Vec<Vec<u8>> {
     let count = file.samples(track).len();
@@ -435,11 +431,7 @@ fn the_written_file_holds_the_part_to_the_frame_and_a_mixed_track_that_hides_not
     let summary = file.write(encoded, &destination, (&still(), &control), &mut told).unwrap();
     let reading = Progress { step: Step::Reading, pass: 1, frames_done: 30, frames: 30 };
     assert_eq!(heard.last(), Some(&Event::Progress(reading)), "the mix told its end");
-    assert_eq!(
-        files_in(&dir),
-        ["clip.bspinput", "clip.mp4", "part - Preset.mp4"],
-        "the new file, no companion, no temp file"
-    );
+    assert_eq!(files_in(&dir), ["clip.mp4", "part - Preset.mp4"], "the new file and no temp file");
 
     let (before, after) = (Mp4File::open(&source).unwrap(), Mp4File::open(&destination).unwrap());
     assert_eq!(after.tracks().len(), 2, "the video and one sound track");
@@ -501,7 +493,7 @@ fn a_cut_writes_frames_of_one_length_and_a_cancel_leaves_no_file() {
     cancelled.cancel();
     let encoded = Encoded { spec: spec.clone(), reader: spooled(&destination, 0..45) };
     assert!(file.write(encoded, &destination, (&still(), &cancelled), &mut |_| {}).is_err());
-    assert_eq!(files_in(&dir), ["clip.bspinput", "clip.mp4"]);
+    assert_eq!(files_in(&dir), ["clip.mp4"]);
 
     let encoded = Encoded { spec, reader: spooled(&destination, 0..45) };
     let summary = file.write(encoded, &destination, (&still(), &control), &mut |_| {}).unwrap();
@@ -523,13 +515,12 @@ fn a_cut_writes_frames_of_one_length_and_a_cancel_leaves_no_file() {
 
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter and its hardware encoder"]
-fn an_exported_clip_holds_the_overlay_at_its_places_and_the_clips_own_sound() {
+fn an_exported_clip_holds_the_layers_at_their_places_and_the_clips_own_sound() {
     let dir = TempDir::new("export-e2e");
     let kinds = [AudioTrackKind::Game, AudioTrackKind::Microphone];
     let source = pattern_clip(&dir, &kinds);
     let destination = dir.join("clip (overlay).mp4");
-    let job = overlay_job(&source, destination.clone());
-    let overlay = job.overlay.clone().unwrap();
+    let job = overlay_job(&source, destination.clone(), layers(&dir));
     let mut heard = Vec::new();
     let report = run(&job, &still(), &Control::new(), &mut |event| heard.push(event))
         .expect("the export runs");
@@ -546,8 +537,8 @@ fn an_exported_clip_holds_the_overlay_at_its_places_and_the_clips_own_sound() {
     assert!(matches!(heard.last(), Some(Event::Progress(Progress { step: Step::Writing, .. }))));
     assert_eq!(
         files_in(&dir),
-        ["clip (overlay).mp4", "clip.bspinput", "clip.mp4"],
-        "the new file, no companion, no temp file"
+        ["clip (overlay).mp4", "clip.mp4", "layers.bin"],
+        "the new file and no temp file"
     );
 
     // The video: the clip's shape, every frame at its time.
@@ -565,66 +556,31 @@ fn an_exported_clip_holds_the_overlay_at_its_places_and_the_clips_own_sound() {
         |track: &Track| track.samples.iter().map(|s| (s.pts, s.duration)).collect::<Vec<_>>();
     assert_eq!(times(&video), times(&source_video), "every frame at its tick");
 
-    // The picture, at three frames: W is held at the first and the third and up at the second
-    // (`bsp_input::synthetic`: down for 700 of every 1300 ms; the track leads the video by 5 s).
+    // The picture, at three frames: the key is white at the first and the third.
     let wanted = [12, 36, 54];
     let (clean, exported) = (decoded(&source, &wanted), decoded(&destination, &wanted));
-    let input = Input::open(&source, (TimeSpan::ZERO, before.duration())).unwrap();
-    let frame = [old.width, old.height];
-    let mut painter = Painter::new(&overlay, &input.overview, frame).unwrap();
-    let (pad, keys) = painter.areas();
-    let (pad, keys) = (pad.expect("the pad is on the frame"), keys.expect("the keyboard too"));
-    let track = synthetic::track(9, 7);
-    // The caps stand at their places, as the editor draws them.
-    painter.paint(&track, input.track_ms(frames(0)), &mut clean[0].clone());
-    assert_places(&painter);
-    let mut w_luma = Vec::new();
+    let mut drawn = Layers::open(job.layers.as_ref().unwrap()).unwrap();
+    let mut key_luma = Vec::new();
     for ((number, clean), exported) in wanted.iter().zip(clean).zip(&exported) {
-        let at = frames(i64::try_from(*number).unwrap());
-        let at_ms = input.track_ms(at);
         let mut expected = clean.clone();
-        painter.paint(&track, at_ms, &mut expected);
-        let w = area(painter.cap_box(CapKey::Key(KeyPos::W)).expect("the W cap"), 2.0);
-        let parts = [pad, keys];
-        let drawn = luma_difference(&expected, &clean, &[pad], true);
-        let in_pad = luma_difference(exported, &expected, &[pad], true);
-        let in_keys = luma_difference(exported, &expected, &[keys], true);
-        let keys_drawn = luma_difference(&expected, &clean, &[keys], true);
-        let outside = luma_difference(exported, &clean, &parts, false);
-        eprintln!(
-            "frame {number} at {at_ms} ms: pad drawn {drawn:.1}, exported off by {in_pad:.2}; \
-             keys drawn {keys_drawn:.1}, exported off by {in_keys:.2}; outside off by \
-             {outside:.2}; W {:.1}",
-            mean_luma(exported, w)
-        );
-        assert!(drawn > 4.0 && keys_drawn > 4.0, "frame {number}: the parts change the picture");
-        // The encoder's loss at the clip's own bitrate, ours: a part must be far nearer to its
-        // painted picture than to the clip without it.
-        assert!(in_pad < drawn / 3.0, "frame {number}: the pad at its place: {in_pad} of {drawn}");
-        assert!(
-            in_keys < keys_drawn / 3.0,
-            "frame {number}: the caps at their places: {in_keys} of {keys_drawn}"
-        );
-        assert!(outside < in_pad.max(in_keys).max(2.0) * 2.0, "frame {number}: the clip's picture");
-        w_luma.push(mean_luma(exported, w));
+        drawn.paint(frames(i64::try_from(*number).unwrap()), &mut expected).unwrap();
+        for (name, layer) in [("pad", PAD), ("key", KEY)] {
+            let changed = luma_difference(&expected, &clean, &[layer], true);
+            let off = luma_difference(exported, &expected, &[layer], true);
+            eprintln!("frame {number}: the {name} changes {changed:.1}, exported off by {off:.2}");
+            // The encoder's loss at the clip's own bitrate, ours: a layer must be far nearer to its
+            // painted picture than to the clip without it.
+            assert!(changed > 4.0 && off < changed / 3.0, "frame {number}: {name} {off} {changed}");
+        }
+        let outside = luma_difference(exported, &clean, &[PAD, KEY], false);
+        assert!(outside < 4.0, "frame {number}: the clip's picture: {outside}");
+        key_luma.push(mean_luma(exported, KEY));
     }
-    // The Fill look: a held cap is white inside, an idle one dark.
-    assert!(w_luma[0] > w_luma[1] + 60.0 && w_luma[2] > w_luma[1] + 60.0, "W held: {w_luma:?}");
+    let [first, second, third] = key_luma[..] else { panic!("three frames") };
+    assert!(first > second + 60.0 && third > second + 60.0, "the key: {key_luma:?}");
 
     assert_eq!(after.audio_tracks().count(), kinds.len());
     assert_sound(&before, &after, &video);
-}
-
-/// The caps at their places as the editor draws them: W three quarters of a key right of A,
-/// the board's row stagger, S a whole key; and Space at a custom width in the overlay's
-/// places, its right edge 37 quarters (9.25 keys) right of A's, where its home ends 29 right.
-fn assert_places(painter: &Painter) {
-    let cap = |key: KeyPos| painter.cap_box(CapKey::Key(key)).expect("the cap");
-    let (a, s, w) = (cap(KeyPos::A)[0], cap(KeyPos::S)[0], cap(KeyPos::W)[0]);
-    let stagger = (w[0] - a[0]) / (s[0] - a[0]);
-    assert!((stagger - 0.75).abs() < 0.01 && w[1] < a[1], "W over A and S: {stagger}");
-    let reach = (cap(KeyPos::SPACE)[1][0] - cap(KeyPos::A)[1][0]) / (s[0] - a[0]);
-    assert!((reach - 9.25).abs() < 0.01, "the own wide Space: {reach}");
 }
 
 /// The sound of the export `after` of the clip `before`: every track's samples as the clip has
@@ -645,11 +601,11 @@ fn assert_sound(before: &Mp4File, after: &Mp4File, video: &Track) {
 
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter and its hardware encoder"]
-fn a_cancelled_export_and_one_with_nothing_to_draw_leave_no_file() {
+fn a_cancelled_export_leaves_no_file_and_a_paused_one_goes_on() {
     let dir = TempDir::new("export-cancel");
     let source = pattern_clip(&dir, &[AudioTrackKind::Game]);
-    let job = overlay_job(&source, dir.join("out.mp4"));
-    let kept = ["clip.bspinput", "clip.mp4"];
+    let job = overlay_job(&source, dir.join("out.mp4"), layers(&dir));
+    let kept = ["clip.mp4", "layers.bin"];
     // Cancelled before its first frame, with the encoder open and the spool made.
     let control = Control::new();
     control.cancel();
@@ -683,17 +639,6 @@ fn a_cancelled_export_and_one_with_nothing_to_draw_leave_no_file() {
         report
     });
     assert_eq!(resumed.expect("a resumed export ends").frames, test_support::FRAMES as u64);
-    std::fs::remove_file(&job.destination).unwrap();
-    // The layer switched off: refused before anything is opened. A preset exports such a clip
-    // without the overlay instead, which `every_shipped_preset_exports...` runs.
-    let off = Job { overlay: Some(InputOverlay::default()), ..job.clone() };
-    let refused = run(&off, &still(), &Control::new(), &mut |_| {});
-    assert!(matches!(refused, Err(ExportError::NothingToDraw)), "{refused:?}");
-    // A clip without its companion.
-    std::fs::remove_file(input_path(&job.source)).unwrap();
-    let bare = run(&job, &still(), &Control::new(), &mut |_| {});
-    assert!(matches!(bare, Err(ExportError::NoInput)), "{bare:?}");
-    assert_eq!(files_in(&dir), ["clip.mp4"]);
 }
 
 /// A moving pattern with fine detail, so the decoder and the encoder have work: a tile of
@@ -729,7 +674,7 @@ impl SampleSource for PatternSamples<'_> {
     }
 }
 
-/// Writes the pattern clip `clip` at `path`, with a made-up input track.
+/// Writes the pattern clip `clip` at `path`.
 fn write_pattern_clip(path: &Path, clip: PatternClip) {
     let PatternClip { stream, seconds, sound } = clip;
     let (width, height) = (stream.width as usize, stream.height as usize);
@@ -788,7 +733,6 @@ fn write_pattern_clip(path: &Path, clip: PatternClip) {
     tracks.extend(specs.iter().map(|spec| SourcedTrack { spec, samples: &sine }));
     let clip = SourcedClip { tracks: &tracks, window: None, created: None };
     clip.write(path, &mut PatternSamples(&mut reader)).unwrap();
-    std::fs::write(input_path(path), synthetic::file_with_depth(seconds + 6, 7)).unwrap();
 }
 
 /// A 1440p pattern clip of `codec` at `fps` and `mbps` Mbit/s with two sound tracks.
@@ -810,9 +754,8 @@ fn preset_job(
     destination: PathBuf,
     preset: &ExportPreset,
     codec: VideoCodec,
+    layers: PathBuf,
 ) -> Job {
-    let mut overlay = InputOverlay { on: true, ..InputOverlay::default() };
-    (overlay.mouse.on, overlay.keys.on) = (true, true);
     Job {
         source: source.to_path_buf(),
         destination,
@@ -824,8 +767,7 @@ fn preset_job(
             frame_rate: preset.frame_rate,
         },
         sound: Sound::Mix { bitrate: preset.sound_bitrate, gains: Vec::new() },
-        overlay: preset.overlay.then_some(overlay),
-        layers: None,
+        layers: preset.overlay.then_some(layers),
         adapter: None,
     }
 }
@@ -857,7 +799,7 @@ fn assert_exported(job: &Job, report: &Report, codec: VideoCodec, source_first: 
     } else {
         Scaler::new(from, to).scale(source_first, &mut wanted).unwrap();
     }
-    // Away from the overlay's parts, which the export paints and the clip's own frame lacks:
+    // Away from the layers, which the export paints and the clip's own frame lacks:
     // the top fifth of the picture.
     let top = [0, 0, to[0], to[1] / 5];
     let off = luma_difference(&exported[0], &wanted, &[top], true);
@@ -880,7 +822,7 @@ fn every_shipped_preset_exports_in_every_codec_the_card_offers() {
     for codec in [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1] {
         for preset in &presets {
             let name = format!("pattern - {} {}.mp4", preset.name, codec.label());
-            let job = preset_job(&source, dir.join(&name), preset, codec);
+            let job = preset_job(&source, dir.join(&name), preset, codec, layers(&dir));
             let mut heard = Vec::new();
             let exported = run(&job, &still(), &Control::new(), &mut |event| heard.push(event));
             let report = match exported {
@@ -919,10 +861,10 @@ fn every_shipped_preset_exports_in_every_codec_the_card_offers() {
         }
     }
     assert!(made >= presets.len(), "at least one codec exports: {made}");
-    // A clip whose overlay shows nothing is exported without it, not refused.
-    std::fs::remove_file(input_path(&source)).unwrap();
-    let job = preset_job(&source, dir.join("bare.mp4"), &presets[2], VideoCodec::H264);
-    let bare = run(&job, &still(), &Control::new(), &mut |_| {}).expect("without its overlay");
+    let job =
+        preset_job(&source, dir.join("bare.mp4"), &presets[2], VideoCodec::H264, layers(&dir));
+    let job = Job { layers: None, ..job };
+    let bare = run(&job, &still(), &Control::new(), &mut |_| {}).expect("without a layer");
     assert_eq!((bare.rasters, bare.frames), (0, 120));
     assert_eq!(bare.plan.size.height, 1080, "Compact: the smaller picture");
 }
@@ -950,7 +892,6 @@ fn a_re_encode_keeps_every_sound_track_and_cuts_the_picture_to_the_template() {
                 range: None,
                 video: Video::Recode { codec, rate, lines: Some(1080), fps },
                 sound: Sound::Copy { keep: Vec::new() },
-                overlay: None,
                 layers: None,
                 adapter: None,
             };
@@ -990,7 +931,6 @@ fn a_re_encode_keeps_every_sound_track_and_cuts_the_picture_to_the_template() {
             fps: None,
         },
         sound: Sound::Copy { keep: Vec::new() },
-        overlay: None,
         layers: None,
         adapter: None,
     };
@@ -1023,7 +963,9 @@ fn a_full_chroma_clip_exports_with_a_preset_as_420() {
     let mut made = 0;
     for codec in [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1] {
         let name = format!("full - {} {}.mp4", preset.name, codec.label());
-        let job = preset_job(&source, dir.join(&name), preset, codec);
+        let job = preset_job(&source, dir.join(&name), preset, codec, layers(&dir));
+        // The whole picture is held against the clip's.
+        let job = Job { layers: None, ..job };
         let report = match run(&job, &still(), &Control::new(), &mut |_| {}) {
             Ok(report) => report,
             Err(ExportError::NoCodec(_)) => {
@@ -1050,8 +992,8 @@ fn a_full_chroma_clip_exports_with_a_preset_as_420() {
     }
     assert!(made > 0, "at least one codec exports");
     // "Save with overlay" of a 4:4:4 clip stays refused: its result would lose the chroma.
-    let refused =
-        run(&overlay_job(&source, dir.join("o.mp4")), &still(), &Control::new(), &mut |_| {});
+    let job = overlay_job(&source, dir.join("o.mp4"), layers(&dir));
+    let refused = run(&job, &still(), &Control::new(), &mut |_| {});
     assert!(matches!(refused, Err(ExportError::FullChroma)), "{refused:?}");
 }
 
@@ -1061,12 +1003,9 @@ fn an_exported_part_holds_its_frames_to_the_frame() {
     let dir = TempDir::new("export-part");
     let source = pattern_clip(&dir, &[AudioTrackKind::Game]);
     let destination = dir.join("part.mp4");
-    // Frames 30 to 59 at the clip's own codec and size, without an overlay.
-    let job = Job {
-        range: Some(second_part()),
-        overlay: None,
-        ..overlay_job(&source, destination.clone())
-    };
+    // Frames 30 to 59 at the clip's own codec and size, without a layer.
+    let whole = overlay_job(&source, destination.clone(), layers(&dir));
+    let job = Job { range: Some(second_part()), layers: None, ..whole };
     let report = run(&job, &still(), &Control::new(), &mut |_| {}).expect("the export runs");
     assert_eq!(report.frames, 30);
     let all: Vec<usize> = (0..test_support::FRAMES).collect();

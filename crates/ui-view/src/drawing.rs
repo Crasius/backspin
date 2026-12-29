@@ -7,7 +7,7 @@
 //!   (`ui_theme::theme::look`) does not reach the shapes: a drawing is a picture, and an export
 //!   draws the same one.
 
-use backspin_contract::drawing::{Anchor, Color, Dot, Drawing, Face, Shape, curve};
+use backspin_contract::drawing::{Anchor, Color, Dot, Drawing, Face, Shape, Stroke as Line, curve};
 use egui::epaint::{Mesh, PathShape, PathStroke, RectShape, Vertex, WHITE_UV};
 use egui::{Align2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use ui_theme::theme::fonts::{self, TextWeight};
@@ -97,9 +97,9 @@ fn settle(shape: &mut Shape, palette: &Palette) {
         | Shape::Icon { color, .. } => fix(color),
         Shape::Rect { fill, line, .. } | Shape::Circle { fill, line, .. } => {
             fill.iter_mut().for_each(fix);
-            line.iter_mut().map(|(_, color)| color).for_each(fix);
+            line.iter_mut().map(|own| &mut own.color).for_each(fix);
         }
-        Shape::Ink { edge, .. } => edge.iter_mut().map(|(_, color)| color).for_each(fix),
+        Shape::Ink { edge, .. } => edge.iter_mut().map(|own| &mut own.color).for_each(fix),
         Shape::Cut { shapes, .. } => {
             for shape in shapes {
                 settle(shape, palette);
@@ -129,9 +129,9 @@ impl Hand {
         points.iter().map(|point| self.at(*point)).collect()
     }
 
-    fn stroke(&self, line: Option<(f32, Color)>, palette: &Palette) -> Stroke {
-        line.map_or(Stroke::NONE, |(width, own)| {
-            Stroke::new(width * self.scale, color(own, palette))
+    fn stroke(&self, line: Option<Line>, palette: &Palette) -> Stroke {
+        line.map_or(Stroke::NONE, |own| {
+            Stroke::new(own.width * self.scale, color(own.color, palette))
         })
     }
 
@@ -161,7 +161,7 @@ impl Hand {
                 self.painter.circle(self.at(*at), radius * self.scale, filled(*fill), stroke);
             }
             Shape::Ink { points, edge } => {
-                let edge = edge.map(|(beyond, own)| (beyond * self.scale, color(own, palette)));
+                let edge = edge.map(|own| (own.width * self.scale, color(own.color, palette)));
                 self.ink(points, edge);
             }
             Shape::Glow { at, size, round, reach, color: own } => {

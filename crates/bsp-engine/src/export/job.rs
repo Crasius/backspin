@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use bsp_decode::DecodeError;
 use bsp_media::MediaError;
-use bsp_model::clip::{InputOverlay, Trim, VideoCodec};
+use bsp_model::clip::{Trim, VideoCodec};
 use bsp_model::settings::{GpuChoice, Limit, Picture, Plan, RateCap, RateControl};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::{Bitrate, ByteSize};
@@ -17,7 +17,7 @@ use super::fit;
 /// One export.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
-    /// The clip's video; its companion lies beside it.
+    /// The clip's video.
     pub source: PathBuf,
     /// The new file, under a free name. Its folder is made when it is not there.
     pub destination: PathBuf,
@@ -26,12 +26,7 @@ pub struct Job {
     pub range: Option<Trim>,
     pub video: Video,
     pub sound: Sound,
-    /// The overlay to burn in, as the clip shows it: its own, else its game's, else the default
-    /// (`bsp_model::settings::OverlaySettings::of_clip`); `None` burns nothing in. An overlay
-    /// that shows nothing on this clip fails a job [`Video::AsSource`], whose point it is, and
-    /// is left out of a preset's export.
-    pub overlay: Option<InputOverlay>,
-    /// The layers add-ons draw over the clip, to burn in over the overlay (`super::layers`).
+    /// The layers add-ons draw over the clip, to burn in (`super::picture::layers`).
     pub layers: Option<PathBuf>,
     /// The settings' GPU; `None` takes the high-performance one.
     pub adapter: Option<GpuChoice>,
@@ -48,7 +43,7 @@ pub enum Video {
     /// result replaces a library clip, so a 4:4:4 clip is refused as for [`Video::AsSource`].
     Recode { codec: VideoCodec, rate: RateControl, lines: Option<u32>, fps: Option<u32> },
     /// The clip's picture as bytes, whatever its codec, depth and chroma (`keep`): nothing is
-    /// decoded, so no overlay is burnt in and no graphics card is asked.
+    /// decoded, so no layer is burnt in and no graphics card is asked.
     Keep,
 }
 
@@ -102,7 +97,7 @@ pub struct Timings {
     /// Reading and decoding the clip's samples and copying each frame out, on the decoder's
     /// thread.
     pub decode: TimeSpan,
-    /// Building the parts' meshes, rasterising and blending them.
+    /// Drawing the layers and blending them.
     pub paint: TimeSpan,
     /// The smaller picture.
     pub scale: TimeSpan,
@@ -131,7 +126,7 @@ pub struct Report {
     /// The encoded video of each pass in bytes, the last being the one written; a slot of a
     /// pass that was not made is 0.
     pub pass_bytes: [u64; fit::MAX_PASSES as usize],
-    /// The canvases rasterised: a part whose mesh equals the frame before's is not drawn again.
+    /// The pictures of layers drawn: one that looks as on the frame before is not drawn again.
     pub rasters: u64,
     pub timings: Timings,
 }
@@ -155,12 +150,6 @@ pub enum ExportError {
     /// The clip's sound lacks what a mixed track needs; the word names it.
     #[error("the clip's sound has not {0}")]
     Sound(&'static str),
-    /// The clip has no input track this build reads.
-    #[error("the clip has no readable input track")]
-    NoInput,
-    /// The overlay is off, or none of its parts has data in this clip.
-    #[error("the overlay shows nothing on this clip")]
-    NothingToDraw,
     /// The part is too long for the job's size: not even the smallest picture fits.
     #[error("{length} is too long for {limit}")]
     TooLong { length: TimeSpan, limit: ByteSize },
@@ -214,8 +203,6 @@ pub enum Cause {
     /// The graphics card does not decode the clip, or its decoder failed; the error says which
     /// and has the user's sentence (`DecodeError::sentence`).
     Undecodable(DecodeError),
-    NoInput,
-    NothingToDraw,
     NoEncoder,
     /// The graphics card does not encode the job's codec.
     NoCodec,
@@ -241,8 +228,6 @@ impl ExportError {
             Self::FullChroma => Cause::FullChroma,
             Self::TenBit => Cause::TenBit,
             Self::Decode(error) => Cause::Undecodable(*error),
-            Self::NoInput => Cause::NoInput,
-            Self::NothingToDraw => Cause::NothingToDraw,
             Self::NoEncoder(_) => Cause::NoEncoder,
             Self::NoCodec(_) => Cause::NoCodec,
             Self::TooLong { .. } | Self::TooLarge { .. } => Cause::TooLong,

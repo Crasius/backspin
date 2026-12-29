@@ -342,7 +342,12 @@
     "limit_chars": "Höchstens {most} Zeichen pro Tag",
     "limit_clip": "Höchstens {most} Tags pro Clip"
   },
+  "lane": {
+    "from": "Von {addon}"
+  },
   "viewer": {
+    "details": "Details",
+    "pages": "Was hier steht",
     "export": "Export",
     "mix": "Wiedergabe-Mix",
     "keep": "Im gespeicherten Clip behalten",

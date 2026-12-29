@@ -26,7 +26,7 @@ pub use panel::CopyLine;
 use super::act::Intent;
 use super::layout::Places;
 use super::parts::{self, SIDE_PAD};
-use super::{Stage, overlay, strip, trim, video};
+use super::{Stage, lanes, overlay, strip, trim, video};
 use crate::logic::keys::Command;
 use crate::logic::moments;
 use crate::logic::words::Step;
@@ -50,6 +50,7 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, places: &Places) {
     cut::times(ui, stage, places.bottom);
     strip::show(ui, stage, places.strip, ui_widgets::controls::filmstrip::Look::Panel);
     overlay::lane::show(ui, stage, places.lane);
+    lanes::show(ui, stage, places.added);
     controls(ui, stage, places.controls);
     around::chevron(ui, stage, places.around.next, Step::Next);
     panel::show(ui, stage, places.aside, aside);

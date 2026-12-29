@@ -45,7 +45,7 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
         let stroke = Stroke::new(1.0, mix(palette.outline, palette.accent, on));
         ui.painter().rect(mark, tokens::RADIUS_TILE, fill, stroke, StrokeKind::Inside);
         if on > 0.0 {
-            let ink = palette.knob.gamma_multiply(on);
+            let ink = palette.on_accent.gamma_multiply(on);
             crate::glyph::paint(ui, icons::CHECK, mark.center(), tokens::ICON_SMALL, ink);
         }
         let at = pos2(mark.right() + tokens::SPACE_S, rect.center().y - galley.size().y / 2.0);
@@ -92,7 +92,7 @@ pub fn paint_tri(ui: &Ui, center: egui::Pos2, state: Tri, is_enabled: bool) {
         glyph,
         mark.center(),
         tokens::ICON_SMALL,
-        palette.knob.gamma_multiply(alpha),
+        palette.on_accent.gamma_multiply(alpha),
     );
 }
 
@@ -159,7 +159,7 @@ fn sized_switch(ui: &mut Ui, on: &mut bool, name: &str, size: egui::Vec2) -> Res
         let left = rect.left() + KNOB_INSET + radius;
         let right = rect.right() - KNOB_INSET - radius;
         let center = pos2(left + (right - left) * motion::ease_out(t), rect.center().y);
-        ui.painter().circle_filled(center, radius, palette.knob);
+        ui.painter().circle_filled(center, radius, mix(palette.knob, palette.on_accent, t));
         crate::focus::ring_round(ui, &response, rect);
     }
     response

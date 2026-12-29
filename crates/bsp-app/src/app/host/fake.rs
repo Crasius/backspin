@@ -232,7 +232,7 @@ pub fn settings() -> Vec<Setting> {
 pub fn addons() -> Vec<AddonState> {
     let matches = Setup {
         contributions: vec![
-            Contribution::new("matches", Place::Page, "Matches"),
+            Contribution::new("matches", Place::Page, "Match history"),
             Contribution::new("wall", Place::Wall, "By match"),
             Contribution::new("card", Place::Card, ""),
             Contribution::new("panel", Place::PlayerPanel, "Match"),

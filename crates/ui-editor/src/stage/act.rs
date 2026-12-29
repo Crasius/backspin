@@ -497,6 +497,9 @@ fn escape(editor: &mut Editor) {
     if editor.full.escape() {
         return;
     }
+    if editor.layers.escape() {
+        return;
+    }
     let Some(session) = editor.session.as_mut() else { return };
     if overlay::escape(session, &mut editor.overlay_defaults) {
         return;

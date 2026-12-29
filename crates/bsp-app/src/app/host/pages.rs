@@ -13,7 +13,7 @@ use backspin_contract::link::About;
 use backspin_contract::place::Place;
 use bsp_i18n::t;
 use egui::{Id, Rect, Ui, UiBuilder, vec2};
-use ui_theme::theme::tokens;
+use ui_theme::theme::{self, look, tokens};
 use ui_view::{Added, NoParts, Painter, Pictures};
 use ui_widgets::controls::{dropdown, tabs};
 use ui_widgets::layout::panel;
@@ -138,7 +138,16 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, added: &Added, about: &About
         pictures: &mut app.pictures,
         parts: &mut NoParts,
     };
-    painter.page(&mut page, added, about);
+    let Some(own) = app.host.looks.of(&added.addon) else {
+        painter.page(&mut page, added, about);
+        return;
+    };
+    // An add-on with colours of its own wears them on its page, whatever the app wears.
+    look::scoped(&mut page, own, |page| {
+        let ground = theme::palette(page.ctx()).frame;
+        page.painter().rect_filled(rect, 0, ground);
+        painter.page(page, added, about);
+    });
 }
 
 /// The head of an add-on's page in the settings; the room under it.

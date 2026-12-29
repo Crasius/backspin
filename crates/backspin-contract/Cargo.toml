@@ -16,4 +16,7 @@ serde.workspace = true
 [dev-dependencies]
 # A second opinion on our own bytes.
 rmp-serde.workspace = true
+# Read the contract from its source for `contract.txt`.
+quote = "1"
 serde_json.workspace = true
+syn = { version = "2", features = ["full"] }

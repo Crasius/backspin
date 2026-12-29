@@ -13,6 +13,7 @@ pub mod keyboard;
 pub mod keys;
 pub mod menu;
 pub mod number;
+pub mod options;
 pub mod plates;
 pub mod slider;
 pub mod splitter;

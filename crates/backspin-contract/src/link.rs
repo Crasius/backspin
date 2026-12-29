@@ -16,6 +16,7 @@ use crate::clip::{ClipId, Span};
 use crate::message::{GameRun, ViewId};
 use crate::op::{Fault, Op, RecorderOp};
 use crate::package::Package;
+use crate::place::WallFilter;
 use crate::view::Value;
 use crate::{Blob, is_default};
 
@@ -29,6 +30,11 @@ pub enum About {
     Clips(Vec<ClipId>),
     /// What the wall shows, by the add-on's own key.
     Shown(String),
+    /// What the wall shows, and how the user narrowed it.
+    Wall {
+        clips: Vec<ClipId>,
+        filter: WallFilter,
+    },
     /// A game with all its clips.
     Library(String),
     Frames {

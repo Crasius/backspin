@@ -162,4 +162,14 @@ pub enum Action {
     Place(PlaceAsked),
     /// Storage's "Move clips".
     Move(MoveAsked),
+    /// General's "Colours": the look at this place of [`Looks::names`], or Backspin's own.
+    Look(Option<usize>),
+}
+
+/// The looks add-ons bring, as the shell knows them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Looks {
+    pub names: Vec<String>,
+    /// The place of the one the app wears; `None` is Backspin's own.
+    pub worn: Option<usize>,
 }

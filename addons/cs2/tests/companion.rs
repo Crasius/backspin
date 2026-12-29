@@ -3,7 +3,7 @@
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip};
 use cs2::Cs2;
-use kit_matches::{MatchEnded, Matches, Outcome};
+use kit_matches::{InMatch, MatchEnded, MatchStarted, Matches, Outcome};
 use serde_json::json;
 
 const GAME: &str = "cs2";
@@ -106,4 +106,40 @@ fn the_invented_matches_have_a_draw_and_a_mode_without_rounds() {
         assert!(results.iter().any(|own| own.as_deref() == result), "{result:?}");
     }
     assert!(app.page("matches").sees("8 matches"));
+}
+
+#[test]
+fn the_late_end_of_a_run_leaves_the_match_of_the_next_alone() {
+    let mut app = app();
+    post(&mut app, 1, "live", ("me", "CT"), [0, 0, 0], (0, 0));
+    post(&mut app, 10, "live", ("me", "CT"), [11, 7, 2], (7, 5));
+    // The game is closed and started again while the last clip of the first run is written.
+    app.game_closes(GAME);
+    app.game_starts(GAME);
+    post(&mut app, 13, "live", ("me", "CT"), [0, 0, 0], (0, 0));
+    app.game_ends(GAME);
+
+    let clip = cut(&mut app, 14);
+    let of = app.clip_now(clip).fact::<InMatch>().expect("the clip knows its match").of;
+    assert_eq!((of.kda.kills, of.outcome), (0, Outcome::Running));
+    assert_eq!(app.published::<MatchEnded>().len(), 1, "only that of the first run");
+
+    app.game_ends(GAME);
+    let began: Vec<_> = app.published::<MatchStarted>().iter().map(|own| own.run).collect();
+    let ended: Vec<_> = app.published::<MatchEnded>().iter().map(|own| own.run).collect();
+    assert_eq!(began, ended);
+    assert!(began[0].is_some() && began[0] < began[1], "{began:?}");
+}
+
+#[test]
+fn a_match_played_on_after_a_restart_of_the_game_is_of_the_new_run() {
+    let mut app = app();
+    post(&mut app, 1, "live", ("me", "CT"), [3, 1, 0], (2, 1));
+    app.game_closes(GAME);
+    app.game_starts(GAME);
+    post(&mut app, 4, "live", ("me", "CT"), [3, 1, 0], (2, 2));
+    app.game_ends(GAME);
+    assert_eq!(app.published::<MatchEnded>().len(), 0);
+    app.game_ends(GAME);
+    assert_eq!(app.published::<MatchEnded>().len(), 1);
 }

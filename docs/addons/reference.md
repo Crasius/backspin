@@ -395,6 +395,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `Permission::Internet(String)` | A host by its name, `discord.com`; `*.example.com` for all below it, with at least two words behind the `*.`. |
+| `Permission::Entered(String)` | The address the user entered into this setting of the add-on, a text or a secret, by its key: that scheme, host and port and no other, as it stands there at the moment of the request. |
 | `Permission::SendClips` | Send a clip's video or picture to the hosts it may reach. |
 | `Permission::Files(String)` | Read a folder: `steam:730/game/csgo` for a game's install, `riot:league_of_legends` for one of Riot's by its product name, `appdata:Name` for another program's data, `backspin:earlier` for what Backspin kept itself before an add-on did (`collections.json`), and nothing else of it. |
 | `Permission::HomeNetwork` | Offer a clip to other devices at home. |

@@ -61,7 +61,7 @@ fn address_at_home() -> Option<Ipv4Addr> {
 
 fn is_at_home(address: IpAddr) -> bool {
     match address {
-        IpAddr::V4(own) => own.is_private() || own.is_link_local() || own.is_loopback(),
+        IpAddr::V4(own) => own.is_link_local() || bsp_cloud::http::is_at_home(address),
         IpAddr::V6(_) => false,
     }
 }

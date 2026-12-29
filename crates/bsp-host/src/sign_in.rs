@@ -322,7 +322,7 @@ fn client(service: &SignIn, redirect: Option<String>) -> Result<Client, Fault> {
 /// Has the user sign in (module doc). It returns once the browser came back.
 pub(crate) fn sign_in(service: SignIn, own: &Own, work: &Work) -> Result<Blob, Fault> {
     for address in [&service.page, &service.tokens, &service.ends] {
-        own.hosts.check(&Address::read(address)?.host)?;
+        own.check(&Address::read(address)?)?;
     }
     let unstarted = |error: io::Error| fault(FaultKind::Failed, format!("{}", error.kind()));
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(unstarted)?;

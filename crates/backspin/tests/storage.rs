@@ -6,7 +6,7 @@ use backspin::prelude::*;
 use backspin::storage::{self, *};
 use backspin::test::{TestApp, clip};
 
-#[derive(Settings, Default)]
+#[derive(Settings)]
 struct Prefs {
     /// Folder
     path: String,

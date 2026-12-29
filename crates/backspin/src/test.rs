@@ -802,7 +802,7 @@ impl<T: Addon> TestApp<T> {
         let (place, about) = (Place::Region(name.clone()), Subject::Own(about.clone()));
         let view = self.show(&place, None, about);
         let draws = matches!(self.shown.get(&view), Some((_, Content::View(_))));
-        draws.then(|| Shown { app: self, view })
+        draws.then_some(Shown { app: self, view })
     }
 
     /// The sheet that is open.

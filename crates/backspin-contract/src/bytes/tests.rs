@@ -13,7 +13,7 @@ use crate::view::{Choice, Icon, Kind, Look, Node, On, Reaction, Tone, Value};
 use crate::{Blob, decode, encode};
 
 fn text(text: &str) -> Node {
-    Kind::Text { text: text.into(), style: crate::view::TextStyle::Heading }.into()
+    Kind::text(text, crate::view::TextStyle::Heading).into()
 }
 
 fn clip() -> Clip {

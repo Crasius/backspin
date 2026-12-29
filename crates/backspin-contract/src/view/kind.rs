@@ -2,9 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Icon, MenuEntry, Picture, TextStyle, Weight};
+use super::{Amount, Icon, Letters, MenuEntry, Picture, TextStyle, Tone, Weight};
 use crate::clip::ClipId;
-use crate::drawing::Drawing;
+use crate::drawing::{Color, Drawing};
 use crate::is_default;
 
 /// One entry of a select, tabs or segments.
@@ -16,6 +16,9 @@ pub struct Choice {
     pub icon: Option<Icon>,
     #[serde(skip_serializing_if = "is_default")]
     pub hint: String,
+    /// A dot in this colour: there is something to say about this one, and `hint` says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark: Option<Tone>,
 }
 
 impl<T: Into<String>> From<T> for Choice {
@@ -48,6 +51,12 @@ pub enum Kind {
     /// moves it.
     Split {
         share: f32,
+        /// The first is above the second.
+        #[serde(default, skip_serializing_if = "is_default")]
+        is_down: bool,
+        /// The least each of them has, in points.
+        #[serde(default, skip_serializing_if = "is_default")]
+        least: [f32; 2],
     },
     /// Scrolls its children when they are higher than its space.
     Scroll,
@@ -70,6 +79,9 @@ pub enum Kind {
         text: String,
         #[serde(default, skip_serializing_if = "is_default")]
         style: TextStyle,
+        /// What stands behind `text` in the same lines, each with a look of its own.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        runs: Vec<Run>,
     },
     /// How many clips the wall shows now, `6 clips`: the app says it, as it follows the filter and
     /// the search. For what stands over the wall ([`crate::place::Place::ShownHead`]).
@@ -280,13 +292,22 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "is_default")]
         is_one: bool,
     },
-    /// Rows of one height, drawn as far as they are in view. The children are the rows from
-    /// `first`; the app asks for others with [`Value::Range`].
+    /// Rows drawn as far as they are in view. The children are the rows from `first`; the app asks
+    /// for others with [`Value::Range`].
     List {
         count: u32,
         row_height: f32,
         #[serde(default, skip_serializing_if = "is_default")]
         first: u32,
+        /// Where they are not all as high: so many rows of that height, one after the other.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        heights: Vec<(u32, f32)>,
+        /// The rows that head those below them: the one whose part is at the top stays there.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        heads: Vec<u32>,
+        /// The first child is the head of the first row, which stands before it in the list.
+        #[serde(default, skip_serializing_if = "is_default")]
+        has_head: bool,
     },
 
     // The app's own parts.
@@ -322,6 +343,73 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "is_default")]
         may_overlap: bool,
     },
+}
+
+impl Kind {
+    /// Words in one look.
+    pub fn text(text: impl Into<String>, style: TextStyle) -> Self {
+        Self::Text { text: text.into(), style, runs: Vec::new() }
+    }
+}
+
+/// A piece of a [`Kind::Text`] with a look of its own.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Run {
+    /// `{}` in it stands for what [`Run::says`] comes to.
+    pub text: String,
+    /// Before the words, as high as they are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Icon>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ink: Option<Color>,
+    /// Behind the words: a marked place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Color>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub letters: Letters,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<WordLine>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub hint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub says: Option<Says>,
+    /// It is a link, and this is what a click on it does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<u32>,
+}
+
+/// A line at words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WordLine {
+    Under,
+    Through,
+}
+
+/// A number in words that follows a value in the app. Its room is that of the widest it can be, so
+/// nothing around it moves while it runs.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Says {
+    pub number: Amount,
+    pub form: Form,
+}
+
+/// How a number is said.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Form {
+    /// With so many digits behind the point.
+    Number(u8),
+    /// Seconds as `1:05`.
+    Time,
+    /// The one of these at this place, the first at 0.
+    OneOf(Vec<String>),
+}
+
+impl Default for Form {
+    fn default() -> Self {
+        Self::Number(0)
+    }
 }
 
 /// A part of a [`Kind::Board`], in the board's units.

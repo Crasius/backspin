@@ -16,7 +16,7 @@ fn node(kind: Kind, children: Vec<Node>) -> Node {
 
 /// 60 rows of 4 parts each: 301 nodes.
 fn tree() -> Node {
-    let word = |text: String| node(Kind::Text { text, style: TextStyle::Label }, Vec::new());
+    let word = |text: String| node(Kind::text(text, TextStyle::Label), Vec::new());
     let row = |at: u32| {
         let icon = Kind::Icon(Icon::TROPHY);
         let button = Kind::Button {

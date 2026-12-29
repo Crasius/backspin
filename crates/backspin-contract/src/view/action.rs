@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::Icon;
+use super::{HandAt, Icon};
 use crate::clip::ClipId;
 use crate::is_default;
 
@@ -217,6 +217,10 @@ pub enum Value {
     Number(f64),
     /// The place in the choices.
     Index(u32),
+    /// What a [`super::Hand`] did.
+    Hand(HandAt),
+    /// Where a [`super::Behaviour::Point`] is.
+    Point([f64; 2]),
     Clips(Vec<ClipId>),
     Drop(Drop),
     /// Rows wanted of a list.

@@ -1,4 +1,4 @@
-Contract 3. Written by tests/schema.rs; `?` may be left out.
+Contract 4. Written by tests/schema.rs; `?` may be left out.
 
 == bytes
 Packed<T> is written by hand
@@ -64,6 +64,25 @@ Color
   | Line
   | Surface
   | Rgba (u8) (u8) (u8) (u8)
+  | Pair ([u8;4]) ([u8;4])
+  | Of (Hue) (u8)
+Hue
+  | Tone (Tone)
+  | Ink
+  | Text
+  | Muted
+  | Faint
+  | Line
+  | Edge
+  | Ground
+  | Surface
+  | Control
+  | Field
+  | Hover
+  | Pressed
+  | OnAccent
+  | Scrim
+  | OnPicture
 Stroke
   width?: f32
   color?: Color
@@ -81,6 +100,31 @@ Shape
   | Text at: [f32;2] text: String size: f32 color: Color align: Anchor
   | Icon at: [f32;2] size: f32 icon: Icon color: Color
   | Picture at: [f32;2] size: [f32;2] picture: Picture round: f32
+  | Part (Box<Part>)
+Part
+  key?: String
+  outline?: Option<Outline>
+  line?: LineStyle
+  shapes?: Vec<Shape>
+  around?: Option<[f32;2]>
+  look?: Look
+  on?: Vec<Reaction>
+Outline
+  | Rect at: [f32;2] size: [f32;2]
+  | Circle at: [f32;2] radius: f32
+  | Ring at: [f32;2] inner: f32 outer: f32 from: f32 to: f32
+  | Polygon (Vec<[f32;2]>)
+  | Path steps: Vec<Step> reach?: f32
+Step
+  | Start ([f32;2])
+  | Line ([f32;2])
+  | Bend ([f32;2]) ([f32;2])
+  | Curve ([f32;2]) ([f32;2]) ([f32;2])
+  | Close
+LineStyle
+  is_round?: bool
+  dashes?: Option<[f32;2]>
+  trim?: Option<[Amount;2]>
 Face
   | App
   | Narrow
@@ -94,6 +138,7 @@ Anchor
   | RightMiddle
 Drawing
   size?: [f32;2]
+  is_spread?: bool
   shapes?: Vec<Shape>
 
 == input
@@ -1006,6 +1051,20 @@ Look
   shows?: Option<Shows>
   menu?: Vec<MenuEntry>
   is_alone?: bool
+  paint?: Option<Box<Paint>>
+  room?: Option<Box<Room>>
+  when?: Vec<When>
+  ease?: Option<Ease>
+  appears?: Option<Box<Motion>>
+  scope?: String
+  hands?: Vec<Hand>
+  does?: Option<Box<Behaviour>>
+  above?: Option<Box<Above>>
+  lives?: Vec<Live>
+  invalid_because?: Option<String>
+  is_read_only?: bool
+  is_busy?: bool
+  comes_into_view?: bool
 Node
   kind?: Kind
   look?: Look
@@ -1078,6 +1137,8 @@ Value
   | Text (String)
   | Number (f64)
   | Index (u32)
+  | Hand (HandAt)
+  | Point ([f64;2])
   | Clips (Vec<ClipId>)
   | Drop (Drop)
   | Range first: u32 count: u32
@@ -1085,10 +1146,111 @@ Value
   | Set key: String value: u32
   | Placed key: String at: [f32;2] size: [f32;2]
   | Newer (and whatever is newer)
+Hand
+  what?: Gesture
+  held?: Held
+  action?: Option<u32>
+  does?: Vec<Effect>
+Gesture
+  | Click (Button)
+  | Single (Button)
+  | Double (Button)
+  | Hold button: Button ms: u16
+  | Press (Button)
+  | Release (Button)
+  | Drag button: Button has_path?: bool
+  | Wheel
+  | Hover
+  | Key (String)
+  | Newer (and whatever is newer)
+Button
+  | Left
+  | Right
+  | Middle
+  | Back
+  | Forward
+  | Newer (and whatever is newer)
+Held
+  ctrl?: Need
+  shift?: Need
+  alt?: Need
+Need
+  | Any
+  | Yes
+  | No
+Keys
+  ctrl?: bool
+  shift?: bool
+  alt?: bool
+Effect
+  | Flip (String)
+  | Set (String) (f64)
+Phase
+  | Whole
+  | Start
+  | Move
+  | End
+  | Cancel
+  | Newer (and whatever is newer)
+HandAt
+  at?: [f32;2]
+  part?: [f32;2]
+  from?: [f32;2]
+  by?: [f32;2]
+  path?: Packed<Place>
+  phase?: Phase
+  button?: Button
+  keys?: Keys
+  grip?: u32
+Behaviour
+  | Press
+  | Toggle is_on?: Option<bool>
+  | Pick is_on: bool
+  | Range (Range)
+  | Point (Point)
+  | Walk way: Walk
+Range
+  at?: f64
+  least?: f64
+  most?: f64
+  step?: f64
+  unit?: String
+  by?: Turn
+  live?: String
+  is_told_at_the_end?: bool
+Turn
+  | Across
+  | Up
+  | Drag (f32)
+  | Around (f32) (f32)
+  | Cells (u16)
+Point
+  at?: [f64;2]
+  least?: [f64;2]
+  most?: [f64;2]
+  step?: [f64;2]
+  live?: String
+  is_told_at_the_end?: bool
+Walk
+  | Across
+  | Down
+  | Both
+Above
+  flag?: String
+  side?: Side
+  align?: Align
+  is_bare?: bool
+  node?: Node
+Side
+  | Below
+  | Over
+  | Left
+  | Right
 Choice
   label?: String
   icon?: Option<Icon>
   hint?: String
+  mark?: Option<Tone>
 Kind
   | Nothing
   | Row
@@ -1097,14 +1259,14 @@ Kind
   | Grid columns: u16
   | Table
   | Stack
-  | Split share: f32
+  | Split share: f32 is_down?: bool least?: [f32;2]
   | Scroll
   | Card
   | Section title: String
   | Setting label: String
   | Spacer
   | Divider
-  | Text text: String style?: TextStyle
+  | Text text: String style?: TextStyle runs?: Vec<Run>
   | ShownCount
   | Icon (Icon)
   | Picture (Picture)
@@ -1134,11 +1296,31 @@ Kind
   | Tick label: String icon?: Option<Icon> is_on: bool hue?: Option<u32> by_itself?: String
   | Sentence icon?: Option<Icon> start: String phrases?: Vec<Phrase>
   | Picker rows: Vec<PickRow> placeholder?: String create?: Option<Create> most?: u32 is_one?: bool
-  | List count: u32 row_height: f32 first?: u32
+  | List count: u32 row_height: f32 first?: u32 heights?: Vec<(u32, f32)> heads?: Vec<u32> has_head?: bool
   | Clips clips: Vec<ClipId> in_one_line?: bool
   | Player (ClipId)
   | Region name: String subject?: crate::Blob
   | Board size: [f32;2] step?: f32 parts: Vec<BoardPart> picked?: String may_overlap?: bool
+Run
+  text?: String
+  icon?: Option<Icon>
+  ink?: Option<Color>
+  fill?: Option<Color>
+  letters?: Letters
+  line?: Option<WordLine>
+  hint?: String
+  says?: Option<Says>
+  action?: Option<u32>
+WordLine
+  | Under
+  | Through
+Says
+  number?: Amount
+  form?: Form
+Form
+  | Number (u8)
+  | Time
+  | OneOf (Vec<String>)
 BoardPart
   key?: String
   label?: String
@@ -1179,3 +1361,181 @@ Count
   least?: u32
   fewer?: String
   more?: String
+Live
+  key?: String
+  value?: LiveValue
+  ease?: Option<Ease>
+  action?: Option<u32>
+LiveValue
+  | Flag (bool)
+  | Number (f64)
+  | Clock ms: u32 is_running: bool repeats?: bool at?: f32
+  | Pointer over: String stops?: Vec<f32>
+Amount
+  at?: f32
+  follows?: Option<Follows>
+Follows
+  key?: String
+  is_down?: bool
+  along?: Vec<[f32;2]>
+  curves?: Vec<Curve>
+Ease
+  ms?: u16
+  curve?: Curve
+Curve
+  | Out
+  | In
+  | InOut
+  | Even
+  | Spring
+Motion
+  from?: Paint
+  ease?: Ease
+  after_ms?: u16
+Paint
+  fill?: Option<Vec<Fill>>
+  ink?: Option<Color>
+  edge?: Option<Edge>
+  corners?: Option<Corners>
+  shade?: Option<Shade>
+  opacity?: Option<Amount>
+  turn?: Option<Amount>
+  scale?: Option<Amount>
+  shift?: Option<[Amount;2]>
+  at?: Option<[Amount;2]>
+  cuts?: Option<bool>
+  is_hidden?: Option<bool>
+  cursor?: Option<Cursor>
+Room
+  pad?: Option<Sides>
+  gap?: Option<[f32;2]>
+  width?: Option<Length>
+  height?: Option<Length>
+  least_width?: Option<f32>
+  least_height?: Option<f32>
+  most_width?: Option<f32>
+  most_height?: Option<f32>
+  ratio?: Option<f32>
+  grow?: Option<f32>
+  runs?: Option<Axis>
+  spread?: Option<Spread>
+  stands?: Option<Align>
+  tracks?: Option<Vec<Track>>
+  least_cell?: Option<f32>
+  span?: Option<u16>
+  scrolls?: Option<Scrolls>
+  is_gone?: Option<bool>
+  sticks?: Option<bool>
+  rank?: Option<u16>
+  letters?: Option<Letters>
+Length
+  to?: Amount
+  is_share?: bool
+Track
+  | Points (f32)
+  | Share (f32)
+  | Fit
+  | Between (f32) (f32)
+Axis
+  | Across
+  | Down
+Scrolls
+  way?: Axis
+  snaps?: bool
+  follows_end?: bool
+Letters
+  size?: Option<f32>
+  weight?: Option<u16>
+  spacing?: Option<f32>
+  is_slanted?: Option<bool>
+  face?: Option<crate::drawing::Face>
+  most_lines?: Option<u16>
+  stands?: Option<Align>
+  can_be_marked?: Option<bool>
+Sides
+  top?: f32
+  right?: f32
+  bottom?: f32
+  left?: f32
+Fill
+  | Color (Color)
+  | Along angle: f32 stops: Vec<Stop>
+  | Around at: [f32;2] reach: f32 stops: Vec<Stop>
+  | Turning at: [f32;2] stops: Vec<Stop>
+  | Picture picture: Picture fit?: Fit focus?: Option<[f32;2]>
+Stop
+  at?: f32
+  color?: Color
+Fit
+  | Cover
+  | Whole
+  | Stretch
+Edge
+  width?: Sides
+  color?: Color
+Corners
+  | Tile
+  | Control
+  | Card
+  | Round
+  | Points ([f32;4])
+Shade
+  | Flat
+  | Raised
+  | Floating
+Cursor
+  | Arrow
+  | Hand
+  | Grab
+  | Cross
+  | Text
+  | SizeAcross
+  | SizeDown
+  | Forbidden
+Spread
+  | Start
+  | Center
+  | End
+  | Between
+  | Around
+When
+  on?: Cond
+  paint?: Paint
+  room?: Room
+Cond
+  | Is (State)
+  | Live key: String from: f32 to: f32
+  | Wide from: f32 below: f32
+  | High from: f32 below: f32
+  | Within (String) (Box<Cond>)
+  | All (Vec<Cond>)
+  | Any (Vec<Cond>)
+  | Not (Box<Cond>)
+State
+  | Hover
+  | Pressed
+  | Focus
+  | FocusSeen
+  | FocusWithin
+  | Dragged
+  | CanDrop
+  | DropOver
+  | DropRefused
+  | Selected
+  | Checked
+  | Mixed
+  | Open
+  | Renaming
+  | Empty
+  | Draft
+  | Invalid
+  | ReadOnly
+  | Disabled
+  | Busy
+  | Light
+  | Dark
+  | LessMotion
+  | WindowBehind
+  | GameRuns
+  | HostGone
+  | Newer (and whatever is newer)

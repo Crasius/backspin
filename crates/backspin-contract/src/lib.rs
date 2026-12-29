@@ -63,7 +63,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// The generation of this contract. The host serves this one and says so to an add-on of another.
-pub const CONTRACT: u32 = 3;
+pub const CONTRACT: u32 = 4;
 
 /// Bytes on their own, written as one block and not as a list of numbers. Its `Debug` says only
 /// how many: what a game's add-on is sent may hold a credential (a match report's session), and

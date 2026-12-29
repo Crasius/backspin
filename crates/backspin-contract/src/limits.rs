@@ -4,9 +4,12 @@
 //! Each looks once at what comes ([`content`], [`view`]): what is over a limit, or has a number that
 //! is none, is not laid out.
 
-use crate::drawing::{Drawing, Shape};
+use crate::drawing::{Drawing, Outline, Part, Shape, Step};
 use crate::place::Content;
-use crate::view::{Kind, MenuEntry, Node};
+use crate::view::{
+    Amount, Behaviour, Cond, Fill, Follows, Gesture, Hand, Kind, Length, Live, LiveValue, Look,
+    MenuEntry, Node, Paint, Room, Run, Track, When,
+};
 
 /// The most nodes of a view, with its menus' entries, its choices and the shapes it draws. A long
 /// text counts as one for every 64 bytes.
@@ -23,6 +26,8 @@ const OUTLINES: usize = 4;
 /// The most points of all lines and outlines of a view together. The longest trail the mouse
 /// overlay can be set to has 5,600, one with a setting that makes no sense 10,000 (our own bound).
 pub const POINTS: usize = 50_000;
+/// How many points a curve of a path may be made of.
+const CURVE: usize = 16;
 /// No side, gap or number of a view is larger, in points.
 const FAR: f32 = 1e6;
 
@@ -101,14 +106,129 @@ fn node(own: &Node, level: usize, size: &mut Size) -> Result<(), Refused> {
     size.levels = size.levels.max(level);
     // One that is too deep is not followed to its end.
     fits(*size)?;
-    let look = &own.look;
-    let sides = [look.width, look.height, look.max_width, Some(look.grow)];
-    if !sides.into_iter().flatten().all(is_side) {
-        return Err(Refused::Broken);
-    }
-    entries(&look.menu, level, size);
+    look(&own.look, level, size)?;
     kind(&own.kind, level, size)?;
     own.children.iter().chain(&own.tools).try_for_each(|child| node(child, level + 1, size))
+}
+
+/// What hangs on a node or on a part of a drawing.
+fn look(own: &Look, level: usize, size: &mut Size) -> Result<(), Refused> {
+    let sides = [own.width, own.height, own.max_width, Some(own.grow)];
+    let is_sound = sides.into_iter().flatten().all(is_side)
+        && own.paint.as_deref().is_none_or(|own| paint(own, size))
+        && own.room.as_deref().is_none_or(|own| room(own, size))
+        && own.when.iter().all(|own| when(own, size))
+        && own.appears.as_deref().is_none_or(|own| paint(&own.from, size))
+        && own.hands.iter().all(|own| hand(own, size))
+        && own.lives.iter().all(|own| live(own, size))
+        && own.does.as_deref().is_none_or(is_behaviour);
+    if !is_sound {
+        return Err(Refused::Broken);
+    }
+    entries(&own.menu, level, size);
+    own.above.as_deref().map_or(Ok(()), |own| node(&own.node, level + 1, size))
+}
+
+fn paint(own: &Paint, size: &mut Size) -> bool {
+    let fills = own.fill.iter().flatten();
+    let is_filled = fills.into_iter().all(|fill| {
+        size.nodes += 1;
+        match fill {
+            Fill::Color(_) | Fill::Picture { .. } => true,
+            Fill::Along { stops, .. }
+            | Fill::Around { stops, .. }
+            | Fill::Turning { stops, .. } => {
+                size.points += stops.len();
+                stops.iter().all(|own| own.at.is_finite())
+            }
+        }
+    });
+    let pairs = [&own.shift, &own.at].into_iter().flatten().flatten();
+    let amounts = [&own.opacity, &own.turn, &own.scale].into_iter().flatten().chain(pairs);
+    is_filled && amounts.into_iter().all(|own| amount(own, size))
+}
+
+fn room(own: &Room, size: &mut Size) -> bool {
+    let gaps = own.gap.into_iter().flatten();
+    let pads = own.pad.into_iter().flat_map(|own| [own.top, own.right, own.bottom, own.left]);
+    let bounds = [own.least_width, own.least_height, own.most_width, own.most_height];
+    let others = [own.ratio, own.grow, own.least_cell];
+    let sides = bounds.into_iter().chain(others).flatten().chain(gaps).chain(pads);
+    let tracks = own.tracks.iter().flatten().all(|own| match *own {
+        Track::Points(own) | Track::Share(own) => is_side(own),
+        Track::Between(least, most) => is_side(least) && is_side(most),
+        Track::Fit => true,
+    });
+    size.nodes += own.tracks.as_ref().map_or(0, Vec::len);
+    let lengths = [&own.width, &own.height].into_iter().flatten();
+    tracks
+        && sides.into_iter().all(is_side)
+        && lengths.into_iter().all(|Length { to, .. }| to.at >= 0.0 && amount(to, size))
+}
+
+fn amount(own: &Amount, size: &mut Size) -> bool {
+    is_near(own.at) && own.follows.as_ref().is_none_or(|own| follows(own, size))
+}
+
+fn follows(own: &Follows, size: &mut Size) -> bool {
+    size.points += own.along.len();
+    let is_rising = own.along.is_sorted_by(|[before, _], [next, _]| before <= next);
+    is_rising && own.along.iter().flatten().all(|own| own.is_finite())
+}
+
+fn when(own: &When, size: &mut Size) -> bool {
+    own.on.depth() <= Cond::DEEPEST
+        && cond(&own.on, size)
+        && paint(&own.paint, size)
+        && room(&own.room, size)
+}
+
+fn cond(own: &Cond, size: &mut Size) -> bool {
+    size.nodes += 1;
+    match own {
+        Cond::Is(_) => true,
+        Cond::Live { from, to, .. } => !from.is_nan() && !to.is_nan(),
+        Cond::Wide { from, below } | Cond::High { from, below } => {
+            !from.is_nan() && !below.is_nan()
+        }
+        Cond::Within(_, own) | Cond::Not(own) => cond(own, size),
+        Cond::All(all) | Cond::Any(all) => all.iter().all(|own| cond(own, size)),
+    }
+}
+
+fn hand(own: &Hand, size: &mut Size) -> bool {
+    size.nodes += 1 + own.does.len();
+    let Gesture::Key(key) = &own.what else { return true };
+    crate::keys::normal(key).is_some()
+}
+
+fn live(own: &Live, size: &mut Size) -> bool {
+    size.nodes += 1;
+    match &own.value {
+        LiveValue::Flag(_) => true,
+        LiveValue::Number(own) => own.is_finite(),
+        LiveValue::Clock { ms, at, .. } => *ms > 0 && at.is_finite(),
+        LiveValue::Pointer { stops, .. } => {
+            size.points += stops.len();
+            stops.iter().all(|own| own.is_finite()) && stops.is_sorted()
+        }
+    }
+}
+
+fn is_behaviour(own: &Behaviour) -> bool {
+    match own {
+        Behaviour::Press
+        | Behaviour::Toggle { .. }
+        | Behaviour::Pick { .. }
+        | Behaviour::Walk { .. } => true,
+        Behaviour::Range(own) => is_range((own.at, own.least, own.most, own.step)),
+        Behaviour::Point(own) => (0..2)
+            .all(|axis| is_range((own.at[axis], own.least[axis], own.most[axis], own.step[axis]))),
+    }
+}
+
+const fn is_near(own: f32) -> bool {
+    own >= -FAR && own <= FAR
 }
 
 const fn is_side(side: f32) -> bool {
@@ -121,12 +241,19 @@ const fn is_range((value, min, max, step): (f64, f64, f64, f64)) -> bool {
 
 fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
     let is_sound = match own {
-        Kind::Text { text, .. } | Kind::Qr(text) | Kind::Field { text, .. } => {
+        Kind::Text { text, runs, .. } => {
+            size.nodes += text.len() / WORDS;
+            runs.iter().all(|own| run(own, size))
+        }
+        Kind::Qr(text) | Kind::Field { text, .. } => {
             size.nodes += text.len() / WORDS;
             true
         }
-        Kind::Split { share } => is_side(*share),
-        Kind::List { row_height, .. } => is_side(*row_height),
+        Kind::Split { share, least, .. } => is_side(*share) && least.iter().copied().all(is_side),
+        Kind::List { row_height, heights, heads, .. } => {
+            size.nodes += heights.len() + heads.len();
+            is_side(*row_height) && heights.iter().all(|(_, own)| is_side(*own))
+        }
         Kind::Progress(part) => part.is_none_or(f32::is_finite),
         Kind::Number { value, min, max, step, .. } | Kind::Slider { value, min, max, step, .. } => {
             is_range((*value, *min, *max, *step))
@@ -165,6 +292,11 @@ fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
         _ => true,
     };
     if is_sound { Ok(()) } else { Err(Refused::Broken) }
+}
+
+fn run(own: &Run, size: &mut Size) -> bool {
+    size.nodes += 1 + own.text.len() / WORDS;
+    own.says.as_ref().is_none_or(|own| amount(&own.number, size))
 }
 
 fn entries(all: &[MenuEntry], level: usize, size: &mut Size) {
@@ -209,6 +341,10 @@ fn shapes(
             Shape::Cut { shapes: inside, .. } => {
                 shapes(inside, level + 1, (&mut *size, &mut *work))?;
             }
+            Shape::Part(own) => {
+                part(own, level, (&mut *size, &mut *work))?;
+                shapes(&own.shapes, level + 1, (&mut *size, &mut *work))?;
+            }
             Shape::Rect { .. }
             | Shape::Circle { .. }
             | Shape::Glow { .. }
@@ -217,6 +353,42 @@ fn shapes(
             | Shape::Picture { .. } => {}
         }
     }
+    Ok(())
+}
+
+fn part(own: &Part, level: usize, (size, work): (&mut Size, &mut usize)) -> Result<(), Refused> {
+    look(&own.look, level, size)?;
+    let trims = own.line.trim.iter().flatten();
+    let is_line = trims.into_iter().all(|own| amount(own, size))
+        && own.line.dashes.is_none_or(|own| own.iter().all(|own| *own > 0.0));
+    let (points, is_sound) = match &own.outline {
+        None | Some(Outline::Rect { .. } | Outline::Circle { .. }) => (0, true),
+        Some(Outline::Ring { inner, outer, from, to, .. }) => {
+            (0, is_side(*inner) && inner <= outer && from.is_finite() && to.is_finite())
+        }
+        Some(Outline::Polygon(all)) => (all.len(), true),
+        Some(Outline::Path { steps, reach }) => {
+            let points = steps.iter().map(|own| match own {
+                Step::Start(_) | Step::Line(_) | Step::Close => 1,
+                Step::Bend(..) | Step::Curve(..) => CURVE,
+            });
+            (points.sum(), is_side(*reach))
+        }
+    };
+    if !is_line || !is_sound {
+        return Err(Refused::Broken);
+    }
+    let is_area = match &own.outline {
+        Some(Outline::Path { steps, .. }) => steps.last() == Some(&Step::Close),
+        _ => true,
+    };
+    if is_area {
+        if points > OUTLINE {
+            return Err(Refused::Large);
+        }
+        *work += points * points;
+    }
+    size.points += points;
     Ok(())
 }
 
@@ -240,7 +412,7 @@ mod tests {
 
     fn outlines(count: usize, points: usize) -> Kind {
         let one = Shape::Polygon { points: vec![[0.0, 0.0]; points], fill: Tone::Good.into() };
-        Kind::Drawing(Drawing { size: [10.0, 10.0], shapes: vec![one; count] })
+        Kind::Drawing(Drawing { shapes: vec![one; count], ..Drawing::new(10.0, 10.0) })
     }
 
     /// Each shape that is as large as what an add-on puts into it, with `count` points or bytes.
@@ -280,7 +452,7 @@ mod tests {
 
     #[test]
     fn what_one_shape_holds_counts_wherever_a_drawing_stands() {
-        let drawn = |shapes: Vec<Shape>| Drawing { size: [9.0; 2], shapes };
+        let drawn = |shapes: Vec<Shape>| Drawing { shapes, ..Drawing::new(9.0, 9.0) };
         for ((name, small), (_, large)) in long(POINTS / 2).into_iter().zip(long(NODES * WORDS)) {
             let two = drawn(vec![small.clone(), small.clone()]);
             assert_eq!(content(&Content::Frames(vec![two.clone(), two])), Ok(()), "{name}");
@@ -300,7 +472,7 @@ mod tests {
         for _ in 1..times {
             own = Shape::Cut { at: [0.0; 2], size: [9.0; 2], shapes: vec![own] };
         }
-        Kind::Drawing(Drawing { size: [10.0, 10.0], shapes: vec![own] })
+        Kind::Drawing(Drawing { shapes: vec![own], ..Drawing::new(10.0, 10.0) })
     }
 
     #[test]
@@ -315,7 +487,7 @@ mod tests {
             own.look.width = Some(width);
             own
         };
-        let words = |bytes| Kind::Text { text: "a".repeat(bytes), style: TextStyle::Body };
+        let words = |bytes| Kind::text("a".repeat(bytes), TextStyle::Body);
         let (large, broken) = (Err(Refused::Large), Err(Refused::Broken));
         let cases = [
             ("as many nodes as may be", wide(NODES), Ok(())),
@@ -339,5 +511,88 @@ mod tests {
         for (name, own, expected) in cases {
             assert_eq!(content(&Content::View(own)), expected, "{name}");
         }
+    }
+
+    /// What hangs on a node counts and is looked at like the node itself, on a node and on a part of
+    /// a drawing.
+    #[test]
+    fn a_look_is_refused_for_what_is_in_it() {
+        let follows = |along: Vec<[f32; 2]>| Amount {
+            at: 0.0,
+            follows: Some(Follows { along, ..Follows::default() }),
+        };
+        let turned = |turn: Amount| Some(Box::new(Paint { turn: Some(turn), ..Paint::default() }));
+        let deep = (0..Cond::DEEPEST).fold(Cond::default(), |own, _| Cond::Not(Box::new(own)));
+        let range = |at| {
+            let own = crate::view::Range { at, most: 1.0, ..crate::view::Range::default() };
+            Some(Box::new(Behaviour::Range(own)))
+        };
+        let key = |key: &str| Hand { what: Gesture::Key(key.into()), ..Hand::default() };
+        let room = |own: Room| Some(Box::new(own));
+        let least = |own: f32| room(Room { least_width: Some(own), ..Room::default() });
+        let above = |inside: Node| {
+            Some(Box::new(crate::view::Above { node: inside, ..crate::view::Above::default() }))
+        };
+        let many = vec![When::default(); NODES + 1];
+        let rest = Look::default;
+        let (large, broken) = (Err(Refused::Large), Err(Refused::Broken));
+        let cases = [
+            ("a turn", Look { paint: turned((-90.0).into()), ..rest() }, Ok(())),
+            ("one to nowhere", Look { paint: turned(f32::NAN.into()), ..rest() }, broken),
+            (
+                "points that rise",
+                Look { paint: turned(follows(vec![[0.0, 9.0], [1.0, 0.0]])), ..rest() },
+                Ok(()),
+            ),
+            (
+                "points that do not",
+                Look { paint: turned(follows(vec![[1.0, 9.0], [0.0, 0.0]])), ..rest() },
+                broken,
+            ),
+            (
+                "too many of them",
+                Look { paint: turned(follows(vec![[0.0; 2]; POINTS + 1])), ..rest() },
+                large,
+            ),
+            ("too many conditions", Look { when: many, ..rest() }, large),
+            (
+                "one too deep",
+                Look { when: vec![When { on: deep, ..When::default() }], ..rest() },
+                broken,
+            ),
+            ("a range", Look { does: range(0.5), ..rest() }, Ok(())),
+            ("one to nowhere", Look { does: range(f64::NAN), ..rest() }, broken),
+            ("a key", Look { hands: vec![key("Ctrl+S")], ..rest() }, Ok(())),
+            ("one there is not", Look { hands: vec![key("Ctrl+Left")], ..rest() }, broken),
+            ("a room", Look { room: least(9.0), ..rest() }, Ok(())),
+            ("one below nothing", Look { room: least(-9.0), ..rest() }, broken),
+            ("what opens over it", Look { above: above(deep_node()), ..rest() }, large),
+        ];
+        for (name, look, expected) in cases {
+            let part = Shape::Part(Box::new(Part { look: look.clone(), ..Part::default() }));
+            let drawn = Drawing::new(9.0, 9.0).shape(part);
+            assert_eq!(view(&Node { look, ..Node::default() }), expected, "{name}");
+            assert_eq!(view(&Kind::Drawing(drawn.clone()).into()), expected, "{name} in a drawing");
+            assert_eq!(content(&Content::Frames(vec![drawn])), expected, "{name} in a layer");
+        }
+    }
+
+    fn deep_node() -> Node {
+        deep(LEVELS)
+    }
+
+    #[test]
+    fn a_path_counts_as_what_is_drawn_of_it() {
+        let path = |count: usize, last: Option<Step>| {
+            let bend = Step::Bend([0.0; 2], [1.0; 2]);
+            let steps = std::iter::repeat_n(bend, count).chain(last).collect();
+            let outline = Some(Outline::Path { steps, reach: 4.0 });
+            let part = Part { outline, ..Part::default() };
+            view(&Kind::Drawing(Drawing::new(9.0, 9.0).shape(Shape::Part(Box::new(part)))).into())
+        };
+        assert_eq!(path(OUTLINE / CURVE - 1, Some(Step::Close)), Ok(()));
+        assert_eq!(path(OUTLINE / CURVE, Some(Step::Close)), Err(Refused::Large), "an area");
+        assert_eq!(path(POINTS / CURVE, None), Ok(()), "a line");
+        assert_eq!(path(POINTS / CURVE + 1, None), Err(Refused::Large));
     }
 }

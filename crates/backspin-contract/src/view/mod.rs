@@ -2,12 +2,19 @@
 //!
 //! A [`Node`] says what stands there, never how it is painted: the app draws it with the widgets
 //! and the theme it uses itself, keeps it, and draws it again without asking. What a user can
-//! do to it comes back as an action: the number the add-on gave it ([`Node::on`]) with a
+//! do to it comes back as an action: the number the add-on gave it ([`Node::on`], [`Hand`]) with a
 //! [`Value`].
+//!
+//! Beyond what it is, any node has a look ([`Paint`], [`Room`]), which can change with what happens
+//! to it ([`When`]), hands ([`Hand`]) and a behaviour of its own ([`Behaviour`]).
 
 mod action;
+mod hands;
 pub mod icons;
 mod kind;
+mod live;
+mod style;
+mod when;
 
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +23,19 @@ use crate::is_default;
 pub use action::{
     Counted, Drop, EmptyWall, MenuEntry, On, Reaction, Refuses, Shows, Spot, Takes, Value,
 };
-pub use kind::{BoardPart, Choice, Count, Create, Kind, Phrase, PickRow, Sizing};
+pub use hands::{
+    Above, Behaviour, Button, Effect, Gesture, Hand, HandAt, Held, Keys, Need, Phase, Place, Point,
+    Range, Side, Turn, Walk, answering,
+};
+pub use kind::{
+    BoardPart, Choice, Count, Create, Form, Kind, Phrase, PickRow, Run, Says, Sizing, WordLine,
+};
+pub use live::{Amount, Curve, Ease, Follows, Live, LiveValue, Motion};
+pub use style::{
+    Axis, Corners, Cursor, Edge, Fill, Fit, Length, Letters, Paint, Room, Scrolls, Shade, Sides,
+    Spread, Stop, Track,
+};
+pub use when::{Cond, State, When};
 
 /// One of the app's icons, by its name (`trophy`); the SDK has a constant for each. A name the
 /// app does not know is drawn as a plain dot.
@@ -184,6 +203,51 @@ pub struct Look {
     /// alone: a list the user opened to find something in.
     #[serde(skip_serializing_if = "is_default")]
     pub is_alone: bool,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paint: Option<Box<Paint>>,
+    /// Where it says the same as an older word of this look, it counts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room: Option<Box<Room>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<When>,
+    /// Its paint runs to what a `when` or a new view makes of it; without one it jumps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ease: Option<Ease>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub appears: Option<Box<Motion>>,
+    /// Its name for what stands in it ([`Cond::Within`]) and for a pointer
+    /// ([`LiveValue::Pointer`]).
+    #[serde(skip_serializing_if = "is_default")]
+    pub scope: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hands: Vec<Hand>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub does: Option<Box<Behaviour>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub above: Option<Box<Above>>,
+    /// The values of the view that live in the app; on its root.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lives: Vec<Live>,
+    /// Said why its value will not do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invalid_because: Option<String>,
+    /// It can be read, marked and copied, and not changed.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_read_only: bool,
+    /// It is at work.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_busy: bool,
+    /// What scrolls around it goes to where it is seen, once, when this begins to be said.
+    #[serde(skip_serializing_if = "is_default")]
+    pub comes_into_view: bool,
+}
+
+impl Look {
+    /// The name a screen reader says for it where it has no words of its own.
+    pub fn said(&self) -> &str {
+        if self.name.is_empty() { &self.hint } else { &self.name }
+    }
 }
 
 /// One piece of a view.
@@ -224,6 +288,15 @@ impl Node {
         1 + self.children.iter().map(Self::count).sum::<usize>()
     }
 
+    /// It and all in it: what it holds, its tools, and what opens over them.
+    pub fn each<'a>(&'a self, look: &mut impl FnMut(&'a Self)) {
+        look(self);
+        let above = self.look.above.as_deref().map(|own| &own.node);
+        for own in self.children.iter().chain(&self.tools).chain(above) {
+            own.each(look);
+        }
+    }
+
     /// Every word of the tree in reading order, for a test and a screen reader.
     pub fn words(&self) -> Vec<&str> {
         let mut words = Vec::new();
@@ -233,16 +306,18 @@ impl Node {
 
     fn collect_words<'a>(&'a self, words: &mut Vec<&'a str>) {
         match &self.kind {
-            Kind::Text { text, .. }
-            | Kind::Chip { text, .. }
-            | Kind::Field { text, .. }
-            | Kind::Finder { text, .. } => {
+            Kind::Text { text, runs, .. } => {
+                words.push(text);
+                words.extend(runs.iter().map(|own| own.text.as_str()));
+            }
+            Kind::Chip { text, .. } | Kind::Field { text, .. } | Kind::Finder { text, .. } => {
                 words.push(text);
             }
             Kind::Sentence { start, phrases, .. } => {
                 words.push(start);
                 words.extend(phrases.iter().flat_map(|own| [own.lead.as_str(), &own.value]));
             }
+            Kind::Drawing(own) => own.each_part(&mut |part| words.push(part.look.said())),
             Kind::Tokens { tokens, .. } => words.extend(tokens.iter().map(String::as_str)),
             Kind::Section { title } => words.push(title),
             Kind::Setting { label }

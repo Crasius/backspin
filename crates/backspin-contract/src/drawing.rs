@@ -1,10 +1,14 @@
 //! Free drawing: a list of shapes, for a chart, a map, or a layer over the player's picture.
+//!
+//! Most shapes are only paint. A [`Part`] is one that can do what a node can: it has a look with
+//! states, turns, is touched and has a name for a screen reader. A site of a map, a slice of a ring,
+//! the needle of a gauge.
 
 use serde::{Deserialize, Serialize};
 
 use crate::is_default;
 use crate::packed::{Packed, Row};
-use crate::view::{Icon, Picture, Tone};
+use crate::view::{Amount, Icon, Look, Picture, Reaction, Tone};
 
 /// A colour of the theme, or one of the add-on's own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -24,6 +28,81 @@ pub enum Color {
     Surface,
     /// Red, green, blue, alpha.
     Rgba(u8, u8, u8, u8),
+    /// One in a dark theme and one in a light: red, green, blue, alpha.
+    Pair([u8; 4], [u8; 4]),
+    /// A colour of the theme, as strong as this of 255.
+    Of(Hue, u8),
+}
+
+/// What the theme has a colour for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Hue {
+    Tone(Tone),
+    /// The words of what it stands in ([`crate::view::Paint::ink`]).
+    #[default]
+    Ink,
+    Text,
+    Muted,
+    Faint,
+    Line,
+    /// The line around a control.
+    Edge,
+    /// The page.
+    Ground,
+    /// A card.
+    Surface,
+    /// A button at rest.
+    Control,
+    /// Something to type in.
+    Field,
+    /// Laid over any of them while the pointer is there, and while it is pressed.
+    Hover,
+    Pressed,
+    /// Words on the accent.
+    OnAccent,
+    /// What is under words on a picture.
+    Scrim,
+    /// Words on a picture.
+    OnPicture,
+}
+
+impl Color {
+    pub const INK: Self = Self::Of(Hue::Ink, 255);
+    pub const EDGE: Self = Self::Of(Hue::Edge, 255);
+    pub const GROUND: Self = Self::Of(Hue::Ground, 255);
+    pub const CONTROL: Self = Self::Of(Hue::Control, 255);
+    pub const FIELD: Self = Self::Of(Hue::Field, 255);
+    pub const HOVER: Self = Self::Of(Hue::Hover, 255);
+    pub const PRESSED: Self = Self::Of(Hue::Pressed, 255);
+    pub const ON_ACCENT: Self = Self::Of(Hue::OnAccent, 255);
+    pub const SCRIM: Self = Self::Of(Hue::Scrim, 255);
+    pub const ON_PICTURE: Self = Self::Of(Hue::OnPicture, 255);
+
+    /// The same, this strong: 0 is gone, 1 as it is.
+    #[must_use]
+    pub fn faded(self, strength: f32) -> Self {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a share of a byte"
+        )]
+        let less = |own: u8| (f32::from(own) * strength.clamp(0.0, 1.0)).round() as u8;
+        match self {
+            Self::Tone(own) => Self::Of(Hue::Tone(own), less(255)),
+            Self::Text => Self::Of(Hue::Text, less(255)),
+            Self::Muted => Self::Of(Hue::Muted, less(255)),
+            Self::Faint => Self::Of(Hue::Faint, less(255)),
+            Self::Line => Self::Of(Hue::Line, less(255)),
+            Self::Surface => Self::Of(Hue::Surface, less(255)),
+            Self::Rgba(red, green, blue, alpha) => Self::Rgba(red, green, blue, less(alpha)),
+            Self::Pair(dark, light) => {
+                let [dark, light] =
+                    [dark, light].map(|[red, green, blue, alpha]| [red, green, blue, less(alpha)]);
+                Self::Pair(dark, light)
+            }
+            Self::Of(own, before) => Self::Of(own, less(before)),
+        }
+    }
 }
 
 impl From<Tone> for Color {
@@ -93,6 +172,96 @@ pub enum Shape {
     Icon { at: [f32; 2], size: f32, icon: Icon, color: Color },
     /// A picture that fills the rectangle.
     Picture { at: [f32; 2], size: [f32; 2], picture: Picture, round: f32 },
+    /// A shape that can do what a node can.
+    Part(Box<Part>),
+}
+
+/// A shape that can do what a node can, with shapes of its own in it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Part {
+    /// By it the app knows the part again when the drawing changes: a hover that eases, a drag.
+    #[serde(skip_serializing_if = "is_default")]
+    pub key: String,
+    /// What the fill of its look fills, what its edge goes along, and where the pointer finds it.
+    /// Without one the pointer does not, and it only holds its shapes together.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline: Option<Outline>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub line: LineStyle,
+    /// Over its outline. They fade, turn and grow with it, and [`Hue::Ink`] in them is its ink.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shapes: Vec<Shape>,
+    /// The point it turns and grows around, in units of the drawing; the middle of the outline
+    /// without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub around: Option<[f32; 2]>,
+    /// As a node's. Nothing makes room in a drawing, so [`Look::room`] says nothing here.
+    #[serde(skip_serializing_if = "is_default")]
+    pub look: Look,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub on: Vec<Reaction>,
+}
+
+/// The form of a [`Part`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Outline {
+    /// Its corners are those of the look.
+    Rect {
+        at: [f32; 2],
+        size: [f32; 2],
+    },
+    Circle {
+        at: [f32; 2],
+        radius: f32,
+    },
+    /// A piece of a ring, or of a cake where `inner` is zero, between two angles in degrees from
+    /// the top the way a clock runs.
+    Ring {
+        at: [f32; 2],
+        inner: f32,
+        outer: f32,
+        from: f32,
+        to: f32,
+    },
+    /// The corners of an area.
+    Polygon(Vec<[f32; 2]>),
+    /// Lines and curves. One that ends with [`Step::Close`] is an area, any other a line, which has
+    /// no inside and is found within `reach` points.
+    Path {
+        steps: Vec<Step>,
+        #[serde(default, skip_serializing_if = "is_default")]
+        reach: f32,
+    },
+}
+
+/// The next piece of an [`Outline::Path`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Step {
+    /// Begins here.
+    Start([f32; 2]),
+    Line([f32; 2]),
+    /// A curve that is pulled to the first point and ends at the second.
+    Bend([f32; 2], [f32; 2]),
+    /// A curve that leaves towards the first point, comes from the second and ends at the third.
+    Curve([f32; 2], [f32; 2], [f32; 2]),
+    Close,
+}
+
+/// How the line along an [`Outline`] is drawn; its width and colour are the look's
+/// ([`crate::view::Paint::edge`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LineStyle {
+    /// Its ends are round.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_round: bool,
+    /// So many points of line, so many without.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dashes: Option<[f32; 2]>,
+    /// Only what lies between these two shares of its length: how far something is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trim: Option<[Amount; 2]>,
 }
 
 /// The letters of a [`Shape::Word`], by how they look. A PC without such letters draws the app's
@@ -158,6 +327,11 @@ pub enum Anchor {
 #[serde(default)]
 pub struct Drawing {
     pub size: [f32; 2],
+    /// Its points are spread over the whole room, across and down each by itself, while lines,
+    /// letters, icons and round corners keep their size: a chart that is as wide as its card.
+    /// Else it is fitted in as a whole.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_spread: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shapes: Vec<Shape>,
 }
@@ -165,7 +339,24 @@ pub struct Drawing {
 impl Drawing {
     /// An empty one of this size; the points of its shapes begin at its top left.
     pub fn new(width: f32, height: f32) -> Self {
-        Self { size: [width, height], shapes: Vec::new() }
+        Self { size: [width, height], ..Self::default() }
+    }
+
+    /// Every [`Part`] in it, the ones in others and in cuts too.
+    pub fn each_part<'a>(&'a self, look: &mut impl FnMut(&'a Part)) {
+        fn walk<'a>(all: &'a [Shape], look: &mut impl FnMut(&'a Part)) {
+            for shape in all {
+                match shape {
+                    Shape::Part(own) => {
+                        look(own);
+                        walk(&own.shapes, look);
+                    }
+                    Shape::Cut { shapes, .. } => walk(shapes, look),
+                    _ => {}
+                }
+            }
+        }
+        walk(&self.shapes, look);
     }
 
     /// Any [`Shape`], for what has no method here.

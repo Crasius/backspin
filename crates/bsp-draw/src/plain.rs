@@ -41,7 +41,6 @@ fn read(node: &Node, depth: usize) -> Option<Node> {
 
 /// `node` with what a picture shows of its children.
 #[inline(never)]
-#[expect(clippy::too_many_lines, reason = "one arm per part of the app")]
 fn own(node: &Node, below: Vec<Node>) -> Option<Node> {
     let mut look = node.look.clone();
     let (kind, children) = match &node.kind {

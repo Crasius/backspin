@@ -116,6 +116,7 @@ pub fn start(cc: &eframe::CreationContext<'_>, mut parts: Parts) -> App {
         system_language: parts.language,
         window_up: parts.window_up,
     };
+    app.addons_kept.missing = parts.addons.missing;
     app.follow_storages(parts.addons.storages);
     app
 }

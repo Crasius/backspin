@@ -92,7 +92,12 @@ impl Core {
     }
 
     pub(super) fn switch(&mut self, id: &str, is_on: bool) {
-        let Some(own) = self.addons.get_mut(id) else { return };
+        let Some(own) = self.addons.get_mut(id) else {
+            if !is_on {
+                self.give_up(id);
+            }
+            return;
+        };
         if is_on && own.choice.is_on != Some(true) {
             own.choice.since = Some(crate::runner::now().0);
         }
@@ -108,6 +113,15 @@ impl Core {
         } else {
             self.close(id);
             self.no_storage(id);
+        }
+    }
+
+    /// The add-on `id` was on and is not installed any more: the user does without it.
+    fn give_up(&mut self, id: &str) {
+        let (mut choices, _) = Choices::load(&self.parts.paths, false);
+        choices.addons.entry(id.to_owned()).or_default().is_on = Some(false);
+        if let Err(error) = choices.save(&self.parts.paths) {
+            tracing::error!("The switches of the add-ons were not saved: {error}");
         }
     }
 

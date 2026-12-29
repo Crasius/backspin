@@ -316,7 +316,11 @@ pub fn start_with(
     let mut parts = world.parts();
     let standing = |own: &AddonState| if own.is_on { Standing::On } else { Standing::Off };
     let storages = states.iter().filter_map(|own| Storage::of(&own.package, standing(own)));
-    parts.addons = AddonParts { storages: storages.collect(), dial: Arc::clone(&dials) as _ };
+    parts.addons = AddonParts {
+        storages: storages.collect(),
+        missing: Vec::new(),
+        dial: Arc::clone(&dials) as _,
+    };
     parts.host = host.parts();
     change(&mut parts);
     let mut stage = world.start_with(parts);

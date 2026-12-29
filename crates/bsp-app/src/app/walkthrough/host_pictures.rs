@@ -29,6 +29,7 @@ use ui_settings::GameTab;
 use ui_theme::test_support::shots;
 
 use super::language_walkthrough::choose;
+use super::settings_shots::steam_pictures;
 use super::viewer_walkthrough::viewer_shown;
 use super::{Stage, World};
 use crate::app::host::HostParts;
@@ -96,6 +97,8 @@ fn start(name: &str, left: &UiState, host: impl FnOnce(&AppPaths) -> HostParts) 
     parts.recorder = world.recorder.recorder();
     parts.editor_out = (Sound::Off, Box::<Texture>::default());
     parts.reduced_motion = true;
+    // Never a publisher's picture, which the user's own Steam would give.
+    parts.steam = Some(steam_pictures(&world.scratch.root));
     let mut stage = world.start_with(parts);
     stage.harness.set_size(vec2(1440.0, 900.0));
     stage.settle();
@@ -338,11 +341,14 @@ fn the_settings_of_add_ons_in_german() {
     stage.settle();
     stage.harness.get_by_role_and_label(Role::Tab, "Add-ons").click();
     stage.settle();
-    stage.harness.query_all_by_role(Role::Switch).next().expect("a setting").click();
+    let mut own = stage.harness.query_all_by_role_and_label(Role::Switch, "Eigenes Aussehen");
+    own.next().expect("the mouse trail's").click();
+    drop(own);
     stage.settle();
     for (size, name) in [([1440.0, 900.0], "large"), (MINIMUM_WINDOW, "small")] {
         stage.harness.set_size(size.into());
         stage.settle();
+        stage.until("the game's picture", |app| !app.settings.is_loading());
         shoot(&mut stage, &format!("german-game-settings-{name}"));
         stage.harness.state_mut().settings_query = "tags".to_owned();
         stage.settle();

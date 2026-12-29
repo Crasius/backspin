@@ -175,21 +175,48 @@ impl Painter<'_> {
     /// A whole page below the app's page head: with the pages' padding, scrolling when it is
     /// higher than its room and does not scroll in itself. Whether something stands there now.
     pub fn page(&mut self, ui: &mut Ui, added: &Added, about: &About) -> bool {
-        let Some(content) = self.places.show(added, about.clone()) else { return false };
-        let Content::View(node) = &*content else { return false };
-        if layout::gives_way(node) {
+        self.page_under(ui, (added, about), |_| {})
+    }
+
+    /// [`Self::page`] under what `head` draws at its start, without space between items: it scrolls
+    /// away with the page, stands still over one that scrolls in itself, and is there before the
+    /// page has anything to show.
+    pub fn page_under(
+        &mut self,
+        ui: &mut Ui,
+        (added, about): (&Added, &About),
+        head: impl FnOnce(&mut Ui),
+    ) -> bool {
+        let content = self.places.show(added, about.clone());
+        let node = match content.as_deref() {
+            Some(Content::View(node)) => Some(node),
+            _ => None,
+        };
+        let head = |ui: &mut Ui| {
+            let space = std::mem::take(&mut ui.spacing_mut().item_spacing);
+            head(ui);
+            ui.spacing_mut().item_spacing = space;
+        };
+        if let Some(node) = node.filter(|node| layout::gives_way(node)) {
             let side = f32::from(page::PAD_SIDE);
             let pad = vec2(side, f32::from(page::PAD_TOP));
             let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
             let inner = Rect::from_min_max(rect.min + pad, rect.max - vec2(side, 0.0));
-            ui_widgets::within(ui, inner, |ui| self.node(ui, added, about, node));
+            ui_widgets::within(ui, inner, |ui| {
+                head(ui);
+                let below = ui.available_rect_before_wrap();
+                ui_widgets::within(ui, below, |ui| self.node(ui, added, about, node));
+            });
         } else {
             let salt = view_id(ui, added, about);
             page::area("page of an add-on").id_salt(salt).show(ui, |ui| {
-                self.node(ui, added, about, node);
+                head(ui);
+                if let Some(node) = node {
+                    self.node(ui, added, about, node);
+                }
             });
         }
-        true
+        node.is_some()
     }
 
     /// An open sheet of `addon`, as wide as `ui`. Whether something stands there now.

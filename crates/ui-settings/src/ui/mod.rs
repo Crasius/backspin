@@ -187,7 +187,7 @@ pub(crate) fn page(ui: &mut Ui, page: &mut SettingsPage, which: Page, query: &st
     let rest = Rect::from_min_max(pos2(above.left(), band.bottom()), above.max);
     let mut below = body.new_child(UiBuilder::new().max_rect(rest));
     let is_games = which == Page::Games && table::normalized(query).is_none();
-    page.part_at = if is_games { game::part(&mut below, page) } else { None };
+    page.part_at = if is_games { game::part(&below, page) } else { None };
     let is_part = page.part_at.is_some();
     let mut area = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);

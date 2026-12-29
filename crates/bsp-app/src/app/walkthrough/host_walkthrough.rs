@@ -368,6 +368,55 @@ fn a_games_page_has_the_settings_of_add_ons_for_it() {
     assert!(stage.harness.query_by_role_and_label(Role::Tab, "Add-ons").is_none(), "none is on");
 }
 
+/// Whichever tab of a game's page shows, its name stands in the same place: on the settings of
+/// add-ons, on an add-on's own part, which scrolls away under it, and on one that scrolls itself.
+#[test]
+fn every_tab_of_a_games_page_says_whose_it_is() {
+    let mut addons = fake::addons();
+    for (id, title) in [("aim", "Runs"), ("discord", "Ids")] {
+        let own = addons.iter_mut().find(|own| own.package.id == id).unwrap();
+        let part = Contribution::new("part", Place::GameSettings, title);
+        own.package.setup.contributions.push(part);
+    }
+    let lines = |name: &str| {
+        let children = (0..60).map(|at| words(&format!("{name} {at}"))).collect();
+        Node { children, ..Node::from(Kind::Column) }
+    };
+    let scrolls = Node { children: vec![lines("Id")], ..Node::from(Kind::Scroll) };
+    let host = FakeHost::new(addons)
+        .with_view("aim/part", lines("Run"))
+        .with_view("discord/part", scrolls);
+    let mut stage = start("host-part-name", &host, &UiState::default());
+    let name = |stage: &Stage| {
+        let name = stage.harness.query_by_role_and_label(Role::Heading, "Counter-Strike 2");
+        name.map(|name| name.rect())
+    };
+    for size in [LARGE, SMALL] {
+        stage.harness.set_size(size);
+        stage.settle();
+        stage.open(Page::Settings(Section::Games));
+        of_game(&mut stage, "cs2");
+        let place = name(&stage).expect("on the tab Recording");
+        for (tab, first) in
+            [("Add-ons", "Highlights, Each clip"), ("Runs", "Run 0"), ("Ids", "Id 0")]
+        {
+            click(&mut stage, Role::Tab, tab);
+            assert_eq!(name(&stage), Some(place), "on the tab {tab} at {size:?}");
+            let first = stage.harness.get_by_label(first).rect();
+            assert!(first.top() > place.bottom() && first.bottom() < size.y, "{tab}: {first:?}");
+            stage.check_frame();
+        }
+        stage.open(Page::Library);
+    }
+    stage.open(Page::Settings(Section::Games));
+    of_game(&mut stage, "cs2");
+    let place = name(&stage).expect("on the tab Recording");
+    click(&mut stage, Role::Tab, "Runs");
+    stage.harness.get_by_label("Run 59").scroll_to_me();
+    stage.settle();
+    assert!(name(&stage).is_none_or(|at| at.bottom() < place.top()), "it scrolls away");
+}
+
 /// The settings' search finds an add-on's key, one of its settings and its page in the settings,
 /// also while the Add-ons page stands there, and leads to each.
 #[test]

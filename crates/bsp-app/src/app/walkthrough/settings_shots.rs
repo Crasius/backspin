@@ -112,7 +112,7 @@ fn board_settings() -> Settings {
 /// A Steam folder in `root` with a header and a hero for each set-up game Steam sells, each a JPEG
 /// of its own colour at Steam's sizes (`bsp_store::steam::SteamArt`): the same files on every PC,
 /// never the user's Steam cache.
-fn steam_pictures(root: &Path) -> PathBuf {
+pub(super) fn steam_pictures(root: &Path) -> PathBuf {
     let folder = root.join("steam");
     let games = [("cs2", [214, 150, 40]), ("the-finals", [200, 40, 60]), ("dota-2", [150, 30, 30])];
     for (game, rgb) in games {

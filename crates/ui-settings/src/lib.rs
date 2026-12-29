@@ -168,4 +168,4 @@ pub use playback::PlaybackProbe;
 pub use save::SAVE_DELAY;
 pub use ui::art::GamePicture;
 pub use ui::export::open_export;
-pub use ui::game::Tab as GameTab;
+pub use ui::game::{Tab as GameTab, part_head};

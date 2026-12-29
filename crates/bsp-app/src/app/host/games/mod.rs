@@ -63,22 +63,23 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     match parts(&app.host).into_iter().nth(at) {
         Some(added) => {
             let about = About::Game(game.as_str().to_owned());
-            pages::draw(app, ui, rect, (&added, &about), |_| {});
+            pages::draw(app, ui, rect, (&added, &about), ui_settings::part_head);
         }
         None => settings(app, ui, rect, &game),
     }
 }
 
-/// The settings of add-ons for `game` in `rect`.
+/// The settings of add-ons for `game` in `rect`, under the top every tab of its page has.
 fn settings(app: &mut App, ui: &mut Ui, rect: Rect, game: &GameId) {
     let id = game.as_str();
     let mut page = ui.new_child(UiBuilder::new().max_rect(rect));
     page.set_clip_rect(rect.intersect(ui.clip_rect()));
     let mut changed = None;
-    let host = &mut app.host;
+    let (host, own) = (&mut app.host, &mut app.settings);
     let addons = host.places.addons();
     frame::area("settings of add-ons").id_salt(id).show(&mut page, |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
+        ui_settings::part_head(ui, own);
         let its = |own: &&OfGames| own.games.is_empty() || own.games.contains(game);
         let its: Vec<&str> =
             host.brought.settings.iter().filter(its).map(|own| own.addon.as_str()).collect();

@@ -33,7 +33,7 @@ fn line(&self, own: &Match) -> View {
 }
 ```
 
-What follows a dot changes one thing about it: `.muted()`, `.strong()`, `.tone(Tone::Good)`, `.gap(Space::Small)`, `.grow()`, `.hint("..")`, `.disabled("why")`, `.menu([..])`. The editor lists them.
+What follows a dot changes one thing about it: `.muted()`, `.strong()`, `.tone(Tone::Good)`, `.gap(Space::Small)`, `.grow()`, `.hint("..")`, `.disabled("why")`, `.menu([..])`. The [reference](reference.md#widgets) has every widget with what it takes, and everything that can follow one.
 
 ## State
 

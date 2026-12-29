@@ -46,8 +46,10 @@ type Served<T> = Rc<dyn Fn(Rc<T>, Asked) -> Option<Calling>>;
 /// One thing that was added.
 pub(crate) struct Added<T> {
     pub(crate) contribution: Contribution,
-    /// Whether its id was made from its handler.
+    /// Whether the add-on gave its id, so none is made from its handler.
     has_own_id: bool,
+    /// Its method, `Glow::details`, for a message to the author; empty for a closure.
+    pub(crate) method: String,
     pub(crate) drawn: Option<Drawn<T>>,
     /// Whether it is there now ([`AddedPage::when`]).
     pub(crate) stands: Option<Stands<T>>,
@@ -90,6 +92,14 @@ impl<'a> More<'a> {
     /// Its key, `Ctrl+Shift+M`. The user can change it.
     pub fn key(self, key: &str) -> Self {
         self.0.key = Some(key.to_owned());
+        self
+    }
+
+    /// What it does, by a name that stays. Entries of the add-on with the same one are one thing
+    /// to the user and share one key, which one of them says; the key the user chose stays with the
+    /// name. Without it that name is the entry's id.
+    pub fn action(self, name: &str) -> Self {
+        self.0.action = Some(name.to_owned());
         self
     }
 
@@ -152,8 +162,15 @@ pub struct AddedPage<'a, T>(&'a mut Added<T>);
 
 #[expect(clippy::return_self_not_must_use, reason = "each says its word on the page itself")]
 impl<T> AddedPage<'_, T> {
+    /// One of the app's icons.
     pub fn icon(self, icon: Icon) -> Self {
         self.0.contribution.icon = Some(icon);
+        self
+    }
+
+    /// Opens it from every page: `Ctrl+Shift+A`. The user can change it.
+    pub fn key(self, key: &str) -> Self {
+        self.0.contribution.key = Some(key.to_owned());
         self
     }
 
@@ -277,7 +294,7 @@ impl<T: 'static> Setup<T> {
         view: impl Fn(&T) -> V + 'static,
     ) -> AddedPage<'_, T> {
         let at = self.added.len();
-        self.view(Name::Given(id.to_owned()), Place::Page, title, view);
+        self.view(given(id, &view), Place::Page, title, view);
         #[expect(clippy::indexing_slicing, reason = "the page added a line above")]
         AddedPage(&mut self.added[at])
     }
@@ -521,7 +538,7 @@ impl<T: 'static> Setup<T> {
         title: &str,
         paint: impl Fn(&T, &Clip, Frame) -> Drawing + 'static,
     ) -> More<'_> {
-        self.show(Name::Given(id.to_owned()), Place::Overlay, title, move |this, subject, _| {
+        self.show(given(id, &paint), Place::Overlay, title, move |this, subject, _| {
             let Subject::Frames { clip, size, from, step_us, count } = subject else {
                 return Content::Nothing;
             };
@@ -589,7 +606,7 @@ impl<T: 'static> Setup<T> {
         place: impl Fn(&T) -> Option<Storage> + 'static,
     ) -> More<'_> {
         self.works_in_background();
-        self.show(Name::Given("storage".to_owned()), Place::Storage, title, move |this, _, _| {
+        self.show(given("storage", &place), Place::Storage, title, move |this, _, _| {
             place(this).map_or(Content::Nothing, |own| Content::Storage(Box::new(own)))
         })
     }
@@ -689,6 +706,16 @@ impl<T: 'static> Setup<T> {
         self.may(Permission::Internet(host.to_owned()), reason);
     }
 
+    /// Asks for the address the user enters into a setting of this add-on, a text or a [`Secret`] by
+    /// its field's name: `app.may_reach_entered("webhook", "to switch your lamps")`. Each request
+    /// then goes to that scheme, host and port as they stand there now. `http://` works for this PC
+    /// and for devices at home. The add-on cannot change that setting itself.
+    ///
+    /// [`Secret`]: crate::settings::Secret
+    pub fn may_reach_entered(&mut self, setting: &str, reason: &str) {
+        self.may(Permission::Entered(setting.to_owned()), reason);
+    }
+
     /// Brings a game: what `bsp-integration` knows of it. Backspin's own games are on until the
     /// user says otherwise.
     pub fn brings_game(&mut self, game: String) {
@@ -707,20 +734,20 @@ fn shown(view: impl IntoView, handlers: &mut Vec<Handler>) -> Content {
 
 impl<T> Added<T> {
     fn new(name: Name, place: Place, title: impl Into<String>) -> Self {
-        let (id, has_own_id) = match name {
-            Name::Given(id) => (id, true),
-            Name::Handler(own) => (joined(&place, &own), false),
-        };
+        let has_own_id = name.id.is_some();
+        let id = name.id.unwrap_or_else(|| joined(&place, handler_name(&name.handler)));
         let contribution = Contribution::new(id, place, title);
-        Self { contribution, has_own_id, drawn: None, stands: None, runs: None }
+        let method = method_name(&name.handler);
+        Self { contribution, has_own_id, method, drawn: None, stands: None, runs: None }
     }
 }
 
 /// Where the id of a contribution comes from.
-enum Name {
-    Given(String),
-    /// The name of its method; empty for a closure.
-    Handler(String),
+struct Name {
+    /// The one the add-on gave; without it one is made from the handler.
+    id: Option<String>,
+    /// The path of the handler, `discord::Discord::badge`.
+    handler: String,
 }
 
 /// `clip-menu-send`: one method can stand in several places.
@@ -745,12 +772,15 @@ fn joined(place: &Place, handler: &str) -> String {
 }
 
 fn named<F>(_: &F) -> Name {
-    Name::Handler(handler_name(std::any::type_name::<F>()))
+    Name { id: None, handler: plain_path(std::any::type_name::<F>()) }
 }
 
-/// A method's own name in its type's: `discord::Discord::badge` as `badge`. A closure has none; one
-/// written in `install` is called after that, one written in `setup` stays without.
-fn handler_name(mut name: &str) -> String {
+fn given<F>(id: &str, handler: &F) -> Name {
+    Name { id: Some(id.to_owned()), ..named(handler) }
+}
+
+/// The path of a handler in its type's name, without the types it works on.
+fn plain_path(mut name: &str) -> String {
     // `Self::open.with(id)`: the method is the first of the two types in it.
     while let Some(bound) = name.strip_prefix("backspin::action::Bound<") {
         name = bound;
@@ -766,10 +796,24 @@ fn handler_name(mut name: &str) -> String {
             _ => {}
         }
     }
-    let own = plain.rsplit("::").find(|part| !part.is_empty() && !part.starts_with('{'));
-    match own {
-        Some("setup") | None => String::new(),
-        Some(own) => own.to_owned(),
+    plain
+}
+
+/// A method's own name in its path: `discord::Discord::badge` as `badge`. A closure has none; one
+/// written in `install` is called after that, one written in `setup` stays without.
+fn handler_name(path: &str) -> &str {
+    let own = path.rsplit("::").find(|part| !part.is_empty() && !part.starts_with('{'));
+    own.filter(|own| *own != "setup").unwrap_or_default()
+}
+
+/// A method as its author searches it: `glow::Glow::details` as `Glow::details`; empty for a
+/// closure.
+fn method_name(path: &str) -> String {
+    let parts: Vec<&str> = path.split("::").filter(|part| !part.is_empty()).collect();
+    match parts.as_slice() {
+        [.., last] if last.starts_with('{') => String::new(),
+        [.., of, last] => format!("{of}::{last}"),
+        _ => parts.concat(),
     }
 }
 
@@ -999,7 +1043,7 @@ impl CardFace {
 
 #[cfg(test)]
 mod tests {
-    use super::{Place, handler_name, joined};
+    use super::{Place, handler_name, joined, method_name, plain_path};
 
     #[test]
     fn an_id_is_made_from_the_place_and_the_method_and_never_from_words() {
@@ -1011,11 +1055,20 @@ mod tests {
             ("<a::A as kit::Card<b::B>>::face", "clip-menu-face"),
         ];
         for (name, id) in cases {
-            assert_eq!(joined(&Place::ClipMenu, &handler_name(name)), id, "{name}");
+            let path = plain_path(name);
+            assert_eq!(joined(&Place::ClipMenu, handler_name(&path)), id, "{name}");
         }
         assert_eq!(
             joined(&Place::Region("league/match".into()), "view"),
             "region-league-match-view"
         );
+    }
+
+    #[test]
+    fn a_method_is_told_as_it_is_written_and_a_closure_has_none() {
+        assert_eq!(method_name(&plain_path("glow::Glow::details")), "Glow::details");
+        let bound = "backspin::action::Bound<a::b::A::open, u8>";
+        assert_eq!(method_name(&plain_path(bound)), "A::open");
+        assert_eq!(method_name(&plain_path("a::A::setup::{{closure}}")), "");
     }
 }

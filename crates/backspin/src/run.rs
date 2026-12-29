@@ -39,6 +39,8 @@ pub(crate) type Draw = Rc<dyn Fn(&Subject, &mut Vec<Handler>) -> Content>;
 pub(crate) trait Program {
     fn setup(&self) -> backspin_contract::package::Setup;
     fn owner(&self) -> Rc<dyn Any>;
+    /// Its method as the author wrote it, `Glow::details`; empty for a closure.
+    fn method(&self, contribution: &str) -> Option<String>;
     fn draw(&self, contribution: &str) -> Option<Draw>;
     fn run(&self, contribution: &str, subject: Subject) -> Option<Task>;
     fn event(&self, topic: &str, data: &Blob) -> Vec<Task>;
@@ -114,8 +116,10 @@ enum Outside {
 
 /// A view on the screen.
 struct Live {
-    /// Which contribution, for a message to the developer.
+    /// Which contribution.
     name: String,
+    /// The method that draws it, for a message to the author; empty where there is none.
+    method: String,
     draw: Draw,
     owner: Rc<dyn Any>,
     subject: Rc<Subject>,
@@ -302,6 +306,7 @@ fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: 
         },
     };
     let live = Live {
+        method: program.method(&contribution).unwrap_or_default(),
         name: contribution,
         draw,
         owner,
@@ -652,7 +657,11 @@ fn is_refused(op: &Op) -> bool {
 /// developer and must not happen.
 pub(crate) fn only_reads(what: &str) -> bool {
     let Some(view) = drawing() else { return false };
-    let name = with(|own| own.views.borrow().get(&view).map(|live| live.name.clone()));
+    let name = with(|own| {
+        let views = own.views.borrow();
+        let live = views.get(&view)?;
+        Some(if live.method.is_empty() { &live.name } else { &live.method }.clone())
+    });
     let name = name.unwrap_or_default();
     log(
         Level::Error,

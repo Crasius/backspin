@@ -3,9 +3,9 @@
 //! **A video from parts** ([`compose`]) belongs to the game it is given, else to its first
 //! part's. Its title is the add-on's. The moments inside the parts come with them, each at its
 //! place in the new video, with the words their own clips have for them. What the clips say about
-//! one match (its facts, its rounds) and what add-ons know about them stay behind, but for the facets all of them share: the new
-//! video is of no single match. Tags, collections and a favourite's star are the user's and are
-//! not copied.
+//! one match (its facts, its rounds) and what add-ons know about them stay behind, but for the
+//! facets all of them share: the new video is of no single match. Tags, collections and a
+//! favourite's star are the user's and are not copied.
 //!
 //! **The cover** is the first part and, when the add-on says so, the picture the library shows.
 //! That picture carries the stamp of the new clip as the app would write it

@@ -20,12 +20,12 @@ use egui::accesskit::Role;
 use egui::{Key, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::{EditorAction, Mode};
+use ui_theme::test_support::clip_audit::WINDOWS;
 use ui_theme::test_support::shots;
 use ui_view::{Kept, Link, Places};
 
 use crate::fixture::{BOARD_KINDS, BOARD_MOMENTS};
-use crate::overlay::click;
-use crate::overlay_keys::choose;
+use crate::input::{choose, click};
 use crate::rig::Rig;
 use crate::shots::board;
 
@@ -116,7 +116,7 @@ impl Host {
         self.0.borrow_mut().queue.push_back(FromHost::Addons(addons));
     }
 
-    fn places(&self) -> Places {
+    pub fn places(&self) -> Places {
         Places::new(Box::new(self.clone()), Box::new(Nothing))
     }
 }
@@ -414,7 +414,8 @@ fn way(size: [u32; 2], at: Span) -> Drawing {
         .shape(Shape::Circle { at: point(27), radius: 16.0, fill: None, line: Some((4.0, white)) })
 }
 
-fn with_layers() -> Host {
+/// Two layers: a card in the picture's corner and a way as large as the picture.
+pub(crate) fn with_layers() -> Host {
     let mut own = contribution("score", &Place::Overlay, "Score");
     own.stands = Some([1.0, 0.0]);
     let all = [own, contribution("way", &Place::Overlay, "Mouse way")];
@@ -471,6 +472,9 @@ fn the_user_says_which_layers_stand_over_a_clip_and_over_all_clips_of_its_game()
     let own = kept(&mut rig).own_layers().expect("the clip's own");
     assert!(own.shows("matches", "score") && !own.shows("matches", "way"));
     shot(&mut rig, "layers-switched");
+    let mut found = rig.audit("de", "the layers' section", &WINDOWS);
+    found.extend(rig.audit("en", "the layers' section", &WINDOWS));
+    assert!(found.is_empty(), "{found:#?}");
 
     let clip = kept(&mut rig);
     let (game, name) = (clip.game, clip.game_name);
@@ -560,6 +564,9 @@ fn the_look_of_a_layer_is_set_beside_the_clip_for_it_and_for_its_game() {
     choose(&mut rig, "Look", "Bare");
     let bare: Changes = [("look".to_owned(), Some(SettingValue::Text("Bare".into())))].into();
     assert_eq!(kept_settings(&host)[1], (Some("cs2".to_owned()), false, bare));
+    let mut found = rig.audit("de", "look of a layer", &WINDOWS);
+    found.extend(rig.audit("en", "look of a layer", &WINDOWS));
+    assert!(found.is_empty(), "{found:#?}");
     click(&mut rig, Role::Button, "Names");
     assert!(rig.took(|own| matches!(own, EditorAction::OpenPage(addon, _) if addon == "matches")));
 }
@@ -591,7 +598,7 @@ fn the_user_moves_a_layer_and_the_add_on_paints_nothing_again() {
     assert!(before.center().x > picture.center().x && before.center().y < picture.center().y);
     let asked = stretches(&host).len();
     let way = vec2(-300.0, 200.0);
-    crate::overlay::drag(&mut rig, before.center(), before.center() + way);
+    crate::input::drag(&mut rig, before.center(), before.center() + way);
     let after = score_rect(&rig).expect("the layer");
     assert!((after.center() - before.center() - way).length() < 12.0, "{after:?}");
     assert!((after.size() - before.size()).length() < 1.0, "moved, not sized");
@@ -605,4 +612,28 @@ fn the_user_moves_a_layer_and_the_add_on_paints_nothing_again() {
     rig.harness.run_steps(2);
     assert_eq!(score_rect(&rig), None);
     assert_eq!(rig.shell().editor().layer_places(), &kept);
+}
+
+/// Two cards: the one the user drags lands on the edge of the other.
+#[test]
+fn a_dragged_layer_lands_on_the_edge_of_another() {
+    let mut other = contribution("way", &Place::Overlay, "Second");
+    other.stands = Some([0.3, 0.6]);
+    let first = Contribution {
+        stands: Some([1.0, 0.0]),
+        ..contribution("score", &Place::Overlay, "Score")
+    };
+    let host = Host::with([first, other].map(|own| (own, Content::Nothing)).into());
+    host.0.borrow_mut().paints = vec![("score".into(), score), ("way".into(), score)];
+    let (mut rig, _dir) = open("layers-snap", Mode::Viewer, &host);
+    switch_on(&mut rig);
+    let rect = |rig: &Rig, name: &str| {
+        let mut nodes = rig.harness.query_all_by_role(Role::Button);
+        let named = |label: String| label.starts_with(name);
+        nodes.find(|node| node.accesskit_node().label().is_some_and(named)).unwrap().rect()
+    };
+    let (own, beside) = (rect(&rig, "Score."), rect(&rig, "Second."));
+    let to = vec2(beside.left() + 5.0 - own.left(), 40.0);
+    crate::input::drag(&mut rig, own.center(), own.center() + to);
+    assert!((rect(&rig, "Score.").left() - beside.left()).abs() < 1.0, "aligned on the left");
 }

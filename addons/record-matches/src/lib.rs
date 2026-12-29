@@ -47,7 +47,9 @@ fn wanted(game: &str) -> What {
 impl RecordMatches {
     async fn match_started(&self, own: MatchStarted) -> Result {
         if wanted(&own.game) == What::Matches {
-            let Some(run) = app::run_of(&own.game) else { return Ok(()) };
+            // Without its run the game has closed already.
+            let run = app::running_games().into_iter().find(|run| Some(run.id) == own.run);
+            let Some(run) = run else { return Ok(()) };
             self.record(&run, t!("whole_match")).await?;
         }
         Ok(())
@@ -55,11 +57,10 @@ impl RecordMatches {
 
     fn match_ended(&self, own: MatchEnded) {
         // A recording of the whole game goes on over all its matches.
-        if wanted(&own.game) != What::Game {
-            // Without a run the game has closed, and that has stopped it.
-            if let Some(run) = app::run_of(&own.game) {
-                self.stop(&run);
-            }
+        if let Some(run) = own.run
+            && wanted(&own.game) != What::Game
+        {
+            self.stop(run);
         }
     }
 
@@ -72,7 +73,7 @@ impl RecordMatches {
 
     /// Also for a match that never said it was over.
     fn game_ended(&self, GameEnded(run): GameEnded) {
-        self.stop(&run);
+        self.stop(run.id);
     }
 
     async fn record(&self, run: &GameRun, title: &str) -> Result {
@@ -91,8 +92,8 @@ impl RecordMatches {
         Ok(())
     }
 
-    fn stop(&self, run: &GameRun) {
-        self.wanted.update(|wanted| drop(wanted.remove(&run.id)));
+    fn stop(&self, run: RunId) {
+        self.wanted.update(|wanted| drop(wanted.remove(&run)));
     }
 }
 
@@ -107,11 +108,18 @@ mod tests {
     use super::*;
 
     fn match_starts(app: &mut TestApp<RecordMatches>) {
-        app.event(&MatchStarted { game: "cs2".into(), of: Match::default() });
+        let run = run(app);
+        app.event(&MatchStarted { game: "cs2".into(), run, of: Match::default() });
     }
 
     fn match_ends(app: &mut TestApp<RecordMatches>) {
-        app.event(&MatchEnded { game: "cs2".into(), of: Match::default() });
+        let run = run(app);
+        app.event(&MatchEnded { game: "cs2".into(), run, of: Match::default() });
+    }
+
+    /// The run of the game that is open now.
+    fn run(app: &mut TestApp<RecordMatches>) -> Option<RunId> {
+        app.addon(|_| app::run_of("cs2").map(|run| run.id))
     }
 
     fn is_recording(op: &Op) -> bool {
@@ -147,6 +155,23 @@ mod tests {
         match_starts(&mut app);
         app.game_ends("cs2");
         assert!(!app.holds(is_recording));
+    }
+
+    #[test]
+    fn the_late_end_of_a_run_leaves_the_recording_of_the_next_alone() {
+        let mut app = TestApp::<RecordMatches>::new();
+        app.game_starts("cs2");
+        match_starts(&mut app);
+        let first = run(&mut app);
+        app.game_closes("cs2");
+        app.game_starts("cs2");
+        match_starts(&mut app);
+        app.event(&MatchEnded { game: "cs2".into(), run: first, of: Match::default() });
+        app.game_ends("cs2");
+        assert!(app.holds(is_recording));
+
+        match_ends(&mut app);
+        assert!(!app.holds(is_recording), "its own end ends it");
     }
 
     #[test]

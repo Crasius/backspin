@@ -290,18 +290,21 @@ impl<V> View<V> {
         self
     }
 
+    /// In points.
     #[must_use]
     pub fn width(mut self, width: f32) -> Self {
         self.look.width = Some(width);
         self
     }
 
+    /// In points.
     #[must_use]
     pub fn height(mut self, height: f32) -> Self {
         self.look.height = Some(height);
         self
     }
 
+    /// No wider than this, in points.
     #[must_use]
     pub fn max_width(mut self, width: f32) -> Self {
         self.look.max_width = Some(width);
@@ -314,12 +317,14 @@ impl<V> View<V> {
         self.width(side).height(side)
     }
 
+    /// What its colour says: `.tone(Tone::Good)`.
     #[must_use]
     pub fn tone(mut self, tone: Tone) -> Self {
         self.look.tone = tone;
         self
     }
 
+    /// Bolder.
     #[must_use]
     pub fn strong(mut self) -> Self {
         self.look.is_strong = true;
@@ -340,6 +345,7 @@ impl<V> View<V> {
         self
     }
 
+    /// A picture as a circle.
     #[must_use]
     pub fn round(mut self) -> Self {
         self.look.is_round = true;
@@ -353,6 +359,7 @@ impl<V> View<V> {
         self
     }
 
+    /// Looks picked, for a row or a card among others.
     #[must_use]
     pub fn selected(mut self, is_selected: bool) -> Self {
         self.look.is_selected = is_selected;
@@ -452,6 +459,7 @@ impl<V: FromValue> View<V> {
 }
 
 impl View<String> {
+    /// What stands in it while it is empty.
     #[must_use]
     pub fn placeholder(mut self, own: impl Into<String>) -> Self {
         if let Kind::Field { placeholder, .. } = &mut self.kind {
@@ -590,6 +598,7 @@ impl View<Placed> {
 }
 
 impl View<f64> {
+    /// How far an arrow or a key goes.
     #[must_use]
     pub fn step(mut self, own: f64) -> Self {
         if let Kind::Number { step, .. } | Kind::Slider { step, .. } = &mut self.kind {
@@ -598,6 +607,7 @@ impl View<f64> {
         self
     }
 
+    /// What stands behind the number: `s`, `%`.
     #[must_use]
     pub fn unit(mut self, own: impl Into<String>) -> Self {
         if let Kind::Number { unit, .. } | Kind::Slider { unit, .. } = &mut self.kind {
@@ -641,24 +651,28 @@ pub fn separator() -> Entry {
 }
 
 impl Entry {
+    /// One of the app's icons.
     #[must_use]
     pub fn icon(mut self, icon: Icon) -> Self {
         self.own.icon = Some(icon);
         self
     }
 
+    /// With a check mark.
     #[must_use]
     pub fn checked(mut self, is_checked: bool) -> Self {
         self.own.is_checked = is_checked;
         self
     }
 
+    /// Drawn as something that cannot be taken back.
     #[must_use]
     pub fn danger(mut self) -> Self {
         self.own.is_danger = true;
         self
     }
 
+    /// Cannot be picked, and says why.
     #[must_use]
     pub fn disabled(mut self, because: impl Into<String>) -> Self {
         self.own.disabled_because = Some(because.into());
@@ -787,6 +801,7 @@ pub fn wrap(children: impl Children) -> View {
     parent(Kind::Wrap, children)
 }
 
+/// In so many columns, line after line.
 pub fn grid(columns: u16, children: impl Children) -> View {
     parent(Kind::Grid { columns }, children)
 }
@@ -834,10 +849,12 @@ pub fn spacer() -> View {
     View::of(Kind::Spacer)
 }
 
+/// A thin line between two parts.
 pub fn divider() -> View {
     View::of(Kind::Divider)
 }
 
+/// Words, over as many lines as they need.
 pub fn text(text: impl Into<String>) -> View {
     styled(text, TextStyle::Body)
 }
@@ -846,6 +863,7 @@ fn styled(text: impl Into<String>, style: TextStyle) -> View {
     View::of(Kind::Text { text: text.into(), style })
 }
 
+/// Words that explain, a size smaller.
 pub fn small(text: impl Into<String>) -> View {
     styled(text, TextStyle::Small)
 }
@@ -870,10 +888,12 @@ pub fn display(text: impl Into<String>) -> View {
     styled(text, TextStyle::Display)
 }
 
+/// One of the app's icons: `icon(Icon::TROPHY)`.
 pub fn icon(icon: Icon) -> View {
     View::of(Kind::Icon(icon))
 }
 
+/// A picture: `picture(asset("pictures/ahri.png")).size(48.0)`.
 pub fn picture(picture: Picture) -> View {
     View::of(Kind::Picture(picture))
 }
@@ -919,10 +939,12 @@ pub fn qr(data: impl Into<String>) -> View {
     View::of(Kind::Qr(data.into()))
 }
 
+/// A drawing of your own, scaled to the space it gets.
 pub fn drawing(drawing: Drawing) -> View {
     View::of(Kind::Drawing(drawing))
 }
 
+/// Does something: `button("Reload").on_click(Self::reload)`.
 pub fn button(label: impl Into<String>) -> View {
     let (icon, weight, is_busy) = (None, Weight::Normal, false);
     View::of(Kind::Button { label: label.into(), icon, weight, is_busy })
@@ -1012,6 +1034,7 @@ pub fn segments(
     View::of(Kind::Segments { choices: choices(own), chosen }).follows(value)
 }
 
+/// The heads of a page's parts; the value is the place of the open one.
 pub fn tabs(
     own: impl IntoIterator<Item = impl Into<Choice>>,
     value: &impl Bind<usize>,

@@ -559,16 +559,15 @@ impl Op {
         }
     }
 
-    /// Every permission it needs; none for what each add-on may do.
+    /// Every permission it needs; none for what each add-on may do. The address of a request is not
+    /// among them: it is whole only when it is sent, and is looked at then
+    /// ([`crate::package::reaches`]).
     ///
     /// `knows_user`: whether the add-on ever used a permission that
     /// [tells of the user](Permission::tells_of_user). Whatever it sends then may hold their voice
     /// or their keys, so each request needs what sending a clip needs.
     pub fn needs(&self, knows_user: bool) -> Vec<Permission> {
         let mut needs = match self {
-            // An address that is a secret, or has its host in one, is checked when it is whole.
-            Self::Http(own) if host_of(&own.url).is_none() && own.url.contains('{') => Vec::new(),
-            Self::Http(own) => vec![internet(&own.url)],
             Self::SignIn(own) => {
                 vec![internet(&own.page), internet(&own.tokens), internet(&own.ends)]
             }
@@ -621,6 +620,23 @@ pub fn host_of(url: &str) -> Option<String> {
     (is_host(&host) && port.parse::<u16>().is_ok()).then_some(host)
 }
 
+/// The origin of a whole address in the one way it is written here: `https://example.com`, with the
+/// port only where it is not the usual one. `None` where [`host_of`] finds no host, and for what is
+/// neither `https` nor `http`.
+pub fn origin_of(url: &str) -> Option<String> {
+    let host = host_of(url)?;
+    let (scheme, rest) = url.split_once("://")?;
+    let (scheme, usual) = match scheme.to_ascii_lowercase().as_str() {
+        "https" => ("https", 443),
+        "http" => ("http", 80),
+        _ => return None,
+    };
+    let place = rest.split(['/', '?', '#']).next()?;
+    let port = place.split_once(':').map_or(Ok(usual), |(_, port)| port.parse::<u16>()).ok()?;
+    let port = if port == usual { String::new() } else { format!(":{port}") };
+    Some(format!("{scheme}://{host}{port}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -639,6 +655,21 @@ mod tests {
             ("discord.com", None),
         ] {
             assert_eq!(host_of(url).as_deref(), host, "{url}");
+        }
+    }
+
+    #[test]
+    fn an_origin_is_written_in_one_way() {
+        for (url, origin) in [
+            ("https://Lamp.example.com:443/hook?x=1", Some("https://lamp.example.com")),
+            ("HTTP://homeassistant.local:8123/api", Some("http://homeassistant.local:8123")),
+            ("http://192.168.0.7:80", Some("http://192.168.0.7")),
+            ("https://nas.local:80/", Some("https://nas.local:80")),
+            ("https://nas.local@evil.net/", None),
+            ("ftp://nas.local/", None),
+            ("nas.local", None),
+        ] {
+            assert_eq!(origin_of(url).as_deref(), origin, "{url}");
         }
     }
 
@@ -663,9 +694,8 @@ mod tests {
 
         let url = "https://a.net/{token}?said=hello".to_owned();
         let request = Op::Http(HttpRequest { url, ..HttpRequest::default() });
-        let internet = Permission::Internet("a.net".to_owned());
-        assert_eq!(request.needs(false), std::slice::from_ref(&internet));
-        assert_eq!(request.needs(true), [internet, Permission::SendClips]);
+        assert_eq!(request.needs(false), []);
+        assert_eq!(request.needs(true), [Permission::SendClips]);
         assert_eq!(Op::Sleep(Span(1)).needs(true), []);
     }
 }

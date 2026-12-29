@@ -1,35 +1,33 @@
-//! My addon: marks clips you have watched.
+//! My addon: shows a clip from a month ago, and one before that with every press.
 
 use backspin::prelude::*;
 
 #[derive(Default)]
-pub struct MyAddon;
-
-/// What it knows about a clip. A fact moves with the clip, to another folder and to another PC.
-#[fact]
-struct Watched {
-    at: Time,
+pub struct MyAddon {
+    /// When the clip it showed last was made. A `State` is there while the add-on works.
+    shown: State<Option<Time>>,
 }
 
 impl Addon for MyAddon {
     /// What it adds to Backspin. Nothing runs here; it is asked once, when the package is made.
     fn setup(app: &mut Setup<Self>) {
-        app.clip_menu(t!("mark"), Self::watched).icon(Icon::EYE);
-        app.card(Self::card);
+        // It stands in the command search (Ctrl+K) too, and the user can change the key.
+        app.command(t!("look_back"), Self::look_back).icon(Icon::CLOCK).key("Ctrl+Shift+L");
     }
 }
 
 impl MyAddon {
-    /// Takes one `Clip`, so the entry is there for one clip; a `Vec<Clip>` would take a selection.
-    fn watched(&self, clip: Clip) {
-        clip.set_fact(&Watched { at: app::now() });
-        app::tell(t!("watched"));
-    }
-
-    /// A small badge on the clip's card. It is drawn again by itself when the fact changes.
-    fn card(&self, clip: &Clip) -> Option<CardFace> {
-        let watched = clip.fact::<Watched>()?;
-        Some(CardFace::new().badge(badge(Icon::EYE).hint(t!("watched_at", when = watched.at.when()))))
+    /// Clips come newest first, so the first one before a time is the nearest to it.
+    fn look_back(&self) {
+        let before = self.shown.get().unwrap_or(app::now() - hours(24 * 30));
+        let clips = clips::find().until(before - millis(1)).at_most(1).all();
+        match clips.first() {
+            Some(clip) => {
+                self.shown.set(Some(clip.created));
+                app::open_clip(clip.id);
+            }
+            None => app::tell(t!("none")),
+        }
     }
 }
 
@@ -42,13 +40,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_watched_clip_says_so_on_its_card() {
+    fn each_press_goes_further_back() {
         let mut app = TestApp::<MyAddon>::new();
-        let ace = app.clip(clip("cs2"));
-        assert!(app.card(ace).is_none());
+        let first = app.clip(clip("cs2"));
+        app.passes(hours(24));
+        let second = app.clip(clip("cs2"));
+        app.passes(hours(24 * 31));
+        app.clip(clip("cs2"));
 
-        app.pick("Mark as watched", [ace]);
+        app.pick("Show an older clip", []);
+        assert_eq!(app.opened_clip(), Some(second), "today's is too new");
 
-        assert!(app.card(ace).unwrap().badges[0].hint.starts_with("Watched Today"));
+        app.pick("Show an older clip", []);
+        assert_eq!(app.opened_clip(), Some(first));
     }
 }

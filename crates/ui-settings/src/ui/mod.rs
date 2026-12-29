@@ -28,8 +28,6 @@
 //! - **Sharper regions**: the board the row's Edit opens over the page (`bind::regions`).
 //! - **Keys to record**: the drawing of the board its row's Edit opens (`bind::input`).
 //! - **Export**: the export presets and the Exports folder, a page of its own layout ([`export`]).
-//! - **Overlay editor**: a page of its own in the area's place while it is open, with its way back
-//!   to the page it opened from (`bind::overlay`).
 //!
 //! Each page has a scroll offset of its own while another shows (UI-09). `SettingsPage::open`
 //! scrolls the group that holds a section to the top, and the keyboard focus scrolls into view
@@ -120,8 +118,6 @@ pub(crate) struct View {
     pub regions: bind::regions::Board,
     /// The board of the keys to record.
     pub input_keys: bind::input::KeysBoard,
-    /// The overlay editor page.
-    pub overlay: bind::overlay::Board,
     /// The Export section's chosen preset, its Undo and the Exports folder's use ([`export`]).
     pub export: export::ExportView,
 }
@@ -152,7 +148,6 @@ impl View {
             picture: game::picture::Choosing::default(),
             regions: bind::regions::Board::default(),
             input_keys: bind::input::KeysBoard::default(),
-            overlay: bind::overlay::Board::default(),
             export: export::ExportView::new(spawner),
         }
     }
@@ -187,41 +182,37 @@ pub(crate) fn page(ui: &mut Ui, page: &mut SettingsPage, which: Page, query: &st
     let bar = page.live.is_held().then(|| hold::rect(room));
     let above = bar.map_or(room, |bar| Rect::from_min_max(room.min, pos2(room.right(), bar.top())));
     let mut body = ui.new_child(UiBuilder::new().max_rect(above));
-    // The overlay page takes the page's place while it is open (`bind::overlay`).
-    let is_overlay = bind::overlay::show(&mut body, page, (which, query), now);
-    if !is_overlay {
-        // The page head over the scrolling page (module doc).
-        let band = Rect::from_min_size(above.min, vec2(above.width(), tokens::HEADER_HEIGHT));
-        panel::page_head_in(&mut body, band, |ui| head(ui, page, (which, query), now));
-        let rest = Rect::from_min_max(pos2(above.left(), band.bottom()), above.max);
-        let mut below = body.new_child(UiBuilder::new().max_rect(rest));
-        let is_games = which == Page::Games && table::normalized(query).is_none();
-        page.part_at = if is_games { game::part(&mut below, page) } else { None };
-        let is_part = page.part_at.is_some();
-        let mut area = |ui: &mut Ui| {
-            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            follow_focus(ui, &mut page.view);
-            if let Some(query) = table::normalized(query) {
-                search::show(ui, page, &query, now);
-            } else if which == Page::Games {
-                match page.view.game.clone() {
-                    Some(game) => game::show(ui, page, &game, now),
-                    None => games::show(ui, page, now),
-                }
-            } else if which == Page::Export {
-                export::show(ui, page, now);
-            } else if which == Page::About {
-                about::show(ui, page, now);
-            } else {
-                lines(ui, page, which, now);
-                if which == Page::Keys {
-                    addon_keys::show(ui, page);
-                }
+    // The page head over the scrolling page (module doc).
+    let band = Rect::from_min_size(above.min, vec2(above.width(), tokens::HEADER_HEIGHT));
+    panel::page_head_in(&mut body, band, |ui| head(ui, page, (which, query), now));
+    let rest = Rect::from_min_max(pos2(above.left(), band.bottom()), above.max);
+    let mut below = body.new_child(UiBuilder::new().max_rect(rest));
+    let is_games = which == Page::Games && table::normalized(query).is_none();
+    page.part_at = if is_games { game::part(&mut below, page) } else { None };
+    let is_part = page.part_at.is_some();
+    let mut area = |ui: &mut Ui| {
+        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        follow_focus(ui, &mut page.view);
+        if let Some(query) = table::normalized(query) {
+            search::show(ui, page, &query, now);
+        } else if which == Page::Games {
+            match page.view.game.clone() {
+                Some(game) => game::show(ui, page, &game, now),
+                None => games::show(ui, page, now),
             }
-        };
-        if !is_part {
-            ui_widgets::layout::page::area(&salt).show(&mut below, &mut area);
+        } else if which == Page::Export {
+            export::show(ui, page, now);
+        } else if which == Page::About {
+            about::show(ui, page, now);
+        } else {
+            lines(ui, page, which, now);
+            if which == Page::Keys {
+                addon_keys::show(ui, page);
+            }
         }
+    };
+    if !is_part {
+        ui_widgets::layout::page::area(&salt).show(&mut below, &mut area);
     }
     if let Some(bar) = bar {
         hold::show(ui, page, bar, now);

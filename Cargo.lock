@@ -661,6 +661,7 @@ dependencies = [
  "bsp-wasm",
  "serde_json",
  "windows",
+ "winresource",
 ]
 
 [[package]]
@@ -926,6 +927,7 @@ dependencies = [
  "tracing",
  "ureq",
  "wat",
+ "winresource",
 ]
 
 [[package]]
@@ -4842,9 +4844,9 @@ dependencies = [
  "bsp-engine",
  "bsp-model",
  "image",
- "resvg",
  "serde",
  "serde_json",
+ "tiny-skia",
 ]
 
 [[package]]
@@ -5676,7 +5678,6 @@ name = "ui-overlay"
 version = "0.7.3"
 dependencies = [
  "bsp-i18n",
- "bsp-input",
  "bsp-model",
  "egui",
  "ui-theme",
@@ -5716,9 +5717,7 @@ dependencies = [
  "bsp-store",
  "egui",
  "egui_kittest",
- "serde",
  "ui-base",
- "ui-overlay",
  "ui-theme",
  "ui-widgets",
 ]

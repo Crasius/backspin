@@ -15,8 +15,8 @@
 //! The release is packed on Linux, so [`pack`] builds there too; [`dev`] and [`shot`] need Windows.
 //!
 //! The parts: [`project`] finds the add-ons, [`build`] has cargo build them, [`pack`] asks a
-//! module what it adds and writes the package, [`locales`] reads its languages, [`dev`] is the loop, [`shot`] draws views, [`create`] makes a new
-//! one.
+//! module what it adds and writes the package, [`locales`] reads its languages, [`dev`] is the loop,
+//! [`shot`] draws views, [`create`] makes a new one.
 
 #![cfg_attr(not(windows), expect(dead_code, reason = "what `dev` and `shot` alone use"))]
 
@@ -40,7 +40,8 @@ pub(crate) type Result<T = ()> = std::result::Result<T, String>;
 const HELP: &str = "\
 backspin: make add-ons for Backspin
 
-  backspin new <name> [page|wall|command|theme]   a new add-on in a folder of its name
+  backspin new <name> [page|wall|clip|command|theme]
+                                                  a new add-on in a folder of its name
   backspin dev [name]                             build on every save, in the running Backspin at once
   backspin test [name..]                          run its tests, without Backspin
   backspin shot [name..] [--light]                pictures of the views its tests show
@@ -75,9 +76,11 @@ fn run(args: &[String]) -> Result {
         "dev" => dev::dev(&asked.names),
         "test" => {
             let projects = project::find(&asked.names, asked.all)?;
-            // Both are told, so nobody mends the one to hear of the other.
+            // Both are told, so nobody mends the one to hear of the other; what is wrong with the
+            // words last, where it is not lost above what cargo says.
+            let tests = build::test(&projects);
             let languages = locales::test(&projects);
-            build::test(&projects).and(languages)
+            tests.and(languages)
         }
         #[cfg(windows)]
         "shot" => shot::shot(&project::find(&asked.names, asked.all)?, asked.is_light),

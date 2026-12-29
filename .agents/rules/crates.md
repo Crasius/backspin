@@ -56,9 +56,9 @@ The layer table. A crate depends only on the crates its row allows (normal, opti
 | 9 | `ui-view` | What add-ons show, drawn by the app: the places, their switches and order, and the widgets behind a view | backspin-contract, ui-theme, ui-widgets; backspin and model only as dev-dependencies |
 | 8 | `ui-player` | Decode thread, YUV renderer, audio clock | model, media, decode, ui-theme, ui-base |
 | 9 | `ui-library` | Library grid, the add-ons' headings and groups, filters, thumbnails | backspin-contract, ui-view, model, store, ipc, media, decode, ui-theme, ui-base, ui-widgets, ui-player |
-| 8 | `ui-overlay` | The input overlay's editing, shared by the clip editor and the settings: the parts on a picture, their moving and sizing, Edit layout, the panel's rows, the demo track | model, input, ui-theme, ui-widgets |
-| 9 | `ui-editor` | Trim timeline, export, the input overlay's lane, section and popover | backspin-contract, ui-view, model, store, input, media, ui-theme, ui-base, ui-widgets, ui-player, ui-overlay |
-| 9 | `ui-settings` | Settings, game profiles, onboarding | model, store, ipc, integration, games, input, ui-theme, ui-base, ui-widgets, ui-overlay |
+| 8 | `ui-overlay` | How the user moves and sizes a layer of an add-on on the player's picture | model, ui-theme, ui-widgets |
+| 9 | `ui-editor` | Trim timeline, export, the lane of the recorded input, the layers of add-ons over the picture | backspin-contract, ui-view, model, store, input, media, ui-theme, ui-base, ui-widgets, ui-player, ui-overlay |
+| 9 | `ui-settings` | Settings, game profiles, onboarding | model, store, ipc, integration, games, input, ui-theme, ui-base, ui-widgets |
 | 10 | `bsp-app` | The `backspin` binary, shipped as `Backspin.exe`: `main`, app shell, the line to the add-on host and the storages, the walkthrough tests | model, games, policy, store, ipc, media, decode, backspin-contract, draw, every `ui-*` crate; input only as a dev-dependency |
 | tool | `tools/repo-lint` | The repository rules clippy cannot check (Analyzer, below) | none |
 | tool | `tools/detect-eval` | Detector evaluation on recorded clips and profile maintenance (rule `detect`, DT-06, DT-08); never shipped | model, detect, games |

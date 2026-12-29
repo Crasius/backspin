@@ -49,8 +49,7 @@ use std::path::{Path, PathBuf};
 
 use bsp_model::clip::layers::Own;
 use bsp_model::clip::{
-    AudioTrackInfo, ClipKind, ClipMarker, InputOverlay, Label, Layers, SIDECAR_VERSION, Sidecar,
-    clip_file_stem,
+    AudioTrackInfo, ClipKind, ClipMarker, Label, Layers, SIDECAR_VERSION, Sidecar, clip_file_stem,
 };
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
@@ -231,13 +230,11 @@ pub struct OverlayExportPlan {
     pub stem: String,
     /// The new clip's sidecar; its duration is the source's until the export reports its own.
     pub sidecar: Sidecar,
-    /// The overlay burnt in: what the clip shows now.
-    pub overlay: InputOverlay,
 }
 
 impl OverlayExportPlan {
-    /// The plan for exporting the clip of `source` (its sidecar and video path) with `overlay`.
-    pub fn new((source, video_path): (&Sidecar, &Path), overlay: InputOverlay, made: Made) -> Self {
+    /// The plan for exporting the clip of `source` (its sidecar and video path).
+    pub fn new((source, video_path): (&Sidecar, &Path), made: Made) -> Self {
         let sidecar = Sidecar {
             version: source.version.max(SIDECAR_VERSION),
             id: made.id,
@@ -267,7 +264,6 @@ impl OverlayExportPlan {
                 (sidecar.markers.as_slice(), sidecar.kinds.as_slice()),
             ),
             sidecar,
-            overlay,
         }
     }
 
@@ -626,10 +622,9 @@ pub(crate) mod tests {
     fn an_export_with_the_overlay_is_the_whole_source_without_a_layer() {
         let mut source = source(ClipKind::Auto);
         source.labels.push(Label::Kept);
-        source.overlay = Some(InputOverlay { on: true, ..InputOverlay::default() });
-        let overlay = InputOverlay { on: true, ..InputOverlay::default() };
+        source.overlay = Some(bsp_model::clip::InputOverlay { on: true, ..Default::default() });
         let video = Path::new(r"C:\Clips\cs2\clip.mp4");
-        let plan = OverlayExportPlan::new((&source, video), overlay, made());
+        let plan = OverlayExportPlan::new((&source, video), made());
         let new = &plan.sidecar;
         assert_eq!((new.id, new.kind), (made().id, ClipKind::Export));
         assert_eq!(new.source_clip, Some(source.id));

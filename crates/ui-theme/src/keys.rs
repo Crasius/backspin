@@ -4,12 +4,14 @@
 //! [`consume_plain`] takes a key pressed with no modifier at all: egui's
 //! `consume_key(Modifiers::NONE, ..)` also matches it with Alt or Shift held, so a bare letter
 //! would swallow the Alt or Shift shortcut on the same key (UI-01). [`plain_key`] adds the typing
-//! gate: while a text field has the keyboard, a letter is text.
+//! gate: while a text field has the keyboard, a letter is text. [`consume_exact`] is the same for a
+//! shortcut with modifiers: egui's `consume_shortcut` takes Ctrl+Shift+A for Ctrl+A, and the wall
+//! would mark every clip instead of leaving the key to the add-on that asked for it.
 
 use std::borrow::Cow;
 
 use bsp_i18n::t;
-use egui::{Context, Event, InputState, Key};
+use egui::{Context, Event, InputState, Key, KeyboardShortcut, Modifiers};
 
 /// Consumes the presses of `key` made with no modifier held; with Alt, Shift, Ctrl or Win they
 /// stay for the shortcut that has them. True when there was one.
@@ -23,6 +25,25 @@ pub fn consume_plain(input: &mut InputState, key: Key) -> bool {
         )
     });
     input.events.len() != before
+}
+
+/// Consumes the presses of `key` made with exactly `modifiers`; with Shift or Alt beside them they
+/// stay for the shortcut that has those too. True when there was one.
+pub fn consume_exact(input: &mut InputState, modifiers: Modifiers, key: Key) -> bool {
+    let before = input.events.len();
+    input.events.retain(|event| {
+        !matches!(
+            event,
+            Event::Key { key: pressed, modifiers: held, pressed: true, .. }
+                if *pressed == key && held.matches_exact(modifiers)
+        )
+    });
+    input.events.len() != before
+}
+
+/// [`consume_exact`] for a shortcut kept as one value.
+pub fn consume_shortcut(input: &mut InputState, shortcut: KeyboardShortcut) -> bool {
+    consume_exact(input, shortcut.modifiers, shortcut.logical_key)
 }
 
 /// Whether a text field (or a custom editor that registered a text edit state) has the keyboard:
@@ -153,7 +174,7 @@ mod tests {
     use bsp_model::settings::vk_name;
     use egui::{Event, InputState, Key, Modifiers, RawInput};
 
-    use super::{consume_plain, plain_key, virtual_key};
+    use super::{consume_exact, consume_plain, plain_key, virtual_key};
 
     fn press(key: Key, modifiers: Modifiers) -> Event {
         Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
@@ -169,6 +190,20 @@ mod tests {
         input.events.push(press(Key::J, Modifiers::NONE));
         assert!(consume_plain(&mut input, Key::J));
         assert_eq!(input.events.len(), 2, "only the plain J was taken");
+    }
+
+    /// Regression: Ctrl+A took Ctrl+Shift+A, so the page an add-on opens by it never opened.
+    #[test]
+    fn a_shortcut_leaves_the_one_with_shift_beside_it_alone() {
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let mut input = InputState::default();
+        input.events = vec![press(Key::A, ctrl | Modifiers::SHIFT)];
+        assert!(!consume_exact(&mut input, Modifiers::COMMAND, Key::A), "it is not Ctrl+A");
+        let both = Modifiers::COMMAND | Modifiers::SHIFT;
+        assert!(consume_exact(&mut input, both, Key::A));
+        input.events.push(press(Key::A, ctrl));
+        assert!(!consume_exact(&mut input, both, Key::A), "nor the other way round");
+        assert!(consume_exact(&mut input, Modifiers::COMMAND, Key::A));
     }
 
     /// Regression: the typing gate read any focused widget as a text field, so a single-key

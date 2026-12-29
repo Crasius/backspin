@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use bsp_model::clip::Trim;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::{LayerSettings, OverlaySettings, PresetId};
+use bsp_model::settings::{LayerSettings, PresetId};
 use bsp_model::time::Clock;
 use bsp_store::library::ClipEntry;
 use ui_base::runtime::{ColdTier, Spawner};
@@ -67,10 +67,8 @@ pub enum EditorAction {
     /// A new clip was written ("Save as new clip"): add it to the library.
     Saved(ClipEntry),
     /// The clip's files changed (a rename, a favourite, a label, its video cut to the
-    /// kept part, its input data removed).
+    /// kept part).
     Updated(ClipEntry),
-    /// The app saves changes to a game or all games made through "Look of" in the Viewer.
-    OverlayDefaults(Box<OverlaySettings>),
     /// The app saves the layers' switches of a game or of all games, changed in the Viewer.
     LayerDefaults(Box<LayerSettings>),
     /// The clip was deleted for good; the stage shows nothing until the next open.

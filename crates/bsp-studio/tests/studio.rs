@@ -22,7 +22,7 @@ use bsp_media::sound::SoundReader;
 use bsp_media::test_support::{TempDir, write_clip};
 use bsp_model::clip::{AudioTrackKind, ClipKind, Sidecar};
 use bsp_model::media_job::{MediaJob, MediaMade, PlacedPart};
-use bsp_model::time::{QpcClock, TimeSpan};
+use bsp_model::time::{ManualClock, TimeSpan};
 use bsp_model::units::ByteSize;
 use bsp_store::library::picture::{self, Stamp};
 use bsp_store::library::{ClipEntry, read_entry, write_new};
@@ -113,7 +113,8 @@ fn studio(dir: &TempDir, clips: &[ClipEntry], act: Box<Act>) -> (Arc<Studio>, Ar
         pictures: Mutex::default(),
     });
     let own = Arc::clone(&library);
-    let studio = Studio::new(own, Box::new(Stand(act)), Arc::new(QpcClock), dir.join("on its way"));
+    let clock = Arc::new(ManualClock::default());
+    let studio = Studio::new(own, Box::new(Stand(act)), clock, dir.join("on its way"));
     (Arc::new(studio.unwrap()), library)
 }
 

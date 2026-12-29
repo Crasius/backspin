@@ -1,118 +1,29 @@
-//! The input overlay's pure rules: whose overlay a clip shows, where a part (the mouse pad, the
-//! keyboard) stands on the picture and how a drag, the corner and the keys move and size it.
+//! The pure rules of a layer's place: where it stands on the picture and how a drag, a corner and
+//! the keys move and size it.
 //!
-//! - **Whose.** A clip shows its own overlay, else its game's, else the one for all games
-//!   ([`shown`], [`Whose`]). The editor writes only the clip's own: the first change on a clip
-//!   that follows its game makes the game's overlay with that change the clip's own, and a reset
-//!   takes it away again.
-//! - **Place.** A part's place is fractions of the picture (`bsp_model::clip::overlay::Place`), so
-//!   it holds at every window size: [`part_rect`] is the part on the picture as drawn. The place's
-//!   height is the part's unit: the pad's side, or one key unit of the keyboard, whose width and
-//!   height are the key units of the box around its caps ([`Extent`]). So other keys keep the
-//!   caps' size.
-//! - **Moving** keeps the whole part on the picture and lands on the snap lines within
+//! - **Place.** A place is fractions of the picture (`bsp_model::clip::overlay::Place`), so it holds
+//!   at every window size: [`part_rect`] is the layer on the picture as drawn. The place's height is
+//!   the layer's unit ([`Extent::layer`]), so a drawing that becomes larger keeps the size of what is
+//!   in it.
+//! - **Moving** keeps the whole layer on the picture and lands on the snap lines within
 //!   `crate::snap::SNAP` points ([`moved`], `crate::snap`): the picture's edges, centre lines
-//!   and safe margin, and the other part's edges, centres and mirrored distance. The keys move it
+//!   and safe margin, and the other layer's edges, centres and mirrored distance. The keys move it
 //!   by one percent of the picture and land on no stop ([`nudged`]), so a step is never
 //!   swallowed.
-//! - **Sizing** drags one corner and keeps the opposite one where it is ([`sized`]), the part in
+//! - **Sizing** drags one corner and keeps the opposite one where it is ([`sized`]), the layer in
 //!   its own aspect, the moving corner's edges on the same snap lines; the handle stands on the corner nearest the picture's centre
 //!   ([`Corner::of`]), which is never cut by the picture's edge. The keys size it in steps of
-//!   [`SIZE_STEP`] percent of the default size around its centre ([`resized`]).
+//!   `SIZE_STEP` percent of the default size around its centre ([`resized`]).
 
-use bsp_i18n::{Text, text};
-use bsp_model::clip::InputOverlay;
-use bsp_model::clip::overlay::{
-    KeysPart, KeysPreset, KeysStyle, MousePart, MousePreset, MouseStyle, PLACE_UNIT, Place, Rgb,
-    SIZE_PERCENT,
-};
-use bsp_model::game::GameId;
-use bsp_model::settings::OverlaySettings;
+use bsp_model::clip::overlay::{PLACE_UNIT, Place};
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
 use crate::snap::{self, Guides, Snap};
 
 /// One arrow press with Shift, in percent of the default size (ours).
-pub const SIZE_STEP: i16 = 5;
-/// The dropdown's word for a look of the user's own values.
-pub const CUSTOM: Text = text!("custom");
-
-/// The line colours the inspector offers, with their names; the first three are the overlay's own
-/// (`bsp_model::clip::overlay::Rgb`), the others ours.
-pub const LINE_COLOURS: [(Rgb, Text); 6] = [
-    (Rgb::WHITE, text!("colour.white")),
-    (Rgb::BLUE, text!("colour.blue")),
-    (Rgb::AMBER, text!("colour.amber")),
-    (Rgb(0x62, 0xd6, 0x8a), text!("colour.green")),
-    (Rgb(0xff, 0x6b, 0x6b), text!("colour.red")),
-    (Rgb(0xb2, 0x8c, 0xff), text!("colour.violet")),
-];
-/// The plate colours the inspector offers, with their names; a cap's key colour takes the same.
-pub const PLATE_COLOURS: [(Rgb, Text); 4] = [
-    (Rgb::BLACK, text!("colour.black")),
-    (Rgb::CAP, text!("colour.graphite")),
-    (Rgb::WHITE, text!("colour.white")),
-    (Rgb::BLUE, text!("colour.blue")),
-];
-/// The colours the inspector offers for a cap's outline, text and glow, with their names.
-pub const CAP_INKS: [(Rgb, Text); 4] = [
-    (Rgb::WHITE, text!("colour.white")),
-    (Rgb::INK, text!("colour.dark")),
-    (Rgb::BLUE, text!("colour.blue")),
-    (Rgb::AMBER, text!("colour.amber")),
-];
-
-/// Whose overlay a clip shows (module doc, Whose).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Whose {
-    Clip,
-    Game,
-    All,
-}
-
-/// Whose overlay a clip of `game` shows while its own is `own`.
-pub fn whose(own: Option<&InputOverlay>, game: &GameId, settings: &OverlaySettings) -> Whose {
-    if own.is_some() {
-        Whose::Clip
-    } else if settings.game_has_own(game) {
-        Whose::Game
-    } else {
-        Whose::All
-    }
-}
-
-/// The overlay a clip of `game` shows while its own is `own`.
-pub fn shown<'a>(
-    own: Option<&'a InputOverlay>,
-    game: &GameId,
-    settings: &'a OverlaySettings,
-) -> &'a InputOverlay {
-    own.unwrap_or_else(|| settings.for_game(game))
-}
-
-/// The place of `style` in the Mouse row's dropdown: its preset, or past them for a look of the
-/// user's own values ([`CUSTOM`]).
-pub fn preset_index(style: &MouseStyle) -> usize {
-    let presets = MousePreset::ALL;
-    match style {
-        MouseStyle::Preset(preset) => {
-            presets.iter().position(|known| known == preset).unwrap_or(presets.len())
-        }
-        MouseStyle::Custom(_) => presets.len(),
-    }
-}
-
-/// The place of `style` in the Keys row's dropdown, as [`preset_index`].
-pub fn keys_preset_index(style: &KeysStyle) -> usize {
-    let presets = KeysPreset::ALL;
-    match style {
-        KeysStyle::Preset(preset) => {
-            presets.iter().position(|known| known == preset).unwrap_or(presets.len())
-        }
-        KeysStyle::Custom(_) => presets.len(),
-    }
-}
-
+const SIZE_STEP: i16 = 5;
+/// The sizes the keys reach, in percent of the default size (ours).
+const SIZES: (i64, i64) = (50, 250);
 fn share(units: u16) -> f32 {
     f32::from(units) / f32::from(PLACE_UNIT)
 }
@@ -125,7 +36,7 @@ fn units(share: f32) -> u16 {
     units
 }
 
-/// A part's width and height in its place's unit, the unit's bounds and its default (module
+/// A layer's width and height in its place's unit, the unit's bounds and its default (module
 /// doc, Place).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Extent {
@@ -136,14 +47,6 @@ pub struct Extent {
 }
 
 impl Extent {
-    /// The mouse pad: a square, its side the unit.
-    pub const PAD: Self = Self {
-        across: 1.0,
-        down: 1.0,
-        heights: MousePart::HEIGHTS,
-        default: MousePart::DEFAULT_HEIGHT,
-    };
-
     /// A layer of an add-on whose drawing takes `size` of a picture of `picture`, both as the
     /// add-on says them. Its unit is 100 of the drawing's points, so a drawing that becomes
     /// larger (other keys, another line of text) keeps the size of what is in it. The user sizes
@@ -155,22 +58,6 @@ impl Extent {
         let most = units(share(default) * room).max(default);
         let heights = ((default / 4).max(1), most);
         Self { across: size.x / 100.0, down: size.y / 100.0, heights, default }
-    }
-
-    /// A keyboard whose caps take a box `width` and `height` quarter key units large.
-    pub fn keys(width: u16, height: u16) -> Self {
-        Self {
-            across: f32::from(width.max(1)) / 4.0,
-            down: f32::from(height.max(1)) / 4.0,
-            heights: KeysPart::HEIGHTS,
-            default: KeysPart::DEFAULT_HEIGHT,
-        }
-    }
-
-    /// The size of a part at `place` in percent of its default size.
-    pub fn percent(self, place: Place) -> u16 {
-        let (height, default) = (u32::from(place.height), u32::from(self.default));
-        u16::try_from((height * 100 + default / 2) / default).unwrap_or(u16::MAX)
     }
 
     fn size(self, unit: f32) -> Vec2 {
@@ -186,11 +73,6 @@ pub fn part_rect(place: Place, extent: Extent, picture: Rect) -> Rect {
         picture.top() + share(place.y) * picture.height(),
     );
     Rect::from_center_size(centre, extent.size(unit))
-}
-
-/// The pad's square on `picture`.
-pub fn pad_rect(place: Place, picture: Rect) -> Rect {
-    part_rect(place, Extent::PAD, picture)
 }
 
 /// The place of a part of `extent` whose unit is `unit` points, centred on `centre` of `picture`.
@@ -254,14 +136,6 @@ fn put(place: Place, extent: Extent, centre: Pos2, picture: Rect) -> Place {
         axis(centre.x, half.x, (picture.left(), picture.right())),
         axis(centre.y, half.y, (picture.top(), picture.bottom())),
     );
-    Place { height: place.height, ..place_of(centre, unit, extent, picture) }
-}
-
-/// The part of `place` with its top left corner at `corner`, wherever that puts it: "Edit
-/// layout" keeps the caps where they stand while the box grows or shrinks around them.
-pub fn anchored(place: Place, extent: Extent, corner: Pos2, picture: Rect) -> Place {
-    let unit = share(place.height) * picture.height();
-    let centre = corner + extent.size(unit) / 2.0;
     Place { height: place.height, ..place_of(centre, unit, extent, picture) }
 }
 
@@ -329,13 +203,12 @@ pub fn sized(
     (place_of(anchor + signs * extent.size(unit) / 2.0, unit, extent, picture), guides)
 }
 
-/// The part of `place` `steps` times [`SIZE_STEP`] percent larger around its centre, by the keys.
+/// The part of `place` `steps` times `SIZE_STEP` percent larger around its centre, by the keys.
 pub fn resized(mut place: Place, extent: Extent, steps: i16) -> Place {
     let default = u32::from(extent.default.max(1));
     let percent = (u32::from(place.height) * 100 + default / 2) / default;
     let percent = i64::from(percent) + i64::from(steps) * i64::from(SIZE_STEP);
-    let (least, most) = (i64::from(SIZE_PERCENT.0), i64::from(SIZE_PERCENT.1));
-    let percent = u32::try_from(percent.clamp(least, most)).unwrap_or(100);
+    let percent = u32::try_from(percent.clamp(SIZES.0, SIZES.1)).unwrap_or(100);
     place.height = u16::try_from((default * percent + 50) / 100).unwrap_or(extent.default);
     place
 }
@@ -344,38 +217,19 @@ pub fn resized(mut place: Place, extent: Extent, steps: i16) -> Place {
 mod tests {
     use super::*;
 
+    /// A square of 238 of the picture's 1080 points, from half as large to two and a half times.
+    const PAD: Extent = Extent { across: 1.0, down: 1.0, heights: (1102, 5509), default: 2204 };
+
+    fn lower_right() -> Place {
+        Place { x: 9_000, y: 8_100, height: PAD.default }
+    }
+
+    fn pad_rect(place: Place, picture: Rect) -> Rect {
+        part_rect(place, PAD, picture)
+    }
+
     fn picture() -> Rect {
         Rect::from_min_size(pos2(100.0, 50.0), vec2(1920.0, 1080.0))
-    }
-
-    #[test]
-    fn a_clip_shows_its_own_overlay_then_its_games_then_the_default() {
-        let game = GameId::new("cs2");
-        let mut settings = OverlaySettings::default();
-        assert_eq!(whose(None, &game, &settings), Whose::All);
-        assert!(!shown(None, &game, &settings).on, "the default is off");
-        settings.set_for_game(&game, InputOverlay { on: true, ..InputOverlay::default() });
-        assert_eq!(whose(None, &game, &settings), Whose::Game);
-        assert!(shown(None, &game, &settings).on);
-        assert_eq!(whose(None, &GameId::new("the-finals"), &settings), Whose::All);
-        let own = InputOverlay::default();
-        assert_eq!(whose(Some(&own), &game, &settings), Whose::Clip);
-        assert!(!shown(Some(&own), &game, &settings).on, "its own wins");
-    }
-
-    #[test]
-    fn the_default_pad_is_238_px_in_the_lower_right_corner_of_a_1080p_picture() {
-        let pad = pad_rect(MousePart::default().place, picture());
-        // The default keyboard: Left hand on the board, 10 key units by 5 of 44 px in the lower
-        // left corner.
-        let keys = part_rect(KeysPart::default().place, Extent::keys(40, 20), picture());
-        assert!((keys.width() - 440.0).abs() < 0.5 && (keys.height() - 220.0).abs() < 0.5);
-        assert!(picture().contains_rect(keys) && keys.center().x < picture().center().x);
-        // Other keys keep the caps' size: Minimal is 3 units by 2.
-        let minimal = part_rect(KeysPart::default().place, Extent::keys(12, 8), picture());
-        assert!((minimal.height() / 2.0 - keys.height() / 5.0).abs() < 0.01);
-        assert!((pad.width() - 238.0).abs() < 0.1 && (pad.height() - 238.0).abs() < 0.1);
-        assert!((pad.center() - pos2(1828.0, 924.8)).length() < 0.01);
     }
 
     #[test]
@@ -394,9 +248,9 @@ mod tests {
 
     #[test]
     fn a_dragged_pad_stays_on_the_picture_and_lands_on_the_margin_and_the_centre_lines() {
-        let place = MousePart::default().place;
+        let place = lower_right();
         let half = pad_rect(place, picture()).width() / 2.0;
-        let moved = |place, centre| moved(place, Extent::PAD, centre, picture(), on()).0;
+        let moved = |place, centre| moved(place, PAD, centre, picture(), on()).0;
         let far = moved(place, pos2(9000.0, -9000.0));
         let pad = pad_rect(far, picture());
         assert!((pad.right() - picture().right()).abs() < 0.2, "against the right edge");
@@ -416,52 +270,43 @@ mod tests {
 
     #[test]
     fn the_keys_move_one_percent_and_land_on_no_stop() {
-        let place = Place { x: 5000, y: 5000, height: MousePart::DEFAULT_HEIGHT };
-        let right = nudged(place, Extent::PAD, (1, 0), picture());
+        let place = Place { x: 5000, y: 5000, height: PAD.default };
+        let right = nudged(place, PAD, (1, 0), picture());
         assert_eq!((right.x, right.y), (5100, 5000), "off the centre line it stood on");
-        let up = nudged(place, Extent::PAD, (0, -1), picture());
+        let up = nudged(place, PAD, (0, -1), picture());
         assert_eq!((up.x, up.y), (5000, 4900));
     }
 
     #[test]
     fn the_corner_sizes_the_pad_square_and_keeps_the_opposite_corner() {
-        let place = MousePart::default().place;
+        let place = lower_right();
         let before = pad_rect(place, picture());
         let corner = Corner::of(before, picture());
         assert_eq!(corner, Corner { right: false, bottom: false }, "toward the centre");
         let pointer = before.left_top() - vec2(100.0, 40.0);
-        let after = pad_rect(
-            sized(place, Extent::PAD, (corner, pointer), picture(), Snap::OFF).0,
-            picture(),
-        );
+        let after =
+            pad_rect(sized(place, PAD, (corner, pointer), picture(), Snap::OFF).0, picture());
         assert!((after.right_bottom() - before.right_bottom()).length() < 0.3, "the anchor");
         assert!((after.width() - before.width() - 100.0).abs() < 0.3, "the larger reach");
         assert!((after.width() - after.height()).abs() < 0.01, "square");
-        let tiny =
-            sized(place, Extent::PAD, (corner, before.right_bottom()), picture(), Snap::OFF).0;
-        assert_eq!(tiny.height, MousePart::HEIGHTS.0, "never under 50 %");
-        let huge =
-            sized(place, Extent::PAD, (corner, pos2(-5000.0, -5000.0)), picture(), Snap::OFF).0;
-        assert_eq!(huge.height, MousePart::HEIGHTS.1, "never over 250 %");
+        let tiny = sized(place, PAD, (corner, before.right_bottom()), picture(), Snap::OFF).0;
+        assert_eq!(tiny.height, PAD.heights.0, "never under 50 %");
+        let huge = sized(place, PAD, (corner, pos2(-5000.0, -5000.0)), picture(), Snap::OFF).0;
+        assert_eq!(huge.height, PAD.heights.1, "never over 250 %");
     }
 
     #[test]
     fn shift_and_the_arrows_size_in_steps_of_five_percent() {
-        let part = MousePart::default();
-        let percent = |steps| {
-            MousePart { place: resized(part.place, Extent::PAD, steps), ..part }.size_percent()
-        };
-        assert_eq!((percent(1), percent(-2), percent(100), percent(-100)), (105, 90, 250, 50));
-        assert_eq!(resized(part.place, Extent::PAD, 1).x, part.place.x, "around its centre");
-        let keys = KeysPart::default();
-        let larger = resized(keys.place, Extent::keys(28, 20), 2);
-        assert_eq!(KeysPart { place: larger, ..keys }.size_percent(), 110);
+        let height = |steps| resized(lower_right(), PAD, steps).height;
+        assert_eq!((height(1), height(-2)), (2314, 1984), "105 and 90 percent");
+        assert_eq!((height(100), height(-100)), (5510, 1102), "250 and 50 at most and least");
+        assert_eq!(resized(lower_right(), PAD, 1).x, lower_right().x, "around its centre");
     }
 
     #[test]
-    fn the_keyboard_sizes_in_its_aspect_and_keeps_the_opposite_corner() {
-        let extent = Extent::keys(28, 20);
-        let place = KeysPart::default().place;
+    fn a_wide_layer_sizes_in_its_aspect_and_keeps_the_opposite_corner() {
+        let extent = Extent { across: 7.0, down: 5.0, heights: (204, 1019), default: 407 };
+        let place = Place { x: 1_600, y: 8_800, height: 407 };
         let before = part_rect(place, extent, picture());
         let corner = Corner::of(before, picture());
         assert_eq!(corner, Corner { right: true, bottom: false }, "toward the centre");
@@ -474,8 +319,5 @@ mod tests {
         assert!((after.left_bottom() - before.left_bottom()).length() < 0.5, "the anchor");
         assert!((after.width() - before.width() - 70.0).abs() < 1.0, "{after:?}");
         assert!((after.width() / after.height() - 1.4).abs() < 0.01, "7 by 5");
-        let anchored = anchored(place, Extent::keys(32, 20), before.min, picture());
-        let wider = part_rect(anchored, Extent::keys(32, 20), picture());
-        assert!((wider.min - before.min).length() < 0.5, "a wider grid grows to the right");
     }
 }

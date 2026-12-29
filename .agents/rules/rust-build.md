@@ -24,8 +24,8 @@ outcome below holds after a change to one of them.
 - Keep git-ignored `target/` output local to the checkout. Reuse it at the same path. On an idle copy with reliable access times, `cargo sweep --time 7` and `cargo sweep --installed` can reclaim old builds when cargo-sweep is installed.
 - `[profile.dev]` sets `debug = "line-tables-only"`, `[profile.dev.package."*"]` `debug = false`. Why: full debug
   info is most of `target/`; backtraces keep file and line, and nobody steps through dependencies.
-- The dev profile builds dependencies at `opt-level = 2` and nine own packages at `opt-level = 1`: `bsp-model`,
-  `bsp-detect`, `bsp-audio`, `bsp-input`, `bsp-engine`, `bsp-media`, `ui-overlay`, `ui-base` and `ui-theme`
+- The dev profile builds dependencies at `opt-level = 2` and eight own packages at `opt-level = 1`: `bsp-model`,
+  `bsp-detect`, `bsp-audio`, `bsp-input`, `bsp-engine`, `bsp-media`, `ui-base` and `ui-theme`
   (`Cargo.toml` says why for each group). Every other own package stays at 0. Why: their sample, pixel and
   per-frame loops set the tests' run time; a package joins the list only with a measured test time.
 

@@ -14,7 +14,7 @@ use ui_theme::toasts::{ToastAction, Toasts, WaysOut};
 
 use super::jobs::{Done, Op, OpKind, Written};
 use super::session::{Cut, Delete};
-use super::{Editor, EditorAction, Tick, choice, overlay};
+use super::{Editor, EditorAction, Tick, choice, recorded, with_overlay};
 
 /// The Retry of a "Save as new clip" that failed.
 pub(super) const SAVE_RETRY: &str = "editor save retry";
@@ -45,9 +45,9 @@ pub(super) fn receive(editor: &mut Editor, ctx: &Context, toasts: &mut Toasts, t
             Done::Saved { source, result } => saved(editor, source, result, toasts, tick.now),
             Done::Wrote { id, op, result } => wrote(editor, id, op, result, toasts, tick.now),
             Done::Exported { source, result } => {
-                overlay::export::ended(editor, source, result, (toasts, tick.now));
+                with_overlay::ended(editor, source, result, (toasts, tick.now));
             }
-            Done::Input { id, arrived } => overlay::arrived(editor, id, arrived),
+            Done::Input { id, arrived } => recorded::arrived(editor, id, arrived),
         }
     }
 }
@@ -108,18 +108,8 @@ fn wrote(
             if let Some(session) = editor.session.as_mut().filter(|_| is_open) {
                 session.settled(op);
                 session.updated(ClipEntry::clone(&entry));
-                match op {
-                    OpKind::Overlay => overlay::settled(session, true),
-                    OpKind::Layers => choice::settled(session, true),
-                    OpKind::RemoveInput => {
-                        overlay::removed(session, true);
-                        toasts.success(
-                            now,
-                            t!("changed.input_removed", open = is_open, title = &title),
-                            None,
-                        );
-                    }
-                    _ => {}
+                if op == OpKind::Layers {
+                    choice::settled(session, true);
                 }
             }
             editor.actions.push(EditorAction::Updated(*entry));
@@ -144,11 +134,8 @@ fn wrote(
             toasts.error(now, text, WaysOut::new(open_folder_action(folder)));
             if let Some(session) = editor.session.as_mut().filter(|_| is_open) {
                 session.settled(op);
-                match op {
-                    OpKind::Overlay => overlay::settled(session, false),
-                    OpKind::Layers => choice::settled(session, false),
-                    OpKind::RemoveInput => overlay::removed(session, false),
-                    _ => {}
+                if op == OpKind::Layers {
+                    choice::settled(session, false);
                 }
             }
             if matches!(op, OpKind::Delete | OpKind::Cut) {
@@ -176,11 +163,8 @@ fn not_changed(op: OpKind, (is_open, title): (bool, &str), reason: &Kept) -> Str
         OpKind::Delete => {
             t!("not_changed.delete", open = is_open, title = title, reason = reason)
         }
-        OpKind::Overlay | OpKind::Layers => {
+        OpKind::Layers => {
             t!("not_changed.overlay", open = is_open, title = title, reason = reason)
-        }
-        OpKind::RemoveInput => {
-            t!("not_changed.input", open = is_open, title = title, reason = reason)
         }
     }
 }

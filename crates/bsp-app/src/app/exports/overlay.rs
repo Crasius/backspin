@@ -1,7 +1,7 @@
 //! The app's side of "Save with overlay": the editor's exporter (`ui_editor::overlay_export`),
 //! which starts an export worker and follows it (`super::worker`). Of the jobs the worker takes
 //! this one asks for the clip as its source: its own codec, size, frame rate and bitrate, every
-//! sound track copied, the overlay burnt in.
+//! sound track copied, what add-ons draw over the clip burnt in.
 //!
 //! It is not a job of the export queue: it makes a library clip beside its source, the editor
 //! shows its own bar for it in the Overlay section and holds a close of the window for it, and
@@ -31,17 +31,17 @@ pub fn exporter(job_dir: PathBuf, layers: Layers) -> Exporter {
     Arc::new(move |job, watch| export((&job_dir, &layers), job, watch))
 }
 
-/// The worker's job for the editor's `job`: the clip as its source.
-fn job_of(job: &OverlayExport, layers: Option<PathBuf>) -> ExportJob {
-    let OverlayExport { source, destination, overlay } = job.clone();
+/// The worker's job for the editor's `job`: the clip as its source, under `layers`.
+fn job_of(job: &OverlayExport, layers: PathBuf) -> ExportJob {
+    let OverlayExport { source, destination } = job.clone();
     ExportJob {
         source,
         destination,
         range: None,
         video: VideoAsk::AsSource,
         sound: SoundAsk::copy_all(),
-        overlay: Some(overlay).filter(|overlay| overlay.on),
-        layers,
+        overlay: None,
+        layers: Some(layers),
     }
 }
 
@@ -57,12 +57,13 @@ fn export(
             NoLayers::Cancelled => ExportFailure::Cancelled,
             NoLayers::NoFile => ExportFailure::Other,
         })?;
-    let file = drawn.as_ref().map(|file| file.path().to_path_buf());
-    let (job_file, mut worker) =
-        worker::start(job_dir, &job_of(job, file)).map_err(|not_started| match not_started {
-            NotStarted::NoWorker => ExportFailure::NoWorker,
-            NotStarted::NoJobFile => ExportFailure::Other,
-        })?;
+    // Without a layer the new clip would only be the old one encoded again.
+    let drawn = drawn.ok_or(ExportFailure::NothingToDraw)?;
+    let (job_file, mut worker) = worker::start(job_dir, &job_of(job, drawn.path().to_path_buf()))
+        .map_err(|not_started| match not_started {
+        NotStarted::NoWorker => ExportFailure::NoWorker,
+        NotStarted::NoJobFile => ExportFailure::Other,
+    })?;
     if let Some(mut input) = worker.stdin.take() {
         watch.on_cancel(move || worker::write_word(&mut input, Word::Cancel));
     }

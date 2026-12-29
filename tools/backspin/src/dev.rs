@@ -15,6 +15,7 @@ use backspin_contract::CONTRACT;
 use backspin_contract::link::{AddonState, Condition, FromHost, ToHost, Who};
 use backspin_contract::message::Level;
 use backspin_contract::package::COMPILED_FILE;
+use backspin_contract::package::Setup;
 use bsp_ipc::PipeEvent;
 use bsp_ipc::host::{HostClient, host_pipe_name};
 use bsp_store::AppPaths;
@@ -121,12 +122,15 @@ impl Backspin {
     fn takes(&mut self, made: &Made) -> Result {
         self.meet();
         let Some(host) = self.host.as_ref().filter(|host| host.is_connected()) else {
-            made.write_whole(&self.paths.user_packages_dir().join(&self.id), None)?;
+            let folder = self.paths.user_packages_dir().join(&self.id);
+            tell_gone(pack::read(&folder).as_ref(), made);
+            made.write_whole(&folder, None)?;
             say("Built. Backspin does not run; start it, and switch the add-on on under Add-ons.");
             return Ok(());
         };
         let known =
             self.known.lock().unwrap_or_else(PoisonError::into_inner).get(&self.id).cloned();
+        tell_gone(known.as_ref().map(|own| &own.package.setup), made);
         let send = |message: &ToHost| host.send(message).map_err(|error| error.to_string());
         let addon = self.id.clone();
         match &known {
@@ -168,6 +172,11 @@ impl Backspin {
             self.host = None;
         }
     }
+}
+
+/// Says what the package before had and this one has no more.
+fn tell_gone(before: Option<&Setup>, made: &Made) {
+    before.iter().flat_map(|before| pack::gone(before, &made.package.setup)).for_each(say);
 }
 
 /// What the author sees of what the host says.

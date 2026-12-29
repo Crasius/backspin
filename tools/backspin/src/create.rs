@@ -32,7 +32,12 @@ macro_rules! template {
 const KINDS: &[Kind] = &[
     Kind { name: "page", what: "a page of its own", files: template!("page") },
     Kind { name: "wall", what: "clips of a game in groups on the wall", files: template!("wall") },
-    Kind { name: "command", what: "an entry in a clip's menu", files: template!("command") },
+    Kind {
+        name: "clip",
+        what: "an entry in a clip's menu, and a badge on its card",
+        files: template!("clip"),
+    },
+    Kind { name: "command", what: "something to do by a key", files: template!("command") },
     Kind {
         name: THEME,
         what: "colors, without any code",

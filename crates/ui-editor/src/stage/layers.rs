@@ -14,9 +14,9 @@
 //! - **The add-on paints for one size** ([`crate::logic::layers`]), whatever the window: sizing the
 //!   window or the layer asks for nothing again.
 //! - **The app moves it.** A drawing as large as the picture covers it. A smaller one stands where the
-//!   add-on said ([`Contribution::stands`]) until the user moves or sizes it like the mouse pad
-//!   (`ui_overlay::layer`); the app keeps that place for all clips ([`super::Editor::layer_places`]).
-//!   While the overlay's inspector is open the layers only show.
+//!   add-on said ([`Contribution::stands`]) until the user moves or sizes it (`ui_overlay::layer`),
+//!   where it also lands on the edges of another layer; the app keeps that place for all clips
+//!   ([`super::Editor::layer_places`]).
 //! - What a layer draws in the theme's colours has those that read on a picture
 //!   (`ui_theme::theme::on_picture`).
 //!
@@ -30,6 +30,7 @@ use backspin_contract::drawing::Drawing;
 use backspin_contract::place::Content;
 use bsp_model::clip::overlay::Place;
 use bsp_model::settings::LayerSettings;
+use bsp_model::time::TimeSpan;
 use egui::{Id, Rect, Ui};
 use ui_overlay::layer::Layer;
 use ui_overlay::rules;
@@ -41,7 +42,7 @@ use super::act::Intent;
 use super::adds::{Name, name_of};
 use super::session::Session;
 use super::video::Frame;
-use super::{Shows, Stage, choice, overlay};
+use super::{Shows, Stage, choice};
 use crate::logic::keys::Command;
 use crate::logic::layers::{STRETCH, Steps, size_for, stand};
 
@@ -63,6 +64,8 @@ struct Held {
     layer: Layer,
     /// The drawing on the screen: the clip it is of, the answer it came in and which one it is.
     last: Option<(ClipId, Rc<Content>, usize)>,
+    /// Where it stood in the frame `at` of the window, when it is smaller than the picture.
+    stood: Option<(u64, Rect)>,
 }
 
 impl Layers {
@@ -118,7 +121,7 @@ impl Ask {
     fn of(stage: &Stage<'_>) -> Self {
         let sidecar = &stage.session.entry.sidecar;
         let steps = Steps::of(sidecar.video.frame_rate);
-        let shown = steps.at(overlay::time_shown(stage.player));
+        let shown = steps.at(time_shown(stage.player));
         let position = steps.at(stage.player.position());
         let last = steps.at(sidecar.duration);
         Self {
@@ -148,6 +151,18 @@ impl Ask {
     }
 }
 
+/// The time on screen: the frame shown, else the player's position.
+fn time_shown(player: &ui_player::Player) -> TimeSpan {
+    player.shown().map_or_else(|| player.position(), |shown| shown.at)
+}
+
+/// The clip's picture as it is fitted into `room`; `None` while it has no size.
+fn picture_in(stage: &Stage<'_>, room: Rect) -> Option<Rect> {
+    let video = &stage.session.entry.sidecar.video;
+    let picture = ui_player::fit(room, video.width.max(1), video.height.max(1));
+    (picture.width() >= 1.0 && picture.height() >= 1.0).then_some(picture)
+}
+
 /// Draws the layers over the picture in `room` and takes what the user does to them.
 pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect, frame: Frame) {
     let Some(places) = stage.painter.as_ref().map(|painter| painter.places) else { return };
@@ -158,9 +173,8 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect, frame: Frame)
     if all.is_empty() || stage.session.shows == Shows::Nothing {
         return;
     }
-    let zoomed = overlay::frame_in(stage, ui, room, frame);
-    let is_live = frame == Frame::Panel && zoomed.is_none();
-    let Some(picture) = zoomed.or_else(|| overlay::picture_in(stage, room)) else { return };
+    let is_live = frame == Frame::Panel;
+    let Some(picture) = picture_in(stage, room) else { return };
     let ask = Ask::of(stage);
     for added in all {
         let name = name_of(&added);
@@ -205,9 +219,15 @@ fn put(
     let id = Id::unique(("layer", name));
     stage.sliders.push(id);
     let title = choice::title_of(added);
+    let (now, pass) = (stage.tick.now, stage.tick.pass);
+    let beside = stage.layers.held.iter().filter(|(own, _)| *own != name);
+    let other = beside.filter_map(|(_, held)| held.stood).find(|(at, _)| at + 1 >= pass);
+    let other = other.map(|(_, rect)| rect);
     let Some(held) = stage.layers.held.get_mut(name) else { return Rect::NOTHING };
-    let now = stage.tick.now;
-    let (after, response) = held.layer.handle(ui, (id, title), (place, extent), picture, now);
+    let (after, response) =
+        held.layer.handle(ui, (id, title), (place, extent), (picture, other), now);
+    let rect = rules::part_rect(after, extent, picture);
+    held.stood = Some((pass, rect));
     if after != place {
         stage.layers.places.insert(name.clone(), after);
     }
@@ -218,7 +238,7 @@ fn put(
     if response.clicked() && can_play {
         stage.intents.push(Intent::Key(Command::TogglePlay));
     }
-    rules::part_rect(after, extent, picture)
+    rect
 }
 
 #[cfg(test)]

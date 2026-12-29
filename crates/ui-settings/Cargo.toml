@@ -31,11 +31,7 @@ bsp-input.workspace = true
 ui-theme.workspace = true
 ui-base.workspace = true
 ui-widgets.workspace = true
-# "Edit overlay": the clip editor's overlay editing on a preview of the demo track.
-ui-overlay.workspace = true
 egui.workspace = true
-# The overlay page's backdrop choice, kept by the app in its UI state file (`logic::backdrop`).
-serde.workspace = true
 
 [dev-dependencies]
 bsp-games = { workspace = true, features = ["from-crates"] }

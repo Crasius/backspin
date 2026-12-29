@@ -1,4 +1,5 @@
-//! The floating Viewer. Clip details and overlay settings share the second card.
+//! The floating Viewer. Clip details and overlay settings share the second card. Add-ons have parts
+//! of the details ([`added`]).
 //! Each page keeps the clip facts visible above its own scrolling content.
 //! The picture, time axis and controls keep their places throughout a direct cut.
 
@@ -14,10 +15,12 @@ use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::{field, slider, tabs, toggles};
 
+pub(super) mod added;
 mod around;
 mod cut;
 mod panel;
 
+pub(super) use added::Parts;
 pub use panel::CopyLine;
 
 use super::act::Intent;
@@ -73,6 +76,9 @@ pub(super) fn detail_scroll(
 }
 
 fn aside(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
+    if added::alone(ui, stage, rect) {
+        return;
+    }
     ui_widgets::within(ui, rect, |ui| {
         let before = std::mem::replace(&mut stage.session.aside, Aside::Shown);
         let is_new = before == Aside::New;
@@ -82,7 +88,11 @@ fn aside(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
             ui.add_space(tokens::SPACE_M);
             if !stage.layers.over.is_empty() {
                 choice::section(ui, stage);
+                if !stage.here.details.is_empty() {
+                    divider(ui);
+                }
             }
+            added::show(ui, stage);
             playback_details(ui, stage);
         });
     });

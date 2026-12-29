@@ -356,6 +356,10 @@ impl Editor {
             self.strip_height = strips::pixel_height(ctx.pixels_per_point());
             act::sync(self);
             act::bounds(self, tick.now);
+            let at_host = painter.as_ref().map(|painter| painter.places);
+            if let Some(places) = at_host {
+                viewer::added::take_keys(self, &ctx, &here, places);
+            }
             act::take_keys(self, &ctx);
             self.draw(ui, &places, tick, (here, painter));
             if let Some(remote) = self.remote.as_mut() {
@@ -363,6 +367,9 @@ impl Editor {
             }
             on_copy::show(self, ui, places.picture);
             act::apply(self, &ctx);
+            if let Some(places) = at_host {
+                viewer::added::settle(self, places);
+            }
             act::ask_to_play(self, &ctx);
             ahead::strips(self);
             ahead::keep(self, tick);
@@ -556,6 +563,7 @@ impl Editor {
             || self.mode != Mode::Viewer
             || session.name.wants_focus
             || self.list.asked
+            || viewer::added::is_alone(&here)
         {
             session.looks.close();
         }
@@ -586,6 +594,7 @@ impl Editor {
             on_copy: self.remote.is_some(),
             here,
             panel: &mut self.adds.panel,
+            details: &mut self.adds.details,
             layers: &mut self.layers,
             // Lent anew: the page's borrow is shorter than the app's.
             painter: painter.as_mut().map(|own| Painter {
@@ -649,6 +658,8 @@ struct Stage<'a> {
     here: adds::Here,
     /// The panel beside the player the user chose ([`adds::Adds::panel`]).
     panel: &'a mut Option<adds::Name>,
+    /// What the stage remembers of the add-ons' parts of the details.
+    details: &'a mut viewer::Parts,
     layers: &'a mut layers::Layers,
     /// Draws what add-ons show; `None` where the app has no add-ons.
     painter: Option<Painter<'a>>,

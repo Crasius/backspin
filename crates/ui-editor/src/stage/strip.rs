@@ -133,10 +133,8 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
     let painter = stage.painter.as_mut();
     match look {
         Look::Panel => {
-            let moment = near
-                .and_then(|index| session.moments.get(index))
-                .map_or("", |moment| moment.label.as_str());
-            let words = (time_text, moment);
+            let moment = near.and_then(|index| session.moments.get(index));
+            let words = (time_text, moment.map_or("", |moment| moment.label.as_str()));
             let top = if stage.mode == Mode::Viewer {
                 rect.top() - tokens::ROW_CONTROL - tokens::SPACE_XS
             } else {

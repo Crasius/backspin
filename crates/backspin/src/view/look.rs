@@ -198,6 +198,20 @@ impl<V> View<V> {
         self
     }
 
+    /// Its key, `Ctrl+Z`: it does what a click does, in `app.player_details`.
+    #[must_use]
+    pub fn shortcut(mut self, key: impl Into<String>) -> Self {
+        self.look.key = key.into();
+        self
+    }
+
+    /// What its key does, as the player's list of keys says it: `Add to collection`.
+    #[must_use]
+    pub fn listed_as(mut self, does: impl Into<String>) -> Self {
+        self.look.key_does = does.into();
+        self
+    }
+
     /// Stands alone in its place for as long as this says so: the root of a view in which the
     /// user opened a list to find something in.
     #[must_use]

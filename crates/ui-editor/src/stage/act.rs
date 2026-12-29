@@ -17,8 +17,8 @@
 //!   volume, M, Up and Down set it. A volume step or a move of the slider unmutes, as the web's
 //!   video players do: the user who turns the sound up wants to hear it.
 //! - **Escape**, the first that applies: in full screen the keys sheet, then a popup, the menu or
-//!   a preview closes (`full`); a drag of a layer is given up (`layers`), else the looks close; a drag is given up (the range goes back, UI-07); a tag or collection search
-//!   closes; in full screen Trim goes back to the Viewer, staying in full screen, and the Viewer
+//!   a preview closes (`full`); a drag of a layer is given up (`layers`), else the looks close; a drag is given up (the range
+//!   goes back, UI-07); a list an add-on has open in the details closes; in full screen Trim goes back to the Viewer, staying in full screen, and the Viewer
 //!   leaves full screen; then the page goes back: Trim to the Viewer it came from with its points
 //!   kept (UW-07). The Viewer drops a pending cut before returning to the library. The delete question and the trim question take
 //!   their own keys while they are open.
@@ -185,29 +185,33 @@ pub(super) fn bounds(editor: &mut Editor, now: f64) {
     }
 }
 
-/// Takes the key presses the stage answers as commands (UI-01: plain keys only, never while
-/// typing; the delete question keeps its keys).
-pub(super) fn take_keys(editor: &mut Editor, ctx: &Context) {
-    let Some(session) = &editor.session else { return };
+/// What has the keyboard; `None` while the stage listens to no key of its own.
+pub(super) fn focus(editor: &Editor, ctx: &Context) -> Option<Focus> {
+    let session = editor.session.as_ref()?;
     let is_asking = matches!(session.delete, Delete::Asking { .. })
         || matches!(session.cut, Cut::Asking { .. });
     // The Export list has the keyboard while it stands open (`presets`, Keys).
     if is_asking || editor.list.is_open {
-        return;
+        return None;
     }
     // egui lets go of a focused field when Escape comes in, before the stage reads the keys: the
     // field that had the keyboard last frame still owns that Escape (it puts the name back).
     let was_typing = session.name.is_editing;
-    let focus = if ctx.text_edit_focused() || was_typing {
-        Focus::Text
-    } else {
-        match ctx.memory(egui::Memory::focused) {
-            None => Focus::Nothing,
-            Some(id) if editor.sliders.contains(&id) => Focus::Slider,
-            Some(id) if id == Id::unique(strip::SURFACE) => Focus::Nothing,
-            Some(_) => Focus::Button,
-        }
-    };
+    if ctx.text_edit_focused() || was_typing {
+        return Some(Focus::Text);
+    }
+    Some(match ctx.memory(egui::Memory::focused) {
+        None => Focus::Nothing,
+        Some(id) if editor.sliders.contains(&id) => Focus::Slider,
+        Some(id) if id == Id::unique(strip::SURFACE) => Focus::Nothing,
+        Some(_) => Focus::Button,
+    })
+}
+
+/// Takes the key presses the stage answers as commands (UI-01: plain keys only, never while
+/// typing; the delete question keeps its keys).
+pub(super) fn take_keys(editor: &mut Editor, ctx: &Context) {
+    let Some(focus) = focus(editor, ctx) else { return };
     let map = match editor.mode {
         Mode::Viewer => keys::viewer_command,
         Mode::Trim => keys::trim_command,
@@ -425,7 +429,7 @@ fn listen(player: &mut Player, command: Command) {
 }
 
 /// Escape (module doc): the first of the full-screen sheet and popups, a layer's drag, the
-/// looks, a drag, full-screen Trim, full screen and the page.
+/// looks, a drag, an add-on's open list, full-screen Trim, full screen and the page.
 fn escape(editor: &mut Editor) {
     if editor.full.escape() {
         return;
@@ -443,6 +447,9 @@ fn escape(editor: &mut Editor) {
         if editor.mode == Mode::Viewer {
             editor.player.seek(drag.position);
         }
+        return;
+    }
+    if editor.adds.details.escape() {
         return;
     }
     if editor.fullscreen.is_on {

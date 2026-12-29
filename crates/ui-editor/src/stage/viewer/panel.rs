@@ -212,6 +212,12 @@ fn head_row(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
                 (TypeRole::Body.font(), palette.text_secondary),
                 room,
             );
+            for (added, node, tool) in super::added::tools(&stage.here) {
+                let is_room = ui.available_width() >= right + GAP + tool.width(ui);
+                if is_room && tool.show(ui).clicked() {
+                    super::added::click(stage, added, node);
+                }
+            }
             push_right(ui, right);
             if favourite.show(ui).clicked() {
                 stage.intents.push(Intent::Favourite(!is_favourite));

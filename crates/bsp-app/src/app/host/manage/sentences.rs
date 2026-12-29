@@ -21,7 +21,7 @@ pub fn place(place: &Place) -> &'static str {
         Place::Rail => t!("addon.at.rail"),
         Place::WallTool => t!("addon.at.wall_tool"),
         Place::ClipMenu => t!("addon.at.clip_menu"),
-        Place::Details => t!("addon.at.details"),
+        Place::Details | Place::PlayerDetails => t!("addon.at.details"),
         Place::GroupMenu => t!("addon.at.group_menu"),
         Place::PlayerPanel => t!("addon.at.player_panel"),
         Place::Moments => t!("addon.at.moments"),

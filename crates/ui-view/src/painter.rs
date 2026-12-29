@@ -381,7 +381,12 @@ pub(crate) fn draw_region(
 const fn fills_its_room(place: &Place) -> bool {
     matches!(
         place,
-        Place::Page | Place::Sheet | Place::FirstStart | Place::PlayerPanel | Place::Settings
+        Place::Page
+            | Place::Sheet
+            | Place::FirstStart
+            | Place::PlayerPanel
+            | Place::PlayerDetails
+            | Place::Settings
     )
 }
 

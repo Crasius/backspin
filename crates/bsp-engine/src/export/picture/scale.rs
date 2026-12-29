@@ -2,7 +2,7 @@
 //!
 //! - **Where.** After the blend and before the upload, on the thread that encodes. The frames
 //!   are in memory already (read back from the decoder, `super`'s module doc), so no GPU pass is
-//!   needed, and the smaller picture makes the upload smaller. The overlay is painted on the
+//!   needed, and the smaller picture makes the upload smaller. The layers are painted on the
 //!   clip's own picture first, so it is scaled with it and stands where the editor shows it.
 //! - **The filter.** Each pixel of the new picture is the mean of the area of the old one it
 //!   covers: a source pixel counts by the share of it inside that area. That is the filter
@@ -19,8 +19,8 @@
 //! - **Chroma.** The interleaved plane is scaled the same way, U and V each by themselves, to
 //!   half the new picture's size. The stream's range and matrix stay as they are.
 
-use super::ExportError;
 use super::blend::Nv12;
+use crate::export::ExportError;
 
 /// The sum of one pixel's weights along an axis.
 const UNIT: u32 = 256;

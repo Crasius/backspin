@@ -17,8 +17,8 @@ use bsp_model::time::Clock;
 use bsp_model::units::{Bitrate, FrameRate};
 
 use super::ExportError;
-use super::blend::Nv12;
 use super::encode::{Stage, Stream};
+use super::picture::blend::Nv12;
 use super::spool::{Spool, SpoolReader};
 
 const WIDTH: u32 = 1920;

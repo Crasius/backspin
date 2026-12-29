@@ -158,6 +158,7 @@ FromHost
   | Resting (ViewId)
   | Ask ask: u64 addon: String op: Op
   | AskToSend ask: u64 addon: String clips: Vec<ClipId> bytes: u64 to: String knows_user?: bool
+  | Draw ask: u64 clip: ClipId file: String
   | CancelAsk (u64)
   | ClipsChanged (Vec<ClipId>)
   | PictureKept addon: String name: String

@@ -13,8 +13,8 @@ use super::*;
 ///
 /// `BSP_EXPORT_PRESETS` names what is exported, separated by commas: `overlay` ("Save with
 /// overlay", the default), `discord`, `youtube`, `compact` (the shipped presets by their id).
-/// `BSP_EXPORT_KEEP=<folder>` keeps a copy of the pattern clip, its input track and every
-/// exported file there.
+/// `BSP_EXPORT_KEEP=<folder>` keeps a copy of the pattern clip and every exported
+/// file there.
 #[test]
 #[ignore = "measure: the export's speed; the GPU's hardware encoder and decoder, release mode"]
 fn export_speed_against_real_time() {
@@ -50,7 +50,6 @@ fn export_speed_against_real_time() {
     if let (Some(keep), None) = (&keep, &kept) {
         // For a run of the worker process on the same clip.
         std::fs::copy(&source, keep.join("pattern.mp4")).unwrap();
-        std::fs::copy(input_path(&source), keep.join("pattern.bspinput")).unwrap();
     }
     let shipped = ExportPreset::shipped();
     for name in presets.split(',') {
@@ -58,11 +57,10 @@ fn export_speed_against_real_time() {
         for round in 0..rounds {
             let destination = dir.join(&format!("out-{name}-{round}.mp4"));
             let job = match preset {
-                Some(preset) => preset_job(&source, destination.clone(), preset, preset.codec),
-                None => Job {
-                    overlay: preset_job(&source, destination.clone(), &shipped[0], codec).overlay,
-                    ..overlay_job(&source, destination.clone())
-                },
+                Some(preset) => {
+                    preset_job(&source, destination.clone(), preset, preset.codec, layers(&dir))
+                }
+                None => overlay_job(&source, destination.clone(), layers(&dir)),
             };
             let mut peak = (0u64, 0u64);
             let report = run(&job, &QpcClock, &Control::new(), &mut |_| {

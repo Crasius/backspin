@@ -1,6 +1,6 @@
 [package]
 name = "bsp-input"
-description = "The input overlay's model: mouse, key and press depth samples, the analog keyboards' report decoders, the capture log, the typing guard, the companion file, the trail and key models, their mesh and its rasteriser."
+description = "The user's recorded input: mouse, key and press depth samples, the analog keyboards' report decoders, the capture log, the typing guard and the companion file beside a clip."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,8 +20,6 @@ backspin-contract.workspace = true
 bsp-i18n.workspace = true
 bsp-model.workspace = true
 thiserror.workspace = true
-# Glyph outlines of the look's face for the export's cap labels (`raster::glyph`).
-skrifa.workspace = true
 
 [dev-dependencies]
 bsp-i18n = { workspace = true, features = ["test-support"] }

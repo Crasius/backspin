@@ -9,13 +9,13 @@
 //!   name whose video and sidecar are both free, then its sidecar through
 //!   `bsp_store::library::write_new` (RS-PERF-07) and its picture (`bsp_store::library::picture`).
 //!   A clip with input data gets the cut of its track beside the new video first
-//!   (`crate::input::cut_beside`), and the sidecar carries the overlay's look; a track that cannot
+//!   (`crate::input::cut_beside`), and the sidecar carries the layers' switches; a track that cannot
 //!   be cut fails the save and leaves no file. It is kept: an app that exits right after waits up
 //!   to `EXIT_WAIT` for it; a cut-off trim leaves no file, the writer is atomic.
 //! - **The parts of a split**: each a trimmed save, all from one opening of the recording
 //!   (`bsp_media::Trimmer`), since opening one walks every fragment.
 //! - **Writes to a clip's own files** ([`Writes`]): rename, the favourite, labels, its
-//!   own input overlay, the removal of its input data, the cut of its video and the delete. They
+//!   layers' switches, the removal of its input data, the cut of its video and the delete. They
 //!   run one at a time in the order the user made them, each on the entry the previous one left (a
 //!   rename moves the files the next write touches), so no write undoes another (UW-05).
 //! - **The cut** ("Trim this clip"): `bsp_media::trim` writes the kept part into a temp file beside

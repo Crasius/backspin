@@ -95,52 +95,6 @@
       "many": "Escenarios"
     }
   },
-  "overlay": {
-    "mouse": {
-      "left": "Botón izquierdo del mouse",
-      "right": "Botón derecho del mouse",
-      "middle": "Botón central del mouse",
-      "x1": "Botón 4 del mouse",
-      "x2": "Botón 5 del mouse",
-      "up": "Rueda arriba",
-      "down": "Rueda abajo"
-    },
-    "keys": {
-      "minimal": "Mínimo",
-      "movement": "Movimiento",
-      "shooter": "Shooter",
-      "racing": "Carreras",
-      "left_hand": "Mano izquierda"
-    },
-    "trail": {
-      "wrap": "Continuo",
-      "pan": "Paneo",
-      "spring": "Resorte"
-    },
-    "speed": {
-      "off": "No",
-      "width": "Grosor",
-      "colour": "Color"
-    },
-    "behind": {
-      "none": "Ninguno",
-      "plate": "Placa",
-      "grid": "Rejilla",
-      "solid": "Sólido",
-      "blurred": "Blur"
-    },
-    "pad": {
-      "plate": "Placa",
-      "ink": "Tinta",
-      "heat": "Calor"
-    },
-    "depth": {
-      "fill": "Relleno",
-      "edge": "Borde",
-      "bar": "Barra",
-      "rail": "Riel"
-    }
-  },
   "level": {
     "silent": "Habla para ver el nivel.",
     "quiet": "Muy bajo",

@@ -11,10 +11,10 @@ use std::path::Path;
 
 use backspin_contract::clip::Span;
 use backspin_contract::input::{self as shared, About, Input, Key, Moved, Press, Pressed, Start};
-use bsp_model::clip::overlay::{CapKey, KeyPos};
+use bsp_model::clip::overlay::KeyPos;
 
 use crate::file::{ChunkIndex, Overview, ReadError};
-use crate::keys::{KeyNames, every_cap, label};
+use crate::keys::{KeyNames, every_key, label};
 use crate::sample::{DepthSample, KeySample, KeyState, MouseSample};
 use crate::track::Track;
 
@@ -86,11 +86,7 @@ fn key(key: KeyPos) -> Key {
 
 /// What stands on every key of the board.
 fn names(recorded: &KeyNames) -> Vec<(Key, String)> {
-    let keys = every_cap().filter_map(|cap| match cap {
-        CapKey::Key(own) => Some((key(own), label(cap, recorded))),
-        CapKey::Mouse(_) => None,
-    });
-    keys.collect()
+    every_key().map(|own| (key(own), label(own, recorded))).collect()
 }
 
 fn start_of(track: &Track) -> Start {

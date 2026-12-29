@@ -12,11 +12,11 @@
 //!   skeleton; `layout` its geometry; `tile` one tile with its hover look and keys; `picture`
 //!   the tile's picture (stored picture, its blurred stand-in, the veil of a clip that cannot
 //!   play); `grid::tile_size` the tile size the wall's Ctrl+wheel and keys step; `hover` the rest
-//!   that tells a look from a fly-over and the overlay that plays the cut; `rail` the date rail,
-//!   its bubble and Back to today; `menu` the clip menu.
+//!   that tells a look from a fly-over and the overlay that plays the cut; `grid::rail` the date
+//!   rail, its bubble and Back to today; `menu` the clip menu.
 //! - `details`: the details panel at the right (name, tags, favourite, details, Previous and
 //!   Next).
-//! - `states`: the empty library, no favourites and no match, each with its way on (the filter
+//! - `grid::states`: the empty library, no favourites and no match, each with its way on (the filter
 //!   to drop, in one click);
 //!   `dialog`: the delete confirmation, of one clip or of the selection.
 //! - `card`: where a card's clip is (its mark), what the add-ons offer for it ([`Copies`]), and
@@ -53,9 +53,7 @@ mod hover;
 pub mod layout;
 mod menu;
 mod picture;
-mod rail;
 mod select;
-mod states;
 mod tile;
 
 use std::path::{Path, PathBuf};
@@ -85,8 +83,8 @@ pub use self::added::Choices;
 pub use self::card::{Copies, DELETE_REMOTE, Live, Offer, Upload, icon_of as upload_icon};
 pub use self::grid::DrawnCard;
 pub(crate) use self::grid::Hand;
+pub use self::grid::rail::RailDrawn;
 pub use self::head::HEAD_DRAG_ROOM;
-pub use self::rail::RailDrawn;
 
 /// The settings the page links to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -308,7 +306,7 @@ pub(crate) struct ViewState {
     pub grid: grid::GridState,
     pub rest: hover::rest::Rest,
     pub overlay: hover::overlay::OverlayState,
-    pub rail: rail::RailState,
+    pub rail: grid::rail::RailState,
     pub details: details::Details,
     pub filters: filters::State,
     pub confirming: Option<dialog::Confirming>,

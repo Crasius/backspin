@@ -1,6 +1,6 @@
 //! The messages between the app and an export worker: the recorder's binary
 //! started with [`EXPORT_ARG`] and a job file, one process per export. It makes "Save with
-//! overlay" (a library clip as its source, the overlay burnt in), every export preset (a
+//! overlay" (a library clip as its source, what add-ons draw over it burnt in), every export preset (a
 //! re-encoded copy for sharing), a re-encode in place (a smaller video for the same
 //! library clip, which the app puts in the clip's place) and a copy with the clip's own picture
 //! and its tracks mixed into one (an add-on's file for a link).
@@ -25,7 +25,7 @@
 
 use std::path::PathBuf;
 
-use bsp_model::clip::{InputOverlay, Trim, VideoCodec};
+use bsp_model::clip::{Trim, VideoCodec};
 use bsp_model::settings::{Limit, Picture, Plan, RateCap, RateControl};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::{Bitrate, ByteSize};
@@ -46,7 +46,7 @@ pub const GAIN_UNCHANGED: u16 = 100;
 /// One export, as the app asks for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportJob {
-    /// The clip's video; its input track lies beside it.
+    /// The clip's video.
     pub source: PathBuf,
     /// The new file: a free name. The worker makes its folder when it is not there.
     pub destination: PathBuf,
@@ -56,15 +56,8 @@ pub struct ExportJob {
     pub range: Option<Trim>,
     pub video: VideoAsk,
     pub sound: SoundAsk,
-    /// The overlay to burn in, as the clip shows it; `None` burns nothing in. With
-    /// [`VideoAsk::AsSource`] an overlay that shows nothing on the clip fails the export
-    /// ([`ExportFailure::NothingToDraw`], [`ExportFailure::NoInput`]); a preset then exports
-    /// the clip without it.
-    #[serde(default)]
-    pub overlay: Option<InputOverlay>,
-    /// The layers add-ons draw over the clip, in a file the app wrote (`bsp_draw::reel`) and
-    /// removes when the worker has ended; they stand over the overlay. With layers, an overlay
-    /// that shows nothing is left out whatever the picture.
+    /// The layers add-ons draw over the clip, in a file the app wrote (`bsp_draw::reel`) and whoever
+    /// asked removes when the worker has ended; `None` burns nothing in.
     #[serde(default)]
     pub layers: Option<PathBuf>,
 }
@@ -91,7 +84,7 @@ pub enum VideoAsk {
         fps: Option<u32>,
     },
     /// The clip's picture as bytes, whatever its codec: only the sound becomes another one.
-    /// No overlay is burnt in, and the graphics card is not asked.
+    /// No layer is burnt in, and the graphics card is not asked.
     Keep,
 }
 
@@ -140,10 +133,6 @@ pub enum ExportFailure {
     TenBit,
     /// The graphics card does not decode the clip, or its decoder failed.
     Undecodable(Undecodable),
-    /// The clip's input track is gone or not readable.
-    NoInput,
-    /// The overlay is off or shows nothing on this clip.
-    NothingToDraw,
     /// No encoder session: no hardware encoder, an old driver, or every session in use.
     NoEncoder,
     /// The graphics card does not encode the codec the job names.

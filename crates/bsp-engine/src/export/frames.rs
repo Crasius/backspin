@@ -8,7 +8,7 @@
 //! - **Two threads.** The decoder has a thread of its own (`bsp-export-decode`): it reads the
 //!   clip through a file handle of its own, decodes, reads each frame the pass shows back from
 //!   video memory and copies it into a picture from a small pool, making 4:2:0 of a 4:4:4
-//!   frame (`super::blend`, Fill). The calling thread burns the overlay in, scales and
+//!   frame (`super::picture::blend`, Fill). The calling thread burns the layers in, scales and
 //!   encodes, so a frame costs the slower of the two halves, not their sum. The pool is the
 //!   queue between them ([`PICTURES`]): the decoder waits for a picture when the other half is
 //!   behind, so the memory is a few frames whatever the clip's length. Either side ending
@@ -17,7 +17,7 @@
 //!   predict each other; a frame the target's pick does not show (`super::pick`) is dropped
 //!   on the decoder's thread before it is read back.
 //! - **Order on the calling thread.** Paint on the clip's own picture, then scale, then
-//!   encode: the overlay stands where the editor shows it at any size, and the encoder gets
+//!   encode: a layer stands where the editor shows it at any size, and the encoder gets
 //!   the small picture.
 //! - **Pause and cancel.** The calling thread looks at the export's control before every
 //!   frame (`super::control`); while it waits there the decoder fills the pool and comes to
@@ -32,14 +32,13 @@ use bsp_model::clip::Trim;
 use bsp_model::settings::GpuChoice;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
-use super::blend::Nv12;
 use super::control::Control;
 use super::encode::Stage;
-use super::layers::Layers;
-use super::paint::Painter;
 use super::pick::Pick;
-use super::scale::Scaler;
-use super::source::{Clip, Input};
+use super::picture::blend::Nv12;
+use super::picture::layers::Layers;
+use super::picture::scale::Scaler;
+use super::source::Clip;
 use super::spool::{Spool, SpoolReader};
 use super::{Event, ExportError, Progress, Step, TOLD_EVERY, Timings};
 
@@ -50,12 +49,6 @@ const IN_FLIGHT: usize = 4;
 /// The pictures between the decoder and the blend. Ours: enough that neither half waits for the
 /// other's single slow frame, 22 MB at 2560 by 1440.
 const PICTURES: usize = 4;
-
-/// The overlay of one export: the clip's input track and the parts painted from it.
-pub(crate) struct Overlay {
-    pub input: Input,
-    pub painter: Painter,
-}
 
 /// The smaller picture of one export: its scaler and the picture it fills.
 pub(crate) struct Scaled {
@@ -89,7 +82,6 @@ pub(crate) struct Pass<'a> {
     pub range: Option<Trim>,
     pub clip: &'a Clip,
     pub pick: &'a Pick,
-    pub overlay: Option<&'a mut Overlay>,
     pub layers: Option<&'a mut Layers>,
     pub scaled: Option<&'a mut Scaled>,
     pub clock: &'a dyn Clock,
@@ -144,8 +136,8 @@ impl Pass<'_> {
 }
 
 impl Frames<'_, '_> {
-    /// Burns the overlay and the layers into frame `presented` of the part in `picture`, scales it and encodes
-    /// it, once per frame of the new file that shows it.
+    /// Burns the layers into frame `presented` of the part in `picture`, scales it and encodes it,
+    /// once per frame of the new file that shows it.
     fn take(
         &mut self,
         presented: usize,
@@ -154,11 +146,6 @@ impl Frames<'_, '_> {
     ) -> Result<(), ExportError> {
         let Pass { clip, pick, clock, .. } = self.pass;
         let before = clock.now();
-        if let Some(overlay) = &mut self.pass.overlay {
-            let at_ms = overlay.input.track_ms(clip.presented_at(clip.first + presented));
-            let track = overlay.input.track_at(at_ms)?;
-            overlay.painter.paint(track, at_ms, picture);
-        }
         if let Some(layers) = &mut self.pass.layers {
             layers.paint(clip.presented_at(clip.first + presented), picture)?;
         }

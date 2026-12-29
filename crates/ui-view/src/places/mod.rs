@@ -39,6 +39,7 @@ mod open;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -79,6 +80,8 @@ pub struct Places {
     open: RefCell<HashMap<Key, Open>>,
     keys: RefCell<HashMap<ViewId, Key>>,
     asked: RefCell<Vec<Asked>>,
+    /// The clips whose layers the host wants in a file, each with the number of its ask.
+    to_draw: RefCell<Vec<(u64, ClipId, PathBuf)>>,
     /// The questions of this host that nobody has answered.
     waiting: RefCell<HashSet<u64>>,
     cancelled: RefCell<Vec<u64>>,
@@ -112,6 +115,7 @@ impl Places {
             open: RefCell::default(),
             keys: RefCell::default(),
             asked: RefCell::default(),
+            to_draw: RefCell::default(),
             waiting: RefCell::default(),
             cancelled: RefCell::default(),
             is_host_gone: Cell::new(false),
@@ -190,6 +194,10 @@ impl Places {
                 self.waiting.borrow_mut().insert(ask);
                 let what = Wanted::ToSend { clips, bytes, to, knows_user };
                 self.asked.borrow_mut().push(Asked { ask, addon, what });
+            }
+            FromHost::Draw { ask, clip, file } => {
+                self.waiting.borrow_mut().insert(ask);
+                self.to_draw.borrow_mut().push((ask, clip, file.into()));
             }
             FromHost::ClipsChanged(clips) => {
                 let mut changed = self.changed_clips.borrow_mut();
@@ -547,6 +555,12 @@ impl Places {
         self.asked.take()
     }
 
+    /// The clips whose layers the host asked for since the last call ([`FromHost::Draw`]), to be
+    /// answered with [`Self::answer`].
+    pub fn take_to_draw(&self) -> Vec<(u64, ClipId, PathBuf)> {
+        self.to_draw.take()
+    }
+
     /// The asks add-ons no longer wait for.
     pub fn take_cancelled(&self) -> Vec<u64> {
         self.cancelled.take()
@@ -555,6 +569,7 @@ impl Places {
     /// The host is gone: its questions and its jobs are nobody's any more.
     pub fn forget_host(&self) {
         self.asked.borrow_mut().clear();
+        self.to_draw.borrow_mut().clear();
         self.waiting.borrow_mut().clear();
         self.cancelled.borrow_mut().clear();
         self.jobs.borrow_mut().clear();
@@ -715,8 +730,10 @@ mod tests {
         let (host, places, ..) = page();
         let ask = || FromHost::Ask { ask: 1, addon: "matches".to_owned(), op: confirm() };
         let says = |message| host.next.borrow_mut().push_back(message);
+        let draw = || FromHost::Draw { ask: 2, clip: ClipId::default(), file: "reel".to_owned() };
         says(ask());
         says(FromHost::Jobs(vec![JobState::default()]));
+        says(draw());
         places.begin_frame();
         assert_eq!((places.take_asked().len(), places.jobs().len()), (1, 1));
 
@@ -724,8 +741,10 @@ mod tests {
         places.begin_frame();
         assert!(places.take_host_gone(), "the app puts the old question away");
         assert!(places.take_asked().is_empty() && places.jobs().is_empty());
+        assert_eq!(places.take_to_draw(), []);
         assert!(!places.take_host_gone(), "once");
         places.answer(1, Ok(Vec::new()));
+        places.answer(2, Ok(Vec::new()));
         let answers = || {
             let is_answer = |said: &&ToHost| matches!(said, ToHost::Answer { .. });
             host.said.borrow().iter().filter(is_answer).count()
@@ -738,6 +757,12 @@ mod tests {
         places.answer(1, Ok(Vec::new()));
         places.answer(1, Ok(Vec::new()));
         assert_eq!(answers(), 1, "once");
+        says(draw());
+        places.begin_frame();
+        assert_eq!(places.take_to_draw(), [(2, ClipId::default(), PathBuf::from("reel"))]);
+        assert_eq!(places.take_to_draw(), [], "once");
+        places.answer(2, Ok(Vec::new()));
+        assert_eq!(answers(), 2);
     }
 
     #[test]

@@ -212,7 +212,7 @@ pub(in crate::ui) fn show(
             Rect::from_center_size(pos2(rect.right() - DRAWING.x / 2.0, rect.center().y), DRAWING);
         if let Some(pictures) = pictures.as_deref_mut() {
             let palette = &theme::palette(ui.ctx());
-            let mut ink = drawing::Ink { palette, addon: words.addon, pictures };
+            let mut ink = drawing::Ink::new(palette, words.addon, pictures);
             drawing::paint(ui.painter(), at, drawing, &mut ink);
         }
         room.max.x = at.left() - GAP;

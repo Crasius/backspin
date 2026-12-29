@@ -37,7 +37,7 @@ pub(super) const LARGE: Vec2 = vec2(1440.0, 900.0);
 pub(super) const SMALL: Vec2 = vec2(MINIMUM_WINDOW[0], MINIMUM_WINDOW[1]);
 
 pub(super) fn words(text: &str) -> Node {
-    Kind::Text { text: text.to_owned(), style: TextStyle::default() }.into()
+    Kind::text(text, TextStyle::default()).into()
 }
 
 fn host() -> FakeHost {
@@ -1065,7 +1065,7 @@ fn a_drawing_for_a_lost_host_never_answers_the_next_one() {
 
 /// A page with a title, a card and a few lines of matches.
 fn history() -> Node {
-    let line = |text: &str, style| Node::from(Kind::Text { text: text.to_owned(), style });
+    let line = |text: &str, style| Node::from(Kind::text(text, style));
     let row = |name: &str, score: &str| {
         let children = vec![
             line(name, TextStyle::Label),

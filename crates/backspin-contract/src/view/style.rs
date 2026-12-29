@@ -52,6 +52,10 @@ pub struct Paint {
     /// What stands over its edges is cut.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cuts: Option<bool>,
+    /// Only this part of it is seen, in shares of it: from the left and the top to the right and the
+    /// foot. Its place stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<[Amount; 4]>,
     /// It is not seen, not read and takes no click, and its place stays. One that something the hand
     /// does would show is reached with Tab all the same, and seen for as long as it has the keyboard.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,6 +79,7 @@ impl Paint {
             shift,
             at,
             cuts,
+            part,
             is_hidden,
             cursor,
         } = later;
@@ -89,6 +94,7 @@ impl Paint {
         put(&mut self.shift, shift);
         put(&mut self.at, at);
         put(&mut self.cuts, cuts);
+        put(&mut self.part, part);
         put(&mut self.is_hidden, is_hidden);
         put(&mut self.cursor, cursor);
     }

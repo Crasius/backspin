@@ -220,7 +220,7 @@ impl Drawn {
         let Content::Frames(frames) = &*content else { return };
         let Some(drawing) = frames.get(at) else { return };
         let palette = theme::on_picture(ui.ctx());
-        let mut ink = Ink { palette: &palette, addon: &layer.added.addon, pictures };
+        let mut ink = Ink::new(&palette, &layer.added.addon, pictures);
         let painter = ui.painter_at(clip);
         let key = Key {
             drawing: (Rc::clone(&content), at),

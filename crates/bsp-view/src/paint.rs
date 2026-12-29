@@ -25,6 +25,8 @@ pub(crate) struct Seen {
     pub shift: [f32; 2],
     pub at: Option<[f32; 2]>,
     pub cuts: bool,
+    /// What of it is seen, in shares: from the left, the top, to the right, the foot.
+    pub part: Option<[f32; 4]>,
     pub is_hidden: bool,
     pub cursor: Option<Cursor>,
 }
@@ -43,6 +45,7 @@ impl Default for Seen {
             shift: [0.0; 2],
             at: None,
             cuts: false,
+            part: None,
             is_hidden: false,
             cursor: None,
         }
@@ -117,9 +120,21 @@ pub(crate) fn seen(
         shift: two(&paint.shift).unwrap_or_default(),
         at: two(&paint.at),
         cuts: paint.cuts.unwrap_or_default(),
+        part: paint.part.as_ref().map(|all| all.each_ref().map(|one| one.now(own))),
         is_hidden: paint.is_hidden.unwrap_or_default(),
         cursor: paint.cursor,
     }
+}
+
+/// The part of `rect` between these shares of it.
+fn part(rect: Rect, [left, top, right, foot]: [f32; 4]) -> Rect {
+    let at = |x: f32, y: f32| {
+        let [x, y] = [x, y].map(|own| if own.is_finite() { own.clamp(0.0, 1.0) } else { 0.0 });
+        Pos::new(rect.width().mul_add(x, rect.min.x), rect.height().mul_add(y, rect.min.y))
+    };
+    let from = at(left, top);
+    let to = at(right, foot);
+    Rect::new(from, Pos::new(to.x.max(from.x), to.y.max(from.y)))
 }
 
 fn number(from: f32, to: f32, part: f32) -> f32 {
@@ -176,6 +191,7 @@ impl Seen {
             // What comes is there at once, and what goes stays until it is gone.
             is_hidden: self.is_hidden && to.is_hidden,
             cuts: to.cuts,
+            part: some((self.part, to.part), [0.0, 0.0, 1.0, 1.0], |from, to| four(from, to, part)),
             cursor: to.cursor,
         }
         .fading((self.is_hidden, to.is_hidden), within)
@@ -199,7 +215,7 @@ impl Seen {
             scale: self.scale,
             shift: self.shift,
             opacity: self.opacity,
-            cut: self.cuts.then_some(rect),
+            cut: self.part.map(|own| part(rect, own)).or_else(|| self.cuts.then_some(rect)),
         }
     }
 

@@ -157,6 +157,20 @@ pub trait Painted: Sized {
         self
     }
 
+    /// Only this part of it is seen, in shares of it: from the left and the top to the right and the
+    /// foot. `.part(0.0, 0.0, at.over(0.0, 1.0), 1.0)` wipes it open from the left.
+    #[must_use]
+    fn part(
+        mut self,
+        left: impl Into<Amount>,
+        top: impl Into<Amount>,
+        right: impl Into<Amount>,
+        foot: impl Into<Amount>,
+    ) -> Self {
+        self.paint_mut().part = Some([left.into(), top.into(), right.into(), foot.into()]);
+        self
+    }
+
     /// Not seen and not to be clicked, and its place stays. What a `when` of the pointer shows is
     /// reached with Tab all the same, and seen for as long as it has the keyboard.
     #[must_use]

@@ -144,6 +144,7 @@ fn paint(own: &Paint, size: &mut Size) -> bool {
         }
     });
     let pairs = [&own.shift, &own.at].into_iter().flatten().flatten();
+    let pairs = pairs.chain(own.part.iter().flatten());
     let amounts = [&own.opacity, &own.turn, &own.scale].into_iter().flatten().chain(pairs);
     is_filled && amounts.into_iter().all(|own| amount(own, size))
 }

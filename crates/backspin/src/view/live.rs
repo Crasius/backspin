@@ -319,6 +319,21 @@ impl Pointer {
         Reading { key: self.0.borrow().live.key.clone(), ..Reading::default() }
     }
 
+    /// The words of the stop it is at, one for each of [`Pointer::stops`]:
+    /// `text(over.names(["Monday", "Tuesday"]))`.
+    pub fn names(&self, own: impl IntoIterator<Item = impl Into<String>>) -> Piece {
+        let along = match &self.0.borrow().live.value {
+            LiveValue::Pointer { stops, .. } => stops.iter().zip(0_u16..).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        }
+        .into_iter()
+        .map(|(stop, at)| [*stop, f32::from(at)])
+        .collect();
+        let form = Form::OneOf(own.into_iter().map(Into::into).collect());
+        let says = Some(Says { number: self.x().follow(along), form });
+        Piece::of(Run { text: "{}".into(), says, ..Run::default() })
+    }
+
     /// How far down it is.
     pub fn y(&self) -> Reading {
         Reading { is_down: true, ..self.x() }

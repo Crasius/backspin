@@ -57,7 +57,7 @@ pub fn stand_in() -> Node {
     let node = |kind| Node { kind, ..Node::default() };
     let with = |kind, children| Node { kind, children, ..Node::default() };
     let field = |placeholder: &str, is_secret| Node {
-        look: Look { width: Some(300.0), ..Look::default() },
+        look: Box::new(Look { width: Some(300.0), ..Look::default() }),
         ..node(Kind::Field {
             text: String::new(),
             placeholder: placeholder.to_owned(),
@@ -84,12 +84,12 @@ pub fn stand_in() -> Node {
     // tool, whose middle is the head's.
     let title = Node {
         look: Look { width: Some(192.0), ..Look::default() },
-        tools: vec![node(Kind::Text { text, style })],
+        tools: vec![node(Kind::text(text, style))],
         ..node(Kind::Section { title: String::new() })
     };
     let below = node(Kind::Drawing(Drawing::new(1.0, 9.0)));
     let page = with(Kind::Column, [title, below].into_iter().chain(rows).collect());
-    Node { look: Look { gap: Some(Space::None), ..Look::default() }, ..page }
+    Node { look: Box::new(Look { gap: Some(Space::None), ..Look::default() }), ..page }
 }
 
 /// The answer of the storage `id` to the greeting.

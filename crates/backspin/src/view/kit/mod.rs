@@ -9,15 +9,49 @@
 //! width, its line in the reference, and the tests that a screen reader can name it and the
 //! keyboard can use it.
 
+mod avatar;
+mod banner;
+mod bars;
+mod breadcrumb;
+mod carousel;
+mod chart;
+mod compare;
+mod counted;
+mod feed;
 mod foldout;
 mod gallery;
+mod keycaps;
 mod knob;
 mod rating;
+mod ring;
+mod shares;
+mod spark;
+mod steps;
+mod swatches;
+mod tiles;
+mod track;
 
+pub use avatar::{avatar, presence};
+pub use banner::banner;
+pub use bars::bars;
+pub use breadcrumb::{breadcrumb, crumb};
+pub use carousel::carousel;
+pub use chart::{Chart, chart};
+pub use compare::compare;
+pub use counted::counted;
+pub use feed::{Happened, feed, happened};
 pub use foldout::foldout;
 pub use gallery::Gallery;
+pub use keycaps::keycaps;
 pub use knob::knob;
 pub use rating::rating;
+pub use ring::ring;
+pub use shares::shares;
+pub use spark::spark;
+pub use steps::steps;
+pub use swatches::swatches;
+pub use tiles::{Tile, tile, tiles};
+pub use track::track;
 
 use super::{IntoView, View};
 
@@ -36,8 +70,28 @@ fn example(name: &'static str, view: impl IntoView) -> Example {
 pub type Shown = (&'static str, fn() -> Vec<Example>);
 
 /// Every component, in the order the gallery shows them.
-pub const ALL: &[Shown] =
-    &[("foldout", foldout::examples), ("knob", knob::examples), ("rating", rating::examples)];
+pub const ALL: &[Shown] = &[
+    ("avatar", avatar::examples),
+    ("banner", banner::examples),
+    ("bars", bars::examples),
+    ("breadcrumb", breadcrumb::examples),
+    ("carousel", carousel::examples),
+    ("chart", chart::examples),
+    ("compare", compare::examples),
+    ("counted", counted::examples),
+    ("feed", feed::examples),
+    ("foldout", foldout::examples),
+    ("keycaps", keycaps::examples),
+    ("knob", knob::examples),
+    ("rating", rating::examples),
+    ("ring", ring::examples),
+    ("shares", shares::examples),
+    ("spark", spark::examples),
+    ("steps", steps::examples),
+    ("swatches", swatches::examples),
+    ("tiles", tiles::examples),
+    ("track", track::examples),
+];
 
 #[cfg(test)]
 mod tests {

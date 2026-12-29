@@ -10,6 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
+use backspin_contract::drawing::Drawing;
 use backspin_contract::link::{AddonState, Condition, FromHost, JobState, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::package::{
@@ -50,6 +51,14 @@ impl FakeHost {
     /// What the piece `<add-on>/<contribution>` shows.
     pub fn with_view(self, piece: &str, node: Node) -> Self {
         self.0.views.borrow_mut().insert(piece.to_owned(), Content::View(node));
+        self
+    }
+
+    /// The piece `<add-on>/<contribution>` is a layer over the picture that shows `drawing` on
+    /// each of the `count` frames it is asked for at once.
+    pub fn with_layer(self, piece: &str, drawing: &Drawing, count: usize) -> Self {
+        let frames = Content::Frames(vec![drawing.clone(); count]);
+        self.0.views.borrow_mut().insert(piece.to_owned(), frames);
         self
     }
 

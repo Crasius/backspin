@@ -3,10 +3,14 @@
 //! the first start. With `BSP_SHOTS` set it writes each of them in the dark and the light look, at a
 //! large and the smallest window.
 
+use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
 use backspin_contract::op::Op;
 use backspin_contract::package::{self, Package, Permission};
+use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, TextStyle, Weight};
+use bsp_draw::reel::Reader;
+use bsp_model::clip::overlay;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
@@ -15,6 +19,7 @@ use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::shots;
 
 use super::{Clip, Stage, World, shots_on};
+use crate::app::exports::layers::NoLayers;
 use crate::app::host::fake::{self, FakeHost};
 use crate::app::nav::{Page, Section};
 use crate::app::ui_state::UiState;
@@ -262,6 +267,55 @@ fn an_add_ons_page_wears_its_own_colours_until_the_user_switches_them_off() {
     switch(&mut stage, "Use the add-on's own colours");
     assert!(!wears(&stage));
     assert_eq!(stage.harness.state().ui_state.hidden_pieces, [format!("{id}/:look")]);
+}
+
+/// What an add-on draws over a clip comes to an export as the player shows it: where the user put
+/// it, in the colours worn, for the whole clip, and not at all once the add-on is off.
+#[test]
+fn an_export_gets_the_layers_the_player_shows() {
+    let mut addons = fake::addons();
+    let layer = Contribution::new("keys", Place::Overlay, "Keys");
+    addons[0].package.setup.contributions.push(layer);
+    let id = addons[0].package.id.clone();
+    let piece = format!("{id}/keys");
+    let drawing = Drawing::new(216.0, 108.0).rect([0.0; 2], [216.0, 108.0], 4.0, Color::Text);
+    let host = FakeHost::new(addons).with_layer(&piece, &drawing, 30);
+    // Twice as large as the add-on draws it.
+    let put = overlay::Place { x: 2_500, y: 7_500, height: 1_852 };
+    let layers = vec![((id.clone(), "keys".to_owned()), put)];
+    let mut stage = start("host-layers", &host, &UiState { layers, ..UiState::default() });
+
+    let folder = stage.world.scratch.paths().local_dir().join("layers");
+    let entry = stage.harness.state().library.entries()[0].clone();
+    let layers = stage.harness.state().exports.layers();
+    let gathered = |stage: &mut Stage| {
+        let (_, asked) = layers.ask(&entry.video_path, None).unwrap();
+        stage.settle();
+        asked.write(&folder).unwrap()
+    };
+    let file = gathered(&mut stage).unwrap();
+    let mut reader = Reader::new(std::fs::File::open(file.path()).unwrap()).unwrap();
+    assert!((reader.reel().size[1] - 1080.0).abs() < f32::EPSILON);
+    let last = u64::try_from(entry.sidecar.duration.as_hns() / 10).unwrap() - 1;
+    for at in [0, last] {
+        let shown = reader.at(at).unwrap();
+        let [Some((drawn, stands))] = shown.as_slice() else { panic!("one layer at {at}") };
+        assert!(matches!(&drawn.shapes[..], [Shape::Rect { fill: Some(Color::Rgba(..)), .. }]));
+        assert!((stands.point * 1080.0 - 2.0).abs() < 0.01, "{stands:?}");
+        assert!((stands.middle[0] - 0.25).abs() < 0.001 && (stands.middle[1] - 0.75).abs() < 0.001);
+    }
+    drop(reader);
+    let path = file.path().to_path_buf();
+    drop(file);
+    assert!(!path.exists(), "it goes with the export");
+
+    let (stop, asked) = layers.ask(&entry.video_path, None).unwrap();
+    stop.now();
+    assert_eq!(asked.write(&folder).err(), Some(NoLayers::Cancelled));
+
+    stage.harness.state().host.places.switch(&id, false);
+    stage.settle();
+    assert!(gathered(&mut stage).is_none(), "nothing of an add-on that is off");
 }
 
 /// A page with a title, a card and a few lines of matches.

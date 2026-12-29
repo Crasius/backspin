@@ -237,7 +237,7 @@ impl App {
             moves,
             splits: split::Splits::new(files),
             recodes: recodes::Recodes::new(paths.local_dir()),
-            exports: exports::Exports::new(ctx, &clock, paths.local_dir()),
+            exports: exports::Exports::new(ctx, &clock, paths.local_dir(), parts.layers),
             stage: Stage::new(ctx, editor, parts.editor_sound, &ui_state.value),
             clock,
             background,

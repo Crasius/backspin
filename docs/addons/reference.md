@@ -293,11 +293,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.on_arrive(action: impl Action<T, bool, M>)` | What happens when the user comes to it: `true` once it is on the screen, `false` when the pointer is back in the window, as after a look at the browser. |
 | `.on_open(action: impl Action<T,(), M>)` | What a double click does. |
 | `.on_remove(action: impl Action<T, A, M>)` | What the `×` does that stands on a chip then; for `tokens` the handler gets the word. |
-| `.takes_clips(says: impl Fn(usize) -> String, action: impl Action<T, Vec<ClipId>, M>)` | Takes clips that are dropped on it; `says` stands under the pointer, for so many clips: `\|count\| t!("add_to", count, name)`. |
-| `.moves_clips(says: impl Fn(usize) -> String, action: impl Action<T, Moved, M>)` | Takes clips the user moves here with Shift, out of what the wall shows (`View::shows`): `Move 3 clips to Aces`. |
-| `.takes_items(says: impl Into<String>, action: impl Action<T, Carried, M>)` | Takes what other views of this add-on carry (`View::drags`): `Move into Aces`. |
-| `.takes_beside(says: impl Into<String>)` | Items can go before and after it too, for lines the user puts in order: `Move here`. |
-| `.refuses(items: impl IntoIterator<Item = impl ToString>, beside: impl Into<Option<bool>>, because: impl Into<String>)` | The items that cannot be dropped here, and why; `beside` for before and after it alone, or for on it alone. |
 | `.shows(key: impl ToString, title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>)` | Puts these clips on the wall when it is clicked, at once and without asking the add-on. |
 | `.showing(shows: Shows)` | `View::shows` with what your handlers open too: `app::open(Target::Wall(shows))`. |
 | `.when_empty((icon, title): (Icon, impl Into<String>), text: impl Into<String>, way: impl Into<String>)` | What stands on the wall while `View::shows` has no clip: a title, how clips get there, and the button that leads back to all clips. |
@@ -306,7 +301,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.tools(tools: impl Children)` | Buttons at the end of an `item` while the pointer is over it; at the end of the heading of a `section` and of a rail section, always. |
 | `.trailing(own: impl ToString)` | At the end of an `item`: a count. |
 | `.closed()` | The lines of an `item` are folded until the user opens it. |
-| `.drags(item: impl ToString)` | Lets it be dragged; a drop gets `item` as `Dropped::Item`. |
 | `.menu(entries: impl IntoIterator<Item = Entry>)` | Its menu on a right click. |
 | `.on_change(action: impl Action<T, V, M>)` | What a change does: the handler gets the new value. |
 | `.placeholder(own: impl Into<String>)` | What stands in it while it is empty. |
@@ -371,6 +365,89 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.split_down()` | The parts of a `split` stand below each other. |
 | `.at_least(first: f32, second: f32)` | The least either part of a `split` has, in points. |
 
+## How a view, an area and a `when(..)` look
+
+`Painted`: What changes how something is painted and nothing around it.
+
+| | |
+|---|---|
+| `.fill(own: impl Into<Fills>)` | Its ground: `.fill(Tone::Accent)`, `.fill(Color::Surface)`, `.fill(asset("splash.png"))`, `.fill(Fill::along(90.0, [(0.0, top), (1.0, foot)]))`. |
+| `.no_fill()` | No ground, for what has one by itself: a button, a card. |
+| `.ink(own: impl Into<Color>)` | The colour of its words and icons, and of all in it that say none of their own. |
+| `.edge(width: impl Into<Sides>, color: impl Into<Color>)` | The line around it, inside its room: `.edge(1.0, Color::Line)`, or on one side, `.edge(Sides::bottom(1.0), Color::Line)`. |
+| `.corners(own: impl Into<Corners>)` | How round it is: `.corners(8.0)`, `.corners(Corners::Card)`. |
+| `.raised()` | It stands a little over what is under it. |
+| `.floating()` | It floats far over what is under it. |
+| `.flat()` | It lies flat, for what stands higher by itself. |
+| `.opacity(own: impl Into<Amount>)` | From 0, gone, to 1. |
+| `.turn(degrees: impl Into<Amount>)` | In degrees, the way a clock runs. |
+| `.scale(own: impl Into<Amount>)` | 1 is its own size. |
+| `.shift(right: impl Into<Amount>, down: impl Into<Amount>)` | So many points to the right and down from where it stands. |
+| `.at(across: impl Into<Amount>, down: impl Into<Amount>)` | Where it stands in its `stack`, across and down: 0 at the start, 1 at the end, `.at(0.5, 0.5)` in the middle. |
+| `.cuts()` | What stands over its edges is cut. |
+| `.part(left: impl Into<Amount>, top: impl Into<Amount>, right: impl Into<Amount>, foot: impl Into<Amount>)` | Only this part of it is seen, in shares of it: from the left and the top to the right and the foot. |
+| `.hidden()` | Not seen and not to be clicked, and its place stays. |
+| `.shown()` | Seen again, in a `when`. |
+| `.cursor(own: Cursor)` | The pointer over it. |
+
+## The room of a view, and of a `when(..)` that is not of the hand
+
+`Roomed`: What changes where something stands and how much room it takes.
+
+| | |
+|---|---|
+| `.gap(own: impl Into<Dist>)` | Between its children: `.gap(Space::Small)`, `.gap(6.0)`. |
+| `.gaps(across: impl Into<Dist>, down: impl Into<Dist>)` | Between its children beside each other, and below each other. |
+| `.pad(own: impl Into<Pads>)` | Around its children: `.pad(Space::Large)`, `.pad(Pads::of(12.0, 6.0))`. |
+| `.width(own: impl Into<Length>)` | `.width(240.0)`, or a share of the room it is given: `.width(share(0.5))`. |
+| `.height(own: impl Into<Length>)` | As `Roomed::width`. |
+| `.max_width(points: f32)` | No wider than this, in points. |
+| `.max_height(points: f32)` | No higher than this, in points. |
+| `.min_width(points: f32)` | At least so wide, in points. |
+| `.min_height(points: f32)` | At least so high, in points. |
+| `.ratio(own: f32)` | Its width by its height: `.ratio(16.0 / 9.0)`. |
+| `.grow_by(shares: f32)` | Takes so many shares of the space left over; 0 takes none. |
+| `.across()` | Its children run across: a column that is a row where it is wide. |
+| `.down()` | Its children run down: a row that is a column where it is narrow. |
+| `.spread(own: Spread)` | Where its children stand in the direction they run in: `.spread(Spread::Between)`. |
+| `.stands(own: Align)` | Where it stands itself across the direction it runs in, whatever its parent says. |
+| `.columns(own: impl IntoIterator<Item = Column>)` | The columns of a `grid` or a `table`: `.columns([Column::Points(40.0), Column::Share(1.0), Column::Fit])`. |
+| `.cells_from(least_width: f32)` | A `grid` with as many equal columns as have at least this width. |
+| `.span(columns: u16)` | Takes so many columns of the grid it is in. |
+| `.sticks()` | Stays at the top of what scrolls while its part passes. |
+| `.goes_first(rank: u16)` | In a row without room for all, those with the highest number go first, whole. |
+| `.scrolls(own: Scrolls)` | How a `scroll` scrolls. |
+| `.gone()` | Not there: no place, no gap. |
+| `.there()` | There again, in a `when`. |
+| `.letters(own: Letters)` | How its words are set: `.letters(Letters::default().size(32.0).weight(800))`. |
+
+## States, motion, hands, drag and drop, of a view and an area
+
+`Alive`: A view, or an `Area` of a drawing.
+
+| | |
+|---|---|
+| `.when(on: C, change: impl FnOnce(C::Changes) -> C::Changes)` | Changes the look for as long as something holds. |
+| `.styled(look: impl FnOnce(Style) -> Style)` | A look with a name, `fn tile(own: Style) -> Style`: `.styled(tile)`. |
+| `.eases(ease: impl Into<Ease>)` | Runs to another look instead of jumping there, in so many milliseconds: `.eases(120)`, `.eases(Ease::spring(240))`. |
+| `.appears(ease: impl Into<Ease>, from: impl FnOnce(Paints) -> Paints)` | Comes from this look when it was not there before: `.appears(160, \|own\| own.opacity(0.0).shift(0.0, 6.0))`. |
+| `.appears_after(ms: u16, ease: impl Into<Ease>, from: impl FnOnce(Paints) -> Paints)` | `Alive::appears`, so many milliseconds later: `.appears_after(30 * at, ..)` for one row after the other. |
+| `.group(name: impl ToString)` | Gives it a name for what stands in it, `.when(within("card", Hover), ..)`, and for a `pointer` over it. |
+| `.on(trigger: G, reaction: impl Action<T, G::Brings, M>)` | What a hand does, and what happens then: a method, something in the app, or both. |
+| `.drags(item: impl ToString)` | Lets it be dragged. |
+| `.drags_with(picked: impl IntoIterator<Item = impl ToString>)` | All that is picked goes together when one of them is dragged: `.drags(own.id)` with `.drags_with(&self.picked.get())`. |
+| `.takes_items(says: impl Into<String>, action: impl Action<T, Carried, M>)` | Takes what other views of this add-on carry (`Alive::drags`). |
+| `.takes_beside(says: impl Into<String>)` | Items can go before and after it too, for what the user puts in order: `Move here`. |
+| `.takes_order(says: impl Into<String>, action: impl Action<T, Carried, M>)` | Items go before and after it alone, not on it: `.takes_order("Move here", Self::put)`. |
+| `.refuses(items: impl IntoIterator<Item = impl ToString>, beside: impl Into<Option<bool>>, because: impl Into<String>)` | The items that cannot be dropped here, and why; `beside` for before and after it alone, or for on it alone. |
+| `.takes_clips(says: impl Fn(usize) -> String, action: impl Action<T, Vec<ClipId>, M>)` | Takes clips that are dropped on it; `says` stands under the pointer, for so many clips: `\|count\| t!("add_to", count, name)`. |
+| `.moves_clips(says: impl Fn(usize) -> String, action: impl Action<T, Moved, M>)` | Takes clips the user moves here with Shift, out of what the wall shows (`View::shows`): `Move 3 clips to Aces`. |
+| `.on_double_click(reaction: impl Action<T,(), M>)` | What a double click does; a click happens before it. |
+| `.tip(what: impl IntoView)` | More about it, while the pointer rests on it or the keyboard is on it. |
+| `.opens(flag: &Flag, what: impl IntoView)` | Opens over it while the flag is on: `.opens(&more, menu)`. |
+| `.opens_at(side: Side, flag: &Flag, what: impl IntoView)` | `Alive::opens` at another side. |
+| `.invalid(because: impl Into<String>)` | Its value will not do, and why. |
+
 ## A drawing: `drawing(..)`
 
 `Drawing`: Shapes in the order they are drawn, with the size they were made for; the app scales them to the space they get.
@@ -404,6 +481,16 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `Color::Rgba(u8, u8, u8, u8)` | Red, green, blue, alpha. |
 | `Color::Pair([u8 ; 4], [u8 ; 4])` | One in a dark theme and one in a light: red, green, blue, alpha. |
 | `Color::Of(Hue, u8)` | A colour of the theme, as strong as this of 255. |
+| `Color::INK` |  |
+| `Color::EDGE` |  |
+| `Color::GROUND` |  |
+| `Color::CONTROL` |  |
+| `Color::FIELD` |  |
+| `Color::HOVER` |  |
+| `Color::PRESSED` |  |
+| `Color::ON_ACCENT` |  |
+| `Color::SCRIM` |  |
+| `Color::ON_PICTURE` |  |
 | `.faded(strength: f32)` | The same, this strong: 0 is gone, 1 as it is. |
 
 ## A shape in it: `.shape(..)`
@@ -435,6 +522,135 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 |---|---|
 | `width: f32` |  |
 | `color: Color` |  |
+
+## A part of a drawing with a look and hands: `.area(key, |own| ..)`
+
+`Area`: A place in a drawing; see the module.
+
+| | |
+|---|---|
+| `.rect(at: [f32 ; 2], size: [f32 ; 2])` | Its form is a rectangle, whose corners `.corners(..)` rounds. |
+| `.circle(at: [f32 ; 2], radius: f32)` |  |
+| `.ring(at: [f32 ; 2], (inner, outer): (f32, f32), (from, to): (f32, f32))` | A piece of a ring around `at`, from the inner radius to the outer one and from one angle to the other, in degrees from the top the way a clock runs. |
+| `.polygon(corners: impl Into<Vec<[f32 ; 2]>>)` | An area with these corners. |
+| `.path(own: Path)` | Lines and curves: `path`. |
+| `.found_within(points: f32)` | The pointer finds a line within so many points of it. |
+| `.draws(own: Drawing)` | Shapes that belong to it: they fade, turn and move with it, and `Color::INK` in them is its ink. |
+| `.area(key: impl ToString, make: impl FnOnce(Self) -> Self)` | An area in it, over what it has so far. |
+| `.around(at: [f32 ; 2])` | The point it turns and grows around; the middle of its form without it. |
+| `.trim(from: impl Into<Amount>, to: impl Into<Amount>)` | Only this part of its line, in shares of its length: `.trim(0.0, done)` for how far something is. |
+| `.round_ends()` | The ends of its line are round. |
+| `.dashes(line: f32, gap: f32)` | So many points of line, so many without. |
+| `.on_click(reaction: impl Action<T,(), M>)` | What a click on it does. |
+| `.named(name: impl Into<String>)` | What a screen reader says for it. |
+| `.hint(hint: impl Into<String>)` | The words of its tooltip, and its name without one. |
+| `.selected(is_selected: bool)` |  |
+| `.disabled(because: impl Into<String>)` | Cannot be used, and says why. |
+
+## A line or an outline: `path(from)`
+
+`Path`: Lines and curves, one after the other: `path([0.0, 40.0]).line([20.0, 10.0]).close()`.
+
+| | |
+|---|---|
+| `.line(to: [f32 ; 2])` |  |
+| `.lines(all: impl IntoIterator<Item = [f32 ; 2]>)` | Lines through all of these. |
+| `.bend(by: [f32 ; 2], to: [f32 ; 2])` | A curve that is pulled to `by` and ends at `to`. |
+| `.curve(first: [f32 ; 2], second: [f32 ; 2], to: [f32 ; 2])` | A curve that leaves towards `first`, comes from `second` and ends at `to`. |
+| `.start(at: [f32 ; 2])` | Goes on from here, without a line. |
+| `.close()` | Back to where it began: it is an area then. |
+
+## What a hand did: `.on(Drag, Self::scrub)`
+
+`HandAt`: What a hand did: the value of its action.
+
+| | |
+|---|---|
+| `at: [f32 ; 2]` | Where the pointer is, in points from the top left of the node, in a drawing in its units. |
+| `part: [f32 ; 2]` | The same in shares of the node: 1 is its right, and its foot. |
+| `from: [f32 ; 2]` | Where it began. |
+| `by: [f32 ; 2]` | Since the message before: how far a drag went, how many notches the wheel turned, to the right and down. |
+| `path: Packed<Place>` | Every place since the message before, for a drag that asked for them. |
+| `phase: Phase` |  |
+| `button: Button` |  |
+| `keys: Keys` |  |
+| `grip: u32` | The app's number for a hand from its start to its end; zero for one that is over at once. |
+| `HandAt::PLACES` |  |
+| `.total() -> [f32 ; 2]` | How far it is from where it began. |
+
+## What was dropped: `.takes_items(says, Self::put)`
+
+`Carried`: What a view of this add-on carried (`.drags(..)`) to another one (`.takes_items(..)`).
+
+| | |
+|---|---|
+| `item: String` |  |
+| `others: Vec<String>` | What was picked and went with it (`.drags_with(..)`), in their order. |
+| `spot: Spot` | On it, or before or after it when it says `.takes_beside(..)`. |
+| `.all() -> impl Iterator<Item = &str>` | All of it: what was under the pointer, then what went with it. |
+
+## On or off, in the app: `flag(name)`
+
+`Flag`: See `flag`.
+
+| | |
+|---|---|
+| `.starts_on()` | It is on when the view opens. |
+| `.of(value: &impl Bind<bool>)` | Follows a value of the add-on, both ways. |
+| `.on_change(reaction: impl Action<T, bool, M>)` | Hears when the user changed it: `fn opened(&self, is_on: bool)`. |
+| `.flip() -> Does` | Makes it what it was not. |
+| `.on() -> Does` |  |
+| `.off() -> Does` |  |
+| `.is_on() -> While<Style>` | For a `when`. |
+| `.is_off() -> While<Style>` | For a `when`. |
+
+## A number in the app: `value(name, now, within)`
+
+`Number`: See `value`.
+
+| | |
+|---|---|
+| `.eases(ease: impl Into<Ease>)` | Runs to a new value instead of jumping there. |
+| `.on_change(reaction: impl Action<T, f64, M>)` | Hears when the user changed it. |
+| `.set(to: f64) -> Does` |  |
+
+## Time that runs in the app: `clock(name, length)`
+
+`Clock`: See `clock`.
+
+| | |
+|---|---|
+| `.repeats()` | Begins anew at its end. |
+| `.runs(own: bool)` | Whether it runs; it stands where it is when it does not. |
+| `.starts_at(own: f32)` | Where it begins, from 0 to 1. |
+| `.on_end(reaction: impl Action<T,(), M>)` | Hears when it is at its end. |
+| `.flip() -> Does` | It stands, or runs on. |
+| `.set(to: f32) -> Does` | Goes to a share of its way. |
+
+## The pointer over a group: `pointer(name)`
+
+`Pointer`: See `pointer`.
+
+| | |
+|---|---|
+| `.stops(own: impl IntoIterator<Item = f32>)` | Where it lands across, in shares: the nearest of these. |
+| `.x() -> Reading` | How far across it is. |
+| `.steps(count: usize)` | `Pointer::stops` at so many places with the same room between them, from one side to the other: `pointer("chart").steps(days.len())`. |
+| `.names(own: impl IntoIterator<Item = impl Into<String>>) -> Piece` | The words of the stop it is at, one for each of `Pointer::stops`: `text(over.names(["Monday", "Tuesday"]))`. |
+| `.y() -> Reading` | How far down it is. |
+
+## What each of the four can be asked, and `over.x()` too
+
+`Read`: What can be read of a value in the app: a `Flag` is 0 or 1, a `Clock` runs from 0 to 1.
+
+| | |
+|---|---|
+| `.over(from: f32, to: f32) -> Amount` | A number of a look that is `from` at the value's least and `to` at its most: `needle.turn(gain.over(-135.0, 135.0))`. |
+| `.along(points: impl IntoIterator<Item =(f32, f32)>) -> Amount` | A number of a look along points, `(value, number)`, the values rising: `.opacity(clock.along([(0.0, 0.0), (0.2, 1.0), (0.8, 1.0), (1.0, 0.0)]))`. |
+| `.says(words: impl Into<String>) -> Piece` | Words that say it while it changes: `text(gain.says("{} %"))`. |
+| `.at_least(from: impl Into<f64>) -> While<Style>` | For a `when`: it is at least this. |
+| `.below(below: impl Into<f64>) -> While<Style>` | For a `when`: it is less than this. |
+| `.between(from: impl Into<f64>, to: impl Into<f64>) -> While<Style>` | For a `when`: it is one of these or between them. |
 
 ## A clip
 
@@ -740,6 +956,133 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `Matter::Background` | It works while Backspin's window is closed. |
 | `Matter::Browser` | It opens pages in the user's browser. |
 | `Matter::GraphicsCard` | It converts videos on the graphics card. |
+
+## A test: `TestApp::<MyAddon>::new()`
+
+`TestApp`: The add-on `T` in an app made for the test.
+
+| | |
+|---|---|
+| `TestApp::new()` |  |
+| `TestApp::named(id: &str)` | With the id the add-on has when it is installed, which stands before its facts. |
+| `TestApp::before(prepare: impl FnOnce(&mut Self))` | An app in which something was there before the add-on ran for the first time. |
+| `.started_again()` | The same app tomorrow: the add-on starts anew with what it saved, the library and the settings stay. |
+| `.beside(id: &str) -> TestApp<U>` | Another add-on in the same app: it has the same clips, the same game runs and it is as late. |
+| `.meet(other: &mut TestApp<U>)` | Hands over what the two add-ons told and asked each other since the last time, until both are quiet: events the other listens to, calls of what it provides, clips it changed. |
+| `.speaks(language: &str)` | The user reads another language from now on: `app.speaks("de")`. |
+| `.setup() -> Setup` | What `setup` says. |
+| `.event(event: &impl Event)` |  |
+| `.other(work: impl Future<Output = crate::Result<R>> + 'static) -> crate::Result<R>` | What another add-on does with this one, over an interface it provides. |
+| `.game_closes(game: &str)` | A game closes while its last clips are still being written: it runs no more, and that it ended is told at `TestApp::game_ends`. |
+| `.game_ends(game: &str)` | The end of a game is told: of the run that closed before (`TestApp::game_closes`), else of the one that runs, which closes with this. |
+| `.addon(use_it: impl FnOnce(&T) -> R) -> R` | Does something with the add-on itself that no place leads to, or looks at what it holds: `app.addon(\|own\| own.count.get())`. |
+| `.game_starts(game: &str)` |  |
+| `.pick(title: &str, clips: impl IntoIterator<Item = ClipId>)` | Picks an entry of a clip's menu, a command, a tool, by its title. |
+| `.pick_entry(label: &str, clips: impl IntoIterator<Item = ClipId>)` | Picks an entry from a menu the add-on makes for these clips (`clip_entries`). |
+| `.entries(clips: impl IntoIterator<Item = ClipId>) -> Vec<String>` | The words of the menu the add-on makes for these clips; a submenu says its own. |
+| `.pick_in_group(game: &str, key: &str, label: &str)` | Picks an entry from the menu of a group on the wall. |
+| `.use_tool(title: &str, filter: WallFilter, clips: impl IntoIterator<Item = ClipId>)` | Uses a button above the wall while it shows these clips, narrowed so. |
+| `.clip(mut clip: Clip) -> ClipId` | Puts a clip into the library. |
+| `.saves_clip(mut clip: Clip) -> ClipId` | The recorder saves a clip: it carries what the game says now, and the add-on hears of it. |
+| `.described(own: Described)` | The words of the clips' moments and sessions (`crate::clips::described`); a kind that is not among them reads as its moments do. |
+| `.edit(id: ClipId, change: impl Fn(&mut Clip))` | Something else changes a clip: the user, the app, another add-on. |
+| `.clip_now(id: ClipId) -> Clip` | The clip as it is now. |
+| `.fact(clip: ClipId, by: &str, fact: &F)` | Puts something an add-on knows on a clip. |
+| `.now(now: Time)` | Sets the clock. |
+| `.passes(span: Span)` | Lets time pass: `app.passes(mins(5))`. |
+| `.ahead_of_utc(minutes: i32)` | How far this PC's clock is ahead of UTC, in minutes. |
+| `.library() -> Vec<Clip>` | Every clip there is, the newest first. |
+| `.saved(name: &str) -> Option<V>` | What the add-on saved under a name, a `Saved` under that of its type. |
+| `.saved_before(name: &str, value: &impl Serialize)` | Something was saved under a name by an earlier version. |
+| `.settings(settings: &S)` |  |
+| `.secret(name: &str, value: &str)` | The user has entered this secret: `app.secret("webhook", "https://discord.com/api/x")`. |
+| `.answer_http(status: u16, body: impl Into<Vec<u8>>)` | The next request is answered with this. |
+| `.file(root: &str, path: &str, content: impl Into<Vec<u8>>)` | A file in a folder the add-on may read. |
+| `.input(clip: ClipId, about: input::About, whole: Input)` | What was recorded of the mouse and the keys in a clip, from its first to its last millisecond. |
+| `.sound(clip: ClipId, track: Track, samples: Vec<f32>)` | The sound of a clip's track, at 48,000 samples a second. |
+| `.sound_of(clip: ClipId, track: Track) -> Vec<f32>` | The sound of a clip's track: what a test gave it, or what the add-on wrote for a copy. |
+| `.picks_folder(folder: &str)` | The folder the user picks when the add-on asks for one; until then they pick none. |
+| `.fails(which: fn(&Op) -> bool)` | From here on these operations fail: `app.fails(\|op\| matches!(op, Op::Clips(_)))`. |
+| `.refuses(which: impl Fn(&Op) -> bool + 'static, kind: FaultKind, text: &str)` | The same for a reason the add-on tells apart: `Busy` while the user records. |
+| `.holds_up(which: impl Fn(&Op) -> bool + 'static)` | From here on these operations stay on their way, like a request to a slow server, until `TestApp::goes_on`. |
+| `.goes_on()` | What was on its way is answered now, as the test says by now, and nothing is held up any more. |
+| `.loses(other: TestApp<U>)` | The user switches the add-on beside it off, also while it answers a call of this one. |
+| `.changes(id: ClipId, change: impl Fn(&mut Clip))` | The user, or another add-on, changes a clip. |
+| `.titled(title: &str) -> ClipId` | The clip of this title, to find one the add-on made. |
+| `.ends(which: impl Fn(&Op) -> bool)` | Something the add-on holds open ends by itself: an offer was fetched, the user stopped its recording. |
+| `.questions() -> &[String]` | What the user was asked so far: the titles of `crate::app::confirm`, and the app's own question before clips go to a new place, `May clips go to {webhook}?`. |
+| `.says_no()` | The user says no to every question from here on. |
+| `.links_play(clip: ClipId, plays: Plays)` | What public links to the clip play, as `crate::storage::plays` says it. |
+| `.storage_does(state: StorageState)` | How the add-on's storage does, as `crate::storage::state` says it. |
+| `.storage() -> Option<Storage>` | Where the add-on's clips go; `None` while it is not set up. |
+| `.page(id: &str) -> Shown<'_, T>` | Opens a page by its id or its title. |
+| `.settings_page(title: &str) -> Shown<'_, T>` | Opens a page of the settings the add-on draws itself, by its title. |
+| `.player_panel(clip: ClipId) -> Shown<'_, T>` | Opens a clip in the player and looks at the panel beside it. |
+| `.player_details(clip: ClipId) -> Shown<'_, T>` | Opens a clip in the player and looks at the part of its details beside it. |
+| `.clip_details(clip: ClipId) -> Shown<'_, T>` | Looks at what stands in the details of a clip beside the wall. |
+| `.has_page(id: &str) -> bool` | Whether the page is in the navigation now (`crate::setup::AddedPage::when`). |
+| `.place(place: &Place, subject: Subject) -> Shown<'_, T>` | Any other place that shows a view: `app.place(&Place::GameSettings, Subject::Game("cs2".into()))`. |
+| `.fills(view: &Node) -> Option<Shown<'_, T>>` | What this add-on puts into the places that `view` of another one opens; `None` where it draws nothing. |
+| `.sheet() -> Shown<'_, T>` | The sheet that is open. |
+| `.close_sheet()` | The user closes the sheet. |
+| `.wall(game: &str) -> Vec<Group>` | How the clips of a game stand on the wall. |
+| `.wall_as(title: &str, game: &str) -> Vec<Group>` | The same with an arrangement picked by its title. |
+| `.wall_part(clips: impl IntoIterator<Item = ClipId>) -> Vec<Group>` | What stands over `clips` where they are not the whole of their group. |
+| `.card(clip: ClipId) -> Option<Card>` | What the add-on says on a clip's card. |
+| `.moments(clip: ClipId) -> Vec<Mark>` | The moments the add-on puts on a clip's timeline. |
+| `.lane(title: &str, clip: ClipId) -> Vec<Mark>` | The marks in the lane of this title under a clip's timeline. |
+| `.frames(subject: Subject) -> Vec<Drawing>` | Frames of an overlay. |
+| `.did() -> &[Op]` | Everything the add-on asked the app to do. |
+| `.opened_clip() -> Option<ClipId>` | The clip the add-on opened last. |
+| `.requests() -> Vec<&HttpRequest>` | The requests it sent, in their order. |
+| `.videos() -> Vec<&Compose>` | The videos it had made. |
+| `.failed() -> &[String]` | What the user was told went wrong. |
+| `.warned() -> Vec<&str>` | What the user was told did not come about (`app::tell_warning`). |
+| `.assert_no_failure()` | Nothing went wrong for the user up to here; otherwise the test ends and says what did. |
+| `.details() -> &[String]` | The same errors with everything that led to them, as the log and `backspin dev` say them. |
+| `.logged() -> &[(Level, String)]` | The log: warnings of the SDK stand here too. |
+| `.holds(fits: impl Fn(&Op) -> bool) -> bool` | Whether it holds something open: a job, an offer, a recording, or a request that is still on its way. |
+| `.jobs() -> Vec<&str>` | The titles of the jobs that run right now, as the activity list shows them. |
+| `.stops_job(title: &str)` | The user stops the job of this title in the activity list. |
+| `.published() -> Vec<E>` | The events it told others, as `E`. |
+
+## What it shows: `app.page(id)`
+
+`Shown`: A view that is open.
+
+| | |
+|---|---|
+| `.hovers(name: &str) -> &mut Self` | The pointer rests on what is called so. |
+| `.focuses(name: &str) -> &mut Self` | The keyboard is on what is called so. |
+| `.sized(width: f32, height: f32) -> &mut Self` | The view has so much room, in points. |
+| `.passes(time: Duration) -> &mut Self` | So much time goes by for what moves in the view: a clock runs, and the add-on hears of its end. |
+| `.by_hand(name: &str, trigger: impl Trigger) -> &mut Self` | Does something with a hand to what is called so: `by_hand("Ace", Click.ctrl())`. |
+| `.by_hand_at(name: &str, trigger: impl Trigger, mut at: HandAt) -> &mut Self` | `Shown::by_hand` with what the handler gets: where, how far, which part of a drag. |
+| `.turns(name: &str, to: f64) -> &mut Self` | Turns what is called so to a number: a `range(..)`. |
+| `.tree() -> &Node` | The tree as the app has it now. |
+| `.text() -> String` | The words the user sees from top to bottom, one text to a line: none of what is folded or shows only under the pointer. |
+| `.is_empty() -> bool` | Whether the add-on shows nothing here. |
+| `.shot(name: &str) -> &Self` | Hands the view over to `backspin shot`, which makes a picture of it; in any other test run this does nothing. |
+| `.outside(happens: impl FnOnce(&mut TestApp<T>)) -> &mut Self` | Something happens elsewhere while the view stays open. |
+| `.sees(words: &str) -> bool` | Whether the user sees these words in it. |
+| `.node(name: &str) -> &Node` | What is called so: a line, a button, a text; its hint and its name for a screen reader count too. |
+| `.click(name: &str) -> &mut Self` | Clicks what is called so, a button, a line, an entry. |
+| `.click_in(name: &str, what: &str) -> &mut Self` | Clicks an entry or a button that belongs to what is called `name`: `Delete` of a line. |
+| `.does(name: &str, on: On, value: Value) -> &mut Self` | Does anything a user can do to what is called so. |
+| `.drop_clips(name: &str, clips: impl IntoIterator<Item = ClipId>) -> &mut Self` | Drops clips on what is called so. |
+| `.drag(item: &str, spot: Spot, name: &str) -> Result<(), String>` | Drags what is called `item`, and what is picked with it, onto, before or after what is called `name`. |
+| `.renames(name: &str, to: &str) -> &mut Self` | Types another name over what is called so. |
+| `.picks(row: &str, is_on: bool) -> &mut Self` | Switches a row of a picker by what it is called. |
+| `.sets(row: &str, value: u32) -> &mut Self` | Changes the number of a picker's row, or the choice in one, by what the row is called. |
+| `.places(part: &str, at: [f32 ; 2], size: [f32 ; 2]) -> &mut Self` | Moves or sizes a part of a board, by what it is called, to `at` and `size`. |
+| `.parts() -> Vec<&BoardPart>` | The parts of the board. |
+| `.rows() -> Vec<&PickRow>` | The rows there are to pick from. |
+| `.change(on: On, value: Value) -> &mut Self` | Changes the first control of this kind: `change(On::Change, Value::Bool(true))`. |
+| `.set(name: &str, value: Value) -> &mut Self` | Switches the control with this tooltip or name: a select, a toggle. |
+| `.types(text: &str) -> &mut Self` | Types into the first field. |
+| `.act(action: u32, value: Value) -> &mut Self` | Does what the tree has this number for, as the app does: for a program that shows the view itself. |
+| `.revision() -> u64` | Which of the add-on's answers this is, for `Self::act_on`. |
+| `.act_on(revision: u64, action: u32, value: Value) -> &mut Self` | The user does something to what the add-on showed as `revision`; it may show something else by now. |
 
 ## Icons
 

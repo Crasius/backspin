@@ -11,14 +11,26 @@ use syn::{Attribute, FnArg, Item, ItemImpl, Signature, TraitItem, Type, Visibili
 
 /// What a beginner meets, in the order they meet it: the heading, the type, and the traits whose
 /// methods it has besides its own.
-const TYPES: [(&str, &str, &[&str]); 26] = [
+const TYPES: [(&str, &str, &[&str]); 40] = [
     ("A place, after the line that adds it", "More", &[]),
     ("A page, after `app.page(..)`", "AddedPage", &[]),
     ("What follows a widget", "View", &[]),
+    ("How a view, an area and a `when(..)` look", "Painted", &[]),
+    ("The room of a view, and of a `when(..)` that is not of the hand", "Roomed", &[]),
+    ("States, motion, hands, drag and drop, of a view and an area", "Alive", &[]),
     ("A drawing: `drawing(..)`", "Drawing", &[]),
     ("A colour in it", "Color", &[]),
     ("A shape in it: `.shape(..)`", "Shape", &[]),
     ("The line around a shape", "Stroke", &[]),
+    ("A part of a drawing with a look and hands: `.area(key, |own| ..)`", "Area", &[]),
+    ("A line or an outline: `path(from)`", "Path", &[]),
+    ("What a hand did: `.on(Drag, Self::scrub)`", "HandAt", &[]),
+    ("What was dropped: `.takes_items(says, Self::put)`", "Carried", &[]),
+    ("On or off, in the app: `flag(name)`", "Flag", &[]),
+    ("A number in the app: `value(name, now, within)`", "Number", &[]),
+    ("Time that runs in the app: `clock(name, length)`", "Clock", &[]),
+    ("The pointer over a group: `pointer(name)`", "Pointer", &[]),
+    ("What each of the four can be asked, and `over.x()` too", "Read", &[]),
     ("A clip", "Clip", &["ClipExt"]),
     ("Finding clips: `clips::find()`", "Find", &[]),
     ("A point in time", "Time", &["TimeExt"]),
@@ -38,6 +50,8 @@ const TYPES: [(&str, &str, &[&str]); 26] = [
     ("Why something failed", "FaultKind", &[]),
     ("What an add-on asks the user for: `app.may(..)`", "Permission", &[]),
     ("What a line about it is about: `app.rule(..)`", "Matter", &[]),
+    ("A test: `TestApp::<MyAddon>::new()`", "TestApp", &[]),
+    ("What it shows: `app.page(id)`", "Shown", &[]),
 ];
 
 /// The modules whose functions an add-on calls; what each is for.
@@ -178,6 +192,7 @@ fn described(items: &[Item], name: &str, traits: &[&str]) -> (String, Vec<(Strin
                     (format!("{name}::{}{inside}", variant.ident), first(&variant.attrs))
                 }));
             }
+            Item::Trait(own) if own.ident == name => about = whole(&own.attrs),
             _ => {}
         }
     }
@@ -185,16 +200,17 @@ fn described(items: &[Item], name: &str, traits: &[&str]) -> (String, Vec<(Strin
         match item {
             // What a permission does is the host's business.
             Item::Impl(own) if own.trait_.is_none() && is_of(own, name) && name != "Permission" => {
-                for item in &own.items {
-                    if let syn::ImplItem::Fn(own) = item
-                        && is_open(&own.vis)
-                        && !is_hidden(&own.attrs)
-                    {
-                        rows.push((called(&own.sig, name), first(&own.attrs)));
+                rows.extend(own.items.iter().filter_map(|item| match item {
+                    syn::ImplItem::Fn(own) if is_open(&own.vis) && !is_hidden(&own.attrs) => {
+                        Some((called(&own.sig, name), first(&own.attrs)))
                     }
-                }
+                    syn::ImplItem::Const(own) if is_open(&own.vis) && !is_hidden(&own.attrs) => {
+                        Some((format!("{name}::{}", own.ident), first(&own.attrs)))
+                    }
+                    _ => None,
+                }));
             }
-            Item::Trait(own) if traits.iter().any(|name| own.ident == name) => {
+            Item::Trait(own) if own.ident == name || traits.iter().any(|one| own.ident == one) => {
                 for item in &own.items {
                     if let TraitItem::Fn(own) = item
                         && !is_hidden(&own.attrs)

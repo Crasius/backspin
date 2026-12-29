@@ -63,8 +63,9 @@ A painter answers the trait `Stage`: letters, surfaces, groups, scrolling, the h
 
 1. Start from `crates/bsp-view/tests/painter/mod.rs`, which answers everything in the plainest way.
 2. Write `bsp_view_walks::walks!(MyScreen);` in its tests. That is one test for each walk of a hand through a real add-on: clicks told apart, drags, the wheel, Tab and arrows, popups, less motion.
-3. Take `bsp_draw::mesh` for surfaces: gradients, uneven edges, corners and shadows as triangles, which any framework can draw.
-4. Compare with pictures of the app's painter for the kit (`BSP_SHOTS=<folder> cargo test -p ui-view kit`).
+3. Drag and drop: hold a `bsp_view::Carried` while the hand has something, ask it `lands(..)` for the innermost node under the pointer, and show the mark and the words of the answer. `scrolls_at(..)` says how fast a room goes on near its edge. Who takes what, before or after, and the keyboard are the core's.
+4. Take `bsp_draw::mesh` for surfaces: gradients, uneven edges, corners and shadows as triangles, which any framework can draw.
+5. Compare with pictures of the app's painter for the kit (`BSP_SHOTS=<folder> cargo test -p ui-view kit`).
 
 The longest part is words with several looks in one line; the rest is a few hundred lines.
 

@@ -112,6 +112,50 @@ fn heard() -> Vec<String> {
     inject::<Shelves>().heard.get()
 }
 
+#[derive(Default)]
+struct Pile {
+    picked: State<Vec<u32>>,
+    heard: State<Vec<String>>,
+}
+
+impl Addon for Pile {
+    fn setup(app: &mut Setup<Self>) {
+        app.page("pile", "Pile", Self::page);
+    }
+}
+
+impl Pile {
+    fn page(&self) -> View {
+        let one = |at: u32| {
+            text(format!("card {at}"))
+                .drags(at)
+                .drags_with(self.picked.get())
+                .takes_order("Move here", Self::put.with(at))
+        };
+        let bin = drawing(Drawing::new(10.0, 10.0)).area("bin", |own| {
+            own.circle([5.0, 5.0], 4.0).named("bin").takes_items("Throw away", Self::put.with(0))
+        });
+        column((one(1), one(2), one(3), bin))
+    }
+
+    fn put(&self, to: u32, carried: Carried) {
+        let all = carried.all().collect::<Vec<_>>().join("+");
+        self.heard.update(|own| own.push(format!("{all} {:?} {to}", carried.spot)));
+    }
+}
+
+#[test]
+fn what_is_picked_is_dragged_together_and_what_is_not_alone() {
+    let mut app = TestApp::<Pile>::new();
+    app.addon(|own| own.picked.set(vec![1, 3]));
+    let mut page = app.page("pile");
+    assert_eq!(page.drag("card 3", Spot::Before, "card 2"), Ok(()));
+    assert_eq!(page.drag("card 2", Spot::After, "card 1"), Ok(()));
+    let mut heard = Vec::new();
+    page.outside(|app| app.addon(|own| heard = own.heard.get()));
+    assert_eq!(heard, ["3+1 Before 2", "2 After 1"]);
+}
+
 #[test]
 fn a_handler_gets_its_own_value_first_and_then_what_the_user_did() {
     let mut app = TestApp::<Shelves>::new();

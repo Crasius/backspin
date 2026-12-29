@@ -33,11 +33,10 @@ use std::panic::Location;
 use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::place::Subject;
 use backspin_contract::view::{
-    Counted, Drop as Dropped, EmptyWall, Icon, Kind, Look, Node, On, Paint, Reaction, Refuses,
-    Room, Shows, Takes,
+    Counted, EmptyWall, Icon, Kind, Look, Node, On, Paint, Reaction, Room, Shows,
 };
 
-use crate::action::{Action, Carried, FromValue, Handler, Moved, both, erase, erase_drop};
+use crate::action::{Action, FromValue, Handler, both, erase};
 use crate::run;
 pub use alive::Alive;
 use alive::{Parts, keep};
@@ -201,73 +200,6 @@ impl<V> View<V> {
         self.handled(On::Remove, erase(action))
     }
 
-    /// Takes clips that are dropped on it; `says` stands under the pointer, for so many clips:
-    /// `|count| t!("add_to", count, name)`.
-    #[must_use]
-    pub fn takes_clips<T: 'static, M: 'static>(
-        mut self,
-        says: impl Fn(usize) -> String,
-        action: impl Action<T, Vec<ClipId>, M>,
-    ) -> Self {
-        self.takes().clips = counted(says);
-        let read =
-            |own: Dropped| (own.from.is_none() && !own.clips.is_empty()).then_some(own.clips);
-        self.handled(On::Drop, erase_drop(read, action))
-    }
-
-    /// Takes clips the user moves here with Shift, out of what the wall shows ([`View::shows`]):
-    /// `Move 3 clips to Aces`.
-    #[must_use]
-    pub fn moves_clips<T: 'static, M: 'static>(
-        mut self,
-        says: impl Fn(usize) -> String,
-        action: impl Action<T, Moved, M>,
-    ) -> Self {
-        self.takes().moves = counted(says);
-        let read = |own: Dropped| own.from.map(|from| Moved { clips: own.clips, from });
-        self.handled(On::Drop, erase_drop(read, action))
-    }
-
-    /// Takes what other views of this add-on carry ([`View::drags`]): `Move into Aces`.
-    #[must_use]
-    pub fn takes_items<T: 'static, M: 'static>(
-        mut self,
-        says: impl Into<String>,
-        action: impl Action<T, Carried, M>,
-    ) -> Self {
-        self.takes().items = says.into();
-        let read = |own: Dropped| own.item.map(|item| Carried { item, spot: own.spot });
-        self.handled(On::Drop, erase_drop(read, action))
-    }
-
-    /// Items can go before and after it too, for lines the user puts in order: `Move here`.
-    #[must_use]
-    pub fn takes_beside(mut self, says: impl Into<String>) -> Self {
-        self.takes().beside = says.into();
-        self
-    }
-
-    /// The items that cannot be dropped here, and why; `beside` for before and after it alone, or
-    /// for on it alone. A drop comes all the same, and the handler says no with the same words.
-    #[must_use]
-    pub fn refuses(
-        mut self,
-        items: impl IntoIterator<Item = impl ToString>,
-        beside: impl Into<Option<bool>>,
-        because: impl Into<String>,
-    ) -> Self {
-        let items: Vec<String> = items.into_iter().map(|item| item.to_string()).collect();
-        if !items.is_empty() {
-            let own = Refuses { items, because: because.into(), beside: beside.into() };
-            self.takes().refuses.push(own);
-        }
-        self
-    }
-
-    fn takes(&mut self) -> &mut Takes {
-        self.look.takes.get_or_insert_default()
-    }
-
     /// Puts these clips on the wall when it is clicked, at once and without asking the add-on.
     /// `key` is your own name for them: the wall follows when the clips of this key change, and
     /// [`crate::Setup::shown_head`] says what stands above them.
@@ -360,13 +292,6 @@ impl<V> View<V> {
         } else {
             self.misused("closed", "`item(..)`");
         }
-        self
-    }
-
-    /// Lets it be dragged; a drop gets `item` as [`Dropped::Item`].
-    #[must_use]
-    pub fn drags(mut self, item: impl ToString) -> Self {
-        self.look.drags = Some(item.to_string());
         self
     }
 

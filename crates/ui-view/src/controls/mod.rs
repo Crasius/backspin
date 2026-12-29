@@ -508,11 +508,11 @@ pub(crate) fn attend<'d>(
         menus::show(hand, ui, &response, &look.menu);
         menus::keys(hand, ui, &look.menu, response.has_focus());
     }
-    if let Some(item) = &look.drags {
-        is_carried = drag::carry(hand, &response, item);
+    if look.drags.is_some() {
+        is_carried = drag::drags(hand, &response, look);
     }
-    if let Some(takes) = &look.takes {
-        dropping = drag::offer(hand, ui, (takes, on), &response);
+    if look.takes.is_some() {
+        dropping = drag::offer(hand, ui, (look, on), &response);
     }
     if let Some(because) = &look.disabled_because {
         if !because.is_empty() {

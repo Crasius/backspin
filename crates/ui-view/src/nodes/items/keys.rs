@@ -83,7 +83,7 @@ fn move_line(
     pressed: &impl Fn(Modifiers, Key) -> bool,
 ) -> bool {
     let lines = &d.stage.lines;
-    let Some(item) = lines.get(at).and_then(|line| line.node?.look.drags.as_ref()) else {
+    let Some((item, others)) = lines.get(at).and_then(|line| line.node?.look.carries()) else {
         return false;
     };
     let ways = [
@@ -100,7 +100,8 @@ fn move_line(
         };
         let says = if spot == Spot::On { &takes.items } else { &takes.beside };
         if !says.is_empty() && pressed(Modifiers::ALT, key) {
-            let drop = Drop { item: Some(item.clone()), spot, ..Drop::default() };
+            let others = others.iter().map(|own| (*own).to_owned()).collect();
+            let drop = Drop { item: Some(item.to_owned()), others, spot, ..Drop::default() };
             if spot == Spot::On {
                 set_open(ui, to.id, true);
             }

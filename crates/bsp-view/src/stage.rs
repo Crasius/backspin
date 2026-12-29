@@ -557,7 +557,8 @@ impl<'d> Reach<'d> {
             is_clickable,
             is_selected,
             is_under: true,
-            is_stop: is_clickable,
+            // The arrows move what can be dragged.
+            is_stop: is_clickable || look.drags.is_some(),
             takes_wheel: false,
             takes_arrows: false,
             is: Is::Button,

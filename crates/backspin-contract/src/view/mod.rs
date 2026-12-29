@@ -208,6 +208,10 @@ pub struct Look {
     /// It can be dragged, and this is what a drop of it says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drags: Option<String>,
+    /// All that is picked, itself among them: they go together when one of them is dragged. One that
+    /// is not among them goes alone ([`Look::carries`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drags_too: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub takes: Option<Takes>,
     /// The clips a click puts on the wall.
@@ -261,6 +265,15 @@ pub struct Look {
 }
 
 impl Look {
+    /// What a drag of it carries: itself, and what goes with it.
+    pub fn carries(&self) -> Option<(&str, Vec<&str>)> {
+        let item = self.drags.as_deref()?;
+        let is_picked = self.drags_too.iter().any(|own| own == item);
+        let others = self.drags_too.iter().map(String::as_str);
+        let others = others.filter(|own| is_picked && *own != item).collect();
+        Some((item, others))
+    }
+
     pub(crate) fn each_action(&mut self, change: &mut impl FnMut(&mut u32)) {
         entries(&mut self.menu, change);
         let hands = self.hands.iter_mut().filter_map(|own| own.action.as_mut());
@@ -405,6 +418,7 @@ impl Node {
     }
 
     /// The words it says itself, without those of its children.
+    #[expect(clippy::too_many_lines, reason = "one arm per kind")]
     pub fn own_words<'a>(&'a self, words: &mut Vec<&'a str>) {
         match &self.kind {
             Kind::Text { text, runs, .. } => {
@@ -456,7 +470,36 @@ impl Node {
             | Kind::Tabs { choices, .. } => {
                 words.extend(choices.iter().map(|choice| choice.label.as_str()));
             }
-            _ => {}
+            Kind::Nothing
+            | Kind::Row
+            | Kind::Column
+            | Kind::Wrap
+            | Kind::Grid { .. }
+            | Kind::Table
+            | Kind::Stack
+            | Kind::Split { .. }
+            | Kind::Columns { .. }
+            | Kind::Scroll
+            | Kind::Card
+            | Kind::Spacer
+            | Kind::Divider
+            | Kind::Level(_)
+            | Kind::ShownCount
+            | Kind::Icon(_)
+            | Kind::Picture(_)
+            | Kind::Progress(_)
+            | Kind::Skeleton
+            | Kind::Qr(_)
+            | Kind::Secret { .. }
+            | Kind::Number { .. }
+            | Kind::Rate { .. }
+            | Kind::Hour(_)
+            | Kind::Slider { .. }
+            | Kind::Shelf { .. }
+            | Kind::List { .. }
+            | Kind::Clips { .. }
+            | Kind::Player(_)
+            | Kind::Region { .. } => {}
         }
     }
 }

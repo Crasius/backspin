@@ -1,16 +1,18 @@
 //! What a view and an area of a drawing have in common: a look that follows what happens to them,
 //! motion, hands, and what opens over them.
 
+use backspin_contract::clip::ClipId;
 use backspin_contract::view::{
-    Above, Align, Ease, Effect, Gesture, Hand, Held, Look, Motion, On, Side, When,
+    Above, Align, Drop as Dropped, Ease, Effect, Gesture, Hand, Held, Look, Motion, On, Refuses,
+    Side, Takes, When,
 };
 
 use super::hands::Trigger;
 use super::live::Flag;
 use super::style::{Painted, Paints, Style};
 use super::when::{Changes, Condition};
-use super::{IntoView, View};
-use crate::action::{Action, Handler, both, parts};
+use super::{IntoView, View, counted};
+use crate::action::{Action, Carried, Handler, Moved, both, erase_drop, parts};
 
 /// Where the look and the handlers of something stand while it is being made. A number of an action
 /// is the place of its handler here, until the tree is put together.
@@ -23,6 +25,23 @@ pub struct Parts<'a> {
 pub(super) fn keep(handlers: &mut Vec<Handler>, handler: Handler) -> u32 {
     handlers.push(handler);
     u32::try_from(handlers.len() - 1).unwrap_or(u32::MAX)
+}
+
+/// What it takes, for as long as somebody says something about that.
+fn takes<A: Alive>(own: &mut A) -> &mut Takes {
+    let Parts { look, .. } = own.parts();
+    look.takes.get_or_insert_default()
+}
+
+fn takes_carried<A: Alive, T: 'static, M: 'static>(
+    own: &mut A,
+    action: impl Action<T, Carried, M>,
+) {
+    let read = |own: Dropped| {
+        let (others, spot) = (own.others, own.spot);
+        own.item.map(|item| Carried { item, others, spot })
+    };
+    own.answers(On::Drop, erase_drop(read, action));
 }
 
 /// A view, or an [`Area`](super::Area) of a drawing.
@@ -111,6 +130,105 @@ pub trait Alive: Painted {
     ) -> Self {
         let (handler, does) = parts(reaction);
         react(&mut self, trigger.into_gesture(), handler, does);
+        self
+    }
+
+    /// Lets it be dragged. A drop tells who takes it ([`Alive::takes_items`]) this `item`, the
+    /// name you know it by. While it is carried it is under the pointer and fades where it was;
+    /// `.when(Dragged, ..)` gives it another look there.
+    #[must_use]
+    fn drags(mut self, item: impl ToString) -> Self {
+        self.parts().look.drags = Some(item.to_string());
+        self
+    }
+
+    /// All that is picked goes together when one of them is dragged: `.drags(own.id)` with
+    /// `.drags_with(&self.picked.get())`. One that is not picked goes alone.
+    #[must_use]
+    fn drags_with(mut self, picked: impl IntoIterator<Item = impl ToString>) -> Self {
+        let picked = picked.into_iter().map(|own| own.to_string()).collect();
+        self.parts().look.drags_too = picked;
+        self
+    }
+
+    /// Takes what other views of this add-on carry ([`Alive::drags`]). `says` stands under the
+    /// pointer: `Move into Aces`.
+    #[must_use]
+    fn takes_items<T: 'static, M: 'static>(
+        mut self,
+        says: impl Into<String>,
+        action: impl Action<T, Carried, M>,
+    ) -> Self {
+        takes(&mut self).items = says.into();
+        takes_carried(&mut self, action);
+        self
+    }
+
+    /// Items can go before and after it too, for what the user puts in order: `Move here`. That is
+    /// above and below in a column, left and right in a row, a wrap and a grid. Alt and the arrows
+    /// do the same.
+    #[must_use]
+    fn takes_beside(mut self, says: impl Into<String>) -> Self {
+        takes(&mut self).beside = says.into();
+        self
+    }
+
+    /// Items go before and after it alone, not on it: `.takes_order("Move here", Self::put)`.
+    #[must_use]
+    fn takes_order<T: 'static, M: 'static>(
+        mut self,
+        says: impl Into<String>,
+        action: impl Action<T, Carried, M>,
+    ) -> Self {
+        takes(&mut self).beside = says.into();
+        takes_carried(&mut self, action);
+        self
+    }
+
+    /// The items that cannot be dropped here, and why; `beside` for before and after it alone, or
+    /// for on it alone. A drop comes all the same, and the handler says no with the same words. Of
+    /// several that go together one is enough.
+    #[must_use]
+    fn refuses(
+        mut self,
+        items: impl IntoIterator<Item = impl ToString>,
+        beside: impl Into<Option<bool>>,
+        because: impl Into<String>,
+    ) -> Self {
+        let items: Vec<String> = items.into_iter().map(|item| item.to_string()).collect();
+        if !items.is_empty() {
+            let own = Refuses { items, because: because.into(), beside: beside.into() };
+            takes(&mut self).refuses.push(own);
+        }
+        self
+    }
+
+    /// Takes clips that are dropped on it; `says` stands under the pointer, for so many clips:
+    /// `|count| t!("add_to", count, name)`.
+    #[must_use]
+    fn takes_clips<T: 'static, M: 'static>(
+        mut self,
+        says: impl Fn(usize) -> String,
+        action: impl Action<T, Vec<ClipId>, M>,
+    ) -> Self {
+        takes(&mut self).clips = counted(says);
+        let read =
+            |own: Dropped| (own.from.is_none() && !own.clips.is_empty()).then_some(own.clips);
+        self.answers(On::Drop, erase_drop(read, action));
+        self
+    }
+
+    /// Takes clips the user moves here with Shift, out of what the wall shows
+    /// ([`View::shows`](super::View::shows)): `Move 3 clips to Aces`.
+    #[must_use]
+    fn moves_clips<T: 'static, M: 'static>(
+        mut self,
+        says: impl Fn(usize) -> String,
+        action: impl Action<T, Moved, M>,
+    ) -> Self {
+        takes(&mut self).moves = counted(says);
+        let read = |own: Dropped| own.from.map(|from| Moved { clips: own.clips, from });
+        self.answers(On::Drop, erase_drop(read, action));
         self
     }
 

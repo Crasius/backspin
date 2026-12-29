@@ -21,7 +21,7 @@ use crate::logic::words;
 /// Starts the drag of the tiles of `clips`.
 pub(super) fn carry(ctx: &Context, clips: &[ClipId]) {
     let clips = clips.iter().map(|clip| backspin_contract::clip::ClipId(clip.as_u128()));
-    Carried::Clips(clips.collect()).carry(ctx);
+    ui_view::carry(ctx, Carried::Clips(clips.collect()));
 }
 
 /// The clips a drag of tiles carries now.

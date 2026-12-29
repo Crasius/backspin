@@ -7,8 +7,8 @@
 use crate::drawing::{Drawing, Outline, Part, Shape, Step};
 use crate::place::Content;
 use crate::view::{
-    Amount, Behaviour, Column, Cond, Dist, Fill, Follows, Gesture, Hand, Kind, Length, Live,
-    LiveValue, Look, MenuEntry, Node, Paint, Room, Run, When,
+    Amount, Behaviour, BoardPart, Column, Cond, Dist, Fill, Follows, Gesture, Hand, Kind, Length,
+    Live, LiveValue, Look, MenuEntry, Node, Paint, Room, Run, When,
 };
 
 /// The most nodes of a view, with its menus' entries, its choices and the shapes it draws. A long
@@ -37,6 +37,23 @@ pub enum Refused {
     Large,
     /// A number that is none, or a range whose end stands before its start.
     Broken,
+}
+
+impl std::fmt::Display for Refused {
+    /// For the author of the view; a user reads the app's own words.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Large => write!(
+                f,
+                "it is too large. A view has at most {NODES} nodes, {LEVELS} levels and {POINTS} \
+                 points in its lines, an area at most {OUTLINE} points"
+            ),
+            Self::Broken => f.write_str(
+                "a number in it is none (0.0 / 0.0), a size is negative, or a range ends before \
+                 it starts",
+            ),
+        }
+    }
 }
 
 /// What a tree takes: its nodes, how deep it is, and what its drawings have.
@@ -243,16 +260,28 @@ const fn is_range((value, min, max, step): (f64, f64, f64, f64)) -> bool {
     value.is_finite() && min.is_finite() && max.is_finite() && step.is_finite() && min <= max
 }
 
+#[expect(clippy::too_many_lines, reason = "one arm per kind")]
 fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
     let is_sound = match own {
         Kind::Text { text, runs, .. } => {
             size.nodes += text.len() / WORDS;
             runs.iter().all(|own| run(own, size))
         }
-        Kind::Qr(text) | Kind::Field { text, .. } => {
+        Kind::Qr(text) | Kind::Message { text } => {
             size.nodes += text.len() / WORDS;
             true
         }
+        Kind::Field { text, suggestions, .. } => {
+            size.nodes += text.len() / WORDS + suggestions.len();
+            true
+        }
+        Kind::Figures(own) => {
+            size.nodes += own.len();
+            true
+        }
+        Kind::Columns { least } => is_side(*least),
+        Kind::Meter { part, .. } | Kind::Level(part) => part.is_finite(),
+        Kind::Rate { value, min, max } => is_range((*value, *min, *max, 0.0)),
         Kind::Split { share, least, .. } => is_side(*share) && least.iter().copied().all(is_side),
         Kind::List { row_height, heights, heads, .. } => {
             size.nodes += heights.len() + heads.len();
@@ -293,7 +322,47 @@ fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
             true
         }
         Kind::Drawing(own) => return drawing(own, level, size),
-        _ => true,
+        Kind::Board { size: [width, height], step, parts, .. } => {
+            for own in parts {
+                size.nodes += 1;
+                drawing(&own.drawing, level + 1, size)?;
+            }
+            let numbers = |own: &BoardPart| [own.at, own.size, own.least].into_iter().flatten();
+            [*width, *height, *step].into_iter().all(is_side)
+                && parts.iter().flat_map(numbers).all(is_near)
+        }
+        Kind::Nothing
+        | Kind::Row
+        | Kind::Column
+        | Kind::Wrap
+        | Kind::Grid { .. }
+        | Kind::Table
+        | Kind::Stack
+        | Kind::Scroll
+        | Kind::Card
+        | Kind::Section { .. }
+        | Kind::Setting { .. }
+        | Kind::Spacer
+        | Kind::Divider
+        | Kind::ShownCount
+        | Kind::Icon(_)
+        | Kind::Picture(_)
+        | Kind::Chip { .. }
+        | Kind::Stat { .. }
+        | Kind::Flash { .. }
+        | Kind::Skeleton
+        | Kind::Empty { .. }
+        | Kind::Button { .. }
+        | Kind::Link { .. }
+        | Kind::Toggle { .. }
+        | Kind::Check { .. }
+        | Kind::Secret { .. }
+        | Kind::Opener { .. }
+        | Kind::Finder { .. }
+        | Kind::Hour(_)
+        | Kind::Item { .. }
+        | Kind::Shelf { .. }
+        | Kind::Tick { .. } => true,
     };
     if is_sound { Ok(()) } else { Err(Refused::Broken) }
 }
@@ -414,9 +483,19 @@ mod tests {
         Kind::Slider { value: 1.0, min, max, step: 1.0, unit: String::new() }
     }
 
-    fn outlines(count: usize, points: usize) -> Kind {
+    fn drawn(count: usize, points: usize) -> Drawing {
         let one = Shape::Polygon { points: vec![[0.0, 0.0]; points], fill: Tone::Good.into() };
-        Kind::Drawing(Drawing { shapes: vec![one; count], ..Drawing::new(10.0, 10.0) })
+        Drawing { shapes: vec![one; count], ..Drawing::new(10.0, 10.0) }
+    }
+
+    fn outlines(count: usize, points: usize) -> Kind {
+        Kind::Drawing(drawn(count, points))
+    }
+
+    /// A board of 9 by 9 with one part.
+    fn board(own: BoardPart) -> Kind {
+        let (picked, may_overlap) = (String::new(), false);
+        Kind::Board { size: [9.0; 2], step: 0.0, parts: vec![own], picked, may_overlap }
     }
 
     /// Each shape that is as large as what an add-on puts into it, with `count` points or bytes.
@@ -492,6 +571,9 @@ mod tests {
             own
         };
         let words = |bytes| Kind::text("a".repeat(bytes), TextStyle::Body);
+        let rate = |max| Kind::Rate { value: 1.0, min: 0.0, max };
+        let part = |points| BoardPart { drawing: drawn(1, points), ..BoardPart::default() };
+        let nowhere = BoardPart { at: [f32::NAN, 0.0], ..part(4) };
         let (large, broken) = (Err(Refused::Large), Err(Refused::Broken));
         let cases = [
             ("as many nodes as may be", wide(NODES), Ok(())),
@@ -509,6 +591,11 @@ mod tests {
             ("a slider", slider(0.0, 2.0).into(), Ok(())),
             ("one that ends before it starts", slider(2.0, 0.0).into(), broken),
             ("one to nowhere", slider(0.0, f64::NAN).into(), broken),
+            ("a rate to nowhere", rate(f64::NAN).into(), broken),
+            ("a share that is none", Kind::Level(f32::NAN).into(), broken),
+            ("a board", board(part(OUTLINE)).into(), Ok(())),
+            ("one with a part that is too large", board(part(OUTLINE + 1)).into(), large),
+            ("one with a part that is nowhere", board(nowhere).into(), broken),
             ("a width that is none", side(f32::NAN), broken),
             ("a negative one", side(-1.0), broken),
         ];

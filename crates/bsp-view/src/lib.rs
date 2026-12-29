@@ -45,6 +45,7 @@ pub use alive::World;
 pub use geometry::{Pos, Rect, Size};
 pub use hands::Event;
 pub use hands::above::Floating;
+pub use hands::drops::{Beside, Carried, Landing, Mark, Target, Use, scrolls_at};
 pub use id::Id;
 pub use kind::chip::{Pill, pill};
 pub use kind::column::is_settings_card;

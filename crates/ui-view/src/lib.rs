@@ -25,7 +25,8 @@ mod stage;
 #[cfg(test)]
 mod tests;
 
-pub use controls::drag::Carried;
+pub use bsp_view::Carried;
+pub use controls::drag::carry;
 pub use controls::menus::{KeyTurn, shortcut};
 pub use looks::Looks;
 pub use painter::Painter;

@@ -1132,6 +1132,7 @@ Look
   key?: String
   key_does?: String
   drags?: Option<String>
+  drags_too?: Vec<String>
   takes?: Option<Takes>
   shows?: Option<Shows>
   menu?: Vec<MenuEntry>
@@ -1185,6 +1186,7 @@ Takes
 Drop
   clips?: Vec<ClipId>
   item?: Option<String>
+  others?: Vec<String>
   spot?: Spot
   from?: Option<String>
 Spot

@@ -218,6 +218,8 @@ fn touch<'d, S: Stage<'d>>(
         || !look.hands.is_empty()
         || look.does.is_some()
         || !look.menu.is_empty()
+        || look.drags.is_some()
+        || look.takes.is_some()
         || !look.said().is_empty()
         || look.disabled_because.is_some();
     if !answers {
@@ -240,6 +242,7 @@ fn touch<'d, S: Stage<'d>>(
     };
     let reach = view.reach(on, at, reach);
     let touch = view.stage.touch(on, &reach);
+    view.carried_to(at, look, touch);
     if let Some(keys) = touch.by_key {
         view.click_on(on, at, keys);
     }

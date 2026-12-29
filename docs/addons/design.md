@@ -12,6 +12,7 @@ Nothing here runs per frame in your add-on. You say what a thing looks like and 
 | Things that move | [Motion](#motion) |
 | Parts side by side, over each other, by the room there is | [Layout](#layout) |
 | Click, Ctrl+click, double click, drag, wheel, keys | [Hands](#hands) |
+| Put cards in order, move them elsewhere | [Drag and drop](#drag-and-drop) |
 | More that opens, folds, follows the pointer | [Values in the app](#values-in-the-app) |
 | A control nobody has built yet | [Your own controls](#your-own-controls) |
 | A map, a diagram, a wheel | [Drawings](#drawings) |
@@ -180,6 +181,51 @@ fn scrub(&self, hand: HandAt) {
 
 A drag tells you its start, its end, and of what is between them as much as you keep up with. It never floods your add-on.
 
+## Drag and drop
+
+What carries a name can be dragged, and what takes it says so. The app does the rest: the picture under the pointer, the words beside it, the line between two cards, scrolling at the edge of a list, and the keyboard.
+
+```rust
+fn week(&self) -> View {
+    let day = |name: &'static str| {
+        let all = self.matches.get().into_iter().filter(|own| own.day == name);
+        column((title(name), each(all, |own| own.id, |own| self.movable(&own))))
+            .takes_items(format!("Move to {name}"), Self::moved_to.with(name))
+            .when(DropOver, |own| own.fill(Color::HOVER))
+    };
+    row((day("Saturday"), day("Sunday")))
+}
+```
+
+```rust
+fn movable(&self, own: &Match) -> View {
+    card(label(&own.champion))
+        .drags(own.id)
+        .drags_with(self.picked.get())
+        .takes_order("Move here", Self::moved_beside.with(own.id))
+}
+```
+
+Your handler gets a `Carried`: `.item`, or `.all()` with what was picked and went along, and `.spot`, which is `Before`, `After` or `On`.
+
+| You write | The user can |
+|---|---|
+| `.drags(own.id)` | take it in the hand |
+| `.drags_with(picked)` | take all that is picked, when it is one of them |
+| `.takes_items("Move to Sunday", ..)` | drop on it |
+| `.takes_order("Move here", ..)` | drop before and after it |
+| both, with `.takes_beside("Move here")` for the order | do either: at the edges beside it, in the middle on it |
+| `.refuses([own.id], None, "It cannot go into itself")` | read why not |
+| `.takes_clips(\|count\| format!("Add {count}"), ..)` | drop clips from the wall |
+
+- Before and after are above and below in a column, left and right in a row, a `wrap` and a `grid`. You do not say which.
+- Alt and the arrows do the same as a drop: past the neighbour, or into the next column.
+- `Dragged`, `CanDrop`, `DropOver` and `DropRefused` are states like any other. Without a word from you what is dragged fades where it was.
+- An `area` of a `drawing` is dragged and takes things with the same words. It stays where it is while it is carried.
+- For parts that go anywhere on a surface there is `board`; for a hand of your own, `.on(Drag, ..)`.
+
+In a test, `page.drag("Ahri", Spot::Before, "Jinx")` does it, and says why when it is refused.
+
 ## Values in the app
 
 Some things need no add-on at all: whether more is shown, how far a slider stands while the user holds it, where the pointer is. They have a name in the view and live in the app.
@@ -334,7 +380,7 @@ A test has the hands of a user:
 fn play_appears_under_the_pointer() {
     let mut app = backspin::test::TestApp::<Matches>::new();
     let mut page = app.page("matches");
-    let ahri = Match { id: 1, champion: "Ahri".into(), is_won: true };
+    let ahri = Match { id: 1, champion: "Ahri".into(), is_won: true, day: "Saturday".into() };
     page.outside(|app| app.addon(|own| own.matches.set(vec![ahri])));
     assert!(!page.sees("Play"));
     page.hovers("Ahri");

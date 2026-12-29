@@ -9,6 +9,7 @@
 pub(crate) mod floating;
 pub(crate) mod group;
 pub(crate) mod hands;
+pub(crate) mod lifted;
 pub(crate) mod scrolling;
 pub(crate) mod surface;
 
@@ -31,7 +32,7 @@ use ui_theme::theme::tokens;
 use ui_widgets::controls::splitter::{self, Axis, Bounds};
 use ui_widgets::layout::{page, panel, row};
 
-use crate::controls::{self, picker, typed};
+use crate::controls::{self, drag, picker, typed};
 use crate::look;
 use crate::nodes::{board, card, found, items, sentence, settings, shelf, shows, words};
 use crate::painter::{self, Hand};
@@ -70,7 +71,7 @@ pub(crate) fn eid(id: Id) -> egui::Id {
     egui::Id::unique(id)
 }
 
-const fn at(own: bsp_view::Pos) -> Pos2 {
+pub(crate) const fn at(own: bsp_view::Pos) -> Pos2 {
     pos2(own.x, own.y)
 }
 
@@ -348,7 +349,14 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
         if node.look.disabled_because.is_some() {
             ui.disable();
         }
-        then(view, &mut ui);
+        view.stage.beside = view.stands_beside();
+        // The app's own line of a list stays where it is: its words are under the pointer.
+        let is_line = matches!(node.kind, Kind::Item { .. });
+        if !is_line && drag::is_carried(ui.ctx(), &view.stage.added.addon, &node.look) {
+            lifted::draw(&mut ui, rect(own), &node.look, |ui| then(view, ui));
+        } else {
+            then(view, &mut ui);
+        }
     }
 
     fn cut(

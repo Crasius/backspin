@@ -9,6 +9,7 @@ struct Match {
     id: Id,
     champion: String,
     is_won: bool,
+    day: String,
 }
 
 #[derive(Default)]
@@ -18,6 +19,7 @@ struct Matches {
     stars: State<f64>,
     mode: State<usize>,
     is_open: State<bool>,
+    picked: State<Vec<Id>>,
 }
 
 impl Addon for Matches {
@@ -165,6 +167,25 @@ impl Matches {
         .named("Kills a day")
     }
 
+    fn week(&self) -> View {
+        let day = |name: &'static str| {
+            let all = self.matches.get().into_iter().filter(|own| own.day == name);
+            column((title(name), each(all, |own| own.id, |own| self.movable(&own))))
+                .takes_items(format!("Move to {name}"), Self::moved_to.with(name))
+                .when(DropOver, |own| own.fill(Color::HOVER))
+        };
+        row((day("Saturday"), day("Sunday")))
+    }
+
+    fn movable(&self, own: &Match) -> View {
+        card(label(&own.champion))
+            .drags(own.id)
+            .drags_with(self.picked.get())
+            .takes_order("Move here", Self::moved_beside.with(own.id))
+    }
+
+    fn moved_to(&self, _: &'static str, _: Carried) {}
+    fn moved_beside(&self, _: Id, _: Carried) {}
     fn open(&self, _: Id) {}
     fn add(&self, _: Id) {}
     fn queue(&self, _: Id) {}
@@ -197,7 +218,7 @@ fn counter(name: &str) -> View {
 fn play_appears_under_the_pointer() {
     let mut app = backspin::test::TestApp::<Matches>::new();
     let mut page = app.page("matches");
-    let ahri = Match { id: 1, champion: "Ahri".into(), is_won: true };
+    let ahri = Match { id: 1, champion: "Ahri".into(), is_won: true, day: "Saturday".into() };
     page.outside(|app| app.addon(|own| own.matches.set(vec![ahri])));
     assert!(!page.sees("Play"));
     page.hovers("Ahri");

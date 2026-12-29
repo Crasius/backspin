@@ -9,6 +9,8 @@
 
 #![expect(clippy::unwrap_used, clippy::panic, reason = "a test fails by panicking")]
 
+#[path = "games/measure.rs"]
+mod measure;
 #[path = "games/plays.rs"]
 mod plays;
 

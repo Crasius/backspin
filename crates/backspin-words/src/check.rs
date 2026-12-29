@@ -15,8 +15,8 @@ use std::{fs, io, iter};
 
 use crate::message::{By, Message};
 
-/// A `t!`, `kept!`, `text!` or `message!` in the sources: its key and, for the first two, the names
-/// of its values.
+/// A `t!`, `kept!`, `text!` or `message!` in the sources: its key and, but for the last two, the
+/// names of its values.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Call {
     pub key: String,
@@ -140,16 +140,15 @@ pub fn calls_in(source: &str) -> Vec<Call> {
     let lines = source.lines().filter(|line| !line.trim_start().starts_with("//"));
     let code: String = lines.flat_map(|line| [line, "\n"]).collect();
     let calls = code.match_indices("!(").filter_map(|(at, found)| {
-        // `bsp_i18n::t!(` is a call too.
-        let name = code.get(..at)?.rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next()?;
-        let has_values = match name {
-            "t" | "kept" => true,
-            "text" | "message" => false,
+        let is_part = |c: char| c.is_alphanumeric() || c == '_';
+        let is_text = match code.get(..at)?.rsplit(|c| !is_part(c)).next()? {
+            "t" | "kept" => false,
+            "text" | "message" => true,
             _ => return None,
         };
         let rest = code.get(at + found.len()..)?.trim_start().strip_prefix('"')?;
         let (key, rest) = rest.split_once('"')?;
-        Some(Call { key: key.to_owned(), names: has_values.then(|| names(rest)) })
+        Some(Call { key: key.to_owned(), names: (!is_text).then(|| names(rest)) })
     });
     calls.collect()
 }

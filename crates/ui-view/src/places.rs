@@ -19,11 +19,15 @@
 //! - **Revisions.** An empty `Shown` says "as the revision before". It counts only on exactly that
 //!   one; after a gap, or after content that does not read, the whole of it is asked for again, and
 //!   until it comes the last content stands without answering.
+//! - **One frame of a layer is one view**, whichever frame it is: while the pointer scrubs, the same
+//!   view is asked for the newest one, the host passes over the frames nobody waits for any more,
+//!   and what came last stands until the next is there. A view not asked for in the frame before
+//!   starts empty: what it holds is another moment's.
 //! - **What the user switches is shown at once** ([`Places::switch`], [`Places::allow`],
 //!   [`Places::save_settings`]) and stands until the host's own list says otherwise. A list the
 //!   host sent before it heard of a switch does not turn it back ([`Places::set_addons`]).
 //! - **A new host is a new beginning.** What the one before asked, and the jobs it ran, end with it
-//!   ([`Places::take_cancelled`] names its questions); an answer to one of them goes nowhere.
+//!   ([`Places::take_host_gone`]); an answer to one of its questions goes nowhere.
 //! - **A frame takes a bounded part** of what the host sent ([`MOST_MESSAGES`], [`MOST_BYTES`]);
 //!   the rest is there in the next one.
 //! - A view that is too large is not shown ([`crate::limits`]), and one that was kept is thrown
@@ -35,7 +39,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use backspin_contract::clip::ClipId;
+use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::link::{About, AddonState, FromHost, JobState, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::op::{Fault, Op};
@@ -99,6 +103,10 @@ pub enum Wanted {
 
 struct Open {
     view: ViewId,
+    /// What was asked for last; the key has the subject without its moment ([`subject`]).
+    about: About,
+    /// `content` is from before a pause in the asking.
+    is_old: bool,
     asked_in: u64,
     /// The revision `content` answers to; zero while no action may be sent for it.
     revision: u64,
@@ -131,6 +139,8 @@ pub struct Places {
     /// The questions of this host that nobody has answered.
     waiting: RefCell<HashSet<u64>>,
     cancelled: RefCell<Vec<u64>>,
+    /// The host that asked and worked is gone since the last look.
+    is_host_gone: Cell<bool>,
     changed_clips: RefCell<Option<Vec<ClipId>>>,
     jobs: RefCell<Vec<JobState>>,
     failed: RefCell<Vec<(String, String)>>,
@@ -158,6 +168,7 @@ impl Places {
             asked: RefCell::default(),
             waiting: RefCell::default(),
             cancelled: RefCell::default(),
+            is_host_gone: Cell::new(false),
             changed_clips: RefCell::default(),
             jobs: RefCell::default(),
             failed: RefCell::default(),
@@ -175,15 +186,12 @@ impl Places {
         let mut changed = false;
         let (mut messages, mut bytes) = (0, 0);
         while let Some(message) = self.link.receive() {
-            // What a new host asks comes in the next frame: by then the app has put away what the
-            // one before asked, which may have had the same numbers.
-            let is_new_host = matches!(message, FromHost::Welcome { .. });
             messages += 1;
             if let FromHost::Shown { content, .. } = &message {
                 bytes += content.0.len();
             }
             changed |= self.take(message);
-            if is_new_host || messages == MOST_MESSAGES || bytes >= MOST_BYTES {
+            if messages == MOST_MESSAGES || bytes >= MOST_BYTES {
                 changed = true;
                 break;
             }
@@ -209,8 +217,9 @@ impl Places {
     fn take(&self, message: FromHost) -> bool {
         match message {
             FromHost::Welcome { addons, .. } => {
-                self.host_is_gone();
-                // A new host knows none of our views: each is shown to it again.
+                // A new host knows none of our views: each is shown to it again. What the one
+                // before it asked and worked on ended with it.
+                self.forget_host();
                 self.heard(addons);
                 self.show_again();
             }
@@ -256,15 +265,6 @@ impl Places {
             }
         }
         true
-    }
-
-    /// The host is no more: nobody waits for an answer to what it asked, its jobs do not run, and
-    /// what it had not confirmed is what the next one says.
-    pub fn host_is_gone(&self) {
-        self.asked.borrow_mut().clear();
-        self.cancelled.borrow_mut().extend(self.waiting.borrow_mut().drain());
-        self.jobs.borrow_mut().clear();
-        self.switched.borrow_mut().clear();
     }
 
     /// The host's own list, with the switches it has not heard of yet.
@@ -361,13 +361,14 @@ impl Places {
         for (key, open) in self.open.borrow_mut().iter_mut() {
             open.revision = 0;
             open.is_asked_again = false;
-            self.ask_for(key, open.view);
+            self.ask_for(key, open);
         }
     }
 
-    fn ask_for(&self, (addon, contribution, about): &Key, view: ViewId) {
+    fn ask_for(&self, (addon, contribution, _): &Key, open: &Open) {
         let (addon, contribution) = (addon.clone(), contribution.clone());
-        self.link.send(ToHost::Show { view, addon, contribution, about: about.clone() });
+        let (view, about) = (open.view, open.about.clone());
+        self.link.send(ToHost::Show { view, addon, contribution, about });
     }
 
     /// Asks for the whole content of a view, once until it comes (module doc, Revisions).
@@ -375,7 +376,7 @@ impl Places {
         open.revision = 0;
         if !std::mem::replace(&mut open.is_asked_again, true) {
             self.link.send(ToHost::Hide(open.view));
-            self.ask_for(key, open.view);
+            self.ask_for(key, open);
         }
     }
 
@@ -406,6 +407,7 @@ impl Places {
         };
         open.revision = revision;
         open.is_asked_again = false;
+        open.is_old = false;
         let is_refused = limits::content(&content).err();
         if let Some(name) = kept_name(key) {
             self.kept.keep(&name, if is_refused.is_some() { &[] } else { bytes });
@@ -482,19 +484,26 @@ impl Places {
         self.show_key((addon.to_owned(), id.to_owned(), About::None))
     }
 
-    fn show_key(&self, key: Key) -> Option<Rc<Content>> {
+    fn show_key(&self, (addon, contribution, about): Key) -> Option<Rc<Content>> {
+        let key = (addon, contribution, subject(&about));
         let mut all = self.open.borrow_mut();
         if let Some(open) = all.get_mut(&key) {
-            open.asked_in = self.frame.get();
-            return open.content.clone();
+            let before = std::mem::replace(&mut open.asked_in, self.frame.get());
+            if open.about != about {
+                open.about = about;
+                open.is_old |= before + 1 < open.asked_in;
+                self.ask_for(&key, open);
+            }
+            return open.content.clone().filter(|_| !open.is_old);
         }
         self.views.set(self.views.get() + 1);
         let view = ViewId(self.views.get());
-        self.ask_for(&key, view);
         let content = self.kept(&key);
         self.keys.borrow_mut().insert(view, key.clone());
         let open = Open {
             view,
+            about,
+            is_old: false,
             asked_in: self.frame.get(),
             revision: 0,
             content: content.clone(),
@@ -502,6 +511,7 @@ impl Places {
             answers: 0,
             has_acted: false,
         };
+        self.ask_for(&key, &open);
         all.insert(key, open);
         content
     }
@@ -555,6 +565,21 @@ impl Places {
         self.cancelled.take()
     }
 
+    /// The host is gone: its questions and its jobs are nobody's any more.
+    pub fn forget_host(&self) {
+        self.asked.borrow_mut().clear();
+        self.waiting.borrow_mut().clear();
+        self.cancelled.borrow_mut().clear();
+        self.jobs.borrow_mut().clear();
+        self.is_host_gone.set(true);
+    }
+
+    /// Whether the host went since the last call: what the app still shows of it goes, before
+    /// [`Self::take_asked`] says what a new one asks.
+    pub fn take_host_gone(&self) -> bool {
+        self.is_host_gone.take()
+    }
+
     /// The clips the host changed since the last call; an empty list means any may have.
     pub fn take_changed_clips(&self) -> Option<Vec<ClipId>> {
         self.changed_clips.take()
@@ -596,6 +621,17 @@ impl Places {
     /// What the user hid, by `<add-on>/<contribution>`.
     pub fn set_hidden(&self, hidden: Vec<String>) {
         *self.hidden.borrow_mut() = hidden;
+    }
+}
+
+/// What a view is about whatever the moment: one frame of a layer is the same view as the next
+/// (module doc).
+fn subject(about: &About) -> About {
+    match about {
+        &About::Frames { clip, size, step_us, count: 1, .. } => {
+            About::Frames { clip, size, from: Span::default(), step_us, count: 1 }
+        }
+        about => about.clone(),
     }
 }
 
@@ -707,10 +743,10 @@ mod tests {
         assert_eq!((places.take_asked().len(), places.jobs().len()), (1, 1));
 
         says(FromHost::Welcome { contract: 1, addons: places.addons().to_vec() });
-        says(ask());
-        assert!(places.begin_frame(), "there is more to take");
-        assert_eq!(places.take_cancelled(), [1], "the app puts the old question away");
+        places.begin_frame();
+        assert!(places.take_host_gone(), "the app puts the old question away");
         assert!(places.take_asked().is_empty() && places.jobs().is_empty());
+        assert!(!places.take_host_gone(), "once");
         places.answer(1, Ok(Vec::new()));
         let answers = || {
             let is_answer = |said: &&ToHost| matches!(said, ToHost::Answer { .. });
@@ -718,9 +754,9 @@ mod tests {
         };
         assert_eq!(answers(), 0, "the new host never hears an answer to the old one");
 
+        says(ask());
         places.begin_frame();
         assert_eq!(places.take_asked().len(), 1);
-        assert!(places.take_cancelled().is_empty());
         places.answer(1, Ok(Vec::new()));
         places.answer(1, Ok(Vec::new()));
         assert_eq!(answers(), 1, "once");
@@ -825,11 +861,53 @@ mod tests {
     }
 
     #[test]
+    fn a_fast_scrub_leaves_one_open_view_that_ends_on_the_newest_frame() {
+        let (host, places, added, _) = page();
+        host.said.borrow_mut().clear();
+        let frame = |at: i64| About::Frames {
+            clip: ClipId(1),
+            size: [1920, 1080],
+            from: Span(at),
+            step_us: 16_666,
+            count: 1,
+        };
+        for at in 0..200 {
+            places.begin_frame();
+            assert_eq!(places.show(&added, frame(at)), None);
+        }
+        let said = host.said.take();
+        let views: Vec<ViewId> = said
+            .iter()
+            .filter_map(|said| match said {
+                ToHost::Show { view, .. } => Some(*view),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(views.len(), 200, "each is asked for");
+        assert!(views.iter().all(|view| *view == views[0]), "in one view");
+        assert!(matches!(said.last(), Some(ToHost::Show { about, .. }) if *about == frame(199)));
+
+        // The answer that is there stands until the next one comes.
+        host.shows(views[0], 1, words("Frame 199"));
+        places.begin_frame();
+        assert_eq!(title(&places.show(&added, frame(200)).unwrap()), "Frame 199");
+        // After a while of playing it is another moment's.
+        places.begin_frame();
+        places.begin_frame();
+        assert_eq!(places.show(&added, frame(900)), None);
+        host.shows(views[0], 2, words("Frame 900"));
+        places.begin_frame();
+        assert_eq!(title(&places.show(&added, frame(900)).unwrap()), "Frame 900");
+    }
+
+    #[test]
     fn a_list_from_before_a_switch_does_not_turn_it_back_and_a_failure_does() {
         let (host, places, ..) = page();
         let says = |is_on| {
             let mut addons = places.addons().to_vec();
-            addons.iter_mut().for_each(|addon| addon.is_on = is_on);
+            for addon in &mut addons {
+                addon.is_on = is_on;
+            }
             host.next.borrow_mut().push_back(FromHost::Addons(addons));
             places.begin_frame();
             places.addons()[0].is_on

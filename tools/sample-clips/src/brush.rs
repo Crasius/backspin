@@ -52,6 +52,7 @@ pub struct Look {
 
 impl Look {
     pub fn of(game: &str) -> Self {
+        use Kind::{Arena, Range, Shooter};
         let look = |kind, [top, low, ground, block, own, foe]: [u32; 6]| Self {
             kind,
             sky: [hex(top), hex(low)],
@@ -60,7 +61,6 @@ impl Look {
             own: hex(own),
             foe: hex(foe),
         };
-        use Kind::{Arena, Range, Shooter};
         match game {
             "cs2" => look(
                 Shooter,
@@ -284,9 +284,9 @@ impl Brush {
             let fall = size * 1.6 * ago * ago;
             let middle = [at[0] + angle.cos() * far, at[1] + angle.sin() * far + fall];
             let turn = angle + ago * 9.0 * (own(2) - 0.5);
-            let side = size * (0.08 + 0.16 * own(3)) * left;
+            let edge = size * (0.08 + 0.16 * own(3)) * left;
             let corner = |by: f32| {
-                [middle[0] + (turn + by).cos() * side, middle[1] + (turn + by).sin() * side]
+                [middle[0] + (turn + by).cos() * edge, middle[1] + (turn + by).sin() * edge]
             };
             let bright = mix(rgb, [1.0; 3], own(4) * 0.5);
             self.shape(&[corner(0.0), corner(2.2), corner(3.9)], bright, left);

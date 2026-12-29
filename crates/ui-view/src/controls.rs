@@ -491,13 +491,13 @@ pub(crate) fn surface<'d>(
     let is_surface = matches!(node.kind, Kind::Card) && !look::is_settings_card(node);
     let is_chip = matches!(node.kind, Kind::Chip { .. });
     let radius = if is_surface { tokens::RADIUS_MEDIUM } else { tokens::RADIUS_CONTROL };
-    let rest = match (is_surface, is_selected && !is_chip) {
+    let ground = match (is_surface, is_selected && !is_chip) {
         (true, _) => palette.panel,
         (false, true) => palette.raise,
         (false, false) => Color32::TRANSPARENT,
     };
     let lit = response.as_ref().filter(|_| is_clickable && !is_chip);
-    let fill = lit.map_or(rest, |response| row::state_fill(ui, response, rest));
+    let fill = lit.map_or(ground, |response| row::state_fill(ui, response, ground));
     let edge = match (is_surface, is_selected) {
         (true, true) => Stroke::new(tokens::RING_WIDTH, palette.inverse),
         (true, false) => Stroke::new(1.0, palette.line),

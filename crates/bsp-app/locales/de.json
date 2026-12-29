@@ -486,8 +486,6 @@
     "needs_exe": "es nennt kein Programm, braucht aber eins"
   },
   "addon": {
-    "look": "Eigene Farben des Add-ons verwenden",
-    "look_where": "Auf seinen Seiten, Dialogen und Leisten",
     "title": "Add-ons",
     "about": "Über {name}",
     "start_again": "Neu starten",
@@ -535,13 +533,15 @@
       "storage": "Clips an den Ort kopieren, den du einrichtest",
       "files_of": "Dateien von {name} lesen",
       "files": "Dateien des Spiels lesen",
+      "files_earlier": "Deine früheren Sammlungen lesen",
       "home_network": "Clips für Geräte zu Hause anbieten",
       "change_clips": "Deine Clips ändern",
       "make_clips": "Neue Clips hinzufügen",
       "delete_clips": "Clips löschen",
       "record": "Aufnahmen starten und beenden",
       "game": "Merken, was im Spiel passiert",
-      "input": "Deine aufgenommenen Tasten und Mausbewegungen sehen"
+      "input": "Deine aufgenommenen Tasten und Mausbewegungen sehen",
+      "sound": "Den Ton deiner Clips hören, auch dein Mikrofon"
     },
     "stopped": "Angehalten. Es startet wieder, wenn du es brauchst.",
     "paused": "Mehrmals ausgefallen und pausiert.",
@@ -567,12 +567,20 @@
     "jobs": "Add-ons bei der Arbeit"
   },
   "ask": {
+    "from": "Vom Add-on {name}",
+    "delete": {
+      "one": "„{title}“ löschen?",
+      "many": "{count} Clips löschen?",
+      "why": "Das lässt sich nicht rückgängig machen. Kopien an anderen Orten bleiben.",
+      "yes": "Löschen"
+    },
     "failed": "{name} konnte das nicht tun.",
     "no_picker": "Das Ordnerfenster ging nicht auf: {why}",
     "send": {
       "title": "An {to} senden?",
       "clip": "„{clip}“, {size}, verlässt diesen PC.",
       "clips": "{count, plural, one {{count} Clip, {size}, verlässt} other {{count} Clips, {size}, verlassen}} diesen PC.",
+      "as_set_up": "Clips gehen dorthin, wie du es eingestellt hast.",
       "from_now_on": "Danach sendet {name} an {to}, ohne zu fragen.",
       "yes": "Senden"
     },

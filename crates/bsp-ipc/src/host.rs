@@ -1,6 +1,6 @@
 //! The pipe of `Backspin Host.exe`, which runs the add-ons: the app, the recorder and
 //! `backspin dev` send [`ToHost`], the host answers with [`FromHost`]
-//! (`backspin_contract::link`), as MessagePack in the frames of [`crate::frame`].
+//! (`backspin_contract::link`), as `MessagePack` in the frames of [`crate::frame`].
 //!
 //! Every notice of it counts: what a view shows comes in order, and none is dropped or put
 //! together with another (`crate::server`, Queues). A client that does not read any more is let

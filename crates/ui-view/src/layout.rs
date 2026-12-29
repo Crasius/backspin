@@ -33,10 +33,7 @@ const PARAGRAPHS: f32 = tokens::SPACE_S;
 const LINES: f32 = tokens::SPACE_XS;
 
 /// The children that take room, each with its id.
-pub(crate) fn children<'n>(
-    node: &'n Node,
-    id: Id,
-) -> impl DoubleEndedIterator<Item = (&'n Node, Id)> {
+pub(crate) fn children(node: &Node, id: Id) -> impl DoubleEndedIterator<Item = (&Node, Id)> {
     let all = node.children.iter().enumerate();
     all.filter(|(_, child)| child.kind != Kind::Nothing)
         .map(move |(index, child)| (child, child_id(child, id, index)))
@@ -395,8 +392,8 @@ fn between(before: &Part<'_>, after: &Part<'_>, rest: f32) -> f32 {
     match (&before.kind, &after.kind) {
         (Kind::Item { .. }, Kind::Item { .. }) => 0.0,
         (Kind::Section { .. }, _) | (_, Kind::Section { .. }) => SECTIONS,
-        (Kind::Text { .. }, Kind::Text { style: TextStyle::Small, .. }) => LINES,
-        (
+        (Kind::Text { .. }, Kind::Text { style: TextStyle::Small, .. })
+        | (
             Kind::Text { style: TextStyle::Label | TextStyle::Heading, .. },
             Kind::Text { style: TextStyle::Body, .. },
         ) => LINES,

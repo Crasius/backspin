@@ -213,7 +213,7 @@ pub(in crate::ui) fn chosen_with(page: &Page<'_>, clip: ClipId) -> Vec<ClipId> {
 /// drag (`crate::ui::drag_out`).
 pub(in crate::ui) fn drag(ctx: &Context, page: &Page<'_>, clip: ClipId) {
     let clips = chosen_with(page, clip);
-    egui::DragAndDrop::set_payload(ctx, crate::ui::drag_out::Dragged(clips));
+    crate::ui::drag_out::carry(ctx, &clips);
 }
 
 /// The add-on entry at `index` of the menu of `clip`: its question first when it asks one;

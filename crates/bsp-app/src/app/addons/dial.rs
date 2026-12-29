@@ -79,8 +79,11 @@ impl Dial for PipeDial {
         };
         let mut reached = connect();
         if reached.as_ref().is_err_and(not_there) {
-            (self.start)(addon)
-                .map_err(|error| kept!("dial.no_start", error = error.to_string()))?;
+            // Without a program of its own it is the add-on host's, which serves the pipe soon.
+            if addon.exe.is_some() {
+                (self.start)(addon)
+                    .map_err(|error| kept!("dial.no_start", error = error.to_string()))?;
+            }
             ready.wait(self.start_wait);
             reached = connect();
         }

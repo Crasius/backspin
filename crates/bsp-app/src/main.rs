@@ -1,6 +1,6 @@
 //! `Backspin.exe`: the library, the Viewer and Trim and the settings in one window, and the app's
 //! end of the link to `Backspin Recorder.exe`. `main` takes the single-instance marker, finds the
-//! data folders and opens the window; everything else starts in [`app::App::start`]. A second start
+//! data folders and opens the window; everything else starts in [`app::start`]. A second start
 //! brings the running window to the front and exits ([`second_start`]). A shot start runs on
 //! folders of its own and never reaches the recorder ([`shot`]).
 //!
@@ -148,7 +148,7 @@ fn run(parts: app::Parts, title: &str) -> ExitCode {
     load_games(&parts.paths);
     let options = eframe::NativeOptions { viewport: app::viewport(title), ..Default::default() };
     let run =
-        eframe::run_native(title, options, Box::new(|cc| Ok(Box::new(app::App::start(cc, parts)))));
+        eframe::run_native(title, options, Box::new(|cc| Ok(Box::new(app::start(cc, parts)))));
     if let Err(error) = &run {
         warn!("the window stopped: {error}");
     }

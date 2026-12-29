@@ -29,8 +29,8 @@ use bsp_i18n::kept;
 use bsp_ipc::{DisconnectReason, HostClient, HostEvent, IpcError};
 use ui_view::Link;
 
-use super::Wake;
-use super::line::{Line, State, needs_host};
+use super::{Line, State, needs_host};
+use crate::app::host::Wake;
 
 const TRIES: u32 = 24;
 const FIRST_PAUSE: Duration = Duration::from_millis(50);

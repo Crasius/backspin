@@ -1,10 +1,9 @@
 //! The shell (crate doc): [`App`] holds the pages, the editor stage and the shell's parts.
 //! [`eframe::App::logic`] runs every pass, also while the window is minimized: it takes what the
 //! recorder, the workers and retention sent, and holds a close of the window while the editor
-//! saves. [`eframe::App::ui`] draws the page (`frame`: the library with its head and the notice,
-//! Settings with its sidebar, or the stage's Viewer or Trim), its head the window's title bar with
-//! the caption buttons (`ui_base::platform::title_bar`), the quick settings under the head's
-//! recorder state (`quick`) and the toasts, then carries out what the user asked for (`actions`).
+//! saves. [`eframe::App::ui`] draws the page (`page`), its head the window's title bar with the
+//! caption buttons (`ui_base::platform::title_bar`), the quick settings under the head's recorder
+//! state (`quick`) and the toasts, then carries out what the user asked for (`actions`).
 //! After a clip's file drag out of the window (`drag_out`), [`eframe::App::raw_input_hook`] lets go
 //! of the press Windows' drag loop took.
 
@@ -18,6 +17,7 @@ mod language;
 mod link;
 mod nav;
 mod notice;
+mod page;
 mod parts;
 mod pointer;
 mod preview;
@@ -26,6 +26,7 @@ mod recodes;
 mod retention;
 mod split;
 mod stage;
+mod start;
 mod status;
 mod ui_state;
 #[cfg(test)]
@@ -35,38 +36,31 @@ mod words;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use backspin_contract::place::Place;
-use bsp_i18n::{Language, set_language};
+use bsp_i18n::Language;
 use bsp_ipc::Notice;
-use bsp_model::game::GameId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
-use bsp_store::json_file::LoadNote;
 use bsp_store::library::view::storage_by_game;
-use egui::{CentralPanel, Frame, Rect, Ui, UiBuilder, Vec2, ViewportBuilder, pos2, vec2};
+use egui::{Ui, ViewportBuilder};
 use ui_base::frame_stats::FrameStats;
-use ui_base::platform::{self, PlacedWindow, title_bar};
+use ui_base::platform::{self, title_bar};
 use ui_base::runtime::Background;
-use ui_editor::EditorAction;
-use ui_library::{Library, Sources, View};
-use ui_settings::{Level, LibraryClip, SettingsPage, Setup};
-use ui_theme::theme::{self, tokens};
+use ui_library::{Library, Sources};
+use ui_settings::{LibraryClip, SettingsPage};
 use ui_theme::toasts::Toasts;
 use ui_theme::zoom::{self, Zoom};
-use ui_view::{Looks, Painter};
-use ui_widgets::layout::{panel, settle};
 
 use self::addons::Addons;
 use self::host::Host;
 use self::link::{Event, Link};
 pub use self::link::{Pause, Recorder};
-use self::nav::{History, Move, Page, Section};
-use self::notice::Alert;
+use self::nav::{History, Section};
 pub use self::parts::Parts;
 use self::pointer::PointerWatch;
 use self::preview::PlayerPreview;
 use self::retention::Retention;
 use self::stage::Stage;
+pub use self::start::start;
 use self::ui_state::{StateFile, UiState, WindowWatch};
 use self::words::Words;
 use crate::second_start::WindowUp;
@@ -99,21 +93,6 @@ pub fn viewport(title: &str) -> ViewportBuilder {
 /// The window icon; the PNG is compiled in, so a decode failure is a build mistake.
 fn window_icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(WINDOW_ICON_PNG).expect("the bundled window icon is a PNG")
-}
-
-/// What the frame, the page or the editor asked for this frame.
-#[derive(Default)]
-struct PageOut {
-    /// The gear, a sidebar item, "Back to clips" or the sidebar's support link.
-    nav: Option<frame::sidebar::Asked>,
-    notice: Option<notice::Choice>,
-    library: Vec<ui_library::Action>,
-    settings: Option<ui_settings::Action>,
-    editor: Vec<EditorAction>,
-    /// What the Add-ons page or an add-on's asked.
-    host: Option<host::list::Asked>,
-    /// The library head's state button, which opens the quick settings (`quick`).
-    state: Option<egui::Response>,
 }
 
 pub struct App {
@@ -177,101 +156,7 @@ pub struct App {
     window_up: Option<WindowUp>,
 }
 
-/// The add-ons as the user left them, with the places they gave the app's own overlay before.
-fn host_of(parts: &mut Parts, ctx: &egui::Context) -> Host {
-    parts.ui_state.value.take_old_places(&parts.settings.settings.overlay.defaults);
-    let state = &parts.ui_state.value;
-    let line = std::mem::replace(&mut parts.host, host::HostParts::none());
-    let mut host = Host::new(line, ctx, !state.setup_seen);
-    host.places.set_hidden(state.hidden_pieces.clone());
-    host.looks = Looks::new(state.look.clone());
-    host
-}
-
 impl App {
-    pub fn start(cc: &eframe::CreationContext<'_>, mut parts: Parts) -> Self {
-        let ctx = &cc.egui_ctx;
-        // Before the first word.
-        set_language(parts.settings.settings.general.language.over(parts.language));
-        let moves = addons::moving::Moves::new(&mut parts);
-        let host = host_of(&mut parts, ctx);
-        let (is_caption, placed) = dress_window(cc, &parts, &host.looks);
-        let Parts {
-            paths, settings, ui_state, clock, utc_offset_minutes, pictures, recorder, ..
-        } = parts;
-        let background = Background::new(ctx.clone());
-        let sources = Sources {
-            paths: paths.clone().with_storage(&settings.settings.storage),
-            clock: Arc::clone(&clock),
-            utc_offset_minutes,
-            pictures,
-            writes: parts.writes,
-        };
-        let labels = settings.settings.auto_clips.verdict_labels;
-        let workers = (background.spawner(), parts.strips, paths.kept_strips_dir().ok());
-        let files = Arc::clone(&parts.editor_files);
-        let editor = stage::env(&clock, workers, utc_offset_minutes(), labels, parts.editor_files);
-        // Every clip decodes on the adapter that records: the settings' GPU.
-        bsp_decode::select(settings.settings.general.gpu.as_ref());
-        let setup = Setup {
-            paths: paths.clone(),
-            load: settings,
-            clock: Arc::clone(&clock),
-            spawner: background.spawner(),
-            utc_offset_minutes: utc_offset_minutes(),
-            pick_folder: parts.pick_folder,
-            pick_exe: parts.pick_exe,
-            pick_picture: parts.pick_picture,
-            steam: parts.steam,
-            about: parts.about,
-            free_space: parts.free_space,
-            buffer_drive: parts.buffer_drive,
-            playback: ui_player::hardware::full_chroma,
-        };
-        let mut app = Self {
-            preview: PlayerPreview::new(ctx, Arc::clone(&clock), &paths),
-            pointer: PointerWatch::default(),
-            host,
-            pictures: host::pictures::Shelf::default(),
-            addons: storages(ctx, parts.addons.dial, &clock),
-            addons_kept: addons::ui::Kept::default(),
-            trims: addons::trim::Trims::new(Arc::clone(&files)),
-            moves,
-            splits: split::Splits::new(files),
-            recodes: recodes::Recodes::new(paths.local_dir()),
-            exports: exports::Exports::new(ctx, &clock, paths.local_dir(), parts.layers),
-            stage: Stage::new(ctx, editor, parts.editor_out, &ui_state.value),
-            clock,
-            background,
-            library: ui_state.value.library(sources.clone()),
-            sources,
-            state_file: StateFile::new(paths.ui_state_file(), ui_state.value.clone()),
-            paths,
-            settings: settings_page(setup, ui_state.note.as_ref()),
-            history: History::new(Page::Library),
-            section: Section::Recording,
-            settings_query: String::new(),
-            recorder_exe: recorder.exe.clone(),
-            link: Link::start(recorder, ctx),
-            toasts: Toasts::default(),
-            zoom: Zoom::default(),
-            frame_stats: FrameStats::new(renderer(cc)),
-            ui_state: ui_state.value,
-            window: WindowWatch::new(placed),
-            retention: Retention::new(parts.delete),
-            is_caption,
-            text_scale: parts.text_scale,
-            words: Words::new(),
-            quick: quick::Quick::default(),
-            was_focused: true,
-            usage_of: None,
-            system_language: parts.language,
-            window_up: parts.window_up,
-        };
-        app.follow_storages(parts.addons.storages);
-        app
-    }
-
     /// Makes the page head the window's title bar, as on a real window (tests have none).
     #[cfg(test)]
     pub fn integrate_for_test(&mut self) {
@@ -418,242 +303,6 @@ impl App {
             self.settings.set_clips(&clips.collect::<Vec<_>>());
         }
     }
-
-    /// The page from the window's top, its head the title bar (`frame`): the library or
-    /// Settings, or the stage's page over them once a clip is open; the editor takes its
-    /// finished jobs either way.
-    fn show_page(&mut self, ui: &mut Ui) -> PageOut {
-        let palette = theme::palette(ui.ctx());
-        self.pointer.update(ui.ctx());
-        CentralPanel::no_frame()
-            .frame(Frame::new().fill(palette.frame))
-            .show(ui, |ui| {
-                let mut out = PageOut::default();
-                let body = ui.max_rect();
-                if self.host.first.is_open() {
-                    host::first::show(self, ui, body);
-                    self.preview.end_frame(ui);
-                    return out;
-                }
-                let is_open = self.stage.is_open();
-                let reveal = frame::reveal(ui.ctx(), is_open);
-                // Behind the reveal, and under the Viewer, the library still stands where it was
-                // (UL-10); under the Viewer it takes neither the pointer nor the keys.
-                let is_over = self.stage.stands_over();
-                let page = self.history.current();
-                if !is_open || reveal < 1.0 || is_over {
-                    let mut under = ui.new_child(UiBuilder::new().id_salt("page under the stage"));
-                    if is_open {
-                        frame::behind(&mut under);
-                    }
-                    match page {
-                        Page::Library => self.show_library(&mut under, body, &mut out),
-                        Page::Own(slot) => {
-                            self.poll_library(ui.ctx(), &mut out);
-                            self.show_own(&mut under, body, slot, &mut out);
-                        }
-                        page => {
-                            self.poll_library(ui.ctx(), &mut out);
-                            self.show_settings(&mut under, body, page, &mut out);
-                        }
-                    }
-                }
-                if is_open {
-                    let now = ui.input(|input| input.time);
-                    let open = self.stage.editor().clip();
-                    let job = open.and_then(|entry| self.trims.line(&self.addons, entry.id, now));
-                    // A trim's line says what the copy does; the header's line rests meanwhile.
-                    let line = open.filter(|_| job.is_none()).and_then(|entry| {
-                        let is_here = self.library.is_here(entry.id);
-                        addons::ui::copy_line(ui.ctx(), &self.addons, entry, is_here)
-                    });
-                    self.stage.set_copy_lines(line, job);
-                    self.poll_library(ui.ctx(), &mut out);
-                    let (stage, notes) = (&mut self.stage, (&mut self.toasts, &mut self.exports));
-                    let mut parts = host::parts::AppParts::new(&self.library, &self.pictures);
-                    let view = frame::View { t: reveal, is_over };
-                    let painter = Painter {
-                        places: &self.host.places,
-                        pictures: &mut self.pictures,
-                        parts: &mut parts,
-                    };
-                    let show = |ui: &mut Ui| stage.show(ui, notes, painter);
-                    out.editor = frame::stage_view(ui, body, view, show);
-                    let done = parts.done();
-                    host::parts::run(self, ui.ctx(), done);
-                } else {
-                    out.editor = self.stage.poll(ui, &mut self.toasts);
-                    // Toasts stand in the page's corner, never over the title bar (UL-14).
-                    self.exports.show_with(ui.ctx(), &mut self.toasts, body);
-                }
-                self.preview.end_frame(ui);
-                out
-            })
-            .inner
-    }
-
-    /// The library's reads and writes go on while another page stands in its place.
-    fn poll_library(&mut self, ctx: &egui::Context, out: &mut PageOut) {
-        let settings = self.settings.settings();
-        let (hotkeys, recording) = (&settings.hotkeys, &settings.recording);
-        let mut view = View::new(&self.background, &mut self.toasts, hotkeys, recording);
-        self.library.poll(ctx, &mut view);
-        out.library.append(&mut view.actions);
-    }
-
-    /// The library page in `rect`: its head, the notice under it and the library.
-    fn show_library(&mut self, ui: &mut Ui, rect: Rect, out: &mut PageOut) {
-        let alerts: &[Alert] = if self.words.hidden.is_some() { &[] } else { &self.words.alerts };
-        let pages = host::pages::tabs(&mut self.host, &Place::Page);
-        let settings = self.settings.settings();
-        let copies = addons::ui::HostCopies {
-            addons: &self.addons,
-            trims: &self.trims,
-            deletes: &self.addons_kept.deletes,
-        };
-        let recordings = |game: &GameId| settings.recording_for(game);
-        let view =
-            View::new(&self.background, &mut self.toasts, &settings.hotkeys, &settings.recording)
-                .with_library(settings.library)
-                .with_exports(&settings.export.presets)
-                .with_recordings(&recordings)
-                .with_preview(&mut self.preview)
-                .with_copies(&copies)
-                .with_pointer(self.pointer.has_come() && ui.is_enabled());
-        let state = quick::state_line(&self.words.state, &self.settings);
-        let (library, state) = (&mut self.library, state.as_ref());
-        let mut addons = frame::AddonHead {
-            host: &self.host,
-            pages: &pages,
-            current: Page::Library,
-            pictures: &mut self.pictures,
-        };
-        let mut page = ui.new_child(UiBuilder::new().id_salt("library page").max_rect(rect));
-        page.set_clip_rect(rect.intersect(ui.clip_rect()));
-        page.spacing_mut().item_spacing = Vec2::ZERO;
-        let quick = (state, self.quick.is_open());
-        let head = frame::library_head(&mut page, quick, Some(&mut *library), &mut addons);
-        out.take_head(head, self.section);
-        let pad = tokens::PAGE_PAD_LIBRARY;
-        let under = Rect::from_min_max(pos2(rect.left() + pad, page.cursor().top()), rect.max);
-        let mut top =
-            page.new_child(UiBuilder::new().max_rect(under.with_max_x(rect.right() - pad)));
-        top.spacing_mut().item_spacing = Vec2::ZERO;
-        out.notice = settle::height(&mut top, notice::id(), true, |ui| {
-            if alerts.is_empty() {
-                return None;
-            }
-            ui.add_space(tokens::SPACE_L);
-            notice::show(ui, alerts)
-        });
-        let below = Rect::from_min_max(pos2(rect.left(), top.cursor().top()), rect.max);
-        let mut view = view.with_places(&self.host.places, &mut self.pictures);
-        ui_widgets::within(&mut page, below, |ui| library.show(ui, &mut view));
-        out.library = view.actions;
-    }
-
-    /// An add-on's page in `rect`, under the library's head.
-    fn show_own(&mut self, ui: &mut Ui, rect: Rect, slot: host::Slot, out: &mut PageOut) {
-        let mut page = ui.new_child(UiBuilder::new().id_salt("page of an add-on").max_rect(rect));
-        page.set_clip_rect(rect.intersect(ui.clip_rect()));
-        page.spacing_mut().item_spacing = Vec2::ZERO;
-        let state = quick::state_line(&self.words.state, &self.settings);
-        let pages = host::pages::tabs(&mut self.host, &Place::Page);
-        let mut addons = frame::AddonHead {
-            host: &self.host,
-            pages: &pages,
-            current: Page::Own(slot),
-            pictures: &mut self.pictures,
-        };
-        let quick = (state.as_ref(), self.quick.is_open());
-        let head = frame::library_head(&mut page, quick, None, &mut addons);
-        out.take_head(head, self.section);
-        let below = rect.with_min_y(page.cursor().top());
-        host::pages::body(self, &mut page, below, slot);
-    }
-
-    /// Settings in `rect` at `current`: the sidebar and ui-settings' page, or what the
-    /// sidebar's search finds on every page; the Add-ons page; or an add-on's page.
-    fn show_settings(&mut self, ui: &mut Ui, rect: Rect, current: Page, out: &mut PageOut) {
-        let (bar, content) = frame::sidebar::split(rect);
-        let found = self.settings.finds(&self.settings_query);
-        let own = host::pages::tabs(&mut self.host, &Place::Settings);
-        let items: Vec<(Page, String)> = own.into_iter().map(|tab| (tab.page, tab.title)).collect();
-        let query = (&mut self.settings_query, found.as_slice());
-        let tips = ui_settings::asks_for_tips(&self.settings);
-        out.nav = frame::sidebar::show(ui, bar, current, query, (&items, tips));
-        let mut page = ui.new_child(UiBuilder::new().id_salt(current).max_rect(content));
-        page.set_clip_rect(content.intersect(ui.clip_rect()));
-        match current {
-            Page::Settings(section) => {
-                host::games::follow(self);
-                let (settings, link) = (&mut self.settings, &self.link);
-                out.settings = settings.show(&mut page, section, &self.settings_query, link);
-                host::games::show(self, &mut page);
-                host::keys::take(self);
-            }
-            Page::Addons => self.show_addons(&mut page, content, out),
-            Page::OneAddon(slot) => self.show_one_addon(&mut page, content, slot, out),
-            Page::OwnSettings(slot) => {
-                let title = host::pages::title_of(&self.host, slot);
-                let below = host::pages::settings_head(&mut page, content, &title);
-                host::pages::body(self, &mut page, below, slot);
-            }
-            Page::Library | Page::Own(_) => {}
-        }
-    }
-
-    /// The Add-ons page.
-    fn show_addons(&mut self, page: &mut Ui, content: Rect, out: &mut PageOut) {
-        self.host.start();
-        let band = Rect::from_min_size(content.min, vec2(content.width(), tokens::HEADER_HEIGHT));
-        let has_addons = !self.host.places.addons().is_empty();
-        let adds = panel::page_head_in(page, band, |ui| host::list::head(ui, has_addons));
-        let body = content.with_min_y(band.bottom());
-        let mut below = page.new_child(UiBuilder::new().max_rect(body));
-        let known = self.host.places.addons();
-        let shown = (known.as_slice(), self.host.places.is_known(), &self.host.state());
-        out.host = host::list::show(&mut below, shown).or(adds);
-    }
-
-    /// One add-on's page (`host::details`).
-    fn show_one_addon(
-        &mut self,
-        page: &mut Ui,
-        content: Rect,
-        slot: host::Slot,
-        out: &mut PageOut,
-    ) {
-        self.host.start();
-        let addons = self.host.places.addons();
-        let (id, _) = self.host.name_of(slot);
-        let addon = addons.iter().find(|addon| addon.package.id == id);
-        let band = Rect::from_min_size(content.min, vec2(content.width(), tokens::HEADER_HEIGHT));
-        let did = panel::page_head_in(page, band, |ui| host::details::head(ui, addon));
-        match did {
-            Some(host::details::Head::Back) => out.nav = Some(Move::Open(Page::Addons).into()),
-            Some(host::details::Head::Asked(asked)) => out.host = Some(asked),
-            None => {}
-        }
-        let below = content.with_min_y(band.bottom());
-        let mut below = page.new_child(UiBuilder::new().max_rect(below));
-        let (state, hidden) = (self.host.state(), self.ui_state.hidden_pieces.as_slice());
-        let asked = host::details::show(&mut below, addon, (hidden, &state), &mut self.host.drafts);
-        out.host = asked.or(out.host.take());
-    }
-}
-
-impl PageOut {
-    /// What the user did in the library's head; the gear opens Settings at `section`.
-    fn take_head(&mut self, head: frame::Head, section: Section) {
-        if head.gear {
-            self.nav = Some(Move::Open(Page::Settings(section)).into());
-        }
-        if let Some(page) = head.page {
-            self.nav = Some(Move::Open(page).into());
-        }
-        self.state = head.state;
-    }
 }
 
 impl eframe::App for App {
@@ -686,7 +335,7 @@ impl eframe::App for App {
         // In full screen the stage's own title row is the top: no caption over the picture.
         let is_full = self.stage.is_open() && self.stage.editor().is_fullscreen();
         title_bar::begin(&ctx, self.is_caption && !is_full);
-        let mut out = self.show_page(ui);
+        let mut out = page::show(self, ui);
         // Over the head's lower edge, the popover is a hole in the caption too.
         let quick = quick::show(self, &ctx, out.state.take().as_ref());
         title_bar::end(ui);
@@ -724,49 +373,4 @@ impl eframe::App for App {
         // Also in the pass that closes the window: the exit waits for this write.
         self.state_file.save(&self.background.spawner(), &self.ui_state);
     }
-}
-
-/// The look and the window before the first frame: the theme (the setting and whether motion is
-/// reduced), the widgets' styles, the integrated caption, then the saved placement and what an
-/// add-on changes of the look. The caption goes first: putting the window back afterwards keeps its
-/// saved height. Whether the caption is the window's, and the placed window to watch.
-fn dress_window(
-    cc: &eframe::CreationContext<'_>,
-    parts: &Parts,
-    looks: &Looks,
-) -> (bool, Option<PlacedWindow>) {
-    theme::install(&cc.egui_ctx, parts.settings.settings.general.theme, parts.reduced_motion);
-    ui_widgets::install(&cc.egui_ctx);
-    let is_caption = platform::integrate_caption(cc);
-    let placed = PlacedWindow::of(cc);
-    if let Some(window) = &placed {
-        window.restore(parts.ui_state.value.window);
-    }
-    theme::look::wear(&cc.egui_ctx, looks.worn());
-    (is_caption, placed)
-}
-
-/// The GL renderer the frame statistics name; the default without GL (tests).
-fn renderer(cc: &eframe::CreationContext<'_>) -> platform::gl::Renderer {
-    cc.gl.as_deref().map(platform::gl::renderer).unwrap_or_default()
-}
-
-/// The settings page on `setup`, its activity log naming a UI state file that could not be read.
-fn settings_page(setup: Setup, note: Option<&LoadNote>) -> SettingsPage {
-    let mut page = SettingsPage::new(setup);
-    if let Some(note) = note {
-        page.log(Level::Warning, ui_state::state_note(note));
-    }
-    page
-}
-
-/// The storages reached with `dial`, waking the app when a link has news.
-fn storages(
-    ctx: &egui::Context,
-    dial: Arc<dyn addons::link::Dial>,
-    clock: &Arc<dyn Clock>,
-) -> Addons {
-    let ctx = ctx.clone();
-    let wake = Arc::new(move || ctx.request_repaint());
-    Addons::new(dial, wake, Arc::clone(clock))
 }

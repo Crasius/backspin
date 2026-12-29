@@ -15,8 +15,8 @@ use bsp_ipc::Command;
 use egui::Context;
 use ui_settings::RecorderLink;
 
-use super::super::App;
-use super::super::link::LinkState;
+use crate::app::App;
+use crate::app::link::LinkState;
 
 /// What the app knows of the games it was made with.
 #[derive(Default)]

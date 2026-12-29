@@ -17,6 +17,7 @@ use backspin_contract::{Blob, decode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::media::File;
 use crate::run;
 
 pub use backspin_macros::fact;
@@ -135,7 +136,7 @@ pub trait ClipExt {
     fn set_favourite(&self, is_on: bool);
     fn set_picture(&self, picture: Picture);
     /// Its video, to send it: `http::post(url).file("file", clip.video())`.
-    fn video(&self) -> Media;
+    fn video(&self) -> File;
     /// Its picture, to show it.
     fn picture(&self) -> Picture;
     /// Its picture at a time.
@@ -194,8 +195,8 @@ impl ClipExt for Clip {
         run::order(Op::Clips(ClipOp::SetPicture { clip: self.id, picture }));
     }
 
-    fn video(&self) -> Media {
-        Media::Clip(self.id)
+    fn video(&self) -> File {
+        Media::Clip(self.id).into()
     }
 
     fn picture(&self) -> Picture {

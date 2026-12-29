@@ -1214,7 +1214,7 @@ impl<T: Addon> TestApp<T> {
                 library.sounds.borrow_mut().push((id, *track, library.written.take()));
                 encode(&id)
             }
-            MediaOp::Draw { .. } => Vec::new(),
+            MediaOp::Draw { .. } | MediaOp::GiveBack { .. } => Vec::new(),
         }
     }
 

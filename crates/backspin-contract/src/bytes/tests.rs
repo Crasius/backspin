@@ -253,7 +253,7 @@ fn broken_bytes_are_an_error_with_a_reason() {
     let cases: [(&[u8], &str); 6] = [
         (&[0xc0, 0xc0], "more behind the end"),
         // A list of four billion parts, of which none is there.
-        (&[0xdd, 0xff, 0xff, 0xff, 0xff], "the end came too early"),
+        (&[0xdd, 0xff, 0xff, 0xff, 0xff], "too many parts"),
         (&[0xc6, 0xff, 0xff, 0xff, 0xff], "the end came too early"),
         (&[0xa1, 0xff], "words that are no UTF-8"),
         (&[0xc1], "a mark the contract does not use"),
@@ -289,4 +289,19 @@ fn a_view_as_deep_as_people_build_them_is_read_and_a_bottomless_one_refused() {
     bytes.extend(vec![0x91; 1_000_000]);
     bytes.extend([0xc0, 0xa4, b'k', b'e', b'p', b't', 5]);
     assert_eq!(decode::<Older>(&bytes).unwrap().kept, 5);
+}
+
+/// Regression: a message of 64 MB could become many gigabytes of small values, which ended the
+/// program that read it.
+#[test]
+fn a_message_has_an_end_to_its_parts_however_they_lie_in_each_other() {
+    let list = |count: u32| {
+        let zeros = vec![0; count as usize];
+        [&[0xdd][..], &count.to_be_bytes(), &zeros].concat()
+    };
+    let half = 1 << 21;
+    let two = |last: u32| [vec![0x92], list(half - 2), list(last)].concat();
+    assert_eq!(decode::<Vec<Vec<u8>>>(&two(half)).unwrap().len(), 2);
+    let error = decode::<Vec<Vec<u8>>>(&two(half + 1)).unwrap_err();
+    assert!(error.to_string().ends_with("too many parts"), "{error}");
 }

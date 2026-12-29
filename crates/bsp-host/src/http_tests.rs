@@ -6,14 +6,15 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread::{self, JoinHandle};
 
 use backspin_contract::message::Ticket;
+use backspin_contract::op::MediaOp;
 use backspin_contract::package::{Package, Permission, Setup, Wish};
+use backspin_contract::storage::SignIn;
 use backspin_contract::{decode, encode};
 use bsp_cloud::KeyStore;
 
 use super::*;
 use crate::library::Library;
 use crate::scratch::Scratch;
-use crate::seams::Seams;
 use crate::work::{Cancel, Key};
 
 const CLIP: ClipId = ClipId(7);
@@ -87,11 +88,8 @@ impl Setting {
         let package = Package { id: "own".into(), setup, ..Package::default() };
         let keep = Keep::open(&scratch.paths, &package, KeyStore::in_memory());
         keep.set_secret("token", TOKEN.into()).unwrap();
-        let own = Own {
-            keep: Arc::new(keep),
-            hosts: Hosts::of(&package, &[]),
-            destinations: BTreeSet::new(),
-        };
+        let own =
+            Own { keep: Arc::new(keep), hosts: Hosts::of(&package, &[]), places: Arc::default() };
         let (send, events) = channel();
         let key = Key { addon: "own".into(), run: 1, ticket: Ticket(1) };
         let work = Work::new(key, Arc::new(Cancel::default()), send, Library::with(CLIP, video));
@@ -110,22 +108,21 @@ impl Setting {
     ) -> (Result<HttpReply, Fault>, Vec<String>) {
         let Self { own, work, events, .. } = self;
         thread::scope(|scope| {
-            let sending = scope.spawn(|| send_as(own, work, request));
+            // The end of the work is an event too, as in the host.
+            let sending = scope.spawn(|| {
+                let reply = send_as(own, work, request);
+                work.send(Event::Stop);
+                reply
+            });
             let mut heard = Vec::new();
-            // Its last word is progress, or the user's no.
             loop {
                 match events.recv().unwrap() {
                     Event::AskToSend { clips, bytes, to, answer: back, .. } => {
-                        heard.push(format!("{} clip, {bytes} bytes to {to}?", clips.len()));
+                        heard.push(format!("{clips:?}, {bytes} bytes to {to}?"));
                         back.send(answer.clone()).unwrap();
-                        if answer.is_err() {
-                            break;
-                        }
                     }
                     Event::Destination { place, .. } => heard.push(place),
-                    Event::Progress { data, .. } if decode::<f32>(&data.0).unwrap() >= 1.0 => {
-                        break;
-                    }
+                    Event::Stop => break,
                     _ => {}
                 }
             }
@@ -134,9 +131,22 @@ impl Setting {
     }
 }
 
+/// Has made one copy of the clip, `1.mp4`.
+struct Copied(PathBuf);
+
+impl MediaWork for Copied {
+    fn run(&self, _: MediaOp, _: &Work) -> Result<Blob, Fault> {
+        Err(Fault::default())
+    }
+    fn temp_file(&self, _: &str, name: &str) -> Option<(PathBuf, Vec<ClipId>)> {
+        (name == "1.mp4").then(|| (self.0.clone(), vec![CLIP]))
+    }
+    fn forget(&self, _: &str) {}
+}
+
 fn send_as(own: &Own, work: &Work, request: HttpRequest) -> Result<HttpReply, Fault> {
-    let media = Seams::default().media;
-    let reply = send(request, own, &Lines::default(), &*media, work)?;
+    let copied = Copied(work.library.get(CLIP).unwrap().video.clone());
+    let reply = send(request, own, &Lines::default(), &copied, work)?;
     decode(&reply.0).map_err(|error| fault(FaultKind::Failed, error.to_string()))
 }
 
@@ -164,7 +174,7 @@ fn form(url: String) -> HttpRequest {
 
 #[test]
 fn a_clip_goes_out_with_the_secret_in_place_after_the_user_said_yes_to_the_place_once() {
-    let mut setting = Setting::new("http-clip");
+    let setting = Setting::new("http-clip");
     let (port, serving) = server(vec![ok("fine"), ok("again")]);
     let url = format!("http://127.0.0.1:{port}/{{token}}/x");
     let yes = Ok(Blob(encode(&())));
@@ -173,10 +183,9 @@ fn a_clip_goes_out_with_the_secret_in_place_after_the_user_said_yes_to_the_place
 
     assert_eq!(reply.unwrap().body, Blob(b"fine".to_vec()));
     let [question, place] = heard.as_slice() else { panic!("{heard:?}") };
-    assert_eq!(question, "1 clip, 9 bytes to 127.0.0.1?");
+    assert_eq!(*question, format!("{:?}, 9 bytes to 127.0.0.1?", [CLIP]));
     assert!(place.starts_with(&format!("http://127.0.0.1:{port}#")) && !place.contains(TOKEN));
 
-    setting.own.destinations.insert(place.clone());
     let (reply, heard) = setting.send_asked(form(url), &yes);
     assert_eq!((reply.unwrap().body, heard.len()), (Blob(b"again".to_vec()), 0));
 
@@ -188,6 +197,86 @@ fn a_clip_goes_out_with_the_secret_in_place_after_the_user_said_yes_to_the_place
     assert!(
         first.contains("filename=\"clip.mp4\"\r\nContent-Type: video/mp4\r\n\r\nthe video\r\n")
     );
+}
+
+/// Regression: another webhook of the same site passed for the one the user knew, as long as the
+/// request named the same secret without using it; and a copy of a clip was "0 clips".
+#[test]
+fn another_path_or_secret_is_another_place_and_a_copy_is_the_clip_it_shows() {
+    let setting = Setting::new("http-place");
+    let answers = std::iter::repeat_with(|| ok("fine")).take(5).collect();
+    let (port, serving) = server(answers);
+    let yes = Ok(Blob(encode(&())));
+    let asks = |url: &str, header: &str, file: Media| {
+        let mut request = form(format!("http://127.0.0.1:{port}{url}"));
+        request.headers = vec![("Authorization".into(), header.into())];
+        request.body = Body::File(file);
+        let (reply, heard) = setting.send_asked(request, &yes);
+        assert_eq!(reply.unwrap().status, 200);
+        heard.first().cloned()
+    };
+    let question = Some(format!("{:?}, 9 bytes to 127.0.0.1?", [CLIP]));
+    let copy = || Media::Temp("1.mp4".into());
+
+    assert_eq!(asks("/mine", "{token}", Media::Clip(CLIP)), question);
+    assert_eq!(asks("/mine?wait=true", "{token}", copy()), None, "the same place");
+    assert_eq!(asks("/theirs", "{token}", copy()), question, "another path");
+    assert_eq!(asks("/mine", "none", Media::Clip(CLIP)), question, "a secret named and not used");
+    assert_eq!(asks("/mine", "none", copy()), None);
+    serving.join().unwrap();
+}
+
+/// Regression: the token of a sign-in is another one every hour, and the user was asked each time.
+#[test]
+fn a_place_with_a_sign_in_stays_the_same_when_its_token_changes() {
+    let setting = Setting::new("http-sign-in");
+    let (port, serving) = server(vec![ok("one"), ok("two")]);
+    let mut asked = Vec::new();
+    for token in ["one", "two"] {
+        let tokens = format!(
+            r#"{{"access_token":"{token}","refresh_token":"r","token_type":"bearer","expires_in":3600}}"#
+        );
+        let service = SignIn {
+            secret: "account".into(),
+            tokens: "https://a.net/token".into(),
+            ..SignIn::default()
+        };
+        setting.own.keep.signed_in(service, &serde_json::from_str(&tokens).unwrap()).unwrap();
+        let mut request = form(format!("http://127.0.0.1:{port}/x"));
+        request.headers = vec![("Authorization".into(), "Bearer {account}".into())];
+        request.secrets = vec!["account".into()];
+        let (reply, heard) = setting.send_asked(request, &Ok(Blob::default()));
+        assert_eq!(reply.unwrap().body, Blob(token.into()));
+        asked.push(heard.len());
+    }
+    // The question and the place the first time, nothing the second.
+    assert_eq!(asked, [2, 0]);
+    assert!(serving.join().unwrap()[1].contains("Bearer two"));
+}
+
+#[test]
+fn an_add_on_that_knows_the_user_asks_for_every_place_it_talks_to() {
+    let setting = Setting::new("http-knows");
+    let (port, serving) = server(vec![ok("before"), ok("after")]);
+    let question = || get(format!("http://127.0.0.1:{port}/x?said=hello"));
+    let (reply, heard) = setting.send_asked(question(), &Ok(Blob::default()));
+    assert_eq!((reply.unwrap().status, heard.len()), (200, 0));
+
+    setting.own.keep.learns_of_user().unwrap();
+
+    let no = Err(fault(FaultKind::Declined, "no"));
+    let (reply, heard) = setting.send_asked(question(), &no);
+    assert_eq!(reply.unwrap_err().kind, FaultKind::Declined);
+    assert_eq!(heard, ["[], 0 bytes to 127.0.0.1?"]);
+    // So does a question to a program on this PC that signs its own certificate.
+    let root = Some("a root".into());
+    let url = format!("https://127.0.0.1:{port}/x?said=hello");
+    let (_, heard) = setting.send_asked(HttpRequest { root, ..get(url) }, &no);
+    assert_eq!(heard.len(), 1);
+
+    let (reply, _) = setting.send_asked(question(), &Ok(Blob::default()));
+    assert_eq!(reply.unwrap().body, Blob(b"after".to_vec()));
+    serving.join().unwrap();
 }
 
 #[test]

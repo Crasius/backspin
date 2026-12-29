@@ -5,6 +5,7 @@
     clippy::unused_self,
     clippy::needless_pass_by_value,
     clippy::unused_async,
+    clippy::unused_async_trait_impl,
     reason = "handlers and views are methods that take what they are handed, as in any add-on"
 )]
 
@@ -173,7 +174,7 @@ fn an_order_that_fails_is_said_although_nobody_waits_for_it() {
     let one = app.clip(clip("cs2"));
     app.pick("Tag it", []);
     assert!(app.failed()[0].contains("app.may(Permission::ChangeClips"), "{:?}", app.failed());
-    assert!(app.clip_now(one).tags.is_empty());
+    assert_eq!(app.clip_now(one).tags, [] as [std::string::String; 0]);
 
     let mut app = TestApp::<Shelves>::new();
     app.fails(|op| matches!(op, Op::Clips(_)));

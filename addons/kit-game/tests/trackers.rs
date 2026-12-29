@@ -184,6 +184,14 @@ fn valorant_reads_its_log_the_same_and_only_from_its_start() {
     let lines = vec![
         stamped(2, &format!("{states} INVALID to INGAME")),
         stamped(3, &format!("{states} INGAME to MENUS")),
+        stamped(
+            19,
+            "LogMapLoadModel: Update: [Map Name: Ascent | Changed: TRUE] [Local World: FALSE | \
+             Changed: FALSE] [Match Setup: FALSE | Changed: FALSE] [Map Ready: TRUE | Changed: \
+             TRUE] [Map Complete: FALSE | Changed: FALSE] [URL: \
+             192.0.2.1:7000/Game/Maps/Ascent/Ascent?Name=Player?game=/Game/GameModes/Bomb/\
+             BombGameMode.BombGameMode_C#1]",
+        ),
         stamped(20, &format!("{states} MENUS to INGAME")),
         stamped(40, "LogShooterGameState: Warning: AShooterGameState::OnRoundEnded for round '0'"),
         stamped(50, &format!("{states} INGAME to MENUS")),

@@ -149,8 +149,8 @@ use crate::ring::ClipGap;
 use crate::stats::StageCounters;
 use crate::{detect, poll};
 
+use self::course::{follow_opening, on_round, tell_recording};
 pub(super) use self::course::{match_stated, run_played};
-use self::course::{on_round, tell_recording};
 pub(super) use self::facts::round_stated;
 use self::facts::{admitted, advance_rounds};
 use super::live::Live;
@@ -239,9 +239,10 @@ pub(super) fn gsi_said(control: &mut Control, game: &GameId, said: Said, at: Tim
     let mut events = Vec::new();
     control.gsi.feed(game, said, at, |event| events.push(event));
     let holder = control.front.holder().cloned();
-    let Control { facets, gsi, recording, addons, .. } = control;
+    let Control { facets, gsi, recording, .. } = control;
     let began = facets.follow(game, at, |kind| gsi.facet(game, kind));
-    tell_recording((recording.as_ref(), addons), holder.as_ref(), (game, at), began);
+    tell_recording(recording.as_ref(), holder.as_ref(), (game, at), began);
+    follow_opening(control, game, at);
     let Some(run) = routed else { return };
     if !control.gsi.admits(game, &control.runs[run].settings.integrations) {
         return;
@@ -264,10 +265,14 @@ pub(super) fn poll_update(control: &mut Control, update: &PollUpdate, at: Timest
     let fail = |what: &str, reason| failure = Some((what.to_owned(), reason));
     control.polls.take(update, at, |event| events.push(event), fail);
     let holder = control.front.holder().cloned();
-    let Control { facets, polls, recording, addons, .. } = control;
+    let Control { facets, polls, recording, .. } = control;
     let game = update.game();
     let began = facets.follow(game, at, |kind| polls.facet(game, kind));
-    tell_recording((recording.as_ref(), addons), holder.as_ref(), (game, at), began);
+    tell_recording(recording.as_ref(), holder.as_ref(), (game, at), began);
+    // An API that is silent states nothing: the match may go on.
+    if matches!(update, PollUpdate::Said(..)) {
+        follow_opening(control, game, at);
+    }
     let Some(run) = routed else { return };
     if let Some((what, reason)) = failure {
         control.fail(&what, reason);

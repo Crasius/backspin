@@ -104,7 +104,8 @@ fn a_keyboard_that_measures_shows_how_far_and_what_it_says_wins_over_the_press()
     let (mut about, mut input) = pressing();
     about.has_depth = true;
     let depth = |at, key, depth| Depth { at, key, depth };
-    input.depth = vec![depth(0, Depth::LIVE, 1), depth(1000, W, 0x4000), depth(1400, W, 0xFFFF)].into();
+    input.depth =
+        vec![depth(0, Depth::LIVE, 1), depth(1000, W, 0x4000), depth(1400, W, 0xFFFF)].into();
     let mut board = Board::with((about, input));
     board.wears(|prefs| prefs.percent = true);
     let quarter = board.at(1200);
@@ -138,9 +139,8 @@ fn every_look_draws_every_key_and_what_reaches_beyond_them_has_room() {
     }
     assert_eq!(board.at(0).size, [456.0, 236.0], "the plate of the last");
     board.wears(|prefs| (prefs.is_own, prefs.glow) = (true, 20));
-    let glows = |own: &Drawing| {
-        own.shapes.iter().filter(|own| matches!(own, Shape::Glow { .. })).count()
-    };
+    let glows =
+        |own: &Drawing| own.shapes.iter().filter(|own| matches!(own, Shape::Glow { .. })).count();
     let (rest, down) = (board.at(0), board.at(1500));
     assert_eq!((rest.size, glows(&rest), glows(&down)), ([480.0, 260.0], 0, 1));
 }

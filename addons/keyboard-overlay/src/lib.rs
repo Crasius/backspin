@@ -13,7 +13,6 @@ mod keys;
 mod look;
 
 use backspin::prelude::*;
-use backspin::view;
 
 use board::{Cap, Cell, SPACE};
 use keys::State as Down;
@@ -98,9 +97,11 @@ impl KeyboardOverlay {
         let shown = self.shown(keys);
         let is_shown = |cap: Cap| shown.iter().any(|(own, _)| *own == cap);
         let all = board::all();
-        let rows = (0..6).map(|row| {
+        let rows = (0..6).map(|line_of| {
             // The arrow up is the only key of its row beyond a gap; the mouse has rows of its own.
-            let own = all.iter().filter(|(cap, cell)| cell.y == row * 4 && matches!(cap, Cap::Key(_)));
+            let own = all
+                .iter()
+                .filter(|(cap, cell)| cell.y == line_of * 4 && matches!(cap, Cap::Key(_)));
             let mut end = 0;
             let mut line = Vec::new();
             for (cap, cell) in own {
@@ -110,14 +111,14 @@ impl KeyboardOverlay {
                 line.push(Self::key(*cap, *cell, is_shown(*cap)));
                 end = cell.x + cell.wide;
             }
-            view::row(line).gap(Space::None)
+            row(line).gap(Space::None)
         });
         let mouse = all.iter().filter(|(cap, _)| !matches!(cap, Cap::Key(_)));
         let mouse = mouse.map(|(cap, cell)| Self::key(*cap, *cell, is_shown(*cap)).width(64.0));
         column((
             small("Click a key to show or hide it.").muted(),
             column(rows.collect::<Vec<_>>()).gap(Space::None),
-            view::row(mouse.collect::<Vec<_>>()).gap(Space::None),
+            row(mouse.collect::<Vec<_>>()).gap(Space::None),
         ))
     }
 
@@ -155,8 +156,12 @@ fn wide(quarters: u8) -> f32 {
 
 /// What a key is called on the page, where no clip says what stands on it: as on a US board.
 fn page_name(cap: Cap) -> String {
-    const LETTERS: [(u16, &str); 4] =
-        [(0x02, "1234567890-="), (0x10, "QWERTYUIOP[]"), (0x1E, "ASDFGHJKL;'"), (0x2C, "ZXCVBNM,./")];
+    const LETTERS: [(u16, &str); 4] = [
+        (0x02, "1234567890-="),
+        (0x10, "QWERTYUIOP[]"),
+        (0x1E, "ASDFGHJKL;'"),
+        (0x2C, "ZXCVBNM,./"),
+    ];
     let code = match cap {
         Cap::Key(key) => key.0,
         Cap::Button(button) => return board::button_name(button).to_owned(),
@@ -269,9 +274,8 @@ impl Sheet {
         }
         let inset = look.gap * scale / 2.0;
         for (&(cap, cell), &down) in shown.iter().zip(states) {
-            let place = |own: u8, axis: usize| {
-                f32::from(own) * self.quarter - self.corner[axis] + inset
-            };
+            let place =
+                |own: u8, axis: usize| f32::from(own) * self.quarter - self.corner[axis] + inset;
             let side = |own: u8| f32::from(own) * self.quarter - 2.0 * inset;
             let pen = Pen {
                 look,
@@ -374,7 +378,13 @@ impl Pen<'_> {
         }
         if self.is_space() {
             let (at, size) = self.level(SIGN.0, SIGN.1, SIGN.2);
-            return Some(Shape::Rect { at, size, round: size[1] / 2.0, fill: Some(color), line: None });
+            return Some(Shape::Rect {
+                at,
+                size,
+                round: size[1] / 2.0,
+                fill: Some(color),
+                line: None,
+            });
         }
         Some(Shape::Word {
             center,
@@ -438,8 +448,12 @@ impl Pen<'_> {
         let is_space = self.is_space();
         let (place, wide) = if is_space { SPACE_BAR } else { BAR };
         let (at, size) = self.level(wide, place, BAR_HIGH);
-        let bar = |size: [f32; 2], own: Rgba| {
-            Shape::Rect { at, size, round: 0.0, fill: Some(color(own)), line: None }
+        let bar = |size: [f32; 2], own: Rgba| Shape::Rect {
+            at,
+            size,
+            round: 0.0,
+            fill: Some(color(own)),
+            line: None,
         };
         out.push(bar(size, BAR_REST));
         if down.depth > 0.0 {

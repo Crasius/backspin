@@ -3,6 +3,7 @@
 use backspin::prelude::*;
 
 #[derive(Settings)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a switch of its own")]
 pub struct Prefs {
     /// Keys
     /// Pick your own on the page Which keys.
@@ -304,7 +305,10 @@ impl Prefs {
             reach: length(self.glow, 24),
             font: self.font,
             is_bold: self.bold,
-            plate: with(self.plate.rgb(), if self.has_plate { strength(self.plate_strength) } else { 0 }),
+            plate: with(
+                self.plate.rgb(),
+                if self.has_plate { strength(self.plate_strength) } else { 0 },
+            ),
             beyond: if self.has_plate { 8.0 } else { 0.0 },
         }
     }

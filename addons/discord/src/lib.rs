@@ -61,8 +61,6 @@ impl Discord {
     async fn send(&self, clip: Clip) -> Result {
         let prefs = settings::<Prefs>();
         prefs.webhook.ask_once().await?;
-        app::confirm("Send this clip to Discord?", "Everyone in the channel can see it.", "Send")
-            .await?;
 
         let job = jobs::start("Sending to Discord");
         let largest = prefs.largest.bytes();
@@ -142,7 +140,26 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_sent_when_the_user_says_no() {
+    fn the_user_is_asked_once_for_each_channel() {
+        let mut app = TestApp::<Discord>::new();
+        let mut asked_after_a_clip = |is_new_channel| {
+            if is_new_channel {
+                app.secret("webhook");
+            }
+            app.answer_http(200, "");
+            let own = app.clip(clip("cs2"));
+            app.pick("Send to Discord", [own]);
+            assert_eq!(app.failed(), [""; 0]);
+            app.questions().len()
+        };
+        assert_eq!(asked_after_a_clip(true), 1);
+        assert_eq!(asked_after_a_clip(false), 1);
+        assert_eq!(asked_after_a_clip(true), 2);
+        assert_eq!(asked_after_a_clip(false), 2);
+    }
+
+    #[test]
+    fn a_no_is_asked_once_and_the_clip_stays_here() {
         let mut app = TestApp::<Discord>::new();
         app.secret("webhook");
         app.says_no();
@@ -150,7 +167,7 @@ mod tests {
 
         app.pick("Send to Discord", [ace]);
 
-        assert_eq!(app.requests().len(), 0);
+        assert_eq!(app.questions(), ["May clips go to {webhook}?"]);
         assert_eq!(app.failed(), [""; 0]);
         assert!(app.card(ace).is_none());
     }

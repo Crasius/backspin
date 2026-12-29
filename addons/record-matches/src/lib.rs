@@ -1,14 +1,16 @@
 //! Records whole matches, or everything from a game's start to its end.
 
+use std::collections::BTreeMap;
+
 use backspin::prelude::*;
 use backspin::recorder::Recording;
 use kit_matches::{MatchEnded, MatchStarted};
 
 #[derive(Default)]
 struct RecordMatches {
-    /// The recording goes on as long as this holds it.
-    recording: State<Option<Recording>>,
-    is_wanted: State<bool>,
+    /// The games it shall record now. A recording goes on as long as this holds it; there is none
+    /// before the recorder has begun, or while the user records.
+    wanted: State<BTreeMap<String, Option<Recording>>>,
 }
 
 #[derive(Settings)]
@@ -51,7 +53,7 @@ fn wanted(game: &str) -> What {
 impl RecordMatches {
     async fn match_started(&self, own: MatchStarted) -> Result {
         if wanted(&own.game) == What::Matches {
-            self.record("Whole match".to_owned()).await?;
+            self.record(own.game, "Whole match").await?;
         }
         Ok(())
     }
@@ -59,28 +61,31 @@ impl RecordMatches {
     fn match_ended(&self, own: MatchEnded) {
         // A recording of the whole game goes on over all its matches.
         if wanted(&own.game) != What::Game {
-            self.stop();
+            self.stop(&own.game);
         }
     }
 
     async fn game_started(&self, GameStarted(run): GameStarted) -> Result {
         if wanted(&run.game) == What::Game {
-            self.record(run.game_name).await?;
+            self.record(run.game, &run.game_name).await?;
         }
         Ok(())
     }
 
     /// Also for a match that never said it was over.
-    fn game_ended(&self, _: GameEnded) {
-        self.stop();
+    fn game_ended(&self, GameEnded(run): GameEnded) {
+        self.stop(&run.game);
     }
 
-    async fn record(&self, title: String) -> Result {
-        self.is_wanted.set(true);
+    async fn record(&self, game: String, title: &str) -> Result {
+        self.wanted.update(|wanted| drop(wanted.insert(game.clone(), None)));
         match recorder::record(title).await {
-            // It can be over before the recorder has started.
-            Ok(recording) if self.is_wanted.get() => self.recording.set(Some(recording)),
-            Ok(_) => {}
+            Ok(recording) => self.wanted.update(|wanted| {
+                // The match can be over before the recorder has begun; then this ends it.
+                if let Some(own) = wanted.get_mut(&game) {
+                    *own = Some(recording);
+                }
+            }),
             // The user records already, and that one stays theirs.
             Err(error) if error.kind() == Some(FaultKind::Busy) => info(error.text()),
             Err(error) => return Err(error),
@@ -88,9 +93,8 @@ impl RecordMatches {
         Ok(())
     }
 
-    fn stop(&self) {
-        self.is_wanted.set(false);
-        self.recording.set(None);
+    fn stop(&self, game: &str) {
+        self.wanted.update(|wanted| drop(wanted.remove(game)));
     }
 }
 
@@ -145,6 +149,16 @@ mod tests {
         match_starts(&mut app);
         app.game_ends("cs2");
         assert!(!app.holds(is_recording));
+    }
+
+    #[test]
+    fn another_game_leaves_the_recording_alone() {
+        let mut app = TestApp::<RecordMatches>::new();
+        app.game_starts("cs2");
+        match_starts(&mut app);
+        app.game_starts("tetris");
+        app.game_ends("tetris");
+        assert!(app.holds(is_recording));
     }
 
     #[test]

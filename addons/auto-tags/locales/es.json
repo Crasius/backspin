@@ -1,0 +1,29 @@
+{
+  "addon": {
+    "name": "Etiquetas automáticas",
+    "description": "Etiqueta los clips nuevos con su modo, su mapa y tus mejores kills."
+  },
+  "settings": {
+    "mode": {
+      "name": "Modo",
+      "hint": "Por ejemplo competitive o deathmatch."
+    },
+    "map": {
+      "name": "Mapa",
+      "hint": "Por ejemplo de_mirage."
+    },
+    "scenario": {
+      "name": "Escenario",
+      "hint": "Lo que entrenaste en KovaaK's o Aim Lab."
+    },
+    "kills": {
+      "name": "Kills seguidos",
+      "hint": "Por ejemplo triple-kill o ace."
+    }
+  },
+  "tag_all": "Etiquetar todos los clips",
+  "tagged": "{count, plural, =0 {Todos los clips ya tienen sus etiquetas} one {Un clip tiene etiquetas nuevas} many {# clips tienen etiquetas nuevas} other {# clips tienen etiquetas nuevas}}",
+  "may": {
+    "change_clips": "para poner las etiquetas en tus clips"
+  }
+}

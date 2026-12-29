@@ -96,6 +96,7 @@ pub mod jobs;
 pub mod media;
 mod program;
 pub mod recorder;
+pub mod region;
 mod run;
 #[cfg(test)]
 mod run_tests;
@@ -213,18 +214,18 @@ pub mod prelude {
         ClipSaved, Event, GameEnded, GameStarted, SettingsChanged, Started, event, publish,
     };
     pub use crate::interface::interface;
+    pub use crate::region::region;
     pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};
     pub use crate::setup::{CardFace, Frame, Heading, Mark, OnWall, Setup, badge};
     pub use crate::sheet::Sheet;
     pub use crate::time::{Day, TimeExt};
     pub use crate::view::{
         Children, Entry, IntoView, Picked, View, asset, button, card, check, chip,
-        clips as clip_grid,
-        column, display, divider, drawing, empty, entry, field, grid, heading, icon, item,
-        keyed_list, label, letters, link, list, menu, number, pick_row, picker, picture, player,
-        progress, qr, region, row, scroll, section, segments, select, separator, setting, skeleton,
-        slider, small, spacer, split, stack, stat, submenu, switch, table, tabs, text, text_field,
-        title, toggle, wrap,
+        clips as clip_grid, column, display, divider, drawing, empty, entry, field, grid, heading,
+        icon, item, keyed_list, label, letters, link, list, menu, number, pick_row, picker,
+        picture, player, progress, qr, row, scroll, section, segments, select, separator, setting,
+        skeleton, slider, small, spacer, split, stack, stat, submenu, switch, table, tabs, text,
+        text_field, title, toggle, wrap,
     };
     pub use crate::{
         Addon, Context, Error, Result, Saved, SavedMap, State, app, bail, clips, data, files, http,

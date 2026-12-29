@@ -101,10 +101,20 @@ impl Setup {
                 ));
             }
         }
-        let keys: std::collections::BTreeSet<_> = self.settings.iter().map(|own| &own.key).collect();
+        let keys: std::collections::BTreeSet<_> =
+            self.settings.iter().map(|own| &own.key).collect();
         for own in &self.settings {
             if own.needs.as_ref().is_some_and(|needs| !keys.contains(needs)) {
                 problems.push(format!("the setting `{}` needs one that does not exist", own.key));
+            }
+        }
+        for own in &self.contributions {
+            if let crate::place::Place::Region(name) = &own.place
+                && !name.contains('/')
+            {
+                problems.push(format!(
+                    "`{name}` is no place of another add-on: write its id before it, `<add-on>/{name}`"
+                ));
             }
         }
         for wish in self.permissions.iter().filter(|wish| wish.reason.trim().is_empty()) {

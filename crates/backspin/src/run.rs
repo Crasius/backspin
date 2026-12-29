@@ -412,7 +412,8 @@ fn outside_changed(changed: &Changed) {
 fn renew_subjects(changed: &[ClipId]) {
     let views = with(|own| own.views.borrow().keys().copied().collect::<Vec<_>>());
     for view in views {
-        let Some(old) = with(|own| own.views.borrow().get(&view).map(|live| live.subject.clone())) else {
+        let Some(old) = with(|own| own.views.borrow().get(&view).map(|live| live.subject.clone()))
+        else {
             continue;
         };
         let new = renewed(&old, changed);
@@ -677,8 +678,12 @@ fn start<R>(op: Op, read: fn(Blob) -> Result<R>) -> Ask<R> {
 
 /// A warning about `what`, the first time only.
 pub(crate) fn warn_once(what: &str, text: &str) {
+    say_once(Level::Warning, what, text);
+}
+
+pub(crate) fn say_once(level: Level, what: &str, text: &str) {
     if with(|own| own.warned.borrow_mut().insert(what.to_owned())) {
-        log(Level::Warning, format!("`{what}` {text}"));
+        log(level, format!("`{what}` {text}"));
     }
 }
 

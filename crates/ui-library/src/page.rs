@@ -269,6 +269,17 @@ impl Library {
         self
     }
 
+    /// Puts the clips `addon` names in `shows` alone on the wall: a node on another page of the app
+    /// was clicked.
+    pub fn show_of(&mut self, addon: &str, shows: &backspin_contract::view::Shows) {
+        ui::show_of(&mut self.page(), addon, shows);
+    }
+
+    /// The add-on whose clips stand on the wall in place of all, and its key for them.
+    pub fn shown_of(&self) -> Option<(&str, &str)> {
+        self.state.added.shown()
+    }
+
     /// Settles the writes and starts the next one in a frame that does not draw the page.
     pub fn poll(&mut self, ctx: &Context, view: &mut View<'_>) {
         let now = ctx.input(|input| input.time);

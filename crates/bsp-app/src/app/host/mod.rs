@@ -11,7 +11,7 @@
 //!   an add-on's settings with the settings pages' own rows.
 //! - [`pages`]: an add-on's page in the navigation and in the settings. [`games`]: its part of a
 //!   game's page.
-//! - [`pictures`]: the pictures add-ons show.
+//! - [`pictures`]: the pictures add-ons show; [`parts`]: the app's own clips inside their views.
 //! - [`asks`]: what an add-on asks the user or the app for: a question, a secret, a dialog of
 //!   its own, a page to open.
 //! - [`jobs`]: the work of add-ons the user can watch, in the corner where exports are.
@@ -33,6 +33,7 @@ pub mod key_text;
 pub mod line;
 pub mod list;
 pub mod pages;
+pub mod parts;
 pub mod pictures;
 pub mod pipe;
 pub mod sentences;
@@ -198,8 +199,12 @@ pub fn follow(app: &mut App, ctx: &Context) {
     if app.host.looks.follow(&app.host.places) {
         dress(app, ctx);
     }
+    rest(app);
     let tag = language().tag;
-    if app.host.places.is_known() && app.host.told != Some(tag) {
+    if !matches!(app.host.state(), State::Up) {
+        // The next host is told again.
+        app.host.told = None;
+    } else if app.host.places.is_known() && app.host.told != Some(tag) {
         app.host.told = Some(tag);
         app.host.places.send(ToHost::Language(tag.to_owned()));
     }
@@ -218,6 +223,23 @@ pub fn follow(app: &mut App, ctx: &Context) {
         _ => return,
     };
     super::actions::navigate(app, ctx, Move::Open(home));
+}
+
+/// Lets go of the host while no add-on is on and no page or first start asks for one: a Backspin
+/// that only records runs no program but the recorder and itself.
+fn rest(app: &App) {
+    let places = &app.host.places;
+    let is_asked = match app.history.current() {
+        Page::Addons | Page::OneAddon(_) | Page::OwnSettings(_) => true,
+        _ => app.host.first.is_open(),
+    };
+    let is_needed = is_asked
+        || !places.is_known()
+        || places.is_switching()
+        || places.addons().iter().any(|addon| addon.is_on);
+    if !is_needed && matches!(app.host.state(), State::Up) {
+        app.host.line.rest();
+    }
 }
 
 /// Puts the look the user picked on, tells the settings which there are, and keeps the choice.

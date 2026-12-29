@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place};
+use serde::{Deserialize, Serialize};
 use ui_view::{Added, Places};
 
 use crate::logic::Model;
@@ -24,7 +25,7 @@ const BY_DAY: &str = "";
 
 /// How the user wants each game grouped, by the game's id: `<add-on>/<contribution>`, or empty for
 /// by day. A game without an entry takes the first add-on that offers something. The app keeps it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choices(pub BTreeMap<String, String>);
 
 /// One game's answer as the wall shows it.

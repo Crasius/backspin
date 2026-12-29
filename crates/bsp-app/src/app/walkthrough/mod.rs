@@ -193,6 +193,7 @@ impl World {
             pictures: clips::plain_pictures(),
             writes: Arc::new(DiskWrites),
             editor_files: Arc::new(DiskFiles { export: no_worker() }),
+            layers: crate::app::exports::layers::Layers::default(),
             delete: super::retention::delete_for_good,
             addons: super::parts::AddonParts::none(),
             host: super::host::HostParts::none(),
@@ -479,6 +480,13 @@ impl Stage {
             }
             Page::Library => {
                 self.harness.get_by_role_and_label(Role::Button, "Back to clips").click();
+            }
+            Page::Own(_) => {
+                if !matches!(self.page(), Page::Library | Page::Own(_)) {
+                    self.open(Page::Library);
+                }
+                let title = self.sidebar_label(page);
+                self.harness.get_by_role_and_label(Role::Tab, &title).click();
             }
             page => {
                 if matches!(self.page(), Page::Library | Page::Own(_)) {

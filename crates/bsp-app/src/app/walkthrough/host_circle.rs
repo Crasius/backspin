@@ -9,7 +9,7 @@
 
 use std::path::PathBuf;
 
-use backspin_contract::link::{About, Condition};
+use backspin_contract::link::{About, AddonState, Condition};
 use backspin_contract::place::Place;
 use bsp_model::ids::ClipId;
 use bsp_store::{AppPaths, json_file, settings_file};
@@ -20,11 +20,12 @@ use ui_theme::test_support::shots;
 
 use super::{Clip, Stage, World, shots_on};
 use crate::app::App;
-use crate::app::host::{HostParts, contract_id};
+use crate::app::host::line::State;
+use crate::app::host::{HostParts, contract_id, pages};
 use crate::app::nav::Page;
 use crate::app::ui_state::UiState;
 
-fn is_as(app: &App, is_it: impl Fn(&backspin_contract::link::AddonState) -> bool) -> bool {
+fn is_as(app: &App, is_it: impl Fn(&AddonState) -> bool) -> bool {
     app.host.places.addons().iter().any(|own| own.package.id == "discord" && is_it(own))
 }
 
@@ -39,17 +40,14 @@ fn shoot(stage: &mut Stage, name: &str) {
     }
 }
 
-#[test]
-#[ignore = "needs the built host (BSP_HOST_PROGRAMS) and a profile (BACKSPIN_PROFILE)"]
-fn an_add_on_from_the_disk_is_switched_on_set_up_and_run() {
+/// The app in a new profile's own folders with the programs at `BSP_HOST_PROGRAMS`.
+fn start(name: &str, state: &UiState) -> Stage {
     let programs = PathBuf::from(std::env::var_os("BSP_HOST_PROGRAMS").expect("the programs"));
     bsp_model::profile::profile().expect("a profile, never the user's own Backspin");
     let paths = AppPaths::for_user().unwrap();
-    let world = World::new("circle");
+    let world = World::new(name);
     world.recorder.serve();
-    Clip::new(1).seed(&paths, None, |_| {});
-    json_file::save_json(&paths.ui_state_file(), &UiState::default()).unwrap();
-
+    json_file::save_json(&paths.ui_state_file(), state).unwrap();
     let mut parts = world.parts();
     parts.settings = settings_file::load(&paths);
     parts.ui_state = json_file::load_json(&paths.ui_state_file());
@@ -58,7 +56,32 @@ fn an_add_on_from_the_disk_is_switched_on_set_up_and_run() {
     let mut stage = world.start_with(parts);
     stage.harness.set_size(vec2(1440.0, 900.0));
     stage.settle();
+    stage
+}
 
+#[test]
+#[ignore = "needs the built host (BSP_HOST_PROGRAMS) and a profile (BACKSPIN_PROFILE)"]
+fn only_record_lets_go_of_the_real_host_for_good() {
+    let mut stage = start("circle-record", &UiState { setup_seen: false, ..UiState::default() });
+    click(&mut stage, Role::RadioButton, "Only record");
+    click(&mut stage, Role::Button, "Skip");
+    stage.until("the host is let go", |app| {
+        app.host.places.is_known() && matches!(app.host.state(), State::Quiet)
+    });
+    let addons = stage.harness.state().host.places.addons();
+    assert!(!addons.is_empty(), "it said what there is");
+    assert!(addons.iter().all(|own| !own.is_on), "every add-on is off");
+    drop(stage);
+    let again = start("circle-record", &UiState::default());
+    let state = again.harness.state().host.state();
+    assert!(matches!(state, State::Quiet), "the next start asks for none: {state:?}");
+}
+
+#[test]
+#[ignore = "needs the built host (BSP_HOST_PROGRAMS) and a profile (BACKSPIN_PROFILE)"]
+fn an_add_on_from_the_disk_is_switched_on_set_up_and_run() {
+    Clip::new(1).seed(&AppPaths::for_user().unwrap(), None, |_| {});
+    let mut stage = start("circle", &UiState::default());
     stage.open(Page::Addons);
     stage.until("the host says what there is", |app| is_as(app, |_| true));
     stage.settle();
@@ -84,4 +107,52 @@ fn an_add_on_from_the_disk_is_switched_on_set_up_and_run() {
     assert!(stage.harness.state().host.places.jobs().is_empty(), "a no starts nothing");
     stage.open(Page::Library);
     shoot(&mut stage, "circle-library");
+}
+
+/// Every shipped add-on at once: each starts, its page here says what it adds, and its own pages
+/// draw. The pictures (`BSP_SHOTS`) are for the eye.
+#[test]
+#[ignore = "needs the built host (BSP_HOST_PROGRAMS) and a profile (BACKSPIN_PROFILE)"]
+fn every_shipped_add_on_starts_and_draws_its_pages() {
+    let paths = AppPaths::for_user().unwrap();
+    for id in 10..22 {
+        Clip::new(id).seed(&paths, None, |_| {});
+    }
+    let mut stage = start("circle-all", &UiState::default());
+    stage.open(Page::Addons);
+    stage.until("the host says what there is", |app| app.host.places.is_known());
+    stage.settle();
+    shoot(&mut stage, "all-addons");
+    let addons: Vec<(String, String)> = {
+        let addons = stage.harness.state().host.places.addons();
+        let named = |own: &AddonState| (own.package.id.clone(), own.package.name.clone());
+        addons.iter().map(named).collect()
+    };
+    for (id, _) in &addons {
+        stage.harness.state().host.places.switch(id, true);
+    }
+    stage.until("every switch is on", |app| {
+        !app.host.places.is_switching() && app.host.places.addons().iter().all(|own| own.is_on)
+    });
+    for (id, name) in &addons {
+        stage.open(Page::Addons);
+        let about = format!("About {name}");
+        stage.harness.get_by_role_and_label(Role::Button, &about).scroll_to_me();
+        stage.settle();
+        click(&mut stage, Role::Button, &about);
+        shoot(&mut stage, &format!("all-about-{id}"));
+    }
+    stage.open(Page::Library);
+    stage.settle();
+    shoot(&mut stage, "all-library");
+    let tabs = pages::tabs(&mut stage.harness.state_mut().host, &Place::Page);
+    for tab in tabs {
+        stage.open(tab.page);
+        shoot(&mut stage, &format!("all-page-{}", tab.title.to_lowercase().replace(' ', "-")));
+    }
+    let app = stage.harness.state();
+    for own in app.host.places.addons().iter() {
+        let is_well = matches!(own.condition, Condition::Resting | Condition::Working);
+        assert!(is_well, "{}: {:?}", own.package.name, own.condition);
+    }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "bsp-draw"
-description = "Draws an add-on's view as a picture without a window: covers and title cards of videos."
+description = "Draws an add-on's view as a picture without a window: covers and title cards of videos, and the layers of add-ons in an export."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,6 +16,7 @@ backspin-contract.workspace = true
 harfrust.workspace = true
 # The painter (its tiny-skia) and the reader of the app's icons, which are SVG.
 resvg.workspace = true
+serde.workspace = true
 skrifa.workspace = true
 tracing.workspace = true
 

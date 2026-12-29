@@ -204,10 +204,11 @@ pub mod prelude {
     pub use crate::event::{ClipSaved, Event, GameEnded, GameStarted, event, publish};
     pub use crate::interface::interface;
     pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};
-    pub use crate::setup::{CardFace, Frame, Heading, Mark, Setup, badge};
+    pub use crate::setup::{CardFace, Frame, Heading, Mark, OnWall, Setup, badge};
     pub use crate::sheet::Sheet;
     pub use crate::view::{
-        Entry, IntoView, Picked, View, asset, button, card, check, chip, clips as clip_grid,
+        Children, Entry, IntoView, Picked, View, asset, button, card, check, chip,
+        clips as clip_grid,
         column, display, divider, drawing, empty, entry, field, grid, heading, icon, item,
         keyed_list, label, link, list, menu, number, pick_row, picker, picture, player, progress,
         qr, region, row, scroll, section, segments, select, setting, skeleton, slider, small,

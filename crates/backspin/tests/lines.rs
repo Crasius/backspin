@@ -26,6 +26,7 @@ impl Addon for Shelves {
         app.rail("Shelves", Self::rail);
         app.shown_head(Self::head);
         app.command("Tag it", Self::tag_it);
+        app.clip_details("Tags", Self::details);
         app.provide::<Words>();
     }
 }
@@ -47,6 +48,10 @@ impl Shelves {
 
     fn head(&self, key: &str) -> Option<View> {
         (key == "best").then(|| title("The best"))
+    }
+
+    fn details(&self, clip: &Clip) -> View {
+        column(clip.tags.iter().map(chip).collect::<Vec<_>>())
     }
 
     fn hear(&self, what: String) {
@@ -119,6 +124,17 @@ fn a_field_that_follows_a_value_still_tells_its_handler() {
 fn the_head_over_the_wall_knows_what_is_shown() {
     let mut app = TestApp::<Shelves>::new();
     assert!(app.place(&Place::ShownHead, Subject::Shown("best".to_owned())).sees("The best"));
+}
+
+#[test]
+fn a_view_about_a_clip_follows_the_clip() {
+    let mut app = TestApp::<Shelves>::new();
+    let one = app.clip(clip("cs2"));
+    let subject = Subject::Clip(Box::new(app.clip_now(one)));
+    let mut details = app.place(&Place::Details, subject);
+    assert!(!details.sees("ace"));
+    details.outside(|app| app.edit(one, |clip| clip.tags.push("ace".to_owned())));
+    assert!(details.sees("ace"));
 }
 
 #[test]

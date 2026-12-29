@@ -20,7 +20,7 @@ use backspin_contract::clip::{Clip, ClipId, Moment, Span};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::message::topic;
 use backspin_contract::package::{Permission, Wish};
-use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject};
+use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject, WallFilter};
 use backspin_contract::view::{Icon, Picture, Tone};
 use backspin_contract::{Blob, decode, package};
 
@@ -108,26 +108,40 @@ impl<'a> More<'a> {
 }
 
 /// What the handler of a menu entry on clips can take: one [`Clip`], then the entry is only
-/// there for one, or a `Vec<Clip>` for a selection of any size.
+/// there for one, or a `Vec<Clip>` for a selection of any size. A wall tool can take [`OnWall`].
 pub trait Picked: 'static {
     #[doc(hidden)]
     const IS_ONE: bool;
     #[doc(hidden)]
-    fn picked(clips: Vec<Clip>) -> Option<Self>
+    fn picked(clips: Vec<Clip>, filter: WallFilter) -> Option<Self>
     where
         Self: Sized;
 }
 
+/// The clips the wall shows and how the user narrowed it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OnWall {
+    pub clips: Vec<Clip>,
+    pub filter: WallFilter,
+}
+
+impl Picked for OnWall {
+    const IS_ONE: bool = false;
+    fn picked(clips: Vec<Clip>, filter: WallFilter) -> Option<Self> {
+        Some(Self { clips, filter })
+    }
+}
+
 impl Picked for Clip {
     const IS_ONE: bool = true;
-    fn picked(clips: Vec<Clip>) -> Option<Self> {
+    fn picked(clips: Vec<Clip>, _: WallFilter) -> Option<Self> {
         clips.into_iter().next()
     }
 }
 
 impl Picked for Vec<Clip> {
     const IS_ONE: bool = false;
-    fn picked(clips: Vec<Clip>) -> Option<Self> {
+    fn picked(clips: Vec<Clip>, _: WallFilter) -> Option<Self> {
         Some(clips)
     }
 }
@@ -271,8 +285,13 @@ impl<T: 'static> Setup<T> {
         self.view(slug(title), Place::Rail, title, view)
     }
 
-    /// A button above the wall. The handler gets the clips that are shown.
-    pub fn wall_tool<M>(&mut self, title: &str, action: impl Action<T, Vec<Clip>, M>) -> More<'_> {
+    /// A button above the wall. The handler gets the clips that are shown, or [`OnWall`] with the
+    /// user's filter beside them.
+    pub fn wall_tool<A: Picked, M>(
+        &mut self,
+        title: &str,
+        action: impl Action<T, A, M>,
+    ) -> More<'_> {
         self.with_clips(Place::WallTool, title, action)
     }
 
@@ -323,12 +342,13 @@ impl<T: 'static> Setup<T> {
         action: impl Action<T, A, M>,
     ) -> More<'_> {
         let more = self.do_it(slug(title), place, title, move |this, subject| {
-            let clips = match subject {
-                Subject::Clips(clips) | Subject::Library { clips, .. } => clips,
-                Subject::Clip(clip) => vec![*clip],
-                _ => Vec::new(),
+            let (clips, filter) = match subject {
+                Subject::Clips(clips) | Subject::Library { clips, .. } => (clips, WallFilter::default()),
+                Subject::Wall { clips, filter } => (clips, filter),
+                Subject::Clip(clip) => (vec![*clip], WallFilter::default()),
+                _ => Default::default(),
             };
-            action.start(this, A::picked(clips)?)
+            action.start(this, A::picked(clips, filter)?)
         });
         more.0.one_clip = A::IS_ONE;
         more

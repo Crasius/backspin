@@ -5,6 +5,10 @@
   "contract": 3,
   "description": "Warm wood tones and soft corners, for long evenings.",
   "author": "Northbyte",
+  "translations": {
+    "de": {"name": "Kamin", "description": "Warme Holztöne und weiche Ecken, für lange Abende."},
+    "es": {"name": "Chimenea", "description": "Tonos cálidos de madera y esquinas suaves, para noches largas."}
+  },
   "has_code": false,
   "theme": {
     "dark": { "frame": "#1c1613", "text_primary": "#f4eadf", "accent": "#e08f5c" },

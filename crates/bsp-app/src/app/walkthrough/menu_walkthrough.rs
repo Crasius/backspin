@@ -76,7 +76,10 @@ impl Dial for Dials {
     }
 }
 
-fn dial((id, offers): (&'static str, &'static [(&'static str, &'static str)])) -> Arc<FakeDial> {
+/// A storage in memory that offers these actions for every clip.
+pub(super) fn dial(
+    (id, offers): (&'static str, &'static [(&'static str, &'static str)]),
+) -> Arc<FakeDial> {
     let action = |(id, label): &(&str, &str)| Action {
         id: (*id).to_owned(),
         label: (*label).to_owned(),

@@ -7,12 +7,14 @@
 //! library, so scrolling back shows it at once.
 
 use std::collections::HashMap;
+use std::iter;
 use std::rc::Rc;
 
 use backspin_contract::clip::ClipId as Id;
 use backspin_contract::link::About;
 use backspin_contract::place::{Badge, Card, Content, Place};
 use backspin_contract::view::{Picture, Tone};
+use bsp_i18n::inside;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
 use egui::{Color32, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
@@ -298,14 +300,15 @@ fn ring(ui: &Ui, center: egui::Pos2, part: f32, color: Color32) {
 
 /// What the marks say, for a screen reader.
 pub(in crate::ui) fn spoken(face: &Face<'_>) -> String {
+    // A mark's own words stand inside a sentence here.
     let words = face
         .badges
         .iter()
-        .map(|badge| if badge.hint.is_empty() { badge.text.as_str() } else { badge.hint.as_str() });
+        .map(|badge| inside(if badge.hint.is_empty() { &badge.text } else { &badge.hint }));
     let mut said = String::new();
-    for part in [face.line].into_iter().chain(words).filter(|part| !part.is_empty()) {
+    for part in iter::once(face.line.to_owned()).chain(words).filter(|part| !part.is_empty()) {
         said.push_str(", ");
-        said.push_str(part);
+        said.push_str(&part);
     }
     said
 }

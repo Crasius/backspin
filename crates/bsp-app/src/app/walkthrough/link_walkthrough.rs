@@ -7,16 +7,13 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use backspin_contract::clip::{ClipId as Shared, Time};
-use backspin_contract::link::{FromHost, ToHost};
-use backspin_contract::op::{Fault, HttpReply, HttpRequest, Op};
+use backspin_contract::op::{HttpReply, HttpRequest, Op};
 use backspin_contract::storage::{
     ComesTo, Making, MakingStep, Plays, Published, Quality, StorageOp,
 };
 use backspin_contract::{Blob, answer};
-use bsp_ipc::storage::message::ToStorage;
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
@@ -26,14 +23,15 @@ use serde_json::json;
 use ui_base::platform::opened_links;
 use ui_theme::test_support::shots;
 use ui_theme::toasts::Severity;
-use ui_view::Link;
 
 use super::copies_walkthrough::{cloud, with_copy};
+use super::menu_walkthrough::dial;
+use super::organised::{self, Beside};
 use super::{Clip, Stage, World, shots_on};
-use crate::app::addons::fake::{self, FakeDial};
+use crate::app::addons::fake;
 use crate::app::addons::link::LinkState;
-use crate::app::host::line::{Line, State, kept};
-use crate::app::host::{HostParts, Wake};
+use crate::app::host::HostParts;
+use crate::app::host::line::kept;
 
 /// The add-on's id, and the storage of the copy on clip 2.
 const CLOUD: &str = "backspin-cloud";
@@ -53,7 +51,7 @@ struct Service {
 }
 
 impl Service {
-    fn answer(&self, request: &HttpRequest) -> Result<Blob, Fault> {
+    fn answer(&self, request: &HttpRequest) -> Blob {
         let path = request.url.split("/api/v1/").nth(1).unwrap();
         let body = match (request.method.as_str(), path) {
             ("GET", "account") => json!({
@@ -75,34 +73,8 @@ impl Service {
             other => panic!("the service is not asked for {other:?}"),
         };
         let body = Blob(body.to_string().into_bytes());
-        Ok(answer::REPLY.write(&HttpReply { status: 200, headers: Vec::new(), body }))
+        answer::REPLY.write(&HttpReply { status: 200, headers: Vec::new(), body })
     }
-}
-
-/// The app's line to the add-on at work.
-struct Staged(bsp_addon_stage::Stage, Wake);
-
-impl Link for Staged {
-    fn send(&self, message: ToHost) {
-        self.0.send(message);
-        if self.0.is_waiting() {
-            (self.1)();
-        }
-    }
-
-    fn receive(&self) -> Option<FromHost> {
-        self.0.receive()
-    }
-}
-
-impl Line for Staged {
-    fn state(&self) -> State {
-        State::Up
-    }
-
-    fn start(&self) {}
-
-    fn rest(&self) {}
 }
 
 /// The app with the add-on, which is signed in to `service`.
@@ -110,15 +82,6 @@ struct Shares {
     app: Stage,
     host: bsp_addon_stage::Stage,
     service: Service,
-}
-
-/// The storage of clip 2's copy: it has nothing to offer in a menu.
-fn storage() -> Arc<FakeDial> {
-    FakeDial::new(Arc::new(|message: &ToStorage| match message {
-        ToStorage::Hello { .. } => fake::hello(COPY_AT),
-        ToStorage::ClipActions { ask, clips, .. } => fake::offers(*ask, clips, |_| None),
-        _ => Vec::new(),
-    }))
 }
 
 /// The add-on at work beside the one for collections and tags, set up as the user had it in the
@@ -134,7 +97,7 @@ fn host(world: &World, now: Time, service: &Service) -> bsp_addon_stage::Stage {
     host.sign_in_before("backspin-cloud.sign-in");
     let service = service.clone();
     host.outside(move |op| match op {
-        Op::Http(request) => Some(service.answer(request)),
+        Op::Http(request) => Some(Ok(service.answer(request))),
         _ => None,
     });
     let [original, high, balanced, small] =
@@ -150,14 +113,17 @@ fn started(world: World, service: Service) -> Shares {
     let mut parts = world.parts();
     let now = Time(parts.clock.wall_now().as_unix_millis());
     let host = host(&world, now, &service);
-    let line = host.clone();
+    let stage = host.clone();
+    // The storage of clip 2's copy lies beside it and has nothing to offer in a menu.
+    let s3 = fake::addon("s3-storage", "Private Cloud", ("Private Cloud", "cloud"));
+    let beside = Beside::new(vec![s3].into());
     parts.host = HostParts {
-        line: Box::new(move |wake| -> Box<dyn Line> { Box::new(Staged(line, wake)) }),
+        line: Box::new(move |wake| organised::line_of(stage, beside, wake)),
         kept: Box::new(kept::Nothing),
         starts: true,
         programs: None,
     };
-    let dial = storage();
+    let dial = dial((COPY_AT, &[]));
     parts.addons = cloud(&dial);
     let mut app = world.start_with(parts);
     dial.set_wake(app.wakes.wake());
@@ -307,6 +273,7 @@ fn a_link_is_asked_for_shown_on_the_card_and_copied_when_it_is_there() {
     let now = own.app.harness.state().sources.clock.wall_now().as_unix_millis();
     own.host.set_now(Time(now + LATER));
     own.open_menu();
+    own.settle();
     assert!(own.card_says().contains("its link was blocked"), "{}", own.card_says());
 }
 
@@ -327,6 +294,8 @@ fn the_last_step_is_the_link_itself() {
     own.app.settle();
     let wanted = ", sharing, step 3 of 3: creating the link";
     assert!(own.card_says().contains(wanted), "{}", own.card_says());
+    own.app.harness.remove_cursor();
+    own.app.settle();
     own.shoot("share-step-3");
 }
 

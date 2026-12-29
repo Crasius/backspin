@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 use crate::error::{Context, Error, Result};
 use crate::media::File;
 use crate::run::{self, Ask};
+use crate::words::t;
 
 /// A file below a folder.
 pub async fn read(root: &str, path: &str) -> Result<Vec<u8>> {
@@ -48,7 +49,7 @@ pub async fn offer(file: impl Into<File>, title: impl Into<String>) -> Result<Of
         return Ok(Offered { ask, url: offer.url, _file: file });
     }
     ask.await?;
-    Err(Error::new("This PC is in no home network"))
+    Err(Error::new(t!("no.home_network")))
 }
 
 impl Offered {

@@ -1,0 +1,53 @@
+{
+  "state": {
+    "paused": "Pausiert",
+    "not_ready": "Nicht bereit",
+    "looking": "Sieht deine Clips durch",
+    "up_to_date": "Alles erledigt",
+    "copying": "Wird kopiert",
+    "copying_clips": "{count, plural, one {# Clip wird kopiert} other {# Clips werden kopiert}}",
+    "testing": "Misst, wie schnell deine Leitung ist",
+    "waiting": "Wartet",
+    "stopped": "Angehalten"
+  },
+  "stat": {
+    "copied": "kopiert",
+    "waiting": "warten",
+    "speed": "Mbit/s Upload"
+  },
+  "failed": "{count, plural, one {# Clip konnte nicht kopiert werden} other {# Clips konnten nicht kopiert werden}}",
+  "act": {
+    "pause": "Pausieren",
+    "go_on": "Fortsetzen",
+    "try_again": "Erneut versuchen",
+    "test_speed": "Tempo messen",
+    "check_again": "Erneut prüfen"
+  },
+  "going": {
+    "of": "{sent} von {total}",
+    "rate": "{rate} Mbit/s"
+  },
+  "left": {
+    "soon": "noch weniger als eine Minute",
+    "minutes": "noch {count} min",
+    "hours": "noch {count} h"
+  },
+  "found": {
+    "nothing": "Noch nicht geprüft",
+    "running": "Schreibt dort eine kleine Datei und liest sie zurück",
+    "fails": "Es klappt nicht",
+    "works": "Es klappt",
+    "free": "{size} frei",
+    "no_delete": "Dateien dort lassen sich nicht löschen"
+  },
+  "lost": {
+    "looking": "Sieht nach, welche Clips dort liegen",
+    "bringing": "{done} von {total} zurückgeholt",
+    "can": "Clips, die nur noch dort liegen, können in deine Bibliothek zurückkommen",
+    "there": "{count, plural, one {# Clip dort fehlt in deiner Bibliothek} other {# Clips dort fehlen in deiner Bibliothek}}",
+    "stay": "Ihre Videos bleiben dort und spielen von dort",
+    "bring": "Zurückholen",
+    "none": "Deine Bibliothek hat sie alle",
+    "back": "{count, plural, one {# Clip ist wieder in deiner Bibliothek} other {# Clips sind wieder in deiner Bibliothek}}"
+  }
+}

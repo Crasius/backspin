@@ -4,130 +4,86 @@ use backspin::prelude::*;
 
 #[derive(Settings)]
 pub struct Prefs {
-    /// Look
     #[setting(default = Preset::Plate, per_game)]
     pub look: Preset,
-    /// Your own look
-    /// Uses everything below in place of the look above.
     #[setting(default = false, per_game)]
     pub is_own: bool,
 
-    /// When the mouse leaves the pad
-    #[setting(default = Mode::Wrap, group = "Movement", needs = "is_own", per_game)]
+    #[setting(default = Mode::Wrap, group = "movement", needs = "is_own", per_game)]
     pub mode: Mode,
-    /// Fit the pad to each clip
-    /// A quick move fills two fifths of the pad.
-    #[setting(default = true, group = "Movement", per_game)]
+    #[setting(default = true, group = "movement", per_game)]
     pub fits: bool,
-    /// Mouse counts across the pad
-    /// Holds when the pad is not fitted to the clip.
-    #[setting(default = 2000, range = 50..=200_000, step = 50, group = "Movement", per_game)]
+    #[setting(default = 2000, range = 50..=200_000, step = 50, group = "movement", per_game)]
     pub counts: u32,
 
-    /// Trail length
-    #[setting(default = 900, range = 100..=5000, step = 100, unit = "ms", group = "Line", needs = "is_own", per_game)]
+    #[setting(default = 900, range = 100..=5000, step = 100, unit = "ms", group = "line", needs = "is_own", per_game)]
     pub trail: u32,
-    /// Line width
-    #[setting(default = 2.0, range = 1..=6, step = 0.5, unit = "px", group = "Line", needs = "is_own", per_game)]
+    #[setting(default = 2.0, range = 1..=6, step = 0.5, unit = "px", group = "line", needs = "is_own", per_game)]
     pub width: f32,
-    /// Colour
-    #[setting(default = Line::White, group = "Line", needs = "is_own", per_game)]
+    #[setting(default = Line::White, group = "line", needs = "is_own", per_game)]
     pub color: Line,
-    /// Speed shows as
-    #[setting(default = Speed::Nothing, group = "Line", needs = "is_own", per_game)]
+    #[setting(default = Speed::Nothing, group = "line", needs = "is_own", per_game)]
     pub speed: Speed,
-    /// Show clicks
-    #[setting(default = true, group = "Line", needs = "is_own", per_game)]
+    #[setting(default = true, group = "line", needs = "is_own", per_game)]
     pub clicks: bool,
 
-    /// Behind the line
-    #[setting(default = Behind::Plate, group = "Pad", needs = "is_own", per_game)]
+    #[setting(default = Behind::Plate, group = "pad", needs = "is_own", per_game)]
     pub behind: Behind,
-    /// Plate colour
-    #[setting(default = Plate::Black, group = "Pad", needs = "is_own", per_game)]
+    #[setting(default = Plate::Black, group = "pad", needs = "is_own", per_game)]
     pub plate: Plate,
-    /// Plate strength
-    #[setting(default = 55, range = 0..=100, step = 5, unit = "%", group = "Pad", needs = "is_own", per_game)]
+    #[setting(default = 55, range = 0..=100, step = 5, unit = "%", group = "pad", needs = "is_own", per_game)]
     pub strength: u32,
-    /// Corners
-    #[setting(default = 10, range = 0..=40, unit = "px", group = "Pad", needs = "is_own", per_game)]
+    #[setting(default = 10, range = 0..=40, unit = "px", group = "pad", needs = "is_own", per_game)]
     pub corners: u32,
-    /// Padding
-    #[setting(default = 0, range = 0..=25, unit = "%", group = "Pad", needs = "is_own", per_game)]
+    #[setting(default = 0, range = 0..=25, unit = "%", group = "pad", needs = "is_own", per_game)]
     pub padding: u32,
-    /// Opacity
-    #[setting(default = 100, range = 10..=100, step = 5, unit = "%", group = "Pad", needs = "is_own", per_game)]
+    #[setting(default = 100, range = 10..=100, step = 5, unit = "%", group = "pad", needs = "is_own", per_game)]
     pub opacity: u32,
 }
 
 #[derive(Choices, Clone, Copy, PartialEq)]
 pub enum Preset {
-    /// Plate
-    /// A white line on a dark plate, readable on any scene.
     Plate,
-    /// Ink
-    /// Only the line, thinner where the mouse is fast.
     Ink,
-    /// Heat
-    /// Springs back to the middle and glows with speed.
     Heat,
 }
 
 #[derive(Choices, Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
-    /// It comes back in on the other side
     Wrap,
-    /// The pad moves along
     Pan,
-    /// The line springs back to the middle
     Spring,
 }
 
 #[derive(Choices, Clone, Copy, PartialEq)]
 pub enum Speed {
-    /// Nothing
     Nothing,
-    /// Width
     Width,
-    /// Colour
     Color,
 }
 
 #[derive(Choices, Clone, Copy, PartialEq)]
 pub enum Behind {
-    /// Nothing
     Nothing,
-    /// Plate
     Plate,
-    /// Plate with dots
     Dots,
 }
 
 #[derive(Choices, Clone, Copy, PartialEq)]
 pub enum Line {
-    /// White
     White,
-    /// Blue
     Blue,
-    /// Amber
     Amber,
-    /// Green
     Green,
-    /// Red
     Red,
-    /// Violet
     Violet,
 }
 
 #[derive(Choices, Clone, Copy, PartialEq)]
 pub enum Plate {
-    /// Black
     Black,
-    /// Graphite
     Graphite,
-    /// White
     White,
-    /// Blue
     Blue,
 }
 

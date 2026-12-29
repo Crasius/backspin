@@ -115,7 +115,7 @@ fn a_package_is_not_made_when_one_of_its_views_stops_or_writes() {
     let engine = Engine::new().unwrap();
     let made = |code: &str, answer: Vec<FromAddon>| {
         let module = Module::new(page()).on("Show", code, answer).made();
-        engine.try_out(&module).map_err(|error| error.to_string())
+        engine.try_out(&module, &[]).map(|(setup, _)| setup).map_err(|error| error.to_string())
     };
     assert_eq!(made("", Vec::new()), Ok(page()));
     let stops = made("unreachable", Vec::new()).unwrap_err();

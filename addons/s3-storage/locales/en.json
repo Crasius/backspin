@@ -1,0 +1,71 @@
+{
+  "addon": {
+    "name": "Your own cloud storage",
+    "description": "Keeps your clips in your own S3-compatible bucket."
+  },
+  "groups": {
+    "place": "Where clips go",
+    "clips": "Which clips",
+    "line": "Your line"
+  },
+  "settings": {
+    "endpoint": {
+      "name": "Endpoint",
+      "hint": "Your provider's page shows it. Its region is read from it where it names one."
+    },
+    "bucket": {
+      "name": "Bucket",
+      "placeholder": "my-clips"
+    },
+    "key_id": "Access key ID",
+    "key": "Secret access key",
+    "folder": {
+      "name": "Folder in the bucket",
+      "hint": "Empty: right in the bucket."
+    },
+    "region": {
+      "name": "Region",
+      "hint": "Only when your provider asks for one the endpoint does not name."
+    },
+    "frees_space": {
+      "hint": "A clip's video leaves this PC once its copy is checked. It plays from the bucket, and you can bring it back.",
+      "name": "Free the space on this PC"
+    },
+    "after_days": {
+      "name": "Clips go after",
+      "unit": "days"
+    },
+    "auto_clips": "Clips Backspin made",
+    "own_clips": "Your own clips",
+    "recordings": "Long recordings",
+    "is_limited": "Limit the upload",
+    "most": "At most",
+    "has_hours": "Only at certain hours",
+    "from": {
+      "name": "From",
+      "unit": "o'clock"
+    },
+    "until": {
+      "name": "Until",
+      "unit": "o'clock"
+    },
+    "metered": "Also over a metered connection",
+    "speed": {
+      "name": "Your upload speed",
+      "hint": "0: what the speed test finds.",
+      "unit": "Mbit/s"
+    }
+  },
+  "page": {
+    "title": "Uploads",
+    "way": "The way to the bucket"
+  },
+  "empty": {
+    "title": "No bucket yet",
+    "how": "Fill in the endpoint, the bucket and its keys on the add-on's page."
+  },
+  "may": {
+    "storage": "Uploads your clips to the bucket you name",
+    "send_clips": "to upload them"
+  }
+}

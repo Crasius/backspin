@@ -1,0 +1,86 @@
+{
+  "addon": {
+    "name": "Rastro del mouse",
+    "description": "Dibuja sobre el clip cómo se movió tu mouse."
+  },
+  "groups": {
+    "movement": "Movimiento",
+    "line": "Línea",
+    "pad": "Pad"
+  },
+  "settings": {
+    "look": "Estilo",
+    "is_own": {
+      "name": "Tu propio estilo",
+      "hint": "Usa todo lo de abajo en lugar del estilo de arriba."
+    },
+    "mode": "Cuando el mouse sale del pad",
+    "fits": {
+      "name": "Ajustar el pad a cada clip",
+      "hint": "Un movimiento rápido ocupa dos quintos del pad."
+    },
+    "counts": {
+      "name": "Counts del mouse a lo ancho del pad",
+      "hint": "Vale cuando el pad no se ajusta al clip."
+    },
+    "trail": "Duración del rastro",
+    "width": "Ancho de la línea",
+    "color": "Color",
+    "speed": "La velocidad se ve como",
+    "clicks": "Mostrar clics",
+    "behind": "Detrás de la línea",
+    "plate": "Color de la placa",
+    "strength": "Intensidad de la placa",
+    "corners": "Esquinas",
+    "padding": "Margen",
+    "opacity": "Opacidad"
+  },
+  "choices": {
+    "preset": {
+      "plate": {
+        "name": "Placa",
+        "hint": "Una línea blanca sobre una placa oscura, legible en cualquier escena."
+      },
+      "ink": {
+        "name": "Tinta",
+        "hint": "Solo la línea, más fina donde el mouse va rápido."
+      },
+      "heat": {
+        "name": "Calor",
+        "hint": "Vuelve al centro como un resorte y brilla con la velocidad."
+      }
+    },
+    "mode": {
+      "wrap": "Vuelve a entrar por el otro lado",
+      "pan": "El pad se mueve con él",
+      "spring": "La línea vuelve al centro como un resorte"
+    },
+    "speed": {
+      "nothing": "Nada",
+      "width": "Grosor",
+      "color": "Color"
+    },
+    "behind": {
+      "nothing": "Nada",
+      "plate": "Placa",
+      "dots": "Placa con puntos"
+    },
+    "line": {
+      "white": "Blanco",
+      "blue": "Azul",
+      "amber": "Ámbar",
+      "green": "Verde",
+      "red": "Rojo",
+      "violet": "Violeta"
+    },
+    "plate": {
+      "black": "Negro",
+      "graphite": "Grafito",
+      "white": "Blanco",
+      "blue": "Azul"
+    }
+  },
+  "may": {
+    "input": "para dibujar cómo se movió tu mouse"
+  }
+}

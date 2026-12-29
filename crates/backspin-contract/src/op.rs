@@ -35,7 +35,7 @@ pub enum Question {
     HasSecret(String),
     /// The game that runs, by its id.
     Running,
-    /// Its own language file's words, in the user's language.
+    /// Its words in the user's language.
     Words,
     /// How its storage does ([`crate::storage`]).
     Storage,
@@ -89,13 +89,29 @@ pub enum Answer {
     HasSecret(bool),
     /// As in [`crate::link::ToHost::Running`].
     Running(Vec<GameRun>),
-    Words(Option<Blob>),
+    /// `None` while the user reads English, which stands in the add-on's code.
+    Words(Option<Box<Words>>),
     /// `None` for an add-on without a storage.
     Storage(Option<Box<StorageState>>),
     /// Nothing for a clip without recorded input.
     AboutInput(Option<Box<input::About>>),
     Input(Option<Box<input::Input>>),
 }
+
+/// The words of an add-on in another language than English.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Words {
+    /// `de`. The user's language, also where the add-on has no words in it: numbers and dates
+    /// follow it all the same.
+    pub language: String,
+    /// The messages by the crate that says them and their dotted key: what several add-ons share
+    /// brings words of its own.
+    pub messages: Messages,
+}
+
+/// `{"organise": {"menu.add": "Zur Sammlung hinzufügen"}}`
+pub type Messages = std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
 
 /// Which clips; nothing set means all of them, the newest first.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

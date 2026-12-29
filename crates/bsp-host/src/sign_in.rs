@@ -38,6 +38,7 @@ use backspin_contract::storage::SignIn;
 use bsp_cloud::KeyStore;
 use bsp_cloud::http::{Line, Timeouts};
 use bsp_cloud::secret::Secret;
+use bsp_i18n::t;
 use bsp_store::json_file;
 use bsp_store::packages::file_name;
 use oauth2::basic::{BasicClient, BasicErrorResponse, BasicErrorResponseType, BasicTokenResponse};
@@ -131,7 +132,7 @@ impl SignIns {
             return Ok(Token::Is(copy(access)));
         }
         let Some(refresh) = &own.refresh else {
-            return Err(fault(FaultKind::NotAllowed, "Nobody is signed in"));
+            return Err(fault(FaultKind::NotAllowed, t!("sign_in.nobody")));
         };
         let spent = RefreshToken::new(refresh.expose().to_owned());
         match self.refreshed(&own.service, &spent) {
@@ -189,7 +190,7 @@ impl SignIns {
             own.refresh = Some(refresh);
         }
         if own.refresh.is_none() {
-            return Err(fault(FaultKind::Failed, "The service did not finish the sign-in"));
+            return Err(fault(FaultKind::Failed, t!("sign_in.unfinished")));
         }
         let lasts = tokens.expires_in().unwrap_or(LASTS).saturating_sub(EARLY);
         let access = Secret::new(tokens.access_token().secret().clone());
@@ -206,7 +207,7 @@ impl SignIns {
         let stored = self.secrets.load_secret(&file_name(&name));
         if written.is_err() || !matches!(stored, Ok(Some(_))) {
             self.forget(&name);
-            return Err(fault(FaultKind::Failed, "Windows did not keep the sign-in"));
+            return Err(fault(FaultKind::Failed, t!("sign_in.not_kept")));
         }
         self.held().insert(name, own);
         Ok(())
@@ -298,9 +299,9 @@ fn sorted(error: &Failed) -> Asked {
             Asked::Ended
         }
         RequestTokenError::Request(_lost) => {
-            Asked::Failed(fault(FaultKind::Unreachable, "The service does not answer"))
+            Asked::Failed(fault(FaultKind::Unreachable, t!("sign_in.silent")))
         }
-        _ => Asked::Failed(fault(FaultKind::Busy, "The service cannot sign you in now")),
+        _ => Asked::Failed(fault(FaultKind::Busy, t!("sign_in.busy"))),
     }
 }
 
@@ -340,12 +341,12 @@ pub(crate) fn sign_in(service: SignIn, own: &Own, work: &Work) -> Result<Blob, F
     let code = match came {
         Came::Code(code) => code,
         Came::Refused(why) => {
-            say(&mut browser, "You did not sign in", "You can close this page.");
+            say(&mut browser, t!("sign_in.page.none"), t!("sign_in.page.close"));
             let is_cancelled = why == "access_denied";
             let (kind, text) = if is_cancelled {
-                (FaultKind::Declined, "The sign-in was cancelled")
+                (FaultKind::Declined, t!("sign_in.cancelled"))
             } else {
-                (FaultKind::Failed, "The service did not finish the sign-in")
+                (FaultKind::Failed, t!("sign_in.unfinished"))
             };
             return Err(fault(kind, text));
         }
@@ -355,14 +356,14 @@ pub(crate) fn sign_in(service: SignIn, own: &Own, work: &Work) -> Result<Blob, F
     let tokens = asked.request(&|request| sign_ins.send(request));
     let begun = tokens
         .map_err(|error| match sorted(&error) {
-            Asked::Ended => fault(FaultKind::Failed, "The service did not accept the sign-in"),
+            Asked::Ended => fault(FaultKind::Failed, t!("sign_in.not_accepted")),
             Asked::Failed(fault) => fault,
         })
         .and_then(|tokens| own.keep.signed_in(service, &tokens));
     work.send(Event::SecretChanged(work.addon().to_owned()));
     match &begun {
-        Ok(()) => say(&mut browser, "You are signed in", "Go back to Backspin."),
-        Err(_) => say(&mut browser, "The sign-in did not work", "Go back to Backspin."),
+        Ok(()) => say(&mut browser, t!("sign_in.page.done"), t!("sign_in.page.back")),
+        Err(_) => say(&mut browser, t!("sign_in.page.failed"), t!("sign_in.page.back")),
     }
     begun.map(|()| Blob::default())
 }

@@ -1,6 +1,5 @@
 [package]
 name = "valorant"
-description = "Auto clips of your kills, clutches and knife kills."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +7,6 @@ license-file.workspace = true
 publish.workspace = true
 
 [package.metadata.backspin]
-name = "VALORANT"
 icon = "crosshair"
 
 [lib]

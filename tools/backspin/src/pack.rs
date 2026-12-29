@@ -5,17 +5,19 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use backspin_contract::name_of;
+use backspin_contract::op::Words;
 use backspin_contract::package::{Package, Permission, SettingKind, Setup};
 use backspin_contract::place::{Contribution, Place};
 use bsp_store::packages::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE};
 use bsp_wasm::Engine;
 
 use crate::build::{self, Speed};
+use crate::locales;
 use crate::project::Project;
 use crate::{Result, complain, say};
 
 /// What a package takes along as it lies in the add-on's folder.
-const FOLDERS: &[&str] = &["pictures", "words", "game"];
+const FOLDERS: &[&str] = &["pictures", "game"];
 
 /// Builds `projects` and writes a package for each: into `to`, or beside what cargo builds.
 pub(crate) fn pack(projects: &[Project], to: Option<&Path>) -> Result {
@@ -41,6 +43,7 @@ pub(crate) fn pack(projects: &[Project], to: Option<&Path>) -> Result {
 /// The package of one add-on whose module is built.
 fn pack_one(engine: &Engine, own: &Project, to: Option<&Path>) -> Result {
     let own = own.sound()?;
+    locales::is_whole(own)?;
     let made = make(engine, own, build::module_of(own, Speed::Small)?.as_deref())?;
     let to = to.map_or_else(|| beside(own), Path::to_owned).join(&own.package.id);
     let compiled = made.module.as_ref().map(|wasm| engine.compile(wasm)).transpose();
@@ -60,16 +63,23 @@ fn beside(own: &Project) -> PathBuf {
 pub(crate) struct Made {
     pub(crate) package: Package,
     module: Option<Vec<u8>>,
+    /// What it says in other languages.
+    words: Vec<Words>,
     folder: PathBuf,
 }
 
 /// Asks the module what it adds, tries its views and puts the package together.
 pub(crate) fn make(engine: &Engine, own: &Project, module: Option<&Path>) -> Result<Made> {
     let mut package = own.package.clone();
-    let mut wasm = None;
+    let (mut wasm, mut words) = (None, Vec::new());
     if let Some(file) = module {
         let read = fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
-        package.setup = engine.try_out(&read).map_err(|error| error.to_string())?;
+        words = locales::all(own)?;
+        let (setup, theirs) = engine.try_out(&read, &words).map_err(|error| error.to_string())?;
+        package.setup = setup;
+        for (words, setup) in words.iter().zip(theirs) {
+            package.learns(&words.language, in_language(&package, words, setup))?;
+        }
         wasm = Some(read);
     } else {
         let problems = package.setup.problems();
@@ -77,7 +87,20 @@ pub(crate) fn make(engine: &Engine, own: &Project, module: Option<&Path>) -> Res
             return Err(problems.join("\n       "));
         }
     }
-    Ok(Made { package, module: wasm, folder: own.folder.clone() })
+    Ok(Made { package, module: wasm, words, folder: own.folder.clone() })
+}
+
+/// `package` as it says itself in the language of `words`, where its `setup` is `setup`.
+fn in_language(package: &Package, words: &Words, setup: Setup) -> Package {
+    let own = words.messages.get(&package.id);
+    let said =
+        |key: &str, english: &String| own.and_then(|own| own.get(key)).unwrap_or(english).clone();
+    Package {
+        name: said("addon.name", &package.name),
+        description: said("addon.description", &package.description),
+        setup,
+        ..package.clone()
+    }
 }
 
 impl Made {
@@ -112,6 +135,13 @@ impl Made {
                 copy(&from, &to.join(name))?;
             }
         }
+        let languages = to.join(locales::FOLDER);
+        remove(&languages)?;
+        for own in &self.words {
+            fs::create_dir_all(&languages)?;
+            let file = languages.join(format!("{}.json", own.language));
+            fs::write(file, serde_json::to_vec(&own.messages)?)?;
+        }
         if let Some(wasm) = &self.module {
             fs::write(to.join(CODE_FILE), wasm)?;
         }
@@ -124,6 +154,7 @@ impl Made {
     pub(crate) fn print(&self) -> Vec<u8> {
         let mut print = serde_json::to_vec(&self.package).unwrap_or_default();
         print.extend(self.module.iter().flatten());
+        print.extend(self.words.iter().flat_map(|own| format!("{own:?}").into_bytes()));
         let mut folders: Vec<_> = FOLDERS.iter().map(|name| self.folder.join(name)).collect();
         while let Some(folder) = folders.pop() {
             for item in fs::read_dir(folder).into_iter().flatten().flatten() {

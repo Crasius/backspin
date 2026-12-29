@@ -1,4 +1,8 @@
 //! What a place shows, and under which name.
+#![expect(
+    clippy::unused_self,
+    reason = "a method of an add-on takes `&self`, whether it needs it or not"
+)]
 
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip};

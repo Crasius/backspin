@@ -1,6 +1,15 @@
 //! What the pages in `docs/addons` show is compiled: every block of Rust there stands, line by line,
 //! in one of the files beside this one.
 #![expect(dead_code, reason = "the examples are shown, not run")]
+#![expect(
+    clippy::cast_precision_loss,
+    clippy::needless_pass_by_value,
+    clippy::redundant_closure,
+    clippy::struct_field_names,
+    clippy::unused_async_trait_impl,
+    clippy::unused_self,
+    reason = "they read as an add-on is written, which asks for no such care"
+)]
 
 #[path = "docs/cookbook.rs"]
 mod cookbook;

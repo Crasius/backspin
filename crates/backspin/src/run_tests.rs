@@ -201,5 +201,5 @@ fn what_a_newer_backspin_says_is_passed_over_with_a_line_and_the_work_goes_on() 
     let (view, contribution) = (ViewId(7), "count".to_owned());
     let shown = run::handle(ToAddon::Show { view, contribution, subject: Subject::Newer });
     assert_eq!(logged(&shown), 1);
-    assert!(!show(VIEW).is_empty());
+    assert_eq!(shown(&show(VIEW)).len(), 1);
 }

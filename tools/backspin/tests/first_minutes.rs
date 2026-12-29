@@ -11,7 +11,7 @@ fn backspin(here: &Path, args: &[&str]) -> String {
     tool.args(args).current_dir(here).env_remove("BACKSPIN_CALLED");
     // All of them share what they build.
     tool.env("CARGO_TARGET_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("built"));
-    let done = tool.output().unwrap();
+    let done = tool.output().expect("the tool starts");
     let words = [done.stdout, done.stderr].map(|own| String::from_utf8_lossy(&own).into_owned());
     let words = words.concat();
     assert!(done.status.success(), "backspin {}:\n{words}", args.join(" "));

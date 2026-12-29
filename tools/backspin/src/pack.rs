@@ -25,14 +25,10 @@ pub(crate) fn pack(projects: &[Project], to: Option<&Path>) -> Result {
     // Together, what they share is built once. When one does not build, the others still can.
     let together = build::modules(&all, Speed::Small);
     if together.is_err() && projects.len() == 1 {
-        return together.map(|_| ());
+        return together;
     }
     for own in projects {
-        let alone = if together.is_ok() {
-            Ok(())
-        } else {
-            build::modules(&[own], Speed::Small).map(|_| ())
-        };
+        let alone = if together.is_ok() { Ok(()) } else { build::modules(&[own], Speed::Small) };
         if let Err(error) = alone.and_then(|()| pack_one(&engine, own, to)) {
             complain(format!("{}: {error}", own.package.id));
             left.push(own.package.id.as_str());
@@ -132,7 +128,7 @@ impl Made {
                 match item.metadata() {
                     Ok(about) if about.is_dir() => folders.push(item.path()),
                     about => {
-                        print.extend(format!("{about:?}{}", item.path().display()).into_bytes())
+                        print.extend(format!("{about:?}{}", item.path().display()).into_bytes());
                     }
                 }
             }

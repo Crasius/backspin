@@ -1,4 +1,8 @@
 //! Sheets that are opened from sheets: each closes itself and no other.
+#![expect(
+    clippy::unused_self,
+    reason = "a method of an add-on takes `&self`, whether it needs it or not"
+)]
 
 use backspin::contract::op::Op;
 use backspin::prelude::*;

@@ -1,4 +1,8 @@
 //! Settings an earlier version of the add-on saved, and errors a test must not pass over.
+#![expect(
+    clippy::unused_self,
+    reason = "a method of an add-on takes `&self`, whether it needs it or not"
+)]
 
 use backspin::contract::message::Level;
 use backspin::prelude::*;
@@ -46,7 +50,7 @@ impl Runs {
         text(format!("{} {} {:?}", own.weeks, own.show_chart, own.pace)).into_view()
     }
 
-    async fn tag(&self) -> Result {
+    fn tag(&self) -> Result {
         bail!("There is nothing to tag")
     }
 }

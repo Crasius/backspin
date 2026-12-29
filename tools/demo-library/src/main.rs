@@ -217,8 +217,8 @@ fn sidecar(id: u128, clip: &Clip, video: &Drawn) -> Done<Sidecar> {
     let facets = clip.session.iter().filter(|(name, _)| known.contains(&name.as_str()));
     let facets: Vec<Value> =
         facets.map(|(kind, value)| json!({ "kind": kind, "value": value })).collect();
-    let facts = clip.facts.iter().map(|(name, fact)| (name, BASE64.encode(&fact.0)));
-    let facts: BTreeMap<&String, String> = facts.collect();
+    let known_facts = clip.facts.iter().map(|(name, fact)| (name, BASE64.encode(&fact.0)));
+    let known_facts: BTreeMap<&String, String> = known_facts.collect();
     let sound = |kind| json!({ "kind": kind, "sample_rate": 48_000, "channels": 2 });
     let written = json!({
         "version": SIDECAR_VERSION,
@@ -241,7 +241,7 @@ fn sidecar(id: u128, clip: &Clip, video: &Drawn) -> Done<Sidecar> {
         "favourite": clip.favourite,
         "tags": clip.tags,
         "facets": facets,
-        "ext": facts,
+        "ext": known_facts,
     });
     Ok(serde_json::from_value(written)?)
 }

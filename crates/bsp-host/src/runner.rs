@@ -399,7 +399,7 @@ impl Runner {
             ToAddon::Call { method, .. } => method,
             ToAddon::Setup => "setup",
             ToAddon::Done { .. } | ToAddon::Progress { .. } => "after a wait",
-            ToAddon::Hide(_) | ToAddon::Changed(_) => "after a change",
+            ToAddon::Hide(_) | ToAddon::Changed(_) | ToAddon::Newer => "after a change",
         }
     }
 

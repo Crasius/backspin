@@ -591,6 +591,7 @@ StorageState
   run?: Option<Upload>
   failed?: Option<(u32, String)>
   speed?: Option<u32>
+  found?: Found
 Doing
   | NotReady
   | Looking
@@ -605,17 +606,24 @@ Check
   | Passed can_delete: bool free: Option<u64>
   | Failed (String)
 Upload
-  sent?: u64
-  total?: u64
-  part?: f32
-  rate?: Option<u64>
-  left?: Option<Span>
+  done: u32
+  total: u32
+  part: f32
+  left: Option<Span>
+Found
+  is_looking: bool
+  done: u32
+  total: u32
+  added: u32
 StorageOp
   | Check
   | Pause (bool)
   | TryAgain
   | Measure
   | Send (Vec<ClipId>)
+  | Find
+  | Put name: String file: Media
+  | Remove (String)
 Begin
   name: String
   bytes: u64

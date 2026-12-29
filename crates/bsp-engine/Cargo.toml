@@ -10,6 +10,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# A video of drawn pictures (src/export/drawn.rs), for tools/sample-clips alone.
+drawn-video = []
+
 [dependencies]
 # What the add-on host says to a recorder, and hears of it.
 backspin-contract.workspace = true

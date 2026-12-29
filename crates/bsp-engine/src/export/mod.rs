@@ -59,6 +59,8 @@ mod blend;
 pub mod codec_check;
 pub mod compose;
 mod control;
+#[cfg(feature = "drawn-video")]
+pub mod drawn;
 mod encode;
 mod fit;
 mod frames;

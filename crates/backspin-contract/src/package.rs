@@ -20,6 +20,12 @@ use crate::place::{Contribution, Place};
 use crate::view::Icon;
 use crate::{icons, is_default, keys, name_of};
 
+/// What makes a folder a package.
+pub const PACKAGE_FILE: &str = "addon.json";
+/// Its code, and the same compiled for this kind of PC.
+pub const CODE_FILE: &str = "addon.wasm";
+pub const COMPILED_FILE: &str = "addon.cwasm";
+
 /// Whether `id` can name an add-on: words of small letters and digits with `-` between them, at
 /// most 48 characters, and no name Windows keeps for a device. It is then safe as a folder, a
 /// file and a part of a name.
@@ -379,6 +385,10 @@ impl Permission {
     }
 }
 
+/// The fact that holds a clip's own values of its add-on's settings, those a game can have too
+/// ([`Setting::is_per_game`]): an encoded map from key to value. They win over the game's.
+pub const CLIP_SETTINGS: &str = "settings";
+
 /// One setting; the app draws it and keeps its value.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -397,6 +407,10 @@ pub struct Setting {
     /// Whether a game can have a value of its own.
     #[serde(skip_serializing_if = "is_default")]
     pub is_per_game: bool,
+    /// Kept like every other and shown on no page of the app: the add-on has a page of its own for
+    /// it.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_hidden: bool,
     /// The key of a switch that must be on for this one to matter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs: Option<String>,

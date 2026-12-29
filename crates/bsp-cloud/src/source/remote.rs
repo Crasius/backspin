@@ -11,7 +11,7 @@
 //!
 //! # A read ahead
 //! [`RemoteSource::read_ahead_at`] is the read of a reader that fills a buffer ahead of the
-//! playhead (the app's read-ahead pipe, `bsp_addon_kit::stream`). It waits for its block like a
+//! playhead (the app's read-ahead pipe, `bsp_storage::stream`). It waits for its block like a
 //! read, but it never moves the position and never counts as a reader that waits: a seek's
 //! blocks are always fetched first. Its span comes next after a waited-for one, wherever it
 //! lies, and the window ahead grows from the last block it asked for, so the app's buffer and

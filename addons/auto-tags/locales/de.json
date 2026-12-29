@@ -1,9 +1,13 @@
 {
   "addon": {
     "name": "Auto-Tags",
-    "description": "Gibt neuen Clips Tags für Modus, Map und deine besten Kills."
+    "description": "Gibt Clips Tags für Champion, Map, Ergebnis und beste Kills."
   },
   "settings": {
+    "who": {
+      "name": "Champion, Held oder Map",
+      "hint": "Wofür ein Match steht, zum Beispiel ahri oder nuke."
+    },
     "mode": {
       "name": "Modus",
       "hint": "Zum Beispiel competitive oder deathmatch."
@@ -11,6 +15,10 @@
     "map": {
       "name": "Map",
       "hint": "Zum Beispiel de_mirage."
+    },
+    "result": {
+      "name": "Ergebnis",
+      "hint": "Zum Beispiel victory oder defeat, sobald das Match vorbei ist."
     },
     "scenario": {
       "name": "Szenario",

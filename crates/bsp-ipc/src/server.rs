@@ -1,7 +1,7 @@
 //! The serving end of a pipe: [`PipeServer`] accepts up to [`MAX_CLIENTS`] clients on one pipe
 //! name and hands their commands to one callback; [`PipeSender`] queues notices for them. The
-//! recorder serves its pipe with [`IpcServer`] and an add-on its own with
-//! [`crate::AddonServer`]; both are this type with their [`Protocol`].
+//! recorder serves its pipe with [`IpcServer`] and a storage its own with
+//! [`crate::StorageServer`]; both are this type with their [`Protocol`].
 //!
 //! Threads: one per client slot, each owning one pipe instance for the server's whole life
 //! (connect, serve, disconnect, connect again), so the name always has a live instance and no
@@ -44,7 +44,7 @@ use crate::platform::{
 use crate::protocol::{Protocol, RecorderPipe};
 use crate::session::{self, SessionEnd, Signals};
 
-/// The recorder's server: the app and the add-ons are its clients.
+/// The recorder's server: the app and the storages are its clients.
 pub type IpcServer = PipeServer<RecorderPipe>;
 /// Queues the recorder's notices.
 pub type NoticeSender = PipeSender<RecorderPipe>;

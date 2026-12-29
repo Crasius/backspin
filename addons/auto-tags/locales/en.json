@@ -1,9 +1,13 @@
 {
   "addon": {
     "name": "Auto tags",
-    "description": "Tags new clips with their mode, map and best kills."
+    "description": "Tags new clips with champion, map, result and best kills."
   },
   "settings": {
+    "who": {
+      "name": "Champion, hero or map",
+      "hint": "What a match is known by, such as ahri or nuke."
+    },
     "mode": {
       "name": "Mode",
       "hint": "Such as competitive or deathmatch."
@@ -11,6 +15,10 @@
     "map": {
       "name": "Map",
       "hint": "Such as de_mirage."
+    },
+    "result": {
+      "name": "Result",
+      "hint": "Such as victory or defeat, once the match is over."
     },
     "scenario": {
       "name": "Scenario",

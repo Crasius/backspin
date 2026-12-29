@@ -12,16 +12,22 @@
 //! it. What goes wrong is one sentence with the place; the compiler's own words are passed on as
 //! they are, because they are good.
 //!
+//! The release is packed on Linux, so [`pack`] builds there too; [`dev`] and [`shot`] need Windows.
+//!
 //! The parts: [`project`] finds the add-ons, [`build`] has cargo build them, [`pack`] asks a
 //! module what it adds and writes the package, [`locales`] reads its languages, [`dev`] is the loop, [`shot`] draws views, [`create`] makes a new
 //! one.
 
+#![cfg_attr(not(windows), expect(dead_code, reason = "what `dev` and `shot` alone use"))]
+
 mod build;
 mod create;
+#[cfg(windows)]
 mod dev;
 mod locales;
 mod pack;
 mod project;
+#[cfg(windows)]
 mod shot;
 
 use std::io::Write;
@@ -65,6 +71,7 @@ fn run(args: &[String]) -> Result {
     }
     let asked = Asked::read(rest)?;
     match command {
+        #[cfg(windows)]
         "dev" => dev::dev(&asked.names),
         "test" => {
             let projects = project::find(&asked.names, asked.all)?;
@@ -72,6 +79,7 @@ fn run(args: &[String]) -> Result {
             let languages = locales::test(&projects);
             build::test(&projects).and(languages)
         }
+        #[cfg(windows)]
         "shot" => shot::shot(&project::find(&asked.names, asked.all)?, asked.is_light),
         "pack" => pack::pack(&project::find(&asked.names, asked.all)?, asked.to.as_deref()),
         "help" | "--help" | "-h" => {

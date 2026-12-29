@@ -1,5 +1,5 @@
 //! What an add-on holds of a track, for the timeline's buffered band: [`Watch::run`] reads the
-//! track's map pipe (`bsp_ipc::held`; `bsp_addon_kit::stream`, The map pipe) on a thread of its
+//! track's map pipe (`bsp_ipc::held`; `bsp_storage::stream`, The map pipe) on a thread of its
 //! own and keeps the newest map as shares of the track.
 //!
 //! - **No polling.** The add-on answers a request when its map differs from the version the
@@ -17,9 +17,9 @@ use std::fs::File;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bsp_addon::block::{ANSWER_HEAD, BlockRequest, BlockStatus};
 use bsp_ipc::data;
 use bsp_ipc::held::HeldMap;
+use bsp_ipc::storage::block::{ANSWER_HEAD, BlockRequest, BlockStatus};
 use bsp_model::time::TimeSpan;
 
 use super::Shared;

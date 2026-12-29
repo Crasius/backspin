@@ -11,58 +11,16 @@
     "no_hello": "No aceptó el saludo inicial: {error}"
   },
   "dial": {
-    "no_start": "Su programa no se inició: {error}.",
     "unreached": "No se pudo contactar: {error}.",
     "closed": "se cerró su conexión.",
     "protocol": "no respetó el protocolo: {error}."
   },
-  "permission": {
-    "network": "Red",
-    "clips": "Tus clips",
-    "remove_videos": "Eliminar videos de esta PC",
-    "credentials": "Claves e inicio de sesión",
-    "background": "Segundo plano",
-    "browser": "Navegador",
-    "graphics_card": "Tarjeta gráfica",
-    "other": "Otros",
-    "in_background": "Sigue trabajando con la ventana de Backspin cerrada.",
-    "this_pc": "Solo se conecta a programas de esta PC.",
-    "configured": "Solo se conecta al lugar que configures en sus ajustes.",
-    "servers": "Solo se conecta a estos servidores."
-  },
-  "uninstall": {
-    "title": "¿Desinstalar {name}?",
-    "only_there": "{count, plural, one {{count} clip está solo ahí. Se queda ahí, pero Backspin no puede reproducirlo sin el add-on.} many {{count} clips están solo ahí. Se quedan ahí, pero Backspin no puede reproducirlos sin el add-on.} other {{count} clips están solo ahí. Se quedan ahí, pero Backspin no puede reproducirlos sin el add-on.}}",
-    "stays": "Sus ajustes se quedan en esta PC. Puedes volver a agregarlo con el instalador de Backspin.",
-    "done": "{name} se desinstaló.",
-    "failed": "{name} no se desinstaló: {error}"
-  },
   "addons": {
-    "details": "Detalles de {name}",
-    "uninstall": "Desinstalar",
     "not_installed": "Solo en {place} · su add-on no está instalado",
     "needed": "Solo en {place} · necesita el add-on {name}",
     "off": "El add-on {id} no está activado.",
     "no_copy": "Este clip no tiene ninguna copia.",
-    "no_view": "El add-on {id} no tiene la vista {view}.",
-    "no_section": "Falló la sección de la vista: {error}.",
-    "view_unopened": "La vista no se abrió: {error}.",
-    "no_player": "Ningún add-on puede reproducir este clip.",
-    "title": "Add-ons",
-    "version": "Versión {version}",
-    "version_by": "Versión {version} de {author}",
-    "open": "Abrir",
-    "idle": "No está corriendo.",
-    "refused": "No quiso correr: {why}",
-    "stopped_why": "Se detuvo: {why}",
-    "working": "Corriendo: trabajando en un clip.",
-    "waiting": "Corriendo: en espera. {why}",
-    "paused": "En pausa.",
-    "stopped": "Detenido.",
-    "stopped_problem": "Detenido: {problem}",
-    "not_set_up": "Aún no hay nada configurado.",
-    "page_off": "Este add-on está desactivado.",
-    "page_starting": "Iniciando el add-on…"
+    "no_player": "Ningún add-on puede reproducir este clip."
   },
   "stream": {
     "no_answer": "{name} no respondió.",
@@ -74,50 +32,24 @@
     "bad_id": "su id",
     "no_addon": "Aquí no corre ningún add-on."
   },
-  "view": {
-    "unopened": "La vista no se abrió.",
-    "silent": "No responde",
-    "refused": "La vista dibujó algo que la app rechaza: {what}",
-    "opening": "Abriendo…"
-  },
   "copies": {
     "lost": "Se perdió la conexión con la copia.",
-    "no_windows": "Esta versión de Backspin no muestra ventanas propias de los add-ons.",
     "back_short": "Trayendo",
     "back_long": "Trayendo de vuelta a esta PC",
     "delete_short": "Eliminando",
     "delete_long": "Eliminando el clip y su copia",
-    "link_short": "Compartiendo",
-    "link_long": "Creando el enlace",
-    "share": "Compartir enlace",
-    "copy_link": "Copiar enlace",
-    "stop_sharing": "Dejar de compartir",
     "stop_back": "Dejar de traer",
     "stop_fetch": "Dejar de obtener el clip",
     "stop_upload": "Detener la subida",
     "stop_remove": "Dejar de quitar de esta PC",
     "stop_delete": "Dejar de eliminar",
-    "stop_link": "Dejar de crear el enlace",
     "stop": "Detener"
-  },
-  "share": {
-    "download": "Descargando",
-    "download_long": "Compartir, paso {at} de {of}: descargando el clip",
-    "prepare": "Preparando",
-    "prepare_long": "Compartir, paso {at} de {of}: preparando el video",
-    "encode": "Recodificando",
-    "encode_long": "Compartir, paso {at} de {of}: recodificando el video",
-    "upload": "Subiendo",
-    "upload_long": "Compartir, paso {at} de {of}: subiendo",
-    "link": "Creando enlace",
-    "link_long": "Compartir, paso {at} de {of}: creando el enlace"
   },
   "start_again": "Volver a iniciar",
   "starting": "Iniciando…",
   "close": "Cerrar",
   "places": {
     "new_stay": "Los clips nuevos se quedan en esta PC.",
-    "not_installed": "{name} ya no está instalado, así que no se envían clips ahí. El instalador de Backspin lo vuelve a instalar.",
     "cannot_run": "{name} no funciona con esta versión de Backspin, así que no se envían clips ahí.",
     "no_start": "No se inició.",
     "stopped": "Se detuvo.",
@@ -134,11 +66,6 @@
     "still_reading": "Backspin aún está leyendo tus clips y todavía no sabe si algunos están solo ahí.",
     "only_there": "{count, plural, one {{count} clip está solo ahí y no se podría reproducir sin él.} many {{count} clips están solo ahí y no se podrían reproducir sin él.} other {{count} clips están solo ahí y no se podrían reproducir sin él.}}",
     "stays_on": "{name} sigue activado y recibiendo clips: {why}"
-  },
-  "stored": {
-    "none": "Aún no hay clips guardados aquí.",
-    "clips": "{count, plural, one {{count} clip} many {{count} clips} other {{count} clips}}, {size}",
-    "clips_alone": "{count, plural, one {{count} clip} many {{count} clips} other {{count} clips}}, {size}; {alone} solo ahí, lo que ahorra {saved} en esta PC"
   },
   "moves": {
     "reading": "Leyendo tus clips…",
@@ -384,7 +311,6 @@
     "copy_link": "Copiar enlace",
     "open_link": "Abrir enlace",
     "no_browser": "El navegador no se abrió: {error}.",
-    "copied_text": "Copiado al portapapeles.",
     "copied": "Archivo copiado",
     "copied_all": "{count} archivos copiados",
     "not_copied": "El archivo no se copió: {error}."
@@ -469,22 +395,6 @@
     "damaged": "La disposición guardada de la ventana estaba dañada; empieza de cero.",
     "repaired": "Partes de la disposición guardada de la ventana estaban dañadas y empiezan de cero."
   },
-  "addon_standing": {
-    "needs_update": "Necesita una actualización para esta versión de Backspin",
-    "needs_newer_base": "Necesita un Backspin más reciente"
-  },
-  "addon_manifest": {
-    "not_opened": "su manifiesto no se abre: {error}",
-    "not_read": "su manifiesto no se puede leer: {error}",
-    "too_large": "su manifiesto es demasiado grande",
-    "refused": "su manifiesto se rechazó: {problem}",
-    "bad_id": "su id no son palabras en minúsculas unidas por guiones",
-    "not_its_folder": "su id no es el nombre de su carpeta, {folder}",
-    "no_name": "no tiene nombre",
-    "bad_exe": "su programa no es un nombre de archivo que empiece con \"{prefix}\"",
-    "bad_view": "el id de su vista {id} está mal escrito o repetido",
-    "needs_exe": "no indica ningún programa, pero necesita uno"
-  },
   "addon": {
     "title": "Add-ons",
     "about": "Acerca de {name}",
@@ -553,8 +463,6 @@
     "uses_cpu": "Usa {memory} de memoria, {seconds} s de procesador desde el inicio",
     "settings": "Ajustes",
     "change": "Cambiar",
-    "less": "Menos: {name}",
-    "more": "Más: {name}",
     "no_folder": "Ninguna carpeta",
     "remove": "Quitar",
     "remove_secret": "Quitar: {name}",

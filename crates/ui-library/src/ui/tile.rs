@@ -125,6 +125,8 @@ pub(super) struct Tile<'a> {
     /// The export presets the menu's Export offers and what Re-encode's templates make
     /// (`menu::Export`).
     pub offered: (&'a [ExportPreset], Option<menu::Recordings<'a>>),
+    /// Recorded input was found beside the clip's video (`super::Input`).
+    pub has_input: bool,
     /// What add-ons put into the menu (`menu::Facts::added`).
     pub added: Option<menu::Added<'a>>,
     /// What add-ons say on the card, and the group whose only clip it is.
@@ -192,6 +194,8 @@ pub(super) enum Ask {
     /// Split into clips: the long recording cut into the clips its game's auto clip rules make.
     Split,
     OpenFolder,
+    /// "Remove input data": the mouse and the keys recorded with the clip.
+    RemoveInput,
     Favourite(bool),
     Reveal,
     CopyFile,
@@ -213,7 +217,7 @@ pub(super) enum Ask {
     /// Shift+arrow: extend the range to the tile in that direction.
     Extend(Step),
     /// The add-on entry at this place of the menu's offers (`super::menu::in_menu`).
-    Addon(usize, Option<usize>),
+    Addon(usize),
     /// The entry at this place of those the add-ons put into the menu (`super::added::menu`), or
     /// one beside it.
     Added(usize, Option<usize>),
@@ -238,9 +242,8 @@ pub(super) struct Out {
     pub is_hovered: bool,
     /// The tile's menu is open: no overlay covers the tile meanwhile.
     pub is_menu_open: bool,
-    /// The menu opened this frame while an add-on host runs: the app asks the add-ons for
-    /// their entries.
-    pub wants_offers: bool,
+    /// It opened this frame.
+    pub has_opened: bool,
     /// A drag of the tile started: its clips go onto the page's drag (`super::drag_out`).
     pub is_dragged: bool,
     pub ask: Option<Ask>,
@@ -342,7 +345,7 @@ pub(super) fn show(
             ask = Some(Ask::Blocked);
         }
         let is_open_now = menu::is_open(ui, &response);
-        let wants_offers = is_open_now && !is_menu_open && tile.copies.is_some();
+        let has_opened = is_open_now && !is_menu_open;
         let is_menu_open = is_menu_open || is_open_now;
         let is_dragged = response.drag_started();
         if let Some(reason) = broken {
@@ -358,7 +361,7 @@ pub(super) fn show(
             // `rests_long`). One whose copy cannot be reached has nothing to play.
             is_hovered: is_pointed && broken.is_none() && !on_button && tile.mark.plays(),
             is_menu_open,
-            wants_offers,
+            has_opened,
             is_dragged,
             ask: ask.or(chosen).or(keyed),
         }
@@ -492,17 +495,19 @@ fn on_buttons(ui: &Ui, frame: Rect, has_plates: bool, has_check: bool) -> bool {
 
 /// What the hover overlay grown from the tile of `clip` asks: the overlay is the tile grown, so
 /// a click on it asks what a click on the tile asks, and a secondary click opens the tile's menu
-/// at the pointer (`response` is the overlay's).
+/// at the pointer (`response` is the overlay's); and whether the menu opened this frame.
 pub(super) fn on_overlay(
     ui: &Ui,
     response: &Response,
     facts: &menu::Facts<'_>,
     (chosen, has_panel): (Chosen, bool),
-) -> Option<Ask> {
+) -> (Option<Ask>, bool) {
     let mut owner = response.clone();
     owner.id = tile_id(facts.clip);
+    let was_open = menu::is_open(ui, &owner);
     let chosen_item = menu::show(ui, &owner, facts);
-    click(ui, (chosen, has_panel), response, false).or(chosen_item)
+    let has_opened = !was_open && menu::is_open(ui, &owner);
+    (click(ui, (chosen, has_panel), response, false).or(chosen_item), has_opened)
 }
 
 /// What the menu of `tile` depends on.
@@ -514,6 +519,7 @@ fn facts<'a>(tile: &Tile<'a>) -> menu::Facts<'a> {
         is_here: tile.mark.is_here,
         is_blocked: tile.mark.blocked.is_some(),
         is_recording: tile.entry.sidecar.kind == ClipKind::Recording,
+        has_input: tile.has_input && !tile.entry.sidecar.input_removed,
         is_selected: tile.chosen == Chosen::Selected,
         many: tile.many,
         copies: tile.copies,
@@ -589,7 +595,7 @@ fn keys(ui: &Ui, tile: &Tile<'_>, response: &Response, has_keyboard: bool) -> Op
     if keys::plain_key(ctx, Key::X) {
         if menu::allows(&facts, Ask::Export(0)) {
             let [_, more] = picture::plates(tile.rect);
-            menu::open_export_below(ui, response, more, &facts);
+            menu::open_export_below(ui, response, more);
         }
         return None;
     }

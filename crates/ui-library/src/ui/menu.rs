@@ -13,14 +13,6 @@
 //! with their reason where the add-on says so; the delete of a copy is the delete dialog's
 //! choice, not an entry.
 //!
-//! **Sharing** stands right under Play with a separator after it, not among the entries about
-//! where the clip is stored: "Share link", or "Copy link" and "Stop sharing" for a clip that has a
-//! link, or the entry that stops one being made (`Offer::is_sharing`). The app has these entries
-//! when the menu opens, so nothing below them moves (`Copies::offers`).
-//!
-//! **An entry with variants** ("Share link" with the qualities) runs on its own click, as the
-//! variant with the check mark; the others stand beside it (`Offer::variants`).
-//!
 //! **The menu of a selected clip** (an action started on one clip of a multi-selection is done for
 //! every selected clip where it can be, else its entry is greyed). Opened on a clip of a selection
 //! of two or more ([`Many`]), every entry that can act on many acts on the whole selection, in the
@@ -41,7 +33,7 @@
 //! back to this PC" may stand for a selection of which some copies will stay; each of those clips
 //! says so when its turn ends. Picked, such an entry acts on every selected clip that offers it
 //! ([`takes`]). The add-ons are asked about every selected clip, in one ask per add-on however
-//! large the selection (`bsp_addon::message::action`, One ask per menu), so the menu shows each
+//! large the selection (`bsp_ipc::storage::message::action`, One ask per menu), so the menu shows each
 //! entry some selected clip offers.
 //!
 //! **Split into clips** stands after Export on a long recording's menu only: the app cuts the clips
@@ -54,6 +46,10 @@
 //! a write, so it rests while one runs, and it stands also for a clip only on a copy, which the app
 //! fetches, re-encodes and sends up again. The app asks once before it starts (`bsp-app`,
 //! `recodes`).
+//!
+//! **Remove input data** closes the entries about the clip's files, on a clip with recorded input
+//! and on one clip alone: the mouse and the keys recorded with it go for good, the video stays. The
+//! page asks the disk when the menu opens ([`super::Input`]), so the entry is there a frame later.
 //!
 //! **What other add-ons put here** (`super::added::menu`) stands last before Delete, under a
 //! separator of its own.
@@ -73,7 +69,7 @@ use ui_view::Places;
 use ui_widgets::controls::menu::{self, Entry, Menu, Pick};
 
 use super::added::menu as added;
-use super::card::{self, Copies, Offer, Variant};
+use super::card::{self, Copies, Offer};
 use super::tile::Ask;
 use crate::logic::Model;
 
@@ -90,6 +86,8 @@ pub(super) struct Facts<'a> {
     pub is_blocked: bool,
     /// The clip is a long recording: Split into clips stands after Export (module doc).
     pub is_recording: bool,
+    /// There is input recorded with the clip (module doc, Remove input data).
+    pub has_input: bool,
     /// The clip is in the multi-selection: Select reads Deselect.
     pub is_selected: bool,
     /// The selection of two clips or more the clip is in, which the menu acts on (module doc);
@@ -150,10 +148,8 @@ pub(super) struct Export<'a> {
 /// The recording settings of a game, as the app knows them now.
 pub type Recordings<'a> = &'a dyn Fn(&GameId) -> RecordingSettings;
 
-/// Where Export stands among the app's own entries, which [`lead`] pushes down.
+/// Where Export stands among the app's own entries.
 const EXPORT_AT: usize = 9;
-/// Where the entries about sharing start: after Play (module doc, Sharing).
-const SHARING_AT: usize = 1;
 /// Why a template rests on one clip that is already at or below it.
 const SMALL_ALREADY: Text = text!("menu.why.small_already");
 
@@ -233,7 +229,14 @@ impl Rest {
 fn rest(ask: Option<Ask>, facts: &Facts<'_>) -> Rest {
     let writes = matches!(
         ask,
-        Some(Ask::Favourite(_) | Ask::Rename | Ask::Delete | Ask::Details | Ask::Recode(_))
+        Some(
+            Ask::Favourite(_)
+                | Ask::Rename
+                | Ask::Delete
+                | Ask::Details
+                | Ask::Recode(_)
+                | Ask::RemoveInput
+        )
     );
     let file = matches!(ask, Some(Ask::Reveal | Ask::CopyFile | Ask::Export(_) | Ask::Split));
     let Some(many) = facts.many else {
@@ -337,15 +340,11 @@ pub(super) fn show(ui: &Ui, owner: &Response, facts: &Facts<'_>) -> Option<Ask> 
     if recodes.is_some() {
         rows.insert(EXPORT_AT + 1, (recode_row(&words, facts, &recode_sub), None));
     }
-    let variants: Vec<Vec<Entry<'_>>> = offers.iter().map(variant_rows).collect();
-    let beside: Vec<Menu<'_>> = offers
-        .iter()
-        .zip(&variants)
-        .map(|(offer, rows)| Menu { note: offer.note.as_deref(), ..Menu::new(rows) })
-        .collect();
-    let of_addons = offers.iter().zip(&beside).enumerate().map(addon_row);
-    let (sharing, stored): (Vec<_>, Vec<_>) =
-        of_addons.zip(&offers).partition(|(_, offer)| offer.is_sharing);
+    if facts.has_input && facts.many.is_none() {
+        // The last of the app's own, before the separator that stands over Delete.
+        let remove = rest(Some(Ask::RemoveInput), facts).on(Entry::item(t!("menu.remove_input")));
+        rows.insert(rows.len() - 2, (remove, Some(Ask::RemoveInput)));
+    }
     let lines = lines(facts);
     let line_entries = added::beside(&lines);
     let line_menus = added::menus(&line_entries);
@@ -357,31 +356,24 @@ pub(super) fn show(ui: &Ui, owner: &Response, facts: &Facts<'_>) -> Option<Ask> 
         let own: Vec<_> = std::iter::once((Entry::Separator, None)).chain(own).collect();
         rows.splice(at..at, own);
     }
-    if !stored.is_empty() {
+    if !offers.is_empty() {
         // Before the separator that stands over Delete.
         let at = rows.len() - 2;
-        let added = stored.into_iter().map(|(row, _)| row);
+        let added = offers.iter().enumerate().map(addon_row);
         let added: Vec<_> = std::iter::once((Entry::Separator, None)).chain(added).collect();
         rows.splice(at..at, added);
     }
-    if !sharing.is_empty() {
-        let added = sharing.into_iter().map(|(row, _)| row);
-        let added: Vec<_> = added.chain([(Entry::Separator, None)]).collect();
-        rows.splice(SHARING_AT..SHARING_AT, added);
-    }
-    // Where Export and, right after it, Re-encode stand now (module doc, Re-encode).
-    let export_at = EXPORT_AT + lead(&offers);
-    let recode_at = export_at + 1;
+    // Re-encode stands right after Export (module doc, Re-encode).
+    let recode_at = EXPORT_AT + 1;
     let shown: Vec<Entry<'_>> = rows.iter().map(|(entry, _)| *entry).collect();
     match menu::show(ui, owner, &Menu::new(&shown))? {
-        Pick { entry, sub: Some(at) } if entry == export_at => {
+        Pick { entry, sub: Some(at) } if entry == EXPORT_AT => {
             Some(if at < choices.len() { Ask::Export(at) } else { Ask::EditPresets })
         }
         Pick { entry, sub: Some(at) } if entry == recode_at && recodes.is_some() => {
             Some(Ask::Recode(at))
         }
         Pick { entry, sub } => match (rows.into_iter().nth(entry).and_then(|(_, ask)| ask), sub) {
-            (Some(Ask::Addon(index, _)), sub) => Some(Ask::Addon(index, sub)),
             (Some(Ask::Added(index, _)), sub) => Some(Ask::Added(index, sub)),
             (ask, None) => ask,
             (_, Some(_)) => None,
@@ -389,38 +381,14 @@ pub(super) fn show(ui: &Ui, owner: &Response, facts: &Facts<'_>) -> Option<Ask> 
     }
 }
 
-/// The row of the add-ons' entry `offer`, at `index` of the menu's offers, with its variants in
-/// the menu `beside` it.
-fn addon_row<'m>(
-    (index, (offer, beside)): (usize, (&'m Offer, &'m Menu<'m>)),
-) -> (Entry<'m>, Option<Ask>) {
+/// The row of the add-ons' entry `offer`, at `index` of the menu's offers.
+fn addon_row((index, offer): (usize, &Offer)) -> (Entry<'_>, Option<Ask>) {
     let entry = Entry::item(&offer.label);
     let entry = match &offer.disabled {
         Some(why) => entry.disabled_because(why),
-        None if beside.entries.is_empty() => entry,
-        None => entry.variants(beside),
+        None => entry,
     };
-    (entry, Some(Ask::Addon(index, None)))
-}
-
-/// The variants of `offer`, the default one with the check mark.
-fn variant_rows(offer: &Offer) -> Vec<Entry<'_>> {
-    offer
-        .variants
-        .iter()
-        .map(|Variant { label, detail, is_default, .. }| {
-            Entry::check(label, *is_default).columns("", detail)
-        })
-        .collect()
-}
-
-/// How many rows the entries about sharing among `offers` take with their separator: the app's own
-/// entries after Play stand that much lower.
-fn lead(offers: &[Offer]) -> usize {
-    match offers.iter().filter(|offer| offer.is_sharing).count() {
-        0 => 0,
-        sharing => sharing + 1,
-    }
+    (entry, Some(Ask::Addon(index)))
 }
 
 /// Re-encode's entry on the menu `facts` describe, its templates in `sub` (module doc).
@@ -525,12 +493,10 @@ fn anchored(owner: &Response, from: egui::Rect) -> Response {
     anchor
 }
 
-/// Opens the menu `facts` describe of `owner` below `from`, the More plate's rect, with Export's
-/// presets open and the first focused: X.
-pub(super) fn open_export_below(ui: &Ui, owner: &Response, from: egui::Rect, facts: &Facts<'_>) {
-    let offers =
-        facts.copies.map(|copies| in_menu(copies, facts.clip, facts.joined)).unwrap_or_default();
-    menu::open_sub_below(ui, &anchored(owner, from), EXPORT_AT + lead(&offers));
+/// Opens the menu of `owner` below `from`, the More plate's rect, with Export's presets open and
+/// the first focused: X.
+pub(super) fn open_export_below(ui: &Ui, owner: &Response, from: egui::Rect) {
+    menu::open_sub_below(ui, &anchored(owner, from), EXPORT_AT);
 }
 
 /// Whether the menu of `owner` is open.
@@ -560,6 +526,7 @@ mod tests {
             is_here: true,
             is_blocked: false,
             is_recording: false,
+            has_input: false,
             is_selected: false,
             many: None,
             copies: None,

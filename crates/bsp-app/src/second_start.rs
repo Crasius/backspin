@@ -27,7 +27,7 @@ use std::os::windows::io::OwnedHandle;
 use std::time::Duration;
 
 use crate::app::window_title;
-use crate::platform::event::{self, Reset};
+use crate::platform::event;
 use crate::platform::{AppWindow, Shown};
 
 /// Marks a start that is not the user's own (module doc).
@@ -50,7 +50,7 @@ impl WindowUp {
     }
 
     fn cleared(name: &str) -> io::Result<Self> {
-        let up = Self(event::event(name, Reset::Never)?);
+        let up = Self(event::event(name)?);
         // A second start of the instance before this one may still hold it, set.
         event::clear(&up.0);
         Ok(up)

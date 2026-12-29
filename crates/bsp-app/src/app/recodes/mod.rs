@@ -31,9 +31,9 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use bsp_addon::message::action::{FETCH_VIDEO, REMOVE_FROM_PC, UPLOAD_EDITED};
-use bsp_addon::message::slot::Phase;
 use bsp_i18n::{Kept, kept, t, text};
+use bsp_ipc::storage::message::action::{FETCH_VIDEO, REMOVE_FROM_PC, UPLOAD_EDITED};
+use bsp_ipc::storage::message::slot::Phase;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{Lowered, Recode, Template, clip_facts};
 use bsp_model::time::{TimeSpan, WallTime};
@@ -357,7 +357,7 @@ fn next(app: &mut App, ctx: &Context) {
             set(app, at, Outcome::Failed(text!("recode.no_copy").into()));
             continue;
         };
-        match app.addons.start(&addon, FETCH_VIDEO, Some(clip.to_string()), None) {
+        match app.addons.start(&addon, FETCH_VIDEO, Some(clip.to_string())) {
             Ok(job) => {
                 if let Some(batch) = &mut app.recodes.batch {
                     batch.step = Step::Fetching { at, addon, job };
@@ -432,7 +432,7 @@ fn on_told(app: &mut App, ctx: &Context, run: u64, told: Told) {
             app.stage.reload(&app.library, clip);
             let mut sent = Vec::new();
             for addon in addons {
-                match app.addons.start(&addon, UPLOAD_EDITED, Some(clip.to_string()), None) {
+                match app.addons.start(&addon, UPLOAD_EDITED, Some(clip.to_string())) {
                     Ok(_) => sent.push(addon),
                     Err(sentence) => upload_failed(app, at, &sentence),
                 }
@@ -480,7 +480,7 @@ fn upload_failed(app: &mut App, at: usize, why: &Kept) {
 
 /// Asks add-on `addon` to take the video of `clip` off this PC; its end is no toast.
 fn remove(app: &mut App, addon: &str, clip: ClipId, now: f64) {
-    match app.addons.start(addon, REMOVE_FROM_PC, Some(clip.to_string()), None) {
+    match app.addons.start(addon, REMOVE_FROM_PC, Some(clip.to_string())) {
         Ok(job) => app.recodes.quiet.push(job),
         Err(sentence) => app.toasts.info(now, t!("video_stays", why = &sentence)),
     }

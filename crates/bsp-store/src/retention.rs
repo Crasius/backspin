@@ -14,11 +14,13 @@
 //! - Copies: a candidate with a copy that stands for its video as it is now loses only
 //!   its video ([`Removes::VideoOnly`]) and stays in the library as a clip only on that copy; its
 //!   video counts against the budget while it is here. That holds only while the copy's add-on
-//!   is usable ([`UsableAddons`]: installed and switched on): while it is
+//!   is usable ([`UsableAddons`]: it is on and has its place): while it is
 //!   missing or off the candidate is held, video and all, and the budget may run over until the
 //!   add-on is back. The plan takes the clips whose video is on this PC
 //!   (`LibraryScan::entries`), so a clip only on a copy is never a candidate, and nothing here
 //!   deletes a copy.
+
+use std::collections::BTreeSet;
 
 use bsp_model::clip::{ClipKind, Label};
 use bsp_model::ids::ClipId;
@@ -26,7 +28,6 @@ use bsp_model::settings::StorageSettings;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
-use crate::addons::UsableAddons;
 use crate::library::{ClipEntry, Removes};
 
 const DAY_MS: i64 = 86_400_000;
@@ -52,6 +53,20 @@ pub struct Removal {
 pub struct RetentionPlan {
     pub remove: Vec<Removal>,
     pub freed: ByteSize,
+}
+
+/// The storages whose copies can be fetched, by the ids sidecars know them by (module doc, Copies).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UsableAddons(BTreeSet<String>);
+
+impl UsableAddons {
+    pub fn from_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
+        Self(ids.into_iter().map(str::to_owned).collect())
+    }
+
+    pub fn contains(&self, id: &str) -> bool {
+        self.0.contains(id)
+    }
 }
 
 /// Plans the removals for `entries` at `now`, with the add-ons that are `usable` (module doc).

@@ -1,14 +1,14 @@
-//! A stream's data pipe on the wire, between the app and an add-on: the app writes a block request,
-//! the add-on writes the answer's head and the block's bytes. The formats are the contract's
-//! (`bsp_addon::block`); this module puts them on any byte stream, so the app's pipe client, the
-//! kit's pipe server and the tests (a `Cursor`) share one reader and one writer.
+//! A stream's data pipe on the wire, between the app and a storage: the app writes a block request,
+//! the storage writes the answer's head and the block's bytes. The formats are
+//! [`crate::storage::block`]'s; this module puts them on any byte stream, so the app's pipe client,
+//! the storage's pipe server and the tests (a `Cursor`) share one reader and one writer.
 //!
 //! **Nothing allocates.** A request is a fixed 16 bytes on the stack; an answer's bytes are read
 //! straight into the caller's buffer (the app's block buffer, allocated once at the open), so a
 //! read of a block allocates nothing while a clip plays.
 //!
 //! **The server's instance.** [`listen`] creates the one instance of a data pipe with the control
-//! pipe's user-only descriptor and blocking I/O, [`accept`] waits for the app; the add-on's
+//! pipe's user-only descriptor and blocking I/O, [`accept`] waits for the app; the storage's
 //! serving thread then reads and writes the [`File`] with the functions here.
 //!
 //! **Untrusted.** A head with an unknown status, a failure that announces bytes, or more bytes
@@ -18,9 +18,9 @@
 use std::fs::File;
 use std::io::{self, Read, Write};
 
-use bsp_addon::block::{ANSWER_HEAD, BlockAnswer, BlockRequest, BlockStatus, REQUEST_LEN};
+use crate::storage::block::{ANSWER_HEAD, BlockAnswer, BlockRequest, BlockStatus, REQUEST_LEN};
 
-/// The one server instance of the data pipe `name` (`crate::addon_data_pipe_name`), blocking,
+/// The one server instance of the data pipe `name` (`crate::storage_data_pipe_name`), blocking,
 /// for the current user only (module doc); fails when the name is taken.
 pub fn listen(name: &str) -> io::Result<File> {
     crate::platform::listen_data(name)
@@ -89,7 +89,7 @@ fn too_long() -> io::Error {
 mod tests {
     use std::io::Cursor;
 
-    use bsp_addon::block::BLOCK_LEN;
+    use crate::storage::block::BLOCK_LEN;
 
     use super::*;
 

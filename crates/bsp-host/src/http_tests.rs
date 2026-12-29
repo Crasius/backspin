@@ -5,6 +5,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread::{self, JoinHandle};
 
+use backspin_contract::clip::Span;
 use backspin_contract::message::Ticket;
 use backspin_contract::op::MediaOp;
 use backspin_contract::package::{Package, Permission, Setup, Wish};
@@ -73,6 +74,7 @@ fn to(location: &str, status: u16) -> String {
 struct Setting {
     own: Own,
     work: Work,
+    cancel: Arc<Cancel>,
     events: Receiver<Event>,
     _scratch: Scratch,
 }
@@ -92,8 +94,9 @@ impl Setting {
             Own { keep: Arc::new(keep), hosts: Hosts::of(&package, &[]), places: Arc::default() };
         let (send, events) = channel();
         let key = Key { addon: "own".into(), run: 1, ticket: Ticket(1) };
-        let work = Work::new(key, Arc::new(Cancel::default()), send, Library::with(CLIP, video));
-        Self { own, work, events, _scratch: scratch }
+        let cancel = Arc::new(Cancel::default());
+        let work = Work::new(key, Arc::clone(&cancel), send, Library::with(CLIP, video));
+        Self { own, work, cancel, events, _scratch: scratch }
     }
 
     fn send(&self, request: HttpRequest) -> Result<HttpReply, Fault> {
@@ -332,4 +335,30 @@ fn what_may_have_arrived_is_called_lost_and_a_question_is_not() {
     let kinds = [&lost, &broken, &refused].map(|fault| fault.kind);
     assert_eq!(kinds, [FaultKind::Lost, FaultKind::Unreachable, FaultKind::Unreachable]);
     assert!(!lost.text.contains(TOKEN) && !broken.text.contains(TOKEN));
+}
+
+/// The connection is taken and nobody ever says a word on it.
+#[test]
+fn a_request_nobody_answers_ends_with_its_time_and_with_its_add_on() {
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = silent.local_addr().unwrap();
+    let root = include_str!("../../game-league/src/riotgames.pem").to_owned();
+    let pinned = HttpRequest { root: Some(root), ..get(format!("https://{address}/")) };
+    for request in [get(format!("http://{address}/")), pinned] {
+        let setting = Setting::new("http-late");
+        let short = HttpRequest { timeout: Some(Span(1)), ..request.clone() };
+        let late = setting.send(short).unwrap_err();
+        assert_eq!(late.kind, FaultKind::Unreachable);
+        assert!(late.text.contains("did not answer in time"), "{late}");
+        drop(silent.accept().unwrap());
+
+        let Setting { own, work, cancel, .. } = &setting;
+        let ended = thread::scope(|scope| {
+            let sending = scope.spawn(move || send_as(own, work, request));
+            let _open = silent.accept().unwrap();
+            cancel.set();
+            sending.join().unwrap().unwrap_err()
+        });
+        assert_eq!(ended.kind, FaultKind::Declined);
+    }
 }

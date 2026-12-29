@@ -135,7 +135,7 @@ impl Place {
         }
         let ask = |(clip, offer): &(ClipId, Offer)| AddonAsk {
             then_delete: true,
-            ..AddonAsk::of(*clip, offer, None)
+            ..AddonAsk::of(*clip, offer)
         };
         self.can_go.iter().map(ask).collect()
     }

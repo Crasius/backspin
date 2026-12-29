@@ -24,7 +24,7 @@ use bsp_integration::{Game, GameAnswer, GameAsk, GameCode, LogLine, Native, Roun
 use bsp_ipc::{HostClient, PipeEvent};
 use bsp_model::game::{GameId, GameSource};
 use bsp_model::time::{QpcClock, TimeSpan, Timestamp, WallTime};
-use bsp_recorder::host::HostLink;
+use bsp_recorder::host::{HostLink, Needs};
 use bsp_store::AppPaths;
 use bsp_store::packages::{CODE_FILE, PACKAGE_FILE, SHIPPED_FOLDER};
 use bsp_wasm::{Engine, Limits};
@@ -94,6 +94,7 @@ impl Stage {
             secrets: Box::new(|_| KeyStore::in_memory()),
             limits: Limits::default(),
             seams: Seams::default(),
+            language: &bsp_i18n::LANGUAGES[0],
             stays: true,
         });
         let host = host.unwrap();
@@ -124,7 +125,7 @@ impl Stage {
             }
             _ => None,
         });
-        stage.link.needs(true);
+        stage.link.needs(Needs::Games);
         let run = GameRun { id: RunId(1), game: id.to_owned(), ..GameRun::default() };
         stage.link.tell(ToHost::Running(vec![run]));
         stage

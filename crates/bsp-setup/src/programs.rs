@@ -2,8 +2,9 @@
 //! afterwards, the way `scripts/ship.ps1 -Stop` does it (rule `rust`, Ship): the app and
 //! the recorder close gracefully, as from the window's close box and the tray's Quit, the app
 //! within 65 s (it holds a close up to 60 s while the editor saves), the recorder within
-//! 15 s (it finishes a running long recording); only then are they ended. An add-on has no
-//! window and is ended at once, which its journal makes safe.
+//! 15 s (it finishes a running long recording); only then are they ended. The add-on host and the
+//! add-ons' programs from before Backspin 2 have no window and are ended at once, which their
+//! journals make safe.
 //!
 //! The processes are found by the files they hold, through the Restart Manager, and ended
 //! through it: no handle to another process is ever opened (rule `anticheat`, RL016).
@@ -28,23 +29,22 @@ pub struct Stopped {
     pub recorder_ran: bool,
 }
 
-/// Stops the app, the recorder and the add-on programs `addons` of the install in `dir`.
-pub fn stop(host: &dyn Host, dir: &Path, addons: &[PathBuf]) -> io::Result<Stopped> {
+/// Stops the programs of the install in `dir`, and `old`, the add-ons' from before Backspin 2.
+pub fn stop(host: &dyn Host, dir: &Path, old: &[PathBuf]) -> io::Result<Stopped> {
     let app = dir.join(bsp_model::exe::APP);
     let recorder = dir.join(bsp_model::exe::RECORDER);
     close(host, &app, APP_ROUNDS)?;
     let recorder_ran = close(host, &recorder, RECORDER_ROUNDS)?;
-    let running: Vec<&Path> = addons
-        .iter()
-        .map(PathBuf::as_path)
+    // The recorder and the app start the host, so it goes after them.
+    let own = [bsp_model::exe::HOST, bsp_model::exe::ADDON_COMPILER].map(|name| dir.join(name));
+    let others = || own.iter().chain(old).map(PathBuf::as_path);
+    let running: Vec<&Path> = others()
         .filter(|program| host.holders(program).is_ok_and(|pids| !pids.is_empty()))
         .collect();
     if !running.is_empty() {
         host.end(&running)?;
     }
-    for program in
-        [app.as_path(), recorder.as_path()].into_iter().chain(addons.iter().map(PathBuf::as_path))
-    {
+    for program in [app.as_path(), recorder.as_path()].into_iter().chain(others()) {
         if !host.holders(program)?.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::ResourceBusy,
@@ -148,8 +148,9 @@ mod tests {
     }
 
     #[test]
-    fn the_recorder_closes_gracefully_a_stuck_app_is_ended_and_add_ons_are_ended_at_once() {
+    fn the_recorder_closes_gracefully_a_stuck_app_is_ended_and_the_host_is_ended_at_once() {
         let dir = Path::new(r"C:\bsp");
+        let host = dir.join(bsp_model::exe::HOST);
         let addon = dir.join(r"addons\x\Backspin X.exe");
         let fake = Fake::default();
         {
@@ -157,6 +158,7 @@ mod tests {
             running.insert(dir.join(bsp_model::exe::APP), (1, None, false));
             running.insert(dir.join(bsp_model::exe::RECORDER), (2, Some(3), false));
             running.insert(addon.clone(), (3, None, false));
+            running.insert(host.clone(), (4, None, false));
         }
         let stopped = stop(&fake, dir, std::slice::from_ref(&addon)).unwrap();
         assert!(stopped.recorder_ran);
@@ -167,6 +169,7 @@ mod tests {
                 "close 1".to_owned(),
                 format!("end {}", dir.join(bsp_model::exe::APP).display()),
                 "close 2".to_owned(),
+                format!("end {}", host.display()),
                 format!("end {}", addon.display()),
             ]
         );

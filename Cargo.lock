@@ -120,77 +120,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "addon-backspin-cloud"
-version = "0.7.3"
-dependencies = [
- "bsp-addon",
- "bsp-addon-kit",
- "bsp-cloud",
- "bsp-i18n",
- "bsp-ipc",
- "bsp-media",
- "bsp-model",
- "bsp-store",
- "chrono",
- "egui",
- "egui_kittest",
- "oauth2",
- "ring",
- "serde",
- "serde_json",
- "tracing",
- "tracing-subscriber",
- "ui-theme",
- "ui-widgets",
- "ureq",
- "windows-sys 0.61.2",
- "winresource",
-]
-
-[[package]]
-name = "addon-cloud-s3"
-version = "0.7.3"
-dependencies = [
- "bsp-addon",
- "bsp-addon-kit",
- "bsp-cloud",
- "bsp-decode",
- "bsp-i18n",
- "bsp-ipc",
- "bsp-media",
- "bsp-model",
- "bsp-store",
- "egui",
- "egui_kittest",
- "serde_json",
- "tracing",
- "ui-theme",
- "ui-widgets",
- "winresource",
-]
-
-[[package]]
-name = "addon-share"
-version = "0.7.3"
-dependencies = [
- "bsp-addon",
- "bsp-addon-kit",
- "bsp-cloud",
- "bsp-i18n",
- "bsp-ipc",
- "bsp-model",
- "bsp-store",
- "egui",
- "egui_kittest",
- "serde",
- "serde_json",
- "tracing",
- "ui-theme",
- "ui-widgets",
- "winresource",
-]
-
-[[package]]
 name = "addr2line"
 version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -725,14 +654,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bsp-addon"
-version = "0.7.3"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "bsp-addon-compile"
 version = "0.7.3"
 dependencies = [
@@ -743,36 +664,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "bsp-addon-kit"
-version = "0.7.3"
-dependencies = [
- "backspin-contract",
- "bsp-addon",
- "bsp-cloud",
- "bsp-decode",
- "bsp-i18n",
- "bsp-ipc",
- "bsp-media",
- "bsp-model",
- "bsp-store",
- "egui",
- "ring",
- "serde",
- "serde_json",
- "tracing",
- "ui-theme",
- "ui-widgets",
- "ureq",
- "windows",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "bsp-app"
 version = "0.7.3"
 dependencies = [
  "backspin-contract",
- "bsp-addon",
  "bsp-decode",
  "bsp-draw",
  "bsp-games",
@@ -1012,8 +907,6 @@ version = "0.7.3"
 dependencies = [
  "backspin-contract",
  "base64 0.23.1",
- "bsp-addon",
- "bsp-addon-kit",
  "bsp-cloud",
  "bsp-events",
  "bsp-games",
@@ -1022,6 +915,7 @@ dependencies = [
  "bsp-ipc",
  "bsp-media",
  "bsp-model",
+ "bsp-storage",
  "bsp-store",
  "bsp-studio",
  "bsp-wasm",
@@ -1074,7 +968,6 @@ name = "bsp-ipc"
 version = "0.7.3"
 dependencies = [
  "backspin-contract",
- "bsp-addon",
  "bsp-i18n",
  "bsp-model",
  "serde",
@@ -1098,7 +991,6 @@ dependencies = [
 name = "bsp-model"
 version = "0.7.3"
 dependencies = [
- "bsp-addon",
  "bsp-i18n",
  "serde",
  "serde_json",
@@ -1118,7 +1010,6 @@ name = "bsp-recorder"
 version = "0.7.3"
 dependencies = [
  "backspin-contract",
- "bsp-addon",
  "bsp-cloud",
  "bsp-engine",
  "bsp-games",
@@ -1161,7 +1052,7 @@ dependencies = [
 name = "bsp-setup"
 version = "0.7.3"
 dependencies = [
- "bsp-addon",
+ "backspin-contract",
  "bsp-i18n",
  "bsp-model",
  "bsp-store",
@@ -1177,11 +1068,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsp-storage"
+version = "0.7.3"
+dependencies = [
+ "backspin-contract",
+ "bsp-cloud",
+ "bsp-decode",
+ "bsp-i18n",
+ "bsp-ipc",
+ "bsp-media",
+ "bsp-model",
+ "bsp-store",
+ "ring",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "ureq",
+ "windows",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "bsp-store"
 version = "0.7.3"
 dependencies = [
  "backspin-contract",
- "bsp-addon",
  "bsp-i18n",
  "bsp-model",
  "bsp-testkit",
@@ -5716,6 +5628,7 @@ name = "ui-editor"
 version = "0.7.3"
 dependencies = [
  "backspin-contract",
+ "base64 0.23.1",
  "bsp-i18n",
  "bsp-input",
  "bsp-media",

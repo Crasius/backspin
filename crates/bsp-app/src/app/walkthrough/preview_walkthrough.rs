@@ -12,12 +12,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-use bsp_addon::message::{FromAddon, ToAddon};
+use bsp_ipc::storage::message::ToStorage;
 use bsp_media::{ByteSource, SourceIdentity};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::{Settings, Theme};
+use bsp_model::settings::Theme;
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2};
@@ -27,7 +27,6 @@ use ui_theme::test_support::wait::Wake;
 
 use crate::app::addons::fake::{self, FakeDial};
 use crate::app::addons::link::LinkState;
-use crate::app::parts::AddonParts;
 use crate::app::preview::Remote;
 
 use super::viewer_walkthrough::viewer_shown;
@@ -135,25 +134,18 @@ fn on_a_copy(name: &str) -> OnACopy {
     // The video left this PC: the stream of the walkthrough reads it from where it went.
     let away = world.scratch.root.join("in-the-bucket.mp4");
     std::fs::rename(&entry.video_path, &away).unwrap();
-    let mut settings = Settings::default();
-    settings.addons.set_enabled(AddonId::cloud_s3(), true);
-    world.write_settings(&settings);
-    let dial = FakeDial::new(Arc::new(|message: &ToAddon| match message {
-        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-            contract: bsp_addon::CONTRACT,
-            manifest: Box::new(fake::manifest(ID)),
-        }],
+    let dial = FakeDial::new(Arc::new(|message: &ToStorage| match message {
+        ToStorage::Hello { .. } => fake::hello(ID),
         _ => Vec::new(),
     }));
     let mut parts = world.parts();
-    let found = vec![super::addons_walkthrough::found(ID, "Cloud S3", bsp_addon::CONTRACT)];
-    parts.addons = AddonParts { found, dial: Arc::clone(&dial) as _ };
+    parts.addons = super::copies_walkthrough::cloud(&dial);
     let start = WallTime::from_unix_millis(super::clips::NOW_MS);
     let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), start));
     parts.clock = Arc::clone(&clock) as _;
     let mut stage = world.start_with(parts);
     dial.set_wake(stage.wakes.wake());
-    stage.until("the add-on to be ready", |app| {
+    stage.until("the storage to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
     stage.settle();
@@ -229,7 +221,7 @@ impl ByteSource for Reads {
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
-        let block = bsp_addon::block::BLOCK;
+        let block = bsp_ipc::storage::block::BLOCK;
         let end = (offset / block + 1).saturating_mul(block).min(self.0.len);
         self.0.asked.fetch_max(end, Ordering::SeqCst);
         (self.0.wake)();

@@ -63,7 +63,7 @@ pub fn add(app: &mut App, ctx: &Context, ask: AddonAsk) {
 fn start(app: &mut App, ctx: &Context) {
     while app.addons_kept.deletes.running.len() < AT_ONCE {
         let Some(ask) = app.addons_kept.deletes.waiting.pop_front() else { return };
-        match app.addons.start(&ask.addon, &ask.action, Some(ask.clip.to_string()), None) {
+        match app.addons.start(&ask.addon, &ask.action, Some(ask.clip.to_string())) {
             Ok(job) => app.addons_kept.deletes.running.push((job, ask)),
             Err(sentence) => {
                 let now = ctx.input(|input| input.time);

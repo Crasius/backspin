@@ -35,7 +35,7 @@
 //! - The pipe is behind [`Link`], so a test plays the host.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -43,7 +43,7 @@ use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::link::{About, AddonState, FromHost, JobState, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::op::{Fault, Op};
-use backspin_contract::package::{Permission, SettingValues};
+use backspin_contract::package::{Permission, SettingValue, SettingValues};
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, decode, encode};
@@ -79,6 +79,14 @@ pub struct Added {
     pub addon: String,
     pub addon_name: String,
     pub contribution: Contribution,
+}
+
+/// Whom a setting is for: every clip, those of a game, or one clip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum For<'a> {
+    All,
+    Game(&'a str),
+    Clip(ClipId),
 }
 
 /// Something only the app can do, asked by an add-on; [`Places::answer`] ends it.
@@ -325,14 +333,37 @@ impl Places {
         self.link.send(ToHost::Allow { addon, permission, is_allowed });
     }
 
-    /// Keeps an add-on's settings, all of them; with a game, that game's own.
-    pub fn save_settings(&self, id: &str, game: Option<&str>, values: &SettingValues) {
-        let values = Blob(encode(values));
-        if game.is_none() {
-            self.change(id, |addon| addon.settings = values.clone());
+    /// Changes these of an add-on's settings `whom` it is for; `None` takes a value back. For a clip
+    /// they are all it has of its own.
+    pub fn save_settings(
+        &self,
+        id: &str,
+        whom: For<'_>,
+        values: &BTreeMap<String, Option<SettingValue>>,
+    ) {
+        let into = |own: &mut Blob| {
+            let mut all: SettingValues = decode(&own.0).unwrap_or_default();
+            for (key, value) in values {
+                match value {
+                    Some(value) => drop(all.insert(key.clone(), value.clone())),
+                    None => drop(all.remove(key)),
+                }
+            }
+            *own = Blob(encode(&all));
+        };
+        let (game, clip) = match whom {
+            For::All => (None, None),
+            For::Game(game) => (Some(game.to_owned()), None),
+            For::Clip(clip) => (None, Some(clip)),
+        };
+        if clip.is_none() {
+            self.change(id, |addon| match &game {
+                Some(game) => into(addon.games.entry(game.clone()).or_default()),
+                None => into(&mut addon.settings),
+            });
         }
-        let game = game.map(str::to_owned);
-        self.link.send(ToHost::SaveSettings { addon: id.to_owned(), game, values });
+        let (addon, values) = (id.to_owned(), Blob(encode(values)));
+        self.link.send(ToHost::SaveSettings { addon, game, clip, values });
     }
 
     /// Whether the host has said which add-ons there are.

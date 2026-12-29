@@ -5,6 +5,7 @@
 # `**/` any number of folders; no braces.
 .notices-inputs:
   - "Cargo.lock"
+  - "addons/Cargo.lock"
   - "**/Cargo.toml"
   - "ci/about.toml"
   - "ci/about.hbs"

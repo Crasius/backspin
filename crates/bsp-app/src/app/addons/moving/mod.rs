@@ -50,11 +50,11 @@ pub mod writes;
 
 use std::time::Duration;
 
-use bsp_addon::message::Phase;
-use bsp_addon::message::action::{
+use bsp_i18n::{Kept, kept, t, text};
+use bsp_ipc::storage::message::Phase;
+use bsp_ipc::storage::message::action::{
     CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_NOW,
 };
-use bsp_i18n::{Kept, kept, t, text};
 use bsp_model::ids::ClipId;
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
@@ -461,7 +461,7 @@ fn ask(app: &mut App, ctx: &Context, action: &str, step: Step) {
         app.stage.let_go(clip);
         app.moves.way.is_released |= app.stage.release(clip);
     }
-    match app.addons.start(addon.as_str(), action, Some(clip.to_string()), None) {
+    match app.addons.start(addon.as_str(), action, Some(clip.to_string())) {
         Ok(job) if step == Step::Upload => {
             app.moves.doing = Doing::Uploading { job, answered: None, looked: 0 };
         }
@@ -487,7 +487,7 @@ fn interrupt(app: &mut App) {
                 app.moves.quiet.push(*job);
             }
             let clip = run.current.map(|clip| clip.to_string());
-            match app.addons.start(run.to.as_str(), STOP_UPLOAD, clip, None) {
+            match app.addons.start(run.to.as_str(), STOP_UPLOAD, clip) {
                 Ok(job) => app.moves.quiet.push(job),
                 Err(why) => {
                     tracing::info!("The upload of a moved clip was not stopped: {}", why.source());

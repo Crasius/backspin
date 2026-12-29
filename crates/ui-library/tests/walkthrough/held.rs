@@ -47,6 +47,11 @@ impl HeldWrites {
 }
 
 impl Writes for HeldWrites {
+    fn remove_input(&self, entry: &ClipEntry) -> io::Result<ClipEntry> {
+        self.pass()?;
+        DiskWrites.remove_input(entry)
+    }
+
     fn set_favourite(&self, entry: &ClipEntry, is_favourite: bool) -> io::Result<ClipEntry> {
         self.pass()?;
         DiskWrites.set_favourite(entry, is_favourite)

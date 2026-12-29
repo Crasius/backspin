@@ -69,7 +69,6 @@ use std::time::Duration;
 use bsp_i18n::{Language, t};
 use bsp_input::{Capture, LogReader};
 use bsp_ipc::{ClientId, Command, Notice, NoticeSender};
-use bsp_model::addon::AddonSettings;
 use bsp_model::clip::ClipKind;
 use bsp_model::control::codec_test::TestedGpu;
 use bsp_model::control::{AnalogKeyboard, Pipeline, PipelineCommand, PipelineEvent, PipelineSink};
@@ -143,14 +142,9 @@ pub trait Desktop: Send {
     fn set_autostart(&mut self, on: bool);
     fn play_clip_sound(&mut self);
     /// An add-on may have been switched on or off: the games are read anew from the packages
-    /// (`bsp_games::load`). Called on every settings reload.
+    /// (`bsp_games::load`), and the add-on host runs if one of them works in the background
+    /// (`crate::host`). Called on every settings reload.
     fn load_games(&mut self);
-    /// Add-ons are switched on: the background ones among them should run beside the
-    /// recorder. Starts each add-on that discovery finds beside the recorder, that runs here,
-    /// works in the background and is switched on in `switches`, unless the one started before
-    /// still runs. Called at the start and on every settings reload while an add-on is on; a
-    /// switched-off add-on ends itself.
-    fn start_addons(&mut self, switches: &AddonSettings);
 }
 
 /// Everything the control loop owns.
@@ -286,7 +280,6 @@ impl ControlLoop {
         self.start_pipeline();
         self.desktop.bind_hotkeys(&self.settings.hotkeys);
         self.desktop.set_autostart(self.settings.general.start_with_windows);
-        self.start_addons();
         self.refresh_status(true);
         loop {
             let msg = self.queue.recv(self.wait());
@@ -564,7 +557,6 @@ impl ControlLoop {
             self.desktop.bind_hotkeys(&self.settings.hotkeys);
         }
         self.desktop.set_autostart(self.settings.general.start_with_windows);
-        self.start_addons();
         self.desktop.load_games();
         match &mut self.pipeline {
             Some(pipeline) => pipeline.apply_settings(&self.settings),
@@ -575,16 +567,6 @@ impl ControlLoop {
         self.refresh_status(true);
         if gpu_changed {
             codecs::look(self);
-        }
-    }
-
-    /// The recorder's whole part in the add-ons besides answering their status questions: it
-    /// starts the background ones while one is switched on. It links none of an
-    /// add-on's code (its own network calls are a game's match report) and reads
-    /// nothing of an add-on's own settings.
-    fn start_addons(&mut self) {
-        if self.settings.addons.switched_on().next().is_some() {
-            self.desktop.start_addons(&self.settings.addons);
         }
     }
 

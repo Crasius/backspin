@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_i18n::t;
-use bsp_model::clip::overlay::Place;
+use bsp_model::clip::overlay::{InputOverlay, Place, of_addon};
 use bsp_store::json_file;
 use serde::{Deserialize, Serialize};
 use ui_base::platform::{PlacedWindow, WindowPlacement};
@@ -108,6 +108,17 @@ impl UiState {
             || self.player_panel != other.player_panel
             || self.layers != other.layers
             || self.setup_seen != other.setup_seen
+    }
+
+    /// Takes the places the user gave the parts of the overlay the app drew itself, for the layers
+    /// that have none yet.
+    pub fn take_old_places(&mut self, overlay: &InputOverlay) {
+        for (name, place) in of_addon::places(overlay) {
+            if self.layers.iter().all(|(own, _)| *own != name) {
+                self.layers.push((name, place));
+            }
+        }
+        self.layers.sort_by(|(a, _), (b, _)| a.cmp(b));
     }
 
     /// Takes the editor's levels when the user changed one; allocates nothing otherwise.

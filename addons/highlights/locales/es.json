@@ -1,10 +1,14 @@
 {
   "addon": {
     "name": "Highlights",
-    "description": "Une los mejores momentos de una noche en un video."
+    "description": "Une los mejores momentos de una partida o una noche en un video."
   },
   "settings": {
-    "by_itself": {
+    "after_match": {
+      "name": "Crear uno después de cada partida",
+      "hint": "En los juegos que avisan cuando termina una partida."
+    },
+    "after_game": {
       "name": "Crear uno al cerrar el juego",
       "hint": "Con todo lo que guardaste desde que abriste el juego."
     },

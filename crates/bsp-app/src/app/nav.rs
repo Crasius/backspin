@@ -9,10 +9,9 @@
 //! lead to the library with the keyboard focus it had (UI-13).
 //!
 //! # Add-ons
-//! The settings' sidebar ends with Add-ons, the list of the installed add-ons
-//! ([`Page::Addons`], `addons::ui::list`), and under it one item per page an add-on that runs
-//! brings into the settings ([`Page::Addon`], `addons::ui::page`). They are history entries like
-//! the sections.
+//! The settings' sidebar ends with Add-ons, the list of the installed add-ons ([`Page::Addons`],
+//! `host::list`), and under it one item per page an add-on brings into the settings
+//! ([`Page::OwnSettings`], `host::pages`). They are history entries like the sections.
 //!
 //! # Settings sections
 //! Each [`Section`] is one of ui-settings' eight pages; Back and Forward come back to a page where
@@ -47,9 +46,6 @@ pub enum Page {
     Settings(Section),
     /// The Add-ons page (module doc, Add-ons).
     Addons,
-    /// An add-on's page in the settings: the add-on at this place of the host's list
-    /// (`Addons::listed`).
-    Addon(usize),
     /// An add-on's page in the navigation (`host::pages`).
     Own(Slot),
     /// An add-on's page in the settings (`host::pages`).
@@ -101,21 +97,6 @@ impl History {
         }
         self.at += 1;
         Some(self.current())
-    }
-
-    /// The add-on at `at` of the host's list is gone: its page leaves the history, and the pages of
-    /// the add-ons behind it move up with the list. The page shown is not one of them.
-    pub fn forget_addon(&mut self, at: usize) {
-        let is_its = |page: &Page| *page == Page::Addon(at);
-        self.at -= self.entries[..self.at].iter().filter(|page| is_its(page)).count();
-        self.entries.retain(|page| !is_its(page));
-        for page in &mut self.entries {
-            if let Page::Addon(place) = page
-                && *place > at
-            {
-                *place -= 1;
-            }
-        }
     }
 
     /// Carries out the user's `choice`.
@@ -197,21 +178,6 @@ mod tests {
         history.back();
         history.go(Move::Open(Page::Library));
         assert_eq!(history.forward(), None, "a new page drops the entries ahead");
-    }
-
-    #[test]
-    fn an_uninstalled_add_on_leaves_the_history_and_the_others_move_up() {
-        let mut history = History::new(Page::Library);
-        for page in [Page::Addon(0), Page::Addon(2), Page::Addon(1), Page::Addons, Page::Addon(2)] {
-            history.open(page);
-        }
-        history.back();
-        history.forget_addon(1);
-        assert_eq!(history.current(), Page::Addons);
-        assert_eq!(history.forward(), Some(Page::Addon(1)), "the third is the second now");
-        history.back();
-        assert_eq!(history.back(), Some(Page::Addon(1)));
-        assert_eq!(history.back(), Some(Page::Addon(0)));
     }
 
     #[test]

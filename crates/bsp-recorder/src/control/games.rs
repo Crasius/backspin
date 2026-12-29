@@ -134,11 +134,9 @@ fn program_file(path: &Path) -> Result<&str, String> {
     if !path.is_absolute() || !path.is_file() {
         return Err(t!("game.missing", path = path.display().to_string()));
     }
-    let addon = name
-        .get(..exe::ADDON_PREFIX.len())
-        .is_some_and(|start| start.eq_ignore_ascii_case(exe::ADDON_PREFIX));
-    let own = [exe::APP, exe::RECORDER].iter().any(|own| own.eq_ignore_ascii_case(name));
-    if own || addon {
+    let starts = name.get(..exe::PREFIX.len());
+    let is_ours = starts.is_some_and(|start| start.eq_ignore_ascii_case(exe::PREFIX));
+    if is_ours || name.eq_ignore_ascii_case(exe::APP) {
         return Err(t!("game.own", name));
     }
     Ok(name)
@@ -178,7 +176,6 @@ mod tests {
     use std::sync::mpsc::{self, Receiver, Sender};
 
     use bsp_ipc::{ClientEvent, Command, IpcClient, IpcServer};
-    use bsp_model::addon::AddonSettings;
     use bsp_model::control::codec_test::TestedGpu;
     use bsp_model::control::{DeviceInfo, GpuInfo, Pipeline, PipelineStatus};
     use bsp_model::game::GameStore;
@@ -204,7 +201,6 @@ mod tests {
         fn set_autostart(&mut self, _on: bool) {}
         fn play_clip_sound(&mut self) {}
         fn load_games(&mut self) {}
-        fn start_addons(&mut self, _switches: &AddonSettings) {}
     }
 
     /// A running pipeline that hands every list of remembered games it gets to the test.

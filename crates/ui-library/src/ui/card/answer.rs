@@ -19,7 +19,7 @@ use bsp_store::library::ClipEntry;
 use egui::{Context, Pos2, Rect};
 
 use crate::ui::added::menu::Target;
-use crate::ui::dialog::{Asking, Confirming};
+use crate::ui::dialog::{Confirming, Removing};
 use crate::ui::grid::{clip_at, reading_order};
 use crate::ui::layout::Layout;
 use crate::ui::menu::{Export, Many, Recordings, in_menu, takes};
@@ -39,15 +39,26 @@ pub(in crate::ui) fn respond(
     if out.is_dragged {
         drag(ctx, page, clip);
     }
-    if out.wants_offers {
+    if out.has_opened {
+        opened(ctx, page, view, clip);
+    }
+    if let Some(ask) = out.ask {
+        answer(ctx, page, view, (clip, place), ask, layout);
+    }
+}
+
+/// What the menu of `clip` needs to know as it opens, on its tile or on the hover overlay: whether
+/// there is recorded input, and the add-ons' entries while their host runs.
+pub(in crate::ui) fn opened(ctx: &Context, page: &mut Page<'_>, view: &mut View<'_>, clip: ClipId) {
+    page.state.input.asked = Some(clip);
+    // The page asks the disk as its next frame starts.
+    ctx.request_repaint();
+    if view.copies.is_some() {
         // The clicked clip first, wherever it stands in the selection (`AskOffers`).
         let mut asked = joined_of(page, clip);
         asked.retain(|joined| *joined != clip);
         asked.insert(0, clip);
         view.actions.push(Action::AskOffers(asked));
-    }
-    if let Some(ask) = out.ask {
-        answer(ctx, page, view, (clip, place), ask, layout);
     }
 }
 
@@ -178,13 +189,14 @@ pub(in crate::ui) fn answer(
             let clips = chosen_with(page, clip);
             crate::ui::select::favourite(page, &clips, is_favourite);
         }
+        Ask::RemoveInput => page.state.removing = Some(Removing::new(clip)),
         Ask::Delete => {
             let clips = chosen_with(page, clip);
             page.state.confirming = Some(Confirming::new(clips));
         }
         Ask::Blocked => view.actions.push(Action::OpenSettings(SettingsSection::Addons)),
         Ask::Retry => retry(view, clip),
-        Ask::Addon(index, variant) => addon(page, view, clip, (index, variant)),
+        Ask::Addon(index) => addon(page, view, clip, index),
         Ask::Added(index, sub) => added(page, clip, (index, sub)),
     }
     ctx.request_repaint();
@@ -216,22 +228,12 @@ pub(in crate::ui) fn drag(ctx: &Context, page: &Page<'_>, clip: ClipId) {
     crate::ui::drag_out::carry(ctx, &clips);
 }
 
-/// The add-on entry at `index` of the menu of `clip`: its question first when it asks one;
-/// else it runs, as the `variant` picked or as its default one, an entry for the selection for every selected clip that takes it, each on its
-/// own (module doc).
-fn addon(
-    page: &mut Page<'_>,
-    view: &mut View<'_>,
-    clip: ClipId,
-    (index, variant): (usize, Option<usize>),
-) {
+/// The add-on entry at `index` of the menu of `clip` runs, an entry for the selection for every
+/// selected clip that takes it, each on its own (module doc).
+fn addon(page: &mut Page<'_>, view: &mut View<'_>, clip: ClipId, index: usize) {
     let Some(copies) = view.copies else { return };
     let joined = joined_of(page, clip);
     let Some(offer) = in_menu(copies, clip, &joined).into_iter().nth(index) else { return };
-    if let Some(confirm) = offer.confirm.clone() {
-        page.state.asking = Some(Asking::new(clip, offer, confirm));
-        return;
-    }
     let chosen = if offer.for_selection && page.state.selection.contains(clip) {
         let order = page.order();
         let selected = page.state.selection.in_order(&order);
@@ -239,12 +241,7 @@ fn addon(
     } else {
         vec![clip]
     };
-    let picked = match variant {
-        Some(at) => offer.variants.get(at),
-        None => offer.variants.iter().find(|variant| variant.is_default),
-    };
-    let choice = picked.map(|variant| variant.id.clone());
-    let asks = chosen.into_iter().map(|id| AddonAsk::of(id, &offer, choice.clone()));
+    let asks = chosen.into_iter().map(|id| AddonAsk::of(id, &offer));
     view.actions.extend(asks.map(Action::Addon));
 }
 
@@ -264,7 +261,6 @@ fn retry(view: &mut View<'_>, clip: ClipId) {
             clip,
             addon: live.addon,
             action: super::UPLOAD_NOW.to_owned(),
-            choice: None,
             then_delete: false,
         }));
     }

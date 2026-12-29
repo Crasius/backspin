@@ -18,8 +18,7 @@
 //!   Next).
 //! - `states`: the empty library, no favourites and no match, each with its way on (the filter
 //!   to drop, in one click);
-//!   `dialog`: the delete confirmation, of one clip or of the selection, and an add-on's
-//!   question before its entry runs.
+//!   `dialog`: the delete confirmation, of one clip or of the selection.
 //! - `card`: where a card's clip is (its mark), what the add-ons offer for it ([`Copies`]), and
 //!   what the user asked of a card.
 //! - `select`: the multi-selection's keys (Ctrl+A, Escape) and the selection bar the head shows
@@ -83,10 +82,7 @@ use crate::logic::{Change, Model};
 use crate::thumbs::ThumbStore;
 
 pub use self::added::Choices;
-pub use self::card::{
-    Answer, Confirm, Copies, DELETE_REMOTE, Live, Offer, SharedClip, Upload, Variant,
-    icon_of as upload_icon,
-};
+pub use self::card::{Copies, DELETE_REMOTE, Live, Offer, Upload, icon_of as upload_icon};
 pub use self::grid::DrawnCard;
 pub(crate) use self::grid::Hand;
 pub use self::head::HEAD_DRAG_ROOM;
@@ -109,22 +105,14 @@ pub struct AddonAsk {
     pub clip: ClipId,
     pub addon: String,
     pub action: String,
-    /// The answer to the add-on's question, when it asked one.
-    pub choice: Option<String>,
     /// The delete dialog's "also there": once the copy is deleted, the app deletes the clip
     /// here too ([`crate::Library::delete_here`]).
     pub then_delete: bool,
 }
 
 impl AddonAsk {
-    pub fn of(clip: ClipId, offer: &Offer, choice: Option<String>) -> Self {
-        Self {
-            clip,
-            addon: offer.addon.clone(),
-            action: offer.action.clone(),
-            choice,
-            then_delete: false,
-        }
+    pub fn of(clip: ClipId, offer: &Offer) -> Self {
+        Self { clip, addon: offer.addon.clone(), action: offer.action.clone(), then_delete: false }
     }
 }
 
@@ -173,6 +161,7 @@ pub enum Action {
     /// The page wrote these to disk; the app updates what else shows the clip.
     Favourite(ClipId, bool),
     Rename(ClipId, String),
+    InputRemoved(ClipId),
     Delete(ClipId),
     /// A clip's menu or its delete dialog opened: ask the add-ons what they offer for these
     /// clips ([`Copies::offers`]), the clip itself first and, for the menu of a selected clip,
@@ -307,6 +296,14 @@ impl<'a> View<'a> {
     }
 }
 
+/// Which clip's menu asks whether there is recorded input beside its video, and which was found to
+/// have some (`menu`, Remove input data).
+#[derive(Default)]
+pub(crate) struct Input {
+    pub asked: Option<ClipId>,
+    pub found: Option<ClipId>,
+}
+
 /// What the view keeps between frames.
 #[derive(Default)]
 pub(crate) struct ViewState {
@@ -317,8 +314,9 @@ pub(crate) struct ViewState {
     pub details: details::Details,
     pub filters: filters::State,
     pub confirming: Option<dialog::Confirming>,
-    /// An add-on's entry waiting on the answer to its question.
-    pub asking: Option<dialog::Asking>,
+    /// "Remove input data" waits on the user's answer.
+    pub removing: Option<dialog::Removing>,
+    pub input: Input,
     /// The clip the user opened last: its tile carries the accent ring (with the viewer as the full
     /// view, the clip it showed last).
     pub opened: Option<ClipId>,

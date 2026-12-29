@@ -37,7 +37,7 @@ The workspace is a set of crates in layers; a crate uses only crates of a lower 
 | `bsp-events`, `bsp-detect`, `bsp-policy`, `bsp-integration`, `bsp-games`, `game-*` | Game events: official game interfaces, on-screen detection and the rules that turn events into clips |
 | `bsp-app`, `ui-*` | The library, the Viewer, the editor and the settings, in egui |
 | `bsp-store`, `bsp-model`, `bsp-input` | The clip library on disk, the shared data model and the recorded keyboard and mouse input |
-| `bsp-addon`, `bsp-addon-kit`, `bsp-cloud`, `addon-*` | The add-on host and the cloud and network share add-ons, each a program of its own |
+| `bsp-storage`, `bsp-cloud` | The engine that keeps clips elsewhere, which the add-on host runs: buckets, network folders, signed addresses |
 | `bsp-setup` | The Windows setup |
 | `tools/` | `repo-lint`, the detector evaluation and other development tools |
 

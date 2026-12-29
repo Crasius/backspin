@@ -1,11 +1,11 @@
-//! Where the keys stand: every key has one place on one board, measured in quarters of a key. What
-//! is shown never moves a key against the others; the layer is cut to the box around its keys.
+//! Where the keys stand: every key has one place on one board, measured in quarters of a key, until
+//! the user gives it another (`crate::arranged`). What is shown never moves a key against the
+//! others; the layer is cut to the box around its keys.
 
 use backspin::input::{Buttons, Key};
-use serde::{Deserialize, Serialize};
 
 /// What one cap shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Cap {
     Key(Key),
     /// A mouse button, by its bit.
@@ -88,6 +88,11 @@ pub fn all() -> Vec<(Cap, Cell)> {
     let mut all: Vec<_> = runs.chain(others).chain(mouse).collect();
     all.sort_by_key(|(_, cell)| (cell.y, cell.x));
     all
+}
+
+/// Where a cap stands on a keyboard, or beside it.
+pub fn home(cap: Cap) -> Option<Cell> {
+    all().into_iter().find(|(own, _)| *own == cap).map(|(_, cell)| cell)
 }
 
 /// What a mouse cap reads; the wheel's show an arrow.

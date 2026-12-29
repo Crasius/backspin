@@ -92,7 +92,9 @@ struct Library {
     world: Rc<World>,
     settings: RefCell<BTreeMap<Option<String>, Blob>>,
     saved: RefCell<BTreeMap<String, Blob>>,
-    secrets: RefCell<Vec<String>>,
+    /// Each with the number it was given under, so another value counts as another secret.
+    secrets: RefCell<BTreeMap<String, usize>>,
+    given: Cell<usize>,
     /// Tracks of clips, and what is written for a copy.
     sounds: RefCell<Vec<(ClipId, Track, Vec<f32>)>>,
     written: RefCell<Vec<f32>>,
@@ -111,6 +113,20 @@ struct Library {
 }
 
 impl Library {
+    /// A value nobody gave before.
+    fn give_secret(&self, name: &str) {
+        self.given.set(self.given.get() + 1);
+        self.secrets.borrow_mut().insert(name.to_owned(), self.given.get());
+    }
+
+    /// The place a request goes to: its address, and the secrets in it.
+    fn destination(&self, request: &HttpRequest) -> String {
+        let address = request.url.split('?').next().unwrap_or_default();
+        let secrets = self.secrets.borrow();
+        let given: Vec<_> = request.secrets.iter().map(|name| secrets.get(name)).collect();
+        format!("{address} {given:?}")
+    }
+
     fn in_a_new_world() -> Self {
         let own = Self::default();
         own.world.now.set(Time(1_700_000_000_000));
@@ -139,7 +155,9 @@ impl Library {
                 Answer::Settings(settings.get(&game).or_else(|| settings.get(&None)).cloned())
             }
             Question::Saved(name) => Answer::Saved(self.saved.borrow().get(&name).cloned()),
-            Question::HasSecret(name) => Answer::HasSecret(self.secrets.borrow().contains(&name)),
+            Question::HasSecret(name) => {
+                Answer::HasSecret(self.secrets.borrow().contains_key(&name))
+            }
             Question::Running => Answer::Running(self.world.running.borrow().clone()),
             Question::Words => {
                 let language = self.world.language.borrow().clone();
@@ -290,6 +308,9 @@ pub struct TestApp<T> {
     published: Vec<(String, Blob)>,
     replies: VecDeque<HttpReply>,
     says_no: bool,
+    questions: Vec<String>,
+    /// Where the user lets clips go.
+    destinations: BTreeSet<String>,
     refused: Vec<(Fits, Fault)>,
     /// How many runs of games there were; each has its number.
     runs: u64,
@@ -453,6 +474,8 @@ impl<T: Addon> TestApp<T> {
             published: Vec::new(),
             replies: VecDeque::new(),
             says_no: false,
+            questions: Vec::new(),
+            destinations: BTreeSet::new(),
             refused: Vec::new(),
             runs: 0,
             open: Vec::new(),
@@ -586,9 +609,9 @@ impl<T: Addon> TestApp<T> {
         self.tell(ToAddon::Changed(Changed::Settings));
     }
 
-    /// The user has given this secret.
+    /// The user has given this secret; a second time it is another one.
     pub fn secret(&mut self, name: &str) {
-        self.library.secrets.borrow_mut().push(name.to_owned());
+        self.library.give_secret(name);
     }
 
     /// The next request is answered with this.
@@ -712,6 +735,12 @@ impl<T: Addon> TestApp<T> {
     pub fn sample(&self) -> Sample {
         let saved = self.library.saved.borrow().clone().into_iter().collect();
         Sample { clips: self.library.world.clips.borrow().clone(), saved }
+    }
+
+    /// What the user was asked so far: the titles of [`crate::app::confirm`], and the app's own
+    /// question before clips go to a new place, `May clips go to {webhook}?`.
+    pub fn questions(&self) -> &[String] {
+        &self.questions
     }
 
     /// The user says no to every question from here on.
@@ -948,6 +977,12 @@ impl<T: Addon> TestApp<T> {
     /// Opens a page by its id or its title.
     pub fn page(&mut self, id: &str) -> Shown<'_, T> {
         let view = self.show(&Place::Page, Some(id), Subject::None);
+        Shown { app: self, view }
+    }
+
+    /// Opens a page of the settings the add-on draws itself, by its title.
+    pub fn settings_page(&mut self, title: &str) -> Shown<'_, T> {
+        let view = self.show(&Place::Settings, Some(title), Subject::None);
         Shown { app: self, view }
     }
 
@@ -1205,6 +1240,33 @@ impl<T: Addon> TestApp<T> {
         }
     }
 
+    /// Asks what the app asks before it does this. Clips go to a new place only after a yes, which
+    /// holds until the address or a secret in it changes.
+    fn ask_user(&mut self, op: &Op) -> Result<(), Fault> {
+        let place = match op {
+            Op::Confirm { title, .. } => {
+                self.questions.push(title.clone());
+                None
+            }
+            Op::SignIn(_) | Op::SetSecret { value: None, .. } => None,
+            Op::Http(request) if op.needs(false).contains(&Permission::SendClips) => {
+                let place = self.library.destination(request);
+                if self.destinations.contains(&place) {
+                    return Ok(());
+                }
+                self.questions.push(format!("May clips go to {}?", request.url));
+                Some(place)
+            }
+            _ => return Ok(()),
+        };
+        if self.says_no {
+            let text = "The user said no".to_owned();
+            return Err(Fault { kind: FaultKind::Declined, text });
+        }
+        self.destinations.extend(place);
+        Ok(())
+    }
+
     fn work(&mut self, ticket: Ticket, op: Op, next: &mut VecDeque<ToAddon>) {
         self.did.push(op.clone());
         if self.held_up.iter().any(|own| own(&op)) {
@@ -1216,6 +1278,9 @@ impl<T: Addon> TestApp<T> {
 
     fn answer(&mut self, ticket: Ticket, op: Op, next: &mut VecDeque<ToAddon>) {
         if let Some(fault) = self.fault(&op) {
+            return next.push_back(ToAddon::Done { ticket, result: Err(fault) });
+        }
+        if let Err(fault) = self.ask_user(&op) {
             return next.push_back(ToAddon::Done { ticket, result: Err(fault) });
         }
         let mut progress = |data: Blob| next.push_back(ToAddon::Progress { ticket, data });
@@ -1233,12 +1298,6 @@ impl<T: Addon> TestApp<T> {
             Op::Sleep(span) => {
                 self.asleep.push((self.library.world.now.get() + *span, ticket));
                 return self.open.push((ticket, op));
-            }
-            Op::Confirm { .. } | Op::SignIn(_) | Op::SetSecret { value: None, .. }
-                if self.says_no =>
-            {
-                let text = "The user said no".to_owned();
-                Err(Fault { kind: FaultKind::Declined, text })
             }
             Op::Http(_) => {
                 self.replies.pop_front().map(|own| answer::REPLY.write(&own)).ok_or_else(|| {
@@ -1361,11 +1420,11 @@ impl<T: Addon> TestApp<T> {
                 next.push_back(ToAddon::Changed(Changed::Settings));
             }
             Op::SetSecret { name, .. } | Op::SignIn(SignIn { secret: name, .. }) => {
-                library.secrets.borrow_mut().push(name.clone());
+                library.give_secret(name);
                 next.push_back(ToAddon::Changed(Changed::Settings));
             }
             Op::SignOut { secret } => {
-                library.secrets.borrow_mut().retain(|own| own != secret);
+                library.secrets.borrow_mut().remove(secret);
                 next.push_back(ToAddon::Changed(Changed::Settings));
             }
             Op::Clips(op) => {
@@ -1599,7 +1658,9 @@ impl<T: Addon> Shown<'_, T> {
         let own = parts(self.tree()).into_iter().find(|own| own.label == part);
         let key =
             own.unwrap_or_else(|| panic!("no part of a board is called `{part}`")).key.clone();
-        self.change(On::Change, Value::Placed { key, at, size })
+        let action = board(self.tree()).and_then(|own| own.action(On::Change));
+        let action = action.expect("the board answers when a part was placed");
+        self.act(action, Value::Placed { key, at, size })
     }
 
     /// The parts of the board.
@@ -1685,6 +1746,12 @@ fn parts(node: &Node) -> Vec<&BoardPart> {
         Kind::Board { parts, .. } => parts.iter().collect(),
         _ => node.children.iter().flat_map(parts).collect(),
     }
+}
+
+/// The first board: other things that change may stand above it.
+fn board(node: &Node) -> Option<&Node> {
+    let is_it = matches!(node.kind, Kind::Board { .. });
+    if is_it { Some(node) } else { node.children.iter().find_map(board) }
 }
 
 fn rows(node: &Node) -> Vec<&PickRow> {

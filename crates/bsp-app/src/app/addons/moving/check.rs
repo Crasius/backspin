@@ -2,8 +2,8 @@
 //! module doc, The check): what its answer means ([`answered`]), and what the card says while there
 //! is none ([`unanswered`]).
 
-use bsp_addon::message::Outcome;
 use bsp_i18n::{Kept, kept, t};
+use bsp_ipc::storage::message::Outcome;
 use egui::Context;
 
 use super::fail;

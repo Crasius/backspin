@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
+use std::thread::JoinHandle;
 
 use ui_view::Kept;
 
@@ -28,10 +29,11 @@ impl Kept for Nothing {
     fn keep(&self, _: &str, _: &[u8]) {}
 }
 
-/// The views in a folder.
+/// The views in a folder. What waits to be written is on the disk once it is dropped.
 pub struct Folder {
     views: RefCell<HashMap<String, Vec<u8>>>,
     writes: Option<Sender<(String, Vec<u8>)>>,
+    writer: Option<JoinHandle<()>>,
 }
 
 impl Folder {
@@ -39,7 +41,7 @@ impl Folder {
     pub fn open(folder: PathBuf) -> Self {
         let views = read(&folder);
         let (writes, written) = mpsc::channel::<(String, Vec<u8>)>();
-        let thread = std::thread::Builder::new().name("kept-views".to_owned()).spawn(move || {
+        let writer = std::thread::Builder::new().name("kept-views".to_owned()).spawn(move || {
             // Of what waits, the newest of each view is enough.
             while let Ok(first) = written.recv() {
                 let mut waiting = HashMap::from([first]);
@@ -54,7 +56,17 @@ impl Folder {
                 }
             }
         });
-        Self { views: RefCell::new(views), writes: thread.is_ok().then_some(writes) }
+        let writer = writer.ok();
+        Self { views: RefCell::new(views), writes: writer.is_some().then_some(writes), writer }
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        self.writes = None;
+        if let Some(writer) = self.writer.take() {
+            let _a_panic_is_in_the_log = writer.join();
+        }
     }
 }
 
@@ -95,7 +107,7 @@ impl Kept for Folder {
         let mut views = self.views.borrow_mut();
         if content.is_empty() {
             if let (Some(_), Some(writes)) = (views.remove(&name), &self.writes) {
-                // The writer ends only with the app.
+                // The writer ends only with this folder.
                 let _ended = writes.send((name, Vec::new()));
             }
             return;
@@ -107,7 +119,7 @@ impl Kept for Folder {
         }
         views.insert(name.clone(), content.to_vec());
         if let Some(writes) = &self.writes {
-            // The writer ends only with the app.
+            // The writer ends only with this folder.
             let _ended = writes.send((name, content.to_vec()));
         }
     }
@@ -128,6 +140,12 @@ mod tests {
         assert_eq!(kept.load("matches/card/league-of-legends"), None, "another view");
         kept.keep(key, &[]);
         assert_eq!(kept.load(key), None, "thrown away");
+        kept.keep("matches/card/new", b"new");
+        drop(kept);
+        let kept = Folder::open(folder.clone());
+        assert_eq!(kept.load(key), None, "gone from the disk too");
+        assert_eq!(kept.load("matches/card/new").as_deref(), Some(b"new".as_slice()));
+        drop(kept);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

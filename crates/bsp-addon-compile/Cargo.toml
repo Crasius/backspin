@@ -18,3 +18,10 @@ path = "src/main.rs"
 backspin-contract.workspace = true
 bsp-wasm = { workspace = true, features = ["compile"] }
 serde_json.workspace = true
+# The bounds of its own process (src/platform.rs).
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }

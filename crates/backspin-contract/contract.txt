@@ -348,6 +348,7 @@ MediaOp
   | ReadSound clip: ClipId track: Track from: u64 count: u32
   | WriteSound clip: ClipId track: Track from: u64 samples: Samples
   | CopyWithSound clip: ClipId track: Track title: String
+  | GiveBack name: String
 Track
   | Game
   | Others

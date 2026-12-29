@@ -15,8 +15,8 @@ use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
 use ui_view::form::{self, Drafts};
 use ui_widgets::controls::buttons::Button;
-use ui_widgets::controls::keys::{self, Capture};
 use ui_widgets::controls::field;
+use ui_widgets::controls::keys::{self, Capture};
 use ui_widgets::layout::page as frame;
 use ui_widgets::layout::panel::{self, Rows, card};
 

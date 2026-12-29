@@ -152,6 +152,14 @@ pub(crate) enum Event {
         args: Blob,
         answer: SyncSender<Result<Blob, Fault>>,
     },
+    /// A storage needs what add-ons draw over a clip, in this file.
+    Draw {
+        clip: ClipId,
+        file: PathBuf,
+        answer: SyncSender<Result<Blob, Fault>>,
+    },
+    /// It waits for that file no longer.
+    DrawNoMore(PathBuf),
     /// The user let the add-on send clips there (`http`, Where clips go).
     Destination {
         addon: String,
@@ -255,6 +263,8 @@ enum Asker {
     Work(Key, Sender<Result<Blob, Fault>>),
     /// Whether clips may go to the place of this add-on's storage.
     Place(String),
+    /// A storage that waits for the layers of a clip in this file.
+    Layers(PathBuf, SyncSender<Result<Blob, Fault>>),
 }
 
 struct Ask {
@@ -488,6 +498,8 @@ impl Core {
             Event::Sign { addon, method, args, answer } => {
                 self.sign(&addon, method, args, answer);
             }
+            Event::Draw { clip, file, answer } => self.draw(clip, file, answer),
+            Event::DrawNoMore(file) => self.draw_no_more(&file),
             Event::Destination { addon, place } => {
                 if let Some(own) = self.addons.get_mut(&addon) {
                     own.choice.destinations.insert(place);
@@ -1628,6 +1640,9 @@ impl Core {
                 let _gone = answer.send(result);
             }
             Some(Asker::Place(id)) => self.may_store(&id, result.is_ok()),
+            Some(Asker::Layers(_, answer)) => {
+                let _gone = answer.try_send(result);
+            }
             None => {}
         }
     }

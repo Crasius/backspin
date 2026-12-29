@@ -490,6 +490,7 @@
     },
     "failed": "{name} konnte das nicht tun.",
     "no_picker": "Das Ordnerfenster ging nicht auf: {why}",
+    "not_drawn": "Das Overlay ließ sich nicht zeichnen",
     "send": {
       "title": "An {to} senden?",
       "clip": "„{clip}“, {size}, verlässt diesen PC.",

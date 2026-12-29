@@ -13,6 +13,9 @@
 //!   an export never waits for one that says nothing any more.
 //! - **No file** comes of a clip no layer draws anything over.
 //! - **A cancel** ends the wait at once ([`Stop`]).
+//! - **A video made outside the app** (a public link's) has the same layers: the host names the clip
+//!   and a file ([`Places::take_to_draw`]), a thread of its own waits for them as an export's does,
+//!   and the host hears whether anything is drawn ([`ForHost`]).
 
 use std::fs::File;
 use std::io::{self, BufWriter};
@@ -23,9 +26,12 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
+use backspin_contract::encode;
 use backspin_contract::link::Condition;
+use backspin_contract::op::{Fault, FaultKind};
 use backspin_contract::place::{Content, Place};
 use bsp_draw::reel::{Reel, Stands, Stretch, Writer};
+use bsp_i18n::t;
 use bsp_model::clip::Trim;
 use bsp_model::clip::overlay::Place as Stood;
 use bsp_store::library::ClipEntry;
@@ -131,7 +137,15 @@ pub(in crate::app) struct AskedFor(Receiver<Fed>);
 impl AskedFor {
     /// Waits for them and writes them into a file in `dir`.
     pub fn write(&self, dir: &Path) -> Result<Option<JobFile>, NoLayers> {
-        write(&self.0, dir).unwrap_or_else(|error| {
+        self.write_into(|| JobFile::named(dir, "export-layers", "bin"))
+    }
+
+    /// Waits for them and writes them into the file `named` gives.
+    fn write_into(
+        &self,
+        named: impl Fn() -> io::Result<JobFile>,
+    ) -> Result<Option<JobFile>, NoLayers> {
+        write(&self.0, named).unwrap_or_else(|error| {
             tracing::warn!(%error, "export: the layers of the add-ons were not written");
             Err(NoLayers::NoFile)
         })
@@ -139,7 +153,10 @@ impl AskedFor {
 }
 
 /// Writes what comes to its end; the file is made with the first stretch.
-fn write(from: &Receiver<Fed>, dir: &Path) -> io::Result<Result<Option<JobFile>, NoLayers>> {
+fn write(
+    from: &Receiver<Fed>,
+    named: impl Fn() -> io::Result<JobFile>,
+) -> io::Result<Result<Option<JobFile>, NoLayers>> {
     let mut reel = Reel::default();
     let mut made: Option<(JobFile, Writer<BufWriter<File>>)> = None;
     loop {
@@ -150,7 +167,7 @@ fn write(from: &Receiver<Fed>, dir: &Path) -> io::Result<Result<Option<JobFile>,
                     writer.add(&stretch)?;
                     continue;
                 }
-                let file = JobFile::named(dir, "export-layers", "bin")?;
+                let file = named()?;
                 let out = BufWriter::new(File::create(file.path())?);
                 let mut writer = Writer::new(out, &reel)?;
                 writer.add(&stretch)?;
@@ -170,11 +187,31 @@ fn write(from: &Receiver<Fed>, dir: &Path) -> io::Result<Result<Option<JobFile>,
 pub(super) struct Gatherer {
     pub layers: Layers,
     runs: Vec<Run>,
+    for_host: ForHost,
+}
+
+/// The files the host asked for (module doc), each with the number of its ask.
+struct ForHost {
+    waiting: Vec<(u64, Stop)>,
+    tell: Sender<(u64, Result<bool, NoLayers>)>,
+    told: Receiver<(u64, Result<bool, NoLayers>)>,
 }
 
 impl Gatherer {
     pub fn new(layers: Layers) -> Self {
-        Self { layers, runs: Vec::new() }
+        let (tell, told) = mpsc::channel();
+        let for_host = ForHost { waiting: Vec::new(), tell, told };
+        Self { layers, runs: Vec::new(), for_host }
+    }
+
+    /// The host waits no longer for the answer to `ask`.
+    pub fn stop(&mut self, ask: u64) {
+        self.for_host.waiting.retain(|(own, stop)| {
+            if *own == ask {
+                stop.now();
+            }
+            *own != ask
+        });
     }
 }
 
@@ -191,8 +228,43 @@ struct Run {
     layers: Vec<(Arc<str>, Arc<str>, Option<Stood>)>,
 }
 
+/// Takes the clips the host wants the layers of, and tells it of those that are done (module doc).
+fn serve_host(app: &mut App, ctx: &Context) {
+    for (ask, clip, file) in app.host.places.take_to_draw() {
+        let gatherer = &mut app.exports.gatherer;
+        let entry = host::library_id(clip).and_then(|clip| app.library.entry(clip));
+        let asked = entry.and_then(|entry| gatherer.layers.ask(&entry.video_path, None));
+        let Some((stop, asked)) = asked else {
+            app.host.places.answer(ask, Ok(encode(&false)));
+            continue;
+        };
+        let (tell, ctx) = (gatherer.for_host.tell.clone(), ctx.clone());
+        let work = move || {
+            let made = asked.write_into(|| Ok(JobFile::at(file.clone())));
+            let made = made.map(|made| made.map(JobFile::keep).is_some());
+            // The app closes when nobody hears it.
+            let _closing = tell.send((ask, made));
+            ctx.request_repaint();
+        };
+        match std::thread::Builder::new().name("host-layers".to_owned()).spawn(work) {
+            Ok(_) => gatherer.for_host.waiting.push((ask, stop)),
+            Err(error) => app.host.places.answer(ask, Err(not_drawn(error.to_string()))),
+        }
+    }
+    while let Ok((ask, made)) = app.exports.gatherer.for_host.told.try_recv() {
+        app.exports.gatherer.for_host.waiting.retain(|(own, _)| *own != ask);
+        let result = made.map(|is_drawn| encode(&is_drawn));
+        app.host.places.answer(ask, result.map_err(|_| not_drawn(t!("ask.not_drawn"))));
+    }
+}
+
+fn not_drawn(text: impl Into<String>) -> Fault {
+    Fault { kind: FaultKind::Failed, text: text.into() }
+}
+
 /// Every pass, after the host's messages were taken (module doc, Who answers).
 pub(super) fn follow(app: &mut App, ctx: &Context) {
+    serve_host(app, ctx);
     let waits = !app.host.places.is_known() && matches!(app.host.state(), State::Starting);
     if !waits {
         let shared = Arc::clone(&app.exports.gatherer.layers.0);

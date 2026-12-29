@@ -490,6 +490,7 @@
     },
     "failed": "{name} no pudo hacerlo.",
     "no_picker": "La ventana de carpetas no se abrió: {why}",
+    "not_drawn": "No se pudo dibujar el overlay",
     "send": {
       "title": "¿Enviar a {to}?",
       "clip": "«{clip}», {size}, sale de esta PC.",

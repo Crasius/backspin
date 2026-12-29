@@ -72,6 +72,16 @@ impl JobFile {
         Ok(Self(dir.join(format!("{name}-{}-{count}.{ending}", std::process::id()))))
     }
 
+    /// The file at `path`, which somebody else named.
+    pub const fn at(path: PathBuf) -> Self {
+        Self(path)
+    }
+
+    /// It is somebody else's from here on.
+    pub fn keep(mut self) {
+        self.0 = PathBuf::new();
+    }
+
     pub fn path(&self) -> &Path {
         &self.0
     }
@@ -79,6 +89,9 @@ impl JobFile {
 
 impl Drop for JobFile {
     fn drop(&mut self) {
+        if self.0.as_os_str().is_empty() {
+            return;
+        }
         if let Err(error) = std::fs::remove_file(&self.0)
             && error.kind() != io::ErrorKind::NotFound
         {

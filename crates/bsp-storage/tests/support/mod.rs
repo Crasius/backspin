@@ -177,6 +177,10 @@ impl Rig {
                 signs: Arc::clone(&signs),
                 exporter: Arc::clone(&exporter) as _,
                 film_strip: |_file, _size| Some(STRIP.to_vec()),
+                layers: Arc::new(|_clip, file, _stop| {
+                    std::fs::write(file, b"layers").unwrap();
+                    Ok(true)
+                }),
                 tell: Arc::new(move |state| {
                     let _test_gone = tell.send(state.unwrap_or_default());
                 }),

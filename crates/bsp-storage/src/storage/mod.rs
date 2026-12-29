@@ -37,6 +37,7 @@ mod place;
 mod signed;
 
 use std::io;
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -67,6 +68,10 @@ use crate::pacing::Pacing;
 
 /// Reads a secret of the add-on by its name; `None` for one nobody gave.
 pub type Secrets = Arc<dyn Fn(&str) -> io::Result<Option<Secret>> + Send + Sync>;
+
+/// Has the app draw what add-ons show over a clip into a file, as its own exports have it; whether
+/// anything is drawn, and only then the file is there. It waits for the app, and ends with the stop.
+pub type DrawsLayers = Arc<dyn Fn(ClipId, &Path, &StopSignal) -> Result<bool, Fault> + Send + Sync>;
 
 /// What an ask came to.
 pub type Answer = Box<dyn FnOnce(Result<Blob, Fault>) + Send>;
@@ -102,6 +107,8 @@ pub struct Ground {
     /// Makes the files of public links, and their preview strips.
     pub exporter: Arc<dyn Exporter>,
     pub film_strip: FilmStrip,
+    /// What add-ons draw over the clip of a link.
+    pub layers: DrawsLayers,
     /// Hears how it goes, at most once a second while clips are on their way, and `None` once no
     /// place is looked after any more. The app reaches the storage from the first state on. It is
     /// called on the storage's threads.

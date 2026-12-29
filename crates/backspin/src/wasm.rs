@@ -14,7 +14,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use backspin_contract::message::ToAddon;
+use backspin_contract::message::{FromAddon, Level, ToAddon};
 use backspin_contract::op::{Answer, Question};
 use backspin_contract::{decode, encode};
 
@@ -51,7 +51,10 @@ fn asked(question: Question) -> Answer {
     let bytes = encode(&question);
     // SAFETY: the host reads `bytes.len()` bytes at the pointer and nothing after the call.
     unsafe { ask(bytes.as_ptr(), bytes.len()) };
-    decode(&take_room()).unwrap_or_else(|_| run::nothing(&question))
+    decode(&take_room()).unwrap_or_else(|error| {
+        run::log(Level::Error, format!("Backspin's answer cannot be read: {error}"));
+        run::nothing(&question)
+    })
 }
 
 /// Takes the message in the room; see the module.
@@ -64,8 +67,7 @@ pub fn handle<T: Addon>(id: &str, len: usize) -> u64 {
     let answers = match decode::<ToAddon>(&message) {
         Ok(message) => run::handle(message),
         Err(error) => {
-            crate::warn(error.to_string());
-            Vec::new()
+            vec![FromAddon::Log { level: Level::Error, text: error.to_string() }]
         }
     };
     ANSWERS.with(|own| {

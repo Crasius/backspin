@@ -114,7 +114,7 @@ pub fn run_settings_action(app: &mut App, ctx: &egui::Context, action: ui_settin
 }
 
 /// Opens a web page in the default browser; a toast with Copy link when the shell refuses.
-fn open_link(toasts: &mut Toasts, ctx: &egui::Context, address: &str) {
+pub(super) fn open_link(toasts: &mut Toasts, ctx: &egui::Context, address: &str) {
     if let Err(error) = ui_base::platform::open_link(address) {
         let now = ctx.input(|input| input.time);
         let ways_out = WaysOut::new(ToastAction::copy(t!("files.copy_link"), address.to_owned()));
@@ -124,7 +124,7 @@ fn open_link(toasts: &mut Toasts, ctx: &egui::Context, address: &str) {
 
 /// The way from a toast to the web page `text` was copied for ("Open link"); `None` for text that
 /// is no address.
-fn opens(text: &str) -> Option<ToastAction> {
+pub(super) fn opens(text: &str) -> Option<ToastAction> {
     let address = text.starts_with("https://").then(|| text.to_owned())?;
     let open = move |_: &egui::Context| ui_base::platform::open_link(&address);
     Some(ToastAction::fallible(icons::ARROW_SQUARE_OUT, t!("files.open_link"), open))
@@ -157,7 +157,11 @@ pub fn run_library_actions(
                 app.stage.prefetch(&app.library, clip);
             }
             // A clip loaded ahead for a tile the pointer left, or one that went, lets go.
-            Action::LetGo(clip) | Action::Delete(clip) => app.stage.let_go(clip),
+            Action::LetGo(clip) => app.stage.let_go(clip),
+            Action::Delete(clip) => {
+                app.stage.let_go(clip);
+                app.host.clips_changed(&[clip]);
+            }
             Action::RevealInFolder(videos) => reveal(&mut app.toasts, now, &videos),
             Action::CopyFiles(videos) => copy_files(&mut app.toasts, (now, window), &videos),
             Action::DragFiles(videos) => drag_out::run(app, (ctx, window), &videos),
@@ -185,7 +189,8 @@ pub fn run_library_actions(
             Action::Recode { clips, template } => super::recodes::ask(app, ctx, &clips, template),
             // The next open compares the editor's clip with the library's and reloads it; a
             // clip whose video is not here loads nothing ahead.
-            Action::Favourite(..) | Action::Rename(..) | Action::Prefetch(_) => {}
+            Action::Favourite(clip, _) | Action::Rename(clip, _) => app.host.clips_changed(&[clip]),
+            Action::Prefetch(_) => {}
         }
     }
 }
@@ -381,10 +386,14 @@ pub fn run_editor_actions(
             EditorAction::Open(id) => app.stage.step_to(ctx, &app.library, id),
             // Without a scan of the folder: the export joins the library, the changed clip shows
             // as written, the deleted one leaves.
-            EditorAction::Saved(entry) | EditorAction::Updated(entry) => app.library.put(entry),
+            EditorAction::Saved(entry) | EditorAction::Updated(entry) => {
+                app.host.clips_changed(&[entry.id]);
+                app.library.put(entry);
+            }
             // "Applies to" a game or all games: the settings hold those overlays.
             EditorAction::OverlayDefaults(overlay) => app.settings.set_overlay(*overlay, now),
             EditorAction::Deleted(id) => {
+                app.host.clips_changed(&[id]);
                 app.stage.deleted(ctx, &app.library, id);
                 app.library.remove(id);
             }
@@ -428,7 +437,7 @@ fn edit_presets(app: &mut App, ctx: &egui::Context) {
 
 /// Show in folder: one clip's video selected in its folder, or a selection's, which the menu
 /// offers only while they lie in one folder, all selected there.
-fn reveal(toasts: &mut Toasts, now: f64, videos: &[PathBuf]) {
+pub(super) fn reveal(toasts: &mut Toasts, now: f64, videos: &[PathBuf]) {
     let shown = match videos {
         [] => return,
         [video] => ui_base::platform::show_in_folder(video).map_err(|error| (video, error)),

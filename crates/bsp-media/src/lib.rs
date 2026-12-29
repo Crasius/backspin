@@ -17,6 +17,7 @@
 //! - [`trim`](mod@trim): from the keyframe before the in point, with an edit list that starts presentation
 //!   exactly at the in frame and ends after the out frame; audio cut to match.
 //! - [`decode`]: AAC through symphonia, and [`Frame`], the picture a GPU decoder hands over.
+//! - [`sound`]: a sound track as samples to work on, for an add-on that changes a voice.
 //! - [`thumbnail`](mod@thumbnail): which frames a still and a film strip show and their
 //!   conversion to RGBA, on the caller's decoder ([`StillDecoder`]); [`probe()`] for library
 //!   scans.
@@ -29,6 +30,7 @@ mod edit;
 mod error;
 pub mod probe;
 pub mod read;
+pub mod sound;
 #[cfg(any(test, feature = "test-support"))]
 #[expect(
     clippy::unwrap_used,

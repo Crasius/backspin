@@ -13,6 +13,7 @@ mod addons;
 mod drag_out;
 mod exports;
 mod frame;
+mod host;
 mod language;
 mod link;
 mod nav;
@@ -34,6 +35,7 @@ mod words;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use backspin_contract::place::Place;
 use bsp_i18n::{Language, set_language};
 use bsp_ipc::Notice;
 use bsp_model::game::GameId;
@@ -41,7 +43,7 @@ use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 use bsp_store::json_file::LoadNote;
 use bsp_store::library::view::storage_by_game;
-use egui::{CentralPanel, Frame, Rect, Ui, UiBuilder, Vec2, ViewportBuilder, pos2};
+use egui::{CentralPanel, Frame, Rect, Ui, UiBuilder, Vec2, ViewportBuilder, pos2, vec2};
 use ui_base::frame_stats::FrameStats;
 use ui_base::platform::{self, PlacedWindow, WindowPlacement, title_bar};
 use ui_base::runtime::Background;
@@ -51,10 +53,11 @@ use ui_settings::{Frames, Level, LibraryClip, SettingsPage, Setup};
 use ui_theme::theme::{self, tokens};
 use ui_theme::toasts::Toasts;
 use ui_theme::zoom::{self, Zoom};
-use ui_widgets::layout::settle;
+use ui_widgets::layout::{panel, settle};
 
 use self::addons::Addons;
 pub use self::addons::link::Addon;
+use self::host::Host;
 use self::link::{Event, Link};
 pub use self::link::{Pause, Recorder};
 use self::nav::{History, Move, Page, Section};
@@ -107,7 +110,8 @@ struct PageOut {
     library: Vec<ui_library::Action>,
     settings: Option<ui_settings::Action>,
     editor: Vec<EditorAction>,
-    /// What the Add-ons page asked.
+    /// What the Add-ons page asked: of the add-ons of the host, and of those before it.
+    host: Option<host::list::Asked>,
     addons: Option<addons::ui::list::Asked>,
     /// The library head's state button, which opens the quick settings (`quick`).
     state: Option<egui::Response>,
@@ -142,7 +146,10 @@ pub struct App {
     state_file: StateFile,
     window: WindowWatch,
     retention: Retention,
-    /// The add-on host: links, jobs, streams and views.
+    /// The add-ons (`host`), and what draws their pictures.
+    host: Host,
+    pictures: host::pictures::Shelf,
+    /// The add-ons of the contract before: links, jobs, streams and views.
     addons: Addons,
     /// What the add-on surfaces keep between frames (`addons::ui::Kept`).
     addons_kept: addons::ui::Kept,
@@ -177,6 +184,9 @@ impl App {
         // Before the first word.
         set_language(parts.settings.settings.general.language.over(parts.language));
         let moves = addons::moving::Moves::new(&mut parts);
+        let host = std::mem::replace(&mut parts.host, host::HostParts::none());
+        let host = Host::new(host, ctx, !parts.ui_state.value.setup_seen);
+        host.places.set_hidden(parts.ui_state.value.hidden_pieces.clone());
         let Parts {
             paths, settings, ui_state, clock, utc_offset_minutes, pictures, recorder, ..
         } = parts;
@@ -217,6 +227,8 @@ impl App {
         Self {
             preview: PlayerPreview::new(ctx, Arc::clone(&clock), &paths),
             pointer: PointerWatch::default(),
+            host,
+            pictures: host::pictures::Shelf::default(),
             addons: addons_host(ctx, parts.addons, &clock),
             addons_kept: addons::ui::Kept::default(),
             trims: addons::trim::Trims::new(Arc::clone(&files)),
@@ -323,6 +335,7 @@ impl App {
         self.stage.set_game(retention::game_may_run(&self.link));
         self.follow_settings();
         self.take_addons(ctx);
+        host::follow(self, ctx);
         words::rebuild(self);
         quick::follow(self, ctx, refused.as_deref());
     }
@@ -389,7 +402,10 @@ impl App {
         }
         let count = self.library.entries().len();
         if self.usage_of != Some(count) {
-            self.usage_of = Some(count);
+            // Clips came or went in a way that names none.
+            if self.usage_of.replace(count).is_some() {
+                self.host.clips_changed(&[]);
+            }
             self.settings.set_usage(&storage_by_game(&self.library.entries_here()));
             let clips = self.library.entries().iter().map(|entry| {
                 let sidecar = &entry.sidecar;
@@ -419,6 +435,11 @@ impl App {
             .show(ui, |ui| {
                 let mut out = PageOut::default();
                 let body = ui.max_rect();
+                if self.host.first.is_open() {
+                    host::first::show(self, ui, body);
+                    self.preview.end_frame(ui);
+                    return out;
+                }
                 let is_open = self.stage.is_open();
                 let reveal = frame::reveal(ui.ctx(), is_open);
                 // Behind the reveal, and under the Viewer, the library still stands where it was
@@ -435,6 +456,7 @@ impl App {
                     }
                     match page {
                         Page::Library => self.show_library(&mut under, body, &mut out),
+                        Page::Own(slot) => self.show_own(&mut under, body, slot, &mut out),
                         page => self.show_settings(&mut under, body, page, &mut out),
                     }
                 }
@@ -512,14 +534,19 @@ impl App {
                 .with_pointer(self.pointer.has_come() && ui.is_enabled());
         let state = quick::state_line(&self.words.state, &self.settings);
         let (library, state) = (&mut self.library, state.as_ref());
+        let pages = host::pages::tabs(&mut self.host, &Place::Page);
+        let addons = frame::AddonHead {
+            host: &self.host,
+            pages: &pages,
+            current: Page::Library,
+            pictures: &mut self.pictures,
+        };
         let mut page = ui.new_child(UiBuilder::new().id_salt("library page").max_rect(rect));
         page.set_clip_rect(rect.intersect(ui.clip_rect()));
         page.spacing_mut().item_spacing = Vec2::ZERO;
-        let head = frame::library_head(&mut page, (state, self.quick.is_open()), library);
-        if head.gear {
-            out.nav = Some(Move::Open(Page::Settings(self.section)).into());
-        }
-        out.state = head.state;
+        let quick = (state, self.quick.is_open());
+        let head = frame::library_head(&mut page, quick, Some(&mut *library), addons);
+        out.take_head(head, self.section);
         let pad = tokens::PAGE_PAD_LIBRARY;
         let under = Rect::from_min_max(pos2(rect.left() + pad, page.cursor().top()), rect.max);
         let mut top =
@@ -537,6 +564,26 @@ impl App {
         out.library = view.actions;
     }
 
+    /// An add-on's page in `rect`, under the library's head.
+    fn show_own(&mut self, ui: &mut Ui, rect: Rect, slot: host::Slot, out: &mut PageOut) {
+        let mut page = ui.new_child(UiBuilder::new().id_salt("page of an add-on").max_rect(rect));
+        page.set_clip_rect(rect.intersect(ui.clip_rect()));
+        page.spacing_mut().item_spacing = Vec2::ZERO;
+        let state = quick::state_line(&self.words.state, &self.settings);
+        let pages = host::pages::tabs(&mut self.host, &Place::Page);
+        let addons = frame::AddonHead {
+            host: &self.host,
+            pages: &pages,
+            current: Page::Own(slot),
+            pictures: &mut self.pictures,
+        };
+        let quick = (state.as_ref(), self.quick.is_open());
+        let head = frame::library_head(&mut page, quick, None, addons);
+        out.take_head(head, self.section);
+        let below = rect.with_min_y(page.cursor().top());
+        host::pages::body(self, &mut page, below, slot);
+    }
+
     /// Settings in `rect` at `current`: the sidebar and ui-settings' page, or what the
     /// sidebar's search finds on every page; the Add-ons page; or an add-on's page.
     fn show_settings(&mut self, ui: &mut Ui, rect: Rect, current: Page, out: &mut PageOut) {
@@ -546,31 +593,95 @@ impl App {
             .into_iter()
             .map(|(at, _, title)| (at, title))
             .collect();
+        let mut items: Vec<(Page, String)> =
+            addon_pages.iter().map(|(at, title)| (Page::Addon(*at), title.clone())).collect();
+        let own = host::pages::tabs(&mut self.host, &Place::Settings);
+        items.extend(own.into_iter().map(|tab| (tab.page, tab.title)));
         let query = (&mut self.settings_query, found.as_slice());
         let tips = ui_settings::asks_for_tips(&self.settings);
-        out.nav = frame::sidebar::show(ui, bar, current, query, (&addon_pages, tips));
+        out.nav = frame::sidebar::show(ui, bar, current, query, (&items, tips));
         let mut page = ui.new_child(UiBuilder::new().id_salt(current).max_rect(content));
         page.set_clip_rect(content.intersect(ui.clip_rect()));
         match current {
             Page::Settings(section) => {
+                host::games::follow(self);
                 let (settings, link) = (&mut self.settings, &self.link);
                 out.settings = settings.show(&mut page, section, &self.settings_query, link);
+                host::games::show(self, &mut page);
             }
-            Page::Addons | Page::Addon(_) => {
-                let at = if let Page::Addon(at) = current { Some(at) } else { None };
-                let body = addons::ui::page::head(&mut page, content, at, &addon_pages);
+            Page::Addon(at) => {
+                let body = addons::ui::page::head(&mut page, content, Some(at), &addon_pages);
                 let mut below = page.new_child(UiBuilder::new().max_rect(body));
-                if let Some(at) = at {
-                    let kept = (&mut self.addons_kept.page, self.addons_kept.storage.lines());
-                    addons::ui::page::show(&mut below, body, &mut self.addons, kept, at);
-                } else {
-                    let now = ui.input(|input| input.time);
-                    out.addons =
-                        addons::ui::list::show(&mut below, &self.addons, &mut self.settings, now);
-                }
+                let kept = (&mut self.addons_kept.page, self.addons_kept.storage.lines());
+                addons::ui::page::show(&mut below, body, &mut self.addons, kept, at);
             }
-            Page::Library => {}
+            Page::Addons => self.show_addons(&mut page, content, out),
+            Page::OneAddon(slot) => self.show_one_addon(&mut page, content, slot, out),
+            Page::OwnSettings(slot) => {
+                let title = host::pages::title_of(&self.host, slot);
+                let below = host::pages::settings_head(&mut page, content, &title);
+                host::pages::body(self, &mut page, below, slot);
+            }
+            Page::Library | Page::Own(_) => {}
         }
+    }
+}
+
+impl App {
+    /// The Add-ons page; under Storage stand the add-ons of the contract before.
+    fn show_addons(&mut self, page: &mut Ui, content: Rect, out: &mut PageOut) {
+        self.host.start();
+        let body = host::pages::settings_head(page, content, host::list::TITLE.get());
+        let mut below = page.new_child(UiBuilder::new().max_rect(body));
+        let now = page.input(|input| input.time);
+        let (addons, settings, picked) = (&self.addons, &mut self.settings, &mut out.addons);
+        let mut before = |ui: &mut Ui| {
+            *picked = addons::ui::list::rows(ui, addons, settings, now);
+        };
+        let before: Option<&mut dyn FnMut(&mut Ui)> =
+            if addons.listed().is_empty() { None } else { Some(&mut before) };
+        let known = self.host.places.addons();
+        let shown = (known.as_slice(), self.host.places.is_known(), &self.host.state());
+        out.host = host::list::show(&mut below, shown, before);
+    }
+
+    /// One add-on's page (`host::details`).
+    fn show_one_addon(
+        &mut self,
+        page: &mut Ui,
+        content: Rect,
+        slot: host::Slot,
+        out: &mut PageOut,
+    ) {
+        self.host.start();
+        let addons = self.host.places.addons();
+        let (id, _) = self.host.name_of(slot);
+        let addon = addons.iter().find(|addon| addon.package.id == id);
+        let band = Rect::from_min_size(content.min, vec2(content.width(), tokens::HEADER_HEIGHT));
+        let did = panel::page_head_in(page, band, |ui| host::details::head(ui, addon));
+        match did {
+            Some(host::details::Head::Back) => out.nav = Some(Move::Open(Page::Addons).into()),
+            Some(host::details::Head::Asked(asked)) => out.host = Some(asked),
+            None => {}
+        }
+        let below = content.with_min_y(band.bottom());
+        let mut below = page.new_child(UiBuilder::new().max_rect(below));
+        let (state, hidden) = (self.host.state(), self.ui_state.hidden_pieces.as_slice());
+        let asked = host::details::show(&mut below, addon, (hidden, &state), &mut self.host.drafts);
+        out.host = asked.or(out.host.take());
+    }
+}
+
+impl PageOut {
+    /// What the user did in the library's head; the gear opens Settings at `section`.
+    fn take_head(&mut self, head: frame::Head, section: Section) {
+        if head.gear {
+            self.nav = Some(Move::Open(Page::Settings(section)).into());
+        }
+        if let Some(page) = head.page {
+            self.nav = Some(Move::Open(page).into());
+        }
+        self.state = head.state;
     }
 }
 
@@ -596,7 +707,9 @@ impl eframe::App for App {
         }
         self.zoom.handle_input(&ctx, &mut self.ui_state.ui_scale);
         zoom::apply(&ctx, self.ui_state.ui_scale, self.text_scale);
-        if let Some(choice) = nav::read_input(&ctx, self.section) {
+        if self.host.first.is_open() {
+            // The first start has no page behind it.
+        } else if let Some(choice) = nav::read_input(&ctx, self.section) {
             actions::navigate(self, &ctx, choice);
         }
         // In full screen the stage's own title row is the top: no caption over the picture.
@@ -624,10 +737,14 @@ impl eframe::App for App {
         if let Some(asked) = out.addons {
             actions::on_addons_page(self, &ctx, asked);
         }
+        if let Some(asked) = out.host {
+            host::run(self, &ctx, asked);
+        }
         addons::ui::uninstall::show(self, &ctx);
         if let Some(asked) = quick {
             quick::run(self, &ctx, asked);
         }
+        host::show_over(self, &ctx);
         self.zoom.show_overlay(&ctx, &mut self.ui_state.ui_scale);
         self.ui_state.library.clone_from(self.library.filter());
         self.ui_state.details_open = self.library.is_details_open();

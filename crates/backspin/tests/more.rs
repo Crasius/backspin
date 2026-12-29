@@ -35,6 +35,7 @@ impl Addon for Notes {
         app.clip_entries("Note", Self::entries);
         app.on(Self::starts);
         app.on(Self::settings_changed);
+        app.may(Permission::Game, "to say what was played");
     }
 }
 

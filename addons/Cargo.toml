@@ -14,6 +14,9 @@ publish = false
 
 [workspace.dependencies]
 backspin = { path = "../crates/backspin" }
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [workspace.lints.rust]
 unsafe_code = "warn"
@@ -26,6 +29,9 @@ missing_panics_doc = "allow"
 # A handler takes what the place hands it.
 needless_pass_by_value = "allow"
 unused_async = "allow"
+# A handler and a view are methods, whether or not they look at the add-on.
+unused_self = "allow"
+match_bool = "allow"
 
 # Small files that load fast. The compiler's own work on them is done once, when a package is made.
 [profile.release]

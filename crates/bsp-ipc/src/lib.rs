@@ -51,6 +51,7 @@ pub use protocol::export::{
     VideoAsk,
 };
 pub use protocol::export::{EXPORT_ARG, EXPORT_CANCEL, ExportFailure, ExportJob, ExportNotice};
+pub use protocol::media::{MEDIA_ARG, MEDIA_WHOLE, MediaNotice};
 pub use protocol::{Command, Notice, Protocol, RecorderPipe, RunningProgram};
 pub use server::{
     ClientId, FromClient, IpcServer, MAX_CLIENTS, NoticeSender, PipeSender, PipeServer,

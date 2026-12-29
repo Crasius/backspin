@@ -1,0 +1,268 @@
+//! The picture while it is painted: shapes, icons and pictures in points onto pixels.
+
+use std::collections::HashMap;
+
+use backspin_contract::view::Tone;
+use resvg::tiny_skia::{
+    Color, FillRule, FilterQuality, LineCap, LineJoin, Paint, Path, PathBuilder, Pattern, Pixmap,
+    Rect as SkRect, Shader, SpreadMode, Stroke, Transform,
+};
+use resvg::usvg;
+
+use crate::Image;
+
+include!(concat!(env!("OUT_DIR"), "/icons.rs"));
+
+/// The grid every icon is drawn on.
+const GRID: f32 = 24.0;
+/// How far a curve's handles reach to make a quarter of a circle.
+const QUARTER: f32 = 0.552_284_8;
+
+/// Red, green, blue and alpha.
+pub(crate) type Ink = [u8; 4];
+
+/// The app's dark colours (`ui_theme::theme::palette`), which every drawn picture takes: it stands
+/// among videos, whatever theme the user picked.
+pub(crate) mod dark {
+    use super::Ink;
+
+    const fn hex(rgb: u32) -> Ink {
+        let [_, red, green, blue] = rgb.to_be_bytes();
+        [red, green, blue, 255]
+    }
+
+    pub(crate) const GROUND: Ink = hex(0x0E_0E_10);
+    pub(crate) const PANEL: Ink = hex(0x18_18_1B);
+    pub(crate) const CONTROL: Ink = hex(0x23_23_27);
+    pub(crate) const LINE: Ink = hex(0x34_34_3A);
+    pub(crate) const TEXT: Ink = hex(0xF1_F1_F3);
+    pub(crate) const MUTED: Ink = hex(0xA1_A1_A8);
+    pub(crate) const FAINT: Ink = hex(0x8B_8B_93);
+    pub(crate) const ACCENT: Ink = hex(0x4F_8C_FF);
+    pub(crate) const GOOD: Ink = hex(0x3F_B9_50);
+    pub(crate) const WARNING: Ink = hex(0xE0_A4_3A);
+    pub(crate) const BAD: Ink = hex(0xFF_6B_70);
+}
+
+pub(crate) const fn tone(tone: Tone) -> Option<Ink> {
+    match tone {
+        Tone::Neutral => None,
+        Tone::Accent => Some(dark::ACCENT),
+        Tone::Good => Some(dark::GOOD),
+        Tone::Warning => Some(dark::WARNING),
+        Tone::Bad => Some(dark::BAD),
+    }
+}
+
+/// `ink` with its alpha at the share `kept`.
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a share of a byte")]
+pub(crate) fn faded([red, green, blue, alpha]: Ink, kept: f32) -> Ink {
+    [red, green, blue, (f32::from(alpha) * kept.clamp(0.0, 1.0)).round() as u8]
+}
+
+/// A rectangle in points.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Rect {
+    pub at: [f32; 2],
+    pub size: [f32; 2],
+}
+
+impl Rect {
+    pub(crate) const fn new(at: [f32; 2], size: [f32; 2]) -> Self {
+        Self { at, size }
+    }
+
+    pub(crate) fn shrunk(self, by: f32) -> Self {
+        let size = self.size.map(|side| (side - 2.0 * by).max(0.0));
+        Self { at: self.at.map(|at| at + by), size }
+    }
+
+    pub(crate) fn centre(self) -> [f32; 2] {
+        [self.at[0] + self.size[0] / 2.0, self.at[1] + self.size[1] / 2.0]
+    }
+}
+
+/// The picture (module doc). A shape with a number that is none, or without an area, is left out.
+pub(crate) struct Canvas {
+    pixels: Pixmap,
+    /// Pixels a point.
+    scale: f32,
+    icons: HashMap<String, usvg::Tree>,
+}
+
+fn paint(ink: Ink) -> Paint<'static> {
+    let [red, green, blue, alpha] = ink;
+    let shader = Shader::SolidColor(Color::from_rgba8(red, green, blue, alpha));
+    Paint { shader, anti_alias: true, ..Paint::default() }
+}
+
+/// The outline of `rect` with corners of `round` points.
+fn rounded(rect: Rect, round: f32) -> Option<Path> {
+    let ([left, top], [width, height]) = (rect.at, rect.size);
+    let round = round.clamp(0.0, width.min(height) / 2.0);
+    if round <= 0.0 {
+        return SkRect::from_xywh(left, top, width, height).map(PathBuilder::from_rect);
+    }
+    let (right, bottom, handle) = (left + width, top + height, round * (1.0 - QUARTER));
+    let mut path = PathBuilder::new();
+    path.move_to(left + round, top);
+    path.line_to(right - round, top);
+    path.cubic_to(right - handle, top, right, top + handle, right, top + round);
+    path.line_to(right, bottom - round);
+    path.cubic_to(right, bottom - handle, right - handle, bottom, right - round, bottom);
+    path.line_to(left + round, bottom);
+    path.cubic_to(left + handle, bottom, left, bottom - handle, left, bottom - round);
+    path.line_to(left, top + round);
+    path.cubic_to(left, top + handle, left + handle, top, left + round, top);
+    path.close();
+    path.finish()
+}
+
+impl Canvas {
+    /// A picture of `size` pixels, `scale` of them a point, filled with the ground.
+    pub(crate) fn new(size: [u32; 2], scale: f32) -> Option<Self> {
+        let mut pixels = Pixmap::new(size[0], size[1])?;
+        let [red, green, blue, alpha] = dark::GROUND;
+        pixels.fill(Color::from_rgba8(red, green, blue, alpha));
+        Some(Self { pixels, scale, icons: HashMap::new() })
+    }
+
+    /// The finished picture. Nothing of it is clear, so its colours are as they are.
+    pub(crate) fn finish(self) -> Image {
+        let (width, height) = (self.pixels.width(), self.pixels.height());
+        Image { width, height, pixels: self.pixels.take_demultiplied() }
+    }
+
+    fn to_pixels(&self) -> Transform {
+        Transform::from_scale(self.scale, self.scale)
+    }
+
+    pub(crate) fn fill(&mut self, path: Option<&Path>, ink: Ink) {
+        if let Some(path) = path {
+            let to_pixels = self.to_pixels();
+            self.pixels.fill_path(path, &paint(ink), FillRule::Winding, to_pixels, None);
+        }
+    }
+
+    pub(crate) fn rect(&mut self, rect: Rect, round: f32, ink: Ink) {
+        self.fill(rounded(rect, round).as_ref(), ink);
+    }
+
+    pub(crate) fn stroke(
+        &mut self,
+        path: Option<&Path>,
+        (width, line_cap): (f32, LineCap),
+        ink: Ink,
+    ) {
+        let Some(path) = path else { return };
+        let stroke = Stroke { width, line_cap, line_join: LineJoin::Round, ..Stroke::default() };
+        let to_pixels = self.to_pixels();
+        self.pixels.stroke_path(path, &paint(ink), &stroke, to_pixels, None);
+    }
+
+    /// The line around `rect`, inside it.
+    pub(crate) fn edge(&mut self, rect: Rect, round: f32, (width, ink): (f32, Ink)) {
+        let inside = rounded(rect.shrunk(width / 2.0), round - width / 2.0);
+        self.stroke(inside.as_ref(), (width, LineCap::Butt), ink);
+    }
+
+    /// The app's icon `name` in the middle of `rect`; a plain ring for one it does not know.
+    pub(crate) fn icon(&mut self, name: &str, rect: Rect, ink: Ink) {
+        if !self.icons.contains_key(name) {
+            let named = |name: &str| ICONS.iter().find(|(own, _)| *own == name);
+            let Some((_, source)) = named(name).or_else(|| named("circle")) else { return };
+            match usvg::Tree::from_data(source, &usvg::Options::default()) {
+                Ok(tree) => drop(self.icons.insert(name.to_owned(), tree)),
+                Err(error) => {
+                    return tracing::warn!("draw: the icon {name} does not read: {error}");
+                }
+            }
+        }
+        let side = rect.size[0].min(rect.size[1]) * self.scale;
+        let Some(mut drawn) = whole(side).and_then(|side| Pixmap::new(side, side)) else { return };
+        let Some(tree) = self.icons.get(name) else { return };
+        let grid = Transform::from_scale(side / GRID, side / GRID);
+        resvg::render(tree, grid, &mut drawn.as_mut());
+        // The drawing is white: its coverage takes the colour.
+        let [red, green, blue, alpha] = ink.map(u32::from);
+        for pixel in drawn.data_mut().as_chunks_mut::<4>().0 {
+            let cover = u32::from(pixel[3]) * alpha / 255;
+            let over = |value: u32| u8::try_from(value * cover / 255).unwrap_or(u8::MAX);
+            *pixel = [over(red), over(green), over(blue), over(255)];
+        }
+        let centre = rect.centre().map(|at| (at * self.scale - side / 2.0).round());
+        let place = Transform::from_translate(centre[0], centre[1]);
+        let plain = resvg::tiny_skia::PixmapPaint::default();
+        self.pixels.draw_pixmap(0, 0, drawn.as_ref(), &plain, place, None);
+    }
+
+    /// `image` over all of `rect`, what does not fit cut at both sides alike.
+    pub(crate) fn picture(&mut self, image: &Image, rect: Rect, round: f32) {
+        let room = rect.size.map(|side| side * self.scale);
+        let Some(source) = shrunk(image, room) else { return };
+        #[expect(clippy::cast_precision_loss, reason = "a picture's sides")]
+        let own = [source.width() as f32, source.height() as f32];
+        let scale = (room[0] / own[0]).max(room[1] / own[1]);
+        let left = rect.at[0] * self.scale + (room[0] - own[0] * scale) / 2.0;
+        let top = rect.at[1] * self.scale + (room[1] - own[1] * scale) / 2.0;
+        let place = Transform::from_row(scale, 0.0, 0.0, scale, left, top);
+        // The path is given in points and its transform is laid over the pattern's.
+        let to_points = Transform::from_scale(1.0 / self.scale, 1.0 / self.scale);
+        let shader = Pattern::new(
+            source.as_ref(),
+            SpreadMode::Pad,
+            FilterQuality::Bicubic,
+            1.0,
+            place.post_concat(to_points),
+        );
+        let paint = Paint { shader, anti_alias: true, ..Paint::default() };
+        if let Some(path) = rounded(rect, round) {
+            let to_pixels = self.to_pixels();
+            self.pixels.fill_path(&path, &paint, FillRule::Winding, to_pixels, None);
+        }
+    }
+}
+
+/// A side as whole pixels; `None` for none, or for more than any picture here has.
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "checked before")]
+fn whole(side: f32) -> Option<u32> {
+    (1.0..=4_096.0).contains(&side).then(|| side.round() as u32)
+}
+
+/// `image` for a room of `room` pixels: premultiplied, and made smaller by a whole number while it
+/// is twice as large or more, each new pixel the mean of its block. Reading single points of a
+/// large picture would flicker.
+fn shrunk(image: &Image, room: [f32; 2]) -> Option<Pixmap> {
+    let (width, height) = (image.width as usize, image.height as usize);
+    if image.pixels.len() != width * height * 4 || width == 0 || height == 0 {
+        return None;
+    }
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a picture's sides; a negative or missing number becomes 1"
+    )]
+    let step = (width as f32 / room[0]).min(height as f32 / room[1]).clamp(1.0, 64.0) as usize;
+    let small = [(width / step).max(1), (height / step).max(1)];
+    let side = |side: usize| u32::try_from(side).ok();
+    let mut made = Pixmap::new(side(small[0])?, side(small[1])?)?;
+    let rows: Vec<&[u8]> = image.pixels.chunks_exact(width * 4).collect();
+    for (at, pixel) in made.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = (at % small[0] * step, at / small[0] * step);
+        let (mut sum, mut count) = ([0u32; 4], 0);
+        for row in rows.get(y..(y + step).min(height)).unwrap_or_default() {
+            let block = row.get(x * 4..((x + step) * 4).min(row.len())).unwrap_or_default();
+            for &[red, green, blue, alpha] in block.as_chunks::<4>().0 {
+                let alpha = u32::from(alpha);
+                for (sum, value) in sum.iter_mut().zip([red, green, blue]) {
+                    *sum += u32::from(value) * alpha / 255;
+                }
+                sum[3] += alpha;
+                count += 1;
+            }
+        }
+        *pixel = sum.map(|sum| u8::try_from(sum / count.max(1)).unwrap_or(u8::MAX));
+    }
+    Some(made)
+}

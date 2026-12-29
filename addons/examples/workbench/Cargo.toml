@@ -1,0 +1,14 @@
+[package]
+name = "workbench"
+authors = ["You"]
+version = "0.1.0"
+edition = "2024"
+
+[package.metadata.backspin]
+icon = "star"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+backspin = { workspace = true }

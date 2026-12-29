@@ -145,11 +145,31 @@ macro_rules! plain {
 
 plain!(&str String &String Cow<'_, str> char);
 
+/// Whole numbers read as the user writes them: `12,480`. One with a fraction says how many digits
+/// it has: `words::decimal(own, 1)`.
+macro_rules! numbers {
+    ($($own:ty)*) => {$(
+        impl IntoPiece for $own {
+            fn into_piece(self) -> Piece {
+                piece(crate::words::integer(i64::try_from(self).unwrap_or(i64::MAX)))
+            }
+        }
+
+        impl Words for $own {
+            fn into_words(self) -> Vec<Piece> {
+                vec![self.into_piece()]
+            }
+        }
+    )*};
+}
+
+numbers!(u8 u16 u32 u64 usize i16 i32 i64);
+
 /// What a text is made of: words, a [`piece`], or a tuple or a list of both.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not made of words",
     label = "no words",
-    note = "a text takes a `&str`, a `String`, a `piece(..)`, and a tuple, an array or a `Vec` of them"
+    note = "a text takes a `&str`, a `String`, a whole number, a `piece(..)`, and a tuple, an array or a `Vec` of them; a number with a fraction goes in as `words::decimal(own, 1)`"
 )]
 pub trait Words {
     #[doc(hidden)]

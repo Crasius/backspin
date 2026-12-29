@@ -23,6 +23,7 @@ fn page(&self) -> View {
 | Input | `button`, `link`, `toggle`, `switch`, `check`, `field`, `number`, `slider`, `select`, `segments`, `tabs`, `menu`, `picker`, `board` |
 | Many things | `list`, `keyed_list`, `item` |
 | Of the app | `clip_grid`, `player`, `region` |
+| Ready made | `kit::chart`, `kit::ring`, `kit::avatar`, `kit::tiles`, `kit::rating`, `kit::feed` and [more](design.md#the-kit) |
 | Meanwhile | `progress`, `skeleton`, `empty` |
 
 Children are a tuple, an array, a `Vec` or an `Option`. An `Option` that is `None` is simply not there:
@@ -33,7 +34,7 @@ fn line(&self, own: &Match) -> View {
 }
 ```
 
-What follows a dot changes one thing about it: `.muted()`, `.strong()`, `.tone(Tone::Good)`, `.gap(Space::Small)`, `.grow()`, `.hint("..")`, `.disabled("why")`, `.menu([..])`. The [reference](reference.md#widgets) has every widget with what it takes, and everything that can follow one.
+What follows a dot changes one thing about it: `.muted()`, `.strong()`, `.tone(Tone::Good)`, `.gap(Space::Small)`, `.grow()`, `.hint("..")`, `.disabled("why")`, `.menu([..])`. The [reference](reference.md#widgets) has every widget with what it takes, and everything that can follow one. Looks of your own, states such as `Hover`, motion, every kind of click and controls nobody has built yet are on a page of their own: [design.md](design.md).
 
 ## State
 

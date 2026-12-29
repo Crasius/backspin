@@ -319,6 +319,15 @@ impl Pointer {
         Reading { key: self.0.borrow().live.key.clone(), ..Reading::default() }
     }
 
+    /// [`Pointer::stops`] at so many places with the same room between them, from one side to the
+    /// other: `pointer("chart").steps(days.len())`.
+    #[must_use]
+    pub fn steps(self, count: usize) -> Self {
+        let count = u16::try_from(count).unwrap_or(u16::MAX);
+        let last = f32::from(count.saturating_sub(1).max(1));
+        self.stops((0..count).map(|at| f32::from(at) / last))
+    }
+
     /// The words of the stop it is at, one for each of [`Pointer::stops`]:
     /// `text(over.names(["Monday", "Tuesday"]))`.
     pub fn names(&self, own: impl IntoIterator<Item = impl Into<String>>) -> Piece {
@@ -381,6 +390,12 @@ impl Read for Reading {
     }
 }
 
+/// A value's place as a look keeps it.
+#[expect(clippy::cast_possible_truncation, reason = "a look is no finer than this")]
+fn near(own: impl Into<f64>) -> f32 {
+    own.into() as f32
+}
+
 /// What can be read of a value in the app: a [`Flag`] is 0 or 1, a [`Clock`] runs from 0 to 1.
 pub trait Read {
     #[doc(hidden)]
@@ -417,18 +432,18 @@ pub trait Read {
     }
 
     /// For a `when`: it is at least this.
-    fn at_least(&self, from: f32) -> While<Style> {
-        self.between(from, f32::INFINITY)
+    fn at_least(&self, from: impl Into<f64>) -> While<Style> {
+        self.between(from, f64::INFINITY)
     }
 
     /// For a `when`: it is less than this.
-    fn below(&self, below: f32) -> While<Style> {
-        self.between(f32::NEG_INFINITY, below.next_down())
+    fn below(&self, below: impl Into<f64>) -> While<Style> {
+        self.between(f64::NEG_INFINITY, f64::from(near(below).next_down()))
     }
 
     /// For a `when`: it is one of these or between them.
-    fn between(&self, from: f32, to: f32) -> While<Style> {
-        While::of(Cond::Live { key: self.reading().key, from, to })
+    fn between(&self, from: impl Into<f64>, to: impl Into<f64>) -> While<Style> {
+        While::of(Cond::Live { key: self.reading().key, from: near(from), to: near(to) })
     }
 }
 

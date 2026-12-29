@@ -23,7 +23,12 @@ You know most of this already. The names differ, and several steps are gone beca
 | An interface shared by modules | `#[interface("name/1")]` trait | `app.provide::<Tags>()` on one side, `Tags.add(..).await?` on the other |
 | `IDialogService.ShowDialog` | `sheet::open("Title", MySheet { .. })` | The sheet is a struct with a view; closing it ends what it was doing |
 | `INavigationService` | `app::open_clip(id)`, `app::open_page("week")`, `app::open(..)` for anything else | |
-| `DataTemplate`, `Style`, `ResourceDictionary` | A method that returns a `View`, and a `Tone` | The theme belongs to the user. You say `Tone::Good`, not a colour |
+| `DataTemplate`, `Style`, `ResourceDictionary` | A method that returns a `View`, `.styled(tile)` with a `fn tile(own: Style) -> Style`, and a `Tone` | The theme belongs to the user. You say `Tone::Good`, not a colour |
+| `Trigger`, `VisualStateManager` | `.when(Hover, \|own\| own.fill(Color::HOVER))` | One line on the view. States join with `&`, `\|` and `!`; the later line wins ([design.md](design.md#states)) |
+| `Storyboard`, `DoubleAnimation` | `.eases(120)`, `clock(..)` | You say where it goes, the app runs there |
+| `ControlTemplate`, `Thumb` | `range(..).face(..)`, `pressable(..)` | You bring the face. Pointer, keys, focus and screen reader are there |
+| `Popup`, `IsOpen` | `.opens(&flag("menu"), view)` | The flag lives in the app, and Escape closes it |
+| `ItemsControl` with a `Canvas`, `Path` | `drawing(..).area(..)` | A part of a drawing is clicked, hovered and named like a view |
 | `Dispatcher.Invoke` | Nothing | An add-on is one thread, so there is no lock either. While you `await`, other handlers run: [change a value in one call](#no-await-between-get-and-set) |
 | `throw new Exception(text)` | `bail!("No clip in this match")` | It ends the handler, and the user reads the line |
 | `CancellationToken` | Nothing | Dropping work cancels it, and closing a sheet drops what it ran |

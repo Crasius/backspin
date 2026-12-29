@@ -449,6 +449,19 @@ impl IntoView for String {
     }
 }
 
+macro_rules! numbers {
+    ($($own:ty)*) => {$(
+        impl IntoView for $own {
+            #[track_caller]
+            fn into_view(self) -> View {
+                text(self)
+            }
+        }
+    )*};
+}
+
+numbers!(u8 u16 u32 u64 usize i16 i32 i64);
+
 impl<I: IntoView> IntoView for Option<I> {
     fn into_view(self) -> View {
         self.map(IntoView::into_view).unwrap_or_default()

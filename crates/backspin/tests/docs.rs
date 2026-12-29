@@ -11,6 +11,8 @@
 
 #[path = "docs/cookbook.rs"]
 mod cookbook;
+#[path = "docs/design.rs"]
+mod design;
 #[path = "docs/places.rs"]
 mod places;
 #[path = "docs/readme.rs"]
@@ -25,8 +27,9 @@ fn first_addon() -> String {
     include_str!("../../../tools/backspin/templates/page/lib.rs").replace("MyAddon", "ClipGoal")
 }
 
-const COMPILED: [&str; 4] = [
+const COMPILED: [&str; 5] = [
     include_str!("docs/cookbook.rs"),
+    include_str!("docs/design.rs"),
     include_str!("docs/places.rs"),
     include_str!("docs/readme.rs"),
     include_str!("docs/views.rs"),

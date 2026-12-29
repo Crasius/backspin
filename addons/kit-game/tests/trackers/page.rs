@@ -71,7 +71,7 @@ fn game_of(folder: &Path) -> Option<Value> {
         &game_valorant::GAME,
     ];
     let name = folder.file_name()?.to_str()?;
-    let game = games.into_iter().find(|game| game.id.to_string() == name)?;
+    let game = games.into_iter().find(|game| game.id == name)?;
     Some(serde_json::from_str(&game.to_json().unwrap()).unwrap())
 }
 

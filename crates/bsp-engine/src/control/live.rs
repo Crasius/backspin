@@ -197,9 +197,10 @@ pub(crate) struct Live {
     /// The run's codec and 4:4:4, decided at the start and kept for every resume (module doc,
     /// Start, Resume).
     chosen: Option<(VideoCodec, bool)>,
-    /// A test's buffer without threads ([`Live::without_threads`]): a resume opens no stage.
+    /// A test's buffer without threads ([`Live::without_threads`]): a resume opens no stage, and
+    /// a recording's feeds stay here.
     #[cfg(test)]
-    threadless: bool,
+    threadless: Option<feeds::Took>,
     /// The resume tries a test's buffer without threads still refuses
     /// ([`Live::refuse_resumes`]).
     #[cfg(test)]
@@ -277,7 +278,7 @@ impl Live {
             resume: None,
             chosen: None,
             #[cfg(test)]
-            threadless: false,
+            threadless: None,
             #[cfg(test)]
             refused_resumes: 0,
             #[cfg(test)]
@@ -423,6 +424,10 @@ impl Live {
         if let Some(stage) = self.convert.take() {
             stage.end("conversion");
         }
+        #[cfg(test)]
+        if let Some(took) = self.threadless.as_mut() {
+            return took.video.take();
+        }
         let (stage, _commands) = self.encode.take()?;
         stage.end("encoder").flatten()
     }
@@ -438,6 +443,10 @@ impl Live {
         self.audio_feed = None;
         if let Some(audio) = self.audio.take() {
             audio.stop(counters);
+        }
+        #[cfg(test)]
+        if let Some(took) = self.threadless.as_mut() {
+            took.audio = None;
         }
         self.ring.park();
         self.rebuild = None;
@@ -614,7 +623,8 @@ impl Live {
     }
 
     /// A session without its threads: a ring and specs the test fills, no device, capture,
-    /// encoder or audio. The control thread's clip saves run on it unchanged; it parks its ring,
+    /// encoder or audio. The control thread's clip saves run on it unchanged; a recording's feeds
+    /// stay open on it until the recording stops ([`feeds::Took`]); it parks its ring,
     /// and a resume opens nothing but a fake capture the test gave it ([`Live::fake_capture`]),
     /// and fails while refusals are left ([`Live::refuse_resumes`]).
     #[cfg(test)]
@@ -636,7 +646,7 @@ impl Live {
             parked: None,
             resume: None,
             chosen: None,
-            threadless: true,
+            threadless: Some(feeds::Took::default()),
             refused_resumes: 0,
             fake_capture: None,
             ring,

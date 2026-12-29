@@ -79,7 +79,7 @@ fn resume_stages(
     start: LiveStart<'_>,
 ) -> Result<(u64, Vec<(AudioTrackKind, String)>), String> {
     #[cfg(test)]
-    if live.threadless {
+    if live.threadless.is_some() {
         let resumed = threadless_video(live);
         return ended(live, start, resumed, Vec::new());
     }

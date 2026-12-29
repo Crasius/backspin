@@ -8,6 +8,16 @@ use crate::frame::encode::EncoderCommand;
 use crate::recording::Feeds;
 use crate::recording::feed::{Cut, FeedProducer};
 
+/// The feeds a test's buffer without threads took ([`Live::without_threads`]), held as its encoder
+/// and audio threads would hold them. A dropped feed is its stream's end, so without this the
+/// recording's writer would end at once and report at a moment no test chose.
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct Took {
+    pub(super) video: Option<FeedProducer>,
+    pub(super) audio: Option<FeedProducer>,
+}
+
 /// Hands a recording's feeds to the encoder and audio threads; during a rebuild the video feed
 /// waits in the buffer (`super`, module doc, Device loss), and while the buffer is parked both
 /// wait for its resume (`super`, module doc, A recording waits). A feed a thread does not take
@@ -24,9 +34,7 @@ pub(crate) fn start(live: &mut Live, feeds: Feeds) {
     } else {
         send(live, video);
     }
-    // A session without audio tracks has no audio thread; its feed simply ends.
-    let _audio_taken =
-        live.audio.as_ref().is_some_and(|a| a.command(AudioCommand::StartFeed(audio)));
+    send_audio(live, audio);
 }
 
 /// Whether a recording can start on `live`: its stages run, or its resume is still tried
@@ -42,9 +50,7 @@ pub(super) fn hand_waiting(live: &mut Live) {
         send(live, video);
     }
     if let Some(audio) = live.audio_feed.take() {
-        // A buffer without audio tracks has no audio thread; the feed simply ends.
-        let _audio_taken =
-            live.audio.as_ref().is_some_and(|a| a.command(AudioCommand::StartFeed(audio)));
+        send_audio(live, audio);
     }
 }
 
@@ -58,7 +64,12 @@ pub(super) fn cut_waiting(live: &mut Live) {
 }
 
 /// Hands a recording's video feed to the running encoder thread.
-pub(super) fn send(live: &Live, video: FeedProducer) {
+pub(super) fn send(live: &mut Live, video: FeedProducer) {
+    #[cfg(test)]
+    if let Some(took) = live.threadless.as_mut() {
+        took.video = Some(video);
+        return;
+    }
     let sent = live
         .encode
         .as_ref()
@@ -68,11 +79,29 @@ pub(super) fn send(live: &Live, video: FeedProducer) {
     }
 }
 
+/// Hands a recording's audio feed to the running audio thread. A buffer without audio tracks has
+/// none; the feed simply ends.
+fn send_audio(live: &mut Live, audio: FeedProducer) {
+    #[cfg(test)]
+    if let Some(took) = live.threadless.as_mut() {
+        took.audio = Some(audio);
+        return;
+    }
+    let _audio_taken =
+        live.audio.as_ref().is_some_and(|a| a.command(AudioCommand::StartFeed(audio)));
+}
+
 /// Tells both threads to drop a recording's feeds; feeds that wait in the buffer drop here.
 pub(crate) fn stop(live: &mut Live) {
     if live.parked.is_some() {
         live.feed = None;
         live.audio_feed = None;
+        return;
+    }
+    #[cfg(test)]
+    if let Some(took) = live.threadless.as_mut() {
+        *took = Took::default();
+        live.feed = None;
         return;
     }
     if live.feed.take().is_none() {

@@ -5,8 +5,9 @@
 //! - **While the clip plays** the stage asks for stretches of [`STRETCH`] frames: the one the
 //!   position is in and the next [`AHEAD`] in the direction it plays. A stretch starts at a multiple
 //!   of its length, so the same ones are asked for on every pass through the clip.
-//! - **While it stands** it asks for the one frame on the screen, and while the pointer scrubs also
-//!   for the one the player decodes, so that the layer comes with the picture.
+//! - **While it stands** it asks for the one frame the player is at, so while the pointer scrubs the
+//!   layer comes with the picture that is decoded. It is one view that moves (`ui_view::places`):
+//!   frames the pointer has left are not painted any more.
 //! - **Until an answer is there** the last drawing stays: a layer never blinks. A clip starts with
 //!   none.
 //! - **The add-on paints for one size** ([`crate::logic::layers`]), whatever the window: sizing the
@@ -81,11 +82,7 @@ type Stretch = (u64, u32);
 /// one that holds `shown` first (module doc).
 fn wanted(shown: u64, position: u64, rate: Rate, last: u64) -> Vec<Stretch> {
     if rate == Rate::Paused {
-        let mut one = vec![(shown, 1)];
-        if position != shown {
-            one.push((position, 1));
-        }
-        return one;
+        return vec![(position, 1)];
     }
     let length = u64::from(STRETCH);
     let this = shown / length;
@@ -128,7 +125,9 @@ impl Ask {
         for &(first, count) in &self.stretches {
             let about = self.steps.about(self.clip, self.size, (first, count));
             let content = places.show(added, about);
-            let at = self.shown.checked_sub(first).filter(|at| *at < u64::from(count));
+            // The newest that came of the one frame that moves.
+            let shown = if count == 1 { first } else { self.shown };
+            let at = shown.checked_sub(first).filter(|at| *at < u64::from(count));
             if let (Some(content), Some(at)) = (content, at.and_then(|at| usize::try_from(at).ok()))
             {
                 now = now.or(Some((content, at)));
@@ -229,8 +228,8 @@ mod tests {
     }
 
     #[test]
-    fn a_clip_that_stands_asks_for_its_frame_and_for_the_one_on_its_way() {
+    fn a_clip_that_stands_asks_for_the_frame_it_is_at_or_on_its_way_to() {
         assert_eq!(wanted(47, 47, Rate::Paused, 600), [(47, 1)]);
-        assert_eq!(wanted(47, 210, Rate::Paused, 600), [(47, 1), (210, 1)]);
+        assert_eq!(wanted(47, 210, Rate::Paused, 600), [(210, 1)]);
     }
 }

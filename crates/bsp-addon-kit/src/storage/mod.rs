@@ -45,6 +45,7 @@ use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
 use bsp_ipc::ClientId;
 use bsp_model::addon::AddonId;
+use bsp_model::ids::ClipId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 
@@ -87,6 +88,8 @@ pub struct Ground {
     /// Hears how it goes, at most once a second while clips are on their way. It is called on the
     /// storage's threads.
     pub tell: Arc<dyn Fn(StorageState) + Send + Sync>,
+    /// Hears of a clip whose sidecar changed: its copy was recorded, its video left or came back.
+    pub changed: Arc<dyn Fn(ClipId) + Send + Sync>,
 }
 
 /// The id under which clips know the copies of the add-on `addon`. The first two storages wrote it
@@ -281,7 +284,11 @@ fn serve(
         let standing = Arc::new(Mutex::new(Standing::new(storage, memory)));
         let way = place::Way::new(&ground, &own, Arc::clone(&standing));
         let state = Arc::<Mutex<StorageState>>::default();
-        let told = Told { state: Arc::clone(&state), tell: Arc::clone(&ground.tell) };
+        let told = Told {
+            state: Arc::clone(&state),
+            tell: Arc::clone(&ground.tell),
+            changed: Arc::clone(&ground.changed),
+        };
         Parts {
             desk: PlaceDesk::new(way.clone(), &own, state),
             place: Arc::new(Reached::new(way)),
@@ -314,6 +321,7 @@ fn manifest(ground: &Ground, name: &str) -> Manifest {
 struct Told {
     state: Arc<Mutex<StorageState>>,
     tell: Arc<dyn Fn(StorageState) + Send + Sync>,
+    changed: Arc<dyn Fn(ClipId) + Send + Sync>,
 }
 
 impl Shows for Told {
@@ -328,6 +336,12 @@ impl Shows for Told {
     fn draw_again(&self) {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner).clone();
         (self.tell)(state);
+    }
+
+    fn clip_changed(&self, clip: &str) {
+        if let Ok(clip) = clip.parse() {
+            (self.changed)(clip);
+        }
     }
 
     fn close_all(&self) {}

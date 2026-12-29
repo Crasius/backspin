@@ -74,6 +74,7 @@ What you did not have to write: nobody registers the page anywhere else, nobody 
 | `backspin new <name>` | A new add-on that already does something, with its test. It asks what it starts with: `page`, `wall`, `command` or `theme` |
 | `backspin dev [name]` | Builds on every save and hands the result to the running Backspin. The add-on's log and its errors stand in the terminal |
 | `backspin test [name..]` | Runs its tests. No Backspin, no game, no internet, no waiting |
+| `backspin shot [name..]` | Draws every view a test hands over with `.shot("a name")`, dark or with `--light`, into `target/shots` |
 | `backspin pack [name..]` | Makes the package others can install, and says what it adds and what it may do |
 
 Without a name it is the add-on whose folder you are in.

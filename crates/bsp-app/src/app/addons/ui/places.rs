@@ -55,7 +55,8 @@ pub fn places(app: &App) -> Vec<Place> {
             continue;
         }
         let name = manifest.name_in(language().tag).to_owned();
-        let standing = match (switches.enabled(&manifest.id), found.runs_here()) {
+        let is_on = app.addons.is_hosted(&manifest.id) || switches.enabled(&manifest.id);
+        let standing = match (is_on, found.runs_here()) {
             (false, true) => Standing::Off,
             (false, false) => continue,
             (true, false) => Standing::Missing(cannot_run(&name)),

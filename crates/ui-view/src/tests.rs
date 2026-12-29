@@ -1,13 +1,20 @@
 //! What a view does, played through the app's side of the pipe; with `BSP_SHOTS` set, the pictures
 //! people look at.
 
+use backspin_contract::clip::ClipId;
 use backspin_contract::place::Place;
-use backspin_contract::view::{Icon, Kind, Node, On, Picture, TextStyle, Tone, Value, Weight};
+use backspin_contract::view::{
+    Drop, Icon, Kind, MenuEntry, Node, On, PickRow, Picture, Shows, Spot, Takes, TextStyle, Tone,
+    Value, Weight,
+};
 use bsp_model::settings::Theme;
-use egui::vec2;
-use egui_kittest::kittest::Queryable;
+use egui::accesskit::{Role, Toggled};
+use egui::{Key, Modifiers, pos2, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
 use ui_theme::test_support::shots;
 
+use crate::Carried;
 use crate::bench::{Bench, node, on, text};
 use crate::gallery;
 
@@ -35,7 +42,7 @@ fn grow(mut node: Node) -> Node {
     node
 }
 
-fn match_row(name: &str, line: &str, (word, tone): (&str, Tone), action: u32) -> Node {
+pub(crate) fn match_row(name: &str, line: &str, (word, tone): (&str, Tone), action: u32) -> Node {
     let words =
         grow(node(Kind::Column, vec![text(TextStyle::Label, name), text(TextStyle::Small, line)]));
     let row = node(
@@ -107,4 +114,398 @@ fn every_kind_is_drawn() {
     for id in ["controls", "words", "settings", "states", "matches", "sheet", "layout"] {
         shoot(id, || gallery::page(id), vec2(900.0, 640.0));
     }
+    shoot("rail", gallery::rail, vec2(320.0, 420.0));
+    for (theme, name) in [(Theme::Dark, "gallery-dark"), (Theme::Light, "gallery-light")] {
+        let size = vec2(1440.0, 1640.0);
+        let mut harness = Bench::harness(gallery::page("all"), Place::Page, theme, size);
+        harness.state_mut().beside("beside", gallery::beside());
+        harness.run();
+        shots::save(&mut harness, name).expect("the shot is written");
+    }
+}
+
+const SMALL: egui::Vec2 = vec2(600.0, 420.0);
+
+fn bench(node: Node) -> Harness<'static, Bench> {
+    Bench::harness(node, Place::Page, Theme::Dark, SMALL)
+}
+
+/// The add-on shows `node` now, and the app draws it.
+fn answers(harness: &mut Harness<'_, Bench>, node: Node) {
+    harness.state_mut().show(node);
+    harness.run();
+}
+
+fn done(harness: &Harness<'_, Bench>) -> Vec<(u32, Value)> {
+    harness.state().done()
+}
+
+fn hinted(mut node: Node, hint: &str) -> Node {
+    node.look.hint = hint.into();
+    node
+}
+
+fn switch(is_on: bool) -> Node {
+    let toggle = node(Kind::Toggle { label: "Sound".into(), is_on }, Vec::new());
+    node(Kind::Column, vec![on(toggle, On::Change, 1)])
+}
+
+fn is_on(harness: &Harness<'_, Bench>) -> bool {
+    harness.get_by_role(Role::Switch).accesskit_node().toggled() == Some(Toggled::True)
+}
+
+#[test]
+fn a_switch_shows_the_users_wish_until_the_add_on_answers() {
+    let mut harness = bench(switch(false));
+    harness.get_by_role(Role::Switch).click();
+    harness.run();
+    assert_eq!(done(&harness), [(1, Value::Bool(true))]);
+    assert!(is_on(&harness), "it does not wait for the answer");
+    answers(&mut harness, switch(true));
+    assert!(is_on(&harness));
+    harness.get_by_role(Role::Switch).click();
+    harness.run();
+    assert!(!is_on(&harness));
+    answers(&mut harness, switch(true));
+    assert!(is_on(&harness), "an add-on that does not take it over has the last word");
+}
+
+fn search(text: &str) -> Node {
+    let kind = Kind::Field {
+        text: text.into(),
+        placeholder: "Search".into(),
+        is_secret: false,
+        lines: 0,
+        suggestions: vec!["Mirage".into(), "Miami".into(), "Nuke".into()],
+        takes_focus: true,
+        icon: None,
+    };
+    node(Kind::Column, vec![on(on(node(kind, Vec::new()), On::Change, 1), On::Submit, 2)])
+}
+
+fn typed(harness: &Harness<'_, Bench>) -> String {
+    harness.get_by_role(Role::TextInput).accesskit_node().value().unwrap_or_default()
+}
+
+fn write(harness: &mut Harness<'_, Bench>, words: &str) {
+    harness.event(egui::Event::Text(words.into()));
+    harness.run();
+}
+
+#[test]
+fn a_field_keeps_what_is_typed_while_older_answers_come() {
+    let mut harness = bench(search(""));
+    write(&mut harness, "a");
+    write(&mut harness, "c");
+    answers(&mut harness, search("a"));
+    assert_eq!(typed(&harness), "ac", "the answer to the first key takes nothing back");
+    write(&mut harness, "e");
+    let text = |words: &str| Value::Text(words.into());
+    assert_eq!(done(&harness), [(1, text("a")), (1, text("ac")), (1, text("ace"))]);
+    answers(&mut harness, search("ace"));
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(done(&harness), [(2, text("ace"))]);
+    answers(&mut harness, search(""));
+    assert_eq!(typed(&harness), "", "the add-on took it and empties the field");
+    write(&mut harness, "x");
+    assert_eq!(typed(&harness), "x", "and the keyboard is still in it");
+}
+
+#[test]
+fn a_suggestion_is_taken_with_the_arrows_and_enter() {
+    let mut harness = bench(search(""));
+    write(&mut harness, "mi");
+    harness.key_press(Key::ArrowDown);
+    harness.run();
+    harness.key_press(Key::ArrowDown);
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(typed(&harness), "Miami");
+    assert_eq!(done(&harness).last(), Some(&(2, Value::Text("Miami".into()))));
+}
+
+fn select_of(count: u32, chosen: u32) -> Node {
+    let choices = (0..count).map(|at| format!("Map {at}").as_str().into()).collect();
+    let kind = Kind::Select { choices, chosen: Some(chosen) };
+    let select = hinted(on(node(kind, Vec::new()), On::Change, 4), "Map");
+    node(Kind::Column, vec![select])
+}
+
+#[test]
+fn a_select_tells_the_place_of_the_choice_and_a_long_one_is_searched() {
+    for count in [5, 40] {
+        let mut harness = bench(select_of(count, 1));
+        harness.get_by_label("Map").click();
+        harness.run();
+        if count == 40 {
+            write(&mut harness, "ap 3");
+        }
+        harness.get_by_label("Map 3").click();
+        harness.run();
+        assert_eq!(done(&harness), [(4, Value::Index(3))], "of {count}");
+        assert!(harness.query_by_label("Map 2").is_none(), "the list is closed");
+    }
+}
+
+fn menu() -> Node {
+    let entry = |label: &str, key: &str, action: u32| MenuEntry {
+        label: label.into(),
+        key: key.into(),
+        action: Some(action),
+        ..MenuEntry::default()
+    };
+    let share =
+        MenuEntry { disabled_because: Some("No clip in it".into()), ..entry("Share", "Ctrl+S", 2) };
+    let below = MenuEntry {
+        label: "Move to".into(),
+        entries: vec![entry("Aces", "", 3)],
+        ..entry("", "", 0)
+    };
+    let entries = vec![
+        entry("Rename", "Ctrl+R", 1),
+        MenuEntry::default(),
+        share,
+        below,
+        entry("Copy", "", 5),
+    ];
+    node(Kind::Menu { label: "More".into(), icon: None, entries }, Vec::new())
+}
+
+#[test]
+fn a_menu_runs_what_is_picked_and_its_keys_work_without_it() {
+    let mut harness = bench(menu());
+    harness.get_by_label("More").click();
+    harness.run();
+    harness.get_by_label_contains("Copy").click();
+    harness.run();
+    assert_eq!(done(&harness), [(5, Value::None)]);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    harness.run();
+    assert_eq!(done(&harness), [(1, Value::None)], "a disabled entry's key does nothing");
+}
+
+#[test]
+fn what_is_disabled_takes_no_click() {
+    let mut send = on(button("Send", Weight::Normal), On::Click, 1);
+    send.look.disabled_because = Some("Type the address first".into());
+    let mut card = match_row("Ahri", "Ranked", ("Victory", Tone::Good), 2);
+    card.look.disabled_because = Some("It is on its way".into());
+    let mut harness = bench(node(Kind::Column, vec![send, card]));
+    harness.get_by_label("Send").click();
+    harness.get_by_label("Ranked").click();
+    harness.run();
+    assert!(done(&harness).is_empty());
+}
+
+fn line(name: &str, action: u32, children: Vec<Node>) -> Node {
+    let (label, trailing) = (name.into(), String::new());
+    let kind = Kind::Item { label, icon: None, trailing, starts_closed: false };
+    let mut line = node(kind, children);
+    line.look.drags = Some(name.to_lowercase());
+    line.look.takes = Some(Takes {
+        items: format!("Move into {name}"),
+        beside: "Move here".into(),
+        clips: format!("Add to {name}"),
+        refuses: vec!["aces".into()],
+        because: "It cannot go into itself".into(),
+        ..Takes::default()
+    });
+    line.on = vec![(On::Click, action), (On::Rename, action + 1), (On::Drop, action + 2)];
+    line
+}
+
+fn tree() -> Node {
+    node(
+        Kind::Column,
+        vec![line("Aces", 10, vec![line("Mirage", 20, Vec::new())]), line("Best", 30, Vec::new())],
+    )
+}
+
+fn press(harness: &mut Harness<'_, Bench>, key: Key) {
+    harness.key_press(key);
+    harness.run();
+}
+
+#[test]
+fn a_tree_is_walked_folded_named_and_ordered_with_the_keys() {
+    let mut harness = bench(tree());
+    harness.get_by_label("Aces").focus();
+    harness.run();
+    press(&mut harness, Key::ArrowDown);
+    assert!(harness.get_by_label("Mirage").is_focused());
+    press(&mut harness, Key::ArrowLeft);
+    assert!(harness.get_by_label("Aces").is_focused(), "to the line it is in");
+    press(&mut harness, Key::ArrowLeft);
+    assert!(harness.query_by_label("Mirage").is_none(), "folded");
+    press(&mut harness, Key::ArrowDown);
+    assert!(harness.get_by_label("Best").is_focused(), "past what is folded");
+
+    press(&mut harness, Key::F2);
+    write(&mut harness, "Finest");
+    press(&mut harness, Key::Enter);
+    assert_eq!(done(&harness), [(31, Value::Text("Finest".into()))], "typed over the whole name");
+    assert!(harness.get_by_label("Finest").is_focused(), "shown at once, and the line is back");
+
+    harness.key_press_modifiers(Modifiers::ALT, Key::ArrowUp);
+    harness.run();
+    let drop = Drop { item: Some("best".into()), spot: Spot::Before, ..Drop::default() };
+    assert_eq!(done(&harness), [(12, Value::Drop(drop))]);
+}
+
+#[test]
+fn a_name_given_up_stays_as_it_was() {
+    let mut harness = bench(tree());
+    harness.get_by_label("Best").focus();
+    harness.run();
+    press(&mut harness, Key::F2);
+    write(&mut harness, "Worst");
+    press(&mut harness, Key::Escape);
+    assert!(done(&harness).is_empty());
+    assert!(harness.query_by_label("Best").is_some());
+}
+
+/// Drags from the middle of one line to a point of another.
+fn drag(harness: &mut Harness<'_, Bench>, from: &str, to: egui::Pos2) {
+    let from = harness.get_by_label(from).rect().center();
+    harness.drag_at(from);
+    harness.run();
+    harness.hover_at(from + vec2(12.0, 0.0));
+    harness.run();
+    harness.hover_at(to);
+    harness.run();
+}
+
+#[test]
+fn a_dragged_line_says_what_a_drop_does_and_does_it() {
+    let mut harness = bench(tree());
+    let mirage = harness.get_by_label("Mirage").rect();
+    drag(&mut harness, "Best", mirage.center());
+    shots::save(&mut harness, "drag-dark").expect("the shot is written");
+    harness.drop_at(mirage.center());
+    harness.run();
+    let drop = |spot| Value::Drop(Drop { item: Some("best".into()), spot, ..Drop::default() });
+    assert_eq!(done(&harness), [(22, drop(Spot::On))]);
+
+    let top = mirage.center_top() + vec2(0.0, 2.0);
+    drag(&mut harness, "Best", top);
+    harness.drop_at(top);
+    harness.run();
+    assert_eq!(done(&harness), [(22, drop(Spot::Before))]);
+
+    drag(&mut harness, "Aces", mirage.center());
+    harness.drop_at(mirage.center());
+    harness.run();
+    assert!(done(&harness).is_empty(), "a refused one is not dropped");
+}
+
+#[test]
+fn clips_from_the_wall_are_dropped_on_a_line() {
+    let mut harness = bench(tree());
+    let best = harness.get_by_label("Best").rect().center();
+    harness.drag_at(pos2(500.0, 380.0));
+    harness.run();
+    Carried::Clips(vec![ClipId(4), ClipId(5)]).carry(&harness.ctx);
+    harness.hover_at(best);
+    harness.run();
+    harness.drop_at(best);
+    harness.run();
+    let drop = Drop { clips: vec![ClipId(4), ClipId(5)], ..Drop::default() };
+    assert_eq!(done(&harness), [(32, Value::Drop(drop))]);
+}
+
+fn rows(first: u32, made: u32) -> Node {
+    let row = |at: u32| on(text(TextStyle::Label, &format!("Row {at}")), On::Click, at);
+    let kind = Kind::List { count: 1_000, row_height: 40.0, first };
+    on(node(kind, (first..first + made).map(row).collect()), On::Change, 9_000)
+}
+
+#[test]
+fn a_list_asks_for_rows_once_before_the_user_reaches_them() {
+    let mut harness = bench(rows(0, 40));
+    assert!(done(&harness).is_empty(), "the first window is enough");
+    harness.hover_at(pos2(300.0, 200.0));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -4_000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    harness.run();
+    let asked = done(&harness);
+    let Some((9_000, Value::Range(first, count))) = asked.last().cloned() else {
+        panic!("it asks for rows: {asked:?}")
+    };
+    assert!(first <= 90 && first + count >= 110, "{first} and {count}");
+    answers(&mut harness, rows(first, count));
+    assert!(harness.query_by_label("Row 102").is_some());
+    assert!(done(&harness).is_empty(), "nothing more to ask for");
+}
+
+fn picker() -> Node {
+    let row = |name: &str, is_on| PickRow {
+        key: name.to_lowercase(),
+        label: name.into(),
+        is_on,
+        ..PickRow::default()
+    };
+    let rows = vec![row("Aces", Some(true)), row("Best of", None), row("Clutches", Some(false))];
+    let kind = Kind::Picker { rows, placeholder: "Search".into(), create: Some("Create".into()) };
+    on(on(node(kind, Vec::new()), On::Pick, 1), On::Create, 2)
+}
+
+#[test]
+fn a_picker_switches_the_best_row_makes_a_new_one_and_never_moves_what_is_below() {
+    let column = || node(Kind::Column, vec![picker(), button("Done", Weight::Primary)]);
+    let mut harness = bench(column());
+    let below = harness.get_by_label("Done").rect();
+    harness.get_by_label("Aces").click();
+    harness.run();
+    assert_eq!(done(&harness), [(1, Value::Picked("aces".into(), false))]);
+    harness.get_by_role(Role::TextInput).focus();
+    harness.run();
+    write(&mut harness, "clu");
+    assert!(harness.query_by_label("Aces").is_none(), "narrowed");
+    assert_eq!(harness.get_by_label("Done").rect(), below);
+    press(&mut harness, Key::Enter);
+    assert_eq!(done(&harness), [(2, Value::Text("clu".into()))], "a name no row has is made");
+    assert!(harness.state().stage.is_closed, "and the sheet closes");
+
+    let mut harness = bench(column());
+    harness.get_by_role(Role::TextInput).focus();
+    harness.run();
+    write(&mut harness, "clutches");
+    press(&mut harness, Key::Enter);
+    assert_eq!(done(&harness), [(1, Value::Picked("clutches".into(), true))]);
+}
+
+#[test]
+fn a_click_that_shows_clips_needs_no_answer_and_stays_lit() {
+    let mut line = line("Aces", 1, Vec::new());
+    line.on.clear();
+    line.look.shows =
+        Some(Shows { title: "Aces".into(), clips: vec![ClipId(1)], key: "aces".into() });
+    let mut harness = bench(node(Kind::Column, vec![line]));
+    harness.get_by_label("Aces").click();
+    harness.run();
+    assert_eq!(harness.state().stage.wall.len(), 1);
+    let is_lit = harness.get_by_label("Aces").accesskit_node().is_selected();
+    assert_eq!(is_lit, Some(true));
+}
+
+/// The parts of table rows stand in columns, also where a row leaves one out.
+#[test]
+fn a_table_lines_its_rows_up() {
+    let row = |name: &str, badge: Option<&str>, end: &str| {
+        let badge = badge.map_or_else(Node::default, |badge| chip(badge, Tone::Accent));
+        node(Kind::Row, vec![text(TextStyle::Label, name), badge, text(TextStyle::Label, end)])
+    };
+    let table = vec![row("Ahri", Some("MVP"), "one"), row("Miss Fortune", None, "two")];
+    let harness = bench(node(Kind::Table, table));
+    let left = |name: &str| harness.get_by_label(name).rect().left();
+    assert!((left("one") - left("two")).abs() < 0.5, "{} and {}", left("one"), left("two"));
+    assert!(left("MVP") > left("Miss Fortune") + 60.0, "past the longest name");
 }

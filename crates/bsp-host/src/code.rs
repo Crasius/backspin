@@ -43,6 +43,7 @@ impl Compiler {
 }
 
 impl Compile for Compiler {
+    #[expect(clippy::disallowed_methods, reason = "a thread of its own waits for the compiler")]
     fn compile(&self, wasm: &Path, code: &Path) -> Result<(), String> {
         let mut command = Command::new(&self.0);
         command.arg(wasm).arg(code).creation_flags(NO_WINDOW);
@@ -85,7 +86,7 @@ impl Codes {
         }
         fs::create_dir_all(&self.cache).map_err(|error| error.to_string())?;
         self.compiler.compile(&wasm, &file)?;
-        self.forget_older(id, &file);
+        self.forget_but(id, Some(&file));
         self.open(&file)
     }
 
@@ -99,11 +100,17 @@ impl Codes {
         unsafe { self.engine.load(file) }.map_err(|error| error.to_string())
     }
 
-    /// Removes the compiled files of `id` beside `file`; one that still runs stays until the
-    /// next time.
-    fn forget_older(&self, id: &str, file: &Path) {
+    /// Removes the compiled files of an add-on that is gone.
+    pub(crate) fn forget(&self, id: &str) {
+        self.forget_but(id, None);
+    }
+
+    /// Removes the compiled files of `id` but `file`; one that still runs stays until the next
+    /// time.
+    fn forget_but(&self, id: &str, file: Option<&Path>) {
         let Ok(files) = fs::read_dir(&self.cache) else { return };
-        for old in files.flatten().map(|item| item.path()).filter(|old| old != file) {
+        let files = files.flatten().map(|item| item.path());
+        for old in files.filter(|old| Some(old.as_path()) != file) {
             let name = old.file_name().map(|name| name.to_string_lossy().into_owned());
             if name.is_some_and(|name| name.split('.').next() == Some(id)) {
                 let _in_use = fs::remove_file(&old);

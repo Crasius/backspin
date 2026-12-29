@@ -108,6 +108,7 @@ Blob is written by hand
 == link
 About
   | None
+  | Whether
   | Game (String)
   | Clip (ClipId)
   | Clips (Vec<ClipId>)
@@ -171,6 +172,7 @@ AddonState
   memory?: u64
   cpu_ms?: u64
   is_ours?: bool
+  storage?: Option<String>
 Condition
   | Resting
   | Working
@@ -191,7 +193,9 @@ Ticket
   (u64)
 ToAddon
   | Setup
+  | Ahead view: ViewId clips: Vec<Clip>
   | Show view: ViewId contribution: String subject: Subject
+  | Update view: ViewId clips: Vec<Clip> gone: Vec<ClipId>
   | Hide (ViewId)
   | Act view: ViewId revision: u64 action: u32 value: Value
   | Run contribution: String subject: Subject
@@ -415,6 +419,7 @@ Permission
   | Game
   | Storage
   | Input
+  | Sound
 Setting
   key?: String
   label?: String
@@ -480,12 +485,14 @@ Contribution
   order?: i32
   needs_video?: bool
   needs_track?: Option<Track>
+  needs_filter?: bool
   one_clip?: bool
   asks?: bool
   runs?: bool
   stands?: Option<[f32;2]>
 Subject
   | None
+  | Whether
   | Game (String)
   | Clip (Box<Clip>)
   | Clips (Vec<Clip>)
@@ -591,7 +598,6 @@ StorageState
   run?: Option<Upload>
   failed?: Option<(u32, String)>
   speed?: Option<u32>
-  found?: Found
 Doing
   | NotReady
   | Looking
@@ -606,24 +612,17 @@ Check
   | Passed can_delete: bool free: Option<u64>
   | Failed (String)
 Upload
-  done: u32
-  total: u32
-  part: f32
-  left: Option<Span>
-Found
-  is_looking: bool
-  done: u32
-  total: u32
-  added: u32
+  sent?: u64
+  total?: u64
+  part?: f32
+  rate?: Option<u64>
+  left?: Option<Span>
 StorageOp
   | Check
   | Pause (bool)
   | TryAgain
   | Measure
   | Send (Vec<ClipId>)
-  | Find
-  | Put name: String file: Media
-  | Remove (String)
 Begin
   name: String
   bytes: u64

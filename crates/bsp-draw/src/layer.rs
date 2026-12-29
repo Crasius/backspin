@@ -179,7 +179,7 @@ fn reach(shapes: &[Shape]) -> Option<[[f32; 2]; 2]> {
 
 #[cfg(test)]
 mod tests {
-    use backspin_contract::drawing::Color;
+    use backspin_contract::drawing::{Color, Dot};
 
     use super::*;
 
@@ -211,5 +211,24 @@ mod tests {
         assert!(painted.image.width < 120 && painted.image.height < 120);
         let empty = Drawing::new(1920.0, 1080.0);
         assert_eq!(painter.paint((&empty, corner), WHOLE, [1920, 1080]), None);
+    }
+
+    /// A line of many short pieces, half clear: where two of them met there was a stripe.
+    #[test]
+    fn a_line_of_changing_width_is_one_even_surface() {
+        let dot = |at: u8| Dot {
+            at: [10.0 + 2.3 * f32::from(at), 50.0],
+            width: 20.0,
+            color: [200, 100, 50, 128],
+        };
+        let points = (0..30).map(dot).collect();
+        let drawing = Drawing::new(100.0, 100.0).shape(Shape::Ink { points, edge: None });
+        let mut painter = Painter::default();
+        let shown = (&drawing, Stands::default());
+        let Painted { origin, image } = painter.paint(shown, [100.0; 2], [100; 2]).unwrap();
+        let row = usize::try_from((50 - origin[1]) * image.width).unwrap() * 4;
+        let from = usize::try_from(20 - origin[0]).unwrap() * 4;
+        let middle = &image.pixels[row + from..row + from + 40 * 4];
+        assert!(middle.chunks(4).all(|pixel| pixel == [100, 50, 25, 128]), "{middle:?}");
     }
 }

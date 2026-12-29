@@ -605,12 +605,20 @@ dependencies = [
 name = "backspin-tool"
 version = "0.7.3"
 dependencies = [
+ "backspin",
  "backspin-contract",
  "bsp-ipc",
+ "bsp-model",
  "bsp-store",
  "bsp-wasm",
+ "egui",
+ "egui_kittest",
+ "image",
  "notify",
  "serde_json",
+ "ui-theme",
+ "ui-view",
+ "ui-widgets",
 ]
 
 [[package]]
@@ -868,6 +876,7 @@ name = "bsp-draw"
 version = "0.7.3"
 dependencies = [
  "backspin-contract",
+ "bsp-input",
  "harfrust",
  "image",
  "resvg",
@@ -987,15 +996,17 @@ version = "0.7.3"
 dependencies = [
  "backspin-contract",
  "base64 0.23.1",
+ "bsp-addon",
+ "bsp-addon-kit",
  "bsp-cloud",
  "bsp-events",
  "bsp-input",
  "bsp-ipc",
- "bsp-media",
  "bsp-model",
  "bsp-store",
  "bsp-studio",
  "bsp-wasm",
+ "oauth2",
  "ring",
  "serde",
  "serde_json",
@@ -4878,6 +4889,7 @@ version = "0.7.3"
 dependencies = [
  "bsp-engine",
  "bsp-model",
+ "image",
  "resvg",
  "serde",
  "serde_json",

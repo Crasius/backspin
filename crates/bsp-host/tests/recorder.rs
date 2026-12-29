@@ -1,6 +1,8 @@
 //! The recorder at the host's pipe: what it hears goes to the game's add-on, and what add-ons want
 //! recorded comes back.
 
+#![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+
 mod support;
 
 use backspin_contract::link::{About, FromHost, GAME_ASK, GAME_INTERFACE, ToHost, Who};

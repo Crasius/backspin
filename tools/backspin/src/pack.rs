@@ -65,13 +65,13 @@ pub(crate) struct Made {
     folder: PathBuf,
 }
 
-/// Asks the module what it adds and puts the package together.
+/// Asks the module what it adds, tries its views and puts the package together.
 pub(crate) fn make(engine: &Engine, own: &Project, module: Option<&Path>) -> Result<Made> {
     let mut package = own.package.clone();
     let mut wasm = None;
     if let Some(file) = module {
         let read = fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
-        package.setup = engine.setup_of(&read).map_err(|error| error.to_string())?;
+        package.setup = engine.try_out(&read).map_err(|error| error.to_string())?;
         wasm = Some(read);
     } else {
         let problems = package.setup.problems();

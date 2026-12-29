@@ -98,6 +98,16 @@ impl Engine {
         setup::ask(self, &self.module(wasm)?)
     }
 
+    /// [`Engine::setup_of`] for a package that is being made: shows every place once too, and
+    /// refuses a view that stops, or that writes where it may only read.
+    #[cfg(feature = "compile")]
+    pub fn try_out(&self, wasm: &[u8]) -> Result<backspin_contract::package::Setup, Unusable> {
+        let code = self.module(wasm)?;
+        let setup = setup::ask(self, &code)?;
+        setup::try_places(self, &code, &setup)?;
+        Ok(setup)
+    }
+
     /// The compiled module in `file`, mapped into memory. A file of another version of the
     /// engine is an error, and compiling the module again mends it.
     ///

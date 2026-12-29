@@ -270,6 +270,8 @@ pub struct TestApp<T> {
     did: Vec<Op>,
     failed: Vec<String>,
     logged: Vec<(Level, String)>,
+    /// How many of `failed` and of `logged` the test has looked at.
+    looked_at: [Cell<usize>; 2],
     published: Vec<(String, Blob)>,
     replies: VecDeque<HttpReply>,
     says_no: bool,
@@ -280,6 +282,26 @@ pub struct TestApp<T> {
     asleep: Vec<(Time, Ticket)>,
     picked_folder: Option<String>,
     addon: PhantomData<T>,
+}
+
+/// A test that ends with an error nobody looked at is red.
+impl<T> Drop for TestApp<T> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            return;
+        }
+        let [failed, logged] = &self.looked_at;
+        let told = self.failed.iter().skip(failed.get());
+        let told = told.map(|text| format!("the user was told (`app.failed()`): {text}"));
+        let logged = self.logged.iter().skip(logged.get()).filter(|own| own.0 == Level::Error);
+        let logged = logged.map(|(_, text)| format!("the log says (`app.logged()`): {text}"));
+        let unseen: Vec<String> = told.chain(logged).collect();
+        assert!(
+            unseen.is_empty(),
+            "the test ended without a look at what went wrong:\n  {}",
+            unseen.join("\n  ")
+        );
+    }
 }
 
 impl<T: Addon> Default for TestApp<T> {
@@ -420,6 +442,7 @@ impl<T: Addon> TestApp<T> {
             did: Vec::new(),
             failed: Vec::new(),
             logged: Vec::new(),
+            looked_at: Default::default(),
             published: Vec::new(),
             replies: VecDeque::new(),
             says_no: false,
@@ -977,6 +1000,14 @@ impl<T: Addon> TestApp<T> {
         &self.did
     }
 
+    /// The clip the add-on opened last.
+    pub fn opened_clip(&self) -> Option<ClipId> {
+        self.did.iter().rev().find_map(|op| match op {
+            Op::Open(Target::Clip { clip, .. }) => Some(*clip),
+            _ => None,
+        })
+    }
+
     pub fn requests(&self) -> Vec<&HttpRequest> {
         let requests = self.did.iter().filter_map(|op| match op {
             Op::Http(own) => Some(own),
@@ -996,11 +1027,13 @@ impl<T: Addon> TestApp<T> {
 
     /// What the user was told went wrong.
     pub fn failed(&self) -> &[String] {
+        self.looked_at[0].set(self.failed.len());
         &self.failed
     }
 
     /// The log: warnings of the SDK stand here too.
     pub fn logged(&self) -> &[(Level, String)] {
+        self.looked_at[1].set(self.logged.len());
         &self.logged
     }
 

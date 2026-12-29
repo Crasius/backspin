@@ -16,9 +16,12 @@ You need Rust ([rustup.rs](https://rustup.rs)). In this repository the tool is `
 
 ```
 cd addons
-.\backspin new clip-goal page
-.\backspin dev clip-goal
+.\backspin.cmd new clip-goal page
+.\backspin.cmd test clip-goal
+.\backspin.cmd dev clip-goal
 ```
+
+The first call builds the tool, which takes a few minutes once.
 
 Backspin now has a page `Clip goal`. Leave `dev` running, open `addons/clip-goal/src/lib.rs`, change a word in it and save: the page changes a moment later.
 
@@ -31,6 +34,17 @@ use backspin::prelude::*;
 struct ClipGoal {
     /// `Saved` is still there tomorrow. A view that reads it is drawn again when it changes.
     goal: Saved<Goal>,
+}
+
+#[data]
+struct Goal {
+    clips: u16,
+}
+
+impl Default for Goal {
+    fn default() -> Self {
+        Self { clips: 10 }
+    }
 }
 
 impl Addon for ClipGoal {
@@ -96,7 +110,7 @@ clip-goal/
 
 ## What an add-on may do
 
-It runs in a process of its own, apart from the app and the recorder. A view that takes long never holds up a frame, and an add-on that crashes is started again with what it had saved.
+It runs in a process of its own, apart from the app and the recorder. A view that takes long never holds up a frame, and an add-on that crashes is started again with what it had saved. After three crashes in ten minutes it pauses until the user starts it.
 
 It has no access to the PC beyond what `setup` asks for with a reason the user reads:
 

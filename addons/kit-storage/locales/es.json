@@ -1,0 +1,53 @@
+{
+  "state": {
+    "paused": "En pausa",
+    "not_ready": "No está listo",
+    "looking": "Revisando tus clips",
+    "up_to_date": "Al día",
+    "copying": "Copiando",
+    "copying_clips": "{count, plural, one {Copiando # clip} many {Copiando # clips} other {Copiando # clips}}",
+    "testing": "Midiendo la velocidad de tu conexión",
+    "waiting": "En espera",
+    "stopped": "Detenido"
+  },
+  "stat": {
+    "copied": "copiados",
+    "waiting": "en espera",
+    "speed": "Mbit/s de subida"
+  },
+  "failed": "{count, plural, one {No se pudo copiar # clip} many {No se pudieron copiar # clips} other {No se pudieron copiar # clips}}",
+  "act": {
+    "pause": "Pausar",
+    "go_on": "Continuar",
+    "try_again": "Reintentar",
+    "test_speed": "Medir la velocidad",
+    "check_again": "Comprobar de nuevo"
+  },
+  "going": {
+    "of": "{sent} de {total}",
+    "rate": "{rate} Mbit/s"
+  },
+  "left": {
+    "soon": "queda menos de un minuto",
+    "minutes": "quedan {count} min",
+    "hours": "quedan {count} h"
+  },
+  "found": {
+    "nothing": "Aún sin comprobar",
+    "running": "Escribe ahí un archivo pequeño y lo vuelve a leer",
+    "fails": "No funciona",
+    "works": "Funciona",
+    "free": "{size} libres",
+    "no_delete": "los archivos de ahí no se pueden eliminar"
+  },
+  "lost": {
+    "looking": "Revisando qué clips hay ahí",
+    "bringing": "{done} de {total} traídos de vuelta",
+    "can": "Los clips que solo están ahí pueden volver a tu biblioteca",
+    "there": "{count, plural, one {# clip de ahí no está en tu biblioteca} many {# clips de ahí no están en tu biblioteca} other {# clips de ahí no están en tu biblioteca}}",
+    "stay": "Sus videos se quedan ahí y se reproducen desde ahí",
+    "bring": "Traerlos de vuelta",
+    "none": "Tu biblioteca los tiene todos",
+    "back": "{count, plural, one {# clip está de nuevo en tu biblioteca} many {# clips están de nuevo en tu biblioteca} other {# clips están de nuevo en tu biblioteca}}"
+  }
+}

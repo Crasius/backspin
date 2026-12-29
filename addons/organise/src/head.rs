@@ -21,8 +21,8 @@ impl Organise {
         let around = path.strip_suffix(&own.name).filter(|around| !around.is_empty());
         let has_inside = tree.children(Some(id)).next().is_some();
         let inside = has_inside.then(|| {
-            let switch = toggle(&!own.only_own).hint("Include the collections inside");
-            row((small("Include the collections inside"), switch.on_change(Self::include.with(id))))
+            let switch = toggle(&!own.only_own).hint(t!("head.include"));
+            row((small(t!("head.include")), switch.on_change(Self::include.with(id))))
         });
         let name = row((
             around.map(|around| text(around.trim_end()).muted()),
@@ -30,14 +30,12 @@ impl Organise {
             text(count_of(count)).muted(),
             spacer(),
             inside,
-            menu("", Self::entries(id)).icon(Icon::DOTS_THREE).hint("Collection actions"),
+            menu("", Self::entries(id)).icon(Icon::DOTS_THREE).hint(t!("collection.actions")),
         ));
 
         let rules = own.rules.clone().unwrap_or_default();
         let nothing = (count == 0).then(|| {
-            let how = "Select clips and press C, or drag them onto it in the list. \
-                       A rule fills it by itself.";
-            empty(Icon::STACK, format!("{} has no clips yet", own.name), how)
+            empty(Icon::STACK, t!("head.empty.title", name = &own.name), t!("head.empty.how"))
         });
         Some(column((name, sentence(id, &rules, &Known::of(&clips), shown.by_hand(id)), nothing)))
     }
@@ -75,20 +73,20 @@ impl Organise {
 /// `Clips from Counter-Strike 2 with an ace` · `and 1 added by hand` · `Rule`
 fn sentence(id: Id, rules: &Rules, known: &Known, by_hand: usize) -> View {
     let parts = rules.sentence(known);
-    let words = if parts.is_empty() { "Only clips you add" } else { "Clips" };
+    let words = if parts.is_empty() { t!("head.only_by_hand") } else { t!("head.clips") };
     let parts: Vec<View> = parts
         .iter()
         .flat_map(|(part, lead, value)| {
-            let value = button(value).quiet().hint(format!("Change the rule “{}”", part.name()));
+            let value = button(value).quiet().hint(t!("rule.change", rule = part.name()));
             let edit = Organise::edit_rule.with((id, *part));
             [text(*lead).muted(), value.on_click(edit)]
         })
         .collect();
     let by_hand = (by_hand > 0 && !parts.is_empty())
-        .then(|| text(format!("and {by_hand} added by hand")).muted());
+        .then(|| text(t!("head.by_hand", count = by_hand)).muted());
     let add = rules.free(known);
     let add = add.into_iter().map(|part| entry(part.name(), Organise::add_rule.with((id, part))));
-    let add = menu("Rule", add).icon(Icon::PLUS).hint("Add a rule");
+    let add = menu(t!("rule.new"), add).icon(Icon::PLUS).hint(t!("rule.add"));
     row((
         icon(Icon::FUNNEL_SIMPLE).muted(),
         wrap((text(words).muted(), parts, by_hand)).gap(Space::Tiny),
@@ -110,7 +108,7 @@ impl Sheet for EditRule {
         let rules = tree.get(self.id).and_then(|own| own.rules.clone()).unwrap_or_default();
         let known = Known::of(&clips::find().all());
         let offers = rules.offers(self.part, &known);
-        let remove = button("Remove this rule").icon(Icon::TRASH).quiet().on_click(Self::remove);
+        let remove = button(t!("rule.remove")).icon(Icon::TRASH).quiet().on_click(Self::remove);
         column((self.values(offers), self.more(&rules, &known), remove))
     }
 }
@@ -120,7 +118,7 @@ impl EditRule {
     fn values(&self, offers: Vec<Offer>) -> Vec<View> {
         if matches!(self.part, Part::Games | Part::Moments | Part::Tags) {
             let rows = offers.into_iter().map(|own| pick_row(own.key, own.label, own.is_on));
-            return vec![picker("Find in list", rows).on_pick(Self::picked).into_view()];
+            return vec![picker(t!("rule.find"), rows).on_pick(Self::picked).into_view()];
         }
         let boxes = offers.into_iter().map(|own| {
             check(own.label, &own.is_on).on_change(Self::checked.with(own.key)).into_view()
@@ -139,13 +137,13 @@ impl EditRule {
                     let count = f64::from(rule.at_least.max(1));
                     let least = number(&count, 1.0..=99.0);
                     let least = least.on_change(Self::at_least.with(rule.kind.clone()));
-                    setting(format!("{label}, at least"), least)
+                    setting(t!("rule.at_least", moment = label), least)
                 };
                 rules.events.iter().map(line).collect()
             }
             Part::Tags if rules.has(Part::Tags) => {
                 let chosen = usize::from(rules.asks_all_tags());
-                let all = segments(["Any of them", "All of them"], &chosen);
+                let all = segments([t!("rule.any_tag"), t!("rule.all_tags")], &chosen);
                 vec![all.on_change(Self::all_tags).into_view()]
             }
             _ => Vec::new(),

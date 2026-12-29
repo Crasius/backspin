@@ -90,11 +90,11 @@ pub enum Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Gone => f.write_str("This collection no longer exists"),
-            Self::NoName => f.write_str("A collection needs a name"),
-            Self::TooLong => write!(f, "A name has at most {MOST_CHARS} characters"),
-            Self::Taken(name) => write!(f, "“{name}” is already here"),
-            Self::IntoItself => f.write_str("A collection cannot go inside itself"),
+            Self::Gone => f.write_str(t!("refused.gone")),
+            Self::NoName => f.write_str(t!("refused.no_name")),
+            Self::TooLong => f.write_str(&t!("refused.too_long", most = MOST_CHARS)),
+            Self::Taken(name) => f.write_str(&t!("refused.taken", name)),
+            Self::IntoItself => f.write_str(t!("refused.into_itself")),
         }
     }
 }
@@ -292,7 +292,7 @@ impl Tree {
 
     fn join_one(&mut self, own: Collection) {
         if self.get(own.id).is_none() {
-            let name = clean(&own.name).unwrap_or_else(|_| "Collection".to_owned());
+            let name = clean(&own.name).unwrap_or_else(|_| t!("collection.nameless").to_owned());
             let name = self.numbered(&name, own.parent);
             self.collections.push(Collection { name, ..own });
         }

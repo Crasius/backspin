@@ -153,49 +153,44 @@ impl Cloud {
         let share = |label: &str| {
             let quality = |(name, quality)| entry(name, Self::share.with((clip.id, quality)));
             let all = [
-                ("Original quality", Quality::Original),
-                ("High", Quality::High),
-                ("Balanced", Quality::Balanced),
-                ("Small", Quality::Small),
+                (t!("quality.original"), Quality::Original),
+                (t!("quality.high"), Quality::High),
+                (t!("quality.balanced"), Quality::Balanced),
+                (t!("quality.small"), Quality::Small),
             ];
             submenu(label, all.map(quality)).icon(Icon::LINK_SIMPLE)
         };
         let copy = |link: &Link| {
-            let own = entry("Copy link", Self::copy_link.with(clip.id)).icon(Icon::LINK_SIMPLE);
-            if link.is_blocked {
-                own.disabled("This link was blocked and does not play")
-            } else {
-                own
-            }
+            let own = entry(t!("link.copy"), Self::copy_link.with(clip.id)).icon(Icon::LINK_SIMPLE);
+            if link.is_blocked { own.disabled(t!("link.blocked")) } else { own }
         };
         let is_making = self.making.read(|making| making.contains(&clip.id));
         let can_make = known.can_share && !is_making;
         let current = link.as_ref().filter(|link| link.plays(clip));
-        let stop = link.is_some().then(|| entry("Stop sharing", Self::stop_sharing.with(clip.id)));
+        let stop = link.is_some().then(|| entry(t!("link.stop"), Self::stop_sharing.with(clip.id)));
         let mut entries: Vec<Entry> = Vec::new();
         entries.extend(current.filter(|_| known.can_share).map(copy));
-        entries.extend((can_make && current.is_none()).then(|| share("Share link")));
+        entries.extend((can_make && current.is_none()).then(|| share(t!("link.share"))));
         entries.extend(stop);
-        entries.extend((can_make && current.is_some()).then(|| share("Share again")));
+        entries.extend((can_make && current.is_some()).then(|| share(t!("link.again"))));
         entries
     }
 
     pub(crate) fn link_badge(&self, clip: &Clip) -> Option<CardFace> {
         let account = name_of(&self.sharer()?.email);
         let is_blocked = self.links.read(|own| Some(own.of(&account, clip.id)?.is_blocked))?;
-        let hint =
-            if is_blocked { "Its link was blocked" } else { "Anyone with its link can watch it" };
+        let hint = if is_blocked { t!("link.badge_blocked") } else { t!("link.badge") };
         Some(CardFace::new().badge(badge(Icon::LINK_SIMPLE).hint(hint)))
     }
 
     async fn share(&self, (id, quality): (ClipId, Quality)) -> Result {
         let (Some(known), Some(clip)) = (self.sharer(), clips::get(id)) else { return Ok(()) };
         if self.making.read(|making| making.contains(&id)) {
-            return Err(Error::new("A link to this clip is being made"));
+            return Err(Error::new(t!("link.is_made")));
         }
         self.making.update(|making| making.push(id));
         let _making = Making(self.making.clone(), id);
-        let job = jobs::start(format!("Link to {}", title_of(&clip)));
+        let job = jobs::start(t!("link.job", title = title_of(&clip)));
         let published = storage::publish(id, quality).progress(&job).await?;
         let (url, old) = match self.publish(&known, published.clone(), id).await {
             Ok(made) => made,
@@ -208,7 +203,7 @@ impl Cloud {
         if let Some(old) = old {
             self.end(&old).await?;
         }
-        app::tell("Link copied. Anyone with it can watch the clip.");
+        app::tell(t!("link.made"));
         // What was made for the link takes space.
         spawn(look(self.known.clone()));
         Ok(())
@@ -223,7 +218,7 @@ impl Cloud {
         id: ClipId,
     ) -> Result<(String, Option<Link>)> {
         // As the clip is now: making the files may have taken a while.
-        let clip = clips::get(id).ok_or_else(|| Error::new("The clip is gone"))?;
+        let clip = clips::get(id).ok_or_else(|| Error::new(t!("link.gone")))?;
         let page = page_of(&published, &clip);
         let words = digest_of(&page);
         let made = match service::share(page).await {
@@ -270,12 +265,12 @@ impl Cloud {
                     }
                 }
                 Err(error) => {
-                    app::tell(format!("Link copied. Its page shows the earlier details: {error}"));
+                    app::tell(t!("link.earlier", error = error.to_string()));
                     return Ok(());
                 }
             }
         }
-        app::tell("Link copied");
+        app::tell(t!("link.copied"));
         Ok(())
     }
 
@@ -284,7 +279,7 @@ impl Cloud {
         let link = self.links.read(|own| own.of(&name_of(&known.email), id).cloned());
         let Some(link) = link else { return Ok(()) };
         self.end(&link).await?;
-        app::tell("The link works no more. Your clip stays.");
+        app::tell(t!("link.ended"));
         Ok(())
     }
 
@@ -292,7 +287,7 @@ impl Cloud {
     async fn end(&self, link: &Link) -> Result {
         match service::unshare(&link.id).await {
             Err(error) if error.kind() != Some(FaultKind::Missing) => {
-                return Err(error).context("The link still works");
+                return Err(error).context(t!("link.still"));
             }
             Ok(()) | Err(_) => {}
         }

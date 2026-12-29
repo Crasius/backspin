@@ -3,9 +3,22 @@
 use backspin::prelude::*;
 
 use crate::known::{InMatch, Match};
-use crate::{MatchGame, Matches, timeline};
+use crate::{MatchGame, Matches};
 
 impl<G: MatchGame> Matches<G> {
+    /// A word of a match in the user's language; one the game does not name stays as it is.
+    pub(crate) fn said<'a>(&self, kept: &'a str) -> &'a str {
+        let found = G::WORDS.iter().find(|word| word.in_english() == kept);
+        found.map_or(kept, |word| word.get())
+    }
+
+    /// `Ranked Solo · 31 min`.
+    pub(crate) fn about(&self, of: &Match) -> String {
+        let minutes = of.length.millis() / 60_000;
+        let length = if minutes > 0 { t!("length", minutes) } else { String::new() };
+        join([self.said(&of.mode).to_owned(), length])
+    }
+
     /// Which match a clip belongs to.
     pub(crate) fn key(&self, clip: &Clip) -> Option<String> {
         clip.fact::<InMatch>().map(|own| own.of.id)
@@ -14,7 +27,7 @@ impl<G: MatchGame> Matches<G> {
     pub(crate) fn heading(&self, clips: &[&Clip]) -> Heading {
         let of = clips.first().and_then(|clip| self.of_clip(clip));
         let Some(InMatch { of, .. }) = of else { return Heading::default() };
-        let line = match of.about() {
+        let line = match self.about(&of) {
             about if about.is_empty() => of.kda.to_string(),
             about => format!("{} · {about}", of.kda),
         };
@@ -45,12 +58,12 @@ impl<G: MatchGame> Matches<G> {
             picture(self.face(&of.who)).size(40.0).round().hint(&of.who.name),
             column((
                 row((heading(&of.who.name).one_line(), result_chip(of))).gap(Space::Small),
-                small(join([of.about(), of.started.when()])).muted().one_line(),
+                small(join([self.about(of), of.started.when()])).muted().one_line(),
             ))
             .gap(Space::None),
             spacer(),
             row(items.collect::<Vec<_>>()).gap(Space::Tiny),
-            heading(of.kda.to_string()).number().hint("Kills, deaths and assists"),
+            heading(of.kda.to_string()).number().hint(t!("wall.kda")),
         ))
         .gap(Space::Medium)
         .hint(of.in_one_line())
@@ -59,8 +72,8 @@ impl<G: MatchGame> Matches<G> {
 
     fn entries(&self, of: &Match) -> [Entry; 2] {
         [
-            entry("Show the match", Self::open.with(of.id.clone())).icon(Icon::TROPHY),
-            entry("Copy the result", Self::copy.with(of.id.clone())).icon(Icon::COPY),
+            entry(t!("wall.show"), Self::open.with(of.id.clone())).icon(Icon::TROPHY),
+            entry(t!("wall.copy"), Self::copy.with(of.id.clone())).icon(Icon::COPY),
         ]
     }
 
@@ -83,7 +96,7 @@ impl<G: MatchGame> Matches<G> {
             None => join([of.who.name.clone(), of.result().unwrap_or_default()]),
         };
         let face = CardFace::new().line(line).picture(self.face(&of.who));
-        Some(match timeline::title(clip, &kills) {
+        Some(match self.title(clip, &kills) {
             Some(title) => face.title(title),
             None => face,
         })
@@ -98,20 +111,20 @@ impl<G: MatchGame> Matches<G> {
         let of_today: Vec<&Match> = all.iter().take_while(|of| of.started.day() == today).collect();
         let won = of_today.iter().filter(|of| of.outcome.won()).count();
         let lost = of_today.iter().filter(|of| of.outcome.lost()).count();
-        let day = (won + lost > 1).then(|| small(format!("Today {won} won, {lost} lost")).muted());
+        let day = (won + lost > 1).then(|| small(t!("head.today", won, lost)).muted());
         row((
-            small(if playing { "Playing now" } else { "Last match" }).muted(),
+            small(if playing { t!("outcome.running") } else { t!("head.last") }).muted(),
             picture(self.face(&newest.who)).size(24.0).round().hint(&newest.who.name),
             label(format!("{} {}", newest.who.name, newest.kda)).one_line(),
             (!playing).then(|| result_chip(newest)),
             small(match playing {
-                true => newest.about(),
+                true => self.about(newest),
                 false => newest.started.when(),
             })
             .muted(),
             spacer(),
             day,
-            button("All matches").quiet().on_click(Self::open_page),
+            button(t!("head.all")).quiet().on_click(Self::open_page),
         ))
         .gap(Space::Small)
     }

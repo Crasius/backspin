@@ -5,6 +5,10 @@
   "contract": 3,
   "description": "Auto clips of your multi-kills.",
   "author": "Northbyte",
+  "translations": {
+    "de": {"description": "Auto-Clips deiner Multi-Kills."},
+    "es": {"description": "Clips automáticos de tus multikills."}
+  },
   "has_code": false,
   "contributions": [],
   "on_at_first": true,

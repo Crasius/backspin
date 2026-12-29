@@ -15,6 +15,7 @@ workspace = true
 test-support = []
 
 [dependencies]
+backspin-words.workspace = true
 fixed_decimal.workspace = true
 icu_locale_core.workspace = true
 icu_plurals.workspace = true

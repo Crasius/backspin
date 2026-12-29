@@ -35,9 +35,7 @@ impl LayerSettings {
     pub fn of_clip(&self, sidecar: &Sidecar) -> Layers {
         self.shown(sidecar.own_layers().as_ref(), &sidecar.game)
     }
-}
 
-impl LayerSettings {
     /// What a new user starts with: no layer stands over a clip.
     pub(super) fn at_first() -> Self {
         Self { all: Some(Layers::default()), games: BTreeMap::new() }

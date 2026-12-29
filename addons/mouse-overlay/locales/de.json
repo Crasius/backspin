@@ -1,0 +1,86 @@
+{
+  "addon": {
+    "name": "Mausspur",
+    "description": "Zeichnet über dem Clip, wie sich deine Maus bewegt hat."
+  },
+  "groups": {
+    "movement": "Bewegung",
+    "line": "Linie",
+    "pad": "Pad"
+  },
+  "settings": {
+    "look": "Aussehen",
+    "is_own": {
+      "name": "Eigenes Aussehen",
+      "hint": "Nimmt alles hier unten statt des Aussehens oben."
+    },
+    "mode": "Wenn die Maus das Pad verlässt",
+    "fits": {
+      "name": "Pad an jeden Clip anpassen",
+      "hint": "Eine schnelle Bewegung füllt zwei Fünftel des Pads."
+    },
+    "counts": {
+      "name": "Maus-Counts über das Pad",
+      "hint": "Gilt, wenn das Pad nicht an den Clip angepasst wird."
+    },
+    "trail": "Länge der Spur",
+    "width": "Breite der Linie",
+    "color": "Farbe",
+    "speed": "Tempo zeigt sich als",
+    "clicks": "Klicks zeigen",
+    "behind": "Hinter der Linie",
+    "plate": "Farbe der Platte",
+    "strength": "Stärke der Platte",
+    "corners": "Ecken",
+    "padding": "Rand",
+    "opacity": "Deckkraft"
+  },
+  "choices": {
+    "preset": {
+      "plate": {
+        "name": "Platte",
+        "hint": "Eine weiße Linie auf einer dunklen Platte, in jeder Szene gut zu sehen."
+      },
+      "ink": {
+        "name": "Tinte",
+        "hint": "Nur die Linie, dünner, wo die Maus schnell ist."
+      },
+      "heat": {
+        "name": "Hitze",
+        "hint": "Federt in die Mitte zurück und glüht mit dem Tempo."
+      }
+    },
+    "mode": {
+      "wrap": "Sie kommt auf der anderen Seite wieder herein",
+      "pan": "Das Pad läuft mit",
+      "spring": "Die Linie federt in die Mitte zurück"
+    },
+    "speed": {
+      "nothing": "Gar nicht",
+      "width": "Breite",
+      "color": "Farbe"
+    },
+    "behind": {
+      "nothing": "Nichts",
+      "plate": "Platte",
+      "dots": "Platte mit Punkten"
+    },
+    "line": {
+      "white": "Weiß",
+      "blue": "Blau",
+      "amber": "Bernstein",
+      "green": "Grün",
+      "red": "Rot",
+      "violet": "Violett"
+    },
+    "plate": {
+      "black": "Schwarz",
+      "graphite": "Graphit",
+      "white": "Weiß",
+      "blue": "Blau"
+    }
+  },
+  "may": {
+    "input": "um zu zeichnen, wie sich deine Maus bewegt hat"
+  }
+}

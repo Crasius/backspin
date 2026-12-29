@@ -43,6 +43,7 @@ version = "0.7.3"
 dependencies = [
  "backspin-contract",
  "backspin-macros",
+ "backspin-words",
  "serde",
  "serde_json",
 ]
@@ -69,9 +70,17 @@ dependencies = [
 name = "backspin-macros"
 version = "0.7.3"
 dependencies = [
+ "backspin-words",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "backspin-words"
+version = "0.7.3"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -120,6 +129,7 @@ dependencies = [
 name = "bsp-i18n"
 version = "0.7.3"
 dependencies = [
+ "backspin-words",
  "fixed_decimal",
  "icu_locale_core",
  "icu_plurals",

@@ -1,0 +1,9 @@
+{
+  "addon": {
+    "name": "My addon",
+    "description": "Para qué sirve, en una frase."
+  },
+  "mark": "Marcar como visto",
+  "watched": "Visto",
+  "watched_at": "Visto: {when}"
+}

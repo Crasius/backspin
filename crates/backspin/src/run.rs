@@ -17,7 +17,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use backspin_contract::answer::{self, Kind};
 use backspin_contract::clip::Clip;
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
-use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
+use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question, Words};
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, encode, name_of, try_encode};
@@ -30,6 +30,7 @@ use crate::interface::Asked;
 use crate::jobs::Progress;
 use crate::sheet::OpenSheet;
 use crate::subject;
+use crate::words::Learned;
 
 /// Draws a place for its subject; the handlers of what it drew go into the list.
 pub(crate) type Draw = Rc<dyn Fn(&Subject, &mut Vec<Handler>) -> Content>;
@@ -52,6 +53,15 @@ pub(crate) type Host = Rc<dyn Fn(Question) -> Answer>;
 
 thread_local! {
     static CURRENT: RefCell<Rc<Runtime>> = RefCell::default();
+}
+
+/// The language the user reads.
+#[derive(Clone, Copy, Default)]
+enum InUse {
+    #[default]
+    Unasked,
+    /// `None` is English, which every message brings along.
+    Is(Option<&'static Learned>),
 }
 
 #[derive(Default)]
@@ -81,6 +91,11 @@ pub(crate) struct Runtime {
     drawing: Cell<Option<ViewId>>,
     stale: RefCell<BTreeSet<ViewId>>,
     readers: RefCell<BTreeMap<Outside, BTreeSet<ViewId>>>,
+    words: Cell<InUse>,
+    /// Every language it was asked in, so a switch back finds the same one.
+    learned: RefCell<Vec<&'static Learned>>,
+    /// The view that is known to read words, so that its next word says nothing new.
+    reads_words: Cell<Option<ViewId>>,
     instances: RefCell<BTreeMap<TypeId, Rc<dyn Any>>>,
     sheets: RefCell<BTreeMap<String, Rc<OpenSheet>>>,
     /// What was warned of, so a wall of clips says it once.
@@ -396,7 +411,10 @@ fn draw(view: ViewId) {
     });
     let Some((draw, subject)) = found else { return };
     let mut handlers = Vec::new();
-    with(|own| own.drawing.set(Some(view)));
+    with(|own| {
+        own.drawing.set(Some(view));
+        own.reads_words.set(None);
+    });
     let content = draw(&subject, &mut handlers);
     with(|own| {
         own.drawing.set(None);
@@ -480,6 +498,12 @@ fn outside_changed(changed: &Changed) {
     if matches!(changed, Changed::Clips(_)) {
         crate::input::forget();
     }
+    if *changed == Changed::Language {
+        with(|own| {
+            own.words.set(InUse::Unasked);
+            own.reads_words.set(None);
+        });
+    }
     let outside = match changed {
         Changed::Clips(_) => Outside::Clips,
         Changed::Settings => Outside::Settings,
@@ -540,6 +564,39 @@ pub(crate) fn ask(question: Question) -> Answer {
         Some(host) => host(question),
         None => question.unanswered(),
     }
+}
+
+/// The words of the user's language, or `None` in English; a view that says one is drawn again
+/// when the language changes.
+pub(crate) fn words() -> Option<&'static Learned> {
+    with(|own| {
+        if let Some(view) = own.drawing.get()
+            && own.reads_words.replace(Some(view)) != Some(view)
+        {
+            own.readers.borrow_mut().entry(Outside::Words).or_default().insert(view);
+        }
+    });
+    if let InUse::Is(words) = with(|own| own.words.get()) {
+        return words;
+    }
+    let words = match ask(Question::Words) {
+        Answer::Words(Some(words)) => Some(learned(*words)),
+        _ => None,
+    };
+    with(|own| own.words.set(InUse::Is(words)));
+    words
+}
+
+fn learned(words: Words) -> &'static Learned {
+    with(|own| {
+        let mut learned = own.learned.borrow_mut();
+        let same = learned.iter().find(|own| own.words.language == words.language);
+        same.copied().unwrap_or_else(|| {
+            let new: &'static Learned = Box::leak(Box::new(Learned::new(words)));
+            learned.push(new);
+            new
+        })
+    })
 }
 
 /// Goes on with what was started from outside a message: a test.

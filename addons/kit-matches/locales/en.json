@@ -1,0 +1,56 @@
+{
+  "outcome": {
+    "running": "Playing now",
+    "won": "Victory",
+    "lost": "Defeat",
+    "draw": "Draw",
+    "remake": "Remake",
+    "place": "{place, selectordinal, one {#st} two {#nd} few {#rd} other {#th}} place"
+  },
+  "length": "{minutes} min",
+  "then": {
+    "rounds": "{kda} at {won}-{lost}",
+    "time": "{kda} after {minutes} min"
+  },
+  "wall": {
+    "by_match": "By match",
+    "menu": "Match",
+    "kda": "Kills, deaths and assists",
+    "show": "Show the match",
+    "copy": "Copy the result",
+    "copied": "The result is on your clipboard"
+  },
+  "head": {
+    "last": "Last match",
+    "today": "Today {won} won, {lost} lost",
+    "all": "All matches"
+  },
+  "page": {
+    "none": "No matches yet",
+    "no_such": "No match like this",
+    "less": "Search for less.",
+    "all": "All",
+    "won": "Won",
+    "lost": "Lost",
+    "all_modes": "All modes",
+    "mode": "Mode",
+    "clips": "Clips",
+    "no_clips": "No clips of this match.",
+    "count": "{count, plural, one {# match} other {# matches}}",
+    "share": "{share} % won"
+  },
+  "clips": "{count, plural, one {# clip} other {# clips}}",
+  "kill": {
+    "one": "Killed {victim}",
+    "two": "Killed {first} and {second}",
+    "many": "{count} kills",
+    "by": "Killed by {killer}",
+    "died": "Died",
+    "helped": "Helped kill {victim}",
+    "told": "{killer} killed {victim}",
+    "fell": "{victim} died"
+  },
+  "may": {
+    "game": "to write the match on the clips you save"
+  }
+}

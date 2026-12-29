@@ -38,6 +38,7 @@ use backspin_contract::message::{Changed, FromAddon, GameRun, ToAddon, ViewId, t
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, Target};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::{Blob, CONTRACT, answer, decode, encode};
+use bsp_i18n::t;
 use bsp_ipc::{ClientId, FromClient};
 use bsp_store::AppPaths;
 use bsp_store::packages::{self, Choice, Choices, Found};
@@ -815,7 +816,10 @@ impl Core {
             }
             ToHost::Language(language) => {
                 let own = &self.parts.shared.language;
-                *own.write().unwrap_or_else(PoisonError::into_inner) = language;
+                own.write().unwrap_or_else(PoisonError::into_inner).clone_from(&language);
+                self.parts.librarian.speak(language);
+                // Their names and titles are in it too.
+                self.is_told_addons = false;
                 self.everybody_hears(&ToAddon::Changed(Changed::Language));
             }
         }
@@ -944,7 +948,7 @@ impl Core {
     fn recorder_gone(&mut self) {
         let keys: Vec<Key> = self.orders.values().cloned().collect();
         for key in keys {
-            self.finish(&key, Err(fault(FaultKind::Unreachable, "The recorder ended")));
+            self.finish(&key, Err(fault(FaultKind::Unreachable, t!("recorder.ended"))));
         }
         self.games_changed(Vec::new());
     }
@@ -1017,7 +1021,7 @@ impl Core {
 
     fn not_kept(&mut self, id: &str, error: &std::io::Error) {
         tracing::error!("The settings of {id} were not saved: {error}");
-        let text = "The setting was not saved".to_owned();
+        let text = t!("setting.not_saved").to_owned();
         let (addon, what, detail) = (id.to_owned(), "settings".to_owned(), error.to_string());
         self.everyone(&FromHost::Failed { addon, what, text, detail });
     }
@@ -1056,6 +1060,7 @@ impl Core {
                 let choice = self.addons.get(&id).map(|own| own.choice.clone()).unwrap_or_default();
                 tracing::info!("{id} {} was installed.", found.package.version);
                 self.put(found, choice);
+                self.parts.librarian.learn_games();
                 self.start_needed(&id);
             }
             Err(text) => {
@@ -1087,6 +1092,7 @@ impl Core {
             (own.found.folder.clone(), own.found.is_ours, own.choice.clone());
         if let Some(found) = packages::read(&folder, is_ours) {
             self.put(found, choice);
+            self.parts.librarian.learn_games();
         } else {
             tracing::warn!("{id} has no package any more");
         }
@@ -1359,7 +1365,7 @@ impl Core {
             return self.answer(key, Ok(Blob::default()));
         }
         let Some(recorder) = self.newest(Who::Recorder) else {
-            let text = "The recorder does not run";
+            let text = t!("recorder.off");
             return self.answer(key, Err(fault(FaultKind::Unreachable, text)));
         };
         // It never passes what was said before it.
@@ -1695,8 +1701,10 @@ impl Core {
     }
 
     fn states(&self) -> Vec<AddonState> {
+        let language = &self.parts.shared.language;
+        let language = language.read().unwrap_or_else(PoisonError::into_inner).clone();
         let state = |own: &Own| AddonState {
-            package: (*own.package).clone(),
+            package: own.package.in_language(&language),
             folder: own.found.folder.display().to_string(),
             is_on: own.choice.is_on(&own.found),
             condition: self.condition(own),

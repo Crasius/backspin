@@ -68,6 +68,12 @@ fn a_match_has_its_map_its_score_and_the_users_own_numbers() {
     );
     assert_eq!(heading.chips[0].text, "Victory 13-8");
     assert_eq!(app.published::<MatchEnded>().len(), 1);
+
+    // The match stays as it was written, and reads in the user's language.
+    app.speaks("de");
+    let heading = &app.wall(GAME)[0].heading;
+    assert_eq!(heading.line, "21/13/4 · Wettkampf · 23 min");
+    assert_eq!(heading.chips[0].text, "Sieg 13-8");
 }
 
 #[test]

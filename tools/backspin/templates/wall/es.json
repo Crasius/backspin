@@ -1,0 +1,8 @@
+{
+  "addon": {
+    "name": "My addon",
+    "description": "Para qué sirve, en una frase."
+  },
+  "by_day": "Por día",
+  "line": "{clips, plural, one {# clip} many {# clips} other {# clips}} con {moments, plural, one {# momento} many {# momentos} other {# momentos}}"
+}

@@ -13,21 +13,14 @@ struct RecordMatches {
 
 #[derive(Settings)]
 struct Prefs {
-    /// Record
-    /// Long recordings take several GB an hour. Your own recording always goes first.
     #[setting(per_game, default = What::Matches)]
     what: What,
 }
 
 #[derive(Choices, Clone, Copy, PartialEq)]
 enum What {
-    /// Whole matches
-    /// In games that tell when a match begins.
     Matches,
-    /// The whole game
-    /// From its start until you close it.
     Game,
-    /// Nothing
     Nothing,
 }
 
@@ -39,7 +32,7 @@ impl Addon for RecordMatches {
         app.on(Self::game_started);
         app.on(Self::game_ended);
         app.works_in_background();
-        app.may(Permission::Record, "to start and stop a recording with your match");
+        app.may(Permission::Record, t!("may.record"));
     }
 }
 
@@ -52,7 +45,7 @@ impl RecordMatches {
     async fn match_started(&self, own: MatchStarted) -> Result {
         if wanted(&own.game) == What::Matches {
             let Some(run) = app::run_of(&own.game) else { return Ok(()) };
-            self.record(&run, "Whole match").await?;
+            self.record(&run, t!("whole_match")).await?;
         }
         Ok(())
     }

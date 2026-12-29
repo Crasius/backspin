@@ -1,6 +1,5 @@
 [package]
 name = "record-matches"
-description = "Records whole matches from start to end, beside your clips."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +7,6 @@ license-file.workspace = true
 publish.workspace = true
 
 [package.metadata.backspin]
-name = "Record matches"
 icon = "record"
 
 [lib]

@@ -36,6 +36,7 @@ use std::time::Duration;
 use bsp_ipc::{ClientId, Command, RunningProgram};
 use bsp_model::control::{AnalogKeyboard, PipelineEvent, PipelineSink};
 use bsp_model::game::GameId;
+use bsp_model::ids::RecordingId;
 use bsp_model::settings::HotkeyAction;
 use bsp_model::time::{Clock, Timestamp};
 
@@ -68,6 +69,11 @@ pub enum ControlMsg {
         action: HotkeyAction,
         at: Timestamp,
         source: ActionSource,
+    },
+    /// The tray menu's recording entry: start one, or `stop` the one the menu showed.
+    Record {
+        stop: Option<RecordingId>,
+        at: Timestamp,
     },
     /// "Don't record `<name>`" or "Record `<name>`" from the tray menu: the detected game the
     /// menu showed and the switch it sets (`crate::tray::GameSwitch`).

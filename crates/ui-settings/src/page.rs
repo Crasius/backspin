@@ -698,6 +698,12 @@ impl SettingsPage {
         self.usage.as_ref()
     }
 
+    /// The games changed: an add-on that brings one was switched on or off (`bsp_games`).
+    pub fn games_changed(&mut self) {
+        self.detected_revision += 1;
+        self.refresh();
+    }
+
     pub(crate) fn refresh(&mut self) {
         let inputs = Inputs {
             settings: &self.draft,

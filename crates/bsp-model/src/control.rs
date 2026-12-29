@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use self::codec_test::{CodecTests, TestedGpu};
 use crate::clip::{ClipKind, VideoCodec};
 use crate::game::{DetectedGame, GameId, GameIntegration};
-use crate::ids::ClipId;
+use crate::ids::{ClipId, RecordingId};
 use crate::settings::{HotkeyAction, Settings};
 use crate::stats::{HealthIssue, PipelineStats, RecorderState};
 use crate::time::{TimeSpan, Timestamp};
@@ -40,12 +40,20 @@ pub enum PipelineCommand {
         at: Timestamp,
     },
     ToggleReplayBuffer,
-    /// Starts a recording, or ends the one that runs. While the recording of an add-on runs, the
-    /// key makes it the user's; whoever saw that something is recorded (`sees_it`: the app's
-    /// switch, the tray's entry) ends it.
+    /// Starts a recording; nothing while one runs.
+    StartRecording {
+        at: Timestamp,
+    },
+    /// Ends this recording; nothing when it is over already. The app's switch and the tray's entry
+    /// name the one they showed, whoever started it.
+    StopRecording {
+        id: RecordingId,
+        at: Timestamp,
+    },
+    /// The key, which is pressed without looking: starts a recording, ends the user's own, and
+    /// makes one an add-on started the user's.
     ToggleRecording {
         at: Timestamp,
-        sees_it: bool,
     },
     /// A marker without a clip; it lands in the sidecar of the clip or recording that holds it.
     Bookmark {
@@ -80,7 +88,9 @@ impl PipelineCommand {
         match self {
             Self::SaveClip { .. } => HotkeyAction::SaveClip.text(),
             Self::ToggleReplayBuffer => HotkeyAction::ToggleReplayBuffer.text(),
-            Self::ToggleRecording { .. } => HotkeyAction::ToggleRecording.text(),
+            Self::StartRecording { .. }
+            | Self::StopRecording { .. }
+            | Self::ToggleRecording { .. } => HotkeyAction::ToggleRecording.text(),
             Self::Bookmark { .. } => HotkeyAction::Bookmark.text(),
             Self::RememberedGames(_) => Self::RECORD_DETECTED,
             Self::MeterMicrophone { .. } => Self::TEST_MICROPHONE,
@@ -251,6 +261,8 @@ pub struct PipelineStatus {
     /// input capture follow the holder; the tray's tooltip names the others. Empty while no game
     /// runs.
     pub running: Vec<RunningGame>,
+    /// The recording that runs was started by an add-on and is not the user's.
+    pub is_recording_lent: bool,
 }
 
 /// One running game in [`PipelineStatus::running`] and in the recorder's status notice.

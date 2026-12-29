@@ -11,6 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::clip::{Clip, ClipId, Span, Time};
+use crate::message::{GameRun, RunId, Ticket};
 use crate::package::{Permission, is_host};
 use crate::storage::{SignIn, StorageOp, StorageState};
 use crate::view::{Node, Picture, Shows};
@@ -67,7 +68,7 @@ impl Question {
             Self::Settings { .. } => Answer::Settings(None),
             Self::Saved(_) => Answer::Saved(None),
             Self::HasSecret(_) => Answer::HasSecret(false),
-            Self::Running => Answer::Running(None),
+            Self::Running => Answer::Running(Vec::new()),
             Self::Words => Answer::Words(None),
             Self::Storage => Answer::Storage(None),
             Self::AboutInput(_) => Answer::AboutInput(None),
@@ -86,7 +87,8 @@ pub enum Answer {
     Settings(Option<Blob>),
     Saved(Option<Blob>),
     HasSecret(bool),
-    Running(Option<String>),
+    /// As in [`crate::link::ToHost::Running`].
+    Running(Vec<GameRun>),
     Words(Option<Blob>),
     /// `None` for an add-on without a storage.
     Storage(Option<Box<StorageState>>),
@@ -214,7 +216,7 @@ pub enum Op {
     },
     /// How far the job of that ticket is, 0 to 1.
     JobProgress {
-        job: u64,
+        job: Ticket,
         part: Option<f32>,
         text: String,
     },
@@ -313,11 +315,21 @@ pub enum Body {
     None,
     Bytes(Blob),
     File(Media),
-    /// `multipart/form-data`: fields, then files as field name, file name and file.
+    /// `multipart/form-data`: fields by name, then files.
     Form {
         fields: Vec<(String, String)>,
-        files: Vec<(String, String, Media)>,
+        files: Vec<FormFile>,
     },
+}
+
+/// A file in a form ([`Body::Form`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FormFile {
+    /// The field it fills.
+    pub field: String,
+    /// What the server is told it is called.
+    pub name: String,
+    pub file: Media,
 }
 
 /// Answers at any status; an error is only a request that got no answer.
@@ -373,6 +385,9 @@ pub enum Track {
     Game,
     Others,
     Microphone,
+    /// One this version does not know yet.
+    #[serde(other)]
+    Newer,
 }
 
 /// Samples from -1 to 1, as little-endian 32-bit floats.
@@ -431,8 +446,11 @@ pub enum RecorderOp {
     },
     /// Records until the ticket is dropped. The user's own recording goes first: while one runs
     /// this is refused at once ([`FaultKind::Busy`]), and it never ends one. A recording the
-    /// user stops by hand is over: the add-on's next one starts with the next run of the game.
+    /// user stops by hand is over: the add-on's next one starts with the next match or run of the
+    /// game. When this run is over or another game is in front, it is refused as well; it never
+    /// records another run.
     Record {
+        run: RunId,
         title: String,
     },
     /// What the game says now; written into every clip that is cut from here on.
@@ -464,9 +482,6 @@ pub struct Fault {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FaultKind {
-    /// It was tried and did not work.
-    #[default]
-    Failed,
     /// The add-on has no permission for it.
     NotAllowed,
     /// The thing asked for does not exist: the clip, the file, the other add-on.
@@ -482,6 +497,11 @@ pub enum FaultKind {
     Declined,
     /// There is no room for it.
     Full,
+    /// It was tried and did not work: whatever has no word of its own above, or one this version
+    /// does not know yet.
+    #[default]
+    #[serde(other)]
+    Failed,
 }
 
 impl std::fmt::Display for Fault {

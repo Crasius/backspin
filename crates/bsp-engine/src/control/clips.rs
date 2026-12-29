@@ -226,7 +226,7 @@ pub(super) fn bookmark(control: &mut Control, at: Timestamp) -> Result<(), Strin
 /// What the code of `game` said of a payload received at `at` (module doc, Events).
 pub(super) fn gsi_said(control: &mut Control, game: &GameId, said: Said, at: Timestamp) {
     let routed = push_routes(control, game);
-    let round = said.round;
+    let (round, step) = (said.round, said.step);
     let mut events = Vec::new();
     control.gsi.feed(game, said, at, |event| events.push(event));
     let holder = control.front.holder().cloned();
@@ -240,9 +240,11 @@ pub(super) fn gsi_said(control: &mut Control, game: &GameId, said: Said, at: Tim
     if let Some(round) = round {
         on_round(control, run, round, at);
     }
+    control.known.reads(step);
     for event in events {
         on_source_event(control, run, GameSource::LocalApiPush, event);
     }
+    control.known.reads(None);
 }
 
 /// An update of a poll thread, received at `at` (module doc, Events).
@@ -261,9 +263,11 @@ pub(super) fn poll_update(control: &mut Control, update: &PollUpdate, at: Timest
     if let Some((what, reason)) = failure {
         control.fail(&what, reason);
     }
+    control.known.reads(if let PollUpdate::Said(_, said) = update { said.step } else { None });
     for event in events {
         on_source_event(control, run, GameSource::LocalApiPoll, event);
     }
+    control.known.reads(None);
 }
 
 /// Starts and stops the poll threads for the runs' games (module doc, The detector and poll
@@ -621,11 +625,13 @@ fn save(control: &Control, run: usize, source: ClipSource<'_>, cut: Cut) -> Resu
 pub(super) fn disk_report(control: &mut Control, report: DiskReport) {
     match report {
         DiskReport::Clip { id, kind, result: Ok(clip) } => {
+            control.disk.reported(id);
             report::cut_reported(control, id);
             follow_clips_folder(control, clip.fell_back.as_ref());
             saved(control, &clip.entry, kind);
         }
         DiskReport::Clip { id, result: Err(reason), .. } => {
+            control.disk.reported(id);
             report::cut_reported(control, id);
             tracing::warn!("clip {id} was not written");
             control.fail(SAVE_CLIP.get(), reason);
@@ -644,7 +650,8 @@ pub(super) fn disk_report(control: &mut Control, report: DiskReport) {
             let local_now = control.local_now();
             control.budget.set(day, held, local_now);
         }
-        DiskReport::UsedUp { game, held, limit } => {
+        DiskReport::UsedUp { id, game, held, limit } => {
+            control.disk.reported(id);
             report::cut_dropped(control, &game);
             tracing::info!(
                 "an auto clip was dropped: the auto clips per day of {} are used up, the library \

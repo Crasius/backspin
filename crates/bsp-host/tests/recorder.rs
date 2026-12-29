@@ -6,7 +6,7 @@
 mod support;
 
 use backspin_contract::link::{About, FromHost, GAME_ASK, GAME_INTERFACE, ToHost, Who};
-use backspin_contract::message::{FromAddon, GameRun, Ticket, ViewId};
+use backspin_contract::message::{FromAddon, GameRun, RunId, Ticket, ViewId};
 use backspin_contract::op::{FaultKind, Op, RecorderOp};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
@@ -29,6 +29,10 @@ fn setup() -> Setup {
     }
 }
 
+fn run(id: u64, game: &str) -> GameRun {
+    GameRun { id: RunId(id), game: game.to_owned(), ..GameRun::default() }
+}
+
 fn does(ticket: u64, op: RecorderOp) -> FromAddon {
     FromAddon::Do { ticket: Ticket(ticket), op: Op::Recorder(op) }
 }
@@ -46,7 +50,7 @@ fn hear(recorder: &App, ask: u64, game: &str) {
 }
 
 #[test]
-fn what_a_step_said_comes_as_one_and_before_the_answer() {
+fn what_a_step_said_comes_as_one_with_the_answer() {
     assert_eq!(GAME_ASK, "ask", "the game's add-on and the host name it the same");
     let place = Place::new("heard");
     let now = |name: &str| RecorderOp::Now { name: name.to_owned(), value: Blob(vec![2]) };
@@ -58,18 +62,19 @@ fn what_a_step_said_comes_as_one_and_before_the_answer() {
     ];
     let module = Module::new(setup()).on("Call", "", said);
     let (_host, _app, recorder) = started(&place, module);
-    recorder.send(ToHost::Running(Some(GameRun { game: "game".into(), ..GameRun::default() })));
+    recorder.send(ToHost::Running(vec![run(1, "game")]));
 
     hear(&recorder, 41, "game");
 
     let next = || {
         recorder.until(|notice| match notice {
-            FromHost::Step { ops, .. } => Some(format!("{} said", ops.len())),
-            FromHost::Read { ask, result } => Some(format!("{ask}: {:?}", result.unwrap().0)),
+            FromHost::Step { ops, answer, .. } => {
+                Some((ops.len(), answer.map(|own| (own.ask, own.result.unwrap().0))))
+            }
             _ => None,
         })
     };
-    assert_eq!([next(), next(), next()], ["2 said", "41: [3]", "1 said"]);
+    assert_eq!([next(), next()], [(2, Some((41, vec![3]))), (1, None)]);
 }
 
 #[test]
@@ -79,7 +84,10 @@ fn a_question_nobody_answers_is_answered_at_once() {
     let (_host, app, recorder) = started(&place, module);
     let fault = |ask: u64| {
         recorder.until(|notice| match notice {
-            FromHost::Read { ask: own, result } if own == ask => Some(result.unwrap_err().kind),
+            FromHost::Step { ops, answer: Some(own), .. } if own.ask == ask => {
+                assert!(ops.is_empty());
+                Some(own.result.unwrap_err().kind)
+            }
             _ => None,
         })
     };
@@ -100,7 +108,7 @@ fn a_recording_is_let_go_by_its_own_name_when_its_add_on_is_switched_off() {
     let place = Place::new("order");
     let content = Blob(encode(&Content::Nothing));
     let shown = FromAddon::Shown { view: ViewId(ASKED), revision: 1, content };
-    let record = does(9, RecorderOp::Record { title: "Match".to_owned() });
+    let record = does(9, RecorderOp::Record { run: RunId(1), title: "Match".to_owned() });
     let module = Module::new(setup()).on("Show", "", vec![shown]).on("Act", "", vec![record]);
     let (_host, app, recorder) = started(&place, module);
     app.show(1, "game", "page", About::None);

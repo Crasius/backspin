@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, Condition, FromHost, GAME_INTERFACE, ToHost, Who};
-use backspin_contract::message::{FromAddon, GameRun, Ticket, ViewId};
+use backspin_contract::message::{FromAddon, GameRun, RunId, Ticket, ViewId};
 use backspin_contract::op::{Fault, MediaOp, Op, RecorderOp, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
@@ -52,7 +52,7 @@ fn shown() -> FromAddon {
 
 fn confirm(ticket: u64) -> FromAddon {
     let (title, text, yes) = ("Sure?".to_owned(), String::new(), "Yes".to_owned());
-    does(ticket, Op::Confirm { title, text, yes })
+    does(ticket, Op::Confirm { title, text, yes, is_danger: false })
 }
 
 fn open(ticket: u64, address: &str) -> FromAddon {
@@ -77,7 +77,7 @@ fn asked(app: &App) -> (u64, Op) {
 #[test]
 fn a_ticket_used_twice_ends_the_add_on_and_what_it_had_open() {
     let place = Place::new("ticket");
-    let record = |title: &str| Op::Recorder(RecorderOp::Record { title: title.to_owned() });
+    let record = |title: &str| Op::Recorder(RecorderOp::Record { run: RunId(1), title: title.to_owned() });
     let twice = vec![does(9, record("one")), does(9, record("two"))];
     let module = Module::new(setup()).on("Show", "", vec![shown()]).on("Act", "", twice);
     place.package("own", &module.made(), Some(setup()));
@@ -141,7 +141,7 @@ fn a_question_comes_up_where_the_click_was() {
 fn an_order_never_passes_what_was_said_before_it() {
     let place = Place::new("facts-first");
     let now = |value| RecorderOp::Now { name: "score".to_owned(), value: Blob(vec![value]) };
-    let said = [now(1), RecorderOp::Record { title: "Match".to_owned() }, now(2)];
+    let said = [now(1), RecorderOp::Record { run: RunId(1), title: "Match".to_owned() }, now(2)];
     let said = (1..).zip(said).map(|(ticket, op)| does(ticket, Op::Recorder(op))).collect();
     let module = Module::new(setup()).on("Show", "", vec![shown()]).on("Act", "", said);
     place.package("own", &module.made(), Some(setup()));
@@ -188,7 +188,9 @@ fn a_strangers_add_on_reads_a_game_only_while_none_of_ours_does() {
         let (game, data) = ("game".to_owned(), Blob::default());
         recorder.send(ToHost::Heard { ask, game, data });
         recorder.until(|notice| match notice {
-            FromHost::Read { ask: own, result } if own == ask => Some(result.unwrap().0),
+            FromHost::Step { answer: Some(own), .. } if own.ask == ask => {
+                Some(own.result.unwrap().0)
+            }
             _ => None,
         })
     };
@@ -321,7 +323,7 @@ impl MediaWork for Copies {
 fn a_video_nobody_clicked_for_waits_for_the_end_of_the_game() {
     let place = Place::new("held");
     let copy = |ticket, clip| {
-        let op = MediaOp::Portable { clip: ClipId(clip), max_height: 720, max_bytes: 1 };
+        let op = MediaOp::Portable { clip: ClipId(clip), max_height: 720, max_bytes: Some(1) };
         does(ticket, Op::Media(op))
     };
     let module = Module::new(setup()).on("Show", "", vec![copy(1, 1), shown()]).on(
@@ -332,18 +334,18 @@ fn a_video_nobody_clicked_for_waits_for_the_end_of_the_game() {
     place.package("own", &module.made(), Some(setup()));
     let ((began, begins), (ends, is_over)) = (channel(), channel());
     let media = Copies { began, ends: Arc::new(Mutex::new(is_over)) };
-    let _host = place.host(Limits::default(), Seams { media: Box::new(media) });
+    let _host = place.host(Limits::default(), Seams { media: Box::new(media), ..Seams::default() });
     let (app, recorder) = (place.app(Who::App), place.app(Who::Recorder));
     app.switch("own", true);
     app.show(1, "own", "page", About::None);
     let (revision, _) = app.shown(1);
     assert_eq!(begins.recv().unwrap(), ClipId(1));
 
-    recorder.send(ToHost::Running(Some(GameRun { game: "game".into(), ..GameRun::default() })));
+    recorder.send(ToHost::Running(vec![GameRun { game: "game".into(), ..GameRun::default() }]));
     app.send(ToHost::Act { view: ViewId(1), revision, action: 0, value: Value::None });
     assert_eq!(begins.recv().unwrap(), ClipId(2), "a click does not wait");
     ends.send(()).unwrap();
-    recorder.send(ToHost::Running(None));
+    recorder.send(ToHost::Running(Vec::new()));
 
     assert_eq!(begins.recv().unwrap(), ClipId(1), "it begins again after the game");
 }
@@ -379,7 +381,7 @@ fn a_window_that_does_not_read_holds_up_no_game() {
     app.shown(1);
     let (game, data) = ("game".to_owned(), Blob::default());
     recorder.send(ToHost::Heard { ask: 1, game, data });
-    recorder.until(|notice| matches!(notice, FromHost::Read { .. }).then_some(()));
+    recorder.until(|notice| matches!(notice, FromHost::Step { answer: Some(_), .. }).then_some(()));
 
     drop(reads_on);
     for view in 0..50 {

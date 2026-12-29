@@ -44,7 +44,7 @@ impl Board {
 
     fn at(&mut self, at: i64) -> Drawing {
         let clip = Box::new(self.clip.clone());
-        let (size, step_us) = ([1920.0, 1080.0], 20_000);
+        let (size, step_us) = ([1920, 1080], 20_000);
         let mut frames =
             self.app.frames(Subject::Frames { clip, size, from: Span(at), step_us, count: 1 });
         frames.remove(0)

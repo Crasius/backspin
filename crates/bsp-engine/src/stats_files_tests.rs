@@ -8,6 +8,7 @@ use bsp_events::stats_files::{Highscore, Run};
 use bsp_model::clip::FacetKind;
 
 use super::*;
+use crate::test_kinds::declared;
 
 fn kovaaks_id() -> GameId {
     GameId::new("kovaaks")

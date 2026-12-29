@@ -32,7 +32,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use backspin_contract::clip::{Clip, ClipId, Time};
 use backspin_contract::link::About;
-use backspin_contract::message::{Changed, FromAddon, Level, PORTION, Ticket, ToAddon, ViewId};
+use backspin_contract::message::{
+    Changed, FromAddon, GameRun, Level, PORTION, Ticket, ToAddon, ViewId,
+};
 use backspin_contract::op::{Answer, FaultKind, Op, Question};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Subject};
@@ -66,7 +68,7 @@ pub(crate) struct Shared {
     pub(crate) library: Library,
     pub(crate) windows: Arc<Windows>,
     /// The game that runs, by its id.
-    pub(crate) running: RwLock<Option<String>>,
+    pub(crate) running: RwLock<Vec<GameRun>>,
     pub(crate) language: RwLock<String>,
     pub(crate) limits: Limits,
     pub(crate) lines: Lines,
@@ -399,7 +401,7 @@ impl Runner {
             ToAddon::Call { method, .. } => method,
             ToAddon::Setup => "setup",
             ToAddon::Done { .. } | ToAddon::Progress { .. } => "after a wait",
-            ToAddon::Hide(_) | ToAddon::Changed(_) => "after a change",
+            ToAddon::Hide(_) | ToAddon::Changed(_) | ToAddon::Newer => "after a change",
         }
     }
 
@@ -558,9 +560,7 @@ fn subject(about: About, clips: &Clips) -> Option<Subject> {
             let clips = clips.of_game(&game).map(|held| held.clip.clone()).collect();
             Subject::Library { game, clips }
         }
-        #[expect(clippy::cast_precision_loss, reason = "a picture's size in points")]
         About::Frames { clip: id, size, from, step_us, count } => {
-            let size = size.map(|own| own as f32);
             Subject::Frames { clip: clip(id)?, size, from, step_us, count }
         }
         About::Shown(key) => Subject::Shown(key),

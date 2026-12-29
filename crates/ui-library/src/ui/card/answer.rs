@@ -41,6 +41,8 @@ pub(in crate::ui) fn respond(
     }
     if out.has_opened {
         page.state.input.asked = Some(clip);
+        // The page asks the disk as its next frame starts.
+        ctx.request_repaint();
     }
     if out.wants_offers {
         // The clicked clip first, wherever it stands in the selection (`AskOffers`).

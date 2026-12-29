@@ -5,8 +5,8 @@
 #   pwsh -File scripts/v2.ps1 -NewLibrary     begin anew with the invented library
 #   pwsh -File scripts/v2.ps1 -NoStart        only build
 #
-# Everything lies in `dist\v2`: the programs, and every add-on of `addons\` as a package in
-# `addons2\<id>`. It is built for the profile `parity` (bsp_model::profile), so its settings, clips, pipes
+# Everything lies in `dist\v2`: the programs, and every add-on of `addons\` but the examples, as a
+# package in `addons2\<id>`. It is built for the profile `parity` (bsp_model::profile), so its settings, clips, pipes
 # and windows are its own: `%APPDATA%\Backspin-parity`, `%LOCALAPPDATA%\Backspin-parity` and
 # `Videos\Backspin-parity`. The installed Backspin goes on as if this were not there, and only programs
 # that run from `dist\v2` are ever stopped.

@@ -103,7 +103,11 @@ pub(crate) fn text(style: TextStyle, look: &Look, palette: &Palette) -> (FontId,
         role.font()
     };
     let is_quiet = look.is_muted || (matches!(style, TextStyle::Small) && !look.is_strong);
-    let rest = if is_quiet { palette.text_secondary } else { palette.text_primary };
+    let rest = match (is_quiet, look.is_strong) {
+        (true, _) => palette.text_secondary,
+        (false, true) => palette.text_strong,
+        (false, false) => palette.text_primary,
+    };
     (font, tone(look.tone, palette).unwrap_or(rest))
 }
 

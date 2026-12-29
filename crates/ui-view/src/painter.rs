@@ -26,6 +26,7 @@ use ui_theme::theme::{self, Palette};
 use ui_widgets::layout::page;
 
 use crate::controls::drag::{self, Target};
+use crate::controls::menus;
 use crate::layout;
 use crate::limits::{self, Refused};
 use crate::nodes::items::{self, Line};
@@ -68,6 +69,8 @@ pub(crate) struct Drawer<'d, 'a> {
     pub setting: Option<&'d str>,
     /// Whether the texts being drawn stand in the middle.
     pub is_centred: bool,
+    /// Whether the buttons being drawn have no outline: they stand on a field's own ground.
+    pub is_plain: bool,
     /// How deep the item being drawn is in its tree, and whether its tree has any to fold.
     pub level: usize,
     pub has_carets: bool,
@@ -147,6 +150,23 @@ impl Painter<'_> {
         layout::draw(&mut d, ui, node, id, own);
         items::keys(&mut d, ui);
         drag::land(&mut d, ui);
+    }
+
+    /// The keys of a view that work on the whole page while nobody types: those of its root's menu,
+    /// those of its [`Kind::Opener`]s, and those with Ctrl in the menu of the line the wall shows.
+    /// Whoever has the place calls this, also while it does not draw it.
+    ///
+    /// [`Kind::Opener`]: backspin_contract::view::Kind::Opener
+    pub fn keys(&mut self, ui: &Ui, added: &Added, about: &About) {
+        if ui_theme::keys::is_typing(ui.ctx()) || !ui.is_enabled() {
+            return;
+        }
+        let Some(content) = self.places.show(added, about.clone()) else { return };
+        let Content::View(node) = &*content else { return };
+        let look = (theme::palette(ui.ctx()), view_id(ui, added, about));
+        let mut d = Drawer::new(self, (added, about, node), look, Nest::around(added));
+        menus::keys(&d, ui, &node.look.menu, true);
+        menus::page_keys(&mut d, ui, node);
     }
 
     /// The width a node likes: for a place that gives it no more, as the head of the window does.
@@ -251,6 +271,7 @@ impl<'d, 'a> Drawer<'d, 'a> {
             id,
             setting: None,
             is_centred: false,
+            is_plain: false,
             level: 0,
             has_carets: false,
             lines: Vec::new(),

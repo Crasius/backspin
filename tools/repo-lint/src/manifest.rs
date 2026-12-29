@@ -7,6 +7,11 @@ use crate::finding::{Finding, Rule};
 use crate::items::TEST_FEATURE;
 use crate::repo::Crate;
 
+/// The crates that are tests' own and stand above what they run: they may turn on `test-support` of
+/// a normal dependency, since no program links them. In [`DIRECTION`] other crates name them only as
+/// a dev-dependency.
+const TESTS_OWN: &[&str] = &["bsp-addon-stage"];
+
 /// The direction table (.agents/rules/crates.md, Workspace; keep both in step): each member, the
 /// workspace crates it may depend on as a normal, build or dev dependency, and the ones it may
 /// use only as a dev-dependency. A new member needs a row here before it builds clean; crates
@@ -184,7 +189,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "ui-widgets",
             "ui-player",
         ],
-        &["bsp-testkit"],
+        &["bsp-addon-stage", "bsp-testkit"],
     ),
     (
         "ui-editor",
@@ -201,7 +206,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "ui-overlay",
             "ui-player",
         ],
-        &["bsp-testkit"],
+        &["bsp-addon-stage", "bsp-testkit"],
     ),
     (
         "ui-settings",
@@ -240,7 +245,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "ui-editor",
             "ui-settings",
         ],
-        &["bsp-input", "bsp-testkit"],
+        &["bsp-addon-stage", "bsp-input", "bsp-testkit"],
     ),
     // The setup (bin backspin-setup, shipped as Backspin Setup.exe): its own
     // window on the app's theme and widgets; it links no program it installs.
@@ -442,7 +447,9 @@ pub fn check_member_manifest(path: &str, text: &str) -> Vec<Finding> {
             ),
         ));
     }
-    for line in test_feature_lines(text) {
+    let is_tests_own = TESTS_OWN.iter().any(|name| path == format!("crates/{name}/Cargo.toml"));
+    let shipped = if is_tests_own { Vec::new() } else { test_feature_lines(text) };
+    for line in shipped {
         findings.push(Finding::at(
             Rule::TestSupportFeature,
             path,
@@ -764,5 +771,13 @@ mod tests {
             [dev-dependencies]\nbsp-model = { workspace = true, features = [\"test-support\"] }\n\
             [target.'cfg(windows)'.dev-dependencies]\nbsp-gpu = { workspace = true, features = [\"test-support\"] }\n";
         assert_eq!(test_feature_lines(manifest), [5, 8]);
+        let found = |path: &str| {
+            let all = check_member_manifest(path, manifest);
+            all.iter().filter(|finding| finding.rule == Rule::TestSupportFeature).count()
+        };
+        assert_eq!(found("crates/bsp-app/Cargo.toml"), 2);
+        assert_eq!(found("crates/bsp-addon-stage/Cargo.toml"), 0, "no program links it");
+        let links = DIRECTION.iter().flat_map(|(_, normal, _)| *normal);
+        assert_eq!(links.filter(|name| TESTS_OWN.contains(name)).count(), 0);
     }
 }

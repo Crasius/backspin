@@ -17,6 +17,7 @@ use bsp_model::clip::VideoCodec;
 use bsp_model::settings::{Limit, Picture, RateCap};
 use bsp_model::units::{Bitrate, ByteSize};
 
+use crate::worker;
 use crate::{Result, Studio, Work, failed};
 
 /// The video's bit rate without a size (ours): good 1080p60 of a fast game, a third of what the
@@ -87,9 +88,9 @@ pub(crate) fn portable(
     let text = job.to_json().map_err(|error| failed("The job", &error))?;
     let file = studio.scratch(work.addon, "json")?;
     let mut furthest = 0.0;
-    // Asked when its turn comes: those before it have made their files by then.
-    let may = || studio.has_room(work.addon, max_bytes.unwrap_or_default());
-    studio.line.run((EXPORT_ARG, &text, &file), work.cancel, may, &mut |line| {
+    // Asked now that its turn came: those before it have made their files.
+    studio.has_room(work.addon, max_bytes.unwrap_or_default())?;
+    worker::run(&*studio.program, (EXPORT_ARG, &text, &file), work.cancel, &mut |line| {
         match ExportNotice::from_line(line)? {
             ExportNotice::Progress { step, frames_done, frames, .. } => {
                 let own = part(step, frames_done, frames);

@@ -274,7 +274,7 @@ fn waiting(started: &Sender<()>, heard: Sender<String>) -> io::Result<Worker> {
 }
 
 #[test]
-fn one_video_at_a_time_and_a_cancel_ends_the_running_and_the_waiting_one() {
+fn a_cancel_ends_the_video_and_leaves_nothing() {
     let dir = TempDir::new("studio-cancel");
     let clips = [clip(dir.path(), 1, "")];
     let before = files(dir.path());
@@ -282,25 +282,18 @@ fn one_video_at_a_time_and_a_cancel_ends_the_running_and_the_waiting_one() {
     let (word, words): (Sender<String>, Receiver<String>) = channel();
     let act = move |_: &str, _: &Path| waiting(&started, word.clone());
     let (studio, _) = studio(&dir, &clips, Box::new(act));
-    studio.hold(true);
-    let compose = || {
-        MediaOp::Compose(Compose { parts: vec![part(&clips[0], 0, 1_000)], ..Compose::default() })
-    };
-    let (first, second) = (Cancel::default(), Cancel::default());
+    let parts = vec![part(&clips[0], 0, 1_000)];
+    let compose = MediaOp::Compose(Compose { parts, ..Compose::default() });
+    let cancel = Cancel::default();
     std::thread::scope(|scope| {
-        let running = scope.spawn(|| run(&studio, compose(), &first));
+        let running = scope.spawn(|| run(&studio, compose.clone(), &cancel));
         starts.recv().unwrap();
-        assert_eq!(words.recv().unwrap(), "pause", "held from its start");
-        studio.hold(false);
-        assert_eq!(words.recv().unwrap(), "resume");
-        let waiting = scope.spawn(|| run(&studio, compose(), &second));
-        second.cancel();
-        assert!(waiting.join().unwrap().is_err());
-        assert!(starts.try_recv().is_err(), "the second one never started");
-        first.cancel();
+        cancel.cancel();
         assert_eq!(words.recv().unwrap(), "cancel");
         assert!(running.join().unwrap().is_err());
     });
+    assert!(run(&studio, compose, &cancel).is_err());
+    assert!(starts.try_recv().is_err(), "what is cancelled before it begins starts no worker");
     studio.forget(ADDON);
     let mut after = files(dir.path());
     after.retain(|name| name != "on its way");

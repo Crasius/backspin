@@ -12,15 +12,19 @@ use backspin_contract::package::Package;
 use backspin_contract::place::{Content, Contribution, Mark, Place};
 use backspin_contract::view::{Icon, Kind, Look, Node, TextStyle, Tone};
 use backspin_contract::{Blob, encode};
+use bsp_model::clip::layers::{Layers, Own};
+use bsp_model::settings::LayerSettings;
 use bsp_model::time::TimeSpan;
 use egui::accesskit::Role;
 use egui::{Key, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_editor::Mode;
+use ui_editor::{EditorAction, Mode};
 use ui_theme::test_support::shots;
 use ui_view::{Kept, Link, Places};
 
 use crate::fixture::{BOARD_KINDS, BOARD_MOMENTS};
+use crate::overlay::{click, written};
+use crate::overlay_keys::choose;
 use crate::rig::Rig;
 use crate::shots::board;
 
@@ -414,10 +418,50 @@ fn score_rect(rig: &Rig) -> Option<Rect> {
     nodes.find(|node| node.accesskit_node().label().is_some_and(named)).map(|node| node.rect())
 }
 
+/// The layers of every clip without its own switches, as the settings hold them.
+fn switch_on(rig: &mut Rig) {
+    let all = Some(Layers { on: true, ..Layers::default() });
+    rig.editor().set_layer_defaults(&LayerSettings { all, ..LayerSettings::default() });
+    rig.harness.run_steps(4);
+}
+
+#[test]
+fn the_user_says_which_layers_stand_over_a_clip_and_over_all_clips_of_its_game() {
+    let host = with_layers();
+    let (mut rig, _dir) = open("layers-switched", Mode::Viewer, &host);
+    assert_eq!((score_rect(&rig), stretches(&host).len()), (None, 0), "off at first, none asked");
+    rig.press(Key::T);
+    rig.harness.run_steps(4);
+    assert!(score_rect(&rig).is_some());
+    click(&mut rig, Role::Switch, "Mouse way");
+    let own = written(&mut rig).sidecar.own_layers().expect("the clip's own");
+    assert!(own.shows("matches", "score") && !own.shows("matches", "way"));
+    shot(&mut rig, "layers-switched");
+
+    let game = rig.entry.sidecar.game.clone();
+    let name = rig.entry.sidecar.game_name.clone();
+    choose(&mut rig, "Whose overlay", &name);
+    assert_eq!(score_rect(&rig), None, "those of the game are still off");
+    click(&mut rig, Role::Switch, "Show the overlay on this clip");
+    rig.harness.run_steps(2);
+    assert!(score_rect(&rig).is_some());
+    let told = rig.shell().actions.iter().rev().find_map(|action| match action {
+        EditorAction::LayerDefaults(own) => Some((**own).clone()),
+        _ => None,
+    });
+    assert!(told.expect("the app hears of it").games[&game].on);
+    assert_eq!(written(&mut rig).sidecar.own_layers(), Some(own), "the clip keeps its own");
+
+    choose(&mut rig, "Whose overlay", "This clip");
+    click(&mut rig, Role::Button, "Follow the wider choice again");
+    assert_eq!(written(&mut rig).sidecar.layers, Own::Follows, "it follows its game");
+}
+
 #[test]
 fn a_layer_is_painted_ahead_while_the_clip_plays_and_frame_by_frame_while_it_stands() {
     let host = with_layers();
     let (mut rig, _dir) = open("layers", Mode::Viewer, &host);
+    switch_on(&mut rig);
     shot(&mut rig, "layers-viewer");
     let standing = stretches(&host);
     assert!(standing.iter().all(|(_, count)| *count == 1), "{standing:?}");
@@ -434,6 +478,7 @@ fn a_layer_is_painted_ahead_while_the_clip_plays_and_frame_by_frame_while_it_sta
 fn the_user_moves_a_layer_and_the_add_on_paints_nothing_again() {
     let host = with_layers();
     let (mut rig, _dir) = open("layers-moved", Mode::Viewer, &host);
+    switch_on(&mut rig);
     let before = score_rect(&rig).expect("the layer");
     let picture = rig.places().picture;
     assert!(before.center().x > picture.center().x && before.center().y < picture.center().y);

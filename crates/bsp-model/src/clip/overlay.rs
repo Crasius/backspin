@@ -293,13 +293,13 @@ impl InputOverlay {
 /// A value this build reads, or anything else.
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Lenient<T> {
+pub(super) enum Lenient<T> {
     Known(T),
     Other(IgnoredAny),
 }
 
 impl<T> Lenient<T> {
-    fn known(self) -> Option<T> {
+    pub(super) fn known(self) -> Option<T> {
         match self {
             Self::Known(value) => Some(value),
             Self::Other(_) => None,

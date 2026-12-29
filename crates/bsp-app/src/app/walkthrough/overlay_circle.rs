@@ -37,6 +37,9 @@ fn the_mouse_and_the_keys_of_a_clip_stand_over_its_picture() {
     stage.settle();
     stage.harness.get_by_label_contains("With input,").click();
     viewer_shown(&mut stage);
+    // Off at first, as every layer.
+    stage.harness.key_press(egui::Key::T);
+    stage.settle();
     stage.until_drawn("the layers stand on the picture", |stage| {
         LAYERS.iter().all(|name| stage.harness.query_by_label_contains(name).is_some())
     });

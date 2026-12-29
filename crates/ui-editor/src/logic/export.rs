@@ -47,8 +47,9 @@ pub mod presets;
 
 use std::path::{Path, PathBuf};
 
+use bsp_model::clip::layers::Own;
 use bsp_model::clip::{
-    AudioTrackInfo, ClipKind, ClipMarker, InputOverlay, Label, SIDECAR_VERSION, Sidecar,
+    AudioTrackInfo, ClipKind, ClipMarker, InputOverlay, Label, Layers, SIDECAR_VERSION, Sidecar,
     clip_file_stem,
 };
 use bsp_model::ids::ClipId;
@@ -251,8 +252,9 @@ impl OverlayExportPlan {
             brought_back: false,
             moved_from: Vec::new(),
             input_removed: false,
-            // Burnt in: the new clip has no layer to switch.
+            // Burnt in: the new clip shows no layer twice.
             overlay: None,
+            layers: Own::These(Layers::default()),
             ..source.clone()
         };
         Self {
@@ -411,6 +413,7 @@ pub(crate) mod tests {
             brought_back: false,
             moved_from: Vec::new(),
             input_removed: false,
+            layers: bsp_model::clip::layers::Own::Unsaid,
             ext: std::collections::BTreeMap::new(),
             collections: Vec::new(),
             rounds: Vec::new(),
@@ -632,6 +635,7 @@ pub(crate) mod tests {
         assert_eq!(new.created, made().created);
         assert!(!new.favourite && new.labels.is_empty() && new.copies.is_empty());
         assert_eq!(new.overlay, None, "burnt in: no layer to switch");
+        assert!(!new.own_layers().unwrap().on, "nor one drawn over itself");
         assert_eq!((&new.markers, &new.audio), (&source.markers, &source.audio), "the whole clip");
         assert_eq!((new.duration, &new.title), (source.duration, &source.title));
         assert_eq!(plan.dir, Path::new(r"C:\Clips\cs2"));

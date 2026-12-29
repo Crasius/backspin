@@ -1,4 +1,10 @@
 {
+  "layers": {
+    "show": "Show the overlay on this clip",
+    "show_key": "Overlay (T)",
+    "whose": "Whose overlay",
+    "reset": "Follow the wider choice again"
+  },
   "input": {
     "newer": "Made by a newer version of Backspin.",
     "damaged": "The input data could not be read.",

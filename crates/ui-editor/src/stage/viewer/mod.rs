@@ -78,7 +78,9 @@ fn aside(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ui.set_width(rect.width());
             ui.add_space(tokens::SPACE_M);
-            if stage.session.overlay.is_some() {
+            if !stage.layers.over.is_empty() {
+                choice::section(ui, stage);
+            } else if stage.session.overlay.is_some() {
                 overlay::section::show(ui, stage);
             }
             playback_details(ui, stage);

@@ -605,12 +605,20 @@ dependencies = [
 name = "backspin-tool"
 version = "0.7.3"
 dependencies = [
+ "backspin",
  "backspin-contract",
  "bsp-ipc",
+ "bsp-model",
  "bsp-store",
  "bsp-wasm",
+ "egui",
+ "egui_kittest",
+ "image",
  "notify",
  "serde_json",
+ "ui-theme",
+ "ui-view",
+ "ui-widgets",
 ]
 
 [[package]]
@@ -951,11 +959,13 @@ dependencies = [
 name = "bsp-games"
 version = "0.7.3"
 dependencies = [
+ "backspin-contract",
  "bsp-detect",
  "bsp-games",
  "bsp-i18n",
  "bsp-integration",
  "bsp-model",
+ "bsp-store",
  "game-aimlab",
  "game-apex-legends",
  "game-battlefield-6",
@@ -1095,6 +1105,7 @@ dependencies = [
  "bsp-games",
  "bsp-i18n",
  "bsp-input",
+ "bsp-integration",
  "bsp-ipc",
  "bsp-media",
  "bsp-model",
@@ -1188,9 +1199,11 @@ name = "bsp-wasm"
 version = "0.7.3"
 dependencies = [
  "backspin-contract",
+ "ring",
  "thiserror 2.0.21",
  "tracing",
  "wasmtime",
+ "wat",
  "windows",
 ]
 
@@ -1738,6 +1751,8 @@ name = "cs2"
 version = "0.1.0"
 dependencies = [
  "backspin",
+ "game-cs2",
+ "kit-game",
  "kit-matches",
  "serde",
  "serde_json",
@@ -3230,6 +3245,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
+name = "kit-game"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+ "bsp-integration",
+ "bsp-model",
+]
+
+[[package]]
 name = "kit-matches"
 version = "0.1.0"
 dependencies = [
@@ -3290,6 +3314,8 @@ version = "0.1.0"
 dependencies = [
  "backspin",
  "base64 0.22.1",
+ "game-league",
+ "kit-game",
  "kit-matches",
  "serde",
  "serde_json",
@@ -4881,6 +4907,7 @@ version = "0.7.3"
 dependencies = [
  "bsp-engine",
  "bsp-model",
+ "image",
  "resvg",
  "serde",
  "serde_json",

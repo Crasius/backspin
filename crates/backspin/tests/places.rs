@@ -1,4 +1,8 @@
 //! What a place shows, and under which name.
+#![expect(
+    clippy::unused_self,
+    reason = "a method of an add-on takes `&self`, whether it needs it or not"
+)]
 
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip};
@@ -56,5 +60,5 @@ fn a_wall_for_every_game_steps_back_for_the_one_of_a_game() {
     app.clip(played("kovaaks", "scenario", "Popcorn"));
     assert_eq!(app.wall("cs2")[0].key, "de_nuke");
     assert_eq!(app.wall("kovaaks")[0].key, "Popcorn");
-    assert!(app.wall_as("By map", "kovaaks").is_empty());
+    assert_eq!(app.wall_as("By map", "kovaaks"), []);
 }

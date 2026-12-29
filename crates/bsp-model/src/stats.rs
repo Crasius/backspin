@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{AudioTrackKind, VideoCodec};
 use crate::game::GameId;
+use crate::ids::RecordingId;
 use crate::settings::HotkeyAction;
 use crate::time::TimeSpan;
 use crate::units::ByteSize;
@@ -23,10 +24,15 @@ pub enum RecorderState {
     /// A game runs and the replay buffer fills.
     Buffering { game: GameId },
     /// A long recording runs (the replay buffer may run too).
-    Recording { game: GameId, buffering: bool, elapsed: TimeSpan },
+    Recording { game: GameId, id: RecordingId, buffering: bool, elapsed: TimeSpan },
 }
 
 impl RecorderState {
+    /// The recording that runs.
+    pub const fn recording(&self) -> Option<RecordingId> {
+        if let Self::Recording { id, .. } = self { Some(*id) } else { None }
+    }
+
     pub fn game(&self) -> Option<&GameId> {
         match self {
             Self::WaitingForGame => None,

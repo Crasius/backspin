@@ -1,12 +1,14 @@
 //! The recorder: save a clip, set a mark, record for a while.
 //!
 //! ```ignore
-//! let recording = recorder::record("Ranked game").await?;   // refused while the user records
+//! // Refused while the user records.
+//! let recording = recorder::record(&run, "Ranked game").await?;
 //! // ... it goes on until `recording` is dropped
 //! ```
 
 use backspin_contract::Blob;
 use backspin_contract::clip::{Span, Time};
+use backspin_contract::message::GameRun;
 use backspin_contract::op::{Happened, Op, RecorderOp};
 
 use crate::clips::Fact;
@@ -39,10 +41,13 @@ impl Recording {
     }
 }
 
-/// Records from now on. The user's own recording goes first: while one runs, this is an error
-/// ([`crate::interface::FaultKind::Busy`]), and it never ends one.
-pub async fn record(title: impl Into<String>) -> Result<Recording> {
-    let mut ask = run::work_only(Op::Recorder(RecorderOp::Record { title: title.into() }));
+/// Records this run of a game from now on ([`crate::app::run_of`]), and never another one: when it
+/// is over by then, this is an error. The user's own recording goes first: while one runs, or
+/// another game is in front, this is an error too ([`crate::interface::FaultKind::Busy`]), and it
+/// never ends one.
+pub async fn record(run: &GameRun, title: impl Into<String>) -> Result<Recording> {
+    let order = RecorderOp::Record { run: run.id, title: title.into() };
+    let mut ask = run::work_only(Op::Recorder(order));
     if ask.progress::<bool>().await.is_some() {
         return Ok(Recording(ask));
     }

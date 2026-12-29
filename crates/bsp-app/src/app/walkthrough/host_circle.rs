@@ -90,7 +90,10 @@ fn an_add_on_from_the_disk_is_switched_on_set_up_and_run() {
     stage.until("it is on", |app| is_as(app, |own| own.is_on));
     click(&mut stage, Role::Button, "About Discord");
     shoot(&mut stage, "circle-discord");
-    assert!(stage.harness.query_all_by_label("Webhook address").next().is_some(), "its settings are drawn");
+    assert!(
+        stage.harness.query_all_by_label("Webhook address").next().is_some(),
+        "its settings are drawn"
+    );
 
     let app = stage.harness.state();
     let entries = app.host.places.at(&Place::ClipMenu, Some("cs2"));

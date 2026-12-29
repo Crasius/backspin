@@ -99,7 +99,7 @@ fn place_of(said: &Said, keep: &Keep) -> Option<Where> {
                 return None;
             }
             let print = print(&[&own.key_id, &own.key])?;
-            let host = host_of(endpoint).trim_end_matches('/');
+            let host = host_of(endpoint).unwrap_or_else(|| endpoint.to_owned());
             Some(Where {
                 key: format!("s3 {endpoint} {bucket}#{print}"),
                 to: format!("{bucket}, {host}"),
@@ -257,7 +257,7 @@ impl Core {
             kept.storage.declare(None);
             return self.ask_about(id, None);
         };
-        let may = |asked| permission::is_allowed(&own.package, &own.choice.refused, &asked);
+        let may = |asked| permission::allow(&own.package, &own.choice.refused, &asked).is_ok();
         let is_allowed = may(Permission::Storage) && may(Permission::SendClips);
         let place = place_of(&said, &own.keep).filter(|_| is_allowed);
         let unasked = place.filter(|place| !own.choice.destinations.contains(&place.key));
@@ -287,7 +287,7 @@ impl Core {
         if let Some((ask, _)) = kept.asked.take() {
             self.close_ask(ask);
         }
-        let (Some(Where { key, to }), Some(client)) = (place, self.app()) else { return };
+        let (Some(Where { key, to }), Some(client)) = (place, self.window(None)) else { return };
         let ask = self.next_number();
         if let Some(kept) = self.storages.get_mut(id) {
             kept.asked = Some((ask, key));
@@ -355,12 +355,13 @@ impl Core {
         {
             self.settle(&key.addon);
         }
-        let events = self.parts.events.clone();
-        let Some(kept) = self.storages.get(&key.addon) else {
+        if !self.storages.contains_key(&key.addon) {
             let text = "No place is set up yet";
             return self.answer(&key, Err(fault(FaultKind::Failed, text)));
-        };
-        self.open.insert(key.clone(), Doing::Work(Arc::default()));
+        }
+        self.doing(&key, Doing::Work(Arc::default()));
+        let Some(kept) = self.storages.get(&key.addon) else { return };
+        let events = self.parts.events.clone();
         let answer = move |result| {
             let _ending = events.send(Event::Finished { key, result });
         };

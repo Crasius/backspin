@@ -39,6 +39,11 @@ pub(crate) fn may_ask(
     })
 }
 
+/// Whether the user lets `package` do what `asked` covers.
+pub(crate) fn is_allowed(package: &Package, refused: &[Permission], asked: &Permission) -> bool {
+    allow(package, refused, asked).is_ok()
+}
+
 fn learns(keep: &Keep, asked: &Permission) -> Result<(), Fault> {
     if !asked.tells_of_user() {
         return Ok(());
@@ -49,11 +54,16 @@ fn learns(keep: &Keep, asked: &Permission) -> Result<(), Fault> {
     })
 }
 
-fn allow(package: &Package, refused: &[Permission], asked: &Permission) -> Result<(), Fault> {
+/// Whether `package` asked for `asked` and the user has not taken it back.
+pub(crate) fn allow(
+    package: &Package,
+    refused: &[Permission],
+    asked: &Permission,
+) -> Result<(), Fault> {
     let wishes = package.setup.permissions.iter().map(|wish| &wish.permission);
     let mut covering = wishes.filter(|own| own.covers(asked)).peekable();
     let text = if covering.peek().is_none() {
-        format!("It never asked for {asked:?} in `setup`")
+        asked.missing()
     } else if covering.all(|own| refused.contains(own)) {
         format!("The user does not allow {asked:?}")
     } else {

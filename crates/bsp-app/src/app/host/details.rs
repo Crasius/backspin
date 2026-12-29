@@ -143,7 +143,8 @@ fn columns(
     asked: &mut Option<Asked>,
 ) {
     let setup = &addon.package.setup;
-    let pieces: Vec<&Contribution> = setup.contributions.iter().filter(|own| is_told(own)).collect();
+    let pieces: Vec<&Contribution> =
+        setup.contributions.iter().filter(|own| is_told(own)).collect();
     let pages: Vec<&Contribution> =
         setup.contributions.iter().filter(|own| own.place == Place::Settings).collect();
     let has_settings = addon.is_on && !(setup.settings.is_empty() && pages.is_empty());
@@ -183,8 +184,7 @@ fn columns(
         let right = (has_adds || has_may).then_some(right);
         frame::columns(ui, &mut state, frame::CARD_MIN, left, right);
     } else if has_adds {
-        let left =
-            |ui: &mut Ui, state: &mut (&mut Option<Asked>, &mut Drafts)| adds(ui, state.0);
+        let left = |ui: &mut Ui, state: &mut (&mut Option<Asked>, &mut Drafts)| adds(ui, state.0);
         let right = |ui: &mut Ui, state: &mut (&mut Option<Asked>, &mut Drafts)| may(ui, state.0);
         frame::columns(ui, &mut state, frame::CARD_MIN, left, has_may.then_some(right));
     } else {
@@ -310,13 +310,8 @@ fn foot(ui: &mut Ui, addon: &AddonState) -> Option<Asked> {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let layout = Layout::right_to_left(Align::Center);
     let mut end = ui.new_child(UiBuilder::new().max_rect(rect).layout(layout));
-    let removes = !addon.is_ours
-        && Button::secondary(t!("addon.remove")).show(&mut end).clicked();
-    let words = t!(
-        "addon.foot",
-        needs = sentences::needs(addon),
-        version = &addon.package.version
-    );
+    let removes = !addon.is_ours && Button::secondary(t!("addon.remove")).show(&mut end).clicked();
+    let words = t!("addon.foot", needs = sentences::needs(addon), version = &addon.package.version);
     let left = rect.left() + tokens::SPACE_XS;
     let room = (end.min_rect().left() - tokens::SPACE_M - left).max(0.0);
     let ink = palette.text_secondary;

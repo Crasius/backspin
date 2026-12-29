@@ -1,0 +1,23 @@
+[package]
+name = "dota-2"
+description = "Auto clips of your kills, from what the game posts to this PC by itself."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[package.metadata.backspin]
+name = "Dota 2"
+icon = "swords"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin.workspace = true
+game-dota2.workspace = true
+kit-game = { path = "../kit-game" }

@@ -37,7 +37,7 @@ struct Notebook {
 impl Addon for Notebook {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.page("mirage", "Mirage", Self::mirage);
+        app.page("mirage", "Mirage", Self::mirage).when(Self::has_mirage);
         app.clip_entries("Note", Self::entries);
         app.wall("cs2", "By map", Self::map_of, Self::over);
         app.on(Self::starts);
@@ -50,6 +50,10 @@ impl Notebook {
     fn mirage(&self) -> View {
         self.drawn.set(self.drawn.get() + 1);
         text(self.notes.get("mirage").map_or("nothing".to_owned(), |note| note.text))
+    }
+
+    fn has_mirage(&self) -> bool {
+        self.notes.get("mirage").is_some()
     }
 
     fn map_of(&self, clip: &Clip) -> Option<String> {
@@ -120,4 +124,14 @@ fn a_heading_is_about_the_clips_that_stand_under_it() {
     assert_eq!(app.wall("cs2")[0].heading.line, "3 clips");
     let part = app.wall_part([clips[0], clips[2]]);
     assert_eq!((part.len(), part[0].heading.line.as_str()), (1, "2 clips"));
+}
+
+#[test]
+fn a_page_is_there_once_it_has_something_to_show() {
+    let mut app = TestApp::<Notebook>::new();
+    assert!(!app.has_page("mirage"));
+    let note = Note { text: "smoke the window".to_owned() };
+    app.addon(|own| own.notes.set("mirage", &note));
+    assert!(app.has_page("mirage"));
+    app.addon(|own| assert_eq!(own.drawn.get(), 0, "the page itself is not drawn for that"));
 }

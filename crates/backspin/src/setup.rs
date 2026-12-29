@@ -94,6 +94,13 @@ impl<'a> More<'a> {
         self
     }
 
+    /// Where a layer smaller than the picture stands until the user moves it: across and down, from
+    /// 0 (left, top) to 1 (right, bottom). `stands(1.0, 0.0)` is the top right corner.
+    pub fn stands(self, across: f32, down: f32) -> Self {
+        self.0.stands = Some([across, down]);
+        self
+    }
+
     /// Only for clips whose video lies on this PC.
     pub fn needs_video(self) -> Self {
         self.0.needs_video = true;
@@ -396,7 +403,9 @@ impl<T: 'static> Setup<T> {
     }
 
     /// A layer over the picture, in the player and in an export. The method paints one frame;
-    /// it is called ahead of time, never while the app draws.
+    /// it is called ahead of time, never while the app draws. A drawing as large as the frame
+    /// covers the picture; the user moves and sizes a smaller one, which first stands where
+    /// `.stands(1.0, 0.0)` says.
     pub fn overlay(
         &mut self,
         id: &str,
@@ -538,6 +547,7 @@ fn contribution(id: String, place: Place, title: impl Into<String>) -> Contribut
         one_clip: false,
         asks: false,
         runs: false,
+        stands: None,
     }
 }
 

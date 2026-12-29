@@ -60,6 +60,10 @@ impl<V> View<V> {
         }
     }
 
+    pub(crate) fn kind_mut(&mut self) -> &mut Kind {
+        &mut self.kind
+    }
+
     fn change<W>(self) -> View<W> {
         View {
             kind: self.kind,
@@ -1015,11 +1019,6 @@ pub fn clips(clips: impl IntoIterator<Item = ClipId>) -> View {
 /// The app's player with a clip.
 pub fn player(clip: ClipId) -> View {
     View::of(Kind::Player(clip))
-}
-
-/// A place others can add to; `setup` opens it with `app.opens(..)`.
-pub fn region(name: impl Into<String>) -> View {
-    View::of(Kind::Region { name: name.into(), subject: backspin_contract::Blob::default() })
 }
 
 /// The clip a place is about.

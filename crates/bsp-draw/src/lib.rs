@@ -1,5 +1,6 @@
 //! Draws an add-on's view as a picture, without a window and without the graphics card: the cover
-//! of a video, a title card.
+//! of a video, a title card; and the layers add-ons draw over a clip, as pixels over the frames of
+//! an export ([`layer`], [`reel`]).
 //!
 //! - **One size of page.** A picture is always [`HIGH`] points high, whatever its pixels: a view
 //!   made for 1280 by 720 looks the same at 2560 by 1440, only sharper.
@@ -8,13 +9,15 @@
 //! - **What is left out.** Controls, lists that load and codes to scan have no place in a
 //!   picture and take none. What does not fit is cut at the picture's edge.
 //!
-//! Nothing is kept between two pictures.
+//! Nothing is kept between two pictures of a view.
 
 #![forbid(unsafe_code)]
 
 mod canvas;
+pub mod layer;
 mod layout;
 mod plain;
+pub mod reel;
 mod shapes;
 mod text;
 

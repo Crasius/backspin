@@ -1,4 +1,4 @@
-//! A tile's menu: Play, Select, Edit details, Rename, Add tag, Add to collection (C); Favourite,
+//! A tile's menu: Play, Select, Edit details, Rename; Favourite,
 //! Trim, Show in folder, Copy file, Export, Re-encode; Delete, each with its key where it has one.
 //! Select (Space) adds the clip to the multi-selection, so a selection can start without Ctrl or
 //! the keyboard; on a selected clip it reads Deselect and drops that clip. It opens at the pointer
@@ -26,9 +26,7 @@
 //! of two or more ([`Many`]), every entry that can act on many acts on the whole selection, in the
 //! wall's order, through the same handler as for one clip, and names the count: "Favourite 3 clips"
 //! stars them all unless every one is starred, then "Unfavourite 3 clips" takes them all out (the
-//! selection bar's star); "Add tag to 3 clips" opens the tag add for the selection
-//! (`super::select::tagging`); "Add 3 clips to collection…" the quick add; "Copy 3 files" puts them
-//! all on the clipboard; Show in folder opens their folder with all of them selected; "Export 3
+//! selection bar's star); "Copy 3 files" puts them all on the clipboard; Show in folder opens their folder with all of them selected; "Export 3
 //! clips" exports each; "Delete 3 clips" asks once for all. The entries of one clip (Play, Edit
 //! details, Rename, Trim) rest with "One clip at a time."; the file entries rest while a selected
 //! clip's video is not here, Show in folder while the clips lie in different folders, and the
@@ -57,20 +55,27 @@
 //! fetches, re-encodes and sends up again. The app asks once before it starts (`bsp-app`,
 //! `recodes`).
 //!
+//! **What other add-ons put here** (`super::added::menu`) stands last before Delete, under a
+//! separator of its own.
+//!
 //! **Export** opens one entry per preset beside it, with what the clip becomes and its digit, then
 //! "Edit presets…" (`bsp_model::settings::columns` decides the columns and which entries rest). X
 //! on the tile opens the menu with it open ([`open_export_below`]); 1 to 9 then pick a preset.
 
+use backspin_contract::place::Place;
 use bsp_i18n::{Text, t, text};
 use bsp_model::clip::VideoCodec;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{Columns, ExportPreset, RecordingSettings, Taken, Template, columns};
 use egui::{Response, Ui};
+use ui_view::Places;
 use ui_widgets::controls::menu::{self, Entry, Menu, Pick};
 
+use super::added::menu as added;
 use super::card::{self, Copies, Offer, Variant};
 use super::tile::Ask;
+use crate::logic::Model;
 
 /// What the menu of one clip depends on.
 #[expect(clippy::struct_excessive_bools, reason = "one flag per state the menu reads")]
@@ -95,6 +100,23 @@ pub(super) struct Facts<'a> {
     /// for a clip outside the selection.
     pub joined: &'a [ClipId],
     pub export: Export<'a>,
+    /// The places add-ons fill; none without them.
+    pub added: Option<Added<'a>>,
+}
+
+/// Who fills the menu, and the library its clips are of (`super::added::menu::Target`).
+#[derive(Clone, Copy)]
+pub(super) struct Added<'a> {
+    pub places: &'a Places,
+    pub model: &'a Model,
+}
+
+/// What add-ons put into the menu `facts` describe, while it is open.
+fn lines(facts: &Facts<'_>) -> Vec<added::Line> {
+    let Some(Added { places, model }) = facts.added else { return Vec::new() };
+    let own = std::slice::from_ref(&facts.clip);
+    let clips = if facts.many.is_some() { facts.joined } else { own };
+    added::lines(&added::Target { places, place: Place::ClipMenu, model, clips }, true)
 }
 
 /// What the menu of a selected clip knows of the selection, two clips or more (module doc).
@@ -129,7 +151,7 @@ pub(super) struct Export<'a> {
 pub type Recordings<'a> = &'a dyn Fn(&GameId) -> RecordingSettings;
 
 /// Where Export stands among the app's own entries, which [`lead`] pushes down.
-const EXPORT_AT: usize = 11;
+const EXPORT_AT: usize = 9;
 /// Where the entries about sharing start: after Play (module doc, Sharing).
 const SHARING_AT: usize = 1;
 /// Why a template rests on one clip that is already at or below it.
@@ -150,8 +172,6 @@ const SAVING: Text = text!("menu.why.saving");
 /// ("Favourite 3 clips", "Delete 3 clips").
 struct Words {
     star: String,
-    tag: String,
-    collect: String,
     copy: String,
     export: String,
     recode: String,
@@ -164,8 +184,6 @@ impl Words {
             let star = if facts.is_favourite { t!("menu.unstar") } else { t!("menu.star") };
             return Self {
                 star: star.to_owned(),
-                tag: t!("menu.tag").to_owned(),
-                collect: t!("menu.collect").to_owned(),
                 copy: t!("menu.copy").to_owned(),
                 export: t!("menu.export").to_owned(),
                 recode: t!("menu.recode").to_owned(),
@@ -179,8 +197,6 @@ impl Words {
             } else {
                 t!("menu.many.star", count)
             },
-            tag: t!("menu.many.tag", count),
-            collect: t!("menu.many.collect", count),
             copy: t!("menu.many.copy", count),
             export: t!("menu.many.export", count),
             recode: t!("menu.many.recode", count),
@@ -217,15 +233,7 @@ impl Rest {
 fn rest(ask: Option<Ask>, facts: &Facts<'_>) -> Rest {
     let writes = matches!(
         ask,
-        Some(
-            Ask::Favourite(_)
-                | Ask::Rename
-                | Ask::AddTag
-                | Ask::Delete
-                | Ask::Details
-                | Ask::AddToCollection
-                | Ask::Recode(_)
-        )
+        Some(Ask::Favourite(_) | Ask::Rename | Ask::Delete | Ask::Details | Ask::Recode(_))
     );
     let file = matches!(ask, Some(Ask::Reveal | Ask::CopyFile | Ask::Export(_) | Ask::Split));
     let Some(many) = facts.many else {
@@ -255,7 +263,7 @@ pub(super) fn allows(facts: &Facts<'_>, ask: Ask) -> bool {
 
 /// The menu's items in order, with their keys, each resting where [`rest`] says, and what a click
 /// on each asks; Export is a stand-in here, to which [`show`] gives its presets.
-fn entries<'w>(words: &'w Words, facts: &Facts<'_>) -> [(Entry<'w>, Option<Ask>); 14] {
+fn entries<'w>(words: &'w Words, facts: &Facts<'_>) -> [(Entry<'w>, Option<Ask>); 12] {
     let is_starred = facts.many.map_or(facts.is_favourite, |many| many.is_all_starred);
     let select = if facts.is_selected { t!("menu.deselect") } else { t!("menu.select") };
     let mut items = [
@@ -263,8 +271,6 @@ fn entries<'w>(words: &'w Words, facts: &Facts<'_>) -> [(Entry<'w>, Option<Ask>)
         (Entry::item(select).shortcut("Space"), Some(Ask::Toggle)),
         (Entry::item(t!("menu.details")).shortcut("I"), Some(Ask::Details)),
         (Entry::item(t!("menu.rename")).shortcut("F2"), Some(Ask::Rename)),
-        (Entry::item(&words.tag).shortcut("T"), Some(Ask::AddTag)),
-        (Entry::item(&words.collect).shortcut("C"), Some(Ask::AddToCollection)),
         (Entry::Separator, None),
         (Entry::item(&words.star).shortcut("F"), Some(Ask::Favourite(!is_starred))),
         (Entry::item(t!("menu.trim")), Some(Ask::Trim)),
@@ -333,6 +339,17 @@ pub(super) fn show(ui: &Ui, owner: &Response, facts: &Facts<'_>) -> Option<Ask> 
     let of_addons = offers.iter().zip(&beside).enumerate().map(addon_row);
     let (sharing, stored): (Vec<_>, Vec<_>) =
         of_addons.zip(&offers).partition(|(_, offer)| offer.is_sharing);
+    let lines = lines(facts);
+    let line_entries = added::beside(&lines);
+    let line_menus = added::menus(&line_entries);
+    if !lines.is_empty() {
+        // Before the separator that stands over Delete.
+        let at = rows.len() - 2;
+        let own = added::rows(&lines, &line_menus).into_iter().enumerate();
+        let own = own.map(|(index, row)| (row, Some(Ask::Added(index, None))));
+        let own: Vec<_> = std::iter::once((Entry::Separator, None)).chain(own).collect();
+        rows.splice(at..at, own);
+    }
     if !stored.is_empty() {
         // Before the separator that stands over Delete.
         let at = rows.len() - 2;
@@ -358,6 +375,7 @@ pub(super) fn show(ui: &Ui, owner: &Response, facts: &Facts<'_>) -> Option<Ask> 
         }
         Pick { entry, sub } => match (rows.into_iter().nth(entry).and_then(|(_, ask)| ask), sub) {
             (Some(Ask::Addon(index, _)), sub) => Some(Ask::Addon(index, sub)),
+            (Some(Ask::Added(index, _)), sub) => Some(Ask::Added(index, sub)),
             (ask, None) => ask,
             (_, Some(_)) => None,
         },
@@ -540,6 +558,7 @@ mod tests {
             copies: None,
             joined: &[],
             export: Export { presets: &[], taken: Taken::Many, recordings: None, game: None },
+            added: None,
         }
     }
 
@@ -580,7 +599,7 @@ mod tests {
     /// What Favourite asks on the menu `facts` describe.
     fn star(facts: &Facts<'_>) -> Option<Ask> {
         let words = Words::of(facts);
-        entries(&words, facts)[7].1
+        entries(&words, facts)[5].1
     }
 
     /// A running write does not rest the Select entry, on one clip or on a selection.
@@ -608,8 +627,6 @@ mod tests {
                 "Deselect Space".to_owned(),
                 format!("Edit details I {one_at_a_time}"),
                 format!("Rename F2 {one_at_a_time}"),
-                "Add tag to 3 clips T".to_owned(),
-                "Add 3 clips to collection\u{2026} C".to_owned(),
                 "-".to_owned(),
                 "Favourite 3 clips F".to_owned(),
                 format!("Trim {one_at_a_time}"),
@@ -624,7 +641,7 @@ mod tests {
         // clip the menu opened on.
         let starred = Facts { many: Some(Many { is_all_starred: true, ..THREE }), ..three() };
         assert_eq!(star(&starred), Some(Ask::Favourite(false)));
-        assert!(shown(&starred)[7].starts_with("Unfavourite 3 clips"));
+        assert!(shown(&starred)[5].starts_with("Unfavourite 3 clips"));
         assert_eq!(star(&Facts { is_favourite: true, ..three() }), Some(Ask::Favourite(true)));
     }
 
@@ -640,24 +657,24 @@ mod tests {
     fn a_selection_rests_its_files_away_from_here_and_its_writes_while_one_saves() {
         let away = shown(&Facts { many: Some(Many { is_all_here: false, ..THREE }), ..three() });
         let not_here = "(resting: A selected clip's video is not on this PC.)";
-        for at in [9, 10, 11] {
+        for at in [7, 8, 9] {
             assert!(away[at].ends_with(not_here), "{}", away[at]);
         }
-        assert_eq!(away[13], "Delete 3 clips Del", "a delete takes clips only on a copy too");
+        assert_eq!(away[11], "Delete 3 clips Del", "a delete takes clips only on a copy too");
         let apart = shown(&Facts { many: Some(Many { is_one_folder: false, ..THREE }), ..three() });
-        assert!(apart[9].ends_with("(resting: The selected clips are in different folders.)"));
-        assert_eq!(apart[10], "Copy 3 files Ctrl+C");
+        assert!(apart[7].ends_with("(resting: The selected clips are in different folders.)"));
+        assert_eq!(apart[8], "Copy 3 files Ctrl+C");
         let saving = Facts { many: Some(Many { is_any_pending: true, ..THREE }), ..three() };
         let rows = shown(&saving);
         let why = "(resting: A change to a selected clip is still being saved.)";
-        for at in [4, 5, 7, 13] {
+        for at in [5, 11] {
             assert!(rows[at].ends_with(why), "{}", rows[at]);
         }
-        assert_eq!(rows[10], "Copy 3 files Ctrl+C", "a copy writes nothing");
+        assert_eq!(rows[8], "Copy 3 files Ctrl+C", "a copy writes nothing");
         // The keys rest where the entries rest.
         assert!(!allows(&saving, Ask::Favourite(true)) && !allows(&saving, Ask::Delete));
         assert!(!allows(&three(), Ask::Rename) && !allows(&three(), Ask::Details));
-        assert!(allows(&three(), Ask::AddTag) && allows(&three(), Ask::CopyFile));
+        assert!(allows(&three(), Ask::Toggle) && allows(&three(), Ask::CopyFile));
     }
 
     /// A clip outside a selection keeps the menu of one clip: a write rests without a reason,

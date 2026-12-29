@@ -4,7 +4,7 @@
 //! key the stage does not answer, and every command has its row.
 //!
 //! Beside the common keys the rows hold these: E opens Trim, F2 renames, T shows or hides the input
-//! overlay, C adds the clip to collections, X opens the Export list.
+//! overlay, X opens the Export list.
 
 use bsp_i18n::{Text, t, text};
 use egui::Key;
@@ -87,7 +87,6 @@ pub const SHEET: [Group; 3] = [
             row(text!("sheet.clip"), &[Press::Key(Key::ArrowLeft), Press::Key(Key::ArrowRight)]),
             row(text!("sheet.favourite"), &[Press::Key(Key::F)]),
             row(text!("sheet.rename"), &[Press::Key(Key::F2)]),
-            row(text!("sheet.collection"), &[Press::Key(Key::C)]),
             row(text!("sheet.delete"), &[Press::Key(Key::Delete)]),
         ],
     },
@@ -167,7 +166,6 @@ mod tests {
             Command::Slower,
             Command::Keys,
             Command::Overlay,
-            Command::Collect,
             Command::Export,
         ];
         for command in every {
@@ -194,7 +192,6 @@ mod tests {
                 | Command::Slower
                 | Command::Keys
                 | Command::Overlay
-                | Command::Collect
                 | Command::Export => {}
             }
             assert!(on_sheet.contains(&command), "{command:?} has no row");

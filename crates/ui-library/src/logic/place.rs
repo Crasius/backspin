@@ -5,7 +5,7 @@
 //! a copy keeps it online, and the card's mark and the menu name the place itself.
 
 use bsp_i18n::t;
-use bsp_model::clip::{ClipCopy, ClipPlace, PlaceKind};
+use bsp_model::clip::{ClipCopy, ClipPlace};
 use serde::{Deserialize, Serialize};
 
 /// Where a clip is, as the filter offers it.
@@ -37,38 +37,12 @@ impl Where {
         }
     }
 
-    /// The same place as a collection's rule names it (`bsp_model::collection::ClipFilter`).
-    pub const fn kind(self) -> PlaceKind {
-        match self {
-            Self::ThisPcOnly => PlaceKind::ThisPcOnly,
-            Self::AlsoCopied => PlaceKind::AlsoCopied,
-            Self::OnlyCopy => PlaceKind::OnlyCopy,
-        }
-    }
-
-    pub const fn of_kind(kind: PlaceKind) -> Self {
-        match kind {
-            PlaceKind::ThisPcOnly => Self::ThisPcOnly,
-            PlaceKind::AlsoCopied => Self::AlsoCopied,
-            PlaceKind::OnlyCopy => Self::OnlyCopy,
-        }
-    }
-
     /// The value's words in the filter and on its chip.
     pub fn label(self) -> &'static str {
         match self {
             Self::ThisPcOnly => t!("place.this_pc"),
             Self::AlsoCopied => t!("place.also_copied"),
             Self::OnlyCopy => t!("place.only_copy"),
-        }
-    }
-
-    /// The same words inside a sentence: a collection's rule line.
-    pub fn inside(self) -> &'static str {
-        match self {
-            Self::ThisPcOnly => t!("place.inside.this_pc"),
-            Self::AlsoCopied => t!("place.inside.also_copied"),
-            Self::OnlyCopy => t!("place.inside.only_copy"),
         }
     }
 }

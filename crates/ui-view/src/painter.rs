@@ -92,6 +92,13 @@ impl Painter<'_> {
         drag::land(&mut d, ui);
     }
 
+    /// The width a node likes: for a place that gives it no more, as the head of the window does.
+    pub fn width(&mut self, ui: &Ui, added: &Added, about: &About, node: &Node) -> f32 {
+        let id = view_id(ui, added, about);
+        let mut d = Drawer::new(self, (added, about), (theme::palette(ui.ctx()), id));
+        layout::wide(&mut d, ui, node, id)
+    }
+
     /// The height a node takes at `width`: for a place that has to know before it draws, as the
     /// preview over the timeline does.
     pub fn height(

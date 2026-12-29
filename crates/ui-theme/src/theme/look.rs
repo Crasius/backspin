@@ -313,6 +313,18 @@ pub fn scoped<R>(ui: &mut Ui, look: &Arc<Look>, add: impl FnOnce(&mut Ui) -> R) 
     answer
 }
 
+/// [`scoped`] for what draws its own ground on the context: a dialog, a popup.
+pub fn scoped_over<R>(ctx: &Context, look: &Arc<Look>, add: impl FnOnce() -> R) -> R {
+    let before = swap(ctx, Some(Arc::clone(look)));
+    let theme = ctx.theme();
+    let own = ctx.style_of(theme);
+    ctx.set_style_of(theme, style::styled((*own).clone(), &look.of(theme)));
+    let answer = add();
+    ctx.set_style_of(theme, own);
+    swap(ctx, before);
+    answer
+}
+
 /// Sets the corners of the look worn at the end of every pass.
 pub(super) fn install(ctx: &Context) {
     ctx.on_end_pass("ui-theme corners", Arc::new(|ui: &mut Ui| corners(ui.ctx())));

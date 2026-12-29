@@ -24,6 +24,8 @@ bsp-games.workspace = true
 # The auto clip rules a recording is split into clips by (src/app/split.rs).
 bsp-policy.workspace = true
 bsp-store.workspace = true
+# The file with the layers of add-ons for an export (its writer; nothing is drawn here).
+bsp-draw.workspace = true
 bsp-ipc.workspace = true
 # The add-on contract: the messages, a stream's blocks, a view's frame-in and paint
 # list (src/app/addons/). The base links no add-on.

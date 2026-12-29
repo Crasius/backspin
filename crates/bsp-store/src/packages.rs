@@ -10,8 +10,9 @@
 //!   is wrong with it and can remove it.
 //! - **The choices** ([`Choices`], [`AppPaths::addon_choices_file`]): which add-ons are on, which
 //!   permissions the user took back, and where clips may be sent. The host is the only writer;
-//!   the app and the recorder read them, also while no host runs. An add-on nobody switched on is
-//!   off.
+//!   the app and the recorder read them, also while no host runs. An add-on nobody switched is
+//!   off, but for a shipped one that says it stands for something Backspin did before
+//!   (`Setup::on_at_first`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -141,7 +142,9 @@ pub struct Choices {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Choice {
-    pub is_on: bool,
+    /// `None` while the user never switched it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_on: Option<bool>,
     /// The permissions the user took back.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<Permission>,
@@ -168,8 +171,24 @@ impl Choices {
         json_file::save_json(&paths.addon_choices_file(), self)
     }
 
-    pub fn is_on(&self, id: &str) -> bool {
-        self.addons.get(id).is_some_and(|choice| choice.is_on)
+    /// Whether an add-on is on (module doc).
+    pub fn is_on(&self, found: &Found) -> bool {
+        let choice = self.addons.get(&found.package.id).and_then(|choice| choice.is_on);
+        choice.unwrap_or(found.is_on_at_first())
+    }
+}
+
+impl Choice {
+    /// Whether the add-on `found`, which this choice is about, is on.
+    pub fn is_on(&self, found: &Found) -> bool {
+        self.is_on.unwrap_or(found.is_on_at_first())
+    }
+}
+
+impl Found {
+    /// Whether it is on until the user says otherwise.
+    fn is_on_at_first(&self) -> bool {
+        self.is_ours && self.package.setup.on_at_first
     }
 }
 
@@ -177,7 +196,7 @@ impl Choices {
 pub fn switched_on(paths: &AppPaths, programs: &Path) -> Vec<Found> {
     let (choices, _) = Choices::load(paths, false);
     let mut found = find(paths, programs);
-    found.retain(|own| own.problem.is_none() && choices.is_on(&own.package.id));
+    found.retain(|own| own.problem.is_none() && choices.is_on(own));
     found
 }
 
@@ -237,19 +256,28 @@ mod tests {
     }
 
     #[test]
-    fn an_add_on_is_off_until_the_user_switches_it_on() {
+    fn only_a_shipped_add_on_that_was_part_of_backspin_is_on_before_the_user_says_so() {
         let scratch = Scratch::new("choices");
         let paths = scratch.paths();
         let programs = paths.local_dir().join("programs");
-        let json = format!(r#"{{"id":"a","contract":{CONTRACT},"contributions":[]}}"#);
-        put(&programs.join(SHIPPED_FOLDER), "a", &json);
-        assert!(switched_on(&paths, &programs).is_empty());
+        let json = |id: &str, more: &str| {
+            format!(r#"{{"id":"{id}","contract":{CONTRACT},"contributions":[]{more}}}"#)
+        };
+        let shipped = programs.join(SHIPPED_FOLDER);
+        put(&shipped, "a", &json("a", ""));
+        put(&shipped, "game", &json("game", r#","on_at_first":true"#));
+        put(&paths.user_packages_dir(), "theirs", &json("theirs", r#","on_at_first":true"#));
+        let on = || -> Vec<String> {
+            switched_on(&paths, &programs).into_iter().map(|own| own.package.id).collect()
+        };
+        assert_eq!(on(), ["game"]);
 
         let mut choices = Choices::default();
-        choices.addons.entry("a".to_owned()).or_default().is_on = true;
+        choices.addons.entry("a".to_owned()).or_default().is_on = Some(true);
+        choices.addons.entry("game".to_owned()).or_default().is_on = Some(false);
         choices.save(&paths).unwrap();
 
-        assert_eq!(switched_on(&paths, &programs)[0].package.id, "a");
+        assert_eq!(on(), ["a"]);
         assert_eq!(Choices::load(&paths, true), (choices, None));
     }
 }

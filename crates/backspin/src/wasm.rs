@@ -53,7 +53,7 @@ fn asked(question: Question) -> Answer {
     unsafe { ask(bytes.as_ptr(), bytes.len()) };
     decode(&take_room()).unwrap_or_else(|error| {
         run::log(Level::Error, format!("Backspin's answer cannot be read: {error}"));
-        run::nothing(&question)
+        question.unanswered()
     })
 }
 

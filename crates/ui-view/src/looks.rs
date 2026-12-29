@@ -3,16 +3,16 @@
 //! - The user picks one for the whole app. What they picked is kept with its colours ([`Chosen`]), so
 //!   the first frame of the next start has them before the host has said anything; an add-on that is
 //!   switched off takes its look along, and the choice stands for the day it is on again.
-//! - The pages of an add-on wear its own look whatever the app wears.
+//! - An add-on can have colours for what is its alone (`package::Setup::look`): its pages, its
+//!   sheets and its panels beside the player wear them, whatever the app wears. The corners stay
+//!   the app's. What another add-on shows in a region there follows the page it stands in. The
+//!   user can switch it off ([`OWN`]).
 //!
 //! ```ignore
 //! looks.follow(&places);
 //! look::wear(ctx, looks.worn());
 //! // A page:
-//! match looks.of(&added.addon) {
-//!     Some(own) => look::scoped(ui, own, |ui| painter.page(ui, &added, &about)),
-//!     None => painter.page(ui, &added, &about),
-//! }
+//! looks::dressed(&places, ui, &added.addon, |ui| painter.page(ui, &added, &about));
 //! ```
 
 use std::rc::Rc;
@@ -20,10 +20,50 @@ use std::sync::Arc;
 
 use backspin_contract::link::AddonState;
 use backspin_contract::package::Theme;
+use egui::{Context, Ui};
 use serde::{Deserialize, Serialize};
-use ui_theme::theme::look::Look;
+use ui_theme::theme::look::{self, Look};
 
 use crate::Places;
+
+/// The piece of an add-on that is its own look, among those the user hid
+/// ([`Places::set_hidden`]): `<add-on>/:look`. No contribution can have this id.
+pub const OWN: &str = ":look";
+
+/// The look of an add-on's own surfaces, by the add-on's id, as [`Places`] holds it.
+pub(crate) struct Own {
+    pub addon: String,
+    theme: Theme,
+    pub look: Arc<Look>,
+}
+
+/// Those of the add-ons that are on. A look that is in `before` is read no second time.
+pub(crate) fn own(addons: &[AddonState], before: &[Own]) -> Vec<Own> {
+    let on = addons.iter().filter(|state| state.is_on);
+    on.filter_map(|state| {
+        let (addon, theme) = (&state.package.id, state.package.setup.look.as_ref()?);
+        let kept = before.iter().find(|old| old.addon == *addon && old.theme == *theme);
+        let look = kept.map_or_else(|| look_of(addon, theme), |old| Arc::clone(&old.look));
+        Some(Own { addon: addon.clone(), theme: theme.clone(), look })
+    })
+    .collect()
+}
+
+/// Draws a surface that is `addon`'s alone, in its own look when it has one.
+pub fn dressed<R>(places: &Places, ui: &mut Ui, addon: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    match places.look_of(addon) {
+        Some(own) => look::scoped(ui, &own, add),
+        None => add(ui),
+    }
+}
+
+/// [`dressed`] for a dialog or a popup of the add-on, with its ground.
+pub fn dressed_over<R>(places: &Places, ctx: &Context, addon: &str, add: impl FnOnce() -> R) -> R {
+    match places.look_of(addon) {
+        Some(own) => look::scoped_over(ctx, &own, add),
+        None => add(),
+    }
+}
 
 /// The look the user picked for the app: whose it is, and its colours as they were last.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,11 +176,6 @@ impl Looks {
     pub fn worn(&self) -> Option<&Arc<Look>> {
         self.worn.as_ref()
     }
-
-    /// The look of an add-on's own pages.
-    pub fn of(&self, addon: &str) -> Option<&Arc<Look>> {
-        self.all.iter().find(|offered| offered.addon == addon).map(|offered| &offered.look)
-    }
 }
 
 #[cfg(test)]
@@ -191,6 +226,42 @@ mod tests {
             assert_eq!(wrong, Vec::<String>::new(), "{}", package.id);
             assert!(look.dark != ui_theme::theme::DARK && look.light != ui_theme::theme::LIGHT);
         }
+    }
+
+    #[test]
+    fn one_page_wears_its_own_colours_and_the_next_does_not() {
+        let host = Says::default();
+        let places = Places::new(Box::new(host.clone()), Box::new(Nothing));
+        let mut league = AddonState { is_on: true, ..AddonState::default() };
+        league.package.id = "league".to_owned();
+        let mut plain = league.clone();
+        plain.package.id = "plain".to_owned();
+        league.package.setup.look = Some(Theme::dark([("frame", "#0a1420")]));
+        host.0.borrow_mut().push(FromHost::Addons(vec![league, plain]));
+        places.begin_frame();
+
+        let ctx = Context::default();
+        ui_theme::theme::install(&ctx, bsp_model::settings::Theme::Dark, true);
+        let grounds = |ctx: &Context| {
+            let mut seen = Vec::new();
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let ground = |ui: &mut Ui| ui_theme::theme::palette(ui.ctx()).frame;
+                seen = vec![
+                    dressed(&places, ui, "league", ground),
+                    dressed(&places, ui, "plain", ground),
+                    dressed_over(&places, ui.ctx(), "league", || {
+                        ui.ctx().style_of(egui::Theme::Dark).visuals.panel_fill
+                    }),
+                    ui.ctx().style_of(egui::Theme::Dark).visuals.panel_fill,
+                ];
+            });
+            output.textures_delta.clear();
+            seen
+        };
+        let (own, ours) = (egui::Color32::from_rgb(0x0a, 0x14, 0x20), ui_theme::theme::DARK.frame);
+        assert_eq!(grounds(&ctx), [own, ours, own, ours]);
+        places.set_hidden(vec![format!("league/{OWN}")]);
+        assert_eq!(grounds(&ctx), [ours; 4], "the user switched it off");
     }
 
     #[test]

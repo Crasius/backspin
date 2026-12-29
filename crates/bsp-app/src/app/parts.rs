@@ -8,7 +8,6 @@ use bsp_i18n::Language;
 use bsp_model::profile::named;
 use bsp_model::time::{Clock, QpcClock};
 use bsp_store::AppPaths;
-use bsp_store::collections::CollectionWrites;
 use bsp_store::json_file::{self, JsonLoad};
 use bsp_store::library::picture::Moment;
 use bsp_store::settings_file::{self, SettingsLoad};
@@ -21,6 +20,7 @@ use ui_player::stills::{RgbaImage, StillError};
 
 use super::addons::dial::PipeDial;
 use super::addons::link::Dial;
+use super::exports::layers::Layers;
 use super::host::HostParts;
 use super::link::{Pause, Recorder};
 use super::retention::{self, Delete};
@@ -68,10 +68,8 @@ pub struct Parts {
     pub utc_offset_minutes: fn() -> i32,
     /// The library's thumbnails.
     pub pictures: PictureSource,
-    /// The library's writes next to a clip (favourite, tags, rename, delete, its picture).
+    /// The library's writes next to a clip (favourite, rename, delete, its picture).
     pub writes: Arc<dyn Writes>,
-    /// The collections' definitions file and a clip's membership.
-    pub collections: Arc<dyn CollectionWrites>,
     /// The editor's writes next to a clip (the trimmed save, the export with the overlay, the
     /// kept points, favourite, rename, labels, delete).
     pub editor_files: Arc<dyn ClipFiles>,
@@ -83,6 +81,8 @@ pub struct Parts {
     /// The way to the add-on host and what its views showed last (`super::host`).
     pub host: HostParts,
     pub recorder: Recorder,
+    /// How the threads of exports get what add-ons draw over a clip.
+    pub layers: Layers,
     /// The editor's sound: the default output device in the app, none in the walkthroughs.
     pub editor_sound: Sound,
     /// The disk tier of the editor's timeline strips; `None` keeps them in memory only.
@@ -152,12 +152,11 @@ impl Parts {
     }
 
     /// These parts with every write next to a clip refused ([`crate::shot`]): the library's, the
-    /// collections', the editor's, and retention's delete; and no add-on is found.
+    /// editor's, and retention's delete; and no add-on is found.
     pub fn without_clip_writes(self) -> Self {
         let refused = Arc::new(crate::shot::NoWrites);
         Self {
             writes: Arc::clone(&refused) as Arc<dyn Writes>,
-            collections: Arc::clone(&refused) as Arc<dyn CollectionWrites>,
             editor_files: refused,
             delete: crate::shot::no_delete,
             addons: AddonParts::none(),
@@ -180,7 +179,9 @@ impl Parts {
             })
             .ok()
             .map(Arc::new);
-        let export = super::exports::overlay::exporter(paths.local_dir().to_path_buf());
+        let layers = Layers::default();
+        let export =
+            super::exports::overlay::exporter(paths.local_dir().to_path_buf(), layers.clone());
         Self {
             paths,
             settings,
@@ -189,8 +190,8 @@ impl Parts {
             utc_offset_minutes: ui_base::platform::utc_offset_minutes,
             pictures: Arc::new(still_picture),
             writes: disk.writes,
-            collections: disk.collections,
             editor_files: Arc::new(DiskFiles { export }),
+            layers,
             delete: retention::delete_for_good,
             addons: AddonParts::beside_app(),
             host: HostParts::none(),

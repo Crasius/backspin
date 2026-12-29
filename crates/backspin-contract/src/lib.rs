@@ -9,6 +9,7 @@
 //! - [`icons`]: the app's icons, a constant each.
 //! - [`input`]: what the mouse and the keys did in a clip.
 //! - [`place`]: where an add-on can add something, and what it answers there.
+//! - [`storage`]: a place that keeps clips elsewhere.
 //! - [`op`]: what an add-on can ask for: the services.
 //! - [`message`]: the messages themselves.
 //! - [`link`]: what the app and the host say to each other.
@@ -46,6 +47,7 @@ pub mod op;
 pub mod package;
 pub mod packed;
 pub mod place;
+pub mod storage;
 pub mod view;
 
 use serde::Serialize;

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::clip::{Clip, ClipId, Moment, Origin, Span};
 use crate::drawing::Drawing;
 use crate::op::Track;
+use crate::storage::Storage;
 use crate::view::{Icon, MenuEntry, Node, Picture, Tone};
 use crate::{Blob, is_default};
 
@@ -76,7 +77,8 @@ pub enum Place {
     Tray,
 
     // Behind the scenes.
-    /// A storage that keeps clips elsewhere.
+    /// A place that keeps clips elsewhere ([`crate::storage`]). Subject: none. Content: a
+    /// storage, or nothing while none is set up.
     Storage,
     /// A place another add-on opened, by its name (`league/match-heading`).
     Region(String),
@@ -115,7 +117,8 @@ pub struct Contribution {
     /// Only for one clip, not for a selection of several.
     #[serde(default, skip_serializing_if = "is_default")]
     pub one_clip: bool,
-    /// Whether the add-on decides per subject, so the app asks before it shows the entry.
+    /// Whether the add-on decides per subject, so the app asks before it shows the entry. A page
+    /// is asked with [`Subject::Whether`] before it stands in the navigation.
     #[serde(default, skip_serializing_if = "is_default")]
     pub asks: bool,
     /// Whether it runs when picked, or only shows something.
@@ -154,6 +157,9 @@ impl Contribution {
 pub enum Subject {
     #[default]
     None,
+    /// Only whether the contribution is there now ([`Contribution::asks`]): [`Content::Nothing`]
+    /// says no, anything else yes.
+    Whether,
     Game(String),
     Clip(Box<Clip>),
     Clips(Vec<Clip>),
@@ -219,6 +225,7 @@ pub enum Content {
     Marks(Vec<Mark>),
     /// One per frame asked for.
     Frames(Vec<Drawing>),
+    Storage(Box<Storage>),
 }
 
 /// What an add-on puts on the timeline: a moment of its own, or more about one that is there

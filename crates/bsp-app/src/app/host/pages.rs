@@ -10,14 +10,16 @@
 use std::rc::Rc;
 
 use backspin_contract::link::About;
-use backspin_contract::place::Place;
+use backspin_contract::place::{Content, Place};
 use bsp_i18n::t;
 use egui::{Id, Rect, Ui, UiBuilder, vec2};
-use ui_theme::theme::{self, look, tokens};
+use ui_theme::theme::{self, tokens};
+use ui_view::looks;
 use ui_view::{Added, NoParts, Painter, Pictures};
 use ui_widgets::controls::{dropdown, tabs};
 use ui_widgets::layout::panel;
 
+use super::parts::AppParts;
 use super::{Host, Slot};
 use crate::app::App;
 use crate::app::nav::Page;
@@ -55,9 +57,11 @@ fn title(added: &Added) -> String {
     if own.is_empty() { added.addon_name.clone() } else { own.clone() }
 }
 
-/// The add-ons' pages in the navigation, or those in the settings.
+/// The add-ons' pages in the navigation, or those in the settings. A page that has nothing to
+/// show yet says so and is left out.
 pub fn tabs(host: &mut Host, place: &Place) -> Vec<Tab> {
-    let all = host.places.at(place, None);
+    let mut all = host.places.at(place, None);
+    all.retain(|added| host.places.stands(added));
     all.iter()
         .map(|added| {
             let slot = host.slot(&added.addon, &added.contribution.id);
@@ -102,23 +106,29 @@ pub fn navigation(ui: &mut Ui, pages: &[Tab], current: Page, keep: f32) -> Optio
 /// The words of add-ons in the window's head, at the right end of `ui` leftwards.
 pub fn status(ui: &mut Ui, host: &Host, pictures: &mut dyn Pictures) {
     for added in host.places.at(&Place::Status, None) {
-        let size = vec2(STATUS_WIDTH.min(ui.available_width()), tokens::HEAD_CONTROL);
+        let Some(content) = host.places.show(&added, About::None) else { continue };
+        let Content::View(node) = &*content else { continue };
+        let mut parts = NoParts;
+        let mut painter = Painter { places: &host.places, pictures, parts: &mut parts };
+        let width = painter.width(ui, &added, &About::None, node);
+        // Half a word says nothing: without the room for all of it, it stays away.
+        if width == 0.0 || width > STATUS_WIDTH.min(ui.available_width()) {
+            continue;
+        }
+        let size = vec2(width, tokens::HEAD_CONTROL);
         let right = ui.available_rect_before_wrap();
         let place = Rect::from_min_size(
             egui::pos2(right.right() - size.x, right.center().y - size.y / 2.0),
             size,
         );
-        let mut parts = NoParts;
-        let mut painter = Painter { places: &host.places, pictures, parts: &mut parts };
         let mut child = ui.new_child(
             UiBuilder::new()
                 .id_salt((&added.addon, &added.contribution.id))
                 .max_rect(place)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        if painter.view(&mut child, &added, &About::None) {
-            ui.advance_cursor_after_rect(place);
-        }
+        painter.node(&mut child, &added, &About::None, node);
+        ui.advance_cursor_after_rect(place);
     }
 }
 
@@ -133,21 +143,22 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, added: &Added, about: &About
     let salt = (&added.addon, &added.contribution.id);
     let mut page = ui.new_child(UiBuilder::new().id_salt(salt).max_rect(rect));
     page.set_clip_rect(rect.intersect(ui.clip_rect()));
-    let mut painter = Painter {
-        places: &app.host.places,
-        pictures: &mut app.pictures,
-        parts: &mut NoParts,
-    };
-    let Some(own) = app.host.looks.of(&added.addon) else {
+    let places = &app.host.places;
+    let mut parts = AppParts::new(&app.library, &app.pictures);
+    let mut painter = Painter { places, pictures: &mut app.pictures, parts: &mut parts };
+    if added.contribution.place == Place::Page {
+        let has_ground = places.look_of(&added.addon).is_some();
+        looks::dressed(places, &mut page, &added.addon, |page| {
+            if has_ground {
+                page.painter().rect_filled(rect, 0, theme::palette(page.ctx()).frame);
+            }
+            painter.page(page, added, about);
+        });
+    } else {
         painter.page(&mut page, added, about);
-        return;
-    };
-    // An add-on with colours of its own wears them on its page, whatever the app wears.
-    look::scoped(&mut page, own, |page| {
-        let ground = theme::palette(page.ctx()).frame;
-        page.painter().rect_filled(rect, 0, ground);
-        painter.page(page, added, about);
-    });
+    }
+    let done = parts.done();
+    super::parts::run(app, ui.ctx(), done);
 }
 
 /// The head of an add-on's page in the settings; the room under it.

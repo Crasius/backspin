@@ -4,7 +4,7 @@
 use backspin::prelude::*;
 use backspin::test::TestApp;
 
-use crate::known::{Detail, Kill, Match, Outcome};
+use crate::known::{Detail, Kda, Kill, Match, Outcome, Part};
 use crate::{MatchGame, Matches};
 
 /// A clip of an invented match.
@@ -28,7 +28,18 @@ pub fn play<G: MatchGame>(app: &mut TestApp<G>, of: &Match, detail: &Detail, cut
         app.now(of.started + at);
         let kills: Vec<Kill> =
             detail.kills.iter().filter(|kill| kill.clock <= at).cloned().collect();
-        let seen = Match { length: at, outcome, ..of.clone() };
+        let part = |own: u32| part_of(own, at, of.length);
+        // As many as the kills say by then, and the rest over the whole match.
+        let told = |part: Part| {
+            u32::try_from(kills.iter().filter(|kill| kill.part == part).count()).unwrap_or(0)
+        };
+        let kda = Kda {
+            kills: part(of.kda.kills).max(told(Part::Kill)),
+            deaths: part(of.kda.deaths).max(told(Part::Death)),
+            assists: part(of.kda.assists).max(told(Part::Assist)),
+        };
+        let rounds = of.rounds.map(|(won, lost)| (part(won), part(lost)));
+        let seen = Match { length: at, outcome, kda, rounds, ..of.clone() };
         let detail = Detail { kills, teams: detail.teams.clone() };
         app.addon(|_| Matches::<G>::own().now(seen, detail));
     };
@@ -68,6 +79,12 @@ pub fn play<G: MatchGame>(app: &mut TestApp<G>, of: &Match, detail: &Detail, cut
     say_until(app, of.length);
     say(app, of.length, if of.outcome.is_told() { of.outcome } else { Outcome::Running });
     app.game_ends(G::GAME);
+}
+
+/// How much of `whole` there is after `at` of `length`.
+fn part_of(whole: u32, at: Span, length: Span) -> u32 {
+    let done = i64::from(whole) * at.millis() / length.millis().max(1);
+    u32::try_from(done).unwrap_or(0).min(whole)
 }
 
 fn moment(kind: &str, at: Span) -> Moment {

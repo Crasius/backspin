@@ -8,7 +8,7 @@
 //!   clips go), the work of its own (a test, an account's read) and the page's asks.
 //! - **[`Place`]**, shared by the threads that serve the app: the way to a copy, whether copies
 //!   may be deleted, and the add-on's [`Words`].
-//! - **The page** ([`Pages`]): what draws the settings view.
+//! - **What shows it** ([`Shows`]): the page of a program, or the state the host tells an add-on.
 //!
 //! The add-on `share` and the add-on `backspin-cloud` run on it ([`run::serve`]). The add-on
 //! `cloud-s3` keeps a loop of its own: it is older and knows more
@@ -70,6 +70,7 @@ use bsp_cloud::source::StreamState;
 use bsp_cloud::target::{Target, TargetError};
 use bsp_cloud::{CloudCopy, CloudSettings, TargetId};
 use bsp_i18n::{Kept, Text};
+use bsp_ipc::ClientId;
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
@@ -81,7 +82,6 @@ use crate::beside::StaysInUse;
 use crate::uploads::line::Address;
 use crate::uploads::measure::{PlaceWords, Speed};
 use crate::uploads::overview::Overview;
-use crate::view::Draw;
 
 /// What an add-on says about its place, in the sentences this module makes (module doc).
 ///
@@ -175,10 +175,10 @@ pub trait Desk {
     type Mail: Send + 'static;
 
     /// What the sweep at the start does.
-    const SWEEP: Sweep;
+    fn sweep(&self) -> Sweep;
 
     /// The place stores the CRC64NVME of a whole object.
-    const CHECKSUM: bool;
+    fn checksum(&self) -> bool;
 
     /// The rules of the plan: the age and the kinds.
     fn rules(&self) -> CloudSettings;
@@ -204,7 +204,7 @@ pub trait Desk {
     fn measured(&mut self, _found: LineMeasurement, _moves: &mut Moves<Self::Mail>) {}
 
     /// A gate in this add-on's words.
-    fn waits_text(&self, reason: WaitReason) -> Text;
+    fn waits_text(&self, reason: WaitReason) -> Kept;
 
     /// A gate on the card of a clip that waits for it.
     fn badge(&self, reason: WaitReason) -> &'static str {
@@ -264,8 +264,23 @@ pub trait Desk {
     fn show(&mut self, shown: Shown) -> bool;
 }
 
-/// Makes the draw of the settings view, one per open.
-pub type Pages = Box<dyn Fn() -> Draw + Send + Sync>;
+/// What shows the state of the copies beside the app's own cards and menus. It is called from the
+/// app's pipe and from the control thread.
+pub trait Shows: Send + Sync {
+    /// The app opens the settings view in `section`, under its own number.
+    fn open(&self, by: (ClientId, u32), section: &str) -> io::Result<()>;
+
+    fn close(&self, by: (ClientId, u32));
+
+    /// The app `client` left; what it had open ends.
+    fn gone(&self, client: ClientId);
+
+    /// [`Desk::show`] had something new, or the language is another.
+    fn draw_again(&self);
+
+    /// Closes everything; the copies end next.
+    fn close_all(&self);
+}
 
 /// The add-on's data folder, which only it writes: `uploads\<clip id>.json`, the journals of the
 /// running copies, and `cache\<clip id>\`, the blocks read of clips that play from the place.

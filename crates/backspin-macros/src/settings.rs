@@ -159,6 +159,12 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
             }
         }
 
+        impl ::core::default::Default for #ident {
+            fn default() -> Self {
+                <Self as ::backspin::settings::Settings>::unchanged()
+            }
+        }
+
         #travels
     })
 }

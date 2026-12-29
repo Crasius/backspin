@@ -76,12 +76,13 @@ use ui_settings::quick::{
     open_game, set_microphone, undo_held,
 };
 use ui_settings::{GameTab, RecorderLink, Section, SettingsPage};
-use ui_view::{Added, NoParts, Painter};
+use ui_view::{Added, Painter};
 use ui_widgets::feedback::status_line::{Dot, StatusLine};
 
 use self::space::SpaceRow;
 use super::App;
 use super::actions::navigate;
+use super::host::parts::AppParts;
 use super::link::{LinkState, Status};
 use super::nav::{Move, Page};
 
@@ -408,16 +409,19 @@ pub fn show(app: &mut App, ctx: &Context, owner: Option<&Response>) -> Option<As
         About::Game(game.as_str().to_owned())
     });
     let places = &app.host.places;
+    let mut parts = AppParts::new(&app.library, &app.pictures);
     let pictures = &mut app.pictures;
     let mut own = |ui: &mut Ui, added: &Added| {
-        let mut painter = Painter { places, pictures: &mut *pictures, parts: &mut NoParts };
+        let mut painter = Painter { places, pictures: &mut *pictures, parts: &mut parts };
         painter.view(ui, added, &about);
     };
     let drawn = popover::show(ctx, owner, (&facts, &mut app.settings, &mut own), by_keyboard);
+    let done = parts.done();
     app.quick.open = Some(false);
-    if drawn.closes {
+    if drawn.closes || done.is_closed {
         app.quick.close(ctx);
     }
+    super::host::parts::run(app, ctx, done);
     drawn.asked
 }
 

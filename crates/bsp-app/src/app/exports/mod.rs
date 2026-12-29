@@ -6,7 +6,8 @@
 //! [`ask`] takes the clips or kept parts the user asked to export ([`ExportAsk`]) as one batch.
 //! Each is resolved at once: the preset's values of that moment (a later edit in the settings
 //! changes no export that waits), the Exports folder, the clip's title for the card and, where the
-//! preset burns the overlay in and the clip shows one, that overlay. An ask whose preset is gone
+//! preset burns the overlay in and the clip shows one, that overlay; what add-ons draw over the clip
+//! is taken when the export starts ([`layers`]). An ask whose preset is gone
 //! fails on the card with the way to the presets.
 //!
 //! # Parts
@@ -16,6 +17,7 @@
 //! - [`acts`]: what the card's buttons do.
 //! - [`entries`]: the clip menu's and the editor's Export picks as asks.
 //! - [`close`]: the question when the window closes while exports run or wait.
+//! - [`layers`]: what add-ons draw over the clip, gathered for the worker.
 //! - [`overlay`]: "Save with overlay", which runs through the same worker program and is not a
 //!   job of the queue.
 //! - `platform`: which program is in front.
@@ -46,6 +48,7 @@
 mod acts;
 mod close;
 pub mod entries;
+pub(super) mod layers;
 pub mod overlay;
 mod platform;
 mod queue;
@@ -114,6 +117,7 @@ pub struct Exports {
     workers: Box<dyn Workers>,
     /// The worker of the running export, until it is gone.
     worker: Option<(JobId, Box<dyn Worker>)>,
+    gatherer: layers::Gatherer,
     tell: Sender<(JobId, Told)>,
     told: Receiver<(JobId, Told)>,
     pub(super) shell: Shell,
@@ -131,13 +135,21 @@ pub struct Exports {
 }
 
 impl Exports {
-    /// An empty queue whose workers keep their job files in `job_dir`.
-    pub fn new(ctx: &Context, clock: &Arc<dyn Clock>, job_dir: &Path) -> Self {
+    /// An empty queue whose workers keep their job files in `job_dir`; every export's thread asks
+    /// for the layers of add-ons through `layers`.
+    pub fn new(
+        ctx: &Context,
+        clock: &Arc<dyn Clock>,
+        job_dir: &Path,
+        layers: layers::Layers,
+    ) -> Self {
         let (tell, told) = mpsc::channel();
+        layers.wake_with(ctx);
         Self {
             queue: Queue::default(),
-            workers: Box::new(Processes::new(job_dir.to_path_buf())),
+            workers: Box::new(Processes::new(job_dir.to_path_buf(), layers.clone())),
             worker: None,
+            gatherer: layers::Gatherer::new(layers),
             tell,
             told,
             shell: Shell {
@@ -152,6 +164,12 @@ impl Exports {
             recode_took: None,
             addon_jobs: super::host::jobs::Jobs::default(),
         }
+    }
+
+    /// How a thread asks for the layers of add-ons.
+    #[cfg(test)]
+    pub(super) fn layers(&self) -> layers::Layers {
+        self.gatherer.layers.clone()
     }
 
     /// Draws the card at the lower right of `free`, the room the page leaves for toasts, and
@@ -241,6 +259,7 @@ fn order(ask: ExportAsk, settings: &Settings, library: &Library, folder: &Path) 
         },
         sound: ask.sound,
         overlay: overlay.filter(|overlay| preset.overlay && overlay.on).cloned(),
+        has_layers: preset.overlay,
     });
     let whole = entry.map(|entry| entry.sidecar.duration);
     Order {
@@ -291,6 +310,7 @@ fn feed(app: &mut App, event: Event) {
 /// (`close`).
 pub fn every_pass(app: &mut App, ctx: &Context) -> bool {
     tick(app, ctx);
+    layers::follow(app, ctx);
     close::hold(app, ctx)
 }
 

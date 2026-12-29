@@ -22,18 +22,20 @@ use backspin_contract::package::{Setting, SettingKind};
 use backspin_contract::place::{Contribution, Place};
 use bsp_i18n::t;
 use bsp_model::units::ByteSize;
-use egui::{Area, Context, Id, Key, Modifiers, Order, Pos2, vec2};
+use egui::{Area, Context, Id, Key, Modifiers, Order, Pos2, Ui, vec2};
 use ui_base::platform::PickedFolder;
 use ui_theme::pointer;
 use ui_theme::theme::{self, style, tokens};
 use ui_theme::toasts::{ToastAction, WaysOut};
 use ui_view::places::Wanted;
-use ui_view::{Added, Asked, NoParts, Painter};
+use ui_view::looks;
+use ui_view::{Added, Asked, Painter};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::field;
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
 use ui_widgets::layout::panel;
 
+use super::parts::AppParts;
 use super::{library_id, pages};
 use crate::app::nav::{Move, Page};
 use crate::app::{App, actions};
@@ -427,32 +429,40 @@ fn show_removal(app: &mut App, ctx: &Context) {
 fn show_sheet(app: &mut App, ctx: &Context) {
     let has_question = !app.host.asks.questions.is_empty();
     let Some(sheet) = app.host.asks.sheets.last() else { return };
-    let mut painter = Painter {
-        places: &app.host.places,
-        pictures: &mut app.pictures,
-        parts: &mut NoParts,
-    };
+    let mut parts = AppParts::new(&app.library, &app.pictures);
+    let mut painter =
+        Painter { places: &app.host.places, pictures: &mut app.pictures, parts: &mut parts };
     let tallest = (ctx.content_rect().height() - 2.0 * tokens::SPACE_3XL).max(1.0);
+    let (places, addon) = (&app.host.places, sheet.added.addon.as_str());
     if let Some(at) = sheet.at {
-        if popup(ctx, sheet, at, (&mut painter, tallest)) {
+        let show = || popup(ctx, sheet, at, (&mut painter, tallest));
+        let is_left = looks::dressed_over(places, ctx, addon, show);
+        let done = parts.done();
+        if is_left || done.is_closed {
             close_newest(app, ctx);
         }
+        super::parts::run(app, ctx, done);
         return;
     }
-    let modal = dialog::show(ctx, Id::unique(("add-on dialog", sheet.ask)), dialog::WIDTH, |ui| {
+    let id = Id::unique(("add-on dialog", sheet.ask));
+    let draw = |ui: &mut Ui| {
         ui.set_max_height(tallest);
         dialog::title(ui, &sheet.title);
         dialog::gap(ui);
         painter.view(ui, &sheet.added, &About::None);
         dialog::foot(ui, |ui| Button::secondary(t!("ask.close")).show(ui).clicked())
-    });
+    };
+    let show = || dialog::show(ctx, id, dialog::WIDTH, draw);
+    let modal = looks::dressed_over(places, ctx, addon, show);
     let escaped = !has_question
         && modal.is_top_modal
         && !modal.any_popup_open
         && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
-    if modal.inner || escaped {
+    let done = parts.done();
+    if modal.inner || escaped || done.is_closed {
         close_newest(app, ctx);
     }
+    super::parts::run(app, ctx, done);
 }
 
 fn close_newest(app: &mut App, ctx: &Context) {

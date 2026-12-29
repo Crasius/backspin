@@ -54,9 +54,17 @@ Shape
   | Polygon points: Vec<[f32;2]> fill: Color
   | Rect at: [f32;2] size: [f32;2] round: f32 fill: Option<Color> line: Option<(f32, Color)>
   | Circle at: [f32;2] radius: f32 fill: Option<Color> line: Option<(f32, Color)>
+  | Ink points: Packed<Dot> edge: Option<(f32, Color)>
+  | Glow at: [f32;2] size: [f32;2] round: f32 reach: f32 color: Color
+  | Cut at: [f32;2] size: [f32;2] shapes: Vec<Shape>
+  | Word center: [f32;2] text: String size: f32 most: f32 color: Color face?: Face is_bold?: bool
   | Text at: [f32;2] text: String size: f32 color: Color align: Anchor
   | Icon at: [f32;2] size: f32 icon: Icon color: Color
   | Picture at: [f32;2] size: [f32;2] picture: Picture round: f32
+Face
+  | App
+  | Bahnschrift
+  | SegoeUi
 Anchor
   | LeftTop
   | CenterTop
@@ -68,6 +76,32 @@ Drawing
   size: [f32;2]
   shapes?: Vec<Shape>
 
+== input
+Key
+  (u16)
+Buttons
+  (u8)
+About
+  has_mouse?: bool
+  has_keys?: bool
+  has_depth?: bool
+  reach?: u32
+  names?: Vec<(Key, String)>
+Input
+  from?: Span
+  to?: Span
+  start?: Start
+  mouse?: Packed<Moved>
+  keys?: Packed<Pressed>
+  depth?: Packed<Depth>
+Start
+  mouse?: [i64;2]
+  buttons?: Buttons
+  down?: Vec<Key>
+  is_hidden?: bool
+  is_deep?: bool
+  depth?: Vec<(Key, u16)>
+
 == lib
 Blob is written by hand
 
@@ -78,6 +112,7 @@ About
   | Clip (ClipId)
   | Clips (Vec<ClipId>)
   | Shown (String)
+  | Wall clips: Vec<ClipId> filter: WallFilter
   | Library (String)
   | Frames clip: ClipId size: [u32;2] from: Span step_us: u32 count: u32
   | Own (Blob)
@@ -103,6 +138,11 @@ ToHost
   | Remove addon: String
   | Reload addon: String
   | Language (String)
+  | Running (Option<GameRun>)
+  | Heard ask: u64 game: String data: Blob
+  | Saved (String)
+  | Began (String)
+  | Ended order: String result: Result<Blob, Fault>
 FromHost
   | Welcome contract: u32 addons: Vec<AddonState>
   | Addons (Vec<AddonState>)
@@ -115,6 +155,11 @@ FromHost
   | Jobs (Vec<JobState>)
   | Failed addon: String what: String text: String
   | Log addon: String level: crate::message::Level text: String
+  | Read ask: u64 result: Result<Blob, Fault>
+  | Step addon: String ops: Vec<RecorderOp>
+  | Order order: String addon: String op: RecorderOp
+  | Release (String)
+  | Silent (String)
 AddonState
   package?: Package
   folder?: String
@@ -161,6 +206,7 @@ Changed
   | Saved (String)
   | Running
   | Language
+  | Storage
 FromAddon
   | Setup (Box<Setup>)
   | Shown view: ViewId revision: u64 content: Blob
@@ -180,11 +226,6 @@ GameRun
   game_name: String
   started: crate::clip::Time
   ended: crate::clip::Time
-Fed
-  game: String
-  source: String
-  data: Blob
-  at: crate::clip::Time
 
 == op
 Question
@@ -197,6 +238,9 @@ Question
   | HasSecret (String)
   | Running
   | Words
+  | Storage
+  | AboutInput (ClipId)
+  | Input clip: ClipId from: Span to: Span
 Answer
   | Now (Time)
   | Offset (i32)
@@ -207,6 +251,9 @@ Answer
   | HasSecret (bool)
   | Running (Option<String>)
   | Words (Option<Blob>)
+  | Storage (Option<Box<StorageState>>)
+  | AboutInput (Option<Box<input::About>>)
+  | Input (Option<Box<input::Input>>)
 Query
   game?: Option<String>
   from?: Option<Time>
@@ -220,6 +267,8 @@ Op
   | Save name: String value: Blob
   | SaveSettings game: Option<String> value: Blob
   | SetSecret name: String value: Option<String>
+  | SignIn (SignIn)
+  | SignOut secret: String
   | KeepPicture name: String data: Blob
   | Clips (ClipOp)
   | Http (HttpRequest)
@@ -237,6 +286,7 @@ Op
   | JobProgress job: u64 part: Option<f32> text: String
   | Media (MediaOp)
   | Recorder (RecorderOp)
+  | Storage (StorageOp)
   | Call interface: String method: String args: Blob
 ClipOp
   | Tag clips: Vec<ClipId> add: Vec<String> remove: Vec<String>
@@ -322,7 +372,9 @@ FaultKind
   | Missing
   | Unreachable
   | Busy
+  | Lost
   | Declined
+  | Full
 
 == package
 Package
@@ -344,7 +396,10 @@ Setup
   settings?: Vec<Setting>
   regions?: Vec<String>
   works_in_background?: bool
+  on_at_first?: bool
   games?: Vec<String>
+  theme?: Option<Theme>
+  look?: Option<Theme>
 Wish
   permission: Permission
   reason: String
@@ -358,6 +413,8 @@ Permission
   | DeleteClips
   | Record
   | Game
+  | Storage
+  | Input
 Setting
   key?: String
   label?: String
@@ -382,6 +439,9 @@ Theme
   dark?: std::collections::BTreeMap<String, String>
   light?: std::collections::BTreeMap<String, String>
   radius?: Option<u8>
+
+== packed
+Packed<T> is written by hand
 
 == place
 Place
@@ -423,15 +483,25 @@ Contribution
   one_clip?: bool
   asks?: bool
   runs?: bool
+  stands?: Option<[f32;2]>
 Subject
   | None
   | Game (String)
   | Clip (Box<Clip>)
   | Clips (Vec<Clip>)
   | Shown (String)
+  | Wall clips: Vec<Clip> filter: WallFilter
   | Library game: String clips: Vec<Clip>
   | Frames clip: Box<Clip> size: [f32;2] from: Span step_us: u32 count: u32
   | Own (Blob)
+WallFilter
+  game?: Option<String>
+  moment?: Option<(String, u32)>
+  tag?: Option<String>
+  origin?: Option<Origin>
+  only_favourites?: bool
+  kept?: Option<(bool, bool)>
+  session?: BTreeMap<String, String>
 Content
   | Nothing
   | View (Node)
@@ -440,6 +510,7 @@ Content
   | Menu (Vec<MenuEntry>)
   | Marks (Vec<Mark>)
   | Frames (Vec<Drawing>)
+  | Storage (Box<Storage>)
 Mark
   moment: Moment
   detail?: Option<Node>
@@ -468,6 +539,128 @@ Badge
   tone?: Tone
   hint?: String
   progress?: Option<f32>
+
+== storage
+Storage
+  name: String
+  target: Target
+  rules?: Rules
+  line?: Option<Line>
+  closed?: Option<String>
+  space?: Option<Space>
+Target
+  | S3 (S3)
+  | Folder (Folder)
+  | Signed (Signed)
+S3
+  endpoint?: String
+  region?: String
+  bucket?: String
+  folder?: String
+  is_bucket_in_host?: bool
+  key_id?: String
+  key?: String
+Folder
+  path?: String
+  user?: String
+  password?: String
+Signed
+  account?: String
+Rules
+  after_days?: u32
+  auto_clips?: bool
+  own_clips?: bool
+  recordings?: bool
+  frees_space?: bool
+Line
+  most?: Option<u32>
+  speed?: Option<u32>
+  metered?: bool
+  hours?: Option<(u16, u16)>
+Space
+  used: u64
+  limit: u64
+StorageState
+  doing?: Doing
+  because?: String
+  is_paused?: bool
+  check?: Check
+  going?: Vec<ClipId>
+  waiting?: Option<u32>
+  stored?: Option<u32>
+  run?: Option<Upload>
+  failed?: Option<(u32, String)>
+  speed?: Option<u32>
+  found?: Found
+Doing
+  | NotReady
+  | Looking
+  | UpToDate
+  | Uploading
+  | Testing
+  | Waiting
+  | Stopped
+Check
+  | None
+  | Running
+  | Passed can_delete: bool free: Option<u64>
+  | Failed (String)
+Upload
+  done: u32
+  total: u32
+  part: f32
+  left: Option<Span>
+Found
+  is_looking: bool
+  done: u32
+  total: u32
+  added: u32
+StorageOp
+  | Check
+  | Pause (bool)
+  | TryAgain
+  | Measure
+  | Send (Vec<ClipId>)
+  | Find
+  | Put name: String file: Media
+  | Remove (String)
+Begin
+  name: String
+  bytes: u64
+  part_bytes: u64
+Begun
+  upload: String
+  parts: u32
+HeldPart
+  number: u32
+  bytes: u64
+  etag: String
+WhichParts
+  upload: String
+  numbers: Vec<u32>
+PartAddress
+  number: u32
+  bytes: u64
+  url: String
+  holds: Span
+Stored
+  object: String
+  name?: String
+  bytes: u64
+  etag: String
+  at?: i64
+ReadAddress
+  url: String
+  bytes: u64
+  etag: String
+  holds: Span
+SignIn
+  secret: String
+  page: String
+  tokens: String
+  ends: String
+  client: String
+  scope: String
 
 == view
 Icon
@@ -519,6 +712,7 @@ Kind
   | Column
   | Wrap
   | Grid columns: u16
+  | Table
   | Stack
   | Split share: f32
   | Scroll
@@ -541,7 +735,7 @@ Kind
   | Link label: String url: String
   | Toggle label?: String is_on: bool
   | Check label: String is_on: bool
-  | Field text: String placeholder?: String is_secret?: bool lines?: u16 suggestions?: Vec<String> takes_focus?: bool
+  | Field text: String placeholder?: String is_secret?: bool lines?: u16 suggestions?: Vec<String> takes_focus?: bool icon?: Option<Icon>
   | Number value: f64 min: f64 max: f64 step: f64 unit?: String
   | Slider value: f64 min: f64 max: f64 step: f64 unit?: String
   | Select choices: Vec<Choice> chosen: Option<u32>

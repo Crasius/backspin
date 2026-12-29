@@ -45,11 +45,12 @@ use bsp_store::AppPaths;
 use bsp_store::packages::{self, Choice, Choices, Found};
 
 use crate::Secrets;
+use crate::clicks::Click;
 use crate::files;
 use crate::http;
 use crate::keep::{self, Keep};
 use crate::library::{ClipsChanged, Librarian, fault};
-use crate::mail::{Click, Letter, Mail};
+use crate::mail::{Letter, Mail};
 use crate::offer;
 use crate::permission::{self, Hosts};
 use crate::places::Places;
@@ -236,7 +237,7 @@ struct Opened {
 enum Doing {
     /// Work on a thread, or a change of the library, which nothing stops half way.
     Work(Arc<Cancel>),
-    /// A video nobody clicked for, with what to begin again after a game.
+    /// A video nobody waits for, with what to begin again after a game.
     Media(Arc<Cancel>, MediaOp),
     /// The same, waiting for the end of the game.
     Held(MediaOp),
@@ -899,7 +900,7 @@ impl Core {
 
     /// The user did something of a running add-on; it may open one thing for it.
     fn clicked(&mut self, window: ClientId, id: &str) -> Option<Click> {
-        let click = Click { window, number: self.next_number() };
+        let click = Click { window, number: self.next_number(), is_waited_for: true };
         let up = self.addons.get_mut(id)?.up.as_mut()?;
         up.openings.truncate(MOST_OPENINGS - 1);
         up.openings.push_front(click.number);
@@ -1354,7 +1355,7 @@ impl Core {
             }
             Op::Job { .. } | Op::JobProgress { .. } => self.start_job(&key, op),
             // Giving a file back costs a game nothing, and until then it lies on the drive.
-            Op::Media(op) if self.behind.is_none() && !matches!(op, MediaOp::GiveBack { .. }) => {
+            Op::Media(op) if !self.is_waited_for() && !matches!(op, MediaOp::GiveBack { .. }) => {
                 self.hold(key, op);
             }
             Op::Media(op) => {
@@ -1513,7 +1514,12 @@ impl Core {
         self.games.iter().any(|run| run.ended == Time::default())
     }
 
-    /// Makes a video nobody clicked for, once no game runs.
+    /// Whether the user waits for what an add-on says right now.
+    fn is_waited_for(&self) -> bool {
+        self.behind.is_some_and(|click| click.is_waited_for)
+    }
+
+    /// Makes a video nobody waits for, once no game runs.
     fn hold(&mut self, key: Key, op: MediaOp) {
         if self.is_playing() {
             return self.doing(&key, Doing::Held(op));
@@ -1523,7 +1529,7 @@ impl Core {
         self.make(key, cancel, op);
     }
 
-    /// A game began: videos nobody clicked for stop, and begin again after it; or it ended.
+    /// A game began: videos nobody waits for stop, and begin again after it; or it ended.
     fn hold_all(&mut self) {
         let is_held = self.is_playing();
         let mut goes_on = Vec::new();
@@ -1544,8 +1550,9 @@ impl Core {
 
     /// Whether the click behind an operation still has its opening, which is used up now.
     fn opens(&mut self, id: &str) -> bool {
+        let click = self.behind.filter(|click| click.is_waited_for);
         let up = self.addons.get_mut(id).and_then(|own| own.up.as_mut());
-        let (Some(up), Some(click)) = (up, self.behind) else { return false };
+        let (Some(up), Some(click)) = (up, click) else { return false };
         let before = up.openings.len();
         up.openings.retain(|own| *own != click.number);
         up.openings.len() < before

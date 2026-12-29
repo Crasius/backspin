@@ -795,13 +795,36 @@ impl<T: Addon> TestApp<T> {
         result.unwrap_or_else(|| panic!("the other add-on still waits"))
     }
 
+    /// A game closes while its last clips are still being written: it runs no more, and that it
+    /// ended is told at [`TestApp::game_ends`]. The user can start it again before that.
+    ///
+    /// # Panics
+    /// When the game does not run.
+    pub fn game_closes(&mut self, game: &str) {
+        let now = self.library.world.now.get();
+        let mut running = self.library.world.running.borrow_mut();
+        let own = running.iter_mut().find(|run| run.game == game && run.ended == Time::default());
+        own.unwrap_or_else(|| panic!("`{game}` does not run")).ended = now;
+        drop(running);
+        self.tell(ToAddon::Changed(Changed::Running));
+    }
+
+    /// The end of a game is told: of the run that closed before ([`TestApp::game_closes`]), else
+    /// of the one that runs, which closes with this.
+    ///
+    /// # Panics
+    /// When the game does not run.
     pub fn game_ends(&mut self, game: &str) {
-        let own = {
+        let mut run = {
             let mut running = self.library.world.running.borrow_mut();
-            let at = running.iter().position(|run| run.game == game);
+            let closed = |run: &GameRun| run.game == game && run.ended != Time::default();
+            let at = running.iter().position(closed);
+            let at = at.or_else(|| running.iter().position(|run| run.game == game));
             running.remove(at.unwrap_or_else(|| panic!("`{game}` does not run")))
         };
-        let run = GameRun { ended: self.library.world.now.get(), ..own };
+        if run.ended == Time::default() {
+            run.ended = self.library.world.now.get();
+        }
         self.event(&crate::event::GameEnded(run));
         self.tell(ToAddon::Changed(Changed::Running));
     }

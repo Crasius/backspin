@@ -22,7 +22,8 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, GAME_INTERFACE};
 use backspin_contract::message::{Changed, ToAddon, ViewId};
 use backspin_contract::view::Value;
-use bsp_ipc::ClientId;
+
+use crate::clicks::Click;
 
 /// Events, or questions of games, that may wait for one add-on.
 const MOST: usize = 1024;
@@ -30,15 +31,6 @@ const MOST: usize = 1024;
 const MOST_CLIPS: usize = 1000;
 /// What an add-on said in so many turns may wait for the core.
 const MOST_SAID: usize = 16;
-
-/// Something the user did, which stands behind whatever an add-on does because of it, also after
-/// it waited for something ([`crate::runner`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Click {
-    /// The window it was in.
-    pub(crate) window: ClientId,
-    pub(crate) number: u64,
-}
 
 /// Something for an add-on. Its clips are filled in when it is its turn, as they are then.
 #[derive(Debug)]

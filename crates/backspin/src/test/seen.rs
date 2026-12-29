@@ -6,11 +6,11 @@
 //!
 //! [`Look::now`]: backspin_contract::view::Look::now
 
-use std::collections::BTreeMap;
+use std::time::Duration;
 
 use backspin_contract::drawing::{Part, Shape};
 use backspin_contract::view::{
-    Around, Behaviour, Button, Effect, Gesture, Hand, HandAt, Keys, Kind, Live, LiveValue, Look,
+    Around, Behaviour, Button, Effect, Gesture, Hand, HandAt, Heard, Keys, Kind, Live, Lives, Look,
     MenuEntry, Need, Node, On, Reaction, State, Value, answering,
 };
 
@@ -20,8 +20,9 @@ use crate::view::Trigger;
 
 /// What a test has the user do with a view, besides the clicks.
 pub(super) struct Eyes {
-    /// What each value in the app was said to begin with, and what it is.
-    lives: BTreeMap<String, (LiveValue, f64)>,
+    lives: Lives,
+    /// In seconds since the test began.
+    now: f64,
     /// The name of what the pointer is over, and of what has the keyboard.
     hovered: Option<String>,
     focused: Option<String>,
@@ -32,38 +33,18 @@ impl Default for Eyes {
     /// A page of the window the app opens with.
     fn default() -> Self {
         let size = [1100.0, 760.0];
-        Self { lives: BTreeMap::new(), hovered: None, focused: None, size }
+        Self { lives: Lives::default(), now: 0.0, hovered: None, focused: None, size }
     }
 }
 
 impl Eyes {
-    /// The add-on showed the view anew: another start than before takes the place of what the user
-    /// made of a value, and one that is not named any more is gone.
+    /// The add-on showed the view anew. Nothing is on its way in a test: what eases is there.
     pub fn look_at(&mut self, lives: &[Live]) {
-        let before = std::mem::take(&mut self.lives);
-        let now = lives.iter().map(|own| {
-            let kept = before.get(&own.key).filter(|(start, _)| *start == own.value);
-            let start = match &own.value {
-                LiveValue::Flag(is_on) => f64::from(u8::from(*is_on)),
-                LiveValue::Number(at) => *at,
-                LiveValue::Clock { at, .. } => f64::from(*at),
-                LiveValue::Pointer { .. } => 0.0,
-            };
-            (own.key.clone(), (own.value.clone(), kept.map_or(start, |(_, now)| *now)))
-        });
-        self.lives = now.collect();
+        self.lives.follow(lives, self.now);
     }
 
-    fn does(&mut self, effects: &[Effect]) {
-        for effect in effects {
-            let (key, to) = match effect {
-                Effect::Flip(key) => (key, None),
-                Effect::Set(key, to) => (key, Some(*to)),
-            };
-            if let Some((_, now)) = self.lives.get_mut(key) {
-                *now = to.unwrap_or(if *now == 0.0 { 1.0 } else { 0.0 });
-            }
-        }
+    fn does(&mut self, effects: &[Effect]) -> Vec<Heard> {
+        effects.iter().filter_map(|own| self.lives.does(own, self.now)).collect()
     }
 }
 
@@ -109,7 +90,7 @@ impl Around for Stand<'_> {
     #[expect(clippy::cast_possible_truncation, reason = "a look is drawn with these")]
     fn live(&self, key: &str) -> Option<f32> {
         if !key.is_empty() {
-            return self.eyes.lives.get(key).map(|(_, now)| *now as f32);
+            return self.eyes.lives.get(key, self.eyes.now).map(|[own, _]| own);
         }
         match self.node.look.does.as_deref() {
             Some(Behaviour::Range(own)) if own.live.is_empty() => Some(own.at as f32),
@@ -259,6 +240,22 @@ impl<T: Addon> Shown<'_, T> {
         self
     }
 
+    /// So much time goes by for what moves in the view: a clock runs, and the add-on hears of its
+    /// end. The test itself waits for nothing.
+    pub fn passes(&mut self, time: Duration) -> &mut Self {
+        let eyes = self.eyes();
+        eyes.now += time.as_secs_f64();
+        let heard = eyes.lives.tick(eyes.now).heard;
+        self.hears(heard);
+        self
+    }
+
+    fn hears(&mut self, heard: Vec<Heard>) {
+        for (action, value) in heard {
+            self.act(action, value);
+        }
+    }
+
     /// Does something with a hand to what is called so: `by_hand("Ace", Click.ctrl())`. What is
     /// drawn in a drawing is called by its name or its key.
     ///
@@ -279,7 +276,8 @@ impl<T: Addon> Shown<'_, T> {
         let met = meets(self.tree(), name, (&what, at.keys));
         let (action, does) =
             met.unwrap_or_else(|| panic!("nothing called `{name}` answers {what:?}"));
-        self.eyes().does(&does);
+        let heard = self.eyes().does(&does);
+        self.hears(heard);
         match action {
             Some(action) => self.act(action, Value::Hand(at)),
             None => self,
@@ -297,7 +295,8 @@ impl<T: Addon> Shown<'_, T> {
         let node = found.unwrap_or_else(|| panic!("nothing called `{name}` can be turned"));
         let Some(Behaviour::Range(own)) = node.look.does.as_deref() else { return self };
         let (live, action) = (own.live.clone(), node.action(On::Change));
-        self.eyes().does(&[Effect::Set(live, to)]);
+        let heard = self.eyes().does(&[Effect::Set(live, to)]);
+        self.hears(heard);
         match action {
             Some(action) => self.act(action, Value::Number(to)),
             None => self,

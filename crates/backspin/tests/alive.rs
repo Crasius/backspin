@@ -3,6 +3,8 @@
 
 #![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
 
+use std::time::Duration;
+
 use backspin::contract::message::Level;
 use backspin::contract::view::{Behaviour, HandAt, LiveValue, Node, Value};
 use backspin::prelude::*;
@@ -38,6 +40,11 @@ impl Board {
             "rows" => self.rows(),
             "faces" => self.faces(),
             "map" => self.map(),
+            "title" => {
+                let time = clock("time", secs(2)).on_end(Self::said.with("over"));
+                let title = text("Ace").when(time.at_least(0.5), Painted::hidden);
+                column((title, button("Pause").on_click(time.flip())))
+            }
             "wrong" => button("Go").trailing("3"),
             _ => row(("nothing", "here")),
         }
@@ -168,7 +175,7 @@ fn a_flag_shows_more_in_the_app_alone() {
     assert!(page.sees("14 kills"));
     page.click("Details");
     assert!(!page.sees("14 kills"));
-    assert_eq!(heard(&mut page), [""; 0], "nobody asked the add-on");
+    assert_eq!(heard(&mut page), ["more true", "more false"], "it hears of it afterwards");
     let lives = &page.tree().look.lives;
     let keys: Vec<_> = lives.iter().map(|own| (own.key.as_str(), &own.value)).collect();
     assert_eq!(keys, [("more", &LiveValue::Flag(false)), ("menu", &LiveValue::Flag(false))]);
@@ -266,6 +273,17 @@ fn a_switch_with_a_face_and_a_link_in_words_are_heard() {
     let mut is_loud = false;
     page.outside(|app| app.addon(|own| is_loud = own.is_loud.get()));
     assert!(is_loud);
+}
+
+#[test]
+fn a_clock_runs_without_the_add_on_which_hears_its_end() {
+    let mut app = app("title");
+    let mut page = app.page("board");
+    assert!(page.sees("Ace") && !page.passes(Duration::from_millis(1500)).sees("Ace"));
+    page.click("Pause").passes(Duration::from_secs(60));
+    assert_eq!(heard(&mut page), [""; 0], "it stands");
+    page.click("Pause").passes(Duration::from_millis(500)).passes(Duration::from_secs(60));
+    assert_eq!(heard(&mut page), ["over"]);
 }
 
 #[test]

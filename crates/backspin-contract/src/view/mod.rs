@@ -13,6 +13,7 @@ mod hands;
 pub mod icons;
 mod kind;
 mod live;
+mod lives;
 mod style;
 mod when;
 
@@ -33,6 +34,7 @@ pub use kind::{
     WordLine,
 };
 pub use live::{Amount, Curve, Ease, Follows, Live, LiveValue, Motion};
+pub use lives::{Heard, Lives, Ticked, eased};
 pub use style::{
     Axis, Column, Corners, Cursor, Dist, Edge, Fill, Fit, Length, Letters, Pads, Paint, Room,
     Scrolls, Shade, Sides, Spread, Stop,

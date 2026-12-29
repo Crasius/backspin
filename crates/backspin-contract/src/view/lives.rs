@@ -1,0 +1,340 @@
+//! The values of a view that live in the app ([`Live`]), as whoever shows the view keeps them: the
+//! app, and the stage of an add-on's tests.
+//!
+//! Time comes in as seconds that only grow. Nothing here waits: [`Lives::tick`] says when it wants
+//! to be asked again.
+
+use super::{Ease, Effect, Live, LiveValue, Value};
+
+/// What the add-on hears of a value the user changed: the number of its action, and the value.
+pub type Heard = (u32, Value);
+
+/// The values of one view, for as long as it is shown.
+///
+/// **Bound**: one for each the view names; what it names no more is gone.
+#[derive(Clone, Debug, Default)]
+pub struct Lives(Vec<Held>);
+
+#[derive(Clone, Debug)]
+struct Held {
+    live: Live,
+    /// What it is, or where it goes to; the second one is how far down a pointer is.
+    at: [f64; 2],
+    /// It is on its way there from this since then.
+    from: Option<(f64, f64)>,
+    /// A clock: whether it runs, and since when it does from `at`.
+    runs_since: Option<f64>,
+}
+
+impl Held {
+    fn new(live: &Live, now: f64) -> Self {
+        let (at, runs) = match &live.value {
+            LiveValue::Flag(is_on) => (f64::from(u8::from(*is_on)), false),
+            LiveValue::Number(at) => (*at, false),
+            LiveValue::Clock { at, is_running, .. } => (f64::from(*at), *is_running),
+            LiveValue::Pointer { .. } => (0.0, false),
+        };
+        Self { live: live.clone(), at: [at, 0.0], from: None, runs_since: runs.then_some(now) }
+    }
+
+    fn length(&self) -> Option<(f64, bool)> {
+        let LiveValue::Clock { ms, repeats, .. } = self.live.value else { return None };
+        Some((f64::from(ms.max(1)) / 1000.0, repeats))
+    }
+
+    /// Where a clock is, and whether it is at its end.
+    fn clock(&self, now: f64) -> Option<(f64, bool)> {
+        let (length, repeats) = self.length()?;
+        let Some(since) = self.runs_since else { return Some((self.at[0], false)) };
+        let at = self.at[0] + (now - since) / length;
+        Some(if repeats { (at.rem_euclid(1.0), false) } else { (at.min(1.0), at >= 1.0) })
+    }
+
+    fn now(&self, now: f64) -> [f64; 2] {
+        if let Some((at, _)) = self.clock(now) {
+            return [at, 0.0];
+        }
+        let Some(((from, since), ease)) = self.from.zip(self.live.ease) else { return self.at };
+        let part = share(ease, now - since);
+        [from + (self.at[0] - from) * f64::from(part), self.at[1]]
+    }
+
+    /// Goes to `to`, in the time its ease takes.
+    fn go(&mut self, to: f64, now: f64) {
+        if let Some(runs) = self.runs_since.as_mut() {
+            *runs = now;
+        } else if self.live.ease.is_some() {
+            self.from = Some((self.now(now)[0], now));
+        }
+        self.at[0] = to;
+    }
+
+    fn heard(&self) -> Option<Heard> {
+        let value = match self.live.value {
+            LiveValue::Flag(_) => Value::Bool(self.at[0] != 0.0),
+            _ => Value::Number(self.at[0]),
+        };
+        Some((self.live.action?, value))
+    }
+}
+
+/// How far a change is that began so many seconds ago.
+fn share(Ease { ms, curve }: Ease, seconds: f64) -> f32 {
+    if ms == 0 || seconds * 1000.0 >= f64::from(ms) {
+        return 1.0;
+    }
+    #[expect(clippy::cast_possible_truncation, reason = "a share of a moment")]
+    let part = (seconds * 1000.0 / f64::from(ms)) as f32;
+    curve.at(part)
+}
+
+/// How a change goes on, for looks too: its share at `seconds` after its start, and whether it is
+/// still on its way.
+pub fn eased(ease: Ease, seconds: f64) -> (f32, bool) {
+    let is_under_way = seconds * 1000.0 < f64::from(ease.ms);
+    (share(ease, seconds), is_under_way)
+}
+
+/// What [`Lives::tick`] found.
+#[derive(Debug, Default, PartialEq)]
+pub struct Ticked {
+    /// Clocks that came to their end.
+    pub heard: Vec<Heard>,
+    /// Something moves: draw the next frame.
+    pub is_moving: bool,
+}
+
+impl Lives {
+    /// The view says what it has. Another start than before takes the place of what the user made
+    /// of a value; the same one again changes nothing.
+    pub fn follow(&mut self, said: &[Live], now: f64) {
+        if said.is_empty() && self.0.is_empty() {
+            return;
+        }
+        let mut before = std::mem::take(&mut self.0);
+        self.0 = said
+            .iter()
+            .map(|live| {
+                let kept = before.iter().position(|own| own.live.key == live.key);
+                let Some(mut own) = kept.map(|at| before.swap_remove(at)) else {
+                    return Held::new(live, now);
+                };
+                let is_same = own.live.value == live.value;
+                let shown = own.now(now)[0];
+                own.live.clone_from(live);
+                if !is_same {
+                    let new = Held::new(live, now);
+                    match live.value {
+                        LiveValue::Pointer { .. } => {}
+                        // It stands, or goes on from where it is, unless it is another clock.
+                        LiveValue::Clock { is_running, at, .. } => {
+                            own.at[0] = if at == 0.0 { shown } else { f64::from(at) };
+                            own.runs_since = is_running.then_some(now);
+                        }
+                        LiveValue::Flag(_) | LiveValue::Number(_) => own.go(new.at[0], now),
+                    }
+                }
+                own
+            })
+            .collect();
+    }
+
+    fn find(&mut self, key: &str) -> Option<&mut Held> {
+        self.0.iter_mut().find(|own| own.live.key == key)
+    }
+
+    /// What the value of this name is, across and down for a pointer.
+    #[expect(clippy::cast_possible_truncation, reason = "a look is drawn with these")]
+    pub fn get(&self, key: &str, now: f64) -> Option<[f32; 2]> {
+        let own = self.0.iter().find(|own| own.live.key == key)?;
+        Some(own.now(now).map(|own| own as f32))
+    }
+
+    /// What the number of this name is.
+    pub fn number(&self, key: &str, now: f64) -> Option<f64> {
+        let own = self.0.iter().find(|own| own.live.key == key)?;
+        Some(own.now(now)[0])
+    }
+
+    /// Does it, and says what the add-on hears of it.
+    pub fn does(&mut self, effect: &Effect, now: f64) -> Option<Heard> {
+        let (key, to) = match effect {
+            Effect::Flip(key) => (key, None),
+            Effect::Set(key, to) => (key, Some(*to)),
+        };
+        let own = self.find(key)?;
+        let before = own.at[0];
+        if own.length().is_some() {
+            match to {
+                Some(to) => own.go(to, now),
+                None => {
+                    own.at[0] = own.now(now)[0];
+                    own.runs_since = if own.runs_since.is_some() { None } else { Some(now) };
+                }
+            }
+            return None;
+        }
+        own.go(to.unwrap_or(if before == 0.0 { 1.0 } else { 0.0 }), now);
+        if own.at[0].to_bits() == before.to_bits() { None } else { own.heard() }
+    }
+
+    /// The user turned the number of this name; it is there at once.
+    pub fn turned(&mut self, key: &str, to: [f64; 2]) -> Option<Heard> {
+        let own = self.find(key)?;
+        (own.at, own.from) = (to, None);
+        own.heard()
+    }
+
+    /// The pointer is over the group of this name, at these shares of it. Returns whether that is
+    /// somewhere else.
+    pub fn point(&mut self, group: &str, at: [f32; 2]) -> bool {
+        let mut is_new = false;
+        for own in &mut self.0 {
+            let LiveValue::Pointer { over, stops } = &own.live.value else { continue };
+            if over != group {
+                continue;
+            }
+            let near = |own: &&f32| (**own - at[0]).abs();
+            let across = stops.iter().min_by(|a, b| near(a).total_cmp(&near(b)));
+            let at = [across.copied().unwrap_or(at[0]), at[1]].map(f64::from);
+            is_new |= own.at != at;
+            own.at = at;
+        }
+        is_new
+    }
+
+    /// The arrows walk the stops of a pointer over the group of this name: so many further.
+    pub fn step(&mut self, group: &str, by: isize) -> bool {
+        let mut is_new = false;
+        for own in &mut self.0 {
+            let LiveValue::Pointer { over, stops } = &own.live.value else { continue };
+            if over != group || stops.is_empty() {
+                continue;
+            }
+            let here = stops.iter().position(|stop| f64::from(*stop) >= own.at[0]);
+            let next = here.unwrap_or(stops.len() - 1).saturating_add_signed(by);
+            let next = f64::from(stops[next.min(stops.len() - 1)]);
+            is_new |= own.at[0].to_bits() != next.to_bits();
+            own.at[0] = next;
+        }
+        is_new
+    }
+
+    /// Lets time pass, once a frame.
+    pub fn tick(&mut self, now: f64) -> Ticked {
+        let mut ticked = Ticked::default();
+        for own in &mut self.0 {
+            if let Some((at, is_over)) = own.clock(now) {
+                if is_over {
+                    (own.at[0], own.runs_since) = (at, None);
+                    ticked.heard.extend(own.heard());
+                }
+                ticked.is_moving |= own.runs_since.is_some();
+            } else if let Some(((_, since), ease)) = own.from.zip(own.live.ease) {
+                if eased(ease, now - since).1 {
+                    ticked.is_moving = true;
+                } else {
+                    own.from = None;
+                }
+            }
+        }
+        ticked
+    }
+
+    /// Without motion everything is where it goes to, and what repeats stands at its start.
+    pub fn stand_still(&mut self) {
+        for own in &mut self.0 {
+            own.from = None;
+            if let Some((_, repeats)) = own.length()
+                && own.runs_since.take().is_some()
+            {
+                own.at[0] = if repeats { 0.0 } else { 1.0 };
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn live(key: &str, value: LiveValue) -> Live {
+        Live { key: key.into(), value, action: Some(1), ease: None }
+    }
+
+    fn clock(is_running: bool, repeats: bool) -> LiveValue {
+        LiveValue::Clock { ms: 2000, is_running, repeats, at: 0.0 }
+    }
+
+    #[test]
+    fn what_the_user_made_of_it_stays_until_the_add_on_says_another_start() {
+        let mut lives = Lives::default();
+        let said = |at| [live("open", LiveValue::Flag(false)), live("gain", LiveValue::Number(at))];
+        lives.follow(&said(40.0), 0.0);
+        let flipped = lives.does(&Effect::Flip("open".into()), 0.0);
+        assert_eq!(flipped, Some((1, Value::Bool(true))));
+        assert_eq!(lives.turned("gain", [55.0, 0.0]), Some((1, Value::Number(55.0))));
+        lives.follow(&said(40.0), 1.0);
+        assert_eq!((lives.number("open", 1.0), lives.number("gain", 1.0)), (Some(1.0), Some(55.0)));
+        lives.follow(&said(10.0), 2.0);
+        assert_eq!((lives.number("open", 2.0), lives.number("gain", 2.0)), (Some(1.0), Some(10.0)));
+        lives.follow(&said(10.0)[1..], 3.0);
+        assert_eq!(lives.number("open", 3.0), None, "nobody names it any more");
+        assert_eq!(lives.does(&Effect::Set("gain".into(), 10.0), 3.0), None, "it is that already");
+    }
+
+    #[test]
+    fn a_clock_runs_stands_and_says_its_end_once() {
+        let mut lives = Lives::default();
+        lives.follow(&[live("title", clock(true, false))], 10.0);
+        let at = |lives: &Lives, now| lives.number("title", now).unwrap();
+        assert_eq!((at(&lives, 10.5), at(&lives, 11.0)), (0.25, 0.5));
+        assert_eq!(lives.does(&Effect::Flip("title".into()), 11.0), None);
+        assert_eq!(at(&lives, 99.0), 0.5, "it stands");
+        assert_eq!(lives.tick(99.0), Ticked::default(), "and wants no frame");
+        lives.does(&Effect::Flip("title".into()), 100.0);
+        assert!(lives.tick(100.5).is_moving);
+        let end = Ticked { heard: vec![(1, Value::Number(1.0))], is_moving: false };
+        assert_eq!(lives.tick(101.5), end);
+        assert_eq!(lives.tick(102.0), Ticked::default());
+
+        lives.follow(&[live("title", clock(true, true))], 200.0);
+        assert_eq!(at(&lives, 203.0), 0.5, "it begins anew at its end");
+        assert!(lives.tick(290.0).is_moving);
+    }
+
+    #[test]
+    fn a_number_that_eases_runs_from_where_it_is_seen() {
+        let mut lives = Lives::default();
+        let said = |at| {
+            let ease = Some(Ease::even(1000));
+            [Live { ease, ..live("part", LiveValue::Number(at)) }]
+        };
+        lives.follow(&said(0.0), 0.0);
+        lives.follow(&said(10.0), 0.0);
+        assert_eq!(lives.number("part", 0.5), Some(5.0));
+        lives.follow(&said(0.0), 0.5);
+        assert_eq!(lives.number("part", 1.0), Some(2.5), "it turns around on its way");
+        assert!(lives.tick(1.0).is_moving);
+        assert!(!lives.tick(1.6).is_moving);
+        lives.follow(&said(10.0), 2.0);
+        lives.stand_still();
+        assert_eq!(lives.number("part", 2.0), Some(10.0));
+    }
+
+    #[test]
+    fn a_pointer_lands_on_the_nearest_stop_and_the_arrows_walk_them() {
+        let mut lives = Lives::default();
+        let stops = vec![0.0, 0.25, 1.0];
+        let over = LiveValue::Pointer { over: "chart".into(), stops };
+        lives.follow(&[live("x", over)], 0.0);
+        assert!(!lives.point("table", [0.9, 0.5]));
+        assert!(lives.point("chart", [0.4, 0.5]));
+        assert_eq!(lives.get("x", 0.0), Some([0.25, 0.5]));
+        assert!(!lives.point("chart", [0.3, 0.5]), "the same stop");
+        assert!(lives.step("chart", 1) && !lives.step("chart", 1), "the last one");
+        assert_eq!(lives.get("x", 0.0), Some([1.0, 0.5]));
+        assert!(lives.step("chart", -2));
+        assert_eq!(lives.get("x", 0.0), Some([0.0, 0.5]));
+    }
+}

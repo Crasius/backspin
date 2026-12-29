@@ -61,6 +61,7 @@
     "arrows": "Arrows",
     "mouse": "Mouse"
   },
+  "search": "look fill edge rail caps keyboard",
   "customize": "Customize the keys overlay",
   "part": {
     "keyboard": "Keyboard overlay. The arrows move it, Shift and the arrows size it.",

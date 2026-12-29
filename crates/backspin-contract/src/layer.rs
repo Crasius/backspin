@@ -81,6 +81,8 @@ pub struct LayerWords {
     /// What stands in place of its look for a clip without recorded keys. Empty for a layer that
     /// does without.
     pub no_keys: String,
+    /// More words the settings' search finds its row by, with a space between them.
+    pub search: String,
 }
 
 /// Values that make a look, under a name.
@@ -518,6 +520,7 @@ impl Layer {
         each(&format!("{at}.corner"), &mut words.corner);
         each(&format!("{at}.sums_up"), &mut words.sums_up);
         each(&format!("{at}.no_keys"), &mut words.no_keys);
+        each(&format!("{at}.search"), &mut words.search);
         for look in &mut self.looks {
             each(&format!("{at}.looks.{}", look.id), &mut look.label);
         }

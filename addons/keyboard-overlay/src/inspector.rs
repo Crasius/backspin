@@ -36,6 +36,7 @@ pub fn layer() -> Layer {
             corner: t!("part.size_keyboard").to_owned(),
             sums_up: message!("tray.keys").to_owned(),
             no_keys: t!("no_keys").to_owned(),
+            search: t!("search").to_owned(),
         },
         looks: KeysPreset::ALL.map(look).to_vec(),
         sections: vec![

@@ -61,6 +61,7 @@
     "arrows": "Flechas",
     "mouse": "Mouse"
   },
+  "search": "aspecto relleno borde riel teclas teclado",
   "customize": "Personalizar el overlay de teclas",
   "part": {
     "keyboard": "Overlay del teclado. Las flechas lo mueven; Mayús y las flechas cambian su tamaño.",

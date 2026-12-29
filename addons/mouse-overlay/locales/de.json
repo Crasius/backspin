@@ -34,6 +34,7 @@
       "grid": "Raster"
     }
   },
+  "search": "look platte tinte heat spur",
   "customize": "Maus-Overlay anpassen",
   "tray": {
     "trail": "{mode}, Spur {trail_ms} s"

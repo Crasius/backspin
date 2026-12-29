@@ -61,6 +61,7 @@
     "arrows": "Pfeile",
     "mouse": "Maus"
   },
+  "search": "look füllung kante leiste kappen tastatur",
   "customize": "Tasten-Overlay anpassen",
   "part": {
     "keyboard": "Tasten-Overlay. Pfeiltasten verschieben es, mit Umschalt ändern sie die Größe.",

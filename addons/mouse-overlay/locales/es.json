@@ -34,6 +34,7 @@
       "grid": "Rejilla"
     }
   },
+  "search": "aspecto placa tinta calor rastro",
   "customize": "Personalizar el overlay del mouse",
   "tray": {
     "trail": "{mode}, rastro {trail_ms} s"

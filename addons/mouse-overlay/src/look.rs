@@ -259,6 +259,7 @@ pub fn layer() -> Layer {
             corner: t!("part.size_pad").to_owned(),
             sums_up: message!("tray.trail").to_owned(),
             no_keys: String::new(),
+            search: t!("search").to_owned(),
         },
         looks: MousePreset::ALL.map(look).to_vec(),
         sections: vec![

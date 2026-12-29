@@ -27,7 +27,9 @@ impl Addon for MouseOverlay {
         app.overlay("pad", t!("part.mouse"), Self::paint)
             .icon(Icon::MOUSE)
             .layer(look::layer())
-            .needs_input();
+            .needs_input()
+            // Under the keys, and before them in the editor.
+            .order(-1);
         app.may(Permission::Input, t!("may.input"));
     }
 }

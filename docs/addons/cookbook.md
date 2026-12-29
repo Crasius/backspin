@@ -211,7 +211,7 @@ pub trait Tags {
 }
 ```
 
-This trait is a small crate both sides use (`addons/kit-tags`). One says `app.provide::<Tags>()` and implements `ProvideTags`, the other calls `Tags.add(clips, tags).await?`. Nobody may provide it, and you can go on without:
+This trait is a small crate both sides use. One says `app.provide::<Tags>()` and implements `ProvideTags`, the other calls `Tags.add(clips, tags).await?`. Nobody may provide it, and you can go on without:
 
 ```rust
 match Tags.add(clips, tags).await {

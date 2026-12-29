@@ -17,7 +17,6 @@ workspace = true
 
 [dependencies]
 backspin.workspace = true
-kit-tags = { path = "../kit-tags" }
 
 [dev-dependencies]
 serde_json.workspace = true

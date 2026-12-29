@@ -1681,18 +1681,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cs2"
-version = "0.1.0"
-dependencies = [
- "backspin",
- "game-cs2",
- "kit-game",
- "kit-matches",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "ctutils"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1729,14 +1717,9 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 name = "demo-library"
 version = "0.7.3"
 dependencies = [
- "backspin",
- "backspin-contract",
- "base64 0.23.1",
  "bsp-input",
  "bsp-model",
  "bsp-store",
- "cs2",
- "league-of-legends",
  "serde",
  "serde_json",
 ]
@@ -3180,22 +3163,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
-name = "kit-game"
-version = "0.1.0"
-dependencies = [
- "backspin",
- "bsp-integration",
- "bsp-model",
-]
-
-[[package]]
-name = "kit-matches"
-version = "0.1.0"
-dependencies = [
- "backspin",
-]
-
-[[package]]
 name = "kittest"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3242,19 +3209,6 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
-
-[[package]]
-name = "league-of-legends"
-version = "0.1.0"
-dependencies = [
- "backspin",
- "base64 0.22.1",
- "game-league",
- "kit-game",
- "kit-matches",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "leb128fmt"

@@ -2,5 +2,8 @@
   "addon": {
     "name": "Aimlabs",
     "description": "Clips automáticos de tus récords."
+  },
+  "may": {
+    "game": "para notar tus récords"
   }
 }

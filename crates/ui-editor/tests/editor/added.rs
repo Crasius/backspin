@@ -362,8 +362,8 @@ fn the_themes_that_come_with_backspin_dress_the_player() {
     let on_kill = rig.strip_at(fraction(BOARD_MOMENTS[2]));
     for (name, json) in [
         ("own", "{}"),
-        ("hearth", include_str!("../../../../addons/theme-hearth/addon.json")),
-        ("blueprint", include_str!("../../../../addons/theme-blueprint/addon.json")),
+        ("hearth", include_str!("../../../../addons/examples/theme-hearth/addon.json")),
+        ("blueprint", include_str!("../../../../addons/examples/theme-blueprint/addon.json")),
     ] {
         let theme = serde_json::from_str::<Package>(json).unwrap().setup.theme;
         let look = theme.map(|theme| Look::read(&theme.dark, &theme.light, theme.radius).0);

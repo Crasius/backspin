@@ -199,7 +199,7 @@ mod tests {
                 assert!(said.chars().count() <= 60, "{}: {said}", own.package.id);
             }
         }
-        for own in ["discord", "theme-hearth"] {
+        for own in ["discord", "kovaaks"] {
             let mut own = ours.iter().find(|ours| ours.package.id == own).unwrap().clone();
             own.languages.push("fr".to_owned());
             assert!(is_whole(&own).unwrap_err().contains("fr"));

@@ -30,6 +30,11 @@ impl Project {
     pub(crate) fn sound(&self) -> Result<&Self> {
         self.fault.clone().map_or(Ok(self), Err)
     }
+
+    /// Whether it lies in a folder `examples`: `--all` leaves it out, by its name it is made.
+    fn is_example(&self) -> bool {
+        self.folder.parent().is_some_and(|parent| parent.ends_with("examples"))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -43,7 +48,8 @@ pub(crate) struct Code {
     pub(crate) homes: Vec<Home>,
 }
 
-/// The add-ons that are meant: the ones named, all of them, or the one we stand in.
+/// The add-ons that are meant: the ones named, all of them but the examples, or the one we stand
+/// in.
 pub(crate) fn find(names: &[String], all: bool) -> Result<Vec<Project>> {
     let here = std::env::current_dir().map_err(|error| error.to_string())?;
     let mut own = in_reach(&here)?;
@@ -51,6 +57,7 @@ pub(crate) fn find(names: &[String], all: bool) -> Result<Vec<Project>> {
         return Err("there is no add-on here; `backspin new <name>` makes one".to_owned());
     }
     if all {
+        own.retain(|own| !own.is_example());
         return Ok(own);
     }
     if !names.is_empty() {

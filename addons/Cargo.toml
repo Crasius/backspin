@@ -3,7 +3,8 @@
 [workspace]
 resolver = "3"
 # A theme or a game that is only read from the screen is data: `addon.json` without code.
-members = ["*/src/.."]
+# `examples/` is for the documentation and the tests; no download holds one.
+members = ["*/src/..", "examples/*/src/.."]
 
 [workspace.package]
 version = "0.1.0"
@@ -30,10 +31,6 @@ game-kovaaks = { path = "../crates/game-kovaaks" }
 game-league = { path = "../crates/game-league" }
 game-valorant = { path = "../crates/game-valorant" }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
-# Libraries for add-ons that are no add-on themselves.
-kit-matches = { path = "kit-matches" }
-kit-moments = { path = "kit-moments" }
-kit-runs = { path = "kit-runs" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -67,7 +64,3 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
-
-# The network runs a hundred times per second of sound: there speed goes before size.
-[profile.release.package.nnnoiseless]
-opt-level = 3

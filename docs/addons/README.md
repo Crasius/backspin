@@ -119,7 +119,7 @@ clip-goal/
 
 ## A theme needs no code
 
-`backspin new my-colors theme` makes a folder with one file, `addon.json`. It names the colours it changes, for dark and light, and the rest stays as it is. `addons/theme-hearth` and `addons/theme-blueprint` are two of ours.
+`backspin new my-colors theme` makes a folder with one file, `addon.json`. It names the colours it changes, for dark and light, and the rest stays as it is. `addons/examples/theme-hearth` and `addons/examples/theme-blueprint` are two of them.
 
 ## What an add-on may do
 

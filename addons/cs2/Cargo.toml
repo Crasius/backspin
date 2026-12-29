@@ -19,6 +19,3 @@ workspace = true
 backspin.workspace = true
 game-cs2.workspace = true
 kit-game = { path = "../kit-game" }
-kit-matches = { path = "../kit-matches" }
-serde.workspace = true
-serde_json.workspace = true

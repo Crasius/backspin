@@ -1,0 +1,17 @@
+{
+  "addon": {
+    "name": "Películas",
+    "description": "Un ejemplo: lo que se puede hacer con clips."
+  },
+  "join": "Unir estos clips",
+  "quiet": "Copia con el micrófono bajo",
+  "phone": "Ofrecer a un móvil",
+  "title": "Mis clips",
+  "ready": "Está listo",
+  "nothing": "Aquí no hay ningún clip",
+  "may": {
+    "make_clips": "para hacer vídeos con tus clips",
+    "sound": "para cambiar el micrófono en una copia",
+    "home_network": "para ofrecer un clip en casa"
+  }
+}

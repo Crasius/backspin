@@ -814,11 +814,11 @@ fn assert_only_records(stage: &Stage, host: &FakeHost) {
     assert!(stage.harness.query_by_role(Role::Tab).is_none(), "the library has no navigation");
 }
 
-/// The two themes that come with Backspin, as their packages say them, beside the other add-ons.
+/// The two example themes, as their packages say them, beside the other add-ons.
 fn with_themes() -> FakeHost {
     let themes = [
-        include_str!("../../../../../addons/theme-hearth/addon.json"),
-        include_str!("../../../../../addons/theme-blueprint/addon.json"),
+        include_str!("../../../../../addons/examples/theme-hearth/addon.json"),
+        include_str!("../../../../../addons/examples/theme-blueprint/addon.json"),
     ];
     let state = |json: &str| AddonState {
         package: serde_json::from_str::<Package>(json).unwrap(),

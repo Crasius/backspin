@@ -1,5 +1,5 @@
-//! Backspin's own add-ons that make something of clips, in a real host with the recorder's worker:
-//! a drawn evening of three clips goes in, and what comes out is a file that is looked at.
+//! The example add-on `films`, which has things made of clips, in a real host with the recorder's
+//! worker: a drawn evening of three clips goes in, and what comes out is a file that is looked at.
 //!
 //! They need the graphics card and what cargo builds elsewhere, so they run when asked for, one
 //! after another (`--test-threads=1`):
@@ -7,8 +7,7 @@
 //! ```text
 //! cargo build -p bsp-recorder
 //! cargo build --release -p sample-clips
-//! cd addons; cargo build --release --target wasm32-wasip1 -p highlights -p best-of-day
-//!     -p clean-microphone -p send-to-phone
+//! cd addons; cargo build --release --target wasm32-wasip1 -p films
 //! ```
 //!
 //! What they made stays in `target/tmp/made`, to be watched.
@@ -126,14 +125,15 @@ impl MediaWork for Watched {
     }
 }
 
-/// The add-on `id` in a host with the evening, just after its menu entry was picked for `clips`.
+/// The add-on in a host with the evening, just after its menu entry `does` was picked for `clips`.
 struct Picked {
     place: Place,
     _host: Host,
     app: App,
 }
 
-fn pick(id: &str, entry: &Where, clips: &[u128]) -> Picked {
+fn pick(entry: &Where, does: &str, clips: &[u128]) -> Picked {
+    let id = "films";
     let place = Place::new(id);
     play(&place);
     let modules = repository().join("addons/target/wasm32-wasip1/release");
@@ -150,7 +150,12 @@ fn pick(id: &str, entry: &Where, clips: &[u128]) -> Picked {
     let host = place.host(Limits::default(), Seams { media, ..Seams::default() });
     let app = place.app(Who::App);
     app.start(id);
-    let added = package.setup.contributions.iter().find(|own| own.place == *entry).unwrap();
+    let added = package
+        .setup
+        .contributions
+        .iter()
+        .find(|own| own.place == *entry && own.id.ends_with(does))
+        .unwrap();
     app.send(ToHost::Run {
         addon: id.to_owned(),
         contribution: added.id.clone(),
@@ -211,40 +216,26 @@ fn loudness(samples: &[f32]) -> f32 {
 
 #[test]
 #[ignore = "gpu: the export worker, and the modules of addons/ (module doc)"]
-fn highlights_join_the_evening_behind_a_title() {
-    let picked = pick("highlights", &Where::GroupMenu, &[1, 2, 3]);
-    let film = picked.made("highlights");
-    assert!(film.sidecar.title.as_deref().unwrap().starts_with("Highlights, "));
-    // The title, then 0.5 to 8 s of the first clip, 0 to 8.4 s of the second, 1 to 6 s of the third.
-    assert_eq!(film.sidecar.duration.as_millis(), 2_500 + 7_500 + 8_400 + 5_000);
-    assert_eq!(markers(&film), [5_500, 8_000, 13_000, 14_600, 16_400, 21_400]);
+fn an_evening_is_joined_behind_a_title() {
+    let film = pick(&Where::GroupMenu, "join", &[1, 2, 3]).made("joined");
+    assert_eq!(film.sidecar.title.as_deref(), Some("My clips"));
+    // The title, then 1.5 to 8 s of the first clip, 1 to 8.4 s of the second, 2 to 6 s of the third.
+    assert_eq!(film.sidecar.duration.as_millis(), 2_500 + 6_500 + 7_400 + 4_000);
+    assert_eq!(markers(&film), [4_500, 7_000, 11_000, 12_600, 14_400, 18_400]);
     let tracks: Vec<_> = film.sidecar.audio.iter().map(|track| track.kind).collect();
     assert_eq!(tracks, [AudioTrackKind::Game, AudioTrackKind::Microphone]);
 }
 
 #[test]
 #[ignore = "gpu: the export worker, and the modules of addons/ (module doc)"]
-fn the_play_of_the_day_is_the_longest_run_behind_a_title() {
-    let picked = pick("best-of-day", &Where::GroupMenu, &[1, 2, 3]);
-    let play = picked.made("play-of-the-day");
-    assert!(play.sidecar.title.as_deref().unwrap().starts_with("Play of the day, "));
-    // Three seconds of title, and the whole second clip: 4 s before and after leave nothing out.
-    assert_eq!(play.sidecar.duration.as_millis(), 3_000 + 10_000);
-    assert_eq!(markers(&play), [6_000, 7_600, 9_400]);
-}
-
-#[test]
-#[ignore = "gpu: the export worker, and the modules of addons/ (module doc)"]
-fn a_cleaned_microphone_is_quiet_between_words_and_the_game_stays() {
-    let picked = pick("clean-microphone", &Where::ClipMenu, &[1]);
-    let copy = picked.made("clean-microphone");
+fn a_copy_has_another_microphone_and_the_same_game() {
+    let copy = pick(&Where::ClipMenu, "quiet", &[1]).made("quiet");
     let before = videos().swap_remove(0);
-    // The third second: the filter has heard the room, and nobody speaks before the first fall.
     let of = |video: &Path, kind| sound(video, kind, 2 * 48_000, 48_000);
     let microphone = AudioTrackKind::Microphone;
-    let (noisy, clean) = (of(&before, microphone), of(&copy.video_path, microphone));
-    let (noisy, clean) = (loudness(&noisy), loudness(&clean));
-    assert!(clean < noisy / 3.0, "{noisy} to {clean}");
+    let (loud, quiet) = (of(&before, microphone), of(&copy.video_path, microphone));
+    let (loud, quiet) = (loudness(&loud), loudness(&quiet));
+    assert!(quiet < loud / 5.0, "{loud} to {quiet}");
     // A decoder makes up noise of its own, so two readings differ by a breath.
     let (was, is) = (of(&before, AudioTrackKind::Game), of(&copy.video_path, AudioTrackKind::Game));
     let apart: Vec<f32> = was.iter().zip(&is).map(|(was, is)| was - is).collect();
@@ -257,7 +248,7 @@ fn a_cleaned_microphone_is_quiet_between_words_and_the_game_stays() {
 fn a_phone_gets_a_copy_it_can_play() {
     let copy = kept(COPY);
     let _none = std::fs::remove_file(&copy);
-    let picked = pick("send-to-phone", &Where::ClipMenu, &[3]);
+    let picked = pick(&Where::ClipMenu, "phone", &[3]);
     // The copy is made before the add-on offers it, which it may not here.
     picked.app.until(|notice| matches!(notice, FromHost::Failed { .. }).then_some(()));
     let file = Mp4File::open(&copy).unwrap();

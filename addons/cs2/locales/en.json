@@ -1,19 +1,9 @@
 {
   "addon": {
     "name": "Counter-Strike 2",
-    "description": "Auto clips of your multi-kills, by match with map and score."
+    "description": "Auto clips of your multi-kills."
   },
-  "page": {
-    "search": "Map or mode",
-    "empty": "Play a match and it stands here with its clips."
-  },
-  "mode": {
-    "competitive": "Competitive",
-    "wingman": "Wingman",
-    "casual": "Casual",
-    "deathmatch": "Deathmatch",
-    "arms_race": "Arms Race",
-    "retakes": "Retakes",
-    "workshop": "Workshop"
+  "may": {
+    "game": "to notice kills and other moments"
   }
 }

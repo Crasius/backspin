@@ -6,16 +6,16 @@
 #   pwsh -File scripts/v2.ps1 -NoStart        only build
 #
 # Everything lies in `dist\v2`: the programs, and every add-on of `addons\` as a package in
-# `addons2\<id>`. It is built for the profile `v2` (bsp_model::profile), so its settings, clips, pipes
-# and windows are its own: `%APPDATA%\Backspin-v2`, `%LOCALAPPDATA%\Backspin-v2` and
-# `Videos\Backspin-v2`. The installed Backspin goes on as if this were not there, and only programs
+# `addons2\<id>`. It is built for the profile `parity` (bsp_model::profile), so its settings, clips, pipes
+# and windows are its own: `%APPDATA%\Backspin-parity`, `%LOCALAPPDATA%\Backspin-parity` and
+# `Videos\Backspin-parity`. The installed Backspin goes on as if this were not there, and only programs
 # that run from `dist\v2` are ever stopped.
 #
 # Its recorder leaves the installed one's keys and pipes alone, but it records every game it sees. So
 # it runs only when you ask for it, here or with "Start recorder" in the app: beside the installed
 # recorder a game would be recorded twice, so quit that one before you play.
 #
-# The library is invented (tools/demo-library): videos a program draws and matches nobody played.
+# The library is invented (tools/demo-library): videos a program draws, of evenings nobody played.
 # The first start draws it, which takes some minutes; later ones leave it alone. Which add-ons are
 # on is asked by the first screen of the app.
 
@@ -32,9 +32,9 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $repo 'dist\v2'
 $built = Join-Path $repo 'target\ship'
-$env:BACKSPIN_PROFILE = 'v2'
+$env:BACKSPIN_PROFILE = 'parity'
 # In the programs too: started by a double click they are still not the installed Backspin.
-$env:BACKSPIN_BUILT_FOR = 'v2'
+$env:BACKSPIN_BUILT_FOR = 'parity'
 Set-Location $repo
 
 # Each program: its crate, what Cargo calls it, what it ships as (bsp_model::exe). The one with
@@ -125,9 +125,9 @@ Get-ChildItem -Directory $packed | Where-Object { -not (Test-Path (Join-Path $ad
 Step 'The library'
 if ($NewLibrary) {
     # The profile's own folders, spelled out: nothing here may ever name the installed one's.
-    $own = (Join-Path ([Environment]::GetFolderPath('MyVideos')) 'Backspin-v2'),
-           (Join-Path $env:LOCALAPPDATA 'Backspin-v2'),
-           (Join-Path $env:APPDATA 'Backspin-v2')
+    $own = (Join-Path ([Environment]::GetFolderPath('MyVideos')) 'Backspin-parity'),
+           (Join-Path $env:LOCALAPPDATA 'Backspin-parity'),
+           (Join-Path $env:APPDATA 'Backspin-parity')
     $own | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force
 }
 $library = ("$built\demo-library.exe", "$built\sample-clips.exe") -replace '\\', '/'

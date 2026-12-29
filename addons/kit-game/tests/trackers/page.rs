@@ -10,7 +10,6 @@ pub struct Row {
     pub name: String,
     pub id: String,
     pub session: BTreeSet<String>,
-    pub facts: Vec<String>,
     pub moments: BTreeSet<String>,
 }
 
@@ -33,14 +32,11 @@ fn rows() -> Vec<Row> {
     let lines = lines.take_while(|line| line.starts_with('|'));
     let row = |line: &str| {
         let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
-        let [name, id, session, facts, moments] = cells.as_slice() else {
-            panic!("five cells: {line}")
-        };
+        let [name, id, session, moments] = cells.as_slice() else { panic!("four cells: {line}") };
         Row {
             name: (*name).to_owned(),
             id: words(id).collect(),
             session: words(session).collect(),
-            facts: words(facts).collect(),
             moments: words(moments).collect(),
         }
     };
@@ -90,10 +86,6 @@ fn the_page_says_what_the_packages_say() {
         let events: BTreeSet<String> =
             events.map(|event| event["id"].as_str().unwrap().to_owned()).collect();
         assert_eq!(row.moments, events, "the moments of {id}");
-        let manifest = std::fs::read_to_string(folder.join("Cargo.toml")).unwrap_or_default();
-        let kits = [("kit-matches", "InMatch"), ("kit-runs", "Run")];
-        let facts = kits.iter().filter(|(kit, _)| manifest.contains(&format!("\n{kit}")));
-        assert_eq!(row.facts, facts.map(|(_, fact)| *fact).collect::<Vec<_>>(), "{id}");
     }
     let unknown: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
     assert!(unknown.is_empty(), "no package: {unknown:?}");

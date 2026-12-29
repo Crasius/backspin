@@ -8,13 +8,14 @@
 use std::f64::consts::PI;
 use std::io;
 
-use backspin_contract::clip::Clip;
 use bsp_input::file::{self, Header, LEAD_MS};
 use bsp_input::log::{Capture, InputLog};
 use bsp_input::sample::{Buttons, KeyReport, MouseReport};
 use bsp_input::track::Track;
 use bsp_model::clip::overlay::{KeyPos, KeySet};
 use bsp_model::time::{TimeSpan, Timestamp};
+
+use crate::clips::Clip;
 
 /// Between two reports of the mouse.
 const REPORT_MS: u32 = 2;
@@ -66,7 +67,7 @@ fn shots(clip: &Clip, end: u32) -> Vec<u32> {
     let is_hit = |kind: &str| kind.contains("kill") || matches!(kind, "headshot" | "one_tap");
     let hits = clip.moments.iter().filter(|own| is_hit(&own.kind));
     let hits: Vec<u32> =
-        hits.filter_map(|own| u32::try_from(own.at.0).ok()).map(|at| LEAD_MS + at).collect();
+        hits.filter_map(|own| u32::try_from(own.at_ms).ok()).map(|at| LEAD_MS + at).collect();
     if hits.is_empty() { (900..end).step_by(900).collect() } else { hits }
 }
 

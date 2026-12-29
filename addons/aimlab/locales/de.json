@@ -2,5 +2,8 @@
   "addon": {
     "name": "Aimlabs",
     "description": "Auto-Clips deiner Highscores."
+  },
+  "may": {
+    "game": "um deine Highscores zu bemerken"
   }
 }

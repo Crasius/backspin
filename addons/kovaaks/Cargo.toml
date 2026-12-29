@@ -18,4 +18,4 @@ workspace = true
 [dependencies]
 backspin.workspace = true
 game-kovaaks.workspace = true
-kit-runs.workspace = true
+kit-game = { path = "../kit-game" }

@@ -106,7 +106,8 @@ fn a_view_is_drawn_again_when_the_value_of_its_key_changes_and_not_for_another()
     assert!(app.page("mirage").sees("about mirage"));
     app.addon(|own| own.notes.remove("mirage"));
     assert!(app.page("mirage").sees("nothing"));
-    assert_eq!(app.sample().saved.len(), 1, "what is removed is gone from the disk");
+    let mut app = app.started_again();
+    assert!(app.page("mirage").sees("nothing"), "what is removed is gone from the disk");
 }
 
 #[test]

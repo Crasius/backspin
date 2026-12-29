@@ -11,7 +11,7 @@ use backspin_contract::{Blob, decode, encode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use super::{Op, Place, Sample, Subject, TestApp};
+use super::{Op, Place, Subject, TestApp};
 use crate::clips::Fact;
 use crate::input::Input;
 use crate::settings::Settings;
@@ -235,12 +235,6 @@ impl<T: Addon> TestApp<T> {
         let at = at.unwrap_or_else(|| panic!("nothing like that is open"));
         let (ticket, _) = self.open.remove(at);
         self.tell(ToAddon::Done { ticket, result: Ok(Blob::default()) });
-    }
-
-    /// The library as the add-on has made it.
-    pub fn sample(&self) -> Sample {
-        let saved = self.library.saved.borrow().clone().into_iter().collect();
-        Sample { clips: self.library.world.clips.borrow().clone(), saved }
     }
 
     /// What the user was asked so far: the titles of [`crate::app::confirm`], and the app's own

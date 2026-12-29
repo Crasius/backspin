@@ -1,5 +1,4 @@
-//! Aimlabs: its facts and its code are the crate `game-aimlab`; `kit-game` brings both,
-//! and `kit-runs` writes each run on its clips.
+//! Aimlabs: its facts and its code are the crate `game-aimlab`; `kit-game` brings both.
 
 use backspin::prelude::*;
 
@@ -8,7 +7,8 @@ pub struct Aimlab;
 
 impl Addon for Aimlab {
     fn setup(app: &mut Setup<Self>) {
-        kit_runs::install(app, &game_aimlab::GAME);
+        kit_game::install(app, &game_aimlab::GAME).done();
+        app.may(Permission::Game, t!("may.game"));
     }
 }
 

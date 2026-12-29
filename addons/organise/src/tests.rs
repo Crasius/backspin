@@ -276,12 +276,11 @@ fn a_full_clip_takes_no_more_tags_and_the_others_do() {
     let many = (0..tags::MOST).map(|at| format!("tag{at}")).collect();
     let full = app.clip(Clip { tags: many, ..clip("cs2") });
     let free = app.clip(clip("cs2"));
-    let result = app.other(Tags.add(vec![full, free], vec!["Ace".into()]));
+    let result = app.addon(|_: &Organise| tags::add(&[full, free], "Ace"));
     assert_eq!(result.unwrap_err().text(), "1 clip has 16 tags already, the most there can be");
     assert_eq!(app.clip_now(full).tags.len(), tags::MOST);
     assert_eq!(app.clip_now(free).tags, ["ace"]);
-    assert_eq!(app.other(Tags.in_use()).unwrap()[0], "ace");
-    app.other(Tags.remove(vec![free], vec!["ACE".into()])).unwrap();
+    app.addon(|_: &Organise| tags::remove(&[free], "ACE"));
     assert_eq!(app.clip_now(free).tags, [""; 0]);
 }
 

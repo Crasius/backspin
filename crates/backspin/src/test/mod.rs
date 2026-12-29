@@ -121,15 +121,6 @@ impl<T: Addon> Default for TestApp<T> {
     }
 }
 
-/// A library somebody can start with: clips with what an add-on wrote on them, and what the add-on
-/// keeps beside. A demo writes both down; the add-on then finds them as its own.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Sample {
-    pub clips: Vec<Clip>,
-    /// The add-on's saved values, by name.
-    pub saved: Vec<(String, Blob)>,
-}
-
 /// The variable that names the folder of [`Shown::shot`].
 #[doc(hidden)]
 pub const SHOTS: &str = "BACKSPIN_SHOTS";
@@ -160,15 +151,6 @@ impl<T: Addon> TestApp<T> {
     /// ```
     pub fn before(prepare: impl FnOnce(&mut Self)) -> Self {
         Self::with("test", Library::in_a_new_world(), prepare)
-    }
-
-    /// An app whose library and saved values are there already, at a time.
-    pub fn with_sample(id: &str, sample: Sample, now: Time) -> Self {
-        Self::with(id, Library::in_a_new_world(), |app| {
-            app.library.world.now.set(now);
-            app.library.world.clips.replace(sample.clips);
-            app.library.saved.borrow_mut().extend(sample.saved);
-        })
     }
 
     /// The same app tomorrow: the add-on starts anew with what it saved, the library and the

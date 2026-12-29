@@ -188,10 +188,10 @@ mod tests {
     use super::*;
     use crate::{Kept, Link};
 
-    /// The themes that come with Backspin.
+    /// The example themes.
     const OURS: [&str; 2] = [
-        include_str!("../../../addons/theme-blueprint/addon.json"),
-        include_str!("../../../addons/theme-hearth/addon.json"),
+        include_str!("../../../addons/examples/theme-blueprint/addon.json"),
+        include_str!("../../../addons/examples/theme-hearth/addon.json"),
     ];
 
     /// A host that says which add-ons are on.

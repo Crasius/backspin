@@ -1,61 +1,9 @@
 {
   "addon": {
     "name": "League of Legends",
-    "description": "Clips de tus multikills, por partida, con el resultado."
-  },
-  "settings": {
-    "pictures": {
-      "name": "Imágenes de campeones y objetos",
-      "hint": "Vienen del servidor público de imágenes de Riot. No se envía nada sobre ti."
-    },
-    "from_client": {
-      "name": "Agregar partidas desde el cliente de League",
-      "hint": "Lee tus últimas 20 partidas con su cola y su daño desde el cliente en esta PC. Riot no ofrece soporte para esto en otros programas, así que una actualización del cliente puede acabar con ello."
-    }
-  },
-  "page": {
-    "search": "Campeón o modo",
-    "empty": "Juega una partida y aparecerá aquí con sus clips."
-  },
-  "start_client": "Abre una vez el cliente de League y se agregarán tus partidas anteriores",
-  "no_client": "El cliente de League no está abierto",
-  "stat": {
-    "minions": "CS",
-    "minions_a_minute": "CS por minuto",
-    "participation": "Participación en kills",
-    "damage": "Daño"
-  },
-  "team": {
-    "blue": "Equipo azul",
-    "red": "Equipo rojo",
-    "all": "Jugadores"
-  },
-  "run": {
-    "double": "Doble kill",
-    "triple": "Triple kill",
-    "quadra": "Quadra kill",
-    "penta": "Penta kill"
-  },
-  "mode": {
-    "rift": "Grieta del Invocador",
-    "swiftplay": "Swiftplay",
-    "mayhem": "ARAM: Mayhem",
-    "arena": "Arena",
-    "one_for_all": "Uno para todos",
-    "spellbook": "Libro de hechizos definitivo",
-    "nexus_blitz": "Nexus Blitz",
-    "tutorial": "Tutorial",
-    "custom": "Partida personalizada",
-    "normal": "Normal",
-    "ranked_solo": "Clasificatoria solo",
-    "ranked_flex": "Clasificatoria flexible",
-    "quickplay": "Quickplay",
-    "clash": "Clash",
-    "bots": "Cooperativo contra IA"
+    "description": "Clips automáticos de tus multikills."
   },
   "may": {
-    "pictures": "para mostrar campeones y objetos",
-    "client": "para preguntar al cliente de League en esta PC, cuando lo actives",
-    "files": "para encontrar el cliente de League, cuando lo actives"
+    "game": "para notar kills y otros momentos"
   }
 }

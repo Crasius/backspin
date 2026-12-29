@@ -17,7 +17,6 @@ mod tags;
 mod tree;
 
 use backspin::prelude::*;
-use kit_tags::Tags;
 
 use rules::Rules;
 use tree::{Collection, Id, Refusal, Tree};
@@ -56,7 +55,6 @@ impl Addon for Organise {
         app.clip_details(t!("tags.title"), Self::tags);
         let save = app.wall_tool(t!("collection.save_filter"), Self::save_filter);
         save.needs_filter().icon(Icon::FUNNEL_SIMPLE);
-        app.provide::<Tags>();
         app.may(Permission::ChangeClips, t!("may.change_clips"));
     }
 }

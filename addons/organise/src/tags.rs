@@ -6,7 +6,6 @@
 use std::collections::BTreeMap;
 
 use backspin::prelude::*;
-use kit_tags::ProvideTags;
 
 use crate::Organise;
 
@@ -140,23 +139,6 @@ impl PickTags {
         add(&self.clips, &name)?;
         sheet::close();
         Ok(())
-    }
-}
-
-impl ProvideTags for Organise {
-    async fn add(&self, clips: Vec<ClipId>, tags: Vec<String>) -> Result {
-        tags.iter().try_for_each(|tag| add(&clips, tag))
-    }
-
-    async fn remove(&self, clips: Vec<ClipId>, tags: Vec<String>) -> Result {
-        for tag in &tags {
-            remove(&clips, tag);
-        }
-        Ok(())
-    }
-
-    async fn in_use(&self) -> Result<Vec<String>> {
-        Ok(in_use(&clips::find().all()))
     }
 }
 

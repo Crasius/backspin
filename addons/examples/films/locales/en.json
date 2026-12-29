@@ -1,0 +1,17 @@
+{
+  "addon": {
+    "name": "Films",
+    "description": "An example: what can be made of clips."
+  },
+  "join": "Join these clips",
+  "quiet": "Copy with a quiet microphone",
+  "phone": "Offer to a phone",
+  "title": "My clips",
+  "ready": "It is ready",
+  "nothing": "There is no clip here",
+  "may": {
+    "make_clips": "to make videos of your clips",
+    "sound": "to change the microphone in a copy",
+    "home_network": "to offer a clip at home"
+  }
+}

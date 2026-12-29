@@ -269,12 +269,14 @@ fn record(entry: &ClipEntry, copy: CloudCopy, label: &str) -> io::Result<ClipEnt
 
 /// Takes the video off this PC when the target is set to remove and the copy allows it.
 fn release(bench: &Bench, entry: &ClipEntry) -> bool {
-    if !leaves_after_upload(&bench.paths, bench.config.after_upload, entry.id) {
+    let still = |now: &ClipEntry| leaves_after_upload(&bench.paths, bench.config.after_upload, now);
+    if !still(entry) {
         return false;
     }
     keep_strip(&bench.paths, entry);
     let why = "the upload is verified and the target is set to remove";
-    match release_video(&*bench.target, &bench.config.id, AfterUpload::Remove, entry, why) {
+    let rule = (AfterUpload::Remove, &still as _);
+    match release_video(&*bench.target, &bench.config.id, rule, entry, why) {
         Ok(()) => true,
         Err(kept) => {
             tracing::info!("The video of clip {} stays on this PC: {kept}", entry.id);

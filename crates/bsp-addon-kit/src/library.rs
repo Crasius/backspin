@@ -48,11 +48,35 @@ pub fn mark_brought_back(sidecar: &Path, clip: ClipId, brought_back: bool) -> io
     patch_brought_back(sidecar, clip, brought_back)
 }
 
-/// Whether an add-on set to do `after` an upload takes the video of `clip` off this PC. The video of
-/// a clip the app moves between two places now (`bsp_store::library::clip_move`) stays: the move takes the
-/// one it fetched away itself, and one that was here before stays here.
-pub fn leaves_after_upload(paths: &AppPaths, after: AfterUpload, clip: ClipId) -> bool {
-    after == AfterUpload::Remove && !clip_move::on_the_way(&paths.clip_move_file()).contains(&clip)
+/// Whether an add-on set to do `after` an upload takes the video of `entry`, the clip as its files
+/// are now, off this PC. The video of a clip the app moves between two places now
+/// (`bsp_store::library::clip_move`) stays: the move takes the one it fetched away itself, and one
+/// that was here before stays here. So does the video of a clip the user brought back, also when
+/// they did so while the upload ran. An add-on asks before it starts on the removal and again
+/// directly before the delete (`bsp_cloud::transfer::release_copy`).
+pub fn leaves_after_upload(paths: &AppPaths, after: AfterUpload, entry: &ClipEntry) -> bool {
+    after == AfterUpload::Remove
+        && !entry.sidecar.brought_back
+        && !clip_move::on_the_way(&paths.clip_move_file()).contains(&entry.id)
+}
+
+/// Clears the mark of every clip of `entries` the user brought back and now `asked` for: from here
+/// on the add-on's rules hold for it again. An ask for a clip that is `moving` between two places is
+/// the app's and not the user's, so its mark stays, and with it the video. A mark that cannot be
+/// cleared stays: the asked clip goes up all the same, and the next read tries again while the ask
+/// lasts.
+pub fn clear_marks(entries: &mut [ClipEntry], asked: &[ClipId], moving: &[ClipId]) {
+    let is_asked = |entry: &&mut ClipEntry| {
+        entry.sidecar.brought_back && asked.contains(&entry.id) && !moving.contains(&entry.id)
+    };
+    for entry in entries.iter_mut().filter(is_asked) {
+        match mark_brought_back(&entry.sidecar_path, entry.id, false) {
+            Ok(_) => entry.sidecar.brought_back = false,
+            Err(error) => {
+                tracing::warn!("Clip {} stays marked as brought back: {error}", entry.id);
+            }
+        }
+    }
 }
 
 /// The clips `clips` as their sidecars say now, in the order named, each or why not in the

@@ -68,7 +68,7 @@ use bsp_model::units::ByteSize;
 
 pub use delete::{
     DeleteOutcome, DeletedFiles, KeptClip, KeptReason, Removes, Trigger, delete_clips,
-    delete_files, log_delete_summary,
+    delete_clips_if, delete_files, log_delete_summary,
 };
 pub use ops::{
     FellBack, NewClipPath, new_clip_path, new_clip_path_or_fallback, rename, set_tags,

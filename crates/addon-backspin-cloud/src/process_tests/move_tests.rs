@@ -3,6 +3,7 @@
 //! back, and hands off the clips on their way. The add-on's real loop answers here.
 
 use std::fs;
+use std::path::Path;
 
 use bsp_addon::message::action::{CHECK_COPY, DELETE_REMOTE, UPLOAD_NOW};
 use bsp_addon::message::{FromAddon, Outcome, ToAddon};
@@ -13,6 +14,7 @@ use bsp_store::library::{self, CopyPatch};
 use serde_json::Value;
 
 use super::rig::{OWN, Rig, Running, clip_id, in_game};
+use super::service::Holds;
 use super::upload_tests::{first_block, ready};
 use crate::settings::{self, account_id};
 use crate::ui::{Ask, Stand};
@@ -158,5 +160,36 @@ fn net_a_clip_the_app_moves_is_left_to_the_move() {
     assert!(Rig::copy(&moved).expect("recorded").verified && moved.exists());
     let job = running.invoke(DELETE_REMOTE, 1);
     assert_eq!(running.outcome(job), Ok(Outcome::Changed));
+    running.stop();
+}
+
+/// A clip the user brought back to this PC stays there: it does not go up by its age, and an upload
+/// that is under way when the mark comes leaves its video. The user's own ask ends the mark, and the
+/// add-on's rule holds for the clip again.
+#[test]
+fn net_a_clip_the_user_brought_back_stays_on_this_pc() {
+    let rig = Rig::signed_in(GB);
+    let mut own = settings::load(&rig.paths).settings;
+    own.after_upload = AfterUpload::Remove;
+    settings::save(&rig.paths, &own).expect(OWN);
+    let (back, other) = (rig.clip(1, 300_000), rig.clip(2, 300_000));
+    let mark = |video: &Path, clip: u128| {
+        library::patch_brought_back(&video.with_extension("json"), clip_id(clip), true).expect(OWN);
+    };
+    mark(&back, 1);
+    let running = rig.run(Some(RecorderState::WaitingForGame));
+    ready(&running);
+    rig.service.set(|state| state.holds = Holds::Completions);
+    running.pass(130);
+    rig.service.until("the other clip's upload is held", |state| state.held > 0);
+    mark(&other, 2);
+    rig.service.set(|state| state.holds = Holds::Nothing);
+    running.changed(2);
+    running.pass(5);
+    assert!(Rig::copy(&other).expect("recorded").verified && other.exists(), "marked under way");
+    assert!(Rig::copy(&back).is_none() && back.exists(), "not due by its age");
+
+    upload(&running);
+    assert!(Rig::copy(&back).expect("recorded").verified && !back.exists(), "the user's ask");
     running.stop();
 }

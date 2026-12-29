@@ -27,6 +27,7 @@ use super::status::Board;
 use super::work::{self, Bench, Failure, Job, Outcome};
 use super::{Desk, Files, Words};
 use crate::beside::Behind;
+use crate::library::clear_marks;
 use crate::uploads::jobs::{BESIDE_AT_ONCE, Row, Running, What, Which};
 use crate::uploads::measure::Measuring;
 use crate::uploads::overview::Counting;
@@ -408,6 +409,7 @@ impl<M: Send + 'static> Moves<M> {
         self.entries = scan.entries;
         // After the scan: a video it found that is here only for the app's move is listed by now.
         self.moving = clip_move::on_the_way(&self.paths.clip_move_file());
+        clear_marks(&mut self.entries, &self.asked, &self.moving);
         let place = (&self.addon, &desk.target_id());
         let left_alone = |clip| self.held_back.contains(&clip) || self.moving.contains(&clip);
         let read = (&*self.entries, &*scan.remote_only);
@@ -434,7 +436,10 @@ impl<M: Send + 'static> Moves<M> {
         let mut plan = plan_of(&input, self.addon.as_str());
         let left_alone =
             |clip: &ClipId| self.held_back.contains(clip) || self.moving.contains(clip);
-        plan.due.retain(|due| due.asked || !left_alone(&due.clip));
+        // A clip the user brought back stays here: with "Remove" set its age would take it away again.
+        let stays =
+            |place: usize| self.entries.get(place).is_some_and(|entry| entry.sidecar.brought_back);
+        plan.due.retain(|due| due.asked || !(left_alone(&due.clip) || stays(due.entry)));
         self.plan = plan;
     }
 

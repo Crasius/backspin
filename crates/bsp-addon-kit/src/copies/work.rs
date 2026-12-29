@@ -9,7 +9,8 @@
 //! only once the place holds a checked copy that still matches it
 //! (`bsp_cloud::transfer::release_copy`). A clip the app moves between two places
 //! (`bsp_store::library::clip_move`) keeps its video: the move takes the one it fetched away
-//! itself. A failure keeps the local file in every case.
+//! itself. So does one the user brought back to this PC, also while the copy was on its way
+//! (`crate::library::leaves_after_upload`). A failure keeps the local file in every case.
 //!
 //! **Failures** sort by what the user can do ([`Failure`]): one that only the user
 //! or the place can end (it refuses the sign-in, it is set up wrong) stops the copies; one that
@@ -256,12 +257,13 @@ fn record(entry: &ClipEntry, copy: ClipCopy) -> io::Result<ClipEntry> {
 
 /// Removes the video when the place is set to remove (module doc); whether it went.
 fn release(bench: &Bench, entry: &ClipEntry, copy: &CloudCopy) -> bool {
-    if !leaves_after_upload(&bench.paths, bench.after_upload, entry.id) {
+    let still = |now: &ClipEntry| leaves_after_upload(&bench.paths, bench.after_upload, now);
+    if !still(entry) {
         return false;
     }
     keep_strip(&bench.paths, entry);
     let why = "the copy is checked and the add-on is set to remove";
-    match release_copy(bench.target.as_ref(), copy, AfterUpload::Remove, entry, why) {
+    match release_copy(bench.target.as_ref(), copy, (AfterUpload::Remove, &still), entry, why) {
         Ok(()) => true,
         Err(kept) => {
             tracing::info!("The video of clip {} stays on this PC: {kept}", entry.id);

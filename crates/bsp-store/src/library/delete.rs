@@ -22,6 +22,16 @@
 //! the retention plan names it per clip. Nothing here ever deletes a copy. A clip
 //! [`Trigger::CopyStays`] names without such a copy stays whole, with its reason.
 //!
+//! # Decided again
+//! Whoever deletes on a decision made earlier, over entries in memory, deletes through
+//! [`delete_clips_if`]: the storage limits, an add-on after an upload, a move to a folder. The
+//! clip may have changed since: its copy went, the user brought it back, tagged it or cut it. So
+//! the clip's lock ([`super::lock`]) is taken, the clip is read from the disk, the caller is asked
+//! again and the files go, all under the one lock. Nobody can write a mark or take a copy out of
+//! the sidecar between the look and the delete. Whoever is about to take the last copy away
+//! somewhere else relies on that: it marks the clip first (`super::patch_brought_back`, under the
+//! same lock) and then looks whether the video is still here.
+//!
 //! # Plain files
 //! [`delete_files`] deletes files that are no clips (the exports) the same way: one that
 //! cannot be deleted stays and is named.
@@ -39,7 +49,8 @@ use std::path::{Path, PathBuf};
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 
-use super::{ClipEntry, input, ops, picture};
+use super::lock::ClipLock;
+use super::{ClipEntry, input, ops, picture, read_listed};
 
 /// What [`delete_clips`] did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,6 +80,9 @@ pub enum KeptReason {
     /// [`Trigger::CopyStays`] for a clip without a copy that stands for its video (module doc,
     /// The video only): nothing was touched.
     NoStandingCopy,
+    /// The clip is not what the delete was decided on any more (module doc, Decided again):
+    /// nothing was touched.
+    Changed,
     /// Windows could not delete a file (open in another program, no access): its message.
     Failed(String),
 }
@@ -77,6 +91,7 @@ impl fmt::Display for KeptReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoStandingCopy => f.write_str("no copy stands for this video"),
+            Self::Changed => f.write_str("the clip changed since the delete was decided"),
             Self::Failed(message) => f.write_str(message),
         }
     }
@@ -172,11 +187,43 @@ pub fn delete_clips(entries: &[ClipEntry], trigger: Trigger<'_>) -> DeleteOutcom
     delete_through(entries, trigger, |path| fs::remove_file(path))
 }
 
+/// [`delete_clips`] for a decision made earlier: each clip goes only while `still` says so of the
+/// clip as it was seen and as its files are now (module doc, Decided again).
+pub fn delete_clips_if(
+    entries: &[ClipEntry],
+    trigger: Trigger<'_>,
+    still: &dyn Fn(&ClipEntry, &ClipEntry) -> bool,
+) -> DeleteOutcome {
+    delete_each(entries, trigger, |seen| {
+        let failed = |error: io::Error| KeptReason::Failed(error.to_string());
+        let _lock = ClipLock::take(seen.id).map_err(failed)?;
+        let now = match read_listed(&seen.video_path) {
+            Ok(now) if now.id == seen.id && still(seen, &now) => now,
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(failed(error)),
+            _ => return Err(KeptReason::Changed),
+        };
+        let removes = Removes::of(&now, trigger);
+        delete_clip(&now, removes, |path| fs::remove_file(path)).map(|()| removes)
+    })
+}
+
 /// [`delete_clips`] with the delete of one file as a seam.
 fn delete_through(
     entries: &[ClipEntry],
     trigger: Trigger<'_>,
     mut remove: impl FnMut(&Path) -> io::Result<()>,
+) -> DeleteOutcome {
+    delete_each(entries, trigger, |entry| {
+        let removes = Removes::of(entry, trigger);
+        delete_clip(entry, removes, &mut remove).map(|()| removes)
+    })
+}
+
+/// Deletes each of `entries` through `delete`, which says what it removed, with the log's lines.
+fn delete_each(
+    entries: &[ClipEntry],
+    trigger: Trigger<'_>,
+    mut delete: impl FnMut(&ClipEntry) -> Result<Removes, KeptReason>,
 ) -> DeleteOutcome {
     if trigger != Trigger::OwnerSelection {
         let size = entries.iter().fold(ByteSize::ZERO, |sum, entry| sum.saturating_add(entry.size));
@@ -184,16 +231,15 @@ fn delete_through(
     }
     let mut outcome = DeleteOutcome::default();
     for entry in entries {
-        let removes = Removes::of(entry, trigger);
-        match delete_clip(entry, removes, &mut remove) {
-            Ok(()) if removes == Removes::VideoOnly => {
+        match delete(entry) {
+            Ok(Removes::VideoOnly) => {
                 tracing::info!(
                     "{}: its video was deleted for good; the clip stays as its copy.",
                     clip_name(entry)
                 );
                 outcome.deleted.push(entry.id);
             }
-            Ok(()) => {
+            Ok(_) => {
                 tracing::info!("{} deleted for good.", clip_name(entry));
                 outcome.deleted.push(entry.id);
             }

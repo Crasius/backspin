@@ -167,7 +167,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
 
     /// Whether neither the entry nor anything around it says why it cannot be used.
     pub(crate) fn can_be_used(&self, at: usize) -> bool {
-        self.alive.chain(Some(at)).all(|(_, own)| own.what.look().disabled_because.is_none())
+        !self.alive.is_disabled(at)
     }
 
     /// How the entry `at` answers beyond what every node can.

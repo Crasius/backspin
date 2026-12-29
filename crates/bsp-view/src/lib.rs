@@ -21,6 +21,8 @@
 //!   pointer and the keys, and [`Stage`] is all a painter has to answer.
 //! - **Nothing here is a framework's.** [`Id`], [`Rect`] and [`Color`] are the core's own; repo-lint
 //!   refuses a UI crate in this one.
+//! - **A tool** that shows views to their authors hands a [`Probe`] to one ([`View::watched`]): states
+//!   put on it from outside, and a list of what was drawn. No painter has a part in it.
 //! - **A picture** has no hands and no controls: [`plain`] makes the tree of one, and its painter
 //!   answers [`Stage::touch`] with nothing.
 //!
@@ -37,6 +39,7 @@ mod kind;
 pub mod look;
 mod paint;
 mod plain;
+mod probe;
 mod stage;
 pub mod state;
 mod view;
@@ -51,6 +54,7 @@ pub use kind::column::is_settings_card;
 pub use kind::item::has_carets;
 pub use paint::surface::{Along, Filled, Form, Frame, Group, Rgba, Surface};
 pub use plain::plain;
+pub use probe::{Drawn, Forced, Line, Probe, applies};
 pub use stage::{
     Color, Dropping, Is, Letters, Measured, Paint, Piece, Reach, Role, Round, Said, Scrolled,
     Slide, Stage, Touch, Words,

@@ -25,8 +25,10 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         }
         table::line_up(self, on, node, id);
         let own = self.own(node);
+        let listed = self.list(on, (node, id), rect);
         let before = self.give(&own, Some(rect.width()));
-        if let Some(at) = self.alive.find(node) {
+        let at = self.alive.find(node);
+        if let Some(at) = at {
             self.lively(on, (node, id, at), rect, own.pad);
         } else {
             S::inside(self, on, node, id, rect, |view, on| {
@@ -34,6 +36,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                 widget!(node, widget => widget.draw(view, on, here));
             });
         }
+        self.list_as_drawn(listed, at, node);
         self.given = before;
     }
 
@@ -73,6 +76,9 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             S::inside(view, on, node, id, rect, |view, on| {
                 let here = view.stand(on, (node, id), (rect, pad), look);
                 widget!(node, widget => widget.draw(view, on, here));
+                if is_answering(node) {
+                    view.show_forced(on, (node, at), rect, false);
+                }
             });
         };
         if group.is_none() {
@@ -186,9 +192,15 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let edge = if is_selected { (look::RING, Color::Inverse) } else { (1.0, Color::Line) };
         let edge = is_card.then_some(edge);
         let of = owner.filter(|_| !is_bare).map(|owner| owner.id);
+        // A node that says itself how it looks under the hand is left at that.
+        let says = node.look.when.iter().any(|own| own.on.is_of_the_hand());
+        let forced = at.filter(|_| of.is_some());
         let Some(seen) = seen else {
             if of.is_some() || fill != Color::Clear || edge.is_some() {
                 self.stage.paint(on, Paint::Plate { rect, round, fill, of, edge });
+            }
+            if let Some(at) = forced {
+                self.show_forced(on, (node, at), rect, says);
             }
             return owner;
         };
@@ -200,11 +212,12 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let corners = seen.corners(ground.corners);
         let surface = seen.surface(rect, &ground);
         self.stage.paint(on, Paint::Surface(&surface));
-        // A node that says itself how it looks under the hand is left at that.
-        let says = node.look.when.iter().any(|own| own.on.is_of_the_hand());
         let is_felt = of.is_some() && !says;
         if let Some(id) = owner.filter(|_| !is_bare).map(|owner| owner.id) {
             self.stage.paint(on, Paint::Felt { rect, corners, of: id, is_felt });
+        }
+        if let Some(at) = forced {
+            self.show_forced(on, (node, at), rect, says);
         }
         owner
     }

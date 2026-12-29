@@ -29,6 +29,7 @@ use crate::hands::Hands;
 use crate::hands::acts::Flow;
 use crate::id::Id;
 use crate::paint::Seen;
+use crate::probe::Probe;
 use crate::stage::Stage;
 use crate::view::{ByNode, View, address, child_id, is_control};
 
@@ -94,6 +95,8 @@ impl<'d> What<'d> {
 pub(crate) struct Entry<'d> {
     pub what: What<'d>,
     pub id: Id,
+    /// Where its author made it ([`Node::source`]); a part has that of its drawing.
+    pub source: &'d str,
     /// The nearest one around it.
     pub around: Option<usize>,
 }
@@ -184,6 +187,8 @@ pub(crate) struct Alive<'d> {
     /// Whether any has hands of its own: then the core finds out who a hand is for.
     pub has_hands: bool,
     pub is_moving: bool,
+    /// The tool that watches the view.
+    probe: Option<Rc<Probe>>,
 }
 
 /// Whether a look says something only this part of the core knows.
@@ -212,9 +217,15 @@ const fn has_hands(look: &Look) -> bool {
 
 impl<'d> Alive<'d> {
     /// Finds who stands around whom in the tree of `root`.
-    pub fn of(root: &'d Node, id: Id, kept: Arc<Mutex<Kept>>, world: World) -> Self {
-        let mut own = Self { kept, world, ..Self::default() };
-        own.is_on = !root.look.lives.is_empty();
+    pub fn of(
+        root: &'d Node,
+        id: Id,
+        kept: Arc<Mutex<Kept>>,
+        (world, probe): (World, Option<Rc<Probe>>),
+    ) -> Self {
+        // Whoever watches a view asks for the states of all of it.
+        let is_on = !root.look.lives.is_empty() || probe.is_some();
+        let mut own = Self { kept, world, is_on, probe, ..Self::default() };
         own.enter(root, id, None);
         if own.is_on {
             let (now, is_still) = (world.now, world.is_still);
@@ -238,7 +249,8 @@ impl<'d> Alive<'d> {
         // Whoever takes a click by itself keeps it from what is around it.
         let takes = !node.on.is_empty() || !look.menu.is_empty() || look.shows.is_some();
         let around = if is_said || takes || is_control(node) {
-            Some(self.put(What::Node(node), id, around, address(node)))
+            let entry = Entry { what: What::Node(node), id, source: &node.source, around };
+            Some(self.put(entry, address(node)))
         } else {
             around
         };
@@ -249,33 +261,34 @@ impl<'d> Alive<'d> {
             self.enter(tool, id.with(("tool", at)), around);
         }
         if let Kind::Drawing(Drawing { shapes, .. }) = &node.kind {
-            self.parts(shapes, id.with("parts"), around);
+            self.parts(shapes, id.with("parts"), (around, &node.source));
         }
         if let Some(above) = &look.above {
             self.enter(&above.node, id.with("above"), around);
         }
     }
 
-    fn parts(&mut self, shapes: &'d [Shape], id: Id, around: Option<usize>) {
+    fn parts(&mut self, shapes: &'d [Shape], id: Id, (around, source): (Option<usize>, &'d str)) {
         for (at, shape) in shapes.iter().enumerate() {
             match shape {
-                Shape::Cut { shapes, .. } => self.parts(shapes, id.with(at), around),
+                Shape::Cut { shapes, .. } => self.parts(shapes, id.with(at), (around, source)),
                 Shape::Part(part) => {
                     let id = if part.key.is_empty() { id.with(at) } else { id.with(&part.key) };
                     self.is_on = true;
                     self.has_hands |= has_hands(&part.look) || !part.on.is_empty();
                     let address = std::ptr::from_ref::<Part>(part).addr();
-                    let around = Some(self.put(What::Part(part), id, around, address));
-                    self.parts(&part.shapes, id, around);
+                    let entry = Entry { what: What::Part(part), id, source, around };
+                    let around = Some(self.put(entry, address));
+                    self.parts(&part.shapes, id, (around, source));
                 }
                 _ => {}
             }
         }
     }
 
-    fn put(&mut self, what: What<'d>, id: Id, around: Option<usize>, address: usize) -> usize {
+    fn put(&mut self, entry: Entry<'d>, address: usize) -> usize {
         let at = self.entries.len();
-        self.entries.push(Entry { what, id, around });
+        self.entries.push(entry);
         self.by_node.insert(address, at);
         at
     }
@@ -308,6 +321,25 @@ impl<'d> Alive<'d> {
             Some((around, self.entry(around)?))
         };
         std::iter::successors(at.and_then(|at| Some((at, self.entry(at)?))), step)
+    }
+
+    /// Whether a tool put the entry `at` in `state`. What cannot be used is never under a hand.
+    pub fn is_forced(&self, at: usize, state: State) -> bool {
+        let Some(forced) = self.probe.as_deref().map(Probe::forced) else { return false };
+        let is_so = self.entry(at).is_some_and(|own| forced.has(state, own.source));
+        let needs_use = matches!(state, State::Hover | State::Pressed | State::Dragged);
+        is_so && !(needs_use && self.is_disabled(at))
+    }
+
+    /// Whether the entry or anything around it says why it cannot be used.
+    pub fn is_disabled(&self, at: usize) -> bool {
+        self.chain(Some(at)).any(|(_, own)| own.what.look().disabled_because.is_some())
+    }
+
+    /// Whether the hand itself has put the entry `at` in `state`: for what opens because of it.
+    pub fn is_by_hand(&self, at: usize, state: State) -> bool {
+        let Some(entry) = self.entry(at) else { return false };
+        self.kept().nodes.get(&entry.id).is_some_and(|own| own.states.has(state))
     }
 
     fn eyes<'a>(&'a self, kept: &'a Kept, at: usize, width: f32) -> Eyes<'a, 'd> {
@@ -464,6 +496,9 @@ struct Eyes<'a, 'd> {
 impl Around for Eyes<'_, '_> {
     fn is(&self, state: State) -> bool {
         let Some(entry) = self.alive.entry(self.at) else { return false };
+        if self.alive.is_forced(self.at, state) {
+            return true;
+        }
         let memory = self.kept.nodes.get(&entry.id);
         if let Some(own) = memory.filter(|own| own.told.has(state)) {
             return own.states.has(state);
@@ -537,10 +572,12 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     pub fn begin(&mut self, on: &S::Floor, node: &'d Node, id: Id, width: f32) {
         let own = id.with("alive");
         let world = self.stage.world(on);
+        let probe = self.probe.clone();
+        let world = probe.as_ref().map_or(world, |own| own.forced().around(world));
         // Most views have nothing that is alive, and then none of this is kept.
         let before = self.stage.recall::<Arc<Mutex<Kept>>>(on, own);
         let is_new = before.is_none();
-        self.alive = Alive::of(node, id, before.unwrap_or_default(), world);
+        self.alive = Alive::of(node, id, before.unwrap_or_default(), (world, probe));
         if self.alive.is_on {
             self.alive.begin();
             if is_new {

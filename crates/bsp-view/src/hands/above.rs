@@ -83,13 +83,15 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         (self.given, self.groups) = (given, groups);
     }
 
-    /// Whether the pointer has rested on the entry, or the keyboard is on it.
+    /// Whether the pointer has rested on the entry, or the keyboard is on it. A hand's own: a tool
+    /// that puts all of a view under one opens no tips.
     fn rests_on(&mut self, at: usize) -> bool {
-        if self.is(at, State::FocusSeen) {
+        if self.alive.is_by_hand(at, State::FocusSeen) {
             return true;
         }
         let now = self.alive.world.now;
-        let is_over = self.is(at, State::Hover) && !self.is(at, State::Pressed);
+        let by_hand = |state| self.alive.is_by_hand(at, state);
+        let is_over = by_hand(State::Hover) && !by_hand(State::Pressed);
         let mut since = now;
         self.alive.note(at, |own| {
             own.rests_since = is_over.then(|| own.rests_since.unwrap_or(now));

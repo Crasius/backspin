@@ -55,6 +55,7 @@ use backspin_contract::op::Fault;
 use backspin_contract::package::{Permission, SettingValue, SettingValues};
 use backspin_contract::place::Place;
 use backspin_contract::{Blob, decode, encode};
+use bsp_view::Probe;
 use egui::{Id, Rect};
 use ui_theme::theme::look::Look;
 
@@ -108,6 +109,8 @@ pub struct Places {
     looks: RefCell<Vec<looks::Own>>,
     picked: Cell<Option<Picked>>,
     around: Cell<Around>,
+    /// The tool that watches every view drawn here ([`Self::watch`]).
+    probe: RefCell<Option<Rc<Probe>>>,
 }
 
 /// What goes on around the views, as only the app knows it ([`Places::stand_in`]).
@@ -147,6 +150,7 @@ impl Places {
             looks: RefCell::default(),
             picked: Cell::new(None),
             around: Cell::default(),
+            probe: RefCell::default(),
         }
     }
 
@@ -404,6 +408,15 @@ impl Places {
     /// Says what goes on around the views, for looks that depend on it. Whether it is new.
     pub fn stand_in(&self, around: Around) -> bool {
         self.around.replace(around) != around
+    }
+
+    /// Has `by` watch every view that is drawn: for a program that shows an author their view.
+    pub fn watch(&self, by: Rc<Probe>) {
+        self.probe.replace(Some(by));
+    }
+
+    pub(crate) fn probe(&self) -> Option<Rc<Probe>> {
+        self.probe.borrow().clone()
     }
 
     pub(crate) fn around(&self) -> Around {

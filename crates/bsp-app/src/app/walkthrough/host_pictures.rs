@@ -204,6 +204,11 @@ fn the_prototype_in_german() {
     stage.click_at(card.center(), PointerButton::Secondary);
     save(&mut stage, "german-menu");
     drop(stage);
+    // A game without matches stands by evening.
+    left.library.pick(Pick::Game(GameId::new("valorant")));
+    let mut stage = speaking("german-valorant", &left, "de", "CS2-Matches");
+    shoot(&mut stage, "german-valorant");
+    drop(stage);
     for (game, page) in [("cs2", "CS2-Matches"), ("league-of-legends", "League-Matches")] {
         left.library.clear();
         left.library.pick(Pick::Game(GameId::new(game)));

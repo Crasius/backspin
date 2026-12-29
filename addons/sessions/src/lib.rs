@@ -25,19 +25,24 @@ impl Sessions {
         Some(evening(clip))
     }
 
-    /// `Friday, 27 December`, `20:14 to 23:40 · 9 clips · 31 kills`
+    /// Among several games `VALORANT`, `20:14 to 23:40 · 9 clips · 31 kills`: the wall says the day.
+    /// Alone the game is known, and `Friday, 27 December` takes its place.
     fn evening(&self, clips: &[&Clip]) -> Heading {
         // The newest comes first.
         let (Some(last), Some(first)) = (clips.first(), clips.last()) else {
             return Heading::default();
         };
-        let mut line = vec![t!("from_to", from = first.created.clock(), to = last.ends().clock())];
-        line.push(t!("clips", count = clips.len()));
+        let (from, to) = (first.created.clock(), last.ends().clock());
+        let mut line = vec![t!("clips", count = clips.len())];
         let kills: usize = clips.iter().map(|clip| clip.moments_of("kill").count()).sum();
         if kills > 0 {
             line.push(t!("kills", count = kills));
         }
-        Heading::new(name(first)).line(line.join(" · "))
+        let line = line.join(" · ");
+        let when = t!("from_to", from = &from, to = &to);
+        let alone = row((heading(name(first)), text(format!("{when} · {line}")).muted()));
+        let when = if is_night(first) { t!("night_from_to", from, to) } else { when };
+        Heading::new(&first.game_name).line(format!("{when} · {line}")).single_game_view(alone)
     }
 
     fn scenario_of(&self, clip: &Clip) -> Option<String> {
@@ -60,11 +65,18 @@ fn evening(clip: &Clip) -> Day {
     (clip.created - hours(settings::<Prefs>().turns_at.into())).day()
 }
 
-/// The evening whose first clip is `first`: `Monday, 28 December`. When all of it was played after
-/// midnight, that name over clips from 01:30 reads as a mistake, so it is a night.
+/// Whether all of the evening whose first clip is `first` was played after midnight. The name of
+/// its evening over clips from 01:30 reads as a mistake, so it is a night.
+fn is_night(first: &Clip) -> bool {
+    first.created.day() != evening(first)
+}
+
+/// `Monday, 28 December`
 fn name(first: &Clip) -> String {
-    let (day, evening) = (first.created.day(), evening(first));
-    if day == evening { evening.name() } else { t!("night", day = day.name()) }
+    match is_night(first) {
+        true => t!("night", day = first.created.day().name()),
+        false => evening(first).name(),
+    }
 }
 
 backspin::export!(Sessions);
@@ -86,6 +98,9 @@ mod tests {
     fn an_evening_goes_on_past_midnight() {
         let mut app = TestApp::<Sessions>::new();
         let kill = Moment { kind: "kill".into(), ..Moment::default() };
+        let title = |heading: &backspin::contract::place::Heading| {
+            heading.single_game_view.as_ref().unwrap().words()[0].to_owned()
+        };
         let first = app.clip(Clip { moments: vec![kill], ..at(mins(14)) });
         let late = app.clip(at(hours(8)));
         let next = app.clip(at(hours(24)));
@@ -94,12 +109,14 @@ mod tests {
 
         assert_eq!(wall.len(), 2);
         assert_eq!((&wall[0].clips, &wall[1].clips), (&vec![next], &vec![late, first]));
-        assert_eq!(wall[1].heading.title, "Tuesday, 14 November");
-        assert_eq!(wall[1].heading.line, "18:14 to 02:00 · 2 clips · 1 kill");
+        // Among several games the wall says the day, and the heading whose clips these are.
+        let heading = &wall[1].heading;
+        assert_eq!((&*heading.title, title(heading)), ("cs2", "Tuesday, 14 November".to_owned()));
+        assert_eq!(heading.line, "18:14 to 02:00 · 2 clips · 1 kill");
 
         app.settings(&Prefs { turns_at: 0 });
-        assert_eq!(app.wall("cs2")[0].heading.title, "Wednesday, 15 November");
         let wall = app.wall("cs2");
+        assert_eq!(title(&wall[0].heading), "Wednesday, 15 November");
         assert_eq!((&wall[0].clips, &wall[1].clips), (&vec![next, late], &vec![first]));
     }
 
@@ -107,7 +124,10 @@ mod tests {
     fn what_was_played_only_after_midnight_is_called_a_night() {
         let mut app = TestApp::<Sessions>::new();
         app.clip(at(hours(8)));
-        assert_eq!(app.wall("cs2")[0].heading.title, "Night to Wednesday, 15 November");
+        let heading = &app.wall("cs2")[0].heading;
+        let alone = heading.single_game_view.as_ref().unwrap().words();
+        assert_eq!(alone, ["Night to Wednesday, 15 November", "02:00 to 02:00 · 1 clip"]);
+        assert_eq!(heading.line, "Night, 02:00 to 02:00 · 1 clip");
     }
 
     #[test]

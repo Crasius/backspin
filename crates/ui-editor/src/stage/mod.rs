@@ -80,7 +80,6 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use bsp_i18n::{Language, language};
 use bsp_model::clip::Trim;
 use bsp_model::clip::overlay::Place;
-use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{ExportPreset, LayerSettings};
 use bsp_model::time::TimeSpan;

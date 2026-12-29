@@ -64,7 +64,7 @@ impl OverlaySettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clip::overlay::{CapPreset, KeysPreset, KeysStyle, MousePreset, MouseStyle};
+    use crate::clip::overlay::{KeysPreset, KeysStyle, MousePreset, MouseStyle};
     use crate::settings::Settings;
 
     #[test]

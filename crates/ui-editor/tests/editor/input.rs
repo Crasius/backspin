@@ -2,7 +2,6 @@
 //! strip, with the layers' switch only where a layer can stand over the clip; what the lane says of
 //! a track it cannot read and of the typing guard; both saves carrying the track.
 
-use bsp_model::time::TimeSpan;
 use bsp_store::library::input::input_path;
 use bsp_store::library::{ClipEntry, read_entry};
 use egui::accesskit::{Role, Toggled};

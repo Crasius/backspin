@@ -85,7 +85,7 @@ fn long(scratch: &Scratch) -> Harness<'static, State> {
 /// Brings one screen up over the page.
 type Open = fn(&mut Harness<'_, State>);
 
-const SCREENS: [(&str, Page, Open); 9] = [
+const SCREENS: [(&str, Page, Open); 8] = [
     ("activity", Page::About, |harness| {
         harness.state_mut().page_mut().view.activity = Dialog::Opening;
     }),

@@ -6,7 +6,7 @@
 use bsp_i18n::t;
 use bsp_model::clip::AudioTrackKind;
 use egui::accesskit::Role;
-use egui::{Color32, Galley, Key, Rect, ScrollArea, Sense, Ui, Vec2, WidgetInfo, pos2, vec2};
+use egui::{Galley, Key, Rect, ScrollArea, Sense, Ui, Vec2, WidgetInfo, pos2, vec2};
 use std::sync::Arc;
 use ui_player::{Listening, PlayerState, Speed};
 use ui_theme::text;

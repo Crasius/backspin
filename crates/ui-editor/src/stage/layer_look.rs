@@ -72,10 +72,6 @@ impl Looks {
         self.open.take().is_some()
     }
 
-    pub fn is_open(&self) -> bool {
-        self.open.is_some()
-    }
-
     /// The layer's name while its look is open and it still stands over the clip.
     pub fn title(&self, over: &[Rc<Added>]) -> Option<String> {
         let open = self.open.as_ref()?;

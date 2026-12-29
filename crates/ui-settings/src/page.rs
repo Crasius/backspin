@@ -126,7 +126,6 @@ pub struct SettingsPage {
     playback: PlaybackCheck,
     /// The build, the licences and the notices About shows (`crate::about`).
     pub(crate) about: crate::About,
-    pub(crate) utc_offset_minutes: i32,
     pub(crate) keyboards: input::Keyboards,
     /// The places off this PC that keep copies of the clips (`addons`).
     pub(crate) places: addons::Places,
@@ -212,7 +211,6 @@ impl SettingsPage {
             metered_at: None,
             action: None,
             about,
-            utc_offset_minutes,
             keyboards: input::Keyboards::default(),
             places: addons::Places::default(),
             looks: Looks::default(),

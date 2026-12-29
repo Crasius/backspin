@@ -30,6 +30,7 @@ use backspin_contract::drawing::Drawing;
 use backspin_contract::place::Content;
 use bsp_model::clip::overlay::Place;
 use bsp_model::settings::LayerSettings;
+use bsp_model::time::TimeSpan;
 use egui::{Id, Rect, Ui};
 use ui_overlay::layer::Layer;
 use ui_overlay::rules;

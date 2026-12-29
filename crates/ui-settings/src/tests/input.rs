@@ -14,8 +14,7 @@ use ui_theme::test_support::shots;
 
 use super::Settle as _;
 use super::own::{cs2, open_tab, second, set, settings as with_cs2};
-use super::{Scratch, State, choose, harness, press, saved, settle, show_page, shows};
-use crate::Page;
+use super::{Scratch, State, harness, press, saved, settle, shows};
 use crate::ui::bind::input::{DEPTH_OFF, DONE, EDIT, LEFT_HAND, NONE, TITLE};
 use crate::ui::game::note;
 

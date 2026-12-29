@@ -316,24 +316,6 @@ mod tests {
         assert_eq!(part.shown(), [Cap::of(CapKey::Key(KeyPos::SPACE))], "the user's caps win");
     }
 
-    /// The Size slider's number: a percent of a 238 px pad and of a 44 px cap at 1080p, from 50
-    /// to 250 %.
-    #[test]
-    fn a_parts_size_is_a_percent_of_its_default() {
-        let mut overlay = InputOverlay::default();
-        assert_eq!((overlay.mouse.size_percent(), overlay.keys.size_percent()), (100, 100));
-        overlay.mouse.set_size_percent(250);
-        overlay.keys.set_size_percent(60);
-        assert_eq!((overlay.mouse.place.height, overlay.keys.place.height), (5510, 244));
-        assert_eq!((overlay.mouse.size_percent(), overlay.keys.size_percent()), (250, 60));
-        overlay.keys.set_size_percent(9);
-        assert_eq!(overlay.keys.size_percent(), 50, "the slider's least");
-        let range =
-            |default| (height_at(default, SIZE_PERCENT.0), height_at(default, SIZE_PERCENT.1));
-        assert_eq!(MousePart::HEIGHTS, range(MousePart::DEFAULT_HEIGHT));
-        assert_eq!(KeysPart::HEIGHTS, range(KeysPart::DEFAULT_HEIGHT));
-    }
-
     #[test]
     fn a_hand_edited_overlay_clamps_places_and_labels_and_keeps_each_key_once() {
         let w = CapKey::Key(KeyPos::W);

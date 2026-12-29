@@ -52,7 +52,7 @@ fn start(name: &str) -> Stage {
     let world = World::new(name);
     world.recorder.serve();
     world.write_clips(&[Clip::new(1).lasting(3)]);
-    let addons = bsp_addon_stage::Stage::new(world.scratch.paths().clone(), Time(NOW_MS))
+    let addons = bsp_addon_stage::Stage::new(world.scratch.paths(), Time(NOW_MS))
         .with::<mouse_overlay::MouseOverlay>("mouse-overlay", "Mouse", "mouse")
         .with::<keyboard_overlay::KeyboardOverlay>("keyboard-overlay", "Keys", "keyboard");
     let mut parts = world.parts();
@@ -67,19 +67,23 @@ fn start(name: &str) -> Stage {
     stage
 }
 
-/// Which of [`LAYERS`] the clip's video shows with `on` switched on, or why there is none.
-fn shown(stage: &mut Stage, on: [bool; 2]) -> Result<[bool; 2], NoLayers> {
-    let entry = stage.harness.state().library.entries()[0].clone();
+/// Which of [`LAYERS`] a video shows, or why there is none.
+type Drawn = Result<[bool; 2], NoLayers>;
+
+/// Saves the clip's video with those of [`LAYERS`] that are `on`, and holds it against `wanted`.
+fn saves(stage: &mut Stage, on: [bool; 2], wanted: &Drawn, why: &str) {
     let mut overlay = InputOverlay { on: true, ..InputOverlay::default() };
     for (at, (name, on)) in (0..).zip(LAYERS.into_iter().zip(on)) {
         let place = Place { x: 2_500 + at * 4_000, y: 5_000, height: 2_000 };
         overlay.layers.insert(name.to_owned(), LayerLook { on, ..LayerLook::at(place) });
     }
-    gathered(stage, ForClip { source: entry.video_path, range: None, overlay })
+    saves_as(stage, overlay, wanted, why);
 }
 
-fn gathered(stage: &mut Stage, clip: ForClip) -> Result<[bool; 2], NoLayers> {
+fn saves_as(stage: &mut Stage, overlay: InputOverlay, wanted: &Drawn, why: &str) {
+    let source = stage.harness.state().library.entries()[0].video_path.clone();
     let folder = stage.world.scratch.paths().local_dir().join("layers");
+    let clip = ForClip { source, range: None, overlay };
     let (_, asked) = stage.harness.state().exports.layers().ask(clip);
     let (tell, told) = std::sync::mpsc::channel();
     let ctx = stage.harness.ctx.clone();
@@ -96,15 +100,16 @@ fn gathered(stage: &mut Stage, clip: ForClip) -> Result<[bool; 2], NoLayers> {
         is_made
     });
     write.join().unwrap();
-    let Some(file) = made.into_inner().unwrap()? else { return Ok([false; 2]) };
-    let mut reader = Reader::new(std::fs::File::open(file.path()).unwrap()).unwrap();
-    // One second in; the layers that are on, in their order, those without data empty.
-    let shown = reader.at(1_000_000).unwrap();
-    let is_left = |layer: &Option<(_, bsp_draw::reel::Stands)>| {
-        layer.as_ref().map(|(_, stands)| stands.middle[0] < 0.5)
-    };
-    let left: Vec<bool> = shown.iter().filter_map(is_left).collect();
-    Ok([left.contains(&true), left.contains(&false)])
+    let drawn = made.into_inner().unwrap().map(|file| {
+        file.map_or([false; 2], |file| {
+            // One second in: the layers that have something to show, by where they stand.
+            let mut reader = Reader::new(std::fs::File::open(file.path()).unwrap()).unwrap();
+            let shown = reader.at(1_000_000).unwrap();
+            let stand: Vec<f32> = shown.into_iter().flatten().map(|own| own.1.middle[0]).collect();
+            [stand.iter().any(|x| *x < 0.5), stand.iter().any(|x| *x > 0.5)]
+        })
+    });
+    assert_eq!(&drawn, wanted, "{why}");
 }
 
 /// Writes `track` as the input of the app's clip; none takes it away.
@@ -143,26 +148,24 @@ fn track(has_mouse: bool, has_keys: bool) -> Track {
 fn only_the_parts_that_are_on_and_have_data_show() {
     let mut stage = start("overlay-export-parts");
     records(&mut stage, Some(&track(true, true)));
-    assert_eq!(shown(&mut stage, [true, true]), Ok([true, true]));
-    assert_eq!(shown(&mut stage, [false, true]), Ok([false, true]), "the pad is off");
-    assert_eq!(shown(&mut stage, [false, false]), Ok([false, false]), "nothing to draw");
-    let source = stage.harness.state().library.entries()[0].video_path.clone();
-    let off = ForClip { source, range: None, overlay: InputOverlay::default() };
-    assert_eq!(gathered(&mut stage, off), Ok([false, false]), "the layer is off");
+    saves(&mut stage, [true, true], &Ok([true, true]), "both");
+    saves(&mut stage, [false, true], &Ok([false, true]), "the pad is off");
+    saves(&mut stage, [false, false], &Ok([false, false]), "nothing to draw");
+    saves_as(&mut stage, InputOverlay::default(), &Ok([false, false]), "the overlay is off");
 
     records(&mut stage, Some(&track(false, true)));
-    assert_eq!(shown(&mut stage, [true, true]), Ok([false, true]), "no mouse was recorded");
+    saves(&mut stage, [true, true], &Ok([false, true]), "no mouse was recorded");
     records(&mut stage, Some(&track(false, false)));
-    assert_eq!(shown(&mut stage, [true, true]), Ok([false, false]), "nothing was");
+    saves(&mut stage, [true, true], &Ok([false, false]), "nothing was");
 }
 
 #[test]
 fn a_missing_input_track_is_refused_with_its_reason() {
     let mut stage = start("overlay-export-refused");
-    assert_eq!(shown(&mut stage, [true, true]), Err(NoLayers::NoInput));
+    saves(&mut stage, [true, true], &Err(NoLayers::NoInput), "no track");
     records(&mut stage, Some(&track(true, true)));
-    assert_eq!(shown(&mut stage, [true, true]), Ok([true, true]));
+    saves(&mut stage, [true, true], &Ok([true, true]), "a track");
     records(&mut stage, None);
-    assert_eq!(shown(&mut stage, [true, true]), Err(NoLayers::NoInput));
-    assert_eq!(shown(&mut stage, [false, false]), Ok([false, false]), "nothing is on");
+    saves(&mut stage, [true, true], &Err(NoLayers::NoInput), "the track is gone");
+    saves(&mut stage, [false, false], &Ok([false, false]), "nothing is on");
 }

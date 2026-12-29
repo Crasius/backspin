@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use backspin_contract::clip::{Moment, Span};
 use backspin_contract::drawing::{Anchor, Color, Drawing, Shape};
-use backspin_contract::layer::{Drawn, Layer, Spot};
+use backspin_contract::layer::{Drawn, Layer, LayerWords, Spot};
 use backspin_contract::link::{About, AddonState, FromHost, ToHost};
 use backspin_contract::package::Package;
 use backspin_contract::place::{Content, Contribution, Mark, Place};
@@ -100,16 +100,6 @@ impl Host {
         host.0.borrow_mut().shows = shows;
         host.say(vec![AddonState { package, is_on: true, ..AddonState::default() }]);
         host
-    }
-
-    /// What the last list of add-ons said of "Matches".
-    fn said(&self) -> AddonState {
-        let told = self.0.borrow();
-        let said = told.queue.iter().rev().find_map(|message| match message {
-            FromHost::Addons(own) => own.first().cloned(),
-            _ => None,
-        });
-        said.expect("the add-on is known")
     }
 
     fn say(&self, addons: Vec<AddonState>) {
@@ -404,6 +394,13 @@ fn with_a_layer() -> Host {
     let mut own = contribution("score", &Place::Overlay, "Score");
     own.layer = Some(Box::new(Layer {
         spot: Spot { x: 8_500, y: 1_500, height: 2_000 },
+        words: LayerWords {
+            look: "Score look".into(),
+            customize: "Customize the score".into(),
+            on_picture: "Score. The arrows move it.".into(),
+            corner: "Size the score".into(),
+            ..LayerWords::default()
+        },
         ..Layer::default()
     }));
     let host = Host::with(vec![(own, Content::Nothing)]);

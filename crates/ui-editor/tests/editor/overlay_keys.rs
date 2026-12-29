@@ -541,7 +541,8 @@ fn the_typing_guard_shows_idle_caps_and_hatches_the_lane() {
         step_to(&mut rig, index);
         let keys = keys(&rig);
         assert_eq!(keys.caps.len(), 26, "frame {index}: the caps stay on the picture");
-        assert!(keys.caps.iter().all(|cap| cap.depth == 0.0), "the guard holds: they are idle");
+        let pressed: Vec<_> = keys.caps.iter().filter(|cap| cap.depth != 0.0).collect();
+        assert!(pressed.is_empty(), "frame {index}: the guard holds: {pressed:?}");
     }
     assert!(shown(&rig).hatches > 0, "the lane hatches the guard's span");
     step_to(&mut rig, 75);

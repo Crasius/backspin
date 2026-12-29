@@ -72,10 +72,11 @@ fn a_cut_file_draws_the_frames_its_source_drew() {
 fn the_input_span_reaches_back_as_far_as_the_models_read() {
     let mut track = Recorded::new(Cursor::new(synthetic::file(70, 7))).unwrap();
     assert!(track.about().has_mouse && track.about().has_keys);
-    let whole = track.between(Span(-5_000), Span(65_000)).unwrap();
     let (caps, reach) = (caps(), track.about().reach);
     for at_ms in [0, 15_000, 29_990, 30_010, 59_000, 1_000] {
         let span = around(&mut track, at_ms);
+        // As much of it as is ever handed out at once, the frame in its middle.
+        let whole = track.between(Span(at_ms - 30_000), Span(at_ms + 30_000)).unwrap();
         assert_eq!(
             trails(&span, reach, at_ms),
             trails(&whole, reach, at_ms),

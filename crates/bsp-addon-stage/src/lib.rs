@@ -188,8 +188,12 @@ impl Stage {
     }
 
     fn list(&self) {
-        let addons = self.0.addons.borrow();
-        self.say(FromHost::Addons(addons.iter().map(|own| own.state.borrow().clone()).collect()));
+        let (addons, language) = (self.0.addons.borrow(), self.0.language.borrow());
+        let said = addons.iter().map(|own| {
+            let state = own.state.borrow().clone();
+            AddonState { package: state.package.in_language(&language), ..state }
+        });
+        self.say(FromHost::Addons(said.collect()));
     }
 
     /// Tells an add-on something, and does what it says to that.
@@ -363,6 +367,7 @@ impl Link for Stage {
             }
             ToHost::Language(language) => {
                 self.0.language.replace(language);
+                self.list();
                 self.everybody_hears(&ToAddon::Changed(Changed::Language));
             }
             _ => {}

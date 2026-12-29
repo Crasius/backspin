@@ -79,7 +79,7 @@ fn every_look_stays_inside_its_canvas() {
             }
         }
     }
-    assert!(frames > 40, "every look of both layers: {frames}");
+    assert_eq!(frames, 36, "three looks of both layers, on two sizes at three times");
 }
 
 #[test]

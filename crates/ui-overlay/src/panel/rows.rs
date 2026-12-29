@@ -98,7 +98,8 @@ fn stand(slider: &Slider, value: f64) -> f64 {
 
 /// The value `slider` writes when the user leaves it at `to`.
 fn value_of(slider: &Slider, to: f32) -> f64 {
-    let (least, most) = (slider.min * slider.keeps, slider.max * slider.keeps);
+    // Whatever the last bit of the factor says.
+    let kept = |stands: f64| (stands * slider.keeps * 1e4).round() / 1e4;
     if slider.is_log {
         return f64::from(whole(10.0_f32.powf(to))).clamp(slider.min, slider.max);
     }
@@ -106,8 +107,8 @@ fn value_of(slider: &Slider, to: f32) -> f64 {
     if slider.snaps && slider.step >= 1.0 {
         stands = ((stands + (slider.step / 2.0).floor()) / slider.step).floor() * slider.step;
     }
-    // Half of a value rounds up, whatever the last bit of the factor says.
-    ((stands * slider.keeps * 1e4).round() / 1e4).round().clamp(least, most)
+    // Half of a value rounds up.
+    kept(stands).round().clamp(kept(slider.min), kept(slider.max))
 }
 
 /// The number written beside `slider` at `value`, with the fewest decimals that say it, or with

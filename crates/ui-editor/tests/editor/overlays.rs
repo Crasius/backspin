@@ -104,7 +104,7 @@ fn key_of(id: &str) -> CapKey {
 /// Where `key` stands on the board while the user gave it no place.
 pub fn home_of(key: KeyPos) -> Option<CapCell> {
     let pieces = pieces();
-    home(&pieces, PieceKey::of(&pieces, &format!("k{}", key.bits())).expect("a cap"))
+    home(&pieces, PieceKey::of(&pieces, &format!("k{}", key.bits()))?)
 }
 
 /// The keyboard as `shown` drew it.

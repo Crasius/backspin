@@ -98,10 +98,10 @@ fn is_disabled(rig: &Rig, name: &str) -> bool {
     rig.harness.get_by_role_and_label(Role::Button, name).accesskit_node().is_disabled()
 }
 
-/// The Overlay section's height: from its head to the first tag row below it.
+/// The Overlay section's height: from its head to the moments below it.
 fn section_height(rig: &Rig) -> f32 {
     let head = rig.harness.get_by_role_and_label(Role::Heading, "Overlay").rect();
-    rig.harness.get_by_role_and_label(Role::Label, "Tags").rect().top() - head.top()
+    rig.harness.get_by_role_and_label(Role::Heading, "Moments").rect().top() - head.top()
 }
 
 /// Whether "Export" shows `reason` as its tooltip.

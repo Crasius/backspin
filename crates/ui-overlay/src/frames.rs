@@ -114,7 +114,7 @@ pub struct Moment {
 impl Moment {
     /// `at` of a clip that is `length` long.
     pub fn new(at: TimeSpan, runs: Runs, steps: Steps, length: TimeSpan) -> Self {
-        Self { at, runs, steps, last: steps.at(length), is_looping: false }
+        Self { at, runs, steps, last: steps.at(length).saturating_sub(1), is_looping: false }
     }
 
     /// `at` of one that begins again after `length`.

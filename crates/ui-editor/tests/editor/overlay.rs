@@ -175,10 +175,10 @@ fn the_lane_and_the_section_are_there_only_for_a_clip_with_input_data() {
     assert!(places.controls.top() >= places.lane.bottom() + 8.0, "under the lane");
     let head = rig.harness.get_by_role_and_label(Role::Heading, "Overlay").rect();
     let size = rig.harness.get_by_label_contains("Size: ").rect();
-    let tags = rig.harness.get_by_role_and_label(Role::Label, "Tags").rect();
+    let moments = rig.harness.get_by_role_and_label(Role::Heading, "Moments").rect();
     assert!(
-        size.bottom() < head.top() && head.bottom() < tags.top(),
-        "overlay stays reachable above tags"
+        size.bottom() < head.top() && head.bottom() < moments.top(),
+        "overlay stays reachable above the moments"
     );
     assert!(places.aside.contains_rect(head));
     assert!(rig.harness.query_by_label("Follows All games").is_some());
@@ -485,10 +485,11 @@ fn both_saves_carry_the_input_track_and_the_look() {
             && editor.player().shown().is_some()
             && editor.overlay().is_some_and(|overlay| overlay.is_ready())
     });
-    // The first frame with both the picture and the track draws the pad: nothing asks for the
-    // next frame of a paused clip, and a pad left for it stayed away until the pointer moved.
-    assert!(has_pad(&rig), "the pad on the first frame with picture and track");
+    // The first frame with both the picture and the track asks for the pad and its answer draws it:
+    // nothing else asks for the next frame of a paused clip, and a pad left for it stayed away until
+    // the pointer moved.
     rig.settle("the pad's trail", |shell| overlay_of(shell.editor()).is_traced());
+    assert!(has_pad(&rig), "the pad once picture and track are there");
     let entry = written(&mut rig);
     assert_eq!(entry.sidecar.overlay.as_ref().map(filed), Some(own), "the look stays");
     assert_eq!(entry.sidecar.duration, new.sidecar.duration);

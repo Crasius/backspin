@@ -166,13 +166,13 @@ pub(super) struct Front<M> {
 
 impl<M: Send + 'static> Front<M> {
     pub(super) fn new(
-        site: Site,
+        site: Arc<Site>,
         data_pipes: String,
         post: Post<M>,
         shows: Arc<dyn Shows>,
     ) -> Self {
         Self {
-            site: Arc::new(site),
+            site,
             data_pipes,
             post,
             shows,

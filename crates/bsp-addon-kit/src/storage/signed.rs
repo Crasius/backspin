@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use backspin_contract::op::{Fault, FaultKind};
 use backspin_contract::storage::{
-    Begin, Begun, HeldPart, PartAddress, ReadAddress, Stored, WhichParts,
+    Begin, Begun, HeldPart, ObjectAddress, PartAddress, ReadAddress, Stored, WhichParts,
 };
 use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::http::{Line, Timeouts, read_into, retry_after, transport_error};
@@ -52,6 +52,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use ureq::SendBody;
 use ureq::http::{Request, Response, StatusCode, Uri};
+
+use super::missing::Known;
 
 /// Part addresses asked for at once (our own).
 const BATCH: u32 = 64;
@@ -90,6 +92,8 @@ struct Common {
     /// Held while ended uploads are given up.
     clearing: Mutex<()>,
     has_no_room: AtomicBool,
+    /// An upload that ends here is one this PC has known, and each that begins is noted.
+    known: Arc<Known>,
 }
 
 /// One object's address and until when it is used. Its lock is held while a new one is asked for,
@@ -98,7 +102,12 @@ struct Common {
 struct Slot(Mutex<Option<(ReadAddress, Timestamp)>>);
 
 impl Shared {
-    pub(super) fn new(signs: Arc<dyn Signs>, clock: Arc<dyn Clock>, journals: PathBuf) -> Self {
+    pub(super) fn new(
+        signs: Arc<dyn Signs>,
+        clock: Arc<dyn Clock>,
+        journals: PathBuf,
+        known: Arc<Known>,
+    ) -> Self {
         Self(Arc::new(Common {
             signs,
             clock,
@@ -106,6 +115,7 @@ impl Shared {
             reads: Mutex::default(),
             clearing: Mutex::default(),
             has_no_room: AtomicBool::new(false),
+            known,
         }))
     }
 
@@ -195,7 +205,7 @@ impl SignedTarget {
 
     /// `url` when it leads to a host the add-on may reach.
     fn checked(&self, url: &str) -> Result<(), TargetError> {
-        let is_allowed = url.parse::<Uri>().ok().is_some_and(|uri| {
+        let is_allowed = url.parse::<Uri>().is_ok_and(|uri| {
             let has_user = uri.authority().is_some_and(|own| own.as_str().contains('@'));
             let host = uri.host().unwrap_or_default().to_ascii_lowercase();
             let is_here = matches!(host.as_str(), "127.0.0.1" | "localhost");
@@ -219,8 +229,39 @@ impl SignedTarget {
 
     fn complete(&self, upload: &str) -> Result<Stored, TargetError> {
         let stored: Stored = self.call(text!("storage.call.finish"), "finish", (upload,))?;
+        self.shared.0.known.uploaded(&stored.object);
         *lock(&self.finished) = Some(stored.clone());
         Ok(stored)
+    }
+
+    /// Every file of the account.
+    pub(super) fn objects(&self) -> Result<Vec<Stored>, TargetError> {
+        self.call(text!("storage.call.list"), "list", ())
+    }
+
+    /// Where the small ones among `objects` are read from, by their names.
+    pub(super) fn addresses(
+        &self,
+        objects: Vec<String>,
+    ) -> Result<HashMap<String, ReadAddress>, TargetError> {
+        let what = text!("storage.call.read");
+        let given: Vec<ObjectAddress> = self.call(what, "reads", (objects,))?;
+        for own in &given {
+            self.checked(&own.address.url)?;
+        }
+        Ok(given.into_iter().map(|own| (own.object, own.address)).collect())
+    }
+
+    /// The `size` bytes of the small file at `address`.
+    pub(super) fn fetch(&self, address: &ReadAddress, size: u64) -> Result<Vec<u8>, TargetError> {
+        const WHAT: Text = text!("storage.call.read");
+        let answer = self.store(WHAT, Request::get(&address.url), SendBody::none());
+        let answer = answer.map_err(|(_status, error)| error)?;
+        // One more than it holds: the read meets the end, and the connection serves the next.
+        let mut bytes = vec![0; usize::try_from(size).unwrap_or(0) + 1];
+        let read = read_into(WHAT, answer.into_body(), &mut bytes)?;
+        bytes.truncate(read);
+        Ok(bytes)
     }
 
     /// An object that did not fit (module doc, Ended uploads).
@@ -347,9 +388,10 @@ fn failed(what: Text, fault: &Fault) -> TargetError {
         FaultKind::Declined => Problem::Stopped,
         FaultKind::Failed => Problem::Rejected,
     };
-    let why = match fault.text.is_empty() {
-        true => Kept::from(text!("storage.signed.no_answer")),
-        false => fault.text.clone().into(),
+    let why = if fault.text.is_empty() {
+        Kept::from(text!("storage.signed.no_answer"))
+    } else {
+        fault.text.clone().into()
     };
     TargetError::of_call(problem, what, why)
 }
@@ -398,6 +440,7 @@ impl Target for SignedTarget {
             };
             (begun.upload, begun.parts, Vec::new())
         };
+        self.shared.0.known.began(&upload);
         let (until, addresses) = (self.shared.0.clock.now(), BTreeMap::new());
         *lock(&self.open) = Some(Open { upload: upload.clone(), count, until, addresses });
         Ok(Session { object: upload.clone(), upload_id: Some(upload), held, checksum: false })

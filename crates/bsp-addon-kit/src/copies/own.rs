@@ -73,12 +73,13 @@ pub trait Own: Send + Sync {
 
 /// What a job works with (module doc).
 pub struct Hands<'a> {
-    pub(super) site: &'a Site,
-    pub(super) send: &'a dyn Fn(ClipId) -> Result<(), Kept>,
+    pub(crate) site: &'a Site,
+    /// Has the clip uploaded ([`Self::send_clip`]).
+    pub(crate) send: &'a dyn Fn(ClipId) -> Result<(), Kept>,
     /// Stops the job; [`StopSignal::on_stop`] ends what blocks.
     pub stop: &'a StopSignal,
     pub told: &'a Told,
-    pub(super) step: &'a dyn Fn(Step),
+    pub(crate) step: &'a dyn Fn(Step),
 }
 
 impl Hands<'_> {

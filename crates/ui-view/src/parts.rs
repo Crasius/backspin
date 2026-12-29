@@ -46,9 +46,6 @@ pub trait Parts {
     /// takes clips that are dropped somewhere else out of it.
     fn on_wall(&self, addon: &str) -> Option<String>;
 
-    /// Opens an address in the browser: a link was clicked. Only `http` and `https` come here.
-    fn open_url(&mut self, url: &str);
-
     /// Closes what the view stands in, when it is a sheet or a popover: a picker's Enter.
     fn close(&mut self);
 }
@@ -81,8 +78,6 @@ impl Parts for NoParts {
     fn on_wall(&self, _: &str) -> Option<String> {
         None
     }
-
-    fn open_url(&mut self, _: &str) {}
 
     fn close(&mut self) {}
 }

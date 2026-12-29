@@ -1,7 +1,12 @@
 //! Where a request may go: a host the add-on names, or the address the user entered.
 
-#![expect(clippy::unused_self, reason = "a handler is a method of the add-on")]
+#![expect(
+    clippy::needless_pass_by_value,
+    clippy::unused_self,
+    reason = "a handler is a method of the add-on and gets what is its own"
+)]
 
+use backspin::contract::op::{Op, Target};
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip};
 
@@ -119,4 +124,44 @@ fn a_secret_that_is_forgotten_is_not_set_and_goes_nowhere() {
     app.pick("Forget", []);
     app.pick("Tell", []);
     assert_eq!(app.failed(), ["`channel` is not set yet"]);
+}
+
+#[derive(Default)]
+struct Reader;
+
+impl Addon for Reader {
+    fn setup(app: &mut Setup<Self>) {
+        app.page("page", "Page", Self::page);
+        app.clip_menu("Look", Self::look);
+        app.may(Permission::Input, "to count your keys");
+        app.may(Permission::SendClips, "to show them on the site");
+    }
+}
+
+impl Reader {
+    fn page(&self) -> View {
+        link("Open the site", "https://a.net/?said=hello")
+    }
+
+    fn look(&self, clip: Clip) {
+        let _keys = input::between(&clip, Span(0), Span(1));
+    }
+}
+
+/// Regression: a link in a view opened by itself, also with what the add-on had seen of the user in
+/// its address, and nobody was asked.
+#[test]
+fn a_link_opens_as_every_address_and_asks_once_the_add_on_knows_the_user() {
+    let mut app = TestApp::<Reader>::new();
+    let opens = |app: &TestApp<Reader>| {
+        let is_open = |op: &&Op| matches!(op, Op::Open(Target::Url(_)));
+        app.did().iter().filter(is_open).count()
+    };
+    app.page("page").click("Open the site");
+    assert_eq!((opens(&app), app.questions().len()), (1, 0));
+
+    let own = app.clip(clip("cs2"));
+    app.pick("Look", [own]);
+    app.page("page").click("Open the site");
+    assert_eq!(app.questions(), ["May clips go to https://a.net/?said=hello?"]);
 }

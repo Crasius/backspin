@@ -4,7 +4,8 @@
 //! No add-on code runs here, and nothing here waits: a page asks a place in the frame it draws
 //! ([`ui_view::places`]) and gets what the add-on showed last.
 //!
-//! - [`line`]: the way to `Backspin Host.exe`, started when the first message goes to it.
+//! - [`line`]: the way to `Backspin Host.exe`, started when the first message goes to it; [`pipe`]
+//!   is the real one.
 //! - [`kept`]: what pages showed last, on the disk, so the first frame is whole.
 //! - [`list`] and [`details`]: the Add-ons page. [`sentences`] has its words, [`values`] draws
 //!   an add-on's settings with the settings pages' own rows.
@@ -33,17 +34,20 @@ pub mod line;
 pub mod list;
 pub mod pages;
 pub mod pictures;
+pub mod pipe;
 pub mod sentences;
 pub mod values;
 
+use std::path::Path;
 use std::sync::Arc;
 
 use backspin_contract::link::ToHost;
 use bsp_i18n::language;
 use bsp_model::ids::ClipId;
+use bsp_store::{AppPaths, packages};
 use egui::Context;
-use ui_theme::theme::icons;
-use ui_view::{Added, Kept, Places};
+use ui_theme::theme::{icons, look};
+use ui_view::{Added, Kept, Looks, Places};
 
 use self::line::{Line, State};
 use self::list::Asked;
@@ -64,6 +68,22 @@ pub struct HostParts {
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 impl HostParts {
+    /// The host beside the app, over the user's pipe, needed at once when an add-on is on. What
+    /// the views showed last lies in the cache under `paths`.
+    pub fn beside_app(paths: &AppPaths) -> Self {
+        let exe = std::env::current_exe().unwrap_or_default();
+        let programs = exe.parent().unwrap_or(Path::new("")).to_path_buf();
+        let starts = packages::switched_on(paths, &programs).iter().any(|own| own.package.has_code);
+        let views = paths.addon_views_dir();
+        let line: Box<dyn FnOnce(Wake) -> Box<dyn Line>> = match bsp_ipc::host_pipe_name() {
+            Ok(name) => Box::new(move |wake| {
+                Box::new(pipe::Pipe::new(name, programs.join(bsp_model::exe::HOST), wake))
+            }),
+            Err(_) => Box::new(|_| Box::new(line::NoLine)),
+        };
+        Self { line, kept: Box::new(kept::Folder::open(views)), starts }
+    }
+
     /// No host and no add-on.
     pub fn none() -> Self {
         Self { line: Box::new(|_| Box::new(line::NoLine)), kept: Box::new(kept::Nothing), starts: false }
@@ -86,6 +106,8 @@ pub struct Host {
     pub commands: commands::Commands,
     pub first: first::First,
     pub drafts: values::Drafts,
+    /// The looks they bring, and the one the app wears.
+    pub looks: Looks,
     /// The language the host was told.
     told: Option<&'static str>,
 }
@@ -105,6 +127,7 @@ impl Host {
             commands: commands::Commands::default(),
             first: first::First::new(is_first_start),
             drafts: values::Drafts::default(),
+            looks: Looks::default(),
             told: None,
         }
     }
@@ -168,6 +191,9 @@ pub fn follow(app: &mut App, ctx: &Context) {
         ctx.request_repaint();
     }
     pictures::follow(app, ctx, is_new);
+    if app.host.looks.follow(&app.host.places) {
+        dress(app, ctx);
+    }
     let tag = language().tag;
     if app.host.places.is_known() && app.host.told != Some(tag) {
         app.host.told = Some(tag);
@@ -188,6 +214,16 @@ pub fn follow(app: &mut App, ctx: &Context) {
         _ => return,
     };
     super::actions::navigate(app, ctx, Move::Open(home));
+}
+
+/// Puts the look the user picked on, tells the settings which there are, and keeps the choice.
+pub fn dress(app: &mut App, ctx: &Context) {
+    let looks = &app.host.looks;
+    look::wear(ctx, looks.worn());
+    app.ui_state.look = looks.choice().cloned();
+    let names = looks.offered().iter().map(|offered| offered.name.clone()).collect();
+    app.settings.set_looks(ui_settings::Looks { names, worn: looks.worn_at() });
+    ctx.request_repaint();
 }
 
 /// What stands over every page: an add-on's dialogs and questions, and the command search. The

@@ -369,13 +369,14 @@ impl<V> View<V> {
         self
     }
 
-    /// The icon of a button, a chip or a menu.
+    /// The icon of a button, a chip, a menu, an item or a field.
     #[must_use]
     pub fn icon(mut self, own: Icon) -> Self {
         if let Kind::Button { icon, .. }
         | Kind::Chip { icon, .. }
         | Kind::Menu { icon, .. }
-        | Kind::Item { icon, .. } = &mut self.kind
+        | Kind::Item { icon, .. }
+        | Kind::Field { icon, .. } = &mut self.kind
         {
             *icon = Some(own);
         }
@@ -572,6 +573,11 @@ pub fn submenu(label: impl Into<String>, entries: impl IntoIterator<Item = Entry
     Entry { own, handler: None, entries: entries.into_iter().collect() }
 }
 
+/// A line between two groups of a menu's entries.
+pub fn separator() -> Entry {
+    Entry::default()
+}
+
 impl Entry {
     #[must_use]
     pub fn icon(mut self, icon: Icon) -> Self {
@@ -721,6 +727,13 @@ pub fn wrap(children: impl Children) -> View {
 
 pub fn grid(columns: u16, children: impl Children) -> View {
     parent(Kind::Grid { columns }, children)
+}
+
+/// Rows below each other whose parts line up in columns, each as wide as it needs to be:
+/// `table(players.iter().map(|own| row((label(&own.name), text(own.kda)))).collect::<Vec<_>>())`.
+/// The rows of a [`list`] line up by themselves.
+pub fn table(rows: impl Children) -> View {
+    parent(Kind::Table, rows)
 }
 
 /// Over each other.
@@ -891,6 +904,7 @@ pub fn text_field(text: impl Into<String>) -> View<String> {
         lines: 0,
         suggestions: Vec::new(),
         takes_focus: false,
+        icon: None,
     })
 }
 

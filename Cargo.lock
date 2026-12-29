@@ -585,11 +585,9 @@ dependencies = [
 name = "backspin-contract"
 version = "0.7.3"
 dependencies = [
- "quote",
  "rmp-serde",
  "serde",
  "serde_json",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -5586,6 +5584,7 @@ dependencies = [
 name = "ui-editor"
 version = "0.7.3"
 dependencies = [
+ "backspin-contract",
  "bsp-i18n",
  "bsp-input",
  "bsp-media",
@@ -5595,12 +5594,14 @@ dependencies = [
  "egui_kittest",
  "image",
  "serde",
+ "serde_json",
  "tracing",
  "ui-base",
  "ui-editor",
  "ui-overlay",
  "ui-player",
  "ui-theme",
+ "ui-view",
  "ui-widgets",
 ]
 
@@ -5695,6 +5696,8 @@ dependencies = [
  "bsp-model",
  "egui",
  "egui_kittest",
+ "serde",
+ "serde_json",
  "tracing",
  "ui-theme",
  "ui-widgets",

@@ -64,6 +64,8 @@ pub(crate) enum RowId {
     StartWithWindows,
     Language,
     Theme,
+    /// The look an add-on brings; shown only while one can be picked.
+    Look,
     ClipSound,
     BestClipBig,
     HoverPreview,
@@ -200,6 +202,7 @@ impl RowId {
             | Self::OpenFolder
             | Self::KeptClips
             | Self::Move
+            | Self::Look
             | Self::OwnLicence
             | Self::ThirdParty
             | Self::Translation(_)

@@ -90,6 +90,7 @@ fn package() -> Package {
         one_clip: false,
         asks: false,
         runs: true,
+        stands: Some([1.0, 0.25]),
     };
     let kind = SettingKind::Number { min: -0.5, max: 1e300, step: 0.1, unit: "s".into() };
     let setup = Setup {

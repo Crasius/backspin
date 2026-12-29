@@ -206,7 +206,7 @@ pub mod prelude {
     pub use crate::contract::drawing::{Anchor, Color, Drawing, Shape};
     pub use crate::contract::message::GameRun;
     pub use crate::contract::op::{FaultKind, Media, Target, Track};
-    pub use crate::contract::package::Permission;
+    pub use crate::contract::package::{Permission, Theme};
     pub use crate::contract::place::Badge;
     pub use crate::contract::view::{Align, Choice, Icon, PickRow, Picture, Space, Spot, Tone};
     pub use crate::event::{
@@ -214,16 +214,17 @@ pub mod prelude {
     };
     pub use crate::interface::interface;
     pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};
-    pub use crate::setup::{CardFace, Frame, Heading, Mark, Setup, badge};
+    pub use crate::setup::{CardFace, Frame, Heading, Mark, OnWall, Setup, badge};
     pub use crate::sheet::Sheet;
     pub use crate::time::{Day, TimeExt};
     pub use crate::view::{
-        Entry, IntoView, Picked, View, asset, button, card, check, chip, clips as clip_grid,
+        Children, Entry, IntoView, Picked, View, asset, button, card, check, chip,
+        clips as clip_grid,
         column, display, divider, drawing, empty, entry, field, grid, heading, icon, item,
         keyed_list, label, letters, link, list, menu, number, pick_row, picker, picture, player,
-        progress, qr, region, row, scroll, section, segments, select, setting, skeleton, slider,
-        small, spacer, split, stack, stat, submenu, switch, tabs, text, text_field, title, toggle,
-        wrap,
+        progress, qr, region, row, scroll, section, segments, select, separator, setting, skeleton,
+        slider, small, spacer, split, stack, stat, submenu, switch, table, tabs, text, text_field,
+        title, toggle, wrap,
     };
     pub use crate::{
         Addon, Context, Error, Result, Saved, SavedMap, State, app, bail, clips, data, files, http,

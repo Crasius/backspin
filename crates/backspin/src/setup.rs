@@ -19,8 +19,8 @@ use backspin_contract::clip::{Clip, ClipId, Moment, Span};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::message::topic;
 use backspin_contract::op::Track;
-use backspin_contract::package::{Permission, Wish};
-use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject};
+use backspin_contract::package::{Permission, Theme, Wish};
+use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject, WallFilter};
 use backspin_contract::view::{Icon, Picture, Tone};
 use backspin_contract::{Blob, decode, name_of, package};
 
@@ -96,6 +96,13 @@ impl<'a> More<'a> {
         self
     }
 
+    /// Where a layer smaller than the picture stands until the user moves it: across and down, from
+    /// 0 (left, top) to 1 (right, bottom). `stands(1.0, 0.0)` is the top right corner.
+    pub fn stands(self, across: f32, down: f32) -> Self {
+        self.0.stands = Some([across, down]);
+        self
+    }
+
     /// Only for clips whose video lies on this PC.
     pub fn needs_video(self) -> Self {
         self.0.needs_video = true;
@@ -119,26 +126,40 @@ impl<'a> More<'a> {
 }
 
 /// What the handler of a menu entry on clips can take: one [`Clip`], then the entry is only
-/// there for one, or a `Vec<Clip>` for a selection of any size.
+/// there for one, or a `Vec<Clip>` for a selection of any size. A wall tool can take [`OnWall`].
 pub trait Picked: 'static {
     #[doc(hidden)]
     const IS_ONE: bool;
     #[doc(hidden)]
-    fn picked(clips: Vec<Clip>) -> Option<Self>
+    fn picked(clips: Vec<Clip>, filter: WallFilter) -> Option<Self>
     where
         Self: Sized;
 }
 
+/// The clips the wall shows and how the user narrowed it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OnWall {
+    pub clips: Vec<Clip>,
+    pub filter: WallFilter,
+}
+
+impl Picked for OnWall {
+    const IS_ONE: bool = false;
+    fn picked(clips: Vec<Clip>, filter: WallFilter) -> Option<Self> {
+        Some(Self { clips, filter })
+    }
+}
+
 impl Picked for Clip {
     const IS_ONE: bool = true;
-    fn picked(clips: Vec<Clip>) -> Option<Self> {
+    fn picked(clips: Vec<Clip>, _: WallFilter) -> Option<Self> {
         clips.into_iter().next()
     }
 }
 
 impl Picked for Vec<Clip> {
     const IS_ONE: bool = false;
-    fn picked(clips: Vec<Clip>) -> Option<Self> {
+    fn picked(clips: Vec<Clip>, _: WallFilter) -> Option<Self> {
         Some(clips)
     }
 }
@@ -225,7 +246,8 @@ impl<T: 'static> Setup<T> {
     // The wall.
 
     /// Puts the clips of a game into groups on the wall: `key` says where a clip belongs, or
-    /// nowhere, `heading` what stands over the clips of one key, the newest first.
+    /// nowhere, `heading` what stands over the clips of one key, the newest first. It gets the
+    /// clips that really stand under it: fewer than the group has while a filter is on.
     ///
     /// ```ignore
     /// app.wall("league-of-legends", "By match", Self::match_of, Self::heading);
@@ -243,7 +265,9 @@ impl<T: 'static> Setup<T> {
         heading: impl Fn(&T, &[&Clip]) -> Heading + 'static,
     ) -> More<'_> {
         self.show(named(&key), Place::Wall, title, move |this, subject, handlers| {
-            let Subject::Library { clips, .. } = subject else { return Content::Nothing };
+            let (Subject::Library { clips, .. } | Subject::Clips(clips)) = subject else {
+                return Content::Nothing;
+            };
             let groups = grouped(clips, |clip| key(this, clip).map(|key| key.to_string()));
             let groups = groups.into_iter().map(|(key, clips)| {
                 let heading = heading(this, &clips);
@@ -296,8 +320,13 @@ impl<T: 'static> Setup<T> {
         self.view(named(&view), Place::Rail, title, view)
     }
 
-    /// A button above the wall. The handler gets the clips that are shown.
-    pub fn wall_tool<M>(&mut self, title: &str, action: impl Action<T, Vec<Clip>, M>) -> More<'_> {
+    /// A button above the wall. The handler gets the clips that are shown, or [`OnWall`] with the
+    /// user's filter beside them.
+    pub fn wall_tool<A: Picked, M>(
+        &mut self,
+        title: &str,
+        action: impl Action<T, A, M>,
+    ) -> More<'_> {
         self.with_clips(Place::WallTool, title, action)
     }
 
@@ -349,12 +378,13 @@ impl<T: 'static> Setup<T> {
         action: impl Action<T, A, M>,
     ) -> More<'_> {
         let more = self.do_it(named(&action), place, title, move |this, subject| {
-            let clips = match subject {
-                Subject::Clips(clips) | Subject::Library { clips, .. } => clips,
-                Subject::Clip(clip) => vec![*clip],
-                _ => Vec::new(),
+            let (clips, filter) = match subject {
+                Subject::Clips(clips) | Subject::Library { clips, .. } => (clips, WallFilter::default()),
+                Subject::Wall { clips, filter } => (clips, filter),
+                Subject::Clip(clip) => (vec![*clip], WallFilter::default()),
+                _ => Default::default(),
             };
-            action.start(this, A::picked(clips)?)
+            action.start(this, A::picked(clips, filter)?)
         });
         more.0.one_clip = A::IS_ONE;
         more
@@ -415,7 +445,9 @@ impl<T: 'static> Setup<T> {
     }
 
     /// A layer over the picture, in the player and in an export. The method paints one frame;
-    /// it is called ahead of time, never while the app draws.
+    /// it is called ahead of time, never while the app draws. A drawing as large as the frame
+    /// covers the picture; the user moves and sizes a smaller one, which first stands where
+    /// `.stands(1.0, 0.0)` says.
     pub fn overlay(
         &mut self,
         id: &str,
@@ -510,6 +542,15 @@ impl<T: 'static> Setup<T> {
             action.start(this, event)
         });
         self.heard.push((E::TOPIC, heard));
+    }
+
+    /// Colours of its own for its pages; the user can pick them for the whole app too.
+    ///
+    /// ```ignore
+    /// app.theme(Theme::dark([("frame", "#0a1420"), ("text_primary", "#f0e6d2"), ("accent", "#c8aa6e")]));
+    /// ```
+    pub fn theme(&mut self, theme: Theme) {
+        self.says.theme = Some(theme);
     }
 
     /// Goes on working while no window is open and none of its games runs. An add-on that does

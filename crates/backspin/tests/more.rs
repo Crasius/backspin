@@ -39,6 +39,7 @@ impl Addon for Notebook {
         app.settings::<Prefs>();
         app.page("mirage", "Mirage", Self::mirage);
         app.clip_entries("Note", Self::entries);
+        app.wall("cs2", "By map", Self::map_of, Self::over);
         app.on(Self::starts);
         app.on(Self::settings_changed);
         app.may(Permission::Game, "to say what was played");
@@ -49,6 +50,14 @@ impl Notebook {
     fn mirage(&self) -> View {
         self.drawn.set(self.drawn.get() + 1);
         text(self.notes.get("mirage").map_or("nothing".to_owned(), |note| note.text))
+    }
+
+    fn map_of(&self, clip: &Clip) -> Option<String> {
+        clip.fact::<Played>().map(|own| own.map)
+    }
+
+    fn over(&self, clips: &[&Clip]) -> Heading {
+        Heading::new("Mirage").line(format!("{} clips", clips.len()))
     }
 
     fn entries(&self, clips: &[Clip]) -> Vec<Entry> {
@@ -101,4 +110,14 @@ fn it_hears_that_it_starts_and_that_its_settings_changed() {
     app.settings(&Prefs { loud: true });
     app.addon(|own| assert_eq!(own.heard.get(), ["started", "loud: true"]));
     assert!(app.setup().listens.is_empty(), "the host has nothing to tell it");
+}
+
+#[test]
+fn a_heading_is_about_the_clips_that_stand_under_it() {
+    let mut app = TestApp::<Notes>::new();
+    app.addon(|_| recorder::now(&Played { map: "mirage".to_owned() }));
+    let clips: Vec<ClipId> = (0..3).map(|_| app.saves_clip(clip("cs2"))).collect();
+    assert_eq!(app.wall("cs2")[0].heading.line, "3 clips");
+    let part = app.wall_part([clips[0], clips[2]]);
+    assert_eq!((part.len(), part[0].heading.line.as_str()), (1, "2 clips"));
 }

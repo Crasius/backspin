@@ -569,8 +569,11 @@ fn unsettled(app: &App) -> bool {
     let link = app.link.state();
     let link_runs = matches!(link, LinkState::Connecting | LinkState::Starting)
         || (*link == LinkState::Connected && app.link.status().is_none());
-    // The library under the stage takes its scans when it shows again.
-    let library_runs = !app.stage.is_open() && app.library.is_busy();
+    // The library under the stage or the first start takes its scans when it shows again.
+    let is_covered = app.stage.is_open() || app.host.first.is_open();
+    let library_runs = !is_covered && app.library.is_busy();
+    let first_scan = !app.host.first.is_open()
+        && (app.library.is_loading() || app.retention.is_waiting());
     // The settings take their loads' results only while a page of them shows.
     let settings_load =
         matches!(app.history.current(), Page::Settings(_)) && app.settings.is_loading();
@@ -578,8 +581,7 @@ fn unsettled(app: &App) -> bool {
         || app.background.running() != 0
         || library_runs
         || app.stage.editor().is_busy()
-        || app.library.is_loading()
-        || app.retention.is_waiting()
+        || first_scan
         || app.settings.is_saving()
         || settings_load
         || app.quick.pending.is_some()

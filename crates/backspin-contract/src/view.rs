@@ -128,6 +128,9 @@ pub enum Kind {
     Grid {
         columns: u16,
     },
+    /// Rows below each other whose parts stand in shared columns: the first part of each row is
+    /// as wide as the widest first part, and so on. A part that grows takes what is left.
+    Table,
     /// Children over each other.
     Stack,
     /// Two parts with a handle between them; the first gets `share` of the width until the user
@@ -222,6 +225,9 @@ pub enum Kind {
         /// Takes the keyboard when it appears.
         #[serde(default, skip_serializing_if = "is_default")]
         takes_focus: bool,
+        /// Before the words: a magnifier for a search.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<Icon>,
     },
     Number {
         value: f64,
@@ -418,7 +424,7 @@ pub enum Spot {
     After,
 }
 
-/// An entry of a menu.
+/// An entry of a menu. One without a label is a line between two groups.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MenuEntry {
     pub label: String,

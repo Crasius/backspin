@@ -1,8 +1,7 @@
 //! Every path the app and the recorder keep data at (rule `desktop`, Data folders). A new file
 //! gets its accessor here; no other code builds a data path.
 //!
-//! Three roots: the config folder (`%APPDATA%\Backspin`: settings, the detected games, the
-//! collections' definitions), the
+//! Three roots: the config folder (`%APPDATA%\Backspin`: settings, the detected games), the
 //! local folder (`%LOCALAPPDATA%\Backspin`: UI state, logs, the library index, caches, the
 //! crash-safe recording state, the fallback clips folder, each add-on's data folder) and the
 //! clips folder
@@ -122,13 +121,6 @@ impl AppPaths {
     /// writer.
     pub fn tested_codecs_file(&self) -> PathBuf {
         self.local.join("codecs.json")
-    }
-
-    /// The definitions of the user's collections ([`crate::collections`]): the user's
-    /// own work, kept with the settings, apart from the clips folder whose scan reads every
-    /// `.json` in it as a sidecar.
-    pub fn collections_file(&self) -> PathBuf {
-        self.config.join("collections.json")
     }
 
     /// The user's own pictures of games ([`crate::game_picture`]): the user's own

@@ -72,6 +72,10 @@ pub struct Setup {
     /// Whether it works while no window is open and no game of it runs.
     #[serde(skip_serializing_if = "is_default")]
     pub works_in_background: bool,
+    /// Whether it is on until the user says otherwise: it brings something Backspin did before it
+    /// had add-ons. Honoured only for one that ships with Backspin.
+    #[serde(skip_serializing_if = "is_default")]
+    pub on_at_first: bool,
     /// The games it brings, each as the JSON `bsp-integration` reads.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub games: Vec<String>,
@@ -101,7 +105,8 @@ impl Setup {
                 ));
             }
         }
-        let keys: std::collections::BTreeSet<_> = self.settings.iter().map(|own| &own.key).collect();
+        let keys: std::collections::BTreeSet<_> =
+            self.settings.iter().map(|own| &own.key).collect();
         for own in &self.settings {
             if own.needs.as_ref().is_some_and(|needs| !keys.contains(needs)) {
                 problems.push(format!("the setting `{}` needs one that does not exist", own.key));

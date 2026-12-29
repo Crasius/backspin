@@ -539,7 +539,8 @@
       "record": "Aufnahmen starten und beenden",
       "game": "Merken, was im Spiel passiert",
       "storage": "Clips an den Ort kopieren, den du einrichtest",
-      "input": "Deine aufgenommenen Tasten und Mausbewegungen sehen"
+      "input": "Deine aufgenommenen Tasten und Mausbewegungen sehen",
+      "files_own": "Lesen, was Backspin früher gespeichert hat"
     },
     "stopped": "Angehalten. Es startet wieder, wenn du es brauchst.",
     "paused": "Mehrmals ausgefallen und pausiert.",
@@ -564,7 +565,10 @@
     "no_answer": "Das Programm dafür hat nicht geantwortet.",
     "jobs": "Add-ons bei der Arbeit",
     "look": "Eigene Farben des Add-ons verwenden",
-    "look_where": "Auf seinen Seiten, Dialogen und Leisten"
+    "look_where": "Auf seinen Seiten, Dialogen und Leisten",
+    "colours": "Als deine Farben wählen",
+    "colours_where": "In den Einstellungen unter Allgemein",
+    "version": "Version {version}"
   },
   "ask": {
     "from": "Vom Add-on {name}",

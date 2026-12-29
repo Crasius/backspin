@@ -539,7 +539,8 @@
       "record": "Iniciar y detener grabaciones",
       "game": "Notar lo que pasa en el juego",
       "storage": "Copiar clips al lugar que configures",
-      "input": "Ver tus teclas y movimientos del mouse grabados"
+      "input": "Ver tus teclas y movimientos del mouse grabados",
+      "files_own": "Leer lo que Backspin guardaba antes"
     },
     "stopped": "Se detuvo. Se inicia de nuevo cuando lo necesites.",
     "paused": "Se detuvo varias veces y está en pausa.",
@@ -564,7 +565,10 @@
     "no_answer": "Su programa no respondió.",
     "jobs": "Add-ons trabajando",
     "look": "Usar los colores propios del complemento",
-    "look_where": "En sus páginas, diálogos y paneles"
+    "look_where": "En sus páginas, diálogos y paneles",
+    "colours": "Elegirlo como tus colores",
+    "colours_where": "En los ajustes, en General",
+    "version": "Versión {version}"
   },
   "ask": {
     "from": "Del add-on {name}",

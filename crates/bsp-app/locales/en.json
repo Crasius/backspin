@@ -539,7 +539,8 @@
       "record": "Start and stop recordings",
       "game": "Notice what happens in the game",
       "storage": "Copy clips to the place you set up",
-      "input": "See your recorded keys and mouse moves"
+      "input": "See your recorded keys and mouse moves",
+      "files_own": "Read what Backspin kept before"
     },
     "stopped": "Stopped. It starts again when you need it.",
     "paused": "Stopped several times and is paused.",
@@ -564,7 +565,10 @@
     "no_answer": "Its program did not answer.",
     "jobs": "Add-ons at work",
     "look": "Use the add-on's own colours",
-    "look_where": "On its pages, dialogs and panels"
+    "look_where": "On its pages, dialogs and panels",
+    "colours": "Pick it as your colours",
+    "colours_where": "In the settings, under General",
+    "version": "Version {version}"
   },
   "ask": {
     "from": "From the add-on {name}",

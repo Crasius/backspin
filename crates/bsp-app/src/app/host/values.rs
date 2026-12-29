@@ -99,7 +99,8 @@ fn row(
     let words = (setting.label.as_str(), (!setting.hint.is_empty()).then_some(setting.hint.as_str()));
     let room = control_size(&setting.kind, ui.available_width());
     let height = panel::setting_height(ui, ui.available_width(), words, room);
-    rows.setting_of(ui, height, words, |ui| {
+    // Two settings under different headings may have the same name.
+    let row = |ui: &mut Ui| rows.setting_of(ui, height, words, |ui| {
         if !matters(setting, &values) {
             ui.disable();
         }
@@ -116,7 +117,8 @@ fn row(
         let mut values = values;
         values.insert(setting.key.clone(), value);
         Some(Changed::Values(id.clone(), None, values))
-    })
+    });
+    ui.push_id(&setting.key, row).inner
 }
 
 /// The most room the control of a kind takes in a row `row` wide.

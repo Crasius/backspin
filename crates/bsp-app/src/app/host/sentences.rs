@@ -54,6 +54,7 @@ pub fn permission(permission: &Permission) -> String {
                 let name = name.split(['/', '\\']).next().unwrap_or(name);
                 t!("addon.may.files_of", name)
             }
+            Some(("backspin", _)) => t!("addon.may.files_own").to_owned(),
             _ => t!("addon.may.files").to_owned(),
         },
         Permission::HomeNetwork => t!("addon.may.home_network").to_owned(),
@@ -121,6 +122,7 @@ mod tests {
         let files = |root: &str| permission(&Permission::Files(root.to_owned()));
         assert_eq!(files("appdata:FPSAimTrainer/stats"), "Read files of FPSAimTrainer");
         assert_eq!(files("steam:730/game/csgo"), "Read the game's files");
+        assert_eq!(files("backspin:earlier"), "Read what Backspin kept before");
         let host = Permission::Internet("*.leagueoflegends.com".to_owned());
         assert_eq!(permission(&host), "Connect to leagueoflegends.com");
     }

@@ -486,8 +486,6 @@
     "needs_exe": "es nennt kein Programm, braucht aber eins"
   },
   "addon": {
-    "look": "Eigene Farben des Add-ons verwenden",
-    "look_where": "Auf seinen Seiten, Dialogen und Leisten",
     "title": "Add-ons",
     "about": "Über {name}",
     "start_again": "Neu starten",
@@ -532,7 +530,6 @@
       "title": "Was es darf",
       "internet": "Mit {host} verbinden",
       "send_clips": "Clips von diesem PC wegschicken",
-      "storage": "Clips an den Ort kopieren, den du einrichtest",
       "files_of": "Dateien von {name} lesen",
       "files": "Dateien des Spiels lesen",
       "home_network": "Clips für Geräte zu Hause anbieten",
@@ -540,8 +537,7 @@
       "make_clips": "Neue Clips hinzufügen",
       "delete_clips": "Clips löschen",
       "record": "Aufnahmen starten und beenden",
-      "game": "Merken, was im Spiel passiert",
-      "input": "Deine aufgenommenen Tasten und Mausbewegungen sehen"
+      "game": "Merken, was im Spiel passiert"
     },
     "stopped": "Angehalten. Es startet wieder, wenn du es brauchst.",
     "paused": "Mehrmals ausgefallen und pausiert.",
@@ -567,6 +563,13 @@
     "jobs": "Add-ons bei der Arbeit"
   },
   "ask": {
+    "from": "Vom Add-on {name}",
+    "delete": {
+      "one": "„{title}“ löschen?",
+      "many": "{count} Clips löschen?",
+      "why": "Das lässt sich nicht rückgängig machen. Kopien an anderen Orten bleiben.",
+      "yes": "Löschen"
+    },
     "failed": "{name} konnte das nicht tun.",
     "no_picker": "Das Ordnerfenster ging nicht auf: {why}",
     "send": {

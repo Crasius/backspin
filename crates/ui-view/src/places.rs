@@ -119,6 +119,8 @@ pub struct Places {
     keys: RefCell<HashMap<ViewId, Key>>,
     asked: RefCell<Vec<Asked>>,
     cancelled: RefCell<Vec<u64>>,
+    /// The host that asked and worked is gone since the last look.
+    is_host_gone: Cell<bool>,
     changed_clips: RefCell<Option<Vec<ClipId>>>,
     jobs: RefCell<Vec<JobState>>,
     failed: RefCell<Vec<(String, String)>>,
@@ -145,6 +147,7 @@ impl Places {
             keys: RefCell::default(),
             asked: RefCell::default(),
             cancelled: RefCell::default(),
+            is_host_gone: Cell::new(false),
             changed_clips: RefCell::default(),
             jobs: RefCell::default(),
             failed: RefCell::default(),
@@ -184,7 +187,9 @@ impl Places {
     fn take(&self, message: FromHost) -> bool {
         match message {
             FromHost::Welcome { addons, .. } => {
-                // A new host knows none of our views: each is shown to it again.
+                // A new host knows none of our views: each is shown to it again. What the one
+                // before it asked and worked on ended with it.
+                self.forget_host();
                 self.heard(addons);
                 self.show_again();
             }
@@ -483,6 +488,20 @@ impl Places {
     /// The asks add-ons no longer wait for.
     pub fn take_cancelled(&self) -> Vec<u64> {
         self.cancelled.take()
+    }
+
+    /// The host is gone: its questions and its jobs are nobody's any more.
+    pub fn forget_host(&self) {
+        self.asked.borrow_mut().clear();
+        self.cancelled.borrow_mut().clear();
+        self.jobs.borrow_mut().clear();
+        self.is_host_gone.set(true);
+    }
+
+    /// Whether the host went since the last call: what the app still shows of it goes, before
+    /// [`Self::take_asked`] says what a new one asks.
+    pub fn take_host_gone(&self) -> bool {
+        self.is_host_gone.take()
     }
 
     /// The clips the host changed since the last call; an empty list means any may have.

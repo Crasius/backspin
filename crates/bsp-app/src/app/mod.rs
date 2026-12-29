@@ -458,8 +458,14 @@ impl App {
                     }
                     match page {
                         Page::Library => self.show_library(&mut under, body, &mut out),
-                        Page::Own(slot) => self.show_own(&mut under, body, slot, &mut out),
-                        page => self.show_settings(&mut under, body, page, &mut out),
+                        Page::Own(slot) => {
+                            self.poll_library(ui.ctx(), &mut out);
+                            self.show_own(&mut under, body, slot, &mut out);
+                        }
+                        page => {
+                            self.poll_library(ui.ctx(), &mut out);
+                            self.show_settings(&mut under, body, page, &mut out);
+                        }
                     }
                 }
                 if is_open {
@@ -499,7 +505,7 @@ impl App {
             .inner
     }
 
-    /// The library's writes go on while the stage stands in its place.
+    /// The library's reads and writes go on while another page stands in its place.
     fn poll_library(&mut self, ctx: &egui::Context, out: &mut PageOut) {
         let settings = self.settings.settings();
         let (hotkeys, recording) = (&settings.hotkeys, &settings.recording);

@@ -486,8 +486,6 @@
     "needs_exe": "it names no program but needs one"
   },
   "addon": {
-    "look": "Use the add-on's own colours",
-    "look_where": "On its pages, dialogs and panels",
     "title": "Add-ons",
     "about": "About {name}",
     "start_again": "Start again",
@@ -532,7 +530,6 @@
       "title": "What it may do",
       "internet": "Connect to {host}",
       "send_clips": "Send clips off this PC",
-      "storage": "Copy clips to the place you set up",
       "files_of": "Read files of {name}",
       "files": "Read the game's files",
       "home_network": "Offer clips to devices at home",
@@ -540,8 +537,7 @@
       "make_clips": "Add new clips",
       "delete_clips": "Delete clips",
       "record": "Start and stop recordings",
-      "game": "Notice what happens in the game",
-      "input": "See your recorded keys and mouse moves"
+      "game": "Notice what happens in the game"
     },
     "stopped": "Stopped. It starts again when you need it.",
     "paused": "Stopped several times and is paused.",
@@ -567,6 +563,13 @@
     "jobs": "Add-ons at work"
   },
   "ask": {
+    "from": "From the add-on {name}",
+    "delete": {
+      "one": "Delete “{title}”?",
+      "many": "Delete {count} clips?",
+      "why": "This can't be undone. Copies elsewhere stay.",
+      "yes": "Delete"
+    },
     "failed": "{name} could not do that.",
     "no_picker": "The folder window did not open: {why}",
     "send": {

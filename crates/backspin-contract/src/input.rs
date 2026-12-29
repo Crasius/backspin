@@ -18,6 +18,10 @@ use crate::packed::{Packed, Row};
 /// How long before a clip's first picture its input begins.
 pub const LEAD: Span = Span(5_000);
 
+/// The longest stretch an answer holds; one asked for longer ends there, as [`Input::to`] says. A
+/// mouse of a thousand reports a second fills 600 KB with it.
+pub const MOST: Span = Span(60_000);
+
 /// A key by its place on the board: its scan code, with `0x8000` for the second key of a code
 /// (the arrows, the right Ctrl). `W` is the same key on every layout; what stands on it says
 /// [`About::names`].

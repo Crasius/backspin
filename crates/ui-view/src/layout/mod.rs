@@ -11,6 +11,8 @@
 //!   ([`table`]).
 //! - **Down.** Children are as high as they are. In a room of a fixed height those that grow take
 //!   what is left, and those that scroll give way ([`gives_way`]).
+//! - **On one baseline** ([`Align::Baseline`]) a row is a line of words: it never goes on, and what
+//!   has no room is cut from its end.
 //! - In a column, blocks (a text, a card, a list) are as wide as it, and controls as wide as they
 //!   like, unless it stretches them.
 //! - Settings that follow each other are one card of rows, as on the app's own settings pages
@@ -34,7 +36,7 @@ pub(crate) use size::{high, least, wide};
 
 use crate::controls::{self, picker};
 use crate::look;
-use crate::nodes::{board, items, settings, shows, words};
+use crate::nodes::{board, found, items, sentence, settings, shelf, shows, words};
 use crate::painter::{self, Drawer};
 
 /// The children that take room, each with its id.
@@ -63,6 +65,7 @@ pub(crate) fn gives_way(node: &Node) -> bool {
     node.look.height.is_none()
         && match node.kind {
             Kind::Scroll | Kind::List { .. } | Kind::Player(_) => true,
+            Kind::Finder { .. } => node.look.is_alone,
             _ => node.children.iter().any(gives_way),
         }
 }
@@ -97,8 +100,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         controls::draw(d, ui, node, id);
         return;
     }
-    if matches!(node.kind, Kind::Item { .. }) {
-        items::draw(d, ui, node, id, rect);
+    if draw_line(d, ui, node, id, rect) {
         return;
     }
     let owner = controls::surface(d, ui, node, id, rect);
@@ -139,6 +141,10 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         }
         Kind::List { .. } => list::draw(d, ui, node, id, inner),
         Kind::Picker { .. } => picker::draw(d, ui, node, id, inner),
+        Kind::Tokens { .. } => found::tokens(d, ui, node, id, inner),
+        Kind::Finder { .. } => found::finder(d, ui, node, id, inner),
+        Kind::Sentence { .. } => sentence::draw(d, ui, node, id, inner),
+        Kind::Shelf { .. } => shelf::draw(d, ui, node, id, inner),
         Kind::Clips { clips, in_one_line } => {
             ui_widgets::within(ui, inner, |ui| d.painter.parts.clips(ui, clips, *in_one_line));
         }
@@ -151,6 +157,22 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         }
         _ => column(d, ui, node, id, inner),
     }
+}
+
+/// Draws a node that is one line and answers the pointer itself; whether it is one.
+fn draw_line<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect: Rect) -> bool {
+    match &node.kind {
+        Kind::Item { .. } => items::draw(d, ui, node, id, rect),
+        Kind::Tick { .. } => found::tick(d, ui, (node, id), rect, false),
+        Kind::Opener { label, key } => {
+            let response = found::opener(d, ui, id, rect, (label, key));
+            if response.clicked() {
+                controls::clicked(d, node, &response);
+            }
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// Children over each other: blocks fill the room, anything else stands in the corner or the

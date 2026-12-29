@@ -19,7 +19,7 @@ use egui_kittest::Harness;
 use ui_theme::test_support;
 use ui_theme::theme::{icons, tokens};
 
-use crate::{Added, Kept, Link, Painter, Parts, Pictures, Places, Shown};
+use crate::{Added, Everything, Kept, Link, Painter, Parts, Pictures, Places, Shown};
 
 /// The host's side of the pipe.
 #[derive(Clone, Default)]
@@ -142,6 +142,16 @@ impl Parts for Stage {
         self.wall.last().map(|shows| shows.key.clone())
     }
 
+    fn everything(&self) -> Option<Everything> {
+        let is_shown = self.wall.is_empty();
+        let (label, name) = ("All clips".to_owned(), "All clips, 12 clips".to_owned());
+        Some(Everything { label, name, count: "12".to_owned(), is_shown })
+    }
+
+    fn show_everything(&mut self) {
+        self.wall.clear();
+    }
+
     fn close(&mut self) {
         self.is_closed = true;
     }
@@ -253,6 +263,9 @@ impl Bench {
             painter.page(ui, &self.added, &self.about);
         } else {
             painter.view(ui, &self.added, &self.about);
+        }
+        if self.added.contribution.place == Place::Rail {
+            painter.keys(ui, &self.added, &self.about);
         }
         self.answer_beside(ui.ctx());
     }

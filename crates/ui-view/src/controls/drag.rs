@@ -61,7 +61,7 @@ pub(crate) fn offer<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, rect: R
         Carried::Clips(_) => !takes.clips.is_empty() || !takes.moves.is_empty(),
         Carried::Item { addon, item } => {
             *addon == d.added.addon
-                && node.look.drags.as_ref() != Some(item)
+                && !item.is_empty()
                 && !(takes.items.is_empty() && takes.beside.is_empty())
         }
     };
@@ -82,8 +82,7 @@ pub(crate) fn land(d: &mut Drawer<'_, '_>, ui: &Ui) {
         Carried::Item { item, .. } => item_on(takes, item, (rect, pointer)),
     };
     let palette = &d.palette;
-    let ink = if said.is_ok() { palette.accent } else { palette.error };
-    let line = Stroke::new(tokens::RING_WIDTH, ink);
+    let line = Stroke::new(tokens::RING_WIDTH, palette.accent);
     match drop.spot {
         Spot::On => {
             let radius = tokens::RADIUS_SMALL;
@@ -125,7 +124,7 @@ fn item_on(takes: &Takes, item: &str, (rect, at): (Rect, Pos2)) -> (Said, Drop) 
     };
     let spot = if at.y < rect.top() + edge {
         Spot::Before
-    } else if at.y >= rect.bottom() - edge && edge > 0.0 {
+    } else if at.y > rect.bottom() - edge && edge > 0.0 {
         Spot::After
     } else {
         Spot::On
@@ -153,11 +152,11 @@ fn hint(ui: &Ui, pointer: Pos2, said: &Said, palette: &Palette) {
         .pivot(Align2::LEFT_TOP)
         .interactable(false)
         .show(ui.ctx(), |ui| {
-            let pad = vec2(tokens::GAP_10, tokens::GAP_6);
-            let galley = text::line(ui, words, TypeRole::Body.font(), ink, 320.0);
-            let (rect, _) = ui.allocate_exact_size(galley.size() + 2.0 * pad, Sense::hover());
-            ui.painter().add(style::popup_shape(palette, rect));
-            ui.painter().galley(rect.min + pad, galley, ink);
+            style::popup_frame(palette).show(ui, |ui| {
+                let galley = text::line(ui, words, TypeRole::Body.font(), ink, 320.0);
+                let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
+                ui.painter().galley(rect.min, galley, ink);
+            });
         });
 }
 

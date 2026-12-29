@@ -81,8 +81,9 @@ pub(crate) struct Mailbox {
     letters: VecDeque<Letter>,
     /// The number of the newest message.
     last: u64,
-    /// The recording's order the control thread took last: its end is written here at once.
-    open: Option<Open>,
+    /// The orders for a recording the control thread took: the one that records and one it starts
+    /// or refuses just now. Their end is written here at once.
+    open: Vec<Open>,
     /// A wake is on its way to the control thread.
     is_awake: bool,
 }
@@ -106,7 +107,7 @@ impl Mailbox {
             FromHost::Order { order, addon, op: RecorderOp::Record { .. } } => !over(order, addon),
             _ => true,
         });
-        if let Some(open) = self.open.as_mut().filter(|open| over(&open.order, &open.addon)) {
+        for open in self.open.iter_mut().filter(|open| over(&open.order, &open.addon)) {
             open.over.get_or_insert(came);
         }
     }
@@ -133,7 +134,7 @@ impl Mailbox {
         let letter = is_due.then(|| self.letters.pop_front()).flatten()?;
         if let FromHost::Order { order, addon, op: RecorderOp::Record { .. } } = &letter.said {
             let (order, addon) = (order.clone(), addon.clone());
-            self.open = Some(Open { order, addon, over: None });
+            self.open.push(Open { order, addon, over: None });
         }
         Some(letter)
     }
@@ -344,12 +345,12 @@ pub(super) fn take(control: &mut Control, until: Until) {
 fn end_released(control: &mut Control) {
     let over = {
         let mut mail = control.shared.addons.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(over) = mail.open.as_ref().and_then(|open| open.over) else { return };
-        mail.open.take().map(|open| (open.order, over))
+        let lease = control.addons.lease.as_ref();
+        // One that was refused, or whose recording ended, is nobody's any more.
+        mail.open.retain(|open| lease.is_some_and(|lease| lease.order == open.order));
+        mail.open.first().and_then(|open| open.over)
     };
-    if let Some((order, came)) = over
-        && control.addons.lease.as_ref().is_some_and(|lease| lease.order == order)
-    {
+    if let Some(came) = over {
         stop(control, came.at);
     }
 }

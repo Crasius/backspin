@@ -94,6 +94,9 @@ impl ProvideSigns for Cloud {
     async fn read(&self, _: String) -> Result<ReadAddress> {
         Ok(ReadAddress::default())
     }
+    async fn reads(&self, _: Vec<String>) -> Result<Vec<ObjectAddress>> {
+        Ok(Vec::new())
+    }
     async fn list(&self) -> Result<Vec<Stored>> {
         Ok(Vec::new())
     }

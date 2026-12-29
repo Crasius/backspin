@@ -22,17 +22,22 @@
 //! A service that signs an address for each piece of a clip has an add-on that provides [`Signs`]
 //! and names its place with [`Signed`]. The app asks it for addresses and sends the bytes itself.
 
+use std::future::{Future, IntoFuture};
+use std::pin::Pin;
+
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Answer, Op, Question};
 use backspin_contract::storage::StorageOp;
 
 pub use backspin_contract::storage::{
-    Begin, Begun, Check, Doing, Folder, HeldPart, Line, PartAddress, ReadAddress, Rules, S3,
-    SignIn, Signed, Space, Storage, StorageState, Stored, Upload, WhichParts,
+    Begin, Begun, Bringing, Check, Doing, Folder, HeldPart, Line, ObjectAddress, PartAddress,
+    Published, Quality, ReadAddress, Rules, S3, SignIn, Signed, Space, Storage, StorageState,
+    Stored, Upload, WhichParts,
 };
 
 use crate::error::Result;
 use crate::interface::interface;
+use crate::jobs::Progress;
 use crate::run;
 
 /// How it goes. A view that reads it is drawn again while clips go up, at most once a second.
@@ -69,6 +74,57 @@ pub fn send(clips: impl IntoIterator<Item = ClipId>) {
     run::order(Op::Storage(StorageOp::Send(clips.into_iter().collect())));
 }
 
+/// Puts the clips that lie there and are missing in this library into it; how many. Their videos
+/// stay there. How far it is stands in [`StorageState::bringing`].
+pub async fn bring_back() -> Result<u32> {
+    run::work(Op::Storage(StorageOp::BringBack)).await
+}
+
+/// Brings what a public link to the clip plays to a [`Signed`] place: the clip itself when browsers
+/// play it, else a copy made for them. Its files stay as long as [`Storage::keeps`] names them.
+///
+/// ```ignore
+/// let published = storage::publish(clip.id, Quality::High).progress(&job).await?;
+/// ```
+pub fn publish(clip: ClipId, quality: Quality) -> Publish {
+    Publish { clip, quality, shown: None }
+}
+
+/// See [`publish`].
+#[must_use = "`.await` makes it"]
+pub struct Publish {
+    clip: ClipId,
+    quality: Quality,
+    shown: Option<Progress>,
+}
+
+impl Publish {
+    pub fn progress(mut self, shown: impl Into<Progress>) -> Self {
+        self.shown = Some(shown.into());
+        self
+    }
+}
+
+impl IntoFuture for Publish {
+    type Output = Result<Published>;
+    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output>>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let op = Op::Storage(StorageOp::Publish { clip: self.clip, quality: self.quality });
+        Box::pin(run::work(op).with_progress(self.shown))
+    }
+}
+
+/// Gives up the files of a link that did not come to be.
+pub fn discard(published: &Published) {
+    run::order(Op::Storage(StorageOp::Discard(published.files())));
+}
+
+/// The clips of this library whose copies these files at the place are.
+pub async fn clips_of(files: Vec<String>) -> Result<Vec<(String, ClipId)>> {
+    run::work(Op::Storage(StorageOp::ClipsOf(files))).await
+}
+
 /// What an add-on with a [`Signed`] place does for the app: `app.provide::<Signs>()`. An error's
 /// [`crate::contract::op::FaultKind`] says what follows: `Missing` what is not there, `Full` no
 /// room, `Busy` and `Unreachable` try again later, `NotAllowed` the user has to do something.
@@ -87,6 +143,8 @@ pub trait Signs {
     async fn ended(&self) -> Result<Vec<String>>;
     /// Where a file is read from.
     async fn read(&self, object: String) -> Result<ReadAddress>;
+    /// Where many small files are read from; those the service does not give out so are left out.
+    async fn reads(&self, objects: Vec<String>) -> Result<Vec<ObjectAddress>>;
     async fn list(&self) -> Result<Vec<Stored>>;
     async fn delete(&self, object: String) -> Result;
 }

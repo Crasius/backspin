@@ -84,7 +84,7 @@ fn of_old_overlay(paths: &AppPaths, addon: &str) -> Option<Settings> {
         .games
         .iter()
         .filter_map(|(game, overlay)| Some((game.as_str().to_owned(), own(overlay)?)));
-    Some(Settings { values: own(&old.defaults)?, games: games.collect() })
+    Some(Settings { values: own(&old.defaults)?, games: games.collect(), ..Settings::default() })
 }
 
 pub(crate) struct Keep {
@@ -433,7 +433,7 @@ mod tests {
         assert_eq!(read(open().settings(None)), json!({"look": "Heat"}));
         assert_eq!(read(open().settings(Some("cs2"))), json!({"look": "Ink"}));
         let back = Blob(encode(&json!({"look": null})));
-        open().change_settings(None, &back).unwrap();
+        open().change_settings(None, &back, By::User).unwrap();
         assert_eq!(open().settings(None), None, "taken back, and it stays so");
     }
 

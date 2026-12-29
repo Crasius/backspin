@@ -242,7 +242,7 @@ impl<R: Resolver> Resolver for Guarded<R> {
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
         let is_plain = uri.scheme_str() != Some("https");
         let mut open = self.empty();
-        for address in self.0.resolve(uri, config, timeout)?.iter() {
+        for address in &self.0.resolve(uri, config, timeout)? {
             if may_be_dialled(address.ip(), is_plain) {
                 open.push(*address);
             }

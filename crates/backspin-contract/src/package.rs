@@ -258,6 +258,36 @@ impl Setup {
                 problems.push(format!("the setting `{}` needs one that does not exist", own.key));
             }
         }
+        problems.extend(self.unreachable());
+        let has_storage = self.contributions.iter().any(|own| own.place == Place::Storage);
+        if has_storage && !self.permissions.iter().any(|own| own.permission == Permission::Storage)
+        {
+            problems.push("a storage needs `app.may(Permission::Storage, \"..\")`".to_owned());
+        }
+        let reads_a_game = self.provides.iter().any(|own| own == crate::link::GAME_INTERFACE);
+        if reads_a_game && !self.permissions.iter().any(|own| own.permission == Permission::Game) {
+            problems.push("who reads a game needs `app.may(Permission::Game, \"..\")`".to_owned());
+        }
+        for own in &self.contributions {
+            if let crate::place::Place::Region(name) = &own.place
+                && !name.contains('/')
+            {
+                problems.push(format!(
+                    "`{name}` is no place of another add-on: write its id before it, `<add-on>/{name}`"
+                ));
+            }
+        }
+        for wish in self.permissions.iter().filter(|wish| wish.reason.trim().is_empty()) {
+            problems.push(format!("the user is not told why it wants {:?}", wish.permission));
+        }
+        problems.extend(self.permissions.iter().filter_map(|wish| wish.permission.problem()));
+        problems
+    }
+
+    /// What is wrong with the addresses the user enters: settings nobody can enter one into, and
+    /// secrets no request can use.
+    fn unreachable(&self) -> Vec<String> {
+        let mut problems = Vec::new();
         for wish in &self.permissions {
             if let Permission::Entered(key) = &wish.permission
                 && !self.settings.iter().any(|own| own.key == *key && own.holds_an_address())
@@ -285,28 +315,6 @@ impl Setup {
                 own.key
             ));
         }
-        let has_storage = self.contributions.iter().any(|own| own.place == Place::Storage);
-        if has_storage && !self.permissions.iter().any(|own| own.permission == Permission::Storage)
-        {
-            problems.push("a storage needs `app.may(Permission::Storage, \"..\")`".to_owned());
-        }
-        let reads_a_game = self.provides.iter().any(|own| own == crate::link::GAME_INTERFACE);
-        if reads_a_game && !self.permissions.iter().any(|own| own.permission == Permission::Game) {
-            problems.push("who reads a game needs `app.may(Permission::Game, \"..\")`".to_owned());
-        }
-        for own in &self.contributions {
-            if let crate::place::Place::Region(name) = &own.place
-                && !name.contains('/')
-            {
-                problems.push(format!(
-                    "`{name}` is no place of another add-on: write its id before it, `<add-on>/{name}`"
-                ));
-            }
-        }
-        for wish in self.permissions.iter().filter(|wish| wish.reason.trim().is_empty()) {
-            problems.push(format!("the user is not told why it wants {:?}", wish.permission));
-        }
-        problems.extend(self.permissions.iter().filter_map(|wish| wish.permission.problem()));
         problems
     }
 
@@ -772,7 +780,7 @@ mod tests {
         );
         let refused = Some("lamp".to_owned());
         assert_eq!(changes(values("https://b.net", "old"), Some(&now)), refused);
-        let nothing = Blob(encode(&BTreeMap::from([("lamp", ())])));
+        let nothing = Blob(encode(&BTreeMap::from([("lamp", None::<String>)])));
         assert_eq!(changes(nothing, Some(&now)), refused);
         assert_eq!(changes(Blob(vec![0xc1]), Some(&now)), refused, "nobody can read it");
 

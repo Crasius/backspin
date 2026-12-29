@@ -1,5 +1,7 @@
 //! Where a request may go: a host the add-on names, or the address the user entered.
 
+#![expect(clippy::unused_self, reason = "a handler is a method of the add-on")]
+
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip};
 

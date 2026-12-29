@@ -12,9 +12,11 @@ rust-version = "1.99.1"
 license-file = "../LICENSE"
 publish = false
 
-# Who the user reads as the author of these.
+# Who the user reads as the author of these, and what they speak besides English: one that lacks a
+# word in one of these languages is not packed.
 [workspace.metadata.backspin]
 author = "Northbyte"
+languages = ["de", "es"]
 
 [workspace.dependencies]
 backspin = { path = "../crates/backspin" }

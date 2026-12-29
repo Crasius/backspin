@@ -20,6 +20,8 @@ pub(crate) struct Project {
     pub(crate) folder: PathBuf,
     /// Its crate; `None` without code.
     pub(crate) code: Option<Code>,
+    /// The languages its workspace asks of it, besides English.
+    pub(crate) languages: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -66,12 +68,12 @@ fn list(own: &[Project]) -> String {
     own.iter().map(|own| own.package.id.as_str()).collect::<Vec<_>>().join(", ")
 }
 
-fn in_reach(here: &Path) -> Result<Vec<Project>> {
+pub(crate) fn in_reach(here: &Path) -> Result<Vec<Project>> {
     // A folder that is a package already, on its own.
     if let Some(folder) = here.ancestors().find(|own| own.join(PACKAGE_FILE).is_file())
         && !folder.join("Cargo.toml").exists()
     {
-        return Ok(vec![without_code(folder)?]);
+        return Ok(vec![without_code(folder, Vec::new())?]);
     }
     if !here.ancestors().any(|own| own.join("Cargo.toml").is_file()) {
         return Ok(Vec::new());
@@ -86,7 +88,7 @@ fn in_reach(here: &Path) -> Result<Vec<Project>> {
     }
     for folder in std::fs::read_dir(&root).into_iter().flatten().flatten().map(|own| own.path()) {
         if folder.join(PACKAGE_FILE).is_file() && !folder.join("Cargo.toml").exists() {
-            own.push(without_code(&folder)?);
+            own.push(without_code(&folder, languages(&about))?);
         }
     }
     own.sort_by(|a, b| a.package.id.cmp(&b.package.id));
@@ -103,6 +105,12 @@ fn metadata(here: &Path) -> Result<Value> {
         return Err("cargo cannot read this project".to_owned());
     }
     serde_json::from_slice(&done.stdout).map_err(|error| error.to_string())
+}
+
+/// `languages` under `[workspace.metadata.backspin]`.
+fn languages(about: &Value) -> Vec<String> {
+    let asked = about["metadata"]["backspin"]["languages"].as_array();
+    asked.into_iter().flatten().filter_map(|own| own.as_str().map(str::to_owned)).collect()
 }
 
 /// `None` for a crate that is no add-on, like one that several share.
@@ -126,7 +134,7 @@ fn with_code(package: &Value, about: &Value) -> Result<Option<Project>> {
         let known = backspin_contract::icons::ALL.iter().find(|icon| icon.0 == name);
         known.cloned().ok_or_else(|| format!("{}: there is no icon `{name}`", manifest.display()))
     });
-    let (name, description) = locales::about(&folder);
+    let (name, description) = locales::about(&folder, "en");
     let package = Package {
         name: name
             .or_else(|| own["name"].as_str().map(str::to_owned))
@@ -143,7 +151,8 @@ fn with_code(package: &Value, about: &Value) -> Result<Option<Project>> {
     let root = PathBuf::from(text(about, "workspace_root"));
     let target = PathBuf::from(text(about, "target_directory"));
     let homes = homes(&package.id, about);
-    Ok(Some(Project { package, folder, code: Some(Code { manifest, root, target, homes }) }))
+    let code = Some(Code { manifest, root, target, homes });
+    Ok(Some(Project { package, folder, code, languages: languages(about) }))
 }
 
 /// The crate `name` of the workspace and every crate it is built from that brings words.
@@ -169,7 +178,7 @@ fn homes(name: &str, about: &Value) -> Vec<Home> {
 }
 
 /// A package without code is written by hand; the contract is the tool's to say.
-fn without_code(folder: &Path) -> Result<Project> {
+fn without_code(folder: &Path, languages: Vec<String>) -> Result<Project> {
     let file = folder.join(PACKAGE_FILE);
     let place = |error: String| format!("{}: {error}", file.display());
     let bytes = std::fs::read(&file).map_err(|error| place(error.to_string()))?;
@@ -180,7 +189,7 @@ fn without_code(folder: &Path) -> Result<Project> {
         return Err(place(format!("its `id` is the name of its folder, `{name}`")));
     }
     let package = Package { contract: CONTRACT, has_code: false, ..package };
-    Ok(Project { package, folder: folder.to_owned(), code: None })
+    Ok(Project { package, folder: folder.to_owned(), code: None, languages })
 }
 
 fn text(of: &Value, name: &str) -> String {

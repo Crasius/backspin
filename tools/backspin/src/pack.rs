@@ -41,6 +41,7 @@ pub(crate) fn pack(projects: &[Project], to: Option<&Path>) -> Result {
 
 /// The package of one add-on whose module is built.
 fn pack_one(engine: &Engine, own: &Project, to: Option<&Path>) -> Result {
+    locales::is_whole(own)?;
     let made = make(engine, own, build::module_of(own, Speed::Small)?.as_deref())?;
     let to = to.map_or_else(|| beside(own), Path::to_owned).join(&own.package.id);
     let compiled = made.module.as_ref().map(|wasm| engine.compile(wasm)).transpose();

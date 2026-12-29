@@ -31,6 +31,7 @@ Backspin speaks English, German and Spanish, and an add-on brings its own words 
 - A key or a value that `en.json` does not have is a compile error at its line, with the one you may have meant.
 - A user who switches the language sees it at once, on every open view.
 - What a translation lacks is said in English, and `backspin test` names it. An add-on in one language is a whole add-on.
+- To be sure of yours, name the languages in the `Cargo.toml` of the workspace: with `languages = ["de", "es"]` under `[workspace.metadata.backspin]`, `backspin pack` refuses an add-on that lacks a word in one of them. Backspin's own are packed that way.
 
 ## A message
 

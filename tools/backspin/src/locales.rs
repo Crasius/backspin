@@ -5,7 +5,7 @@
 //! `pack` puts them into one file per language; English is in the module already. `test` compares
 //! the files with each other and with the code.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -42,9 +42,10 @@ fn files(folder: &Path) -> Result<Vec<(String, String)>> {
     Ok(files)
 }
 
-/// The name and the description of the add-on in `folder`, as its English file has them.
-pub(crate) fn about(folder: &Path) -> (Option<String>, Option<String>) {
-    let text = fs::read_to_string(folder.join(FOLDER).join("en.json")).unwrap_or_default();
+/// The name and the description of the add-on in `folder`, as its file for `tag` has them.
+pub(crate) fn about(folder: &Path, tag: &str) -> (Option<String>, Option<String>) {
+    let file = folder.join(FOLDER).join(format!("{tag}.json"));
+    let text = fs::read_to_string(file).unwrap_or_default();
     let mut words = backspin_words::read(&text).unwrap_or_default();
     (words.remove("addon.name"), words.remove("addon.description"))
 }
@@ -81,6 +82,31 @@ pub(crate) fn test(projects: &[Project]) -> Result {
         }
     }
     if is_well { Ok(()) } else { Err("its languages do not fit; it says above where".to_owned()) }
+}
+
+/// Whether `own` says all it says in every language its workspace asks for.
+pub(crate) fn is_whole(own: &Project) -> Result {
+    let mut lacks = Vec::new();
+    let folders = own.code.iter().flat_map(|code| code.homes.iter().map(|own| &own.folder));
+    let folders: BTreeSet<_> = own.code.iter().map(|_| &own.folder).chain(folders).collect();
+    for tag in &own.languages {
+        let is_told = |own: &Path| own.join(FOLDER).join(format!("{tag}.json")).is_file();
+        let silent = folders.iter().filter(|own| !is_told(own));
+        lacks.extend(
+            silent.map(|own| format!("{}: there is no {FOLDER}/{tag}.json", own.display())),
+        );
+        let theme = own.package.translations.get(tag);
+        if own.code.is_none() && !theme.is_some_and(|own| own.contains_key("description")) {
+            lacks.push(format!("its `translations` have no `description` in `{tag}`"));
+        }
+    }
+    if !own.languages.is_empty() {
+        for folder in folders {
+            let place = |fault| format!("{}: {FOLDER}: {fault}", folder.display());
+            lacks.extend(wrong(folder)?.into_iter().map(place));
+        }
+    }
+    if lacks.is_empty() { Ok(()) } else { Err(lacks.join("\n       ")) }
 }
 
 /// What is wrong with the files of the crate in `folder`, a line for each; nothing for one that
@@ -140,22 +166,30 @@ fn type_name(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project;
 
-    /// The add-ons of this repository and what they share.
+    /// Those of this repository, as their packages are made.
     #[test]
-    fn every_language_of_ours_has_every_word() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let shared = [root.join("crates/backspin")];
-        let addons = fs::read_dir(root.join("addons")).unwrap().map(|own| own.unwrap().path());
-        let mut said = Vec::new();
-        for folder in addons.chain(shared).filter(|own| own.join(FOLDER).is_dir()) {
-            let name = folder.file_name().unwrap().to_string_lossy().into_owned();
-            let files = files(&folder).unwrap();
-            let tags: Vec<_> = files.iter().map(|(tag, _)| tag.as_str()).collect();
-            assert_eq!(tags, ["en", "de", "es"], "{name}");
-            said.extend(wrong(&folder).unwrap().iter().map(|fault| format!("{name}: {fault}")));
+    fn an_add_on_of_ours_that_lacks_a_word_is_not_packed() {
+        let addons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addons");
+        let ours = project::in_reach(&addons).unwrap();
+        for own in &ours {
+            assert_eq!(own.languages, ["de", "es"]);
+            assert_eq!(is_whole(own), Ok(()), "{}", own.package.id);
+            // The list of add-ons gives a description one line.
+            let said = own.languages.iter().map(|tag| match &own.code {
+                Some(_) => about(&own.folder, tag).1,
+                None => own.package.translations[tag].get("description").cloned(),
+            });
+            for said in said.flatten().chain([own.package.description.clone()]) {
+                assert!(said.chars().count() <= 60, "{}: {said}", own.package.id);
+            }
         }
-        assert!(said.is_empty(), "\n{}", said.join("\n"));
+        for own in ["discord", "theme-hearth"] {
+            let mut own = ours.iter().find(|ours| ours.package.id == own).unwrap().clone();
+            own.languages.push("fr".to_owned());
+            assert!(is_whole(&own).unwrap_err().contains("fr"));
+        }
     }
 
     #[test]

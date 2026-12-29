@@ -17,6 +17,7 @@ use egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
+use ui_view::looks;
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::toggles::{switch, switch_disabled};
 use ui_widgets::layout::page as frame;
@@ -153,16 +154,20 @@ fn columns(
         }
     };
     let adds = |ui: &mut Ui, asked: &mut Option<Asked>| {
-        if !pieces.is_empty() {
+        if !pieces.is_empty() || setup.look.is_some() {
             panel::group_title(ui, t!("addon.adds"));
             card(ui, None, |ui, rows| {
                 for piece in &pieces {
                     piece_row(ui, rows, addon, piece, hidden, asked);
                 }
+                if setup.look.is_some() {
+                    look_row(ui, rows, addon, hidden, asked);
+                }
             });
         }
     };
-    let (has_adds, has_may) = (!pieces.is_empty(), !setup.permissions.is_empty());
+    let has_adds = !pieces.is_empty() || setup.look.is_some();
+    let has_may = !setup.permissions.is_empty();
     let mut state = (asked, drafts);
     if has_settings {
         let left = |ui: &mut Ui, (asked, drafts): &mut (&mut Option<Asked>, &mut Drafts)| {
@@ -244,6 +249,21 @@ fn piece_row(
     let mut shows = !hidden.contains(&piece_key(&addon.package.id, &piece.id));
     if told(ui, rows, addon.is_on, (name, at.unwrap_or_default()), &mut shows) {
         *asked = Some(Asked::Piece(addon.package.id.clone(), piece.id.clone(), shows));
+    }
+}
+
+/// Whether its own surfaces wear its own colours (`ui_view::looks`).
+fn look_row(
+    ui: &mut Ui,
+    rows: &mut Rows,
+    addon: &AddonState,
+    hidden: &[String],
+    asked: &mut Option<Asked>,
+) {
+    let mut wears = !hidden.contains(&piece_key(&addon.package.id, looks::OWN));
+    let words = (t!("addon.look"), t!("addon.look_where"));
+    if told(ui, rows, addon.is_on, words, &mut wears) {
+        *asked = Some(Asked::Piece(addon.package.id.clone(), looks::OWN.to_owned(), wears));
     }
 }
 

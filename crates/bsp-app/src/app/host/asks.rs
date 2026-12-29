@@ -22,12 +22,13 @@ use backspin_contract::package::{Setting, SettingKind};
 use backspin_contract::place::{Contribution, Place};
 use bsp_i18n::t;
 use bsp_model::units::ByteSize;
-use egui::{Area, Context, Id, Key, Modifiers, Order, Pos2, vec2};
+use egui::{Area, Context, Id, Key, Modifiers, Order, Pos2, Ui, vec2};
 use ui_base::platform::PickedFolder;
 use ui_theme::pointer;
 use ui_theme::theme::{self, style, tokens};
 use ui_theme::toasts::{ToastAction, WaysOut};
 use ui_view::places::Wanted;
+use ui_view::looks;
 use ui_view::{Added, Asked, NoParts, Painter};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::field;
@@ -433,19 +434,24 @@ fn show_sheet(app: &mut App, ctx: &Context) {
         parts: &mut NoParts,
     };
     let tallest = (ctx.content_rect().height() - 2.0 * tokens::SPACE_3XL).max(1.0);
+    let (places, addon) = (&app.host.places, sheet.added.addon.as_str());
     if let Some(at) = sheet.at {
-        if popup(ctx, sheet, at, (&mut painter, tallest)) {
+        let show = || popup(ctx, sheet, at, (&mut painter, tallest));
+        if looks::dressed_over(places, ctx, addon, show) {
             close_newest(app, ctx);
         }
         return;
     }
-    let modal = dialog::show(ctx, Id::unique(("add-on dialog", sheet.ask)), dialog::WIDTH, |ui| {
+    let id = Id::unique(("add-on dialog", sheet.ask));
+    let draw = |ui: &mut Ui| {
         ui.set_max_height(tallest);
         dialog::title(ui, &sheet.title);
         dialog::gap(ui);
         painter.view(ui, &sheet.added, &About::None);
         dialog::foot(ui, |ui| Button::secondary(t!("ask.close")).show(ui).clicked())
-    });
+    };
+    let show = || dialog::show(ctx, id, dialog::WIDTH, draw);
+    let modal = looks::dressed_over(places, ctx, addon, show);
     let escaped = !has_question
         && modal.is_top_modal
         && !modal.any_popup_open

@@ -13,12 +13,13 @@
 //! they are, because they are good.
 //!
 //! The parts: [`project`] finds the add-ons, [`build`] has cargo build them, [`pack`] asks a
-//! module what it adds and writes the package, [`dev`] is the loop, [`shot`] draws views, [`create`] makes a new
+//! module what it adds and writes the package, [`locales`] reads its languages, [`dev`] is the loop, [`shot`] draws views, [`create`] makes a new
 //! one.
 
 mod build;
 mod create;
 mod dev;
+mod locales;
 mod pack;
 mod project;
 mod shot;
@@ -65,7 +66,12 @@ fn run(args: &[String]) -> Result {
     let asked = Asked::read(rest)?;
     match command {
         "dev" => dev::dev(&asked.names),
-        "test" => build::test(&project::find(&asked.names, asked.all)?),
+        "test" => {
+            let projects = project::find(&asked.names, asked.all)?;
+            // Both are told, so nobody mends the one to hear of the other.
+            let languages = locales::test(&projects);
+            build::test(&projects).and(languages)
+        }
         "shot" => shot::shot(&project::find(&asked.names, asked.all)?, asked.is_light),
         "pack" => pack::pack(&project::find(&asked.names, asked.all)?, asked.to.as_deref()),
         "help" | "--help" | "-h" => {

@@ -8,7 +8,7 @@ pub struct Valorant;
 impl Addon for Valorant {
     fn setup(app: &mut Setup<Self>) {
         kit_game::install(app, &game_valorant::GAME).done();
-        app.may(Permission::Game, "to notice kills and other moments");
+        app.may(Permission::Game, t!("may.game"));
     }
 }
 

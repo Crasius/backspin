@@ -6,7 +6,7 @@
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
 use backspin_contract::op::{ClipOp, Op};
-use backspin_contract::package::{self, Package, Permission};
+use backspin_contract::package::{self, Package, Permission, Wish};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, Picture, TextStyle, Weight};
 use bsp_draw::reel::Reader;
@@ -41,11 +41,11 @@ fn host() -> FakeHost {
 }
 
 /// The app on `host` with a few clips.
-fn start(name: &str, host: &FakeHost, state: &UiState) -> Stage {
+fn start(name: &str, host: &FakeHost, left: &UiState) -> Stage {
     let world = World::new(name);
     world.recorder.serve();
     world.write_clips(&[Clip::new(1), Clip::new(2).days_ago(1), Clip::new(3).days_ago(1)]);
-    world.write_ui_state(state);
+    world.write_ui_state(left);
     let mut parts = world.parts();
     parts.host = host.parts();
     let mut stage = world.start_with(parts);
@@ -137,7 +137,13 @@ fn what_the_host_refuses_is_said_with_the_add_ons_name() {
 
 #[test]
 fn a_question_names_who_asks_and_the_answer_goes_back() {
-    let host = host();
+    let mut addons = fake::addons();
+    let mut hears = addons.iter().find(|addon| addon.package.id == "cloud-s3").unwrap().clone();
+    hears.package.id = "hears".to_owned();
+    let reason = "keep the loud ones".to_owned();
+    hears.package.setup.permissions.push(Wish { permission: Permission::Sound, reason });
+    addons.push(hears);
+    let host = FakeHost::new(addons);
     let mut stage = start("host-asks", &host, &UiState::default());
     host.say(FromHost::AskToSend {
         ask: 7,
@@ -151,6 +157,20 @@ fn a_question_names_who_asks_and_the_answer_goes_back() {
     assert!(stage.harness.query_by_label_contains("Discord sends to discord.com").is_some());
     click(&mut stage, Role::Button, "Send");
     assert_eq!(answers(&host, 7), Some(true));
+
+    // Without a clip: a storage before its first one, and who knows too much, a storage or not.
+    let knows = "It has heard your clips or seen your keys, and may send some of that.";
+    let set_up = "Clips go there as you set it up.";
+    for (ask, addon, why) in
+        [(10, "cloud-s3", set_up), (11, "discord", knows), (12, "hears", knows)]
+    {
+        let (addon, to) = (addon.to_owned(), "example.org".to_owned());
+        host.say(FromHost::AskToSend { ask, addon, clips: Vec::new(), bytes: 0, to });
+        stage.settle();
+        assert!(stage.harness.query_by_label_contains(why).is_some(), "{why}");
+        press(&mut stage, Modifiers::NONE, Key::Escape);
+        assert_eq!(answers(&host, ask), Some(false));
+    }
 
     let op = Op::Confirm {
         title: "Delete the film?".to_owned(),
@@ -234,7 +254,7 @@ fn a_new_host_begins_with_an_empty_screen() {
     host.say(FromHost::Welcome { contract: backspin_contract::CONTRACT, addons });
     stage.settle();
     assert!(!stage.harness.state().host.asks.is_open(), "nobody waits for the answer any more");
-    assert!(stage.harness.state().host.places.jobs().is_empty());
+    assert_eq!(stage.harness.state().host.places.jobs().len(), 0);
     assert_eq!(answers(&host, 3), None, "and the new host is not told one");
 }
 
@@ -280,6 +300,79 @@ fn a_picture_an_add_on_keeps_anew_is_drawn_anew_under_its_old_name() {
 }
 
 #[test]
+fn a_small_dialog_goes_with_a_quick_click_beside_it() {
+    let host = host().with_view("matches/tags", words("Your tags"));
+    let mut stage = start("host-popup", &host, &UiState::default());
+    stage.move_to(egui::pos2(300.0, 300.0));
+    let op = Op::Sheet {
+        id: "tags".to_owned(),
+        title: "Tags of 1 clip".to_owned(),
+        subject: backspin_contract::Blob::default(),
+        is_popup: true,
+    };
+    host.say(FromHost::Ask { ask: 3, addon: "matches".to_owned(), op });
+    stage.settle();
+    assert!(stage.harness.query_by_label("Your tags").is_some());
+    // Down and up in one frame.
+    let at = egui::pos2(900.0, 700.0);
+    for pressed in [true, false] {
+        let button = egui::PointerButton::Primary;
+        let modifiers = Modifiers::NONE;
+        stage.harness.event(egui::Event::PointerButton { pos: at, button, pressed, modifiers });
+    }
+    stage.settle();
+    assert!(stage.harness.query_by_label("Your tags").is_none());
+    assert_eq!(answers(&host, 3), Some(true), "the add-on hears that it closed");
+}
+
+#[test]
+fn two_add_ons_that_want_one_key_are_told_apart_on_the_page_keys() {
+    let mut addons = fake::addons();
+    for (at, id) in [(0, "first"), (1, "second")] {
+        let mut act = Contribution::new(id, Place::Command, format!("Do the {id}"));
+        act.key = Some("Ctrl+Shift+M".to_owned());
+        addons[at].is_on = true;
+        addons[at].package.setup.contributions.push(act);
+    }
+    let host = FakeHost::new(addons);
+    let mut stage = start("host-keys", &host, &UiState::default());
+    let ran = |host: &FakeHost| {
+        let told = host.take_told();
+        let ran = told.into_iter().filter_map(|told| match told {
+            ToHost::Run { contribution, .. } => Some(contribution),
+            _ => None,
+        });
+        ran.collect::<Vec<_>>()
+    };
+    // As Windows says it: Ctrl is both.
+    let both = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::SHIFT;
+    press(&mut stage, both, Key::M);
+    assert_eq!(ran(&host), ["first"]);
+
+    stage.open(Page::Settings(Section::Keys));
+    let used = |stage: &Stage, name: &str| {
+        stage.harness.query_by_label_contains(&format!("{name} uses Ctrl+Shift+M")).is_some()
+    };
+    assert!(used(&stage, "Do the first"), "the second one says who has its key");
+    if shots_on() {
+        stage.harness.set_size(LARGE);
+        stage.settle();
+        shoot(&mut stage, "host-keys");
+    }
+    stage.harness.get_by_role_and_label(Role::Button, "Do the second").scroll_to_me();
+    stage.settle();
+    click(&mut stage, Role::Button, "Do the second");
+    press(&mut stage, both, Key::M);
+    assert!(used(&stage, "Do the second"), "the user's choice comes first");
+    assert_eq!(stage.harness.state().ui_state.addon_keys.len(), 1);
+    assert_eq!(ran(&host), Vec::<String>::new(), "a key that is heard for a row runs nothing");
+
+    stage.open(Page::Library);
+    press(&mut stage, both, Key::M);
+    assert_eq!(ran(&host), ["second"]);
+}
+
+#[test]
 fn ctrl_k_finds_an_action_and_a_page_and_enter_takes_the_first() {
     let host = host();
     let mut stage = start("host-commands", &host, &UiState::default());
@@ -308,8 +401,8 @@ fn ctrl_k_finds_an_action_and_a_page_and_enter_takes_the_first() {
 #[test]
 fn the_first_start_asks_once_and_sets_only_switches() {
     let host = host();
-    let state = UiState { setup_seen: false, ..UiState::default() };
-    let mut stage = start("host-first", &host, &state);
+    let new = UiState { setup_seen: false, ..UiState::default() };
+    let mut stage = start("host-first", &host, &new);
     click(&mut stage, Role::RadioButton, "Only record");
     for page in ["One key saves the clip", "Record your voice too?", "Where should your clips go?"]
     {
@@ -588,8 +681,8 @@ fn the_first_start_renders() {
         return;
     }
     for (size, name) in [(LARGE, "large"), (SMALL, "small")] {
-        let state = UiState { setup_seen: false, ..UiState::default() };
-        let mut stage = start("host-first-shots", &host(), &state);
+        let new = UiState { setup_seen: false, ..UiState::default() };
+        let mut stage = start("host-first-shots", &host(), &new);
         stage.harness.set_size(size);
         stage.settle();
         for page in ["choice", "key", "microphone", "folder"] {

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use backspin::prelude::*;
 
-use crate::known::{InMatch, Match, Outcome, Player, Stat};
+use crate::known::{InMatch, Match, Outcome, Player};
 use crate::wall::{join, result_chip};
 use crate::{MatchGame, Matches, PAGE_ID};
 
@@ -22,13 +22,13 @@ pub(crate) struct Looking {
 const ITEM: f32 = 20.0;
 const ITEM_GAP: f32 = 4.0;
 
-const RESULTS: [&str; 3] = ["All", "Won", "Lost"];
+const RESULTS: [Text; 3] = [text!("page.all"), text!("page.won"), text!("page.lost")];
 
 impl<G: MatchGame> Matches<G> {
     pub(crate) fn page(&self) -> View {
         let all = self.all();
         if all.is_empty() {
-            return empty(Icon::TROPHY, "No matches yet", G::EMPTY).into_view();
+            return empty(Icon::TROPHY, t!("page.none"), G::EMPTY).into_view();
         }
         let clips = self.clips_of_matches();
         let shown: Vec<&Match> = all.iter().filter(|of| self.is_wanted(of)).collect();
@@ -45,7 +45,7 @@ impl<G: MatchGame> Matches<G> {
             })
         };
         let matches: View = match shown.is_empty() {
-            true => empty(Icon::MAGNIFYING_GLASS, "No match like this", "Search for less.")
+            true => empty(Icon::MAGNIFYING_GLASS, t!("page.no_such"), t!("page.less"))
                 .on_click(Self::show_all),
             false => list(shown.len(), 60.0, rows),
         };
@@ -65,12 +65,15 @@ impl<G: MatchGame> Matches<G> {
         let modes = modes(all);
         let chosen = self.look.mode.get();
         let at = chosen.and_then(|own| modes.iter().position(|mode| *mode == own));
-        let choices = std::iter::once("All queues".to_owned()).chain(modes.iter().cloned());
+        let said = modes.iter().map(|mode| self.said(mode));
+        let choices = std::iter::once(t!("page.all_modes")).chain(said);
         let by_mode = (modes.len() > 1).then(|| {
-            select(choices, at.map_or(0, |at| at + 1)).hint("Queue").on_change(Self::pick_mode)
+            select(choices, at.map_or(0, |at| at + 1))
+                .hint(t!("page.mode"))
+                .on_change(Self::pick_mode)
         });
         row((
-            field(&self.look.search).placeholder(G::SEARCH).width(240.0),
+            field(&self.look.search).placeholder(G::SEARCH.get()).width(240.0),
             segments(RESULTS, &self.look.result),
             by_mode,
         ))
@@ -79,8 +82,7 @@ impl<G: MatchGame> Matches<G> {
     fn row(&self, of: &Match, clips: usize, is_picked: bool) -> View {
         let count = match clips {
             0 => String::new(),
-            1 => "1 clip".to_owned(),
-            many => format!("{many} clips"),
+            count => t!("clips", count),
         };
         row((
             picture(self.face(&of.who)).size(36.0).round().hint(&of.who.name),
@@ -90,7 +92,7 @@ impl<G: MatchGame> Matches<G> {
                     of.result().map(|result| small(result).tone(of.outcome.tone())),
                 ))
                 .gap(Space::Small),
-                small(join([of.about(), count])).muted().one_line(),
+                small(join([self.about(of), count])).muted().one_line(),
             ))
             .gap(Space::None)
             .grow(),
@@ -107,18 +109,19 @@ impl<G: MatchGame> Matches<G> {
         let detail = self.detail(&of.id);
         let everybody = || detail.teams.iter().flat_map(|team| &team.players);
         let most_items = everybody().map(|one| self.items_of(one).count()).max().unwrap_or(0);
-        let numbers = std::iter::once(Stat::new(of.kda, "K / D / A")).chain(of.stats.clone());
-        let numbers: Vec<View> = numbers.map(|own| stat(own.value, own.label)).collect();
+        let numbers = of.stats.iter().map(|own| stat(own.shown(), self.said(&own.label)));
+        let numbers: Vec<View> =
+            std::iter::once(stat(of.kda, "K / D / A")).chain(numbers).collect();
         let teams: Vec<View> = detail
             .teams
             .iter()
             .map(|team| {
                 let players = team.players.iter().map(|player| self.player(player, most_items));
-                section(&team.name, column(players.collect::<Vec<_>>()).gap(Space::None))
+                section(self.said(&team.name), column(players.collect::<Vec<_>>()).gap(Space::None))
             })
             .collect();
         let clips = match clips.is_empty() {
-            true => small("No clips of this match.").muted(),
+            true => small(t!("page.no_clips")).muted(),
             false => clip_grid(clips),
         };
         column((
@@ -126,19 +129,19 @@ impl<G: MatchGame> Matches<G> {
                 picture(self.face(&of.who)).size(56.0).round().hint(&of.who.name),
                 column((
                     row((title(&of.who.name).one_line(), result_chip(of))).gap(Space::Small),
-                    text(join([of.about(), of.started.when()])).muted(),
+                    text(join([self.about(of), of.started.when()])).muted(),
                 ))
                 .gap(Space::None),
                 spacer(),
                 button("")
                     .icon(Icon::COPY)
                     .quiet()
-                    .hint("Copy the result")
+                    .hint(t!("wall.copy"))
                     .on_click(Self::copy.with(of.id.clone())),
             )),
             row(numbers).gap(Space::Large),
             self.build(of),
-            section("Clips", clips),
+            section(t!("page.clips"), clips),
             teams,
         ))
         .gap(Space::Large)
@@ -211,7 +214,10 @@ impl<G: MatchGame> Matches<G> {
             _ => true,
         };
         let is_mode = self.look.mode.read(|mode| mode.as_ref().is_none_or(|own| *own == of.mode));
-        let said = || format!("{} {} {}", of.who.name, of.mode, of.result().unwrap_or_default());
+        let said = || {
+            let (mode, result) = (self.said(&of.mode), of.result().unwrap_or_default());
+            format!("{} {mode} {result}", of.who.name)
+        };
         fits && is_mode
             && self.look.search.read(|search| {
                 let said = said().to_lowercase();
@@ -250,13 +256,13 @@ impl<G: MatchGame> Matches<G> {
 
     pub(crate) fn copy(&self, id: String) {
         if let Some(of) = self.all().into_iter().find(|of| of.id == id) {
-            app::copy(join([of.in_one_line(), of.about()]));
-            app::tell("The result is on your clipboard");
+            app::copy(join([of.in_one_line(), self.about(&of)]));
+            app::tell(t!("wall.copied"));
         }
     }
 }
 
-/// The queues that were played, in their order.
+/// The modes that were played, in their order.
 fn modes(all: &[Match]) -> Vec<String> {
     let mut modes: Vec<String> =
         all.iter().map(|of| of.mode.clone()).filter(|mode| !mode.is_empty()).collect();
@@ -269,13 +275,10 @@ fn modes(all: &[Match]) -> Vec<String> {
 fn summary(shown: &[&Match]) -> String {
     let count = |is: fn(Outcome) -> bool| shown.iter().filter(|of| is(of.outcome)).count();
     let (won, lost) = (count(Outcome::won), count(Outcome::lost));
-    let matches = match shown.len() {
-        1 => "1 match".to_owned(),
-        many => format!("{many} matches"),
-    };
+    let matches = t!("page.count", count = shown.len());
     let share = (won + lost > 0).then(|| {
         let share = (won * 200 / (won + lost)).div_ceil(2);
-        format!("{share} % won")
+        t!("page.share", share)
     });
     join([matches, share.unwrap_or_default()])
 }

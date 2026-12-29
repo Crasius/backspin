@@ -1,0 +1,9 @@
+{
+  "addon": {
+    "name": "VALORANT",
+    "description": "Clips de tus kills, clutches y kills con cuchillo."
+  },
+  "may": {
+    "game": "para notar kills y otros momentos"
+  }
+}

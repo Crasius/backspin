@@ -1,0 +1,29 @@
+{
+  "addon": {
+    "name": "Matches aufnehmen",
+    "description": "Nimmt ganze Matches auf, neben deinen Clips."
+  },
+  "settings": {
+    "what": {
+      "name": "Aufnehmen",
+      "hint": "Lange Aufnahmen brauchen mehrere GB pro Stunde. Deine eigene Aufnahme geht immer vor."
+    }
+  },
+  "choices": {
+    "what": {
+      "matches": {
+        "name": "Ganze Matches",
+        "hint": "In Spielen, die sagen, wann ein Match beginnt."
+      },
+      "game": {
+        "name": "Das ganze Spiel",
+        "hint": "Vom Start, bis du es schließt."
+      },
+      "nothing": "Nichts"
+    }
+  },
+  "whole_match": "Ganzes Match",
+  "may": {
+    "record": "um eine Aufnahme mit deinem Match zu starten und zu beenden"
+  }
+}

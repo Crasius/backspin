@@ -1,0 +1,54 @@
+{
+  "clip": {
+    "gone": "El clip ya no existe",
+    "not_here": "El video del clip no está en esta PC",
+    "partly": "{done} de {total} clips están listos. {why}"
+  },
+  "storage": {
+    "not_allowed": "No permites que este add-on guarde tus clips",
+    "refused": "No permitiste que los clips vayan ahí",
+    "asks": "Backspin te pregunta primero si los clips pueden ir ahí",
+    "no_place": "Aún no hay ningún lugar configurado"
+  },
+  "net": {
+    "not_found": "No se encontró {host}",
+    "silent": "{host} no responde",
+    "no_trust": "{host} no tiene un certificado de confianza",
+    "late": "{host} no respondió a tiempo",
+    "broke_off": "{host} interrumpió su respuesta",
+    "unsure": "{host} no dijo si llegó; revisa ahí antes de enviarlo de nuevo",
+    "this_pc": "El programa de esta PC no responde",
+    "this_pc_late": "El programa de esta PC no respondió a tiempo"
+  },
+  "sign_in": {
+    "nobody": "Nadie ha iniciado sesión",
+    "ended": "La sesión terminó. Inicia sesión de nuevo",
+    "unfinished": "El servicio no completó el inicio de sesión",
+    "not_kept": "Windows no guardó el inicio de sesión",
+    "silent": "El servicio no responde",
+    "busy": "El servicio no puede iniciar tu sesión ahora",
+    "not_accepted": "El servicio no aceptó el inicio de sesión",
+    "cancelled": "Se canceló el inicio de sesión",
+    "page": {
+      "done": "Has iniciado sesión",
+      "back": "Vuelve a Backspin.",
+      "failed": "El inicio de sesión no funcionó",
+      "none": "No iniciaste sesión",
+      "close": "Puedes cerrar esta página."
+    }
+  },
+  "recorder": {
+    "off": "La grabadora no está en marcha",
+    "ended": "La grabadora se cerró"
+  },
+  "setting": {
+    "not_saved": "El ajuste no se guardó"
+  },
+  "install": {
+    "none": "Esto no es un add-on",
+    "no_id": "El add-on no tiene un ID utilizable",
+    "shipped": "{name} ya viene con Backspin",
+    "not_copied": "No se pudo copiar {name}",
+    "too_large": "{name} es demasiado grande para un add-on"
+  }
+}

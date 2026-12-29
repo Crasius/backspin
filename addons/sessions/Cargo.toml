@@ -1,6 +1,5 @@
 [package]
 name = "sessions"
-description = "Groups your clips by the evening you played, and aim training by scenario."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +7,6 @@ license-file.workspace = true
 publish.workspace = true
 
 [package.metadata.backspin]
-name = "Sessions"
 icon = "clock"
 
 [lib]

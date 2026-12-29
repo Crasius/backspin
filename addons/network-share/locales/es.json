@@ -1,0 +1,45 @@
+{
+  "addon": {
+    "name": "Carpeta de red",
+    "description": "Mueve tus clips a una carpeta de tu NAS o de otra PC."
+  },
+  "groups": {
+    "place": "A dónde van los clips",
+    "clips": "Qué clips"
+  },
+  "settings": {
+    "folder": {
+      "name": "Carpeta",
+      "hint": "En tu NAS o en otra PC, como Windows la muestra en la barra de direcciones."
+    },
+    "signs_in": {
+      "name": "Pide usuario y contraseña",
+      "hint": "Desactivado: Windows inicia sesión por ti."
+    },
+    "user": "Nombre de usuario",
+    "password": "Contraseña",
+    "frees_space": {
+      "hint": "El video de un clip sale de esta PC cuando su copia se volvió a leer y es igual. Se reproduce desde la carpeta y puedes traerlo de vuelta.",
+      "name": "Liberar espacio en esta PC"
+    },
+    "after_days": {
+      "name": "Los clips van después de",
+      "unit": "días"
+    },
+    "auto_clips": "Clips que hizo Backspin",
+    "own_clips": "Tus propios clips",
+    "recordings": "Grabaciones largas"
+  },
+  "page": {
+    "title": "Copias",
+    "way": "El camino a la carpeta"
+  },
+  "empty": {
+    "title": "Aún no hay carpeta",
+    "how": "Elige una en la página del add-on."
+  },
+  "may": {
+    "storage": "Copia tus clips a la carpeta que elijas",
+    "send_clips": "para copiarlos"
+  }
+}

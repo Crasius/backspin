@@ -90,6 +90,7 @@ impl Place {
             secrets: Box::new(move |_| keys.clone()),
             limits,
             seams,
+            language: &bsp_i18n::LANGUAGES[0],
             stays: true,
         })
         .unwrap()
@@ -176,7 +177,9 @@ impl App {
         loop {
             let notice = self.notices.recv().expect("the host is there");
             let failed = match &notice {
-                FromHost::Failed { addon, what, text, .. } => Some(format!("{addon}, {what}: {text}")),
+                FromHost::Failed { addon, what, text, .. } => {
+                    Some(format!("{addon}, {what}: {text}"))
+                }
                 _ => None,
             };
             if let Some(found) = pick(notice) {

@@ -19,11 +19,14 @@ use bsp_model::ids::ClipId;
 use bsp_model::settings::{LayerSettings, Theme};
 use bsp_store::library::input::input_path;
 use bsp_store::{AppPaths, json_file};
+use egui::accesskit::Role;
 use egui::{PointerButton, pos2, vec2};
+use egui_kittest::kittest::Queryable as _;
 use ui_library::logic::filter::Pick;
 use ui_player::Sound;
 use ui_theme::test_support::shots;
 
+use super::language_walkthrough::choose;
 use super::viewer_walkthrough::viewer_shown;
 use super::{Stage, World};
 use crate::app::host::HostParts;
@@ -33,12 +36,12 @@ use crate::app::parts::Parts;
 use crate::app::ui_state::UiState;
 
 /// The app on the profile's own library, its clips' real pictures and `host`.
-fn start(name: &str, state: &UiState, host: impl FnOnce(&AppPaths) -> HostParts) -> Stage {
+fn start(name: &str, left: &UiState, host: impl FnOnce(&AppPaths) -> HostParts) -> Stage {
     bsp_model::profile::profile().expect("a profile, never the user's own Backspin");
     let paths = AppPaths::for_user().unwrap();
     let world = World::new(name);
     world.recorder.serve();
-    json_file::save_json(&paths.ui_state_file(), state).unwrap();
+    json_file::save_json(&paths.ui_state_file(), left).unwrap();
     let host = host(&paths);
     let mut parts = Parts::for_shot(paths);
     parts.host = host;
@@ -84,6 +87,18 @@ fn open(stage: &mut Stage, clip: ClipId) {
     viewer_shown(stage);
 }
 
+/// Opens a clip of Counter-Strike with keys and mouse moves as a recording holds them.
+fn open_with_layers(stage: &mut Stage) {
+    let (clip, video) = richest(stage, "cs2");
+    let seconds = 40 + bsp_input::file::LEAD_MS.div_ceil(1000);
+    fs::write(input_path(&video), bsp_input::synthetic::file(seconds, 7)).unwrap();
+    // Off at first, as every layer.
+    let all_on = Some(Layers { on: true, ..Layers::default() });
+    let app = stage.harness.state_mut();
+    app.settings.set_layers(LayerSettings { all: all_on, ..LayerSettings::default() }, 0.0);
+    open(stage, clip);
+}
+
 #[test]
 #[ignore = "needs the built host, a filled profile and BSP_SHOTS"]
 fn the_prototype_with_its_library_and_every_add_on() {
@@ -94,19 +109,11 @@ fn the_prototype_with_its_library_and_every_add_on() {
     stage.settle();
     shoot(&mut stage, "wall");
 
-    // Keys and mouse moves as a recording holds them, for the overlays.
-    let (clip, video) = richest(&stage, "cs2");
-    let seconds = 40 + bsp_input::file::LEAD_MS.div_ceil(1000);
-    fs::write(input_path(&video), bsp_input::synthetic::file(seconds, 7)).unwrap();
-    // Off at first, as every layer.
-    let all_on = Some(Layers { on: true, ..Layers::default() });
-    let app = stage.harness.state_mut();
-    app.settings.set_layers(LayerSettings { all: all_on, ..LayerSettings::default() }, 0.0);
-    open(&mut stage, clip);
+    open_with_layers(&mut stage);
     shoot(&mut stage, "player");
     drop(stage);
 
-    let mut league = all.clone();
+    let mut league = all;
     league.library.pick(Pick::Game(GameId::new("league-of-legends")));
     let mut stage = start("pictures-league", &league, real);
     stage.until("the host says what there is", |app| app.host.places.is_known());
@@ -114,6 +121,39 @@ fn the_prototype_with_its_library_and_every_add_on() {
     shoot(&mut stage, "league");
     stage.open(Page::Addons);
     shoot(&mut stage, "addons");
+}
+
+/// What the add-ons say in German: the wall, both games with their match history, a clip in the
+/// player and the add-ons themselves.
+#[test]
+#[ignore = "needs the built host, a filled profile and BSP_SHOTS"]
+fn the_prototype_in_german() {
+    let mut state = UiState { library_rail: true, ..UiState::default() };
+    for (game, page) in [("cs2", "CS2-Matches"), ("league-of-legends", "League-Matches")] {
+        state.library.clear();
+        state.library.pick(Pick::Game(GameId::new(game)));
+        let mut stage = start(&format!("german-{game}"), &state, real);
+        choose(&mut stage, "de");
+        let is_there =
+            |stage: &Stage| stage.harness.query_by_role_and_label(Role::Tab, page).is_some();
+        stage.until_drawn("the host to speak German", is_there);
+        stage.settle();
+        shoot(&mut stage, &format!("german-{game}"));
+        stage.harness.get_by_role_and_label(Role::Tab, page).click();
+        stage.until_drawn("the matches", |stage| {
+            stage.harness.query_by_label_contains(" gewonnen").is_some()
+        });
+        stage.settle();
+        shoot(&mut stage, &format!("german-{game}-page"));
+        if game == "cs2" {
+            stage.open(Page::Library);
+            open_with_layers(&mut stage);
+            shoot(&mut stage, "german-player");
+        } else {
+            stage.open(Page::Addons);
+            shoot(&mut stage, "german-addons");
+        }
+    }
 }
 
 #[test]

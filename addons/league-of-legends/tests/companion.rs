@@ -260,9 +260,9 @@ fn the_history_is_searched_narrowed_and_opened() {
     page.types("ahri ranked");
     assert_eq!(first(page.tree()), 2);
     page.types("");
-    page.set("Queue", Value::Index(2));
+    page.set("Mode", Value::Index(2));
     assert_eq!(first(page.tree()), 1, "ARAM: Mayhem");
-    page.set("Queue", Value::Index(0));
+    page.set("Mode", Value::Index(0));
     page.types("jinx flex");
     page.click("Jinx");
     for words in ["52 min", "Red team", "Blue team", "Backspin Player", "Kill participation"] {
@@ -270,6 +270,17 @@ fn the_history_is_searched_narrowed_and_opened() {
     }
     page.types("nothing like this");
     assert!(page.sees("No match like this"));
+}
+
+#[test]
+fn a_match_reads_in_the_users_language_down_to_its_numbers() {
+    let mut app = with_sample();
+    assert!(app.page("matches").sees("7.7"));
+    app.speaks("de");
+    let page = app.page("matches");
+    for words in ["7,7", "CS pro Minute", "Blaues Team", "14 Matches"] {
+        assert!(page.sees(words), "{words}");
+    }
 }
 
 #[test]

@@ -6,6 +6,8 @@
 //! clip.created.when()                        // Today 20:14, Yesterday 20:14, 12 Dec 20:14
 //! (clip.created - hours(5)).day()            // the evening it belongs to: a day turns at five
 //! ```
+//!
+//! They are in the user's language, like everything `t!` says.
 
 use std::fmt;
 
@@ -13,6 +15,7 @@ use backspin_contract::clip::Time;
 use backspin_contract::op::{Answer, Question};
 
 use crate::run;
+use crate::words::t;
 
 const MINUTE: i64 = 60_000;
 const DAY: i64 = 24 * 60 * MINUTE;
@@ -52,12 +55,12 @@ impl TimeExt for Time {
 
     fn when(self) -> String {
         let (day, today) = (self.day(), crate::app::now().day());
-        let name = match today.0 - day.0 {
-            0 => "Today".to_owned(),
-            1 => "Yesterday".to_owned(),
-            _ => day.short(today),
-        };
-        format!("{name} {}", self.clock())
+        let clock = self.clock();
+        match today.0 - day.0 {
+            0 => t!("time.today", clock),
+            1 => t!("time.yesterday", clock),
+            _ => t!("time.at", day = day.short(today), clock),
+        }
     }
 }
 
@@ -78,38 +81,57 @@ impl Day {
 
     /// `Friday, 27 December`
     pub fn name(self) -> String {
-        const WEEK: [&str; 7] =
-            ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"];
         let (_, month, day) = self.date();
         // The first day there is, 1 January 1970, was a Thursday.
-        let weekday = WEEK.get(usize::from(small(self.0.rem_euclid(7)))).unwrap_or(&"");
-        format!("{weekday}, {day} {}", month_name(month))
+        let weekday = match self.0.rem_euclid(7) {
+            0 => t!("weekday.thursday"),
+            1 => t!("weekday.friday"),
+            2 => t!("weekday.saturday"),
+            3 => t!("weekday.sunday"),
+            4 => t!("weekday.monday"),
+            5 => t!("weekday.tuesday"),
+            _ => t!("weekday.wednesday"),
+        };
+        let month = match month {
+            1 => t!("month.january"),
+            2 => t!("month.february"),
+            3 => t!("month.march"),
+            4 => t!("month.april"),
+            5 => t!("month.may"),
+            6 => t!("month.june"),
+            7 => t!("month.july"),
+            8 => t!("month.august"),
+            9 => t!("month.september"),
+            10 => t!("month.october"),
+            11 => t!("month.november"),
+            _ => t!("month.december"),
+        };
+        t!("day.name", weekday, day, month)
     }
 
     /// `12 Dec`, with its year when that is not the one of `today`.
     fn short(self, today: Self) -> String {
         let ((year, month, day), (this_year, ..)) = (self.date(), today.date());
-        let month = month_name(month).get(..3).unwrap_or_default();
-        if year == this_year { format!("{day} {month}") } else { format!("{day} {month} {year}") }
+        let month = match month {
+            1 => t!("month_short.january"),
+            2 => t!("month_short.february"),
+            3 => t!("month_short.march"),
+            4 => t!("month_short.april"),
+            5 => t!("month_short.may"),
+            6 => t!("month_short.june"),
+            7 => t!("month_short.july"),
+            8 => t!("month_short.august"),
+            9 => t!("month_short.september"),
+            10 => t!("month_short.october"),
+            11 => t!("month_short.november"),
+            _ => t!("month_short.december"),
+        };
+        if year == this_year {
+            t!("day.short", day, month)
+        } else {
+            t!("day.short_with_year", day, month, year)
+        }
     }
-}
-
-fn month_name(month: u8) -> &'static str {
-    const MONTHS: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
-    MONTHS.get(usize::from(month).wrapping_sub(1)).copied().unwrap_or_default()
 }
 
 fn small(number: i64) -> u8 {

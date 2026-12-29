@@ -9,8 +9,6 @@ struct CleanMicrophone;
 
 #[derive(Settings)]
 struct Prefs {
-    /// Strength
-    /// Less keeps some of the room around you.
     #[setting(range = 10..=100, step = 10, default = 100, unit = "%")]
     strength: u8,
 }
@@ -18,13 +16,13 @@ struct Prefs {
 impl Addon for CleanMicrophone {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.clip_menu("Clean the microphone in a copy", Self::clean)
+        app.clip_menu(t!("clean"), Self::clean)
             .icon(Icon::MICROPHONE)
             .needs_video()
             .needs_track(Track::Microphone);
         app.works_in_background();
-        app.may(Permission::Sound, "to take the noise out of your voice, on this PC");
-        app.may(Permission::MakeClips, "to put the copy beside the clip");
+        app.may(Permission::Sound, t!("may.sound"));
+        app.may(Permission::MakeClips, t!("may.make_clips"));
     }
 }
 
@@ -32,18 +30,18 @@ impl CleanMicrophone {
     async fn clean(&self, clip: Clip) -> Result {
         let voice = media::sound(&clip, Track::Microphone);
         if voice.is_silent().await? {
-            bail!("The microphone is silent in this clip");
+            bail!("{}", t!("silent"));
         }
-        let job = jobs::start("Cleaning the microphone");
+        let job = jobs::start(t!("cleaning"));
         let mut filter = Filter::new(f32::from(settings::<Prefs>().strength) / 100.0);
         let copy = voice
             .blocks_of(BLOCK)
             .comes_late(BLOCK)
             .progress(&job)
             .through(move |block| filter.clean(block))
-            .into_copy(format!("{} (clean microphone)", clip.title).trim_start())
+            .into_copy(t!("copy_title", title = &clip.title).trim_start())
             .await?;
-        app::tell_and_open("The copy is ready", Target::Clip { clip: copy, at: None });
+        app::tell_and_open(t!("ready"), Target::Clip { clip: copy, at: None });
         Ok(())
     }
 }

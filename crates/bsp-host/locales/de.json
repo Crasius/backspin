@@ -1,0 +1,54 @@
+{
+  "clip": {
+    "gone": "Den Clip gibt es nicht mehr",
+    "not_here": "Das Video des Clips ist nicht auf diesem PC",
+    "partly": "{done} von {total} Clips sind fertig. {why}"
+  },
+  "storage": {
+    "not_allowed": "Du erlaubst diesem Add-on nicht, deine Clips aufzubewahren",
+    "refused": "Du hast nicht erlaubt, dass Clips dorthin gehen",
+    "asks": "Backspin fragt dich erst, ob Clips dorthin dürfen",
+    "no_place": "Es ist noch kein Ort eingerichtet"
+  },
+  "net": {
+    "not_found": "{host} wurde nicht gefunden",
+    "silent": "{host} antwortet nicht",
+    "no_trust": "{host} hat kein vertrauenswürdiges Zertifikat",
+    "late": "{host} hat nicht rechtzeitig geantwortet",
+    "broke_off": "{host} hat die Antwort abgebrochen",
+    "unsure": "{host} hat nicht gesagt, ob es angekommen ist; sieh dort nach, bevor du es noch einmal sendest",
+    "this_pc": "Das Programm auf diesem PC antwortet nicht",
+    "this_pc_late": "Das Programm auf diesem PC hat nicht rechtzeitig geantwortet"
+  },
+  "sign_in": {
+    "nobody": "Niemand ist angemeldet",
+    "ended": "Die Anmeldung ist abgelaufen. Melde dich neu an",
+    "unfinished": "Der Dienst hat die Anmeldung nicht abgeschlossen",
+    "not_kept": "Windows hat die Anmeldung nicht gespeichert",
+    "silent": "Der Dienst antwortet nicht",
+    "busy": "Der Dienst kann dich gerade nicht anmelden",
+    "not_accepted": "Der Dienst hat die Anmeldung nicht angenommen",
+    "cancelled": "Die Anmeldung wurde abgebrochen",
+    "page": {
+      "done": "Du bist angemeldet",
+      "back": "Geh zurück zu Backspin.",
+      "failed": "Die Anmeldung hat nicht geklappt",
+      "none": "Du hast dich nicht angemeldet",
+      "close": "Du kannst diese Seite schließen."
+    }
+  },
+  "recorder": {
+    "off": "Der Recorder läuft nicht",
+    "ended": "Der Recorder wurde beendet"
+  },
+  "setting": {
+    "not_saved": "Die Einstellung wurde nicht gespeichert"
+  },
+  "install": {
+    "none": "Das ist kein Add-on",
+    "no_id": "Das Add-on hat keine brauchbare ID",
+    "shipped": "{name} ist in Backspin schon dabei",
+    "not_copied": "{name} ließ sich nicht kopieren",
+    "too_large": "{name} ist zu groß für ein Add-on"
+  }
+}

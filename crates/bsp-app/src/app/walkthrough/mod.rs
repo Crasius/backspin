@@ -81,6 +81,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use bsp_i18n::t;
 use bsp_model::settings::Settings;
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_store::{AppPaths, json_file, settings_file};
@@ -492,7 +493,7 @@ impl Stage {
             }
             page => {
                 if matches!(self.page(), Page::Library | Page::Own(_)) {
-                    self.harness.get_by_role_and_label(Role::Button, "Settings").click();
+                    self.harness.get_by_role_and_label(Role::Button, t!("settings.name")).click();
                     self.settle();
                 }
                 if self.page() != page {
@@ -519,7 +520,7 @@ impl Stage {
         match page {
             Page::Library => "Back to clips".to_owned(),
             Page::Settings(section) => section.label().to_owned(),
-            Page::Addons => crate::app::frame::sidebar::ADDONS.get().to_owned(),
+            Page::Addons | Page::OneAddon(_) => crate::app::frame::sidebar::ADDONS.get().to_owned(),
             Page::Addon(at) => crate::app::addons::ui::settings_pages(&self.harness.state().addons)
                 .into_iter()
                 .find(|(place, ..)| *place == at)
@@ -528,7 +529,6 @@ impl Stage {
             Page::Own(slot) | Page::OwnSettings(slot) => {
                 crate::app::host::pages::title_of(&self.harness.state().host, slot)
             }
-            Page::OneAddon(_) => crate::app::frame::sidebar::ADDONS.get().to_owned(),
         }
     }
 

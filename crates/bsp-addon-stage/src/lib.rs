@@ -525,7 +525,7 @@ impl Link for Stage {
                     self.tell(&open.addon, ToAddon::Hide(view));
                 }
             }
-            ToHost::Act { view, revision, action, value } => {
+            ToHost::Act { view, revision, action, value, .. } => {
                 let addon = self.0.views.borrow().get(&view).map(|open| open.addon.clone());
                 if let Some(addon) = addon {
                     self.tell(&addon, ToAddon::Act { view, revision, action, value });

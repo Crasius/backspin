@@ -170,20 +170,20 @@ impl Places {
     /// The user did something in a view that [`Places::show`] gave.
     pub fn act(&self, added: &Added, about: &About, action: u32, value: Value) {
         let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
-        self.act_key(&key, action, value);
+        self.picked.set(None);
+        self.act_key(&key, action, value, false);
     }
 
     /// [`Self::act`] for what the user decides nothing by: where their pointer is, the middle of a
     /// drag. What was picked before still counts.
     pub fn goes_on(&self, added: &Added, about: &About, action: u32, value: Value) {
         let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
-        let picked = self.picked.get();
-        self.act_key(&key, action, value);
-        self.picked.set(picked);
+        self.act_key(&key, action, value, true);
     }
 
     pub fn act_in_sheet(&self, addon: &str, id: &str, action: u32, value: Value) {
-        self.act_key(&(addon.to_owned(), id.to_owned(), About::None), action, value);
+        self.picked.set(None);
+        self.act_key(&(addon.to_owned(), id.to_owned(), About::None), action, value, false);
     }
 
     /// Whether the add-on hears what the user does in a view now: it has answered in this run.
@@ -192,14 +192,14 @@ impl Places {
         self.open.borrow().get(&key).is_some_and(|open| open.revision > 0)
     }
 
-    fn act_key(&self, key: &Key, action: u32, value: Value) {
-        self.picked.set(None);
+    fn act_key(&self, key: &Key, action: u32, value: Value, by_itself: bool) {
         let mut open = self.open.borrow_mut();
         let Some(open) = open.get_mut(key) else { return };
         // What was kept from an earlier run has no actions until the add-on has answered.
         if open.revision > 0 {
             open.has_acted = true;
-            self.link.send(ToHost::Act { view: open.view, revision: open.revision, action, value });
+            let (view, revision) = (open.view, open.revision);
+            self.link.send(ToHost::Act { view, revision, action, value, by_itself });
         }
     }
 

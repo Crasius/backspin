@@ -88,6 +88,9 @@ pub enum ToHost {
         revision: u64,
         action: u32,
         value: Value,
+        /// The user decided nothing by it: the pointer came over something, a drag goes on. No
+        /// click stands behind what the add-on does then.
+        by_itself: bool,
     },
     Run {
         addon: String,

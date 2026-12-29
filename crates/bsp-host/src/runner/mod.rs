@@ -312,6 +312,9 @@ impl Runner {
     /// The click behind a letter (module doc).
     fn behind(&mut self, letter: &Letter) -> Option<Turn> {
         match letter {
+            Letter::Act { click, .. } if !click.is_waited_for => {
+                Some(Turn::passing(*click, self.run.shared.world.now()))
+            }
             Letter::Act { click, .. } | Letter::Run { click, .. } => {
                 Some(Turn::of(*click, self.run.shared.world.now()))
             }

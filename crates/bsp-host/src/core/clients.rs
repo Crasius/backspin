@@ -93,11 +93,13 @@ impl Core {
                     self.hide(view);
                 }
             }
-            ToHost::Act { view, revision, action, value } => {
+            ToHost::Act { view, revision, action, value, by_itself } => {
                 let Some(&view) = self.view_of.get(&(client, view)) else { return };
                 let Some(id) = self.views.get(&view).map(|open| open.addon.clone()) else { return };
                 // An act never starts one: what it means went with the start that drew it.
-                if let Some(click) = self.clicked(client, &id) {
+                let click =
+                    if by_itself { self.passed(client, &id) } else { self.clicked(client, &id) };
+                if let Some(click) = click {
                     let act = Letter::Act { click, view, revision, action, value };
                     self.wake(&id, act);
                 }
@@ -183,6 +185,13 @@ impl Core {
         up.openings.truncate(MOST_OPENINGS - 1);
         up.openings.push_front(click.number);
         Some(click)
+    }
+
+    /// Something happened in the window of a running add-on by which the user decided nothing: it
+    /// opens nothing for it, and nobody waits.
+    fn passed(&mut self, window: ClientId, id: &str) -> Option<Click> {
+        self.addons.get(id)?.up.as_ref()?;
+        Some(Click { window, number: self.next_number(), is_waited_for: false })
     }
 
     fn hello(&mut self, client: ClientId, who: Who, contract: u32) {

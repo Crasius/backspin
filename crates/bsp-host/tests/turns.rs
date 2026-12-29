@@ -72,7 +72,13 @@ fn open(ticket: u64, address: &str) -> FromAddon {
 fn click(app: &App, addon: &str) {
     app.show(1, addon, "page", About::None);
     let (revision, _) = app.shown(1);
-    app.send(ToHost::Act { view: ViewId(1), revision, action: 0, value: Value::None });
+    app.send(ToHost::Act {
+        view: ViewId(1),
+        revision,
+        action: 0,
+        value: Value::None,
+        by_itself: false,
+    });
 }
 
 /// What the app is asked next.
@@ -129,6 +135,24 @@ fn a_click_opens_one_thing_and_nothing_is_opened_without_one() {
     let Op::Open(Target::Url(address)) = asked(&app).1 else { panic!("it opens something") };
     assert_eq!(address, "https://one.example");
     assert!(matches!(asked(&app).1, Op::Confirm { .. }));
+}
+
+#[test]
+fn a_passing_pointer_opens_nothing_and_a_question_comes_up_where_it_was() {
+    let place = Place::new("passing");
+    let acts = vec![open(1, "https://one.example"), confirm(2)];
+    let module = Module::new(setup()).on("Show", "", vec![shown()]).on("Act", "", acts);
+    place.package("own", &module.made(), Some(setup()));
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.switch("own", true);
+    app.show(1, "own", "page", About::None);
+    let (revision, _) = app.shown(1);
+
+    let (view, value) = (ViewId(1), Value::None);
+    app.send(ToHost::Act { view, revision, action: 0, value, by_itself: true });
+
+    assert!(matches!(asked(&app).1, Op::Confirm { .. }), "nothing was opened before it");
 }
 
 /// Regression: what an add-on had heard of the user went out in the address of a page it opened or
@@ -607,7 +631,13 @@ fn a_video_nobody_clicked_for_waits_for_the_end_of_the_game() {
 
     recorder.send(ToHost::Running(vec![run(1, 0)]));
     assert_eq!(begins.recv().unwrap(), GIVEN_BACK, "this costs the game nothing");
-    app.send(ToHost::Act { view: ViewId(1), revision, action: 0, value: Value::None });
+    app.send(ToHost::Act {
+        view: ViewId(1),
+        revision,
+        action: 0,
+        value: Value::None,
+        by_itself: false,
+    });
     assert_eq!(begins.recv().unwrap(), ClipId(2), "a click does not wait");
     ends.send(()).unwrap();
     recorder.send(ToHost::Running(Vec::new()));

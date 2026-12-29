@@ -27,7 +27,7 @@ fn started(place: &Place, limits: Limits, size: usize, act: &str) -> (Host, App)
 
 fn click(app: &App, revision: u64) {
     let (view, value) = (ViewId(1), Value::None);
-    app.send(ToHost::Act { view, revision, action: 0, value });
+    app.send(ToHost::Act { view, revision, action: 0, value, by_itself: false });
 }
 
 /// The words of its end, after a click on what `revision` shows.

@@ -727,7 +727,8 @@ mod tests {
         places.begin_frame();
         assert_eq!(title(&places.show(&added, About::None).unwrap()), "Today");
         places.act(&added, &About::None, 7, Value::None);
-        let act = ToHost::Act { view, revision: 2, action: 7, value: Value::None };
+        let act =
+            ToHost::Act { view, revision: 2, action: 7, value: Value::None, by_itself: false };
         assert_eq!(host.said.borrow().last(), Some(&act));
     }
 
@@ -766,7 +767,8 @@ mod tests {
         places.begin_frame();
         assert_eq!(title(&places.show(&added, About::None).unwrap()), "Yesterday");
         places.act(&added, &About::None, 7, Value::None);
-        let act = ToHost::Act { view, revision: 6, action: 7, value: Value::None };
+        let act =
+            ToHost::Act { view, revision: 6, action: 7, value: Value::None, by_itself: false };
         assert_eq!(host.said.borrow().last(), Some(&act));
     }
 

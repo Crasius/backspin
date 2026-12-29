@@ -661,7 +661,7 @@ impl Running<'_> {
             Some((now.revision, action?))
         });
         let view = ViewId(PAGE);
-        self.app.sends(&ToHost::Act { view, revision, action, value });
+        self.app.sends(&ToHost::Act { view, revision, action, value, by_itself: false });
         self.arrives();
     }
 
@@ -790,7 +790,7 @@ impl Running<'_> {
         let revision = self.board.now().menus.iter().find(|own| own.0 == view).expect(OWN).1;
         let action = action.expect("the entry does something");
         let (view, value) = (ViewId(view), Value::None);
-        self.app.sends(&ToHost::Act { view, revision, action, value });
+        self.app.sends(&ToHost::Act { view, revision, action, value, by_itself: false });
     }
 
     /// The app read files of clip 1 anew, and the add-on has heard so.

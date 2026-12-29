@@ -749,7 +749,13 @@ impl Page {
 
     fn does(&self, app: &App, (name, on): (&str, On), value: Value) {
         let action = action(&self.node, name, on).expect("the page has it");
-        app.send(ToHost::Act { view: ViewId(1), revision: self.revision, action, value });
+        app.send(ToHost::Act {
+            view: ViewId(1),
+            revision: self.revision,
+            action,
+            value,
+            by_itself: false,
+        });
     }
 }
 

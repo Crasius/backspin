@@ -121,7 +121,8 @@ fn the_app_hears_why_an_add_on_stopped_before_its_next_start_is_up_and_shows_som
         _ => None,
     });
     let revision = revision.unwrap();
-    app.send(&ToHost::Act { view, revision, action: 0, value: Value::None }).unwrap();
+    app.send(&ToHost::Act { view, revision, action: 0, value: Value::None, by_itself: false })
+        .unwrap();
 
     // The next start is up before the core is done with the end of this one.
     takes_until(|event| matches!(event, Event::Ended { .. }));

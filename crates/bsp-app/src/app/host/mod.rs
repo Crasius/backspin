@@ -42,7 +42,7 @@ use bsp_model::ids::ClipId;
 use bsp_store::{AppPaths, packages};
 use egui::Context;
 use ui_theme::theme::{icons, look};
-use ui_view::{Added, For, Kept, Looks, Places};
+use ui_view::{Added, Around, For, Kept, Looks, Places};
 
 use self::games::brought::{self, Brought};
 use self::line::{Line, State, kept, pipe};
@@ -51,6 +51,7 @@ use self::manage::uninstall;
 use self::manage::values::{self, Changed, Whose};
 use super::App;
 use super::nav::{Move, Page};
+use super::retention;
 
 /// What the app needs from outside for its add-ons (`super::parts`).
 pub struct HostParts {
@@ -240,7 +241,15 @@ pub fn follow(app: &mut App, ctx: &Context) {
         dress(app, ctx);
     }
     rest(app);
-    let is_up = matches!(app.host.state(), State::Up);
+    let state = app.host.state();
+    let is_up = matches!(state, State::Up);
+    let around = Around {
+        game_runs: retention::game_may_run(&app.link),
+        is_host_gone: matches!(state, State::Starting | State::Down(_)),
+    };
+    if app.host.places.stand_in(around) {
+        ctx.request_repaint();
+    }
     if std::mem::replace(&mut app.host.was_up, is_up) && !is_up {
         app.host.places.forget_host();
     }

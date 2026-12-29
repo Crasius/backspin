@@ -67,7 +67,13 @@ impl Window<'_> {
 
     fn click(&self, view: u64) {
         let (revision, view) = (self.shown[&view], ViewId(view));
-        self.app.send(ToHost::Act { view, revision, action: 0, value: Value::None });
+        self.app.send(ToHost::Act {
+            view,
+            revision,
+            action: 0,
+            value: Value::None,
+            by_itself: false,
+        });
     }
 }
 

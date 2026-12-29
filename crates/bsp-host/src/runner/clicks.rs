@@ -66,6 +66,12 @@ impl Turn {
         Self { click, until: now + FRESH, is_first: true }
     }
 
+    /// The turn of something the user decided nothing by: it only says in which window it was.
+    pub(crate) const fn passing(click: Click, now: Timestamp) -> Self {
+        let click = Click { is_waited_for: false, ..click };
+        Self { click, until: now, is_first: false }
+    }
+
     fn after(self, until: Timestamp, now: Timestamp) -> Self {
         let click = Click { is_waited_for: now < until, ..self.click };
         Self { click, until, is_first: false }
@@ -163,6 +169,16 @@ mod tests {
         assert!(own.then(&video(), SOME, ok()), "what comes right after it");
         assert!(!own.then(&video(), SOME, ok()), "and no further");
         assert!(!own.then(&video(), TimeSpan::ZERO, ok()));
+    }
+
+    #[test]
+    fn nobody_waits_for_what_a_passing_pointer_began_until_they_answer() {
+        let ok = || Ok(Blob::default());
+        let mut own = Chain::new();
+        own.turn = Turn::passing(own.turn.click, own.now);
+        assert!(!own.turn.click.is_waited_for);
+        assert!(!own.then(&video(), TimeSpan::ZERO, ok()));
+        assert!(own.then(&sure(), SOME, ok()), "a yes is a click");
     }
 
     #[test]

@@ -133,7 +133,13 @@ fn a_recording_is_let_go_by_its_own_name_when_its_add_on_is_switched_off() {
     let (_host, app, recorder) = started(&place, module);
     app.show(1, "game", "page", About::None);
     let (revision, _) = app.shown(1);
-    app.send(ToHost::Act { view: ViewId(1), revision, action: 0, value: Value::None });
+    app.send(ToHost::Act {
+        view: ViewId(1),
+        revision,
+        action: 0,
+        value: Value::None,
+        by_itself: false,
+    });
 
     let order = recorder.until(|notice| match notice {
         FromHost::Order { order, op: RecorderOp::Record { .. }, .. } => Some(order),

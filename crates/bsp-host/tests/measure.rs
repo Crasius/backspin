@@ -227,7 +227,13 @@ fn round_trips(app: &App, name: &str) {
     let mut took = Vec::with_capacity(COUNT);
     for _ in 0..COUNT {
         let began = Instant::now();
-        app.send(ToHost::Act { view: ViewId(1), revision, action: 0, value: Value::None });
+        app.send(ToHost::Act {
+            view: ViewId(1),
+            revision,
+            action: 0,
+            value: Value::None,
+            by_itself: false,
+        });
         revision = app.shown(1).0;
         took.push(began.elapsed());
     }

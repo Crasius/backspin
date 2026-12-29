@@ -1,3 +1,6 @@
+//! An export queue in three columns, with cards to pick several of and to move.
+//! Shows `drags`, `takes_order`, `takes_items`, `progress` and clicks with Ctrl and Shift.
+
 use backspin::prelude::*;
 
 use crate::Workbench;
@@ -84,6 +87,38 @@ pub fn initial_board() -> Vec<ExportCard> {
     ]
 }
 
+fn waiting(reason: &str) -> View {
+    let line = row((icon(Icon::CLOCK).size(13.0).ink(Color::Muted), small(reason).muted()));
+    column((line.gap(6.0).align(Align::Center),))
+}
+
+fn running(part: f32, paused: bool) -> View {
+    let percent = (part * 100.0).round();
+    let caption =
+        if paused { format!("Paused at {percent}%") } else { format!("Encoding {percent}%") };
+    column((
+        row((small(caption).muted().grow(), small(format!("{percent}%")).number()))
+            .align(Align::Center),
+        progress(Some(part)),
+    ))
+    .gap(4.0)
+}
+
+/// What a master looks like in the hand: a small pill in place of the whole card.
+fn master_pill(title: &str) -> View {
+    row((
+        icon(Icon::FILM_STRIP).size(14.0).ink(Tone::Accent),
+        label(title),
+        chip("4K").tone(Tone::Accent),
+    ))
+    .gap(6.0)
+    .pad(Pads::of(10.0, 6.0))
+    .corners(Corners::Round)
+    .fill(Color::Surface)
+    .edge(1.5, Tone::Accent)
+    .floating()
+}
+
 impl Workbench {
     pub fn board_page(&self) -> View {
         let cards = self.board_cards.get();
@@ -153,48 +188,7 @@ impl Workbench {
         let is_picked = picked.contains(&own.id);
         let id = own.id.clone();
 
-        let detail = match &own.state {
-            ExportState::Waiting(reason) => column((row((
-                icon(Icon::CLOCK).size(13.0).ink(Color::Muted),
-                small(*reason).muted(),
-            ))
-            .gap(6.0)
-            .align(Align::Center),)),
-            ExportState::Running(part) => {
-                let pct = (*part * 100.0).round() as u32;
-                let caption =
-                    if paused { format!("Paused at {pct}%") } else { format!("Encoding {pct}%") };
-                column((
-                    row((small(caption).muted().grow(), small(format!("{pct}%")).number()))
-                        .align(Align::Center),
-                    progress(if paused { Some(*part) } else { Some(*part) }),
-                ))
-                .gap(4.0)
-            }
-            ExportState::Failed(reason) => column((
-                row((
-                    icon(Icon::WARNING_CIRCLE).size(14.0).ink(Tone::Bad),
-                    small(*reason).tone(Tone::Bad),
-                ))
-                .gap(6.0)
-                .align(Align::Center),
-                row((
-                    spacer(),
-                    button("Try again")
-                        .quiet()
-                        .icon(Icon::ARROW_CLOCKWISE)
-                        .on_click(Self::board_retry.with(id.clone())),
-                )),
-            ))
-            .gap(6.0),
-            ExportState::Finished(summary) => row((
-                icon(Icon::CHECK_CIRCLE).size(14.0).ink(Tone::Good),
-                small(*summary).tone(Tone::Good).grow(),
-                button("Dismiss").quiet().on_click(Self::board_dismiss.with(id.clone())),
-            ))
-            .gap(6.0)
-            .align(Align::Center),
-        };
+        let detail = Self::board_detail(own, paused);
 
         let is_failed = matches!(own.state, ExportState::Failed(_));
         let mut face = column((
@@ -232,21 +226,49 @@ impl Workbench {
         .on(Key::LEFT.alt(), Self::board_shift_col.with((id.clone(), -1)));
 
         if own.is_master {
-            let drag_pill = row((
-                icon(Icon::FILM_STRIP).size(14.0).ink(Tone::Accent),
-                label(&own.title),
-                chip("4K").tone(Tone::Accent),
-            ))
-            .gap(6.0)
-            .pad(Pads::of(10.0, 6.0))
-            .corners(Corners::Round)
-            .fill(Color::Surface)
-            .edge(1.5, Tone::Accent)
-            .floating();
-            face = face.drags_as(drag_pill);
+            face = face.drags_as(master_pill(&own.title));
         }
 
         face
+    }
+
+    /// What stands under a card's name: what it waits for, how far it is, or how it ended.
+    fn board_detail(own: &ExportCard, paused: bool) -> View {
+        match &own.state {
+            ExportState::Waiting(reason) => waiting(reason),
+            ExportState::Running(part) => running(*part, paused),
+            ExportState::Failed(reason) => Self::board_failed(&own.id, reason),
+            ExportState::Finished(summary) => Self::board_finished(&own.id, summary),
+        }
+    }
+
+    fn board_failed(id: &str, reason: &str) -> View {
+        column((
+            row((
+                icon(Icon::WARNING_CIRCLE).size(14.0).ink(Tone::Bad),
+                small(reason).tone(Tone::Bad),
+            ))
+            .gap(6.0)
+            .align(Align::Center),
+            row((
+                spacer(),
+                button("Try again")
+                    .quiet()
+                    .icon(Icon::ARROW_CLOCKWISE)
+                    .on_click(Self::board_retry.with(id.to_owned())),
+            )),
+        ))
+        .gap(6.0)
+    }
+
+    fn board_finished(id: &str, summary: &str) -> View {
+        row((
+            icon(Icon::CHECK_CIRCLE).size(14.0).ink(Tone::Good),
+            small(summary).tone(Tone::Good).grow(),
+            button("Dismiss").quiet().on_click(Self::board_dismiss.with(id.to_owned())),
+        ))
+        .gap(6.0)
+        .align(Align::Center)
     }
 
     fn board_toggle_pause(&self) {
@@ -341,7 +363,7 @@ impl Workbench {
         });
     }
 
-    fn board_nudge(&self, (id, dir): (String, i32)) {
+    fn board_nudge(&self, (id, dir): (String, isize)) {
         self.board_cards.update(|all| {
             let Some(pos) = all.iter().position(|c| c.id == id) else { return };
             let col = all[pos].col;
@@ -353,7 +375,7 @@ impl Workbench {
         });
     }
 
-    fn board_shift_col(&self, (id, dir): (String, i32)) {
+    fn board_shift_col(&self, (id, dir): (String, isize)) {
         let moving = {
             let picked = self.board_picked.get();
             if picked.contains(&id) { picked } else { vec![id] }
@@ -361,9 +383,8 @@ impl Workbench {
         self.board_cards.update(|all| {
             for c in all.iter_mut() {
                 if moving.contains(&c.id) {
-                    let idx = ExportCol::ALL.iter().position(|&x| x == c.col).unwrap_or(0) as i32;
-                    let next = (idx + dir).clamp(0, 2) as usize;
-                    c.col = ExportCol::ALL[next];
+                    let at = ExportCol::ALL.iter().position(|&x| x == c.col).unwrap_or(0);
+                    c.col = ExportCol::ALL[at.saturating_add_signed(dir).min(2)];
                 }
             }
         });

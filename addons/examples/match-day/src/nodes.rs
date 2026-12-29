@@ -1,4 +1,10 @@
-use super::*;
+//! A patch bay: boxes to move and cables to pull from an output to an input.
+//! Shows `Drag` on an `area`, a `path` with a `curve`, and `found_within` to hit a thin line.
+#![expect(clippy::cast_precision_loss, reason = "the dots of the ground are a few dozen")]
+
+use backspin::prelude::*;
+
+use crate::{BLUE, GOLD, MatchDay, page};
 
 type Point = [f32; 2];
 const NAMES: [&str; 4] = ["Game", "Mic", "Mix", "Output"];
@@ -28,10 +34,11 @@ fn wire(v: View, from: Point, to: Point, link: Option<(usize, usize)>, chosen: b
     let key = link.map_or_else(|| "drag".to_string(), |(i, j)| format!("{i}-{j}"));
     let curve = path(from).curve([from[0] + 54., from[1]], [to[0] - 54., to[1]], to);
     v.area(key, |a| {
-        let line =
+        let cable =
             a.path(curve).found_within(9.).edge(3.5, if chosen { GOLD } else { BLUE }).round_ends();
-        let Some((i, j)) = link else { return line.dashes(7., 4.) };
-        line.named(format!("{} to {}", NAMES[i], NAMES[j]))
+        let Some((i, j)) = link else { return cable.dashes(7., 4.) };
+        cable
+            .named(format!("{} to {}", NAMES[i], NAMES[j]))
             .when(Hover, |v| v.edge(5., GOLD))
             .on_click(MatchDay::select_link.with((i, j)))
     })
@@ -125,18 +132,31 @@ impl MatchDay {
     }
 }
 
-#[test]
-fn move_mix_wire_mic_then_remove_the_wire() {
-    let mut app = TestApp::<MatchDay>::new();
-    let mut p = app.page("nodes");
-    p.by_hand_at("Mix", Drag, HandAt { by: [20., -22.], phase: Phase::End, ..Default::default() });
-    p.by_hand_at("out1", Drag, HandAt { at: [185., 183.], ..Default::default() }).shot("wiring");
-    let drop = HandAt { over: "in2".into(), phase: Phase::End, ..Default::default() };
-    p.by_hand_at("out1", Drag, drop);
-    assert!(p.sees("3 cables"));
-    p.by_hand("0-2", Click);
-    assert!(p.sees("Game to Mix selected"));
-    shots(&mut p, "routing");
-    p.focuses("Patch bay").by_hand("Patch bay", Key::DELETE);
-    assert!(p.sees("2 cables"));
+#[cfg(test)]
+mod tests {
+    use backspin::prelude::*;
+    use backspin::test::TestApp;
+
+    use crate::{MatchDay, shots};
+
+    #[test]
+    fn move_mix_wire_mic_then_remove_the_wire() {
+        let mut app = TestApp::<MatchDay>::new();
+        let mut p = app.page("nodes");
+        p.by_hand_at(
+            "Mix",
+            Drag,
+            HandAt { by: [20., -22.], phase: Phase::End, ..Default::default() },
+        );
+        p.by_hand_at("out1", Drag, HandAt { at: [185., 183.], ..Default::default() })
+            .shot("wiring");
+        let drop = HandAt { over: "in2".into(), phase: Phase::End, ..Default::default() };
+        p.by_hand_at("out1", Drag, drop);
+        assert!(p.sees("3 cables"));
+        p.by_hand("0-2", Click);
+        assert!(p.sees("Game to Mix selected"));
+        shots(&mut p, "routing");
+        p.focuses("Patch bay").by_hand("Patch bay", Key::DELETE);
+        assert!(p.sees("2 cables"));
+    }
 }

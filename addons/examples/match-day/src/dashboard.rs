@@ -1,4 +1,9 @@
-use super::*;
+//! Cards to fold and drag into another order, on a page and in the panel beside the player.
+//! Shows `drags`, `takes_order` and the kit's `shares`, `spark`, `feed` and `stat`.
+
+use backspin::prelude::*;
+
+use crate::{BLUE, GOLD, MatchDay, gold, page};
 
 const CARDS: [&str; 6] =
     ["Record", "Damage", "Team gold", "Recent clips", "Highlights", "Accuracy"];
@@ -96,20 +101,28 @@ impl MatchDay {
     }
 }
 
-#[test]
-fn rearrange_cards_and_read_the_player_panel() {
-    let mut app = TestApp::<MatchDay>::new();
-    let mut p = app.page("dashboard");
-    p.click("Toggle Damage");
-    assert!(!p.sees("Average per match"));
-    p.drag("Highlights", Spot::Before, "Record").unwrap();
-    let words = p.text();
-    assert!(words.find("First pick").unwrap() < words.find("Win rate").unwrap());
-    p.sized(760., 760.).shot("dashboard-medium");
-    p.click("Toggle Damage");
-    shots(&mut p, "dashboard");
-    let id = app.clip(backspin::test::clip("harbour"));
-    let mut side = app.player_panel(id);
-    assert!(side.sees("First pick") && !side.sees("Win rate"));
-    side.sized(380., 760.).shot("dashboard-panel");
+#[cfg(test)]
+mod tests {
+    use backspin::prelude::*;
+    use backspin::test::TestApp;
+
+    use crate::{MatchDay, shots};
+
+    #[test]
+    fn rearrange_cards_and_read_the_player_panel() {
+        let mut app = TestApp::<MatchDay>::new();
+        let mut p = app.page("dashboard");
+        p.click("Toggle Damage");
+        assert!(!p.sees("Average per match"));
+        p.drag("Highlights", Spot::Before, "Record").unwrap();
+        let words = p.text();
+        assert!(words.find("First pick").unwrap() < words.find("Win rate").unwrap());
+        p.sized(760., 760.).shot("dashboard-medium");
+        p.click("Toggle Damage");
+        shots(&mut p, "dashboard");
+        let id = app.clip(backspin::test::clip("harbour"));
+        let mut side = app.player_panel(id);
+        assert!(side.sees("First pick") && !side.sees("Win rate"));
+        side.sized(380., 760.).shot("dashboard-panel");
+    }
 }

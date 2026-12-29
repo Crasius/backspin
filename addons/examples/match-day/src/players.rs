@@ -1,4 +1,9 @@
-use super::*;
+//! Five thousand players in a `list`, which makes only the rows in view.
+//! Its `head` sorts by the column that is clicked.
+
+use backspin::prelude::*;
+
+use crate::{BLUE, MatchDay, page};
 
 const HEADERS: [&str; 5] = ["Rank", "Player", "Wins", "Damage", "Rating"];
 
@@ -81,15 +86,22 @@ impl MatchDay {
     }
 }
 
-#[test]
-fn sort_both_ways_and_retain_the_selection() {
-    let mut app = TestApp::<MatchDay>::new();
-    let mut p = app.page("players");
-    p.click("Player").click("Ash 000");
-    assert!(p.sees("Ash 000   ·"));
-    p.click("Player");
-    assert!(p.sees("Wren 499") && p.sees("Ash 000   ·"));
-    p.click("Rating").click("Rush 191");
-    assert!(p.sees("188 wins"));
-    shots(&mut p, "players");
+#[cfg(test)]
+mod tests {
+    use backspin::test::TestApp;
+
+    use crate::{MatchDay, shots};
+
+    #[test]
+    fn sort_both_ways_and_retain_the_selection() {
+        let mut app = TestApp::<MatchDay>::new();
+        let mut p = app.page("players");
+        p.click("Player").click("Ash 000");
+        assert!(p.sees("Ash 000   ·"));
+        p.click("Player");
+        assert!(p.sees("Wren 499") && p.sees("Ash 000   ·"));
+        p.click("Rating").click("Rush 191");
+        assert!(p.sees("188 wins"));
+        shots(&mut p, "players");
+    }
 }

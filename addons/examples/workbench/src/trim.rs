@@ -1,13 +1,16 @@
+//! A cut of several tracks: handles that snap to the clips, a playhead and a zoom.
+//! Shows `drawing` for lanes, `Drag`, `pointer` for the time under it and `scroll` across.
+
 use backspin::prelude::*;
 
 use crate::Workbench;
 
-const TOTAL_SECS: f64 = 60.0;
+const TOTAL_SECS: f32 = 60.0;
 
 struct TrackDef {
     name: &'static str,
     color: Color,
-    clips: &'static [(f64, f64, &'static str)],
+    clips: &'static [(f32, f32, &'static str)],
 }
 
 const TRACKS: &[TrackDef] = &[
@@ -28,277 +31,261 @@ const TRACKS: &[TrackDef] = &[
     },
 ];
 
-fn snap_points() -> Vec<f64> {
-    let mut pts = vec![0.0, TOTAL_SECS];
-    for t in TRACKS {
-        for &(s, e, _) in t.clips {
-            pts.push(s);
-            pts.push(e);
+fn snap_points() -> Vec<f32> {
+    let mut points = vec![0.0, TOTAL_SECS];
+    for track in TRACKS {
+        for &(start, end, _) in track.clips {
+            points.push(start);
+            points.push(end);
         }
     }
-    pts
+    points
 }
 
-fn snap_time(raw: f64, enabled: bool) -> f64 {
+fn snap_time(raw: f32, enabled: bool) -> f32 {
     let clamped = raw.clamp(0.0, TOTAL_SECS);
     if !enabled {
         return clamped;
     }
-    for pt in snap_points() {
-        if (pt - clamped).abs() <= 1.5 {
-            return pt;
+    for point in snap_points() {
+        if (point - clamped).abs() <= 1.5 {
+            return point;
         }
     }
     clamped
 }
 
-fn fmt_time(secs: f64) -> String {
-    let s = secs.max(0.0);
-    let mins = (s / 60.0).floor() as u32;
-    let rem = s - f64::from(mins) * 60.0;
-    format!("{mins}:{rem:04.1}")
+fn fmt_time(secs: f32) -> String {
+    let secs = secs.max(0.0);
+    let minutes = (secs / 60.0).floor();
+    let rest = secs - minutes * 60.0;
+    format!("{minutes}:{rest:04.1}")
+}
+
+/// Where a time stands, in shares of the way.
+fn share_of(secs: f32) -> f32 {
+    secs / TOTAL_SECS
+}
+
+/// How wide the timeline is at a zoom, in points.
+fn timeline_width(zoom: f32) -> f32 {
+    (720.0 * zoom).clamp(480.0, 2400.0)
+}
+
+/// The marks every five seconds and a time every fifteen.
+fn ruler() -> View {
+    let mut marks = Drawing::new(1.0, 24.0);
+    for secs in (0..=60_u8).step_by(5) {
+        let x = share_of(f32::from(secs));
+        let top = if secs % 10 == 0 { 4.0 } else { 12.0 };
+        marks = marks.line(vec![[x, top], [x, 24.0]], 1.0, Color::Line);
+    }
+    let times = (0..=60_u8)
+        .step_by(15)
+        .map(|secs| small(fmt_time(f32::from(secs))).muted().number())
+        .collect::<Vec<_>>();
+    stack((
+        drawing(marks).spread_out().width(share(1.0)).height(24.0),
+        row(times).spread(Spread::Between).width(share(1.0)),
+    ))
+    .height(24.0)
+}
+
+/// One track, its clips and their names drawn where they start.
+fn lane(track: &TrackDef) -> View {
+    let mut clips = Drawing::new(1.0, 36.0).rect([0.0, 0.0], [1.0, 36.0], 4.0, Color::GROUND);
+    for &(start, end, name) in track.clips {
+        let left = share_of(start);
+        let width = (share_of(end) - left).max(0.01);
+        clips = clips.rect([left, 4.0], [width, 28.0], 4.0, track.color.faded(0.32)).text(
+            [left + 0.012, 11.0],
+            name,
+            12.0,
+            Color::Text,
+        );
+    }
+    drawing(clips).spread_out().width(share(1.0)).height(36.0).corners(Corners::Control).cuts()
+}
+
+/// The shade over what is cut away, on the side `at` 0 or 1.
+fn cut_away(width: f32, at: f32) -> View {
+    column(()).width(share(width)).height(share(1.0)).fill(Color::Rgba(0, 0, 0, 96)).at(at, 0.0)
+}
+
+fn handle(name: &'static str, at: f32, handler: fn(&Workbench, HandAt)) -> View {
+    column(())
+        .width(7.0)
+        .height(share(1.0))
+        .corners(3.0)
+        .fill(Tone::Accent)
+        .edge(1.0, Color::ON_ACCENT)
+        .cursor(Cursor::SizeAcross)
+        .named(name)
+        .at(at, 0.0)
+        .by(0.5, 0.0)
+        .on(Drag, handler)
+}
+
+/// Each track's colour and name, beside its lane.
+fn track_names() -> View {
+    let names = TRACKS
+        .iter()
+        .map(|track| {
+            row((
+                column(()).size(8.0).corners(Corners::Round).fill(track.color),
+                small(track.name).one_line(),
+            ))
+            .gap(6.0)
+            .align(Align::Center)
+            .height(36.0)
+        })
+        .collect::<Vec<_>>();
+    column((column(()).height(24.0), column(names).gap(6.0))).gap(6.0).width(96.0)
+}
+
+/// The hairline under the pointer and the time there.
+fn hover_marks() -> (View, View) {
+    let over = pointer("trim-lane").steps(61);
+    let times: Vec<String> = (0..=60_u8).map(|secs| fmt_time(f32::from(secs))).collect();
+    let rule = column(())
+        .width(1.0)
+        .height(share(1.0))
+        .fill(Color::Text.faded(0.45))
+        .at(over.x().over(0.0, 1.0), 0.0)
+        .by(0.5, 0.0)
+        .hidden()
+        .when(within("trim-lane", Hover), Painted::shown);
+    let time = small(over.names(times))
+        .number()
+        .pad(Pads::of(6.0, 2.0))
+        .corners(Corners::Control)
+        .fill(Color::Surface)
+        .edge(1.0, Color::EDGE)
+        .at(over.x().over(0.0, 1.0), 0.0)
+        .shift(4.0, 2.0)
+        .hidden()
+        .when(within("trim-lane", Hover), Painted::shown);
+    (rule, time)
 }
 
 impl Workbench {
     pub fn trim_page(&self) -> View {
-        let start = self.trim_start.get();
-        let end = self.trim_end.get();
-        let playhead = self.trim_playhead.get();
         let zoom = self.trim_zoom.get();
-        let snap = self.trim_snap.get();
-
-        let timeline_w = (720.0 * zoom as f32).clamp(480.0, 2400.0);
-        let to_x = |t: f64| (t / TOTAL_SECS) as f32;
-
-        // Hover pointer over timeline for live time readout without roundtrip.
-        let over = pointer("trim-lane").steps(61);
-        let time_names: Vec<String> = (0..=60).map(|s| fmt_time(f64::from(s))).collect();
-
-        // Ruler ticks
-        let mut ruler_draw = Drawing::new(1.0, 24.0);
-        for s in (0..=60).step_by(5) {
-            let x = s as f32 / TOTAL_SECS as f32;
-            let top = if s % 10 == 0 { 4.0 } else { 12.0 };
-            ruler_draw = ruler_draw.line(vec![[x, top], [x, 24.0]], 1.0, Color::Line);
-        }
-        let ruler = stack((
-            drawing(ruler_draw).spread_out().width(share(1.0)).height(24.0),
-            row((0..=60)
-                .step_by(15)
-                .map(|s| small(fmt_time(f64::from(s))).muted().number())
-                .collect::<Vec<_>>())
-            .spread(Spread::Between)
-            .width(share(1.0)),
-        ))
-        .height(24.0);
-
-        // Multi-track clip lanes: render clip labels right inside the drawing at exact clip starts.
-        let lanes: Vec<View> = TRACKS
-            .iter()
-            .map(|track| {
-                let mut d =
-                    Drawing::new(1.0, 36.0).rect([0.0, 0.0], [1.0, 36.0], 4.0, Color::GROUND);
-                for &(cs, ce, name) in track.clips {
-                    let x0 = to_x(cs);
-                    let w = (to_x(ce) - x0).max(0.01);
-                    d = d.rect([x0, 4.0], [w, 28.0], 4.0, track.color.faded(0.32)).text(
-                        [x0 + 0.012, 11.0],
-                        name,
-                        12.0,
-                        Color::Text,
-                    );
-                }
-                drawing(d)
-                    .spread_out()
-                    .width(share(1.0))
-                    .height(36.0)
-                    .corners(Corners::Control)
-                    .cuts()
-            })
-            .collect();
-
-        let track_stack = column(lanes).gap(6.0).width(share(1.0));
-
-        // Trim window shade & handles
-        let start_s = to_x(start);
-        let end_s = to_x(end);
-        let left_dim = column(())
-            .width(share(start_s))
-            .height(share(1.0))
-            .fill(Color::Rgba(0, 0, 0, 96))
-            .at(0.0, 0.0);
-        let right_dim = column(())
-            .width(share((1.0 - end_s).max(0.0)))
-            .height(share(1.0))
-            .fill(Color::Rgba(0, 0, 0, 96))
-            .at(1.0, 0.0);
-
-        let handle = |name: &'static str, at: f32, handler: fn(&Workbench, HandAt)| {
-            column(())
-                .width(7.0)
-                .height(share(1.0))
-                .corners(3.0)
-                .fill(Tone::Accent)
-                .edge(1.0, Color::ON_ACCENT)
-                .cursor(Cursor::SizeAcross)
-                .named(name)
-                .at(at, 0.0)
-                .by(0.5, 0.0)
-                .on(Drag, handler)
-        };
-        let start_handle = handle("Trim start handle", start_s, Self::trim_drag_start);
-        let end_handle = handle("Trim end handle", end_s, Self::trim_drag_end);
-
-        // Playhead line + draggable cap
-        let play_s = to_x(playhead);
-        let playhead_bar = column((
-            column(())
-                .size(12.0)
-                .corners(Corners::Round)
-                .fill(Tone::Bad)
-                .edge(1.5, Color::ON_PICTURE),
-            column(()).width(2.0).grow().fill(Tone::Bad),
-        ))
-        .align(Align::Center)
-        .height(share(1.0))
-        .cursor(Cursor::SizeAcross)
-        .named("Playhead")
-        .at(play_s, 0.0)
-        .by(0.5, 0.0)
-        .on(Drag, Self::trim_drag_playhead);
-
-        // Hover pointer hairline & live time pill
-        let hover_rule = column(())
-            .width(1.0)
-            .height(share(1.0))
-            .fill(Color::Text.faded(0.45))
-            .at(over.x().over(0.0, 1.0), 0.0)
-            .by(0.5, 0.0)
-            .hidden()
-            .when(within("trim-lane", Hover), Painted::shown);
-        let hover_label = small(over.names(time_names))
-            .number()
-            .pad(Pads::of(6.0, 2.0))
-            .corners(Corners::Control)
-            .fill(Color::Surface)
-            .edge(1.0, Color::EDGE)
-            .at(over.x().over(0.0, 1.0), 0.0)
-            .shift(4.0, 2.0)
-            .hidden()
-            .when(within("trim-lane", Hover), Painted::shown);
-
-        let timeline_canvas = stack((
-            track_stack,
-            left_dim,
-            right_dim,
-            start_handle,
-            end_handle,
-            playhead_bar,
-            hover_rule,
-            hover_label,
-        ))
-        .height(120.0)
-        .width(timeline_w)
-        .group("trim-lane")
-        .named("Timeline")
-        .on(Wheel.ctrl(), Self::trim_wheel_zoom);
-
-        let track_names = column((
-            column(()).height(24.0),
-            column(
-                TRACKS
-                    .iter()
-                    .map(|t| {
-                        row((
-                            column(()).size(8.0).corners(Corners::Round).fill(t.color),
-                            small(t.name).one_line(),
-                        ))
-                        .gap(6.0)
-                        .align(Align::Center)
-                        .height(36.0)
-                    })
-                    .collect::<Vec<_>>(),
-            )
-            .gap(6.0),
-        ))
-        .gap(6.0)
-        .width(96.0);
-
-        let scrollable_lanes =
-            scroll(column((column(ruler).width(timeline_w), timeline_canvas)).gap(6.0))
+        let lanes =
+            scroll(column((column(ruler()).width(timeline_width(zoom)), self.timeline())).gap(6.0))
                 .scrolls(Scrolls::across())
                 .grow();
-
-        let toolbar = row((
-            chip(format!("Window {} – {}", fmt_time(start), fmt_time(end)))
-                .number()
-                .tone(Tone::Accent),
-            chip(format!("Length {}", fmt_time((end - start).max(0.0)))).number(),
-            chip(format!("Playhead {}", fmt_time(playhead))).number(),
-            spacer(),
-            check("Snap to cuts", &self.trim_snap),
-            row((
-                button("")
-                    .icon(Icon::MINUS)
-                    .quiet()
-                    .named("Zoom out")
-                    .on_click(Self::trim_zoom_out),
-                small(format!("{zoom:.1}x")).number().width(36.0),
-                button("").icon(Icon::PLUS).quiet().named("Zoom in").on_click(Self::trim_zoom_in),
-            ))
-            .gap(Space::Tiny)
-            .align(Align::Center),
+        let hint = small(if self.trim_snap.get() {
+            "Snapping active (within 1.5s of clip boundaries)."
+        } else {
+            "Free trim mode (snapping off)."
+        })
+        .muted();
+        let intro = column((
+            title("Multi-Track Trim Plan"),
+            small("Drag trim handles (snapping to clip edges), scrub the playhead, hover for time, Ctrl+wheel to zoom.")
+                .muted(),
         ))
-        .gap(Space::Small)
-        .when(narrow(620.0), Roomed::down);
-
+        .gap(2.0);
         scroll(
             column((
-                column((
-                    title("Multi-Track Trim Plan"),
-                    small("Drag trim handles (snapping to clip edges), scrub the playhead, hover for time, Ctrl+wheel to zoom.")
-                        .muted(),
-                ))
-                .gap(2.0),
-                toolbar,
-                card(row((track_names, scrollable_lanes)).gap(Space::Medium).align(Align::Start)),
-                small(if snap {
-                    "Snapping active (within 1.5s of clip boundaries)."
-                } else {
-                    "Free trim mode (snapping off)."
-                })
-                .muted(),
+                intro,
+                self.trim_toolbar(),
+                card(row((track_names(), lanes)).gap(Space::Medium).align(Align::Start)),
+                hint,
             ))
             .gap(Space::Medium)
             .pad(Space::Large),
         )
     }
 
-    fn trim_drag_start(&self, hand: HandAt) {
-        let zoom = self.trim_zoom.get();
-        let width = (720.0 * zoom).clamp(480.0, 2400.0);
-        let delta_s = f64::from(hand.by[0]) / width * TOTAL_SECS;
+    /// The lanes with the trim window, the playhead and the pointer over them.
+    fn timeline(&self) -> View {
+        let start = share_of(self.trim_start.get());
+        let end = share_of(self.trim_end.get());
+        let lanes: Vec<View> = TRACKS.iter().map(lane).collect();
+        let (rule, time) = hover_marks();
+        stack((
+            column(lanes).gap(6.0).width(share(1.0)),
+            cut_away(start, 0.0),
+            cut_away((1.0 - end).max(0.0), 1.0),
+            handle("Trim start handle", start, Self::trim_drag_start),
+            handle("Trim end handle", end, Self::trim_drag_end),
+            self.playhead(),
+            rule,
+            time,
+        ))
+        .height(120.0)
+        .width(timeline_width(self.trim_zoom.get()))
+        .group("trim-lane")
+        .named("Timeline")
+        .on(Wheel.ctrl(), Self::trim_wheel_zoom)
+    }
+
+    /// The line at the time that plays, with a cap to drag it by.
+    fn playhead(&self) -> View {
+        let cap = column(())
+            .size(12.0)
+            .corners(Corners::Round)
+            .fill(Tone::Bad)
+            .edge(1.5, Color::ON_PICTURE);
+        column((cap, column(()).width(2.0).grow().fill(Tone::Bad)))
+            .align(Align::Center)
+            .height(share(1.0))
+            .cursor(Cursor::SizeAcross)
+            .named("Playhead")
+            .at(share_of(self.trim_playhead.get()), 0.0)
+            .by(0.5, 0.0)
+            .on(Drag, Self::trim_drag_playhead)
+    }
+
+    fn trim_toolbar(&self) -> View {
+        let start = self.trim_start.get();
         let end = self.trim_end.get();
-        let raw = (self.trim_start.get() + delta_s).clamp(0.0, end - 2.0);
+        let zoom = self.trim_zoom.get();
+        let zoom_row = row((
+            button("").icon(Icon::MINUS).quiet().named("Zoom out").on_click(Self::trim_zoom_out),
+            small(format!("{zoom:.1}x")).number().width(36.0),
+            button("").icon(Icon::PLUS).quiet().named("Zoom in").on_click(Self::trim_zoom_in),
+        ))
+        .gap(Space::Tiny)
+        .align(Align::Center);
+        row((
+            chip(format!("Window {} – {}", fmt_time(start), fmt_time(end)))
+                .number()
+                .tone(Tone::Accent),
+            chip(format!("Length {}", fmt_time((end - start).max(0.0)))).number(),
+            chip(format!("Playhead {}", fmt_time(self.trim_playhead.get()))).number(),
+            spacer(),
+            check("Snap to cuts", &self.trim_snap),
+            zoom_row,
+        ))
+        .gap(Space::Small)
+        .when(narrow(620.0), Roomed::down)
+    }
+
+    /// The seconds a drag went, on a timeline as wide as it is now.
+    fn dragged_secs(&self, hand: &HandAt) -> f32 {
+        hand.by[0] / timeline_width(self.trim_zoom.get()) * TOTAL_SECS
+    }
+
+    fn trim_drag_start(&self, hand: HandAt) {
+        let end = self.trim_end.get();
+        let raw = (self.trim_start.get() + self.dragged_secs(&hand)).clamp(0.0, end - 2.0);
         let snapped = snap_time(raw, self.trim_snap.get()).min(end - 2.0);
         self.trim_start.set(snapped);
     }
 
     fn trim_drag_end(&self, hand: HandAt) {
-        let zoom = self.trim_zoom.get();
-        let width = (720.0 * zoom).clamp(480.0, 2400.0);
-        let delta_s = f64::from(hand.by[0]) / width * TOTAL_SECS;
         let start = self.trim_start.get();
-        let raw = (self.trim_end.get() + delta_s).clamp(start + 2.0, TOTAL_SECS);
+        let raw = (self.trim_end.get() + self.dragged_secs(&hand)).clamp(start + 2.0, TOTAL_SECS);
         let snapped = snap_time(raw, self.trim_snap.get()).max(start + 2.0);
         self.trim_end.set(snapped);
     }
 
     fn trim_drag_playhead(&self, hand: HandAt) {
-        let zoom = self.trim_zoom.get();
-        let width = (720.0 * zoom).clamp(480.0, 2400.0);
-        let delta_s = f64::from(hand.by[0]) / width * TOTAL_SECS;
-        self.trim_playhead.update(|p| *p = (*p + delta_s).clamp(0.0, TOTAL_SECS));
+        let by = self.dragged_secs(&hand);
+        self.trim_playhead.update(|p| *p = (*p + by).clamp(0.0, TOTAL_SECS));
     }
 
     fn trim_wheel_zoom(&self, hand: HandAt) {

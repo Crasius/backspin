@@ -1,3 +1,6 @@
+//! A squad chat with a clip in a message, a name to click and a message that failed.
+//! Shows `field`, a `piece` of text that is clicked, `pressable` and a `scroll` that follows.
+
 use backspin::prelude::*;
 
 use crate::Workbench;
@@ -148,77 +151,9 @@ impl Workbench {
             kit::presence(msg.author, None, Tone::Good)
         };
 
-        let status = match msg.delivery {
-            Delivery::Sent => None,
-            Delivery::Sending => Some(
-                row((
-                    icon(Icon::CIRCLE_NOTCH).size(12.0).ink(Color::Muted),
-                    small("Sending...").muted(),
-                ))
-                .gap(4.0),
-            ),
-            Delivery::Failed => Some(
-                row((
-                    icon(Icon::WARNING_CIRCLE).size(14.0).ink(Tone::Bad),
-                    small("Could not send").tone(Tone::Bad),
-                    button("Try again").quiet().on_click(Self::chat_retry.with(msg.id)),
-                ))
-                .gap(Space::Small),
-            ),
-        };
-
-        let body = if let Some(who) = msg.mention {
-            let mention = piece(who)
-                .strong()
-                .ink(Tone::Accent)
-                .fill(Color::Tone(Tone::Accent).faded(0.16))
-                .on_click(Self::chat_pick_mention.with(who));
-            text((mention, " ", msg.body.clone()))
-        } else {
-            text(msg.body.clone())
-        };
-
-        let clip_box = msg.clip.map(|(name, len, game)| {
-            let thumb = drawing(
-                Drawing::new(144.0, 80.0)
-                    .rect([0.0, 0.0], [144.0, 80.0], 6.0, Color::Rgba(26, 36, 54, 255))
-                    .rect([12.0, 48.0], [72.0, 8.0], 4.0, Color::Tone(Tone::Accent).faded(0.75))
-                    .rect([12.0, 62.0], [44.0, 6.0], 3.0, Color::Rgba(255, 255, 255, 110))
-                    .circle([72.0, 34.0], 14.0, Color::Rgba(0, 0, 0, 140)),
-            )
-            .width(144.0)
-            .height(80.0);
-            let preview = stack((
-                thumb,
-                icon(Icon::PLAY).size(14.0).ink(Color::ON_PICTURE).at(0.5, 0.42),
-                chip(len).at(1.0, 1.0).shift(-6.0, -6.0),
-            ))
-            .width(144.0)
-            .height(80.0)
-            .corners(Corners::Control)
-            .cuts();
-            pressable(
-                format!("Play {name}"),
-                row((
-                    preview,
-                    column((
-                        label(name),
-                        small(game).muted(),
-                        small("Click to open in player").muted(),
-                    ))
-                    .gap(4.0)
-                    .grow(),
-                ))
-                .gap(Space::Medium)
-                .when(narrow(460.0), Roomed::down)
-                .pad(Space::Small)
-                .corners(Corners::Card)
-                .fill(Color::GROUND)
-                .edge(1.0, Color::Line),
-            )
-            .when(Hover, |own| own.edge(1.0, Tone::Accent))
-            .on_click(Self::chat_open_clip.with(name))
-        });
+        let status = Self::chat_status(msg);
+        let body = Self::chat_body(msg);
+        let clip_box = msg.clip.map(|(name, len, game)| Self::chat_clip(name, len, game));
 
         let bubble = column((
             row((label(msg.author), small(msg.time).muted())).gap(Space::Small),
@@ -238,6 +173,58 @@ impl Workbench {
         .grow();
 
         row((face, bubble)).gap(Space::Medium).align(Align::Start).key(msg.id)
+    }
+
+    /// What a message of one's own says while it is on its way, and after it failed.
+    fn chat_status(msg: &ChatMessage) -> Option<View> {
+        match msg.delivery {
+            Delivery::Sent => None,
+            Delivery::Sending => Some(
+                row((
+                    icon(Icon::CIRCLE_NOTCH).size(12.0).ink(Color::Muted),
+                    small("Sending...").muted(),
+                ))
+                .gap(4.0),
+            ),
+            Delivery::Failed => Some(
+                row((
+                    icon(Icon::WARNING_CIRCLE).size(14.0).ink(Tone::Bad),
+                    small("Could not send").tone(Tone::Bad),
+                    button("Try again").quiet().on_click(Self::chat_retry.with(msg.id)),
+                ))
+                .gap(Space::Small),
+            ),
+        }
+    }
+
+    fn chat_body(msg: &ChatMessage) -> View {
+        let Some(who) = msg.mention else { return text(msg.body.clone()) };
+        let mention = piece(who)
+            .strong()
+            .ink(Tone::Accent)
+            .fill(Color::Tone(Tone::Accent).faded(0.16))
+            .on_click(Self::chat_pick_mention.with(who));
+        text((mention, " ", msg.body.clone()))
+    }
+
+    /// The clip a message holds: a picture of it, its name and a click to play it.
+    fn chat_clip(name: &'static str, len: &'static str, game: &'static str) -> View {
+        let words =
+            column((label(name), small(game).muted(), small("Click to open in player").muted()))
+                .gap(4.0)
+                .grow();
+        pressable(
+            format!("Play {name}"),
+            row((clip_preview(len), words))
+                .gap(Space::Medium)
+                .when(narrow(460.0), Roomed::down)
+                .pad(Space::Small)
+                .corners(Corners::Card)
+                .fill(Color::GROUND)
+                .edge(1.0, Color::Line),
+        )
+        .when(Hover, |own| own.edge(1.0, Tone::Accent))
+        .on_click(Self::chat_open_clip.with(name))
     }
 
     fn chat_pick_mention(&self, who: &'static str) {
@@ -285,6 +272,28 @@ impl Workbench {
         });
         self.chat_draft.set(String::new());
     }
+}
+
+/// A picture drawn in place of a frame of the clip, with a play sign and its length.
+fn clip_preview(len: &str) -> View {
+    let thumb = drawing(
+        Drawing::new(144.0, 80.0)
+            .rect([0.0, 0.0], [144.0, 80.0], 6.0, Color::Rgba(26, 36, 54, 255))
+            .rect([12.0, 48.0], [72.0, 8.0], 4.0, Color::Tone(Tone::Accent).faded(0.75))
+            .rect([12.0, 62.0], [44.0, 6.0], 3.0, Color::Rgba(255, 255, 255, 110))
+            .circle([72.0, 34.0], 14.0, Color::Rgba(0, 0, 0, 140)),
+    )
+    .width(144.0)
+    .height(80.0);
+    stack((
+        thumb,
+        icon(Icon::PLAY).size(14.0).ink(Color::ON_PICTURE).at(0.5, 0.42),
+        chip(len).at(1.0, 1.0).shift(-6.0, -6.0),
+    ))
+    .width(144.0)
+    .height(80.0)
+    .corners(Corners::Control)
+    .cuts()
 }
 
 fn day_divider(day: &str) -> View {

@@ -35,6 +35,7 @@ use ui_theme::test_support::wait::Wakes;
 use ui_theme::toasts::Toasts;
 
 use crate::fixture;
+use crate::overlays::Overlays;
 
 /// The shots' window without the caption strip.
 pub const BOARD: Vec2 = Vec2::new(1440.0, 900.0);
@@ -82,7 +83,9 @@ pub struct Shell {
     pub actions: Vec<EditorAction>,
     /// The room above the stage: the app's caption strip in the shots.
     pub top: f32,
-    /// The add-ons' places, once a walkthrough brings a host (`added`).
+    /// The two overlays the app ships, from the first clip on.
+    overlays: Option<Overlays>,
+    /// The places of a walkthrough's own add-ons in their stead (`added`).
     pub added: Option<ui_view::Places>,
 }
 
@@ -120,6 +123,7 @@ pub struct Rig {
     pub clock: Arc<ManualClock>,
     pub painted: Arc<Mutex<Painted>>,
     pub dir: TempDir,
+    name: String,
     /// The fixture clip the rig wrote.
     pub entry: ClipEntry,
     _background: Background,
@@ -155,6 +159,7 @@ impl Rig {
             library: vec![entry.clone()],
             actions: Vec::new(),
             top: setup.top,
+            overlays: None,
             added: None,
         };
         let (theme, palette) = if setup.is_light {
@@ -192,7 +197,9 @@ impl Rig {
             labels: setup.labels,
             files: Arc::new(DiskFiles { export: setup.export }),
         };
-        let mut rig = Self { harness, clock, painted, dir, entry, _background: background, wakes };
+        let name = name.to_owned();
+        let mut rig =
+            Self { harness, clock, painted, dir, name, entry, _background: background, wakes };
         rig.harness.state_mut().editor = Some(Editor::new(editor_env, player));
         rig
     }
@@ -206,6 +213,11 @@ impl Rig {
 
     /// Opens `clip` and waits as [`Self::open_entry`] does.
     pub fn open_clip(&mut self, clip: OpenClip) {
+        let folder = self.dir.path();
+        let overlays = &mut self.harness.state_mut().overlays;
+        let overlays = overlays.get_or_insert_with(|| Overlays::over(&self.name, folder));
+        // A walkthrough may have written its input since the last one.
+        overlays.changed(&clip.entry);
         self.editor().open(clip);
         self.settle("the opened clip", |shell| {
             let editor = shell.editor();
@@ -353,9 +365,21 @@ fn frame(ui: &mut egui::Ui, shell: &mut Shell) {
     let mut stage = ui.new_child(UiBuilder::new().id_salt("stage").max_rect(page));
     stage.set_clip_rect(page);
     let (mut pictures, mut parts) = (ui_view::NoPictures, ui_view::NoParts);
-    let painter = shell.added.as_ref().map(|places| {
-        places.begin_frame();
-        ui_view::Painter { places, pictures: &mut pictures, parts: &mut parts }
+    let places = match (&shell.added, &mut shell.overlays) {
+        (Some(added), _) => {
+            added.begin_frame();
+            Some(added)
+        }
+        (None, Some(overlays)) => {
+            overlays.begin_frame();
+            Some(&overlays.places)
+        }
+        (None, None) => None,
+    };
+    let painter = places.map(|places| ui_view::Painter {
+        places,
+        pictures: &mut pictures,
+        parts: &mut parts,
     });
     let shown = editor.show(&mut stage, &mut shell.toasts, painter);
     shell.toast_rect = ui_widgets::feedback::toast::show(ui.ctx(), &mut shell.toasts, shown.toasts);
@@ -364,6 +388,16 @@ fn frame(ui: &mut egui::Ui, shell: &mut Shell) {
         if let EditorAction::Saved(entry) = &action {
             shell.library.push(entry.clone());
         }
+        // As the app tells the host.
+        if let (EditorAction::Saved(entry) | EditorAction::Updated(entry), Some(overlays)) =
+            (&action, &shell.overlays)
+        {
+            overlays.changed(entry);
+        }
         shell.actions.push(action);
+    }
+    if shell.overlays.as_ref().is_some_and(Overlays::is_waiting) {
+        // As the app's line does when the host answered.
+        ui.ctx().request_repaint();
     }
 }

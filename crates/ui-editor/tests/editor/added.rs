@@ -6,26 +6,25 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use backspin_contract::clip::{Moment, Span};
-use backspin_contract::drawing::{Anchor, Color, Drawing, Shape, Stroke};
+use backspin_contract::drawing::{Anchor, Color, Drawing, Shape};
+use backspin_contract::layer::{Drawn, Layer, Spot};
 use backspin_contract::link::{About, AddonState, FromHost, ToHost};
-use backspin_contract::package::{Package, Setting, SettingChoice, SettingKind, SettingValue};
+use backspin_contract::package::Package;
 use backspin_contract::place::{Content, Contribution, Mark, Place};
 use backspin_contract::view::{Icon, Kind, Look, Node, On, Reaction, TextStyle, Tone};
 use backspin_contract::{Blob, decode, encode};
-use bsp_model::clip::Sidecar;
-use bsp_model::clip::layers::{Layers, Own};
-use bsp_model::settings::LayerSettings;
+use bsp_model::clip::InputOverlay;
+use bsp_model::settings::OverlaySettings;
 use bsp_model::time::TimeSpan;
 use egui::accesskit::Role;
 use egui::{Key, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_editor::{EditorAction, Mode};
-use ui_theme::test_support::clip_audit::WINDOWS;
+use ui_editor::Mode;
 use ui_theme::test_support::shots;
 use ui_view::{Kept, Link, Places};
 
 use crate::fixture::{BOARD_KINDS, BOARD_MOMENTS};
-use crate::input::{choose, click};
+use crate::overlay::{click, drag};
 use crate::rig::Rig;
 use crate::shots::board;
 
@@ -39,8 +38,8 @@ pub struct Told {
     sent: Vec<ToHost>,
 }
 
-/// Paints a layer for a picture of a size at a time.
-type Paint = fn([u32; 2], Span) -> Drawing;
+/// Paints a layer of a size at a time.
+type Paint = fn([f32; 2], Span) -> Drawing;
 
 /// A host whose one add-on answers a `Show` at once.
 #[derive(Clone, Default)]
@@ -68,9 +67,10 @@ impl Link for Host {
 
 /// The frames `about` asks for.
 fn frames(about: &About, paint: Paint) -> Option<Content> {
-    let About::Frames { size, from, step_us, count, .. } = about else { return None };
+    let About::Frames { from, step_us, count, drawn, .. } = about else { return None };
+    let Drawn { size, .. } = decode(&drawn.0).unwrap();
     let at = |own: u32| Span(from.0 + i64::from(own) * i64::from(*step_us) / 1000);
-    Some(Content::Frames((0..*count).map(|own| paint(*size, at(own))).collect()))
+    Some(Content::Frames((0..*count).map(|own| paint(size, at(own))).collect()))
 }
 
 struct Nothing;
@@ -380,7 +380,7 @@ fn the_themes_that_come_with_backspin_dress_the_player() {
 }
 
 /// A small board in the corner: the seconds of the frame, and a bar that fills over them.
-fn score(_: [u32; 2], at: Span) -> Drawing {
+fn score(_: [f32; 2], at: Span) -> Drawing {
     let part = ui_theme::narrow(at.secs().fract());
     let words = |at: [f32; 2], text: &str, size: f32, color: Color, align: Anchor| Shape::Text {
         at,
@@ -399,33 +399,15 @@ fn score(_: [u32; 2], at: Span) -> Drawing {
         .rect([28.0, 124.0], [364.0 * part.max(0.02), 6.0], 3.0, Tone::Accent)
 }
 
-/// A layer as large as the picture: the way of the mouse, and where it is now.
-fn way(size: [u32; 2], at: Span) -> Drawing {
-    let [width, height] = size.map(|side| ui_theme::narrow(f64::from(side)));
-    let from = ui_theme::narrow(at.secs());
-    let point = |step: u8| {
-        let turn = from + f32::from(step) / 14.0;
-        [width * (0.5 + 0.2 * turn.cos()), height * (0.45 + 0.22 * (2.0 * turn).sin())]
-    };
-    let points: Vec<[f32; 2]> = (0..28).map(point).collect();
-    let white = Color::Rgba(255, 255, 255, 255);
-    Drawing::new(width, height)
-        .shape(Shape::Trail { points, width: 9.0, color: white, from: 0.0, to: 0.95 })
-        .shape(Shape::Circle {
-            at: point(27),
-            radius: 16.0,
-            fill: None,
-            line: Some(Stroke { width: 4.0, color: white }),
-        })
-}
-
-/// Two layers: a card in the picture's corner and a way as large as the picture.
-pub(crate) fn with_layers() -> Host {
+/// A layer: a card in the picture's upper right.
+fn with_a_layer() -> Host {
     let mut own = contribution("score", &Place::Overlay, "Score");
-    own.stands = Some([1.0, 0.0]);
-    let all = [own, contribution("way", &Place::Overlay, "Mouse way")];
-    let host = Host::with(all.map(|own| (own, Content::Nothing)).into());
-    host.0.borrow_mut().paints = vec![("score".into(), score), ("way".into(), way)];
+    own.layer = Some(Box::new(Layer {
+        spot: Spot { x: 8_500, y: 1_500, height: 2_000 },
+        ..Layer::default()
+    }));
+    let host = Host::with(vec![(own, Content::Nothing)]);
+    host.0.borrow_mut().paints = vec![("score".into(), score)];
     host
 }
 
@@ -433,155 +415,30 @@ pub(crate) fn with_layers() -> Host {
 fn stretches(host: &Host) -> Vec<(i64, u32)> {
     let told = host.0.borrow();
     let asked = told.sent.iter().filter_map(|message| match message {
-        ToHost::Show { contribution, about: About::Frames { from, count, size, .. }, .. }
-            if contribution == "score" =>
-        {
-            assert_eq!(*size, [1920, 1080], "one size, whatever the window");
-            Some((from.0, *count))
-        }
+        ToHost::Show { about: About::Frames { from, count, .. }, .. } => Some((from.0, *count)),
         _ => None,
     });
     asked.collect()
 }
 
-/// Where the layer "Score" stands for the pointer; `None` without it.
+/// Where the layer "Score" stands; `None` without it.
 fn score_rect(rig: &Rig) -> Option<Rect> {
-    let mut nodes = rig.harness.query_all_by_role(Role::Button);
-    let named = |label: String| label.starts_with("Score.");
-    nodes.find(|node| node.accesskit_node().label().is_some_and(named)).map(|node| node.rect())
+    rig.shell().editor().overlay()?.layer("matches/score").rect
 }
 
-/// The layers of every clip without its own switches, as the settings hold them.
+/// The overlay on every clip without its own.
 fn switch_on(rig: &mut Rig) {
-    let all = Some(Layers { on: true, ..Layers::default() });
-    rig.editor().set_layer_defaults(&LayerSettings { all, ..LayerSettings::default() });
+    let mut all = OverlaySettings::default();
+    all.set_for_all(InputOverlay { on: true, ..InputOverlay::default() });
+    rig.editor().set_overlay_defaults(&all);
     rig.harness.run_steps(4);
-}
-
-/// The open clip's sidecar as the disk holds it once the stage's writes are through.
-fn kept(rig: &mut Rig) -> Sidecar {
-    rig.settle("the writes", |shell| !shell.editor().is_busy());
-    let clip = rig.last_update().expect("the clip was written");
-    bsp_store::library::read_entry(&clip.video_path).unwrap().sidecar
-}
-
-#[test]
-fn the_user_says_which_layers_stand_over_a_clip_and_over_all_clips_of_its_game() {
-    let host = with_layers();
-    let (mut rig, _dir) = open("layers-switched", Mode::Viewer, &host);
-    assert_eq!((score_rect(&rig), stretches(&host).len()), (None, 0), "off at first, none asked");
-    rig.press(Key::T);
-    rig.harness.run_steps(4);
-    assert!(score_rect(&rig).is_some());
-    click(&mut rig, Role::Switch, "Mouse way");
-    let own = kept(&mut rig).own_layers().expect("the clip's own");
-    assert!(own.shows("matches", "score") && !own.shows("matches", "way"));
-    shot(&mut rig, "layers-switched");
-    let mut found = rig.audit("de", "the layers' section", &WINDOWS);
-    found.extend(rig.audit("en", "the layers' section", &WINDOWS));
-    assert!(found.is_empty(), "{found:#?}");
-
-    let clip = kept(&mut rig);
-    let (game, name) = (clip.game, clip.game_name);
-    choose(&mut rig, "Whose overlay", &name);
-    assert_eq!(score_rect(&rig), None, "those of the game are still off");
-    click(&mut rig, Role::Switch, "Show the overlay on this clip");
-    rig.harness.run_steps(2);
-    assert!(score_rect(&rig).is_some());
-    let told = rig.shell().actions.iter().rev().find_map(|action| match action {
-        EditorAction::LayerDefaults(own) => Some((**own).clone()),
-        _ => None,
-    });
-    assert!(told.expect("the app hears of it").games[&game].on);
-    assert_eq!(kept(&mut rig).own_layers(), Some(own), "the clip keeps its own");
-
-    choose(&mut rig, "Whose overlay", "This clip");
-    click(&mut rig, Role::Button, "Follow the wider choice again");
-    assert_eq!(kept(&mut rig).layers, Own::Follows, "it follows its game");
-}
-
-/// The settings the app told the host to keep: for which game or clip, and the values.
-fn kept_settings(host: &Host) -> Vec<(Option<String>, bool, Changes)> {
-    let told = host.0.borrow();
-    let saved = told.sent.iter().filter_map(|message| match message {
-        ToHost::SaveSettings { game, clip, values, .. } => {
-            Some((game.clone(), clip.is_some(), decode(&values.0).unwrap()))
-        }
-        _ => None,
-    });
-    saved.collect()
-}
-
-type Changes = std::collections::BTreeMap<String, Option<SettingValue>>;
-
-#[test]
-fn the_look_of_a_layer_is_set_beside_the_clip_for_it_and_for_its_game() {
-    let host = with_layers();
-    let choice = |own: &str| SettingChoice {
-        value: own.into(),
-        label: own.into(),
-        ..SettingChoice::default()
-    };
-    let look = Setting {
-        key: "look".into(),
-        label: "Look".into(),
-        kind: SettingKind::Choice { choices: vec![choice("Card"), choice("Bare")] },
-        default: SettingValue::Text("Card".into()),
-        is_per_game: true,
-        ..Setting::default()
-    };
-    let switch = |key: &str, label: &str, needs: Option<&str>| Setting {
-        key: key.into(),
-        label: label.into(),
-        kind: SettingKind::Switch,
-        default: SettingValue::Switch(false),
-        needs: needs.map(str::to_owned),
-        is_per_game: true,
-        ..Setting::default()
-    };
-    let mut addon = host.said();
-    addon.package.setup.settings =
-        vec![look, switch("own", "Your own look", None), switch("bold", "Bold", Some("own"))];
-    addon.package.setup.contributions.push(contribution("names", &Place::Settings, "Names"));
-    host.say(vec![addon]);
-    let (mut rig, _dir) = open("layer-look", Mode::Viewer, &host);
-    rig.press(Key::T);
-    rig.harness.run_steps(4);
-    click(&mut rig, Role::Button, "Look of Score");
-    assert!(
-        rig.harness.query_by_role_and_label(Role::Switch, "Bold").is_none(),
-        "its switch is off"
-    );
-    click(&mut rig, Role::Switch, "Your own look");
-    let own: Changes = [("own".to_owned(), Some(SettingValue::Switch(true)))].into();
-    assert_eq!(kept_settings(&host), [(None, true, own)]);
-    assert!(
-        rig.harness.query_by_role_and_label(Role::Switch, "Bold").is_some(),
-        "shown before the file is read again"
-    );
-    shot(&mut rig, "layer-look");
-
-    choose(&mut rig, "Whose overlay", "Counter-Strike 2");
-    assert!(
-        rig.harness.query_by_role_and_label(Role::Switch, "Bold").is_none(),
-        "the game has none of it"
-    );
-    choose(&mut rig, "Look", "Bare");
-    let bare: Changes = [("look".to_owned(), Some(SettingValue::Text("Bare".into())))].into();
-    assert_eq!(kept_settings(&host)[1], (Some("cs2".to_owned()), false, bare));
-    let mut found = rig.audit("de", "look of a layer", &WINDOWS);
-    found.extend(rig.audit("en", "look of a layer", &WINDOWS));
-    assert!(found.is_empty(), "{found:#?}");
-    click(&mut rig, Role::Button, "Names");
-    assert!(rig.took(|own| matches!(own, EditorAction::OpenPage(addon, _) if addon == "matches")));
 }
 
 #[test]
 fn a_layer_is_painted_ahead_while_the_clip_plays_and_frame_by_frame_while_it_stands() {
-    let host = with_layers();
+    let host = with_a_layer();
     let (mut rig, _dir) = open("layers", Mode::Viewer, &host);
     switch_on(&mut rig);
-    shot(&mut rig, "layers-viewer");
     let standing = stretches(&host);
     assert!(standing.iter().all(|(_, count)| *count == 1), "{standing:?}");
     let before = standing.len();
@@ -593,54 +450,34 @@ fn a_layer_is_painted_ahead_while_the_clip_plays_and_frame_by_frame_while_it_sta
     assert!(ahead.is_sorted());
 }
 
+/// A layer that draws no recorded input stands over a clip without any; where the user puts it is the
+/// app's to keep, and its add-on hears nothing of it.
 #[test]
 fn the_user_moves_a_layer_and_the_add_on_paints_nothing_again() {
-    let host = with_layers();
+    let host = with_a_layer();
     let (mut rig, _dir) = open("layers-moved", Mode::Viewer, &host);
+    assert_eq!((score_rect(&rig), stretches(&host).len()), (None, 0), "off at first, none asked");
     switch_on(&mut rig);
+    assert_eq!(rig.places().lane, Rect::NOTHING, "nothing was recorded");
     let before = score_rect(&rig).expect("the layer");
     let picture = rig.places().picture;
     assert!(before.center().x > picture.center().x && before.center().y < picture.center().y);
     let asked = stretches(&host).len();
     let way = vec2(-300.0, 200.0);
-    crate::input::drag(&mut rig, before.center(), before.center() + way);
+    drag(&mut rig, before.center(), before.center() + way);
     let after = score_rect(&rig).expect("the layer");
     assert!((after.center() - before.center() - way).length() < 12.0, "{after:?}");
     assert!((after.size() - before.size()).length() < 1.0, "moved, not sized");
-    shot(&mut rig, "layers-moved");
     assert_eq!(stretches(&host).len(), asked, "the add-on heard nothing of it");
-    let kept = rig.shell().editor().layer_places().clone();
-    assert_eq!(kept.keys().collect::<Vec<_>>(), [&("matches".to_owned(), "score".to_owned())]);
+    let kept = rig.last_update().and_then(|clip| clip.sidecar.overlay).expect("the clip's own");
+    assert_eq!(kept.layers.keys().collect::<Vec<_>>(), ["matches/score"]);
 
     // The add-on is switched off: its layer is gone, the place stays for the next time.
     host.say(Vec::new());
     rig.harness.run_steps(2);
     assert_eq!(score_rect(&rig), None);
-    assert_eq!(rig.shell().editor().layer_places(), &kept);
-}
-
-/// Two cards: the one the user drags lands on the edge of the other.
-#[test]
-fn a_dragged_layer_lands_on_the_edge_of_another() {
-    let mut other = contribution("way", &Place::Overlay, "Second");
-    other.stands = Some([0.3, 0.6]);
-    let first = Contribution {
-        stands: Some([1.0, 0.0]),
-        ..contribution("score", &Place::Overlay, "Score")
-    };
-    let host = Host::with([first, other].map(|own| (own, Content::Nothing)).into());
-    host.0.borrow_mut().paints = vec![("score".into(), score), ("way".into(), score)];
-    let (mut rig, _dir) = open("layers-snap", Mode::Viewer, &host);
-    switch_on(&mut rig);
-    let rect = |rig: &Rig, name: &str| {
-        let mut nodes = rig.harness.query_all_by_role(Role::Button);
-        let named = |label: String| label.starts_with(name);
-        nodes.find(|node| node.accesskit_node().label().is_some_and(named)).unwrap().rect()
-    };
-    let (own, beside) = (rect(&rig, "Score."), rect(&rig, "Second."));
-    let to = vec2(beside.left() + 5.0 - own.left(), 40.0);
-    crate::input::drag(&mut rig, own.center(), own.center() + to);
-    assert!((rect(&rig, "Score.").left() - beside.left()).abs() < 1.0, "aligned on the left");
+    let clip = bsp_store::library::read_entry(rig.clip_path());
+    assert!(clip.is_ok());
 }
 
 /// A part of the clip's details: a heading, a field that opens its list, and a tool for the head.

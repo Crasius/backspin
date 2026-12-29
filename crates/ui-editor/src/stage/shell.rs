@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use bsp_model::clip::Trim;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::{LayerSettings, PresetId};
+use bsp_model::settings::{OverlaySettings, PresetId};
 use bsp_model::time::Clock;
 use bsp_store::library::ClipEntry;
 use ui_base::runtime::{ColdTier, Spawner};
@@ -66,11 +66,11 @@ pub enum EditorAction {
     Open(ClipId),
     /// A new clip was written ("Save as new clip"): add it to the library.
     Saved(ClipEntry),
-    /// The clip's files changed (a rename, a favourite, a label, its video cut to the
-    /// kept part).
+    /// The clip's files changed (a rename, a favourite, a label, its video cut to the kept part,
+    /// its input data removed).
     Updated(ClipEntry),
-    /// The app saves the layers' switches of a game or of all games, changed in the Viewer.
-    LayerDefaults(Box<LayerSettings>),
+    /// The app saves changes to a game or all games made through "Look of" in the Viewer.
+    OverlayDefaults(Box<OverlaySettings>),
     /// The clip was deleted for good; the stage shows nothing until the next open.
     Deleted(ClipId),
     /// Show this file in Explorer, selected.
@@ -91,8 +91,6 @@ pub enum EditorAction {
     CopyTrimAgain(ClipId),
     /// The header's "Try again" on the clip's failed upload ([`CopyLine::retry`]).
     TryUploadAgain(ClipId),
-    /// A page an add-on has for its settings: the add-on and the page.
-    OpenPage(String, String),
     /// A preset in the Export list (`logic::export::presets`): `range` is Trim's kept part (`None`
     /// for the whole clip), `gains` one per sound track in percent, 0 for a track left out. The app
     /// asks its export queue for it.

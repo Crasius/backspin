@@ -312,8 +312,6 @@ fn the_viewer_uses_the_height_of_the_card_and_scrolls_only_the_details() {
             (&entry, Some(EVENTS)),
             (vec2(2560.0, 1440.0), CAPTION, light),
         );
-        crate::input::with_a_layer(&mut rig);
-        crate::input::click(&mut rig, Role::Switch, "Show the overlay on this clip");
         to_the_boards_playhead(&mut rig);
         let rows = [
             (Role::Label, "Size: 412\u{a0}MB"),
@@ -338,9 +336,9 @@ fn the_viewer_uses_the_height_of_the_card_and_scrolls_only_the_details() {
 }
 
 fn check_detail_spacing(rig: &Rig) {
-    let first = rect_of(rig, Role::Switch, "Score");
-    let second = rect_of(rig, Role::Switch, "Mouse way");
-    assert!(second.top() - first.bottom() >= 12.0, "controls too close: {first:?} {second:?}");
+    let mouse = rect_of(rig, Role::ComboBox, "Mouse look");
+    let keys = rect_of(rig, Role::ComboBox, "Keys look");
+    assert!(keys.top() - mouse.bottom() >= 12.0, "controls too close: {mouse:?} {keys:?}");
     let game = rect_of(rig, Role::Switch, "Game");
     let mic = rect_of(rig, Role::Switch, "Microphone");
     assert!(mic.center().y - game.center().y >= 44.0);
@@ -356,8 +354,8 @@ fn scroll_details(rig: &mut Rig, tone: &str) {
         ]
     };
     let before = fixed(rig);
-    let whose = rect_of(rig, Role::ComboBox, "Whose overlay");
-    assert!(whose.bottom() < before[2].top(), "the first dropdown stays above Export");
+    let mouse = rect_of(rig, Role::ComboBox, "Mouse look");
+    assert!(mouse.bottom() < before[2].top(), "the first dropdown stays above Export");
     let mix = |rig: &Rig| rect_of(rig, Role::Slider, "Microphone volume");
     rig.harness.hover_at(rig.places().aside.center());
     rig.harness.event(egui::Event::MouseWheel {

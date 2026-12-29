@@ -22,7 +22,7 @@
 use std::rc::Rc;
 
 use backspin_contract::op::Op;
-use backspin_contract::{Blob, encode};
+use backspin_contract::{Blob, try_encode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -51,11 +51,12 @@ pub async fn call<A: Serialize, R: DeserializeOwned + 'static>(
     args: A,
 ) -> Result<R> {
     let (interface, method) = (interface.to_owned(), method.to_owned());
-    run::work(Op::Call { interface, method, args: Blob(encode(&args)) }).await
+    let args = Blob(try_encode(&args)?);
+    run::work(Op::Call { interface, method, args }).await
 }
 
 /// The result of a call as bytes; the code `#[interface]` writes uses it.
 #[doc(hidden)]
 pub fn returned<R: Serialize>(result: Result<R>) -> Result<Blob> {
-    result.map(|value| Blob(encode(&value)))
+    Ok(Blob(try_encode(&result?)?))
 }

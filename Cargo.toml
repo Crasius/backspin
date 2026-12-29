@@ -115,6 +115,8 @@ backspin-contract = { path = "crates/backspin-contract" }
 backspin = { path = "crates/backspin" }
 backspin-macros = { path = "crates/backspin-macros" }
 ui-view = { path = "crates/ui-view" }
+# The door to an add-on's module; only the add-on host and its compiler link it.
+bsp-wasm = { path = "crates/bsp-wasm" }
 
 # Serialisation of sidecars, settings, IPC messages and GSI payloads; repo-lint reads
 # `cargo metadata` with serde_json too.
@@ -123,6 +125,11 @@ serde_json = "1"
 # Reads and writes what `backspin-contract` does with its own small writer, for its tests.
 rmp-serde = "1"
 thiserror = "2"
+# Runs the add-ons' modules (bsp-wasm): the LTS line, the runtime alone. The compiler (Cranelift) is
+# a feature only `bsp-addon-compile` switches on. No component model, no async, no wasmtime-wasi:
+# the wall is two functions of bytes, and Rust's library needs six system functions. A compiled
+# module is refused by another version, so both programs take exactly this one.
+wasmtime = { version = "=48.0.12", default-features = false, features = ["runtime", "std"] }
 # Unicode's plural rules as compiled data (bsp-i18n): which amounts a language calls one, few or
 # many; the other two read a language's tag and a number's digits for it.
 fixed_decimal = { version = "0.7", default-features = false }

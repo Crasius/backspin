@@ -5,6 +5,7 @@
     clippy::unused_self,
     clippy::needless_pass_by_value,
     clippy::unused_async,
+    clippy::unused_async_trait_impl,
     reason = "handlers and views are methods that take what they are handed, as in any add-on"
 )]
 

@@ -21,6 +21,8 @@
 //!   clock every process of this PC shares (`bsp_model::time`, QPC), and an event's time comes
 //!   back on the same one.
 
+pub(crate) mod memory;
+
 use std::fmt;
 
 use bsp_model::clip::FacetKind;

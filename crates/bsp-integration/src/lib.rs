@@ -52,7 +52,6 @@ mod gsi;
 mod hud;
 pub mod language;
 pub mod log;
-mod memory;
 mod needs;
 mod poll;
 mod report;
@@ -67,6 +66,7 @@ use bsp_model::kept::{self, Str};
 use serde::{Deserialize, Serialize};
 
 pub use about::{ElementRole, HudElement, HudPart, SourceAbout};
+pub use code::memory::Memory;
 pub use code::{
     Code, GameAnswer, GameAsk, GameCode, LogLine, LogSaid, Native, Reach, Reached, Said, SaidEvent,
     SaidMatch, answer,
@@ -78,7 +78,6 @@ pub use hud::{HudDef, HudLanguage};
 pub use log::{
     DynLogTracker, LogDef, LogFact, LogMatch, LogQuery, LogRoot, LogTracker, LogTrackerDef,
 };
-pub use memory::Memory;
 pub use needs::{ColourMode, ColourNeed, HudNeeds, Setting, SettingFile, SettingRead};
 pub use poll::{
     DynPollRound, DynPollTracker, LoopbackGet, PollDef, PollMemory, PollRound, PollSnapshot,

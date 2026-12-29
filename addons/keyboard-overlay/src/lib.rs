@@ -13,7 +13,6 @@ mod keys;
 mod look;
 
 use backspin::prelude::*;
-use backspin::view;
 
 use board::{Cap, Cell, SPACE};
 use keys::State as Down;

@@ -108,6 +108,8 @@ bsp-addon = { path = "crates/bsp-addon" }
 # What an add-on's program is built on; only `crates/addon-*` link it.
 bsp-addon-kit = { path = "crates/bsp-addon-kit" }
 bsp-input = { path = "crates/bsp-input" }
+bsp-draw = { path = "crates/bsp-draw" }
+bsp-studio = { path = "crates/bsp-studio" }
 # The add-on platform: the contract, the SDK add-ons are written with, and its macros.
 backspin-contract = { path = "crates/backspin-contract" }
 backspin = { path = "crates/backspin" }
@@ -187,6 +189,8 @@ chrono = { version = "0.4.31", default-features = false }
 # Glyph outlines of the Inter face for the cap labels an export burns in (bsp-input): the
 # font reader egui already links in the app, with variable-font weights; no hinting, no shaping.
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
+# Shapes the words of a drawn picture (bsp-draw) as egui shapes the app's: the crate egui links.
+harfrust = { version = "0.12", default-features = false, features = ["std"] }
 # The setup's payload is a gzip'd tar (bsp-setup); pure Rust, no C library.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 

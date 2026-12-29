@@ -1,14 +1,19 @@
 [package]
 name = "match-day"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
-# Its name and what it is good for stand in `locales`, in every language.
 [package.metadata.backspin]
 icon = "trophy"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[lints]
+workspace = true
+
 [dependencies]
-backspin = { path = "../../../crates/backspin" }
+backspin.workspace = true

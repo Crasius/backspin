@@ -14,10 +14,28 @@ pub struct MomentItem {
 }
 
 const SHELF: &[MomentItem] = &[
-    MomentItem { id: "m1", title: "Triple on A", secs: 14, tone: Tone::Accent, icon: Icon::CROSSHAIR },
+    MomentItem {
+        id: "m1",
+        title: "Triple on A",
+        secs: 14,
+        tone: Tone::Accent,
+        icon: Icon::CROSSHAIR,
+    },
     MomentItem { id: "m2", title: "Clutch 1v3", secs: 22, tone: Tone::Good, icon: Icon::TROPHY },
-    MomentItem { id: "m3", title: "Flick headshot", secs: 8, tone: Tone::Warning, icon: Icon::LIGHTNING },
-    MomentItem { id: "m4", title: "Final round hold", secs: 19, tone: Tone::Accent, icon: Icon::FIRE },
+    MomentItem {
+        id: "m3",
+        title: "Flick headshot",
+        secs: 8,
+        tone: Tone::Warning,
+        icon: Icon::LIGHTNING,
+    },
+    MomentItem {
+        id: "m4",
+        title: "Final round hold",
+        secs: 19,
+        tone: Tone::Accent,
+        icon: Icon::FIRE,
+    },
     MomentItem { id: "m5", title: "Overtime ace", secs: 26, tone: Tone::Good, icon: Icon::STAR },
 ];
 
@@ -34,7 +52,8 @@ impl Workbench {
         let strip_ids = self.montage_strip.get();
         let qr_open = self.montage_qr_open.get();
 
-        let strip_items: Vec<&MomentItem> = strip_ids.iter().filter_map(|id| find_moment(id)).collect();
+        let strip_items: Vec<&MomentItem> =
+            strip_ids.iter().filter_map(|id| find_moment(id)).collect();
         let total_secs: u32 = strip_items.iter().map(|m| m.secs).sum();
         let is_over = total_secs > MAX_SECS;
 
@@ -44,9 +63,12 @@ impl Workbench {
                 let in_strip = strip_ids.contains(&m.id);
                 row((
                     icon(m.icon.clone()).size(16.0).ink(m.tone),
-                    column((label(m.title), small(format!("{}s highlight", m.secs)).muted().number()))
-                        .gap(2.0)
-                        .grow(),
+                    column((
+                        label(m.title),
+                        small(format!("{}s highlight", m.secs)).muted().number(),
+                    ))
+                    .gap(2.0)
+                    .grow(),
                     button(if in_strip { "Added" } else { "Add" })
                         .quiet()
                         .disabled(if in_strip { "Already in montage" } else { "" })
@@ -106,8 +128,12 @@ impl Workbench {
             .collect();
 
         let strip_area = if strip_blocks.is_empty() {
-            column(empty(Icon::FILM_STRIP, "Drop moments here", "Drag any moment from the shelf on the left."))
-                .min_height(132.0)
+            column(empty(
+                Icon::FILM_STRIP,
+                "Drop moments here",
+                "Drag any moment from the shelf on the left.",
+            ))
+            .min_height(132.0)
         } else {
             row(strip_blocks).gap(6.0).min_height(110.0)
         }
@@ -158,10 +184,15 @@ impl Workbench {
                     qr("http://192.168.1.42:7841/montage/friday-reel.mp4").size(136.0),
                     column((
                         label("Scan with your phone camera"),
-                        small("Stays on your local home Wi-Fi. No upload or account required.").muted(),
-                        small(format!("{} moments · {}s · H.264 1080p", strip_items.len(), total_secs))
-                            .number()
+                        small("Stays on your local home Wi-Fi. No upload or account required.")
                             .muted(),
+                        small(format!(
+                            "{} moments · {}s · H.264 1080p",
+                            strip_items.len(),
+                            total_secs
+                        ))
+                        .number()
+                        .muted(),
                     ))
                     .gap(6.0)
                     .grow(),

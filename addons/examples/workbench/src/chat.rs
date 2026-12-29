@@ -121,7 +121,8 @@ impl Workbench {
             row((
                 column((
                     title("Squad Clip Chat"),
-                    small("Share highlights, mention teammates and jump straight into clips.").muted(),
+                    small("Share highlights, mention teammates and jump straight into clips.")
+                        .muted(),
                 ))
                 .gap(2.0)
                 .grow(),
@@ -132,7 +133,7 @@ impl Workbench {
             banner_row.map(|own| column(own).pad(Pads::of(16.0, 8.0))),
             clip_note.map(|own| column(own).pad(Pads::of(16.0, 4.0))),
             scroll(column(feed_items).gap(Space::Medium).pad(Space::Medium))
-                .scrolls(Scrolls { follows_end: true, ..Scrolls::default() }),
+                .scrolls(Scrolls::down().following()),
             composer,
         ))
         .gap(0.0)
@@ -150,8 +151,11 @@ impl Workbench {
         let status = match msg.delivery {
             Delivery::Sent => None,
             Delivery::Sending => Some(
-                row((icon(Icon::CIRCLE_NOTCH).size(12.0).ink(Color::Muted), small("Sending...").muted()))
-                    .gap(4.0),
+                row((
+                    icon(Icon::CIRCLE_NOTCH).size(12.0).ink(Color::Muted),
+                    small("Sending...").muted(),
+                ))
+                .gap(4.0),
             ),
             Delivery::Failed => Some(
                 row((
@@ -197,9 +201,13 @@ impl Workbench {
                 format!("Play {name}"),
                 row((
                     preview,
-                    column((label(name), small(game).muted(), small("Click to open in player").muted()))
-                        .gap(4.0)
-                        .grow(),
+                    column((
+                        label(name),
+                        small(game).muted(),
+                        small("Click to open in player").muted(),
+                    ))
+                    .gap(4.0)
+                    .grow(),
                 ))
                 .gap(Space::Medium)
                 .when(narrow(460.0), Roomed::down)
@@ -280,7 +288,9 @@ impl Workbench {
 }
 
 fn day_divider(day: &str) -> View {
-    row((divider().grow(), small(day).muted(), divider().grow())).gap(Space::Medium).align(Align::Center)
+    row((divider().grow(), small(day).muted(), divider().grow()))
+        .gap(Space::Medium)
+        .align(Align::Center)
 }
 
 #[cfg(test)]

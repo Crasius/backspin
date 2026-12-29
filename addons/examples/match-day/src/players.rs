@@ -40,9 +40,7 @@ impl MatchDay {
                 .when(Hover, |v| v.ink(BLUE))
                 .on_click(Self::order.with(i))
                 .on(Key::ENTER, Self::order.with(i))
-        }))
-        .sticks()
-        .fill(Color::Surface);
+        }));
         let picked = self.player.get();
         let body = list(ids.len(), 40.0, |i| {
             let id = ids[i];
@@ -69,11 +67,7 @@ impl MatchDay {
                 format!("{}   ·   {w} wins   ·   {d} damage", name(code))
             },
         );
-        page(
-            "Players",
-            format!("5,000 players   ·   {info}"),
-            column((row((head.grow(), column(()).width(8.0))).gap(0.0), body)).gap(0.0).grow(),
-        )
+        page("Players", format!("5,000 players   ·   {info}"), body.head(head))
     }
 
     fn order(&self, i: usize) {

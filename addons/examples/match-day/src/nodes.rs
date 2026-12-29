@@ -116,14 +116,10 @@ impl MatchDay {
                 return;
             }
             p.cable = None;
-            for j in 2..4 {
-                let [x, y] = p.boxes[j];
-                let near = (hand.at[0] - x).hypot(hand.at[1] - y - HEIGHT / 2.) <= 13.;
-                if near && i != j && !p.links.contains(&(i, j)) {
-                    p.links.push((i, j));
-                    p.selected = Some((i, j));
-                    break;
-                }
+            let port = hand.over.strip_prefix("in").and_then(|own| own.parse().ok());
+            if let Some(j) = port.filter(|&j| i != j && !p.links.contains(&(i, j))) {
+                p.links.push((i, j));
+                p.selected = Some((i, j));
             }
         });
     }
@@ -135,7 +131,7 @@ fn move_mix_wire_mic_then_remove_the_wire() {
     let mut p = app.page("nodes");
     p.by_hand_at("Mix", Drag, HandAt { by: [20., -22.], phase: Phase::End, ..Default::default() });
     p.by_hand_at("out1", Drag, HandAt { at: [185., 183.], ..Default::default() }).shot("wiring");
-    let drop = HandAt { at: [241., 129.], phase: Phase::End, ..Default::default() };
+    let drop = HandAt { over: "in2".into(), phase: Phase::End, ..Default::default() };
     p.by_hand_at("out1", Drag, drop);
     assert!(p.sees("3 cables"));
     p.by_hand("0-2", Click);

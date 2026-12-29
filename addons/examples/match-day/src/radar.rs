@@ -17,38 +17,40 @@ fn trail(mut v: View, i: usize, beat: &Clock, trails: bool) -> View {
                 .round_ends()
         });
     }
-    // A short round stroke stays in drawing units at every zoom.
+    // Where it is after so much of its way: the trail is trimmed by the same measure.
+    let mut far = vec![0.0];
+    for [a, b] in points.array_windows() {
+        far.push(far[far.len() - 1] + (b[0] - a[0]).hypot(b[1] - a[1]));
+    }
+    let along = |axis: usize| {
+        let at = far.iter().zip(points).map(|(own, at)| (own / far[points.len() - 1], at[axis]));
+        beat.along(at)
+    };
     v.area(format!("player{i}"), |a| {
-        a.path(route())
-            .edge(15.0, team)
-            .round_ends()
-            .trim(beat.over(0., 0.998), beat.over(0.002, 1.))
-            .hint(format!("{} {}", if i < 5 { "Tide" } else { "Kiln" }, lane + 1))
+        a.circle([0.0, 0.0], 7.5).fill(team).shift(along(0), along(1)).hint(format!(
+            "{} {}",
+            if i < 5 { "Tide" } else { "Kiln" },
+            lane + 1
+        ))
     })
 }
 
 impl MatchDay {
     pub fn radar(&self) -> View {
         let playing = self.playing.get();
-        // Alternate two clock names so seeking back to the same point also restarts time.
-        let (position, alternate) = self.scrub.get();
-        let time = clock(if alternate { "seek" } else { "round" }, secs(30))
-            .starts_at(position)
-            .runs(playing)
-            .repeats();
+        let time = clock("round", secs(30)).runs(playing).repeats();
         let trails = !self.no_trails.get();
         let map = (0..10)
             .fold(drawing(heat::Camera::default().arena()), |v, i| trail(v, i, &time, trails));
-        let progress = column(()).height(5.0).width(share(time.over(0.0, 1.0))).fill(BLUE);
-        let thumb =
-            column(()).size(14.0).fill(BLUE).corners(Corners::Round).at(time.over(0.0, 1.0), 0.5);
-        let track = column(()).height(5.0).width(share(1.0)).fill(Color::Line);
-        let scrub = stack((track.at(0.0, 0.5), progress.at(0.0, 0.5), thumb))
-            .height(32.0)
-            .grow()
-            .named("Replay position")
-            .on(Drag, Self::seek)
-            .on(Click, Self::seek);
+        let scrub = range("Replay position", &time, 0.0..=1.0)
+            .face(|at| {
+                let track = column(()).height(5.0).width(share(1.0)).fill(Color::Line);
+                let progress = column(()).height(5.0).width(share(at.over(0.0, 1.0))).fill(BLUE);
+                let thumb = column(()).size(14.0).fill(BLUE).corners(Corners::Round);
+                stack((track.at(0.0, 0.5), progress.at(0.0, 0.5), thumb.at(at.over(0.0, 1.0), 0.5)))
+                    .height(32.0)
+            })
+            .grow();
         let (word, icon) = if playing { ("Pause", Icon::PAUSE) } else { ("Play", Icon::PLAY) };
         let toggle = button(word).icon(icon).room_for(["Pause"]).on_click(Self::run);
         let switch = button(if trails { "Hide trails" } else { "Show trails" })
@@ -73,31 +75,22 @@ impl MatchDay {
     fn trails(&self) {
         self.no_trails.update(|v| *v = !*v);
     }
-    fn seek(&self, hand: HandAt) {
-        self.scrub.update(|s| *s = (hand.part[0].clamp(0.0, 1.0), !s.1));
-    }
 }
 
 #[test]
 fn pause_scrub_and_remove_trails() {
     let mut app = TestApp::<MatchDay>::new();
     let mut p = app.page("radar");
-    p.click("Play").passes(std::time::Duration::from_secs(12)).shot("running");
+    p.click("Play").passes(secs(12)).shot("running");
     assert!(p.sees("Pause"));
-    p.click("Pause").passes(std::time::Duration::from_secs(5)).shot("paused");
+    p.click("Pause").passes(secs(5)).shot("paused");
     assert!(p.sees("Play"));
-    p.by_hand_at(
-        "Replay position",
-        Drag,
-        HandAt { part: [0.67, 0.5], phase: Phase::End, ..Default::default() },
-    );
+    p.turns("Replay position", 0.67);
     shots(&mut p, "radar");
     p.click("Hide trails");
     assert!(p.sees("Show trails"));
     p.shot("no-trails");
-    p.click("Play").passes(std::time::Duration::from_secs(3)).shot("resumed");
-    p.click("Pause")
-        .by_hand_at("Replay position", Click, HandAt { part: [0.67, 0.5], ..Default::default() })
-        .shot("revisited");
+    p.click("Play").passes(secs(3)).shot("resumed");
+    p.click("Pause").turns("Replay position", 0.67).shot("revisited");
     assert!(p.sees("Play") && p.sees("Show trails"));
 }

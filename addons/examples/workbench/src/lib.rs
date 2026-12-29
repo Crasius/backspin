@@ -37,7 +37,6 @@ pub struct Workbench {
 
     // 5. Command palette
     palette_query: State<String>,
-    palette_active: State<usize>,
     palette_ran: State<Option<String>>,
 
     // 6. Folder tree
@@ -92,7 +91,6 @@ impl Default for Workbench {
             compare_zoom: State::new(1.0),
 
             palette_query: State::new(String::new()),
-            palette_active: State::new(0),
             palette_ran: State::new(None),
 
             folders: State::new(folders::initial_folders()),

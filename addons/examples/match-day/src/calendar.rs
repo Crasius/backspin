@@ -37,9 +37,7 @@ impl MatchDay {
         });
         let labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
             .map(|s| column(small(s).muted()).align(Align::Center));
-        let dates = grid(7, (labels, days.collect::<Vec<_>>()))
-            .columns((0..7).map(|_| Column::Share(1.0)))
-            .gap(5.0);
+        let dates = grid(7, (labels, days.collect::<Vec<_>>())).gap(5.0);
         let calendar = walk(Walk::Both, dates)
             .named("June calendar")
             .on(Key::RIGHT, Self::advance.with(1))

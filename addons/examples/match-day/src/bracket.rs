@@ -14,26 +14,17 @@ impl MatchDay {
         }
         let selection = self.fixture.get();
         let pinned = |team| selection.is_some_and(|(_, name)| name == team);
-        let pointer = pointer("cup");
-        let over = |x: f32, y: f32, w: f32| {
-            pointer.x().between(x / 500.0, (x + w) / 500.0)
-                & pointer.y().between(y / 278.0, (y + 38.0) / 278.0)
-        };
-        let tide = over(12.0, 44.0, 134.0) | over(200.0, 110.0, 134.0) | over(386.0, 129.0, 104.0);
-        let kiln = over(12.0, 214.0, 134.0) | over(200.0, 148.0, 134.0);
-        let mut tree = drawing(d).group("cup");
-        for (key, points, lit) in [
-            ("upper", [[146., 63.], [173., 63.], [173., 129.], [200., 129.]], tide.clone()),
-            ("lower", [[146., 233.], [173., 233.], [173., 167.], [200., 167.]], kiln.clone()),
-            ("champion", [[334., 129.], [360., 129.], [360., 148.], [386., 148.]], tide.clone()),
+        let mut tree = drawing(d);
+        for (key, points, team) in [
+            ("upper", [[146., 63.], [173., 63.], [173., 129.], [200., 129.]], "Tide"),
+            ("lower", [[146., 233.], [173., 233.], [173., 167.], [200., 167.]], "Kiln"),
+            ("champion", [[334., 129.], [360., 129.], [360., 148.], [386., 148.]], "Tide"),
         ] {
             tree = tree.area(key, |v| {
                 v.path(path(points[0]).lines(points[1..].iter().copied()))
                     .edge(2.0, Color::Line)
-                    .when(pinned(if key == "lower" { "Kiln" } else { "Tide" }), |v| {
-                        v.edge(2.5, BLUE)
-                    })
-                    .when(lit, |v| v.edge(3.0, BLUE))
+                    .when(pinned(team), |v| v.edge(2.5, BLUE))
+                    .when(anywhere(team, Hover), |v| v.edge(3.0, BLUE))
             });
         }
         for (i, (x, y)) in
@@ -45,11 +36,6 @@ impl MatchDay {
                 [(a, b), (c, d)].into_iter().enumerate().take(if i == 3 { 1 } else { 2 })
             {
                 let y = y + 38.0 * side as f32;
-                let lit = match name {
-                    "Tide" => tide.clone(),
-                    "Kiln" => kiln.clone(),
-                    _ => over(x, y, w),
-                };
                 let mut words =
                     Drawing::default().text([x + 10.0, y + 8.0], name, 18.0, Color::Text);
                 if i < 3 {
@@ -62,8 +48,9 @@ impl MatchDay {
                         .corners(Corners::Control)
                         .draws(words)
                         .named(&id)
+                        .group(name)
                         .when(pinned(name), |v| v.fill(BLUE.faded(0.14)))
-                        .when(lit, |v| v.fill(BLUE.faded(0.18)).edge(1.5, BLUE))
+                        .when(anywhere(name, Hover), |v| v.fill(BLUE.faded(0.18)).edge(1.5, BLUE))
                         .on_click(Self::show_match.with((i.min(2), name)))
                 });
             }

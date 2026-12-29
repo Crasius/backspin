@@ -122,7 +122,6 @@ impl Workbench {
         let query = self.palette_query.get();
         let filtered: Vec<&CommandItem> =
             COMMANDS.iter().filter(|own| matches_query(own.label, &query)).collect();
-        let active = self.palette_active.get().min(filtered.len().saturating_sub(1));
         let last_run = self.palette_ran.get();
 
         let body = if filtered.is_empty() {
@@ -134,39 +133,27 @@ impl Workbench {
         } else {
             let mut rows = Vec::new();
             let mut current_group = "";
-            for (idx, cmd) in filtered.iter().enumerate() {
+            for cmd in &filtered {
                 if cmd.group != current_group {
                     current_group = cmd.group;
                     rows.push(
                         small(cmd.group.to_uppercase())
                             .muted()
                             .strong()
-                            .pad(Pads { top: 8.0.into(), bottom: 2.0.into(), ..Pads::of(10.0, 0.0) }),
+                            .pad(Pads::each([8.0, 10.0, 2.0, 10.0])),
                     );
                 }
-                let is_active = idx == active;
                 let line = pressable(
                     cmd.label,
                     row((
-                        icon(cmd.icon.clone()).size(16.0).ink(if is_active {
-                            Color::Tone(Tone::Accent)
-                        } else {
-                            Color::Muted
-                        }),
+                        icon(cmd.icon.clone()).size(16.0).ink(Color::Muted),
                         text(highlighted_pieces(cmd.label, &query)).grow(),
                         kit::keycaps(cmd.shortcut),
                     ))
                     .gap(Space::Medium)
                     .align(Align::Center)
-                    .pad(Pads::of(10.0, 8.0))
-                    .corners(Corners::Control)
-                    .when(is_active, |own| {
-                        own.fill(Color::Tone(Tone::Accent).faded(0.14))
-                            .edge(1.0, Color::Tone(Tone::Accent).faded(0.45))
-                    })
-                    .when(Hover & !Selected, |own| own.fill(Color::HOVER)),
+                    .pad(Pads::of(10.0, 8.0)),
                 )
-                .selected(is_active)
                 .on_click(Self::palette_run_id.with(cmd.id))
                 .key(cmd.id);
                 rows.push(line);
@@ -174,17 +161,12 @@ impl Workbench {
             rows
         };
 
-        let search_input = field(&self.palette_query)
-            .icon(Icon::MAGNIFYING_GLASS)
-            .placeholder("Type a command...")
-            .named("Command search")
-            .focused()
-            .on_submit(Self::palette_submit)
-            .on(Key::DOWN, Self::palette_next)
-            .on(Key::UP, Self::palette_prev);
-
+        // The arrows walk the lines while the user types, and Enter runs the marked one.
         let palette_box = card(
-            column((search_input, divider(), column(body).gap(2.0))).gap(Space::Small),
+            finder(&self.palette_query, body)
+                .placeholder("Type a command...")
+                .named("Command search")
+                .focused(),
         )
         .max_width(640.0)
         .width(share(1.0))
@@ -222,32 +204,6 @@ impl Workbench {
         )
     }
 
-    fn palette_next(&self) {
-        let query = self.palette_query.get();
-        let count = COMMANDS.iter().filter(|own| matches_query(own.label, &query)).count();
-        if count > 0 {
-            self.palette_active.update(|i| *i = (*i + 1) % count);
-        }
-    }
-
-    fn palette_prev(&self) {
-        let query = self.palette_query.get();
-        let count = COMMANDS.iter().filter(|own| matches_query(own.label, &query)).count();
-        if count > 0 {
-            self.palette_active.update(|i| *i = if *i == 0 { count - 1 } else { *i - 1 });
-        }
-    }
-
-    fn palette_submit(&self, _text: String) {
-        let query = self.palette_query.get();
-        let filtered: Vec<&CommandItem> =
-            COMMANDS.iter().filter(|own| matches_query(own.label, &query)).collect();
-        let active = self.palette_active.get().min(filtered.len().saturating_sub(1));
-        if let Some(cmd) = filtered.get(active) {
-            self.palette_ran.set(Some(cmd.label.to_owned()));
-        }
-    }
-
     fn palette_run_id(&self, id: &'static str) {
         if let Some(cmd) = COMMANDS.iter().find(|own| own.id == id) {
             self.palette_ran.set(Some(cmd.label.to_owned()));
@@ -257,8 +213,6 @@ impl Workbench {
 
 #[cfg(test)]
 mod tests {
-    use backspin::contract::view::{On, Value};
-    use backspin::prelude::Key;
     use backspin::test::TestApp;
 
     use crate::Workbench;
@@ -277,9 +231,8 @@ mod tests {
         page.sized(1100.0, 760.0);
         page.types("tr");
         page.shot("palette-filtered");
-        page.by_hand("Command search", Key::DOWN);
-        page.change(On::Submit, Value::Text("tr".into()));
-        assert!(page.sees("Ran command:"));
+        page.click("Open trim editor");
+        assert!(page.sees("Ran command: Open trim editor"));
 
         page.types("zzzz");
         assert!(page.sees("No commands found"));

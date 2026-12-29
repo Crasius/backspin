@@ -13,14 +13,62 @@ pub struct Folder {
 
 pub fn initial_folders() -> Vec<Folder> {
     vec![
-        Folder { id: "highlights".into(), name: "Highlights".into(), parent: None, clips: 24, starts_closed: false },
-        Folder { id: "aces".into(), name: "Aces".into(), parent: Some("highlights".into()), clips: 9, starts_closed: false },
-        Folder { id: "clutches".into(), name: "Clutches".into(), parent: Some("highlights".into()), clips: 11, starts_closed: false },
-        Folder { id: "flicks".into(), name: "Flicks".into(), parent: Some("highlights".into()), clips: 4, starts_closed: false },
-        Folder { id: "matches".into(), name: "Matches".into(), parent: None, clips: 18, starts_closed: true },
-        Folder { id: "ranked".into(), name: "Ranked".into(), parent: Some("matches".into()), clips: 12, starts_closed: false },
-        Folder { id: "scrims".into(), name: "Scrims".into(), parent: Some("matches".into()), clips: 6, starts_closed: false },
-        Folder { id: "archive".into(), name: "Archive".into(), parent: None, clips: 31, starts_closed: false },
+        Folder {
+            id: "highlights".into(),
+            name: "Highlights".into(),
+            parent: None,
+            clips: 24,
+            starts_closed: false,
+        },
+        Folder {
+            id: "aces".into(),
+            name: "Aces".into(),
+            parent: Some("highlights".into()),
+            clips: 9,
+            starts_closed: false,
+        },
+        Folder {
+            id: "clutches".into(),
+            name: "Clutches".into(),
+            parent: Some("highlights".into()),
+            clips: 11,
+            starts_closed: false,
+        },
+        Folder {
+            id: "flicks".into(),
+            name: "Flicks".into(),
+            parent: Some("highlights".into()),
+            clips: 4,
+            starts_closed: false,
+        },
+        Folder {
+            id: "matches".into(),
+            name: "Matches".into(),
+            parent: None,
+            clips: 18,
+            starts_closed: true,
+        },
+        Folder {
+            id: "ranked".into(),
+            name: "Ranked".into(),
+            parent: Some("matches".into()),
+            clips: 12,
+            starts_closed: false,
+        },
+        Folder {
+            id: "scrims".into(),
+            name: "Scrims".into(),
+            parent: Some("matches".into()),
+            clips: 6,
+            starts_closed: false,
+        },
+        Folder {
+            id: "archive".into(),
+            name: "Archive".into(),
+            parent: None,
+            clips: 31,
+            starts_closed: false,
+        },
     ]
 }
 
@@ -62,9 +110,11 @@ impl Workbench {
 
         let info_bar = row((
             small(format!("{} selected", picked.len())).strong(),
-            small("· Click, Ctrl+click, Shift+click, right-click menu, F2 to rename, drag to move.")
-                .muted()
-                .grow(),
+            small(
+                "· Click, Ctrl+click, Shift+click, right-click menu, F2 to rename, drag to move.",
+            )
+            .muted()
+            .grow(),
             button("New folder").quiet().icon(Icon::PLUS).on_click(Self::folder_add_root),
         ))
         .gap(Space::Small)
@@ -113,7 +163,10 @@ impl Workbench {
             .renamed(Self::folder_commit_rename.with(id.clone()))
             .drags(id.clone())
             .drags_with(picked.to_vec())
-            .takes_items(format!("Move into {}", folder.name), Self::folder_drop_on.with(id.clone()))
+            .takes_items(
+                format!("Move into {}", folder.name),
+                Self::folder_drop_on.with(id.clone()),
+            )
             .takes_beside("Move here")
             .refuses(blocked, None, "Cannot move a folder into itself")
             .when(DropOver, |own| {
@@ -229,7 +282,8 @@ impl Workbench {
             if moving.iter().any(|m| descendants(all, m).contains(&target_id)) {
                 return;
             }
-            let target_parent = all.iter().find(|f| f.id == target_id).and_then(|f| f.parent.clone());
+            let target_parent =
+                all.iter().find(|f| f.id == target_id).and_then(|f| f.parent.clone());
             match carried.spot {
                 Spot::On => {
                     for f in all.iter_mut() {

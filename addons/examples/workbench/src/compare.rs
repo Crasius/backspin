@@ -3,31 +3,24 @@ use backspin::prelude::*;
 use crate::Workbench;
 
 fn scene_drawing(is_encoded: bool) -> View {
-    let sky = if is_encoded {
-        Color::Rgba(34, 48, 72, 255)
-    } else {
-        Color::Rgba(20, 32, 54, 255)
-    };
-    let hill = if is_encoded {
-        Color::Rgba(52, 74, 96, 255)
-    } else {
-        Color::Rgba(38, 66, 92, 255)
-    };
-    let accent = if is_encoded {
-        Color::Rgba(235, 160, 74, 255)
-    } else {
-        Color::Rgba(76, 175, 255, 255)
-    };
-    let grid_color = if is_encoded {
-        Color::Rgba(255, 255, 255, 24)
-    } else {
-        Color::Rgba(255, 255, 255, 52)
-    };
+    let sky = if is_encoded { Color::Rgba(34, 48, 72, 255) } else { Color::Rgba(20, 32, 54, 255) };
+    let hill = if is_encoded { Color::Rgba(52, 74, 96, 255) } else { Color::Rgba(38, 66, 92, 255) };
+    let accent =
+        if is_encoded { Color::Rgba(235, 160, 74, 255) } else { Color::Rgba(76, 175, 255, 255) };
+    let grid_color =
+        if is_encoded { Color::Rgba(255, 255, 255, 24) } else { Color::Rgba(255, 255, 255, 52) };
 
     let mut d = Drawing::new(480.0, 270.0)
         .rect([0.0, 0.0], [480.0, 270.0], 0.0, sky)
         .shape(Shape::Polygon {
-            points: vec![[0.0, 270.0], [0.0, 180.0], [150.0, 120.0], [310.0, 165.0], [480.0, 95.0], [480.0, 270.0]],
+            points: vec![
+                [0.0, 270.0],
+                [0.0, 180.0],
+                [150.0, 120.0],
+                [310.0, 165.0],
+                [480.0, 95.0],
+                [480.0, 270.0],
+            ],
             fill: hill,
         })
         .circle([356.0, 72.0], 26.0, accent.faded(0.85))
@@ -42,9 +35,12 @@ fn scene_drawing(is_encoded: bool) -> View {
     }
     if is_encoded {
         // Subtle macroblock bands to visually distinguish the compressed frame.
-        d = d
-            .rect([180.0, 72.0], [48.0, 32.0], 0.0, Color::Rgba(255, 255, 255, 14))
-            .rect([228.0, 104.0], [48.0, 32.0], 0.0, Color::Rgba(0, 0, 0, 22));
+        d = d.rect([180.0, 72.0], [48.0, 32.0], 0.0, Color::Rgba(255, 255, 255, 14)).rect(
+            [228.0, 104.0],
+            [48.0, 32.0],
+            0.0,
+            Color::Rgba(0, 0, 0, 22),
+        );
     }
     drawing(d).spread_out().width(share(1.0)).height(share(1.0))
 }
@@ -55,11 +51,7 @@ fn corner_badge(name: &str, right: bool) -> View {
         .pad(Pads::of(10.0, 4.0))
         .corners(Corners::Round)
         .fill(Color::Rgba(10, 12, 18, 195));
-    if right {
-        pill.at(1.0, 0.0).shift(-12.0, 12.0)
-    } else {
-        pill.at(0.0, 0.0).shift(12.0, 12.0)
-    }
+    if right { pill.at(1.0, 0.0).shift(-12.0, 12.0) } else { pill.at(0.0, 0.0).shift(12.0, 12.0) }
 }
 
 impl Workbench {
@@ -68,10 +60,7 @@ impl Workbench {
         let zoom = self.compare_zoom.get() as f32;
 
         let framed = |is_encoded: bool| {
-            stack(scene_drawing(is_encoded).scale(zoom))
-                .width(share(1.0))
-                .height(share(1.0))
-                .cuts()
+            stack(scene_drawing(is_encoded).scale(zoom)).width(share(1.0)).height(share(1.0)).cuts()
         };
 
         let stage = if mode == 0 {
@@ -105,9 +94,17 @@ impl Workbench {
             segments(["Wipe", "Side by side"], &self.compare_mode),
             spacer(),
             row((
-                button("").icon(Icon::MINUS).quiet().named("Zoom out").on_click(Self::compare_zoom_out),
+                button("")
+                    .icon(Icon::MINUS)
+                    .quiet()
+                    .named("Zoom out")
+                    .on_click(Self::compare_zoom_out),
                 small(format!("{:.0}%", zoom * 100.0)).number().width(44.0),
-                button("").icon(Icon::PLUS).quiet().named("Zoom in").on_click(Self::compare_zoom_in),
+                button("")
+                    .icon(Icon::PLUS)
+                    .quiet()
+                    .named("Zoom in")
+                    .on_click(Self::compare_zoom_in),
                 button("Reset").quiet().on_click(Self::compare_zoom_reset),
             ))
             .gap(Space::Tiny)

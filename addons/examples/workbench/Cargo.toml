@@ -1,14 +1,19 @@
 [package]
 name = "workbench"
-authors = ["You"]
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [package.metadata.backspin]
-icon = "star"
+icon = "sliders_horizontal"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[lints]
+workspace = true
+
 [dependencies]
-backspin = { workspace = true }
+backspin.workspace = true

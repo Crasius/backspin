@@ -95,18 +95,16 @@ impl Workbench {
             .map(|col| {
                 let in_col: Vec<&ExportCard> = cards.iter().filter(|c| c.col == col).collect();
                 let count = in_col.len();
-                let rendered = each(in_col, |c| c.id.clone(), |c| self.board_card(c, &picked, paused));
+                let rendered =
+                    each(in_col, |c| c.id.clone(), |c| self.board_card(c, &picked, paused));
                 let body = if rendered.is_empty() {
                     vec![small("Drop cards here").muted().pad(Space::Medium)]
                 } else {
                     rendered
                 };
                 column((
-                    row((
-                        heading(col.title()).grow(),
-                        chip(count.to_string()).number(),
-                    ))
-                    .align(Align::Center),
+                    row((heading(col.title()).grow(), chip(count.to_string()).number()))
+                        .align(Align::Center),
                     column(body).gap(Space::Small).min_height(180.0),
                 ))
                 .gap(Space::Small)
@@ -118,7 +116,6 @@ impl Workbench {
                 .when(DropOver, |own| {
                     own.fill(Color::Tone(Tone::Accent).faded(0.10)).edge(2.0, Tone::Accent)
                 })
-                .stands(Align::Start)
                 .grow()
             })
             .collect();
@@ -147,7 +144,7 @@ impl Workbench {
 
         let columns_view = column(cols)
             .gap(Space::Medium)
-            .when(wide(760.0), Roomed::across);
+            .when(wide(760.0), |own| own.across().align(Align::Start));
 
         scroll(column((header, columns_view)).gap(Space::Large).pad(Space::Large))
     }
@@ -157,27 +154,36 @@ impl Workbench {
         let id = own.id.clone();
 
         let detail = match &own.state {
-            ExportState::Waiting(reason) => column((
-                row((icon(Icon::CLOCK).size(13.0).ink(Color::Muted), small(*reason).muted()))
-                    .gap(6.0)
-                    .align(Align::Center),
-            )),
+            ExportState::Waiting(reason) => column((row((
+                icon(Icon::CLOCK).size(13.0).ink(Color::Muted),
+                small(*reason).muted(),
+            ))
+            .gap(6.0)
+            .align(Align::Center),)),
             ExportState::Running(part) => {
                 let pct = (*part * 100.0).round() as u32;
-                let caption = if paused { format!("Paused at {pct}%") } else { format!("Encoding {pct}%") };
+                let caption =
+                    if paused { format!("Paused at {pct}%") } else { format!("Encoding {pct}%") };
                 column((
-                    row((small(caption).muted().grow(), small(format!("{pct}%")).number())).align(Align::Center),
+                    row((small(caption).muted().grow(), small(format!("{pct}%")).number()))
+                        .align(Align::Center),
                     progress(if paused { Some(*part) } else { Some(*part) }),
                 ))
                 .gap(4.0)
             }
             ExportState::Failed(reason) => column((
-                row((icon(Icon::WARNING_CIRCLE).size(14.0).ink(Tone::Bad), small(*reason).tone(Tone::Bad)))
-                    .gap(6.0)
-                    .align(Align::Center),
+                row((
+                    icon(Icon::WARNING_CIRCLE).size(14.0).ink(Tone::Bad),
+                    small(*reason).tone(Tone::Bad),
+                ))
+                .gap(6.0)
+                .align(Align::Center),
                 row((
                     spacer(),
-                    button("Try again").quiet().icon(Icon::ARROW_CLOCKWISE).on_click(Self::board_retry.with(id.clone())),
+                    button("Try again")
+                        .quiet()
+                        .icon(Icon::ARROW_CLOCKWISE)
+                        .on_click(Self::board_retry.with(id.clone())),
                 )),
             ))
             .gap(6.0),
@@ -206,7 +212,9 @@ impl Workbench {
         .fill(Color::Surface)
         .edge(1.0, Color::Line)
         .when(is_failed, |s| s.edge(1.0, Tone::Bad))
-        .when(Selected, |s| s.edge(2.0, Tone::Accent).fill([Color::Surface, Color::Tone(Tone::Accent).faded(0.10)]))
+        .when(Selected, |s| {
+            s.edge(2.0, Tone::Accent).fill([Color::Surface, Color::Tone(Tone::Accent).faded(0.10)])
+        })
         .when(Hover & !Selected, |s| s.fill([Color::Surface, Color::HOVER]))
         .when(Dragged, |s| s.opacity(0.45))
         .eases(120)
@@ -337,7 +345,8 @@ impl Workbench {
         self.board_cards.update(|all| {
             let Some(pos) = all.iter().position(|c| c.id == id) else { return };
             let col = all[pos].col;
-            let in_col: Vec<usize> = all.iter().enumerate().filter(|(_, c)| c.col == col).map(|(i, _)| i).collect();
+            let in_col: Vec<usize> =
+                all.iter().enumerate().filter(|(_, c)| c.col == col).map(|(i, _)| i).collect();
             let Some(at) = in_col.iter().position(|&i| i == pos) else { return };
             let next = if dir < 0 { at.saturating_sub(1) } else { (at + 1).min(in_col.len() - 1) };
             all.swap(in_col[at], in_col[next]);
@@ -385,6 +394,8 @@ mod tests {
         page.by_hand("Mid Window Double", Click.ctrl());
         assert!(page.sees("2 picked"));
         page.shot("board-picked");
+        page.drags_over("Overtime Clutch 1v4", Spot::Before, "Desert Mirage Ace")
+            .shot("board-held");
 
         assert!(page.drag("Overtime Clutch 1v4", Spot::Before, "Desert Mirage Ace").is_ok());
 

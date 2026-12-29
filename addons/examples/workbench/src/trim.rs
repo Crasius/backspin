@@ -96,14 +96,17 @@ impl Workbench {
         let lanes: Vec<View> = TRACKS
             .iter()
             .map(|track| {
-                let mut d = Drawing::new(1.0, 36.0)
-                    .rect([0.0, 0.0], [1.0, 36.0], 4.0, Color::GROUND);
+                let mut d =
+                    Drawing::new(1.0, 36.0).rect([0.0, 0.0], [1.0, 36.0], 4.0, Color::GROUND);
                 for &(cs, ce, name) in track.clips {
                     let x0 = to_x(cs);
                     let w = (to_x(ce) - x0).max(0.01);
-                    d = d
-                        .rect([x0, 4.0], [w, 28.0], 4.0, track.color.faded(0.32))
-                        .text([x0 + 0.012, 11.0], name, 12.0, Color::Text);
+                    d = d.rect([x0, 4.0], [w, 28.0], 4.0, track.color.faded(0.32)).text(
+                        [x0 + 0.012, 11.0],
+                        name,
+                        12.0,
+                        Color::Text,
+                    );
                 }
                 drawing(d)
                     .spread_out()
@@ -134,12 +137,13 @@ impl Workbench {
             column(())
                 .width(7.0)
                 .height(share(1.0))
-                .corners(Corners::Points([3.0; 4]))
+                .corners(3.0)
                 .fill(Tone::Accent)
                 .edge(1.0, Color::ON_ACCENT)
                 .cursor(Cursor::SizeAcross)
                 .named(name)
                 .at(at, 0.0)
+                .by(0.5, 0.0)
                 .on(Drag, handler)
         };
         let start_handle = handle("Trim start handle", start_s, Self::trim_drag_start);
@@ -160,6 +164,7 @@ impl Workbench {
         .cursor(Cursor::SizeAcross)
         .named("Playhead")
         .at(play_s, 0.0)
+        .by(0.5, 0.0)
         .on(Drag, Self::trim_drag_playhead);
 
         // Hover pointer hairline & live time pill
@@ -168,6 +173,7 @@ impl Workbench {
             .height(share(1.0))
             .fill(Color::Text.faded(0.45))
             .at(over.x().over(0.0, 1.0), 0.0)
+            .by(0.5, 0.0)
             .hidden()
             .when(within("trim-lane", Hover), Painted::shown);
         let hover_label = small(over.names(time_names))
@@ -218,21 +224,25 @@ impl Workbench {
         .gap(6.0)
         .width(96.0);
 
-        let scrollable_lanes = scroll(
-            column((column(ruler).width(timeline_w), timeline_canvas)).gap(6.0),
-        )
-        .scrolls(Scrolls { way: backspin::contract::view::Axis::Across, ..Scrolls::default() })
-        .min_width(180.0)
-        .grow();
+        let scrollable_lanes =
+            scroll(column((column(ruler).width(timeline_w), timeline_canvas)).gap(6.0))
+                .scrolls(Scrolls::across())
+                .grow();
 
         let toolbar = row((
-            chip(format!("Window {} – {}", fmt_time(start), fmt_time(end))).number().tone(Tone::Accent),
+            chip(format!("Window {} – {}", fmt_time(start), fmt_time(end)))
+                .number()
+                .tone(Tone::Accent),
             chip(format!("Length {}", fmt_time((end - start).max(0.0)))).number(),
             chip(format!("Playhead {}", fmt_time(playhead))).number(),
             spacer(),
             check("Snap to cuts", &self.trim_snap),
             row((
-                button("").icon(Icon::MINUS).quiet().named("Zoom out").on_click(Self::trim_zoom_out),
+                button("")
+                    .icon(Icon::MINUS)
+                    .quiet()
+                    .named("Zoom out")
+                    .on_click(Self::trim_zoom_out),
                 small(format!("{zoom:.1}x")).number().width(36.0),
                 button("").icon(Icon::PLUS).quiet().named("Zoom in").on_click(Self::trim_zoom_in),
             ))
@@ -339,11 +349,7 @@ mod tests {
         assert!(page.sees("Playhead 0:32.0"));
 
         // Zoom with Ctrl+wheel
-        page.by_hand_at(
-            "Timeline",
-            Wheel.ctrl(),
-            HandAt { by: [0.0, 1.0], ..HandAt::default() },
-        );
+        page.by_hand_at("Timeline", Wheel.ctrl(), HandAt { by: [0.0, 1.0], ..HandAt::default() });
         assert!(page.sees("1.2x") || page.sees("1.3x"));
     }
 }

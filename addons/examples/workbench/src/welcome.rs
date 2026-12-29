@@ -39,17 +39,14 @@ impl Workbench {
             .when(LessMotion, |own| own.opacity(0.9).scale(1.0));
 
         let hero = stack((
-            column(())
-                .width(share(1.0))
-                .height(148.0)
-                .fill(Fill::along(
-                    135.0,
-                    [
-                        (0.0, Color::Rgba(37, 99, 235, 220)),
-                        (0.55, Color::Rgba(14, 116, 144, 215)),
-                        (1.0, Color::Rgba(15, 23, 42, 235)),
-                    ],
-                )),
+            column(()).width(share(1.0)).height(148.0).fill(Fill::along(
+                135.0,
+                [
+                    (0.0, Color::Rgba(37, 99, 235, 220)),
+                    (0.55, Color::Rgba(14, 116, 144, 215)),
+                    (1.0, Color::Rgba(15, 23, 42, 235)),
+                ],
+            )),
             hero_art,
             column((
                 row((beacon, small("Instant replay ready").ink(Color::ON_PICTURE)))
@@ -72,9 +69,7 @@ impl Workbench {
         let choices = kit::tiles(
             &self.welcome_preset,
             [
-                kit::tile("Balanced")
-                    .line("1080p 60 fps · 2 min lookback")
-                    .icon(Icon::GAUGE),
+                kit::tile("Balanced").line("1080p 60 fps · 2 min lookback").icon(Icon::GAUGE),
                 kit::tile("Crisp 60 fps")
                     .line("1440p 60 fps · higher bitrate")
                     .icon(Icon::FILM_STRIP),

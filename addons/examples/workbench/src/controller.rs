@@ -26,7 +26,8 @@ const BUTTONS: &[PadButton] = &[
     PadButton { id: "a", label: "A", pos: [396.0, 146.0], size: [30.0, 30.0], round: true },
 ];
 
-const ACTIONS: &[&str] = &["Unassigned", "Save clip", "Drop bookmark", "Toggle mic", "Push to talk"];
+const ACTIONS: &[&str] =
+    &["Unassigned", "Save clip", "Drop bookmark", "Toggle mic", "Push to talk"];
 
 impl Workbench {
     pub fn controller_page(&self) -> View {
@@ -47,34 +48,29 @@ impl Workbench {
             .close();
 
         let mut pad = drawing(Drawing::new(520.0, 300.0))
-            .area("body", |own| {
-                own.path(body_path)
-                    .fill(Color::Surface)
-                    .edge(2.0, Color::EDGE)
-            });
+            .area("body", |own| own.path(body_path).fill(Color::Surface).edge(2.0, Color::EDGE));
 
         for btn in BUTTONS {
             let is_picked = picked == btn.id;
             let mapped = mappings.iter().find(|(k, _)| k == btn.id).map(|(_, v)| v.as_str());
             let has_binding = mapped.is_some_and(|v| v != "Unassigned");
-            let base_fill = if has_binding {
-                Color::Tone(Tone::Good).faded(0.28)
-            } else {
-                Color::CONTROL
-            };
+            let base_fill =
+                if has_binding { Color::Tone(Tone::Good).faded(0.28) } else { Color::CONTROL };
             let cx = btn.pos[0] + btn.size[0] * 0.5;
             let cy = btn.pos[1] + btn.size[1] * 0.5;
             pad = pad.area(btn.id, |own| {
                 let shaped = if btn.round {
                     own.circle([cx, cy], btn.size[0] * 0.5)
                 } else {
-                    own.rect(btn.pos, btn.size).corners(Corners::Points([6.0; 4]))
+                    own.rect(btn.pos, btn.size).corners(6.0)
                 };
                 shaped
                     .fill(base_fill)
                     .edge(1.5, Color::EDGE)
                     .when(Hover, |s| s.fill(Tone::Accent).edge(2.0, Color::ON_ACCENT))
-                    .when(Selected, |s| s.fill(Color::Tone(Tone::Accent).faded(0.45)).edge(2.5, Tone::Accent))
+                    .when(Selected, |s| {
+                        s.fill(Color::Tone(Tone::Accent).faded(0.45)).edge(2.5, Tone::Accent)
+                    })
                     .selected(is_picked)
                     .named(btn.label)
                     .draws(Drawing::new(520.0, 300.0).shape(Shape::Word {
@@ -88,10 +84,6 @@ impl Workbench {
                         is_number: false,
                     }))
                     .on_click(Self::ctrl_pick.with(btn.id))
-                    .on(Key::RIGHT, Self::ctrl_walk.with(1))
-                    .on(Key::DOWN, Self::ctrl_walk.with(1))
-                    .on(Key::LEFT, Self::ctrl_walk.with(-1))
-                    .on(Key::UP, Self::ctrl_walk.with(-1))
             });
         }
 
@@ -105,23 +97,21 @@ impl Workbench {
             .on(Key::UP, Self::ctrl_walk.with(-1));
 
         let stick = |name: &'static str, state: &State<[f64; 2]>| {
-            point(name, state, [-1.0..=1.0, -1.0..=1.0])
-                .step([0.1, 0.1])
-                .face(|x, y| {
-                    let ring = column(())
-                        .size(56.0)
-                        .corners(Corners::Round)
-                        .fill(Color::GROUND)
-                        .edge(1.5, Color::EDGE);
-                    let thumb = column(())
-                        .size(20.0)
-                        .corners(Corners::Round)
-                        .fill(Tone::Accent)
-                        .edge(2.0, Color::ON_ACCENT)
-                        .raised()
-                        .at(x.over(0.0, 1.0), y.over(0.0, 1.0));
-                    stack((ring, thumb)).size(56.0)
-                })
+            point(name, state, [-1.0..=1.0, -1.0..=1.0]).step([0.1, 0.1]).face(|x, y| {
+                let ring = column(())
+                    .size(56.0)
+                    .corners(Corners::Round)
+                    .fill(Color::GROUND)
+                    .edge(1.5, Color::EDGE);
+                let thumb = column(())
+                    .size(20.0)
+                    .corners(Corners::Round)
+                    .fill(Tone::Accent)
+                    .edge(2.0, Color::ON_ACCENT)
+                    .raised()
+                    .at(x.over(0.0, 1.0), y.over(0.0, 1.0));
+                stack((ring, thumb)).size(56.0)
+            })
         };
 
         let controller_canvas = stack((
@@ -150,7 +140,10 @@ impl Workbench {
                                 .fill(Color::CONTROL)
                                 .edge(1.0, Color::Line)
                                 .when(Hover, |s| s.fill(Color::HOVER))
-                                .when(Checked, |s| s.edge(2.0, Tone::Accent).fill(Color::Tone(Tone::Accent).faded(0.16))),
+                                .when(Checked, |s| {
+                                    s.edge(2.0, Tone::Accent)
+                                        .fill(Color::Tone(Tone::Accent).faded(0.16))
+                                }),
                         )
                         .on_click(Self::ctrl_pick.with(b.id))
                         .key(b.id)
@@ -190,7 +183,11 @@ impl Workbench {
                             row((
                                 icon(if is_cur { Icon::CHECK_CIRCLE } else { Icon::CIRCLE })
                                     .size(15.0)
-                                    .ink(if is_cur { Color::Tone(Tone::Accent) } else { Color::Faint }),
+                                    .ink(if is_cur {
+                                        Color::Tone(Tone::Accent)
+                                    } else {
+                                        Color::Faint
+                                    }),
                                 label(act).grow(),
                             ))
                             .gap(Space::Small)
@@ -258,7 +255,6 @@ impl Workbench {
 
 #[cfg(test)]
 mod tests {
-    use backspin::contract::view::{On, Value};
     use backspin::prelude::Key;
     use backspin::test::TestApp;
 
@@ -282,8 +278,7 @@ mod tests {
         page.by_hand("X", Key::RIGHT);
         assert!(page.sees("Map button B"));
 
-        page.does("Left stick", On::Change, Value::Point([0.65, -0.45]));
-        page.does("Right stick", On::Change, Value::Point([-0.30, 0.80]));
+        page.points("Left stick", [0.65, -0.45]).points("Right stick", [-0.30, 0.80]);
         assert!(page.sees("L-Stick (0.65, -0.45)"));
         assert!(page.sees("R-Stick (-0.30, 0.80)"));
     }

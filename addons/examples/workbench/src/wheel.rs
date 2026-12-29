@@ -57,17 +57,35 @@ impl Workbench {
         let hue_deg = self.wheel_hue.get();
         let [sat, val_inv] = self.wheel_sv.get();
         let val = 1.0 - val_inv;
-        let pure_rgb = hsv_to_rgb(hue_deg, 1.0, 1.0);
-        let pure_color = Color::Rgba(pure_rgb[0], pure_rgb[1], pure_rgb[2], 255);
         let picked_rgb = hsv_to_rgb(hue_deg, sat, val);
-        let picked_color = Color::Rgba(picked_rgb[0], picked_rgb[1], picked_rgb[2], 255);
         let hex_invalid = parse_hex(&self.wheel_hex.get()).is_none();
 
         let hue_live = value("wheel-hue", hue_deg, 0.0..=360.0).on_change(Self::wheel_set_hue);
+        let tone = place("wheel-tone", [sat, val_inv], [0.0..=1.0, 0.0..=1.0])
+            .on_change(Self::wheel_set_sv);
+        // The hue, white over it and black over that: it follows both hands at once.
+        let pure = hue_live.colors((0..=6).map(|own| {
+            let [r, g, b] = hsv_to_rgb(f64::from(own) * 60.0, 1.0, 1.0);
+            (own as f32 * 60.0, Color::Rgba(r, g, b, 255))
+        }));
+        let sample = |across: f32, high: f32| {
+            let all = |own: View| own.width(share(1.0)).height(share(1.0));
+            stack((
+                all(column(())).fill(pure.clone()),
+                all(column(()))
+                    .fill(Color::Rgba(255, 255, 255, 255))
+                    .opacity(tone.x().over(1.0, 0.0)),
+                all(column(())).fill(Color::Rgba(0, 0, 0, 255)).opacity(tone.y().over(0.0, 1.0)),
+            ))
+            .width(across)
+            .height(high)
+            .edge(1.0, Color::EDGE)
+            .cuts()
+        };
         let ring_control = range("Hue ring", &hue_live, 0.0..=360.0)
             .step(5.0)
             .unit("°")
-            .by(Turn::Drag(240.0))
+            .by(Turn::Around(0.0, 360.0))
             .face(|at| {
                 let mut wheel = drawing(Drawing::new(280.0, 280.0));
                 for step in 0..36 {
@@ -89,12 +107,12 @@ impl Workbench {
                 wheel.size(280.0)
             });
 
-        let sv_square = point("Saturation and lightness", &self.wheel_sv, [0.0..=1.0, 0.0..=1.0])
+        let sv_square = point("Saturation and lightness", &tone, [0.0..=1.0, 0.0..=1.0])
             .step([0.05, 0.05])
             .face(|sx, sy| {
-                let field_box = stack((
+                stack((
                     column(()).width(share(1.0)).height(share(1.0)).fill([
-                        Fill::from(pure_color),
+                        pure.clone(),
                         Fill::along(
                             0.0,
                             [
@@ -104,49 +122,20 @@ impl Workbench {
                         ),
                         Fill::along(
                             90.0,
-                            [
-                                (0.0, Color::Rgba(0, 0, 0, 0)),
-                                (1.0, Color::Rgba(0, 0, 0, 255)),
-                            ],
+                            [(0.0, Color::Rgba(0, 0, 0, 0)), (1.0, Color::Rgba(0, 0, 0, 255))],
                         ),
                     ]),
-                    column(())
-                        .size(16.0)
+                    sample(16.0, 16.0)
                         .corners(Corners::Round)
                         .edge(2.5, Color::ON_PICTURE)
-                        .fill(picked_color)
                         .raised()
                         .at(sx.over(0.0, 1.0), sy.over(0.0, 1.0)),
                 ))
                 .size(124.0)
                 .corners(Corners::Control)
                 .edge(1.0, Color::EDGE)
-                .cuts();
-
-                // Sample embedded inside `point`'s face so saturation & value layers follow
-                // immediately without waiting for the add-on roundtrip.
-                let live_sample = stack((
-                    column(()).width(share(1.0)).height(share(1.0)).fill(pure_color),
-                    column(())
-                        .width(share(1.0))
-                        .height(share(1.0))
-                        .fill(Color::Rgba(255, 255, 255, 255))
-                        .opacity(sx.over(1.0, 0.0)),
-                    column(())
-                        .width(share(1.0))
-                        .height(share(1.0))
-                        .fill(Color::Rgba(0, 0, 0, 255))
-                        .opacity(sy.over(0.0, 1.0)),
-                ))
-                .width(124.0)
-                .height(20.0)
-                .corners(Corners::Control)
-                .edge(1.0, Color::EDGE)
-                .cuts();
-
-                column((field_box, live_sample)).gap(6.0).align(Align::Center)
-            })
-            .on_change(Self::wheel_set_sv);
+                .cuts()
+            });
 
         let wheel_cluster = column((
             stack((ring_control, sv_square.at(0.5, 0.5))).width(280.0).height(280.0),
@@ -169,11 +158,7 @@ impl Workbench {
         let controls = card((
             heading("Selected colour"),
             row((
-                column(())
-                    .size(56.0)
-                    .corners(Corners::Card)
-                    .fill(picked_color)
-                    .edge(1.0, Color::EDGE),
+                sample(56.0, 56.0).corners(Corners::Card),
                 column((
                     label(format_hex(picked_rgb)).number(),
                     small(format!(
@@ -231,8 +216,10 @@ impl Workbench {
             column((
                 column((
                     title("Accent Colour Wheel"),
-                    small("Drag the hue ring or square, nudge with arrow keys, or type a hex code.")
-                        .muted(),
+                    small(
+                        "Drag the hue ring or square, nudge with arrow keys, or type a hex code.",
+                    )
+                    .muted(),
                 ))
                 .gap(2.0),
                 column((wheel_cluster, controls))
@@ -277,7 +264,6 @@ impl Workbench {
 
 #[cfg(test)]
 mod tests {
-    use backspin::contract::view::{On, Value};
     use backspin::test::TestApp;
 
     use crate::Workbench;
@@ -292,10 +278,10 @@ mod tests {
 
         page.sized(1100.0, 760.0);
         page.turns("Hue ring", 120.0);
-        page.does("Saturation and lightness", On::Change, Value::Point([0.8, 0.2]));
+        page.points("Saturation and lightness", [0.8, 0.2]);
         assert!(page.sees("H 120°"));
 
-        page.does("Hex colour", On::Change, Value::Text("#EF4444".into()));
+        page.types_in("Hex colour", "#EF4444");
         assert!(page.sees("#EF4444"));
     }
 }

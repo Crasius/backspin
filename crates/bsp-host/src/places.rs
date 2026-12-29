@@ -125,19 +125,18 @@ mod tests {
             let places = Arc::new(Places::default());
             let (asked, hears) = channel();
             let (say, answer) = channel();
+            // After a no whoever comes later asks for themselves.
+            let asks_again = || {
+                assert!(!is_yes, "asked again");
+                no()
+            };
             let said = thread::scope(|scope| {
                 let (places, asked) = (&places, &asked);
                 let first = scope.spawn(move || asks(places, &work(1).0, asked, (1, &answer)));
                 assert_eq!(hears.recv().unwrap(), 1);
                 let others: Vec<_> = (2..5)
                     .map(|own| {
-                        scope.spawn(move || {
-                            places.may_go("a.net#1", &work(own).0, || {
-                                // After a no whoever comes later asks for themselves.
-                                assert!(!is_yes, "asked again");
-                                no()
-                            })
-                        })
+                        scope.spawn(move || places.may_go("a.net#1", &work(own).0, asks_again))
                     })
                     .collect();
                 // Another place has a question of its own.

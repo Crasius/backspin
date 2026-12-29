@@ -18,10 +18,11 @@
 
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use backspin_contract::clip::{mins, secs};
+use backspin_contract::clip::{Time, mins, secs};
 use backspin_contract::op::{Fault, FaultKind};
 use backspin_contract::storage::{
-    self as said, Bringing, Check, Doing, Failed, StorageOp, StorageState, Target as Said, Upload,
+    self as said, Bringing, Brought, Check, Doing, Failed, StorageOp, StorageState, Target as Said,
+    Upload,
 };
 use backspin_contract::{Blob, answer};
 use bsp_cloud::gate::WaitReason;
@@ -84,6 +85,8 @@ struct Looks {
     due: Option<Wanted>,
     running: Option<Arc<StopSignal>>,
     bringing: Option<Bringing>,
+    /// What the last one that was asked for came to.
+    brought: Option<Brought>,
     missing: usize,
     /// Who asked for the clips.
     waiting: Vec<Answer>,
@@ -177,7 +180,7 @@ impl PlaceDesk {
         let (place, label) = (self.target_id(), self.way.standing().said.name.clone());
         let reach = match self.way.reach() {
             Ok(reach) => reach,
-            Err(why) => return self.has_looked(&Err(why)),
+            Err(why) => return self.has_looked((0, Some(&why))),
         };
         let stop = Arc::new(StopSignal::new());
         let hung = reach.clone();
@@ -202,17 +205,22 @@ impl PlaceDesk {
             .spawn(move || look.run(&told));
         if let Err(error) = spawned {
             self.looks.running = None;
-            self.has_looked(&Err(kept!("storage.not_looked", error = error.to_string())));
+            let why = kept!("storage.not_looked", error = error.to_string());
+            self.has_looked((0, Some(&why)));
         }
     }
 
     /// Whoever asked for the clips hears what came of it.
-    fn has_looked(&mut self, added: &Result<usize, Kept>) {
+    fn has_looked(&mut self, (added, why): (usize, Option<&Kept>)) {
         self.looks.bringing = None;
+        if !self.looks.waiting.is_empty() {
+            let because = why.map(Kept::said).unwrap_or_default();
+            self.looks.brought = Some(Brought { clips: count(added), because });
+        }
         for answer in std::mem::take(&mut self.looks.waiting) {
-            answer(match added {
-                Ok(added) => Ok(answer::COUNT.write(&count(*added))),
-                Err(why) => Err(fault(FaultKind::Failed, why.said())),
+            answer(match why {
+                None => Ok(answer::COUNT.write(&count(added))),
+                Some(why) => Err(fault(FaultKind::Failed, why.said())),
             });
         }
     }
@@ -247,7 +255,7 @@ impl PlaceDesk {
                     self.looks.missing = missing;
                 }
                 if self.looks.due != Some(Wanted::Everything) {
-                    self.has_looked(&why.map_or(Ok(added), Err));
+                    self.has_looked((added, why.as_ref()));
                 }
                 if added > 0 {
                     // They count in the page's figures.
@@ -281,7 +289,7 @@ impl PlaceDesk {
             if let Some(look) = &self.looks.running {
                 look.stop();
             }
-            self.looks.missing = 0;
+            (self.looks.missing, self.looks.brought) = (0, None);
             self.looks.due = by_itself(&self.way.standing().said);
         }
         if is_moved || (is_untested && self.tested.is_none() && self.test == Test::Idle) {
@@ -318,6 +326,12 @@ impl PlaceDesk {
                     return;
                 }
             }
+            StorageOp::Show => {
+                moves.show_figures();
+                let own = by_itself(&self.way.standing().said);
+                self.looks.due = self.looks.due.max(own);
+                Ok(Blob::default())
+            }
             StorageOp::Pause(is_paused) => {
                 self.way.standing().pause(is_paused);
                 moves.set_paused(is_paused);
@@ -345,10 +359,12 @@ impl PlaceDesk {
                     refused(self.waits_text(reason))
                 } else {
                     self.looks.due = Some(Wanted::Everything);
+                    self.looks.brought = None;
                     self.looks.waiting.push(answer);
                     return;
                 }
             }
+            StorageOp::OnlyThere => Ok(answer::COUNT.write(&count(moves.count_only_copies()))),
             StorageOp::ClipsOf(objects) => return self.clips_of(objects, answer),
             StorageOp::Discard(objects) => {
                 self.links.files.give_up(&objects);
@@ -415,7 +431,8 @@ impl PlaceDesk {
         let overview = &shown.overview;
         let (doing, because) = doing(&overview.state);
         let check = match &self.tested {
-            _ if self.test == Test::Running || self.is_due() => Check::Running,
+            _ if self.test == Test::Running => Check::Running,
+            _ if self.is_due() => Check::Due,
             Some(Err(why)) => Check::Failed(why.said()),
             Some(Ok(found)) => Check::Passed {
                 can_delete: found.can_delete,
@@ -426,24 +443,37 @@ impl PlaceDesk {
                 None => Check::None,
             },
         };
-        let speed = self.limits.line.or(self.limits.measured.map(|found| found.upload));
-        let failed = overview.failed.as_ref();
+        let measured = self.limits.measured.filter(|_| self.is_networked);
+        let found = measured.map(|found| said::Found {
+            at: Time(found.at.as_unix_millis()),
+            upload: u64::from(found.upload.as_bps()),
+        });
+        let (failed, details) = (overview.failed.as_ref(), overview.details.as_ref());
         StorageState {
             doing,
-            because: because.or_else(|| overview.trouble.clone()).unwrap_or_default(),
+            because: because.unwrap_or_default(),
+            trouble: overview.trouble.clone().unwrap_or_default(),
             is_paused: shown.is_paused,
             check,
             going: overview.going.iter().filter_map(|clip| clip.parse().ok()).collect(),
             waiting: overview.queued.map(count),
             stored: overview.stored.map(count),
             run: overview.run.as_ref().map(upload),
+            details: details.map(|own| said::Details {
+                done: count(own.done),
+                total: count(own.total),
+                part: own.share.fraction(),
+            }),
             failed: failed.map(|own| Failed {
-                clips: count(own.clips + own.details),
+                clips: count(own.clips),
+                details: count(own.details),
                 because: own.why.clone(),
             }),
-            speed: speed.map(|speed| speed.as_bps() / 1_000_000).filter(|_| self.is_networked),
+            tries: overview.tries,
+            speed: said::Speed { found, ..shown.speed.clone() },
             missing: count(self.looks.missing),
             bringing: self.looks.bringing,
+            brought: self.looks.brought.clone(),
         }
     }
 }
@@ -478,13 +508,16 @@ fn count(clips: usize) -> u32 {
 fn doing(state: &State) -> (Doing, Option<String>) {
     match state {
         State::Looking => (Doing::Looking, None),
-        State::UpToDate | State::Partly => (Doing::UpToDate, None),
+        State::UpToDate => (Doing::UpToDate, None),
+        State::Partly => (Doing::Partly, None),
         State::Going(held) => (Doing::Uploading, held.clone()),
-        State::Details | State::Starting => (Doing::Uploading, None),
+        State::Details => (Doing::Details, None),
+        State::Starting => (Doing::Starting, None),
         State::Testing => (Doing::Testing, None),
         State::NotReady(why) => (Doing::NotReady, Some(why.clone())),
-        State::Held(why) | State::Waiting(why) => (Doing::Waiting, Some(why.clone())),
-        State::Paused => (Doing::Waiting, None),
+        State::Held(why) => (Doing::Held, Some(why.clone())),
+        State::Waiting(why) => (Doing::Waiting, Some(why.clone())),
+        State::Paused => (Doing::Paused, None),
         State::Stopped(why) => (Doing::Stopped, Some(why.clone())),
     }
 }
@@ -580,6 +613,13 @@ impl Desk for PlaceDesk {
             (WaitReason::NoRecorder, _) => text!("storage.no_recorder").into(),
             (other, _) => other.message().into(),
         }
+    }
+
+    fn badge(&self, reason: WaitReason) -> String {
+        let standing = self.way.standing();
+        let own = Some(&standing.said.waits).filter(|own| !own.is_empty());
+        let own = own.filter(|_| reason == WaitReason::ModuleOff);
+        own.map_or_else(|| reason.badge().to_owned(), Clone::clone)
     }
 
     fn target(&self) -> Result<Arc<dyn Target>, Kept> {

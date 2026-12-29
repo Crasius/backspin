@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use backspin_contract::storage::{
-    Check, Doing, Folder, Rules, Signed, Storage as Said, StorageOp, StorageState,
+    Age, AgeUnit, Check, Doing, Folder, Rules, Signed, Storage as Said, StorageOp, StorageState,
 };
 use bsp_ipc::storage::message::Outcome;
 use bsp_ipc::storage::message::action::{
@@ -40,7 +40,7 @@ fn net_a_game_ends_what_goes_by_itself_and_nothing_the_user_asked_for() {
     let rig = Rig::new("backspin-cloud", Arc::clone(&service) as _);
     service.stalls_after(0);
     rig.storage().declare(Some(signed(Rules {
-        after_days: 1,
+        after: Age { count: 1, unit: AgeUnit::Days },
         auto_clips: true,
         ..Rules::default()
     })));

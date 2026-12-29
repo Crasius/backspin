@@ -341,6 +341,18 @@ impl<M: Send + 'static> Moves<M> {
         true
     }
 
+    /// Reads the library now, for something the user asked for: how many clips live only on a copy
+    /// of this storage.
+    pub fn count_only_copies(&self) -> usize {
+        let storage = settings_file::load(&self.paths).settings.storage;
+        let scan = library::scan(&self.paths.clone().with_storage(&storage));
+        let ours = |entry: &&ClipEntry| {
+            let mut copies = entry.sidecar.copies.iter();
+            copies.any(|copy| copy.stands_for_video && copy.addon == self.addon)
+        };
+        scan.remote_only.iter().filter(ours).count()
+    }
+
     pub(super) fn needs_scan(&self, now: Timestamp) -> bool {
         let due_by_time =
             self.plan.next_change.is_some_and(|change| change <= self.clock.wall_now());

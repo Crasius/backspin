@@ -22,8 +22,8 @@ use std::sync::Arc;
 
 use backspin_contract::decode;
 use backspin_contract::storage::{
-    Check, Doing, Folder, Line, Published, Quality, Rules, Signed, Storage as Said, StorageOp,
-    StorageState,
+    Age, AgeUnit, Check, Doing, Folder, Line, Published, Quality, Rules, Signed, Storage as Said,
+    StorageOp, StorageState,
 };
 use bsp_cloud::wait::StopSignal;
 use bsp_ipc::storage::message::Outcome;
@@ -47,7 +47,11 @@ fn net_a_folder_gets_the_clips_that_are_due_once_no_game_runs() {
     let nas = rig.dir.join("nas");
     let place = |path: &Path| {
         let folder = Folder { path: path.display().to_string(), ..Folder::default() };
-        let rules = Rules { after_days: 1, auto_clips: true, ..Rules::default() };
+        let rules = Rules {
+            after: Age { count: 1, unit: AgeUnit::Days },
+            auto_clips: true,
+            ..Rules::default()
+        };
         Some(Said { rules, ..Said::new("NAS", folder) })
     };
     assert!(rig.ask(StorageOp::Check).is_err(), "no place yet");

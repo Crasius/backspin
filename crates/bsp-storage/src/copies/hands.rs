@@ -29,6 +29,7 @@ use bsp_store::library::ClipEntry;
 use bsp_store::library::strip::Strip;
 
 use super::clip::{Site, actions, stream};
+use super::sends;
 use crate::export::InFront;
 
 /// Hears how far a job is, on whichever thread moved it.
@@ -38,7 +39,7 @@ pub type Told = Arc<dyn Fn(u64, u64) + Send + Sync>;
 pub struct Hands<'a> {
     pub(crate) site: &'a Site,
     /// Has the clip uploaded ([`Self::send_clip`]).
-    pub(crate) send: &'a dyn Fn(ClipId) -> Result<(), Kept>,
+    pub(crate) send: &'a dyn Fn(ClipId, sends::Hears) -> Result<(), Kept>,
     /// Stops the job; [`StopSignal::on_stop`] ends what blocks.
     pub stop: &'a StopSignal,
     pub told: &'a Told,
@@ -59,9 +60,9 @@ impl Hands<'_> {
     }
 
     /// Has the clip uploaded as one the user asked for, and blocks until it is or why it is not
-    /// (module doc).
-    pub fn send_clip(&self, clip: ClipId) -> Result<(), Kept> {
-        (self.send)(clip)
+    /// (module doc); `hears` how the upload goes meanwhile.
+    pub(crate) fn send_clip(&self, clip: ClipId, hears: sends::Hears) -> Result<(), Kept> {
+        (self.send)(clip, hears)
     }
 
     /// The clip's file (module doc).

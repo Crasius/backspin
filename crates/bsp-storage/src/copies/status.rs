@@ -12,6 +12,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use backspin_contract::storage::Speed;
 use bsp_cloud::gate::WaitReason;
 use bsp_i18n::{Kept, t};
 use bsp_ipc::storage::message::slot::{ClipSlot, MAX_SLOTS, Phase, Tone};
@@ -191,6 +192,7 @@ pub(super) fn publish<D: Desk>(
         .collect();
     failed.truncate(MAX_FAILED_LISTED);
     let slots = slots(desk, moves, (&flights, reason));
+    moves.sends.show(&slots);
     moves.board.show_slots(slots);
     let status = Status {
         activity,
@@ -203,9 +205,20 @@ pub(super) fn publish<D: Desk>(
         can_delete: desk.can_delete(),
     };
     let overview = overview(desk, moves, reason);
-    let is_new = desk.show(Shown { overview, is_paused: moves.paused });
+    let speed = speed(desk, moves, &status);
+    let is_new = desk.show(Shown { overview, is_paused: moves.paused, speed });
     moves.board.show(status);
     is_new
+}
+
+/// The speed test as the page shows it; at rest for a place without a [`super::Network`].
+fn speed<D: Desk>(desk: &D, moves: &Moves<D::Mail>, status: &Status) -> Speed {
+    if desk.network().is_none() {
+        return Speed::default();
+    }
+    let halted = moves.halted.as_ref().map(Kept::said);
+    let why = halted.or_else(|| status.waits_for.clone());
+    moves.measuring.page(&moves.row, why, moves.clock.now())
 }
 
 /// The uploads as the page shows them; `reason` is the closed gate.
@@ -270,7 +283,7 @@ fn slots<D: Desk>(
         slots.push(match (holds_asked, &moves.halted) {
             (_, Some(why)) => ClipSlot::upload(clip, Phase::Waiting, why.said(), Tone::Bad),
             (Some(reason), None) => ClipSlot {
-                badge: Some(desk.badge(reason).to_owned()),
+                badge: Some(desk.badge(reason)),
                 ..ClipSlot::upload(
                     clip,
                     Phase::Waiting,

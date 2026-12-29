@@ -56,8 +56,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use backspin_contract::storage::Speed;
 use bsp_cloud::gate::{Connection, WaitReason};
-use bsp_cloud::settings::{AfterUpload, LineMeasurement, NetworkLimits};
+use bsp_cloud::settings::{AfterUpload, CloudPlayback, LineMeasurement, NetworkLimits};
 use bsp_cloud::source::StreamState;
 use bsp_cloud::target::{Target, TargetError};
 use bsp_cloud::{CloudCopy, CloudSettings, TargetId};
@@ -109,6 +110,9 @@ pub trait Place: Send + Sync + 'static {
 
     fn words(&self) -> &'static Words;
 
+    /// How much of the clips that play from there may stay on this PC.
+    fn playback(&self) -> CloudPlayback;
+
     /// The place's label while a clip can be sent there; `None` before it is set up.
     fn takes_clips(&self) -> Option<String>;
 
@@ -151,6 +155,8 @@ pub struct Network<'a> {
 pub struct Shown {
     pub overview: Overview,
     pub is_paused: bool,
+    /// The speed test's life, without what it found; at rest without a [`Network`].
+    pub speed: Speed,
 }
 
 /// The place as the control thread runs it (module doc).
@@ -191,8 +197,8 @@ pub trait Desk {
     fn waits_text(&self, reason: WaitReason) -> Kept;
 
     /// A gate on the card of a clip that waits for it.
-    fn badge(&self, reason: WaitReason) -> &'static str {
-        reason.badge()
+    fn badge(&self, reason: WaitReason) -> String {
+        reason.badge().to_owned()
     }
 
     /// The way to the place for a new copy; why not, in the user's words.
@@ -325,6 +331,10 @@ mod test_support {
     pub(super) struct Shelf;
 
     impl Place for Shelf {
+        fn playback(&self) -> CloudPlayback {
+            CloudPlayback::default()
+        }
+
         fn addon(&self) -> AddonId {
             AddonId::new(SHELF).unwrap()
         }

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use backspin_contract::storage as said;
 use bsp_cloud::secret::S3Keys;
-use bsp_cloud::settings::{Addressing, S3Provider, S3Target as S3Settings};
+use bsp_cloud::settings::{Addressing, CloudPlayback, S3Provider, S3Target as S3Settings};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::s3::endpoint::{region_in_host, with_scheme};
 use bsp_cloud::target::share::{ShareLogin, ShareTarget};
@@ -233,6 +233,12 @@ impl Place for Reached {
 
     fn words(&self) -> &'static Words {
         self.words
+    }
+
+    fn playback(&self) -> CloudPlayback {
+        let most = self.way.standing().said.cache.map(ByteSize::from_bytes);
+        most.map_or_else(CloudPlayback::default, |cache_budget| CloudPlayback { cache_budget })
+            .normalized()
     }
 
     fn takes_clips(&self) -> Option<String> {

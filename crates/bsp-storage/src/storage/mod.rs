@@ -44,7 +44,7 @@ use std::thread::JoinHandle;
 
 use backspin_contract::Blob;
 use backspin_contract::op::{Fault, FaultKind};
-use backspin_contract::storage::{self as said, StorageOp, StorageState};
+use backspin_contract::storage::{self as said, Making, StorageOp, StorageState};
 use bsp_cloud::secret::Secret;
 use bsp_cloud::wait::StopSignal;
 use bsp_model::addon::AddonId;
@@ -52,7 +52,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 
-pub use self::links::keep_link_files;
+pub use self::links::{keep_link_files, plays};
 pub use self::memory::Before;
 pub use self::signed::Signs;
 
@@ -78,8 +78,8 @@ pub type Answer = Box<dyn FnOnce(Result<Blob, Fault>) + Send>;
 
 /// Who asks for something ([`Storage::ask`]).
 pub struct Asked {
-    /// Hears how far it is, 0 to 1.
-    pub told: Arc<dyn Fn(f32) + Send + Sync>,
+    /// Hears how far the files of a link are.
+    pub told: Arc<dyn Fn(Making) + Send + Sync>,
     /// Ends it early.
     pub stop: Arc<StopSignal>,
     /// Hears what it came to, on a thread of the storage.

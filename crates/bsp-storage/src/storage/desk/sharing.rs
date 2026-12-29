@@ -42,7 +42,7 @@ impl PlaceDesk {
             let steps = Arc::new(Steps::new(told));
             let hears = Arc::clone(&steps);
             let told: Told = Arc::new(move |done, total| hears.on(done, total));
-            let send = |clip| sends::send(&post, clip, &stop);
+            let send = |clip, hears| sends::send(&post, (clip, hears), &stop);
             let hands = Hands { site: &site, send: &send, stop: &stop, told: &told };
             let maker = Maker {
                 way: &way,

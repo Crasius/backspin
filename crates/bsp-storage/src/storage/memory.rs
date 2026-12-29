@@ -11,7 +11,7 @@ use std::io;
 use std::path::PathBuf;
 
 use backspin_contract::encode;
-use backspin_contract::storage::{Rules, Storage, Target};
+use backspin_contract::storage::{self as said, Hours, Line, Rules, Storage, Target};
 use bsp_cloud::settings::{
     AfterUpload, AgeUnit, HandSet, LineMeasurement, NetworkLimits, TargetCheck, TimeWindow,
     UploadAge, UploadKinds, Weekdays,
@@ -201,14 +201,14 @@ impl Standing {
     /// The user's limits on the line as the gates read them, with what the test found.
     pub(super) fn limits(&self) -> NetworkLimits {
         let line = self.said.line.clone().unwrap_or_default();
-        let mbit = |most: u32| Bitrate::from_mbps(most.clamp(1, 4000));
-        let hours =
-            line.hours.map(|own| TimeWindow { days: Weekdays::ALL, start: own.from, end: own.to });
+        let (low, high) = Line::SPEED;
+        let rate =
+            |bps: u64| Bitrate::from_bps(u32::try_from(bps.clamp(low, high)).unwrap_or(u32::MAX));
         let mut limits = NetworkLimits {
-            rate_limit: line.most.map(mbit),
-            line: line.speed.map(mbit),
+            rate_limit: line.most.map(rate),
+            line: line.speed.map(rate),
             metered: line.metered,
-            hours: hours.into_iter().collect(),
+            hours: line.hours.iter().filter_map(window).take(Line::HOURS).collect(),
             measured: self.memory.own.measured,
             by_hand: HandSet { rate_limit: line.most.is_some() },
             ..NetworkLimits::default()
@@ -226,10 +226,23 @@ impl Standing {
     }
 }
 
+/// Hours as the gates read them; none without a day.
+fn window(own: &Hours) -> Option<TimeWindow> {
+    let days: Vec<u8> = (0..7).filter(|day| own.days.has(*day)).collect();
+    let last = 24 * 60 - 1;
+    let (start, end) = (own.from.min(last), own.to.min(last));
+    (!days.is_empty()).then(|| TimeWindow { days: Weekdays::of(&days), start, end })
+}
+
 /// The rules as the plan reads them (`bsp_cloud::plan`).
 pub(super) fn rules(own: &Rules) -> CloudSettings {
+    let unit = match own.after.unit {
+        said::AgeUnit::Days => AgeUnit::Days,
+        said::AgeUnit::Weeks => AgeUnit::Weeks,
+        said::AgeUnit::Months => AgeUnit::Months,
+    };
     CloudSettings {
-        upload_after: UploadAge { count: own.after_days, unit: AgeUnit::Days },
+        upload_after: UploadAge { count: own.after.count.min(own.after.unit.most()), unit },
         kinds: UploadKinds {
             auto_clips: own.auto_clips,
             manual_clips: own.own_clips,
@@ -241,9 +254,33 @@ pub(super) fn rules(own: &Rules) -> CloudSettings {
 
 #[cfg(test)]
 mod tests {
-    use backspin_contract::storage::{Folder, S3, Signed};
+    use backspin_contract::storage::{Age, Days, Folder, S3, Signed};
 
     use super::*;
+
+    /// The gates and the plan hold what the user set to the bit and the minute.
+    #[test]
+    fn the_line_and_the_rules_are_the_users_own() {
+        let hours = vec![
+            Hours { days: Days::WEEKDAYS, from: 22 * 60 + 30, to: 7 * 60 },
+            Hours { days: Days::of([]), from: 60, to: 120 },
+            Hours { days: Days::WEEKENDS, from: 0, to: 0 },
+        ];
+        let line = Line { most: Some(12_340_000), speed: Some(9), hours, ..Line::default() };
+        let said = Storage { line: Some(line), ..Storage::new("NAS", Folder::default()) };
+        let memory = Memory { path: PathBuf::new(), own: File::default() };
+        let limits = Standing::new(said, memory).limits();
+        assert_eq!(limits.rate_limit, Some(Bitrate::from_bps(12_340_000)));
+        assert_eq!(limits.line, Some(Bitrate::from_mbps(1)), "no line is slower");
+        let own = [
+            TimeWindow { days: Weekdays::WORKDAYS, start: 22 * 60 + 30, end: 7 * 60 },
+            TimeWindow { days: Weekdays::of(&[5, 6]), start: 0, end: 0 },
+        ];
+        assert_eq!(limits.hours, own);
+        let after = Age { count: 2, unit: said::AgeUnit::Weeks };
+        let plan = rules(&Rules { after, ..Rules::default() });
+        assert_eq!(plan.upload_after, UploadAge { count: 2, unit: AgeUnit::Weeks });
+    }
 
     /// What a sidecar says stays true: another password or another way to write the address is the
     /// same place, another bucket is another one.

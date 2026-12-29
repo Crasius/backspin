@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use backspin_contract::clip::Span;
-use backspin_contract::storage::{Published, Quality};
+use backspin_contract::storage::{ComesTo, Making, MakingStep, Plays, Published, Quality};
 use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::{Problem, RemoteRef, Session, Target};
@@ -59,6 +59,7 @@ use bsp_model::settings::{
 use bsp_model::time::WallTime;
 use bsp_model::units::Bitrate;
 use bsp_store::json_file::{load_json, save_json};
+use bsp_store::library::input::input_path;
 use bsp_store::library::{ClipEntry, picture};
 use bsp_store::{AppPaths, settings_file};
 use serde::{Deserialize, Serialize};
@@ -66,6 +67,7 @@ use serde::{Deserialize, Serialize};
 use super::DrawsLayers;
 use super::place::Way;
 use crate::copies::hands::{FilmStrip, Hands};
+use crate::copies::sends::Upload;
 use crate::export::{Exporter, NotMade, export};
 
 /// The pictures of a preview strip and their widest (Backspin Cloud's bounds are 60 and 320).
@@ -309,32 +311,85 @@ fn shape_of(file: &Mp4File) -> Option<Published> {
     })
 }
 
-/// How far a job is, as a part from 0 to 1 over its steps, which count the same.
+/// What public links to the clip of `entry` play, for the add-on `addon` and its `account`.
+pub fn plays(paths: &AppPaths, entry: &ClipEntry, (addon, account): (&str, &str)) -> Plays {
+    let has_copy = || {
+        let copy = CloudCopy::on_addon(&entry.sidecar, addon, &TargetId::new(account)?)?;
+        copy.verified.then_some(())
+    };
+    let layers = settings_file::load(paths).settings.layers.of_clip(&entry.sidecar);
+    let is_drawn = layers.on && input_path(&entry.video_path).is_file();
+    let name = || serde_json::to_string(&layers).unwrap_or_default();
+    Plays {
+        is_reached: entry.video_path.exists() || has_copy().is_some(),
+        comes_to: ComesTo {
+            original: comes_to(Quality::Original, entry),
+            high: comes_to(Quality::High, entry),
+            balanced: comes_to(Quality::Balanced, entry),
+            small: comes_to(Quality::Small, entry),
+        },
+        layers: if is_drawn { name() } else { String::new() },
+        ..Plays::default()
+    }
+}
+
+/// What a link of `quality` to the clip of `entry` plays: "1080p60 · 12 MB".
+fn comes_to(quality: Quality, entry: &ClipEntry) -> String {
+    let facts = facts_of(entry);
+    let (size, frame_rate, bytes) = match recode_of(quality) {
+        None => (facts.size, facts.frame_rate, entry.size),
+        Some(recode) => {
+            let made = recode.plan(&facts);
+            (made.size, made.frame_rate, made.bytes)
+        }
+    };
+    format!("{}p{} · {bytes}", size.height, frame_rate.rounded())
+}
+
+/// How far a job is: which step, and how much of that.
 pub(super) struct Steps {
-    told: Arc<dyn Fn(f32) + Send + Sync>,
-    at: Mutex<(u8, u8)>,
+    told: Arc<dyn Fn(Making) + Send + Sync>,
+    at: Mutex<Making>,
     /// The last percent that was told.
     last: AtomicU64,
 }
 
 impl Steps {
-    pub(super) fn new(told: Arc<dyn Fn(f32) + Send + Sync>) -> Self {
-        Self { told, at: Mutex::new((1, 1)), last: AtomicU64::new(0) }
+    pub(super) fn new(told: Arc<dyn Fn(Making) + Send + Sync>) -> Self {
+        let first = Making { does: MakingStep::Preparing, at: 1, of: 1, part: 0.0 };
+        Self { told, at: Mutex::new(first), last: AtomicU64::new(0) }
     }
 
-    /// The job is at step `at` of `of`.
-    fn begin(&self, at: u8, of: u8) {
-        *self.at.lock().unwrap_or_else(PoisonError::into_inner) = (at, of);
-        self.on(0, 1);
+    /// The job is at step `at` of `of`, which `does` that.
+    fn begin(&self, does: MakingStep, (at, of): (u8, u8)) {
+        let step = Making { does, at, of, part: 0.0 };
+        *self.at.lock().unwrap_or_else(PoisonError::into_inner) = step;
+        self.last.store(0, Ordering::Relaxed);
+        (self.told)(step);
     }
 
-    /// The step has done `done` of `total`; told once per percent of the job.
+    /// The clip's own upload goes like this; told when that changes.
+    fn on_upload(&self, upload: Upload) {
+        let does = match upload {
+            Upload::Going(..) => MakingStep::Uploading,
+            Upload::Held => MakingStep::Held,
+        };
+        let step = *self.at.lock().unwrap_or_else(PoisonError::into_inner);
+        if step.does != does {
+            self.begin(does, (step.at, step.of));
+        }
+        if let Upload::Going(done, total) = upload {
+            self.on(done, total);
+        }
+    }
+
+    /// The step has done `done` of `total`; told once per percent.
     pub(super) fn on(&self, done: u64, total: u64) {
-        let (at, of) = *self.at.lock().unwrap_or_else(PoisonError::into_inner);
-        let part = done.min(total).saturating_mul(100).checked_div(total).unwrap_or(0);
-        let percent = (u64::from(at - 1) * 100 + part) / u64::from(of);
+        let step = *self.at.lock().unwrap_or_else(PoisonError::into_inner);
+        let percent = done.min(total).saturating_mul(100).checked_div(total).unwrap_or(0);
         if self.last.swap(percent, Ordering::Relaxed) != percent {
-            (self.told)(f32::from(u8::try_from(percent).unwrap_or(100)) / 100.0);
+            let part = f32::from(u8::try_from(percent).unwrap_or(100)) / 100.0;
+            (self.told)(Making { part, ..step });
         }
     }
 }
@@ -362,7 +417,7 @@ pub(super) struct Maker<'a> {
     pub(super) files: &'a LinkFiles,
     pub(super) account: &'a TargetId,
     pub(super) hands: &'a Hands<'a>,
-    pub(super) steps: &'a Steps,
+    pub(super) steps: &'a Arc<Steps>,
 }
 
 impl Maker<'_> {
@@ -435,8 +490,10 @@ impl Maker<'_> {
         drop(file);
         let mut entry = entry.clone();
         if self.copy(&entry).is_none() {
+            self.steps.begin(MakingStep::Uploading, (1, 2));
+            let steps = Arc::clone(self.steps);
             self.hands
-                .send_clip(entry.id)
+                .send_clip(entry.id, Arc::new(move |upload| steps.on_upload(upload)))
                 .map_err(|why| if self.hands.stop.stopped() { STOPPED.into() } else { why })?;
             entry = self.hands.entry(entry.id)?;
         }
@@ -462,22 +519,26 @@ impl Maker<'_> {
     ) -> Result<Published, Kept> {
         let told = self.hands.told;
         let is_here = entry.video_path.exists();
-        let (fetched, steps) = if is_here { (0, 2) } else { (1, 3) };
+        // The last step is the add-on's: the link itself.
+        let (fetched, steps) = if is_here { (0, 3) } else { (1, 4) };
         let source = if is_here {
             entry.video_path.clone()
         } else {
             let source = work.0.join("clip.mp4");
-            self.steps.begin(1, steps);
+            self.steps.begin(MakingStep::Downloading, (1, steps));
             self.hands.download(entry, &source, told.as_ref())?;
             source
         };
         let destination = work.0.join("link.mp4");
-        self.steps.begin(fetched + 1, steps);
+        let video = video_ask(quality, entry, is_encoded);
+        let does =
+            if video == VideoAsk::Keep { MakingStep::Preparing } else { MakingStep::Encoding };
+        self.steps.begin(does, (fetched + 1, steps));
         let job = ExportJob {
             source,
             destination: destination.clone(),
             range: None,
-            video: video_ask(quality, entry, is_encoded),
+            video,
             sound: SoundAsk::Mix { bitrate: SOUND, gains: Vec::new() },
             layers,
         };
@@ -489,7 +550,7 @@ impl Maker<'_> {
         let shape = shape_of(&file).ok_or(UNKNOWN)?;
         let strip = self.strip(&file);
         drop(file);
-        self.steps.begin(fetched + 2, steps);
+        self.steps.begin(MakingStep::Uploading, (fetched + 2, steps));
         let sent = Arc::clone(told);
         let up = Box::new(move |done, total| sent(done, total));
         let stem = entry.video_path.file_stem().unwrap_or_default().to_string_lossy();

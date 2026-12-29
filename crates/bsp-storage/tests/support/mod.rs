@@ -262,7 +262,9 @@ impl Rig {
     pub(crate) fn ask_until(&self, op: StorageOp, stop: &Arc<StopSignal>) -> Result<Blob, Fault> {
         let (answer, heard) = mpsc::sync_channel(1);
         let asker = Asked {
-            told: Arc::new(|part| assert!((0.0..=1.0).contains(&part), "{part}")),
+            told: Arc::new(|own| {
+                assert!((0.0..=1.0).contains(&own.part) && own.at <= own.of, "{own:?}");
+            }),
             stop: Arc::clone(stop),
             answer: Box::new(move |result| answer.send(result).expect(OWN)),
         };

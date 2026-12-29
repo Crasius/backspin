@@ -12,7 +12,7 @@ use backspin_contract::op::{
 use backspin_contract::package::{
     Entered, Permission, SettingValue, SettingValues, missing_for, reaches,
 };
-use backspin_contract::storage::StorageState;
+use backspin_contract::storage::{Plays, StorageState};
 use backspin_contract::{Blob, decode};
 
 use crate::input;
@@ -57,6 +57,8 @@ pub(super) struct Library {
     pub(super) files: RefCell<BTreeMap<(String, String), Vec<u8>>>,
     /// How its storage does.
     pub(super) storage: RefCell<Option<Box<StorageState>>>,
+    /// What links to its clips play.
+    pub(super) plays: RefCell<BTreeMap<ClipId, Plays>>,
     /// What `setup` asks for.
     pub(super) may: RefCell<Vec<Permission>>,
     /// Whether the add-on heard or saw something of the user ([`Op::needs`]).
@@ -157,6 +159,9 @@ impl Library {
                 Answer::Words((!words.language.is_empty()).then(|| Box::new(words)))
             }
             Question::Storage => Answer::Storage(self.storage.borrow().clone()),
+            Question::Plays { clip, .. } => {
+                Answer::Plays(self.plays.borrow().get(&clip).cloned().map(Box::new))
+            }
             Question::AboutInput(clip) => {
                 let inputs = self.inputs.borrow();
                 Answer::AboutInput(inputs.get(&clip).map(|(about, _)| Box::new(about.clone())))

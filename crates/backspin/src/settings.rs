@@ -203,6 +203,17 @@ impl Secret {
         run::work_only(Op::SignIn(SignIn { secret: self.0.clone(), ..service })).await
     }
 
+    /// Where the browser goes that waits at the end of a sign-in with [`SignIn::leads_on`]: a page
+    /// of the service, or none to say that the user can go back to Backspin.
+    pub fn lead_on(&self, page: Option<String>) {
+        run::order(Op::LeadOn { secret: self.0.clone(), page });
+    }
+
+    /// Opens the page of a sign-in that still waits for the browser once more.
+    pub fn open_again(&self) {
+        run::order(Op::OpenAgain { secret: self.0.clone() });
+    }
+
     /// Ends a sign-in, at the service and here.
     pub async fn sign_out(&self) -> crate::Result {
         run::work_only(Op::SignOut { secret: self.0.clone() }).await

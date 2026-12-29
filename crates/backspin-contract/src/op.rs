@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::clip::{Clip, ClipId, Span, Time, secs};
 use crate::message::{GameRun, RunId, Ticket};
 use crate::package::{Permission, is_host};
-use crate::storage::{StorageOp, StorageState};
-use crate::view::{Node, Picture, Shows};
+use crate::storage::{Plays, StorageOp, StorageState};
+use crate::view::{Node, Picture, Shows, Tone};
 use crate::{Blob, input, is_default};
 
 /// A fact the add-on needs at once.
@@ -39,6 +39,14 @@ pub enum Question {
     Words,
     /// How its storage does ([`crate::storage`]).
     Storage,
+    /// What public links to a clip would play; `account` is the one of its [`Signed`] place whose
+    /// copy counts.
+    ///
+    /// [`Signed`]: crate::storage::Signed
+    Plays {
+        clip: ClipId,
+        account: String,
+    },
     /// What was recorded of the mouse and the keys in a clip.
     AboutInput(ClipId),
     /// The mouse and the keys in a stretch of it.
@@ -71,6 +79,7 @@ impl Question {
             Self::Running => Answer::Running(Vec::new()),
             Self::Words => Answer::Words(None),
             Self::Storage => Answer::Storage(None),
+            Self::Plays { .. } => Answer::Plays(None),
             Self::AboutInput(_) => Answer::AboutInput(None),
             Self::Input { .. } => Answer::Input(None),
         }
@@ -93,6 +102,8 @@ pub enum Answer {
     Words(Option<Box<Words>>),
     /// `None` for an add-on without a storage.
     Storage(Option<Box<StorageState>>),
+    /// Nothing for a clip that is not there.
+    Plays(Option<Box<Plays>>),
     /// Nothing for a clip without recorded input.
     AboutInput(Option<Box<input::About>>),
     Input(Option<Box<input::Input>>),
@@ -165,6 +176,17 @@ pub enum Op {
     },
     /// Has the user sign in to a service in the browser; the secret of that name is set then.
     SignIn(SignIn),
+    /// Where the browser goes that waits at the end of a sign-in ([`SignIn::leads_on`]). Without a
+    /// page it says that the user can go back to Backspin.
+    LeadOn {
+        secret: String,
+        page: Option<String>,
+    },
+    /// Opens the page of a sign-in that still waits for the browser once more. It then waits as
+    /// long as at first.
+    OpenAgain {
+        secret: String,
+    },
     /// Ends a sign-in at the service and forgets it here.
     SignOut {
         secret: String,
@@ -206,10 +228,11 @@ pub enum Op {
         yes: String,
         is_danger: bool,
     },
-    /// A quiet line at the edge of the window.
+    /// A quiet line at the edge of the window: [`Tone::Good`] for what is done, [`Tone::Bad`] for
+    /// what went wrong, any other tone for a word.
     Tell {
         text: String,
-        is_error: bool,
+        tone: Tone,
         opens: Option<Target>,
     },
     /// Opens something.
@@ -598,9 +621,11 @@ impl Op {
             Self::SignIn(own) => {
                 vec![internet(&own.page), internet(&own.tokens), internet(&own.ends)]
             }
+            Self::LeadOn { page: Some(page), .. } => vec![internet(page)],
             _ => self.needs_one().into_iter().collect(),
         };
-        let goes_out = matches!(self, Self::Http(_) | Self::SignIn(_));
+        let goes_out =
+            matches!(self, Self::Http(_) | Self::SignIn(_) | Self::LeadOn { page: Some(_), .. });
         let goes_out = goes_out || self.opens_address().is_some();
         if self.sends_clips() || goes_out && knows_user {
             needs.push(Permission::SendClips);
@@ -689,6 +714,9 @@ pub struct SignIn {
     /// The app's id at the service.
     pub client: String,
     pub scope: String,
+    /// Once the user signed in, the browser waits some seconds for [`Op::LeadOn`].
+    #[serde(skip_serializing_if = "is_default")]
+    pub leads_on: bool,
 }
 
 #[cfg(test)]

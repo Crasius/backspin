@@ -7,7 +7,7 @@
 //! fn storage(&self) -> Option<Storage> {
 //!     let prefs = settings::<Prefs>();
 //!     let folder = Folder { path: prefs.path, ..Folder::default() };
-//!     let rules = Rules { after_days: prefs.after_days, ..Rules::default() };
+//!     let rules = Rules { recordings: prefs.recordings, ..Rules::default() };
 //!     Some(Storage { rules, ..Storage::new("NAS", folder) })
 //! }
 //! ```
@@ -32,14 +32,14 @@ pub(crate) use backspin_contract::storage::STORAGE;
 use backspin_contract::storage::StorageOp;
 
 pub use backspin_contract::storage::{
-    Begin, Begun, Bringing, Check, Doing, Failed, Folder, HeldPart, Hours, Line, ObjectAddress,
-    PartAddress, Published, Quality, ReadAddress, Rules, S3, Signed, Space, Storage, StorageState,
-    Stored, Upload, WhichParts,
+    Age, AgeUnit, Begin, Begun, Bringing, Brought, Check, ComesTo, Days, Details, Doing, Failed,
+    Folder, Found, HeldPart, Hours, Line, Making, MakingStep, ObjectAddress, PartAddress, Plays,
+    Published, Quality, ReadAddress, Rules, S3, Signed, Space, Speed, SpeedTest, Storage,
+    StorageState, Stored, Upload, WhichParts,
 };
 
 use crate::error::Result;
 use crate::interface::interface;
-use crate::jobs::Progress;
 use crate::run;
 
 /// How it goes. A view that reads it is drawn again while clips go up, at most once a second.
@@ -54,6 +54,11 @@ pub fn state() -> StorageState {
 /// found is in [`StorageState::check`] too.
 pub async fn check() -> Result {
     run::work_only(Op::Storage(StorageOp::Check)).await
+}
+
+/// The user came to the page: what it shows is looked up now.
+pub fn show() {
+    run::order(Op::Storage(StorageOp::Show));
 }
 
 /// Holds the clips that go by themselves, or lets them go on.
@@ -86,7 +91,10 @@ pub async fn bring_back() -> Result<u32> {
 /// play it, else a copy made for them. Its files stay as long as [`Storage::keeps`] names them.
 ///
 /// ```ignore
-/// let published = storage::publish(clip.id, Quality::High).progress(&job).await?;
+/// let shown = own.making.clone();
+/// let published = storage::publish(clip.id, Quality::High)
+///     .progress(move |making| shown.set(Some(making)))
+///     .await?;
 /// ```
 pub fn publish(clip: ClipId, quality: Quality) -> Publish {
     Publish { clip, quality, shown: None }
@@ -97,12 +105,13 @@ pub fn publish(clip: ClipId, quality: Quality) -> Publish {
 pub struct Publish {
     clip: ClipId,
     quality: Quality,
-    shown: Option<Progress>,
+    shown: Option<Box<dyn Fn(Making)>>,
 }
 
 impl Publish {
-    pub fn progress(mut self, shown: impl Into<Progress>) -> Self {
-        self.shown = Some(shown.into());
+    /// Hears which step it is at and how far that is.
+    pub fn progress(mut self, shown: impl Fn(Making) + 'static) -> Self {
+        self.shown = Some(Box::new(shown));
         self
     }
 }
@@ -113,13 +122,35 @@ impl IntoFuture for Publish {
 
     fn into_future(self) -> Self::IntoFuture {
         let op = Op::Storage(StorageOp::Publish { clip: self.clip, quality: self.quality });
-        Box::pin(run::work(op, answer::PUBLISHED).with_progress(self.shown))
+        let mut work = run::work(op, answer::PUBLISHED);
+        Box::pin(async move {
+            if let Some(shown) = self.shown {
+                while let Some(making) = work.progress(answer::MAKING).await {
+                    shown(making);
+                }
+            }
+            work.await
+        })
+    }
+}
+
+/// What public links to the clip play, before one is made: `account` is that of the [`Signed`] place.
+/// The app reads the clip's file for it, so ask in a menu and not on every card.
+pub fn plays(clip: ClipId, account: &str) -> Plays {
+    match run::ask(Question::Plays { clip, account: account.to_owned() }) {
+        Answer::Plays(Some(plays)) => *plays,
+        _ => Plays::default(),
     }
 }
 
 /// Gives up the files of a link that did not come to be.
 pub fn discard(published: &Published) {
     run::order(Op::Storage(StorageOp::Discard(published.files())));
+}
+
+/// How many clips of this library have their video nowhere else.
+pub async fn only_there() -> Result<u32> {
+    run::work(Op::Storage(StorageOp::OnlyThere), answer::COUNT).await
 }
 
 /// The clips of this library whose copies these files at the place are.

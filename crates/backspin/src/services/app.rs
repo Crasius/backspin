@@ -4,19 +4,24 @@ use backspin_contract::answer;
 use backspin_contract::clip::{ClipId, Span, Time};
 use backspin_contract::message::GameRun;
 use backspin_contract::op::{Answer, Op, Question, Target};
-use backspin_contract::view::Shows;
+use backspin_contract::view::{Shows, Tone};
 
 use crate::error::Result;
 use crate::run;
 
-/// A quiet line at the edge of the window.
+/// A quiet line at the edge of the window: something is done.
 pub fn tell(text: impl Into<String>) {
-    run::order(Op::Tell { text: text.into(), is_error: false, opens: None });
+    run::order(Op::Tell { text: text.into(), tone: Tone::Good, opens: None });
+}
+
+/// A quiet line that only says something: nothing was made or changed.
+pub fn note(text: impl Into<String>) {
+    run::order(Op::Tell { text: text.into(), tone: Tone::Neutral, opens: None });
 }
 
 /// A quiet line that opens something when it is clicked: a clip that was just made, a page.
 pub fn tell_and_open(text: impl Into<String>, opens: Target) {
-    run::order(Op::Tell { text: text.into(), is_error: false, opens: Some(opens) });
+    run::order(Op::Tell { text: text.into(), tone: Tone::Good, opens: Some(opens) });
 }
 
 /// Asks before something happens; the handler goes on only when the user says yes.

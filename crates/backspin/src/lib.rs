@@ -148,11 +148,24 @@ pub fn inject<T: Default + 'static>() -> Rc<T> {
 
 /// Goes on with something in the background; its error lands in the log and as a line for the
 /// user, like a handler's.
-pub fn spawn(work: impl Future<Output = Result> + 'static) {
+pub fn spawn(work: impl Future<Output = Result> + 'static) -> Task {
     if run::only_reads("started work") {
-        return;
+        return Task(None);
     }
-    run::spawn("background", Some(Box::pin(work)));
+    Task(run::spawn("background", Some(Box::pin(work))))
+}
+
+/// Work that [`spawn`] started. It goes on when this is dropped.
+#[derive(Clone, Debug, Default)]
+pub struct Task(Option<u64>);
+
+impl Task {
+    /// Ends the work where it waits; what it holds is dropped, and it says nothing.
+    pub fn stop(&self) {
+        if let Some(id) = self.0 {
+            run::cancel(id);
+        }
+    }
 }
 
 /// The id of this add-on.
@@ -186,7 +199,8 @@ pub mod prelude {
         Align, BoardPart, Choice, Icon, Phrase, PickRow, Picture, Sizing, Space, Spot, Tone,
     };
     pub use crate::event::{
-        ClipSaved, Event, GameEnded, GameStarted, SettingsChanged, Started, event, publish,
+        ClipSaved, Event, GameEnded, GameStarted, MenuAsked, SettingsChanged, Started, event,
+        publish,
     };
     pub use crate::interface::interface;
     pub use crate::region::region;
@@ -208,7 +222,7 @@ pub mod prelude {
     };
     pub use crate::words::{Text, t, text};
     pub use crate::{
-        Addon, Context, Error, Result, Saved, SavedMap, State, app, bail, clips, data, files, http,
-        info, inject, input, jobs, media, recorder, sheet, spawn, warn,
+        Addon, Context, Error, Result, Saved, SavedMap, State, Task, app, bail, clips, data, files,
+        http, info, inject, input, jobs, media, recorder, sheet, spawn, warn,
     };
 }

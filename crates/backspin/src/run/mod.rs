@@ -32,7 +32,7 @@ use serde::Serialize;
 
 use crate::action::{Handler, Task};
 use crate::error::{Error, Result};
-use crate::event::{Event, SettingsChanged};
+use crate::event::{Event, MenuAsked, SettingsChanged};
 use crate::interface::Asked;
 use crate::sheet::OpenSheet;
 use crate::words::Learned;
@@ -51,6 +51,8 @@ pub(crate) trait Program {
     /// Its method as the author wrote it, `Glow::details`; empty for a closure.
     fn method(&self, contribution: &str) -> Option<String>;
     fn draw(&self, contribution: &str) -> Option<Draw>;
+    /// Whether these are entries of a clip's menu that depend on the clip.
+    fn is_menu(&self, contribution: &str) -> bool;
     fn run(&self, contribution: &str, subject: Subject) -> Option<Task>;
     fn event(&self, topic: &str, data: &Blob) -> Vec<Task>;
     fn call(&self, asked: Asked) -> Option<Calling>;
@@ -238,7 +240,11 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
             if let Some(ahead) = with(|own| own.ahead.borrow_mut().remove(&view)) {
                 subject::join(ahead, &mut subject);
             }
+            let is_menu = program.is_menu(&contribution);
             show(&program, view, contribution, subject);
+            if is_menu {
+                tell_own(&program, MenuAsked);
+            }
         }
         ToAddon::Update { view, clips, gone } => with(|own| {
             if let Some(live) = own.views.borrow_mut().get_mut(&view) {
@@ -562,6 +568,7 @@ pub(crate) fn ask(question: Question) -> Answer {
         Question::Now
         | Question::Offset(_)
         | Question::Saved(_)
+        | Question::Plays { .. }
         | Question::AboutInput(_)
         | Question::Input { .. } => None,
     };

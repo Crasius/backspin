@@ -49,7 +49,7 @@
 //! - **Not built.** Headshots, assists (the feed marks the player's own assist icon the same
 //!   way, smaller; not read), the spike, the round banners and the match result. Numbers, limits
 //!   and what is still to be checked: `docs/games.md`, VALORANT.
-//! - **What the HUD rules need of the game's settings** ([`HudNeeds`]):
+//! - **What the HUD rules need of the game's settings** ([`HUD_NEEDS`]):
 //!   - Its language: none; the profile reads no word.
 //!   - The default colour mode: the feed's mark is the player's own highlight, read as a hue
 //!     family from yellow to lime (a stream's saturation turns the yellow lime), and the streak
@@ -65,21 +65,28 @@ pub mod riot;
 
 bsp_i18n::catalog!("en", "de", "es");
 
-use bsp_i18n::text;
+use bsp_i18n::{Text, text};
 use bsp_integration::{
-    Code, ColourNeed, ElementRole, Game, HudDef, HudElement, HudLanguage, HudNeeds, HudPart,
-    LogDef, LogRoot, LogTrackerDef, ReportFetchDef, SourceAbout,
+    ColourNeed, ElementRole, Game, HudDef, HudElement, HudNeeds, HudPart, LogDef, LogRoot,
+    LogTrackerDef, SourceAbout, hud_language,
 };
 use bsp_model::game::GameSource;
 
+/// The tile's built-in picture: a crop of Riot's loading-screen art of the map Ascent,
+/// 460 by 215.
+pub const ART_HEADER: &[u8] = include_bytes!("../art/header.jpg");
+/// The banner's built-in picture: a wider crop of the same picture, 1280 by 413.
+pub const ART_HERO: &[u8] = include_bytes!("../art/hero.jpg");
+/// The credit of the built-in art: the notice Riot's "Legal Jibber Jabber" policy asks
+/// a fan project that uses its assets to carry.
+pub const ART_CREDIT: Text = text!("credit");
+
 /// VALORANT (crate doc).
 pub const GAME: Game = Game {
-    words: &WORDS,
     id: "valorant",
     name: "VALORANT",
     executables: &["VALORANT-Win64-Shipping.exe"],
     steam_app_id: None,
-    art_credit: Some(text!("credit")),
     modes: &log::MODES,
     rounds: true,
     round_ends: &[],
@@ -138,15 +145,11 @@ pub const GAME: Game = Game {
         root: LogRoot::LocalAppData,
         folder: &["VALORANT", "Saved", "Logs"],
         file: "ShooterGame.log",
+        tracker: LogTrackerDef::of::<log::ValorantLog>(),
     }),
     report: Some(riot::REPORT),
-    hud: Some(HudDef {
-        languages: &[HudLanguage::of("any")],
-        needs: HudNeeds { language: None, colours: ColourNeed::DefaultOnly(None) },
-    }),
-    code: Code {
-        log: Some(LogTrackerDef::of::<log::ValorantLog>()),
-        report: Some(ReportFetchDef::of::<riot::RiotFetch>()),
-        ..Code::NONE
-    },
+    hud: Some(HudDef { languages: &[hud_language!("any", ["profile.json", "manifest.json"])] }),
 };
+
+/// What the profile needs of the game's settings (crate doc).
+pub const HUD_NEEDS: HudNeeds = HudNeeds { language: None, colours: ColourNeed::DefaultOnly(None) };

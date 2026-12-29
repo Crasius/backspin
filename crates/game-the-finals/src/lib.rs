@@ -2,14 +2,14 @@
 //! since the game has no official API (rule `detect`; `docs/games.md`, THE FINALS). A game update
 //! replaced `Discovery.exe` with these two; with the old name alone the catalog misses the game,
 //! which then runs as a detected game without its profile and makes no auto clip. The crate holds
-//! data only: one HUD profile per HUD language under `game/hud/<code>/` (`profile.json`, `manifest.json`
+//! data only: one HUD profile per HUD language under `hud/<code>/` (`profile.json`, `manifest.json`
 //! and the 1-bit text masks, DT-08), which `bsp-detect` loads and checks, and the event kinds those
 //! profiles name (module `events`).
 //!
 //! - **Languages.** The event banner's words are in the language the game is set to, so each
 //!   language is a profile of its own, cut from clips of that language and measured on them
-//!   (DT-06). Shipped: English (`game/hud/en/`, version 7: `ELIMINATED`, `ASSIST`, `REVIVE`, made on
-//!   2560 × 1440 at the default HUD scale). A new language is a folder `game/hud/<code>/` and one
+//!   (DT-06). Shipped: English (`hud/en/`, version 7: `ELIMINATED`, `ASSIST`, `REVIVE`, made on
+//!   2560 × 1440 at the default HUD scale). A new language is a folder `hud/<code>/` and one
 //!   line in [`GAME`]; the `bsp-games` tests load every language through the detector's loader.
 //! - **Colours.** The word names the event; the name beside it may have any hue, since it has its
 //!   team's colour, the modes differ in their teams and the game's colour-blind settings change
@@ -23,7 +23,7 @@
 //!   game draws around the crosshair on the frame of the player's kill, in a class of its own,
 //!   `crimson`, since a hit marker has the same strokes in white and a headshot's in yellow; the
 //!   banner's event then carries the marker's time.
-//! - **What the HUD rules need of the game's settings** ([`HudNeeds`]):
+//! - **What the HUD rules need of the game's settings** ([`HUD_NEEDS`]):
 //!   - Its language: Unreal's culture, `Culture` in `[Internationalization]` of
 //!     `%LOCALAPPDATA%\Discovery\Saved\Config\WindowsClient\GameUserSettings.ini` (`en` on an
 //!     English install). The game takes it from Steam's language of the app, which is
@@ -43,20 +43,19 @@ pub mod events;
 bsp_i18n::catalog!("en", "de", "es");
 
 use bsp_i18n::text;
+use bsp_integration::language::ini_value;
 use bsp_integration::{
-    Code, ColourNeed, ElementRole, Game, HudDef, HudElement, HudLanguage, HudNeeds, HudPart,
-    Setting, SettingFile, SettingRead, SourceAbout,
+    ColourNeed, ElementRole, Game, HudDef, HudElement, HudNeeds, HudPart, Setting, SettingFile,
+    SourceAbout, hud_language,
 };
 use bsp_model::game::GameSource;
 
 /// THE FINALS (crate doc).
 pub const GAME: Game = Game {
-    words: &WORDS,
     id: "the-finals",
     name: "THE FINALS",
     executables: &["Discovery-d.exe", "Discovery-e.exe"],
     steam_app_id: Some(2_073_850),
-    art_credit: None,
     modes: &[],
     rounds: false,
     round_ends: &[],
@@ -93,20 +92,29 @@ pub const GAME: Game = Game {
     log: None,
     report: None,
     hud: Some(HudDef {
-        languages: &[HudLanguage::of("en")],
-        needs: HudNeeds {
-            language: Some(Setting {
-                file: SettingFile::LocalAppData(&[
-                    "Discovery",
-                    "Saved",
-                    "Config",
-                    "WindowsClient",
-                    "GameUserSettings.ini",
-                ]),
-                read: SettingRead::Ini { section: "Internationalization", key: "Culture" },
-            }),
-            colours: ColourNeed::DefaultOnly(None),
-        },
+        languages: &[hud_language!(
+            "en",
+            ["profile.json", "manifest.json", "eliminated.png", "assist.png", "revive.png"]
+        )],
     }),
-    code: Code::NONE,
 };
+
+/// What THE FINALS' HUD rules need of its settings (crate doc).
+pub const HUD_NEEDS: HudNeeds = HudNeeds {
+    language: Some(Setting {
+        file: SettingFile::LocalAppData(&[
+            "Discovery",
+            "Saved",
+            "Config",
+            "WindowsClient",
+            "GameUserSettings.ini",
+        ]),
+        read: culture,
+    }),
+    colours: ColourNeed::DefaultOnly(None),
+};
+
+/// The Unreal culture of `GameUserSettings.ini`'s text, already a language tag (`en`, `de-DE`).
+fn culture(text: &str) -> Option<String> {
+    ini_value(text, "Internationalization", "Culture").map(str::to_owned)
+}

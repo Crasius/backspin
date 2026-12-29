@@ -22,51 +22,48 @@
 //!   ends first.
 //! - **The report query** ([`LogTracker::report_query`]): once per match, when the log shows the
 //!   match is over for the player, a tracker may hand over what the match report needs to find
-//!   the match (`GameSource::MatchReport`). A [`LogQuery`] is the game's own type as text, which
-//!   goes out with the log's facts and comes back with the report's fetch; nobody else reads it.
+//!   the match (`GameSource::MatchReport`), erased as [`LogQuery`] since its
+//!   type is the game's. Nothing reads it in this crate.
 //! - **No line leaves the tracker.** A log line may hold the player's ids and server addresses:
 //!   facts carry only what the tracker took from a line, and nothing logs a line.
 
+use std::any::Any;
 use std::fmt;
 use std::vec::Drain;
 
 use bsp_model::clip::Facet;
 use bsp_model::event::RoundState;
-use bsp_model::kept::{self, Str};
+use bsp_model::game::ModeDef;
 use bsp_model::time::WallTime;
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 
 /// A game's text log (module doc).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Debug)]
 pub struct LogDef {
     /// Where the game keeps its log folder.
     pub root: LogRoot,
     /// The log folder below the root, one folder name per entry.
-    #[serde(deserialize_with = "kept::texts")]
-    pub folder: &'static [Str],
+    pub folder: &'static [&'static str],
     /// The file the game writes now; older ones it renames.
-    #[serde(deserialize_with = "kept::text")]
-    pub file: Str,
+    pub file: &'static str,
+    pub tracker: LogTrackerDef,
 }
 
 /// The folder a game's log folder lies below (module doc, The file).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogRoot {
     /// The user's `AppData\Local`.
     LocalAppData,
 }
 
 /// The player's match as a log states it (module doc, Facts, not events).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogMatch {
     /// When the player entered it, by the line that said so.
     pub started: WallTime,
     /// The match's own name in the game, once a line named it.
     pub key: Option<String>,
-    /// The key of its mode, one of the game's `Game::modes`.
-    pub mode: String,
+    /// Its mode, one of the game's `Game::modes`.
+    pub mode: &'static ModeDef,
     /// The raw value the game named the mode by, for the recorder's log.
     pub mode_value: String,
     /// The facts the library files its clips under (`bsp_model::clip::facets`).
@@ -74,7 +71,7 @@ pub struct LogMatch {
 }
 
 /// What one line of a log changed (module doc, A tracker).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogFact {
     /// The player's match at `at`: entered, or more of it known; `None` once the player is back
     /// in the menus.
@@ -98,21 +95,18 @@ pub trait LogTracker: Default + fmt::Debug + Send + 'static {
     }
 }
 
-/// A game's own description of a finished match for its report (module doc, The report query).
-/// It holds no credential: those exist for one attempt of the fetch.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct LogQuery(String);
+/// A game's own description of a finished match for its report, erased (module doc, The report
+/// query).
+pub struct LogQuery(Box<dyn Any + Send>);
 
 impl LogQuery {
-    /// `query` as text; one that does not write is read back as no query at all.
-    pub fn new<T: Serialize>(query: &T) -> Self {
-        Self(serde_json::to_string(query).unwrap_or_default())
+    pub fn new<T: Send + 'static>(query: T) -> Self {
+        Self(Box::new(query))
     }
 
     /// The typed query, when it is a `T`.
-    pub fn get<T: DeserializeOwned>(&self) -> Option<T> {
-        serde_json::from_str(&self.0).ok()
+    pub fn get<T: 'static>(&self) -> Option<&T> {
+        self.0.downcast_ref()
     }
 }
 
@@ -123,7 +117,7 @@ impl fmt::Debug for LogQuery {
     }
 }
 
-/// A game's tracker, its type put away.
+/// A game's tracker as the tail thread holds it.
 pub trait DynLogTracker: fmt::Debug + Send {
     fn feed(&mut self, line: &str, out: &mut dyn FnMut(LogFact));
     fn report_query(&mut self) -> Option<LogQuery>;
@@ -140,7 +134,7 @@ impl<T: LogTracker> DynLogTracker for T {
 }
 
 /// A tracker type, erased.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct LogTrackerDef {
     make: fn() -> Box<dyn DynLogTracker>,
 }
@@ -166,8 +160,8 @@ mod tests {
 
     #[test]
     fn a_log_query_gives_only_its_type_and_prints_no_content() {
-        let query = LogQuery::new(&7_u32);
-        assert_eq!(query.get::<u32>(), Some(7));
+        let query = LogQuery::new(7_u32);
+        assert_eq!(query.get::<u32>(), Some(&7));
         assert_eq!(query.get::<String>(), None, "another type");
         assert_eq!(format!("{query:?}"), "LogQuery { .. }", "no content");
     }

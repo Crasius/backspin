@@ -1,0 +1,273 @@
+//! What each [`Kind`] is: one module per kind, or per small family that shares its arithmetic.
+//!
+//! **A new kind.** Write a module with a type that has [`Widget`], which gives no answer by itself,
+//! and lead to it from [`widget!`], the one `match` over all kinds. Until then nothing here
+//! compiles. How the words of a kind are found and what of it counts towards a view's limits stands
+//! in the contract (`Node::words`, `limits`), whose matches name every kind too: the host needs
+//! them without this crate.
+//!
+//! What only a painter knows, how large the app's own button is and how it is drawn, is a kind of
+//! [`own`]: its size and its drawing come from [`Stage::own_wide`], [`Stage::own_high`] and
+//! [`Stage::own`].
+
+pub(crate) mod board;
+pub(crate) mod chip;
+pub(crate) mod column;
+pub(crate) mod divider;
+pub(crate) mod drawing;
+pub(crate) mod empty;
+pub(crate) mod grid;
+pub(crate) mod icon;
+pub(crate) mod item;
+pub(crate) mod list;
+pub(crate) mod nothing;
+pub(crate) mod own;
+pub(crate) mod picture;
+pub(crate) mod progress;
+pub(crate) mod qr;
+pub(crate) mod row;
+pub(crate) mod scroll;
+pub(crate) mod section;
+pub(crate) mod setting;
+pub(crate) mod skeleton;
+pub(crate) mod split;
+pub(crate) mod stack;
+pub(crate) mod stat;
+pub(crate) mod table;
+pub(crate) mod text;
+pub(crate) mod wrap;
+
+use backspin_contract::view::{Kind, Look, Node};
+
+use crate::geometry::Rect;
+use crate::id::Id;
+use crate::plain::Parts;
+use crate::stage::Stage;
+use crate::view::View;
+
+/// What a kind is in every view, before anything is measured.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Nature {
+    /// Between its children and around them, where its look names nothing.
+    pub gap: f32,
+    pub pad: f32,
+    /// As wide as the column it stands in; else as wide as it likes.
+    pub is_block: bool,
+    /// In a line of words what follows it starts right where it ends, not at a whole point.
+    pub is_exact: bool,
+    pub gives: Gives,
+    pub stands: Stands,
+}
+
+/// Whether it scrolls in a room that is lower than it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Gives {
+    Way,
+    /// Where one of its parts does.
+    WithParts,
+}
+
+/// What lies under it, and who answers the hand on it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Stands {
+    /// One of the app's controls, which answers itself.
+    Control,
+    /// A line that answers itself.
+    Line,
+    /// On a plate that shows while it is selected or a hand is over what can be clicked.
+    Plate,
+    /// Answers as on a plate, and shows none.
+    Bare,
+    /// On a card.
+    Card,
+}
+
+/// Where a node is drawn: `rect` is without its pad, except for one that answers itself.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Here<'d> {
+    pub node: &'d Node,
+    pub id: Id,
+    pub rect: Rect,
+    /// Itself, when it can be clicked: a screen reader has heard its words then.
+    pub owner: Option<Owner>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Owner {
+    pub id: Id,
+    pub is_hovered: bool,
+}
+
+/// Every question about a kind (module doc). None has an answer by itself.
+pub(crate) trait Widget {
+    fn nature(&self, node: &Node) -> Nature;
+
+    /// As wide as it likes, without its pad; `is_exact` for one whose [`Nature::is_exact`] says so,
+    /// and then its parts too.
+    fn wide<'d, S: Stage<'d>>(
+        &self,
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        at: (&'d Node, Id),
+        is_exact: bool,
+    ) -> f32;
+
+    /// As narrow as it can still be read, with its pad.
+    fn least<'d, S: Stage<'d>>(
+        &self,
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        at: (&'d Node, Id),
+    ) -> f32;
+
+    /// How high it is `width` wide, both without its pad.
+    fn high<'d, S: Stage<'d>>(
+        &self,
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        at: (&'d Node, Id),
+        width: f32,
+    ) -> f32;
+
+    fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>);
+
+    /// What stands for it in a picture without hands, `None` for nothing ([`crate::plain`]). `look`
+    /// is its own, and may be changed.
+    fn plain(&self, look: &mut Look, parts: Parts<'_>) -> Option<(Kind, Vec<Node>)>;
+}
+
+/// Runs `$run` with the [`Widget`] of `$node`'s kind as `$own`: the only `match` over all kinds.
+macro_rules! widget {
+    ($node:expr, $own:ident => $run:expr) => {{
+        use backspin_contract::view::Kind;
+
+        use $crate::kind::{
+            board::Board,
+            chip::Chip,
+            column::{Card, Column},
+            divider::Divider,
+            drawing::Drawing,
+            empty::Empty,
+            grid::Grid,
+            icon::Icon,
+            item::Item,
+            list::List,
+            nothing::{Nothing, Spacer},
+            own::{Clips, Control, Finds, Player, Region, Sentence, Shelf, Tick},
+            picture::Picture,
+            progress::Progress,
+            qr::Qr,
+            row::Row,
+            scroll::Scroll,
+            section::Section,
+            setting::Setting,
+            skeleton::Skeleton,
+            split::Split,
+            stack::Stack,
+            stat::Stat,
+            table::Table,
+            text::{ShownCount, Text},
+            wrap::Wrap,
+        };
+
+        macro_rules! run {
+            ($widget:expr) => {{
+                let $own = $widget;
+                $run
+            }};
+        }
+        match &$node.kind {
+            Kind::Nothing => run!(Nothing),
+            Kind::Spacer => run!(Spacer),
+            Kind::Divider => run!(Divider),
+            Kind::Row => run!(Row),
+            Kind::Column => run!(Column),
+            Kind::Wrap => run!(Wrap),
+            Kind::Grid { columns } => run!(Grid { columns: *columns }),
+            Kind::Table => run!(Table),
+            Kind::Stack => run!(Stack),
+            Kind::Split { share } => run!(Split { share: *share }),
+            Kind::Scroll => run!(Scroll),
+            Kind::Card => run!(Card),
+            Kind::Section { title } => run!(Section { title }),
+            Kind::Setting { label } => run!(Setting { label }),
+            Kind::Text { text, style } => run!(Text { text, style: *style }),
+            Kind::ShownCount => run!(ShownCount),
+            Kind::Icon(icon) => run!(Icon(icon)),
+            Kind::Picture(picture) => run!(Picture(picture)),
+            Kind::Chip { text, icon } => run!(Chip { text, icon: icon.as_ref() }),
+            Kind::Stat { value, label } => run!(Stat { value, label }),
+            Kind::Progress(part) => run!(Progress(*part)),
+            Kind::Skeleton => run!(Skeleton),
+            Kind::Empty { icon, title, text } => run!(Empty { icon, title, text }),
+            Kind::Qr(data) => run!(Qr(data)),
+            Kind::Drawing(drawing) => run!(Drawing(drawing)),
+            Kind::Board { size, .. } => run!(Board { size: *size }),
+            Kind::Button { .. }
+            | Kind::Link { .. }
+            | Kind::Toggle { .. }
+            | Kind::Check { .. }
+            | Kind::Number { .. }
+            | Kind::Slider { .. }
+            | Kind::Segments { .. }
+            | Kind::Menu { .. } => run!(Control::AS_IT_IS),
+            Kind::Field { lines, .. } => run!(Control::field(*lines)),
+            Kind::Select { .. } => run!(Control::SELECT),
+            Kind::Tabs { .. } => run!(Control::TABS),
+            Kind::Item { label, icon, trailing, .. } => {
+                run!(Item { label, icon: icon.as_ref(), trailing })
+            }
+            Kind::Shelf { .. } => run!(Shelf),
+            Kind::Tick { .. } | Kind::Opener { .. } => run!(Tick),
+            Kind::Tokens { .. } | Kind::Finder { .. } | Kind::Picker { .. } => {
+                run!(Finds { is_finder: matches!(&$node.kind, Kind::Finder { .. }) })
+            }
+            Kind::Sentence { .. } => run!(Sentence),
+            Kind::List { count, row_height, first } => {
+                run!(List { count: *count, row_height: *row_height, first: *first })
+            }
+            Kind::Clips { clips, in_one_line } => {
+                run!(Clips { clips, in_one_line: *in_one_line })
+            }
+            Kind::Player(clip) => run!(Player(*clip)),
+            Kind::Region { .. } => run!(Region),
+        }
+    }};
+}
+pub(crate) use widget;
+
+pub(crate) fn nature(node: &Node) -> Nature {
+    widget!(node, own => own.nature(node))
+}
+
+impl Nature {
+    /// A block of words, pictures or parts: what most kinds are, to be changed by name.
+    pub const BLOCK: Self = Self {
+        gap: crate::look::MEDIUM,
+        pad: 0.0,
+        is_block: true,
+        is_exact: false,
+        gives: Gives::WithParts,
+        stands: Stands::Plate,
+    };
+}
+
+/// The width of the widest child: of a kind that puts its children below or over each other.
+pub(crate) fn widest<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    on: &S::Floor,
+    (node, id): (&'d Node, Id),
+) -> f32 {
+    let all = crate::view::children(node, id);
+    all.map(|(at, id)| view.wide(on, at, id)).fold(0.0, f32::max)
+}
+
+/// The least width of such a kind, with its pad.
+pub(crate) fn least_of_widest<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    on: &S::Floor,
+    (node, id): (&'d Node, Id),
+) -> f32 {
+    let all = crate::view::children(node, id);
+    all.map(|(at, id)| view.least(on, at, id)).fold(0.0, f32::max) + 2.0 * crate::view::pad(node)
+}

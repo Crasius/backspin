@@ -1,0 +1,73 @@
+//! A line of a list or a tree, with the lines it folds below it: the painter's own, which hands
+//! those back to the view.
+
+use backspin_contract::view::{Icon, Kind, Look, Node, TextStyle};
+
+use super::{Here, Nature, Stands, Widget};
+use crate::id::Id;
+use crate::look::LEAST_WORDS;
+use crate::plain::{Parts, icon, muted, text};
+use crate::stage::Stage;
+use crate::view::View;
+
+pub(crate) struct Item<'a> {
+    pub label: &'a str,
+    pub icon: Option<&'a Icon>,
+    pub trailing: &'a str,
+}
+
+impl Widget for Item<'_> {
+    fn nature(&self, _: &Node) -> Nature {
+        Nature { stands: Stands::Line, ..Nature::BLOCK }
+    }
+
+    fn wide<'d, S: Stage<'d>>(
+        &self,
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        (node, id): (&'d Node, Id),
+        _: bool,
+    ) -> f32 {
+        S::own_wide(view, on, node, id)
+    }
+
+    fn least<'d, S: Stage<'d>>(
+        &self,
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        (node, id): (&'d Node, Id),
+    ) -> f32 {
+        view.wide(on, node, id).min(LEAST_WORDS)
+    }
+
+    fn high<'d, S: Stage<'d>>(
+        &self,
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        (node, id): (&'d Node, Id),
+        width: f32,
+    ) -> f32 {
+        S::own_high(view, on, node, id, width)
+    }
+
+    fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
+        S::own(view, on, here.node, here.id, here.rect);
+    }
+
+    fn plain(&self, _: &mut Look, parts: Parts<'_>) -> Option<(Kind, Vec<Node>)> {
+        let mut line: Vec<Node> = self.icon.iter().map(|own| icon(own)).collect();
+        line.push(text(self.label, TextStyle::Label));
+        if !self.trailing.is_empty() {
+            line.push(Kind::Spacer.into());
+            line.push(muted(text(self.trailing, TextStyle::Small)));
+        }
+        let line = Node { children: line, ..Kind::Row.into() };
+        Some((Kind::Column, std::iter::once(line).chain(parts.read()).collect()))
+    }
+}
+
+/// Whether one of the lines in `parent` has something to fold.
+pub fn has_carets(parent: &Node) -> bool {
+    let folds = |line: &Node| line.children.iter().any(|own| !matches!(own.kind, Kind::Nothing));
+    parent.children.iter().any(|child| matches!(child.kind, Kind::Item { .. }) && folds(child))
+}

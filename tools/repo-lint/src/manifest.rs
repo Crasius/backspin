@@ -38,6 +38,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // so neither may use a crate of the app.
     ("backspin-macros", &["backspin-words"], &[]),
     ("backspin", &["backspin-contract", "backspin-macros", "backspin-words"], &[]),
+    // Where everything in an add-on's view stands, whatever paints it.
+    ("bsp-view", &["backspin-contract"], &[]),
     // Layer 2: the games' integrations and their registry.
     ("game-*", &["bsp-model", "bsp-integration"], &[]),
     (
@@ -49,7 +51,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // split of a long recording decide by it.
     ("bsp-policy", &["bsp-model"], &[]),
     // An add-on's view as a picture, without a window: for an export and for what add-ons make.
-    ("bsp-draw", &["backspin-contract"], &["bsp-input", "bsp-model"]),
+    ("bsp-draw", &["backspin-contract", "bsp-view"], &["bsp-input", "bsp-model"]),
     // The sandbox around an add-on's module, and the program that compiles a module and ends: the
     // compiler is in no program that stays.
     ("bsp-wasm", &["backspin-contract"], &[]),
@@ -161,7 +163,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // What an add-on shows, drawn with the app's own widgets.
     (
         "ui-view",
-        &["backspin-contract", "bsp-draw", "ui-theme", "ui-widgets"],
+        &["backspin-contract", "bsp-draw", "bsp-view", "ui-theme", "ui-widgets"],
         &["backspin", "bsp-model"],
     ),
     // An add-on at work inside a test of the app, with the host's own hand on clips and files. No
@@ -314,7 +316,7 @@ fn names(pattern: &str, name: &str) -> bool {
 
 /// UI crates; only the app's crates may depend on them, so the recorder and the domain crates
 /// stay testable without a window.
-const UI_CRATES: &[&str] = &["egui", "eframe", "egui_extras", "egui_kittest", "resvg"];
+const UI_CRATES: &[&str] = &["egui", "eframe", "egui_extras", "egui_kittest", "epaint", "resvg"];
 /// The window crate: the app's window. A crate that draws without a window of its own may not
 /// depend on it ([`is_windowless`]).
 const WINDOW_CRATE: &str = "eframe";
@@ -726,6 +728,19 @@ mod tests {
                 (Rule::UiDependency, "crates/bsp-draw/Cargo.toml".to_owned()),
             ]
         );
+    }
+
+    /// What an add-on's view is and where it stands knows no framework: any painter can stand on it.
+    #[test]
+    fn a_views_core_its_contract_and_the_sdk_know_no_ui_crate() {
+        for name in ["bsp-view", "backspin-contract", "backspin"] {
+            let manifest = format!("crates/{name}/Cargo.toml");
+            let uses = |own: &str| found(&[krate(name, &[(own, false)]), krate("ui-theme", &[])]);
+            for own in ["egui", "epaint", "eframe", "resvg"] {
+                assert_eq!(uses(own), [(Rule::UiDependency, manifest.clone())], "{name}: {own}");
+            }
+            assert_eq!(uses("ui-theme"), [(Rule::CrateDirection, manifest)], "{name}");
+        }
     }
 
     /// One row holds every game crate, a new game needs none, and only the registry

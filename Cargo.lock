@@ -1150,6 +1150,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsp-view"
+version = "0.7.3"
+dependencies = [
+ "backspin-contract",
+]
+
+[[package]]
 name = "bsp-wasm"
 version = "0.7.3"
 dependencies = [

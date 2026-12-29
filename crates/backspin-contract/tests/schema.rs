@@ -2,8 +2,10 @@
 //! It is committed, so a review sees what a change does to add-ons that are already out there, and
 //! nobody changes the contract by accident.
 //!
-//! A new optional field, or a new variant at the end, breaks nobody. Whatever else changes a line
-//! needs a new [`backspin_contract::CONTRACT`].
+//! Breaks nobody: a new field that may be left out; a new variant of what an add-on says, because
+//! Backspin takes no package of a contract newer than its own; a new variant of what an add-on is
+//! told, where the page says `(and whatever is newer)`: an add-on from before passes it over.
+//! Whatever else changes a line needs a new [`backspin_contract::CONTRACT`].
 
 use std::path::Path;
 
@@ -62,7 +64,9 @@ fn described(item: &Item) -> Option<String> {
         }
         Item::Enum(own) if crosses(&own.attrs) => {
             let variants = own.variants.iter().map(|variant| {
-                format!("\n  | {}{}", variant.ident, fields(&variant.fields, false, " "))
+                let rest =
+                    if says(&variant.attrs, "other") { " (and whatever is newer)" } else { "" };
+                format!("\n  | {}{}{rest}", variant.ident, fields(&variant.fields, false, " "))
             });
             let variants: String = variants.collect();
             Some(format!("{}{variants}\n", own.ident))

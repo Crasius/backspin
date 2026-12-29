@@ -56,7 +56,8 @@ pub fn sign_in() -> SignIn {
 pub struct Account {
     pub email: String,
     pub plan: Option<Plan>,
-    pub account_page: String,
+    #[serde(rename = "accountPage")]
+    pub page: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -104,9 +105,9 @@ pub async fn begin(file: &Begin) -> Result<Begun> {
 
 pub async fn held(upload: &str) -> Result<Vec<HeldPart>> {
     #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
     struct Part {
-        part_number: u32,
+        #[serde(rename = "partNumber")]
+        number: u32,
         size: u64,
         etag: String,
     }
@@ -115,15 +116,15 @@ pub async fn held(upload: &str) -> Result<Vec<HeldPart>> {
         parts: Vec<Part>,
     }
     let list: Parts = ask(http::get(of_upload(upload, "/parts")?)).await?;
-    let part = |own: Part| HeldPart { number: own.part_number, bytes: own.size, etag: own.etag };
+    let part = |own: Part| HeldPart { number: own.number, bytes: own.size, etag: own.etag };
     Ok(list.parts.into_iter().map(part).collect())
 }
 
 pub async fn parts(upload: &str, numbers: &[u32]) -> Result<Vec<PartAddress>> {
     #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
     struct Part {
-        part_number: u32,
+        #[serde(rename = "partNumber")]
+        number: u32,
         length: u64,
         url: String,
     }
@@ -134,7 +135,7 @@ pub async fn parts(upload: &str, numbers: &[u32]) -> Result<Vec<PartAddress>> {
     let asked = json!({ "partNumbers": numbers });
     let list: Parts = ask(http::post(of_upload(upload, "/part-urls")?).json(&asked)).await?;
     let part = |own: Part| PartAddress {
-        number: own.part_number,
+        number: own.number,
         bytes: own.length,
         url: own.url,
         holds: PART_HOLDS,
@@ -337,8 +338,11 @@ fn refusal(status: u16, body: &str) -> Error {
             (FaultKind::Missing, "The upload is not there any more")
         }
         ("store-refused", _) => (FaultKind::Failed, "The storage refused it"),
-        ("too-many-requests" | "too-many-uploads" | "store-busy" | "store-unavailable", _)
-        | ("unavailable", _)
+        (
+            "too-many-requests" | "too-many-uploads" | "store-busy" | "store-unavailable"
+            | "unavailable",
+            _,
+        )
         | (_, 408 | 429 | 500..) => (FaultKind::Busy, "Backspin Cloud is busy"),
         (_, 401) => (FaultKind::NotAllowed, "Sign in to Backspin Cloud again"),
         (_, 404) => (FaultKind::Missing, "It is not in Backspin Cloud"),

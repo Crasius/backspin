@@ -202,7 +202,8 @@ impl Standing {
     pub(super) fn limits(&self) -> NetworkLimits {
         let line = self.said.line.clone().unwrap_or_default();
         let mbit = |most: u32| Bitrate::from_mbps(most.clamp(1, 4000));
-        let hours = line.hours.map(|(start, end)| TimeWindow { days: Weekdays::ALL, start, end });
+        let hours =
+            line.hours.map(|own| TimeWindow { days: Weekdays::ALL, start: own.from, end: own.to });
         let mut limits = NetworkLimits {
             rate_limit: line.most.map(mbit),
             line: line.speed.map(mbit),

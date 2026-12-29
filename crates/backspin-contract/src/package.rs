@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::is_default;
 use crate::place::{Contribution, Place};
-use crate::view::{Choice, Icon};
+use crate::view::Icon;
 
 /// Whether `id` can name an add-on: words of small letters and digits with `-` between them, at
 /// most 48 characters, and no name Windows keeps for a device. It is then safe as a folder, a
@@ -205,6 +205,18 @@ pub enum Permission {
 }
 
 impl Permission {
+    /// What an operation that needs it says while `setup` does not ask for it: the line to add.
+    pub fn missing(&self) -> String {
+        let line = match self {
+            Self::Internet(host) => format!("app.may_reach(\"{host}\", \"to ..\")"),
+            Self::Files(root) => {
+                format!("app.may(Permission::Files(\"{root}\".into()), \"to ..\")")
+            }
+            own => format!("app.may(Permission::{own:?}, \"to ..\")"),
+        };
+        format!("`setup` does not ask for it yet; add {line}")
+    }
+
     /// Whether it gives an add-on something of the user themselves: what they said, what they
     /// typed. What follows from it stands at [`Permission::SendClips`].
     pub fn tells_of_user(&self) -> bool {
@@ -294,13 +306,23 @@ pub enum SettingKind {
     Secret {
         placeholder: String,
     },
-    /// One of the variants of an enum: its names, and what the user reads.
+    /// One of these.
     Choice {
-        values: Vec<String>,
-        choices: Vec<Choice>,
+        choices: Vec<SettingChoice>,
     },
     Folder,
     Key,
+}
+
+/// One of the choices of a setting.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SettingChoice {
+    /// What the setting holds then: the variant of an enum by its name.
+    pub value: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "is_default")]
+    pub hint: String,
 }
 
 /// A setting's value as it stands in the add-on's settings: a switch as true or false, a number,
@@ -311,6 +333,17 @@ pub enum SettingValue {
     Switch(bool),
     Number(f64),
     Text(String),
+}
+
+/// As it stands in a log: `"9"`, `4`, `true`.
+impl std::fmt::Display for SettingValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Switch(is_on) => write!(f, "{is_on}"),
+            Self::Number(number) => write!(f, "{number}"),
+            Self::Text(text) => write!(f, "{text:?}"),
+        }
+    }
 }
 
 impl Default for SettingValue {

@@ -30,9 +30,9 @@ use backspin_contract::op::{Answer, Op, Question};
 use backspin_contract::storage::StorageOp;
 
 pub use backspin_contract::storage::{
-    Begin, Begun, Bringing, Check, Doing, Folder, HeldPart, Line, ObjectAddress, PartAddress,
-    Published, Quality, ReadAddress, Rules, S3, SignIn, Signed, Space, Storage, StorageState,
-    Stored, Upload, WhichParts,
+    Begin, Begun, Bringing, Check, Doing, Failed, Folder, HeldPart, Hours, Line, ObjectAddress,
+    PartAddress, Published, Quality, ReadAddress, Rules, S3, SignIn, Signed, Space, Storage,
+    StorageState, Stored, Upload, WhichParts,
 };
 
 use crate::error::Result;

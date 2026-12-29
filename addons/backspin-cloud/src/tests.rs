@@ -124,7 +124,7 @@ fn a_clip_has_one_link_and_the_place_holds_its_files() {
     app.pick_entry("Balanced", [clip]);
     assert_eq!(copied(&app), [format!("{PAGE}1")]);
     let video = format!("video-{}", clip.0);
-    assert_eq!(app.storage().unwrap().keeps, [video.clone()]);
+    assert_eq!(app.storage().unwrap().keeps, std::slice::from_ref(&video));
     assert_eq!(app.card(clip).unwrap().badges[0].hint, "Anyone with its link can watch it");
     assert_eq!(app.entries([clip]), ["Copy link", "Stop sharing", "Share again"]);
 
@@ -150,7 +150,7 @@ fn a_clip_has_one_link_and_the_place_holds_its_files() {
     app.answer_http(404, "");
     let gone = app.other(Signs.delete(video)).unwrap_err();
     assert_eq!(gone.kind(), Some(FaultKind::Missing));
-    assert!(app.storage().unwrap().keeps.is_empty());
+    assert_eq!(app.storage().unwrap().keeps, Vec::<String>::new());
     assert_eq!(app.entries([clip]), ["Share link"]);
 }
 

@@ -116,13 +116,16 @@ pub enum Shape {
     },
 }
 
-/// The letters of a [`Shape::Word`]. A PC without the face draws the app's own.
+/// The letters of a [`Shape::Word`], by how they look. A PC without such letters draws the app's
+/// own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Face {
     #[default]
     App,
-    Bahnschrift,
-    SegoeUi,
+    /// Narrow and technical, as on a sign or a gauge.
+    Narrow,
+    /// The plain letters of Windows itself.
+    Plain,
 }
 
 /// A point of a line ([`Shape::Ink`]): the line's width there and its colour as red, green, blue

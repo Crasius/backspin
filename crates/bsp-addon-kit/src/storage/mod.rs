@@ -75,7 +75,7 @@ pub type Secrets = Arc<dyn Fn(&str) -> io::Result<Option<Secret>> + Send + Sync>
 pub type Answer = Box<dyn FnOnce(Result<Blob, Fault>) + Send>;
 
 /// Who asks for something ([`Storage::ask`]).
-pub struct Asker {
+pub struct Asked {
     /// Hears how far it is, 0 to 1.
     pub told: Arc<dyn Fn(f32) + Send + Sync>,
     /// Ends it early.
@@ -127,7 +127,7 @@ pub fn name_in_sidecars(addon: &str) -> &str {
 enum Word {
     Declare(Option<Box<said::Storage>>),
     SecretsChanged,
-    Ask(StorageOp, Asker),
+    Ask(StorageOp, Asked),
 }
 
 /// The storage of one add-on (module doc). Dropped, it ends, and waits for what is on its way to
@@ -157,7 +157,7 @@ impl Storage {
     }
 
     /// Does `op` for `asker`.
-    pub fn ask(&self, op: StorageOp, asker: Asker) {
+    pub fn ask(&self, op: StorageOp, asker: Asked) {
         self.send(Word::Ask(op, asker));
     }
 

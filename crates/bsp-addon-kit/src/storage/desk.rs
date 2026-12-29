@@ -21,7 +21,8 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use backspin_contract::clip::{mins, secs};
 use backspin_contract::op::{Fault, FaultKind};
 use backspin_contract::storage::{
-    self as said, Bringing, Check, Doing, Quality, StorageOp, StorageState, Target as Said, Upload,
+    self as said, Bringing, Check, Doing, Failed, Quality, StorageOp, StorageState, Target as Said,
+    Upload,
 };
 use backspin_contract::{Blob, encode};
 use bsp_addon::message::status::Space;
@@ -42,7 +43,7 @@ use super::links::{self, LinkFiles, Maker, Steps};
 use super::memory::rules;
 use super::missing::{Look, Looked, Step, Wanted};
 use super::place::{Found, LINE_TO, Way};
-use super::{Answer, Asker, fault, signed};
+use super::{Answer, Asked, fault, signed};
 use crate::beside::StaysInUse;
 use crate::copies::clip::Site;
 use crate::copies::control::Moves;
@@ -60,7 +61,7 @@ const AGAIN: TimeSpan = TimeSpan::from_secs(3600);
 pub(super) enum Mail {
     Declared(Box<said::Storage>),
     SecretsChanged,
-    Ask(StorageOp, Asker),
+    Ask(StorageOp, Asked),
     /// The test of the place with this id ended.
     Tested {
         place: TargetId,
@@ -165,8 +166,8 @@ impl PlaceDesk {
     }
 
     /// Makes the files of a link to `clip` for `asker`, who hears of them.
-    fn publish(&mut self, clip: ClipId, quality: Quality, asker: Asker) {
-        let Asker { told, stop, answer } = asker;
+    fn publish(&mut self, clip: ClipId, quality: Quality, asker: Asked) {
+        let Asked { told, stop, answer } = asker;
         let Some(site) = self.links.site.clone() else {
             return answer(Err(fault(FaultKind::Busy, "The storage starts")));
         };
@@ -262,7 +263,7 @@ impl PlaceDesk {
         let (place, label) = (self.target_id(), self.way.standing().said.name.clone());
         let reach = match self.way.reach() {
             Ok(reach) => reach,
-            Err(why) => return self.has_looked(Err(why)),
+            Err(why) => return self.has_looked(&Err(why)),
         };
         let stop = Arc::new(StopSignal::new());
         let hung = reach.clone();
@@ -287,15 +288,15 @@ impl PlaceDesk {
             .spawn(move || look.run(&told));
         if let Err(error) = spawned {
             self.looks.running = None;
-            self.has_looked(Err(kept!("storage.not_looked", error = error.to_string())));
+            self.has_looked(&Err(kept!("storage.not_looked", error = error.to_string())));
         }
     }
 
     /// Whoever asked for the clips hears what came of it.
-    fn has_looked(&mut self, added: Result<usize, Kept>) {
+    fn has_looked(&mut self, added: &Result<usize, Kept>) {
         self.looks.bringing = None;
         for answer in std::mem::take(&mut self.looks.waiting) {
-            answer(match &added {
+            answer(match added {
                 Ok(added) => Ok(Blob(encode(&count(*added)))),
                 Err(why) => Err(fault(FaultKind::Failed, why.said())),
             });
@@ -332,7 +333,7 @@ impl PlaceDesk {
                     self.looks.missing = missing;
                 }
                 if self.looks.due != Some(Wanted::Everything) {
-                    self.has_looked(why.map_or(Ok(added), Err));
+                    self.has_looked(&why.map_or(Ok(added), Err));
                 }
                 if added > 0 {
                     // They count in the page's figures.
@@ -379,7 +380,7 @@ impl PlaceDesk {
         moves.show_figures();
     }
 
-    fn ask(&mut self, op: StorageOp, asker: Asker, moves: &mut Moves<Mail>) {
+    fn ask(&mut self, op: StorageOp, asker: Asked, moves: &mut Moves<Mail>) {
         let is_signed = matches!(self.way.standing().said.target, Said::Signed(_));
         if let StorageOp::Publish { clip, quality } = op {
             return match self.closed() {
@@ -522,7 +523,10 @@ impl PlaceDesk {
             waiting: overview.queued.map(count),
             stored: overview.stored.map(count),
             run: overview.run.as_ref().map(upload),
-            failed: failed.map(|own| (count(own.clips + own.details), own.why.clone())),
+            failed: failed.map(|own| Failed {
+                clips: count(own.clips + own.details),
+                because: own.why.clone(),
+            }),
             speed: speed.map(|speed| speed.as_bps() / 1_000_000).filter(|_| self.is_networked),
             missing: count(self.looks.missing),
             bringing: self.looks.bringing,

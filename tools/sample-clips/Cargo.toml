@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 bsp-engine = { workspace = true, features = ["drawn-video"] }
 bsp-model.workspace = true
+image.workspace = true
 # Its tiny-skia, the painter.
 resvg.workspace = true
 serde.workspace = true

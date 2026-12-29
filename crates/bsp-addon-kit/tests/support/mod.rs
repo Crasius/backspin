@@ -16,7 +16,7 @@ use backspin_contract::op::Fault;
 use backspin_contract::storage::{StorageOp, StorageState};
 use bsp_addon::message::{FromAddon, Outcome, ToAddon};
 use bsp_addon_kit::pacing::{Pacing, Steps};
-use bsp_addon_kit::storage::{Asker, Ground, Signs, Storage, name_in_sidecars};
+use bsp_addon_kit::storage::{Asked, Ground, Signs, Storage, name_in_sidecars};
 use bsp_cloud::wait::StopSignal;
 use bsp_ipc::{AddonClient, AddonEvent, Command, IpcServer, Notice, NoticeSender};
 use bsp_model::addon::AddonId;
@@ -209,7 +209,7 @@ impl Rig {
     /// The same for somebody who may `stop` it.
     pub(crate) fn ask_until(&self, op: StorageOp, stop: &Arc<StopSignal>) -> Result<Blob, Fault> {
         let (answer, heard) = mpsc::sync_channel(1);
-        let asker = Asker {
+        let asker = Asked {
             told: Arc::new(|part| assert!((0.0..=1.0).contains(&part), "{part}")),
             stop: Arc::clone(stop),
             answer: Box::new(move |result| answer.send(result).expect(OWN)),

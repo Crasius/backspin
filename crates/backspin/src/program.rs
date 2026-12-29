@@ -38,7 +38,7 @@ pub(crate) fn setup_of<T: Addon>() -> package::Setup {
 fn set_up<T: Addon>() -> Setup<T> {
     let mut setup = Setup::new();
     T::setup(&mut setup);
-    setup.tell_apart();
+    setup.name_by_game();
     setup
 }
 

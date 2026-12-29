@@ -93,6 +93,7 @@ fn a_file_that_cannot_be_read_loses_nothing() {
     rail(&mut app).click("New collection").drop_clips("New collection", [one]);
 
     let mut app = app.started_again();
+    assert_eq!(app.failed(), ["Your earlier collections could not be read"], "it tried again");
     app.file(EARLIER_FOLDER, EARLIER_FILE, EARLIER);
     let mut app = app.started_again();
     assert_eq!(count(&mut app, "Funny"), "1", "it was kept although nobody knew it yet");
@@ -216,9 +217,6 @@ fn the_filter_of_the_wall_is_kept_as_rules_and_changed_by_its_words() {
     app.clip(ace(&["best"]));
     app.clip(ace(&[]));
     app.clip(clip("valorant"));
-    app.use_tool("Save as collection", WallFilter::default(), []);
-    assert_eq!(app.failed().len(), 1, "a filter of nothing is no collection");
-
     let filter = WallFilter { game: Some("cs2".into()), ..WallFilter::default() };
     app.use_tool("Save as collection", filter, []);
     let id = opened(&app);

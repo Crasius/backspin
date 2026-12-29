@@ -197,13 +197,14 @@ impl Cloud {
         let _making = Making(self.making.clone(), id);
         let job = jobs::start(format!("Link to {}", title_of(&clip)));
         let published = storage::publish(id, quality).progress(&job).await?;
-        let old = match self.publish(&known, published.clone(), id).await {
-            Ok(old) => old,
+        let (url, old) = match self.publish(&known, published.clone(), id).await {
+            Ok(made) => made,
             Err(error) => {
                 storage::discard(&published);
                 return Err(error);
             }
         };
+        app::copy(&url);
         if let Some(old) = old {
             self.end(&old).await?;
         }
@@ -213,14 +214,14 @@ impl Cloud {
         Ok(())
     }
 
-    /// Tells the service of the link, writes it down and copies it. The one it replaces is the
-    /// caller's to end.
+    /// Tells the service of the link and writes it down: its address, and the link it replaces,
+    /// which is the caller's to end.
     async fn publish(
         &self,
         known: &Known,
         published: Published,
         id: ClipId,
-    ) -> Result<Option<Link>> {
+    ) -> Result<(String, Option<Link>)> {
         // As the clip is now: making the files may have taken a while.
         let clip = clips::get(id).ok_or_else(|| Error::new("The clip is gone"))?;
         let page = page_of(&published, &clip);
@@ -233,14 +234,13 @@ impl Cloud {
             }
             made => made?,
         };
-        app::copy(&made.url);
         let account = name_of(&known.email);
         let old = self.links.read(|own| own.of(&account, id).cloned());
         let video = published.video.clone();
         let link = Link {
             account: account.clone(),
             id: made.id.clone(),
-            url: made.url,
+            url: made.url.clone(),
             video,
             is_blocked: false,
             clip: Some(id),
@@ -250,7 +250,7 @@ impl Cloud {
             own.0.retain(|link| link.id != made.id);
             own.0.push(link);
         });
-        Ok(old.filter(|old| old.id != made.id))
+        Ok((made.url, old.filter(|old| old.id != made.id)))
     }
 
     async fn copy_link(&self, id: ClipId) -> Result {
@@ -261,8 +261,14 @@ impl Cloud {
         let made = link.made.as_ref().filter(|_| !link.has_words_of(&clip));
         if let Some(made) = made {
             match self.publish(&known, made.published.clone(), id).await {
-                Ok(Some(old)) => self.end(&old).await?,
-                Ok(None) => {}
+                Ok((url, old)) => {
+                    if url != link.url {
+                        app::copy(&url);
+                    }
+                    if let Some(old) = old {
+                        self.end(&old).await?;
+                    }
+                }
                 Err(error) => {
                     app::tell(format!("Link copied. Its page shows the earlier details: {error}"));
                     return Ok(());

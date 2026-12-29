@@ -30,7 +30,7 @@ use backspin_contract::{Blob, decode};
 use bsp_addon_kit::copies::own::{FilmStrip, film_strip};
 use bsp_addon_kit::export::{Exporter, Program};
 use bsp_addon_kit::pacing::Pacing;
-use bsp_addon_kit::storage::{Asker, Ground, Signs, Storage, name_in_sidecars};
+use bsp_addon_kit::storage::{Asked, Ground, Signs, Storage, name_in_sidecars};
 use bsp_cloud::KeyStore;
 use bsp_cloud::wait::StopSignal;
 use bsp_ipc::{addon_instance, addon_pipe_name, default_pipe_name};
@@ -114,7 +114,7 @@ fn place_of(target: &Target, name: &str, keep: &Keep) -> Option<Where> {
                 return None;
             }
             let print = print(&[&own.key_id, &own.key])?;
-            let host = host_of(endpoint).trim_end_matches('/');
+            let host = host_of(endpoint).unwrap_or_else(|| endpoint.to_owned());
             Some(Where {
                 key: format!("s3 {endpoint} {bucket}#{print}"),
                 to: format!("{bucket}, {host}"),
@@ -300,7 +300,7 @@ impl Core {
             kept.storage.declare(None);
             return self.ask_about(id, None);
         };
-        let may = |asked| permission::is_allowed(&own.package, &own.choice.refused, &asked);
+        let may = |asked| permission::allow(&own.package, &own.choice.refused, &asked).is_ok();
         let is_allowed = may(Permission::Storage) && may(Permission::SendClips);
         let place = place_of(&said.target, &said.name, &own.keep).filter(|_| is_allowed);
         let unasked = place.filter(|place| !own.choice.destinations.contains(&place.key));
@@ -330,7 +330,7 @@ impl Core {
         if let Some((ask, _)) = kept.asked.take() {
             self.close_ask(ask);
         }
-        let (Some(Where { key, to }), Some(client)) = (place, self.app()) else { return };
+        let (Some(Where { key, to }), Some(client)) = (place, self.window(None)) else { return };
         let ask = self.next_number();
         if let Some(kept) = self.storages.get_mut(id) {
             kept.asked = Some((ask, key));
@@ -398,22 +398,23 @@ impl Core {
         {
             self.settle(&key.addon);
         }
-        let events = self.parts.events.clone();
-        let Some(kept) = self.storages.get(&key.addon) else {
+        if !self.storages.contains_key(&key.addon) {
             let text = "No place is set up yet";
             return self.answer(&key, Err(fault(FaultKind::Failed, text)));
-        };
+        }
         let (cancel, stop) = (Arc::<Cancel>::default(), Arc::new(StopSignal::new()));
+        self.doing(&key, Doing::Work(Arc::clone(&cancel)));
+        let Some(kept) = self.storages.get(&key.addon) else { return };
+        let events = self.parts.events.clone();
         let library = self.parts.shared.library.clone();
         let work = Work::new(key.clone(), Arc::clone(&cancel), events.clone(), library);
         let stopped = Arc::clone(&stop);
         work.on_cancel(move || stopped.stop());
-        self.open.insert(key.clone(), Doing::Work(cancel));
         let told = Arc::new(move |part: f32| work.progress(&part));
         let answer = Box::new(move |result| {
             let _ending = events.send(Event::Finished { key, result });
         });
-        kept.storage.ask(op, Asker { told, stop, answer });
+        kept.storage.ask(op, Asked { told, stop, answer });
     }
 
     /// The engine has another state to tell.

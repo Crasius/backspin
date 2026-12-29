@@ -128,7 +128,7 @@ async fn look(known: Saved<Known>) -> Result {
     let plan = account.plan.filter(|plan| plan.status != "Ended");
     known.set(Known {
         email: account.email,
-        page: account.account_page,
+        page: account.page,
         has_failed_payment: plan.as_ref().is_some_and(|plan| plan.status == "PaymentFailed"),
         can_share: plan.as_ref().is_some_and(|plan| plan.can_share),
         gigabytes: plan.map(|plan| plan.gigabytes),
@@ -146,7 +146,9 @@ fn name_of(email: &str) -> String {
 }
 
 fn short_digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().take(16).map(|byte| format!("{byte:02x}")).collect()
+    let mut first = [0; 16];
+    first.copy_from_slice(&Sha256::digest(bytes)[..16]);
+    format!("{:032x}", u128::from_be_bytes(first))
 }
 
 impl Cloud {

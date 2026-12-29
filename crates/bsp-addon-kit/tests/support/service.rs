@@ -97,11 +97,11 @@ impl Service {
                 self.inside().held.insert(id.to_owned(), body);
                 Vec::new()
             } else {
-                let held = self.held(id)?;
-                let range = of("range").unwrap_or_else(|| format!("bytes=0-{}", held.len()));
+                let file = self.held(id)?;
+                let range = of("range").unwrap_or_else(|| format!("bytes=0-{}", file.len()));
                 let (from, to) = range.strip_prefix("bytes=")?.split_once('-')?;
                 let (from, to): (usize, usize) = (from.parse().ok()?, to.parse().ok()?);
-                held.get(from..held.len().min(to + 1))?.to_vec()
+                file.get(from..file.len().min(to + 1))?.to_vec()
             };
             let len = body.len();
             write!(out, "HTTP/1.1 206 Partial\r\ncontent-length: {len}\r\n\r\n").ok()?;

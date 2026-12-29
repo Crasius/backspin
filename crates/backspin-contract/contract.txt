@@ -11,6 +11,7 @@ Origin
   | Auto
   | Recording
   | Export
+  | Newer (and whatever is newer)
 Clip
   id: ClipId
   game?: String
@@ -63,8 +64,8 @@ Shape
   | Picture at: [f32;2] size: [f32;2] picture: Picture round: f32
 Face
   | App
-  | Bahnschrift
-  | SegoeUi
+  | Narrow
+  | Plain
 Anchor
   | LeftTop
   | CenterTop
@@ -193,7 +194,9 @@ Ticket
   (u64)
 ToAddon
   | Setup
+  | Ahead view: ViewId clips: Vec<Clip>
   | Show view: ViewId contribution: String subject: Subject
+  | Update view: ViewId clips: Vec<Clip> gone: Vec<ClipId>
   | Hide (ViewId)
   | Act view: ViewId revision: u64 action: u32 value: Value
   | Run contribution: String subject: Subject
@@ -202,6 +205,7 @@ ToAddon
   | Event topic: String data: Blob
   | Call call: u64 interface: String method: String args: Blob
   | Changed (Changed)
+  | Newer (and whatever is newer)
 Changed
   | Clips (Vec<ClipId>)
   | Settings
@@ -209,6 +213,7 @@ Changed
   | Running
   | Language
   | Storage
+  | Newer (and whatever is newer)
 FromAddon
   | Setup (Box<Setup>)
   | Shown view: ViewId revision: u64 content: Blob
@@ -285,7 +290,7 @@ Op
   | Sheet id: String title: String subject: Blob is_popup?: bool
   | CloseSheet id: String
   | Job title: String
-  | JobProgress job: u64 part: Option<f32> text: String
+  | JobProgress job: Ticket part: Option<f32> text: String
   | Media (MediaOp)
   | Recorder (RecorderOp)
   | Storage (StorageOp)
@@ -315,7 +320,11 @@ Body
   | None
   | Bytes (Blob)
   | File (Media)
-  | Form fields: Vec<(String, String)> files: Vec<(String, String, Media)>
+  | Form fields: Vec<(String, String)> files: Vec<FormFile>
+FormFile
+  field: String
+  name: String
+  file: Media
 HttpReply
   status: u16
   headers: Vec<(String, String)>
@@ -337,6 +346,7 @@ Track
   | Game
   | Others
   | Microphone
+  | Newer (and whatever is newer)
 Samples
   data: Blob
   total: u64
@@ -369,7 +379,6 @@ Fault
   kind: FaultKind
   text: String
 FaultKind
-  | Failed
   | NotAllowed
   | Missing
   | Unreachable
@@ -377,6 +386,7 @@ FaultKind
   | Lost
   | Declined
   | Full
+  | Failed (and whatever is newer)
 
 == package
 Package
@@ -432,9 +442,13 @@ SettingKind
   | Number min: f64 max: f64 step: f64 unit: String
   | Text placeholder: String
   | Secret placeholder: String
-  | Choice values: Vec<String> choices: Vec<Choice>
+  | Choice choices: Vec<SettingChoice>
   | Folder
   | Key
+SettingChoice
+  value?: String
+  label?: String
+  hint?: String
 SettingValues = std::collections::BTreeMap<String, SettingValue>
 SettingValue is written by hand
 Theme
@@ -483,6 +497,7 @@ Contribution
   order?: i32
   needs_video?: bool
   needs_track?: Option<Track>
+  needs_filter?: bool
   one_clip?: bool
   asks?: bool
   runs?: bool
@@ -496,16 +511,23 @@ Subject
   | Shown (String)
   | Wall clips: Vec<Clip> filter: WallFilter
   | Library game: String clips: Vec<Clip>
-  | Frames clip: Box<Clip> size: [f32;2] from: Span step_us: u32 count: u32
+  | Frames clip: Box<Clip> size: [u32;2] from: Span step_us: u32 count: u32
   | Own (Blob)
+  | Newer (and whatever is newer)
 WallFilter
   game?: Option<String>
-  moment?: Option<(String, u32)>
+  moment?: Option<MomentFilter>
   tag?: Option<String>
   origin?: Option<Origin>
   only_favourites?: bool
-  kept?: Option<(bool, bool)>
+  kept?: Option<Kept>
   session?: BTreeMap<String, String>
+MomentFilter
+  kind?: String
+  at_least?: u32
+Kept
+  is_here?: bool
+  has_copy?: bool
 Content
   | Nothing
   | View (Node)
@@ -529,8 +551,12 @@ Heading
   picture?: Option<Picture>
   line?: String
   chips?: Vec<Badge>
-  pictures?: Vec<(Picture, String)>
-  alone?: Option<Box<Node>>
+  pictures?: Vec<NamedPicture>
+  drawing?: Option<Drawing>
+  single_game_view?: Option<Box<Node>>
+NamedPicture
+  picture: Picture
+  name?: String
 Card
   clip: ClipId
   badges?: Vec<Badge>
@@ -552,6 +578,7 @@ Storage
   line?: Option<Line>
   closed?: Option<String>
   space?: Option<Space>
+  keeps?: Vec<String>
 Target
   | S3 (S3)
   | Folder (Folder)
@@ -580,7 +607,10 @@ Line
   most?: Option<u32>
   speed?: Option<u32>
   metered?: bool
-  hours?: Option<(u16, u16)>
+  hours?: Option<Hours>
+Hours
+  from?: u16
+  to?: u16
 Space
   used: u64
   limit: u64
@@ -593,13 +623,16 @@ StorageState
   waiting?: Option<u32>
   stored?: Option<u32>
   run?: Option<Upload>
-  failed?: Option<(u32, String)>
+  failed?: Option<Failed>
   speed?: Option<u32>
   missing?: u32
   bringing?: Option<Bringing>
 Bringing
   done?: u32
   total?: u32
+Failed
+  clips?: u32
+  because?: String
 Doing
   | NotReady
   | Looking
@@ -626,6 +659,25 @@ StorageOp
   | Measure
   | Send (Vec<ClipId>)
   | BringBack
+  | Publish clip: ClipId quality: Quality
+  | Discard (Vec<String>)
+  | ClipsOf (Vec<String>)
+Quality
+  | Original
+  | High
+  | Balanced
+  | Small
+Published
+  video?: String
+  picture?: Option<String>
+  preview?: Option<String>
+  previews?: u32
+  is_encoded?: bool
+  length?: Span
+  width?: u32
+  height?: u32
+  fps?: f64
+  codecs?: String
 Begin
   name: String
   bytes: u64
@@ -671,11 +723,11 @@ SignIn
 Icon
   (std::borrow::Cow<'static, str>)
 Tone
-  | Neutral
   | Accent
   | Good
   | Warning
   | Bad
+  | Neutral (and whatever is newer)
 Picture
   | Asset (String)
   | Kept (String)

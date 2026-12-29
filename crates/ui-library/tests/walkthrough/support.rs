@@ -241,6 +241,8 @@ fn game_name(game: &str) -> &str {
         "cs2" => "Counter-Strike 2",
         "the-finals" => "THE FINALS",
         "kovaaks" => "KovaaK's",
+        "league-of-legends" => "League of Legends",
+        "valorant" => "VALORANT",
         other => other,
     }
 }

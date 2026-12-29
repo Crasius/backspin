@@ -108,7 +108,7 @@ fn net_a_clip_goes_to_the_address_the_add_on_signs_and_comes_back() {
     let folder = rig.video.parent().unwrap();
     fs::remove_dir_all(folder).unwrap();
     let added = rig.ask(StorageOp::BringBack).unwrap();
-    assert_eq!(decode::<u32>(&added.0), Ok(1));
+    assert_eq!(decode::<u32>(&added.0).unwrap(), 1);
     let sidecar = rig.video.with_extension("json");
     assert!(sidecar.exists() && !rig.video.exists(), "its video stays there");
     rig.app_does(BRING_BACK).unwrap();
@@ -162,7 +162,8 @@ fn net_a_link_plays_the_clip_that_lies_there_and_holds_it() {
     assert_eq!(link.previews, 20);
     assert!(rig.worker.jobs().is_empty(), "no file is made");
     let found = rig.ask(StorageOp::ClipsOf(vec!["other".into(), link.video.clone()])).unwrap();
-    assert_eq!(decode(&found.0), Ok(vec![(link.video.clone(), rig.clip())]));
+    let found: Vec<(String, backspin_contract::clip::ClipId)> = decode(&found.0).unwrap();
+    assert_eq!(found, [(link.video.clone(), rig.clip())]);
 
     rig.storage().declare(playing(&link.files()));
     let files = service.files();

@@ -37,7 +37,7 @@ use backspin_contract::op::{
 };
 use backspin_contract::package::{Permission, Setup};
 use backspin_contract::place::{Card, Content, Group, Mark, Place, Subject};
-use backspin_contract::storage::{SignIn, StorageOp, StorageState};
+use backspin_contract::storage::{SignIn, Storage, StorageOp, StorageState};
 use backspin_contract::view::{self, Kind, Node, On, PickRow, Spot, Value};
 use backspin_contract::{Blob, decode, encode};
 use serde::Serialize;
@@ -508,6 +508,20 @@ impl<T: Addon> TestApp<T> {
     /// The user says no to every question from here on.
     pub fn says_no(&mut self) {
         self.says_no = true;
+    }
+
+    /// How the add-on's storage does, as [`crate::storage::state`] says it.
+    pub fn storage_does(&mut self, state: StorageState) {
+        *self.library.storage.borrow_mut() = Some(Box::new(state));
+        self.tell(ToAddon::Changed(Changed::Storage));
+    }
+
+    /// Where the add-on's clips go; `None` while it is not set up.
+    pub fn storage(&mut self) -> Option<Storage> {
+        match self.look(&Place::Storage, Subject::None) {
+            Content::Storage(own) => Some(*own),
+            _ => None,
+        }
     }
 
     // What happens.

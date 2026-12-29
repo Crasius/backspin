@@ -66,6 +66,7 @@
 //! | show long work | [`jobs`] |
 //! | make a video, change sound | [`media`] |
 //! | save clips, record | [`recorder`] |
+//! | keep clips elsewhere | [`storage`] |
 //! | read a game's files | [`files`] |
 //! | hear what happens | [`event`] |
 //! | work with another add-on | [`mod@interface`] |
@@ -99,12 +100,16 @@ pub mod settings;
 pub mod setup;
 pub mod sheet;
 pub mod state;
+pub mod storage;
 pub mod test;
 pub mod time;
 pub mod view;
 #[cfg(target_arch = "wasm32")]
 #[doc(hidden)]
 pub mod wasm;
+
+// `#[interface]` writes `::backspin`, also for the interface this crate declares.
+extern crate self as backspin;
 
 use std::rc::Rc;
 

@@ -1,10 +1,12 @@
 //! Framing on the byte stream of the pipe: a `u32` little-endian body length, then the body
-//! (one JSON message of [`crate::protocol`]).
+//! (one message of the pipe's [`crate::Protocol`], as JSON or, on the add-on host's pipe, as
+//! MessagePack: [`Body`]).
 //!
-//! A body is at most [`MAX_FRAME`] (1 MiB, our own limit): the largest real message, a status
+//! A JSON body is at most [`MAX_FRAME`] (1 MiB, our own limit): the largest real message, a status
 //! with its health list or a device list, is a few KB, so a larger length means a broken or
-//! hostile peer. The decoder buffers at most one frame (1 MiB plus the length), so a peer that
-//! announces a large frame and trickles it in cannot grow our memory beyond that.
+//! hostile peer. The host's pipe carries whole views and takes more ([`Body::most`]). The decoder
+//! buffers at most one frame, so a peer that announces a large frame and trickles it in cannot
+//! grow our memory beyond that.
 //!
 //! Errors are typed: [`FrameError::Oversize`] breaks the stream (nothing after it can be trusted
 //! to start at a frame boundary), so the connection closes; [`FrameError::Garbage`] is one
@@ -14,32 +16,83 @@
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// The largest body a frame may carry, in bytes.
+/// The largest JSON body a frame may carry, in bytes.
 pub const MAX_FRAME: usize = 1 << 20;
+
+/// The largest MessagePack body, in bytes: a whole wall of cards, or the pictures of a second of
+/// an overlay, is a few MiB (our own limit).
+pub const MAX_CONTRACT_FRAME: usize = 64 << 20;
 
 const LEN_BYTES: usize = 4;
 
+/// How a pipe's messages are written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Body {
+    #[default]
+    Json,
+    /// The bytes of the add-on contract (`backspin_contract::encode`).
+    Contract,
+}
+
+impl Body {
+    /// The largest body, in bytes.
+    pub const fn most(self) -> usize {
+        match self {
+            Self::Json => MAX_FRAME,
+            Self::Contract => MAX_CONTRACT_FRAME,
+        }
+    }
+
+    fn write<T: Serialize>(self, message: &T, frame: &mut Vec<u8>) -> Result<(), FrameError> {
+        match self {
+            Self::Json => {
+                serde_json::to_writer(frame, message).map_err(|e| FrameError::Encode(e.to_string()))
+            }
+            Self::Contract => {
+                frame.extend_from_slice(&backspin_contract::encode(message));
+                Ok(())
+            }
+        }
+    }
+
+    fn read<T: DeserializeOwned>(self, bytes: &[u8]) -> Result<T, FrameError> {
+        match self {
+            Self::Json => {
+                serde_json::from_slice(bytes).map_err(|e| FrameError::Garbage(e.to_string()))
+            }
+            Self::Contract => {
+                backspin_contract::decode(bytes).map_err(|e| FrameError::Garbage(e.to_string()))
+            }
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum FrameError {
-    /// The frame announces or carries more than [`MAX_FRAME`] bytes.
-    #[error("frame of {len} bytes exceeds the limit of {MAX_FRAME} bytes")]
+    /// The frame announces or carries more bytes than the pipe takes ([`Body::most`]).
+    #[error("frame of {len} bytes exceeds the limit of the pipe")]
     Oversize { len: u64 },
     /// The body is not a valid message of the expected type; the frame was consumed.
     #[error("undecodable message: {0}")]
-    Garbage(serde_json::Error),
+    Garbage(String),
     /// The message could not be serialised (a path that is not valid Unicode).
     #[error("unencodable message: {0}")]
-    Encode(serde_json::Error),
+    Encode(String),
 }
 
 /// One message as a frame: length prefix and JSON body.
 pub fn encode<T: Serialize>(message: &T) -> Result<Vec<u8>, FrameError> {
+    encode_as(Body::Json, message)
+}
+
+/// One message as a frame with a body of the kind `kind`.
+pub fn encode_as<T: Serialize>(kind: Body, message: &T) -> Result<Vec<u8>, FrameError> {
     let mut frame = vec![0; LEN_BYTES];
-    serde_json::to_writer(&mut frame, message).map_err(FrameError::Encode)?;
+    kind.write(message, &mut frame)?;
     let body = frame.len() - LEN_BYTES;
     let len = u32::try_from(body)
         .ok()
-        .filter(|_| body <= MAX_FRAME)
+        .filter(|_| body <= kind.most())
         .ok_or(FrameError::Oversize { len: u64::try_from(body).unwrap_or(u64::MAX) })?;
     if let Some(prefix) = frame.first_chunk_mut::<LEN_BYTES>() {
         *prefix = len.to_le_bytes();
@@ -51,11 +104,17 @@ pub fn encode<T: Serialize>(message: &T) -> Result<Vec<u8>, FrameError> {
 #[derive(Debug, Default)]
 pub struct FrameDecoder {
     buf: Vec<u8>,
+    kind: Body,
 }
 
 impl FrameDecoder {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A decoder of frames with bodies of the kind `kind`.
+    pub fn of(kind: Body) -> Self {
+        Self { buf: Vec::new(), kind }
     }
 
     /// Appends bytes read from the stream.
@@ -69,14 +128,14 @@ impl FrameDecoder {
             return Ok(None);
         };
         let body = usize::try_from(len).unwrap_or(usize::MAX);
-        if body > MAX_FRAME {
+        if body > self.kind.most() {
             return Err(FrameError::Oversize { len: u64::from(len) });
         }
         let end = LEN_BYTES + body;
         let Some(bytes) = self.buf.get(LEN_BYTES..end) else {
             return Ok(None);
         };
-        let message = serde_json::from_slice(bytes).map_err(FrameError::Garbage);
+        let message = self.kind.read(bytes);
         self.buf.drain(..end);
         message.map(Some)
     }
@@ -85,7 +144,7 @@ impl FrameDecoder {
     /// first incomplete frame. Returns only the errors that break the stream.
     pub fn drain<T: DeserializeOwned>(
         &mut self,
-        mut on_message: impl FnMut(Result<T, serde_json::Error>),
+        mut on_message: impl FnMut(Result<T, String>),
     ) -> Result<(), FrameError> {
         loop {
             match self.next_message::<T>() {

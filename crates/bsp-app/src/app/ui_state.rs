@@ -47,6 +47,11 @@ pub struct UiState {
     /// The overlay page's backdrop per scope (`ui_settings::Backdrops`): a view preference of the
     /// overlay editor, so it lives here and not in the settings.
     pub overlay_backdrops: Backdrops,
+    /// The pieces of add-ons the user hid, by `<add-on>/<contribution>` (`super::host::details`).
+    pub hidden_pieces: Vec<String>,
+    /// The first start is through (`super::host::first`). A file from before it says nothing, and
+    /// its user needs none: only a new user has no file (`super::parts`).
+    pub setup_seen: bool,
 }
 
 impl Default for UiState {
@@ -62,6 +67,8 @@ impl Default for UiState {
             collections_rail: true,
             without_sub_collections: Vec::new(),
             overlay_backdrops: Backdrops::default(),
+            hidden_pieces: Vec::new(),
+            setup_seen: true,
         }
     }
 }
@@ -80,6 +87,8 @@ impl UiState {
             || !same_levels(&self.levels, &other.levels)
             || !self.playback.same(other.playback)
             || self.overlay_backdrops != other.overlay_backdrops
+            || self.hidden_pieces != other.hidden_pieces
+            || self.setup_seen != other.setup_seen
     }
 
     /// Takes the editor's levels when the user changed one; allocates nothing otherwise.

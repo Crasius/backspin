@@ -17,6 +17,15 @@ use crate::is_default;
 use crate::place::Contribution;
 use crate::view::{Choice, Icon};
 
+/// Whether `id` can name an add-on: words of small letters and digits with `-` between them, at
+/// most 48 characters. It is then safe as a folder, a file and a part of a name.
+pub fn is_id(id: &str) -> bool {
+    let is_word = |word: &str| {
+        !word.is_empty() && word.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    };
+    id.len() <= 48 && id.split('-').all(is_word)
+}
+
 /// `addon.json`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -68,6 +77,39 @@ pub struct Setup {
     pub games: Vec<String>,
 }
 
+impl Setup {
+    /// What is wrong with it, a sentence for each; `pack` and a test refuse it with these.
+    pub fn problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut ids = std::collections::BTreeSet::new();
+        for own in &self.contributions {
+            let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+            if own.id.is_empty() || !own.id.chars().all(is_plain) {
+                problems.push(format!(
+                    "`{}` is no id: letters without accents, digits, `-`, `_` and `.`",
+                    own.id
+                ));
+            }
+            if !ids.insert(&own.id) {
+                problems.push(format!(
+                    "two things are called `{}`: give one of them another name with `.id(\"..\")`",
+                    own.id
+                ));
+            }
+        }
+        let keys: std::collections::BTreeSet<_> = self.settings.iter().map(|own| &own.key).collect();
+        for own in &self.settings {
+            if own.needs.as_ref().is_some_and(|needs| !keys.contains(needs)) {
+                problems.push(format!("the setting `{}` needs one that does not exist", own.key));
+            }
+        }
+        for wish in self.permissions.iter().filter(|wish| wish.reason.trim().is_empty()) {
+            problems.push(format!("the user is not told why it wants {:?}", wish.permission));
+        }
+        problems
+    }
+}
+
 /// A permission with the reason the user reads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wish {
@@ -82,9 +124,10 @@ pub enum Permission {
     Internet(String),
     /// Send a clip's video or picture to the hosts it may reach.
     SendClips,
-    /// Read a folder: `steam:730/game/csgo` for a game's install, `appdata:Name` for a
-    /// program's data, `backspin:earlier` for what Backspin kept itself before an add-on did
-    /// (`collections.json`), and nothing else of it. Never written.
+    /// Read a folder: `steam:730/game/csgo` for a game's install, `riot:league_of_legends` for
+    /// one of Riot's by its product name, `appdata:Name` for a program's data, `backspin:earlier`
+    /// for what Backspin kept itself before an add-on did (`collections.json`), and nothing else
+    /// of it. Never written.
     Files(String),
     /// Offer a clip to other devices at home.
     HomeNetwork,

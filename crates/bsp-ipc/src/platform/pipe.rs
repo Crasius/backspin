@@ -307,8 +307,15 @@ impl Pipe {
         self.buf.get(..len).unwrap_or_default()
     }
 
-    /// Writes all of `bytes`, waiting while the pipe's buffer is full, until `stop` is set.
-    pub(crate) fn write_all(&mut self, mut bytes: &[u8], stop: &Event) -> io::Result<WriteEnd> {
+    /// Writes all of `bytes`, waiting while the pipe's buffer is full, until one of `stops` (at
+    /// most two) is set. What arrives meanwhile goes to `on_data`: two ends that both write more
+    /// than the pipe holds and do not read wait for each other for good.
+    pub(crate) fn write_all(
+        &mut self,
+        mut bytes: &[u8],
+        stops: &[&Event],
+        mut on_data: impl FnMut(&[u8]),
+    ) -> io::Result<WriteEnd> {
         while !bytes.is_empty() {
             let ov = self.write.arm();
             // SAFETY: `bytes` and the OVERLAPPED stay valid until this loop has seen the write
@@ -317,9 +324,10 @@ impl Pipe {
             match started {
                 Ok(()) => {}
                 Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {
-                    if wait_any(&[stop, &self.write.event])? == 0 {
+                    let end = self.read_until_written(stops, &mut on_data);
+                    if !matches!(end, Ok(WriteEnd::Written)) {
                         cancel_and_wait(self.raw(), &raw const self.write.ov);
-                        return Ok(WriteEnd::Stopped);
+                        return end;
                     }
                 }
                 Err(e) if is_closed(&e) => return Ok(WriteEnd::Closed),
@@ -342,6 +350,33 @@ impl Pipe {
             }
         }
         Ok(WriteEnd::Written)
+    }
+
+    /// Waits for the write in flight and reads what arrives until then; the caller cancels the
+    /// write when this ends for another reason.
+    fn read_until_written(
+        &mut self,
+        stops: &[&Event],
+        on_data: &mut impl FnMut(&[u8]),
+    ) -> io::Result<WriteEnd> {
+        loop {
+            let read = if self.read_pending {
+                let mut events = stops.to_vec();
+                events.extend([&self.write.event, &self.read.event]);
+                match wait_any(&events)? {
+                    at if at < stops.len() => return Ok(WriteEnd::Stopped),
+                    at if at == stops.len() => return Ok(WriteEnd::Written),
+                    _ => self.finish_read(),
+                }
+            } else {
+                self.start_read()
+            };
+            match read? {
+                ReadEnd::Data(len) => on_data(self.data(len)),
+                ReadEnd::Pending => {}
+                ReadEnd::Closed => return Ok(WriteEnd::Closed),
+            }
+        }
     }
 
     fn result_of_read_slot(&self) -> windows::core::Result<usize> {

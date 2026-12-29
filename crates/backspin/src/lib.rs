@@ -56,7 +56,7 @@
 //! |---|---|
 //! | add something somewhere | [`Setup`]: `app.` lists every place |
 //! | build a view | [`view`]: `row`, `column`, `button`, `field`, `list` … |
-//! | remember something | [`State`] while it runs, [`Saved`] for good, a [`clips::Fact`] with a clip |
+//! | remember something | [`State`] while it runs, [`Saved`] and [`SavedMap`] for good, a [`clips::Fact`] with a clip |
 //! | have settings | [`mod@settings`]: `#[derive(Settings)]` |
 //! | find and change clips | [`clips`] |
 //! | use the internet | [`http`] |
@@ -93,6 +93,8 @@ pub mod media;
 mod program;
 pub mod recorder;
 mod run;
+#[cfg(test)]
+mod run_tests;
 pub mod settings;
 pub mod setup;
 pub mod sheet;
@@ -114,7 +116,7 @@ pub use error::{Context, Error, Result};
 pub use setup::Setup;
 #[doc(hidden)]
 pub use serde;
-pub use state::{Saved, State};
+pub use state::{Saved, SavedMap, State};
 
 /// An add-on: one struct, made once, that lives while the add-on is switched on.
 pub trait Addon: Default + 'static {
@@ -154,7 +156,7 @@ pub fn spawn(work: impl Future<Output = Result> + 'static) {
 
 /// The id of this add-on.
 pub fn id() -> String {
-    program::id()
+    run::id()
 }
 
 /// A line in the log.
@@ -203,7 +205,9 @@ pub mod prelude {
     pub use crate::contract::package::Permission;
     pub use crate::contract::place::Badge;
     pub use crate::contract::view::{Align, Choice, Icon, PickRow, Picture, Space, Spot, Tone};
-    pub use crate::event::{ClipSaved, Event, GameEnded, GameStarted, event, publish};
+    pub use crate::event::{
+        ClipSaved, Event, GameEnded, GameStarted, SettingsChanged, Started, event, publish,
+    };
     pub use crate::interface::interface;
     pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};
     pub use crate::setup::{CardFace, Frame, Heading, Mark, Setup, badge};
@@ -218,7 +222,7 @@ pub mod prelude {
     };
     pub use crate::{
         data,
-        Addon, Context, Error, Result, Saved, State, app, bail, clips, files, http, info, inject,
+        Addon, Context, Error, Result, Saved, SavedMap, State, app, bail, clips, files, http, info, inject,
         jobs, media, recorder, sheet, spawn, warn,
     };
 }

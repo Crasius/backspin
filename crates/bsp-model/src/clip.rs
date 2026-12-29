@@ -41,6 +41,10 @@
 //! of version 6 drops them when it rewrites the file, so a library index of an older version is
 //! rebuilt.
 //!
+//! Version 8 added what add-ons know about the clip ([`Sidecar::ext`]): a file without it loads as
+//! a clip no add-on knows anything about, and such a clip is written as before. A reader of
+//! version 7 drops it when it rewrites the file, so a library index of an older version is rebuilt.
+//!
 //! A long recording's [`course`] (its `rounds` and `matches`) came later without a new
 //! version: a file without them loads as a recording whose game reported none, and a clip
 //! without them is written as before.
@@ -74,6 +78,7 @@ pub(crate) mod test_markers;
 pub mod title;
 pub mod words;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use bsp_i18n::{Text, text};
@@ -95,7 +100,7 @@ use crate::ids::ClipId;
 use crate::time::{TimeSpan, WallTime};
 use crate::units::{Bitrate, FrameRate};
 
-pub const SIDECAR_VERSION: u32 = 7;
+pub const SIDECAR_VERSION: u32 = 8;
 
 /// How a clip came to be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -312,6 +317,12 @@ pub struct Sidecar {
     /// merely missing here comes back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub input_removed: bool,
+    /// What add-ons know about the clip, by `<add-on>/<name>`, each the bytes of its fact in
+    /// base64. Every writer keeps them as they are and nobody but the add-on reads one: a fact
+    /// outlives the add-on that wrote it. The add-on host writes one for its add-on, the recorder
+    /// those that were true at the clip's cut.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ext: BTreeMap<String, String>,
     /// The collections the user put the clip in by hand (`crate::collection::member`); only the
     /// app writes them. An id no collection has is ignored on read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

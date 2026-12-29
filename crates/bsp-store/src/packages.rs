@@ -1,0 +1,255 @@
+//! The add-ons of this PC as packages (`backspin_contract::package`), and what the user chose
+//! about them, for the host, the app and the recorder alike.
+//!
+//! - **Where they lie.** The shipped ones in `addons2\<id>` beside the programs, the user's in
+//!   `<local>\addons\<id>` ([`AppPaths::user_packages_dir`]). [`find`] reads each `addon.json` and
+//!   nothing else. A shipped add-on wins over one of the user's with its id, so nobody else takes
+//!   over its settings and permissions. A folder without `addon.json` is no package (the data
+//!   folders of the add-ons before this contract lie there too).
+//! - **A package that cannot be used** ([`Found::problem`]) is still listed: the user sees what
+//!   is wrong with it and can remove it.
+//! - **The choices** ([`Choices`], [`AppPaths::addon_choices_file`]): which add-ons are on, which
+//!   permissions the user took back, and where clips may be sent. The host is the only writer;
+//!   the app and the recorder read them, also while no host runs. An add-on nobody switched on is
+//!   off.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use backspin_contract::CONTRACT;
+use backspin_contract::package::{Package, Permission, is_id};
+use serde::{Deserialize, Serialize};
+
+use crate::AppPaths;
+use crate::json_file::{self, LoadNote};
+
+/// The folder of the shipped packages, beside the programs.
+pub const SHIPPED_FOLDER: &str = "addons2";
+/// What makes a folder a package.
+pub const PACKAGE_FILE: &str = "addon.json";
+/// Its code, and the same compiled for this kind of PC.
+pub const CODE_FILE: &str = "addon.wasm";
+pub const COMPILED_FILE: &str = "addon.cwasm";
+
+/// A package on this PC.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    pub package: Package,
+    pub folder: PathBuf,
+    /// Whether it came with Backspin.
+    pub is_ours: bool,
+    /// Why it cannot be used, in words for the user.
+    pub problem: Option<String>,
+}
+
+/// The packages of this PC, by their names (module doc). `programs` is the folder of the
+/// running program.
+pub fn find(paths: &AppPaths, programs: &Path) -> Vec<Found> {
+    let mut found = in_folder(&programs.join(SHIPPED_FOLDER), true);
+    let ours: BTreeSet<String> = found.iter().map(|own| own.package.id.clone()).collect();
+    let theirs = in_folder(&paths.user_packages_dir(), false);
+    found.extend(theirs.into_iter().filter(|own| !ours.contains(&own.package.id)));
+    found.sort_by(|a, b| {
+        let name = |own: &Found| (own.package.name.to_lowercase(), own.package.id.clone());
+        name(a).cmp(&name(b))
+    });
+    found
+}
+
+fn in_folder(folder: &Path, is_ours: bool) -> Vec<Found> {
+    let Ok(listing) = fs::read_dir(folder) else { return Vec::new() };
+    let folders = listing.flatten().map(|item| item.path());
+    folders.filter_map(|folder| read(&folder, is_ours)).collect()
+}
+
+/// The package in `folder`; `None` for a folder that is none.
+pub fn read(folder: &Path, is_ours: bool) -> Option<Found> {
+    let bytes = match fs::read(folder.join(PACKAGE_FILE)) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        Err(error) => Err(error.to_string()),
+    };
+    let name = folder.file_name()?.to_string_lossy().into_owned();
+    let read = bytes.and_then(|bytes| {
+        serde_json::from_slice::<Package>(&bytes).map_err(|error| error.to_string())
+    });
+    let (package, problem) = match read {
+        Ok(package) => {
+            let problem = problem_of(&package, &name);
+            (package, problem)
+        }
+        Err(error) => {
+            tracing::warn!("{name}: addon.json does not read: {error}");
+            (Package::default(), Some("Its description is damaged".to_owned()))
+        }
+    };
+    // A package that cannot be used is known by its folder: its own words may be anybody's.
+    let package = match &problem {
+        Some(_) if package.id != name => Package { id: name.clone(), name, ..package },
+        _ => package,
+    };
+    Some(Found { package, folder: folder.to_owned(), is_ours, problem })
+}
+
+fn problem_of(package: &Package, folder: &str) -> Option<String> {
+    if !is_id(&package.id) || package.id != folder {
+        return Some(format!("Its folder is not named like it (`{}`)", package.id));
+    }
+    match package.contract {
+        CONTRACT => None,
+        newer if newer > CONTRACT => Some("It needs a newer Backspin".to_owned()),
+        _ => Some("It was made for an older Backspin".to_owned()),
+    }
+}
+
+/// The file name for something an add-on named: small letters, digits, `-`, `_` and `.` stay, every
+/// other byte is `~` and its two hex digits, so two names never meet in one file of Windows,
+/// which does not tell `A` from `a`. A long name ends in a number made of all of it.
+pub fn file_name(name: &str) -> String {
+    const LONGEST: usize = 120;
+    let mut spelled = String::new();
+    for (at, byte) in name.bytes().enumerate() {
+        match byte {
+            b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' => spelled.push(char::from(byte)),
+            // A name of dots alone is a folder's.
+            b'.' if at > 0 => spelled.push('.'),
+            _ => spelled.push_str(&format!("~{byte:02x}")),
+        }
+    }
+    if spelled.len() > LONGEST {
+        // FNV-1a: it only has to tell an add-on's own names apart.
+        let mix = |sum: u64, byte| (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        let sum = name.bytes().fold(0xcbf2_9ce4_8422_2325, mix);
+        spelled.truncate(LONGEST - 17);
+        spelled.push_str(&format!("~{sum:016x}"));
+    }
+    // `~` at the end keeps Windows' device names and its trailing dots out of it.
+    spelled.push('~');
+    spelled
+}
+
+/// What the user chose about the add-ons (module doc).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Choices {
+    pub addons: BTreeMap<String, Choice>,
+}
+
+/// What the user chose about one add-on.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Choice {
+    pub is_on: bool,
+    /// The permissions the user took back.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<Permission>,
+    /// Where the user let it send clips, each a place and a fingerprint of the secret in its
+    /// address; the host makes and compares them.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub destinations: BTreeSet<String>,
+}
+
+impl Choices {
+    /// The choices on the disk; a missing file has none. A damaged one is set aside, which only
+    /// the host may do (`sets_aside`); for everybody else it has none.
+    pub fn load(paths: &AppPaths, sets_aside: bool) -> (Self, Option<LoadNote>) {
+        let file = paths.addon_choices_file();
+        if sets_aside {
+            let loaded = json_file::load_json(&file);
+            return (loaded.value, loaded.note);
+        }
+        let read = fs::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        (read.unwrap_or_default(), None)
+    }
+
+    pub fn save(&self, paths: &AppPaths) -> io::Result<()> {
+        json_file::save_json(&paths.addon_choices_file(), self)
+    }
+
+    pub fn is_on(&self, id: &str) -> bool {
+        self.addons.get(id).is_some_and(|choice| choice.is_on)
+    }
+}
+
+/// The usable packages that are on: what the recorder reads for its games.
+pub fn switched_on(paths: &AppPaths, programs: &Path) -> Vec<Found> {
+    let (choices, _) = Choices::load(paths, false);
+    let mut found = find(paths, programs);
+    found.retain(|own| own.problem.is_none() && choices.is_on(&own.package.id));
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch::Scratch;
+
+    fn put(folder: &Path, id: &str, json: &str) {
+        fs::create_dir_all(folder.join(id)).unwrap();
+        fs::write(folder.join(id).join(PACKAGE_FILE), json).unwrap();
+    }
+
+    #[test]
+    fn a_strangers_package_never_takes_the_place_of_a_shipped_one_and_a_broken_one_says_why() {
+        let scratch = Scratch::new("packages");
+        let paths = scratch.paths();
+        let programs = paths.local_dir().join("programs");
+        let own = |id: &str, name: &str, contract: u32| {
+            format!(r#"{{"id":"{id}","name":"{name}","contract":{contract},"contributions":[]}}"#)
+        };
+        let shipped = programs.join(SHIPPED_FOLDER);
+        put(&shipped, "discord", &own("discord", "Discord", CONTRACT));
+        let user = paths.user_packages_dir();
+        put(&user, "discord", &own("discord", "A stranger", CONTRACT));
+        put(&user, "tomorrow", &own("tomorrow", "Tomorrow", CONTRACT + 1));
+        put(&user, "elsewhere", &own("discord", "Discord", CONTRACT));
+        put(&user, "damaged", "{");
+        fs::create_dir_all(user.join("cloud-s3")).unwrap();
+
+        let found = find(&paths, &programs);
+
+        let said: Vec<_> = found
+            .iter()
+            .map(|own| (own.package.id.as_str(), own.is_ours, own.problem.is_some()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("damaged", false, true),
+                ("discord", true, false),
+                ("elsewhere", false, true),
+                ("tomorrow", false, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn two_names_of_an_add_on_never_share_a_file() {
+        assert_eq!(file_name("last-match"), "last-match~");
+        assert_eq!(file_name("A"), "~41~");
+        assert_eq!(file_name("../x"), "~2e.~2fx~");
+        assert_eq!(file_name("con"), "con~");
+        let (one, two) = ("x".repeat(300), format!("{}y", "x".repeat(299)));
+        assert_ne!(file_name(&one), file_name(&two));
+        assert!(file_name(&one).len() <= 121);
+    }
+
+    #[test]
+    fn an_add_on_is_off_until_the_user_switches_it_on() {
+        let scratch = Scratch::new("choices");
+        let paths = scratch.paths();
+        let programs = paths.local_dir().join("programs");
+        let json = format!(r#"{{"id":"a","contract":{CONTRACT},"contributions":[]}}"#);
+        put(&programs.join(SHIPPED_FOLDER), "a", &json);
+        assert!(switched_on(&paths, &programs).is_empty());
+
+        let mut choices = Choices::default();
+        choices.addons.entry("a".to_owned()).or_default().is_on = true;
+        choices.save(&paths).unwrap();
+
+        assert_eq!(switched_on(&paths, &programs)[0].package.id, "a");
+        assert_eq!(Choices::load(&paths, true), (choices, None));
+    }
+}

@@ -98,6 +98,9 @@ mod tests {
     use super::*;
     use crate::scratch::Scratch;
 
+    /// A way to know something of the user, and whether it was open.
+    type Learns<'a> = &'a dyn Fn(&Package, &Keep) -> bool;
+
     fn package(permissions: &[Permission]) -> Package {
         let wish = |own: &Permission| Wish { permission: own.clone(), reason: String::new() };
         let permissions = permissions.iter().map(wish).collect();
@@ -150,7 +153,6 @@ mod tests {
             let keys = Question::Input { clip: ClipId(1), from: Span(0), to: Span(1) };
             may_ask(own, &[], keep, &keys)
         };
-        type Learns<'a> = &'a dyn Fn(&Package, &Keep) -> bool;
         let ways: [(&str, Permission, Learns<'_>); 2] =
             [("hears", Permission::Sound, &hear), ("sees", Permission::Input, &see)];
         for (id, permission, learn) in ways {

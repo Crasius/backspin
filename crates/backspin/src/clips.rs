@@ -129,9 +129,9 @@ pub trait ClipExt {
     fn picture(&self) -> Picture;
     /// Its picture at a time.
     fn picture_at(&self, at: Span) -> Picture;
-    /// When it ends.
+    /// When its last picture was taken.
     fn ends(&self) -> Time;
-    /// Its moments of a kind.
+    /// Its moments of a kind, with those that count as it: a headshot is a `kill` too.
     fn moments_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Moment>;
 }
 
@@ -196,6 +196,6 @@ impl ClipExt for Clip {
     }
 
     fn moments_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Moment> {
-        self.moments.iter().filter(move |moment| moment.kind == kind)
+        self.moments.iter().filter(move |moment| moment.is(kind))
     }
 }

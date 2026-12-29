@@ -61,6 +61,7 @@
 //! | find and change clips | [`clips`] |
 //! | use the internet | [`http`] |
 //! | ask, say or open something | [`app`] |
+//! | say when something was | [`time`]: the user's own day and clock |
 //! | open a dialog | [`sheet`] |
 //! | show long work | [`jobs`] |
 //! | make a video, change sound | [`media`] |
@@ -97,6 +98,7 @@ pub mod setup;
 pub mod sheet;
 pub mod state;
 pub mod test;
+pub mod time;
 pub mod view;
 #[cfg(target_arch = "wasm32")]
 #[doc(hidden)]
@@ -193,19 +195,22 @@ pub mod prelude {
     pub use crate::action::{Dropped, With};
     pub use crate::clips::{ClipExt, Fact, fact};
     pub use crate::contract::clip::{
-        Clip, ClipId, Moment, Origin, Span, Time, millis, mins, secs,
+        Clip, ClipId, Moment, Origin, Span, Time, hours, millis, mins, secs,
     };
     pub use crate::contract::drawing::{Anchor, Color, Drawing, Shape};
     pub use crate::contract::message::GameRun;
-    pub use crate::contract::op::{Media, Target, Track};
+    pub use crate::contract::op::{FaultKind, Media, Target, Track};
     pub use crate::contract::package::Permission;
     pub use crate::contract::place::Badge;
     pub use crate::contract::view::{Align, Choice, Icon, Picture, Space, Tone};
-    pub use crate::event::{ClipSaved, Event, GameEnded, GameStarted, event, publish};
+    pub use crate::event::{
+        ClipSaved, Event, GameEnded, GameStarted, MatchEnded, MatchStarted, event, publish,
+    };
     pub use crate::interface::interface;
     pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};
     pub use crate::setup::{CardFace, Frame, Heading, Mark, Setup, badge};
     pub use crate::sheet::Sheet;
+    pub use crate::time::{Day, TimeExt};
     pub use crate::view::{
         Entry, IntoView, Picked, View, asset, button, card, check, chip, clips as clip_grid,
         column, display, divider, drawing, empty, entry, field, grid, heading, icon, item,

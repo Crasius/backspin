@@ -473,7 +473,6 @@ impl Maker<'_> {
             range: None,
             video: video_ask(quality, entry, is_encoded),
             sound: SoundAsk::Mix { bitrate: SOUND, gains: Vec::new() },
-            overlay: None,
             layers,
         };
         let hears = (self.hands.stop, told.as_ref() as &dyn Fn(u64, u64));

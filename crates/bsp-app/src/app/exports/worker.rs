@@ -248,7 +248,6 @@ fn supervise(order: &Order, (job_dir, layers): (&Path, &Layers), tell: &Tell, in
         range: order.range,
         video: make.video,
         sound: make.sound.clone(),
-        overlay: None,
         layers: drawn.as_ref().map(|file| file.path().to_path_buf()),
     };
     let (job_file, mut worker) = match start(job_dir, &job) {
@@ -303,7 +302,6 @@ mod tests {
             range: None,
             video: VideoAsk::AsSource,
             sound: SoundAsk::copy_all(),
-            overlay: None,
             layers: None,
         };
         let folder = dir.join("local");

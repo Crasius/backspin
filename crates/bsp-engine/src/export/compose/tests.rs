@@ -13,6 +13,7 @@ use bsp_model::units::FrameRate;
 
 use super::*;
 use crate::export::source::AudioPlan;
+use crate::export::tests::Stepping;
 
 fn still() -> ManualClock {
     ManualClock::new(Timestamp::default(), WallTime::default())
@@ -188,7 +189,7 @@ fn parts_of_clips_of_every_codec_become_one_video_behind_its_cover() {
         fade_out: TimeSpan::from_millis(500),
     };
     let mut steps = Vec::new();
-    let clock = bsp_model::time::QpcClock;
+    let clock = Stepping(still());
     let made = run(&job, None, (&clock, &Control::new()), &mut |done| steps.push(done)).unwrap();
     assert_eq!(made.duration, frames(30 + 40 + 30 + 30 + 20));
     assert_eq!((made.video.width, made.video.height), (320, 180));

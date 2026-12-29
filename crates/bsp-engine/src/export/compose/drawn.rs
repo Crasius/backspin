@@ -5,7 +5,6 @@
 use std::path::Path;
 
 use bsp_audio::{AAC_FRAME, CHANNELS};
-use bsp_input::raster::Canvas;
 use bsp_media::VideoSpec;
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
 use bsp_model::media_job::MediaMade;
@@ -13,11 +12,11 @@ use bsp_model::settings::RateControl;
 use bsp_model::time::{Clock as _, QpcClock};
 use bsp_model::units::{Bitrate, FrameRate, FrameSize};
 
-use super::blend::Nv12;
-use super::compose::{NewFile, Reel, facts_of, sound::Writer};
-use super::encode::{Stage, Stream};
-use super::spool::Spool;
-use super::{Control, ExportError};
+use super::{NewFile, Reel, facts_of, sound::Writer};
+use crate::export::encode::{Stage, Stream};
+use crate::export::picture::blend::Nv12;
+use crate::export::spool::Spool;
+use crate::export::{Control, ExportError};
 
 /// The video to make.
 pub struct Drawn<'a> {
@@ -75,8 +74,9 @@ pub fn run(
     };
     let mut picture = Nv12::new(width as usize, height as usize, false);
     for frame in 0..video.frames {
-        let pixels = draw(frame).and_then(|pixels| Canvas::of_pixels(width, height, pixels));
-        picture.blend(&pixels.ok_or(ExportError::Picture("a drawn frame"))?, [0, 0]);
+        let is_whole = |pixels: &Vec<u8>| pixels.len() == width as usize * height as usize * 4;
+        let pixels = draw(frame).filter(is_whole).ok_or(ExportError::Picture("a drawn frame"))?;
+        picture.blend(&pixels, [width, height], [0, 0]);
         reel.show(&picture)?;
     }
     let mut spool = reel.spool;

@@ -300,8 +300,7 @@ pub(super) fn follow(app: &mut App, ctx: &Context) {
     });
 }
 
-/// The layers of add-ons that can stand over the clip of `entry`; where there are some, the app
-/// draws no input overlay itself.
+/// The layers of add-ons that can stand over the clip of `entry`.
 pub(super) fn over(app: &App, entry: &ClipEntry) -> Vec<Rc<Added>> {
     let mut all = app.host.places.at(&Place::Overlay, Some(entry.sidecar.game.as_str()));
     all.retain(|added| !added.contribution.needs_input || input_path(&entry.video_path).is_file());

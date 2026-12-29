@@ -74,7 +74,7 @@ use crate::clips::budget::{self, DayLimit, local_day};
 use crate::clips::platform;
 use crate::clips::sidecar::{self, Draft, Written};
 use crate::clips::timeline::{ClipSamples, Tracks, clip_samples};
-use crate::clips::window::markers;
+use crate::clips::window::{Label, markers};
 use crate::clips::{check, input};
 use crate::recording::state;
 
@@ -91,6 +91,8 @@ pub(crate) struct ClipJob {
     pub(crate) draft: Draft,
     /// The events that may mark the clip.
     pub(crate) events: Vec<Event>,
+    /// The words of its bookmarks.
+    pub(crate) labels: Vec<Label>,
     /// The clip's input, while the session records it (`crate::clips::input`).
     pub(crate) input: Option<input::ClipInput>,
     pub(crate) paths: AppPaths,
@@ -317,7 +319,8 @@ fn write_clip(job: &mut ClipJob) -> Result<SavedClip, String> {
     // lies inside the written file (the file's duration adds the last sample's own length, one
     // frame or AAC packet), so no marker falls outside the file.
     let first = job.snapshot.start();
-    sidecar::mark(&mut sidecar, &job.draft, &markers(&job.events, first, job.snapshot.end()));
+    let marked = markers(&job.events, first, job.snapshot.end());
+    sidecar::mark(&mut sidecar, &job.draft, &marked, &job.labels);
     let local = job.draft.created.with_offset_minutes(job.utc_offset_minutes);
     let NewClipPath { video_path: path, fell_back } =
         library::new_clip_path_or_fallback(&job.paths, &sidecar, local)

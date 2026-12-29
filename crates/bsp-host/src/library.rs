@@ -429,7 +429,7 @@ fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
             kind: marker.kind.clone(),
             counts_as: counts_as.cloned().collect(),
             count: if is_streak { marker.value } else { 0 },
-            label: kind.map_or_else(|| marker.kind.clone(), |kind| kind.label(marker.value)),
+            label: kinds::label_of(&own.kinds, marker),
             at: Span(marker.at.as_millis()),
             weight: kind.map_or(0, |kind| kind.weight),
             ..Moment::default()

@@ -425,7 +425,7 @@ fn a_picked_game_stands_as_its_add_on_says_until_the_user_wants_days() {
 }
 
 #[test]
-fn a_tool_that_works_with_the_filter_is_there_while_one_is_on_and_gets_it() {
+fn a_tool_that_works_with_the_filter_stands_in_it_and_rests_without_one() {
     let with_tool = || {
         let (host, mut addons) = host();
         let save = adds("save", Place::WallTool, "Save as collection", None);
@@ -434,12 +434,21 @@ fn a_tool_that_works_with_the_filter_is_there_while_one_is_on_and_gets_it() {
         (host, addons)
     };
     let searched = Filter { search: "round".to_owned(), ..Filter::default() };
-    let (harness, _host, _scratch) = stage_of(with_tool(), searched, Theme::Dark, BOARD);
-    assert!(harness.query_by_label("Save as collection").is_none(), "a search is no filter");
+    let (mut harness, host, _scratch) = stage_of(with_tool(), searched, Theme::Dark, BOARD);
+    assert!(harness.query_by_label("Save as collection").is_none(), "it stands in the filter");
+    harness.get_by_role_and_label(Role::Button, "Filter").click();
+    settle(&mut harness);
+    let rests = harness.get_by_label("Save as collection");
+    assert!(rests.accesskit_node().is_disabled(), "a search is no filter");
+    rests.click();
+    settle(&mut harness);
+    assert_eq!(host.take_done(), []);
 
     let filter = Filter { place: Some(Where::ThisPcOnly), ..only(LEAGUE) };
     let (mut harness, host, _scratch) = stage_of(with_tool(), filter, Theme::Dark, BOARD);
     let clips = order(&harness).into_iter().map(Id).collect();
+    harness.get_by_role_and_label(Role::Button, "Filter").click();
+    settle(&mut harness);
     harness.get_by_label("Save as collection").click();
     settle(&mut harness);
     let filter = WallFilter {

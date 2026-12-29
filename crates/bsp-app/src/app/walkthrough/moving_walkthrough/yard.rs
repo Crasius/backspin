@@ -357,9 +357,12 @@ pub fn picks(parts: &mut Parts, folder: &Path) {
     });
 }
 
+/// Presses `button` once it can be pressed: the window asks the disk again when the library was read,
+/// and a click on a button that waits for that is no click.
 pub fn press(stage: &mut Stage, button: &str) {
     stage.until_drawn(button, |stage| {
-        stage.harness.query_by_role_and_label(Role::Button, button).is_some()
+        let found = stage.harness.query_by_role_and_label(Role::Button, button);
+        found.is_some_and(|node| !node.accesskit_node().is_disabled())
     });
     stage.harness.get_by_role_and_label(Role::Button, button).click();
     stage.harness.step();

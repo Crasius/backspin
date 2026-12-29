@@ -180,6 +180,75 @@ fn a_clip_that_is_only_in_the_folder_leaves_the_library() {
     assert!(copies.iter().all(|video| read_entry(video).unwrap().sidecar.copies.is_empty()));
 }
 
+/// The settings of `world` with the limits of Storage every clip here is past, by age and by budget.
+fn limit_storage(world: &World) {
+    let mut settings = Settings::default();
+    settings.addons.set_enabled(bsp_model::addon::AddonId::new(S3).unwrap(), true);
+    settings.storage.auto_clip_budget = ByteSize::from_bytes(16);
+    settings.storage.max_age_days = Some(1);
+    world.write_settings(&settings);
+}
+
+fn until_limits_ran(stage: &mut Stage) {
+    stage.until("retention's first pass", |app| {
+        !app.library.is_loading() && !app.retention.is_pending()
+    });
+    stage.settle();
+}
+
+/// The auto clip `n` that every limit would take.
+fn old_clip(n: u128) -> clips::Clip {
+    clips::Clip::new(n).kind(bsp_model::clip::ClipKind::Auto).days_ago(40)
+}
+
+/// A video that was here before its clip went to a folder is the last one in the library once the
+/// place's copy is gone: no limit takes it later.
+#[test]
+fn no_limit_takes_the_video_that_stays_after_a_move_to_a_folder() {
+    let (world, yard) = (world("moving-folder-limits", &[S3]), Yard::new());
+    yard.put(&world, 1, &old_clip(1), S3, true);
+    let folder = outside(&world);
+    let (mut stage, _) = start_with(world, &yard, &[S3], |parts| picks(parts, &folder));
+    begin(&mut stage, FOLDER, true);
+    until_says(&mut stage, MOVED);
+    press(&mut stage, "Close the move");
+    stage.settle();
+    let world = stage.into_world();
+    limit_storage(&world);
+    let mut stage = world.start();
+    until_limits_ran(&mut stage);
+    assert_eq!((ids(&stage), yard.entry(1).video_path.exists()), (vec![1], true));
+}
+
+/// The place's copy is gone and the folder went before the fetched video could leave: the limits
+/// leave the video alone while the move holds, and also once the user stopped and closed it.
+#[test]
+fn no_limit_takes_a_fetched_video_nothing_stands_for() {
+    let (world, yard) = (world("moving-fetched-limits", &[S3]), Yard::new());
+    yard.put(&world, 1, &old_clip(1), S3, true);
+    let id = yard.entry(1).id;
+    yard.act(S3, DELETE_REMOTE, &id.to_string());
+    let run = serde_json::json!({
+        "from": S3, "to": { "folder": outside(&world).join("gone") }, "delete": true, "clips": 1,
+        "bytes": 16, "current": id, "fetched": [id],
+    });
+    std::fs::create_dir_all(world.scratch.paths().local_dir()).unwrap();
+    std::fs::write(world.scratch.paths().clip_move_file(), run.to_string()).unwrap();
+    limit_storage(&world);
+    let (mut stage, _) = start(world, &yard, &[S3]);
+    until_limits_ran(&mut stage);
+    assert!(yard.entry(1).video_path.exists(), "the move still has it");
+    until_says(&mut stage, "gone cannot be reached. Connect it, then go on.");
+    press(&mut stage, STOP);
+    until_says(&mut stage, STOPPED);
+    press(&mut stage, "Close the move");
+    stage.settle();
+
+    let mut stage = stage.into_world().start();
+    until_limits_ran(&mut stage);
+    assert_eq!((ids(&stage), yard.entry(1).video_path.exists()), (vec![1], true));
+}
+
 /// The app goes at each job of the add-on, its effect on the disk or not, and starts again: no clip
 /// is lost, and the move ends as one that was never cut off.
 #[test]

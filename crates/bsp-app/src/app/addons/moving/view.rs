@@ -328,8 +328,8 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
             }
         }
         Asked::Close => {
-            if app.moves.run.take_if(|run| run.ended).is_some() {
-                app.moves.unsaved = true;
+            if app.moves.run.as_ref().is_some_and(|run| run.ended) {
+                app.moves.put_down();
             }
         }
         Asked::StartAgain(id) => app.addons.restart(id.as_str()),

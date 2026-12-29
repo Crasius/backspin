@@ -4,17 +4,22 @@
 //! the app's few background workers. A thread runs below normal priority, so a game keeps its CPU,
 //! stores its answer and then wakes the UI; while it copies it wakes it once per percent.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 
 use bsp_i18n::{Kept, kept};
-use bsp_store::library::clip_move::folder::{copy_to_folder, prove_in_folder};
-use bsp_store::library::{ClipEntry, Trigger, delete_clips};
+use bsp_model::ids::ClipId;
+use bsp_store::library::clip_move::folder::{copy_to_folder, prove_in_folder, renew_in_folder};
+use bsp_store::library::{ClipEntry, KeptReason, Trigger, delete_clips_if, read_listed};
 use egui::Context;
 
 use super::run::{self, Looked, Run, Unable};
 use super::step::Step;
+
+/// How often a clip that changes while it leaves is taken over again (our own).
+const TRIES: u8 = 3;
 
 /// What a worker came to.
 pub enum Worked {
@@ -24,8 +29,9 @@ pub enum Worked {
     /// Whether the folder has the clip as it is here.
     Proven(Result<bool, Unable>),
     /// The clip left this PC: whether it left the library with its video.
-    Left(Result<bool, Kept>),
-    Saved(Result<(), Kept>),
+    Left(Result<bool, Unable>),
+    /// The move is on the disk, and these clips of the one before it are seen to.
+    Saved(Result<Vec<ClipId>, Kept>),
     /// The thread did not start or ended without a word.
     Lost,
 }
@@ -114,6 +120,9 @@ pub fn own_work(step: Step, run: &Run, entry: &ClipEntry, heard: &Heard) -> Work
     let Some(folder) = run.to.folder() else { return Worked::Lost };
     let size = entry.size.as_bytes();
     let told = |gone| heard.told(size, gone);
+    if step == Step::Leave {
+        return Worked::Left(leave((run, folder), entry));
+    }
     let sidecar = run::sidecar_there(run, entry);
     match step {
         Step::Copy => {
@@ -124,22 +133,74 @@ pub fn own_work(step: Step, run: &Run, entry: &ClipEntry, heard: &Heard) -> Work
             let proven = prove_in_folder(folder, entry, &sidecar, &told);
             Worked::Proven(proven.map_err(|why| run::unable(folder, why)))
         }
-        Step::Leave => Worked::Left(leave(entry)),
         _ => Worked::Lost,
     }
 }
 
-/// Takes the video of `entry` off this PC, and the whole clip when no other place holds it.
-fn leave(entry: &ClipEntry) -> Result<bool, Kept> {
-    let is_elsewhere = entry.standing_copy_of_video().is_some();
-    let trigger = if is_elsewhere {
-        Trigger::CopyStays { why: "the user moved it to a folder" }
-    } else {
-        Trigger::MovedOut
-    };
-    let outcome = delete_clips(std::slice::from_ref(entry), trigger);
-    match outcome.kept_reason(entry.id) {
-        Some(reason) => Err(kept!("moves.not_left", error = reason.to_string())),
-        None => Ok(!is_elsewhere),
+/// Takes the video of `seen` off this PC, and the whole clip when no other place holds it. The user
+/// may have tagged the clip since it was copied and proven, so the folder gets the clip
+/// as it is now first, and the clip goes only while it is still that one (`delete_clips_if`): a
+/// change in between is taken over and the delete tried again.
+fn leave((run, folder): (&Run, &Path), seen: &ClipEntry) -> Result<bool, Unable> {
+    let not_left = |why: String| Unable::Clip(kept!("moves.not_left", error = why));
+    let mut why = KeptReason::Changed;
+    for _ in 0..TRIES {
+        let now = read_listed(&seen.video_path).map_err(|error| not_left(error.to_string()))?;
+        renew_in_folder(folder, &now, &run::sidecar_there(run, &now))
+            .map_err(|why| run::unable(folder, why))?;
+        let is_elsewhere = now.standing_copy_of_video().is_some();
+        let trigger = if is_elsewhere {
+            Trigger::CopyStays { why: "the user moved it to a folder" }
+        } else {
+            Trigger::MovedOut
+        };
+        let outcome =
+            delete_clips_if(std::slice::from_ref(&now), trigger, &|taken, now| taken == now);
+        match outcome.kept_reason(now.id) {
+            None => return Ok(!is_elsewhere),
+            Some(KeptReason::Changed) => {}
+            Some(other) => {
+                why = other.clone();
+                break;
+            }
+        }
+    }
+    Err(not_left(why.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_model::addon::AddonId;
+    use bsp_store::library::{read_entry, set_tags};
+
+    use super::super::run::{Goes, Out};
+    use super::*;
+    use crate::app::walkthrough::{Clip, World};
+
+    fn heard() -> Heard {
+        let (is_stopped, gone) = (AtomicBool::new(false), AtomicU64::new(0));
+        Heard { is_stopped, gone, ctx: Context::default() }
+    }
+
+    /// The user tags a clip while its copy is proven and the one at the place is deleted: the clip
+    /// that leaves for the folder has the tags there.
+    #[test]
+    fn a_clip_leaves_with_what_the_user_changed_meanwhile() {
+        let world = World::new("moving-leave");
+        let paths = world.scratch.paths();
+        let entry = Clip::new(1).write(&paths);
+        let folder = paths.local_dir().with_file_name("nas");
+        std::fs::create_dir_all(&folder).unwrap();
+        let to = Goes::Out(Out::Folder(folder.clone()));
+        let from = AddonId::new("cloud-s3").unwrap();
+        let run = Run::of((from, to, true), vec![entry.id], entry.size.as_bytes());
+        assert!(matches!(own_work(Step::Copy, &run, &entry, &heard()), Worked::Copied(Ok(()))));
+        set_tags(&entry, &["ace".to_owned()]).unwrap();
+        let left = own_work(Step::Leave, &run, &entry, &heard());
+        assert!(matches!(left, Worked::Left(Ok(true))));
+        assert!(!entry.video_path.exists() && !entry.sidecar_path.exists());
+        let game = entry.video_path.parent().unwrap().file_name().unwrap();
+        let there = folder.join(game).join(entry.video_path.file_name().unwrap());
+        assert_eq!(read_entry(&there).unwrap().sidecar.tags, ["ace"]);
     }
 }

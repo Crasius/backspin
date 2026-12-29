@@ -382,8 +382,8 @@ impl App {
             let now = self.clock.wall_now();
             let settings = self.settings.settings();
             let addons = self.addons.usable(&settings.addons);
-            let (entries, link) = (self.library.entries_here(), &self.link);
-            let storage = &settings.storage;
+            let (entries, link) = (self.moves.others(self.library.entries_here()), &self.link);
+            let storage = (&settings.storage, self.paths.clip_move_file());
             self.retention.start((&entries, &addons), storage, now, link, ctx, &self.background);
         }
         let count = self.library.entries().len();

@@ -8,6 +8,18 @@
 //! marked as brought back to stay here. A clip that leaves the library with a move to a folder is
 //! noted first ([`Run::leaving`]), so a crash after it does not count it as lost.
 //!
+//! **The last video.** Before the copy in the first place goes, what stays here is made safe from the
+//! limits of Storage and from the add-ons' own rules, in an order that leaves no gap
+//! (`bsp_store::retention`, Decided again): the mark is written ([`keep`]), then the video is looked
+//! for once more, and only then the delete is asked for. A video that went between the look and the
+//! mark went on the word of a copy that is still there, so the next look starts over from it.
+//!
+//! - To this PC every video that is here is marked.
+//! - To a folder a video the move did not fetch is marked, unless another place has a copy of it.
+//!   A fetched one leaves with the move and is guarded by [`Run::fetched`] until then.
+//! - A clip that is given up, and every clip of a move the user closes ([`settle`]), is marked when
+//!   the move fetched its video and no copy stands for it any more.
+//!
 //! Where a move goes is a [`Goes`]: a file of a version that knew only storage places names one by
 //! its id, as this one does.
 
@@ -21,7 +33,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 use bsp_store::json_file;
 use bsp_store::library::clip_move::folder::{CopyError, find_in_folder};
-use bsp_store::library::{ClipEntry, patch_brought_back, read_listed, update_sidecar};
+use bsp_store::library::{ClipEntry, patch_brought_back, read_entry, read_listed, update_sidecar};
 use serde::{Deserialize, Serialize};
 use ui_settings::FreeSpace;
 
@@ -206,8 +218,8 @@ pub enum Unable {
     Clip(Kept),
     /// The move cannot go on.
     Move(Kept),
-    /// The user stopped it.
-    Stopped,
+    /// The next look decides: the user stopped a copy, or the video went meanwhile.
+    Again,
 }
 
 /// Reads the clip, decides its next step and writes down what the step needs (module doc).
@@ -234,7 +246,12 @@ pub fn look(look: Look) -> Result<Looked, Unable> {
                 run.fetched.push(clip);
             }
         }
-        Step::Delete => mark(&entry, &run.from, true).map_err(Unable::Clip)?,
+        Step::Delete => {
+            mark(&entry, &run.from, true).map_err(Unable::Clip)?;
+            if run.to.goal() == Goal::Folder && !case.fetched && !is_elsewhere(&entry, &run.from) {
+                keep(&entry)?;
+            }
+        }
         Step::Leave => run.leaving = Some((clip, entry.size.as_bytes())),
         // The copy in X stays after all, so its add-on's own rules hold for the clip again.
         Step::Done | Step::Remove(_) if case.gives_up && facts.in_x.is_some() => {
@@ -247,12 +264,15 @@ pub fn look(look: Look) -> Result<Looked, Unable> {
     } else if let (Step::Copy, Some(folder)) = (step, run.to.folder()) {
         folder_takes(folder, entry.size, free)?;
     }
-    let stays = run.to.goal() == Goal::ThisPc && is_here && !case.gives_up;
+    let is_last = case.gives_up
+        && case.fetched
+        && step == Step::Done
+        && entry.standing_copy_of_video().is_none();
+    let stays = is_here && (is_last || (run.to.goal() == Goal::ThisPc && !case.gives_up));
     if stays {
-        patch_brought_back(&entry.sidecar_path, clip, true)
-            .map_err(|error| Unable::Clip(kept!("moves.unmarked", error = error.to_string())))?;
+        keep(&entry)?;
     }
-    if stays || (step == Step::Done && !is_here) {
+    if stays || (step == Step::Done && (!is_here || entry.sidecar.brought_back)) {
         run.fetched.retain(|held| *held != clip);
     }
     save(&file, Some(&run)).map_err(Unable::Move)?;
@@ -286,7 +306,7 @@ pub fn unable(folder: &Path, why: CopyError) -> Unable {
             Unable::Move(kept!("moves.folder_away", folder = name))
         }
         CopyError::Full => Unable::Move(kept!("moves.folder_full", folder = name)),
-        CopyError::Stopped => Unable::Stopped,
+        CopyError::Stopped => Unable::Again,
         CopyError::Failed(error) => {
             Unable::Clip(kept!("moves.not_copied", folder = name, error = error.to_string()))
         }
@@ -343,6 +363,37 @@ fn fits(what: Text, folder: &Path, bytes: u64, free: FreeSpace) -> Result<(), Ke
     Err(kept!("moves.no_room", what = &Kept::from(what), free = free, needs = needs))
 }
 
+/// Marks the video of `entry` as one that stays on this PC, and looks whether it is still there
+/// (module doc, The last video).
+fn keep(entry: &ClipEntry) -> Result<(), Unable> {
+    patch_brought_back(&entry.sidecar_path, entry.id, true)
+        .map_err(|error| Unable::Clip(kept!("moves.unmarked", error = error.to_string())))?;
+    if entry.video_path.exists() { Ok(()) } else { Err(Unable::Again) }
+}
+
+/// Whether a place other than `from` has a checked copy of the video of `entry` as it is.
+fn is_elsewhere(entry: &ClipEntry, from: &AddonId) -> bool {
+    entry.sidecar.copies.iter().any(|copy| {
+        &copy.addon != from
+            && copy.stands_for_video
+            && copy.matches_video(entry.size, entry.modified)
+    })
+}
+
+/// Marks each of `videos`, which a move that is over had fetched, as one that stays when no copy
+/// stands for it (module doc, The last video).
+pub fn settle(videos: &[PathBuf]) -> Result<(), Kept> {
+    for video in videos {
+        // One that is not here any more needs no mark.
+        let Ok(entry) = read_entry(video) else { continue };
+        if entry.standing_copy_of_video().is_none() {
+            patch_brought_back(&entry.sidecar_path, entry.id, true)
+                .map_err(|error| kept!("moves.unmarked", error = error.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
 /// Says in the clip's sidecar that the user moved it away from `addon`, so that add-on does not
 /// upload it again by itself (`Sidecar::moved_from`), or takes that back.
 fn mark(entry: &ClipEntry, addon: &AddonId, left: bool) -> Result<(), Kept> {
@@ -365,6 +416,7 @@ mod tests {
     use bsp_store::library::clip_move::on_the_way;
 
     use super::*;
+    use crate::app::walkthrough::{Clip, World};
 
     const GB: u64 = 1_000_000_000;
 
@@ -398,6 +450,17 @@ mod tests {
         let held = ask('C', 'D', 3).unwrap_err();
         assert!(held.starts_with("The drive of Backspin's own files has 3"), "{held}");
         assert_eq!(ask('X', 'X', 5), Ok(()), "the fetch finds out");
+    }
+
+    /// The limits took the video between the look and the mark, on the word of the copy that is to go:
+    /// nothing is deleted, and the next look fetches the clip again.
+    #[test]
+    fn a_video_that_went_before_its_mark_is_looked_at_again() {
+        let world = World::new("moving-keep");
+        let entry = Clip::new(1).write(&world.scratch.paths());
+        assert!(keep(&entry).is_ok());
+        std::fs::remove_file(&entry.video_path).unwrap();
+        assert!(matches!(keep(&entry), Err(Unable::Again)));
     }
 
     /// The add-ons read which clips are on their way from the file the app writes, and a file that

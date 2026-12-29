@@ -21,6 +21,9 @@
 //!   limit of Storage pass over such a clip and do not count it (`bsp_store::retention`), so
 //!   hundreds of gigabytes that come back push nothing out, and the place's copy can go without
 //!   the clip going with it later.
+//! - **The last video.** What stays here without a copy at any place is marked the same way before
+//!   the place's copy goes, or when the move is stopped or closed (`run`, The last video), so
+//!   neither the limits nor an add-on takes it later.
 //! - **To a folder** the copy has the same mark for the day the folder is opened as a clips folder.
 //!   A folder that is away or full holds the move.
 //! - **The check** (`check`) asks the second place at that moment, on the folder, bucket or account
@@ -65,6 +68,7 @@ pub mod view;
 mod worker;
 pub mod writes;
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use bsp_addon::message::action::{
@@ -109,6 +113,9 @@ pub struct Moves {
     free: FreeSpace,
     /// `run` changed since a worker last wrote it.
     unsaved: bool,
+    /// The clips whose video a move that is over had fetched and did not remove. Nothing else
+    /// happens before a worker saw to them and wrote `run` over their names (`run::settle`).
+    left: Vec<ClipId>,
     doing: Doing,
     /// What the move knows of the clip on its way beside its files.
     way: Way,
@@ -197,6 +204,7 @@ impl Moves {
             is_told: false,
             free,
             unsaved: false,
+            left: Vec::new(),
             doing: Doing::Idle,
             way: Way::default(),
             in_a_row: 0,
@@ -242,8 +250,23 @@ impl Moves {
     fn start(&mut self, run: Run) {
         self.in_a_row = 0;
         self.is_unread = false;
-        self.unsaved = true;
+        self.put_down();
         self.run = Some(run);
+    }
+
+    /// The move is over for good: another one takes its place, or the user closed it.
+    fn put_down(&mut self) {
+        self.left.extend(self.run.take().into_iter().flat_map(|run| run.fetched));
+        self.unsaved = true;
+    }
+
+    /// The clips of `entries` that are not on their way: a video the move fetched is no clip that
+    /// got old here.
+    pub fn others(&self, mut entries: Vec<ClipEntry>) -> Vec<ClipEntry> {
+        if let Some(run) = &self.run {
+            entries.retain(|e| run.current != Some(e.id) && !run.fetched.contains(&e.id));
+        }
+        entries
     }
 
     /// Whether the clip on its way is only put away.
@@ -276,6 +299,9 @@ pub fn follow(app: &mut App, ctx: &Context) {
 
 /// The move's part of a pass after the workers' answers.
 fn go(app: &mut App, ctx: &Context) {
+    if !app.moves.left.is_empty() {
+        return;
+    }
     if app.moves.going().is_none() {
         app.moves.waits = None;
         app.moves.way.is_proven = false;
@@ -349,12 +375,19 @@ fn stop_now(app: &mut App) -> bool {
 
 /// Writes the move down when it changed and no other task of it runs, so two writes never race.
 fn save(app: &mut App, ctx: &Context) {
-    if !app.moves.unsaved || !matches!(app.moves.doing, Doing::Idle) {
+    let is_reading = !app.moves.left.is_empty() && app.library.is_loading();
+    if !app.moves.unsaved || !matches!(app.moves.doing, Doing::Idle) || is_reading {
         return;
     }
     app.moves.unsaved = false;
+    let left = app.moves.left.clone();
+    let videos = left.iter().filter_map(|clip| app.library.entry(*clip));
+    let videos: Vec<PathBuf> = videos.map(|entry| entry.video_path.clone()).collect();
     let (run, file) = (app.moves.run.clone(), app.moves.paths.clip_move_file());
-    let worker = Worker::start(ctx, move |_| Worked::Saved(run::save(&file, run.as_ref())));
+    let worker = Worker::start(ctx, move |_| {
+        let settled = run::settle(&videos).and_then(|()| run::save(&file, run.as_ref()));
+        Worked::Saved(settled.map(|()| left))
+    });
     app.moves.doing = Doing::Working { worker, is_cuttable: false };
 }
 
@@ -447,7 +480,7 @@ fn take_worked(app: &mut App, ctx: &Context) {
         }
         Worked::Copied(Err(why)) | Worked::Proven(Err(why)) => unable(app, ctx, why),
         Worked::Left(left) => has_left(app, ctx, left),
-        Worked::Saved(Ok(())) => {}
+        Worked::Saved(Ok(settled)) => app.moves.left.retain(|clip| !settled.contains(clip)),
         // A move that ended has nothing left to lose.
         Worked::Saved(Err(why)) if app.moves.going().is_none() => {
             tracing::warn!("{}", why.source());
@@ -460,20 +493,27 @@ fn take_worked(app: &mut App, ctx: &Context) {
 fn unable(app: &mut App, ctx: &Context, why: Unable) {
     match why {
         Unable::Clip(why) => fail(app, ctx, why),
+        // A stop does not wait for a folder that is away: the clip is put away without it.
+        Unable::Move(_) if app.moves.is_stopping() && app.moves.way.gives_up.is_none() => {
+            app.moves.way.gives_up = Some(GivesUp::Stopped);
+        }
         Unable::Move(why) => hold(app, ctx, why),
-        // The next look puts the clip away.
-        Unable::Stopped => {}
+        // The next look decides.
+        Unable::Again => {}
     }
 }
 
 /// The clip left this PC for its folder, and the library too when it is nowhere else, or why not.
-fn has_left(app: &mut App, ctx: &Context, left: Result<bool, Kept>) {
+fn has_left(app: &mut App, ctx: &Context, left: Result<bool, Unable>) {
     let Some(clip) = app.moves.clip() else { return };
     let is_whole = match left {
         Ok(is_whole) => is_whole,
         Err(why) => {
             jobs::reopen(app, Step::Leave, false);
-            return jobs::job_failed(app, ctx, Step::Leave, why);
+            return match why {
+                Unable::Clip(why) => jobs::job_failed(app, ctx, Step::Leave, why),
+                why => unable(app, ctx, why),
+            };
         }
     };
     if is_whole {

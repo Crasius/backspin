@@ -104,6 +104,16 @@ pub fn untag(clips: impl IntoIterator<Item = ClipId>, words: &[&str]) {
     run::order(Op::Clips(ClipOp::Tag { clips, add: Vec::new(), remove }));
 }
 
+/// Keeps something about several clips at once, each with its own: one change of the library, not
+/// one for every clip.
+pub fn set_facts<F: Fact>(facts: impl IntoIterator<Item = (ClipId, F)>) {
+    let values: Vec<_> =
+        facts.into_iter().map(|(clip, fact)| (clip, Blob(encode(&fact)))).collect();
+    if !values.is_empty() {
+        run::order(Op::Clips(ClipOp::SetFacts { name: F::NAME.to_owned(), values }));
+    }
+}
+
 /// Moves clips to the bin, after the app asked the user.
 pub async fn delete(clips: Vec<ClipId>) -> crate::Result {
     run::work_only(Op::Clips(ClipOp::Delete(clips))).await
@@ -129,9 +139,11 @@ pub trait ClipExt {
     fn picture(&self) -> Picture;
     /// Its picture at a time.
     fn picture_at(&self, at: Span) -> Picture;
-    /// When it ends.
+    /// When its last picture was taken.
     fn ends(&self) -> Time;
-    /// Its moments of a kind.
+    /// What the game said of its session, by the game's own name for it: `clip.session("map")`.
+    fn session(&self, name: &str) -> Option<&str>;
+    /// Its moments of a kind, with those that count as it: a headshot is a `kill` too.
     fn moments_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Moment>;
 }
 
@@ -146,13 +158,13 @@ impl ClipExt for Clip {
     }
 
     fn set_fact<F: Fact>(&self, fact: &F) {
-        let (name, value) = (F::NAME.to_owned(), Blob(encode(fact)));
-        run::order(Op::Clips(ClipOp::SetFact { clip: self.id, name, value }));
+        let (name, values) = (F::NAME.to_owned(), vec![(self.id, Blob(encode(fact)))]);
+        run::order(Op::Clips(ClipOp::SetFacts { name, values }));
     }
 
     fn forget_fact<F: Fact>(&self) {
-        let (name, value) = (F::NAME.to_owned(), Blob::default());
-        run::order(Op::Clips(ClipOp::SetFact { clip: self.id, name, value }));
+        let (name, values) = (F::NAME.to_owned(), vec![(self.id, Blob::default())]);
+        run::order(Op::Clips(ClipOp::SetFacts { name, values }));
     }
 
     fn tag(&self, word: &str) {
@@ -195,7 +207,11 @@ impl ClipExt for Clip {
         self.created + self.length
     }
 
+    fn session(&self, name: &str) -> Option<&str> {
+        self.session.get(name).map(String::as_str)
+    }
+
     fn moments_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Moment> {
-        self.moments.iter().filter(move |moment| moment.kind == kind)
+        self.moments.iter().filter(move |moment| moment.is(kind))
     }
 }

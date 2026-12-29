@@ -485,7 +485,7 @@ fn board_wall_edit_the_details_panel_renames_the_hero() {
     // Under the name follow the facts: the favourite is the star in the head, and tags are an
     // add-on's.
     let game = stage.harness.get_by_label("Game: Counter-Strike 2").rect();
-    assert_at(game, board(1101.0, 522.0, vec2(319.0, 32.0)), "the first fact");
+    assert_at(game, board(1101.0, 402.0, vec2(319.0, 32.0)), "the first fact");
     // The controls end at the panel's padding, 1420: the 320 px picture, a point wider than the
     // panel's 319 of content, does not widen them.
     assert!((game.right() - 1420.0).abs() < 0.01, "the fact's right: {game:?}");

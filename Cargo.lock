@@ -1196,9 +1196,11 @@ name = "bsp-wasm"
 version = "0.7.3"
 dependencies = [
  "backspin-contract",
+ "ring",
  "thiserror 2.0.21",
  "tracing",
  "wasmtime",
+ "wat",
  "windows",
 ]
 

@@ -15,6 +15,7 @@
 //! - [`exe`]: the file names the base's programs ship under and the prefix of every add-on's.
 //! - [`addon`]: an add-on's id and its switch, the only thing the base stores about one.
 //!   A clip's copies on an add-on's targets are in [`clip::copy`].
+//! - [`media_job`]: what is made from clips for an add-on, as the export worker's job.
 //! - `scratch` (feature `test-support`): a test process's word that its files are scratch, which
 //!   the writers that flush to the disk read.
 //!
@@ -30,6 +31,7 @@ pub mod event;
 pub mod exe;
 pub mod game;
 pub mod ids;
+pub mod media_job;
 mod platform;
 #[cfg(any(test, feature = "test-support"))]
 pub mod scratch;

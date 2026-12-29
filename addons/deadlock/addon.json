@@ -3,11 +3,11 @@
   "name": "Deadlock",
   "version": "1.0.0",
   "contract": 3,
-  "description": "Auto clips of your kills, read from the badges at the top of the screen.",
+  "description": "Auto clips of your kills.",
   "author": "Northbyte",
   "translations": {
-    "de": {"description": "Auto-Clips deiner Kills, gelesen aus den Abzeichen am oberen Bildrand."},
-    "es": {"description": "Clips automáticos de tus kills, leídos de las insignias en la parte superior de la pantalla."}
+    "de": {"description": "Auto-Clips deiner Kills."},
+    "es": {"description": "Clips automáticos de tus kills."}
   },
   "has_code": false,
   "contributions": [],

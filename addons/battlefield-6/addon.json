@@ -3,11 +3,11 @@
   "name": "Battlefield 6",
   "version": "1.0.0",
   "contract": 3,
-  "description": "Auto clips of your multi-kills, read from the score tags beside the crosshair.",
+  "description": "Auto clips of your multi-kills.",
   "author": "Northbyte",
   "translations": {
-    "de": {"description": "Auto-Clips deiner Multi-Kills, gelesen aus den Punktemeldungen neben dem Fadenkreuz."},
-    "es": {"description": "Clips automáticos de tus multikills, leídos de los avisos de puntos junto al crosshair."}
+    "de": {"description": "Auto-Clips deiner Multi-Kills."},
+    "es": {"description": "Clips automáticos de tus multikills."}
   },
   "has_code": false,
   "contributions": [],

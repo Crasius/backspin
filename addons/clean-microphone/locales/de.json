@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Sauberes Mikrofon",
-    "description": "Nimmt Lüfter, Tasten und Brummen aus deiner Stimme, in einer Kopie des Clips."
+    "description": "Nimmt Lüfter, Tasten und Brummen aus deiner Stimme."
   },
   "settings": {
     "strength": {

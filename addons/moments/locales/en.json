@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Moments",
-    "description": "Lists what happens in a clip beside the player. A click jumps there."
+    "description": "Lists what happens in a clip. A click jumps there."
   },
   "settings": {
     "ahead": {

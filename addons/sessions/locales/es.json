@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Sesiones",
-    "description": "Agrupa tus clips por la noche en que jugaste, y el entrenamiento de puntería por escenario."
+    "description": "Agrupa clips por noche y entrenamientos por escenario."
   },
   "settings": {
     "turns_at": {

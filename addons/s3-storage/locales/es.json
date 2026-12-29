@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Tu propio almacenamiento en la nube",
-    "description": "Sube tus clips a tu propio bucket compatible con S3 y los reproduce desde ahí."
+    "description": "Guarda tus clips en tu propio bucket compatible con S3."
   },
   "groups": {
     "place": "A dónde van los clips",

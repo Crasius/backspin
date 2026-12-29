@@ -7,7 +7,7 @@
   "author": "Northbyte",
   "translations": {
     "de": {"name": "Kamin", "description": "Warme Holztöne und weiche Ecken, für lange Abende."},
-    "es": {"name": "Chimenea", "description": "Tonos cálidos de madera y esquinas suaves, para noches largas."}
+    "es": {"name": "Chimenea", "description": "Tonos cálidos de madera y esquinas suaves."}
   },
   "has_code": false,
   "theme": {

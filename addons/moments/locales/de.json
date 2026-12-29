@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Momente",
-    "description": "Zeigt neben dem Player, was in einem Clip passiert. Ein Klick springt dorthin."
+    "description": "Zeigt, was in einem Clip passiert. Ein Klick springt dahin."
   },
   "settings": {
     "ahead": {

@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Momentos",
-    "description": "Muestra junto al reproductor lo que pasa en un clip. Un clic salta ahí."
+    "description": "Muestra lo que pasa en un clip. Un clic salta ahí."
   },
   "settings": {
     "ahead": {

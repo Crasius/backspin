@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Sessions",
-    "description": "Ordnet deine Clips nach dem Abend, an dem du gespielt hast, und Aim-Training nach Szenario."
+    "description": "Ordnet Clips nach Abend und Aim-Training nach Szenario."
   },
   "settings": {
     "turns_at": {

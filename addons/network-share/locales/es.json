@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Carpeta de red",
-    "description": "Mueve tus clips a una carpeta de tu NAS o de otra PC y los reproduce desde ahí."
+    "description": "Mueve tus clips a una carpeta de tu NAS o de otra PC."
   },
   "groups": {
     "place": "A dónde van los clips",

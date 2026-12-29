@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Matches aufnehmen",
-    "description": "Nimmt ganze Matches von Anfang bis Ende auf, neben deinen Clips."
+    "description": "Nimmt ganze Matches auf, neben deinen Clips."
   },
   "settings": {
     "what": {

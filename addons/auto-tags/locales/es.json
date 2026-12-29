@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Etiquetas automáticas",
-    "description": "Etiqueta los clips nuevos con su modo, su mapa y tus mejores kills."
+    "description": "Etiqueta los clips nuevos por modo, mapa y mejores kills."
   },
   "settings": {
     "mode": {

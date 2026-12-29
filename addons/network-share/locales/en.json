@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Network share",
-    "description": "Moves your clips to a folder on your NAS or another PC and plays them from there."
+    "description": "Moves your clips to a folder on your NAS or another PC."
   },
   "groups": {
     "place": "Where clips go",

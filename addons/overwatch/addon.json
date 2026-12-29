@@ -3,11 +3,11 @@
   "name": "Overwatch",
   "version": "1.0.0",
   "contract": 3,
-  "description": "Auto clips of your eliminations, read from the notice below the crosshair.",
+  "description": "Auto clips of your eliminations.",
   "author": "Northbyte",
   "translations": {
-    "de": {"description": "Auto-Clips deiner Eliminierungen, gelesen aus der Meldung unter dem Fadenkreuz."},
-    "es": {"description": "Clips automáticos de tus eliminaciones, leídos del aviso debajo del crosshair."}
+    "de": {"description": "Auto-Clips deiner Eliminierungen."},
+    "es": {"description": "Clips automáticos de tus eliminaciones."}
   },
   "has_code": false,
   "contributions": [],

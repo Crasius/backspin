@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Sessions",
-    "description": "Groups your clips by the evening you played, and aim training by scenario."
+    "description": "Groups your clips by evening, and aim training by scenario."
   },
   "settings": {
     "turns_at": {

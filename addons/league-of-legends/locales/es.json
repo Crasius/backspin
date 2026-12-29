@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "League of Legends",
-    "description": "Tus clips por partida, con campeón, resultado y build, y un historial de partidas."
+    "description": "Clips de tus multikills, por partida, con el resultado."
   },
   "settings": {
     "pictures": {

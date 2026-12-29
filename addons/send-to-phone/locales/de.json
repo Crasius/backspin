@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Aufs Handy senden",
-    "description": "Bringt einen Clip zu Hause auf dein Handy, mit einem Code zum Scannen."
+    "description": "Bringt einen Clip aufs Handy, mit einem Code zum Scannen."
   },
   "settings": {
     "quality": "Qualität"

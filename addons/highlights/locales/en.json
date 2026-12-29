@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Highlights",
-    "description": "Joins the best moments of an evening or a match into one video."
+    "description": "Joins the best moments of an evening into one video."
   },
   "settings": {
     "by_itself": {

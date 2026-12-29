@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Dota 2",
-    "description": "Auto clips of your kills, from what the game posts to this PC by itself."
+    "description": "Auto clips of your multi-kills."
   },
   "may": {
     "game": "to notice kills and other moments"

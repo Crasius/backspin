@@ -1,6 +1,6 @@
 {
   "addon": {
     "name": "KovaaK's",
-    "description": "Highscore clips of your runs, from the stats files KovaaK's writes."
+    "description": "Auto clips of your highscores."
   }
 }

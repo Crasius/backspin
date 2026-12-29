@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Record matches",
-    "description": "Records whole matches from start to end, beside your clips."
+    "description": "Records whole matches, beside your clips."
   },
   "settings": {
     "what": {

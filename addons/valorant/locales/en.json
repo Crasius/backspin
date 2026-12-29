@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "VALORANT",
-    "description": "Auto clips of your kills, grouped by round, with the modes you choose."
+    "description": "Auto clips of your kills, clutches and knife kills."
   },
   "may": {
     "game": "to notice kills and other moments"

@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Lo mejor del día",
-    "description": "Marca el mejor clip de cada día y hace con él la jugada del día."
+    "description": "Marca el mejor clip de cada día y crea un video con él."
   },
   "groups": {
     "video": "El video"

@@ -1,6 +1,6 @@
 {
   "addon": {
     "name": "Aimlabs",
-    "description": "Clips de los récords de tus runs, a partir de los resultados que Aimlabs guarda en esta PC."
+    "description": "Clips automáticos de tus récords."
   }
 }

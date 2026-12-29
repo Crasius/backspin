@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Clean microphone",
-    "description": "Takes fans, keys and hum out of your voice, in a copy of the clip."
+    "description": "Takes fans, keys and hum out of your voice."
   },
   "settings": {
     "strength": {

@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Backspin Cloud",
-    "description": "Guarda tus clips en Backspin Cloud y los reproduce desde ahí."
+    "description": "Guarda tus clips en la nube y los reproduce desde ahí."
   },
   "settings": {
     "frees_space": {

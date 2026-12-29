@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Netzwerkfreigabe",
-    "description": "Verschiebt deine Clips in einen Ordner auf deinem NAS oder einem anderen PC und spielt sie von dort ab."
+    "description": "Verschiebt deine Clips auf dein NAS oder einen anderen PC."
   },
   "groups": {
     "place": "Wohin Clips kommen",

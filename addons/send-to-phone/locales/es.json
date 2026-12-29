@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Enviar al teléfono",
-    "description": "Pasa un clip a tu teléfono en casa con un código para escanear."
+    "description": "Pasa un clip a tu teléfono con un código para escanear."
   },
   "settings": {
     "quality": "Calidad"

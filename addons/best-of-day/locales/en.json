@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Best of the day",
-    "description": "Marks the best clip of each day and makes a play of the day from it."
+    "description": "Marks each day's best clip and makes a video from it."
   },
   "groups": {
     "video": "The video"

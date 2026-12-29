@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Eigener Cloud-Speicher",
-    "description": "Lädt deine Clips in deinen eigenen S3-kompatiblen Bucket hoch und spielt sie von dort ab."
+    "description": "Bewahrt deine Clips in deinem eigenen S3-Bucket auf."
   },
   "groups": {
     "place": "Wohin Clips kommen",

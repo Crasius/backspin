@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Counter-Strike 2",
-    "description": "Deine Clips nach Match, mit Map, Punktestand und Ergebnis, und alle bisherigen Matches."
+    "description": "Auto-Clips deiner Multi-Kills, nach Match mit Map und Stand."
   },
   "page": {
     "title": "CS2-Matches",

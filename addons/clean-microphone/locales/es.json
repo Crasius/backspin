@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Micrófono limpio",
-    "description": "Quita ventiladores, teclas y zumbidos de tu voz, en una copia del clip."
+    "description": "Quita ventiladores, teclas y zumbidos de tu voz."
   },
   "settings": {
     "strength": {

@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Grabar partidas",
-    "description": "Graba partidas enteras de principio a fin, además de tus clips."
+    "description": "Graba partidas enteras, además de tus clips."
   },
   "settings": {
     "what": {

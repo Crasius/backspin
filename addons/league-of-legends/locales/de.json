@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "League of Legends",
-    "description": "Deine Clips nach Match, mit Champion, Ergebnis und Build, und alle bisherigen Matches."
+    "description": "Auto-Clips deiner Multi-Kills, nach Match mit Ergebnis."
   },
   "settings": {
     "pictures": {

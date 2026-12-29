@@ -19,7 +19,7 @@ pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Stand
 pub use self::kinds::{Action, Page, Section, Setup};
 use self::wire::Wire;
 use bsp_i18n::Kept;
-use bsp_ipc::{Command, IpcError, Notice};
+use bsp_ipc::{Command, Notice};
 use bsp_model::control::{DeviceInfo, GpuInfo, MicLevel};
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
 use bsp_model::settings::{AudioSettings, GameField, OverlaySettings, RecordingSettings, Settings};
@@ -141,20 +141,6 @@ pub struct SettingsPage {
     pub(crate) layers: Layers,
 }
 
-/// The page's texts before anything was asked of Windows or the recorder.
-fn first_texts(settings: &Settings, paths: &AppPaths, detected: &[DetectedGame]) -> Texts {
-    Texts::build(&Inputs {
-        settings,
-        devices: None,
-        gpus: None,
-        screen: SCREEN,
-        integrations: None,
-        paths,
-        running: None,
-        detected,
-    })
-}
-
 impl SettingsPage {
     pub fn new(setup: Setup) -> Self {
         let Setup {
@@ -181,7 +167,7 @@ impl SettingsPage {
             activity.push(Level::Warning, crate::activity::load_note(note, &paths));
         }
         let detected_games = games_file::read(&paths);
-        let texts = first_texts(&draft, &paths, &detected_games);
+        let texts = Texts::first(&draft, &paths, &detected_games);
         let mut messages = Messages::default();
         messages.derive(&draft, None, None);
         let game_settings = GameSettings::new(paths.local_dir(), steam.clone(), spawner.clone());
@@ -322,7 +308,7 @@ impl SettingsPage {
             // A failed send asks again in the next frame the app draws; no frame is requested.
             self.wire.lists_wanted = !lists.iter().all(|command| link.send(command).is_ok());
         }
-        self.send_queued(link);
+        wire::send_queued(self, link);
         if std::mem::take(&mut self.save_wanted) {
             self.saver.schedule(When::Now, ctx.input(|input| input.time));
         }
@@ -383,21 +369,6 @@ impl SettingsPage {
         // A game that left ends its part of the hold: what waited only for it is saved.
         self.save_wanted |= saves;
         self.refresh();
-    }
-
-    /// Sends what the pages queued; a program file the recorder did not get fails its dialog.
-    fn send_queued(&mut self, link: &dyn RecorderLink) {
-        for command in std::mem::take(&mut self.wire.outbox) {
-            let Err(error) = link.send(&command) else {
-                continue;
-            };
-            if matches!(error, IpcError::Disconnected) {
-                self.wire.is_online = false;
-            }
-            if matches!(command, Command::AddGame { .. }) {
-                self.view.add.failed(crate::ui::games::add::NOT_SENT);
-            }
-        }
     }
 
     /// Queues `command` for the recorder; the next [`Self::poll`] sends it.

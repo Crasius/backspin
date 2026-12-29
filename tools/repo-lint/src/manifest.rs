@@ -180,7 +180,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     (
         "ui-overlay",
         &["backspin-contract", "bsp-model", "bsp-input", "ui-theme", "ui-view", "ui-widgets"],
-        &["bsp-addon-stage", "bsp-store"],
+        &["bsp-addon-stage", "bsp-draw", "bsp-store"],
     ),
     (
         "ui-library",

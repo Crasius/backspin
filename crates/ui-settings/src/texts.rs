@@ -188,6 +188,20 @@ pub(crate) fn backend(settings: &Settings, gpus: Option<&[GpuInfo]>) -> Option<E
 }
 
 impl Texts {
+    /// The texts before anything was asked of Windows or the recorder.
+    pub(crate) fn first(settings: &Settings, paths: &AppPaths, detected: &[DetectedGame]) -> Self {
+        Self::build(&Inputs {
+            settings,
+            devices: None,
+            gpus: None,
+            screen: crate::page::SCREEN,
+            integrations: None,
+            paths,
+            running: None,
+            detected,
+        })
+    }
+
     pub(crate) fn build(inputs: &Inputs<'_>) -> Self {
         let settings = inputs.settings;
         let recording = &settings.recording;

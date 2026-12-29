@@ -56,7 +56,7 @@ egui_kittest.workspace = true
 serde_json.workspace = true
 # The two overlays the app ships, as their add-ons describe and draw them.
 bsp-addon-stage.workspace = true
-keyboard-overlay = { path = "../../addons/keyboard-overlay" }
-mouse-overlay = { path = "../../addons/mouse-overlay" }
+keyboard-overlay.workspace = true
+mouse-overlay.workspace = true
 # The stand-in frames of the shots (the fixture stills, `test_support`).
 image.workspace = true

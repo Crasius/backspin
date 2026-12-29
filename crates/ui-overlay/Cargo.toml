@@ -34,5 +34,5 @@ bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 bsp-store = { workspace = true, features = ["test-support"] }
 # The two layers the app ships, as their add-ons describe them.
-keyboard-overlay = { path = "../../addons/keyboard-overlay" }
-mouse-overlay = { path = "../../addons/mouse-overlay" }
+keyboard-overlay.workspace = true
+mouse-overlay.workspace = true

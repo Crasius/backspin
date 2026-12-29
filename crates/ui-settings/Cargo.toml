@@ -47,6 +47,6 @@ bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 ui-theme = { workspace = true, features = ["test-support"] }
 # The two layers the app ships, as their add-ons describe and draw them.
-keyboard-overlay = { path = "../../addons/keyboard-overlay" }
-mouse-overlay = { path = "../../addons/mouse-overlay" }
+keyboard-overlay.workspace = true
+mouse-overlay.workspace = true
 egui_kittest.workspace = true

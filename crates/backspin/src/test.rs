@@ -20,16 +20,16 @@
 //! not expect is in [`TestApp::did`].
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use backspin_contract::clip::{Clip, ClipId, Time};
+use backspin_contract::clip::{Clip, ClipId, Origin, Span, Time};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::message::{Changed, FromAddon, GameRun, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{
-    Answer, ClipOp, Compose, Fault, FaultKind, HttpReply, HttpRequest, MediaOp, Offer, Op, Query,
-    Question, RecorderOp,
+    Answer, ClipOp, Compose, Fault, FaultKind, HttpReply, HttpRequest, Media, MediaOp, Offer, Op,
+    Query, Question, RecorderOp, Samples, Track,
 };
 use backspin_contract::package::Setup;
 use backspin_contract::place::{Card, Content, Group, Mark, Place, Subject};
@@ -51,6 +51,11 @@ pub fn clip(game: &str) -> Clip {
         bytes: 40_000_000,
         ..Clip::default()
     }
+}
+
+/// A clip that was made and not recorded.
+fn made() -> Clip {
+    Clip { origin: Origin::Export, ..clip("") }
 }
 
 /// What the add-on's questions are answered from.
@@ -111,6 +116,9 @@ impl Library {
     }
 }
 
+/// Which operations a test means.
+type Fits = Box<dyn Fn(&Op) -> bool>;
+
 /// The add-on `T` in an app made for the test.
 pub struct TestApp<T> {
     library: Rc<Library>,
@@ -120,8 +128,15 @@ pub struct TestApp<T> {
     failed: Vec<String>,
     logged: Vec<(Level, String)>,
     published: Vec<(String, Blob)>,
+    /// The game that runs, and the match in it.
+    run: GameRun,
+    play: GameRun,
     replies: VecDeque<HttpReply>,
     says_no: bool,
+    refused: Vec<(Fits, Fault)>,
+    sounds: HashMap<(ClipId, Track), Vec<f32>>,
+    /// What an add-on wrote for a copy of a clip that is not made yet.
+    written: Vec<f32>,
     open: Vec<(Ticket, Op)>,
     addon: PhantomData<T>,
 }
@@ -146,8 +161,13 @@ impl<T: Addon> TestApp<T> {
             failed: Vec::new(),
             logged: Vec::new(),
             published: Vec::new(),
+            run: GameRun::default(),
+            play: GameRun::default(),
             replies: VecDeque::new(),
             says_no: false,
+            refused: Vec::new(),
+            sounds: HashMap::new(),
+            written: Vec::new(),
             open: Vec::new(),
             addon: PhantomData,
         };
@@ -163,7 +183,13 @@ impl<T: Addon> TestApp<T> {
     // What the app knows.
 
     /// Puts a clip into the library. One without an id or a time gets them.
-    pub fn clip(&mut self, mut clip: Clip) -> ClipId {
+    pub fn clip(&mut self, clip: Clip) -> ClipId {
+        let id = self.add(clip);
+        self.tell(ToAddon::Changed(Changed::Clips(vec![id])));
+        id
+    }
+
+    fn add(&mut self, mut clip: Clip) -> ClipId {
         let mut clips = self.library.clips.borrow_mut();
         let count = clips.len() as u128 + 1;
         if clip.id == ClipId::default() {
@@ -174,8 +200,6 @@ impl<T: Addon> TestApp<T> {
         }
         let id = clip.id;
         clips.push(clip);
-        drop(clips);
-        self.tell(ToAddon::Changed(Changed::Clips(vec![id])));
         id
     }
 
@@ -183,6 +207,16 @@ impl<T: Addon> TestApp<T> {
     pub fn clip_now(&self, id: ClipId) -> Clip {
         let clips = self.library.clips.borrow();
         clips.iter().find(|clip| clip.id == id).cloned().unwrap_or_default()
+    }
+
+    /// The clip of this title, to find one the add-on made.
+    ///
+    /// # Panics
+    /// When there is none.
+    pub fn titled(&self, title: &str) -> ClipId {
+        let clips = self.library.clips.borrow();
+        let own = clips.iter().find(|clip| clip.title == title);
+        own.unwrap_or_else(|| panic!("no clip is called `{title}`")).id
     }
 
     /// Puts something an add-on knows on a clip.
@@ -224,6 +258,22 @@ impl<T: Addon> TestApp<T> {
         self.says_no = true;
     }
 
+    /// Every operation that fits fails from here on: `Busy` while the user records.
+    pub fn refuses(&mut self, fits: impl Fn(&Op) -> bool + 'static, kind: FaultKind, text: &str) {
+        self.refused.push((Box::new(fits), Fault { kind, text: text.to_owned() }));
+    }
+
+    /// Gives a clip a track of sound: samples at 48 kHz, mono.
+    pub fn sound(&mut self, clip: ClipId, track: Track, samples: Vec<f32>) {
+        self.library.change(&[clip], |clip| clip.tracks.push(track));
+        self.sounds.insert((clip, track), samples);
+    }
+
+    /// What is heard in a clip's track.
+    pub fn sound_of(&self, clip: ClipId, track: Track) -> &[f32] {
+        self.sounds.get(&(clip, track)).map_or(&[], Vec::as_slice)
+    }
+
     // What happens.
 
     pub fn event(&mut self, event: &impl Event) {
@@ -232,10 +282,52 @@ impl<T: Addon> TestApp<T> {
     }
 
     pub fn game_starts(&mut self, game: &str) {
+        self.run = self.run_of(game);
         *self.library.running.borrow_mut() = Some(game.to_owned());
-        let run = GameRun { game: game.to_owned(), started: self.library.now.get(), ..GameRun::default() };
-        self.event(&crate::event::GameStarted(run));
+        self.event(&crate::event::GameStarted(self.run.clone()));
         self.tell(ToAddon::Changed(Changed::Running));
+    }
+
+    /// The game that runs is closed.
+    pub fn game_ends(&mut self) {
+        self.library.running.take();
+        let run = GameRun { ended: self.library.now.get(), ..std::mem::take(&mut self.run) };
+        self.event(&crate::event::GameEnded(run));
+        self.tell(ToAddon::Changed(Changed::Running));
+    }
+
+    /// A match of the game that runs begins.
+    pub fn match_starts(&mut self) {
+        self.play = self.run_of(&self.run.game);
+        self.event(&crate::event::MatchStarted(self.play.clone()));
+    }
+
+    pub fn match_ends(&mut self) {
+        let play = GameRun { ended: self.library.now.get(), ..std::mem::take(&mut self.play) };
+        self.event(&crate::event::MatchEnded(play));
+    }
+
+    fn run_of(&self, game: &str) -> GameRun {
+        let (game, started) = (game.to_owned(), self.library.now.get());
+        GameRun { game_name: game.clone(), game, started, ended: Time::default() }
+    }
+
+    /// A clip is saved while the add-on listens.
+    pub fn saves(&mut self, clip: Clip) -> ClipId {
+        let id = self.clip(clip);
+        self.event(&crate::event::ClipSaved(self.clip_now(id)));
+        id
+    }
+
+    /// Something the add-on holds open ends by itself: an offer was fetched, the user stopped
+    /// its recording.
+    ///
+    /// # Panics
+    /// When it holds nothing like that.
+    pub fn ends(&mut self, fits: impl Fn(&Op) -> bool) {
+        let at = self.open.iter().position(|(_, op)| fits(op));
+        let (ticket, _) = self.open.remove(at.unwrap_or_else(|| panic!("nothing like that is open")));
+        self.tell(ToAddon::Done { ticket, result: Ok(Blob::default()) });
     }
 
     /// Picks an entry of a clip's menu, a command, a tool, by its title.
@@ -269,6 +361,12 @@ impl<T: Addon> TestApp<T> {
         Shown { app: self, view }
     }
 
+    /// Opens a clip in the player and looks at the panel beside it.
+    pub fn player_panel(&mut self, clip: ClipId) -> Shown<'_, T> {
+        let clip = Box::new(self.clip_now(clip));
+        self.place(&Place::PlayerPanel, Subject::Clip(clip))
+    }
+
     /// Any other place that shows a view.
     pub fn place(&mut self, place: &Place, subject: Subject) -> Shown<'_, T> {
         let view = self.show(place, None, subject);
@@ -300,11 +398,24 @@ impl<T: Addon> TestApp<T> {
         }
     }
 
-    /// How the clips of a game stand on the wall.
+    /// How the clips of a game stand on the wall; an arrangement for this game alone goes before
+    /// one for every game.
+    ///
+    /// # Panics
+    /// When the add-on arranges no wall of this game.
     pub fn wall(&mut self, game: &str) -> Vec<Group> {
+        let all = self.setup().contributions.into_iter().filter(|own| own.place == Place::Wall);
+        let fits = all.filter(|own| own.game.as_deref().is_none_or(|own| own == game));
+        let own = fits.max_by_key(|own| own.game.is_some());
+        let own = own.unwrap_or_else(|| panic!("`setup` arranges no wall of `{game}`"));
+        self.wall_as(&own.id, game)
+    }
+
+    /// The same with an arrangement picked by its title.
+    pub fn wall_as(&mut self, title: &str, game: &str) -> Vec<Group> {
         let clips = self.library.find(&Query { game: Some(game.to_owned()), ..Query::default() });
         let subject = Subject::Library { game: game.to_owned(), clips };
-        let view = self.show(&Place::Wall, None, subject);
+        let view = self.show(&Place::Wall, Some(title), subject);
         match self.shown.get(&view) {
             Some((_, Content::Groups(groups))) => groups.clone(),
             _ => Vec::new(),
@@ -419,6 +530,9 @@ impl<T: Addon> TestApp<T> {
 
     fn work(&mut self, ticket: Ticket, op: Op, next: &mut VecDeque<ToAddon>) {
         self.did.push(op.clone());
+        if let Some((_, fault)) = self.refused.iter().find(|(fits, _)| fits(&op)) {
+            return next.push_back(ToAddon::Done { ticket, result: Err(fault.clone()) });
+        }
         let mut progress = |data: Vec<u8>| next.push_back(ToAddon::Progress { ticket, data: Blob(data) });
         let result = match &op {
             Op::Job { .. } | Op::Sheet { .. } => return self.open.push((ticket, op)),
@@ -441,12 +555,45 @@ impl<T: Addon> TestApp<T> {
                     Err(Fault { kind: FaultKind::Unreachable, text })
                 }
             },
-            Op::Media(MediaOp::Compose(_) | MediaOp::CopyWithSound { .. }) => {
-                Ok(encode(&ClipId(u128::MAX)))
-            }
+            Op::Media(op) => Ok(self.media(op)),
             _ => Ok(self.change(&op, next)),
         };
         next.push_back(ToAddon::Done { ticket, result: result.map(Blob) });
+    }
+
+    /// What the export would make, without a video.
+    fn media(&mut self, op: &MediaOp) -> Vec<u8> {
+        match op {
+            MediaOp::Compose(video) => {
+                let parts = video.parts.iter().map(|part| part.to - part.from).sum::<Span>();
+                let cover = video.cover.as_ref().map_or(Span(0), |cover| cover.length);
+                let (game, title) = (video.game.clone(), video.title.clone());
+                let length = parts + cover;
+                encode(&self.add(Clip { game, title, length, ..made() }))
+            }
+            MediaOp::Portable { .. } => encode(&Media::Temp("portable".to_owned())),
+            MediaOp::Draw { .. } => Vec::new(),
+            MediaOp::ReadSound { clip, track, from, count } => {
+                let sound = self.sound_of(*clip, *track);
+                let from = usize::try_from(*from).unwrap_or(usize::MAX);
+                let heard = sound.iter().skip(from).take(*count as usize);
+                let data = Blob(heard.flat_map(|sample| sample.to_le_bytes()).collect());
+                encode(&Samples { data, total: sound.len() as u64 })
+            }
+            MediaOp::WriteSound { from, samples, .. } => {
+                let from = usize::try_from(*from).unwrap_or(usize::MAX);
+                self.written.resize(from, 0.0);
+                let (samples, _) = samples.data.0.as_chunks::<4>();
+                self.written.extend(samples.iter().map(|sample| f32::from_le_bytes(*sample)));
+                Vec::new()
+            }
+            MediaOp::CopyWithSound { clip, track, title } => {
+                let of = self.clip_now(*clip);
+                let copy = self.add(Clip { title: title.clone(), id: ClipId::default(), ..of });
+                self.sounds.insert((copy, *track), std::mem::take(&mut self.written));
+                encode(&copy)
+            }
+        }
     }
 
     /// Does what only changes the test's own library.
@@ -521,6 +668,11 @@ impl<T: Addon> Shown<'_, T> {
             Some((_, Content::View(node))) => node,
             other => panic!("no view is shown here: {other:?}"),
         }
+    }
+
+    /// Whether the add-on shows nothing here.
+    pub fn is_empty(&self) -> bool {
+        matches!(self.app.shown.get(&self.view), Some((_, Content::Nothing)))
     }
 
     /// Whether these words stand in it.

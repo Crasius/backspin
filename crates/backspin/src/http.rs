@@ -20,7 +20,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::error::{Error, Result};
-use crate::jobs::Job;
+use crate::jobs::Progress;
 use crate::run;
 use crate::settings::Secret;
 
@@ -71,7 +71,7 @@ pub struct Request {
     fields: Vec<(String, String)>,
     files: Vec<(String, String, Media)>,
     takes_any_status: bool,
-    job: Option<Job>,
+    shown: Option<Progress>,
     error: Option<Error>,
 }
 
@@ -82,7 +82,7 @@ impl Request {
         let method = method.to_owned();
         let request = HttpRequest { method, url, secrets, ..HttpRequest::default() };
         let (fields, files) = (Vec::new(), Vec::new());
-        Self { request, fields, files, takes_any_status: false, job: None, error: None }
+        Self { request, fields, files, takes_any_status: false, shown: None, error: None }
     }
 
     pub fn header(mut self, name: &str, value: impl Into<String>) -> Self {
@@ -129,9 +129,9 @@ impl Request {
         self
     }
 
-    /// Shows how far it is in a job.
-    pub fn progress(mut self, job: &Job) -> Self {
-        self.job = Some(job.clone());
+    /// Shows how far it is, in a job or in a view.
+    pub fn progress(mut self, shown: impl Into<Progress>) -> Self {
+        self.shown = Some(shown.into());
         self
     }
 
@@ -152,13 +152,8 @@ impl Request {
             true => host_of(&self.request.url).to_owned(),
             false => "The server".to_owned(),
         };
-        let mut sent = run::work::<HttpReply>(Op::Http(self.request));
-        if let Some(job) = self.job {
-            while let Some(part) = sent.progress::<f32>().await {
-                job.part(part);
-            }
-        }
-        let reply = Reply(sent.await?);
+        let sent = run::work::<HttpReply>(Op::Http(self.request));
+        let reply = Reply(sent.with_progress(self.shown).await?);
         if !self.takes_any_status && reply.status() >= 400 {
             let answer = Error::new(reply.text());
             return Err(answer.context(format!("{host} answered {}", reply.status())));

@@ -21,6 +21,7 @@ use serde::de::DeserializeOwned;
 
 use crate::action::{Handler, Task};
 use crate::error::{Error, Result};
+use crate::jobs::Progress;
 use crate::sheet::OpenSheet;
 
 /// Draws a place for its subject; the handlers of what it drew go into the list.
@@ -484,6 +485,16 @@ impl<R> Ask<R> {
             Poll::Pending
         });
         decode(&blob.await?.0).ok()
+    }
+
+    /// Waits for the result and shows how far it is until then.
+    pub(crate) async fn with_progress(mut self, shown: Option<Progress>) -> Result<R> {
+        if let Some(shown) = shown {
+            while let Some(part) = self.progress::<f32>().await {
+                shown.part(part);
+            }
+        }
+        self.await
     }
 
     pub(crate) fn number(&self) -> u64 {

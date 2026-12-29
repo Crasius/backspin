@@ -265,3 +265,39 @@ fn a_sign_in_in_the_browser_gives_requests_a_token_that_is_renewed() {
     let again = next();
     assert!(again.starts_with("GET /account") && again.contains("Bearer access-2"), "{again}");
 }
+
+/// The shipped add-on from its settings to its page: the user types a folder, says yes to it, and
+/// moves a clip; the page says how many are there.
+#[test]
+#[ignore = "needs the modules of addons/"]
+fn the_network_share_works_from_its_settings_to_its_page() {
+    let addons =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../../addons");
+    let module = addons.join("target/wasm32-wasip1/release/network_share.wasm");
+    let place = Place::new("share");
+    let nas = place.paths.local_dir().join("nas");
+    fs::create_dir_all(&nas).unwrap();
+    let package = place.package("network-share", &fs::read(module).unwrap(), None);
+    place.clip(CLIP, include_str!("clip.json"), 5000);
+    let (seams, pipe) = storages("shipped");
+    let _host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    app.switch("network-share", true);
+    let at = package.setup.contributions.iter().find(|own| own.place == Where::Settings);
+    app.show(1, "network-share", &at.expect("it has a page").id, About::None);
+    let page = |app: &App, words: &str| {
+        while !format!("{:?}", app.shown(1).1).contains(words) {}
+    };
+    page(&app, "No folder yet");
+
+    let values = serde_json::json!({ "folder": nas.display().to_string() });
+    let (addon, values) = ("network-share".to_owned(), Blob(encode(&values)));
+    app.send(ToHost::SaveSettings { addon, game: None, values });
+    let (ask, _) = asked(&app);
+    app.answer(ask, encode(&true));
+    let state = app.state("network-share", |own| own.storage.is_some());
+    assert_eq!(state.storage.as_deref(), Some("share"));
+    page(&app, "It works");
+    moves_clip(&pipe).unwrap();
+    assert_eq!(videos_in(&nas).len(), 1);
+}

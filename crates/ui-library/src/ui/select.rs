@@ -35,7 +35,7 @@ pub(super) fn keys(ui: &Ui, page: &mut Page<'_>, order: &[ClipId]) {
     }
     let has_selection = !page.state.selection.is_empty() && !page.state.grid.has_menu;
     let (all, escape) = ui.input_mut(|input| {
-        let all = !order.is_empty() && input.consume_key(Modifiers::COMMAND, Key::A);
+        let all = !order.is_empty() && keys::consume_exact(input, Modifiers::COMMAND, Key::A);
         (all, has_selection && input.consume_key(Modifiers::NONE, Key::Escape))
     });
     if all {

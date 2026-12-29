@@ -231,16 +231,17 @@ fn facts_of(entry: &ClipEntry) -> ClipFacts {
     clip_facts(&entry.sidecar, entry.sidecar.duration, 1)
 }
 
-/// The input overlay the app shows the clip of `entry` with, as its own exports do: the clip's own,
-/// else its game's, else the one of all games. `None` while it is off, and for a clip without
-/// recorded input.
+/// The input overlay in the picture of the clip of `entry`: the look from when the app drew it, the
+/// clip's own, else its game's, else the one of all games, switched as the layers that draw it now
+/// are. `None` while they are off, and for a clip without recorded input.
 fn shown_overlay(paths: &AppPaths, entry: &ClipEntry) -> Option<InputOverlay> {
     if !input_path(&entry.video_path).is_file() {
         return None;
     }
     let settings = settings_file::load(paths).settings;
-    let overlay = settings.overlay.of_clip(&entry.sidecar);
-    (overlay.on && (overlay.mouse.on || overlay.keys.on)).then(|| overlay.clone())
+    let old = settings.overlay.of_clip(&entry.sidecar).clone();
+    let overlay = settings.layers.of_clip(&entry.sidecar).switch(old);
+    (overlay.on && (overlay.mouse.on || overlay.keys.on)).then_some(overlay)
 }
 
 fn video_of(file: &Mp4File) -> Option<&VideoSpec> {

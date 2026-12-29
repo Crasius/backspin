@@ -235,7 +235,7 @@ fn supervise(order: &Order, (job_dir, layers): (&Path, &Layers), tell: &Tell, in
         range: order.range,
         video: make.video,
         sound: make.sound.clone(),
-        overlay: make.overlay.clone(),
+        overlay: None,
         layers: drawn.as_ref().map(|file| file.path().to_path_buf()),
     };
     let (job_file, mut worker) = match start(job_dir, &job) {
@@ -278,7 +278,6 @@ fn follow(output: impl BufRead, tell: &Tell) {
 mod tests {
     use bsp_ipc::{ExportFailure, ExportStep, SoundAsk, VideoAsk};
     use bsp_media::test_support::TempDir;
-    use bsp_model::clip::InputOverlay;
 
     use super::*;
 
@@ -291,7 +290,7 @@ mod tests {
             range: None,
             video: VideoAsk::AsSource,
             sound: SoundAsk::copy_all(),
-            overlay: Some(InputOverlay { on: true, ..InputOverlay::default() }),
+            overlay: None,
             layers: None,
         };
         let folder = dir.join("local");

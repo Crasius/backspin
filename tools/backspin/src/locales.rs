@@ -71,7 +71,7 @@ pub(crate) fn test(projects: &[Project]) -> Result {
     for home in homes.values() {
         for fault in wrong(&home.folder)? {
             is_well = false;
-            complain(format!("{}: {FOLDER}: {fault}", home.name));
+            complain(fault);
         }
         let files = files(&home.folder)?;
         let lacks = |tag: &&&str| !files.iter().any(|(own, _)| own == **tag);
@@ -92,9 +92,7 @@ pub(crate) fn is_whole(own: &Project) -> Result {
     for tag in &own.languages {
         let is_told = |own: &Path| own.join(FOLDER).join(format!("{tag}.json")).is_file();
         let silent = folders.iter().filter(|own| !is_told(own));
-        lacks.extend(
-            silent.map(|own| format!("{}: there is no {FOLDER}/{tag}.json", own.display())),
-        );
+        lacks.extend(silent.map(|own| format!("there is no {}", shown(own, tag))));
         let theme = own.package.translations.get(tag);
         if own.code.is_none() && !theme.is_some_and(|own| own.contains_key("description")) {
             lacks.push(format!("its `translations` have no `description` in `{tag}`"));
@@ -102,8 +100,7 @@ pub(crate) fn is_whole(own: &Project) -> Result {
     }
     if !own.languages.is_empty() {
         for folder in folders {
-            let place = |fault| format!("{}: {FOLDER}: {fault}", folder.display());
-            lacks.extend(wrong(folder)?.into_iter().map(place));
+            lacks.extend(wrong(folder)?);
         }
     }
     if lacks.is_empty() { Ok(()) } else { Err(lacks.join("\n       ")) }
@@ -116,7 +113,8 @@ fn wrong(folder: &Path) -> Result<Vec<String>> {
     let files: Vec<(&str, &str)> = files.iter().map(|(tag, text)| (&**tag, &**text)).collect();
     let Some((first, english)) = files.first() else { return Ok(Vec::new()) };
     if *first != "en" {
-        return Ok(vec!["en.json is missing; the others are translations of it".to_owned()]);
+        let english = shown(folder, "en");
+        return Ok(vec![format!("{english} is missing; the others are translations of it")]);
     }
     let read = sources(&folder.join("src"));
     let (calls, code) = read.map_err(|error| format!("{}: {error}", folder.display()))?;
@@ -133,7 +131,23 @@ fn wrong(folder: &Path) -> Result<Vec<String>> {
     {
         wrong.push("en: the settings are said by comments in the code, in English only".to_owned());
     }
-    Ok(wrong)
+    // A fault begins with its language, or with `code` for a line of the sources.
+    let placed = wrong.into_iter().map(|fault| match fault.split_once(": ") {
+        Some(("code", said)) => format!("{}: {said}", near(&folder.join("src"))),
+        Some((tag, said)) => format!("{}: {said}", shown(folder, tag)),
+        None => fault,
+    });
+    Ok(placed.collect())
+}
+
+/// The file of a language, as an editor's terminal opens it from where we stand.
+fn shown(folder: &Path, tag: &str) -> String {
+    near(&folder.join(FOLDER).join(format!("{tag}.json")))
+}
+
+fn near(path: &Path) -> String {
+    let here = std::env::current_dir().unwrap_or_default();
+    path.strip_prefix(here).unwrap_or(path).display().to_string().replace('\\', "/")
 }
 
 /// Whether no `t!` says `key` because something else does: the package its name and description,

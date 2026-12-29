@@ -220,13 +220,8 @@ impl Setup {
         let mut problems = Vec::new();
         let mut ids = std::collections::BTreeSet::new();
         for own in &self.contributions {
-            let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
-            if own.id.is_empty() || !own.id.chars().all(is_plain) {
-                problems.push(format!(
-                    "`{}` is no id: letters without accents, digits, `-`, `_` and `.`",
-                    own.id
-                ));
-            }
+            problems.extend(no_id(&own.id));
+            problems.extend(own.action.as_deref().and_then(no_id));
             if !ids.insert(&own.id) {
                 problems.push(format!(
                     "two things are called `{}`: give one of them another name with `.id(\"..\")`",
@@ -247,8 +242,15 @@ impl Setup {
                 problems.push(format!("`{text}` is no key: write it like `Ctrl+Shift+D` or `F9`"));
                 continue;
             };
-            if let Some(other) = taken.insert((name_of(&own.place), &own.game, key), &own.id) {
-                problems.push(format!("`{other}` and `{}` have the same key, `{text}`", own.id));
+            // The keys of both work on every page.
+            let place = if own.place == Place::Page { &Place::Command } else { &own.place };
+            let before = taken.insert((name_of(place), &own.game, key), own);
+            if let Some(other) = before.filter(|other| other.action() != own.action()) {
+                problems.push(format!(
+                    "`{}` and `{}` have the same key, `{text}`: give one another key, or both the \
+                     same `.action(\"..\")` when they do the same",
+                    other.id, own.id
+                ));
             }
         }
         let keys: std::collections::BTreeSet<_> =
@@ -278,7 +280,9 @@ impl Setup {
             }
         }
         for wish in self.permissions.iter().filter(|wish| wish.reason.trim().is_empty()) {
-            problems.push(format!("the user is not told why it wants {:?}", wish.permission));
+            let call = wish.permission.asked_with("");
+            problems
+                .push(format!("the user is not told why; write it into the last \"\" of {call}"));
         }
         problems.extend(self.permissions.iter().filter_map(|wish| wish.permission.problem()));
         problems
@@ -308,7 +312,7 @@ impl Setup {
         if let Some(own) = self.settings.iter().find(|own| own.is_secret())
             && !self.permissions.iter().any(goes_out)
         {
-            let entered = Permission::Entered(own.key.clone()).line();
+            let entered = Permission::Entered(own.key.clone()).asked_with("to ..");
             problems.push(format!(
                 "no request can use the secret `{}`: add {entered} if it is an address of the user's \
                  own, or app.may_reach(\"example.com\", \"to ..\") for the host it is meant for",
@@ -380,7 +384,7 @@ pub fn missing_for(entered: &Entered, url: &str) -> String {
         Some((key, _)) => format!(
             "{}, or {} if everybody has this host",
             Permission::Entered(key.clone()).missing(),
-            named.line()
+            named.asked_with("to ..")
         ),
         None if is_plain => "`http://` is for this PC and for an address at home that the user \
                              entered; every other one begins with `https://`"
@@ -392,6 +396,18 @@ pub fn missing_for(entered: &Entered, url: &str) -> String {
 /// Whether a host is this PC itself, where a game or another program answers.
 pub fn is_this_pc(host: &str) -> bool {
     matches!(host, "127.0.0.1" | "localhost")
+}
+
+/// Why `id` cannot be one, and what could.
+fn no_id(id: &str) -> Option<String> {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    if !id.is_empty() && id.chars().all(is_plain) {
+        return None;
+    }
+    let near = id.replace(|c: char| !is_plain(c), "-");
+    let near = near.trim_matches('-');
+    let near = if near.is_empty() { "" } else { &format!("; try `{near}`") };
+    Some(format!("`{id}` is no id: letters without accents, digits, `-`, `_` and `.`{near}"))
 }
 
 /// A permission with the reason the user reads.
@@ -443,18 +459,18 @@ pub enum Permission {
 impl Permission {
     /// What an operation that needs it says while `setup` does not ask for it: the line to add.
     pub fn missing(&self) -> String {
-        format!("`setup` does not ask for it yet; add {}", self.line())
+        format!("`setup` does not ask for it yet; add {}", self.asked_with("to .."))
     }
 
     /// The line of `setup` that asks for it.
-    fn line(&self) -> String {
+    fn asked_with(&self, reason: &str) -> String {
         match self {
-            Self::Internet(host) => format!("app.may_reach(\"{host}\", \"to ..\")"),
-            Self::Entered(key) => format!("app.may_reach_entered(\"{key}\", \"to ..\")"),
+            Self::Internet(host) => format!("app.may_reach(\"{host}\", \"{reason}\")"),
+            Self::Entered(key) => format!("app.may_reach_entered(\"{key}\", \"{reason}\")"),
             Self::Files(root) => {
-                format!("app.may(Permission::Files(\"{root}\".into()), \"to ..\")")
+                format!("app.may(Permission::Files(\"{root}\".into()), \"{reason}\")")
             }
-            own => format!("app.may(Permission::{own:?}, \"to ..\")"),
+            own => format!("app.may(Permission::{own:?}, \"{reason}\")"),
         }
     }
 
@@ -831,10 +847,25 @@ mod tests {
         };
         assert_eq!(problems(vec![command("a", "Ctrl+M"), command("b", "F9")]), [""; 0]);
         assert_eq!(problems(vec![command("a", "Ctrl+NotARealKey")]).len(), 1);
-        assert_eq!(
-            problems(vec![command("a", "Ctrl+Shift+M"), command("b", "shift+ctrl+m")]),
-            ["`a` and `b` have the same key, `shift+ctrl+m`"]
-        );
+        let two = vec![command("a", "Ctrl+Shift+M"), command("b", "shift+ctrl+m")];
+        let own = problems(two.clone());
+        assert!(own[0].starts_with("`a` and `b` have the same key, `shift+ctrl+m`"), "{own:?}");
+        let [first, second] = two.try_into().expect("two of them");
+        let second = Contribution { action: Some("a".to_owned()), ..second };
+        assert_eq!(problems(vec![first, second]), [""; 0], "they do the same");
+        let page = Contribution { place: Place::Page, ..command("page", "Ctrl+M") };
+        assert_eq!(problems(vec![page, command("b", "Ctrl+M")]).len(), 1);
+    }
+
+    #[test]
+    fn a_problem_says_what_to_write_instead() {
+        let contributions = vec![Contribution::new("light now", Place::Command, "Light")];
+        let own = Setup { contributions, ..Setup::default() }.problems();
+        assert!(own[0].ends_with("; try `light-now`"), "{own:?}");
+        let wish = |permission| Wish { permission, reason: String::new() };
+        let permissions = vec![wish(Permission::Internet("discord.com".to_owned()))];
+        let own = Setup { permissions, ..Setup::default() }.problems();
+        assert!(own[0].ends_with(r#"of app.may_reach("discord.com", "")"#), "{own:?}");
     }
 
     #[test]

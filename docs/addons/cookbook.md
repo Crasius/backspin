@@ -27,6 +27,25 @@ The first line of a field's comment is its name, the rest is the hint below it. 
 
 A field you add later has its shipped value. When you change what a field holds, a saved value that no longer fits falls back to the shipped one, the log names it, and the others stay as the user set them.
 
+One of several is an enum beside the struct:
+
+```rust
+#[derive(Choices, Clone, Copy, Default)]
+enum Order {
+    /// The best last
+    #[default]
+    Best,
+    /// As they happened
+    Time,
+}
+```
+
+```rust
+order: Order,
+```
+
+And a `Secret` says whether the user has given it, for a handler that runs by itself: `if !prefs.webhook.is_set() { return; }`.
+
 ## The internet
 
 ```rust
@@ -216,7 +235,7 @@ fn over(&self, own: MatchOver) {
 
 ## Tests
 
-`use backspin::test::{TestApp, clip};` brings what a test needs.
+`use backspin::test::{TestApp, clip};` brings what a test needs; `Op`, `Place` and `Subject` lie beside them.
 
 ```rust
 #[test]
@@ -236,12 +255,17 @@ fn a_clip_goes_to_the_channel_and_says_so() {
 | To | Write |
 |---|---|
 | Open a page, read it, click | `app.page("week").sees("3 of 10")`, `.click("One more")` |
+| Read all of a view, in its order | `app.page("week").text()`, a line for each text; `.is_empty()` when it shows nothing |
+| Have the recorder save a clip | `let id = app.saves_clip(clip("cs2"));`, which `app.on(Self::saved)` hears; `app.clip(..)` is one that was there before |
+| Put what a game knows on a clip | `app.fact(id, "kovaaks", &Run { score: 812.5, ..Run::default() })` |
 | Run a command or a menu entry | `app.pick("Best run of the week", [])`, `app.pick("Send", [clip])` |
-| See a wall, a card, a panel | `app.wall("cs2")[0].heading.title`, `app.card(clip)`, `app.player_panel(clip)` |
+| See a wall, a card, a panel | `app.wall("cs2")[0].heading.title`, `app.card(clip)`, `app.player_panel(clip)`, `app.clip_details(clip)` |
+| See any other place | `app.place(&Place::GameSettings, Subject::Game("cs2".into()))` |
 | Set the settings | `app.settings(&Prefs { longest: 30, ..Prefs::default() })` |
 | See which clip was opened | `app.opened_clip()` |
 | Let time pass | `app.passes(mins(5))`; nothing in a test waits for a real clock |
 | Say no to a question | `app.says_no()` |
+| Have something fail | `app.refuses(\|op\| matches!(op, Op::Http(_)), FaultKind::Unreachable, "No connection")` |
 | Close Backspin and start it again | `let app = app.started_again();` |
 | Let a second add-on take part | `let mut other = app.beside::<Tips>("tips"); app.meet(&mut other);` |
 | Read a lane | `app.lane("Song", clip)` |

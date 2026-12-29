@@ -412,6 +412,23 @@ fn two_add_ons_that_want_one_key_are_told_apart_on_the_page_keys() {
 }
 
 #[test]
+fn a_page_opens_by_its_key() {
+    let mut addons = fake::addons();
+    let page = &mut addons[0].package.setup.contributions[0];
+    assert_eq!((page.title.as_str(), &page.place), ("Match history", &Place::Page));
+    page.key = Some("Ctrl+Shift+A".to_owned());
+    addons[0].is_on = true;
+    let host = FakeHost::new(addons);
+    let mut stage = start("host-page-key", &host, &UiState::default());
+    let both = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::SHIFT;
+    press(&mut stage, both, Key::A);
+    let page = stage.harness.state().history.current();
+    let Page::Own(slot) = page else { panic!("{page:?} is open") };
+    let host = &stage.harness.state().host;
+    assert_eq!(host::pages::added(host, slot).unwrap().contribution.id, "matches");
+}
+
+#[test]
 fn ctrl_k_finds_an_action_and_a_page_and_enter_takes_the_first() {
     let host = host();
     let mut stage = start("host-commands", &host, &UiState::default());

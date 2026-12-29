@@ -18,8 +18,8 @@
 //!   has settings for one.
 //! - **The section is there** while a layer can stand over the clip. One that draws from recorded
 //!   input is not there for a clip without it ([`over`]).
-//! - **Saving** is the overlay's (`super::overlay`, One saving model): the clip's go into its
-//!   sidecar, the others to the app ([`super::EditorAction::LayerDefaults`]).
+//! - **Saving.** Every change applies at once and is written when no pointer button is down: the
+//!   clip's into its sidecar, the others by the app ([`super::EditorAction::LayerDefaults`]).
 
 use std::rc::Rc;
 
@@ -36,11 +36,10 @@ use ui_widgets::controls::buttons::{self, Button};
 use ui_widgets::controls::{dropdown, toggles};
 
 use super::jobs::Op;
-use super::overlay::{Removal, export};
 use super::parts::{self, SIDE_PAD};
 use super::session::{Cut, Delete, Session};
 use super::viewer::{DETAIL_ROW, detail_heading};
-use super::{Editor, EditorAction, Stage, layer_look, overlay};
+use super::{Editor, EditorAction, Stage, layer_look, with_overlay};
 
 const GAP: f32 = tokens::GAP_10;
 
@@ -109,7 +108,7 @@ impl Choice {
 /// The layers that can stand over the clip of `session`.
 pub(super) fn over(places: &Places, session: &Session) -> Vec<Rc<Added>> {
     let all = places.at(&Place::Overlay, Some(session.entry.sidecar.game.as_str())).into_iter();
-    all.filter(|added| !added.contribution.needs_input || session.overlay.is_some()).collect()
+    all.filter(|added| !added.contribution.needs_input || session.recorded.is_some()).collect()
 }
 
 /// The switches the open clip shows now.
@@ -128,16 +127,19 @@ pub(super) fn change(
     session.choice.set(&session.entry.sidecar, defaults, Some(layers));
 }
 
-/// T: the switch for all layers, or that of the overlay the app draws where no add-on does.
+/// T: the switch for all layers, where one can stand over the clip.
 pub(super) fn toggle(editor: &mut Editor) {
     if editor.layers.over.is_empty() {
-        overlay::toggle(editor);
-    } else if let Some(session) = editor.session.as_mut() {
+        return;
+    }
+    if let Some(session) = editor.session.as_mut() {
         change(session, &mut editor.layer_defaults, |layers| layers.on = !layers.on);
     }
 }
 
-/// Writes what the user changed, as `super::overlay::flush` does.
+/// Writes the clip's switches when its file holds others and tells the app those of games and all
+/// (module doc, Saving). `is_leaving` writes behind a write on its way too: the session that would
+/// follow it up ends.
 pub(super) fn flush(editor: &mut Editor, is_leaving: bool) {
     if editor.layer_defaults != editor.layers_told {
         editor.layers_told.clone_from(&editor.layer_defaults);
@@ -145,9 +147,7 @@ pub(super) fn flush(editor: &mut Editor, is_leaving: bool) {
         editor.actions.push(EditorAction::LayerDefaults(defaults));
     }
     let Some(session) = editor.session.as_mut() else { return };
-    let is_removing =
-        session.overlay.as_ref().is_some_and(|overlay| overlay.removal == Removal::Writing);
-    if session.delete == Delete::Writing || session.cut == Cut::Writing || is_removing {
+    if session.delete == Delete::Writing || session.cut == Cut::Writing {
         return;
     }
     let choice = &mut session.choice;
@@ -178,7 +178,7 @@ pub(super) fn section(ui: &mut Ui, stage: &mut Stage<'_>) {
     let centre = pos2(head.right() - SIDE_PAD - size.x / 2.0, head.center().y);
     let place = Rect::from_center_size(centre, size);
     let room = Rect::from_min_max(head.min, pos2(place.left() - GAP, head.bottom()));
-    export::head(ui, stage, room);
+    with_overlay::head(ui, stage, room);
     let mut is_on = layers.on;
     let switch = ui_widgets::within(ui, place, |ui| {
         toggles::switch_compact(ui, &mut is_on, t!("layers.show"))
@@ -206,7 +206,7 @@ pub(super) fn section(ui: &mut Ui, stage: &mut Stage<'_>) {
             change(stage.session, stage.layer_defaults, |layers| layers.put(name, shows));
         }
     }
-    export::show(ui, stage);
+    with_overlay::show(ui, stage);
 }
 
 /// What a layer is called.

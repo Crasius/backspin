@@ -20,7 +20,7 @@ bsp-model.workspace = true
 bsp-store.workspace = true
 # The add-ons play their invented matches through themselves, so the library holds what they would
 # have made of real ones.
-cs2 = { path = "../../addons/cs2" }
-league-of-legends = { path = "../../addons/league-of-legends" }
+cs2.workspace = true
+league-of-legends.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -21,6 +21,7 @@
 //!   the background.
 
 mod storage;
+mod times;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
@@ -28,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use backspin_contract::clip::{ClipId, Time};
 use backspin_contract::link::{
@@ -41,23 +42,25 @@ use backspin_contract::package::{CLIP_SETTINGS, Package, Permission};
 use backspin_contract::{Blob, CONTRACT, answer, decode, encode};
 use bsp_i18n::t;
 use bsp_ipc::{ClientId, FromClient};
+use bsp_model::time::{Clock as _, QpcClock, TimeSpan, Timestamp};
 use bsp_store::AppPaths;
 use bsp_store::packages::{self, Choice, Choices, Found};
 
 use crate::Secrets;
-use crate::clicks::Click;
+use crate::core::times::{Due, Times};
 use crate::files;
-use crate::http;
 use crate::keep::{self, By, Keep};
 use crate::library::{ClipsChanged, Librarian, fault};
-use crate::mail::{Letter, Mail};
-use crate::offer;
+use crate::net::http;
+use crate::net::offer;
+use crate::net::places::Places;
 use crate::permission::{self, Hosts};
-use crate::places::Places;
+use crate::runner::clicks::Click;
+use crate::runner::mail::{Letter, Mail};
 use crate::runner::{Life, Run, Shared, Usage};
 use crate::seams::MediaWork;
 use crate::sign_in;
-use crate::times::{Due, Times};
+use crate::takeover::Taken;
 use crate::work::{Cancel, Key, Lanes, Pool, Work};
 
 pub use storage::Storages;
@@ -65,7 +68,7 @@ pub(crate) use storage::{STORAGE, Stored};
 
 /// So many ends by itself within [`FAULTS_IN`] pause an add-on.
 const FAULTS: usize = 3;
-const FAULTS_IN: Duration = Duration::from_secs(600);
+const FAULTS_IN: TimeSpan = TimeSpan::from_secs(600);
 /// Operations one add-on may have open.
 const MOST_OPEN: usize = 512;
 /// How long the host stays without a client: an app that is started again finds it as it was.
@@ -146,6 +149,8 @@ pub(crate) enum Event {
         addon: String,
         is_up: bool,
     },
+    /// The storage of a removed add-on ended.
+    StorageGone(String),
     /// A storage needs an address its add-on signs.
     Sign {
         addon: String,
@@ -193,7 +198,7 @@ struct Own {
     up: Option<Up>,
     condition: Condition,
     /// When it ended by itself.
-    faults: VecDeque<Instant>,
+    faults: VecDeque<Timestamp>,
 }
 
 impl Own {
@@ -315,6 +320,11 @@ pub(crate) struct Core {
     orders: HashMap<String, Key>,
     /// The storages of add-ons, by the add-on.
     storages: HashMap<String, storage::Kept>,
+    /// The storages of removed add-ons that have not ended yet.
+    going: HashSet<String>,
+    /// The storages taken over from the programs before them, until the choices with them are on
+    /// the disk; `None` where nothing was.
+    taken: BTreeMap<String, Option<Taken>>,
     /// The sign-in each add-on waits for.
     signing: HashMap<String, Key>,
     /// The host ends: a storage gets no more addresses.
@@ -341,9 +351,8 @@ pub(crate) struct Core {
     is_over: bool,
 }
 
-#[expect(clippy::disallowed_methods, reason = "the core waits for its own times on the real clock")]
-pub(crate) fn clock() -> Instant {
-    Instant::now()
+pub(crate) fn clock() -> Timestamp {
+    QpcClock.now()
 }
 
 fn clear_folder(id: &str, folder: &Path) {
@@ -367,6 +376,8 @@ impl Core {
             calls: HashMap::new(),
             orders: HashMap::new(),
             storages: HashMap::new(),
+            going: HashSet::new(),
+            taken: BTreeMap::new(),
             signing: HashMap::new(),
             is_ending: Arc::default(),
             times: Times::default(),
@@ -486,6 +497,7 @@ impl Core {
                 }
             }
             Event::Stored { addon, is_up } => self.stored(&addon, is_up),
+            Event::StorageGone(addon) => self.storage_gone(&addon),
             Event::Sign { addon, method, args, answer } => {
                 self.sign(&addon, method, args, answer);
             }
@@ -509,7 +521,7 @@ impl Core {
         if let Some(note) = note {
             tracing::warn!("The switches of the add-ons start over: {note:?}");
         }
-        let mut choices = choices.addons;
+        let (mut choices, done) = (choices.addons, choices.taken_over);
         let mut new = Vec::new();
         for found in packages::find(&self.parts.paths, &self.parts.programs) {
             let choice = choices.remove(&found.package.id);
@@ -518,7 +530,7 @@ impl Core {
             }
             self.put(found, choice.unwrap_or_default());
         }
-        self.take_over(&new);
+        self.take_over(&new, &done);
     }
 
     /// Takes a package in, in the place of the one of its id.
@@ -547,23 +559,23 @@ impl Core {
             condition,
             faults: VecDeque::new(),
         };
-        self.addons.insert(id, own);
+        self.addons.insert(id.clone(), own);
+        self.bind_storage(&id);
         self.is_told_addons = false;
     }
 
-    /// Whether they are on the disk now.
-    fn save_choices(&mut self) -> bool {
+    fn save_choices(&mut self) {
         // Those of an add-on that is not there now stay: it may be back tomorrow.
         let (mut choices, _) = Choices::load(&self.parts.paths, false);
         for (id, own) in &self.addons {
             choices.addons.insert(id.clone(), own.choice.clone());
         }
-        let saved = choices.save(&self.parts.paths);
-        if let Err(error) = &saved {
-            tracing::error!("The switches of the add-ons were not saved: {error}");
+        choices.taken_over.extend(self.taken.keys().cloned());
+        match choices.save(&self.parts.paths) {
+            Ok(()) => self.clear_taken(),
+            Err(error) => tracing::error!("The switches of the add-ons were not saved: {error}"),
         }
         self.is_told_addons = false;
-        saved.is_ok()
     }
 
     /// Whether the user wants it and it can run.
@@ -708,7 +720,7 @@ impl Core {
         let Some(own) = self.addons.get_mut(id) else { return };
         let now = clock();
         own.faults.push_back(now);
-        own.faults.retain(|at| now.duration_since(*at) < FAULTS_IN);
+        own.faults.retain(|at| now.since(*at) < FAULTS_IN);
         let is_paused = own.faults.len() >= FAULTS;
         own.condition = if is_paused { Condition::Paused(why) } else { Condition::Stopped(why) };
         self.is_told_addons = false;
@@ -1152,6 +1164,7 @@ impl Core {
             return;
         }
         self.addons.remove(id);
+        self.end_storage(id);
         self.removed.insert(id.to_owned(), folder);
         self.clear_away(id);
         self.is_told_addons = false;
@@ -1160,7 +1173,8 @@ impl Core {
     /// Deletes what a removed add-on leaves, once no thread of it reads there any more, and none
     /// is putting it there again.
     fn clear_away(&mut self, id: &str) {
-        if self.installing > 0 || self.leaving.iter().any(|(own, _)| own == id) {
+        let ends = self.going.contains(id) || self.leaving.iter().any(|(own, _)| own == id);
+        if self.installing > 0 || ends {
             return;
         }
         let Some(folder) = self.removed.remove(id) else { return };

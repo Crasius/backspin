@@ -132,6 +132,8 @@ thiserror = "2"
 # the wall is two functions of bytes, and Rust's library needs six system functions. A compiled
 # module is refused by another version, so both programs take exactly this one.
 wasmtime = { version = "=48.0.12", default-features = false, features = ["runtime", "std"] }
+# Small modules written as text, for the tests of the sandbox and of the host.
+wat = "1"
 # Unicode's plural rules as compiled data (bsp-i18n): which amounts a language calls one, few or
 # many; the other two read a language's tag and a number's digits for it.
 fixed_decimal = { version = "0.7", default-features = false }
@@ -204,6 +206,12 @@ chrono = { version = "0.4.31", default-features = false }
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
 # Shapes the words of a drawn picture (bsp-draw) as egui shapes the app's: the crate egui links.
 harfrust = { version = "0.12", default-features = false, features = ["std"] }
+# Two of our add-ons, for the facts their clips carry (tools/demo-library).
+cs2 = { path = "addons/cs2" }
+league-of-legends = { path = "addons/league-of-legends" }
+# Tells `backspin dev` (tools/backspin) that a file of an add-on was saved; without its defaults,
+# which are for macOS.
+notify = { version = "9", default-features = false }
 # The setup's payload is a gzip'd tar (bsp-setup); pure Rust, no C library.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
@@ -221,7 +229,7 @@ strip = true
 
 # The local ship of the UI programs (`backspin`, the add-ons; scripts/ship.ps1): release
 # without LTO and with incremental codegen. A one-constant change in ui-theme ships in 22 s
-# instead of 259 s, and the mesh bench of ui-overlay stays within 3.5 % of thin LTO (best of five,
+# instead of 259 s, and building the overlay's meshes stays within 3.5 % of thin LTO (best of five,
 # 59-109 us a frame). The recorder and every published program keep `release`.
 [profile.ship]
 inherits = "release"
@@ -253,12 +261,9 @@ opt-level = 1
 [profile.dev.package.bsp-engine]
 opt-level = 1
 
-# Test players convert each pattern frame, and the overlay draws its meshes at
-# every window size. Every allocation in a UI test goes through ui-base's
+# Test players convert each pattern frame. Every allocation in a UI test goes through ui-base's
 # counting allocator, including allocations from optimised dependencies.
 [profile.dev.package.bsp-media]
-opt-level = 1
-[profile.dev.package.ui-overlay]
 opt-level = 1
 [profile.dev.package.ui-base]
 opt-level = 1

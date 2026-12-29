@@ -3,7 +3,6 @@
     "name": "My addon",
     "description": "Para qué sirve, en una frase."
   },
-  "mark": "Marcar como visto",
-  "watched": "Visto",
-  "watched_at": "Visto: {when}"
+  "look_back": "Mostrar un clip más antiguo",
+  "none": "No hay ninguno más antiguo."
 }

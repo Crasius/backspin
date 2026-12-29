@@ -19,15 +19,15 @@
 //! `Page::Settings(ui_settings::open_export(..))`, Export with that preset chosen, as a history
 //! entry like a sidebar item.
 //!
-//! A game's page on Games and the overlay editor stand in a section's place and are no history
-//! entries either: Back leaves them first, the editor for the page it opened from and a game's
-//! page for the gallery, as their ways back do (`ui_settings::SettingsPage::back`).
+//! A game's page on Games stands in a section's place and is no history entry either: Back leaves
+//! it first, for the gallery, as its way back does (`ui_settings::SettingsPage::back`).
 //!
 //! Each page is one object for the app's lifetime and is drawn in a part of the frame of its own,
 //! so it keeps its scroll offset while another shows. Moving through the history moves no
 //! keyboard focus.
 
 use egui::{Context, Key, KeyboardShortcut, Modifiers, PointerButton};
+use ui_theme::keys::consume_shortcut;
 use ui_theme::surfaces;
 
 use super::host::Slot;
@@ -136,11 +136,11 @@ pub fn read_input(ctx: &Context, section: Section) -> Option<Move> {
     }
     ctx.input_mut(|input| {
         let back =
-            input.consume_shortcut(&BACK) || input.pointer.button_pressed(PointerButton::Extra1);
+            consume_shortcut(input, BACK) || input.pointer.button_pressed(PointerButton::Extra1);
         let forward =
-            input.consume_shortcut(&FORWARD) || input.pointer.button_pressed(PointerButton::Extra2);
-        let settings = input.consume_shortcut(&SETTINGS).then_some(Page::Settings(section));
-        let library = input.consume_shortcut(&LIBRARY).then_some(Page::Library);
+            consume_shortcut(input, FORWARD) || input.pointer.button_pressed(PointerButton::Extra2);
+        let settings = consume_shortcut(input, SETTINGS).then_some(Page::Settings(section));
+        let library = consume_shortcut(input, LIBRARY).then_some(Page::Library);
         if back {
             Some(Move::Back)
         } else if forward {

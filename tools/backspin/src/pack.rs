@@ -44,16 +44,49 @@ pub(crate) fn pack(projects: &[Project], to: Option<&Path>) -> Result {
 /// The package of one add-on whose module is built.
 fn pack_one(engine: &Engine, own: &Project, to: Option<&Path>) -> Result {
     let own = own.sound()?;
-    locales::is_whole(own)?;
+    // Before its words: a reason left out leaves a word without use too, and only one is the cause.
     let made = make(engine, own, build::module_of(own, Speed::Small)?.as_deref())?;
+    locales::is_whole(own)?;
     let to = to.map_or_else(|| beside(own), Path::to_owned).join(&own.package.id);
+    let before = read(&to);
     // The machine code is for the PC the tool runs on; a host makes its own where there is none.
     let own = made.module.as_ref().filter(|_| cfg!(windows));
     let compiled = own.map(|wasm| engine.compile(wasm)).transpose();
     let compiled = compiled.map_err(|error| error.to_string())?;
     made.write_whole(&to, compiled.as_deref())?;
     say(made.told(&to));
+    before.iter().flat_map(|before| gone(before, &made.package.setup)).for_each(say);
     Ok(())
+}
+
+/// What the package in `folder` adds; `None` where there is none.
+pub(crate) fn read(folder: &Path) -> Option<Setup> {
+    let bytes = fs::read(folder.join(PACKAGE_FILE)).ok()?;
+    serde_json::from_slice::<Package>(&bytes).ok().map(|own| own.setup)
+}
+
+/// A line for each thing that the package before had and this one has no more. The user's key and
+/// switch lie under its id, which follows the name of its method, so a method that was only
+/// renamed would lose them without a word.
+pub(crate) fn gone(before: &Setup, now: &Setup) -> Vec<String> {
+    let lacks = |setup: &Setup, id: &str| setup.contributions.iter().all(|own| own.id != id);
+    let mut new: Vec<_> = now.contributions.iter().filter(|own| lacks(before, &own.id)).collect();
+    let gone = before.contributions.iter().filter(|own| lacks(now, &own.id));
+    let lines = gone.map(|gone| {
+        let is_like = |own: &&Contribution| own.place == gone.place && own.game == gone.game;
+        // What still has its words is the same thing, before any other of its place.
+        let same = new.iter().position(|own| is_like(own) && own.title == gone.title);
+        let Some(at) = same.or_else(|| new.iter().position(is_like)) else {
+            return format!("  gone  `{}`", gone.id);
+        };
+        format!(
+            "  gone  `{0}`, and `{1}` is new. Renamed? Keep the user's key and switch with \
+             `.id(\"{0}\")`",
+            gone.id,
+            new.remove(at).id
+        )
+    });
+    lines.collect()
 }
 
 /// `target/packages`, or the folder itself for a package without code.
@@ -209,7 +242,8 @@ fn added(own: &Contribution) -> String {
     };
     let title = if own.title.is_empty() { String::new() } else { format!(": {}", own.title) };
     let game = own.game.as_ref().map(|game| format!(" (for {game})")).unwrap_or_default();
-    format!("{place}{title}{game}")
+    let key = own.key.as_ref().map(|key| format!(", {key}")).unwrap_or_default();
+    format!("{place}{title}{game}{key}  [{}]", own.id)
 }
 
 fn may(own: &Permission) -> String {
@@ -253,4 +287,36 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_method_that_was_renamed_is_told_with_the_line_that_keeps_the_users_key() {
+        let setup = |own: &[(&str, Place, &str)]| {
+            let own = own.iter();
+            let own = own.map(|(id, place, title)| Contribution::new(*id, place.clone(), *title));
+            Setup { contributions: own.collect(), ..Setup::default() }
+        };
+        let before = setup(&[
+            ("command-try-now", Place::Command, "Try the light"),
+            ("command-off", Place::Command, "Off"),
+            ("card-badge", Place::Card, ""),
+        ]);
+        let now = setup(&[
+            ("command-on", Place::Command, "On"),
+            ("command-test-light", Place::Command, "Try the light"),
+        ]);
+        let said = gone(&before, &now);
+        assert_eq!(
+            said[0],
+            "  gone  `command-try-now`, and `command-test-light` is new. Renamed? Keep the user's \
+             key and switch with `.id(\"command-try-now\")`"
+        );
+        assert!(said[1].contains("`command-off`, and `command-on` is new"), "{said:?}");
+        assert_eq!(said[2], "  gone  `card-badge`");
+        assert_eq!(gone(&before, &before), Vec::<String>::new());
+    }
 }

@@ -19,8 +19,7 @@ use backspin_contract::{Blob, decode, encode};
 use bsp_model::settings::Theme;
 use egui::{Color32, ColorImage, Context, Rect, TextureHandle, TextureOptions, Ui, Vec2, vec2};
 use egui_kittest::Harness;
-use ui_theme::test_support::{self, shots};
-use ui_theme::theme::tokens;
+use ui_theme::theme::{self, tokens};
 use ui_view::{Added, Kept, Link, Painter, Parts, Pictures, Places, Shown};
 
 use crate::project::Project;
@@ -86,12 +85,17 @@ fn draw(own: &Project, shot: Shot, is_light: bool, folder: &Path, name: &str) ->
         .with_pixels_per_point(2.0)
         .with_theme(base)
         .with_context_setup(move |ctx: &Context| {
-            test_support::install_with(ctx, theme);
+            theme::install(ctx, theme, true);
             ui_widgets::install(ctx);
         })
         .build_ui_state(|ui, stage: &mut Stage| stage.frame(ui), stage);
     harness.run();
-    shots::write(&mut harness, folder, name)
+    // Kittest would draw a pointer of its own into it.
+    harness.set_render_cursor(false);
+    let image = harness.render().map_err(|error| format!("{name}: {error}"))?;
+    let path = folder.join(format!("{name}.png"));
+    image.save(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(path)
 }
 
 /// One view in a window of its own.

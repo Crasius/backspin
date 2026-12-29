@@ -546,13 +546,26 @@ impl<T: 'static> Setup<T> {
         self.heard.push((E::TOPIC, heard));
     }
 
-    /// Colours of its own for its pages; the user can pick them for the whole app too.
+    /// Colours the user can pick for the whole app, in the settings.
     ///
     /// ```ignore
     /// app.theme(Theme::dark([("frame", "#0a1420"), ("text_primary", "#f0e6d2"), ("accent", "#c8aa6e")]));
     /// ```
+    ///
+    /// Three colours are enough: the others follow them, and one that would not read is moved until
+    /// it does.
     pub fn theme(&mut self, theme: Theme) {
         self.says.theme = Some(theme);
+    }
+
+    /// Colours of its own for what is the add-on's alone: its pages, its sheets and its panels
+    /// beside the player. The rest of the app stays as it is, and the user can switch it off.
+    ///
+    /// ```ignore
+    /// app.look(Theme::dark([("frame", "#0a1420"), ("text_primary", "#f0e6d2"), ("accent", "#c8aa6e")]));
+    /// ```
+    pub fn look(&mut self, look: Theme) {
+        self.says.look = Some(look);
     }
 
     /// Goes on working while no window is open and none of its games runs. An add-on that does

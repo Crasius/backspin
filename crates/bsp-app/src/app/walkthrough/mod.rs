@@ -44,6 +44,7 @@ mod editor_walkthrough;
 mod encoder_walkthrough;
 mod games_walkthrough;
 mod host_circle;
+mod host_pictures;
 mod host_walkthrough;
 mod idle_walkthrough;
 mod language_walkthrough;

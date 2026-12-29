@@ -219,6 +219,10 @@ fn of_mark(kinds: &[MarkerKind], mark: &Told, detail: Option<Detail>) -> Moment 
 /// What stands for an add-on's mark: its icon in its tone, else the mark of its kind, else a dot.
 pub fn sign_of(kinds: &[MarkerKind], mark: &Told) -> Sign {
     let theirs = &mark.moment;
+    // It took the sign over from a moment of the clip.
+    if let Some(mark) = theirs.icon.as_ref().and_then(|icon| Mark::of_icon(&icon.0)) {
+        return Sign::Mark(mark);
+    }
     let icon = theirs.icon.as_ref().and_then(|icon| icons::Icon::named(&icon.0));
     let tone = match theirs.tone {
         TheirTone::Neutral => Tone::Neutral,
@@ -469,6 +473,9 @@ mod tests {
         assert_eq!(moments[0].sign, Sign::Mark(Mark::Diamond), "a named kill keeps its mark");
         assert_eq!(moments[0].details[0].node(), Some(&list));
         assert_eq!(moments[1].sign, Sign::Icon(icons::TROPHY, Tone::Neutral));
+        let mut taken = told("team_kill", "Team kill", 3_000);
+        taken.moment.icon = Some(backspin_contract::view::Icon(Mark::Bullet.icon_name().into()));
+        assert_eq!(sign_of(&kinds, &taken), Sign::Mark(Mark::Bullet), "a sign taken over");
         assert_eq!(moments[1].until, Some(s(18_000)));
         assert_eq!(moments[1].name, "Jump to the dragon fight at 0:15");
     }

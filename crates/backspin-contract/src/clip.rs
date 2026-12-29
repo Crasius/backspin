@@ -255,6 +255,8 @@ pub struct Moment {
     /// How much it matters against the others, 0 to 100: where little fits, the heavier ones stay.
     #[serde(skip_serializing_if = "is_default")]
     pub weight: u8,
+    /// Its sign. A clip's own moments come with the one they have on the timeline, which has a
+    /// colour of its own while the tone is neutral.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<Icon>,
     #[serde(skip_serializing_if = "is_default")]

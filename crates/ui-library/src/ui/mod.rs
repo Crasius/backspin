@@ -44,6 +44,7 @@
 //! Under the Viewer the app draws the page in a disabled `Ui`: it keeps its scroll and its state
 //! but takes no pointer, no focus and none of these keys.
 
+mod added;
 mod card;
 mod collections;
 mod details;
@@ -75,6 +76,7 @@ use egui::{Rect, Ui};
 use ui_base::runtime::Background;
 use ui_theme::theme::tokens;
 use ui_theme::toasts::Toasts;
+use ui_view::{Pictures, Places};
 
 use crate::logic::derived::Derived;
 use crate::logic::filter::Filter;
@@ -84,11 +86,13 @@ use crate::logic::{Change, Model};
 use crate::shelf::Shelf;
 use crate::thumbs::ThumbStore;
 
+pub use self::added::Choices;
 pub use self::card::{
     Answer, Confirm, Copies, DELETE_REMOTE, Live, Offer, SharedClip, Upload, Variant,
     icon_of as upload_icon,
 };
 pub use self::grid::DrawnCard;
+pub(crate) use self::grid::Hand;
 pub use self::head::HEAD_DRAG_ROOM;
 pub use self::rail::RailDrawn;
 
@@ -224,6 +228,10 @@ pub struct View<'a> {
     /// The recording settings a game runs on now: the clip menu's Re-encode; without them Re-encode
     /// is not offered.
     pub recordings: Option<menu::Recordings<'a>>,
+    /// What add-ons add to the page, and the pictures they name; a page without them is the plain
+    /// library.
+    pub places: Option<&'a Places>,
+    pub pictures: Option<&'a mut dyn Pictures>,
     /// The app carries these out after the frame, in order.
     pub actions: Vec<Action>,
 }
@@ -246,6 +254,8 @@ impl<'a> View<'a> {
             has_pointer_come: true,
             exports: &[],
             recordings: None,
+            places: None,
+            pictures: None,
             actions: Vec::new(),
         }
     }
@@ -254,6 +264,14 @@ impl<'a> View<'a> {
     #[must_use]
     pub fn with_recordings(mut self, recordings: menu::Recordings<'a>) -> Self {
         self.recordings = Some(recordings);
+        self
+    }
+
+    /// What add-ons add to the page, with the pictures they name.
+    #[must_use]
+    pub fn with_places(mut self, places: &'a Places, pictures: &'a mut dyn Pictures) -> Self {
+        self.places = Some(places);
+        self.pictures = Some(pictures);
         self
     }
 
@@ -311,6 +329,8 @@ pub(crate) struct ViewState {
     pub collections: collections::State,
     /// The tag add of a selection while it is open (`tagging`).
     pub tagging: Option<select::tagging::Open>,
+    /// What add-ons put on the page.
+    pub added: added::State,
 }
 
 /// One frame of the page: what the view reads, and the changes it hands back.
@@ -334,6 +354,10 @@ pub(crate) struct Page<'p> {
     pub clock: &'p dyn Clock,
     /// The wall clock's now: a hand add notes it (`Collections::mark_used`).
     pub now: WallTime,
+    /// The add-ons' places while the page itself is drawn ([`View::places`]).
+    pub places: Option<&'p Places>,
+    /// Where the user's hand is on the wall this frame.
+    pub hand: Hand,
 }
 
 impl Page<'_> {
@@ -352,7 +376,7 @@ impl Page<'_> {
         let key = (index.version(), picked, with_subs);
         let members = || picked.map(|id| index.members(id, with_subs));
         self.derived.scope(key, members, || index.options(collections));
-        let hold = self.state.grid.hold();
+        let hold = self.state.grid.hold(self.hand);
         self.derived.update(self.model, self.filter, (self.today, self.offset_minutes), hold);
     }
 
@@ -424,13 +448,27 @@ pub(crate) fn show_over(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
 /// Draws the page into the rest of `ui`.
 pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let full = ui.available_rect_before_wrap();
+    page.hand = page.state.grid.hand(ui.ctx(), view.has_pointer_come);
+    added::walls::take(page);
     page.derive();
     let order = page.order();
     page.state.selection.keep_shown(&order);
     select::keys(ui, page, &order);
     collections::keys(ui, page, view, &order);
+    added::menu::keys(ui, page);
+    added::scope::keys(ui, page);
     let panel_width = if page.state.details.is_open() { tokens::DETAILS_WIDTH } else { 0.0 };
-    let (rail, rest) = collections::split(full, &page.state.collections, panel_width);
+    let (added_rail, full_rest) = added::rail::split(full, page, panel_width);
+    if let Some(rail) = added_rail {
+        added::rail::show(ui, rail, page, view);
+        // What was picked there stands on the wall in this frame.
+        page.derive();
+    }
+    let (rail, rest) = if added::rail::has_any(page) {
+        (None, full_rest)
+    } else {
+        collections::split(full, &page.state.collections, panel_width)
+    };
     let (wall, panel) = details::split(rest, page.state.details.is_open());
     if let Some(rail) = rail {
         collections::show_rail(ui, rail, page, view);
@@ -439,6 +477,11 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     if page.filter.collection.is_some() {
         let (head, below) = wall.split_top_bottom_at_y(wall.top() + collections::HEAD_HEIGHT);
         collections::show_head(ui, head, page, view);
+        wall = below;
+    }
+    if page.state.added.scope.is_some() {
+        let (head, below) = wall.split_top_bottom_at_y(wall.top() + added::scope::HEAD_HEIGHT);
+        added::scope::head(ui, head, page);
         wall = below;
     }
     let wall = filters::chips(ui, wall, page);

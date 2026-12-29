@@ -329,6 +329,18 @@ impl Library {
         self
     }
 
+    /// How the user wants each game's clips grouped; the app keeps it across starts.
+    pub fn grouping(&self) -> &ui::Choices {
+        &self.state.added.walls.choices
+    }
+
+    /// The page with the games grouped as the app kept them.
+    #[must_use]
+    pub fn with_grouping(mut self, choices: ui::Choices) -> Self {
+        self.state.added.walls.choices = choices;
+        self
+    }
+
     /// Draws what the page shows over another view (the quick-add popover over the Viewer):
     /// the app calls it after that view, in each frame the page itself is not drawn.
     pub fn show_over(&mut self, ui: &mut Ui, view: &mut View<'_>) {
@@ -379,6 +391,8 @@ impl Library {
             shelf: &mut self.shelf,
             clock: self.sources.clock.as_ref(),
             now,
+            places: None,
+            hand: ui::Hand::Free,
         }
     }
 
@@ -440,6 +454,7 @@ impl Library {
         self.count_tags();
         self.thumbs.receive(pass, now);
         let mut page = self.page();
+        page.places = view.places;
         ui::show(ui, &mut page, view);
         changes.append(&mut page.changes);
         let batch = std::mem::take(&mut page.batch);

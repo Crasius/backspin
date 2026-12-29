@@ -1,0 +1,108 @@
+//! What stands at the right end of the row over the wall: how the picked game's clips are grouped,
+//! by one of its add-ons or by day, and the buttons add-ons put there (`Place::WallTool`), which
+//! run with the clips the wall shows. The row takes no room where there is neither.
+
+use std::rc::Rc;
+
+use backspin_contract::clip::ClipId as Id;
+use backspin_contract::link::About;
+use backspin_contract::place::Place;
+use bsp_i18n::t;
+use egui::{Align, Layout, Rect, Ui};
+use ui_theme::theme::icons::Icon;
+use ui_theme::theme::tokens;
+use ui_view::Added;
+use ui_widgets::controls::buttons::Button;
+use ui_widgets::controls::dropdown::{self, Look};
+use ui_widgets::controls::tabs::{self, Segments};
+
+use crate::ui::Page;
+
+/// The most groupings that stand beside each other; more go into a list.
+const MOST_BESIDE: usize = 3;
+const LIST_WIDTH: f32 = tokens::PANEL_DROPDOWN_WIDTH;
+const GAP: f32 = tokens::SPACE_S;
+
+/// What the row holds this frame.
+pub(in crate::ui) struct Tools {
+    /// The picked game, its groupings and the place of the one in use; the last place is by day.
+    grouping: Option<(String, Vec<Rc<Added>>, usize)>,
+    buttons: Vec<Rc<Added>>,
+}
+
+/// What the row holds, if anything (module doc).
+pub(in crate::ui) fn of(page: &Page<'_>) -> Option<Tools> {
+    let places = page.places?;
+    let game = page.filter.game.as_ref().map(|game| game.as_str());
+    let grouping = game.and_then(|game| {
+        let (offered, at) = page.state.added.walls.choices_of(places, game)?;
+        Some((game.to_owned(), offered, at))
+    });
+    let mut buttons = places.at(&Place::WallTool, game);
+    if page.derived.order().is_empty() {
+        buttons.clear();
+    }
+    (grouping.is_some() || !buttons.is_empty()).then_some(Tools { grouping, buttons })
+}
+
+impl Tools {
+    fn labels(&self) -> Vec<&str> {
+        let titles = self.grouping.iter().flat_map(|(_, offered, _)| offered);
+        titles.map(|added| added.contribution.title.as_str()).chain([t!("wall.by_day")]).collect()
+    }
+
+    /// The width the row needs for them.
+    pub fn width(&self, ui: &Ui) -> f32 {
+        let own = self.grouping.as_ref().map(|(_, offered, at)| {
+            if offered.len() < MOST_BESIDE {
+                tabs::segmented_width(ui, Segments::Row, &self.labels(), *at)
+            } else {
+                LIST_WIDTH
+            }
+        });
+        let buttons = self.buttons.iter().map(|added| button(added).width(ui));
+        own.into_iter().chain(buttons).map(|width| width + GAP).sum::<f32>() - GAP
+    }
+}
+
+fn button(added: &Added) -> Button<'_> {
+    let own = &added.contribution;
+    let button = Button::subtle(&own.title).small();
+    match own.icon.as_ref().and_then(|icon| Icon::named(&icon.0)) {
+        Some(icon) => button.with_icon(icon),
+        None => button,
+    }
+}
+
+/// Draws `tools` at the right end of `row`, and does what the user picks.
+pub(in crate::ui) fn show(ui: &mut Ui, row: Rect, page: &mut Page<'_>, tools: &Tools) {
+    let Some(places) = page.places else { return };
+    let mut chosen = None;
+    ui_widgets::within(ui, row, |ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            if let Some((_, offered, at)) = &tools.grouping {
+                let (labels, mut picked) = (tools.labels(), *at);
+                let has_changed = if offered.len() < MOST_BESIDE {
+                    tabs::segmented(ui, Segments::Row, &labels, &mut picked)
+                } else {
+                    let look = Look::Panel(LIST_WIDTH);
+                    dropdown::choose(ui, look, &labels, &mut picked, t!("wall.grouping"))
+                };
+                chosen = has_changed.then_some(picked);
+            }
+            for added in tools.buttons.iter().rev() {
+                if button(added).show(ui).clicked() {
+                    let shown = page.order();
+                    let clips = shown.iter().map(|clip| Id(clip.as_u128())).collect();
+                    places.run(added, About::Clips(clips));
+                }
+            }
+        });
+    });
+    if let (Some(picked), Some((game, offered, _))) = (chosen, &tools.grouping) {
+        let added = offered.get(picked).map(Rc::as_ref);
+        page.state.added.walls.choose(game, added);
+        ui.ctx().request_repaint();
+    }
+}

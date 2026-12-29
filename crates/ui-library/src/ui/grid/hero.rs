@@ -12,6 +12,7 @@ use super::super::Page;
 use crate::logic::Model;
 use crate::logic::best;
 use crate::logic::derived::Derived;
+use crate::logic::groups::Over;
 
 /// A day's hero and the creation time of the newest clip the day held when it was picked or
 /// last kept: a clip created after it joined the day since.
@@ -30,7 +31,9 @@ pub(super) fn pick(page: &mut Page<'_>, is_on: bool) {
     }
     let shown = page.model.shown();
     let mut picked = HashMap::new();
-    for section in page.derived.sections() {
+    // A day with groups has none: the groups' lines and one big tile do not stand on one grid.
+    let days = page.derived.sections().iter().filter(|section| section.over == Over::Day);
+    for section in days {
         let places = page.derived.order().get(section.range.clone()).unwrap_or_default();
         let entries = || places.iter().filter_map(|&index| shown.get(index));
         let newest = entries().map(|entry| entry.sidecar.created.as_unix_millis()).max();

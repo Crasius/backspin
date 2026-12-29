@@ -568,7 +568,6 @@ fn the_overlays_states_fit_every_window_in_german() {
 
 fn audit_overlay(index: usize, windows: &[Window], tag: &str) {
     let mut rig = open_on(&format!("overlay-audit-{tag}-{index}"));
-    rig.organise(&Collections::new());
     let mut found = rig.audit(tag, "viewer with the overlay", windows);
     reach(&mut rig, CUSTOMIZE);
     found.extend(rig.audit(tag, "viewer customizing", windows));
@@ -612,7 +611,6 @@ fn the_overlay_boards(is_light: bool, size: egui::Vec2) {
     let (mut rig, _cold) =
         boards::board_in(&name, Mode::Viewer, (&entry, Some(EVENTS)), (size, CAPTION, is_light));
     rig.settle("the input track", |shell| overlay_of(shell.editor()).is_ready());
-    rig.organise(&Collections::new());
     rig.press(Key::T);
     written(&mut rig);
     // 22.5 s: the synthetic mouse has moved for the trail's whole length there (it rests for

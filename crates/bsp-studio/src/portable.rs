@@ -88,7 +88,7 @@ pub(crate) fn portable(
     let text = job.to_json().map_err(|error| failed("The job", &error))?;
     let file = studio.scratch(work.addon, "json")?;
     let mut furthest = 0.0;
-    // Asked now that its turn came: those before it have made their files.
+    // Asked last: the host makes one after another, so those before it have made their files.
     studio.has_room(work.addon, max_bytes.unwrap_or_default())?;
     worker::run(&*studio.program, (EXPORT_ARG, &text, &file), work.cancel, &mut |line| {
         match ExportNotice::from_line(line)? {

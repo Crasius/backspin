@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use backspin_contract::Blob;
 use backspin_contract::clip::{ClipId, Span, secs};
+use backspin_contract::limits;
 use backspin_contract::op::{
     Compose, Cover, Fault, FaultKind, Media, MediaOp, Part, Samples, Track,
 };
@@ -174,6 +175,10 @@ fn a_video_from_parts_is_a_clip_with_its_moments_its_cover_and_nothing_left_besi
     let view = Box::new(Node::from(title));
     let draw = MediaOp::Draw { name: "cover".to_owned(), view, size: [1_280, 720] };
     assert_eq!(run(&studio, draw, &Cancel::default()), Ok(Made::Nothing));
+    let view = Box::new(Node { children: vec![Node::default(); limits::NODES], ..Node::default() });
+    let large = MediaOp::Draw { name: "large".to_owned(), view, size: [1_280, 720] };
+    let refused = run(&studio, large, &Cancel::default()).unwrap_err();
+    assert!(refused.text.contains("too large"), "{refused}");
 
     let compose = Compose {
         title: " Highlights ".to_owned(),
@@ -269,7 +274,7 @@ fn waiting(started: &Sender<()>, heard: Sender<String>) -> io::Result<Worker> {
 }
 
 #[test]
-fn one_video_at_a_time_and_a_cancel_ends_the_running_and_the_waiting_one() {
+fn a_cancel_ends_the_video_and_leaves_nothing() {
     let dir = TempDir::new("studio-cancel");
     let clips = [clip(dir.path(), 1, "")];
     let before = files(dir.path());
@@ -277,25 +282,18 @@ fn one_video_at_a_time_and_a_cancel_ends_the_running_and_the_waiting_one() {
     let (word, words): (Sender<String>, Receiver<String>) = channel();
     let act = move |_: &str, _: &Path| waiting(&started, word.clone());
     let (studio, _) = studio(&dir, &clips, Box::new(act));
-    studio.hold(true);
-    let compose = || {
-        MediaOp::Compose(Compose { parts: vec![part(&clips[0], 0, 1_000)], ..Compose::default() })
-    };
-    let (first, second) = (Cancel::default(), Cancel::default());
+    let parts = vec![part(&clips[0], 0, 1_000)];
+    let compose = MediaOp::Compose(Compose { parts, ..Compose::default() });
+    let cancel = Cancel::default();
     std::thread::scope(|scope| {
-        let running = scope.spawn(|| run(&studio, compose(), &first));
+        let running = scope.spawn(|| run(&studio, compose.clone(), &cancel));
         starts.recv().unwrap();
-        assert_eq!(words.recv().unwrap(), "pause", "held from its start");
-        studio.hold(false);
-        assert_eq!(words.recv().unwrap(), "resume");
-        let waiting = scope.spawn(|| run(&studio, compose(), &second));
-        second.cancel();
-        assert!(waiting.join().unwrap().is_err());
-        assert!(starts.try_recv().is_err(), "the second one never started");
-        first.cancel();
+        cancel.cancel();
         assert_eq!(words.recv().unwrap(), "cancel");
         assert!(running.join().unwrap().is_err());
     });
+    assert!(run(&studio, compose, &cancel).is_err());
+    assert!(starts.try_recv().is_err(), "what is cancelled before it begins starts no worker");
     studio.forget(ADDON);
     let mut after = files(dir.path());
     after.retain(|name| name != "on its way");
@@ -405,12 +403,30 @@ fn a_copy_to_share_is_a_file_of_the_addon_until_it_ends() {
     let portable = |max_bytes| MediaOp::Portable { clip: ClipId(1), max_height: 1_080, max_bytes };
     let made = run(&studio, portable(None), &Cancel::default()).unwrap();
     let Made::File(Media::Temp(name)) = made else { panic!("{made:?}") };
-    let file = studio.temp(ADDON, &name).unwrap();
+    let (file, of) = studio.temp(ADDON, &name).unwrap();
+    assert_eq!(of, ClipId(1));
     assert_eq!(fs::read_to_string(&file).unwrap(), "small");
     assert!(studio.temp("another", &name).is_none());
     assert!(studio.temp(ADDON, "../../clip 1.mp4").is_none());
     let long = run(&studio, portable(Some(10)), &Cancel::default()).unwrap_err();
     assert!(long.text.contains("too long") && long.text.contains("ten minutes"), "{long}");
+
+    let give_back = MediaOp::GiveBack { name };
+    assert_eq!(run(&studio, give_back, &Cancel::default()), Ok(Made::Nothing));
+    assert!(!file.exists());
+
+    let Ok(Made::File(Media::Temp(name))) = run(&studio, portable(None), &Cancel::default()) else {
+        panic!("no copy")
+    };
+    let (file, _) = studio.temp(ADDON, &name).unwrap();
+    // It is as large as all of them may be: no other copy, and no track of sound either.
+    fs::File::options().write(true).open(&file).unwrap().set_len(2 << 30).unwrap();
+    let (clip, track) = (ClipId(1), Track::Microphone);
+    let samples = Samples { data: Blob(vec![0; 4]), total: 1 };
+    let sound = MediaOp::WriteSound { clip, track, from: 0, samples };
+    for more in [portable(Some(1)), sound] {
+        assert_eq!(run(&studio, more, &Cancel::default()).unwrap_err().kind, FaultKind::Full);
+    }
     studio.forget(ADDON);
     assert!(!file.exists());
 }

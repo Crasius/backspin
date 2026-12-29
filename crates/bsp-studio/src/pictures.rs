@@ -1,5 +1,6 @@
 //! Views drawn as pictures an add-on keeps (`bsp_draw`).
 
+use backspin_contract::limits;
 use backspin_contract::op::FaultKind;
 use backspin_contract::view::{Node, Picture};
 use bsp_draw::{Image, Pictures};
@@ -81,6 +82,9 @@ pub(crate) fn draw(
     (view, size): (&Node, [u32; 2]),
     work: Work<'_>,
 ) -> Result {
+    if limits::view(view).is_err() {
+        return Err(fault(FaultKind::Failed, "The view is too large for a picture"));
+    }
     let seen = Seen { studio, work, width: size[0] };
     let drawn = bsp_draw::draw(view, size, &seen)
         .ok_or_else(|| fault(FaultKind::Failed, "A picture has 16 to 4096 pixels on each side"))?;

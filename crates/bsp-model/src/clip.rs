@@ -67,6 +67,7 @@ pub mod copy;
 pub mod course;
 pub mod facets;
 pub mod kinds;
+pub mod layers;
 mod legacy;
 pub mod marker;
 pub mod overlay;
@@ -88,6 +89,7 @@ pub use copy::{ClipCopy, ClipPlace};
 pub use course::{MatchMark, RoundMark};
 pub use facets::{Facet, FacetKind};
 pub use kinds::MarkerKind;
+pub use layers::Layers;
 pub use marker::ClipMarker;
 pub use overlay::InputOverlay;
 pub use title::event_title;
@@ -298,6 +300,14 @@ pub struct Sidecar {
     /// (`crate::settings::OverlaySettings::of_clip`). Only the app writes it.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "overlay::read")]
     pub overlay: Option<InputOverlay>,
+    /// The clip's own switches of the layers add-ons draw over it ([`layers`]). Read them through
+    /// [`Sidecar::own_layers`], which also knows an older clip's. Only the app writes them.
+    #[serde(
+        default,
+        skip_serializing_if = "layers::Own::is_unsaid",
+        deserialize_with = "layers::read"
+    )]
+    pub layers: layers::Own,
     /// The user brought the clip back to this PC from a copy (a clip brought back is
     /// pinned): retention and an add-on's automatic upload leave it alone until the user
     /// uploads it or removes it from this PC by hand. Only an add-on writes it
@@ -351,6 +361,16 @@ impl<'de> Deserialize<'de> for Sidecar {
 }
 
 impl Sidecar {
+    /// The clip's own switches of the layers over it: those its file holds, else those of the
+    /// input overlay an older version of the app gave it.
+    pub fn own_layers(&self) -> Option<Layers> {
+        match &self.layers {
+            layers::Own::These(own) => Some(own.clone()),
+            layers::Own::Follows => None,
+            layers::Own::Unsaid => self.overlay.as_ref().map(Layers::from),
+        }
+    }
+
     /// Keeps the course of the part `start` to `end` of the file, moved to the part's first
     /// frame (`course::within`).
     pub fn keep_course(&mut self, start: TimeSpan, end: TimeSpan) {

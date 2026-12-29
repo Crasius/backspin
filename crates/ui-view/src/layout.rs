@@ -22,7 +22,7 @@ use egui::{Id, Layout, Rect, ScrollArea, Ui, UiBuilder, pos2, vec2};
 use ui_theme::theme::tokens;
 
 use crate::painter::{self, Drawer};
-use crate::{columns, controls, items, list, look, picker, settings, shows, split, words};
+use crate::{board, columns, controls, items, list, look, picker, settings, shows, split, words};
 
 /// The narrowest cell of a grid; a grid with less room has fewer columns.
 const CELL_MIN: f32 = 140.0;
@@ -90,7 +90,8 @@ pub(crate) fn wide<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) 
         | Kind::Skeleton
         | Kind::Empty { .. }
         | Kind::Qr(_)
-        | Kind::Drawing(_) => shows::size(d, ui, node, id, f32::INFINITY).x,
+        | Kind::Drawing(_)
+        | Kind::Board { .. } => shows::size(d, ui, node, id, f32::INFINITY).x,
         Kind::Item { .. } => items::wide(d, ui, node, id),
         Kind::Setting { .. } => settings::wide(d, ui, node, id),
         Kind::Picker { .. } => picker::WIDTH,
@@ -131,7 +132,7 @@ pub(crate) fn least<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id)
         | Kind::Split { .. }
         | Kind::Setting { .. }
         | Kind::Empty { .. } => wide(d, ui, node, id).min(CELL_MIN),
-        Kind::Progress(_) | Kind::Skeleton | Kind::Drawing(_) => {
+        Kind::Progress(_) | Kind::Skeleton | Kind::Drawing(_) | Kind::Board { .. } => {
             wide(d, ui, node, id).min(words::LEAST)
         }
         _ if controls::is_control(node) => controls::least(node, wide(d, ui, node, id)),
@@ -163,7 +164,8 @@ pub(crate) fn high<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id, 
         | Kind::Skeleton
         | Kind::Empty { .. }
         | Kind::Qr(_)
-        | Kind::Drawing(_) => shows::size(d, ui, node, id, inner).y,
+        | Kind::Drawing(_)
+        | Kind::Board { .. } => shows::size(d, ui, node, id, inner).y,
         Kind::Row if goes_on(d, ui, node, id, inner) => {
             wrapped(d, ui, node, id, Rect::from_min_size(pos2(0.0, 0.0), vec2(inner, 0.0))).1
         }
@@ -318,9 +320,12 @@ fn is_block(node: &Node) -> bool {
         return true;
     }
     match &node.kind {
-        Kind::Icon(_) | Kind::Chip { .. } | Kind::Qr(_) | Kind::Stat { .. } | Kind::Drawing(_) => {
-            false
-        }
+        Kind::Icon(_)
+        | Kind::Chip { .. }
+        | Kind::Qr(_)
+        | Kind::Stat { .. }
+        | Kind::Drawing(_)
+        | Kind::Board { .. } => false,
         Kind::Picture(picture) => words::is_wide_picture(node, picture),
         Kind::Tabs { .. } => true,
         Kind::Field { lines, .. } => *lines > 1,
@@ -514,6 +519,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         | Kind::Empty { .. }
         | Kind::Qr(_)
         | Kind::Drawing(_) => shows::draw(d, ui, node, id, inner),
+        Kind::Board { .. } => board::draw(d, ui, node, id, inner),
         Kind::Row if !goes_on(d, ui, node, id, inner.width()) => row(d, ui, node, id, inner),
         Kind::Row | Kind::Wrap => {
             for (node, id, rect) in wrapped(d, ui, node, id, inner).0 {

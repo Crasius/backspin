@@ -6,6 +6,7 @@
 //! - **Who answers.** The add-ons speak with the window's thread, which asks them stretch by
 //!   stretch in every pass, also minimized ([`follow`]), and hands each on. An export
 //!   takes the layers as they stand when it starts: their places, the settings, the colours worn.
+//! - **Only the layers the clip shows** ([`bsp_model::settings::LayerSettings::of_clip`]).
 //! - **The next stretches** ([`AHEAD`]) are asked for while one is painted. What is held at once is
 //!   those and what the places keep of the last ones.
 //! - **An add-on that is switched off, or stopped too often,** leaves its layer out from there on:
@@ -16,6 +17,7 @@
 use std::fs::File;
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -26,6 +28,8 @@ use backspin_contract::place::{Content, Place};
 use bsp_draw::reel::{Reel, Stands, Stretch, Writer};
 use bsp_model::clip::Trim;
 use bsp_model::clip::overlay::Place as Stood;
+use bsp_store::library::ClipEntry;
+use bsp_store::library::input::input_path;
 use egui::{Context, Rect, pos2};
 use ui_editor::logic::layers::{STRETCH, Steps, part_rect, size_for, stand};
 use ui_theme::theme::{self, Palette};
@@ -224,16 +228,23 @@ pub(super) fn follow(app: &mut App, ctx: &Context) {
     });
 }
 
+/// The layers of add-ons that can stand over the clip of `entry`; where there are some, the app
+/// draws no input overlay itself.
+pub(super) fn over(app: &App, entry: &ClipEntry) -> Vec<Rc<Added>> {
+    let mut all = app.host.places.at(&Place::Overlay, Some(entry.sidecar.game.as_str()));
+    all.retain(|added| !added.contribution.needs_input || input_path(&entry.video_path).is_file());
+    all
+}
+
 /// The run for `wanted`; `None` when no layer stands over its clip.
 fn begin(app: &App, wanted: Wanted) -> Option<Run> {
     let Wanted { source, range, to } = wanted;
     let entry = app.library.entries().iter().find(|entry| entry.video_path == source)?;
     let sidecar = &entry.sidecar;
-    let layers: Vec<_> = app
-        .host
-        .places
-        .at(&Place::Overlay, Some(sidecar.game.as_str()))
+    let shown = app.settings.settings().layers.of_clip(sidecar);
+    let layers: Vec<_> = over(app, entry)
         .iter()
+        .filter(|added| shown.shows(&added.addon, &added.contribution.id))
         .map(|added| {
             let name = (added.addon.clone(), added.contribution.id.clone());
             let kept = app.ui_state.layers.iter().find(|(own, _)| *own == name);

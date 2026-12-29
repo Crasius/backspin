@@ -63,6 +63,9 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+# The add-on for collections and tags, at work inside the walkthroughs (`organised`).
+bsp-addon-stage.workspace = true
+organise.workspace = true
 bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 # A made-up companion file of recorded input (`host_pictures`, `host_circle`, `overlay_circle`).

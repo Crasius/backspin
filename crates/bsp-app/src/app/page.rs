@@ -80,6 +80,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> PageOut {
                     addons::ui::copy_line(ui.ctx(), &app.addons, entry, is_here)
                 });
                 app.stage.set_copy_lines(line, job);
+                app.stage.follow(&app.library);
                 poll_library(app, ui.ctx(), &mut out);
                 let (stage, notes) = (&mut app.stage, (&mut app.toasts, &mut app.exports));
                 let mut parts = host::parts::AppParts::new(&app.library, &app.pictures);

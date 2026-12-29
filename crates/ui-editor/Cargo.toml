@@ -40,6 +40,9 @@ tracing.workspace = true
 test-support = []
 
 [dev-dependencies]
+# The add-on for collections and tags at work beside the player (`tests/editor/organise.rs`).
+bsp-addon-stage.workspace = true
+organise.workspace = true
 # The check of the locale files.
 bsp-i18n = { workspace = true, features = ["test-support"] }
 # The real-MP4 fixture clips of the walkthroughs.

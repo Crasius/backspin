@@ -84,6 +84,8 @@ pub struct Shell {
     pub top: f32,
     /// The add-ons' places, once a walkthrough brings a host (`added`).
     pub added: Option<ui_view::Places>,
+    /// The host of a real add-on behind [`Self::added`] (`organise`).
+    pub stage: Option<bsp_addon_stage::Stage>,
 }
 
 impl Shell {
@@ -156,6 +158,7 @@ impl Rig {
             actions: Vec::new(),
             top: setup.top,
             added: None,
+            stage: None,
         };
         let (theme, palette) = if setup.is_light {
             (egui::Theme::Light, bsp_model::settings::Theme::Light)
@@ -355,6 +358,10 @@ fn frame(ui: &mut egui::Ui, shell: &mut Shell) {
     let (mut pictures, mut parts) = (ui_view::NoPictures, ui_view::NoParts);
     let painter = shell.added.as_ref().map(|places| {
         places.begin_frame();
+        let is_waiting = |stage| crate::organise::follow(stage, places, editor);
+        if shell.stage.as_ref().is_some_and(is_waiting) {
+            ui.ctx().request_repaint();
+        }
         ui_view::Painter { places, pictures: &mut pictures, parts: &mut parts }
     });
     let shown = editor.show(&mut stage, &mut shell.toasts, painter);

@@ -331,3 +331,111 @@ fn copy_in_the_viewer_puts_the_file_on_the_clipboard_through_the_window() {
     assert!(stage.harness.query_by_label("Copy path").is_some(), "the path as the way out");
     assert!(stage.harness.query_by_label("Path copied").is_none(), "no path as text");
 }
+
+/// The Viewer's Collections: C opens the library's quick add over the Viewer, a tick adds the open
+/// clip, Escape closes the popover and not the Viewer, and the row's × takes the clip out again.
+/// With `BSP_SHOTS` the popover over the Viewer is shot.
+#[test]
+fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
+    use bsp_model::collection::Collections;
+    use bsp_model::time::{ManualClock, Timestamp, WallTime};
+    use bsp_store::collections::{CollectionWrites, DiskWrites};
+
+    let world = World::new("viewer-collections");
+    let rounds: Vec<Clip> = clips::rounds(1..=3).into_iter().map(Clip::real).collect();
+    world.write_clips(&rounds);
+    let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0));
+    let mut held = Collections::default();
+    let funny = held.create(&clock, "Funny", None).unwrap();
+    DiskWrites::new(&world.scratch.paths()).save_definitions(&held).unwrap();
+    world.recorder.serve();
+    let mut stage = world.start();
+    stage.settle();
+    open_viewer(&mut stage, 2);
+    let clip = ClipId::from_u128(2);
+    assert!(
+        stage.harness.query_by_label("Find or create a collection").is_some(),
+        "the side panel offers it"
+    );
+    stage.harness.key_press(Key::C);
+    stage.settle();
+    let field = stage.harness.get_by_role_and_label(Role::TextInput, "Find or create a collection");
+    assert!(field.is_focused(), "the quick add has the keyboard");
+    stage.harness.get_by_role_and_label(Role::CheckBox, "Funny").click();
+    stage.until("the clip in Funny", |app| {
+        app.library.collections_of(clip) == [(funny, "Funny".to_owned())]
+    });
+    stage.settle();
+    if let Some(path) = shots::save(&mut stage.harness, "collections-04-viewer").unwrap() {
+        assert!(path.is_file(), "{}", path.display());
+    }
+    stage.harness.key_press(Key::Escape);
+    stage.settle();
+    assert!(
+        stage
+            .harness
+            .query_by_role_and_label(Role::TextInput, "Find or create a collection")
+            .is_none(),
+        "Escape closes the search"
+    );
+    assert!(stage.harness.state().stage.is_open(), "and leaves the Viewer open");
+    stage.harness.get_by_role_and_label(Role::CheckBox, "Funny").click();
+    stage.until("the clip out of Funny", |app| app.library.collections_of(clip).is_empty());
+    stage.settle();
+    assert_eq!(
+        stage.harness.get_by_role_and_label(Role::CheckBox, "Funny").accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::False),
+        "the row stays for quick re-adding"
+    );
+    stage.harness.get_by_role_and_label(Role::Button, "Undo (Ctrl+Z)").click();
+    stage.until("Funny restored", |app| app.library.collections_of(clip).len() == 1);
+    stage.harness.key_press(Key::C);
+    stage.settle();
+    stage
+        .harness
+        .get_by_role_and_label(Role::TextInput, "Find or create a collection")
+        .type_text("Funny / Finals");
+    stage.harness.step();
+    stage.harness.key_press(Key::Enter);
+    stage.until("both collections", |app| app.library.collections_of(clip).len() == 2);
+    stage.settle();
+    let names = stage.harness.state().library.collections_of(clip);
+    assert!(names.iter().any(|(_, name)| name.contains("Finals")), "{names:?}");
+    assert!(
+        stage
+            .harness
+            .query_by_role_and_label(Role::TextInput, "Find or create a collection")
+            .is_some()
+    );
+    stage.harness.get_by_role_and_label(Role::CheckBox, "Funny").click();
+    stage.until("only Finals", |app| app.library.collections_of(clip).len() == 1);
+    stage.harness.key_press(Key::Escape);
+    stage.settle();
+    save_organized_clip(&mut stage, clip);
+}
+
+/// The direct copy includes the new folder, excludes the one just removed and takes both tags.
+fn save_organized_clip(stage: &mut Stage, clip: ClipId) {
+    stage.harness.key_press(Key::Period);
+    stage.harness.step();
+    stage.harness.key_press(Key::I);
+    stage.settle();
+    stage.harness.get_by_role_and_label(Role::Button, "Find or create a tag").click();
+    stage.settle();
+    stage
+        .harness
+        .get_by_role_and_label(Role::TextInput, "Find or create a tag")
+        .type_text("ace, clutch");
+    stage.harness.step();
+    stage.harness.key_press(Key::Enter);
+    stage.harness.run_steps(2);
+    stage.harness.get_by_role_and_label(Role::Button, "Save as new clip").click();
+    stage.until("the cut in the library", |app| app.library.entries().len() == 4);
+    let library = &stage.harness.state().library;
+    let saved = library.entries().iter().find(|e| e.sidecar.source_clip == Some(clip)).unwrap();
+    let names = library.collections_of(saved.id);
+    assert_eq!(names.len(), 1);
+    assert_eq!(names[0].1, "Funny / Finals");
+    assert!(saved.sidecar.tags.iter().any(|tag| tag == "ace"));
+    assert!(saved.sidecar.tags.iter().any(|tag| tag == "clutch"));
+}

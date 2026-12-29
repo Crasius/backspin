@@ -34,6 +34,7 @@ use ui_theme::test_support::clip_audit::{self, MINIMUM_WINDOW, Window};
 use ui_theme::test_support::shots;
 
 use crate::fixture;
+use crate::organise::with_organization;
 use crate::rig::{BOARD, Rig, Setup};
 
 /// The caption strip's room above the stage.
@@ -378,9 +379,98 @@ fn scroll_details(rig: &mut Rig, tone: &str) {
     shots::save(&mut rig.harness, &format!("Viewer-scrolled-{tone}")).unwrap();
 }
 
+/// The tags and the collections stand between the overlay's section and the moments with room around
+/// them, and a search in them returns to the same spot.
+#[test]
+fn the_viewers_tags_and_collections_share_the_height_and_a_search_returns_to_the_same_spot() {
+    for (tone, light) in [("dark", false), ("light", true)] {
+        let entry = |dir: &Path| fixture::board_clip(dir, 21, None);
+        let (mut rig, _cold) = board_in(
+            &format!("shot-organised-{tone}"),
+            Mode::Viewer,
+            (&entry, Some(EVENTS)),
+            (vec2(2560.0, 1440.0), CAPTION, light),
+        );
+        with_organization(&mut rig);
+        to_the_boards_playhead(&mut rig);
+        let rows = [
+            (Role::Label, "Size: 412\u{a0}MB"),
+            (Role::Button, "All Tags"),
+            (Role::Button, "All Collections"),
+            (Role::Heading, "Moments"),
+            (Role::Button, "Jump to the kill at 0:12"),
+            (Role::Button, "Jump to the headshot at 0:17"),
+            (Role::Button, "Jump to the kill at 0:26"),
+            (Role::Button, "Jump to the headshot at 0:32"),
+            (Role::Button, "Jump to the round won at 0:40"),
+            (Role::Heading, "Listening mix"),
+            (Role::Slider, "Microphone volume"),
+            (Role::Button, "Export"),
+        ];
+        let mut top = rig.places().aside.top();
+        for (role, label) in rows {
+            let row = rect_of(&rig, role, label);
+            assert!(rig.places().aside.contains_rect(row) && row.top() >= top, "{label}: {row:?}");
+            top = row.bottom();
+        }
+        let assigned = rect_of(&rig, Role::Label, "mirage");
+        let field = rect_of(&rig, Role::Button, "Find or create a tag");
+        let suggestion = rect_of(&rig, Role::Button, "+ clutch");
+        let collections = rect_of(&rig, Role::Button, "All Collections");
+        for (above, below) in [(assigned, field), (field, suggestion)] {
+            let gap = below.top() - above.bottom();
+            assert!(gap >= 12.0, "controls too close: {above:?} {below:?}");
+        }
+        assert!(collections.top() - suggestion.bottom() >= 28.0, "separate the two groups");
+        let folder = rect_of(&rig, Role::CheckBox, "Highlights");
+        let moment = rect_of(&rig, Role::Button, "Jump to the kill at 0:12");
+        assert!(folder.height() >= 44.0 && moment.height() >= 44.0);
+        rig.press(Key::C);
+        rig.settle_on_label("Done Collections");
+        let choice = rect_of(&rig, Role::CheckBox, "Highlights");
+        assert!(choice.height() >= 44.0, "search keeps the same target size");
+        shots::save(&mut rig.harness, &format!("Viewer-picker-{tone}")).unwrap();
+        rig.press(Key::Escape);
+        rig.settle_on_label("Listening mix");
+        let small = Window { size: MINIMUM_WINDOW.into(), pixels_per_point: 1.25 };
+        clip_audit::resize(&mut rig.harness, small);
+        search_and_come_back(&mut rig);
+    }
+}
+
+fn search_and_come_back(rig: &mut Rig) {
+    let end = |rig: &Rig| rect_of(rig, Role::Button, "Export").top();
+    let mix = |rig: &Rig| rect_of(rig, Role::Slider, "Microphone volume");
+    assert!(mix(rig).top() > end(rig), "the mix starts below the fold");
+    rig.harness.hover_at(rig.places().aside.center());
+    rig.harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -1600.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    rig.settle_tree("scroll down to the microphone", |tree| {
+        tree.get_by_role_and_label(Role::Slider, "Microphone volume").rect().bottom()
+            < tree.get_by_role_and_label(Role::Button, "Export").rect().top()
+    });
+    let bottom = mix(rig);
+    rig.press(Key::C);
+    rig.settle_tree("collection search has focus", |tree| {
+        tree.get_by_role_and_label(Role::TextInput, "Find or create a collection").is_focused()
+    });
+    let field = rect_of(rig, Role::TextInput, "Find or create a collection");
+    let size = rect_of(rig, Role::Label, "Size: 412\u{a0}MB");
+    assert!(field.top() > size.bottom() && field.bottom() < end(rig));
+    rig.press(Key::Escape);
+    rig.settle_on_label("Listening mix");
+    assert_eq!(mix(rig), bottom, "the search kept the scroll position");
+}
+
 #[test]
 fn the_viewer_board_and_its_popup() {
     let (mut rig, _cold) = board("shot-viewer", Mode::Viewer, None, fixture::BOARD_KINDS);
+    with_organization(&mut rig);
     to_the_boards_playhead(&mut rig);
     rig.press(Key::Space);
     rig.harness.run_steps(2);

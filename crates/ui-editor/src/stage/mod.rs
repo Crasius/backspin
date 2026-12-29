@@ -527,6 +527,24 @@ impl Editor {
         self.session.as_ref().is_some_and(|session| session.recorded.is_some())
     }
 
+    /// What others wrote into the open clip, as the library has it now: its tags, its collections and
+    /// what add-ons keep in it. The stage itself writes none of them.
+    pub fn follow(&mut self, entry: &ClipEntry) {
+        let Some(session) = self.session.as_mut().filter(|own| own.entry.id == entry.id) else {
+            return;
+        };
+        let (own, new) = (&mut session.entry.sidecar, &entry.sidecar);
+        if own.tags != new.tags {
+            own.tags.clone_from(&new.tags);
+        }
+        if own.collections != new.collections {
+            own.collections.clone_from(&new.collections);
+        }
+        if own.ext != new.ext {
+            own.ext.clone_from(&new.ext);
+        }
+    }
+
     /// What the open clip's copies do now, for the Viewer's header; the app sets it every frame
     /// from its add-ons (`head`, The copy's line).
     pub fn set_copy_line(&mut self, line: Option<CopyLine>) {

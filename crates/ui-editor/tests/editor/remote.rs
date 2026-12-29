@@ -355,6 +355,7 @@ fn a_lost_copy_shows_one_message_and_one_try_again() {
         rig.settle("the player's failure", |shell| {
             matches!(shell.editor().player().state(), ui_player::PlayerState::Failed(_))
         });
+        rig.organise(&Collections::new());
         let theme = if is_light { "light" } else { "dark" };
         for (page, name) in [(Mode::Viewer, "viewer"), (Mode::Trim, "trim")] {
             if page == Mode::Trim {

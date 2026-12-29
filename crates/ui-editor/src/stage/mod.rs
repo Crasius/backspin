@@ -89,7 +89,7 @@ use ui_theme::toasts::Toasts;
 use ui_view::Painter;
 
 use crate::firsts::{FirstFrames, FirstKey};
-use crate::logic::export::Labels;
+use crate::logic::export::{Labels, take_others};
 use crate::strips::{self, Strips};
 use act::Intent;
 pub use jobs::{ClipFiles, DiskFiles};
@@ -529,18 +529,8 @@ impl Editor {
     /// What others wrote into the open clip, as the library has it now: its tags, its collections and
     /// what add-ons keep in it. The stage itself writes none of them.
     pub fn follow(&mut self, entry: &ClipEntry) {
-        let Some(session) = self.session.as_mut().filter(|own| own.entry.id == entry.id) else {
-            return;
-        };
-        let (own, new) = (&mut session.entry.sidecar, &entry.sidecar);
-        if own.tags != new.tags {
-            own.tags.clone_from(&new.tags);
-        }
-        if own.collections != new.collections {
-            own.collections.clone_from(&new.collections);
-        }
-        if own.ext != new.ext {
-            own.ext.clone_from(&new.ext);
+        if let Some(session) = self.session.as_mut().filter(|own| own.entry.id == entry.id) {
+            take_others(&mut session.entry.sidecar, &entry.sidecar);
         }
     }
 

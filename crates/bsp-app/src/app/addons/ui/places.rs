@@ -70,7 +70,9 @@ pub fn places(app: &App) -> Vec<Place> {
         };
         Place { id: own.id.clone(), name: own.name.clone(), standing }
     };
-    app.addons.storages().iter().map(place).collect()
+    let mut places: Vec<Place> = app.addons.storages().iter().map(place).collect();
+    places.sort_by(|a, b| a.name.cmp(&b.name));
+    places
 }
 
 /// What a place that is on does now, from its link and, while that is ready, its last status

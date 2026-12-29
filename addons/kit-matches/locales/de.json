@@ -25,6 +25,7 @@
     "all": "Alle Matches"
   },
   "page": {
+    "title": "Matches",
     "none": "Noch keine Matches",
     "no_such": "Kein solches Match",
     "less": "Such nach weniger.",

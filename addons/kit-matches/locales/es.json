@@ -25,6 +25,7 @@
     "all": "Todas las partidas"
   },
   "page": {
+    "title": "Partidas",
     "none": "Aún no hay partidas",
     "no_such": "Ninguna partida así",
     "less": "Busca menos.",

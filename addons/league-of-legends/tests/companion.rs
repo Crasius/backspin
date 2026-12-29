@@ -283,6 +283,17 @@ fn a_match_reads_in_the_users_language_down_to_its_numbers() {
 }
 
 #[test]
+fn the_page_is_one_with_the_matches_of_every_other_game() {
+    let app = app();
+    let setup = app.setup();
+    let page = setup.contributions.iter().find(|own| own.place == Place::Page).unwrap();
+    assert_eq!(
+        (page.title.as_str(), &page.group),
+        ("Matches", &Some(Topic::Named("matches".into())))
+    );
+}
+
+#[test]
 fn a_clip_and_a_heading_lead_to_their_match() {
     let mut app = with_sample();
     let wall = app.wall(GAME);

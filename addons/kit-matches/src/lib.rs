@@ -11,7 +11,6 @@
 //!
 //! impl MatchGame for League {
 //!     const GAME: &'static str = "league-of-legends";
-//!     const PAGE: Text = text!("page.title");         // League matches
 //!     const SEARCH: Text = text!("page.search");      // Champion
 //!     const EMPTY: Text = text!("page.empty");        // Play a match and it stands here ..
 //! }
@@ -47,15 +46,14 @@ pub use known::{
 pub use matches::Matches;
 pub use others::{clips_of, match_of, match_of_all, told, with_its_match};
 
-/// The page of the match history.
+/// The page of the match history, and what the pages of all games are one under: the user has one
+/// entry "Matches" in the navigation, and picks the game on it.
 pub(crate) const PAGE_ID: &str = "matches";
 
 /// A game whose matches an add-on shows.
 pub trait MatchGame: Addon {
     /// Backspin's word for the game: `league-of-legends`.
     const GAME: &'static str;
-    /// What the page is called: `League matches`.
-    const PAGE: Text;
     /// What the search looks for: `Champion`.
     const SEARCH: Text;
     /// What stands on the page before the first match.
@@ -92,8 +90,9 @@ pub fn install<G: MatchGame>(app: &mut Setup<G>) {
     app.wall_head(move |_, _| own().head()).id("last-match").game(G::GAME);
     app.card(move |_, clip| own().card(clip)).id("match-line").game(G::GAME);
     app.moments(move |_, clip| own().marks(clip)).id("kills").game(G::GAME);
-    app.page(PAGE_ID, G::PAGE.get(), move |_| own().page())
+    app.page(PAGE_ID, t!("page.title"), move |_| own().page())
         .icon(Icon::TROPHY)
+        .group(Topic::Named(PAGE_ID.to_owned()))
         .when(move |_| own().has_matches());
     app.clip_entries(t!("wall.menu"), move |_, clips| own().clip_entries(clips)).game(G::GAME);
 

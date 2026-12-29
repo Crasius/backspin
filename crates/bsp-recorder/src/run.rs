@@ -57,11 +57,12 @@ use bsp_model::time::{Clock, QpcClock};
 use bsp_store::AppPaths;
 use bsp_store::addons::{self, Discovered};
 use bsp_store::logging::{self, RECORDER_LOG};
-use bsp_store::{games_file, settings_file};
+use bsp_store::{games_file, profile, settings_file};
 use tracing::{debug, error, info, warn};
 
 use crate::analog::Analog;
 use crate::autostart::{self, AUTOSTART_ARG, AutostartChange};
+use crate::beside;
 use crate::control::codecs::{self, check::CheckProcess};
 use crate::control::{
     ControlLoop, ControlSetup, Desktop, ListPrograms, PipelineStart, StartPipeline, VERSION,
@@ -115,10 +116,11 @@ pub fn run(
     // Without a log there is nowhere to report why; the recorder runs on (module doc).
     let log = logging::init(&paths, RECORDER_LOG, Arc::clone(&clock)).ok();
     info!("Backspin Recorder {VERSION} starting{}", if autostart { " at sign-in" } else { "" });
-    let loaded = settings_file::load(&paths);
+    let mut loaded = settings_file::load(&paths);
     if let Some(note) = &loaded.note {
         warn!("settings.json: {note:?}");
     }
+    beside::keep_apart(&mut loaded.settings);
     bsp_i18n::set_language(loaded.settings.general.language.over(system));
     bsp_games::name_words();
     let detected = games_file::load(&paths);
@@ -277,6 +279,10 @@ impl Desktop for WindowsDesktop {
     }
 
     fn set_autostart(&mut self, on: bool) {
+        // The one entry is the product's (module `beside`).
+        if profile().is_some() {
+            return;
+        }
         match autostart::apply(on) {
             Ok(AutostartChange::Keep) => {}
             Ok(AutostartChange::Write(_)) => info!("start with Windows: on"),

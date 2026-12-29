@@ -119,7 +119,7 @@ fn main() -> ExitCode {
     let Ok(paths) = AppPaths::for_user() else { return ExitCode::FAILURE };
     let mut parts = app::Parts::for_user(paths);
     parts.window_up = window_up;
-    let code = run(parts, app::WINDOW_TITLE);
+    let code = run(parts, &app::window_title());
     drop(instance);
     code
 }

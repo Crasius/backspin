@@ -24,17 +24,18 @@ use egui::{
 use egui_kittest::kittest::Queryable as _;
 use ui_library::logic::filter::Pick;
 use ui_player::{Picture, Sound, Surface};
+use ui_settings::GameTab;
 use ui_theme::test_support::shots;
 
 use super::language_walkthrough::choose;
 use super::viewer_walkthrough::viewer_shown;
 use super::{Stage, World};
-use crate::app::App;
 use crate::app::host::HostParts;
 use crate::app::host::fake::{self, FakeHost};
-use crate::app::nav::Page;
+use crate::app::nav::{Page, Section};
 use crate::app::parts::Parts;
 use crate::app::ui_state::UiState;
+use crate::app::{App, MINIMUM_WINDOW};
 
 /// The player's video as a texture of egui, in the colours `ui_player`'s own renderer makes.
 #[derive(Default)]
@@ -228,6 +229,26 @@ fn the_prototype_in_german() {
             stage.open(Page::Addons);
             shoot(&mut stage, "german-addons");
         }
+    }
+}
+
+/// What add-ons add to the settings, in German: a game's own values of them, at two sizes.
+#[test]
+#[ignore = "needs the built host, a filled profile and BSP_SHOTS"]
+fn the_settings_of_add_ons_in_german() {
+    let mut stage = speaking("german-settings", &UiState::default(), "de", "CS2-Matches");
+    stage.open(Page::Settings(Section::Games));
+    let settings = &mut stage.harness.state_mut().settings;
+    ui_settings::quick::open_game(settings, &GameId::new("cs2"), GameTab::Recording);
+    stage.settle();
+    stage.harness.get_by_role_and_label(Role::Tab, "Add-ons").click();
+    stage.settle();
+    stage.harness.query_all_by_role(Role::Switch).next().expect("a setting").click();
+    stage.settle();
+    for (size, name) in [([1440.0, 900.0], "large"), (MINIMUM_WINDOW, "small")] {
+        stage.harness.set_size(size.into());
+        stage.settle();
+        shoot(&mut stage, &format!("german-game-settings-{name}"));
     }
 }
 

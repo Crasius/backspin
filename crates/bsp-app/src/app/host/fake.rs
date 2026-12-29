@@ -157,13 +157,17 @@ impl Link for FakeHost {
                     addon.secrets.push(name.clone());
                 }
             }),
-            ToHost::SaveSettings { addon, game: None, clip: None, values } => {
+            ToHost::SaveSettings { addon, game, clip: None, values } => {
                 type Changed = BTreeMap<String, Option<SettingValue>>;
                 self.change(addon, |addon| {
-                    let mut all: Changed = decode(&addon.settings.0).unwrap_or_default();
+                    let own = match game {
+                        Some(game) => addon.games.entry(game.clone()).or_default(),
+                        None => &mut addon.settings,
+                    };
+                    let mut all: Changed = decode(&own.0).unwrap_or_default();
                     all.extend(decode::<Changed>(&values.0).unwrap_or_default());
                     all.retain(|_, value| value.is_some());
-                    addon.settings = Blob(encode(&all));
+                    *own = Blob(encode(&all));
                 });
             }
             _ => {}
@@ -267,6 +271,7 @@ pub fn settings() -> Vec<Setting> {
             key: "longest_clip".to_owned(),
             label: "At most".to_owned(),
             group: "Each clip".to_owned(),
+            is_per_game: true,
             kind: SettingKind::Number { min: 1.0, max: 30.0, step: 1.0, unit: "s".to_owned() },
             default: SettingValue::Number(8.0),
             ..Setting::default()

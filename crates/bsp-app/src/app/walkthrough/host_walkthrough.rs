@@ -6,18 +6,20 @@
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
 use backspin_contract::op::{ClipOp, Op, Target};
-use backspin_contract::package::{self, Package, Permission};
+use backspin_contract::package::{self, Package, Permission, SettingValue};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, Picture, TextStyle, Weight};
 use bsp_draw::reel::Reader;
 use bsp_model::clip::{Layers, overlay};
+use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{LayerSettings, Theme};
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
+use ui_settings::GameTab;
 use ui_theme::test_support::shots;
-use ui_view::{Pictures, Shown};
+use ui_view::{Pictures, Shown, form};
 
 use super::{Clip, FakeRecorder, Stage, World, shots_on};
 use crate::app::exports::layers::NoLayers;
@@ -312,6 +314,44 @@ fn working_alone() -> AddonState {
 /// How often the recorder was told to look at the settings and the add-ons again.
 fn looks(recorder: &FakeRecorder) -> usize {
     recorder.commands().iter().filter(|own| **own == bsp_ipc::Command::ReloadSettings).count()
+}
+
+/// Opens the page of `game` in the settings.
+fn of_game(stage: &mut Stage, game: &str) {
+    let settings = &mut stage.harness.state_mut().settings;
+    ui_settings::quick::open_game(settings, &GameId::new(game), GameTab::Recording);
+    stage.settle();
+}
+
+/// A game's page has the settings of add-ons a game can have too, says which are the game's own and
+/// lets go of them; without any the tab is not there.
+#[test]
+fn a_games_page_has_the_settings_of_add_ons_for_it() {
+    let host = FakeHost::new(fake::addons());
+    let mut stage = start("host-per-game", &host, &UiState::default());
+    stage.open(Page::Settings(Section::Games));
+    of_game(&mut stage, "cs2");
+    click(&mut stage, Role::Tab, "Add-ons");
+    assert!(stage.harness.query_by_label("Highlights, Each clip").is_some());
+    assert!(stage.harness.query_by_label("Order").is_none(), "a setting that is one for all games");
+    assert!(stage.harness.query_by_label("Reset At most").is_none(), "nothing of its own yet");
+    let longest = |host: &FakeHost| {
+        let addons = host.addons();
+        let addon = addons.iter().find(|own| own.package.id == "highlights").unwrap();
+        let of = |game| form::standing(addon, game, None)["longest_clip"].clone();
+        [of(Some("cs2")), of(None)]
+    };
+    click(&mut stage, Role::Button, "Raise At most");
+    assert_eq!(longest(&host), [9.0, 8.0].map(SettingValue::Number), "for this game alone");
+    stage.audit("a game's settings of add-ons");
+    click(&mut stage, Role::Button, "Reset At most");
+    assert_eq!(longest(&host), [8.0, 8.0].map(SettingValue::Number), "the one for all again");
+    assert!(stage.harness.query_by_label("Reset At most").is_none());
+    stage.open(Page::Addons);
+    switch(&mut stage, "Highlights");
+    stage.open(Page::Settings(Section::Games));
+    of_game(&mut stage, "cs2");
+    assert!(stage.harness.query_by_role_and_label(Role::Tab, "Add-ons").is_none(), "none is on");
 }
 
 /// Regression: only games counted, so the first add-on that works in the background left the

@@ -12,10 +12,12 @@ use std::path::PathBuf;
 
 use bsp_games::Needs;
 use bsp_ipc::Command;
+use bsp_model::game::GameId;
 use egui::Context;
 use ui_settings::RecorderLink;
 
 use crate::app::App;
+use crate::app::host::manage::values;
 use crate::app::link::LinkState;
 
 /// What the app knows of the games it was made with.
@@ -30,11 +32,26 @@ pub struct Brought {
     /// The recorder has yet to hear that this changed.
     is_untold: bool,
     generation: u64,
+    /// The add-ons that are on with settings a game can have too.
+    pub settings: Vec<OfGames>,
+}
+
+/// An add-on whose settings a game can have too.
+pub struct OfGames {
+    pub addon: String,
+    /// The games it brings, the only ones it is for; without any it is for all.
+    pub games: Vec<GameId>,
 }
 
 impl Brought {
     pub fn new(programs: Option<PathBuf>) -> Self {
-        Self { programs, on: None, is_untold: false, generation: bsp_games::generation() }
+        Self {
+            programs,
+            on: None,
+            is_untold: false,
+            generation: bsp_games::generation(),
+            settings: Vec::new(),
+        }
     }
 }
 
@@ -45,6 +62,18 @@ pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
         let brings = addons.iter().filter(|own| own.is_on && !own.package.setup.games.is_empty());
         let games = brings.map(|own| (own.package.id.clone(), own.package.version.clone()));
         let is_on = addons.iter().filter(|own| own.is_on);
+        let settings = is_on.clone().filter(|own| values::has_per_game(own));
+        let settings = settings.map(|own| OfGames {
+            addon: own.package.id.clone(),
+            games: own
+                .package
+                .setup
+                .games
+                .iter()
+                .filter_map(|game| bsp_games::id_of(game))
+                .collect(),
+        });
+        app.host.brought.settings = settings.collect();
         let on = (games.collect(), Needs::of(is_on.map(|own| &own.package)));
         if app.host.brought.on.as_ref() != Some(&on) {
             app.host.brought.is_untold |= app.host.brought.on.replace(on).is_some();

@@ -216,6 +216,12 @@ fn taken(mut known: Vec<Known>, packages: &[Package<'_>]) -> (Vec<Known>, Vec<St
     (sorted(known), problems)
 }
 
+/// The id of a game as its package has it (`backspin_contract::package::Setup::games`).
+pub fn id_of(game: &str) -> Option<GameId> {
+    let game: serde_json::Value = serde_json::from_str(game).ok()?;
+    game.get("id")?.as_str().map(GameId::new)
+}
+
 /// The id of the game of `package`, which is read into `known` when it is new.
 fn read(known: &mut Vec<Known>, package: &Package<'_>) -> io::Result<&'static str> {
     /// The game's id and the sources the recorder opens something for.

@@ -61,7 +61,10 @@ fn with_settings(settings: &[OfGames]) -> Vec<GamePart> {
 pub fn show(app: &mut App, ui: &mut Ui) {
     let Some((game, at, rect)) = app.settings.shown_part() else { return };
     match parts(&app.host).into_iter().nth(at) {
-        Some(added) => pages::draw(app, ui, rect, &added, &About::Game(game.as_str().to_owned())),
+        Some(added) => {
+            let about = About::Game(game.as_str().to_owned());
+            pages::draw(app, ui, rect, (&added, &about), |_| {});
+        }
         None => settings(app, ui, rect, &game),
     }
 }

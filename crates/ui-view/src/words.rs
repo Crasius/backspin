@@ -136,7 +136,7 @@ fn chip<'a>(
 fn picture_size(node: &Node, picture: &Picture, room: f32) -> Vec2 {
     let ratio = match picture {
         Picture::Clip(_) | Picture::ClipAt(..) => 16.0 / 9.0,
-        Picture::Asset(_) | Picture::Kept(_) | Picture::Game(_) => 1.0,
+        Picture::Asset(_) | Picture::Kept(_) | Picture::Game(_) | Picture::Letters(_) => 1.0,
     };
     let size = match (node.look.width, node.look.height) {
         (Some(width), Some(height)) => vec2(width, height),
@@ -164,8 +164,11 @@ fn draw_picture(
     if !ui.is_rect_visible(rect) {
         return;
     }
-    let shown = d.painter.pictures.picture(ui.ctx(), &d.added.addon, picture, rect.size());
-    paint_picture(ui, (rect, node.look.is_round), shown, hint, &d.palette);
+    let (shown, letters) = match picture {
+        Picture::Letters(name) => (Shown::Missing, name),
+        _ => (d.painter.pictures.picture(ui.ctx(), &d.added.addon, picture, rect.size()), hint),
+    };
+    paint_picture(ui, (rect, node.look.is_round), shown, letters, &d.palette);
 }
 
 /// Paints a picture as every view shows one ([`draw_picture`]).

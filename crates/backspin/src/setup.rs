@@ -152,7 +152,7 @@ impl<T: 'static> Setup<T> {
         title: impl Into<String>,
         drawn: impl Fn(&Rc<T>, &Subject, &mut Vec<Handler>) -> Content + 'static,
     ) -> More<'_> {
-        let contribution = contribution(id, place, title);
+        let contribution = Contribution::new(id, place, title);
         More::of(&mut self.added, Added { contribution, drawn: Some(Rc::new(drawn)), runs: None })
     }
 
@@ -163,7 +163,7 @@ impl<T: 'static> Setup<T> {
         title: impl Into<String>,
         runs: impl Fn(Rc<T>, Subject) -> Option<Task> + 'static,
     ) -> More<'_> {
-        let mut contribution = contribution(id, place, title);
+        let mut contribution = Contribution::new(id, place, title);
         contribution.runs = true;
         More::of(&mut self.added, Added { contribution, drawn: None, runs: Some(Rc::new(runs)) })
     }
@@ -512,24 +512,6 @@ impl<T: 'static> Setup<T> {
         if !self.says.listens.iter().any(|own| own == topic::FED) {
             self.says.listens.push(topic::FED.to_owned());
         }
-    }
-}
-
-fn contribution(id: String, place: Place, title: impl Into<String>) -> Contribution {
-    Contribution {
-        id,
-        place,
-        title: title.into(),
-        icon: None,
-        game: None,
-        submenu: None,
-        key: None,
-        order: 0,
-        needs_video: false,
-        needs_track: None,
-        one_clip: false,
-        asks: false,
-        runs: false,
     }
 }
 

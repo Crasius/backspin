@@ -118,6 +118,27 @@ pub struct Contribution {
     pub runs: bool,
 }
 
+impl Contribution {
+    /// One that shows something; what else it says is set after.
+    pub fn new(id: impl Into<String>, place: Place, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            place,
+            title: title.into(),
+            icon: None,
+            game: None,
+            submenu: None,
+            key: None,
+            order: 0,
+            needs_video: false,
+            needs_track: None,
+            one_clip: false,
+            asks: false,
+            runs: false,
+        }
+    }
+}
+
 /// What a place is about at the moment.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Subject {

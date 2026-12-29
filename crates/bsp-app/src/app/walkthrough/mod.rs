@@ -43,6 +43,7 @@ mod delete_walkthrough;
 mod editor_walkthrough;
 mod encoder_walkthrough;
 mod games_walkthrough;
+mod host_walkthrough;
 mod idle_walkthrough;
 mod language_walkthrough;
 mod link_walkthrough;
@@ -473,11 +474,14 @@ impl Stage {
     /// section in the settings sidebar, or the sidebar's "Back to clips".
     pub fn open(&mut self, page: Page) {
         match page {
+            Page::Library if matches!(self.page(), Page::Own(_)) => {
+                self.harness.get_by_role_and_label(Role::Tab, "Clips").click();
+            }
             Page::Library => {
                 self.harness.get_by_role_and_label(Role::Button, "Back to clips").click();
             }
-            Page::Settings(_) | Page::Addons | Page::Addon(_) => {
-                if self.page() == Page::Library {
+            page => {
+                if matches!(self.page(), Page::Library | Page::Own(_)) {
                     self.harness.get_by_role_and_label(Role::Button, "Settings").click();
                     self.settle();
                 }
@@ -511,6 +515,10 @@ impl Stage {
                 .find(|(place, ..)| *place == at)
                 .map(|(_, _, title)| title)
                 .unwrap_or_default(),
+            Page::Own(slot) | Page::OwnSettings(slot) => {
+                crate::app::host::pages::title_of(&self.harness.state().host, slot)
+            }
+            Page::OneAddon(_) => crate::app::frame::sidebar::ADDONS.get().to_owned(),
         }
     }
 

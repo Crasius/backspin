@@ -61,7 +61,7 @@ impl FakeHost {
 
     pub fn parts(&self) -> HostParts {
         let host = self.clone();
-        HostParts { line: Box::new(move |_| Box::new(host)), kept: Box::new(kept::Nothing) }
+        HostParts { line: Box::new(move |_| Box::new(host)), kept: Box::new(kept::Nothing), starts: true }
     }
 
     pub fn say(&self, message: FromHost) {
@@ -156,24 +156,6 @@ impl Line for FakeHost {
     }
 }
 
-/// A piece at `place`.
-pub fn piece(id: &str, place: Place, title: &str) -> Contribution {
-    Contribution {
-        id: id.to_owned(),
-        place,
-        title: title.to_owned(),
-        icon: None,
-        game: None,
-        submenu: None,
-        key: None,
-        order: 0,
-        needs_video: false,
-        one_clip: false,
-        asks: false,
-        runs: false,
-    }
-}
-
 fn may(permission: Permission, reason: &str) -> Wish {
     Wish { permission, reason: reason.to_owned() }
 }
@@ -186,7 +168,7 @@ fn addon(id: &str, (name, icon): (&str, &str), description: &str, setup: Setup) 
         contract: backspin_contract::CONTRACT,
         description: description.to_owned(),
         author: "northbyte".to_owned(),
-        icon: Some(Icon(icon.to_owned())),
+        icon: Some(Icon(icon.to_owned().into())),
         has_code: true,
         setup,
     };
@@ -197,7 +179,7 @@ fn game(id: &str, name: &str, description: &str) -> AddonState {
     let setup = Setup {
         games: vec!["{}".to_owned()],
         needs: vec!["backspin.matches/1".to_owned()],
-        contributions: vec![piece("mode", Place::Card, "")],
+        contributions: vec![Contribution::new("mode", Place::Card, "")],
         permissions: vec![may(Permission::Game, "know when you get a kill")],
         ..Setup::default()
     };
@@ -250,21 +232,21 @@ pub fn settings() -> Vec<Setting> {
 pub fn addons() -> Vec<AddonState> {
     let matches = Setup {
         contributions: vec![
-            piece("matches", Place::Page, "Matches"),
-            piece("wall", Place::Wall, "By match"),
-            piece("card", Place::Card, ""),
-            piece("panel", Place::PlayerPanel, "Match"),
+            Contribution::new("matches", Place::Page, "Matches"),
+            Contribution::new("wall", Place::Wall, "By match"),
+            Contribution::new("card", Place::Card, ""),
+            Contribution::new("panel", Place::PlayerPanel, "Match"),
         ],
         provides: vec!["backspin.matches/1".to_owned()],
         ..Setup::default()
     };
     let highlights = Setup {
         contributions: vec![
-            piece("film", Place::ClipMenu, "Make a highlight film"),
+            Contribution::new("film", Place::ClipMenu, "Make a highlight film"),
             Contribution {
                 key: Some("Ctrl+H".to_owned()),
                 runs: true,
-                ..piece("new", Place::Command, "Make a highlight film")
+                ..Contribution::new("new", Place::Command, "Make a highlight film")
             },
         ],
         permissions: vec![
@@ -275,7 +257,7 @@ pub fn addons() -> Vec<AddonState> {
         ..Setup::default()
     };
     let discord = Setup {
-        contributions: vec![piece("send", Place::ClipMenu, "Send to Discord")],
+        contributions: vec![Contribution::new("send", Place::ClipMenu, "Send to Discord")],
         permissions: vec![
             may(Permission::Internet("discord.com".to_owned()), "post the clip in your channel"),
             may(Permission::SendClips, "post the clip you picked, and only that one"),
@@ -293,8 +275,8 @@ pub fn addons() -> Vec<AddonState> {
     };
     let aim = Setup {
         contributions: vec![
-            piece("page", Place::Page, "Aim training"),
-            piece("status", Place::Status, ""),
+            Contribution::new("page", Place::Page, "Aim training"),
+            Contribution::new("status", Place::Status, ""),
         ],
         permissions: vec![may(
             Permission::Files("appdata:FPSAimTrainer".to_owned()),
@@ -304,8 +286,8 @@ pub fn addons() -> Vec<AddonState> {
     };
     let bucket = Setup {
         contributions: vec![
-            piece("bucket", Place::Storage, "Your storage"),
-            piece("settings", Place::Settings, "Your own storage"),
+            Contribution::new("bucket", Place::Storage, "Your storage"),
+            Contribution::new("settings", Place::Settings, "Your own storage"),
         ],
         permissions: vec![may(Permission::SendClips, "keep a copy of your clips there")],
         ..Setup::default()

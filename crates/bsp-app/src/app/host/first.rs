@@ -171,7 +171,7 @@ pub fn show(app: &mut App, ui: &mut Ui, rect: Rect) {
     let salt = ("first start", at);
     let mut content = ui.new_child(UiBuilder::new().id_salt(salt).max_rect(column));
     content.spacing_mut().item_spacing = Vec2::ZERO;
-    content.multiply_opacity(motion::progress(ui.ctx(), content.id(), true, motion::REVEAL));
+    content.multiply_opacity(motion::progress(ui.ctx(), content.scope_id(), true, motion::REVEAL));
     let now = ui.input(|input| input.time);
     if at == 0 {
         words(&mut content, t!("first.title"), t!("first.why"));
@@ -189,7 +189,7 @@ pub fn show(app: &mut App, ui: &mut Ui, rect: Rect) {
         words(&mut content, if own.is_empty() { &added.addon_name } else { own }, "");
         let mut painter = Painter {
             places: &app.host.places,
-            pictures: app.pictures.as_mut(),
+            pictures: &mut app.pictures,
             parts: &mut NoParts,
         };
         let area = ScrollArea::vertical().id_salt(salt).auto_shrink([false, true]);

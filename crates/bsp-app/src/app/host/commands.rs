@@ -20,7 +20,6 @@ use egui::{
     Align2, Context, EventFilter, Id, Key, KeyboardShortcut, Modal, Modifiers, Rect, ScrollArea,
     Sense, Ui, WidgetInfo, pos2, vec2,
 };
-use ui_settings::Section;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons, style};
 use ui_view::Added;
@@ -29,7 +28,7 @@ use ui_widgets::layout::row;
 use ui_widgets::{elide, glyph};
 
 use super::{contract_id, key_text};
-use crate::app::nav::{Move, Page};
+use crate::app::nav::{Move, Page, Section};
 use crate::app::{App, actions};
 
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::K);
@@ -52,12 +51,6 @@ struct Search {
     at: usize,
     /// Drawn before: the field has the focus.
     stood: bool,
-}
-
-impl Commands {
-    pub fn is_open(&self) -> bool {
-        self.open.is_some()
-    }
 }
 
 /// What an entry does.

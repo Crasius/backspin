@@ -144,20 +144,7 @@ fn take(app: &mut App, ctx: &Context, asked: Asked) {
         }
         Wanted::Op(Op::PickFolder { .. }) => pick(app, ctx, Folder::Ask(ask)),
         Wanted::Op(Op::Sheet { id, title, .. }) => {
-            let contribution = Contribution {
-                id,
-                place: Place::Sheet,
-                title: title.clone(),
-                icon: None,
-                game: None,
-                submenu: None,
-                key: None,
-                order: 0,
-                needs_video: false,
-                one_clip: false,
-                asks: false,
-                runs: false,
-            };
+            let contribution = Contribution::new(id, Place::Sheet, title.clone());
             let addon_name = name_of(app, &asked.addon);
             let added = Added { addon: asked.addon, addon_name, contribution };
             app.host.asks.sheets.push(Sheet { ask, title, added });

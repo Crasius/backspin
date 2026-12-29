@@ -10,6 +10,7 @@
 //!   an add-on's settings with the settings pages' own rows.
 //! - [`pages`]: an add-on's page in the navigation and in the settings. [`games`]: its part of a
 //!   game's page.
+//! - [`pictures`]: the pictures add-ons show.
 //! - [`asks`]: what an add-on asks the user or the app for: a question, a secret, a dialog of
 //!   its own, a page to open.
 //! - [`jobs`]: the work of add-ons the user can watch, in the corner where exports are.
@@ -31,6 +32,7 @@ pub mod key_text;
 pub mod line;
 pub mod list;
 pub mod pages;
+pub mod pictures;
 pub mod sentences;
 pub mod values;
 
@@ -54,6 +56,8 @@ pub struct HostParts {
     /// Makes the way to the host; it gets what wakes the window.
     pub line: Box<dyn FnOnce(Wake) -> Box<dyn Line>>,
     pub kept: Box<dyn Kept>,
+    /// Whether an add-on is on, so the host is needed from the first frame.
+    pub starts: bool,
 }
 
 /// Asks for a frame, from any thread.
@@ -62,7 +66,7 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 impl HostParts {
     /// No host and no add-on.
     pub fn none() -> Self {
-        Self { line: Box::new(|_| Box::new(line::NoLine)), kept: Box::new(kept::Nothing) }
+        Self { line: Box::new(|_| Box::new(line::NoLine)), kept: Box::new(kept::Nothing), starts: false }
     }
 }
 
@@ -90,6 +94,9 @@ impl Host {
     pub fn new(parts: HostParts, ctx: &Context, is_first_start: bool) -> Self {
         let ctx = ctx.clone();
         let line = line::Shared::new((parts.line)(Arc::new(move || ctx.request_repaint())));
+        if parts.starts {
+            line.start();
+        }
         Self {
             places: Places::new(Box::new(line.clone()), parts.kept),
             line,
@@ -156,9 +163,11 @@ fn is_out(host: &Host, slot: Slot) -> bool {
 
 /// Every pass, also while the window is minimized: what the host sent, and what follows from it.
 pub fn follow(app: &mut App, ctx: &Context) {
-    if app.host.places.begin_frame() {
+    let is_new = app.host.places.begin_frame();
+    if is_new {
         ctx.request_repaint();
     }
+    pictures::follow(app, ctx, is_new);
     let tag = language().tag;
     if app.host.places.is_known() && app.host.told != Some(tag) {
         app.host.told = Some(tag);

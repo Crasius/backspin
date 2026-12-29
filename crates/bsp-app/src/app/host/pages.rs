@@ -135,7 +135,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, added: &Added, about: &About
     page.set_clip_rect(rect.intersect(ui.clip_rect()));
     let mut painter = Painter {
         places: &app.host.places,
-        pictures: app.pictures.as_mut(),
+        pictures: &mut app.pictures,
         parts: &mut NoParts,
     };
     painter.page(&mut page, added, about);

@@ -708,6 +708,7 @@ dependencies = [
 name = "bsp-app"
 version = "0.7.3"
 dependencies = [
+ "backspin-contract",
  "bsp-addon",
  "bsp-decode",
  "bsp-games",
@@ -720,6 +721,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "image",
  "raw-window-handle",
  "serde",
  "serde_json",
@@ -730,6 +732,7 @@ dependencies = [
  "ui-player",
  "ui-settings",
  "ui-theme",
+ "ui-view",
  "ui-widgets",
  "windows-sys 0.61.2",
  "winresource",

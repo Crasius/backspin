@@ -148,7 +148,7 @@ pub struct App {
     retention: Retention,
     /// The add-ons (`host`), and what draws their pictures.
     host: Host,
-    pictures: Box<dyn ui_view::Pictures>,
+    pictures: host::pictures::Shelf,
     /// The add-ons of the contract before: links, jobs, streams and views.
     addons: Addons,
     /// What the add-on surfaces keep between frames (`addons::ui::Kept`).
@@ -228,7 +228,7 @@ impl App {
             preview: PlayerPreview::new(ctx, Arc::clone(&clock), &paths),
             pointer: PointerWatch::default(),
             host,
-            pictures: Box::new(ui_view::NoPictures),
+            pictures: host::pictures::Shelf::default(),
             addons: addons_host(ctx, parts.addons, &clock),
             addons_kept: addons::ui::Kept::default(),
             trims: addons::trim::Trims::new(Arc::clone(&files)),
@@ -402,7 +402,10 @@ impl App {
         }
         let count = self.library.entries().len();
         if self.usage_of != Some(count) {
-            self.usage_of = Some(count);
+            // Clips came or went in a way that names none.
+            if self.usage_of.replace(count).is_some() {
+                self.host.clips_changed(&[]);
+            }
             self.settings.set_usage(&storage_by_game(&self.library.entries_here()));
             let clips = self.library.entries().iter().map(|entry| {
                 let sidecar = &entry.sidecar;
@@ -536,7 +539,7 @@ impl App {
             host: &self.host,
             pages: &pages,
             current: Page::Library,
-            pictures: self.pictures.as_mut(),
+            pictures: &mut self.pictures,
         };
         let mut page = ui.new_child(UiBuilder::new().id_salt("library page").max_rect(rect));
         page.set_clip_rect(rect.intersect(ui.clip_rect()));
@@ -572,7 +575,7 @@ impl App {
             host: &self.host,
             pages: &pages,
             current: Page::Own(slot),
-            pictures: self.pictures.as_mut(),
+            pictures: &mut self.pictures,
         };
         let quick = (state.as_ref(), self.quick.is_open());
         let head = frame::library_head(&mut page, quick, None, addons);

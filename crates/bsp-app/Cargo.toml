@@ -44,6 +44,8 @@ ui-settings.workspace = true
 ui-editor.workspace = true
 eframe.workspace = true
 egui.workspace = true
+# The pictures of an add-on's package (src/app/host/pictures.rs).
+image.workspace = true
 serde.workspace = true
 tracing.workspace = true
 # The window's HWND for Copy file: the clipboard needs its owner window (src/platform/).

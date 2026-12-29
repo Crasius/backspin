@@ -11,6 +11,9 @@
 //!     app.on(Self::clip_saved);
 //! }
 //! ```
+//!
+//! A method that shows a view returns a [`View`] or an `Option` of one: `None` leaves the place
+//! as if the add-on were not there.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -22,7 +25,7 @@ use backspin_contract::message::topic;
 use backspin_contract::op::Track;
 use backspin_contract::package::{Permission, Wish};
 use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject};
-use backspin_contract::view::{Icon, Picture, Tone};
+use backspin_contract::view::{Icon, Kind, Node, Picture, Tone};
 use backspin_contract::{Blob, decode, package};
 
 use crate::action::{Action, Handler, Task};
@@ -31,7 +34,7 @@ use crate::event::Event;
 use crate::interface::Provide;
 use crate::run::Calling;
 use crate::settings::Settings;
-use crate::view::{Entry, View, clip_of, entries};
+use crate::view::{Entry, IntoView, View, clip_of, entries};
 
 type Drawn<T> = Rc<dyn Fn(&Rc<T>, &Subject, &mut Vec<Handler>) -> Content>;
 type Runs<T> = Rc<dyn Fn(Rc<T>, Subject) -> Option<Task>>;
@@ -58,8 +61,13 @@ pub struct More<'a>(&'a mut Contribution);
 
 #[expect(clippy::return_self_not_must_use, reason = "each says its word on the entry itself")]
 impl<'a> More<'a> {
-    fn of<T>(added: &'a mut Vec<Added<T>>, new: Added<T>) -> Self {
+    fn of<T>(added: &'a mut Vec<Added<T>>, mut new: Added<T>) -> Self {
         let at = added.len();
+        // The same words in two places, a clip's menu and a group's, are two contributions.
+        if added.iter().any(|own| own.contribution.id == new.contribution.id) {
+            let place = format!("{:?}", new.contribution.place).to_lowercase();
+            new.contribution.id = format!("{}-{place}", new.contribution.id);
+        }
         added.push(new);
         #[expect(clippy::indexing_slicing, reason = "the entry pushed a line above")]
         Self(&mut added[at].contribution)
@@ -168,22 +176,27 @@ impl<T: 'static> Setup<T> {
         More::of(&mut self.added, Added { contribution, drawn: None, runs: Some(Rc::new(runs)) })
     }
 
-    fn view(
+    fn view<V: IntoView>(
         &mut self,
         id: String,
         place: Place,
         title: impl Into<String>,
-        view: impl Fn(&T) -> View + 'static,
+        view: impl Fn(&T) -> V + 'static,
     ) -> More<'_> {
         self.show(id, place, title, move |this, _, handlers| {
-            Content::View(view(this).into_node(handlers))
+            shown(view(this), handlers)
         })
     }
 
     // The window.
 
     /// A page with an entry in the navigation.
-    pub fn page(&mut self, id: &str, title: &str, view: impl Fn(&T) -> View + 'static) -> More<'_> {
+    pub fn page<V: IntoView>(
+        &mut self,
+        id: &str,
+        title: &str,
+        view: impl Fn(&T) -> V + 'static,
+    ) -> More<'_> {
         self.view(id.to_owned(), Place::Page, title, view)
     }
 
@@ -193,12 +206,16 @@ impl<T: 'static> Setup<T> {
     }
 
     /// A small word or icon in the window's head.
-    pub fn status(&mut self, view: impl Fn(&T) -> View + 'static) -> More<'_> {
+    pub fn status<V: IntoView>(&mut self, view: impl Fn(&T) -> V + 'static) -> More<'_> {
         self.view(named(&view), Place::Status, "", view)
     }
 
     /// A step of the first start.
-    pub fn first_start(&mut self, title: &str, view: impl Fn(&T) -> View + 'static) -> More<'_> {
+    pub fn first_start<V: IntoView>(
+        &mut self,
+        title: &str,
+        view: impl Fn(&T) -> V + 'static,
+    ) -> More<'_> {
         self.view(slug(title), Place::FirstStart, title, view)
     }
 
@@ -222,6 +239,16 @@ impl<T: 'static> Setup<T> {
         key: impl Fn(&T, &Clip) -> Option<K> + 'static,
         heading: impl Fn(&T, &[&Clip]) -> Heading + 'static,
     ) -> More<'_> {
+        self.every_wall(title, key, heading).game(game)
+    }
+
+    /// [`Setup::wall`] for every game there is; the user picks it game by game.
+    pub fn every_wall<K: ToString>(
+        &mut self,
+        title: &str,
+        key: impl Fn(&T, &Clip) -> Option<K> + 'static,
+        heading: impl Fn(&T, &[&Clip]) -> Heading + 'static,
+    ) -> More<'_> {
         self.show(slug(title), Place::Wall, title, move |this, subject, handlers| {
             let Subject::Library { clips, .. } = subject else { return Content::Nothing };
             let groups = grouped(clips, |clip| key(this, clip).map(|key| key.to_string()));
@@ -232,14 +259,13 @@ impl<T: 'static> Setup<T> {
             });
             Content::Groups(groups.collect())
         })
-        .game(game)
     }
 
     /// Above the wall while its game is picked: `.game("..")` says which.
-    pub fn wall_head(&mut self, view: impl Fn(&T, &str) -> View + 'static) -> More<'_> {
+    pub fn wall_head<V: IntoView>(&mut self, view: impl Fn(&T, &str) -> V + 'static) -> More<'_> {
         self.show(named(&view), Place::WallHead, "", move |this, subject, handlers| {
             match subject {
-                Subject::Game(game) => Content::View(view(this, game).into_node(handlers)),
+                Subject::Game(game) => shown(view(this, game), handlers),
                 _ => Content::Nothing,
             }
         })
@@ -261,7 +287,7 @@ impl<T: 'static> Setup<T> {
     }
 
     /// A section of the list on the left of the wall.
-    pub fn rail(&mut self, title: &str, view: impl Fn(&T) -> View + 'static) -> More<'_> {
+    pub fn rail<V: IntoView>(&mut self, title: &str, view: impl Fn(&T) -> V + 'static) -> More<'_> {
         self.view(slug(title), Place::Rail, title, view)
     }
 
@@ -322,14 +348,14 @@ impl<T: 'static> Setup<T> {
     // The player.
 
     /// A panel beside the player.
-    pub fn player_panel(
+    pub fn player_panel<V: IntoView>(
         &mut self,
         title: &str,
-        view: impl Fn(&T, &Clip) -> View + 'static,
+        view: impl Fn(&T, &Clip) -> V + 'static,
     ) -> More<'_> {
         self.show(slug(title), Place::PlayerPanel, title, move |this, subject, handlers| {
             clip_of(subject).map_or(Content::Nothing, |clip| {
-                Content::View(view(this, clip).into_node(handlers))
+                shown(view(this, clip), handlers)
             })
         })
     }
@@ -393,26 +419,34 @@ impl<T: 'static> Setup<T> {
     }
 
     /// A page of the settings the add-on draws itself.
-    pub fn settings_page(&mut self, title: &str, view: impl Fn(&T) -> View + 'static) -> More<'_> {
+    pub fn settings_page<V: IntoView>(
+        &mut self,
+        title: &str,
+        view: impl Fn(&T) -> V + 'static,
+    ) -> More<'_> {
         self.view(slug(title), Place::Settings, title, view)
     }
 
     /// A part of a game's page in the settings.
-    pub fn game_settings(
+    pub fn game_settings<V: IntoView>(
         &mut self,
         title: &str,
-        view: impl Fn(&T, &str) -> View + 'static,
+        view: impl Fn(&T, &str) -> V + 'static,
     ) -> More<'_> {
         self.show(slug(title), Place::GameSettings, title, move |this, subject, handlers| {
             match subject {
-                Subject::Game(game) => Content::View(view(this, game).into_node(handlers)),
+                Subject::Game(game) => shown(view(this, game), handlers),
                 _ => Content::Nothing,
             }
         })
     }
 
     /// A row of the quick settings.
-    pub fn quick(&mut self, title: &str, view: impl Fn(&T) -> View + 'static) -> More<'_> {
+    pub fn quick<V: IntoView>(
+        &mut self,
+        title: &str,
+        view: impl Fn(&T) -> V + 'static,
+    ) -> More<'_> {
         self.view(slug(title), Place::Quick, title, view)
     }
 
@@ -424,7 +458,11 @@ impl<T: 'static> Setup<T> {
     // Other add-ons.
 
     /// Adds to a place another add-on opened: `app.region("league/match", Self::view)`.
-    pub fn region(&mut self, name: &str, view: impl Fn(&T) -> View + 'static) -> More<'_> {
+    pub fn region<V: IntoView>(
+        &mut self,
+        name: &str,
+        view: impl Fn(&T) -> V + 'static,
+    ) -> More<'_> {
         self.view(named(&view), Place::Region(name.to_owned()), "", view)
     }
 
@@ -480,6 +518,14 @@ impl<T: 'static> Setup<T> {
         if !self.says.listens.iter().any(|own| own == topic::FED) {
             self.says.listens.push(topic::FED.to_owned());
         }
+    }
+}
+
+/// What a view says of its place: an empty one leaves the place as if nobody added to it.
+fn shown(view: impl IntoView, handlers: &mut Vec<Handler>) -> Content {
+    match view.into_view().into_node(handlers) {
+        Node { kind: Kind::Nothing, .. } => Content::Nothing,
+        node => Content::View(node),
     }
 }
 

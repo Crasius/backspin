@@ -39,7 +39,11 @@ pub struct Tab {
 
 /// The page a slot stands for, while its add-on has it.
 pub fn added(host: &Host, slot: Slot) -> Option<Rc<Added>> {
-    let (addon, contribution) = host.name_of(slot);
+    named(host, host.name_of(slot))
+}
+
+/// The page `contribution` of an add-on, if it has one.
+pub fn named(host: &Host, (addon, contribution): (&str, &str)) -> Option<Rc<Added>> {
     let is_it = |added: &Rc<Added>| added.addon == addon && added.contribution.id == contribution;
     let places = &host.places;
     places.at(&Place::Page, None).into_iter().chain(places.at(&Place::Settings, None)).find(is_it)

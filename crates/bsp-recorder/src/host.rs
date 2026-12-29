@@ -28,6 +28,7 @@ use std::time::Duration;
 use backspin_contract::link::{Answered, FromHost, ToHost, Who};
 use backspin_contract::message::GameRun;
 use backspin_contract::{Blob, CONTRACT, decode, encode};
+use bsp_games::Needs;
 use bsp_integration::{Game, GameAnswer, GameAsk, GameCode};
 use bsp_ipc::{DisconnectReason, HostClient, HostEvent, IpcError};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
@@ -68,18 +69,6 @@ enum Do {
     /// The connection ended; why, for the log.
     Ended(String),
     Close,
-}
-
-/// What the add-ons that are on need of the line (module doc, When there is a line).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Needs {
-    /// None has code.
-    #[default]
-    Nothing,
-    /// The line while a game runs.
-    Games,
-    /// The line all the time: one works in the background.
-    Always,
 }
 
 impl HostLink {

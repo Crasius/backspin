@@ -42,6 +42,8 @@ const MOST_BYTES: u64 = 16 << 20;
 /// What decoding one picture may take: [`LARGEST`] squared in four bytes a pixel, read and turned.
 const MOST_MEMORY: u64 = 2 * 4 * (LARGEST as u64) * (LARGEST as u64);
 const AT_ONCE: usize = 2;
+/// How many passes a game's art stays that nobody draws: as long as a view does.
+const KEEP_PASSES: u64 = 90;
 /// The widths a picture is decoded at: the next one above what it is drawn in.
 const WIDTHS: [u32; 6] = [64, 128, 256, 512, 1024, 2048];
 
@@ -81,8 +83,9 @@ struct Inner {
     wished: u64,
     reading: usize,
     memory: TextureMemory<Id>,
-    /// Game art comes from the settings, which hold its texture.
-    games: HashMap<String, Option<TextureHandle>>,
+    /// The games whose art is drawn, each with the pass that asked last. The art comes from the
+    /// settings, which hold its texture.
+    games: HashMap<String, (Option<TextureHandle>, u64)>,
     came: Receiver<(Id, u64, Option<ColorImage>)>,
     send: Sender<(Id, u64, Option<ColorImage>)>,
 }
@@ -114,6 +117,11 @@ impl Pictures for Shelf {
 }
 
 impl Shelf {
+    #[cfg(test)]
+    pub fn games(&self) -> usize {
+        self.0.borrow().games.len()
+    }
+
     /// `addon` kept another picture under `name`, or none any more.
     pub fn kept(&self, addon: &str, name: &str) {
         self.0.borrow_mut().changed(|slot| {
@@ -139,15 +147,14 @@ impl Inner {
 
     fn picture(&mut self, ctx: &Context, addon: &str, picture: &Picture, size: Vec2) -> Shown {
         if let Picture::Game(game) = picture {
-            return match self.games.get(game) {
-                Some(Some(texture)) => shown(texture),
-                Some(None) => Shown::Missing,
-                None => {
-                    self.games.insert(game.clone(), None);
-                    ctx.request_repaint();
-                    Shown::Loading
-                }
-            };
+            let pass = ctx.cumulative_pass_nr();
+            if let Some((art, asked)) = self.games.get_mut(game) {
+                *asked = pass;
+                return art.as_ref().map_or(Shown::Missing, shown);
+            }
+            self.games.insert(game.clone(), (None, pass));
+            ctx.request_repaint();
+            return Shown::Loading;
         }
         let id = match picture {
             Picture::Letters(_) => return Shown::Missing,
@@ -228,10 +235,9 @@ pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
     if is_new {
         shelf.slots.retain(|_, slot| !matches!(slot.state, State::Missing));
     }
-    let games: Vec<String> = shelf.games.keys().cloned().collect();
-    for game in games {
-        let art = ui_settings::quick::game_art(&mut app.settings, ctx, &GameId::new(&game));
-        shelf.games.insert(game, art);
+    shelf.games.retain(|_, (_, asked)| *asked + KEEP_PASSES >= pass);
+    for (game, (art, _)) in &mut shelf.games {
+        *art = ui_settings::quick::game_art(&mut app.settings, ctx, &GameId::new(game));
     }
     while shelf.reading < AT_ONCE
         && let Some(wish) = shelf.wishes.pop_front()

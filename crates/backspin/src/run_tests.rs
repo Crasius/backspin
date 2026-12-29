@@ -199,7 +199,7 @@ fn what_a_newer_backspin_says_is_passed_over_with_a_line_and_the_work_goes_on() 
     assert_eq!(logged(&run::handle(ToAddon::Newer)), 0, "it is said once");
     assert_eq!(logged(&run::handle(ToAddon::Changed(Changed::Newer))), 1);
     let (view, contribution) = (ViewId(7), "count".to_owned());
-    let shown = run::handle(ToAddon::Show { view, contribution, subject: Subject::Newer });
-    assert_eq!(logged(&shown), 1);
+    let newer = run::handle(ToAddon::Show { view, contribution, subject: Subject::Newer });
+    assert_eq!(logged(&newer), 1);
     assert_eq!(shown(&show(VIEW)).len(), 1);
 }

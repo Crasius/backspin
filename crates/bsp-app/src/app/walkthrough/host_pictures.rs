@@ -214,6 +214,11 @@ fn the_prototype_in_german() {
     stage.click_at(card.center(), PointerButton::Secondary);
     save(&mut stage, "german-menu");
     drop(stage);
+    // A game without matches stands by evening.
+    left.library.pick(Pick::Game(GameId::new("valorant")));
+    let mut stage = speaking("german-valorant", &left, "de", "Nach Match");
+    shoot(&mut stage, "german-valorant");
+    drop(stage);
     for (game, name) in GAMES {
         left.library.clear();
         left.library.pick(Pick::Game(GameId::new(game)));
@@ -236,6 +241,51 @@ fn the_prototype_in_german() {
             shoot(&mut stage, "german-addons");
         }
     }
+}
+
+/// The menus of the wall in German with every add-on on: of a clip, with what opens beside it, of
+/// a selection and of a match.
+#[test]
+#[ignore = "needs the built host, a filled profile and BSP_SHOTS"]
+fn the_menus_in_german() {
+    let _gpu = bsp_decode::test_support::hardware();
+    let left = UiState { library_rail: true, ..UiState::default() };
+    let mut stage = speaking("german-menus", &left, "de", "Nach Match");
+    let clips = ["league-of-legends", "cs2"].map(|game| richest(&stage, game));
+    let at = |stage: &Stage, clip: ClipId| {
+        let (_, card) = stage.cards().into_iter().find(|(id, _)| *id == clip).expect("its card");
+        card.center()
+    };
+    let menu = |stage: &mut Stage, clip: ClipId| {
+        stage.click_at(at(stage, clip), PointerButton::Secondary);
+        // The add-ons that decide by the clip have answered.
+        stage.until_drawn("the match", |stage| stage.harness.query_by_label("Match").is_some());
+        stage.settle();
+    };
+    menu(&mut stage, clips[0]);
+    save(&mut stage, "menu-clip");
+    for (word, name) in [("Teilen", "share"), ("Erstellen", "make"), ("Match", "match")] {
+        let line = stage.harness.get_by_role_and_label(Role::MenuItem, word).rect();
+        stage.move_to(line.center());
+        stage.settle();
+        save(&mut stage, &format!("menu-{name}"));
+    }
+    stage.harness.key_press(egui::Key::Escape);
+    stage.harness.key_press(egui::Key::Escape);
+    stage.settle();
+    let heading = stage.harness.get_by_label_contains("Ahri, ").rect();
+    stage.click_at(heading.left_center() + vec2(40.0, 0.0), PointerButton::Secondary);
+    stage.settle();
+    save(&mut stage, "menu-heading");
+    stage.harness.key_press(egui::Key::Escape);
+    stage.settle();
+    for clip in clips {
+        stage.click_at(at(&stage, clip), PointerButton::Secondary);
+        stage.harness.get_by_role_and_label(Role::MenuItem, "Auswählen").click();
+        stage.settle();
+    }
+    stage.click_at(at(&stage, clips[1]), PointerButton::Secondary);
+    save(&mut stage, "menu-many");
 }
 
 /// The games of the invented library with matches.

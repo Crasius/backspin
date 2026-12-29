@@ -14,8 +14,8 @@ use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, Palette, style};
 
 use super::layout::{
-    self, CARET, HEAD_HEIGHT, HEAD_TOP, ICON_GAP, ITEM_HEIGHT, ITEM_PADDING, MENU_PADDING,
-    NOTE_HEIGHT, Needs, Row, SEPARATOR_HEIGHT, Shape, Slots,
+    self, CAPTION_HEIGHT, CAPTION_TOP, CARET, HEAD_HEIGHT, HEAD_TOP, ICON_GAP, ITEM_HEIGHT,
+    ITEM_PADDING, MENU_PADDING, NOTE_HEIGHT, Needs, Row, SEPARATOR_HEIGHT, Shape, Slots,
 };
 use super::{DIGITS, Entry, Item, Menu, State, item_id};
 use crate::controls::{buttons, chips};
@@ -70,11 +70,24 @@ pub(super) fn panel(ui: &Ui, panel: &Panel<'_, '_>, opacity: f32) -> Drawn {
             top += HEAD_HEIGHT;
         }
         for (index, entry) in panel.menu.entries.iter().enumerate() {
-            let Entry::Item(item) = entry else {
-                let y = top + SEPARATOR_HEIGHT / 2.0;
-                ui.painter().hline(left..=right, y, Stroke::new(1.0, palette.line));
-                top += SEPARATOR_HEIGHT;
-                continue;
+            let item = match entry {
+                Entry::Item(item) => item,
+                Entry::Caption(words) => {
+                    let icon = if slots.has_icons { icons::SIZE + ICON_GAP } else { 0.0 };
+                    let at = pos2(left + ITEM_PADDING + icon, top + CAPTION_TOP);
+                    let end = pos2(right - ITEM_PADDING, at.y + TypeRole::Small.line_height());
+                    let words = (*words, TypeRole::Small.font(), palette.text_secondary);
+                    let line = Rect::from_min_max(at, end);
+                    elide::in_rect(ui, line, item_id(panel.id, index), words, Align::Min);
+                    top += CAPTION_HEIGHT;
+                    continue;
+                }
+                Entry::Separator => {
+                    let y = top + SEPARATOR_HEIGHT / 2.0;
+                    ui.painter().hline(left..=right, y, Stroke::new(1.0, palette.line));
+                    top += SEPARATOR_HEIGHT;
+                    continue;
+                }
             };
             let row = Rect::from_min_max(pos2(left, top), pos2(right, top + ITEM_HEIGHT));
             top += ITEM_HEIGHT;
@@ -129,6 +142,7 @@ pub(super) fn measure(ui: &Ui, menu: &Menu<'_>) -> Shape {
         .iter()
         .map(|entry| match entry {
             Entry::Separator => Row::Separator,
+            Entry::Caption(words) => Row::Caption(small(words)),
             Entry::Item(item) => Row::Item(Needs {
                 label: elide::width(ui, item.label, TypeRole::Body.font()),
                 columns: item.columns.map(|[first, second]| [small(first), small(second)]),

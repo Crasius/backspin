@@ -15,5 +15,6 @@
   "clips": "{count, plural, one {# clip} many {# clips} other {# clips}}",
   "kills": "{count, plural, one {# kill} many {# kills} other {# kills}}",
   "last_on": "{count, plural, one {# clip} many {# clips} other {# clips}} · último: {day}",
+  "night_from_to": "Madrugada, {from} a {to}",
   "night": "Madrugada del {day}"
 }

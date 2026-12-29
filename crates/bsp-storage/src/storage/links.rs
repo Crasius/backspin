@@ -19,7 +19,9 @@
 //! - **The picture** a page shows is a file of its own, also where the clip's own lies there: that
 //!   one goes when the clip gets another.
 //! - **The job's folder** ([`WorkFolder`]) holds everything the job writes on this PC and goes with
-//!   it, however it ends; [`clear_left_folders`] takes the ones of a program that crashed.
+//!   it, however it ends; [`clear_left_folders`] takes the ones of a program that crashed. No two
+//!   have the same name, also not those of two runs of the host: the app may still write what the
+//!   one before asked it for.
 //! - **What is left over.** Each file is written down in `links.json` before anything else happens
 //!   to it, and goes when no link plays it any more: one the add-on gives up, one it does not name
 //!   any longer, and at the start each it does not name. So neither a crash nor a service that is
@@ -54,6 +56,7 @@ use bsp_model::settings::{
     ClipFacts, Limit, Picture, RateCap, RateControl, Recode, RecordingSettings, Template,
     clip_facts,
 };
+use bsp_model::time::WallTime;
 use bsp_model::units::Bitrate;
 use bsp_store::json_file::{load_json, save_json};
 use bsp_store::library::{ClipEntry, picture};
@@ -189,9 +192,11 @@ fn folder(paths: &AppPaths, addon: &AddonId) -> PathBuf {
 struct WorkFolder(PathBuf);
 
 impl WorkFolder {
-    fn make(under: &Path) -> io::Result<Self> {
+    fn make(under: &Path, now: WallTime) -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let folder = Self(under.join(NEXT.fetch_add(1, Ordering::Relaxed).to_string()));
+        let count = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("{}-{}-{count}", now.as_unix_millis(), std::process::id());
+        let folder = Self(under.join(name));
         fs::create_dir_all(&folder.0)?;
         Ok(folder)
     }
@@ -382,7 +387,8 @@ impl Maker<'_> {
         quality: Quality,
         made: &mut Vec<String>,
     ) -> Result<Published, Kept> {
-        let work = WorkFolder::make(&folder(self.paths, &self.way.id))
+        let now = self.hands.clock().wall_now();
+        let work = WorkFolder::make(&folder(self.paths, &self.way.id), now)
             .map_err(|error| kept!("links.not_begun", error = error.to_string()))?;
         let layers = self.layers(entry, &work)?;
         let file = self.hands.open(entry)?;

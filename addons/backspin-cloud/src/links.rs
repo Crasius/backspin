@@ -158,10 +158,10 @@ impl Cloud {
                 (t!("quality.balanced"), Quality::Balanced),
                 (t!("quality.small"), Quality::Small),
             ];
-            submenu(label, all.map(quality)).icon(Icon::LINK_SIMPLE)
+            submenu(label, all.map(quality))
         };
         let copy = |link: &Link| {
-            let own = entry(t!("link.copy"), Self::copy_link.with(clip.id)).icon(Icon::LINK_SIMPLE);
+            let own = entry(t!("link.copy"), Self::copy_link.with(clip.id));
             if link.is_blocked { own.disabled(t!("link.blocked")) } else { own }
         };
         let is_making = self.making.read(|making| making.contains(&clip.id));

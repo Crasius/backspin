@@ -72,8 +72,8 @@ impl<G: MatchGame> Matches<G> {
 
     fn entries(&self, of: &Match) -> [Entry; 2] {
         [
-            entry(t!("wall.show"), Self::open.with(of.id.clone())).icon(Icon::TROPHY),
-            entry(t!("wall.copy"), Self::copy.with(of.id.clone())).icon(Icon::COPY),
+            entry(t!("wall.show"), Self::open.with(of.id.clone())),
+            entry(t!("wall.copy"), Self::copy.with(of.id.clone())),
         ]
     }
 

@@ -299,7 +299,11 @@ impl Keeper {
         self.kept.push_back(message.clone());
         if self.kept.len() > MOST_KEPT {
             tracing::warn!("no add-on host for long: the oldest of what it should hear is dropped");
-            self.kept.pop_front();
+            // The first says which games ran, for all that follows up to the next that does.
+            if let Some(games @ ToHost::Running(_)) = self.kept.remove(1) {
+                self.kept.pop_front();
+                self.kept.push_front(games);
+            }
         }
         self.is_due = true;
     }

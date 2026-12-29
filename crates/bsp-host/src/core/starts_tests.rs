@@ -11,7 +11,7 @@ use std::sync::mpsc::channel;
 use backspin_contract::CONTRACT;
 use backspin_contract::link::{About, Condition, FromHost, ToHost, Who};
 use backspin_contract::message::ViewId;
-use backspin_contract::package::Package;
+use backspin_contract::package::{Package, Setup};
 use backspin_contract::view::Value;
 use bsp_cloud::KeyStore;
 use bsp_ipc::{HostClient, PipeEvent};
@@ -32,9 +32,9 @@ impl Compile for Here {
     }
 }
 
-#[test]
-fn the_app_hears_why_an_add_on_stopped_before_its_next_start_is_up_and_shows_something() {
-    let own = Scratch::new("told-first");
+/// A host with one package `bad`, that does what `code` says in every call.
+fn with_one(name: &str, setup: Setup, code: &[u8]) -> (Scratch, String, Made) {
+    let own = Scratch::new(name);
     let folder = own.paths.user_packages_dir().join("bad");
     fs::create_dir_all(&folder).unwrap();
     let package = Package {
@@ -42,12 +42,12 @@ fn the_app_hears_why_an_add_on_stopped_before_its_next_start_is_up_and_shows_som
         name: "bad".to_owned(),
         contract: CONTRACT,
         has_code: true,
-        setup: module::page(),
+        setup,
         ..Package::default()
     };
     fs::write(folder.join(PACKAGE_FILE), serde_json::to_vec(&package).unwrap()).unwrap();
-    fs::write(folder.join(CODE_FILE), module::showing(1, "unreachable")).unwrap();
-    let pipe = format!(r"\\.\pipe\bsp-host-told-first-{}", std::process::id());
+    fs::write(folder.join(CODE_FILE), code).unwrap();
+    let pipe = format!(r"\\.\pipe\bsp-host-{name}-{}", std::process::id());
     let made = Made::of(Launch {
         paths: own.paths.clone(),
         programs: own.paths.local_dir().join("programs"),
@@ -59,8 +59,39 @@ fn the_app_hears_why_an_add_on_stopped_before_its_next_start_is_up_and_shows_som
         language: &bsp_i18n::LANGUAGES[0],
         stays: true,
     });
-    let Made { mut core, arrived, events: _events, server: _server } = made.unwrap();
-    core.find_addons();
+    let mut made = made.unwrap();
+    made.core.find_addons();
+    (own, pipe, made)
+}
+
+/// The recorder has a line for such an add-on as long as it runs. Without it and without a window
+/// the user has quit Backspin, and a host that stayed would run until the PC is turned off.
+#[test]
+fn an_add_on_that_works_in_the_background_holds_no_host_that_nobody_uses() {
+    let setup = Setup { works_in_background: true, ..Setup::default() };
+    let (_own, pipe, made) = with_one("nobody", setup, &module::showing(1, ""));
+    let Made { mut core, arrived, events: _events, server: _server } = made;
+    let app = HostClient::connect(&pipe, |_| {}).unwrap();
+    app.send(&ToHost::Hello { who: Who::App, contract: CONTRACT }).unwrap();
+    app.send(&ToHost::Switch { addon: "bad".to_owned(), is_on: true }).unwrap();
+    while !core.is_on("bad") {
+        core.take(arrived.recv().unwrap());
+    }
+    core.leave();
+    assert!(!core.is_over, "the app is there");
+    drop(app);
+    while !core.clients.is_empty() {
+        core.take(arrived.recv().unwrap());
+    }
+    core.leave();
+    assert!(core.is_over);
+}
+
+#[test]
+fn the_app_hears_why_an_add_on_stopped_before_its_next_start_is_up_and_shows_something() {
+    let code = module::showing(1, "unreachable");
+    let (_own, pipe, made) = with_one("told-first", module::page(), &code);
+    let Made { mut core, arrived, events: _events, server: _server } = made;
     let mut takes_until = |is_it: fn(&Event) -> bool| {
         loop {
             let event = arrived.recv().unwrap();

@@ -17,6 +17,7 @@
 //! Characters a name cannot hold become `-`. So a mistyped profile is still another Backspin and
 //! never the user's own.
 
+use std::ffi::OsStr;
 use std::sync::OnceLock;
 
 /// The environment variable that names the profile.
@@ -28,7 +29,7 @@ pub fn profile() -> Option<&'static str> {
     let read = || {
         let named = std::env::var_os(VARIABLE);
         chosen(
-            named.map(|name| name.to_string_lossy().into_owned()),
+            named.as_deref().map(OsStr::to_string_lossy).as_deref(),
             option_env!("BACKSPIN_BUILT_FOR"),
         )
     };
@@ -36,8 +37,8 @@ pub fn profile() -> Option<&'static str> {
 }
 
 /// The profile named at the start, else the one the program was built for.
-fn chosen(named: Option<String>, built_for: Option<&str>) -> Option<String> {
-    named.as_deref().and_then(spelled).or_else(|| built_for.and_then(spelled))
+fn chosen(named: Option<&str>, built_for: Option<&str>) -> Option<String> {
+    named.and_then(spelled).or_else(|| built_for.and_then(spelled))
 }
 
 /// `Backspin` for the product, `Backspin-v2` with the profile `v2`: what every name of ours that
@@ -80,10 +81,9 @@ mod tests {
 
     #[test]
     fn a_prototype_is_never_the_product_however_it_is_started() {
-        let named = |name: &str| Some(name.to_owned());
         assert_eq!(chosen(None, Some("v2")).as_deref(), Some("v2"), "started by hand");
-        assert_eq!(chosen(named(" "), Some("v2")).as_deref(), Some("v2"));
-        assert_eq!(chosen(named("test"), Some("v2")).as_deref(), Some("test"));
+        assert_eq!(chosen(Some(" "), Some("v2")).as_deref(), Some("v2"));
+        assert_eq!(chosen(Some("test"), Some("v2")).as_deref(), Some("test"));
         assert_eq!(chosen(None, None), None, "the product");
     }
 }

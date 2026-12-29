@@ -15,13 +15,15 @@
 //! - **A cancel** ends the wait at once ([`Stop`]).
 //! - **A video made outside the app** (a public link's) has the same layers: the host names the clip
 //!   and a file ([`Places::take_to_draw`]), a thread of its own waits for them as an export's does,
-//!   and the host hears whether anything is drawn ([`ForHost`]).
+//!   and the host hears whether anything is drawn. Each drawing brings its result over a channel of
+//!   its own ([`ForHost`]): the next host numbers its asks from the start again, so the number alone
+//!   does not say whose a late result is.
 
 use std::fs::File;
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use backspin_contract::clip::ClipId;
@@ -187,31 +189,47 @@ fn write(
 pub(super) struct Gatherer {
     pub layers: Layers,
     runs: Vec<Run>,
-    for_host: ForHost,
+    for_host: Vec<ForHost>,
 }
 
-/// The files the host asked for (module doc), each with the number of its ask.
+/// A file the host there is asked for (module doc). Dropped, it is cancelled, and what its thread
+/// still brings goes nowhere, its file with it.
 struct ForHost {
-    waiting: Vec<(u64, Stop)>,
-    tell: Sender<(u64, Result<bool, NoLayers>)>,
-    told: Receiver<(u64, Result<bool, NoLayers>)>,
+    ask: u64,
+    stop: Stop,
+    made: Receiver<Made>,
+}
+
+type Made = Result<Option<JobFile>, NoLayers>;
+
+impl Drop for ForHost {
+    fn drop(&mut self) {
+        self.stop.now();
+    }
 }
 
 impl Gatherer {
     pub fn new(layers: Layers) -> Self {
-        let (tell, told) = mpsc::channel();
-        let for_host = ForHost { waiting: Vec::new(), tell, told };
-        Self { layers, runs: Vec::new(), for_host }
+        Self { layers, runs: Vec::new(), for_host: Vec::new() }
     }
 
     /// The host waits no longer for the answer to `ask`.
     pub fn stop(&mut self, ask: u64) {
-        self.for_host.waiting.retain(|(own, stop)| {
-            if *own == ask {
-                stop.now();
-            }
-            *own != ask
-        });
+        self.for_host.retain(|drawing| drawing.ask != ask);
+    }
+
+    /// The host that asked is gone.
+    pub fn forget_host(&mut self) {
+        self.for_host.clear();
+    }
+
+    #[cfg(test)]
+    pub fn wait_for_drawing(&mut self) {
+        let [drawing] = self.for_host.as_mut_slice() else { panic!("one is under way") };
+        let made = drawing.made.recv().unwrap();
+        let (tell, told) = mpsc::channel();
+        tell.send(made).unwrap();
+        drawing.made = told;
     }
 }
 
@@ -238,24 +256,28 @@ fn serve_host(app: &mut App, ctx: &Context) {
             app.host.places.answer(ask, Ok(encode(&false)));
             continue;
         };
-        let (tell, ctx) = (gatherer.for_host.tell.clone(), ctx.clone());
+        let ((tell, made), ctx) = (mpsc::channel(), ctx.clone());
         let work = move || {
-            let made = asked.write_into(|| Ok(JobFile::at(file.clone())));
-            let made = made.map(|made| made.map(JobFile::keep).is_some());
-            // The app closes when nobody hears it.
-            let _closing = tell.send((ask, made));
+            // The file goes when nobody waits for it any more.
+            let _unwanted = tell.send(asked.write_into(|| Ok(JobFile::at(file.clone()))));
             ctx.request_repaint();
         };
         match std::thread::Builder::new().name("host-layers".to_owned()).spawn(work) {
-            Ok(_) => gatherer.for_host.waiting.push((ask, stop)),
+            Ok(_) => gatherer.for_host.push(ForHost { ask, stop, made }),
             Err(error) => app.host.places.answer(ask, Err(not_drawn(error.to_string()))),
         }
     }
-    while let Ok((ask, made)) = app.exports.gatherer.for_host.told.try_recv() {
-        app.exports.gatherer.for_host.waiting.retain(|(own, _)| *own != ask);
-        let result = made.map(|is_drawn| encode(&is_drawn));
-        app.host.places.answer(ask, result.map_err(|_| not_drawn(t!("ask.not_drawn"))));
-    }
+    let places = &app.host.places;
+    app.exports.gatherer.for_host.retain(|drawing| {
+        let made = match drawing.made.try_recv() {
+            Err(TryRecvError::Empty) => return true,
+            Err(TryRecvError::Disconnected) => Err(NoLayers::NoFile),
+            Ok(made) => made,
+        };
+        let result = made.map(|made| encode(&made.map(JobFile::keep).is_some()));
+        places.answer(drawing.ask, result.map_err(|_| not_drawn(t!("ask.not_drawn"))));
+        false
+    });
 }
 
 fn not_drawn(text: impl Into<String>) -> Fault {

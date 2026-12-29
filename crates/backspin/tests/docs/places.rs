@@ -11,6 +11,7 @@ impl Addon for Matches {
     fn setup(app: &mut Setup<Self>) {
         app.page("matches", "Matches", Self::matches).icon(Icon::TROPHY);
         app.clip_menu("Send to Discord", Self::send).needs_video();
+        app.clip_menu("Send to Discord", Self::send).group(Topic::Share);
         app.opens("match");
         app.player_panel("Runs of this scenario", Self::panel);
         app.wall("kovaaks", "By scenario", Self::scenario, Self::heading);

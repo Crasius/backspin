@@ -56,6 +56,17 @@ impl Stage {
         Host { server, client, commands }
     }
 
+    /// A frame takes `message`, the next there is; each that comes wakes the app.
+    fn takes(&self, message: &FromHost) {
+        loop {
+            if let Some(taken) = self.pipe.receive() {
+                assert_eq!(taken, *message);
+                return;
+            }
+            self.woken.recv().unwrap();
+        }
+    }
+
     /// The host is gone, and the line knows.
     fn lose(&self, host: Host) {
         drop(host);
@@ -127,24 +138,29 @@ fn a_new_hosts_welcome_comes_through_while_the_old_notices_are_passed_over() {
     });
     let new = [welcome(), FromHost::Jobs(Vec::new())].map(|message| Said { line: 2, message });
     let mut said = old.chain(connects).chain(new);
-    assert_eq!(next(&mut said, &line), Some(welcome()));
-    assert_eq!(next(&mut said, &line), Some(FromHost::Jobs(Vec::new())), "there was one");
+    let mut taken = || next(&mut said, &line).map(|said| said.message);
+    assert_eq!(taken(), Some(welcome()));
+    assert_eq!(taken(), Some(FromHost::Jobs(Vec::new())), "there was one");
 }
 
 /// Each host numbers its questions from the start, so an answer meant for the one before would
-/// answer another question.
+/// answer another question: also one given while the new host is there already and the app has not
+/// taken a word of it.
 #[test]
 fn an_answer_reaches_only_the_host_that_asked() {
-    let answer = |ask| ToHost::Answer { ask, result: Ok(Blob::default()) };
+    let answer = |by: &str| ToHost::Answer { ask: 1, result: Ok(Blob(by.as_bytes().to_vec())) };
     let stage = Stage::new();
     let first = stage.up();
-    let of_the_first = stage.pipe.say(answer(1));
+    first.say(&question(1));
+    stage.takes(&question(1));
     stage.lose(first);
 
     let second = stage.up();
-    stage.pipe.to.send(of_the_first).unwrap();
-    stage.pipe.send(answer(2));
-    assert_eq!(second.commands.recv().unwrap().1, answer(2));
+    stage.pipe.send(answer("to the first"));
+    second.say(&question(1));
+    stage.takes(&question(1));
+    stage.pipe.send(answer("to the second"));
+    assert_eq!(second.commands.recv().unwrap().1, answer("to the second"));
 }
 
 /// The line for the places and the test.

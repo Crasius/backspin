@@ -77,7 +77,7 @@ impl Addon for Cloud {
         app.settings_page(t!("page.title"), Self::page);
         app.storage(t!("addon.name"), Self::storage).icon(Icon::CLOUD);
         app.quick(t!("addon.name"), Self::room);
-        app.clip_entries(t!("link.menu"), Self::link_entries);
+        app.clip_entries(t!("link.menu"), Self::link_entries).group(Topic::Share);
         app.card(Self::link_badge);
         app.provide::<Signs>();
         app.may(Permission::Storage, t!("may.storage"));

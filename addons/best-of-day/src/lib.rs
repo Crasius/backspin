@@ -36,7 +36,7 @@ impl Addon for BestOfDay {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
         app.card(Self::trophy);
-        app.group_menu(t!("make"), Self::make).icon(Icon::TROPHY).needs_video();
+        app.group_menu(t!("make"), Self::make).group(Topic::Make).needs_video();
         app.command(t!("make_today"), Self::make_today).icon(Icon::TROPHY);
         app.on(Self::match_ended);
         app.works_in_background();

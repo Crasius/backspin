@@ -1,8 +1,9 @@
 //! The programs at the other end of the pipe: the app, the recorder and the authors' tool, with the
 //! views they have open, and what they are told of how things stand.
 //!
-//! **The host ends** [`LINGER`] after its last client left, unless an add-on that is on works in the
-//! background.
+//! **The host ends** [`LINGER`] after its last client left, once what somebody started is done. An
+//! add-on that works in the background does not hold it: the recorder has a line for those as long
+//! as it runs (`bsp_games::Needs`), so who quits Backspin leaves nothing behind.
 
 use std::path::Path;
 use std::sync::PoisonError;
@@ -263,10 +264,8 @@ impl Core {
 
     pub(super) fn leave(&mut self) {
         self.leaves = None;
-        let works = |own: &Own| own.package.setup.works_in_background;
-        let is_needed = self.addons.iter().any(|(id, own)| works(own) && self.is_on(id));
         // Work somebody started goes on after the window was closed.
-        if self.clients.is_empty() && !is_needed {
+        if self.clients.is_empty() {
             if self.jobs.is_empty() { self.is_over = true } else { self.leave_later() }
         }
     }

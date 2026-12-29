@@ -17,7 +17,7 @@ impl Addon for CleanMicrophone {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
         app.clip_menu(t!("clean"), Self::clean)
-            .icon(Icon::MICROPHONE)
+            .group(Topic::Make)
             .needs_video()
             .needs_track(Track::Microphone);
         app.works_in_background();

@@ -10,6 +10,7 @@ use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{Palette, motion};
 use ui_widgets::controls::chips;
+use ui_widgets::markers::{self, Mark};
 
 use crate::look;
 use crate::painter::Drawer;
@@ -98,9 +99,15 @@ pub(crate) fn draw(
         Kind::Icon(icon) => {
             let is_muted = node.look.is_muted;
             let plain = if is_muted { d.palette.text_secondary } else { d.palette.text_control };
-            let ink = look::tone(node.look.tone, &d.palette).unwrap_or(plain);
-            let size = rect.width().min(rect.height());
-            ui_widgets::glyph::paint(ui, look::icon(icon), rect.center(), size, ink);
+            let toned = look::tone(node.look.tone, &d.palette);
+            let (at, size) = (rect.center(), rect.width().min(rect.height()));
+            // The sign of a clip's moment, as the filmstrip has it.
+            if let Some(mark) = Mark::of_icon(&icon.0) {
+                let ink = toned.unwrap_or(markers::color(mark, &d.palette));
+                markers::paint(ui.painter(), at, size, mark, ink);
+            } else {
+                ui_widgets::glyph::paint(ui, look::icon(icon), at, size, toned.unwrap_or(plain));
+            }
             if owner.is_none() && !node.look.hint.is_empty() {
                 name(ui, rect, Role::Image, &node.look.hint);
             }

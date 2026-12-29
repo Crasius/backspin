@@ -6,6 +6,10 @@
 //!   asking.
 //! - An entry whose add-on decides per clip ([`Contribution::asks`]) is asked for when the menu
 //!   opens. Until the answer it stands there resting under its own name, so nothing jumps.
+//! - An entry says what it belongs to ([`Topic`]), and stands with what is alike, of the app and of
+//!   other add-ons ([`of_topic`], `crate::ui::menu::rows`). One that says nothing stands below.
+//! - While an add-on has not answered yet, its entry stands there only where nothing else of its
+//!   kind does, so the menu keeps its height when the answer comes.
 //! - Entries that name the same submenu stand together in it, of whichever add-on they are. The menu
 //!   has one level beside it; what an add-on nests deeper follows in the same one.
 //! - An entry's key works on the clip with the keyboard and on the selection
@@ -16,19 +20,19 @@ use std::rc::Rc;
 use backspin_contract::clip::ClipId as Id;
 use backspin_contract::link::About;
 use backspin_contract::op::Track;
-use backspin_contract::place::{Content, Contribution, Does as Becomes, Place};
+use backspin_contract::place::{Content, Contribution, Does as Becomes, Place, Topic};
 use backspin_contract::view::{MenuEntry, Value};
-use bsp_i18n::{Text, text};
+use bsp_i18n::{Text, t, text};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::ids::ClipId;
 use egui::{Response, Ui};
-use ui_theme::theme::icons::Icon;
 use ui_view::{Added, Places};
-use ui_widgets::controls::menu::{self, Entry, Menu};
+use ui_widgets::controls::menu::{self, Entry};
 
 use super::heading::Said;
 use crate::logic::Model;
 use crate::ui::Page;
+use crate::ui::menu::rows::{self, Row, fold};
 
 /// Why an entry rests that needs the video, on one clip and on a selection.
 const NOT_HERE: Text = text!("menu.why.not_here");
@@ -83,9 +87,12 @@ pub(in crate::ui) enum Does {
 #[derive(Clone, Debug, Default)]
 pub(in crate::ui) struct Line {
     label: String,
-    icon: Option<Icon>,
+    topic: Option<Topic>,
+    /// What the contribution it is of calls itself.
+    title: String,
     key: Option<String>,
-    is_resting: bool,
+    /// Its add-on was asked and has not answered yet.
+    is_waiting: bool,
     why: Option<String>,
     is_checked: bool,
     is_danger: bool,
@@ -95,43 +102,52 @@ pub(in crate::ui) struct Line {
 
 impl Line {
     fn of(own: &Contribution) -> Self {
-        Self {
-            label: own.title.clone(),
-            icon: own.icon.as_ref().and_then(|icon| Icon::named(&icon.0)),
-            key: own.key.clone(),
-            ..Self::default()
-        }
+        Self { label: own.title.clone(), key: own.key.clone(), ..Self::default() }
     }
 
-    fn entry<'a>(&'a self, beside: Option<&'a Menu<'a>>) -> Entry<'a> {
+    /// Only a line between two groups of an add-on's entries.
+    fn is_separator(&self) -> bool {
+        self.label.is_empty() && self.does.is_none() && self.beside.is_empty()
+    }
+
+    fn entry(&self) -> Entry<'_> {
+        if self.is_separator() {
+            return Entry::Separator;
+        }
         let entry = if self.is_checked {
             Entry::check(&self.label, true)
         } else {
             Entry::item(&self.label)
-        };
-        let entry = match self.icon {
-            Some(icon) if !self.is_checked => entry.with_icon(icon),
-            _ => entry,
         };
         let entry = match &self.key {
             Some(key) => entry.shortcut(key),
             None => entry,
         };
         let entry = if self.is_danger { entry.danger() } else { entry };
-        match (&self.why, beside) {
-            (Some(why), _) => entry.disabled_because(why),
-            (None, _) if self.is_resting => entry.enabled(false),
-            (None, Some(beside)) => entry.submenu(beside),
-            (None, None) => entry,
+        match &self.why {
+            Some(why) => entry.disabled_because(why),
+            None => entry.enabled(!self.is_waiting),
         }
     }
+
+    /// The line at `index` as a row of the menu, its picks as [`pick`] takes them.
+    fn row(&self, index: usize) -> Row<'_, At> {
+        let beside = if self.why.is_some() { &[][..] } else { &self.beside };
+        let beside = beside.iter().enumerate().map(|(sub, line)| {
+            let pick = (!line.is_separator()).then_some((index, Some(sub)));
+            (line.entry(), pick)
+        });
+        Row { beside: beside.collect(), ..Row::new(self.entry(), (index, None)) }
+    }
 }
+
+/// Where a line stands among [`lines`], or one beside it.
+type At = (usize, Option<usize>);
 
 /// `entries` of `added` as lines (module doc).
 fn lines_of(added: &Rc<Added>, entries: &[MenuEntry]) -> Vec<Line> {
     let line = |entry: &MenuEntry| Line {
         label: entry.label.clone(),
-        icon: entry.icon.as_ref().and_then(|icon| Icon::named(&icon.0)),
         why: entry.disabled_because.clone(),
         key: Some(entry.key.clone()).filter(|key| !key.is_empty()),
         is_checked: entry.is_checked,
@@ -173,21 +189,27 @@ pub(in crate::ui) fn lines(target: &Target<'_>, is_open: bool) -> Vec<Line> {
             match content.flatten().as_deref() {
                 Some(Content::Menu(entries)) => lines_of(&added, entries),
                 Some(_) => Vec::new(),
-                None => vec![Line { is_resting: true, ..Line::of(own) }],
+                None => vec![Line { is_waiting: true, ..Line::of(own) }],
             }
         } else {
             vec![Line { does: Some(Does::Run(Rc::clone(&added))), ..Line::of(own) }]
         };
+        // What a newer contract groups by stands as if it had said nothing.
+        let topic = own.group.clone().filter(|topic| *topic != Topic::Newer);
+        let of_it = |line: Line| Line { topic: topic.clone(), title: own.title.clone(), ..line };
         match &own.submenu {
             Some(name) if !made.is_empty() => {
-                let is_it = |line: &&mut Line| line.label == *name && line.does.is_none();
+                let is_it = |line: &&mut Line| {
+                    line.label == *name && line.does.is_none() && line.topic == topic
+                };
                 if let Some(held) = lines.iter_mut().find(is_it) {
                     held.beside.extend(made);
                 } else {
-                    lines.push(Line { label: name.clone(), beside: made, ..Line::default() });
+                    let label = name.clone();
+                    lines.push(of_it(Line { label, beside: made, ..Line::default() }));
                 }
             }
-            _ => lines.extend(made),
+            _ => lines.extend(made.into_iter().map(of_it)),
         }
     }
     lines
@@ -197,24 +219,33 @@ fn about(clips: &[ClipId]) -> About {
     About::Clips(clips.iter().map(|clip| Id(clip.as_u128())).collect())
 }
 
-/// The entries beside each of `lines`, for [`menus`].
-pub(in crate::ui) fn beside(lines: &[Line]) -> Vec<Vec<Entry<'_>>> {
-    lines.iter().map(|line| line.beside.iter().map(|line| line.entry(None)).collect()).collect()
+/// The rows of those of `lines` that say `topic`, or nothing (module doc); `is_alone` where the app
+/// has none of its own beside them.
+pub(in crate::ui) fn of_topic<'a>(
+    lines: &'a [Line],
+    topic: Option<&Topic>,
+    is_alone: bool,
+) -> Vec<Row<'a, At>> {
+    let is_of = |line: &Line| line.topic.as_ref() == topic && !line.is_separator();
+    let own = || lines.iter().enumerate().filter(|(_, line)| is_of(line));
+    let mut rows: Vec<_> =
+        own().filter(|(_, line)| !line.is_waiting).map(|(index, line)| line.row(index)).collect();
+    if rows.is_empty() && is_alone {
+        rows.extend(own().next().map(|(index, line)| line.row(index)));
+    }
+    rows
 }
 
-/// The menus beside the lines, for [`rows`].
-pub(in crate::ui) fn menus<'a>(beside: &'a [Vec<Entry<'a>>]) -> Vec<Menu<'a>> {
-    beside.iter().map(|entries| Menu::new(entries)).collect()
-}
-
-/// The lines as rows of a menu.
-pub(in crate::ui) fn rows<'a>(lines: &'a [Line], menus: &'a [Menu<'a>]) -> Vec<Entry<'a>> {
-    let menu = |menu: &'a Menu<'a>| Some(menu).filter(|menu| !menu.entries.is_empty());
-    lines.iter().zip(menus).map(|(line, beside)| line.entry(menu(beside))).collect()
+/// The word over what the clips belong to: the one a single add-on gives it, else the app's.
+pub(in crate::ui) fn about_word(lines: &[Line]) -> &str {
+    let mut titles = lines.iter().filter(|line| line.topic == Some(Topic::About));
+    let first = titles.next().map(|line| line.title.as_str()).filter(|title| !title.is_empty());
+    let is_one = |title: &&str| titles.all(|line| line.title == *title);
+    first.filter(is_one).unwrap_or(t!("menu.about"))
 }
 
 /// Does what the line at `index`, or the one at `sub` beside it, is for.
-pub(in crate::ui) fn pick(target: &Target<'_>, (index, sub): (usize, Option<usize>)) {
+pub(in crate::ui) fn pick(target: &Target<'_>, (index, sub): At) {
     let lines = lines(target, true);
     let line = lines.get(index);
     let line = line.and_then(|line| sub.map_or(Some(line), |sub| line.beside.get(sub)));
@@ -250,7 +281,7 @@ pub(in crate::ui) fn keys(ui: &Ui, page: &Page<'_>) {
     let target = Target { places, place: Place::ClipMenu, model: page.model, clips: &clips };
     let lines = lines(&target, false);
     let all = lines.iter().flat_map(|line| std::iter::once(line).chain(&line.beside));
-    for line in all.filter(|line| line.why.is_none() && !line.is_resting) {
+    for line in all.filter(|line| line.why.is_none() && !line.is_waiting) {
         let (Some(does), Some(key)) = (&line.does, line.key.as_deref().and_then(ui_view::shortcut))
         else {
             continue;
@@ -262,8 +293,16 @@ pub(in crate::ui) fn keys(ui: &Ui, page: &Page<'_>) {
     }
 }
 
+/// What was picked in a heading's menu.
+#[derive(Clone)]
+enum Picked {
+    /// One of the group's own entries.
+    Own(At),
+    Added(At),
+}
+
 /// The menu of a group's or a day's heading `owner` while it is open: the group's own entries, then
-/// those the add-ons have for any (`target`).
+/// those the add-ons have for any (`target`), by what they belong to as in a clip's menu.
 pub(in crate::ui) fn heading(
     ui: &Ui,
     owner: &Response,
@@ -276,29 +315,41 @@ pub(in crate::ui) fn heading(
     let own = group
         .and_then(|group| Some(lines_of(&group.added, &group.group()?.menu)))
         .unwrap_or_default();
-    let count = own.len();
-    let mut all = own;
-    all.extend(lines(target, true));
-    if all.is_empty() {
+    let added = lines(target, true);
+    if own.is_empty() && added.is_empty() {
         return false;
     }
-    let (beside, mut at) = (beside(&all), None);
-    let menus = menus(&beside);
-    let mut rows = rows(&all, &menus);
-    let has_line = count > 0 && count < rows.len();
-    if has_line {
-        rows.insert(count, Entry::Separator);
-    }
-    if let Some(picked) = menu::show(ui, owner, &Menu::new(&rows)) {
-        at = Some((picked.entry, picked.sub));
-    }
-    let Some((entry, sub)) = at else { return true };
-    if entry >= count {
-        pick(target, (entry - count - usize::from(has_line), sub));
-    } else if let Some(group) = group {
-        pick_own(target.places, group, (entry, sub));
+    let blocks = heading_blocks(&own, &added, 1);
+    // A menu of one line that only opens another one shows that one at once.
+    let is_one = blocks.iter().map(Vec::len).sum::<usize>() == 1;
+    let blocks = if is_one { heading_blocks(&own, &added, usize::MAX) } else { blocks };
+    match (rows::show(ui, owner, blocks), group) {
+        (Some(Picked::Added(at)), _) => pick(target, at),
+        (Some(Picked::Own(at)), Some(group)) => pick_own(target.places, group, at),
+        _ => {}
     }
     true
+}
+
+/// The blocks of a heading's menu, `most` lines of a kind side by side.
+fn heading_blocks<'a>(
+    own: &'a [Line],
+    added: &'a [Line],
+    most: usize,
+) -> [Vec<Row<'a, Picked>>; 3] {
+    let of = |word: &'a str, topic: Option<&Topic>, most: usize| {
+        fold(word, most, of_topic(added, topic, true)).into_iter().map(|row| row.map(Picked::Added))
+    };
+    let own = own.iter().enumerate().filter(|(_, line)| !line.is_separator());
+    let own = own.map(|(index, line)| line.row(index).map(Picked::Own));
+    [
+        own.chain(of(about_word(added), Some(&Topic::About), most)).collect(),
+        of(t!("menu.organise"), Some(&Topic::Organise), most)
+            .chain(of(t!("menu.make"), Some(&Topic::Make), most))
+            .chain(of(t!("menu.share"), Some(&Topic::Share), most))
+            .collect(),
+        of("", None, usize::MAX).collect(),
+    ]
 }
 
 /// Runs the entry at `at` of the group's own menu. What the wall shows can be older than what the

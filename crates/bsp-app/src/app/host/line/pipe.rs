@@ -11,7 +11,9 @@
 //!   questions would stand in the app with nobody behind them. In the same way a host never gets
 //!   what was meant for the one before it ([`is_for_one_line`]): each numbers its questions from
 //!   the start, and the places show all their views again to a host that says Welcome
-//!   ([`ui_view::places`]). Only that clips or pictures changed stays true without the host.
+//!   ([`ui_view::places`]). What the app says belongs to the line it last took a word from, also
+//!   while a newer one is there already: until its Welcome is taken, the app speaks of the host
+//!   before. Only that clips or pictures changed stays true without the host.
 //! - **A host that ends** is started again at once, but one that did not live [`LIVES`] is not: then
 //!   the line is down with the reason, and the user tries again.
 
@@ -64,6 +66,8 @@ pub struct Pipe {
     state: Arc<Mutex<State>>,
     /// The number of the line there is.
     line: Arc<AtomicU64>,
+    /// The number of the last line the app took a message from.
+    heard: Cell<u64>,
 }
 
 /// Whether `message` speaks of something one host numbered or was shown, and says nothing to the
@@ -87,11 +91,14 @@ fn outlives_its_line(message: &FromHost) -> bool {
 
 /// The next of `said` that counts: of the line there is by `line` once it was taken, for a new one may
 /// come while the old notices are passed over.
-fn next(mut said: impl Iterator<Item = Said<FromHost>>, line: &AtomicU64) -> Option<FromHost> {
+fn next(
+    mut said: impl Iterator<Item = Said<FromHost>>,
+    line: &AtomicU64,
+) -> Option<Said<FromHost>> {
     let is_ours = |said: &Said<FromHost>| {
         said.line == line.load(Ordering::Acquire) || outlives_its_line(&said.message)
     };
-    said.find(is_ours).map(|said| said.message)
+    said.find(is_ours)
 }
 
 /// What the user does while the host starts. Clips that changed are told as one message, and of the
@@ -142,12 +149,7 @@ impl Pipe {
             *state.lock().unwrap_or_else(PoisonError::into_inner) =
                 State::Down(error.to_string().into());
         }
-        Self { to, from, state, line }
-    }
-
-    /// `message` as said on the line there is now.
-    fn say(&self, message: ToHost) -> Do {
-        Do::Say(Box::new(Said { line: self.line.load(Ordering::Acquire), message }))
+        Self { to, from, state, line, heard: Cell::new(NO_LINE) }
     }
 }
 
@@ -160,11 +162,13 @@ impl Drop for Pipe {
 
 impl Link for Pipe {
     fn send(&self, message: ToHost) {
-        let _ended = self.to.send(self.say(message));
+        let _ended = self.to.send(Do::Say(Box::new(Said { line: self.heard.get(), message })));
     }
 
     fn receive(&self) -> Option<FromHost> {
-        next(self.from.try_iter(), &self.line)
+        let Said { line, message } = next(self.from.try_iter(), &self.line)?;
+        self.heard.set(self.heard.get().max(line));
+        Some(message)
     }
 }
 

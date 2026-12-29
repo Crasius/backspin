@@ -518,8 +518,8 @@ impl<T: 'static> Setup<T> {
         self.says.look = Some(look);
     }
 
-    /// Goes on working while no window is open and none of its games runs. An add-on that does
-    /// not say so rests then.
+    /// Goes on working while no window is open and none of its games runs, as long as Backspin's
+    /// recorder does. An add-on that does not say so rests then.
     pub fn works_in_background(&mut self) {
         self.says.works_in_background = true;
     }

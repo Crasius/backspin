@@ -33,6 +33,7 @@ use std::thread;
 use backspin_contract::clip::{Clip, ClipId, Moment, Origin, Span, Time};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, Query, Track};
 use backspin_contract::package::CLIP_SETTINGS;
+use backspin_contract::view::Icon;
 use backspin_contract::{Blob, encode};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -504,6 +505,7 @@ fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
             label: kinds::label_of(&own.kinds, marker),
             at: Span(marker.at.as_millis()),
             weight: kind.map_or(0, |kind| kind.weight),
+            icon: Some(Icon(kinds::mark_of(&own.kinds, &marker.kind).icon_name().into())),
             ..Moment::default()
         }
     });
@@ -575,6 +577,9 @@ fn old_looks(own: &Sidecar) -> impl Iterator<Item = (String, Blob)> {
 #[cfg(test)]
 mod tests {
     use backspin_contract::decode;
+    use bsp_model::clip::ClipMarker;
+    use bsp_model::event::{Confidence, EventSource, Mark};
+    use bsp_model::time::TimeSpan;
 
     use super::*;
     use crate::scratch::Scratch;
@@ -620,6 +625,31 @@ mod tests {
         assert_eq!(changed, [ClipId(1), ClipId(2)]);
         assert_eq!(result.unwrap_err().text, "2 of 3 clips are done. The clip is gone");
         assert_eq!(desk.library.get(ClipId(2)).unwrap().clip.tags, ["best"]);
+    }
+
+    #[test]
+    fn a_moment_comes_with_the_sign_it_has_on_the_timeline() {
+        let scratch = Scratch::new("signs");
+        let mut desk = desk(&scratch, &[1]);
+        let file = scratch.paths.clips_dir().join("cs2/1.json");
+        let mut own: Sidecar = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let marker = |kind: &str, at| ClipMarker {
+            kind: kind.to_owned(),
+            value: 0,
+            lead: TimeSpan::ZERO,
+            at: TimeSpan::from_millis(at),
+            source: EventSource::Detector,
+            confidence: Confidence::CERTAIN,
+            label: None,
+        };
+        own.markers = vec![marker("headshot", 900), marker("unheard_of", 1_200)];
+        own.kinds = kinds::describe(&own.markers[..1], &[]);
+        std::fs::write(&file, serde_json::to_vec(&own).unwrap()).unwrap();
+        desk.scan();
+        let clip = desk.library.get(ClipId(1)).unwrap().clip.clone();
+        let signs = clip.moments.iter().map(|own| Mark::of_icon(&own.icon.as_ref().unwrap().0));
+        let expected = [Mark::RingWithDot, Mark::Plain].map(Some);
+        assert_eq!(signs.collect::<Vec<_>>(), expected);
     }
 
     /// A clip from when the app drew the overlay looks as it did, until the user gives it a look of

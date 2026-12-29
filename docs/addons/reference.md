@@ -31,6 +31,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `title(text: impl Into<String>) -> View` | The head of a page. |
 | `display(text: impl Into<String>) -> View` | One big number. |
 | `icon(icon: Icon) -> View` | One of the app's icons: `icon(Icon::TROPHY)`. |
+| `sign(moment: &Moment) -> View` | The sign of something that happens in a clip, in the colour it has on the timeline: `sign(moment)`. |
 | `picture(picture: Picture) -> View` | A picture: `picture(asset("pictures/ahri.png")).size(48.0)`. |
 | `asset(path: impl Into<String>) -> Picture` | A picture of the package: `asset("pictures/ahri.png")`. |
 | `letters(name: impl Into<String>) -> Picture` | The first letters of a name, for a face whose picture is not here (yet): `picture(letters("Ahri")).round()`. |
@@ -416,7 +417,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `at: Span` |  |
 | `length: Span` | How long it goes on; zero for a point. |
 | `weight: u8` | How much it matters against the others, 0 to 100: where little fits, the heavier ones stay. |
-| `icon: Option<Icon>` |  |
+| `icon: Option<Icon>` | Its sign. |
 | `tone: Tone` |  |
 | `.is(kind: &str) -> bool` | Whether it is of this kind or counts as it: a `headshot` is a `kill`. |
 

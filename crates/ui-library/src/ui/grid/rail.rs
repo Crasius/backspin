@@ -20,7 +20,7 @@ use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
 
-use super::layout::{self, Layout};
+use super::super::layout::{self, Layout};
 use crate::logic::derived::Section;
 use crate::logic::words::{self, Day};
 

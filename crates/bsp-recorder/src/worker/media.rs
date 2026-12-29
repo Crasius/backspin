@@ -3,7 +3,7 @@
 //! `bsp_model::media_job`). It joins parts of clips into one video, copies a clip with other
 //! sound in one track, or makes a picture of one frame.
 //!
-//! Everything else is as in [`crate::export`], whose words, tuning and graphics card it takes: a
+//! Everything else is as in [`export`](mod@super::export), whose words, tuning and graphics card it takes: a
 //! process of its own beside a game, one job, one line per notice, and the end of its input ends
 //! the job without a trace.
 
@@ -18,7 +18,7 @@ use bsp_model::media_job::{MediaJob, MediaMade};
 use bsp_model::settings::GpuChoice;
 use bsp_model::time::QpcClock;
 
-use crate::export;
+use super::export;
 
 /// The job file of a start as this worker: the argument after [`MEDIA_ARG`].
 pub fn job_file(mut args: impl Iterator<Item = OsString>) -> Option<PathBuf> {

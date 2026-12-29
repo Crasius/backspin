@@ -46,7 +46,7 @@
 //! `WM_WTSSESSION_CHANGE` and go to the control thread as they are, which stops and starts the
 //! pipeline (`crate::control`, submodule `presence`). So does the news that a device came or
 //! went (`WM_DEVICECHANGE`), for which the `bsp-analog` thread looks for its keyboard again
-//! (`crate::analog`).
+//! (`crate::input::analog`).
 
 use std::convert::Infallible;
 use std::io;

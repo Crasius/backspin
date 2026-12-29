@@ -12,9 +12,9 @@ use bsp_model::event::{Confidence, Event, EventSource};
 use bsp_model::game::GameCatalog;
 use bsp_model::time::Clock;
 
-use super::super::ControlMessage;
-use super::super::detect_tests::{Harness, at, settings};
 use super::*;
+use crate::control::ControlMessage;
+use crate::control::detect_tests::{Harness, at, settings};
 use crate::detect::{DetectorReport, DetectorWatch};
 use crate::test_kinds::{declared, said};
 
@@ -183,7 +183,7 @@ fn a_poll_source_follows_its_answers_and_failures_and_the_owners_switch() {
 
     let mut off = settings();
     off.auto_clips.disabled_games = vec![GameId::new("league-of-legends")];
-    super::super::settings::set_sent(&mut harness.control, off);
+    crate::control::settings::set_sent(&mut harness.control, off);
     harness.run_to(at(6));
     let league = last(&mut harness, "league-of-legends");
     assert_eq!(league.state, SourceState::Off);

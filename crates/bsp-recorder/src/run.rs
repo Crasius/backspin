@@ -57,7 +57,6 @@ use bsp_store::logging::{self, RECORDER_LOG};
 use bsp_store::{games_file, profile, settings_file};
 use tracing::{debug, error, info, warn};
 
-use crate::analog::Analog;
 use crate::autostart::{self, AUTOSTART_ARG, AutostartChange};
 use crate::beside;
 use crate::control::codecs::{self, check::CheckProcess};
@@ -67,6 +66,7 @@ use crate::control::{
 };
 use crate::host::HostLink;
 use crate::input::InputCapture;
+use crate::input::analog::Analog;
 use crate::platform;
 use crate::process::{self, CpuSetChoice};
 use crate::queue::{ControlMsg, ControlQueue};

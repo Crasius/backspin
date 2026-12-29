@@ -28,7 +28,7 @@ use bsp_model::time::{Clock, TimeSpan};
 
 use super::detect_tests::{Harness, KILL, at, detected, moments, near, settings};
 use super::push_tests::{cs2, installed, post};
-use super::stats_tests::{highscore, post as post_stats, watch};
+use super::sources::stats_tests::{highscore, post as post_stats, watch};
 use super::{Scope, clips};
 use crate::test_kinds::declared;
 

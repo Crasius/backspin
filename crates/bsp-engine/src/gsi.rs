@@ -19,16 +19,16 @@
 //!   is not looked for again until it is installed. With no push game listed the listener stops.
 //! - **Payloads.** The listener's sink stamps each payload on arrival and hands it to the
 //!   control channel (bounded; a full channel drops the payload, logged with the game's label).
-//!   The control thread feeds [`GsiTrackers`] and passes its events on; the first payload of each
-//!   game in a run is logged, so the log names the games that post.
+//!   The control thread hands [`Gsi::feed`] what the game's code said of it and passes its events
+//!   on; the first payload of each game in a run is logged, so the log names the games that post.
 //! - **Matches and modes.** Each new match a tracker follows is logged once with the raw values
 //!   the game sent (`Counter-Strike 2 integration: match mode deathmatch, map de_mirage`), so the
 //!   live values can be checked against real games; what else a tracker logs is its
 //!   game's own (CS2's weapons line, crate `game-cs2`). [`Gsi::admits`] asks the match gate
-//!   (`GsiTrackers::gate`) whether its events may become auto clips with the settings, and logs
+//!   (`Gsi::gate`) whether its events may become auto clips with the settings, and logs
 //!   once per match that a mode's auto clips are off; [`Gsi::mode_off`] gives the status the
 //!   mode and the map while they are.
-//! - **Status** (`control::integrations`): the arrival of each game's last payload
+//! - **Status** (`control::sources::integrations`): the arrival of each game's last payload
 //!   ([`Gsi::last_payload`]) and what keeps it from working ([`Gsi::problem`]): its install's
 //!   failure until an install works or the user removes it, else a failure of the token or the
 //!   listener until the listener starts. A taken port is [`Gsi::port_in_use`].

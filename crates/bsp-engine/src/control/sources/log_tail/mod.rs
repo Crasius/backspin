@@ -1,6 +1,6 @@
 //! The games' log sources (`GameSource::LogFile`) on the control thread: one
 //! `bsp_events::log_tail::LogTailThread` per running game that reads its own log, and the facts
-//! its lines state, as facts of the run of that game (`super::run::facts`).
+//! its lines state, as facts of the run of that game (`crate::control::run::facts`).
 //!
 //! - **When.** While a run of the game exists and the game has the source and is not in
 //!   `auto_clips.disabled_games` ([`runs_for`]); the control thread follows after every change of
@@ -12,13 +12,13 @@
 //!   engine's by the update's arrival (`crate::stats_files::Arrival`), so a line the game flushed
 //!   late still lands where it happened:
 //!   - the file reads: the run's matches are stated from now on, so the mode gate shuts until
-//!     the log names a match (`super::run::facts`, The mode gate); a failure, or the source's
+//!     the log names a match (`crate::control::run::facts`, The mode gate); a failure, or the source's
 //!     stop, opens it again, so the game's other sources clip by themselves;
 //!   - a match: its start, key, mode and map; a new match is logged once with the raw values
 //!     (`VALORANT integration: match mode Deathmatch, map Pearl`), and its facets go to the
-//!     facet log (`super::clips::match_stated`); the player back in the menus ends them;
+//!     facet log (`crate::control::clips::match_stated`); the player back in the menus ends them;
 //!   - a round's state goes to the run's trigger policy while the match's mode makes auto clips
-//!     (`super::clips::round_stated`); every round's end is kept with its number either way;
+//!     (`crate::control::clips::round_stated`); every round's end is kept with its number either way;
 //!   - the match's end, and the game's report query, kept with the run's facts for the match
 //!     report.
 //! - **Routing.** An update counts only while its game's tail runs, whether its run holds the
@@ -46,26 +46,26 @@ use crate::clock::SharedClock;
 use crate::stats_files::Arrival;
 
 #[cfg(test)]
-pub(super) use self::watch::tests::Ran;
-pub(super) use self::watch::{LogWatch, LogWorker};
-use super::{Control, ControlMessage, clips};
+pub(in crate::control) use self::watch::tests::Ran;
+pub(in crate::control) use self::watch::{LogWatch, LogWorker};
+use crate::control::{Control, ControlMessage, clips};
 
 /// How long a game whose tail did not start waits for the next try (module doc, When).
-pub(super) const RETRY_EVERY: TimeSpan = TimeSpan::from_secs(30);
+pub(in crate::control) const RETRY_EVERY: TimeSpan = TimeSpan::from_secs(30);
 
 /// Whether `game`'s log source runs (module doc, When).
-pub(super) fn runs_for(game: &GameProfile, auto_clips: &AutoClipSettings) -> bool {
+pub(in crate::control) fn runs_for(game: &GameProfile, auto_clips: &AutoClipSettings) -> bool {
     game.has_source(GameSource::LogFile) && !auto_clips.disabled_games.contains(&game.id)
 }
 
 /// "VALORANT integration": what a log game's failures and log lines are reported under.
-pub(super) fn label(game: &GameId) -> String {
+pub(in crate::control) fn label(game: &GameId) -> String {
     let name = bsp_games::by_id(game).map_or(game.as_str(), |integration| integration.name);
     GameSource::LogFile.label(name)
 }
 
 /// Starts and stops the tail threads for the runs' games (module doc, When).
-pub(super) fn follow(control: &mut Control) {
+pub(in crate::control) fn follow(control: &mut Control) {
     let wanted: Vec<&'static Game> = control
         .runs
         .iter()
@@ -103,7 +103,7 @@ pub(super) fn follow(control: &mut Control) {
 }
 
 /// An update of a tail thread, received at `arrival` (module doc, Facts).
-pub(super) fn update(control: &mut Control, update: LogUpdate, arrival: Arrival) {
+pub(in crate::control) fn update(control: &mut Control, update: LogUpdate, arrival: Arrival) {
     let game = update.game().clone();
     if !control.log.watches(&game) {
         return;

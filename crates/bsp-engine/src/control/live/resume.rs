@@ -12,9 +12,10 @@ use bsp_model::control::EncodeSupport;
 use bsp_model::settings::{RecordingSettings, Settings};
 use bsp_model::time::Clock;
 
+#[cfg(test)]
+use super::threadless;
 use super::{Live, LiveStart, Resume, capture, feeds, open_device};
 #[cfg(test)]
-use crate::frame::encode::DeviceLoss;
 use crate::frame::encode::{self, ChromaGpu};
 use crate::health::{self, REBUILD_TRIES, RebuildStep};
 
@@ -80,7 +81,7 @@ fn resume_stages(
 ) -> Result<(u64, Vec<(AudioTrackKind, String)>), String> {
     #[cfg(test)]
     if live.threadless.is_some() {
-        let resumed = threadless_video(live);
+        let resumed = threadless::resume_video(live);
         return ended(live, start, resumed, Vec::new());
     }
     let failed = live.start_audio(start);
@@ -92,23 +93,6 @@ fn resume_stages(
             Ok(device.luid())
         });
     ended(live, start, resumed, failed)
-}
-
-/// The video half of a resume try of a test's buffer without threads: refused while refusals
-/// are left (`Live::refuse_resumes`), else its fake capture, if any, is taken as
-/// `Live::start_video` takes the real one.
-#[cfg(test)]
-fn threadless_video(live: &mut Live) -> Result<u64, String> {
-    if live.refused_resumes > 0 {
-        live.refused_resumes -= 1;
-        return Err("the test refused the device".to_owned());
-    }
-    // As `start_video` does: a loss of the parked stages' device stays behind.
-    live.loss = Arc::new(DeviceLoss::default());
-    if let Some(fake) = live.fake_capture.as_mut() {
-        fake.take()?;
-    }
-    Ok(live.luid)
 }
 
 /// The end of a resume try: the adapter's LUID and the audio tracks that did not open, or the

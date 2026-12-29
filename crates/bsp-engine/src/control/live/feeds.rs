@@ -3,20 +3,12 @@
 //! runs (a device rebuild) or while the buffer waits for its resume, then handed on or cut.
 
 use super::Live;
+#[cfg(test)]
+use super::threadless;
 use crate::audio::AudioCommand;
 use crate::frame::encode::EncoderCommand;
 use crate::recording::Feeds;
 use crate::recording::feed::{Cut, FeedProducer};
-
-/// The feeds a test's buffer without threads took ([`Live::without_threads`]), held as its encoder
-/// and audio threads would hold them. A dropped feed is its stream's end, so without this the
-/// recording's writer would end at once and report at a moment no test chose.
-#[cfg(test)]
-#[derive(Default)]
-pub(super) struct Took {
-    pub(super) video: Option<FeedProducer>,
-    pub(super) audio: Option<FeedProducer>,
-}
 
 /// Hands a recording's feeds to the encoder and audio threads; during a rebuild the video feed
 /// waits in the buffer (`super`, module doc, Device loss), and while the buffer is parked both
@@ -100,7 +92,7 @@ pub(crate) fn stop(live: &mut Live) {
     }
     #[cfg(test)]
     if let Some(took) = live.threadless.as_mut() {
-        *took = Took::default();
+        *took = threadless::Took::default();
         live.feed = None;
         return;
     }

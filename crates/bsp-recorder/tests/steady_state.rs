@@ -13,7 +13,9 @@ use bsp_input::{Capture, InputLog};
 use bsp_model::settings::RecordingSettings;
 use bsp_model::time::{ManualClock, WallTime};
 use bsp_model::time::{TimeSpan, Timestamp};
-use bsp_recorder::analog::{Asked, Collection, HidApi, OpenError, Parts, Reader, Reports, Wait};
+use bsp_recorder::input::analog::{
+    Asked, Collection, HidApi, OpenError, Parts, Reader, Reports, Wait,
+};
 use bsp_recorder::input::{InputCapture, RawBatch, RawKey, RawMouse, RawReport};
 use bsp_testkit::{CountingAllocator, count_allocations};
 

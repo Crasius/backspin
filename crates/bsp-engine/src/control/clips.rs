@@ -40,7 +40,7 @@
 //! - **Events** belong to the game their source names, never to the holder by inference: push
 //!   events (only while a run of the payload's game exists, the game has the push source and the
 //!   user installed it, `push_routes`), poll events (only while a run of the update's game exists
-//!   and runs its poll source, `poll::runs_for`), highscores of the stats-files sources (module
+//!   and runs its poll source, module `sources::polls`), highscores of the stats-files sources (module
 //!   `stats`), detector events (the game is in the detector's message; only while a run of it
 //!   exists and runs its detector, `detect::runs_for`, so an event still in the channel from a run
 //!   that ended or a setting before is dropped) go to that run's recent events (markers of manual
@@ -93,8 +93,8 @@
 //!   (`ClipRequest::holds`, a highscore's) is not saved and logged.
 //! - **The detector and poll switches.** After every settings change each running pipeline's
 //!   detector flag follows `detect::runs_for`, so `disabled_games` and the match report's switch
-//!   turn it without a restart; the poll threads follow `poll::wanted` of every run's game then and
-//!   after every change of the runs ([`follow_polls`]).
+//!   turn it without a restart; the poll threads follow then and after every change of the runs
+//!   (`sources::polls`).
 //! - **Auto clips per day.** A due auto clip of a game whose count is under its limit is cut as
 //!   always. One whose count is used up is cut too and goes to the disk thread with the limit: the
 //!   library decides there, so clips the user deleted free the limit and the control thread reads
@@ -123,11 +123,8 @@
 mod course;
 mod facts;
 
-use std::sync::mpsc::{SyncSender, TrySendError};
-
-use bsp_events::poll::{PollThread, PollUpdate};
 use bsp_i18n::{Text, t, text};
-use bsp_integration::{Game, Said};
+use bsp_integration::Said;
 use bsp_model::clip::ClipKind;
 use bsp_model::control::PipelineEvent;
 use bsp_model::event::{BOOKMARK, Event, EventSource};
@@ -143,20 +140,19 @@ use crate::clips::disk::{ClipJob, DiskJob, DiskReport};
 use crate::clips::input::ClipInput;
 use crate::clips::sidecar::Draft;
 use crate::clips::window::{ClipPlan, ClipSource, EventLog, plan_clip};
-use crate::clock::SharedClock;
+use crate::detect;
 use crate::platform;
 use crate::ring::ClipGap;
 use crate::stats::StageCounters;
-use crate::{detect, poll};
 
-use self::course::{follow_opening, on_round, tell_recording};
-pub(super) use self::course::{match_stated, run_played};
+use self::course::on_round;
+pub(super) use self::course::{follow_opening, match_stated, run_played, tell_recording};
 pub(super) use self::facts::round_stated;
 use self::facts::{admitted, advance_rounds};
 use super::live::Live;
 use super::run::Run;
 use super::session::no_game;
-use super::{Control, ControlMessage, integrations, report};
+use super::{Control, integrations, report};
 
 const SAVE_CLIP: Text = HotkeyAction::SaveClip.text();
 const BUFFER_OFF: Text = text!("clip.buffer_off");
@@ -257,72 +253,6 @@ pub(super) fn gsi_said(control: &mut Control, game: &GameId, said: Said, at: Tim
     control.known.reads(None);
 }
 
-/// An update of a poll thread, received at `at` (module doc, Events).
-pub(super) fn poll_update(control: &mut Control, update: &PollUpdate, at: Timestamp) {
-    let routed = poll_routes(control, update.game());
-    let mut events = Vec::new();
-    let mut failure = None;
-    let fail = |what: &str, reason| failure = Some((what.to_owned(), reason));
-    control.polls.take(update, at, |event| events.push(event), fail);
-    let holder = control.front.holder().cloned();
-    let Control { facets, polls, recording, .. } = control;
-    let game = update.game();
-    let began = facets.follow(game, at, |kind| polls.facet(game, kind));
-    tell_recording(recording.as_ref(), holder.as_ref(), (game, at), began);
-    // An API that is silent states nothing: the match may go on.
-    if matches!(update, PollUpdate::Said(..)) {
-        follow_opening(control, game, at);
-    }
-    let Some(run) = routed else { return };
-    if let Some((what, reason)) = failure {
-        control.fail(&what, reason);
-    }
-    control.known.reads(if let PollUpdate::Said(_, said) = update { said.step } else { None });
-    for event in events {
-        on_source_event(control, run, GameSource::LocalApiPoll, event);
-    }
-    control.known.reads(None);
-}
-
-/// Starts and stops the poll threads for the runs' games (module doc, The detector and poll
-/// switches).
-pub(super) fn follow_polls(control: &mut Control) {
-    let wanted: Vec<_> = control
-        .runs
-        .iter()
-        .flat_map(|run| poll::wanted(control.catalog.by_id(run.game()), &run.settings.auto_clips))
-        .collect();
-    let (sender, clock) = (control.sender.clone(), control.clock.clone());
-    let codes = control.codes.clone();
-    let start = |game: &'static Game, def| {
-        let now = clock.clone();
-        let sink = poll_sink(sender.clone(), clock.clone());
-        PollThread::start(game.game_id(), def, codes(game), move || now.now(), sink)
-    };
-    let mut failures = Vec::new();
-    control.polls.follow(&wanted, start, |what, reason| failures.push((what.to_owned(), reason)));
-    for (what, reason) in failures {
-        control.fail(&what, reason);
-    }
-}
-
-/// A poll thread's sink: each update stamped on arrival into the control channel (crate
-/// `poll`, Not a pipeline thread).
-fn poll_sink(
-    sender: SyncSender<ControlMessage>,
-    clock: SharedClock,
-) -> impl FnMut(PollUpdate) + Send + 'static {
-    move |update: PollUpdate| {
-        let message = ControlMessage::Poll(Box::new(update), clock.now());
-        if let Err(TrySendError::Full(ControlMessage::Poll(update, _))) = sender.try_send(message) {
-            tracing::warn!(
-                "the control thread is behind; a poll update was dropped: {}",
-                poll::label(update.game())
-            );
-        }
-    }
-}
-
 /// Names the game of the run at `run` to its trigger policy, with the kinds it declares (module
 /// doc, A run's game for its policy).
 pub(super) fn name_game(control: &mut Control, run: usize) {
@@ -354,13 +284,6 @@ fn push_routes(control: &Control, game: &GameId) -> Option<usize> {
     let installed = control.runs[run].settings.integrations.installed.contains(game);
     let profile = control.catalog.by_id(game)?;
     (installed && profile.has_source(GameSource::LocalApiPush)).then_some(run)
-}
-
-/// The run of `game` whose poll events it routes (module doc, Events).
-fn poll_routes(control: &Control, game: &GameId) -> Option<usize> {
-    let run = control.run_of(game)?;
-    let profile = control.catalog.by_id(game)?;
-    poll::runs_for(profile, &control.runs[run].settings.auto_clips).then_some(run)
 }
 
 /// Whether the game of the run at `run` runs its detector (module doc, Events).

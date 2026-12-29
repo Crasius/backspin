@@ -116,6 +116,8 @@ pub(crate) mod feeds;
 #[cfg(test)]
 pub(crate) mod probe;
 mod resume;
+#[cfg(test)]
+mod threadless;
 
 /// Commands the encoder thread may have waiting: a recording's start and stop, twice, and as
 /// many rate controls; the thread empties the channel before every frame.
@@ -200,7 +202,7 @@ pub(crate) struct Live {
     /// A test's buffer without threads ([`Live::without_threads`]): a resume opens no stage, and
     /// a recording's feeds stay here.
     #[cfg(test)]
-    threadless: Option<feeds::Took>,
+    threadless: Option<threadless::Took>,
     /// The resume tries a test's buffer without threads still refuses
     /// ([`Live::refuse_resumes`]).
     #[cfg(test)]
@@ -235,7 +237,7 @@ pub(crate) struct Live {
     /// The detector's switch (`crate::detect`, When); unused by a game without a detector.
     detector_on: Arc<AtomicBool>,
     /// The detector's report or why it did not set up; `None` for a game without one, or one
-    /// whose profile did not load (`control::integrations` knows that one).
+    /// whose profile did not load (`control::sources::integrations` knows that one).
     detector_watch: Option<DetectorWatch>,
     /// The black-capture check's run, written by the conversion thread (`crate::frame::content`).
     content: Arc<ContentWatch>,
@@ -620,79 +622,6 @@ impl Live {
     #[cfg(test)]
     pub(crate) fn watch_detector(&mut self, watch: DetectorWatch) {
         self.detector_watch = Some(watch);
-    }
-
-    /// A session without its threads: a ring and specs the test fills, no device, capture,
-    /// encoder or audio. The control thread's clip saves run on it unchanged; a recording's feeds
-    /// stay open on it until the recording stops ([`feeds::Took`]); it parks its ring,
-    /// and a resume opens nothing but a fake capture the test gave it ([`Live::fake_capture`]),
-    /// and fails while refusals are left ([`Live::refuse_resumes`]).
-    #[cfg(test)]
-    pub(crate) fn without_threads(ring: Arc<SharedRing>, specs: Arc<SessionSpecs>) -> Self {
-        Self::without_threads_from(ring, specs, Timestamp::default())
-    }
-
-    /// [`Live::without_threads`] whose stages began at `began`.
-    #[cfg(test)]
-    pub(crate) fn without_threads_from(
-        ring: Arc<SharedRing>,
-        specs: Arc<SessionSpecs>,
-        began: Timestamp,
-    ) -> Self {
-        Self {
-            luid: 0,
-            started: began,
-            began,
-            parked: None,
-            resume: None,
-            chosen: None,
-            threadless: Some(feeds::Took::default()),
-            refused_resumes: 0,
-            fake_capture: None,
-            ring,
-            spill: None,
-            shrink: None,
-            held: None,
-            rate_changed: None,
-            specs,
-            encoder_health: Arc::new(EncoderHealth::default()),
-            loss: Arc::new(DeviceLoss::default()),
-            output: Arc::new(OutputSize::default()),
-            rebuild: None,
-            feed: None,
-            audio_feed: None,
-            detector_on: Arc::new(AtomicBool::new(false)),
-            detector_watch: None,
-            content: Arc::new(ContentWatch::default()),
-            tone: Arc::new(ToneLatch::default()),
-            capture: None,
-            convert: None,
-            encode: None,
-            audio: None,
-        }
-    }
-
-    /// The next `tries` resume tries of a buffer without threads fail as the device rebuild's
-    /// test seam fails a rebuild (`frame::encode::seam::refuse_rebuilds`). The seam is
-    /// process-wide; the control tests run in parallel, so each buffer counts its own.
-    #[cfg(test)]
-    pub(crate) fn refuse_resumes(&mut self, tries: u32) {
-        self.refused_resumes = tries;
-    }
-
-    /// Gives a buffer without threads a running fake capture, which its parks, resumes and stop
-    /// handle as the real one ([`capture`]); returns what the fake counts.
-    #[cfg(test)]
-    pub(crate) fn fake_capture(&mut self) -> Arc<capture::fake::Log> {
-        let (slot, log) = capture::fake::Slot::running();
-        self.fake_capture = Some(slot);
-        log
-    }
-
-    /// The fake capture's state: `None` without a session, else whether it hands frames on.
-    #[cfg(test)]
-    pub(crate) fn fake_capture_runs(&self) -> Option<bool> {
-        self.fake_capture.as_ref().and_then(capture::fake::Slot::state)
     }
 
     /// When the encoder's rate control last changed in this session ([`changes`], Sidecars).

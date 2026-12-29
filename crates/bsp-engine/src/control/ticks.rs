@@ -76,8 +76,8 @@ use super::live::{self, Live};
 use super::run::front::MAX_RUNS;
 use super::session::Input;
 use super::{
-    Control, DISK_EVERY, clips, effects, games, integrations, log_tail, meter, report, settings,
-    stats,
+    Control, DISK_EVERY, clips, effects, games, integrations, log_tail, meter, polls, report,
+    settings, sources, stats,
 };
 
 const HEALTH_EVERY: TimeSpan = TimeSpan::from_secs(1);
@@ -88,7 +88,7 @@ pub(super) fn tick(control: &mut Control) {
     watch(control, now);
     follow_focus(control, now);
     if control.polls.reap() {
-        clips::follow_polls(control);
+        polls::follow(control);
     }
     if control.stats.retry_due(now) {
         stats::follow(control);
@@ -138,9 +138,7 @@ fn watch(control: &mut Control, now: Timestamp) {
     if control.runs.len() < MAX_RUNS && !control.waiting.is_empty() {
         admit_waiting(control, now);
         effects::follow_front(control, now);
-        clips::follow_polls(control);
-        stats::follow(control);
-        log_tail::follow(control);
+        sources::follow(control);
         publish_status(control, now, false);
     }
     let switched_off = control.watcher.as_ref().and_then(GameWatcher::switched_off).cloned();
@@ -170,9 +168,7 @@ fn follow_focus(control: &mut Control, now: Timestamp) {
     let begun = admit_focused(control, now);
     if effects::follow_front(control, now) || begun {
         if begun {
-            clips::follow_polls(control);
-            stats::follow(control);
-            log_tail::follow(control);
+            sources::follow(control);
         }
         publish_status(control, now, true);
     }
@@ -218,9 +214,7 @@ pub(super) fn follow_watcher(control: &mut Control, event: WatchEvent, now: Time
     }
     admit_waiting(control, now);
     effects::follow_front(control, now);
-    clips::follow_polls(control);
-    stats::follow(control);
-    log_tail::follow(control);
+    sources::follow(control);
     publish_status(control, now, false);
 }
 

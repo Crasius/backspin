@@ -9,7 +9,7 @@
 //!   switched it, `ReportDef::on_by_default`). Off: nothing of the provider is read or dialled,
 //!   the hold goes ([`ring_plans`]; `crate::config`, The hold), the game's other sources stay.
 //! - **Trigger** ([`tick`]). The game's live source hands over a query once a match is over
-//!   (`super::run::facts`, `MatchFacts::report`). The tick takes it and starts one
+//!   (`crate::control::run::facts`, `MatchFacts::report`). The tick takes it and starts one
 //!   `bsp_events::report::ReportThread` with the match's times, only for a match whose mode
 //!   makes auto clips: by the ended match's own mode, which its facts keep
 //!   (`MatchFacts::match_admitted`), and the user's switches when the query arrives. A match
@@ -54,16 +54,16 @@ use crate::detect;
 use crate::stats_files::Arrival;
 
 use self::cut::Tally;
-pub(super) use self::cut::{buffer_ended, cut_dropped, cut_reported};
-use super::clips;
-use super::{Control, ControlMessage, integrations};
+pub(in crate::control) use self::cut::{buffer_ended, cut_dropped, cut_reported};
+use super::integrations;
+use crate::control::{Control, ControlMessage, clips};
 
 /// The recordings whose spans a run keeps (module doc, A long recording); our own.
-pub(super) const RECORDINGS_KEPT: usize = 16;
+pub(in crate::control) const RECORDINGS_KEPT: usize = 16;
 
 /// What a run keeps for its game's match report (module doc).
 #[derive(Default)]
-pub(super) struct RunReport {
+pub(in crate::control) struct RunReport {
     /// The match the outcome below is of: a new one clears it.
     of_match: Option<Timestamp>,
     fetch: Option<Fetch>,
@@ -85,7 +85,7 @@ pub(super) struct RunReport {
 impl RunReport {
     /// How the last finished match's report went: `None` while none is in or a match runs
     /// (module doc, No report).
-    pub(super) fn outcome(&self) -> Option<&Result<(), String>> {
+    pub(in crate::control) fn outcome(&self) -> Option<&Result<(), String>> {
         self.outcome.as_ref()
     }
 }
@@ -98,7 +98,7 @@ struct Fetch {
 }
 
 /// Whether `game`'s match report runs, `integration` being its integration (module doc, When).
-pub(super) fn runs_for(
+pub(in crate::control) fn runs_for(
     game: &GameProfile,
     integration: Option<&Game>,
     settings: &Settings,
@@ -117,13 +117,13 @@ fn def_of(control: &Control, at: usize) -> Option<&'static ReportDef> {
 }
 
 /// How long a match the ring of the run at `at` should hold: its report's, while it runs.
-pub(super) fn hold_for(control: &Control, at: usize) -> Option<TimeSpan> {
+pub(in crate::control) fn hold_for(control: &Control, at: usize) -> Option<TimeSpan> {
     def_of(control, at).map(|def| def.holds)
 }
 
 /// The user's plan of the ring of the run at `at` and the plan that holds a match, while its
 /// report asks for one (`crate::config`, The hold).
-pub(super) fn ring_plans(control: &Control, at: usize) -> (RingPlan, Option<RingPlan>) {
+pub(in crate::control) fn ring_plans(control: &Control, at: usize) -> (RingPlan, Option<RingPlan>) {
     let settings = &control.runs[at].settings;
     let plan = |hold| config::ring_plan(&settings.recording, &settings.audio, hold);
     (plan(None), hold_for(control, at).map(|hold| plan(Some(hold))))
@@ -135,7 +135,7 @@ fn label(control: &Control, game: &GameId) -> String {
 }
 
 /// Every run's report on a wake (module doc, Trigger, The cut, A long recording).
-pub(super) fn tick(control: &mut Control, now: Timestamp) {
+pub(in crate::control) fn tick(control: &mut Control, now: Timestamp) {
     for at in 0..control.runs.len() {
         follow_recordings(control, at, now);
         follow_match(control, at);
@@ -227,7 +227,12 @@ fn trigger(control: &mut Control, at: usize) {
 }
 
 /// The result of fetch `number` of a run of `update`'s game arrived (module doc, Arrival).
-pub(super) fn arrived(control: &mut Control, update: ReportUpdate, number: u64, arrival: Arrival) {
+pub(in crate::control) fn arrived(
+    control: &mut Control,
+    update: ReportUpdate,
+    number: u64,
+    arrival: Arrival,
+) {
     let ReportUpdate { game, outcome, attempts, notes } = update;
     let label = label(control, &game);
     for note in &notes {

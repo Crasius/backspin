@@ -12,9 +12,9 @@ use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::game::{GameSource, SourceState};
 use bsp_model::time::WallTime;
 
-use super::detect_tests::{Harness, KILL, at, edit_rules, moments, settings};
 use super::log_tail::{LogWorker, Ran};
-use super::*;
+use crate::control::detect_tests::{Harness, KILL, at, edit_rules, moments, settings};
+use crate::control::*;
 use crate::stats_files::Arrival;
 use crate::test_kinds::declared;
 

@@ -7,7 +7,7 @@ use backspin_contract::op::{Fault, FaultKind, RecorderOp};
 use bsp_integration::{LogQuery, Reach, Reached, Said};
 use bsp_ipc::{ClientId, HostServer};
 use bsp_model::game::GameId;
-use bsp_model::time::{ManualClock, QpcClock, WallTime};
+use bsp_model::time::{ManualClock, WallTime};
 
 use super::*;
 
@@ -29,7 +29,7 @@ type Commands = Receiver<(ClientId, ToHost)>;
 impl Stage {
     /// The line; `serve` is what starting the host does.
     fn new(serve: impl Fn(&str) + Send + 'static) -> Self {
-        Self::at(Arc::new(QpcClock), serve)
+        Self::at(Arc::new(ManualClock::default()), serve)
     }
 
     /// [`Self::new`] on `clock`.

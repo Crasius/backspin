@@ -13,8 +13,8 @@ use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::EventSource;
 use bsp_model::time::WallTime;
 
-use super::detect_tests::{Harness, at, markers, near, settings};
-use super::*;
+use crate::control::detect_tests::{Harness, at, markers, near, settings};
+use crate::control::*;
 use crate::stats_files::Arrival;
 use crate::test_kinds::native_codes;
 
@@ -33,7 +33,7 @@ fn wall(secs: i64) -> WallTime {
 }
 
 /// The stats thread's sink delivered `update` at `secs`.
-pub(super) fn post(harness: &mut Harness, update: StatsUpdate, secs: i64) {
+pub(in crate::control) fn post(harness: &mut Harness, update: StatsUpdate, secs: i64) {
     harness.run_to(at(secs));
     let arrival = Arrival { at: at(secs), wall: wall(secs) };
     harness.control.handle(ControlMessage::Stats(Box::new(update), arrival));
@@ -45,7 +45,7 @@ fn filed(scenario: &str) -> Vec<Facet> {
 }
 
 /// A KovaaK's run that ended at `ended` seconds.
-pub(super) fn highscore(ended: i64) -> StatsUpdate {
+pub(in crate::control) fn highscore(ended: i64) -> StatsUpdate {
     let highscore = Highscore {
         run: TimeSpan::from_secs(60),
         title: TITLE.to_owned(),
@@ -57,7 +57,7 @@ pub(super) fn highscore(ended: i64) -> StatsUpdate {
 
 /// Watches a folder of the test's own for the run of `game`, as `stats::follow` does for the
 /// user's.
-pub(super) fn watch(harness: &mut Harness, game: &str, folder: &Path) {
+pub(in crate::control) fn watch(harness: &mut Harness, game: &str, folder: &Path) {
     let game = bsp_games::by_id(&GameId::new(game)).expect("the game is registered");
     let start = |game: &'static bsp_integration::Game, def| {
         let place = StatsPlace { folder: folder.to_path_buf(), history: None };

@@ -20,7 +20,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::core::PCWSTR;
 
 use super::super::{OwnedHandle, size_u32};
-use crate::analog::Collection;
+use crate::input::analog::Collection;
 
 /// The access a collection is opened with for its ids and its name: none.
 pub(super) const NO_ACCESS: u32 = 0;

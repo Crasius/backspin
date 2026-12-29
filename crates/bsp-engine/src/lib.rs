@@ -157,7 +157,7 @@
 //! channel (`ControlMessage::Log`). They are facts of the run, not events: the match, its mode
 //! and map, its rounds and its end. The run's mode gate shuts every source's events in a mode the
 //! user keeps off and in the menus, its rounds group them into one clip per round, and the
-//! match's facts stay for the match report (design in `control::log_tail` and
+//! match's facts stay for the match report (design in `control::sources::log_tail` and
 //! `control::run::facts`).
 
 bsp_i18n::catalog!("en", "de", "es");

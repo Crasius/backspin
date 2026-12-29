@@ -92,7 +92,7 @@ pub enum ControlMsg {
     /// Windows reported that a device was added to or removed from the system.
     DevicesChanged,
     /// The keyboards with analog keys the `bsp-analog` thread found and their states, whenever
-    /// the list changed (`crate::analog`).
+    /// the list changed (`crate::input::analog`).
     AnalogKeyboards(Vec<AnalogKeyboard>),
     /// The programs that draw with the GPU now, from the `bsp-programs` thread's listing
     /// (`crate::control`, submodule `programs`).

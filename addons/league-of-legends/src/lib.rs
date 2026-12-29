@@ -43,6 +43,9 @@ impl Addon for League {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
         kit_matches::install(app);
+        kit_game::install(app, &game_league::GAME).seen(|own, seen| {
+            own.said(seen.path, seen.body, seen.at);
+        });
         app.on(Self::starts);
         app.on(Self::game_ended);
         app.on(Self::settings_changed);

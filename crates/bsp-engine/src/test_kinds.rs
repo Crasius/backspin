@@ -7,7 +7,7 @@ use bsp_integration::{Game, GameAnswer, GameAsk, GameCode, Native, Said};
 use bsp_model::event::EventDef;
 use bsp_model::game::GameId;
 
-use crate::{GameCodes, HostSide};
+use crate::{GameCodes, HostSide, RunBook};
 
 /// `game` with its code: its own for a game of a test's, its crate's for a registered one.
 pub(crate) fn whole(game: &'static Game) -> &'static Game {
@@ -24,7 +24,7 @@ pub(crate) fn native_codes() -> GameCodes {
 
 /// An engine's side without a host: the code here, and nobody to tell.
 pub(crate) fn no_host() -> HostSide {
-    HostSide { codes: native_codes(), tell: Arc::new(|_| {}) }
+    HostSide { codes: native_codes(), tell: Arc::new(|_| {}), runs: RunBook::default() }
 }
 
 /// What `code` says of `ask`, which is one step of a tracker.

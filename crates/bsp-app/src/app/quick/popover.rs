@@ -44,10 +44,10 @@ use ui_theme::pointer;
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, Palette, icons, motion, style};
+use ui_view::Added;
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::dropdown::{self, Look};
 use ui_widgets::controls::toggles;
-use ui_view::Added;
 use ui_widgets::{focus, glyph};
 
 use ui_widgets::time_text;

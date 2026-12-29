@@ -394,9 +394,11 @@ impl ShellState {
                     self.push(ControlMsg::SetGameRecording { game, record });
                 }
             }
-            MenuCommand::SaveClip
-            | MenuCommand::ToggleReplayBuffer
-            | MenuCommand::ToggleRecording => {
+            MenuCommand::StartRecording => self.push(ControlMsg::Record { stop: None, at }),
+            MenuCommand::StopRecording(id) => {
+                self.push(ControlMsg::Record { stop: Some(id), at });
+            }
+            MenuCommand::SaveClip | MenuCommand::ToggleReplayBuffer => {
                 if let Some(action) = command.action() {
                     self.push(ControlMsg::Action { action, at, source: ActionSource::Tray });
                 }

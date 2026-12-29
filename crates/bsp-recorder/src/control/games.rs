@@ -203,6 +203,7 @@ mod tests {
         fn set_efficiency_mode(&mut self, _on: bool) {}
         fn set_autostart(&mut self, _on: bool) {}
         fn play_clip_sound(&mut self) {}
+        fn load_games(&mut self) {}
         fn start_addons(&mut self, _switches: &AddonSettings) {}
     }
 
@@ -272,6 +273,7 @@ mod tests {
                 desktop: Box::new(NoDesktop),
                 start: Box::new(|_| Err("the test starts no pipeline".to_owned())),
                 input: None,
+                host: None,
                 codecs: Arc::new(crate::control_tests::NoCard),
                 tested: Vec::new(),
                 programs: Arc::new(Vec::new),

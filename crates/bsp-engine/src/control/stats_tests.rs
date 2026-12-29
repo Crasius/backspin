@@ -16,6 +16,7 @@ use bsp_model::time::WallTime;
 use super::detect_tests::{Harness, at, markers, near, settings};
 use super::*;
 use crate::stats_files::Arrival;
+use crate::test_kinds::native_codes;
 
 const KOVAAKS: &str = "kovaaks";
 const TITLE: &str = "VT FlyTS Advanced S5 - 541";

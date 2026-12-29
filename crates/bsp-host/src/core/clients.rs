@@ -149,9 +149,11 @@ impl Core {
                 }
                 self.changed(&addon, Changed::Settings);
             }
-            ToHost::SetSecret { addon, name, value } => {
+            ToHost::SetSecrets { addon, values } => {
                 let Some(own) = self.addons.get(&addon) else { return };
-                if let Err(error) = own.keep.set_secret(&name, value) {
+                let mut all = values.into_iter();
+                let kept = all.try_for_each(|(name, value)| own.keep.set_secret(&name, value));
+                if let Err(error) = kept {
                     self.not_kept(&addon, &error);
                 }
                 self.changed(&addon, Changed::Settings);

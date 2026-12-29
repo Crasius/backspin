@@ -43,16 +43,18 @@ use backspin_contract::message::{
 use backspin_contract::op::{Answer, Op, Question, Words};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Subject};
+use backspin_contract::storage::Plays;
 use backspin_contract::{Blob, encode};
 use bsp_input::shared::Recorded;
 use bsp_model::time::{WallTime, utc_offset_minutes_at};
 use bsp_store::library::input::input_path;
+use bsp_store::{AppPaths, library};
 use bsp_wasm::{Instance, Limits, thread_time};
 
 use crate::core::{Event, STORAGE, Stored, clock};
 use crate::keep::{self, Keep};
 use crate::library::pictures::Pictures;
-use crate::library::{Clips, Held, Library};
+use crate::library::{Clips, Held, Library, clip_of};
 use crate::net::http::Lines;
 use crate::permission;
 use crate::runner::clicks::{Clicks, Turn};
@@ -72,6 +74,7 @@ const INPUTS: usize = 2;
 
 /// What every add-on's thread reads.
 pub(crate) struct Shared {
+    pub(crate) paths: AppPaths,
     pub(crate) codes: Codes,
     pub(crate) library: Library,
     pub(crate) windows: Arc<Windows>,
@@ -105,6 +108,20 @@ impl Life {
     pub(crate) fn end(&self) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
     }
+}
+
+/// What public links to a clip play, for an add-on and its account.
+pub(crate) fn plays(
+    paths: &AppPaths,
+    clip: Option<&Held>,
+    whose: (&str, &str),
+) -> Option<Box<Plays>> {
+    let clip = clip?;
+    let entry = library::read_listed(&clip.video);
+    let entry = entry.inspect_err(|error| tracing::info!("No link to a clip: {error}")).ok()?;
+    let plays = bsp_storage::storage::plays(paths, &entry, whose);
+    let in_english = bsp_i18n::in_english(|| clip_of(&entry, clip.clip.is_here));
+    Some(Box::new(Plays { in_english, ..plays }))
 }
 
 /// One start of an add-on.
@@ -188,7 +205,10 @@ impl Run {
                 let stored = self.stored.read().unwrap_or_else(PoisonError::into_inner);
                 Answer::Storage(stored.clone().map(Box::new))
             }
-            // Lane host answers these from the clip's companion file.
+            Question::Plays { clip, account } => {
+                let own = (self.package.id.as_str(), account.as_str());
+                Answer::Plays(plays(&self.shared.paths, clips().get(clip).map(|held| &**held), own))
+            }
             Question::AboutInput(clip) => {
                 Answer::AboutInput(self.input(clip, |own| Some(own.about().clone())).map(Box::new))
             }

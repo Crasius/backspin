@@ -248,9 +248,16 @@ impl Keep {
             known.clear();
         }
         *known.entry(name.to_owned()).or_insert_with(|| {
-            let read = self.secrets.load_secret(&file_name(name));
-            matches!(read, Ok(Some(_)))
+            let is_set = self.sign_ins.is_set(name).unwrap_or_else(|| {
+                self.secrets.load_secret(&file_name(name)).map(|own| own.is_some())
+            });
+            matches!(is_set, Ok(true))
         })
+    }
+
+    /// Where the programs before the storages kept their secrets (`crate::takeover`).
+    pub(crate) fn secrets_before(&self) -> KeyStore {
+        self.secrets.before()
     }
 
     /// The secret `name`; none for a sign-in, whose token goes to its service alone.

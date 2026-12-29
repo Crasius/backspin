@@ -209,8 +209,8 @@ impl Core {
                     let op = match (own.may_tell(address, "browser", work), op) {
                         (Ok(()), op) => op,
                         // Its words stay on this PC, so it says them without the button.
-                        (Err(_no), Op::Tell { text, is_error, .. }) => {
-                            Op::Tell { text, is_error, opens: None }
+                        (Err(_no), Op::Tell { text, tone, .. }) => {
+                            Op::Tell { text, tone, opens: None }
                         }
                         (Err(no), _) => return Err(no),
                     };
@@ -227,6 +227,24 @@ impl Core {
                     cancel.set();
                 }
                 self.work(key, move |work| sign_in::sign_in(service, &own, work));
+            }
+            Op::LeadOn { secret, page } => {
+                let own = own.for_requests(is_waited_for);
+                self.work(key, move |_| {
+                    if let Some(page) = &page {
+                        own.may_dial(page)?;
+                    }
+                    own.keep.sign_ins().lead_on(&secret, page);
+                    Ok(Blob::default())
+                });
+            }
+            Op::OpenAgain { secret } => {
+                let page = own.keep.sign_ins().open_again(&secret);
+                self.work(key, move |work| {
+                    // It ended meanwhile, which its own answer says.
+                    let Some(page) = page else { return Ok(Blob::default()) };
+                    work.ask_app(Op::Open(Target::Url(page))).map(|()| Blob::default())
+                });
             }
             Op::SignOut { secret } => {
                 let own = own.for_requests(is_waited_for);

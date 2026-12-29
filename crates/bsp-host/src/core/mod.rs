@@ -17,7 +17,7 @@ mod starts;
 mod storage;
 mod times;
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -45,7 +45,6 @@ use crate::runner::clicks::Click;
 use crate::runner::mail::Mail;
 use crate::runner::{Life, Shared, Usage};
 use crate::seams::MediaWork;
-use crate::takeover::Taken;
 use crate::work::{Key, Lanes};
 
 use asks::Ask;
@@ -249,9 +248,8 @@ pub(crate) struct Core {
     storages: HashMap<String, storage::Kept>,
     /// The storages of removed add-ons that have not ended yet.
     going: HashSet<String>,
-    /// The storages taken over from the programs before them, until the choices with them are on
-    /// the disk; `None` where nothing was.
-    taken: BTreeMap<String, Option<Taken>>,
+    /// The storages that were looked at for what a program before them knew.
+    taken: BTreeSet<String>,
     /// The sign-in each add-on waits for.
     signing: HashMap<String, Key>,
     /// The host ends: a storage gets no more addresses.
@@ -302,7 +300,7 @@ impl Core {
             orders: HashMap::new(),
             storages: HashMap::new(),
             going: HashSet::new(),
-            taken: BTreeMap::new(),
+            taken: BTreeSet::new(),
             signing: HashMap::new(),
             is_ending: Arc::default(),
             times: Times::default(),

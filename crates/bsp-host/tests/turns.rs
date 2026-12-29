@@ -15,7 +15,7 @@ use backspin_contract::message::{FromAddon, GameRun, Level, RunId, Ticket, ViewI
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, SignIn, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
-use backspin_contract::view::{Kind, Node, TextStyle, Value};
+use backspin_contract::view::{Kind, Node, TextStyle, Tone, Value};
 use backspin_contract::{Blob, CONTRACT, encode};
 use bsp_host::{Host, MediaWork, Seams, Work};
 use bsp_wasm::Limits;
@@ -183,7 +183,7 @@ fn notices(place: &Place) -> (Host, App) {
     let own = Setup { permissions: vec![wish(Permission::SendClips)], ..setup() };
     let notice = |host: &str| Op::Tell {
         text: "Done".to_owned(),
-        is_error: false,
+        tone: Tone::Good,
         opens: Some(Target::Url(format!("https://{host}/?said=hello"))),
     };
     let module = Module::new(own.clone()).on("Show", "", vec![shown()]);

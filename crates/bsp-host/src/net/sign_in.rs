@@ -15,7 +15,9 @@
 //! - **`invalid_grant`** is the end of the sign-in: the secret goes, and the add-on hears it.
 //!
 //! Where the tokens come from lies beside the add-on's data (`sign-in/<name>.json`), with nothing
-//! secret in it: a new start of the host renews without the add-on.
+//! secret in it: a new start of the host renews without the add-on. A sign-in that is older than
+//! this host names the entry it lies in there ([`Kept::entry`]) and stays in it: a copy of a token
+//! that is spent by each use would end it for the other program.
 //!
 //! Every request of a sign-in, also the renewal nobody asked for and the one that ends it, goes only
 //! where the add-on may go at that moment ([`MayDial`]). Signing out without that forgets the
@@ -25,7 +27,11 @@
 //! [`sign_in`] listens on a free port of 127.0.0.1 until one request for `/callback` comes with the
 //! `state` this attempt sent. Anything else that knocks is answered and forgotten, so another page
 //! of the browser can neither end the attempt nor feed it a code. A read of a connection takes
-//! [`READ`] at most: a browser opens some ahead and sends nothing on them.
+//! [`READ`] at most: a browser opens some ahead and sends nothing on them. An attempt nobody comes
+//! back to ends after [`TRIP`], counted anew each time its page is opened ([`Trip`]).
+//!
+//! With the tokens the browser gets its last page, unless the add-on wants to look where it leads
+//! ([`SignIn::leads_on`]): then it waits for that word, [`LEADS`] at most.
 //!
 //! The requests are `oauth2`'s, a maintained client that hands each one to the workspace's `ureq`.
 
@@ -33,7 +39,10 @@ use std::collections::HashMap;
 use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::Duration;
 
 use backspin_contract::Blob;
@@ -41,7 +50,7 @@ use backspin_contract::op::{Fault, FaultKind, Op, SignIn, Target};
 use bsp_cloud::KeyStore;
 use bsp_cloud::http::{Line, Timeouts};
 use bsp_cloud::secret::Secret;
-use bsp_i18n::t;
+use bsp_i18n::{language, t};
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_store::json_file;
 use bsp_store::packages::file_name;
@@ -52,6 +61,7 @@ use oauth2::{
     HttpResponse, PkceCodeChallenge, RedirectUrl, RefreshToken, RequestTokenError, Scope,
     TokenResponse as _, TokenUrl,
 };
+use serde::{Deserialize, Serialize};
 use ureq::http::Response;
 
 use crate::core::{Event, clock};
@@ -70,13 +80,29 @@ const READ: Duration = Duration::from_secs(1);
 /// Bytes of a request that are read (our own; a redirect is far below).
 const HEAD: usize = 8 * 1024;
 const CALLBACK: &str = "/callback";
+/// How long a sign-in waits for the browser (our own: time to sign up and find the mail).
+const TRIP: Duration = Duration::from_secs(1800);
+/// The longest the browser waits for where the add-on leads it (our own).
+const LEADS: Duration = Duration::from_secs(8);
 
 type Client = BasicClient<EndpointSet, EndpointNotSet, EndpointNotSet, EndpointNotSet, EndpointSet>;
 type Failed = RequestTokenError<io::Error, BasicErrorResponse>;
 
+/// A sign-in as it lies beside the add-on's data.
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Kept {
+    #[serde(flatten)]
+    service: SignIn,
+    /// The entry of the user's own secrets that holds the refresh token
+    /// ([`KeyStore::before`]); none for the add-on's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    entry: Option<String>,
+}
+
 /// A sign-in at work. It has no `Debug`: it holds the tokens.
 struct Held {
     service: SignIn,
+    entry: Option<String>,
     refresh: Option<Secret>,
     /// The access token and until when it is used.
     access: Option<(Secret, Timestamp)>,
@@ -88,6 +114,17 @@ pub(crate) struct SignIns {
     secrets: KeyStore,
     line: Line,
     held: Mutex<HashMap<String, Held>>,
+    /// The attempts that wait for the browser.
+    trips: Mutex<HashMap<String, Trip>>,
+    /// The browsers that wait for where the add-on leads them.
+    led: Mutex<HashMap<String, Sender<Option<String>>>>,
+}
+
+/// An attempt that waits for the browser: the page it opened, and who counts the time, from anew
+/// with each message and no more once this is gone.
+struct Trip {
+    page: String,
+    opened: Sender<()>,
 }
 
 /// Whether the add-on may reach this address now.
@@ -105,11 +142,75 @@ pub(crate) enum Token {
 impl SignIns {
     pub(crate) fn new(data: &std::path::Path, secrets: KeyStore) -> Self {
         let line = Line::new(false, Timeouts::PRODUCT);
-        Self { folder: data.join("sign-in"), secrets, line, held: Mutex::default() }
+        Self {
+            folder: data.join("sign-in"),
+            secrets,
+            line,
+            held: Mutex::default(),
+            trips: Mutex::default(),
+            led: Mutex::default(),
+        }
     }
 
     fn held(&self) -> MutexGuard<'_, HashMap<String, Held>> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The page of the attempt that still waits, which waits as long again.
+    pub(crate) fn open_again(&self, name: &str) -> Option<String> {
+        let trips = self.trips.lock().unwrap_or_else(PoisonError::into_inner);
+        let trip = trips.get(name)?;
+        trip.opened.send(()).ok()?;
+        Some(trip.page.clone())
+    }
+
+    /// Sends the browser that waits at the end of the sign-in `name` to `page`.
+    pub(crate) fn lead_on(&self, name: &str, page: Option<String>) {
+        let waits = self.led.lock().unwrap_or_else(PoisonError::into_inner).remove(name);
+        // It may have waited too long already.
+        let _gone = waits.map(|waits| waits.send(page));
+    }
+
+    /// Counts the time of an attempt with this page and ends its wait on `port` when it is over;
+    /// the flag says then that it was.
+    fn set_out(&self, name: &str, page: &str, port: u16) -> io::Result<Arc<AtomicBool>> {
+        let (opened, hears) = channel();
+        let is_late = Arc::new(AtomicBool::new(false));
+        let late = Arc::clone(&is_late);
+        thread::Builder::new().name("sign-in-trip".into()).spawn(move || {
+            loop {
+                match hears.recv_timeout(TRIP) {
+                    Ok(()) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Timeout) => break,
+                }
+            }
+            late.store(true, Ordering::Release);
+            wake(port);
+        })?;
+        let trip = Trip { page: page.to_owned(), opened };
+        self.trips.lock().unwrap_or_else(PoisonError::into_inner).insert(name.to_owned(), trip);
+        Ok(is_late)
+    }
+
+    fn came_home(&self, name: &str) {
+        self.trips.lock().unwrap_or_else(PoisonError::into_inner).remove(name);
+    }
+
+    /// Answers the browser once the add-on says where it leads (module doc).
+    fn answer_later(&self, name: &str, mut browser: TcpStream) {
+        let (leads, page) = channel();
+        self.led.lock().unwrap_or_else(PoisonError::into_inner).insert(name.to_owned(), leads);
+        let waits =
+            thread::Builder::new().name("sign-in-browser".into()).spawn(move || {
+                match page.recv_timeout(LEADS).ok().flatten() {
+                    Some(page) => lead(&mut browser, &page),
+                    None => say(&mut browser, t!("sign_in.page.done"), t!("sign_in.page.back")),
+                }
+            });
+        if let Err(error) = waits {
+            tracing::warn!("The browser got no last page: {error}");
+        }
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -125,12 +226,12 @@ impl SignIns {
     pub(crate) fn token(&self, name: &str, may: MayDial<'_>) -> Result<Token, Fault> {
         let mut all = self.held();
         if !all.contains_key(name) {
-            let service = json_file::load_json::<Option<SignIn>>(&self.file(name)).value;
-            let Some(service) = service else { return Ok(Token::None) };
-            let refresh = self.secrets.load_secret(&file_name(name)).map_err(|error| {
+            let Some(own) = self.kept(name) else { return Ok(Token::None) };
+            let refresh = self.load(name, own.entry.as_deref()).map_err(|error| {
                 fault(FaultKind::Failed, format!("Windows did not give it: {}", error.kind()))
             })?;
-            all.insert(name.to_owned(), Held { service, refresh, access: None });
+            let Kept { service, entry } = own;
+            all.insert(name.to_owned(), Held { service, entry, refresh, access: None });
         }
         let Some(own) = all.get_mut(name) else { return Ok(Token::None) };
         if let Some((access, until)) = &own.access
@@ -192,7 +293,7 @@ impl SignIns {
         // A service that keeps the refresh token as it was sends none.
         if let Some(refresh) = tokens.refresh_token() {
             let refresh = Secret::new(refresh.secret().clone());
-            if let Err(error) = self.secrets.store_secret(&file_name(name), &refresh) {
+            if let Err(error) = self.store(name, own.entry.as_deref(), &refresh) {
                 tracing::error!("The sign-in `{name}` could not be stored: {}", error.kind());
             }
             own.refresh = Some(refresh);
@@ -210,10 +311,11 @@ impl SignIns {
     /// Takes the first tokens of a sign-in.
     pub(crate) fn begin(&self, service: SignIn, tokens: &BasicTokenResponse) -> Result<(), Fault> {
         let name = service.secret.clone();
-        let mut own = Held { service, refresh: None, access: None };
+        let mut own = Held { service, entry: None, refresh: None, access: None };
         self.take(&name, &mut own, tokens)?;
-        let written = json_file::save_json(&self.file(&name), &Some(&own.service));
-        let stored = self.secrets.load_secret(&file_name(&name));
+        let kept = Kept { service: own.service.clone(), entry: None };
+        let written = json_file::save_json(&self.file(&name), &Some(kept));
+        let stored = self.load(&name, None);
         if written.is_err() || !matches!(stored, Ok(Some(_))) {
             self.forget(&name);
             return Err(fault(FaultKind::Failed, t!("sign_in.not_kept")));
@@ -222,16 +324,47 @@ impl SignIns {
         Ok(())
     }
 
-    /// Keeps a sign-in that worked before this host: its refresh token, and where it is renewed.
-    pub(crate) fn take_over(&self, service: &SignIn, refresh: &Secret) -> io::Result<()> {
-        self.secrets.store_secret(&file_name(&service.secret), refresh)?;
-        json_file::save_json(&self.file(&service.secret), &Some(service))
+    /// Goes on with a sign-in that worked before this host, whose refresh token is and stays in
+    /// `entry` of the user's own secrets (module doc).
+    pub(crate) fn take_over(&self, service: &SignIn, entry: &str) -> io::Result<()> {
+        let kept = Kept { service: service.clone(), entry: Some(entry.to_owned()) };
+        json_file::save_json(&self.file(&service.secret), &Some(kept))
+    }
+
+    /// The sign-in `name` as it lies beside the add-on's data.
+    fn kept(&self, name: &str) -> Option<Kept> {
+        json_file::load_json::<Option<Kept>>(&self.file(name)).value
+    }
+
+    /// The refresh token of the sign-in `name`, which `entry` holds when it is an old one.
+    fn load(&self, name: &str, entry: Option<&str>) -> io::Result<Option<Secret>> {
+        match entry {
+            Some(entry) => self.secrets.before().load_secret(entry),
+            None => self.secrets.load_secret(&file_name(name)),
+        }
+    }
+
+    fn store(&self, name: &str, entry: Option<&str>, refresh: &Secret) -> io::Result<()> {
+        match entry {
+            Some(entry) => self.secrets.before().store_secret(entry, refresh),
+            None => self.secrets.store_secret(&file_name(name), refresh),
+        }
+    }
+
+    /// Whether the refresh token of the sign-in `name` is there; `None` when it is no sign-in.
+    pub(crate) fn is_set(&self, name: &str) -> Option<io::Result<bool>> {
+        let own = self.kept(name)?;
+        Some(self.load(name, own.entry.as_deref()).map(|refresh| refresh.is_some()))
     }
 
     /// Forgets the sign-in `name` here.
     pub(crate) fn forget(&self, name: &str) {
         self.held().remove(name);
-        if let Err(error) = self.secrets.forget_secret(&file_name(name)) {
+        let gone = match self.kept(name).and_then(|own| own.entry) {
+            Some(entry) => self.secrets.before().forget_secret(&entry),
+            None => self.secrets.forget_secret(&file_name(name)),
+        };
+        if let Err(error) = gone {
             tracing::warn!("An ended sign-in stays with Windows: {}", error.kind());
         }
         if let Err(error) = std::fs::remove_file(self.file(name))
@@ -245,10 +378,9 @@ impl SignIns {
     pub(crate) fn sign_out(&self, name: &str, may: MayDial<'_>) {
         // Loads it, should nobody have used it since the start.
         let _loaded = self.held().contains_key(name) || {
-            let service = json_file::load_json::<Option<SignIn>>(&self.file(name)).value;
-            let refresh = self.secrets.load_secret(&file_name(name)).ok().flatten();
-            service.is_some_and(|service| {
-                let own = Held { service, refresh, access: None };
+            self.kept(name).is_some_and(|Kept { service, entry }| {
+                let refresh = self.load(name, entry.as_deref()).ok().flatten();
+                let own = Held { service, entry, refresh, access: None };
                 self.held().insert(name.to_owned(), own).is_none()
             })
         };
@@ -334,7 +466,9 @@ pub(crate) fn sign_in(service: SignIn, own: &Own, work: &Work) -> Result<Blob, F
         own.may_dial(address)?;
         own.may_tell(address, "sign-in", work)?;
     }
-    let unstarted = |error: io::Error| fault(FaultKind::Failed, format!("{}", error.kind()));
+    let unstarted = |error: io::Error| {
+        fault(FaultKind::Failed, t!("sign_in.not_started", error = error.to_string()))
+    };
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(unstarted)?;
     let port = listener.local_addr().map_err(unstarted)?.port();
     let client = client(&service, Some(format!("http://127.0.0.1:{port}{CALLBACK}")))?;
@@ -345,10 +479,17 @@ pub(crate) fn sign_in(service: SignIn, own: &Own, work: &Work) -> Result<Blob, F
         .add_scopes(scopes)
         .set_pkce_challenge(challenge)
         .url();
+    let sign_ins = own.keep.sign_ins();
+    let page = String::from(address);
+    let is_late = sign_ins.set_out(&service.secret, &page, port).map_err(unstarted)?;
     // Wakes the wait below out of `accept`.
-    work.on_cancel(move || drop(TcpStream::connect((Ipv4Addr::LOCALHOST, port))));
-    work.ask_app(Op::Open(Target::Url(address.into())))?;
-    let (mut browser, came) = came_back(&listener, &state, work)?;
+    work.on_cancel(move || wake(port));
+    let came = work
+        .ask_app(Op::Open(Target::Url(page)))
+        .map_err(|own| fault(own.kind, t!("sign_in.no_browser", error = own.text)))
+        .and_then(|_opened| came_back(&listener, &state, (work, &is_late)));
+    sign_ins.came_home(&service.secret);
+    let (mut browser, came) = came?;
     drop(listener);
     let code = match came {
         Came::Code(code) => code,
@@ -363,19 +504,20 @@ pub(crate) fn sign_in(service: SignIn, own: &Own, work: &Work) -> Result<Blob, F
             return Err(fault(kind, text));
         }
     };
-    let sign_ins = own.keep.sign_ins();
     let asked = client.exchange_code(code).set_pkce_verifier(verifier);
     let tokens = asked.request(&|request| sign_ins.send(request));
+    let (name, leads_on) = (service.secret.clone(), service.leads_on);
     let begun = tokens
         .map_err(|error| match sorted(&error) {
             Asked::Ended => fault(FaultKind::Failed, t!("sign_in.not_accepted")),
-            Asked::Failed(fault) => fault,
+            Asked::Failed(own) => fault(own.kind, t!("sign_in.not_finished", error = own.text)),
         })
         .and_then(|tokens| own.keep.signed_in(service, &tokens));
     work.send(Event::SecretChanged(work.addon().to_owned()));
     match &begun {
+        Ok(()) if leads_on => sign_ins.answer_later(&name, browser),
         Ok(()) => say(&mut browser, t!("sign_in.page.done"), t!("sign_in.page.back")),
-        Err(_) => say(&mut browser, t!("sign_in.page.failed"), t!("sign_in.page.back")),
+        Err(_) => say(&mut browser, t!("sign_in.page.failed"), t!("sign_in.page.again")),
     }
     begun.map(|()| Blob::default())
 }
@@ -390,17 +532,20 @@ enum Came {
 fn came_back(
     listener: &TcpListener,
     state: &CsrfToken,
-    work: &Work,
+    (work, is_late): (&Work, &AtomicBool),
 ) -> Result<(TcpStream, Came), Fault> {
     loop {
         let accepted = listener.accept();
         work.check()?;
+        if is_late.load(Ordering::Acquire) {
+            return Err(fault(FaultKind::Failed, t!("sign_in.nobody_back")));
+        }
         let (mut browser, _) = accepted.map_err(|error| {
-            fault(FaultKind::Failed, format!("The sign-in could not wait: {}", error.kind()))
+            fault(FaultKind::Failed, t!("sign_in.could_not_wait", error = error.to_string()))
         })?;
         match asked_for(&mut browser).and_then(|path| redirect(&path, state)) {
             Some(came) => return Ok((browser, came)),
-            None => write(&mut browser, "404 Not Found", ""),
+            None => write(&mut browser, ("404 Not Found", ""), ""),
         }
     }
 }
@@ -442,19 +587,34 @@ fn redirect(path: &str, state: &CsrfToken) -> Option<Came> {
 
 /// Shows a page of a title and a line, in the browser's own light or dark colours.
 fn say(browser: &mut TcpStream, title: &str, line: &str) {
+    let language = language().tag;
     let page = format!(
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
+        "<!doctype html><html lang=\"{language}\"><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width\"><title>Backspin</title>\
          <style>:root{{color-scheme:light dark}}body{{font:16px/1.5 system-ui,sans-serif;\
          max-width:28rem;margin:20vh auto;padding:0 1rem}}h1{{font-size:1.5rem}}</style>\
          <h1>{title}</h1><p>{line}</p></html>"
     );
-    write(browser, "200 OK", &page);
+    write(browser, ("200 OK", ""), &page);
 }
 
-fn write(browser: &mut TcpStream, status: &str, body: &str) {
+/// Sends the browser to another page.
+fn lead(browser: &mut TcpStream, page: &str) {
+    match Url::parse(page) {
+        // As it was read, so nothing in it can end the line.
+        Ok(page) => write(browser, ("302 Found", &format!("Location: {page}\r\n")), ""),
+        Err(_) => say(browser, t!("sign_in.page.done"), t!("sign_in.page.back")),
+    }
+}
+
+/// Wakes who waits in `accept` on this port.
+fn wake(port: u16) {
+    drop(TcpStream::connect((Ipv4Addr::LOCALHOST, port)));
+}
+
+fn write(browser: &mut TcpStream, (status, location): (&str, &str), body: &str) {
     let answer = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\
+        "HTTP/1.1 {status}\r\n{location}Content-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\
          Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );

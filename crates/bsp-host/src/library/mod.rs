@@ -411,11 +411,7 @@ impl Desk {
 
     /// Does what an add-on asked: the clips it changed, and how it went. The first clip that does
     /// not take it ends it, and those before it keep their change.
-    pub(crate) fn change(
-        &mut self,
-        addon: &str,
-        op: &ClipOp,
-    ) -> (Vec<ClipId>, Result<(), Fault>) {
+    pub(crate) fn change(&mut self, addon: &str, op: &ClipOp) -> (Vec<ClipId>, Result<(), Fault>) {
         let clips = match op {
             ClipOp::Tag { clips, .. } | ClipOp::SetFavourite { clips, .. } => clips.clone(),
             ClipOp::SetTitle { clip, .. } => vec![*clip],
@@ -504,7 +500,8 @@ fn held(entry: &ClipEntry, is_here: bool) -> Held {
     }
 }
 
-fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
+/// The clip as the contract says it, in the words of the language in use.
+pub(crate) fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
     let own = &entry.sidecar;
     let moments = own.markers.iter().map(|marker| {
         let kind = kinds::find(&own.kinds, &marker.kind);
@@ -530,13 +527,10 @@ fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
     // The recorder writes down when it saved such a clip, which is its end.
     let is_dated_at_its_end = matches!(own.kind, ClipKind::Manual | ClipKind::Auto);
     let created = own.created.as_unix_millis() - if is_dated_at_its_end { length } else { 0 };
-    let session = own.facets.iter().map(|facet| {
-        let name = match facet.kind {
-            FacetKind::Mode => "mode",
-            FacetKind::Map => "map",
-            FacetKind::Scenario => "scenario",
-        };
-        (name.to_owned(), facet.value.clone())
+    let facets =
+        [(FacetKind::Mode, "mode"), (FacetKind::Map, "map"), (FacetKind::Scenario, "scenario")];
+    let session = facets.into_iter().filter_map(|(kind, name)| {
+        Some((name.to_owned(), own.facet(kind, &entry.video_path)?.to_owned()))
     });
     let tracks = own.audio.iter().map(|track| match track.kind {
         AudioTrackKind::Game => Track::Game,

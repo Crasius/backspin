@@ -150,6 +150,7 @@ impl Made {
         let pictures = Pictures::new(paths.clone(), library.clone());
         media.begin(paths.clone(), library.clone(), librarian.clone(), pictures.clone());
         let shared = Arc::new(Shared {
+            paths: paths.clone(),
             codes: Codes::new(engine, paths.compiled_addons_dir(), compiler),
             library,
             windows: Arc::new(Windows::new(server.notices().clone())),

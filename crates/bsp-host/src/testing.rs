@@ -51,13 +51,16 @@ impl Clips {
 pub struct Kept {
     id: String,
     keep: Keep,
+    paths: AppPaths,
 }
 
 impl Kept {
-    pub fn open(paths: &AppPaths, package: &Package) -> io::Result<Self> {
-        let keep = Keep::open(paths, package, KeyStore::in_memory());
+    /// `secrets` holds what it is given, and what the user had before it ([`KeyStore::before`]).
+    pub fn open(paths: &AppPaths, package: &Package, secrets: KeyStore) -> io::Result<Self> {
+        let keep = Keep::open(paths, package, secrets);
         takeover::collections(paths, &package.id, &keep)?;
-        Ok(Self { id: package.id.clone(), keep })
+        let _was_on = takeover::take_over(&package.id, paths, &keep)?;
+        Ok(Self { id: package.id.clone(), keep, paths: paths.clone() })
     }
 
     pub fn save(&self, name: &str, value: &Blob) -> io::Result<()> {
@@ -66,6 +69,15 @@ impl Kept {
 
     pub fn change_settings(&self, game: Option<&str>, values: &Blob) -> io::Result<()> {
         self.keep.change_settings(game, values, By::AddOn)
+    }
+
+    /// Keeps a secret the user entered, or removes it when it is empty.
+    pub fn set_secret(&self, name: &str, value: String) -> io::Result<()> {
+        self.keep.set_secret(name, value)
+    }
+
+    pub fn has_secret(&self, name: &str) -> bool {
+        self.keep.has_secret(name)
     }
 
     /// Answers what an add-on asks of its clips and of what it kept; `None` for anything else.
@@ -79,6 +91,10 @@ impl Kept {
             Question::Settings { game } => Answer::Settings(self.keep.settings(game.as_deref())),
             Question::Saved(name) => Answer::Saved(self.keep.saved(name)),
             Question::HasSecret(name) => Answer::HasSecret(self.keep.has_secret(name)),
+            Question::Plays { clip, account } => {
+                let clip = library.get(*clip).map(|held| &**held);
+                Answer::Plays(runner::plays(&self.paths, clip, (&self.id, account)))
+            }
             _ => return None,
         })
     }

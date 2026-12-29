@@ -76,10 +76,9 @@ impl Core {
         for (id, own) in &self.addons {
             choices.addons.insert(id.clone(), own.choice.clone());
         }
-        choices.taken_over.extend(self.taken.keys().cloned());
-        match choices.save(&self.parts.paths) {
-            Ok(()) => self.clear_taken(),
-            Err(error) => tracing::error!("The switches of the add-ons were not saved: {error}"),
+        choices.taken_over.extend(self.taken.iter().cloned());
+        if let Err(error) = choices.save(&self.parts.paths) {
+            tracing::error!("The switches of the add-ons were not saved: {error}");
         }
         self.is_told_addons = false;
     }

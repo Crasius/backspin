@@ -91,7 +91,7 @@ where
 {
     type Output = While<C::Both>;
     fn bitand(self, other: R) -> Self::Output {
-        While::of(Cond::All(vec![self.0, other.into_cond().unwrap_or_else(never)]))
+        While::of(self.0.and(other.into_cond().unwrap_or_else(never)))
     }
 }
 
@@ -101,7 +101,7 @@ where
 {
     type Output = While<C::Both>;
     fn bitor(self, other: R) -> Self::Output {
-        While::of(Cond::Any(vec![self.0, other.into_cond().unwrap_or_else(never)]))
+        While::of(self.0.or(other.into_cond().unwrap_or_else(never)))
     }
 }
 
@@ -251,5 +251,13 @@ mod tests {
         assert_eq!(false.into_cond(), None);
         assert_eq!((Selected | false).0, Cond::Any(vec![Cond::Is(State::Selected), never()]));
         assert_eq!((!!Selected).0, Cond::Is(State::Selected));
+    }
+
+    #[test]
+    fn many_that_are_joined_lie_beside_each_other() {
+        let any = Hover | Pressed | Focus | Selected | Checked | Busy | Invalid;
+        assert_eq!(any.0.depth(), (Hover | Pressed).0.depth());
+        let all = Hover & !Selected & !Disabled & !Busy & narrow(9.0) & true;
+        assert_eq!(all.0.depth(), (Hover & !Selected).0.depth());
     }
 }

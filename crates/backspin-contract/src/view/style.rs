@@ -12,7 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Align, Amount, Picture, Space};
+use super::{Align, Amount, Picture, Space, Tone};
 use crate::drawing::Color;
 use crate::is_default;
 
@@ -515,26 +515,24 @@ impl From<Picture> for Fill {
 }
 
 impl Fill {
-    /// From one side to the other: 0 degrees to the right, 90 down. Each colour stands at a share
-    /// of the way: `Fill::along(90.0, [(0.0, Color::SCRIM.faded(0.0)), (1.0, Color::SCRIM)])`.
-    pub fn along<C: Into<Color>>(angle: f32, stops: impl IntoIterator<Item = (f32, C)>) -> Self {
+    /// From one side to the other: 0 degrees to the right, 90 down. The colours stand as far apart
+    /// as each other, `Fill::along(90.0, [Color::Surface, Color::HOVER])`, or each at a share of the
+    /// way: `Fill::along(90.0, [(0.0, Color::SCRIM.faded(0.0)), (0.6, Color::SCRIM)])`.
+    pub fn along<C: Into<Stop>>(angle: f32, stops: impl IntoIterator<Item = C>) -> Self {
         Self::Along { angle, stops: run(stops) }
     }
 
     /// From a point outwards: `at` in shares of the surface, `reach` in shares of its larger side.
-    pub fn around<C: Into<Color>>(
+    pub fn around<C: Into<Stop>>(
         at: [f32; 2],
         reach: f32,
-        stops: impl IntoIterator<Item = (f32, C)>,
+        stops: impl IntoIterator<Item = C>,
     ) -> Self {
         Self::Around { at, reach, stops: run(stops) }
     }
 
     /// The way a clock runs around a point, from the top.
-    pub fn turning<C: Into<Color>>(
-        at: [f32; 2],
-        stops: impl IntoIterator<Item = (f32, C)>,
-    ) -> Self {
+    pub fn turning<C: Into<Stop>>(at: [f32; 2], stops: impl IntoIterator<Item = C>) -> Self {
         Self::Turning { at, stops: run(stops) }
     }
 
@@ -544,8 +542,36 @@ impl Fill {
     }
 }
 
-fn run<C: Into<Color>>(stops: impl IntoIterator<Item = (f32, C)>) -> Vec<Stop> {
-    stops.into_iter().map(|(at, color)| Stop { at, color: color.into() }).collect()
+fn run<C: Into<Stop>>(stops: impl IntoIterator<Item = C>) -> Vec<Stop> {
+    let mut stops: Vec<Stop> = stops.into_iter().map(Into::into).collect();
+    let last = stops.len().saturating_sub(1).max(1);
+    for (at, own) in stops.iter_mut().enumerate().filter(|(_, own)| own.at.is_nan()) {
+        #[expect(clippy::cast_precision_loss, reason = "a few colours")]
+        let share = at as f32 / last as f32;
+        own.at = share;
+    }
+    stops
+}
+
+impl<C: Into<Color>> From<(f32, C)> for Stop {
+    fn from((at, color): (f32, C)) -> Self {
+        Self { at, color: color.into() }
+    }
+}
+
+/// Where a colour stands that says nothing about it, until all of them are known ([`run`]).
+const BY_ITSELF: f32 = f32::NAN;
+
+impl From<Color> for Stop {
+    fn from(color: Color) -> Self {
+        Self { at: BY_ITSELF, color }
+    }
+}
+
+impl From<Tone> for Stop {
+    fn from(tone: Tone) -> Self {
+        Self { at: BY_ITSELF, color: tone.into() }
+    }
 }
 
 /// A colour of a fill that runs, at a share of its way.
@@ -589,6 +615,13 @@ pub enum Corners {
     Round,
     /// In points: top left, top right, bottom right, bottom left.
     Points([f32; 4]),
+}
+
+impl From<f32> for Corners {
+    /// All of them, in points.
+    fn from(own: f32) -> Self {
+        Self::Points([own; 4])
+    }
 }
 
 /// How far a surface stands over what is under it. The theme decides how that looks.

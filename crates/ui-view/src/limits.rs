@@ -18,14 +18,14 @@ pub(crate) const REGIONS: usize = 4;
 pub(crate) const NESTED: usize = 5 * NODES;
 
 /// What stands in the place of a view that is not shown.
-pub(crate) fn refused(why: Refused, addon_name: &str) -> Content {
+pub(crate) fn refused(why: &Refused, addon_name: &str) -> Content {
     let text = words(why, addon_name);
     Content::View(Kind::text(text, TextStyle::Small).into())
 }
 
-pub(crate) fn words(why: Refused, addon_name: &str) -> String {
+pub(crate) fn words(why: &Refused, addon_name: &str) -> String {
     match why {
         Refused::Large => t!("refused.large", name = addon_name),
-        Refused::Broken => t!("refused.broken", name = addon_name),
+        Refused::Broken(_) => t!("refused.broken", name = addon_name),
     }
 }

@@ -1,5 +1,5 @@
 use backspin_contract::drawing::Color;
-use backspin_contract::view::{Corners, Pads, Sides, Space};
+use backspin_contract::view::{Pads, Sides, Space};
 
 use super::{Example, example};
 use crate::view::{Painted, Roomed, View, row, small, stack};
@@ -15,7 +15,7 @@ pub fn keycaps(own: impl AsRef<str>) -> View {
             .min_width(22.0)
             .fill(Color::CONTROL)
             .edge(edge, Color::EDGE)
-            .corners(Corners::Points([4.0; 4]))
+            .corners(4.0)
     };
     row(own.as_ref().split('+').map(cap).collect::<Vec<_>>()).gap(Space::Tiny)
 }

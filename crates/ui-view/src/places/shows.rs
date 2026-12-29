@@ -79,11 +79,11 @@ impl Places {
         let content = match (is_refused, content) {
             (None, content) => content,
             (Some(why), Content::View(_)) => {
-                tracing::warn!(addon = key.0, contribution = key.1, ?why, "a view is not shown");
-                limits::refused(why, &self.name_of(&key.0))
+                tracing::warn!(addon = key.0, contribution = key.1, %why, "a view is not shown");
+                limits::refused(&why, &self.name_of(&key.0))
             }
             (Some(why), _) => {
-                tracing::warn!(addon = key.0, contribution = key.1, ?why, "it is not shown");
+                tracing::warn!(addon = key.0, contribution = key.1, %why, "it is not shown");
                 Content::Nothing
             }
         };

@@ -60,12 +60,12 @@ What follows a view in this example is all there is to learn: a look is a chain 
 
 | Words | What they change |
 |---|---|
-| `.fill(..)` | The ground: a `Tone`, a `Color`, `Fill::along(90.0, ..)`, `Fill::around(..)`, a picture, or a list of them over each other |
+| `.fill(..)` | The ground: a `Tone`, a `Color`, `Fill::along(90.0, [Color::Surface, Color::HOVER])`, `Fill::around(..)`, a picture, or a list of them over each other |
 | `.edge(1.0, Color::Line)` | The line around it; `Sides::bottom(1.0)` for one side |
 | `.corners(8.0)` | How round it is; `Corners::Card`, `Corners::Control` and `Corners::Round` follow the app |
 | `.raised()`, `.floating()` | Its shadow |
 | `.ink(..)` | Its words and icons, and those of all in it |
-| `.letters(..)` | Size, weight and spacing of its words |
+| `.letters(Letters::default().size(32.0).weight(800))` | Size, weight and spacing of its words |
 | `.opacity(0.5)`, `.scale(..)`, `.turn(..)`, `.shift(..)` | It as a whole; nothing around it moves |
 | `.cuts()`, `.part(..)` | What stands over its edges, or beyond a share of it, is not drawn |
 

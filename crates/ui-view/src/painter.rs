@@ -389,7 +389,7 @@ pub(crate) fn draw_region(
             Ok(Content::View(node)) => painter.nested(ui, (&added, about), node, nest.clone()),
             Ok(_) => {}
             Err(why) => {
-                let words = limits::words(*why, &added.addon_name);
+                let words = limits::words(why, &added.addon_name);
                 let size = vec2(ui.available_width(), LINE);
                 let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                 let _said = words::name(ui, rect, Role::Label, &words);

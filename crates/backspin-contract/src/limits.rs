@@ -32,11 +32,33 @@ const CURVE: usize = 16;
 const FAR: f32 = 1e6;
 
 /// Why something is not shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
     Large,
-    /// A number that is none, or a range whose end stands before its start.
-    Broken,
+    /// A number that is none, a range whose end stands before its start, a key or a condition there
+    /// cannot be: in what, by its kind and its words, `Card "Ahri"`. Empty for a drawing that stands
+    /// for itself.
+    Broken(String),
+}
+
+impl Refused {
+    const BROKEN: Self = Self::Broken(String::new());
+
+    /// The innermost node that is broken is the one to name.
+    fn within(self, own: &Node) -> Self {
+        match self {
+            Self::Broken(name) if name.is_empty() => Self::Broken(called(own)),
+            own => own,
+        }
+    }
+}
+
+/// What a node is, and the first words in it.
+fn called(own: &Node) -> String {
+    let kind = format!("{:?}", own.kind);
+    let kind = kind.split(|own: char| !own.is_alphanumeric()).next().unwrap_or_default();
+    let words = own.words().into_iter().chain([own.look.said()]).find(|own| !own.is_empty());
+    words.map_or_else(|| kind.to_owned(), |words| format!("{kind} \"{words}\""))
 }
 
 impl std::fmt::Display for Refused {
@@ -48,10 +70,16 @@ impl std::fmt::Display for Refused {
                 "it is too large. A view has at most {NODES} nodes, {LEVELS} levels and {POINTS} \
                  points in its lines, an area at most {OUTLINE} points"
             ),
-            Self::Broken => f.write_str(
-                "a number in it is none (0.0 / 0.0), a size is negative, or a range ends before \
-                 it starts",
-            ),
+            Self::Broken(name) => {
+                let name = if name.is_empty() { "it" } else { name };
+                write!(
+                    f,
+                    "in {name}, a number is none (0.0 / 0.0), a size is negative, a range ends \
+                     before it starts, a key has no such name, or conditions lie more than {} in \
+                     each other",
+                    Cond::DEEPEST
+                )
+            }
         }
     }
 }
@@ -123,8 +151,8 @@ fn node(own: &Node, level: usize, size: &mut Size) -> Result<(), Refused> {
     size.levels = size.levels.max(level);
     // One that is too deep is not followed to its end.
     fits(*size)?;
-    look(&own.look, level, size)?;
-    kind(&own.kind, level, size)?;
+    let itself = look(&own.look, level, size).and_then(|()| kind(&own.kind, level, size));
+    itself.map_err(|why| why.within(own))?;
     own.children.iter().chain(&own.tools).try_for_each(|child| node(child, level + 1, size))
 }
 
@@ -140,7 +168,7 @@ fn look(own: &Look, level: usize, size: &mut Size) -> Result<(), Refused> {
         && own.lives.iter().all(|own| live(own, size))
         && own.does.as_deref().is_none_or(is_behaviour);
     if !is_sound {
-        return Err(Refused::Broken);
+        return Err(Refused::BROKEN);
     }
     entries(&own.menu, level, size);
     let above = own.above.as_deref().map(|own| &own.node);
@@ -365,7 +393,7 @@ fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
         | Kind::Shelf { .. }
         | Kind::Tick { .. } => true,
     };
-    if is_sound { Ok(()) } else { Err(Refused::Broken) }
+    if is_sound { Ok(()) } else { Err(Refused::BROKEN) }
 }
 
 fn run(own: &Run, size: &mut Size) -> bool {
@@ -450,7 +478,7 @@ fn part(own: &Part, level: usize, (size, work): (&mut Size, &mut usize)) -> Resu
         }
     };
     if !is_line || !is_sound {
-        return Err(Refused::Broken);
+        return Err(Refused::BROKEN);
     }
     let is_area = match &own.outline {
         Some(Outline::Path { steps, .. }) => steps.last() == Some(&Step::Close),
@@ -471,6 +499,21 @@ mod tests {
     use super::*;
     use crate::drawing::{Anchor, Color, Dot, Face};
     use crate::view::{TextStyle, Tone};
+
+    /// Which of them it was.
+    fn why(own: Result<(), Refused>) -> Result<(), &'static str> {
+        own.map_err(|own| if own == Refused::Large { "large" } else { "broken" })
+    }
+
+    #[test]
+    fn what_is_broken_is_named() {
+        let card = |inside: Node| Node { children: vec![inside], ..Node::from(Kind::Card) };
+        let mut ahri = card(Kind::text("Ahri", TextStyle::Body).into());
+        ahri.look.width = Some(-1.0);
+        let own = Err(Refused::Broken("Card \"Ahri\"".to_owned()));
+        assert_eq!(view(&card(ahri)), own);
+        assert_eq!(view(&card(slider(2.0, 0.0).into())), Err(Refused::Broken("Slider".into())));
+    }
 
     fn deep(levels: usize) -> Node {
         let mut own = Node::from(Kind::Column);
@@ -575,7 +618,7 @@ mod tests {
         let rate = |max| Kind::Rate { value: 1.0, min: 0.0, max };
         let part = |points| BoardPart { drawing: drawn(1, points), ..BoardPart::default() };
         let nowhere = BoardPart { at: [f32::NAN, 0.0], ..part(4) };
-        let (large, broken) = (Err(Refused::Large), Err(Refused::Broken));
+        let (large, broken) = (Err("large"), Err("broken"));
         let cases = [
             ("as many nodes as may be", wide(NODES), Ok(())),
             ("one more", wide(NODES + 1), large),
@@ -601,7 +644,7 @@ mod tests {
             ("a negative one", side(-1.0), broken),
         ];
         for (name, own, expected) in cases {
-            assert_eq!(content(&Content::View(own)), expected, "{name}");
+            assert_eq!(why(content(&Content::View(own))), expected, "{name}");
         }
     }
 
@@ -627,7 +670,7 @@ mod tests {
         };
         let many = vec![When::default(); NODES + 1];
         let rest = Look::default;
-        let (large, broken) = (Err(Refused::Large), Err(Refused::Broken));
+        let (large, broken) = (Err("large"), Err("broken"));
         let cases = [
             ("a turn", Look { paint: turned((-90.0).into()), ..rest() }, Ok(())),
             ("one to nowhere", Look { paint: turned(f32::NAN.into()), ..rest() }, broken),
@@ -664,9 +707,12 @@ mod tests {
         for (name, look, expected) in cases {
             let part = Shape::Part(Box::new(Part { look: look.clone(), ..Part::default() }));
             let drawn = Drawing::new(9.0, 9.0).shape(part);
-            assert_eq!(view(&Node { look: Box::new(look), ..Node::default() }), expected, "{name}");
-            assert_eq!(view(&Kind::Drawing(drawn.clone()).into()), expected, "{name} in a drawing");
-            assert_eq!(content(&Content::Frames(vec![drawn])), expected, "{name} in a layer");
+            let own = Node { look: Box::new(look), ..Node::default() };
+            assert_eq!(why(view(&own)), expected, "{name}");
+            let within = Kind::Drawing(drawn.clone()).into();
+            assert_eq!(why(view(&within)), expected, "{name} in a drawing");
+            let layer = Content::Frames(vec![drawn]);
+            assert_eq!(why(content(&layer)), expected, "{name} in a layer");
         }
     }
 

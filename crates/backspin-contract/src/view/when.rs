@@ -58,6 +58,30 @@ impl Default for Cond {
 impl Cond {
     pub const DEEPEST: usize = 4;
 
+    /// Both. One after the other lie beside each other, not in each other, however many they are.
+    #[must_use]
+    pub fn and(self, other: Self) -> Self {
+        match self {
+            Self::All(mut all) => {
+                all.push(other);
+                Self::All(all)
+            }
+            own => Self::All(vec![own, other]),
+        }
+    }
+
+    /// One of them, or both.
+    #[must_use]
+    pub fn or(self, other: Self) -> Self {
+        match self {
+            Self::Any(mut all) => {
+                all.push(other);
+                Self::Any(all)
+            }
+            own => Self::Any(vec![own, other]),
+        }
+    }
+
     /// Whether it asks for something the pointer or the keyboard does.
     pub fn is_of_the_hand(&self) -> bool {
         match self {

@@ -5,7 +5,9 @@ use std::sync::LazyLock;
 use backspin_contract::clip::ClipId;
 use backspin_contract::message::{ToAddon, ViewId};
 use backspin_contract::place::Content;
-use backspin_contract::view::{self, BoardPart, Kind, MenuEntry, Node, On, PickRow, Spot, Value};
+use backspin_contract::view::{
+    self, BoardPart, Kind, MenuEntry, Node, On, PickRow, Spot, Takes, Value,
+};
 use backspin_contract::{Blob, encode};
 
 use super::seen::{Eyes, words};
@@ -143,30 +145,35 @@ impl<T: Addon> Shown<'_, T> {
     /// # Panics
     /// When it takes none.
     pub fn drop_clips(&mut self, name: &str, clips: impl IntoIterator<Item = ClipId>) -> &mut Self {
-        let takes = self.node(name).look.takes.as_ref();
-        assert!(takes.is_some_and(|own| !own.clips.is_empty()), "`{name}` takes no clips");
+        let takes = |own: &Node| own.look.takes.as_ref().is_some_and(|own| !own.clips.is_empty());
+        let target = around(self.tree(), name, &takes).and_then(|own| own.action(On::Drop));
+        let action = target.unwrap_or_else(|| panic!("`{name}` takes no clips"));
         let dropped = view::Drop { clips: clips.into_iter().collect(), ..view::Drop::default() };
-        self.does(name, On::Drop, Value::Drop(dropped))
+        self.act(action, Value::Drop(dropped))
     }
 
     /// Drags what is called `item`, and what is picked with it, onto, before or after what is
-    /// called `name`. When that refuses
+    /// called `name`. As with a hand, a word on a card stands for the card. When the target refuses
     /// it, why comes back; the handler hears of the drop all the same.
     ///
     /// # Panics
     /// When the one cannot be dragged or the other takes nothing there.
     pub fn drag(&mut self, item: &str, spot: Spot, name: &str) -> Result<(), String> {
-        let carried = self.node(item).look.carries();
-        let (item, others) = carried.unwrap_or_else(|| panic!("it cannot be dragged"));
+        let from = around(self.tree(), item, &|own| own.look.carries().is_some());
+        let carried = from.and_then(|own| own.look.carries());
+        let (item, others) = carried.unwrap_or_else(|| panic!("`{item}` cannot be dragged"));
         let (item, others) = (item.to_owned(), others.into_iter().map(str::to_owned).collect());
         let all = Carried { item, others, spot };
-        let takes = self.node(name).look.takes.clone().unwrap_or_default();
-        let says = if spot == Spot::On { &takes.items } else { &takes.beside };
-        assert!(!says.is_empty(), "`{name}` takes nothing there");
+        let says = |own: &Takes| if spot == Spot::On { &own.items } else { &own.beside }.is_empty();
+        let takes = |own: &Node| own.look.takes.as_ref().is_some_and(|own| !says(own));
+        let target = around(self.tree(), name, &takes);
+        let target = target.unwrap_or_else(|| panic!("`{name}` takes nothing there"));
+        let action = target.action(On::Drop).expect("what takes something says what happens then");
+        let takes = target.look.takes.clone().unwrap_or_default();
         let refused = all.all().find_map(|own| takes.refusal(own, spot)).map(str::to_owned);
         let Carried { item, others, .. } = all;
         let dropped = view::Drop { item: Some(item), others, spot, ..view::Drop::default() };
-        self.does(name, On::Drop, Value::Drop(dropped));
+        self.act(action, Value::Drop(dropped));
         refused.map_or(Ok(()), Err)
     }
 
@@ -282,9 +289,22 @@ fn find(node: &Node, name: &str, on: On) -> Option<u32> {
 
 /// The first node, from the top, that has this name itself and not by something in it.
 fn named<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
-    let is_it =
-        |own: &Node| own_name(own) == name || own.look.hint == name || own.look.name == name;
-    find_node(node, &is_it)
+    find_node(node, &|own| is_called(own, name))
+}
+
+/// The innermost one for which this is so, of what is called `name` and all it lies in.
+fn around<'a>(node: &'a Node, name: &str, is_it: &impl Fn(&Node) -> bool) -> Option<&'a Node> {
+    let above = node.look.above.as_deref().map(|own| &own.node);
+    let mut inside = node.children.iter().chain(&node.tools).chain(above);
+    let within = inside.find(|own| named(own, name).is_some() && !is_called(node, name));
+    let deeper = within.and_then(|own| around(own, name, is_it));
+    let is_on_the_way = within.is_some() || is_called(node, name);
+    deeper.or_else(|| (is_on_the_way && is_it(node)).then_some(node))
+}
+
+/// Whether it has this name itself and not by something in it.
+fn is_called(own: &Node, name: &str) -> bool {
+    own_name(own) == name || own.look.hint == name || own.look.name == name
 }
 
 /// The first node, from the top, for which this is so.

@@ -1063,7 +1063,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.tree() -> &Node` | The tree as the app has it now. |
 | `.text() -> String` | The words the user sees from top to bottom, one text to a line: none of what is folded or shows only under the pointer. |
 | `.is_empty() -> bool` | Whether the add-on shows nothing here. |
-| `.shot(name: &str) -> &Self` | Hands the view over to `backspin shot`, which makes a picture of it; in any other test run this does nothing. |
+| `.shot(name: &str) -> &Self` | Hands the view over to `backspin shot`, which makes a picture of it, and to `backspin preview`; in any other test run this does nothing. |
 | `.outside(happens: impl FnOnce(&mut TestApp<T>)) -> &mut Self` | Something happens elsewhere while the view stays open. |
 | `.sees(words: &str) -> bool` | Whether the user sees these words in it. |
 | `.node(name: &str) -> &Node` | What is called so: a line, a button, a text; its hint and its name for a screen reader count too. |

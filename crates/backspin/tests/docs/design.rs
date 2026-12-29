@@ -20,11 +20,15 @@ struct Matches {
     mode: State<usize>,
     is_open: State<bool>,
     picked: State<Vec<Id>>,
+    color: State<[f64; 2]>,
 }
 
 impl Addon for Matches {
     fn setup(app: &mut Setup<Self>) {
         app.page("matches", "Matches", Self::page);
+        app.page("words", "Words", Self::words);
+        app.page("dropped", "Dropped", Self::dropped);
+        app.page("week", "Week", Self::week);
     }
 }
 
@@ -185,8 +189,130 @@ impl Matches {
             .takes_order("Move here", Self::moved_beside.with(own.id))
     }
 
+    /// Each word of the tables, as it stands there.
+    fn words(&self) -> View {
+        let looks = column((
+            card("one")
+                .fill(Tone::Good)
+                .edge(1.0, Color::Line)
+                .corners(8.0)
+                .raised()
+                .ink(Tone::Bad),
+            card("two")
+                .fill(Fill::along(90.0, [Color::Surface, Color::HOVER]))
+                .edge(Sides::bottom(1.0), Color::Line)
+                .corners(Corners::Control)
+                .floating(),
+            card("three").fill([Fill::from(Color::Surface), Fill::from(Tone::Good)]),
+            card("four")
+                .fill(Fill::around([0.5, 0.5], 1.0, [Tone::Good, Tone::Bad]))
+                .corners(Corners::Round),
+            card("five").fill(Color::Tone(Tone::Accent).faded(0.2)).opacity(0.5).scale(0.9),
+            card("six").turn(3.0).shift(1.0, 2.0).cuts().part(0.0, 0.0, 0.5, 1.0),
+            text("seven").letters(Letters::default().size(20.0).weight(600).spacing(-0.02)),
+        ));
+        let states = card("states")
+            .when(Hover | Pressed | Focus | FocusSeen | FocusWithin, |own| own.opacity(0.9))
+            .when(Dragged | CanDrop | DropOver | DropRefused, |own| own.opacity(0.9))
+            .when(Checked | Mixed | Open | Empty | Renaming | Unsent, |own| own.opacity(0.9))
+            .when(Selected | Disabled | Busy | Invalid | ReadOnly, |own| own.opacity(0.9))
+            .when(narrow(520.0) | wide(900.0) | low(300.0) | high(900.0), |own| own.pad(4.0))
+            .when(Light | Dark | LessMotion | WindowBehind | GameRuns | HostGone, |own| {
+                own.pad(4.0)
+            })
+            .when(Hover & !Selected, |own| own.opacity(1.0))
+            .eases(Ease::spring(240))
+            .appears(160, |own| own.opacity(0.0));
+        let layout = column((
+            row((text("a"), text("b")))
+                .gap(8.0)
+                .pad(4.0)
+                .align(Align::Center)
+                .spread(Spread::Between),
+            wrap((text("a"), text("b"))),
+            grid(1, vec![text("a").span(2), text("b")]).cells_from(280.0),
+            table((row((text("a"), text("b"))), row((text("c"), text("d"))))),
+            row((text("a"), text("b"), text("c"))).columns([
+                Column::Points(40.0),
+                Column::Share(1.0),
+                Column::Fit,
+            ]),
+            stack((text("under"), text("over").at(1.0, 0.0))).width(240.0).ratio(16.0 / 9.0),
+            text("half").width(share(0.5)).min_width(20.0).max_width(200.0),
+            scroll((text("a head").sticks(), text("more"))).height(80.0),
+        ));
+        column((looks, states, layout, self.hands(), self.values(), self.controls()))
+    }
+
+    fn hands(&self) -> View {
+        card("hands")
+            .on(Click.right(), Self::add.with(1))
+            .on(Click.middle(), Self::add.with(1))
+            .on(Click.back(), Self::add.with(1))
+            .on(Click.forward(), Self::add.with(1))
+            .on(Click.ctrl(), Self::add.with(1))
+            .on(Click.shift(), Self::add.with(1))
+            .on(Click.alt(), Self::add.with(1))
+            .on(SingleClick.alone(), Self::add.with(1))
+            .on(DoubleClick, Self::add.with(1))
+            .on(Press, Self::add.with(1))
+            .on(Release, Self::add.with(1))
+            .on(Hold.ms(900), Self::add.with(1))
+            .on(Drag.with_path(), Self::zoom)
+            .on(Wheel, Self::zoom)
+            .on(PointerOver, Self::over)
+            .on(Key::DELETE, Self::add.with(1))
+            .on(Key::S.ctrl(), Self::add.with(1))
+    }
+
+    fn values(&self) -> View {
+        let more = flag("words more");
+        let gain = value("words gain", 40.0, 0.0..=100.0);
+        let time = clock("words time", secs(2)).repeats();
+        let over = pointer("words chart").steps(7);
+        let count = local("words count", 0);
+        column((
+            button("Flip").on_click(more.flip()),
+            button("On").on_click(more.on()),
+            button("Off").on_click(more.off()),
+            text("shown").when(more.is_off(), Roomed::gone),
+            text("hidden").when(more.is_on(), Roomed::gone),
+            text(gain.says("{} %")).turn(gain.over(-135.0, 135.0)),
+            text("beat").opacity(time.along([(0.0, 0.2), (1.0, 1.0)])),
+            text("where").group("words chart").opacity(over.x().over(0.0, 1.0)),
+            text(count.get().to_string()),
+        ))
+    }
+
+    fn controls(&self) -> View {
+        let face = || text("face");
+        column((
+            pressable("Open match", face()).on_click(Self::open.with(1)),
+            toggleable("Loud", &self.is_open, face()),
+            walk(Walk::Across, (pickable("Fast", true, face()), pickable("Slow", false, face()))),
+            range("Gain", &self.gain, 0.0..=100.0).face(|_| face()),
+            point("Colour", &self.color, [0.0..=1.0, 0.0..=1.0]).face(|_, _| face()),
+        ))
+    }
+
+    fn dropped(&self) -> View {
+        card("everything")
+            .drags(7)
+            .drags_with(self.picked.get())
+            .drags_as(chip("short"))
+            .takes_items("Move to Sunday", Self::moved_to.with("Sunday"))
+            .takes_beside("Move here")
+            .refuses([7], None, "It cannot go into itself")
+            .refuses([8], None, "")
+            .takes_clips(|count| format!("Add {count}"), Self::clips)
+    }
+
+    fn over(&self, _: bool) {}
+    fn clips(&self, _: Vec<ClipId>) {}
     fn moved_to(&self, _: &'static str, _: Carried) {}
-    fn moved_beside(&self, _: Id, _: Carried) {}
+    fn moved_beside(&self, to: Id, own: Carried) {
+        info(format!("{} {:?} {to}", own.item, own.spot));
+    }
     fn open(&self, _: Id) {}
     fn add(&self, _: Id) {}
     fn queue(&self, _: Id) {}
@@ -226,4 +352,24 @@ fn play_appears_under_the_pointer() {
     assert!(page.sees("Play"));
     page.sized(380.0, 700.0).shot("narrow");
     page.by_hand("Ahri", Click.ctrl());
+}
+
+#[test]
+fn a_match_is_dragged_by_a_word_on_it() {
+    let mut app = backspin::test::TestApp::<Matches>::new();
+    let own = |id, name: &str| {
+        let (champion, day) = (name.to_owned(), "Saturday".to_owned());
+        Match { id, champion, is_won: true, day }
+    };
+    app.addon(|addon| addon.matches.set(vec![own(1, "Ahri"), own(2, "Jinx")]));
+    assert_eq!(app.page("week").drag("Ahri", Spot::Before, "Jinx"), Ok(()));
+    assert_eq!(app.page("week").drag("Ahri", Spot::On, "Sunday"), Ok(()), "its column takes it");
+    assert!(app.logged().iter().any(|(_, text)| text == "1 Before 2"));
+}
+
+#[test]
+fn every_word_of_the_tables_is_shown_by_the_app() {
+    let mut app = backspin::test::TestApp::<Matches>::new();
+    assert!(app.page("words").sees("face"));
+    assert!(app.page("dropped").sees("everything"));
 }

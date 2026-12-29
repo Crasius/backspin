@@ -227,6 +227,32 @@ fn what_an_add_on_must_not_miss_waits_for_the_next_host() {
     assert_eq!(next(&heard).1, another, "each once");
 }
 
+/// Regression: with more kept than fits, the word that named the game went first, and an add-on
+/// heard of clips that belonged to none.
+#[test]
+fn the_clips_of_a_long_evening_without_a_host_still_belong_to_their_game() {
+    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
+    let (serves, up) = mpsc::channel();
+    let own = Arc::clone(&clock) as Arc<dyn Clock>;
+    let stage = Stage::at(own, move |name| serves.send(server(name)).unwrap());
+    stage.link.needs(Needs::Games);
+    stage.link.tell(runs());
+    let (host, _heard) = up.recv().unwrap();
+    drop(host);
+    assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
+
+    let saved = |clip: usize| ToHost::Saved(format!("{clip}.mp4"));
+    for clip in 0..MOST_KEPT {
+        stage.link.tell(saved(clip));
+    }
+    clock.advance(LIVES);
+    stage.link.0.does(Do::Look);
+    let (_host, heard) = up.recv().unwrap();
+    assert!(matches!(next(&heard).1, ToHost::Hello { .. }));
+    assert_eq!(next(&heard).1, runs());
+    assert_eq!(next(&heard).1, saved(1), "the oldest clip made room");
+}
+
 /// Regression-prone (`AGENTS.md`, Secrets): a match report's session goes over the line, and no
 /// text made of its messages, or of an answer that does not read, holds it.
 #[test]

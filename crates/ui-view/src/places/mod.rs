@@ -216,6 +216,7 @@ impl Places {
             }
             FromHost::CancelAsk(ask) => {
                 self.waiting.borrow_mut().remove(&ask);
+                self.to_draw.borrow_mut().retain(|(asked, ..)| *asked != ask);
                 self.cancelled.borrow_mut().push(ask);
             }
             FromHost::Jobs(jobs) => *self.jobs.borrow_mut() = jobs,
@@ -773,6 +774,10 @@ mod tests {
         assert_eq!(places.take_to_draw(), [], "once");
         places.answer(2, Ok(Vec::new()));
         assert_eq!(answers(), 2);
+        says(draw());
+        says(FromHost::CancelAsk(2));
+        places.begin_frame();
+        assert_eq!(places.take_to_draw(), [], "called off before it began");
     }
 
     #[test]

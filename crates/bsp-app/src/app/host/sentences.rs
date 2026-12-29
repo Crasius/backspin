@@ -62,6 +62,7 @@ pub fn permission(permission: &Permission) -> String {
         Permission::DeleteClips => t!("addon.may.delete_clips").to_owned(),
         Permission::Record => t!("addon.may.record").to_owned(),
         Permission::Game => t!("addon.may.game").to_owned(),
+        Permission::Storage => t!("addon.may.storage").to_owned(),
     }
 }
 

@@ -530,6 +530,7 @@
       "title": "Lo que puede hacer",
       "internet": "Conectarse a {host}",
       "send_clips": "Enviar clips fuera de esta PC",
+      "storage": "Copiar clips al lugar que configures",
       "files_of": "Leer archivos de {name}",
       "files": "Leer los archivos del juego",
       "home_network": "Ofrecer clips a los dispositivos de casa",

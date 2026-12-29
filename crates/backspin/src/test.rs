@@ -37,6 +37,7 @@ use backspin_contract::op::{
 };
 use backspin_contract::package::{Permission, Setup};
 use backspin_contract::place::{Card, Content, Group, Mark, Place, Subject};
+use backspin_contract::storage::{SignIn, StorageOp, StorageState};
 use backspin_contract::view::{self, Kind, Node, On, PickRow, Spot, Value};
 use backspin_contract::{Blob, decode, encode};
 use serde::Serialize;
@@ -89,6 +90,8 @@ struct Library {
     said: RefCell<BTreeMap<String, Blob>>,
     /// By folder and path.
     files: RefCell<BTreeMap<(String, String), Vec<u8>>>,
+    /// How its storage does.
+    storage: RefCell<Option<Box<StorageState>>>,
 }
 
 impl Library {
@@ -117,6 +120,7 @@ impl Library {
             }
             Question::Running => Answer::Running(self.world.running.borrow().clone()),
             Question::Words => Answer::Words(None),
+            Question::Storage => Answer::Storage(self.storage.borrow().clone()),
         }
     }
 
@@ -865,7 +869,7 @@ impl<T: Addon> TestApp<T> {
                 self.asleep.push((self.library.world.now.get() + *span, ticket));
                 return self.open.push((ticket, op));
             }
-            Op::Confirm { .. } | Op::SetSecret { value: None, .. } if self.says_no => {
+            Op::Confirm { .. } | Op::SignIn(_) | Op::SetSecret { value: None, .. } if self.says_no => {
                 let text = "The user said no".to_owned();
                 Err(Fault { kind: FaultKind::Declined, text })
             }
@@ -970,7 +974,16 @@ impl<T: Addon> TestApp<T> {
                 library.settings.borrow_mut().insert(game.clone(), value.clone());
                 next.push_back(ToAddon::Changed(Changed::Settings));
             }
-            Op::SetSecret { name, .. } => library.secrets.borrow_mut().push(name.clone()),
+            Op::SetSecret { name, .. } | Op::SignIn(SignIn { secret: name, .. }) => {
+                library.secrets.borrow_mut().push(name.clone());
+                next.push_back(ToAddon::Changed(Changed::Settings));
+            }
+            Op::SignOut { secret } => {
+                library.secrets.borrow_mut().retain(|own| own != secret);
+                next.push_back(ToAddon::Changed(Changed::Settings));
+            }
+            // Its name there.
+            Op::Storage(StorageOp::Put { name, .. }) => return encode(name),
             Op::Clips(op) => {
                 match op {
                     ClipOp::Tag { clips, add, remove } => library.change(clips, |clip| {

@@ -14,7 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::is_default;
-use crate::place::Contribution;
+use crate::place::{Contribution, Place};
 use crate::view::{Choice, Icon};
 
 /// Whether `id` can name an add-on: words of small letters and digits with `-` between them, at
@@ -97,11 +97,17 @@ impl Setup {
                 ));
             }
         }
-        let keys: std::collections::BTreeSet<_> = self.settings.iter().map(|own| &own.key).collect();
+        let keys: std::collections::BTreeSet<_> =
+            self.settings.iter().map(|own| &own.key).collect();
         for own in &self.settings {
             if own.needs.as_ref().is_some_and(|needs| !keys.contains(needs)) {
                 problems.push(format!("the setting `{}` needs one that does not exist", own.key));
             }
+        }
+        let has_storage = self.contributions.iter().any(|own| own.place == Place::Storage);
+        if has_storage && !self.permissions.iter().any(|own| own.permission == Permission::Storage)
+        {
+            problems.push("a storage needs `app.may(Permission::Storage, \"..\")`".to_owned());
         }
         for wish in self.permissions.iter().filter(|wish| wish.reason.trim().is_empty()) {
             problems.push(format!("the user is not told why it wants {:?}", wish.permission));
@@ -140,6 +146,9 @@ pub enum Permission {
     Record,
     /// Say what happens in the game it brings.
     Game,
+    /// Keep copies of clips in the place the user sets up, and take a video off this PC once its
+    /// copy is checked and the user wants that.
+    Storage,
 }
 
 impl Permission {

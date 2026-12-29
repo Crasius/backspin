@@ -80,6 +80,7 @@ enum Outside {
     Settings,
     Running,
     Words,
+    Storage,
 }
 
 /// A view on the screen.
@@ -391,6 +392,7 @@ fn outside_changed(changed: &Changed) {
         Changed::Settings => Outside::Settings,
         Changed::Running => Outside::Running,
         Changed::Language => Outside::Words,
+        Changed::Storage => Outside::Storage,
         // Only this add-on writes what it saved, and it tells its readers itself.
         Changed::Saved(_) => return,
     };
@@ -421,6 +423,7 @@ pub(crate) fn ask(question: Question) -> Answer {
         Question::Settings { .. } | Question::HasSecret(_) => Some(Outside::Settings),
         Question::Running => Some(Outside::Running),
         Question::Words => Some(Outside::Words),
+        Question::Storage => Some(Outside::Storage),
         Question::Now | Question::Offset(_) | Question::Saved(_) => None,
     };
     if let (Some(view), Some(outside)) = (drawing(), outside) {
@@ -445,6 +448,7 @@ pub(crate) fn nothing(question: &Question) -> Answer {
         Question::HasSecret(_) => Answer::HasSecret(false),
         Question::Running => Answer::Running(None),
         Question::Words => Answer::Words(None),
+        Question::Storage => Answer::Storage(None),
     }
 }
 

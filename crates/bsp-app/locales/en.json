@@ -530,6 +530,7 @@
       "title": "What it may do",
       "internet": "Connect to {host}",
       "send_clips": "Send clips off this PC",
+      "storage": "Copy clips to the place you set up",
       "files_of": "Read files of {name}",
       "files": "Read the game's files",
       "home_network": "Offer clips to devices at home",

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::clip::{Clip, ClipId, Moment, Span};
 use crate::drawing::Drawing;
 use crate::op::Track;
+use crate::storage::Storage;
 use crate::view::{Icon, MenuEntry, Node, Picture, Tone};
 use crate::{Blob, is_default};
 
@@ -72,7 +73,8 @@ pub enum Place {
     Tray,
 
     // Behind the scenes.
-    /// A storage that keeps clips elsewhere.
+    /// A place that keeps clips elsewhere ([`crate::storage`]). Subject: none. Content: a
+    /// storage, or nothing while none is set up.
     Storage,
     /// A place another add-on opened, by its name (`league/match-heading`).
     Region(String),
@@ -180,6 +182,7 @@ pub enum Content {
     Marks(Vec<Mark>),
     /// One per frame asked for.
     Frames(Vec<Drawing>),
+    Storage(Box<Storage>),
 }
 
 /// What an add-on puts on the timeline: a moment of its own, or more about one that is there

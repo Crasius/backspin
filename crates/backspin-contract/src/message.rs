@@ -59,6 +59,8 @@ pub enum Changed {
     Saved(String),
     Running,
     Language,
+    /// How its storage does; while clips go up at most once a second.
+    Storage,
 }
 
 /// What an add-on wants done.

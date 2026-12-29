@@ -80,6 +80,7 @@ fn say_setup(engine: &Engine, file: &Path) -> Result<Setup, Box<dyn Error>> {
 fn nobody(question: Question) -> Answer {
     match question {
         Question::Now => Answer::Now(Time(0)),
+        Question::Offset(_) => Answer::Offset(0),
         Question::Clip(_) => Answer::Clip(None),
         Question::Clips(_) => Answer::Clips(Vec::new()),
         Question::Settings { .. } => Answer::Settings(None),
@@ -87,5 +88,6 @@ fn nobody(question: Question) -> Answer {
         Question::HasSecret(_) => Answer::HasSecret(false),
         Question::Running => Answer::Running(None),
         Question::Words => Answer::Words(None),
+        Question::Storage => Answer::Storage(None),
     }
 }

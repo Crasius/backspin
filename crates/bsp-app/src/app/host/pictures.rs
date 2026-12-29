@@ -6,6 +6,9 @@
 //! picture that is missing is looked for again once an add-on shows something new: a kept one
 //! comes a moment after the view that names it.
 //!
+//! **A picture that changed** ([`Shelf::kept`], [`Shelf::clips_changed`]) is read again when it is
+//! drawn next; the old one stands until the new one is there.
+//!
 //! **A picture has measure:** at most [`LARGEST`] pixels a side and [`MOST_BYTES`] of file, checked
 //! before anything is decoded; a larger one is missing. [`AT_ONCE`] of them are read at a time.
 //!
@@ -49,12 +52,18 @@ enum State {
 }
 
 struct Slot {
+    addon: String,
+    picture: Picture,
+    /// What it was asked for at; zero once it changed.
     width: u32,
     state: State,
+    /// Its latest wish: what an earlier one brings is old.
+    wish: u64,
 }
 
 struct Wish {
     id: Id,
+    number: u64,
     addon: String,
     picture: Picture,
     width: u32,
@@ -69,12 +78,13 @@ struct Inner {
     slots: HashMap<Id, Slot>,
     /// What was asked for and is not being read yet, the first first.
     wishes: VecDeque<Wish>,
+    wished: u64,
     reading: usize,
     memory: TextureMemory<Id>,
     /// Game art comes from the settings, which hold its texture.
     games: HashMap<String, Option<TextureHandle>>,
-    came: Receiver<(Id, u32, Option<ColorImage>)>,
-    send: Sender<(Id, u32, Option<ColorImage>)>,
+    came: Receiver<(Id, u64, Option<ColorImage>)>,
+    send: Sender<(Id, u64, Option<ColorImage>)>,
 }
 
 impl Default for Inner {
@@ -83,6 +93,7 @@ impl Default for Inner {
         Self {
             slots: HashMap::new(),
             wishes: VecDeque::new(),
+            wished: 0,
             reading: 0,
             memory: TextureMemory::new(&HOLDER, BUDGET),
             games: HashMap::new(),
@@ -102,7 +113,30 @@ impl Pictures for Shelf {
     }
 }
 
+impl Shelf {
+    /// `addon` kept another picture under `name`, or none any more.
+    pub fn kept(&self, addon: &str, name: &str) {
+        self.0.borrow_mut().changed(|slot| {
+            slot.addon == addon && matches!(&slot.picture, Picture::Kept(own) if own == name)
+        });
+    }
+
+    /// These clips may have other pictures now; an empty list means any clip may.
+    pub fn clips_changed(&self, clips: &[ClipId]) {
+        self.0.borrow_mut().changed(|slot| match &slot.picture {
+            Picture::Clip(clip) | Picture::ClipAt(clip, _) => {
+                clips.is_empty() || clips.contains(clip)
+            }
+            _ => false,
+        });
+    }
+}
+
 impl Inner {
+    fn changed(&mut self, is_it: impl Fn(&Slot) -> bool) {
+        self.slots.values_mut().filter(|slot| is_it(slot)).for_each(|slot| slot.width = 0);
+    }
+
     fn picture(&mut self, ctx: &Context, addon: &str, picture: &Picture, size: Vec2) -> Shown {
         if let Picture::Game(game) = picture {
             return match self.games.get(game) {
@@ -135,12 +169,21 @@ impl Inner {
                 }
             };
         }
-        // A larger one is on its way; the smaller stands meanwhile.
-        let wish = Wish { id, addon: addon.to_owned(), picture: picture.clone(), width };
+        // A larger or a newer one is on its way; the one there stands meanwhile.
+        self.wished += 1;
+        let number = self.wished;
+        let wish = Wish { id, number, addon: addon.to_owned(), picture: picture.clone(), width };
         self.wishes.push_back(wish);
         ctx.request_repaint();
-        let slot = self.slots.entry(id).or_insert(Slot { width, state: State::Loading });
+        let slot = self.slots.entry(id).or_insert_with(|| Slot {
+            addon: addon.to_owned(),
+            picture: picture.clone(),
+            width,
+            state: State::Loading,
+            wish: number,
+        });
         slot.width = width;
+        slot.wish = number;
         match &slot.state {
             State::Ready(texture) => shown(texture),
             _ => {
@@ -165,9 +208,12 @@ pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
     let mut shelf = shelf.0.borrow_mut();
     let shelf = &mut *shelf;
     let (pass, now) = (ctx.cumulative_pass_nr(), ctx.input(|input| input.time));
-    while let Ok((id, width, image)) = shelf.came.try_recv() {
+    while let Ok((id, number, image)) = shelf.came.try_recv() {
         shelf.reading -= 1;
-        let state = match image {
+        let Some(slot) = shelf.slots.get_mut(&id).filter(|slot| slot.wish == number) else {
+            continue;
+        };
+        slot.state = match image {
             Some(image) => {
                 shelf.memory.add(id, image.size, pass, now);
                 let name = "a picture of an add-on";
@@ -175,7 +221,6 @@ pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
             }
             None => State::Missing,
         };
-        shelf.slots.insert(id, Slot { width, state });
     }
     for gone in shelf.memory.sweep(pass, now) {
         shelf.slots.remove(&gone);
@@ -191,9 +236,12 @@ pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
     while shelf.reading < AT_ONCE
         && let Some(wish) = shelf.wishes.pop_front()
     {
-        let (id, width) = (wish.id, wish.width);
+        let (id, number, width) = (wish.id, wish.number, wish.width);
+        let Some(slot) = shelf.slots.get_mut(&id).filter(|slot| slot.wish == number) else {
+            continue;
+        };
         let Some(from) = find(app, &wish) else {
-            shelf.slots.insert(id, Slot { width, state: State::Missing });
+            slot.state = State::Missing;
             continue;
         };
         shelf.reading += 1;
@@ -202,7 +250,7 @@ pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
         app.background.spawner().spawn(move || {
             let image = read(&from, width, &source);
             // The shelf is gone with the app.
-            if send.send((id, width, image)).is_ok() {
+            if send.send((id, number, image)).is_ok() {
                 ctx.request_repaint();
             }
         });

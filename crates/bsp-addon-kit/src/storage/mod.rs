@@ -23,11 +23,15 @@
 //! |---|---|
 //! | `desk` | the place on the control thread: its gates, its test, what the add-on asks |
 //! | `place` | the way to the place, and what the threads that serve the app know of it |
+//! | `missing` | the clips that lie there and are not in this library |
 //! | `memory` | what is kept about it: the last test, the line's speed, a pause |
+//! | `links` | the files that public links play |
 //! | `signed` | a place whose addresses the add-on signs ([`Signs`]) |
 
 mod desk;
+mod links;
 mod memory;
+mod missing;
 mod place;
 mod signed;
 
@@ -43,12 +47,15 @@ use bsp_addon::CONTRACT;
 use bsp_addon::manifest::{Hosts, Manifest};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
+use bsp_cloud::wait::StopSignal;
 use bsp_ipc::ClientId;
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 
+pub use self::links::keep_link_files;
+pub use self::memory::Before;
 pub use self::signed::Signs;
 
 use self::desk::{Mail, PlaceDesk};
@@ -56,8 +63,9 @@ use self::memory::{Memory, Standing};
 use self::place::Reached;
 use crate::copies::Shows;
 use crate::copies::mailbox::Post;
+use crate::copies::own::FilmStrip;
 use crate::copies::run::{self, Ended, Package, Parts, Setup};
-use crate::export::InFront;
+use crate::export::{Exporter, InFront};
 use crate::pacing::Pacing;
 
 /// Reads a secret of the add-on by its name; `None` for one nobody gave.
@@ -65,6 +73,16 @@ pub type Secrets = Arc<dyn Fn(&str) -> io::Result<Option<Secret>> + Send + Sync>
 
 /// What an ask came to.
 pub type Answer = Box<dyn FnOnce(Result<Blob, Fault>) + Send>;
+
+/// Who asks for something ([`Storage::ask`]).
+pub struct Asked {
+    /// Hears how far it is, 0 to 1.
+    pub told: Arc<dyn Fn(f32) + Send + Sync>,
+    /// Ends it early.
+    pub stop: Arc<StopSignal>,
+    /// Hears what it came to, on a thread of the storage.
+    pub answer: Answer,
+}
 
 /// What a storage runs on: the user's folders, pipes and secrets, or a test's.
 #[derive(Clone)]
@@ -85,9 +103,13 @@ pub struct Ground {
     pub instance: String,
     pub secret: Secrets,
     pub signs: Arc<dyn Signs>,
-    /// Hears how it goes, at most once a second while clips are on their way. It is called on the
-    /// storage's threads.
-    pub tell: Arc<dyn Fn(StorageState) + Send + Sync>,
+    /// Makes the files of public links, and their preview strips.
+    pub exporter: Arc<dyn Exporter>,
+    pub film_strip: FilmStrip,
+    /// Hears how it goes, at most once a second while clips are on their way, and `None` once no
+    /// place is looked after any more. The app reaches the storage from the first state on. It is
+    /// called on the storage's threads.
+    pub tell: Arc<dyn Fn(Option<StorageState>) + Send + Sync>,
     /// Hears of a clip whose sidecar changed: its copy was recorded, its video left or came back.
     pub changed: Arc<dyn Fn(ClipId) + Send + Sync>,
 }
@@ -106,7 +128,7 @@ pub fn name_in_sidecars(addon: &str) -> &str {
 enum Word {
     Declare(Option<Box<said::Storage>>),
     SecretsChanged,
-    Ask(StorageOp, Answer),
+    Ask(StorageOp, Asked),
 }
 
 /// The storage of one add-on (module doc). Dropped, it ends, and waits for what is on its way to
@@ -135,9 +157,9 @@ impl Storage {
         self.send(Word::SecretsChanged);
     }
 
-    /// Does `op`; `answer` hears what it came to, on a thread of the storage.
-    pub fn ask(&self, op: StorageOp, answer: Answer) {
-        self.send(Word::Ask(op, answer));
+    /// Does `op` for `asker`.
+    pub fn ask(&self, op: StorageOp, asker: Asked) {
+        self.send(Word::Ask(op, asker));
     }
 
     fn send(&self, word: Word) {
@@ -166,7 +188,7 @@ fn keep(ground: &Ground, words: &Receiver<Word>) {
         match word {
             Word::Declare(None) => {
                 if running.take().is_some() {
-                    (ground.tell)(StorageState::default());
+                    (ground.tell)(None);
                 }
             }
             Word::Declare(Some(storage)) => {
@@ -186,9 +208,9 @@ fn keep(ground: &Ground, words: &Receiver<Word>) {
                     own.post.own(Mail::SecretsChanged);
                 }
             }
-            Word::Ask(op, answer) => match &running {
-                Some(own) => own.post.own(Mail::Ask(op, answer)),
-                None => answer(Err(fault(FaultKind::Failed, "No place is set up yet"))),
+            Word::Ask(op, asker) => match &running {
+                Some(own) => own.post.own(Mail::Ask(op, asker)),
+                None => (asker.answer)(Err(fault(FaultKind::Failed, "No place is set up yet"))),
             },
         }
     }
@@ -290,7 +312,7 @@ fn serve(
             changed: Arc::clone(&ground.changed),
         };
         Parts {
-            desk: PlaceDesk::new(way.clone(), &own, state),
+            desk: PlaceDesk::new(&ground, way.clone(), &own, state),
             place: Arc::new(Reached::new(way)),
             shows: Arc::new(told),
         }
@@ -320,7 +342,7 @@ fn manifest(ground: &Ground, name: &str) -> Manifest {
 /// Tells the host how it goes, where a program would draw its page.
 struct Told {
     state: Arc<Mutex<StorageState>>,
-    tell: Arc<dyn Fn(StorageState) + Send + Sync>,
+    tell: Arc<dyn Fn(Option<StorageState>) + Send + Sync>,
     changed: Arc<dyn Fn(ClipId) + Send + Sync>,
 }
 
@@ -335,7 +357,7 @@ impl Shows for Told {
 
     fn draw_again(&self) {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        (self.tell)(state);
+        (self.tell)(Some(state));
     }
 
     fn clip_changed(&self, clip: &str) {

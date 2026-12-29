@@ -51,10 +51,10 @@ pub mod mailbox;
 pub mod own;
 pub mod run;
 
-mod clip;
+pub(crate) mod clip;
 mod moves;
 mod places;
-mod sends;
+pub(crate) mod sends;
 mod status;
 mod work;
 
@@ -77,6 +77,7 @@ use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
 
+use self::clip::Site;
 use self::control::Moves;
 use crate::beside::StaysInUse;
 use crate::uploads::line::Address;
@@ -134,6 +135,11 @@ pub trait Place: Send + Sync + 'static {
 
     /// The way to `copy`; building it touches nothing. Why not, in the user's words.
     fn reach(&self, copy: &CloudCopy) -> Result<Arc<dyn Target>, Kept>;
+
+    /// Why the copy of `entry` stays at the place when the clip comes back to this PC.
+    fn keeps(&self, entry: &ClipEntry) -> Option<Text> {
+        self.own().and_then(|own| own.keeps(entry))
+    }
 
     /// What the add-on adds to a clip's menu ([`own`]); nothing, as most.
     fn own(&self) -> Option<&dyn own::Own> {
@@ -213,6 +219,9 @@ pub trait Desk {
 
     /// The way to the place for a new copy; why not, in the user's words.
     fn target(&self) -> Result<Arc<dyn Target>, Kept>;
+
+    /// The loop is about to start; `site` is what the threads that serve the app share.
+    fn begin(&mut self, _site: &Arc<Site>) {}
 
     /// The settings file may have changed: read it again.
     fn reload(&mut self);

@@ -39,21 +39,22 @@ fn the_shipped_profile_loads_with_its_regions_in_order() {
 fn a_game_loads_its_own_profile_in_the_chosen_language_only() {
     let finals = bsp_games::by_id(&GameId::new("the-finals")).unwrap();
     let english = finals.hud.as_ref().unwrap().language(None).unwrap();
+    let needs = finals.hud.as_ref().unwrap().needs;
     assert_eq!(Profile::for_game(finals, Some("xx")).unwrap().made_for().language, "en");
     // The English files offered as German, and as another game's.
     let leak = |files: &'static [(&'static str, &'static [u8])]| -> &'static [HudLanguage] {
         Box::leak(Box::new([HudLanguage { code: "de", files }]))
     };
     let german = Game {
-        hud: Some(HudDef { languages: leak(english.files) }),
+        hud: Some(HudDef { languages: leak(english.files), needs }),
         events: finals.events,
         ..Game::listed("the-finals", "THE FINALS", &[], None)
     };
     let err = Profile::for_game(&german, Some("de")).unwrap_err();
     assert!(matches!(err, ProfileError::NotTheGames { .. }), "{err}");
     assert_eq!(err.to_string(), "the-finals hud/de shipped a profile made for the-finals in en");
-    let other =
-        Game { hud: Some(HudDef { languages: &[] }), ..Game::listed("other", "Other", &[], None) };
+    let hud = Some(HudDef { languages: &[], needs });
+    let other = Game { hud, ..Game::listed("other", "Other", &[], None) };
     assert!(matches!(Profile::for_game(&other, None), Err(ProfileError::NoHud(_))));
 }
 

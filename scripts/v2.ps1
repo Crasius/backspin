@@ -2,7 +2,7 @@
 #
 #   pwsh -File scripts/v2.ps1                 build what changed, then start the app
 #   pwsh -File scripts/v2.ps1 -Recorder       its recorder too (it records beside the installed one)
-#   pwsh -File scripts/v2.ps1 -NewLibrary     throw the invented library away and draw it again
+#   pwsh -File scripts/v2.ps1 -NewLibrary     begin anew: the invented library and the first screen
 #   pwsh -File scripts/v2.ps1 -NoStart        only build
 #
 # Everything lies in `dist\v2`: the programs, and every add-on of `addons\` as a package in
@@ -12,7 +12,8 @@
 # that run from `dist\v2` are ever stopped.
 #
 # The library is invented (tools/demo-library): videos a program draws and matches nobody played.
-# The first start draws it, which takes a few minutes; later ones leave it alone.
+# The first start draws it, which takes about a minute; later ones leave it alone. Which add-ons are
+# on is asked by the first screen of the app.
 
 [CmdletBinding()]
 param(
@@ -123,7 +124,7 @@ if ($NewLibrary) {
            (Join-Path $env:APPDATA 'Backspin-v2')
     $own | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force
 }
-$library = ("$built\demo-library.exe", "$built\sample-clips.exe", $dist) -replace '\\', '/'
+$library = ("$built\demo-library.exe", "$built\sample-clips.exe") -replace '\\', '/'
 if (-not (Invoke-Build $repo $library)) { Fail 'The library was not made; the reason stands above.' }
 
 if ($NoStart) {
@@ -132,5 +133,5 @@ if ($NoStart) {
 }
 if ($Recorder) { Start-Process (Join-Path $dist 'Backspin Recorder.exe') }
 Start-Process (Join-Path $dist 'Backspin.exe')
-Step 'Backspin 2 is starting.'
+Step 'Backspin 2 is starting. Its first screen asks what it should do; -NewLibrary has it ask again.'
 Write-Host '  An add-on of your own: cd addons; .\backspin new my-addon'

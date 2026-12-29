@@ -234,6 +234,7 @@ fn job(ring: &mut ReplayRing, stream: &Stream1440, paths: &AppPaths, n: i64) -> 
         tracks: stream.tracks.clone(),
         draft: draft(n),
         events: Vec::new(),
+        labels: Vec::new(),
         input: None,
         paths: paths.clone(),
         utc_offset_minutes: 0,

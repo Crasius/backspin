@@ -26,10 +26,10 @@ use std::marker::PhantomData;
 use std::pin::Pin;
 use std::rc::Rc;
 
-use backspin::contract::{Blob, decode, encode};
+use backspin::contract::{Blob, encode};
 use backspin::interface::{Interface, Provide};
 use backspin::prelude::*;
-use bsp_integration::{Game, GameAnswer, GameAsk, LogLine, Running};
+use bsp_integration::{Game, GameAnswer, GameAsk, LogLine, Running, StatsRun};
 use bsp_model::game::GameSource;
 
 /// The interface the recorder asks a game's add-on over.
@@ -39,7 +39,7 @@ pub const METHOD: &str = "ask";
 
 /// Asks the add-on of a game what the recorder asks it, from another add-on or a test.
 pub async fn ask(ask: GameAsk) -> Result<GameAnswer> {
-    backspin::interface::call(NAME, METHOD, ask).await
+    backspin::interface::call(NAME, METHOD, 0, ask).await
 }
 
 /// Brings `game` with its facts and its code.
@@ -83,7 +83,10 @@ pub struct Seen<'a> {
     pub path: &'a str,
     /// Empty with an empty path: the game's local API is silent.
     pub body: &'a [u8],
+    /// When it came; of a run's file, its last write.
     pub at: Time,
+    /// What the game's own code read in a run's file.
+    pub run: Option<&'a StatsRun>,
 }
 
 type Hook = Rc<dyn Fn(&dyn Any, &Seen<'_>)>;
@@ -115,7 +118,7 @@ impl Reader {
 /// every body it needs, so its bodies are told once it is whole.
 fn tell(own: &dyn Any, hook: &dyn Fn(&dyn Any, &Seen<'_>), heard: &GameAsk, answer: &GameAnswer) {
     let say = |source, path: &str, body: &str| {
-        hook(own, &Seen { source, path, body: body.as_bytes(), at: app::now() });
+        hook(own, &Seen { source, path, body: body.as_bytes(), at: app::now(), run: None });
     };
     match (heard, answer) {
         (GameAsk::Push { body, .. }, GameAnswer::Said(_)) => {
@@ -136,8 +139,15 @@ fn tell(own: &dyn Any, hook: &dyn Fn(&dyn Any, &Seen<'_>), heard: &GameAsk, answ
             });
             say(GameSource::LogFile, "", &lines.collect::<Vec<_>>().join("\n"));
         }
-        (GameAsk::Run { name, text }, GameAnswer::Run(Ok(_))) => {
-            say(GameSource::StatsFiles, name, text);
+        (GameAsk::Run { name, text, written }, GameAnswer::Run(Ok(run))) => {
+            let seen = Seen {
+                source: GameSource::StatsFiles,
+                path: name,
+                body: text.as_bytes(),
+                at: Time(written.as_unix_millis()),
+                run: Some(run),
+            };
+            hook(own, &seen);
         }
         _ => {}
     }
@@ -153,14 +163,14 @@ impl Interface for Asked {
 impl<T: 'static> Provide<T> for Asked {
     fn serve(
         this: Rc<T>,
-        method: &str,
-        args: Blob,
+        asked: backspin::interface::Asked,
     ) -> Option<Pin<Box<dyn Future<Output = Result<Blob>>>>> {
-        if method != METHOD {
+        if asked.method != METHOD {
             return None;
         }
         Some(Box::pin(async move {
-            let ask: GameAsk = decode(&args.0).map_err(|error| Error::new(error.to_string()))?;
+            // The recorder asks too, which knows no shape.
+            let ask: GameAsk = asked.read(0)?;
             Ok(Blob(encode(&inject::<Reader>().answer(&*this, ask))))
         }))
     }

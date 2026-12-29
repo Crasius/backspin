@@ -18,6 +18,7 @@ use serde::de::DeserializeOwned;
 
 use crate::clip::ClipId;
 use crate::op::{HttpReply, Media, Offer, Samples};
+use crate::storage::Published;
 use crate::{Blob, Malformed, decode, encode};
 
 /// One kind of answer.
@@ -59,6 +60,13 @@ pub const CLIP: Kind<ClipId> = kind();
 pub const MEDIA: Kind<Media> = kind();
 /// `MediaOp::ReadSound`.
 pub const SOUND: Kind<Samples> = kind();
+
+/// `StorageOp::Publish`.
+pub const PUBLISHED: Kind<Published> = kind();
+/// `StorageOp::ClipsOf`: each file that is a clip's, with the clip.
+pub const CLIPS_OF: Kind<Vec<(String, ClipId)>> = kind();
+/// `StorageOp::BringBack`: how many clips came back.
+pub const COUNT: Kind<u32> = kind();
 
 /// On the way of anything that takes long: how much of it is done, 0 to 1.
 pub const PART: Kind<f32> = kind();

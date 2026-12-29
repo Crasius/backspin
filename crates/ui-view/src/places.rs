@@ -142,6 +142,7 @@ pub struct Places {
     /// The host that asked and worked is gone since the last look.
     is_host_gone: Cell<bool>,
     changed_clips: RefCell<Option<Vec<ClipId>>>,
+    changed_pictures: RefCell<Vec<(String, String)>>,
     jobs: RefCell<Vec<JobState>>,
     failed: RefCell<Vec<(String, String)>>,
     /// How often each add-on failed at something.
@@ -170,6 +171,7 @@ impl Places {
             cancelled: RefCell::default(),
             is_host_gone: Cell::new(false),
             changed_clips: RefCell::default(),
+            changed_pictures: RefCell::default(),
             jobs: RefCell::default(),
             failed: RefCell::default(),
             failures: RefCell::default(),
@@ -251,6 +253,9 @@ impl Places {
                 if is_any {
                     all.clear();
                 }
+            }
+            FromHost::PictureKept { addon, name } => {
+                self.changed_pictures.borrow_mut().push((addon, name));
             }
             FromHost::CancelAsk(ask) => {
                 self.waiting.borrow_mut().remove(&ask);
@@ -586,6 +591,11 @@ impl Places {
 
     /// Answers a question once; one whose add-on waits no longer, or whose host is gone, is not
     /// answered.
+    /// The pictures add-ons kept anew since the last call: the add-on and the name.
+    pub fn take_changed_pictures(&self) -> Vec<(String, String)> {
+        self.changed_pictures.take()
+    }
+
     pub fn answer(&self, ask: u64, result: Result<Vec<u8>, Fault>) {
         if !self.waiting.borrow_mut().remove(&ask) {
             return;

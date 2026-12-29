@@ -72,13 +72,21 @@ pub struct Setup {
     /// Whether it works while no window is open and no game of it runs.
     #[serde(skip_serializing_if = "is_default")]
     pub works_in_background: bool,
+    /// Whether it is on until the user says otherwise: it brings something Backspin did before it
+    /// had add-ons. Honoured only for one that ships with Backspin.
+    #[serde(skip_serializing_if = "is_default")]
+    pub on_at_first: bool,
     /// The games it brings, each as the JSON `bsp-integration` reads.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub games: Vec<String>,
-    /// Colours and corners. The user can pick them for the whole app; the add-on's own pages wear
-    /// them always.
+    /// Colours and corners the user can pick for the whole app.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<Theme>,
+    /// Colours of the add-on's own surfaces: its pages, its sheets and its panels beside the
+    /// player. The corners stay the app's, and so does everything of the add-on that stands among
+    /// the app's own things: cards, menus, headings, settings. The user can switch it off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look: Option<Theme>,
 }
 
 impl Setup {
@@ -112,6 +120,15 @@ impl Setup {
         if has_storage && !self.permissions.iter().any(|own| own.permission == Permission::Storage)
         {
             problems.push("a storage needs `app.may(Permission::Storage, \"..\")`".to_owned());
+        }
+        for own in &self.contributions {
+            if let crate::place::Place::Region(name) = &own.place
+                && !name.contains('/')
+            {
+                problems.push(format!(
+                    "`{name}` is no place of another add-on: write its id before it, `<add-on>/{name}`"
+                ));
+            }
         }
         for wish in self.permissions.iter().filter(|wish| wish.reason.trim().is_empty()) {
             problems.push(format!("the user is not told why it wants {:?}", wish.permission));
@@ -355,8 +372,10 @@ mod tests {
         let json = serde_json::to_string(&package).unwrap();
         assert!(!json.contains("theme"), "{json}");
         package.setup.theme = Some(Theme::dark([("accent", "#ffd23f")]));
+        package.setup.look = Some(Theme::both([], [("frame", "#f0e6d2")]));
         let json = serde_json::to_string(&package).unwrap();
         assert!(json.contains(r##""theme":{"dark":{"accent":"#ffd23f"}}"##), "{json}");
+        assert!(json.contains(r##""look":{"light":{"frame":"#f0e6d2"}}"##), "{json}");
         assert_eq!(serde_json::from_str::<Package>(&json).unwrap(), package);
     }
 }

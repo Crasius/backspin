@@ -15,6 +15,7 @@
 use std::path::Path;
 
 use bsp_i18n::t;
+use egui::emath::GuiRounding;
 use egui::load::SizedTexture;
 use egui::{
     Align, Color32, Id, Image, Mesh, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2,
@@ -123,7 +124,8 @@ fn gray(share: f32) -> u8 {
 pub(super) fn gradient(ui: &Ui, frame: Rect, height: f32, alpha: f32) {
     let inset = f32::from(RADIUS);
     let top = frame.bottom() - height;
-    let foot_top = frame.bottom() - inset;
+    // On a whole pixel: what lies above it and below it meets there without a line between.
+    let foot_top = (frame.bottom() - inset).round_to_pixels(ui.ctx().pixels_per_point());
     let at = |y: f32| Color32::from_black_alpha(gray(alpha * ((y - top) / height).clamp(0.0, 1.0)));
     let mut mesh = Mesh::default();
     mesh.colored_vertex(pos2(frame.left(), top), at(top));
@@ -134,9 +136,12 @@ pub(super) fn gradient(ui: &Ui, frame: Rect, height: f32, alpha: f32) {
     mesh.add_triangle(1, 3, 2);
     ui.painter().add(mesh);
     // The last few points follow the picture's rounded corners.
-    let foot = Rect::from_min_max(pos2(frame.left(), foot_top), frame.max);
+    let foot = Rect::from_min_max(pos2(frame.left(), foot_top - inset), frame.max);
     let corners = egui::CornerRadius { nw: 0, ne: 0, sw: RADIUS, se: RADIUS };
-    ui.painter().rect_filled(foot, corners, at(frame.bottom() - inset / 2.0));
+    // Its own upper edge would be soft and let the picture through as a line: it is cut off there.
+    let cut = ui.painter().clip_rect().intersect(foot.with_min_y(foot_top));
+    let painter = ui.painter().with_clip_rect(cut);
+    painter.rect_filled(foot, corners, at(frame.bottom() - inset / 2.0));
 }
 
 /// The ring around a tile (`box-shadow: 0 0 0 2px`): outside the picture, in the gap.

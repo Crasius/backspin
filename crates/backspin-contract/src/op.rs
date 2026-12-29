@@ -56,6 +56,24 @@ impl Question {
             _ => None,
         }
     }
+
+    /// The answer where there is nobody to ask: no clip, nothing saved, no game, the year 1970.
+    pub fn unanswered(&self) -> Answer {
+        match self {
+            Self::Now => Answer::Now(Time(0)),
+            Self::Offset(_) => Answer::Offset(0),
+            Self::Clip(_) => Answer::Clip(None),
+            Self::Clips(_) => Answer::Clips(Vec::new()),
+            Self::Settings { .. } => Answer::Settings(None),
+            Self::Saved(_) => Answer::Saved(None),
+            Self::HasSecret(_) => Answer::HasSecret(false),
+            Self::Running => Answer::Running(None),
+            Self::Words => Answer::Words(None),
+            Self::Storage => Answer::Storage(None),
+            Self::AboutInput(_) => Answer::AboutInput(None),
+            Self::Input { .. } => Answer::Input(None),
+        }
+    }
 }
 
 /// The answer to a [`Question`], in its order.
@@ -185,7 +203,9 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "is_default")]
         is_popup: bool,
     },
-    CloseSheet { id: String },
+    CloseSheet {
+        id: String,
+    },
 
     // Work the user can watch.
     /// A line in the activity list until the ticket is dropped.
@@ -220,12 +240,25 @@ pub enum Op {
 /// What can be done to clips.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ClipOp {
-    Tag { clips: Vec<ClipId>, add: Vec<String>, remove: Vec<String> },
-    SetTitle { clip: ClipId, title: String },
-    SetFavourite { clips: Vec<ClipId>, is_on: bool },
+    Tag {
+        clips: Vec<ClipId>,
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
+    SetTitle {
+        clip: ClipId,
+        title: String,
+    },
+    SetFavourite {
+        clips: Vec<ClipId>,
+        is_on: bool,
+    },
     /// Keeps what the add-on knows about clips, under its own id; an empty blob removes it. One
     /// change for all of them.
-    SetFacts { name: String, values: Vec<(ClipId, Blob)> },
+    SetFacts {
+        name: String,
+        values: Vec<(ClipId, Blob)>,
+    },
     /// Uses a picture as the clip's own.
     SetPicture {
         clip: ClipId,
@@ -241,7 +274,10 @@ pub enum Target {
     /// A page of an add-on (its own when the id has no `/`).
     Page(String),
     Settings(String),
-    Clip { clip: ClipId, at: Option<Span> },
+    Clip {
+        clip: ClipId,
+        at: Option<Span>,
+    },
     /// The wall with these clips only, as a click on a node that shows them does it.
     Wall(Shows),
     /// An address in the browser.

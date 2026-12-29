@@ -91,16 +91,17 @@ impl Find {
     }
 }
 
-/// What can be done with several clips at once.
-pub fn tag(clips: impl IntoIterator<Item = ClipId>, words: &[&str]) {
+/// Puts words on clips: `clips::tag([clip.id], &["ace", "clutch"])`.
+pub fn tag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>]) {
     let clips = clips.into_iter().collect();
-    let add = words.iter().map(|&word| word.to_owned()).collect();
+    let add = words.iter().map(|word| word.as_ref().to_owned()).collect();
     run::order(Op::Clips(ClipOp::Tag { clips, add, remove: Vec::new() }));
 }
 
-pub fn untag(clips: impl IntoIterator<Item = ClipId>, words: &[&str]) {
+/// Takes words off clips.
+pub fn untag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>]) {
     let clips = clips.into_iter().collect();
-    let remove = words.iter().map(|&word| word.to_owned()).collect();
+    let remove = words.iter().map(|word| word.as_ref().to_owned()).collect();
     run::order(Op::Clips(ClipOp::Tag { clips, add: Vec::new(), remove }));
 }
 

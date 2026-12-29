@@ -9,6 +9,8 @@
 //!
 //! [`Permission::Input`]: crate::package::Permission::Input
 
+#![expect(clippy::many_single_char_names, reason = "the bytes of a row, one letter each")]
+
 use serde::{Deserialize, Serialize};
 
 use crate::clip::Span;
@@ -199,6 +201,7 @@ pub struct Depth {
     pub at: i32,
     pub key: Key,
     /// Of 65,535.
+    #[expect(clippy::struct_field_names, reason = "the depth of a key is a depth")]
     pub depth: u16,
 }
 

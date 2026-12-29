@@ -55,6 +55,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> Result<()> {
         WASI,
         "clock_time_get",
         |mut caller: Caller<'_, State>, _clock: u32, _precision: u64, at: u32| {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "this is the clock an add-on's own library asks"
+            )]
             let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
             let nanos = u64::try_from(since.as_nanos()).unwrap_or(u64::MAX);
             write(&mut caller, at, &nanos.to_le_bytes())

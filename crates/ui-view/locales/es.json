@@ -1,0 +1,21 @@
+{
+  "number": {
+    "less": "Bajar {name}",
+    "more": "Subir {name}"
+  },
+  "item": {
+    "fold": "Contraer",
+    "unfold": "Desplegar",
+    "name": "Nombre",
+    "name_hint": "Nombre"
+  },
+  "split": {
+    "name": "Ancho de la parte izquierda"
+  },
+  "picker": {
+    "create": "{offer} «{name}»",
+    "search": "Buscar"
+  },
+  "progress": "Progreso",
+  "qr": "Código QR"
+}

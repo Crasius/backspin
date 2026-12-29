@@ -1,0 +1,12 @@
+{
+  "id": "my-addon",
+  "name": "My addon",
+  "version": "0.1.0",
+  "description": "Colors of your own.",
+  "author": "",
+  "theme": {
+    "dark": { "frame": "#141a26", "text_primary": "#e8eefc", "accent": "#7fb2ff" },
+    "light": { "frame": "#eef2fb", "text_primary": "#16203a", "accent": "#2459c4" },
+    "radius": 10
+  }
+}

@@ -4,14 +4,10 @@
 //! - **The address and the trust** are constants of the game ([`PollDef::port`],
 //!   [`PollDef::root_pem`], the one root its TLS certificate chains to); the client that dials
 //!   them is `bsp-events`' loopback client.
-//! - **A round** ([`PollRound`]) runs once a second: its GETs over the client
+//! - **A round** ([`PollRound`]) runs on the poll thread once a second: its GETs over the client
 //!   ([`LoopbackGet`]) and their parse, into one snapshot of the game's own type. It keeps what
 //!   a match needs only once (League: the player's name) until a round fails.
-//! - **A round is run again for each GET.** A game's code cannot wait (it runs in an add-on), so
-//!   the machinery hands a round the bodies it has: the first one it lacks ends the round with
-//!   [`RoundError::Pending`], is fetched, and the round runs again with it (`crate::GameAsk`).
-//!   A round passes `Pending` on as it came and forgets nothing for it.
-//! - **A tracker** ([`PollTracker`]) turns snapshots into events
+//! - **A tracker** ([`PollTracker`]) runs on the control thread: it turns snapshots into events
 //!   and starts over ([`PollTracker::reset`]) when the API goes silent or its thread starts, so
 //!   the next answer is a baseline. It may state facts of the match its snapshots show that the
 //!   library files its clips under ([`PollTracker::facet`]; `bsp_model::clip::facets`).
@@ -25,27 +21,23 @@ use std::vec::Drain;
 use bsp_i18n::t;
 use bsp_model::clip::FacetKind;
 use bsp_model::event::Event;
-use bsp_model::kept::{self, Str};
 use bsp_model::time::Timestamp;
-use serde::{Deserialize, Serialize};
 
 /// A game's poll API (module doc).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Debug)]
 pub struct PollDef {
     /// Its port on `127.0.0.1`, never configured.
     pub port: u16,
     /// The one root certificate its TLS certificate must chain to, PEM.
-    #[serde(deserialize_with = "kept::text")]
-    pub root_pem: Str,
+    pub root_pem: &'static [u8],
+    pub tracker: PollTrackerDef,
 }
 
 /// Why a round returned no data (module doc, Not answering is quiet).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RoundError {
     /// The API refused the connection or answered without data.
     NotAnswering,
-    /// The body asked for is not there yet: the round runs again with it (module doc).
-    Pending,
     /// Anything else: a certificate that is not the pinned root's, a malformed response.
     Failed(String),
 }
@@ -53,7 +45,7 @@ pub enum RoundError {
 impl fmt::Display for RoundError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotAnswering | Self::Pending => f.write_str(t!("poll.silent")),
+            Self::NotAnswering => f.write_str(t!("poll.silent")),
             Self::Failed(reason) => f.write_str(reason),
         }
     }
@@ -71,7 +63,7 @@ pub trait LoopbackGet {
     fn get(&mut self, path: &str) -> Result<&[u8], RoundError>;
 }
 
-/// What a game crate implements for its rounds (module doc, A round).
+/// What a game crate implements for the poll thread (module doc, A round).
 pub trait PollRound: Default + Send + 'static {
     type Snapshot: Send + 'static;
 
@@ -80,7 +72,7 @@ pub trait PollRound: Default + Send + 'static {
     fn read(&mut self, api: &mut dyn LoopbackGet) -> Result<Self::Snapshot, RoundError>;
 }
 
-/// What a game crate implements to read events out of them (module doc, A tracker).
+/// What a game crate implements for the control thread (module doc, A tracker).
 pub trait PollTracker: Default + fmt::Debug + Send + 'static {
     type Snapshot: 'static;
 
@@ -97,7 +89,7 @@ pub trait PollTracker: Default + fmt::Debug + Send + 'static {
     }
 }
 
-/// One round's snapshot, its type put away.
+/// One round's snapshot, boxed for the control queue.
 pub struct PollSnapshot(Box<dyn Any + Send>);
 
 impl PollSnapshot {
@@ -117,7 +109,7 @@ impl fmt::Debug for PollSnapshot {
     }
 }
 
-/// A game's round, its type put away.
+/// A game's round as the poll thread holds it.
 pub trait DynPollRound: Send {
     fn read(&mut self, api: &mut dyn LoopbackGet) -> Result<PollSnapshot, RoundError>;
 }
@@ -128,7 +120,7 @@ impl<R: PollRound> DynPollRound for R {
     }
 }
 
-/// A game's tracker, its type put away.
+/// A game's tracker as the control thread holds it.
 pub trait DynPollTracker: fmt::Debug + Send {
     /// The events `snapshot`, received at `at`, adds; a snapshot of another type adds none.
     fn feed(&mut self, snapshot: &PollSnapshot, at: Timestamp, out: &mut dyn FnMut(Event));
@@ -153,7 +145,7 @@ impl<T: PollTracker> DynPollTracker for T {
 }
 
 /// A round and a tracker of one snapshot type, erased.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct PollTrackerDef {
     round: fn() -> Box<dyn DynPollRound>,
     tracker: fn() -> Box<dyn DynPollTracker>,

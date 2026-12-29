@@ -1,12 +1,12 @@
 //! Overwatch: recorded as `Overwatch.exe`, auto clips through screen rules, since
 //! Blizzard publishes no local API for a match's events (rule `detect`; `docs/games.md`,
-//! Overwatch). The crate holds data only: one HUD profile per HUD language under `game/hud/<code>/`
+//! Overwatch). The crate holds data only: one HUD profile per HUD language under `hud/<code>/`
 //! (`profile.json`, `manifest.json` and the 1-bit masks, DT-08), which `bsp-detect` loads and
 //! checks, and the event kinds those profiles name (module `events`).
 //!
 //! - **The elimination notice.** For every elimination the player takes part in, the game shows
 //!   a box below the crosshair with a skull and the eliminated player's name; the newest stands
-//!   on top and pushes the older ones down. The English profile (`game/hud/en/`) reads the skull as
+//!   on top and pushes the older ones down. The English profile (`hud/en/`) reads the skull as
 //!   the banner's word and the name beside it, so another name moves the skull and is the next
 //!   event (`bsp_detect::fusion`), and takes the upper of two lines (`newest_on_top`). An assist
 //!   is the same box with `ASSIST` before the name; the word, of a higher rank, names it, since
@@ -20,7 +20,7 @@
 //!   ultrawide pictures are not supported.
 //! - **Not built.** The multi-kill callouts, the kill feed and a Play-of-the-Game check.
 //!   Numbers, limits and what is still to be checked: `docs/games.md`, Overwatch.
-//! - **Settings** ([`HudNeeds`]): the game runs in Steam's language of the app, read
+//! - **Settings** ([`HUD_NEEDS`]): the game runs in Steam's language of the app, read
 //!   from its app manifest; `Settings_v0.ini` holds no language, and an install from Battle.net
 //!   keeps it in the Battle.net app's settings, not known where, so its page shows the language
 //!   list alone. The text class reads no hue, but the `plate` class reads the box's red and the
@@ -34,21 +34,28 @@ pub mod events;
 
 bsp_i18n::catalog!("en", "de", "es");
 
-use bsp_i18n::text;
+use bsp_i18n::{Text, text};
+use bsp_integration::language::steam_manifest_language;
 use bsp_integration::{
-    Code, ColourNeed, ElementRole, Fact, FactKind, Game, HudDef, HudElement, HudLanguage, HudNeeds,
-    HudPart, Setting, SettingFile, SettingRead, SourceAbout,
+    ColourNeed, ElementRole, Fact, FactKind, Game, HudDef, HudElement, HudNeeds, HudPart, Setting,
+    SettingFile, SourceAbout, hud_language,
 };
 use bsp_model::game::GameSource;
 
+/// The tile's built-in picture for an install from Battle.net, which leaves no Steam
+/// art: Steam's store header of the game, 460 by 215, Season 5.
+pub const ART_HEADER: &[u8] = include_bytes!("../art/header.jpg");
+/// The banner's built-in picture: Steam's library hero of the game, 1280 wide.
+pub const ART_HERO: &[u8] = include_bytes!("../art/hero.jpg");
+/// The credit of the built-in art: whose pictures they are.
+pub const ART_CREDIT: Text = text!("credit");
+
 /// Overwatch (crate doc).
 pub const GAME: Game = Game {
-    words: &WORDS,
     id: "overwatch",
     name: "Overwatch",
     executables: &["Overwatch.exe"],
     steam_app_id: Some(2_357_570),
-    art_credit: Some(text!("credit")),
     modes: &[],
     rounds: false,
     round_ends: &[],
@@ -90,14 +97,20 @@ pub const GAME: Game = Game {
     log: None,
     report: None,
     hud: Some(HudDef {
-        languages: &[HudLanguage::of("en")],
-        needs: HudNeeds {
-            language: Some(Setting {
-                file: SettingFile::SteamManifest,
-                read: SettingRead::SteamLanguage,
-            }),
-            colours: ColourNeed::DefaultOnly(None),
-        },
+        languages: &[hud_language!(
+            "en",
+            ["profile.json", "manifest.json", "skull.png", "assist.png"]
+        )],
     }),
-    code: Code::NONE,
 };
+
+/// What Overwatch's HUD rules need of its settings (crate doc).
+pub const HUD_NEEDS: HudNeeds = HudNeeds {
+    language: Some(Setting { file: SettingFile::SteamManifest, read: steam_language }),
+    colours: ColourNeed::DefaultOnly(None),
+};
+
+/// Steam's language of the game from its app manifest's text.
+fn steam_language(text: &str) -> Option<String> {
+    steam_manifest_language(text).map(str::to_owned)
+}

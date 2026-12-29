@@ -234,6 +234,7 @@ impl Clip {
             brought_back: false,
             moved_from: Vec::new(),
             input_removed: false,
+            ext: std::collections::BTreeMap::new(),
             collections: self.collections.clone(),
             rounds: Vec::new(),
             matches: Vec::new(),

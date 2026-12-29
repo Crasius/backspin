@@ -17,6 +17,15 @@ use crate::is_default;
 use crate::place::Contribution;
 use crate::view::{Choice, Icon};
 
+/// Whether `id` can name an add-on: words of small letters and digits with `-` between them, at
+/// most 48 characters. It is then safe as a folder, a file and a part of a name.
+pub fn is_id(id: &str) -> bool {
+    let is_word = |word: &str| {
+        !word.is_empty() && word.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    };
+    id.len() <= 48 && id.split('-').all(is_word)
+}
+
 /// `addon.json`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

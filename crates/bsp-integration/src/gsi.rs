@@ -1,21 +1,23 @@
 //! A game's push integration through Valve's Game State Integration (`GameSource::LocalApiPush`,
 //! rule `anticheat`, AC-04): where its config file goes ([`GsiDef`]), the components it asks for
-//! and the tracker that turns its payloads into events ([`GsiTracker`], [`crate::Code::push`]).
+//! and the tracker that turns its payloads into events ([`GsiTracker`]).
 //!
 //! - **One listener for all.** `bsp-events` runs one loopback listener; it reads each body's
-//!   envelope, finds the game by its `provider.appid` (`Game::steam_app_id`) and hands the body
-//!   to that game's code, which parses it ([`GsiTrackerDef::parse`]) and feeds its tracker; a
-//!   body of the wrong shape is refused.
-//! - **A tracker lives as long as the listener.** It is made when the listener starts
-//!   ([`GsiTrackerDef::make`]), so its first payload is the baseline: what happened before it is
-//!   no moment.
+//!   envelope, finds the game by its `provider.appid` (`Game::steam_app_id`) and parses the body
+//!   as that game's payload with [`GsiTrackerDef::parse`], on the listener's thread, so a body of
+//!   the wrong shape is refused there. The payload crosses to the control thread boxed
+//!   ([`GsiPayload`]) and feeds only its game's tracker.
+//! - **Trackers live for the recorder's life.** The engine makes one tracker per push game at its
+//!   start ([`GsiTrackerDef::make`]) and feeds it every payload of its game, also while no session
+//!   of the game runs, so its baseline stays current.
 //! - **Rounds and matches.** A payload may report the state of its round
 //!   ([`GsiTracker::round_state`], read from the payload itself, not from the tracker: a round's
 //!   end is no event the library shows); a tracker may report the match it follows and its mode
 //!   ([`GsiTracker::current_match`]), which gates auto clips by the user's mode choices.
 //! - **Facets.** A tracker may state facts of the match it follows that the library files its
 //!   clips under ([`GsiTracker::facet`]; `bsp_model::clip::facets`): only what the payloads state
-//!   exactly, in the words the player knows them by. They are asked for after each payload.
+//!   exactly, in the words the player knows them by. The engine asks after each payload and keeps
+//!   what changed.
 
 use std::any::Any;
 use std::fmt;
@@ -24,31 +26,25 @@ use std::vec::Drain;
 use bsp_model::clip::FacetKind;
 use bsp_model::event::{Event, RoundState};
 use bsp_model::game::{GameId, ModeDef};
-use bsp_model::kept::{self, Str};
 use bsp_model::time::Timestamp;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 
 /// Where a game's GSI config file goes and what it asks for (module doc).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Debug)]
 pub struct GsiDef {
     /// The game's folder under `<Steam library>\steamapps\common\`.
-    #[serde(deserialize_with = "kept::text")]
-    pub install_dir: Str,
+    pub install_dir: &'static str,
     /// The folders from the install folder down to where the config file goes.
-    #[serde(deserialize_with = "kept::texts")]
-    pub config_dir: &'static [Str],
+    pub config_dir: &'static [&'static str],
     /// Whether the integration creates the last folder of [`Self::config_dir`] when a fresh
     /// install lacks it.
-    #[serde(default)]
     pub config_dir_may_be_missing: bool,
     /// The Steam launch option the game needs before it posts, if any.
-    #[serde(default, deserialize_with = "kept::maybe_text")]
-    pub launch_option: Option<Str>,
+    pub launch_option: Option<&'static str>,
     /// The GSI components the tracker reads; nothing else is asked for (rule `anticheat`,
     /// AC-08: `docs/games.md` lists them).
-    #[serde(deserialize_with = "kept::texts")]
-    pub components: &'static [Str],
+    pub components: &'static [&'static str],
+    pub tracker: GsiTrackerDef,
 }
 
 /// The match a tracker follows (module doc, Rounds and matches).
@@ -147,7 +143,7 @@ impl<T: GsiTracker> DynGsiTracker for T {
 }
 
 /// A tracker type, erased (module doc, Typed inside, erased outside in the crate doc).
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct GsiTrackerDef {
     parse: fn(GameId, &[u8]) -> serde_json::Result<GsiPayload>,
     make: fn() -> Box<dyn DynGsiTracker>,
@@ -180,6 +176,7 @@ fn make<T: GsiTracker>() -> Box<dyn DynGsiTracker> {
 #[cfg(test)]
 mod tests {
     use bsp_model::event::{BOOKMARK, EventDef, EventSource};
+    use serde::Deserialize;
 
     use super::*;
 

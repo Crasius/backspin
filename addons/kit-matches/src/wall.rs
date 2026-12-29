@@ -44,7 +44,7 @@ impl<G: MatchGame> Matches<G> {
             picture(self.face(&of.who)).size(40.0).round().hint(&of.who.name),
             column((
                 row((heading(&of.who.name).one_line(), result_chip(of))).gap(Space::Small),
-                small(join([of.about(), app::when(of.started)])).muted().one_line(),
+                small(join([of.about(), of.started.when()])).muted().one_line(),
             ))
             .gap(Space::None),
             spacer(),
@@ -84,9 +84,9 @@ impl<G: MatchGame> Matches<G> {
         let all = self.all();
         let Some(newest) = all.first() else { return View::default() };
         let playing = self.playing().is_some();
-        let today = app::local(app::now()).days();
+        let today = app::now().day();
         let of_today: Vec<&Match> =
-            all.iter().take_while(|of| app::local(of.started).days() == today).collect();
+            all.iter().take_while(|of| of.started.day() == today).collect();
         let won = of_today.iter().filter(|of| of.outcome.won()).count();
         let lost = of_today.iter().filter(|of| of.outcome.lost()).count();
         let day = (won + lost > 1).then(|| small(format!("Today {won} won, {lost} lost")).muted());
@@ -97,7 +97,7 @@ impl<G: MatchGame> Matches<G> {
             (!playing).then(|| result_chip(newest)),
             small(match playing {
                 true => newest.about(),
-                false => app::when(newest.started),
+                false => newest.started.when(),
             })
             .muted(),
             spacer(),

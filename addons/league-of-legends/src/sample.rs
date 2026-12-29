@@ -42,7 +42,6 @@ use Part::{Assist, Death, Kill as Killed};
 
 const DAY: i64 = 24 * 60;
 
-#[expect(clippy::too_many_lines, reason = "a list")]
 fn matches() -> Vec<Played> {
     let won = Outcome::Won;
     let lost = Outcome::Lost;

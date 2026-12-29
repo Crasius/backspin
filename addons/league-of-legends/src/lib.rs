@@ -28,15 +28,15 @@ pub struct League {
 }
 
 #[derive(Settings)]
-struct Prefs {
+pub struct Prefs {
     /// Pictures of champions and items
     /// They come from Riot's public picture server. Nothing about you is sent.
     #[setting(default = true)]
-    pictures: bool,
+    pub pictures: bool,
     /// Add matches from the League client
     /// Reads your last 20 matches with their queue and damage from the client on this PC. Riot
     /// does not support this for other programs, so an update of the client can end it.
-    from_client: bool,
+    pub from_client: bool,
 }
 
 impl Addon for League {
@@ -108,9 +108,9 @@ impl League {
                 break;
             }
             app::sleep(secs(wait)).await?;
-            let had = self.read.read(|read| read.newest());
+            let had = self.read.read(client::Read::newest);
             self.read_client().await;
-            if self.read.read(|read| read.newest()) != had {
+            if self.read.read(client::Read::newest) != had {
                 break;
             }
         }

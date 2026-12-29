@@ -248,6 +248,15 @@ impl<T: Addon> TestApp<T> {
         Self::with("test", Library::in_a_new_world(), prepare)
     }
 
+    /// An app whose library and saved values are there already, at a time.
+    pub fn with_sample(id: &str, sample: Sample, now: Time) -> Self {
+        Self::with(id, Library::new(), |app| {
+            app.library.now.set(now);
+            app.library.clips.replace(sample.clips);
+            app.library.saved.borrow_mut().extend(sample.saved);
+        })
+    }
+
     /// The same app tomorrow: the add-on starts anew with what it saved, the library and the
     /// settings stay.
     #[must_use]

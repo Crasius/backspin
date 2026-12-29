@@ -30,19 +30,17 @@ mod replay;
 bsp_i18n::catalog!("en", "de", "es");
 
 use bsp_i18n::text;
-use bsp_integration::{Code, Game, HistoryDef, SourceAbout, StatsDef, StatsReader, StatsRoot};
+use bsp_integration::{Game, HistoryDef, SourceAbout, StatsDef, StatsRoot};
 use bsp_model::game::GameSource;
 
 pub use replay::{BEST_EARLIER, read, series_prefix};
 
 /// Aim Lab (crate doc).
 pub const GAME: Game = Game {
-    words: &WORDS,
     id: "aimlab",
     name: "Aimlabs",
     executables: &["AimLab_tb.exe"],
     steam_app_id: Some(714_010),
-    art_credit: None,
     modes: &[],
     rounds: false,
     round_ends: &[],
@@ -60,14 +58,15 @@ pub const GAME: Game = Game {
         root: StatsRoot::LocalLowPlayers(&["Statespace", "aimlab_tb", "Users"]),
         folder: &["Replay"],
         series_word: "task",
+        series_prefix,
+        read,
         history: Some(HistoryDef {
             database: &["LocalDB", "Klutch.bytes"],
             best_earlier: BEST_EARLIER,
         }),
-        highscore: events::HIGHSCORE.id,
+        highscore: &events::HIGHSCORE,
     }),
     log: None,
     report: None,
     hud: None,
-    code: Code { stats: Some(StatsReader { series_prefix, read }), ..Code::NONE },
 };

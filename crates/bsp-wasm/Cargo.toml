@@ -1,0 +1,24 @@
+[package]
+name = "bsp-wasm"
+description = "The door to an add-on's module: one engine configuration, the two calls of the wall, the few system functions Rust's library needs, and the end of a call that never ends."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# Links the compiler (Cranelift): only for `bsp-addon-compile`, which the host starts when it has a
+# module to compile. The two are built by two cargo calls, since one call would link it into both.
+compile = ["wasmtime/cranelift"]
+
+[dependencies]
+backspin-contract.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+wasmtime.workspace = true
+# The processor time of the calling thread (src/platform.rs).
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }

@@ -21,7 +21,7 @@ pub fn told<'a>(clip: &'a Clip, kills: &[Kill]) -> Vec<(&'a Moment, usize)> {
             Some((moment, parts.find(|part| part.moment() == moment.kind)?))
         })
         .collect();
-    let place = |kill: &Kill| (kill.at - clip.starts()).millis();
+    let place = |kill: &Kill| (kill.at - clip.created).millis();
     let met = |moved: i64, near: i64| {
         let mut left: Vec<usize> = (0..kills.len()).collect();
         let mut pairs = Vec::new();

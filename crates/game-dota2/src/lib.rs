@@ -18,7 +18,7 @@ mod tracker;
 bsp_i18n::catalog!("en", "de", "es");
 
 use bsp_i18n::text;
-use bsp_integration::{Code, Game, GsiDef, GsiTrackerDef, SourceAbout};
+use bsp_integration::{Game, GsiDef, GsiTrackerDef, SourceAbout};
 use bsp_model::game::GameSource;
 
 pub use payload::{Dota2Map, Dota2Payload, Dota2Player, MatchId, Side};
@@ -26,12 +26,10 @@ pub use tracker::Dota2Tracker;
 
 /// Dota 2 (crate doc).
 pub const GAME: Game = Game {
-    words: &WORDS,
     id: "dota-2",
     name: "Dota 2",
     executables: &["dota2.exe"],
     steam_app_id: Some(570),
-    art_credit: None,
     modes: &[],
     rounds: false,
     round_ends: &[],
@@ -49,11 +47,11 @@ pub const GAME: Game = Game {
         config_dir_may_be_missing: true,
         launch_option: Some("-gamestateintegration"),
         components: &["provider", "map", "player"],
+        tracker: GsiTrackerDef::of::<Dota2Tracker>(),
     }),
     poll: None,
     stats: None,
     log: None,
     report: None,
     hud: None,
-    code: Code { push: Some(GsiTrackerDef::of::<Dota2Tracker>()), ..Code::NONE },
 };

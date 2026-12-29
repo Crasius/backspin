@@ -2,7 +2,7 @@
 //!
 //! - [`places`]: where something can be added, who did, and what it shows there now.
 //! - [`Painter`]: a view's tree drawn with the app's own widgets, and what the user does to it sent
-//!   back.
+//!   back. What stands where and what a click does is `bsp-view`'s; this crate is its painter.
 //! - [`popup`]: a small dialog of an add-on's own, under what the user picked in it.
 //! - [`drawing`]: free shapes, in a view or over the player's picture.
 //! - [`looks`]: the colours add-ons bring, for the app or for their own pages.
@@ -13,7 +13,6 @@
 mod controls;
 pub mod drawing;
 pub mod form;
-mod layout;
 mod limits;
 mod look;
 pub mod looks;
@@ -22,6 +21,7 @@ pub mod painter;
 pub mod parts;
 pub mod places;
 pub mod popup;
+mod stage;
 #[cfg(test)]
 mod tests;
 

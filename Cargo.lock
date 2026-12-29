@@ -5766,6 +5766,7 @@ dependencies = [
  "bsp-draw",
  "bsp-i18n",
  "bsp-model",
+ "bsp-view",
  "egui",
  "egui_kittest",
  "qrcodegen",

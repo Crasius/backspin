@@ -5,17 +5,18 @@
 //! ([`Entry::variants`]).
 
 use backspin_contract::view::{Kind, MenuEntry, Node, On, Value};
+use bsp_view::Stage as _;
 use egui::{Context, Event, Key, KeyboardShortcut, Modifiers, Response, Ui};
 use ui_widgets::controls::menu::{self, Entry, Menu, Pick};
 
 use crate::look;
-use crate::painter::Drawer;
+use crate::painter::{Drawer, Hand};
 
 /// Draws the menu of `owner` while it is open and runs what the user picks.
-pub(crate) fn show(d: &Drawer<'_, '_>, ui: &Ui, owner: &Response, entries: &[MenuEntry]) {
+pub(crate) fn show(hand: &mut Hand<'_, '_>, ui: &Ui, owner: &Response, entries: &[MenuEntry]) {
     if let Some(action) = pick(ui, owner, entries) {
-        d.run(action, Value::None);
-        d.painter.places.picked_at(owner.rect, Some(owner.id));
+        hand.send(action, Value::None);
+        hand.painter.places.picked_at(owner.rect, Some(owner.id));
     }
 }
 
@@ -98,18 +99,18 @@ fn item(entry: &MenuEntry, is_way: bool) -> Entry<'_> {
 }
 
 /// Runs the entry whose key is pressed, while `is_listening`.
-pub(crate) fn keys(d: &Drawer<'_, '_>, ui: &Ui, entries: &[MenuEntry], is_listening: bool) {
+pub(crate) fn keys(hand: &mut Hand<'_, '_>, ui: &Ui, entries: &[MenuEntry], is_listening: bool) {
     if !is_listening {
         return;
     }
     for entry in entries {
-        keys(d, ui, &entry.entries, true);
+        keys(hand, ui, &entry.entries, true);
         let is_free = !entry.key.is_empty() && entry.disabled_because.is_none();
         if let Some(action) = entry.action.filter(|_| is_free)
             && let Some(key) = shortcut(&entry.key)
             && is_pressed(ui.ctx(), key)
         {
-            d.run(action, Value::None);
+            hand.send(action, Value::None);
         }
     }
 }
@@ -129,7 +130,7 @@ pub(crate) fn page_keys<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node) {
             if let Some(action) = entry.action.filter(|_| entry.disabled_because.is_none())
                 && key.is_some_and(|key| is_pressed(ui.ctx(), key))
             {
-                d.run(action, Value::None);
+                d.stage.send(action, Value::None);
             }
         }
     }

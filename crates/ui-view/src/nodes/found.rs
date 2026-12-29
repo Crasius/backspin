@@ -9,9 +9,11 @@
 //! is never picked. In a room of a fixed height the lines scroll in what is left of it.
 
 use backspin_contract::view::{Kind, Node, On, Value};
+use bsp_view::state::Draft;
+use bsp_view::{Id, children};
 use egui::accesskit::Role;
 use egui::{
-    Align2, Color32, CursorIcon, Id, Key, Modifiers, Rect, Response, ScrollArea, Sense, Stroke,
+    Align2, Color32, CursorIcon, Key, Modifiers, Rect, Response, ScrollArea, Sense, Stroke,
     StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use ui_theme::text;
@@ -23,13 +25,10 @@ use ui_widgets::controls::field::{self, SearchLook};
 use ui_widgets::layout::row::state_fill;
 use ui_widgets::{focus, glyph};
 
-use crate::controls::state::{self, Draft};
-use crate::layout::{self, stacked};
 use crate::look;
 use crate::painter::Drawer;
+use crate::stage::{area, eid};
 
-/// How wide any of them likes to be.
-pub(crate) const WIDTH: f32 = 320.0;
 /// The height of a line that is switched as a whole.
 pub(crate) const TICK: f32 = tokens::TRACK_ROW + tokens::SPACE_XS;
 /// Between the field, what stands under it and the lines.
@@ -46,8 +45,8 @@ pub(crate) fn opener(
     own: (&str, &str),
 ) -> Response {
     let (label, key) = own;
-    let palette = &d.palette;
-    let response = ui.interact(rect, id.with("opener"), Sense::click());
+    let palette = d.stage.palette;
+    let response = ui.interact(rect, eid(id.with("opener")), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
     let fill = state_fill(ui, &response, palette.panel);
     let edge = Stroke::new(1.0, palette.line_strong);
@@ -72,27 +71,27 @@ pub(crate) fn opener(
 /// The colour of the kind at this place: a few that follow each other.
 const fn hue(d: &Drawer<'_, '_>, at: u32) -> Color32 {
     match at % 3 {
-        0 => d.palette.warning,
-        1 => d.palette.markers.round_won,
-        _ => d.palette.accent,
+        0 => d.stage.palette.warning,
+        1 => d.stage.palette.markers.round_won,
+        _ => d.stage.palette.accent,
     }
 }
 
 /// One large line to click, its words cut before the check at its end; `is_marked` while a search
 /// would pick it.
 pub(crate) fn tick(
-    d: &Drawer<'_, '_>,
+    d: &mut Drawer<'_, '_>,
     ui: &Ui,
     (node, id): (&Node, Id),
     rect: Rect,
     is_marked: bool,
 ) {
     let Kind::Tick { label, icon, is_on, hue: place, by_itself } = &node.kind else { return };
-    let palette = &d.palette;
+    let palette = d.stage.palette;
     let is_fixed = !by_itself.is_empty();
-    let now = state::shown(ui, id, is_on, d.answers);
+    let now = d.shown(ui, id, is_on);
     let sense = if is_fixed { Sense::hover() } else { Sense::click() };
-    let response = ui.interact(rect, id.with("tick"), sense);
+    let response = ui.interact(rect, eid(id.with("tick")), sense);
     response.widget_info(|| {
         let is_free = !is_fixed && response.enabled();
         WidgetInfo::selected(Role::CheckBox, is_free, now || is_fixed, label)
@@ -103,7 +102,7 @@ pub(crate) fn tick(
     let middle = rect.center().y;
     let left = rect.left() + tokens::SPACE_L;
     if let Some(icon) = icon {
-        let own = place.map(|at| hue(d, at)).or(look::tone(node.look.tone, palette));
+        let own = place.map(|at| hue(d, at)).or(look::tone(node.look.tone, &palette));
         let ink = own.unwrap_or(palette.text_secondary);
         glyph::paint(ui, look::icon(icon), pos2(left, middle), icons::SIZE, ink);
     }
@@ -134,7 +133,7 @@ pub(crate) fn tick(
 }
 
 fn check(d: &Drawer<'_, '_>, ui: &Ui, at: egui::Pos2, is_on: bool) {
-    let palette = &d.palette;
+    let palette = d.stage.palette;
     let mark = Rect::from_center_size(at, vec2(tokens::SPACE_L, tokens::SPACE_L));
     if is_on {
         ui.painter().rect_filled(mark, tokens::RADIUS_TILE, palette.accent);
@@ -145,13 +144,13 @@ fn check(d: &Drawer<'_, '_>, ui: &Ui, at: egui::Pos2, is_on: bool) {
     }
 }
 
-fn switch(d: &Drawer<'_, '_>, ui: &Ui, (node, id): (&Node, Id)) {
+fn switch(d: &mut Drawer<'_, '_>, ui: &Ui, (node, id): (&Node, Id)) {
     let Kind::Tick { is_on, by_itself, .. } = &node.kind else { return };
     if !by_itself.is_empty() || node.look.disabled_because.is_some() {
         return;
     }
-    let next = !state::shown(ui, id, is_on, d.answers);
-    state::changed(ui, id, (is_on, next), d.answers);
+    let next = !d.shown(ui, id, is_on);
+    d.changed(ui, id, (is_on, next));
     d.act(node, On::Change, Value::Bool(next));
 }
 
@@ -168,7 +167,7 @@ struct Found {
 fn tools_high<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id, width: f32) -> f32 {
     let mut height = 0.0;
     for (at, tool) in node.tools.iter().enumerate().filter(|(_, tool)| tool.kind != Kind::Nothing) {
-        height += layout::high(d, ui, tool, id.with(("tool", at)), width) + GAP;
+        height += d.high(ui, tool, id.with(("tool", at)), width) + GAP;
     }
     height
 }
@@ -181,12 +180,12 @@ pub(crate) fn finder_high<'d>(
     width: f32,
 ) -> f32 {
     let tools = tools_high(d, ui, node, id, width);
-    tokens::HEAD_CONTROL + GAP + tools + stacked(d, ui, node, id, width)
+    tokens::HEAD_CONTROL + GAP + tools + d.stacked(ui, node, id, width)
 }
 
 pub(crate) fn finder<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect: Rect) {
     let Kind::Finder { text: theirs, placeholder } = &node.kind else { return };
-    let found_id = id.with("found");
+    let found_id = eid(id.with("found"));
     let pass = ui.ctx().cumulative_pass_nr();
     let known = ui.data(|data| data.get_temp::<Found>(found_id));
     let known = known.and_then(|mut own| own.draft.stays(pass).then_some(own));
@@ -215,17 +214,17 @@ pub(crate) fn finder<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id
     if is_reset {
         (found.marked, found.has_walked) = (0, false);
     }
-    let lines: Vec<(&Node, Id)> = layout::children(node, id).collect();
+    let lines: Vec<(&Node, Id)> = children(node, id).collect();
     let has_walked = keys(d, ui, node, (&field, &mut found), &lines);
     found.marked = found.marked.min(lines.len().saturating_sub(1));
     let mut top = place.bottom() + GAP;
     for (at, tool) in node.tools.iter().enumerate().filter(|(_, tool)| tool.kind != Kind::Nothing) {
         let own = id.with(("tool", at));
-        let high = layout::high(d, ui, tool, own, rect.width());
+        let high = d.high(ui, tool, own, rect.width());
         let place = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), high));
-        d.is_plain = true;
-        layout::draw(d, ui, tool, own, place);
-        d.is_plain = false;
+        d.stage.is_plain = true;
+        d.draw(ui, tool, own, area(place));
+        d.stage.is_plain = false;
         top = place.bottom() + GAP;
     }
     let room = rect.with_min_y(top);
@@ -238,7 +237,7 @@ pub(crate) fn finder<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id
 
 /// The keys of the field (module doc); whether an arrow was pressed.
 fn keys(
-    d: &Drawer<'_, '_>,
+    d: &mut Drawer<'_, '_>,
     ui: &Ui,
     node: &Node,
     (field, found): (&Response, &mut Found),
@@ -293,7 +292,7 @@ fn draw_lines<'d>(
     let (count, marked) = (lines.len() as f32, found.marked as f32);
     let height = room.height().max(LEAST.min(count) * TICK);
     let mut area = ScrollArea::vertical()
-        .id_salt(id.with("lines"))
+        .id_salt(eid(id.with("lines")))
         .min_scrolled_height(TICK)
         .max_height(height)
         .auto_shrink([false, true]);
@@ -315,7 +314,7 @@ fn draw_lines<'d>(
                 ui.add_enabled_ui(is_on, |ui| {
                     tick(d, ui, (line, *id), rect, at == found.marked);
                 });
-                let own = ui.ctx().read_response(id.with("tick"));
+                let own = ui.ctx().read_response(eid(id.with("tick")));
                 is_clicked |= own.is_some_and(|own| own.clicked());
             }
         });
@@ -355,9 +354,9 @@ pub(crate) fn tokens_high(ui: &Ui, node: &Node, width: f32) -> f32 {
 
 /// The box: a click on a word's cross takes it out, Enter in the field adds what was typed and
 /// keeps the keyboard there.
-pub(crate) fn tokens(d: &Drawer<'_, '_>, ui: &mut Ui, node: &Node, id: Id, rect: Rect) {
+pub(crate) fn tokens(d: &mut Drawer<'_, '_>, ui: &mut Ui, node: &Node, id: Id, rect: Rect) {
     let Kind::Tokens { tokens, placeholder, takes_focus } = &node.kind else { return };
-    let (fill, edge) = (d.palette.field, Stroke::new(1.0, d.palette.line_strong));
+    let (fill, edge) = (d.stage.palette.field, Stroke::new(1.0, d.stage.palette.line_strong));
     ui.painter().rect(rect, tokens::RADIUS_CONTROL, fill, edge, StrokeKind::Inside);
     let inner = rect.shrink(BOX_PAD);
     let (all, slot) = places(ui, tokens, inner.width());
@@ -370,13 +369,13 @@ pub(crate) fn tokens(d: &Drawer<'_, '_>, ui: &mut Ui, node: &Node, id: Id, rect:
             d.act(node, On::Remove, Value::Text(token.clone()));
         }
     }
-    let typed_id = id.with("typed");
+    let typed_id = eid(id.with("typed"));
     let mut typed = ui.data(|data| data.get_temp::<String>(typed_id)).unwrap_or_default();
     let field = ui_widgets::within(ui, slot.translate(offset), |ui| {
-        box_field(ui, (id.with("field"), placeholder), &mut typed)
+        box_field(ui, (eid(id.with("field")), placeholder), &mut typed)
     });
     // Asked in the pass before too, it has had the keyboard already.
-    let (asked, pass) = (id.with("asked"), ui.ctx().cumulative_pass_nr());
+    let (asked, pass) = (eid(id.with("asked")), ui.ctx().cumulative_pass_nr());
     let before = ui.data(|data| data.get_temp::<u64>(asked));
     if *takes_focus {
         if before.is_none_or(|last| last + 1 < pass) {
@@ -385,7 +384,7 @@ pub(crate) fn tokens(d: &Drawer<'_, '_>, ui: &mut Ui, node: &Node, id: Id, rect:
         ui.data_mut(|data| data.insert_temp(asked, pass));
     }
     // `lost_focus` says so for two passes; the add-on hears of it once.
-    let (held_id, has_focus) = (id.with("held"), field.has_focus());
+    let (held_id, has_focus) = (eid(id.with("held")), field.has_focus());
     let was_held = ui.data(|data| data.get_temp::<bool>(held_id)).unwrap_or(false);
     ui.data_mut(|data| data.insert_temp(held_id, has_focus));
     let is_entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
@@ -399,7 +398,7 @@ pub(crate) fn tokens(d: &Drawer<'_, '_>, ui: &mut Ui, node: &Node, id: Id, rect:
 }
 
 /// The frameless field in the box, as high as the words beside it.
-fn box_field(ui: &mut Ui, (id, placeholder): (Id, &str), typed: &mut String) -> Response {
+fn box_field(ui: &mut Ui, (id, placeholder): (egui::Id, &str), typed: &mut String) -> Response {
     let size = ui.available_size();
     ui.spacing_mut().interact_size.y = CHIP;
     // egui paints the hint in the weak text colour: every hint is the dim text.

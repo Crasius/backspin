@@ -14,10 +14,9 @@ mod items;
 
 use backspin_contract::place::Place;
 use backspin_contract::view::{Count, Kind, Node, On, PickRow, Value};
+use bsp_view::Id;
 use egui::accesskit::Role;
-use egui::{
-    Id, Key, Modifiers, Rect, Response, ScrollArea, Sense, Ui, Vec2, WidgetInfo, pos2, vec2,
-};
+use egui::{Key, Modifiers, Rect, Response, ScrollArea, Sense, Ui, Vec2, WidgetInfo, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::icons;
 use ui_theme::theme::tokens::{self, TypeRole};
@@ -29,12 +28,10 @@ use ui_widgets::{focus, glyph};
 
 pub(super) use self::items::fitting;
 use self::items::{Item, Own};
-use crate::controls::state;
 use crate::look;
 use crate::painter::Drawer;
+use crate::stage::eid;
 
-/// How wide a picker likes to be.
-pub(crate) const WIDTH: f32 = 320.0;
 /// The most rows shown at once where the picker names no number; more scroll.
 const MOST: f32 = 9.0;
 const FIELD_GAP: f32 = tokens::SPACE_XS;
@@ -53,8 +50,8 @@ struct Held {
     drawn_in: u64,
 }
 
-fn held_id(id: Id) -> Id {
-    id.with("held")
+fn held_id(id: Id) -> egui::Id {
+    eid(id.with("held"))
 }
 
 fn typed(ui: &Ui, id: Id) -> String {
@@ -86,7 +83,7 @@ pub(crate) fn height(ui: &Ui, node: &Node, id: Id) -> f32 {
 #[derive(Default)]
 struct Drawn<'d> {
     /// The rows the arrows walk.
-    ids: Vec<Id>,
+    ids: Vec<egui::Id>,
     picked: Option<&'d PickRow>,
     is_made: bool,
     is_done: bool,
@@ -98,7 +95,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
     let held = ui.data(|data| data.get_temp::<Held>(held_id(id)));
     let mut held = held.filter(|held| held.drawn_in + 1 >= pass).unwrap_or_else(|| {
         let first = if own.has_field() { Step::Field } else { Step::Row(0) };
-        let is_opened = d.added.contribution.place == Place::Sheet;
+        let is_opened = d.stage.added.contribution.place == Place::Sheet;
         Held { focus: is_opened.then_some(first), ..Held::default() }
     });
     held.drawn_in = pass;
@@ -154,7 +151,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
     }
     ui.data_mut(|data| data.insert_temp(held_id(id), held));
     if drawn.is_done {
-        d.painter.parts.close();
+        d.stage.painter.parts.close();
     }
 }
 
@@ -166,7 +163,7 @@ fn first_row<'d>(items: &[Item<'d>]) -> Option<&'d PickRow> {
 }
 
 /// The arrows (module doc).
-fn walk(ui: &Ui, field: Option<&Response>, ids: &[Id], held: &mut Held) {
+fn walk(ui: &Ui, field: Option<&Response>, ids: &[egui::Id], held: &mut Held) {
     let ctx = ui.ctx();
     let step = match field {
         Some(field) if field.has_focus() => {
@@ -184,7 +181,7 @@ fn walk(ui: &Ui, field: Option<&Response>, ids: &[Id], held: &mut Held) {
 
 /// Draws one part below the last one.
 fn part<'d>(
-    d: &Drawer<'d, '_>,
+    d: &mut Drawer<'d, '_>,
     ui: &mut Ui,
     (node, id): (&'d Node, Id),
     (own, item): (&Own<'d>, &Item<'d>),
@@ -211,7 +208,7 @@ fn part<'d>(
         Item::Create(name, create) => {
             let label = create.label.replace("{name}", name);
             let look = Look { lead: Lead::Icon(icons::PLUS), ..Look::plain(&label) };
-            let response = options::row(ui, (id.with("create"), rect), &look);
+            let response = options::row(ui, (eid(id.with("create")), rect), &look);
             drawn.is_made |= response.clicked();
             if create.hint.is_empty() { response } else { response.on_hover_text(&create.hint) }
         }
@@ -231,7 +228,7 @@ fn row_id(id: Id, row: &PickRow) -> Id {
 }
 
 fn pick_row(
-    d: &Drawer<'_, '_>,
+    d: &mut Drawer<'_, '_>,
     ui: &Ui,
     (node, id): (&Node, Id),
     rect: Rect,
@@ -242,7 +239,7 @@ fn pick_row(
     let (lead, icon) = if row.is_action {
         (icon.map_or(Lead::None, Lead::Icon), None)
     } else {
-        let tick = match state::shown(ui, row_id, &row.is_on, d.answers) {
+        let tick = match d.shown(ui, row_id, &row.is_on) {
             Some(true) => Tri::On,
             Some(false) => Tri::Off,
             None => Tri::Mixed,
@@ -261,7 +258,7 @@ fn pick_row(
         tail: &row.detail,
         is_danger: row.is_danger,
     };
-    let response = options::row(ui, (row_id, place), &look);
+    let response = options::row(ui, (eid(row_id), place), &look);
     if let Some(count) = &row.count {
         stepper(d, ui, (node, id), rect, (&row.key, count));
     }
@@ -270,15 +267,15 @@ fn pick_row(
 
 /// The number of a row between the squares that make it less and more.
 fn stepper(
-    d: &Drawer<'_, '_>,
+    d: &mut Drawer<'_, '_>,
     ui: &Ui,
     (node, id): (&Node, Id),
     rect: Rect,
     (key, count): (&str, &Count),
 ) {
-    let palette = &d.palette;
+    let palette = d.stage.palette;
     let own_id = id.with(("count", key));
-    let now = state::shown(ui, own_id, &count.value, d.answers);
+    let now = d.shown(ui, own_id, &count.value);
     let middle = pos2(rect.right() - STEP / 2.0 - STEP_PAD, rect.center().y);
     let plus = Rect::from_center_size(middle, vec2(STEP, STEP));
     let value = plus.translate(vec2(-STEP, 0.0));
@@ -290,7 +287,7 @@ fn stepper(
         (minus, icons::MINUS, &count.fewer, now.saturating_sub(1).max(count.least)),
         (plus, icons::PLUS, &count.more, now.saturating_add(1)),
     ] {
-        let response = ui.interact(rect, own_id.with(icon), Sense::click());
+        let response = ui.interact(rect, eid(own_id.with(name)), Sense::click());
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
         if response.hovered() {
             ui.painter().rect_filled(rect, tokens::RADIUS_SMALL, palette.hover);
@@ -298,18 +295,24 @@ fn stepper(
         glyph::paint(ui, icon, rect.center(), tokens::ICON_SMALL, palette.text_control);
         focus::ring_inside(ui, &response, rect, tokens::RADIUS_SMALL);
         if response.clicked() && next != now {
-            state::changed(ui, own_id, (&count.value, next), d.answers);
+            d.changed(ui, own_id, (&count.value, next));
             d.act(node, On::Set, Value::Set { key: key.to_owned(), value: next });
         }
     }
 }
 
 /// The words of a row and its choices side by side.
-fn choices(d: &Drawer<'_, '_>, ui: &mut Ui, (node, id): (&Node, Id), rect: Rect, row: &PickRow) {
+fn choices(
+    d: &mut Drawer<'_, '_>,
+    ui: &mut Ui,
+    (node, id): (&Node, Id),
+    rect: Rect,
+    row: &PickRow,
+) {
     options::heading(ui, rect, &row.label);
     let own_id = id.with(("choices", &row.key));
     let theirs = row.chosen as usize;
-    let mut now = state::shown(ui, own_id, &theirs, d.answers);
+    let mut now = d.shown(ui, own_id, &theirs);
     let labels: Vec<&str> = row.choices.iter().map(String::as_str).collect();
     let width = tabs::segmented_width(ui, Segments::Toolbar, &labels, now);
     let middle = pos2(rect.right() - width / 2.0 - CHOICES_PAD, rect.center().y);
@@ -318,18 +321,18 @@ fn choices(d: &Drawer<'_, '_>, ui: &mut Ui, (node, id): (&Node, Id), rect: Rect,
         tabs::segmented(ui, Segments::Toolbar, &labels, &mut now)
     });
     if is_changed {
-        state::changed(ui, own_id, (&theirs, now), d.answers);
+        d.changed(ui, own_id, (&theirs, now));
         let value = u32::try_from(now).unwrap_or(u32::MAX);
         d.act(node, On::Set, Value::Set { key: row.key.clone(), value });
     }
 }
 
 /// Switches a row: on, when it is not on for all.
-fn switch(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, id: Id, row: &PickRow) {
+fn switch(d: &mut Drawer<'_, '_>, ui: &Ui, node: &Node, id: Id, row: &PickRow) {
     let row_id = row_id(id, row);
-    let is_on = state::shown(ui, row_id, &row.is_on, d.answers) != Some(true);
+    let is_on = d.shown(ui, row_id, &row.is_on) != Some(true);
     if !row.is_action {
-        state::changed(ui, row_id, (&row.is_on, Some(is_on)), d.answers);
+        d.changed(ui, row_id, (&row.is_on, Some(is_on)));
     }
     d.act(node, On::Pick, Value::Picked { key: row.key.clone(), is_on });
 }

@@ -17,6 +17,7 @@ doctest = false
 backspin-contract.workspace = true
 bsp-draw.workspace = true
 bsp-i18n.workspace = true
+bsp-view.workspace = true
 egui.workspace = true
 qrcodegen.workspace = true
 # The user's look in the app's UI state.

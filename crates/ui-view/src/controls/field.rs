@@ -6,15 +6,17 @@
 //! field and submits it.
 
 use backspin_contract::view::{Kind, Node, On, Value};
-use egui::{Area, Id, Key, Modifiers, Order, Rect, Response, Ui, Vec2, pos2, vec2};
+use bsp_view::Id;
+use bsp_view::state::Draft;
+use egui::{Area, Key, Modifiers, Order, Rect, Response, Ui, Vec2, pos2, vec2};
 use ui_theme::theme::style;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::{pointer, text};
 use ui_widgets::controls::field;
 use ui_widgets::controls::options::{self, Look, ROW, Step};
 
-use crate::controls::state::Draft;
 use crate::painter::Drawer;
+use crate::stage::eid;
 use crate::{controls, look};
 
 /// The most rows offered at once.
@@ -61,7 +63,7 @@ fn own(node: &Node) -> Option<Own<'_>> {
 
 pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id) -> Response {
     let Some(own) = own(node) else { return ui.response() };
-    let draft_id = id.with("draft");
+    let draft_id = eid(id.with("draft"));
     let pass = ui.ctx().cumulative_pass_nr();
     let known = ui.data(|data| data.get_temp::<Draft>(draft_id));
     let known = known.and_then(|mut draft| draft.stays(pass).then_some(draft));
@@ -161,10 +163,10 @@ fn offer(
     (typed, suggestions): (&str, &[String]),
 ) -> Option<String> {
     let rows = fitting(typed, suggestions);
-    let ids: Vec<Id> = rows.iter().map(|row| id.with(("offer", row))).collect();
+    let ids: Vec<egui::Id> = rows.iter().map(|row| eid(id.with(("offer", row)))).collect();
     let ctx = ui.ctx();
     let in_rows = ids.iter().any(|id| ctx.memory(|memory| memory.has_focus(*id)));
-    let away_id = id.with("offer away");
+    let away_id = eid(id.with("offer away"));
     // Escape puts the rows away until something else is typed.
     let is_away =
         ui.data(|data| data.get_temp::<String>(away_id)).is_some_and(|away| away == typed);
@@ -176,20 +178,25 @@ fn offer(
     let pad = 1.0 + tokens::MENU_PAD;
     let frame = below(field.rect, vec2(field.rect.width(), high + 2.0 * pad), ctx.content_rect());
     let mut taken = None;
-    Area::new(id.with("offers")).order(Order::Foreground).fixed_pos(frame.min).show(ctx, |ui| {
-        let (frame, _) = ui.allocate_exact_size(frame.size(), egui::Sense::hover());
-        let palette = ui_theme::theme::palette(ui.ctx());
-        ui.painter().add(style::popup_shape(&palette, frame));
-        let mut at =
-            Rect::from_min_size(frame.min + vec2(pad, pad), vec2(frame.width() - 2.0 * pad, ROW));
-        for (row, id) in rows.iter().zip(&ids) {
-            let look = Look::plain(row);
-            if options::row(ui, (*id, at), &look).clicked() {
-                taken = Some((*row).to_owned());
+    Area::new(eid(id.with("offers"))).order(Order::Foreground).fixed_pos(frame.min).show(
+        ctx,
+        |ui| {
+            let (frame, _) = ui.allocate_exact_size(frame.size(), egui::Sense::hover());
+            let palette = ui_theme::theme::palette(ui.ctx());
+            ui.painter().add(style::popup_shape(&palette, frame));
+            let mut at = Rect::from_min_size(
+                frame.min + vec2(pad, pad),
+                vec2(frame.width() - 2.0 * pad, ROW),
+            );
+            for (row, id) in rows.iter().zip(&ids) {
+                let look = Look::plain(row);
+                if options::row(ui, (*id, at), &look).clicked() {
+                    taken = Some((*row).to_owned());
+                }
+                at = at.translate(vec2(0.0, ROW));
             }
-            at = at.translate(vec2(0.0, ROW));
-        }
-    });
+        },
+    );
     walk(ui, field, &ids);
     let escaped = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
     if escaped || pointer::closes_popup(ctx, frame, Some(field.rect)) {
@@ -200,9 +207,9 @@ fn offer(
 }
 
 /// Down from the field into the rows, Up and Down among them, Up from the first back.
-pub(crate) fn walk(ui: &Ui, field: &Response, ids: &[Id]) {
+pub(crate) fn walk(ui: &Ui, field: &Response, ids: &[egui::Id]) {
     let ctx = ui.ctx();
-    let focus = |id: Id| {
+    let focus = |id: egui::Id| {
         ctx.memory_mut(|memory| memory.request_focus(id));
         ui_widgets::focus::use_keyboard(ctx);
     };

@@ -19,7 +19,7 @@ use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{Palette, style};
 
-use crate::painter::Drawer;
+use crate::painter::{Drawer, Hand};
 
 /// What is under the pointer while it drags. The wall sets it too, for its clips.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,34 +46,34 @@ pub(crate) struct Target<'d> {
 }
 
 /// A node that can be dragged.
-pub(crate) fn carry(d: &Drawer<'_, '_>, response: &Response, item: &str) {
+pub(crate) fn carry(hand: &Hand<'_, '_>, response: &Response, item: &str) {
     if response.drag_started() {
-        let addon = d.added.addon.clone();
+        let addon = hand.added.addon.clone();
         Carried::Item { addon, item: item.to_owned() }.carry(&response.ctx);
     }
 }
 
 /// Offers `node` as the place of a drop, when it takes what is dragged and the pointer is on it.
-pub(crate) fn offer<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, rect: Rect) {
+pub(crate) fn offer<'d>(hand: &mut Hand<'d, '_>, ui: &Ui, node: &'d Node, rect: Rect) {
     let Some(takes) = &node.look.takes else { return };
     let Some(carried) = DragAndDrop::payload::<Carried>(ui.ctx()) else { return };
     let is_taken = match &*carried {
         Carried::Clips(_) => !takes.clips.is_empty() || !takes.moves.is_empty(),
         Carried::Item { addon, item } => {
-            *addon == d.added.addon
+            *addon == hand.added.addon
                 && !item.is_empty()
                 && !(takes.items.is_empty() && takes.beside.is_empty())
         }
     };
     if is_taken && ui.rect_contains_pointer(rect) {
-        d.target = Some(Target { node, rect });
+        hand.target = Some(Target { node, rect });
     }
 }
 
 /// Marks the node a drop would go to, says under the pointer what it does, and does it when the
 /// pointer lets go.
 pub(crate) fn land(d: &mut Drawer<'_, '_>, ui: &Ui) {
-    let Some(Target { node, rect }) = d.target.take() else { return };
+    let Some(Target { node, rect }) = d.stage.target.take() else { return };
     let Some(takes) = &node.look.takes else { return };
     let Some(carried) = DragAndDrop::payload::<Carried>(ui.ctx()) else { return };
     let Some(pointer) = ui.ctx().pointer_hover_pos() else { return };
@@ -81,7 +81,7 @@ pub(crate) fn land(d: &mut Drawer<'_, '_>, ui: &Ui) {
         Carried::Clips(clips) => clips_on(d, ui, takes, clips),
         Carried::Item { item, .. } => item_on(takes, item, (rect, pointer)),
     };
-    let palette = &d.palette;
+    let palette = d.stage.palette;
     let line = Stroke::new(tokens::RING_WIDTH, palette.accent);
     match drop.spot {
         Spot::On => {
@@ -95,7 +95,7 @@ pub(crate) fn land(d: &mut Drawer<'_, '_>, ui: &Ui) {
             ui.painter().hline(rect.x_range(), rect.bottom(), line);
         }
     }
-    hint(ui, pointer, &said, palette);
+    hint(ui, pointer, &said, &palette);
     if ui.input(|input| input.pointer.any_released()) {
         let _: Option<Arc<Carried>> = DragAndDrop::take_payload(ui.ctx());
         // One that is refused is told as well: what refused it says so aloud.
@@ -109,7 +109,7 @@ type Said = Result<String, String>;
 /// Clips on a node; with Shift they leave what the wall shows, where that means something.
 fn clips_on(d: &Drawer<'_, '_>, ui: &Ui, takes: &Takes, clips: &[ClipId]) -> (Said, Drop) {
     let from = (!takes.moves.is_empty() && ui.input(|input| input.modifiers.shift))
-        .then(|| d.painter.parts.on_wall(&d.added.addon))
+        .then(|| d.stage.painter.parts.on_wall(&d.stage.added.addon))
         .flatten();
     let said = if from.is_some() || takes.clips.is_empty() { &takes.moves } else { &takes.clips };
     (Ok(said.of(clips.len())), Drop { clips: clips.to_vec(), from, ..Drop::default() })

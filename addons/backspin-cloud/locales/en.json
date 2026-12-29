@@ -126,7 +126,8 @@
     "no_answer": "Backspin Cloud does not answer. Backspin tries again by itself.",
     "unread": "Backspin Cloud has not answered yet.",
     "no_plan": "Choose a plan to upload.",
-    "no_recorder": "Waiting for the recorder to say that no game runs."
+    "no_recorder": "Waiting for the recorder to say that no game runs.",
+    "away": "Sign in to Backspin Cloud in the settings to use this clip."
   },
   "badge": {
     "signed_out": "Waits: sign in",

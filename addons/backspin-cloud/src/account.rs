@@ -3,13 +3,16 @@
 //! - **The account is read** (its plan and its space, and the links with it) when Backspin starts,
 //!   when the page opens, when the pointer comes back to the page after a trip to the account's own,
 //!   after what takes or frees space, when a clip's menu opens and the last word is older than
-//!   [`MENU`], and every [`ROUND`]. No read waits for a game: only the uploads that start by
-//!   themselves do. What asks while one is on its way gets one of its own after it.
+//!   [`MENU`], every [`ROUND`], and [`SOONEST`] after a read that failed. No read waits for a game:
+//!   only the uploads that start by themselves do. What asks while one is on its way gets one of its
+//!   own after it.
 //! - **The last word is kept** ([`Seen`]): the page shows the plan at once and a clip can be shared
 //!   before any answer. The service still answers each upload and link by the plan as it is. It
 //!   names the user's address, so it goes with the sign-in; whose the copies are stays
 //!   ([`Known::account`]).
 //! - **No room.** A clip that did not fit says so on the page until a read shows room for it.
+//! - **Clips the service deleted** when a plan ended: once their time is over, their copies leave the
+//!   clips. Until the list was read, each read of the account asks for it again.
 //! - **A sign-out** shows at once, whatever the service still answers. A sign-in asked for
 //!   meanwhile begins after it.
 
@@ -55,7 +58,7 @@ pub struct Visit {
     /// The user signed out, and the service has not answered yet; whether they want in again.
     pub leaves: Option<bool>,
     /// What the last sign-in or sign-out came to, when it is worth a word.
-    pub note: String,
+    pub note: Option<Note>,
     /// Why the last read failed.
     pub trouble: String,
     /// The user went to the account's page and may come back with another plan.
@@ -70,7 +73,32 @@ pub struct Visit {
     /// A read is on its way, and another one was asked for since.
     is_reading: bool,
     is_read_due: bool,
+    /// The reads that failed so far: the next one waits for the last of them.
+    failed: u32,
     read_at: Option<Time>,
+    /// The copies were compared with the service's list since the plan ended with this time.
+    rechecked: Option<Option<Time>>,
+    is_rechecking: bool,
+}
+
+/// A word on a sign-in, in the language the app speaks when it is read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Note {
+    Cancelled,
+    /// The service ended the sign-in.
+    Ended,
+    /// Why it failed.
+    Failed(String),
+}
+
+impl Note {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Cancelled => t!("note.cancelled"),
+            Self::Ended => t!("note.ended"),
+            Self::Failed(why) => why,
+        }
+    }
 }
 
 /// A clip that did not fit.
@@ -131,9 +159,26 @@ impl Cloud {
             }
             // The end of a sign-in is said by who ends it.
             let trouble = read.err().map(|error| error.text().to_owned()).unwrap_or_default();
+            let has_failed = !trouble.is_empty();
             self.visit.update(|visit| visit.trouble = trouble);
+            if has_failed {
+                spawn(self.clone().read_again());
+            }
         }
         self.visit.update(|visit| visit.is_reading = false);
+        Ok(())
+    }
+
+    /// Reads once more after a read that failed, unless another one did since.
+    async fn read_again(self) -> Result {
+        let failed = self.visit(|visit| {
+            visit.failed += 1;
+            visit.failed
+        });
+        app::sleep(SOONEST).await?;
+        if self.visit.read(|visit| visit.failed == failed && !visit.trouble.is_empty()) {
+            self.look();
+        }
         Ok(())
     }
 
@@ -149,6 +194,7 @@ impl Cloud {
         let storage = service::room().await?;
         self.take(account, storage);
         self.visit.update(|visit| visit.read_at = Some(asked_at));
+        self.compare();
         Ok(())
     }
 
@@ -166,6 +212,31 @@ impl Cloud {
         if self.known.read(|own| *own != known) {
             self.known.set(known);
         }
+    }
+
+    /// Has the copies looked at whose clip the service deleted (module doc).
+    fn compare(&self) {
+        let ended = self.known.read(|known| {
+            let seen = known.of_user()?;
+            seen.account.running().is_none().then(|| seen.storage.deleted_at())
+        });
+        let Some(at) = ended else {
+            return self.visit.update(|visit| visit.rechecked = None);
+        };
+        let is_done = self.visit.read(|visit| visit.is_rechecking || visit.rechecked == Some(at));
+        if is_done || at.is_some_and(|at| app::now() < at) {
+            return;
+        }
+        self.visit.update(|visit| visit.is_rechecking = true);
+        let visit = self.visit.clone();
+        spawn(async move {
+            let compared = storage::recheck().await;
+            visit.update(|visit| {
+                visit.is_rechecking = false;
+                visit.rechecked = compared.is_ok().then_some(at);
+            });
+            compared
+        });
     }
 
     /// What lies there is another size now.
@@ -188,11 +259,7 @@ impl Cloud {
     pub(crate) async fn rounds(self) -> Result {
         loop {
             self.look();
-            app::sleep(SOONEST).await?;
-            // A read that failed is tried again soon.
-            if self.visit.read(|visit| visit.trouble.is_empty()) {
-                app::sleep(ROUND - SOONEST).await?;
-            }
+            app::sleep(ROUND).await?;
         }
     }
 
@@ -202,7 +269,7 @@ impl Cloud {
         }
         self.visit.update(|visit| {
             visit.in_browser = true;
-            visit.note.clear();
+            visit.note = None;
         });
         let ended = token().sign_in(service::sign_in()).await;
         self.visit.update(|visit| visit.in_browser = false);
@@ -218,10 +285,10 @@ impl Cloud {
                 self.first_read().await;
             }
             Err(error) if error.is(FaultKind::Declined) => {
-                self.visit.update(|visit| t!("note.cancelled").clone_into(&mut visit.note));
+                self.visit.update(|visit| visit.note = Some(Note::Cancelled));
             }
             Err(error) => {
-                self.visit.update(|visit| error.text().clone_into(&mut visit.note));
+                self.visit.update(|visit| visit.note = Some(Note::Failed(error.text().to_owned())));
             }
         }
     }
@@ -290,7 +357,7 @@ impl Cloud {
             return;
         }
         self.known.update(|known| known.seen = None);
-        self.visit.set(Visit { note: t!("note.ended").to_owned(), ..Visit::default() });
+        self.visit.set(Visit { note: Some(Note::Ended), ..Visit::default() });
     }
 
     /// The page opened, or the pointer came back to it.
@@ -364,5 +431,18 @@ impl Stand {
                 },
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_account_is_named_by_no_address_and_the_same_however_it_is_typed() {
+        let id = name_of("Ada@Example.com ");
+        assert_eq!(id, name_of("ada@example.com"));
+        assert_ne!(id, name_of("ada@example.org"));
+        assert!(!id.contains("ada"), "{id}");
     }
 }

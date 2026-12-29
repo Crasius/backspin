@@ -486,6 +486,16 @@ mod tests {
     }
 
     #[test]
+    fn the_contracts_storage_example_reads() {
+        let room: Room = serde_json::from_str(
+            r#"{"usedBytes":5,"storedBytes":5,"reservedBytes":0,"limitBytes":null,
+            "deletionAt":"2027-01-18T12:00:00+00:00"}"#,
+        )
+        .unwrap();
+        assert_eq!(room.deleted_at(), Some(Time(1_800_273_600_000)));
+    }
+
+    #[test]
     fn a_refusal_says_what_was_asked_and_why_not() {
         let said = refusal(t!("call.account"), 502, "<html>").to_string();
         assert_eq!(said, "Reading the account: the service cannot do it now (HTTP 502)");

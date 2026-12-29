@@ -96,7 +96,7 @@ impl Cloud {
             }
         };
         rows.extend(missing(visit, own));
-        rows.extend((!visit.note.is_empty()).then(|| message(&visit.note).tone(Tone::Warning)));
+        rows.extend(visit.note.iter().map(|note| message(note.text()).tone(Tone::Warning)));
         if !visit.trouble.is_empty() {
             let words = t!("account.no_answer", trouble = &visit.trouble);
             rows.push(message(words).tone(Tone::Warning));

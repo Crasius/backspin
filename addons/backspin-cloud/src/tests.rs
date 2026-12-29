@@ -83,7 +83,8 @@ fn the_place_is_the_account_and_no_address_is_in_its_name() {
 fn a_clip_goes_through_the_service() {
     let mut app = signed_in();
     app.answer_http(200, format!(r#"{{"id":"{UPLOAD}","partCount":2}}"#));
-    let file = Begin { name: "CS2/Ace.mp4".into(), bytes: 9_000_000, part_bytes: 1 };
+    let file =
+        Begin { name: "CS2/Ace.mp4".into(), bytes: 9_000_000, part_bytes: 1, ..Begin::default() };
     let begun = app.other(Signs.begin(file)).unwrap();
     assert_eq!((begun.upload.as_str(), begun.parts), (UPLOAD, 2));
     assert_eq!(asked(&app).last().unwrap(), "POST storage/uploads");

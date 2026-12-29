@@ -97,7 +97,12 @@ impl Cloud {
         let (closed, waits) = closed.unzip();
         let chosen = self.page.chosen.get();
         let space = seen.filter(|seen| seen.account.running().is_some()).and_then(|seen| {
-            Some(Space { used: seen.storage.used_bytes, limit: seen.storage.limit_bytes? })
+            let shortage = self.visit.read(|visit| visit.shortage);
+            Some(Space {
+                used: seen.storage.used_bytes,
+                limit: seen.storage.limit_bytes?,
+                is_held: shortage.is_some_and(|own| own.is_held),
+            })
         });
         Some(Storage {
             rules: chosen.rules,
@@ -105,6 +110,7 @@ impl Cloud {
             keeps: self.links.read(|links| links.files(&account)),
             closed: closed.map(str::to_owned),
             waits: waits.unwrap_or_default().to_owned(),
+            away: is_out.then(|| t!("waits.away").to_owned()),
             space,
             ..Storage::new(t!("addon.name"), Signed { account })
         })
@@ -117,6 +123,9 @@ impl ProvideSigns for Cloud {
             Ok(begun) => return Ok(begun),
             Err(full) => full,
         };
+        if file.is_test {
+            return Err(Error::of(FaultKind::Full, t!("space.full")));
+        }
         let ended = service::ended().await?.iter().map(|(_, size)| size).sum();
         let is_held = full.is_held(ended, counted(file.bytes));
         self.had_no_room(file.bytes, is_held);

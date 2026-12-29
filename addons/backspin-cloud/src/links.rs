@@ -51,6 +51,9 @@ struct Link {
     clip: Option<ClipId>,
     /// None for one of another PC.
     made: Option<Made>,
+    /// The library was looked through for its clip in this run.
+    #[serde(skip)]
+    is_looked_for: bool,
 }
 
 /// What a link made here was made of.
@@ -112,6 +115,25 @@ impl Links {
         .collect()
     }
 
+    /// The files of the links of `account` whose clip nobody looked for in this run yet.
+    fn unplaced(&mut self, account: &str) -> Vec<String> {
+        let lost = self.0.iter_mut().filter(|link| link.account == account && link.clip.is_none());
+        let new = lost.filter(|link| !link.is_looked_for);
+        let videos = new.map(|link| {
+            link.is_looked_for = true;
+            link.video.clone()
+        });
+        videos.collect()
+    }
+
+    /// The clip `clip` plays from the file `video`, as a link made elsewhere does.
+    fn place(&mut self, video: &str, clip: ClipId) {
+        let lost = self.0.iter_mut().find(|link| link.clip.is_none() && link.video == video);
+        if let Some(link) = lost {
+            link.clip = Some(clip);
+        }
+    }
+
     /// The service's list; only a link that was there `before` it was asked for can be gone.
     fn take(&mut self, account: &str, before: &[String], rows: Vec<service::Share>) {
         let is_gone = |link: &Link| {
@@ -141,19 +163,18 @@ pub async fn refresh(links: Saved<Links>, account: String) -> Result {
     let ids = |own: &Links| own.0.iter().map(|link| link.id.clone()).collect::<Vec<_>>();
     let before = links.read(ids);
     let rows = service::shares().await?;
-    links.update(|own| own.take(&account, &before, rows));
-    let lost = |own: &Links| {
-        let lost = own.0.iter().filter(|link| link.account == account && link.clip.is_none());
-        lost.map(|link| link.video.clone()).collect::<Vec<_>>()
-    };
-    let videos = links.read(lost);
+    let mut videos = Vec::new();
+    links.update(|own| {
+        own.take(&account, &before, rows);
+        videos = own.unplaced(&account);
+    });
     if videos.is_empty() {
         return Ok(());
     }
     let found = storage::clips_of(videos).await?;
     links.update(|own| {
-        for link in own.0.iter_mut().filter(|link| link.clip.is_none()) {
-            link.clip = found.iter().find(|(video, _)| *video == link.video).map(|(_, clip)| *clip);
+        for (video, clip) in &found {
+            own.place(video, *clip);
         }
     });
     Ok(())
@@ -330,7 +351,8 @@ impl Cloud {
         });
         // The service has two words: the clip as recorded, and a copy that plays everywhere.
         let is_encoded = quality != Quality::Original;
-        let published = Published { is_encoded, ..made.await? };
+        let made = made.await?;
+        let published = Published { is_encoded: made.is_encoded || is_encoded, ..made };
         self.is_at(clip, Step::Link(steps.get()));
         match self.link_to(&account, clip, published.clone()).await {
             Ok(url) => copied(t!("link.shared"), url),
@@ -377,6 +399,7 @@ impl Cloud {
             is_blocked: false,
             clip: Some(id),
             made: Some(Made { published, bytes: clip.bytes, layers, words }),
+            is_looked_for: false,
         };
         self.links.update(|own| {
             own.0.retain(|old| old.id != link.id);
@@ -482,7 +505,7 @@ fn mark_of_step(step: Step) -> Badge {
             None,
             (1, 1),
         ),
-        Step::Link(of) => {
+        Step::Link(of) | Step::Files(Making { does: MakingStep::Linking, of, .. }) => {
             let long = t!("making.link_long", at = of, of);
             (Icon::LINK_SIMPLE, t!("making.link"), long, None, (of, of))
         }
@@ -497,7 +520,11 @@ fn mark_of_step(step: Step) -> Badge {
                 MakingStep::Uploading => {
                     (Icon::ARROW_UP, t!("making.upload"), t!("making.upload_long", at, of))
                 }
-                MakingStep::Preparing | MakingStep::Held | MakingStep::Newer => {
+                // Those that are no step of their own are drawn before this.
+                MakingStep::Preparing
+                | MakingStep::Held
+                | MakingStep::Linking
+                | MakingStep::Newer => {
                     (Icon::FILM_STRIP, t!("making.prepare"), t!("making.prepare_long", at, of))
                 }
             };
@@ -571,9 +598,52 @@ mod tests {
 
     use super::*;
 
+    fn row(id: &str, video: &str) -> service::Share {
+        let url = format!("https://example.com/s/{id}");
+        service::Share { id: id.to_owned(), url, video: video.to_owned(), is_blocked: false }
+    }
+
+    fn link(account: &str, id: &str, clip: u128, video: &str) -> Link {
+        Link {
+            account: account.to_owned(),
+            id: id.to_owned(),
+            video: video.to_owned(),
+            clip: Some(ClipId(clip)),
+            made: Some(Made::default()),
+            ..Link::default()
+        }
+    }
+
+    /// A link the service no longer lists goes with its files, one made while the list was on its
+    /// way stays, one made on another PC is found by the clip's copy; all of it after a restart.
+    #[test]
+    fn the_services_list_decides_what_was_there_before_it_was_asked() {
+        const ACCOUNT: &str = "account-1";
+        let mut book =
+            Links(vec![link(ACCOUNT, "old", 1, "file-1"), link(ACCOUNT, "kept", 2, "file-2")]);
+        let before = ["old".to_owned(), "kept".to_owned()];
+        book.0.push(link(ACCOUNT, "new", 3, "file-3"));
+        let blocked = service::Share { is_blocked: true, ..row("kept", "file-2") };
+        book.take(ACCOUNT, &before, vec![blocked, row("elsewhere", "copy-4")]);
+
+        let mut book: Links = serde_json::from_value(json!(book)).unwrap();
+        let found = |book: &Links, clip| {
+            book.of(ACCOUNT, ClipId(clip)).map(|link| (link.id.clone(), link.is_blocked))
+        };
+        assert_eq!(found(&book, 1), None);
+        assert_eq!(found(&book, 2), Some(("kept".to_owned(), true)));
+        assert_eq!(found(&book, 3), Some(("new".to_owned(), false)));
+        assert_eq!(book.unplaced(ACCOUNT), ["copy-4"], "its clip is looked for once");
+        assert_eq!(book.unplaced(ACCOUNT), Vec::<String>::new());
+        book.place("copy-4", ClipId(4));
+        assert_eq!(found(&book, 4), Some(("elsewhere".to_owned(), false)));
+        assert!(!book.files(ACCOUNT).contains(&"file-1".to_owned()), "the app deletes it");
+        assert!(!book.has_any("account-2"));
+    }
+
     /// The whole of what leaves this PC for a link, as the service takes it.
     #[test]
-    fn a_page_tells_the_clips_words_its_file_and_nothing_else() {
+    fn a_link_tells_the_clips_words_its_file_and_nothing_else() {
         let moment = |kind: &str, label: &str, count, at| Moment {
             icon: Some(Icon(if kind == "kill" { "mark_diamond" } else { "mark_ribbon" }.into())),
             kind: kind.to_owned(),
@@ -616,8 +686,18 @@ mod tests {
             "moments": [{ "atMs": 1200, "name": "Bookmark", "mark": "ribbon" },
                         { "atMs": 5000, "name": "Kill", "mark": "diamond" }] });
         assert_eq!(page_of(&published, &clip), wanted);
-        let renamed = Clip { title: "Another".to_owned(), ..clip.clone() };
-        let digest = |clip| digest_of(&page_of(&published, clip));
-        assert_ne!(digest(&clip), digest(&renamed));
+    }
+
+    #[test]
+    fn words_past_the_services_bounds_are_cut_and_a_rename_is_another_digest() {
+        let clip = Clip { title: "An ace".to_owned(), ..Clip::default() };
+        let page = |clip: &Clip| page_of(&Published::default(), clip);
+        let before = digest_of(&page(&clip));
+        assert_eq!(before, digest_of(&page(&clip)));
+        let long = Clip { title: "ä".repeat(200), game_name: "G".repeat(200), ..clip };
+        let long = page(&long);
+        assert_eq!(long["title"].as_str().map(|title| title.chars().count()), Some(120));
+        assert_eq!(long["game"].as_str().map(str::len), Some(80));
+        assert_ne!(before, digest_of(&long));
     }
 }

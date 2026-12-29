@@ -18,6 +18,9 @@ pub enum FaultKind {
     NotAllowed,
     /// The thing asked for does not exist: the clip, the file, the other add-on.
     Missing,
+    /// What only the user can give is not there: a key nobody entered, an account that is signed
+    /// out. It says nothing about the thing asked for.
+    NotSetUp,
     /// No answer: the network, the recorder.
     Unreachable,
     /// Something else goes first.

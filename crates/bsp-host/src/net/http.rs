@@ -186,7 +186,7 @@ fn filled(request: &HttpRequest, own: &Own, work: &Work) -> Result<Filled, Fault
         let ended = || work.send(Event::SecretChanged(work.addon().to_owned()));
         let secret = keep.for_request(name, &|url| own.may_dial(url), ended)?;
         let secret =
-            secret.ok_or_else(|| fault(FaultKind::Missing, format!("`{name}` is not set yet")))?;
+            secret.ok_or_else(|| fault(FaultKind::NotSetUp, format!("`{name}` is not set yet")))?;
         let (hole, value) = (format!("{{{name}}}"), secret.expose().trim());
         let is_in = url.contains(&hole) || headers.iter().any(|(_, own, _)| own.contains(&hole));
         url = url.replace(&hole, value);

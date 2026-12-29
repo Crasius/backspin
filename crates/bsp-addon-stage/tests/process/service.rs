@@ -50,6 +50,8 @@ pub struct Object {
 pub enum Holds {
     #[default]
     Nothing,
+    /// To every upload that begins.
+    Begun,
     /// To every part the store has whole.
     Parts,
     /// To every upload that is completed: its object is there.
@@ -312,6 +314,9 @@ impl StandIn {
             }
             let reply = self.set(|state| (state.port == port).then(|| answer(state, &call)));
             let Some(reply) = reply else { return };
+            if call.method == "POST" && call.path.ends_with("/storage/uploads") {
+                self.keep_back(Holds::Begun);
+            }
             if call.path.ends_with("/complete") {
                 self.keep_back(Holds::Completions);
             }

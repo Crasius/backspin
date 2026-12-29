@@ -28,7 +28,7 @@ use backspin_contract::storage::{
 };
 use bsp_cloud::wait::StopSignal;
 use bsp_ipc::storage::message::Outcome;
-use bsp_ipc::storage::message::action::BRING_BACK;
+use bsp_ipc::storage::message::action::{BRING_BACK, CHECK_COPY};
 use bsp_ipc::{ExportFailure, VideoAsk};
 use bsp_media::test_support::{write_clip, write_full_chroma_clip};
 use bsp_model::clip::overlay::InputOverlay;
@@ -129,6 +129,29 @@ fn net_a_clip_goes_to_the_address_the_add_on_signs_and_comes_back() {
     rig.storage().declare(place("bob"));
     rig.ask(StorageOp::Show).unwrap();
     rig.until(|state| state.stored == Some(0));
+}
+
+/// The user signed out while the app asks whether the copy is there: that is no answer, so the copy
+/// stays what it was and nothing is deleted or sent again for it.
+#[test]
+fn net_a_check_without_an_account_says_nothing_about_the_copy() {
+    let service = Arc::new(Cloud::start());
+    let rig = Rig::new("backspin-cloud", Arc::clone(&service) as _);
+    let signed = Signed { account: "ada".to_owned() };
+    rig.storage().declare(Some(Said { line: Some(Line::default()), ..Said::new("Cloud", signed) }));
+    rig.recorder.heard(&rig.clock);
+    rig.until(is_open);
+    rig.ask(StorageOp::Send(vec![rig.clip()])).unwrap();
+    rig.ask(StorageOp::Show).unwrap();
+    rig.until(|state| state.stored == Some(1) && state.going.is_empty());
+    let copy = rig.copy();
+    assert_eq!(rig.app_does(CHECK_COPY), Ok(Outcome::Nothing), "it is there");
+
+    service.is_signed_out(true);
+    assert!(rig.app_does(CHECK_COPY).is_err(), "nobody knows");
+    assert_eq!(rig.copy(), copy);
+    service.is_signed_out(false);
+    assert_eq!(rig.app_does(CHECK_COPY), Ok(Outcome::Nothing));
 }
 
 /// The place is open: a folder once its test passed, one that signs its addresses at once.

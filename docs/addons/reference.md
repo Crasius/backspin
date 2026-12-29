@@ -1099,6 +1099,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 |---|---|
 | `FaultKind::NotAllowed` | The add-on has no permission for it. |
 | `FaultKind::Missing` | The thing asked for does not exist: the clip, the file, the other add-on. |
+| `FaultKind::NotSetUp` | What only the user can give is not there: a key nobody entered, an account that is signed out. |
 | `FaultKind::Unreachable` | No answer: the network, the recorder. |
 | `FaultKind::Busy` | Something else goes first. |
 | `FaultKind::Lost` | It broke off on its way and may have been done all the same, such as a message that was sent and never confirmed. |

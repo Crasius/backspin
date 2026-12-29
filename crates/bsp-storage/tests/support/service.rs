@@ -29,6 +29,7 @@ struct Inside {
     held: HashMap<String, Vec<u8>>,
     is_full: bool,
     is_foreign: bool,
+    is_signed_out: bool,
     /// How many uploads began.
     count: usize,
     /// How many parts came whole.
@@ -69,6 +70,11 @@ impl Cloud {
 
     pub(crate) fn is_full(&self, is_full: bool) {
         self.inside().is_full = is_full;
+    }
+
+    /// Nobody is signed in: the add-on has nothing to ask the service with.
+    pub(crate) fn is_signed_out(&self, is_signed_out: bool) {
+        self.inside().is_signed_out = is_signed_out;
     }
 
     pub(crate) fn held(&self, object: &str) -> Option<Vec<u8>> {
@@ -208,6 +214,10 @@ impl Cloud {
             expected_etag(&parts, false)
         };
         let mut inside = self.inside();
+        if inside.is_signed_out {
+            let text = "`account` is not set yet".into();
+            return Err(Fault { kind: FaultKind::NotSetUp, text });
+        }
         Ok(match method {
             "ended" => encode(&Vec::<String>::new()),
             "begin" if inside.is_full => {

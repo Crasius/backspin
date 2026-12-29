@@ -434,8 +434,9 @@ fn failed(what: Text, fault: &Fault) -> TargetError {
         FaultKind::Busy => Problem::Busy,
         FaultKind::Missing => Problem::Missing,
         FaultKind::Full => return TargetError::new(Problem::Full, fault.text.clone()),
-        // The user has to do something: sign in, pay, allow it.
-        FaultKind::NotAllowed => Problem::KeysRefused,
+        // The user has to do something: sign in, pay, allow it. A key that is gone says nothing
+        // about the object, which stays what it was.
+        FaultKind::NotAllowed | FaultKind::NotSetUp => Problem::KeysRefused,
         FaultKind::Declined => Problem::Stopped,
         FaultKind::Failed => Problem::Rejected,
     };

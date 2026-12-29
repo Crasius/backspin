@@ -187,11 +187,14 @@ fn net_the_speed_test_leaves_nothing_in_the_cloud() {
     let rig = Rig::signed_in(GB);
     rig.rules(|rules| rules.network.measured = None);
     let _video = rig.clip(1, 100_000);
-    rig.service.set(|state| state.holds = Holds::Parts);
+    rig.service.set(|state| state.holds = Holds::Begun);
     let running = rig.run(Some(RecorderState::WaitingForGame));
-    // The test needs no quiet line, and the clock stands still until every part is sent.
+    // The test needs no quiet line. Its time starts once its upload began, and the clock stands
+    // still from then on until every part is sent.
     running.open_the_gate();
     running.until(|page| matches!(page.stand, Stand::Running { .. }));
+    rig.service.until("the test asks for its upload", |state| state.held == 1);
+    rig.service.set(|state| (state.holds, state.held) = (Holds::Parts, 0));
     let sent = |state: &super::service::State| state.held == 16;
     rig.service.until("every connection sent a part", sent);
     let held = |state: &super::service::State| {

@@ -95,14 +95,14 @@ impl Library {
         let mut url = request.url.clone();
         for name in &request.secrets {
             match self.secrets.borrow().get(name) {
-                None => return refused(FaultKind::Missing, format!("`{name}` is not set yet")),
+                None => return refused(FaultKind::NotSetUp, format!("`{name}` is not set yet")),
                 Some(Some(value)) => url = url.replace(&format!("{{{name}}}"), value.trim()),
                 Some(None) if url.contains(&format!("{{{name}}}")) => {
                     let text = format!(
                         "the test does not say what the user entered as `{name}`: \
                          `app.secret(\"{name}\", \"https://..\")`"
                     );
-                    return refused(FaultKind::Missing, text);
+                    return refused(FaultKind::NotSetUp, text);
                 }
                 Some(None) => {}
             }

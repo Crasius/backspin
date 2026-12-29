@@ -18,6 +18,11 @@ slow-timeout = { period = "1s", terminate-after = 1800 }
 [profile.ci]
 slow-timeout = { period = "1s", terminate-after = 120 }
 
+# The first minutes of an author build the SDK and an add-on of every kind from nothing.
+[[profile.ci.overrides]]
+filter = 'package(=backspin-tool) & binary(=first_minutes)'
+slow-timeout = { period = "1s", terminate-after = 900 }
+
 # Give the race on one sidecar an early start so other tests can run during its
 # disk operations. The setup test runs the actual installer.
 [[profile.default.overrides]]

@@ -558,6 +558,7 @@ Fault
 FaultKind
   | NotAllowed
   | Missing
+  | NotSetUp
   | Unreachable
   | Busy
   | Lost

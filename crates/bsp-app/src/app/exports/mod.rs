@@ -247,11 +247,7 @@ pub(super) fn game_in_front(app: &App) -> Option<String> {
 pub fn ask(app: &mut App, asks: Vec<ExportAsk>) {
     let settings = app.settings.settings();
     let folder = settings.export.exports_folder(app.sources.paths.clips_dir());
-    let orders = asks.into_iter().map(|ask| {
-        let entry = entry_of(&app.library, &ask.source);
-        let is_over = entry.is_some_and(|entry| !layers::over(app, entry).is_empty());
-        order((ask, is_over), settings, &app.library, &folder)
-    });
+    let orders = asks.into_iter().map(|ask| order(ask, settings, &app.library, &folder));
     let orders = orders.collect();
     feed(app, Event::Add(orders));
 }
@@ -260,17 +256,10 @@ fn entry_of<'a>(library: &'a Library, source: &Path) -> Option<&'a ClipEntry> {
     library.entries().iter().find(|entry| entry.video_path == source)
 }
 
-/// `ask` resolved against the settings and the library (module doc, Asking). Where layers of
-/// add-ons can stand over its clip (`is_over`), they draw its input and the app does not.
-fn order(
-    (ask, is_over): (ExportAsk, bool),
-    settings: &Settings,
-    library: &Library,
-    folder: &Path,
-) -> Order {
+/// `ask` resolved against the settings and the library (module doc, Asking).
+fn order(ask: ExportAsk, settings: &Settings, library: &Library, folder: &Path) -> Order {
     let entry = entry_of(library, &ask.source);
     let preset = settings.export.presets.iter().find(|preset| preset.id == ask.preset);
-    let overlay = entry.map(|entry| settings.overlay.of_clip(&entry.sidecar)).filter(|_| !is_over);
     let make = preset.map(|preset| Make {
         video: VideoAsk::Preset {
             codec: preset.codec,
@@ -279,7 +268,6 @@ fn order(
             frame_rate: preset.frame_rate,
         },
         sound: ask.sound,
-        overlay: overlay.filter(|overlay| preset.overlay && overlay.on).cloned(),
         has_layers: preset.overlay,
     });
     let whole = entry.map(|entry| entry.sidecar.duration);

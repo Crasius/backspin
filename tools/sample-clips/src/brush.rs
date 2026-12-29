@@ -1,7 +1,7 @@
 //! What every scene draws with: shapes on a frame ([`Brush`]), a game's colours ([`Look`]), and
 //! the time and chance of a clip ([`Scene`]).
 
-use resvg::tiny_skia::{
+use tiny_skia::{
     Color, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, Point,
     RadialGradient, Rect, Shader, SpreadMode, Stroke, Transform,
 };

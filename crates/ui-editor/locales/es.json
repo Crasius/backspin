@@ -168,11 +168,6 @@
     "body": "Se quita de su archivo todo lo que está fuera de la parte conservada. Esto no se puede deshacer.",
     "yes": "Recortar clip"
   },
-  "remove_input": {
-    "title": "¿Quitar los datos de inputs de “{title}”?",
-    "body": "Se eliminan los movimientos del mouse y las teclas grabados con este clip, y con ellos su overlay. El video se queda. Esto no se puede deshacer.",
-    "yes": "Quitar datos"
-  },
   "copy": {
     "busy": "Este clip se está recortando. Espera a que termine o detenlo.",
     "stop": "Detener",
@@ -239,7 +234,6 @@
   },
   "changed": {
     "trimmed": "{open, select, true {Se recortó “{title}”.} other {Se recortó el clip.}}",
-    "input_removed": "{open, select, true {Se quitaron los datos de inputs de “{title}”.} other {Se quitaron los datos de inputs del clip.}}",
     "deleted": "{open, select, true {Se eliminó “{title}” de forma permanente.} other {Se eliminó el clip de forma permanente.}}",
     "kept": "{open, select, true {Windows conservó “{title}”. Puede que otro programa tenga abiertos sus archivos.} other {Windows conservó el clip. Puede que otro programa tenga abiertos sus archivos.}}"
   },
@@ -249,8 +243,7 @@
     "trim": "{open, select, true {No se pudo recortar “{title}”; está como estaba.} other {No se pudo recortar el clip; está como estaba.}} {reason}",
     "label": "{open, select, true {No se pudo etiquetar “{title}”.} other {No se pudo etiquetar el clip.}} {reason}",
     "delete": "{open, select, true {No se pudo eliminar “{title}”.} other {No se pudo eliminar el clip.}} {reason}",
-    "overlay": "{open, select, true {No se pudo guardar el overlay de “{title}”.} other {No se pudo guardar el overlay del clip.}} {reason}",
-    "input": "{open, select, true {No se pudieron quitar los datos de inputs de “{title}”.} other {No se pudieron quitar los datos de inputs del clip.}} {reason}"
+    "overlay": "{open, select, true {No se pudo guardar el overlay de “{title}”.} other {No se pudo guardar el overlay del clip.}} {reason}"
   },
   "remote": {
     "unread": "No se pudo leer la copia.",
@@ -280,9 +273,6 @@
       "other_busy": "Otro clip se está guardando con el overlay.",
       "changing": "El clip se está cambiando.",
       "is_off": "Activa el overlay para guardarlo.",
-      "no_part": "Activa Mouse o Teclas para guardarlo.",
-      "loading": "Los datos de inputs todavía se están cargando.",
-      "unreadable": "Los datos de inputs no se pueden leer.",
       "saved": "Guardado con el overlay como clip nuevo.",
       "failed_why": "El clip no se guardó con el overlay. {reason}",
       "name": "Guardar con overlay",
@@ -292,25 +282,12 @@
       "percent": "{part}%",
       "cancel_tip": "Detener el guardado. No se conserva nada de él."
     },
-    "look_of": "Estilo de",
     "this_clip": "Este clip",
     "all_games": "Todos los juegos",
-    "follows_all": "Igual que Todos los juegos",
-    "reset_all": "Restablecer a Todos los juegos",
     "reset": "Restablecer",
-    "remove": "Quitar datos de inputs",
     "switch": "Overlay de inputs",
     "switch_key": "Overlay de inputs (T)",
-    "picture": "Imagen del clip con el overlay",
-    "name": "Overlay",
-    "show": "Mostrar el overlay de inputs en este clip",
-    "mouse": "Mouse",
-    "mouse_look": "Estilo del mouse",
-    "mouse_customize": "Personalizar el overlay del mouse",
-    "keys": "Teclas",
-    "keys_look": "Estilo de las teclas",
-    "keys_customize": "Personalizar el overlay de teclas",
-    "no_keys": "No hay datos de teclas en este clip"
+    "name": "Overlay"
   },
   "menu": {
     "rename": "Cambiar nombre",

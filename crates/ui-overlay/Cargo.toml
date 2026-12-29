@@ -1,6 +1,6 @@
 [package]
 name = "ui-overlay"
-description = "The input overlay's editing, shared by the clip editor and the settings: one canvas with the parts on a picture (the mouse pad and the keyboard), their moving and sizing, stepping into the keys and zoom, the tray and the inspector's sections, and the demo track the settings' picture plays."
+description = "How the user moves and sizes a layer of an add-on on the player's picture: the drag, the corners, the keys and the snap lines."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,8 +16,6 @@ doctest = false
 [dependencies]
 bsp-i18n.workspace = true
 bsp-model.workspace = true
-# The trail and key models, their mesh, the companion file the demo track goes through.
-bsp-input.workspace = true
 ui-theme.workspace = true
 ui-widgets.workspace = true
 egui.workspace = true
@@ -25,4 +23,3 @@ egui.workspace = true
 [dev-dependencies]
 bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
-bsp-input = { workspace = true, features = ["test-support"] }

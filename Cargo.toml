@@ -174,6 +174,8 @@ winresource = { version = "0.1", default-features = false }
 # default features it reads no fonts, decodes no raster images and touches no file system: the
 # SVG tree and tiny-skia only.
 resvg = { version = "0.48", default-features = false }
+# The painter alone, the one resvg draws with.
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 # TLS of the League poll client on 127.0.0.1:2999 (bsp-events): pure Rust on ring, TLS 1.2
 # and 1.3, no logging, no native library to ship, no trust store (Riot's root is pinned).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -219,7 +221,7 @@ strip = true
 
 # The local ship of the UI programs (`backspin`, the add-ons; scripts/ship.ps1): release
 # without LTO and with incremental codegen. A one-constant change in ui-theme ships in 22 s
-# instead of 259 s, and the mesh bench of ui-overlay stays within 3.5 % of thin LTO (best of five,
+# instead of 259 s, and building the overlay's meshes stays within 3.5 % of thin LTO (best of five,
 # 59-109 us a frame). The recorder and every published program keep `release`.
 [profile.ship]
 inherits = "release"
@@ -251,12 +253,9 @@ opt-level = 1
 [profile.dev.package.bsp-engine]
 opt-level = 1
 
-# Test players convert each pattern frame, and the overlay draws its meshes at
-# every window size. Every allocation in a UI test goes through ui-base's
+# Test players convert each pattern frame. Every allocation in a UI test goes through ui-base's
 # counting allocator, including allocations from optimised dependencies.
 [profile.dev.package.bsp-media]
-opt-level = 1
-[profile.dev.package.ui-overlay]
 opt-level = 1
 [profile.dev.package.ui-base]
 opt-level = 1

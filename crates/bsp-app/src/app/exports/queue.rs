@@ -29,7 +29,7 @@
 use std::path::{Path, PathBuf};
 
 use bsp_ipc::{ExportFailure, ExportNotice, ExportStep, SoundAsk, VideoAsk};
-use bsp_model::clip::{InputOverlay, Trim};
+use bsp_model::clip::Trim;
 use bsp_model::settings::{Plan, PresetId};
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
@@ -72,7 +72,6 @@ pub struct Order {
 pub struct Make {
     pub video: VideoAsk,
     pub sound: SoundAsk,
-    pub overlay: Option<InputOverlay>,
     /// Whether what add-ons draw over the clip is burnt in too.
     pub has_layers: bool,
 }

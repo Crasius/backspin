@@ -25,7 +25,7 @@ use super::act::Intent;
 use super::layout::Places;
 use super::parts::{self, SIDE_PAD};
 use super::session::Aside;
-use super::{Stage, choice, lanes, overlay, strip, trim, video};
+use super::{Stage, choice, lanes, recorded, strip, trim, video};
 use crate::logic::keys::Command;
 use crate::logic::words::Step;
 
@@ -46,7 +46,7 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, places: &Places) {
     parts::round_picture(ui, places.picture);
     cut::times(ui, stage, places.bottom);
     strip::show(ui, stage, places.strip, ui_widgets::controls::filmstrip::Look::Panel);
-    overlay::lane::show(ui, stage, places.lane);
+    recorded::lane::show(ui, stage, places.lane);
     lanes::show(ui, stage, places.added);
     controls(ui, stage, places.controls);
     around::chevron(ui, stage, places.around.next, Step::Next);
@@ -81,8 +81,6 @@ fn aside(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
             ui.add_space(tokens::SPACE_M);
             if !stage.layers.over.is_empty() {
                 choice::section(ui, stage);
-            } else if stage.session.overlay.is_some() {
-                overlay::section::show(ui, stage);
             }
             playback_details(ui, stage);
         });

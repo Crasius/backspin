@@ -139,14 +139,6 @@ pub fn add_input(entry: &ClipEntry, seconds: u32, seed: u64) {
     std::fs::write(library::input::input_path(&entry.video_path), track).unwrap();
 }
 
-/// [`add_input`] from a session with a keyboard with analog keys: the same mouse and keys, and
-/// the press depth of `bsp_input::synthetic::depths` (Shift held at 40 % from 0.2 s on).
-pub fn add_input_with_depth(entry: &ClipEntry, seconds: u32, seed: u64) {
-    let lead = bsp_input::file::LEAD_MS.div_ceil(1000);
-    let track = bsp_input::synthetic::file_with_depth(seconds + lead, seed);
-    std::fs::write(library::input::input_path(&entry.video_path), track).unwrap();
-}
-
 /// Writes an input track beside `entry`'s video in which the user chats: W is held from before the
 /// video's start, Enter opens the chat half a second into the video, a W is typed and Enter sends
 /// it 2.1 s into the video; W is held again from 2.3 s to 2.6 s. The typing guard holds from before

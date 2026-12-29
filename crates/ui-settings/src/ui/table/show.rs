@@ -37,8 +37,8 @@ pub(crate) fn shows(page: &SettingsPage, row: &RowDef) -> bool {
         return false;
     }
     match page.scope() {
-        Some(_) => row.id.is_overlay() || row.id.game_field().is_some_and(is_offered),
-        None => row.id != RowId::OverlayOwn && (row.id != RowId::KeepItIn || page.ssd.is_ssd()),
+        Some(_) => row.id.game_field().is_some_and(is_offered),
+        None => row.id != RowId::KeepItIn || page.ssd.is_ssd(),
     }
 }
 

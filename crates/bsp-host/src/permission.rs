@@ -53,7 +53,7 @@ fn allow(package: &Package, refused: &[Permission], asked: &Permission) -> Resul
     let wishes = package.setup.permissions.iter().map(|wish| &wish.permission);
     let mut covering = wishes.filter(|own| own.covers(asked)).peekable();
     let text = if covering.peek().is_none() {
-        format!("It never asked for {asked:?} in `setup`")
+        asked.missing()
     } else if covering.all(|own| refused.contains(own)) {
         format!("The user does not allow {asked:?}")
     } else {

@@ -205,6 +205,18 @@ pub enum Permission {
 }
 
 impl Permission {
+    /// What an operation that needs it says while `setup` does not ask for it: the line to add.
+    pub fn missing(&self) -> String {
+        let line = match self {
+            Self::Internet(host) => format!("app.may_reach(\"{host}\", \"to ..\")"),
+            Self::Files(root) => {
+                format!("app.may(Permission::Files(\"{root}\".into()), \"to ..\")")
+            }
+            own => format!("app.may(Permission::{own:?}, \"to ..\")"),
+        };
+        format!("`setup` does not ask for it yet; add {line}")
+    }
+
     /// Whether it gives an add-on something of the user themselves: what they said, what they
     /// typed. What follows from it stands at [`Permission::SendClips`].
     pub fn tells_of_user(&self) -> bool {

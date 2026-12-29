@@ -115,8 +115,8 @@ impl Library {
 
     fn answer(&self, question: Question) -> Answer {
         if let Some(lacks) = question.needs().filter(|own| !self.may.borrow().contains(own)) {
-            let asks = format!("needs `app.may(Permission::{lacks:?}, \"..\")` in `setup`");
-            run::warn_once(&backspin_contract::name_of(&question), &asks);
+            let text = format!("was not answered: {}", lacks.missing());
+            run::warn_once(&backspin_contract::name_of(&question), &text);
             return question.unanswered();
         }
         if question.needs().is_some_and(|own| own.tells_of_user()) {
@@ -1226,8 +1226,7 @@ impl<T: Addon> TestApp<T> {
             knows_user.set(knows_user.get() || needs.iter().any(Permission::tells_of_user));
             return None;
         };
-        let text = format!("`setup` does not ask for it: app.may(Permission::{lacks:?}, \"..\")");
-        Some(Fault { kind: FaultKind::NotAllowed, text })
+        Some(Fault { kind: FaultKind::NotAllowed, text: lacks.missing() })
     }
 
     /// Does what only changes the test's own library.

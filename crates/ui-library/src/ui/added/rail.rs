@@ -155,10 +155,12 @@ fn title(
     let space = ui.allocate_space(vec2(ui.available_width(), TITLE)).1;
     let rect = space.shrink2(vec2(SIDE, 0.0));
     let mut right = rect.right();
-    for tool in node.tools.iter().rev() {
+    let id = egui::Id::unique(("library rail title", &added.addon, &added.contribution.id));
+    for (at, tool) in node.tools.iter().enumerate().rev() {
         let square =
             Rect::from_center_size(pos2(right - TOOL / 2.0, rect.center().y), Vec2::splat(TOOL));
-        views::draw(ui, square, (page, view), (added, &About::None), tool);
+        let own = (id.with(at), square);
+        views::draw_under(ui, own, (page, view), (added, &About::None), tool);
         right = square.left();
     }
     let words = &added.contribution.title;
@@ -166,7 +168,6 @@ fn title(
     let ink = palette.text_secondary;
     let line = text::line(ui, words, TypeRole::Label.font(), ink, right - left - tokens::SPACE_S);
     let place = Rect::from_min_max(pos2(left, rect.top()), pos2(right, rect.bottom()));
-    let id = egui::Id::unique(("library rail title", &added.addon, &added.contribution.id));
     let response = ui.interact(place, id, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, words));
     ui.ctx().accesskit_node_builder(id, |node| {

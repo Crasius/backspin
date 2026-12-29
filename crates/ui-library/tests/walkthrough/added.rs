@@ -266,14 +266,18 @@ fn collections(aces: &[u128]) -> Content {
         shows("Highlights", &[1, 2, 7, 15, 40], below),
         shows("For the montage", &[5, 9, 31], Vec::new()),
     ];
-    let mut new = Node::from(Kind::Button {
-        label: String::new(),
-        icon: Some(Icon("plus".into())),
-        weight: Weight::Quiet,
-        is_busy: false,
-    });
-    new.look.hint = "New collection".to_owned();
-    list.tools = vec![new];
+    list.tools = [("Find a collection", "magnifying_glass"), ("New collection", "plus")]
+        .map(|(hint, icon)| {
+            let mut tool = Node::from(Kind::Button {
+                label: String::new(),
+                icon: Some(Icon(icon.into())),
+                weight: Weight::Quiet,
+                is_busy: false,
+            });
+            tool.look.hint = hint.to_owned();
+            tool
+        })
+        .into();
     Content::View(list)
 }
 

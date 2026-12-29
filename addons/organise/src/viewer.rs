@@ -314,7 +314,7 @@ impl Organise {
 fn heading_row(words: &str, count: usize, end: View) -> View {
     let count = text(count.to_string()).muted();
     let end = end.height(28.0);
-    let row = row((heading(words).strong(), count, spacer(), end)).align(Align::Baseline);
+    let row = row((heading(words).strong(), count, spacer(), end)).align(Align::Center);
     row.gap(Space::Small).height(28.0)
 }
 

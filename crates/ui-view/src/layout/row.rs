@@ -171,8 +171,9 @@ pub(super) fn row<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: I
         let top = match node.look.align {
             Align::Start | Align::Stretch => 0.0,
             Align::End => room,
-            Align::Auto | Align::Center => (room / 2.0).floor(),
-            Align::Baseline => room / 2.0,
+            Align::Auto => (room / 2.0).floor(),
+            // Exactly, so words of two sizes are rounded each by itself.
+            Align::Center | Align::Baseline => room / 2.0,
         };
         let at = pos2(left, rect.top() + top);
         boxes.push((child, id, Rect::from_min_size(at, vec2(width, height))));

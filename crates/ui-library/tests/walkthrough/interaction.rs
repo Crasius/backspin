@@ -26,9 +26,9 @@ const ITEMS: [&str; 10] = [
     "Rename",
     "Favourite",
     "Trim",
-    "Export",
-    "Copy file",
     "Show in folder",
+    "Copy file",
+    "Export",
     "Delete",
 ];
 

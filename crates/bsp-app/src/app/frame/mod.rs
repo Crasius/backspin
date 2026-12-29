@@ -130,7 +130,7 @@ pub fn library_head(
         let natural = state.width(&ends) + 2.0 * STATE_PAD;
         let page = pages::navigation(&mut controls, addons.pages, addons.current, NAVIGATION_KEEP);
         if let Some(library) = &mut library {
-            library.show_head(&mut controls, natural + tokens::HEAD_GAP);
+            library.show_head(&mut controls, Some(&addons.host.places));
         }
         let used = controls.min_rect().right();
         let status = Rect::from_min_max(

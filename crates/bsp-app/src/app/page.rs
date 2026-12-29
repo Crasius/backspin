@@ -156,6 +156,7 @@ fn show_library(app: &mut App, ui: &mut Ui, rect: Rect, out: &mut PageOut) {
     });
     let below = Rect::from_min_max(pos2(rect.left(), top.cursor().top()), rect.max);
     let mut view = view.with_places(&app.host.places, &mut app.pictures);
+    view.is_covered = app.host.asks.is_open();
     ui_widgets::within(&mut page, below, |ui| library.show(ui, &mut view));
     out.library = view.actions;
 }

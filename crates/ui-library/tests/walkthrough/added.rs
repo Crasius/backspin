@@ -2,6 +2,8 @@
 //! on cards, entries in the clip menu, keys, the choice of a grouping, and that nothing moves under
 //! the user's hand. The host is played (`crate::host`).
 
+mod menu;
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,8 +12,7 @@ use backspin_contract::clip::ClipId as Id;
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::About;
 use backspin_contract::place::{
-    Badge, Card, Content, Contribution, Does, Group, Heading, Kept, NamedPicture, Place, Topic,
-    WallFilter,
+    Badge, Card, Content, Contribution, Does, Group, Heading, Kept, NamedPicture, Place, WallFilter,
 };
 use backspin_contract::view::{
     Icon, Kind, MenuEntry, Node, Picture, Shows, Space, TextStyle, Tone, Value, Weight,
@@ -488,187 +489,6 @@ fn the_tile_in_view_keeps_its_place_when_groups_come_above_it() {
     settle(&mut harness);
     let now = card_rect(&harness, first.0.as_u128());
     assert!((now.top() - first.1.top()).abs() < 1.0, "{first:?} went to {now:?}");
-}
-
-#[test]
-fn the_clip_menu_holds_the_add_ons_entries_for_one_clip_and_for_a_selection() {
-    let (mut harness, host, _scratch) = stage(Theme::Dark, BOARD);
-    support::choose(&mut harness, 2, "Send to Discord");
-    let ran = |clips: &[u128]| Done::Ran {
-        contribution: "send".to_owned(),
-        about: About::Clips(clips.iter().map(|&clip| Id(clip)).collect()),
-    };
-    assert_eq!(host.take_done(), [ran(&[2])]);
-    support::choose(&mut harness, 2, "Copy match id");
-    let acted = Done::Acted {
-        contribution: "match".to_owned(),
-        about: About::Clips(vec![Id(2)]),
-        action: 2,
-        value: Value::None,
-    };
-    assert_eq!(host.take_done(), [acted]);
-    // A selection over two games keeps what fits both, and the key acts on all of it.
-    for id in [1, 2] {
-        harness.remove_cursor();
-        harness.run();
-        harness.get_by_label_contains(&format!("Round {id},")).click_modifiers(Modifiers::COMMAND);
-        harness.run();
-    }
-    harness.get_by_label_contains("Round 1,").click_secondary();
-    harness.run();
-    assert!(harness.query_by_role_and_label(Role::MenuItem, "Send to Discord").is_some());
-    assert!(harness.query_by_role_and_label(Role::MenuItem, "Match").is_none(), "League's alone");
-    harness.key_press(Key::Escape);
-    harness.run();
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::D);
-    harness.run();
-    assert_eq!(host.take_done(), [ran(&[1, 2])]);
-}
-
-/// An entry of a menu that belongs to `topic`.
-fn of(topic: Topic, id: &str, place: Place, title: &str) -> Contribution {
-    Contribution { group: Some(topic), ..adds(id, place, title, None) }
-}
-
-/// Add-ons that say what their entries belong to; the match of clip 2 has two.
-fn sorted() -> Added {
-    let (host, _) = host();
-    let menu = |topic, id, title| of(topic, id, Place::ClipMenu, title);
-    let pick = menu(Topic::Organise, "pick", "Add to collection");
-    let clean = menu(Topic::Make, "clean", "Clean the microphone");
-    let of_match = Contribution {
-        does: Does::Asks,
-        game: Some(LEAGUE.to_owned()),
-        ..menu(Topic::About, "match", "Match")
-    };
-    let entry = |label: &str| MenuEntry { label: label.to_owned(), ..MenuEntry::default() };
-    let small = MenuEntry { action: Some(5), ..entry("Small") };
-    let link = MenuEntry { entries: vec![small], ..entry("Share link") };
-    for clip in [1, 2] {
-        host.show("cloud", "link", About::Clips(vec![Id(clip)]), Content::Menu(vec![link.clone()]));
-    }
-    let addons = vec![
-        ("discord", vec![menu(Topic::Share, "send", "Send to Discord")]),
-        ("odd", vec![adds("odd", Place::ClipMenu, "Something else", None)]),
-        (
-            "highlights",
-            vec![
-                menu(Topic::Make, "video", "Make a video"),
-                of(Topic::Make, "group-video", Place::GroupMenu, "Make a video"),
-            ],
-        ),
-        ("best", vec![of(Topic::Make, "best", Place::GroupMenu, "Make the best play")]),
-        ("microphone", vec![Contribution { key: Some("Ctrl+M".to_owned()), ..clean }]),
-        (
-            "organise",
-            vec![
-                Contribution { key: Some("C".to_owned()), ..pick },
-                menu(Topic::Organise, "tags", "Tags"),
-            ],
-        ),
-        ("cloud", vec![Contribution { does: Does::Asks, ..menu(Topic::Share, "link", "Links") }]),
-        ("league", vec![of_match, adds("wall", Place::Wall, "By match", Some(LEAGUE))]),
-    ];
-    (host, addons)
-}
-
-fn items(harness: &Harness<'_, App>) -> Vec<String> {
-    let items = harness.get_all_by_role(Role::MenuItem);
-    items.filter_map(|item| item.accesskit_node().label()).collect()
-}
-
-fn open_menu(harness: &mut Harness<'_, App>, label: &str) {
-    harness.get_by_label_contains(label).click_secondary();
-    harness.run();
-    harness.run();
-}
-
-#[test]
-fn what_is_alike_stands_together_and_more_than_one_folds() {
-    let (mut harness, host, _scratch) = stage_of(sorted(), Filter::default(), Theme::Dark, BOARD);
-    let first = ["Play", "Select", "Edit details", "Rename", "Favourite"];
-    let rest = ["Add to collection", "Tags", "Trim", "Export", "Make", "Share"];
-    let last = ["Show in folder", "Something else", "Delete"];
-    open_menu(&mut harness, "Round 2,");
-    assert_eq!(items(&harness), [&first[..], &rest, &["Match"], &last].concat());
-    harness.get_by_role_and_label(Role::MenuItem, "Share").hover();
-    harness.run();
-    for said in ["Send to Discord", "Share link", "Small", "Copy file"] {
-        assert!(harness.query_by_label(said).is_some(), "{said} beside Share");
-    }
-    harness.get_by_role_and_label(Role::MenuItem, "Small").click();
-    harness.run();
-    let acted = Done::Acted {
-        contribution: "link".to_owned(),
-        about: About::Clips(vec![Id(2)]),
-        action: 5,
-        value: Value::None,
-    };
-    assert_eq!(host.take_done(), [acted]);
-    // Off again: the app's own menu as it is without add-ons, nothing empty in it.
-    host.set(&[]);
-    harness.remove_cursor();
-    harness.run();
-    settle(&mut harness);
-    open_menu(&mut harness, "Round 2,");
-    let own = ["Trim", "Export", "Copy file", "Show in folder", "Delete"];
-    assert_eq!(items(&harness), [&first[..], &own].concat());
-}
-
-#[test]
-fn a_key_works_for_an_entry_that_is_folded_away() {
-    let (mut harness, host, _scratch) = stage_of(sorted(), Filter::default(), Theme::Dark, BOARD);
-    harness.get_by_label_contains("Round 2,").focus();
-    harness.run();
-    let ran =
-        |id: &str| Done::Ran { contribution: id.to_owned(), about: About::Clips(vec![Id(2)]) };
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::M);
-    harness.run();
-    assert_eq!(host.take_done(), [ran("clean")]);
-    harness.key_press(Key::C);
-    harness.run();
-    assert_eq!(host.take_done(), [ran("pick")]);
-    // X opens Export's presets, however many entries stand above it.
-    harness.key_press(Key::X);
-    harness.run();
-    assert!(harness.query_by_role_and_label(Role::MenuItem, "Edit presets\u{2026}").is_some());
-}
-
-#[test]
-fn an_answer_that_comes_later_does_not_move_the_menu() {
-    let (host, addons) = sorted();
-    let clip = About::Clips(vec![Id(4)]);
-    let added = (host, addons);
-    let (mut harness, host, _scratch) = stage_of(added, Filter::default(), Theme::Dark, BOARD);
-    open_menu(&mut harness, "Round 4,");
-    let before = harness.get_by_role_and_label(Role::MenuItem, "Delete").rect();
-    assert!(items(&harness).contains(&"Match".to_owned()), "it stands there while it is asked");
-    let entries = ["Show the match", "Copy the result"].map(|label| MenuEntry {
-        label: label.to_owned(),
-        action: Some(1),
-        ..MenuEntry::default()
-    });
-    host.show("league", "match", clip, Content::Menu(entries.into()));
-    harness.run();
-    harness.get_by_role_and_label(Role::MenuItem, "Match").hover();
-    harness.run();
-    assert!(harness.query_by_role_and_label(Role::MenuItem, "Copy the result").is_some());
-    assert_eq!(harness.get_by_role_and_label(Role::MenuItem, "Delete").rect(), before);
-}
-
-#[test]
-fn a_headings_menu_folds_what_is_alike_unless_there_is_nothing_else() {
-    let (mut harness, host, _scratch) = stage_of(sorted(), Filter::default(), Theme::Dark, BOARD);
-    open_menu(&mut harness, "Ahri, Ranked");
-    assert_eq!(items(&harness), ["Copy build", "Make"]);
-    harness.get_by_role_and_label(Role::MenuItem, "Make").hover();
-    harness.run();
-    harness.get_by_role_and_label(Role::MenuItem, "Make the best play").click();
-    harness.run();
-    let about = About::Clips([2, 3, 4].map(Id).into());
-    assert_eq!(host.take_done(), [Done::Ran { contribution: "best".to_owned(), about }]);
-    open_menu(&mut harness, "Yesterday");
-    assert_eq!(items(&harness), ["Make a video", "Make the best play"], "no line to open first");
 }
 
 #[test]

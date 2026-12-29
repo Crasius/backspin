@@ -131,6 +131,11 @@ impl Host {
         !self.0.borrow().to_app.is_empty()
     }
 
+    /// Whether the app wants to know what `contribution` shows for `about`.
+    pub fn is_asked(&self, contribution: &str, about: &About) -> bool {
+        self.0.borrow().open.keys().any(|(_, own, asked)| own == contribution && asked == about)
+    }
+
     /// What the user did since the last call.
     pub fn take_done(&self) -> Vec<Done> {
         std::mem::take(&mut self.0.borrow_mut().done)

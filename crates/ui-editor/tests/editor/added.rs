@@ -539,15 +539,24 @@ fn the_look_of_a_layer_is_set_beside_the_clip_for_it_and_for_its_game() {
     rig.press(Key::T);
     rig.harness.run_steps(4);
     click(&mut rig, Role::Button, "Look of Score");
-    assert!(rig.harness.query_by_label("Bold").is_none(), "its switch is off");
+    assert!(
+        rig.harness.query_by_role_and_label(Role::Switch, "Bold").is_none(),
+        "its switch is off"
+    );
     click(&mut rig, Role::Switch, "Your own look");
     let own: Changes = [("own".to_owned(), Some(SettingValue::Switch(true)))].into();
     assert_eq!(kept_settings(&host), [(None, true, own.clone())]);
-    assert!(rig.harness.query_by_label("Bold").is_some(), "shown before the file is read again");
+    assert!(
+        rig.harness.query_by_role_and_label(Role::Switch, "Bold").is_some(),
+        "shown before the file is read again"
+    );
     shot(&mut rig, "layer-look");
 
     choose(&mut rig, "Whose overlay", "Counter-Strike 2");
-    assert!(rig.harness.query_by_label("Bold").is_none(), "the game has none of it");
+    assert!(
+        rig.harness.query_by_role_and_label(Role::Switch, "Bold").is_none(),
+        "the game has none of it"
+    );
     choose(&mut rig, "Look", "Bare");
     let bare: Changes = [("look".to_owned(), Some(SettingValue::Text("Bare".into())))].into();
     assert_eq!(kept_settings(&host)[1], (Some("cs2".to_owned()), false, bare));

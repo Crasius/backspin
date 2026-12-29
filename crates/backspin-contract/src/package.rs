@@ -14,7 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::is_default;
-use crate::place::Contribution;
+use crate::place::{Contribution, Place};
 use crate::view::{Choice, Icon};
 
 /// Whether `id` can name an add-on: words of small letters and digits with `-` between them, at
@@ -112,6 +112,11 @@ impl Setup {
                 problems.push(format!("the setting `{}` needs one that does not exist", own.key));
             }
         }
+        let has_storage = self.contributions.iter().any(|own| own.place == Place::Storage);
+        if has_storage && !self.permissions.iter().any(|own| own.permission == Permission::Storage)
+        {
+            problems.push("a storage needs `app.may(Permission::Storage, \"..\")`".to_owned());
+        }
         for wish in self.permissions.iter().filter(|wish| wish.reason.trim().is_empty()) {
             problems.push(format!("the user is not told why it wants {:?}", wish.permission));
         }
@@ -149,6 +154,9 @@ pub enum Permission {
     Record,
     /// Say what happens in the game it brings.
     Game,
+    /// Keep copies of clips in the place the user sets up, and take a video off this PC once its
+    /// copy is checked and the user wants that.
+    Storage,
     /// See which keys were pressed and how the mouse moved while a clip was recorded.
     Input,
 }

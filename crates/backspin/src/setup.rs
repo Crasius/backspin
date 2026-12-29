@@ -30,6 +30,7 @@ use crate::event::Event;
 use crate::interface::Provide;
 use crate::run::Calling;
 use crate::settings::Settings;
+use crate::storage::Storage;
 use crate::view::{Entry, View, clip_of, entries};
 
 type Drawn<T> = Rc<dyn Fn(&Rc<T>, &Subject, &mut Vec<Handler>) -> Content>;
@@ -503,6 +504,20 @@ impl<T: 'static> Setup<T> {
     /// An entry in the recorder's tray menu.
     pub fn tray<M>(&mut self, title: &str, action: impl Action<T, (), M>) -> More<'_> {
         self.do_it(named(&action), Place::Tray, title, move |this, _| action.start(this, ()))
+    }
+
+    /// A place that keeps clips elsewhere ([`crate::storage`]), one for each add-on. The method says
+    /// where it is, or `None` while the user has not set it up, and is asked again when a setting
+    /// changes. Clips go there while no window is open, so the add-on works in the background.
+    pub fn storage(
+        &mut self,
+        title: &str,
+        place: impl Fn(&T) -> Option<Storage> + 'static,
+    ) -> More<'_> {
+        self.works_in_background();
+        self.show(Name::Given("storage".to_owned()), Place::Storage, title, move |this, _, _| {
+            place(this).map_or(Content::Nothing, |own| Content::Storage(Box::new(own)))
+        })
     }
 
     // Other add-ons.

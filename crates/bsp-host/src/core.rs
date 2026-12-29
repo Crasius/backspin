@@ -1040,6 +1040,10 @@ impl Core {
                 self.open.insert(key, Doing::Order(order.clone()));
                 self.send(recorder, &FromHost::Order { order, addon, op });
             }
+            Op::Storage(_) | Op::SignIn(_) | Op::SignOut { .. } => {
+                let text = "This Backspin keeps no clips elsewhere for add-ons";
+                self.answer(&key, Err(fault(FaultKind::Failed, text)));
+            }
             Op::Call { interface, method, args } => self.call(key, interface, method, args),
             // Its thread kept them already.
             Op::Save { .. } | Op::KeepPicture { .. } => {}

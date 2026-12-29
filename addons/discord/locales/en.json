@@ -9,6 +9,10 @@
       "hint": "In Discord: the channel's settings, Integrations, Webhooks, Copy address."
     },
     "with_title": "Write the clip's title into the message",
+    "with_match": {
+      "name": "Write how the match went into the message",
+      "hint": "Such as Ahri 5/1/7 · Victory."
+    },
     "largest": {
       "name": "Largest file",
       "hint": "A larger clip is sent as a smaller copy."
@@ -22,11 +26,6 @@
     }
   },
   "send": "Send to Discord",
-  "sure": {
-    "title": "Send this clip to Discord?",
-    "detail": "Everyone in the channel can see it.",
-    "yes": "Send"
-  },
   "sending": "Sending to Discord",
   "sent": "The clip is in your channel",
   "sent_on": "Sent to Discord on {day}",

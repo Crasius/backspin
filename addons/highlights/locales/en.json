@@ -1,10 +1,14 @@
 {
   "addon": {
     "name": "Highlights",
-    "description": "Joins the best moments of an evening into one video."
+    "description": "Joins the best moments of a match or an evening into one video."
   },
   "settings": {
-    "by_itself": {
+    "after_match": {
+      "name": "Make one after every match",
+      "hint": "In games that tell when a match ends."
+    },
+    "after_game": {
       "name": "Make one when the game closes",
       "hint": "From everything you clipped since the game started."
     },

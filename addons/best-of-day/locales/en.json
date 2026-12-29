@@ -11,8 +11,13 @@
       "name": "Mark the best clip of each day",
       "hint": "With a small trophy on its picture."
     },
+    "after_match": {
+      "name": "Make a play of the game after every match",
+      "hint": "In games that tell when a match ends."
+    },
     "title": {
       "name": "Title",
+      "hint": "For a day. The best of a match is always the play of the game.",
       "placeholder": "Play of the day"
     },
     "title_length": "Title length",
@@ -23,16 +28,17 @@
       "hint": "Without it the video has the sound of the game alone."
     }
   },
-  "make": "Make the play of the day",
+  "make": "Make a video of the best play",
   "make_today": "Make the play of today",
   "best_of_day": "The best of this day",
   "nothing": "Nothing happens in these clips",
   "gone": "The clip is gone",
-  "making": "Making the play of the day",
+  "making": "Making the video: {title}",
   "video_title": "{title}, {day}",
-  "ready": "The play of the day is ready",
+  "ready": "{title}: the video is ready",
   "play_of_the_day": "Play of the day",
   "may": {
     "make_clips": "to put the finished video into your library"
-  }
+  },
+  "play_of_the_game": "Play of the game"
 }

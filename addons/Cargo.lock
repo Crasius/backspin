@@ -28,6 +28,7 @@ name = "auto-tags"
 version = "0.1.0"
 dependencies = [
  "backspin",
+ "kit-matches",
  "kit-moments",
 ]
 
@@ -100,6 +101,7 @@ name = "best-of-day"
 version = "0.1.0"
 dependencies = [
  "backspin",
+ "kit-matches",
  "kit-moments",
 ]
 
@@ -210,6 +212,7 @@ name = "discord"
 version = "0.1.0"
 dependencies = [
  "backspin",
+ "kit-matches",
 ]
 
 [[package]]
@@ -335,6 +338,7 @@ name = "highlights"
 version = "0.1.0"
 dependencies = [
  "backspin",
+ "kit-matches",
  "kit-moments",
 ]
 

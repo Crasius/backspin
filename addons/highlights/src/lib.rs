@@ -1,14 +1,16 @@
 //! Joins the best moments of an evening or a match into one video.
 
 use backspin::prelude::*;
+use kit_matches::MatchEnded;
 
 #[derive(Default)]
 struct Highlights;
 
 #[derive(Settings)]
 struct Prefs {
-    by_itself: bool,
-    #[setting(range = 1..=20, default = 3, needs = "by_itself")]
+    after_match: bool,
+    after_game: bool,
+    #[setting(range = 1..=20, default = 3)]
     fewest: usize,
     #[setting(range = 15..=300, step = 15, default = 60, unit = "s")]
     longest: u32,
@@ -28,6 +30,7 @@ impl Addon for Highlights {
         app.settings::<Prefs>();
         app.group_menu(t!("make"), Self::make).icon(Icon::FILM_STRIP).needs_video();
         app.clip_menu(t!("make"), Self::make).icon(Icon::FILM_STRIP).needs_video();
+        app.on(Self::match_ended);
         app.on(Self::game_ended);
         app.works_in_background();
         app.may(Permission::MakeClips, t!("may.make_clips"));
@@ -35,12 +38,25 @@ impl Addon for Highlights {
 }
 
 impl Highlights {
-    async fn game_ended(&self, GameEnded(run): GameEnded) -> Result {
-        let prefs = settings::<Prefs>();
-        if !prefs.by_itself {
-            return Ok(());
+    async fn match_ended(&self, MatchEnded { game, of }: MatchEnded) -> Result {
+        match settings::<Prefs>().after_match {
+            true => self.make_if_worth_it(kit_matches::clips_of(&game, &of)).await,
+            false => Ok(()),
         }
-        let clips = clips::find().game(run.game).since(run.started).all();
+    }
+
+    async fn game_ended(&self, GameEnded(run): GameEnded) -> Result {
+        match settings::<Prefs>().after_game {
+            true => {
+                let clips = clips::find().game(run.game).since(run.started).all();
+                self.make_if_worth_it(clips).await
+            }
+            false => Ok(()),
+        }
+    }
+
+    async fn make_if_worth_it(&self, clips: Vec<Clip>) -> Result {
+        let prefs = settings::<Prefs>();
         let kills: usize = prefs.stretches(&clips).iter().map(|own| own.count).sum();
         if kills < prefs.fewest {
             return Ok(());
@@ -48,7 +64,9 @@ impl Highlights {
         self.make(clips).await
     }
 
+    /// From one clip of a match it makes the video of the whole match.
     async fn make(&self, clips: Vec<Clip>) -> Result {
+        let clips = kit_matches::with_its_match(clips);
         let prefs = settings::<Prefs>();
         let all = prefs.stretches(&clips);
         let parts = kit_moments::best_within(&all, secs(prefs.longest.into()));
@@ -56,11 +74,15 @@ impl Highlights {
         let clip = clips::get(best.clip).context(t!("gone"))?;
 
         let job = jobs::start(t!("making"));
-        let day = clip.created.day().name();
-        let mut video = media::compose(t!("video_title", day = &day)).game(&clip.game);
+        let about = match kit_matches::match_of_all(&clips) {
+            Some(of) => kit_matches::told(of),
+            None => clip.created.day().name(),
+        };
+        let mut video = media::compose(t!("video_title", day = &about)).game(&clip.game);
         if prefs.with_title {
             let kills = parts.iter().map(|part| part.count).sum();
-            media::draw("title", (1920, 1080), title_picture(&clip, best.at, &day, kills)).await?;
+            media::draw("title", (1920, 1080), title_picture(&clip, best.at, &about, kills))
+                .await?;
             video = video.cover(media::kept("title"), TITLE);
         }
         for part in &parts {
@@ -79,11 +101,11 @@ impl Prefs {
 }
 
 /// The best moment as a still, and over it what this is.
-fn title_picture(clip: &Clip, at: Span, day: &str, moments: usize) -> View {
+fn title_picture(clip: &Clip, at: Span, about: &str, moments: usize) -> View {
     let words = column((
         display(t!("title")),
         heading(&clip.game_name),
-        text(t!("moments", day, count = moments)).muted(),
+        text(t!("moments", day = about, count = moments)).muted(),
     ));
     stack((picture(clip.picture_at(at)), card(words))).align(Align::Center)
 }
@@ -93,6 +115,8 @@ backspin::export!(Highlights);
 #[cfg(test)]
 mod tests {
     use backspin::test::{TestApp, clip};
+    use kit_matches::sample::in_match;
+    use kit_matches::{Kda, Match, Outcome, Thing};
 
     use super::*;
 
@@ -138,9 +162,9 @@ mod tests {
     fn it_makes_one_by_itself_only_when_asked_and_when_it_is_worth_it() {
         // Switched on, kills since the game started, kills before that.
         let evenings = [(false, 3, 0), (true, 2, 9), (true, 3, 0)];
-        let made = evenings.map(|(by_itself, kills_now, kills_before)| {
+        let made = evenings.map(|(after_game, kills_now, kills_before)| {
             let mut app = TestApp::<Highlights>::new();
-            app.settings(&Prefs { by_itself, ..Prefs::default() });
+            app.settings(&Prefs { after_game, ..Prefs::default() });
             app.clip(kills(-60, &vec![9; kills_before]));
             app.game_starts("cs2");
             app.clip(kills(5, &vec![9; kills_now]));
@@ -148,5 +172,32 @@ mod tests {
             app.videos().len()
         });
         assert_eq!(made, [0, 0, 1]);
+    }
+
+    #[test]
+    fn a_match_that_ends_gets_a_video_of_its_own_clips() {
+        let mut app = TestApp::<Highlights>::new();
+        app.settings(&Prefs { after_match: true, ..Prefs::default() });
+        let of = |id: &str| Match {
+            id: id.into(),
+            who: Thing::new("champion-Ahri", "Ahri"),
+            started: Time(1_700_000_000_000),
+            ended: Time(1_700_000_000_000) + mins(30),
+            kda: Kda::new(12, 3, 9),
+            outcome: Outcome::Won,
+            ..Match::default()
+        };
+        app.clip(in_match(kills(1, &[9, 10, 11, 12]), &of("before")));
+        let own = app.clip(in_match(kills(5, &[9, 10]), &of("now")));
+        let last = app.clip(in_match(kills(9, &[9]), &of("now")));
+
+        app.event(&MatchEnded { game: "cs2".into(), of: of("now") });
+        app.pick("Make a highlights video", [own]);
+
+        for video in app.videos() {
+            assert_eq!(video.title, "Highlights, Ahri 12/3/9 · Victory");
+            assert_eq!(video.parts.iter().map(|part| part.clip).collect::<Vec<_>>(), [own, last]);
+        }
+        assert_eq!(app.videos().len(), 2);
     }
 }

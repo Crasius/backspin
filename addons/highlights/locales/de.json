@@ -1,10 +1,14 @@
 {
   "addon": {
     "name": "Highlights",
-    "description": "Macht aus den besten Momenten eines Abends ein Video."
+    "description": "Macht aus den besten Momenten eines Matches oder Abends ein Video."
   },
   "settings": {
-    "by_itself": {
+    "after_match": {
+      "name": "Nach jedem Match eins erstellen",
+      "hint": "In Spielen, die melden, wann ein Match endet."
+    },
+    "after_game": {
       "name": "Eins erstellen, wenn das Spiel zugeht",
       "hint": "Aus allem, was du seit dem Start des Spiels geclippt hast."
     },

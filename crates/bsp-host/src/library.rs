@@ -592,7 +592,9 @@ mod tests {
         std::fs::remove_file(scratch.paths.clips_dir().join("cs2/3.json")).unwrap();
         std::fs::remove_file(scratch.paths.clips_dir().join("cs2/3.mp4")).unwrap();
 
-        let (changed, result) = desk.change("tags", &tag(&[1, 2, 3]));
+        // The test beside it switches the language of the whole program.
+        let change = || desk.change("tags", &tag(&[1, 2, 3]));
+        let (changed, result) = bsp_i18n::in_english(change);
 
         assert_eq!(changed, [ClipId(1), ClipId(2)]);
         assert_eq!(result.unwrap_err().text, "2 of 3 clips are done. The clip is gone");

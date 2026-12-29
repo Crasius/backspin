@@ -20,7 +20,7 @@
 //!   in the middle; so the thread ends with it, and the next start has a new one.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::{self, File};
+use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufReader, Read};
 use std::path::PathBuf;

@@ -55,11 +55,11 @@ fn channel() -> (u16, JoinHandle<Vec<u8>>) {
     let port = listener.local_addr().unwrap().port();
     let serving = thread::spawn(move || {
         let (mut line, _) = listener.accept().unwrap();
-        let (mut asked, mut part) = (Vec::new(), [0; 4096]);
+        let (mut asked, mut piece) = (Vec::new(), [0; 4096]);
         // A form ends with its border and two dashes.
         while !asked.ends_with(b"--\r\n") {
-            let read = line.read(&mut part).unwrap();
-            asked.extend(&part[..read]);
+            let read = line.read(&mut piece).unwrap();
+            asked.extend(&piece[..read]);
         }
         line.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").unwrap();
         asked

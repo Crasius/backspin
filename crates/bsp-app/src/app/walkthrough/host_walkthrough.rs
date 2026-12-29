@@ -151,6 +151,7 @@ fn a_question_names_who_asks_and_the_answer_goes_back() {
         clips: vec![host::contract_id(ClipId::from_u128(1))],
         bytes: 48 << 20,
         to: "discord.com".to_owned(),
+        knows_user: false,
     });
     stage.settle();
     assert!(stage.harness.query_by_label("Send to discord.com?").is_some());
@@ -165,7 +166,8 @@ fn a_question_names_who_asks_and_the_answer_goes_back() {
         [(10, "cloud-s3", set_up), (11, "discord", knows), (12, "hears", knows)]
     {
         let (addon, to) = (addon.to_owned(), "example.org".to_owned());
-        host.say(FromHost::AskToSend { ask, addon, clips: Vec::new(), bytes: 0, to });
+        let (clips, knows_user) = (Vec::new(), why == knows);
+        host.say(FromHost::AskToSend { ask, addon, clips, bytes: 0, to, knows_user });
         stage.settle();
         assert!(stage.harness.query_by_label_contains(why).is_some(), "{why}");
         press(&mut stage, Modifiers::NONE, Key::Escape);
@@ -670,6 +672,7 @@ fn the_add_ons_render() {
         clips: vec![host::contract_id(ClipId::from_u128(1))],
         bytes: 48 << 20,
         to: "discord.com".to_owned(),
+        knows_user: false,
     });
     stage.settle();
     shoot(&mut stage, "host-send");

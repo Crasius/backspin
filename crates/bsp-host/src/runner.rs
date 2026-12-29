@@ -319,7 +319,7 @@ impl Runner {
     fn opened(&mut self, letter: Letter) -> Option<ToAddon> {
         match letter {
             Letter::Show { view, contribution, about, is_again } => {
-                let clips = self.run.shared.library.clips();
+                let clips = clips_for(&about, &self.run.shared.library);
                 let own = Asked {
                     contribution: contribution.clone(),
                     about: identity(&about, &clips),
@@ -344,7 +344,8 @@ impl Runner {
                 Some(ToAddon::Show { view, contribution, subject })
             }
             Letter::Run { contribution, about, .. } => {
-                let subject = subject(about, &self.run.shared.library.clips())?;
+                let clips = clips_for(&about, &self.run.shared.library);
+                let subject = subject(about, &clips)?;
                 self.sees(&subject);
                 Some(ToAddon::Run { contribution, subject })
             }
@@ -439,7 +440,10 @@ impl Runner {
                     self.kept(ticket, &name, |keep| keep.save(&name, &value));
                 }
                 FromAddon::Do { ticket, op: Op::KeepPicture { name, data } } => {
-                    self.kept(ticket, &name, |keep| keep.keep_picture(&name, &data));
+                    if self.kept(ticket, &name, |keep| keep.keep_picture(&name, &data)) {
+                        let addon = self.run.package.id.clone();
+                        self.run.send(Event::PictureKept { addon, name });
+                    }
                 }
                 FromAddon::Log { level, text } => {
                     self.log(level, &text);
@@ -465,13 +469,23 @@ impl Runner {
         self.run.life.while_living(|| self.run.shared.windows.show(view, told, content));
     }
 
-    fn kept(&self, ticket: Ticket, name: &str, write: impl FnOnce(&Keep) -> std::io::Result<()>) {
-        let Some(written) = self.run.life.while_living(|| write(&self.run.keep)) else { return };
+    /// Writes something the add-on keeps, and answers the operation; whether it is written.
+    fn kept(
+        &self,
+        ticket: Ticket,
+        name: &str,
+        write: impl FnOnce(&Keep) -> std::io::Result<()>,
+    ) -> bool {
+        let Some(written) = self.run.life.while_living(|| write(&self.run.keep)) else {
+            return false;
+        };
+        let is_written = written.is_ok();
         let result = written.map(|()| Blob::default()).map_err(|error| {
             tracing::warn!("{}: `{name}` was not kept: {error}", self.run.package.id);
             keep::fault_of(&format!("`{name}`"), &error)
         });
         self.run.mail.send(Letter::Message(ToAddon::Done { ticket, result }));
+        is_written
     }
 
     fn log(&self, level: Level, text: &str) {
@@ -497,6 +511,21 @@ fn identity(about: &About, clips: &Clips) -> u64 {
         About::None | About::Whether | About::Game(_) | About::Shown(_) | About::Own(_) => {}
     }
     hasher.finish()
+}
+
+/// The library, for what is about clips. Anything else is shown while the first scan after the
+/// start still reads it, which takes a while for a large one.
+fn clips_for(about: &About, library: &Library) -> Arc<Clips> {
+    match about {
+        About::None | About::Whether | About::Game(_) | About::Shown(_) | About::Own(_) => {
+            Arc::default()
+        }
+        About::Clip(_)
+        | About::Clips(_)
+        | About::Wall { .. }
+        | About::Library(_)
+        | About::Frames { .. } => library.clips(),
+    }
 }
 
 /// The clips of a list, by their versions; none for anything else.
@@ -577,6 +606,15 @@ mod tests {
     use std::sync::mpsc::channel;
 
     use super::*;
+
+    #[test]
+    fn what_is_about_no_clip_does_not_wait_for_the_library() {
+        // Nothing ever reads this one.
+        let library = Library::default();
+        for about in [About::None, About::Game("cs2".to_owned()), About::Own(Blob::default())] {
+            assert!(clips_for(&about, &library).get(ClipId(1)).is_none());
+        }
+    }
 
     #[test]
     fn a_start_that_is_over_writes_nothing_and_its_end_waits_for_what_it_writes() {

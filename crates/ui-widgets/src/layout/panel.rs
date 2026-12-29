@@ -212,12 +212,24 @@ impl Rows {
     pub fn setting<R>(
         &mut self,
         ui: &mut Ui,
+        words: (&str, Option<&str>),
+        controls: impl FnOnce(&mut Ui) -> R,
+    ) -> R {
+        self.setting_of(ui, tokens::SETTINGS_ROW, words, controls)
+    }
+
+    /// [`Self::setting`] in a row `height` high ([`setting_height`]): a hint that goes on in the
+    /// next line, a control higher than one line.
+    pub fn setting_of<R>(
+        &mut self,
+        ui: &mut Ui,
+        height: f32,
         (label, hint): (&str, Option<&str>),
         controls: impl FnOnce(&mut Ui) -> R,
     ) -> R {
         let palette = theme::palette(ui.ctx());
-        let (rect, response) = ui
-            .allocate_exact_size(vec2(ui.available_width(), tokens::SETTINGS_ROW), Sense::hover());
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let has_line = self.line_above(ui, rect);
         let inner = row_inner(rect, has_line);
         let mut child = ui.new_child(
@@ -228,7 +240,12 @@ impl Rows {
         let used = child.min_rect().width();
         let room = (inner.width() - used - CONTROL_GAP).max(0.0);
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, label));
-        paint_label(ui, (inner.left(), inner.center().y), (label, hint), room, &palette);
+        let rows = if height > tokens::SETTINGS_ROW { usize::MAX } else { 1 };
+        let at = (inner.left(), inner.center().y);
+        let is_cut = paint_label(ui, at, (label, hint), (room, rows), &palette);
+        if let (true, Some(hint)) = (is_cut, hint) {
+            response.on_hover_text(hint);
+        }
         answer
     }
 
@@ -287,23 +304,60 @@ pub fn row_inner(rect: Rect, has_line: bool) -> Rect {
     )
 }
 
+/// The height a settings row `width` wide takes for its words beside controls `controls` large: the
+/// row's own, or more for a hint of several lines or a higher control.
+pub fn setting_height(
+    ui: &Ui,
+    width: f32,
+    (label, hint): (&str, Option<&str>),
+    controls: egui::Vec2,
+) -> f32 {
+    let palette = theme::palette(ui.ctx());
+    let room = (width - 2.0 * ROW_PAD_X - controls.x - CONTROL_GAP).max(1.0);
+    let (title, hint) = label_lines(ui, (label, hint), (room, usize::MAX), &palette);
+    let words = title.size().y + hint.map_or(0.0, |hint| HINT_GAP + hint.size().y);
+    let content = words.max(controls.y) + 1.0 + 2.0 * ROW_PAD_Y;
+    content.ceil().max(tokens::SETTINGS_ROW)
+}
+
+type Line = std::sync::Arc<egui::Galley>;
+
+/// A row's label on one line and its hint in at most `rows` lines.
+fn label_lines(
+    ui: &Ui,
+    (label, hint): (&str, Option<&str>),
+    (room, rows): (f32, usize),
+    palette: &Palette,
+) -> (Line, Option<Line>) {
+    let title = text::line(ui, label, TypeRole::Label.font(), palette.text_primary, room);
+    let hint = hint.map(|hint| {
+        let (font, ink) = (TypeRole::Small.font(), palette.text_secondary);
+        if rows == 1 {
+            return text::line(ui, hint, font, ink, room);
+        }
+        text::wrapped(ui, hint, (font, ink), (room, rows, Align::LEFT))
+    });
+    (title, hint)
+}
+
+/// Paints a row's words; whether its hint was cut.
 fn paint_label(
     ui: &Ui,
     (left, middle): (f32, f32),
-    (label, hint): (&str, Option<&str>),
-    room: f32,
+    words: (&str, Option<&str>),
+    room: (f32, usize),
     palette: &Palette,
-) {
-    let title = text::line(ui, label, TypeRole::Label.font(), palette.text_primary, room);
-    let hint =
-        hint.map(|hint| text::line(ui, hint, TypeRole::Small.font(), palette.text_secondary, room));
+) -> bool {
+    let (title, hint) = label_lines(ui, words, room, palette);
     let height = title.size().y + hint.as_ref().map_or(0.0, |hint| HINT_GAP + hint.size().y);
     let top = middle - height / 2.0;
     let below = top + title.size().y + HINT_GAP;
     ui.painter().galley(pos2(left, top), title, palette.text_primary);
+    let is_cut = hint.as_ref().is_some_and(|hint| hint.elided);
     if let Some(hint) = hint {
         ui.painter().galley(pos2(left, below), hint, palette.text_secondary);
     }
+    is_cut
 }
 
 /// A details row: `name` at the left, `value` at the right, 32 high.

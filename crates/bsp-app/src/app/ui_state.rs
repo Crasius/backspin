@@ -30,6 +30,7 @@ use ui_view::looks::Chosen;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a switch of its own")]
 pub struct UiState {
     pub window: Option<WindowPlacement>,
     pub ui_scale: f32,
@@ -50,6 +51,9 @@ pub struct UiState {
     pub overlay_backdrops: Backdrops,
     /// The pieces of add-ons the user hid, by `<add-on>/<contribution>` (`super::host::details`).
     pub hidden_pieces: Vec<String>,
+    /// The keys the user gave what add-ons do, the latest first (`super::host::keys`): the piece,
+    /// and the key as the contract writes it, empty for none.
+    pub addon_keys: Vec<(String, String)>,
     /// The look of an add-on the user picked for the app; `None` is Backspin's own.
     pub look: Option<Chosen>,
     /// The add-on's panel beside the player, by add-on and contribution; `None` is the details.
@@ -75,6 +79,7 @@ impl Default for UiState {
             grouping: Choices::default(),
             overlay_backdrops: Backdrops::default(),
             hidden_pieces: Vec::new(),
+            addon_keys: Vec::new(),
             look: None,
             player_panel: None,
             layers: Vec::new(),
@@ -98,6 +103,7 @@ impl UiState {
             || !self.playback.same(other.playback)
             || self.overlay_backdrops != other.overlay_backdrops
             || self.hidden_pieces != other.hidden_pieces
+            || self.addon_keys != other.addon_keys
             || self.look != other.look
             || self.player_panel != other.player_panel
             || self.layers != other.layers

@@ -531,6 +531,7 @@
     "may": {
       "title": "What it may do",
       "internet": "Connect to {host}",
+      "this_pc": "Talk to a program on this PC",
       "send_clips": "Send clips off this PC",
       "storage": "Copy clips to the place you set up",
       "files_of": "Read files of {name}",
@@ -567,8 +568,6 @@
     "program_ended": "Its program ended.",
     "no_answer": "Its program did not answer.",
     "jobs": "Add-ons at work",
-    "look": "Use the add-on's own colours",
-    "look_where": "On its pages, dialogs and panels",
     "colours": "Pick it as your colours",
     "colours_where": "In the settings, under General",
     "version": "Version {version}"
@@ -629,5 +628,9 @@
     "done": "Done",
     "skip": "Skip",
     "page": "Page {page} of {pages}"
+  },
+  "addon_keys": {
+    "used_by": "{name} uses {key}.",
+    "no": "{key} does not work here. Take a key of the keyboard."
   }
 }

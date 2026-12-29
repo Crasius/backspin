@@ -146,7 +146,8 @@ mod tests {
         let moved: i64 = whole.mouse.iter().filter(is_before).map(|own| i64::from(own.x)).sum();
         assert_eq!(part.start.mouse[0], whole.start.mouse[0] + moved);
         assert!(part.mouse.iter().all(|own| (2_000..3_000).contains(&own.at)));
-        let rows: Vec<Moved> = whole.mouse.iter().copied().skip_while(|own| own.at < 2_000).collect();
+        let rows: Vec<Moved> =
+            whole.mouse.iter().copied().skip_while(|own| own.at < 2_000).collect();
         assert_eq!(part.mouse.0, rows[..part.mouse.len()]);
         // W is pressed for the first 700 ms of every 1,300 of the track, which begins 5 s earlier.
         assert!(part.start.down.contains(&Key(0x11)), "7,000 is 500 into a press");

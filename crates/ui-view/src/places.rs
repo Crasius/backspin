@@ -338,12 +338,20 @@ impl Places {
 
     /// Who adds something to a place, in order; with a game, those for that game or for all.
     pub fn at(&self, place: &Place, game: Option<&str>) -> Vec<Rc<Added>> {
+        let mut added = self.at_every_game(place);
+        added.retain(|added| {
+            let own = added.contribution.game.as_deref();
+            own.is_none_or(|own| Some(own) == game)
+        });
+        added
+    }
+
+    /// Everything at a place whatever its game, for a page that sorts it by game itself.
+    pub fn at_every_game(&self, place: &Place) -> Vec<Rc<Added>> {
         let hidden = self.hidden.borrow();
         let fits = |added: &&Rc<Added>| {
             let own = &added.contribution;
-            own.place == *place
-                && own.game.as_deref().is_none_or(|own| Some(own) == game)
-                && !hidden.contains(&format!("{}/{}", added.addon, own.id))
+            own.place == *place && !hidden.contains(&format!("{}/{}", added.addon, own.id))
         };
         self.added.borrow().iter().filter(fits).cloned().collect()
     }

@@ -394,6 +394,60 @@ fn the_settings_search_finds_the_keys_and_the_settings_of_add_ons() {
     assert!(stage.harness.query_by_label_contains("No setting matches").is_some());
 }
 
+/// Regression: beside the add-ons' pages the recorder's state was cut while the search before it kept
+/// its full width.
+#[test]
+fn the_recorders_state_is_read_whole_beside_the_add_ons_pages() {
+    let mut stage = start("host-head-state", &host(), &UiState::default());
+    stage.until("the recorder", |app| app.link.status().is_some());
+    for (wide, words) in
+        [(1440.0, "Counter-Strike 2, keeping the last 1:30"), (1280.0, "Counter-Strike 2, 1:30")]
+    {
+        stage.harness.set_size(vec2(wide, 800.0));
+        stage.settle();
+        let name = crate::app::frame::QUICK_SETTINGS.get();
+        let button = stage.harness.get_by_role_and_label(Role::Button, name).rect();
+        let shapes = &stage.harness.output().shapes;
+        let read = shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if button.contains(text.pos) => Some(&text.galley),
+            _ => None,
+        });
+        let read: Vec<_> = read.collect();
+        assert!(read.iter().all(|galley| !galley.elided), "cut at {wide}");
+        let read: String = read.iter().map(|galley| galley.job.text.as_str()).collect();
+        assert_eq!(read, words, "at {wide}");
+    }
+}
+
+/// Regression: beside a text field the smallest window leaves a name little room, and it was cut.
+#[test]
+fn a_long_name_beside_a_field_goes_on_in_the_next_line() {
+    const NAME: &str = "Address of the storage your clips go to";
+    let mut addons = fake::addons();
+    let discord = addons.iter_mut().find(|own| own.package.id == "discord").unwrap();
+    let setting = &mut discord.package.setup.settings[0];
+    setting.label = NAME.to_owned();
+    setting.kind = package::SettingKind::Text { placeholder: String::new() };
+    let host = FakeHost::new(addons);
+    let mut stage = start("host-long-name", &host, &UiState::default());
+    let id = stage.harness.state_mut().host.slot("discord", "");
+    stage.open(Page::Addons);
+    let ctx = stage.harness.ctx.clone();
+    let app = stage.harness.state_mut();
+    crate::app::actions::navigate(app, &ctx, crate::app::nav::Move::Open(Page::OneAddon(id)));
+    stage.harness.set_size(SMALL);
+    stage.settle();
+    stage.harness.get_by_role_and_label(Role::TextInput, NAME).scroll_to_me();
+    stage.settle();
+    let shapes = &stage.harness.output().shapes;
+    let named = shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.job.text == NAME => Some(&text.galley),
+        _ => None,
+    });
+    let named = named.expect("the name is painted");
+    assert!(named.rows.len() > 1 && !named.elided, "{} lines", named.rows.len());
+}
+
 /// Regression: only games counted, so the first add-on that works in the background left the
 /// recorder without its host until the settings were saved.
 #[test]

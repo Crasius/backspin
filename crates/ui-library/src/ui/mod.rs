@@ -376,8 +376,8 @@ fn side(points: f32) -> i8 {
 }
 
 /// Draws the head's controls into `ui` (module doc, `head`).
-pub(crate) fn show_head(ui: &mut Ui, page: &mut Page<'_>) {
-    head::show(ui, page);
+pub(crate) fn show_head(ui: &mut Ui, page: &mut Page<'_>, after: f32) {
+    head::show(ui, page, after);
 }
 
 /// Whether the date rail stands at the right: the app's head keeps clear of it.

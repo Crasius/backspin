@@ -32,7 +32,7 @@ use super::viewer_walkthrough::viewer_shown;
 use super::{Stage, World};
 use crate::app::host::HostParts;
 use crate::app::host::fake::{self, FakeHost};
-use crate::app::nav::{Page, Section};
+use crate::app::nav::{Move, Page, Section};
 use crate::app::parts::Parts;
 use crate::app::ui_state::UiState;
 use crate::app::{App, MINIMUM_WINDOW};
@@ -237,6 +237,11 @@ fn the_prototype_in_german() {
 #[ignore = "needs the built host, a filled profile and BSP_SHOTS"]
 fn the_settings_of_add_ons_in_german() {
     let mut stage = speaking("german-settings", &UiState::default(), "de", "CS2-Matches");
+    for (wide, name) in [(1440.0, "large"), (1280.0, "narrow")] {
+        stage.harness.set_size(vec2(wide, 900.0));
+        stage.settle();
+        shoot(&mut stage, &format!("german-head-{name}"));
+    }
     stage.open(Page::Settings(Section::Games));
     let settings = &mut stage.harness.state_mut().settings;
     ui_settings::quick::open_game(settings, &GameId::new("cs2"), GameTab::Recording);
@@ -249,11 +254,16 @@ fn the_settings_of_add_ons_in_german() {
         stage.harness.set_size(size.into());
         stage.settle();
         shoot(&mut stage, &format!("german-game-settings-{name}"));
-        stage.harness.state_mut().settings_query = "taste".to_owned();
+        stage.harness.state_mut().settings_query = "tags".to_owned();
         stage.settle();
         shoot(&mut stage, &format!("german-search-{name}"));
         stage.harness.state_mut().settings_query.clear();
     }
+    let slot = stage.harness.state_mut().host.slot("discord", "");
+    let ctx = stage.harness.ctx.clone();
+    let app = stage.harness.state_mut();
+    crate::app::actions::navigate(app, &ctx, Move::Open(Page::OneAddon(slot)));
+    shoot(&mut stage, "german-field-small");
 }
 
 #[test]

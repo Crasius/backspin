@@ -433,6 +433,7 @@ pub fn state_line<'a>(line: &'a StatusLine, settings: &SettingsPage) -> Cow<'a, 
     Cow::Owned(StatusLine {
         lead: line.lead.clone(),
         rest: format!("{}{WAITS}", line.rest),
+        short: line.short.clone(),
         dot: Dot::Warning,
     })
 }

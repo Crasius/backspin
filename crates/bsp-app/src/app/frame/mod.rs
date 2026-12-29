@@ -9,8 +9,9 @@
 //!   gear opens Settings. While the date rail stands at the wall's right, the head's right end
 //!   keeps clear of it (`padding-right: 92px`). The state line is a button: a click, Enter or Space
 //!   opens the quick settings under it (`quick`), so it always takes the pointer
-//!   ([`title_bar::hole`]) and is cut, or left out, before it takes the row's last
-//!   [`HEAD_DRAG_ROOM`] between the library's controls and itself: that stretch drags the window.
+//!   ([`title_bar::hole`]). The library's search gives way for its words; where that is not enough
+//!   it is shorter, cut, or left out, before it takes the row's last [`HEAD_DRAG_ROOM`] between the
+//!   library's controls and itself: that stretch drags the window.
 //!   While an add-on that is on has a page, the navigation stands after the mark (`host::pages`); an
 //!   add-on's page wears this head too, without the library's controls. A word of an add-on
 //!   (`Place::Status`) stands before the state.
@@ -126,9 +127,10 @@ pub fn library_head(
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         controls.spacing_mut().item_spacing.x = tokens::HEAD_GAP;
+        let natural = state.width(&ends) + 2.0 * STATE_PAD;
         let page = pages::navigation(&mut controls, addons.pages, addons.current, NAVIGATION_KEEP);
         if let Some(library) = &mut library {
-            library.show_head(&mut controls);
+            library.show_head(&mut controls, natural + tokens::HEAD_GAP);
         }
         let used = controls.min_rect().right();
         let status = Rect::from_min_max(
@@ -136,9 +138,9 @@ pub fn library_head(
             pos2(free_right, row.bottom()),
         );
         let room = (free_right - used - tokens::HEAD_GAP).max(0.0);
-        let natural = state.width(&ends) + 2.0 * STATE_PAD;
         // A hole in the caption, the state leaves the drag room free (module doc).
-        let width = natural.min(room - HEAD_DRAG_ROOM);
+        let words = room - HEAD_DRAG_ROOM - 2.0 * STATE_PAD;
+        let width = state.width_in(&ends, words) + 2.0 * STATE_PAD;
         let button = (width >= STATE_MIN).then(|| {
             let (rect, response) =
                 ends.allocate_exact_size(vec2(width, tokens::HEAD_CONTROL), Sense::click());

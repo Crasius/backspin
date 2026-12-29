@@ -80,10 +80,6 @@ runs! {
     GameStarted: GAME_STARTED of GameRun;
     /// A game was closed. Its last clips are saved by now.
     GameEnded: GAME_ENDED of GameRun;
-    /// A match began: the add-on of its game says so with `publish`.
-    MatchStarted: MATCH_STARTED of GameRun;
-    /// A match is over.
-    MatchEnded: MATCH_ENDED of GameRun;
     /// A source of a game this add-on brings delivered something.
     SourceSaid: FED of Fed;
 }

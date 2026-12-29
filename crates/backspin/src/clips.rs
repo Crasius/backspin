@@ -131,6 +131,8 @@ pub trait ClipExt {
     fn picture_at(&self, at: Span) -> Picture;
     /// When its last picture was taken.
     fn ends(&self) -> Time;
+    /// What the game said was played, by the game's own name for it: `clip.word("map")`.
+    fn word(&self, name: &str) -> Option<&str>;
     /// Its moments of a kind, with those that count as it: a headshot is a `kill` too.
     fn moments_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Moment>;
 }
@@ -193,6 +195,10 @@ impl ClipExt for Clip {
 
     fn ends(&self) -> Time {
         self.created + self.length
+    }
+
+    fn word(&self, name: &str) -> Option<&str> {
+        self.words.get(name).map(String::as_str)
     }
 
     fn moments_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Moment> {

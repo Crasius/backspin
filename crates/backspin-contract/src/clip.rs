@@ -188,14 +188,10 @@ pub struct Clip {
     pub game_name: String,
     #[serde(default)]
     pub title: String,
-    /// What the game said was played, in its own words; empty where it says none: the mode
-    /// (`Deathmatch`), the map (`de_mirage`), the scenario of an aim trainer.
-    #[serde(default, skip_serializing_if = "is_default")]
-    pub mode: String,
-    #[serde(default, skip_serializing_if = "is_default")]
-    pub map: String,
-    #[serde(default, skip_serializing_if = "is_default")]
-    pub scenario: String,
+    /// What the game said was played, each word under the game's own name for it: `map`:
+    /// `Mirage`. Backspin carries the words and gives none a meaning.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub words: BTreeMap<String, String>,
     /// When its first picture was taken.
     #[serde(default)]
     pub created: Time,

@@ -127,7 +127,7 @@ fn an_addon_gets_a_video_a_copy_and_other_sound_from_the_real_worker() {
 
     let small = MediaOp::Portable { clip: ClipId(1), max_height: 720, max_bytes: Some(400_000) };
     let Made::File(Media::Temp(name)) = run(&studio, small) else { panic!("no copy") };
-    let copy = studio.temp("test", &name).unwrap();
+    let (copy, _) = studio.temp("test", &name).unwrap();
     assert!(copy.metadata().unwrap().len() <= 400_000);
     let file = Mp4File::open(&copy).unwrap();
     assert_eq!(file.tracks().len(), 2, "a picture and one track of sound");

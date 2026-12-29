@@ -36,12 +36,12 @@ use crate::app::parts::Parts;
 use crate::app::ui_state::UiState;
 
 /// The app on the profile's own library, its clips' real pictures and `host`.
-fn start(name: &str, state: &UiState, host: impl FnOnce(&AppPaths) -> HostParts) -> Stage {
+fn start(name: &str, left: &UiState, host: impl FnOnce(&AppPaths) -> HostParts) -> Stage {
     bsp_model::profile::profile().expect("a profile, never the user's own Backspin");
     let paths = AppPaths::for_user().unwrap();
     let world = World::new(name);
     world.recorder.serve();
-    json_file::save_json(&paths.ui_state_file(), state).unwrap();
+    json_file::save_json(&paths.ui_state_file(), left).unwrap();
     let host = host(&paths);
     let mut parts = Parts::for_shot(paths);
     parts.host = host;

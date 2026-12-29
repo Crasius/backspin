@@ -3,6 +3,8 @@ resolver = "3"
 # repo-lint RL005 names every crates/<name>/Cargo.toml that is not a member, so a crate cannot
 # land outside the checks.
 members = ["crates/*", "tools/*"]
+# The add-ons are a workspace of their own, as somebody else's would be.
+exclude = ["addons"]
 
 [workspace.package]
 version = "0.7.3"

@@ -278,9 +278,13 @@ pub struct Offer {
 pub enum MediaOp {
     /// Joins parts of clips into a new one. [`ClipId`]
     Compose(Compose),
-    /// A copy that plays anywhere: H.264, one stereo track, no larger than asked. [`Media`]
+    /// A copy that plays anywhere: H.264, one stereo track, no larger than asked. Its height is
+    /// the largest of 1440, 1080, 720 and 480 lines that is not above `max_height`, and never
+    /// more than the clip's. [`Media`]
     Portable { clip: ClipId, max_height: u32, max_bytes: Option<u64> },
-    /// Draws a view as a picture and keeps it under the name. Nothing.
+    /// Draws a view as a picture of `size` pixels and keeps it under the name. Whatever its
+    /// pixels, the picture is 360 points high (640 by 360 for a wide one), so a view looks the
+    /// same at every size. It has the app's dark colours; controls are left out. Nothing.
     Draw { name: String, view: Box<Node>, size: [u32; 2] },
     /// Sound as 48 kHz mono samples, `count` from `from`. [`Samples`]
     ReadSound { clip: ClipId, track: Track, from: u64, count: u32 },

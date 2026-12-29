@@ -1,0 +1,224 @@
+//! What the host keeps for one add-on ([`Keep`]): its settings, its saved values, its pictures and
+//! which of its secrets are set. Every file has its place in `bsp_store::AppPaths`.
+//!
+//! - **Settings** are one JSON file a person can read: the values of all games, and per game only
+//!   what the user set there. A value nobody changed is not in it, so a new version's better
+//!   default reaches everyone who did not care. A secret is never in it.
+//! - **A saved value** is one file, read when the add-on asks (the SDK asks once and keeps it) and
+//!   written whole or not at all. An empty one is no value.
+//! - **A secret** lies in Windows' Credential Manager under the add-on's own name. The add-on
+//!   learns whether it is set; the value goes into a request at the moment it is sent (`http`).
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use backspin_contract::package::{Package, SettingKind};
+use backspin_contract::{Blob, decode, encode};
+use bsp_cloud::KeyStore;
+use bsp_cloud::secret::Secret;
+use bsp_store::packages::file_name;
+use bsp_store::{AppPaths, atomic, json_file};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+type Values = Map<String, Value>;
+
+/// An add-on's settings as they lie on the disk (module doc).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Settings {
+    values: Values,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    games: BTreeMap<String, Values>,
+}
+
+pub(crate) struct Keep {
+    file: PathBuf,
+    data: PathBuf,
+    secrets: KeyStore,
+    /// The settings that hold a secret, which never go into the file.
+    secret_names: Vec<String>,
+    settings: Mutex<Settings>,
+    /// Which secrets are set, as far as anybody asked.
+    known: Mutex<BTreeMap<String, bool>>,
+}
+
+fn held<T>(own: &Mutex<T>) -> MutexGuard<'_, T> {
+    own.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Keep {
+    pub(crate) fn open(paths: &AppPaths, package: &Package, secrets: KeyStore) -> Self {
+        let file = paths.addon_settings_file(&package.id);
+        let loaded = json_file::load_json(&file);
+        if let Some(note) = &loaded.note {
+            tracing::warn!("The settings of {} start over: {note:?}", package.id);
+        }
+        let settings = package.setup.settings.iter();
+        let secret = settings.filter(|own| matches!(own.kind, SettingKind::Secret { .. }));
+        Self {
+            file,
+            data: paths.addon_data_dir(&package.id),
+            secrets,
+            secret_names: secret.map(|own| own.key.clone()).collect(),
+            settings: Mutex::new(loaded.value),
+            known: Mutex::default(),
+        }
+    }
+
+    /// The settings as they hold for `game`, as an encoded map; `None` while the user changed
+    /// none.
+    pub(crate) fn settings(&self, game: Option<&str>) -> Option<Blob> {
+        let settings = held(&self.settings);
+        let mut values = settings.values.clone();
+        if let Some(own) = game.and_then(|game| settings.games.get(game)) {
+            values.extend(own.clone());
+        }
+        (!values.is_empty()).then(|| Blob(encode(&values)))
+    }
+
+    /// Takes changed values, an encoded map from key to value; a null takes a value back to the
+    /// shipped one, and every other key stays as it is.
+    pub(crate) fn change_settings(&self, game: Option<&str>, changed: &Blob) -> io::Result<()> {
+        let changed: Values = decode(&changed.0)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+        let mut settings = held(&self.settings);
+        let mut next = settings.clone();
+        let values = match game {
+            Some(game) => next.games.entry(game.to_owned()).or_default(),
+            None => &mut next.values,
+        };
+        for (key, value) in changed {
+            if value.is_null() || self.secret_names.contains(&key) {
+                values.remove(&key);
+            } else {
+                values.insert(key, value);
+            }
+        }
+        next.games.retain(|_, values| !values.is_empty());
+        json_file::save_json(&self.file, &next)?;
+        *settings = next;
+        Ok(())
+    }
+
+    fn saved_file(&self, name: &str) -> PathBuf {
+        self.data.join("saved").join(file_name(name))
+    }
+
+    pub(crate) fn saved(&self, name: &str) -> Option<Blob> {
+        fs::read(self.saved_file(name)).ok().filter(|bytes| !bytes.is_empty()).map(Blob)
+    }
+
+    pub(crate) fn save(&self, name: &str, value: &Blob) -> io::Result<()> {
+        write_or_remove(&self.saved_file(name), &value.0)
+    }
+
+    /// Keeps a picture for `Picture::Kept`; the app reads it at the same place
+    /// ([`AppPaths::kept_picture_file`]).
+    pub(crate) fn keep_picture(&self, name: &str, picture: &Blob) -> io::Result<()> {
+        write_or_remove(&self.data.join("pictures").join(file_name(name)), &picture.0)
+    }
+
+    pub(crate) fn has_secret(&self, name: &str) -> bool {
+        *held(&self.known).entry(name.to_owned()).or_insert_with(|| {
+            let read = self.secrets.load_secret(&file_name(name));
+            matches!(read, Ok(Some(_)))
+        })
+    }
+
+    pub(crate) fn secret(&self, name: &str) -> io::Result<Option<Secret>> {
+        self.secrets.load_secret(&file_name(name))
+    }
+
+    /// Keeps a secret, or removes it when it is empty.
+    pub(crate) fn set_secret(&self, name: &str, value: String) -> io::Result<()> {
+        let is_set = !value.is_empty();
+        if is_set {
+            self.secrets.store_secret(&file_name(name), &Secret::new(value))?;
+        } else {
+            self.secrets.forget_secret(&file_name(name))?;
+        }
+        held(&self.known).insert(name.to_owned(), is_set);
+        Ok(())
+    }
+
+    /// The secrets that are set, by the names the user knows from the settings.
+    pub(crate) fn secrets_set(&self) -> Vec<String> {
+        self.secret_names.iter().filter(|name| self.has_secret(name)).cloned().collect()
+    }
+}
+
+fn write_or_remove(file: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+    if !bytes.is_empty() {
+        return atomic::write(file, bytes);
+    }
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use backspin_contract::package::{Setting, Setup};
+    use serde_json::json;
+
+    use super::*;
+    use crate::scratch::Scratch;
+
+    fn keep(scratch: &Scratch) -> Keep {
+        let secret = SettingKind::Secret { placeholder: String::new() };
+        let setting = |key: &str, kind| Setting { key: key.into(), kind, ..Setting::default() };
+        let settings = vec![setting("on", SettingKind::Switch), setting("webhook", secret)];
+        let setup = Setup { settings, ..Setup::default() };
+        let package = Package { id: "discord".into(), setup, ..Package::default() };
+        Keep::open(&scratch.paths, &package, KeyStore::in_memory())
+    }
+
+    fn read(blob: Option<Blob>) -> Value {
+        blob.map_or(Value::Null, |blob| Value::Object(decode(&blob.0).unwrap()))
+    }
+
+    #[test]
+    fn settings_hold_what_the_user_changed_per_game_over_all_and_never_a_secret() {
+        let scratch = Scratch::new("settings");
+        let own = keep(&scratch);
+        assert_eq!(own.settings(None), None);
+
+        let all = json!({"on": true, "longest": 60, "webhook": "https://secret"});
+        own.change_settings(None, &Blob(encode(&all))).unwrap();
+        own.change_settings(Some("cs2"), &Blob(encode(&json!({"longest": 15})))).unwrap();
+
+        // A new start reads the same.
+        for own in [own, keep(&scratch)] {
+            assert_eq!(read(own.settings(None)), json!({"on": true, "longest": 60}));
+            assert_eq!(read(own.settings(Some("cs2"))), json!({"on": true, "longest": 15}));
+            assert_eq!(read(own.settings(Some("dota2"))), json!({"on": true, "longest": 60}));
+        }
+        let file = fs::read_to_string(scratch.paths.addon_settings_file("discord")).unwrap();
+        assert!(!file.contains("secret"), "{file}");
+        let back = Blob(encode(&json!({"longest": null})));
+        keep(&scratch).change_settings(Some("cs2"), &back).unwrap();
+        assert_eq!(read(keep(&scratch).settings(Some("cs2")))["longest"], json!(60));
+    }
+
+    #[test]
+    fn a_saved_value_and_a_secret_are_there_until_they_are_emptied() {
+        let scratch = Scratch::new("saved");
+        let own = keep(&scratch);
+        own.save("Rounds/ü", &Blob(vec![1, 2])).unwrap();
+        assert_eq!(keep(&scratch).saved("Rounds/ü"), Some(Blob(vec![1, 2])));
+        assert_eq!(own.saved("rounds/ü"), None);
+        own.save("Rounds/ü", &Blob::default()).unwrap();
+        assert_eq!(own.saved("Rounds/ü"), None);
+
+        assert!(own.secrets_set().is_empty());
+        own.set_secret("webhook", "https://x".into()).unwrap();
+        assert_eq!(own.secrets_set(), ["webhook"]);
+        own.set_secret("webhook", String::new()).unwrap();
+        assert!(!own.has_secret("webhook"));
+    }
+}

@@ -1,0 +1,1215 @@
+//! The host's state and the one thread that changes it ([`Core`]). Everything that happens is an
+//! [`Event`] in one queue: a message of the app, something an add-on said, work that ended. So no
+//! state needs a lock, and what comes first is done first.
+//!
+//! - **An add-on is started at the first thing it is needed for** ([`Core::wake`]) and lives until
+//!   it is switched off or the host ends.
+//! - **It ends as a whole**: its open operations are cancelled, its jobs leave the list, its
+//!   questions to the user close. When a view of it is open it starts again at once, since the
+//!   view is a need; three ends by itself within [`FAULTS_IN`] pause it until the user switches it
+//!   on again.
+//! - **Permissions are checked here**, before anything starts, in `permission`; an address with a
+//!   secret in it is known only when the request is built, and is checked there (`http`).
+//! - **The host ends** [`LINGER`] after its last client left, unless an add-on that is on works in
+//!   the background.
+
+use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, PoisonError};
+use std::time::{Duration, Instant};
+
+use backspin_contract::clip::ClipId;
+use backspin_contract::link::{About, AddonState, Condition, FromHost, JobState, ToHost, Who};
+use backspin_contract::message::{
+    Changed, Fed, FromAddon, GameRun, Level, Ticket, ToAddon, ViewId, topic,
+};
+use backspin_contract::op::{ClipOp, Fault, FaultKind, Op, RecorderOp};
+use backspin_contract::package::Package;
+use backspin_contract::{Blob, CONTRACT, decode, encode};
+use bsp_ipc::{ClientId, FromClient};
+use bsp_store::AppPaths;
+use bsp_store::packages::{self, Choice, Choices, Found};
+
+use crate::Secrets;
+use crate::files;
+use crate::http;
+use crate::keep::Keep;
+use crate::library::{ClipsChanged, Librarian, fault};
+use crate::mail::{Letter, Mail};
+use crate::offer;
+use crate::permission::{self, Hosts};
+use crate::runner::{Run, Shared, Usage};
+use crate::seams::{Feed, MediaWork, RecorderWork, Sources};
+use crate::work::{Cancel, Key, Pool, Work};
+
+/// So many ends by itself within [`FAULTS_IN`] pause an add-on.
+const FAULTS: usize = 3;
+const FAULTS_IN: Duration = Duration::from_secs(600);
+/// Operations one add-on may have open.
+const MOST_OPEN: usize = 512;
+/// How long the host stays without a client: an app that is started again finds it as it was.
+const LINGER: Duration = Duration::from_secs(20);
+
+/// Something that happened.
+pub(crate) enum Event {
+    Client(ClientId, FromClient<ToHost>),
+    /// An add-on is up and has said what it adds.
+    Began {
+        addon: String,
+        run: u64,
+    },
+    /// What an add-on wants, apart from what it shows and keeps.
+    Said {
+        addon: String,
+        run: u64,
+        said: Vec<FromAddon>,
+    },
+    /// A line for the log, for whoever develops it.
+    Wrote {
+        addon: String,
+        level: Level,
+        text: String,
+    },
+    /// A start of an add-on is over; without a reason because the host closed it.
+    Ended {
+        addon: String,
+        run: u64,
+        why: Option<String>,
+    },
+    /// Work for an add-on ended or goes on.
+    Finished {
+        key: Key,
+        result: Result<Blob, Fault>,
+    },
+    Progress {
+        key: Key,
+        data: Blob,
+    },
+    /// Work needs the user's word.
+    AskToSend {
+        key: Key,
+        clips: Vec<ClipId>,
+        bytes: u64,
+        to: String,
+        answer: Sender<Result<Blob, Fault>>,
+    },
+    /// The user let the add-on send clips there (`http`, Where clips go).
+    Destination {
+        addon: String,
+        place: String,
+    },
+    Clips(ClipsChanged),
+    Game(Option<GameRun>),
+    Fed {
+        addon: String,
+        fed: Fed,
+    },
+    /// The host shall end.
+    Stop,
+}
+
+/// An add-on as the host has it.
+struct Own {
+    found: Found,
+    package: Arc<Package>,
+    choice: Choice,
+    keep: Arc<Keep>,
+    usage: Arc<Usage>,
+    /// Its start, while it runs.
+    up: Option<Up>,
+    condition: Condition,
+    /// When it ended by itself.
+    faults: VecDeque<Instant>,
+}
+
+struct Up {
+    run: u64,
+    mail: Arc<Mail>,
+}
+
+/// An open view: which add-on shows what in it, about what.
+struct Open {
+    client: ClientId,
+    addon: String,
+    contribution: String,
+    about: About,
+}
+
+/// What an open operation is.
+enum Doing {
+    /// Work on a thread, or a change of the library, which nothing stops half way.
+    Work(Arc<Cancel>),
+    /// A question the app has.
+    Asked(u64),
+    Sleep,
+    /// A line in the activity list.
+    Job(u64),
+    /// Another add-on answers it.
+    Call(u64),
+}
+
+/// Who waits for the app's answer.
+enum Asker {
+    Addon(Key),
+    Confirm(Key),
+    Work(Key, Sender<Result<Blob, Fault>>),
+}
+
+struct Ask {
+    asker: Asker,
+    client: ClientId,
+}
+
+/// A call from one add-on to another.
+struct Call {
+    caller: Key,
+    provider: String,
+}
+
+/// Something to do at a time.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Due(std::cmp::Reverse<Instant>, u64);
+
+enum Then {
+    Wake(Key),
+    /// Ends the host if nobody came back since.
+    Leave,
+}
+
+/// What the core is made of.
+pub(crate) struct Parts {
+    pub(crate) paths: AppPaths,
+    pub(crate) programs: PathBuf,
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) librarian: Librarian,
+    pub(crate) events: Sender<Event>,
+    pub(crate) secrets: Secrets,
+    pub(crate) media: Arc<dyn MediaWork>,
+    pub(crate) recorder: Arc<dyn RecorderWork>,
+    pub(crate) sources: Box<dyn Sources>,
+    /// Whether the host stays although nobody is there.
+    pub(crate) stays: bool,
+}
+
+pub(crate) struct Core {
+    parts: Parts,
+    pool: Pool,
+    addons: BTreeMap<String, Own>,
+    clients: HashMap<ClientId, Option<Who>>,
+    /// By the host's own number.
+    views: HashMap<ViewId, Open>,
+    /// The host's number of a client's view.
+    view_of: HashMap<(ClientId, ViewId), ViewId>,
+    open: HashMap<Key, Doing>,
+    asks: HashMap<u64, Ask>,
+    jobs: BTreeMap<u64, (Key, JobState)>,
+    calls: HashMap<u64, Call>,
+    due: BinaryHeap<Due>,
+    then: HashMap<u64, Then>,
+    game: Option<GameRun>,
+    /// The last number given: a start, a view, a question, a job, a call.
+    number: u64,
+    is_told_addons: bool,
+    is_told_jobs: bool,
+    is_over: bool,
+}
+
+impl Core {
+    pub(crate) fn new(parts: Parts) -> Self {
+        Self {
+            parts,
+            pool: Pool::default(),
+            addons: BTreeMap::new(),
+            clients: HashMap::new(),
+            views: HashMap::new(),
+            view_of: HashMap::new(),
+            open: HashMap::new(),
+            asks: HashMap::new(),
+            jobs: BTreeMap::new(),
+            calls: HashMap::new(),
+            due: BinaryHeap::new(),
+            then: HashMap::new(),
+            game: None,
+            number: 0,
+            is_told_addons: true,
+            is_told_jobs: true,
+            is_over: false,
+        }
+    }
+
+    /// Runs until the host shall end.
+    pub(crate) fn run(mut self, events: &Receiver<Event>) {
+        self.find_addons();
+        self.follow_games();
+        self.start_background();
+        self.leave_later();
+        while !self.is_over {
+            let Some(event) = self.next(events) else { continue };
+            self.take(event);
+            // What waits already is done before anybody is told how things stand.
+            while let Ok(event) = events.try_recv() {
+                self.take(event);
+            }
+            self.tell();
+        }
+        let ids: Vec<String> = self.addons.keys().cloned().collect();
+        for id in ids {
+            self.close(&id);
+        }
+    }
+
+    /// The next event; `None` when a time came first, whose work is done then.
+    fn next(&mut self, events: &Receiver<Event>) -> Option<Event> {
+        loop {
+            let Some(Due(at, _)) = self.due.peek() else { return events.recv().ok() };
+            let left = at.0.saturating_duration_since(Instant::now());
+            match events.recv_timeout(left) {
+                Ok(event) => return Some(event),
+                Err(RecvTimeoutError::Disconnected) => return Some(Event::Stop),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            let Some(Due(_, number)) = self.due.pop() else { continue };
+            match self.then.remove(&number) {
+                Some(Then::Wake(key)) => self.finish(&key, Ok(Blob::default())),
+                Some(Then::Leave) => self.leave(),
+                // It was cancelled.
+                None => continue,
+            }
+            return None;
+        }
+    }
+
+    fn later(&mut self, after: Duration, then: Then) {
+        let number = self.next_number();
+        // A time too far away for the clock never comes.
+        if let Some(at) = Instant::now().checked_add(after) {
+            self.due.push(Due(std::cmp::Reverse(at), number));
+            self.then.insert(number, then);
+        }
+    }
+
+    fn next_number(&mut self) -> u64 {
+        self.number += 1;
+        self.number
+    }
+
+    fn take(&mut self, event: Event) {
+        match event {
+            Event::Client(client, FromClient::Command(message)) => self.told(client, message),
+            Event::Client(client, FromClient::Gone) => self.gone(client),
+            Event::Began { addon, run } => {
+                if let Some(own) = self.current(&addon, run) {
+                    own.condition = Condition::Working;
+                    self.is_told_addons = false;
+                }
+            }
+            Event::Said { addon, run, said } => self.said(&addon, run, said),
+            Event::Wrote { addon, level, text } => {
+                let line = FromHost::Log { addon, level, text };
+                for (&client, _) in self.clients.iter().filter(|(_, who)| **who == Some(Who::Tool))
+                {
+                    self.send(client, &line);
+                }
+            }
+            Event::Ended { addon, run, why } => self.ended(&addon, run, why),
+            Event::Finished { key, result } => self.finish(&key, result),
+            Event::Progress { key, data } => {
+                if self.open.contains_key(&key) {
+                    self.mail(&key, ToAddon::Progress { ticket: key.ticket, data });
+                }
+            }
+            Event::AskToSend { key, clips, bytes, to, answer } => {
+                if self.open.contains_key(&key) {
+                    self.ask_to_send(key, clips, bytes, to, answer);
+                }
+            }
+            Event::Destination { addon, place } => {
+                if let Some(own) = self.addons.get_mut(&addon) {
+                    own.choice.destinations.insert(place);
+                    self.save_choices();
+                }
+            }
+            Event::Clips(changed) => self.clips_changed(changed),
+            Event::Game(run) => self.game_changed(run),
+            Event::Fed { addon, fed } => {
+                let (topic, data) = (topic::FED.to_owned(), Blob(encode(&fed)));
+                self.wake(&addon, Letter::Message(ToAddon::Event { topic, data }));
+            }
+            Event::Stop => self.is_over = true,
+        }
+    }
+
+    // The packages.
+
+    fn find_addons(&mut self) {
+        let (choices, note) = Choices::load(&self.parts.paths, true);
+        if let Some(note) = note {
+            tracing::warn!("The switches of the add-ons start over: {note:?}");
+        }
+        let mut choices = choices.addons;
+        for found in packages::find(&self.parts.paths, &self.parts.programs) {
+            let choice = choices.remove(&found.package.id).unwrap_or_default();
+            self.put(found, choice);
+        }
+    }
+
+    /// Takes a package in, in the place of the one of its id.
+    fn put(&mut self, found: Found, choice: Choice) {
+        let id = found.package.id.clone();
+        self.close(&id);
+        let keep = Keep::open(&self.parts.paths, &found.package, (self.parts.secrets)(&id));
+        let condition = match &found.problem {
+            Some(why) => Condition::Cannot(why.clone()),
+            None => Condition::Resting,
+        };
+        let own = Own {
+            package: Arc::new(found.package.clone()),
+            found,
+            choice,
+            keep: Arc::new(keep),
+            usage: Arc::default(),
+            up: None,
+            condition,
+            faults: VecDeque::new(),
+        };
+        self.addons.insert(id, own);
+        self.is_told_addons = false;
+    }
+
+    fn save_choices(&mut self) {
+        // Those of an add-on that is not there now stay: it may be back tomorrow.
+        let (mut choices, _) = Choices::load(&self.parts.paths, false);
+        for (id, own) in &self.addons {
+            choices.addons.insert(id.clone(), own.choice.clone());
+        }
+        if let Err(error) = choices.save(&self.parts.paths) {
+            tracing::error!("The switches of the add-ons were not saved: {error}");
+        }
+        self.is_told_addons = false;
+    }
+
+    /// Whether the user wants it and it can run.
+    fn is_on(&self, id: &str) -> bool {
+        self.addons.get(id).is_some_and(|own| own.choice.is_on && own.found.problem.is_none())
+    }
+
+    fn follow_games(&mut self) {
+        let brings = |own: &&Own| {
+            own.choice.is_on && own.found.problem.is_none() && !own.package.setup.games.is_empty()
+        };
+        let games: Vec<Package> =
+            self.addons.values().filter(brings).map(|own| (*own.package).clone()).collect();
+        self.parts.sources.follow(&games, &Feed(self.parts.events.clone()));
+    }
+
+    fn start_background(&mut self) {
+        let works = |own: &Own| own.package.setup.works_in_background;
+        let all = self.addons.iter().filter(|(id, own)| works(own) && self.is_on(id));
+        let ids: Vec<String> = all.map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            self.start(&id);
+        }
+    }
+
+    // Starting and ending.
+
+    fn current(&mut self, addon: &str, run: u64) -> Option<&mut Own> {
+        let own = self.addons.get_mut(addon)?;
+        own.up.as_ref().is_some_and(|up| up.run == run).then_some(own)
+    }
+
+    /// Gives an add-on something, and starts it for it when it does not run.
+    fn wake(&mut self, id: &str, letter: Letter) {
+        if let Some(mail) = self.start(id) {
+            mail.send(letter);
+        }
+    }
+
+    /// Its mail, once it runs; `None` for one that is off, paused, or has no code.
+    fn start(&mut self, id: &str) -> Option<Arc<Mail>> {
+        let is_on = self.is_on(id);
+        let own = self.addons.get_mut(id)?;
+        if let Some(up) = &own.up {
+            return Some(Arc::clone(&up.mail));
+        }
+        if !is_on || !own.package.has_code || matches!(own.condition, Condition::Paused(_)) {
+            return None;
+        }
+        self.number += 1;
+        let run = self.number;
+        let mail = Arc::new(Mail::default());
+        let start = Run {
+            package: Arc::clone(&own.package),
+            folder: own.found.folder.clone(),
+            is_ours: own.found.is_ours,
+            keep: Arc::clone(&own.keep),
+            usage: Arc::clone(&own.usage),
+            mail: Arc::clone(&mail),
+            shared: Arc::clone(&self.parts.shared),
+            events: self.parts.events.clone(),
+            run,
+        };
+        if let Err(error) = start.start() {
+            tracing::error!("{id} did not start: {error}");
+            return None;
+        }
+        own.up = Some(Up { run, mail: Arc::clone(&mail) });
+        Some(mail)
+    }
+
+    /// Ends a start and everything that belongs to it.
+    fn close(&mut self, id: &str) {
+        let Some(own) = self.addons.get_mut(id) else { return };
+        let Some(up) = own.up.take() else { return };
+        up.mail.close();
+        if !matches!(own.condition, Condition::Cannot(_)) {
+            own.condition = Condition::Resting;
+        }
+        self.is_told_addons = false;
+        self.drop_open(id, up.run);
+    }
+
+    /// Cancels what a start had open.
+    fn drop_open(&mut self, id: &str, run: u64) {
+        let is_its = |key: &Key| key.addon == id && key.run == run;
+        let keys: Vec<Key> = self.open.keys().filter(|key| is_its(key)).cloned().collect();
+        for key in keys {
+            self.cancel(&key);
+        }
+        // Whoever called it hears that nobody answers.
+        let calls: Vec<(u64, Call)> =
+            self.calls.extract_if(|_, call| call.provider == id).collect();
+        for (_, call) in calls {
+            let text = "The add-on that does this stopped";
+            self.finish(&call.caller, Err(fault(FaultKind::Failed, text)));
+        }
+        self.parts.media.forget(id);
+        self.parts.recorder.forget(id);
+    }
+
+    fn ended(&mut self, id: &str, run: u64, why: Option<String>) {
+        if self.current(id, run).is_none() {
+            // It was closed; that is its thread's last word.
+            return;
+        }
+        self.close(id);
+        let why = why.unwrap_or_else(|| "it ended".to_owned());
+        tracing::error!("{id} stopped: {why}");
+        let Some(own) = self.addons.get_mut(id) else { return };
+        let now = Instant::now();
+        own.faults.push_back(now);
+        own.faults.retain(|at| now.duration_since(*at) < FAULTS_IN);
+        let is_paused = own.faults.len() >= FAULTS;
+        own.condition = if is_paused { Condition::Paused(why) } else { Condition::Stopped(why) };
+        self.is_told_addons = false;
+        for open in self.views.iter().filter(|(_, open)| open.addon == id) {
+            let (view, open) = open;
+            if let Some(own) = self.client_view(*view) {
+                self.send(open.client, &FromHost::Resting(own));
+            }
+        }
+        if !is_paused {
+            self.start_needed(id);
+        }
+    }
+
+    /// Starts an add-on that somebody needs right now: it works in the background, or a view of
+    /// it is open.
+    fn start_needed(&mut self, id: &str) {
+        if self.addons.get(id).is_some_and(|own| own.package.setup.works_in_background) {
+            self.start(id);
+        }
+        self.show_again(id);
+    }
+
+    /// Shows every open view of an add-on anew, which starts it.
+    fn show_again(&mut self, id: &str) {
+        let own = self.views.iter().filter(|(_, open)| open.addon == id);
+        let letters: Vec<Letter> = own.map(|(view, open)| show(*view, open, false)).collect();
+        for letter in letters {
+            self.wake(id, letter);
+        }
+    }
+
+    // The app.
+
+    fn send(&self, client: ClientId, message: &FromHost) {
+        if let Err(error) = self.parts.shared.app.send(client, message) {
+            tracing::debug!("a message had nobody to go to: {error}");
+        }
+    }
+
+    fn everyone(&self, message: &FromHost) {
+        for (&client, _) in self.clients.iter().filter(|(_, who)| who.is_some()) {
+            self.send(client, message);
+        }
+    }
+
+    fn app(&self) -> Option<ClientId> {
+        // The newest one: an app that was started again is there before the old one is gone.
+        let apps = self.clients.iter().filter(|(_, who)| **who == Some(Who::App));
+        apps.map(|(client, _)| *client).max()
+    }
+
+    fn told(&mut self, client: ClientId, message: ToHost) {
+        match message {
+            ToHost::Hello { who, contract } => self.hello(client, who, contract),
+            ToHost::Show { view, addon, contribution, about } => {
+                self.show(client, view, Open { client, addon, contribution, about });
+            }
+            ToHost::Hide(view) => {
+                if let Some(view) = self.view_of.remove(&(client, view)) {
+                    self.hide(view);
+                }
+            }
+            ToHost::Act { view, revision, action, value } => {
+                let Some(&view) = self.view_of.get(&(client, view)) else { return };
+                let Some(id) = self.views.get(&view).map(|open| open.addon.clone()) else { return };
+                // An act never starts one: what it means went with the start that drew it.
+                if let Some(up) = self.addons.get(&id).and_then(|own| own.up.as_ref()) {
+                    let act = ToAddon::Act { view, revision, action, value };
+                    up.mail.send(Letter::Message(act));
+                }
+            }
+            ToHost::Run { addon, contribution, about } => {
+                self.wake(&addon, Letter::Run { contribution, about });
+            }
+            ToHost::Answer { ask, result } => self.answered(client, ask, result),
+            ToHost::Progress { ask, data } => {
+                if let Some(Ask { asker: Asker::Addon(key), .. }) = self.asks.get(&ask) {
+                    self.mail(key, ToAddon::Progress { ticket: key.ticket, data });
+                }
+            }
+            ToHost::ClipsChanged(clips) => self.parts.librarian.look(clips),
+            ToHost::Switch { addon, is_on } => self.switch(&addon, is_on),
+            ToHost::Allow { addon, permission, is_allowed } => {
+                if let Some(own) = self.addons.get_mut(&addon) {
+                    own.choice.refused.retain(|own| *own != permission);
+                    if !is_allowed {
+                        own.choice.refused.push(permission);
+                    }
+                    self.save_choices();
+                }
+            }
+            ToHost::SaveSettings { addon, game, values } => {
+                let Some(own) = self.addons.get(&addon) else { return };
+                if let Err(error) = own.keep.change_settings(game.as_deref(), &values) {
+                    self.not_kept(&addon, &error);
+                }
+                self.changed(&addon, Changed::Settings);
+            }
+            ToHost::SetSecret { addon, name, value } => {
+                let Some(own) = self.addons.get(&addon) else { return };
+                if let Err(error) = own.keep.set_secret(&name, value) {
+                    self.not_kept(&addon, &error);
+                }
+                self.changed(&addon, Changed::Settings);
+            }
+            ToHost::CancelJob(job) => self.cancel_job(job),
+            ToHost::Install { path } => self.install(client, Path::new(&path)),
+            ToHost::Remove { addon } => self.remove(&addon),
+            ToHost::Reload { addon } => self.reload(&addon),
+            ToHost::Language(language) => {
+                let own = &self.parts.shared.language;
+                *own.write().unwrap_or_else(PoisonError::into_inner) = language;
+                self.everybody_hears(&ToAddon::Changed(Changed::Language));
+            }
+        }
+    }
+
+    fn hello(&mut self, client: ClientId, who: Who, contract: u32) {
+        if contract != CONTRACT {
+            tracing::warn!("{client} speaks contract {contract}, this host {CONTRACT}");
+        }
+        self.clients.insert(client, Some(who));
+        let addons = self.states();
+        self.send(client, &FromHost::Welcome { contract: CONTRACT, addons });
+        if !self.jobs.is_empty() {
+            self.send(client, &FromHost::Jobs(self.job_list()));
+        }
+    }
+
+    fn gone(&mut self, client: ClientId) {
+        self.clients.remove(&client);
+        let views: Vec<ViewId> =
+            self.views.iter().filter(|(_, open)| open.client == client).map(|(v, _)| *v).collect();
+        for view in views {
+            self.hide(view);
+        }
+        self.view_of.retain(|(own, _), _| *own != client);
+        let asks: Vec<u64> =
+            self.asks.iter().filter(|(_, ask)| ask.client == client).map(|(id, _)| *id).collect();
+        for ask in asks {
+            let text = "Backspin was closed before it was answered";
+            self.answered(client, ask, Err(fault(FaultKind::Declined, text)));
+        }
+        self.leave_later();
+    }
+
+    fn leave_later(&mut self) {
+        if self.clients.is_empty() && !self.parts.stays {
+            self.later(LINGER, Then::Leave);
+        }
+    }
+
+    fn leave(&mut self) {
+        let works = |own: &Own| own.package.setup.works_in_background;
+        let is_needed = self.addons.iter().any(|(id, own)| works(own) && self.is_on(id));
+        // Work somebody started goes on after the window was closed.
+        if self.clients.is_empty() && !is_needed {
+            if self.jobs.is_empty() { self.is_over = true } else { self.leave_later() }
+        }
+    }
+
+    fn show(&mut self, client: ClientId, own: ViewId, open: Open) {
+        let view = match self.view_of.get(&(client, own)) {
+            Some(view) => *view,
+            None => {
+                let view = ViewId(self.next_number());
+                self.view_of.insert((client, own), view);
+                view
+            }
+        };
+        let views = &self.parts.shared.views;
+        views.lock().unwrap_or_else(PoisonError::into_inner).insert(view, (client, own));
+        let (id, letter) = (open.addon.clone(), show(view, &open, false));
+        self.views.insert(view, open);
+        self.wake(&id, letter);
+    }
+
+    fn hide(&mut self, view: ViewId) {
+        let views = &self.parts.shared.views;
+        views.lock().unwrap_or_else(PoisonError::into_inner).remove(&view);
+        let Some(open) = self.views.remove(&view) else { return };
+        if let Some(up) = self.addons.get(&open.addon).and_then(|own| own.up.as_ref()) {
+            up.mail.send(Letter::Message(ToAddon::Hide(view)));
+        }
+    }
+
+    fn client_view(&self, view: ViewId) -> Option<ViewId> {
+        let views = self.parts.shared.views.lock().unwrap_or_else(PoisonError::into_inner);
+        views.get(&view).map(|(_, own)| *own)
+    }
+
+    fn switch(&mut self, id: &str, is_on: bool) {
+        let Some(own) = self.addons.get_mut(id) else { return };
+        own.choice.is_on = is_on;
+        // "Start again" is the same switch.
+        own.faults.clear();
+        if !matches!(own.condition, Condition::Cannot(_)) {
+            own.condition = Condition::Resting;
+        }
+        self.save_choices();
+        if is_on {
+            self.start_needed(id);
+        } else {
+            self.close(id);
+        }
+        self.follow_games();
+    }
+
+    fn not_kept(&mut self, id: &str, error: &std::io::Error) {
+        tracing::error!("The settings of {id} were not saved: {error}");
+        let text = "The setting was not saved".to_owned();
+        self.everyone(&FromHost::Failed { addon: id.to_owned(), what: "settings".into(), text });
+    }
+
+    /// The add-on hears what changed about it, and the app how it stands.
+    fn changed(&mut self, id: &str, changed: Changed) {
+        if let Some(up) = self.addons.get(id).and_then(|own| own.up.as_ref()) {
+            up.mail.send(Letter::Message(ToAddon::Changed(changed)));
+        }
+        self.is_told_addons = false;
+    }
+
+    fn everybody_hears(&self, message: &ToAddon) {
+        for up in self.addons.values().filter_map(|own| own.up.as_ref()) {
+            up.mail.send(Letter::Message(message.clone()));
+        }
+    }
+
+    // Packages that come and go.
+
+    fn install(&mut self, client: ClientId, path: &Path) {
+        let done = files::install(path, &self.parts.paths, |id| {
+            self.addons.get(id).is_some_and(|own| own.found.is_ours)
+        });
+        match done {
+            Ok(found) => {
+                let id = found.package.id.clone();
+                let choice = self.addons.get(&id).map(|own| own.choice.clone()).unwrap_or_default();
+                tracing::info!("{id} {} was installed.", found.package.version);
+                self.put(found, choice);
+                self.start_needed(&id);
+                self.follow_games();
+            }
+            Err(text) => {
+                let (addon, what) = (String::new(), "install".to_owned());
+                self.send(client, &FromHost::Failed { addon, what, text });
+            }
+        }
+    }
+
+    fn remove(&mut self, id: &str) {
+        let Some(own) = self.addons.get(id) else { return };
+        let (is_ours, folder) = (own.found.is_ours, own.found.folder.clone());
+        self.switch(id, false);
+        if is_ours {
+            return;
+        }
+        self.addons.remove(id);
+        if let Err(error) = std::fs::remove_dir_all(&folder) {
+            tracing::error!("{id} was not removed whole: {error}");
+        }
+        self.is_told_addons = false;
+    }
+
+    fn reload(&mut self, id: &str) {
+        let Some(own) = self.addons.get(id) else { return };
+        let (folder, is_ours, choice) =
+            (own.found.folder.clone(), own.found.is_ours, own.choice.clone());
+        match packages::read(&folder, is_ours) {
+            Some(found) => self.put(found, choice),
+            None => tracing::warn!("{id} has no package any more"),
+        }
+        self.start_needed(id);
+        self.follow_games();
+    }
+
+    // What add-ons want.
+
+    fn said(&mut self, id: &str, run: u64, said: Vec<FromAddon>) {
+        if self.current(id, run).is_none() {
+            return;
+        }
+        let mut recorder = Vec::new();
+        for said in said {
+            match said {
+                FromAddon::Do { ticket, op } => {
+                    let key = Key { addon: id.to_owned(), run, ticket };
+                    self.start_op(key, op, &mut recorder);
+                }
+                FromAddon::Cancel(ticket) => {
+                    self.cancel(&Key { addon: id.to_owned(), run, ticket });
+                }
+                FromAddon::Publish { topic, data } => {
+                    if topic.starts_with("backspin/") {
+                        tracing::warn!("{id} told `{topic}`, which only Backspin tells");
+                    } else {
+                        self.publish(&topic, &data);
+                    }
+                }
+                FromAddon::Returned { call, result } => {
+                    let is_its = self.calls.get(&call).is_some_and(|own| own.provider == id);
+                    if let Some(own) = is_its.then(|| self.calls.remove(&call)).flatten() {
+                        self.finish(&own.caller, result);
+                    }
+                }
+                FromAddon::Failed { what, text, detail } => {
+                    tracing::warn!("{id}: `{what}` failed: {detail}");
+                    self.everyone(&FromHost::Failed { addon: id.to_owned(), what, text });
+                }
+                // The first says nothing the package does not; the others never come this far.
+                FromAddon::Setup(_) | FromAddon::Shown { .. } | FromAddon::Log { .. } => {}
+            }
+        }
+        if !recorder.is_empty() {
+            self.parts.recorder.step(id, recorder);
+        }
+    }
+
+    /// Tells every add-on that listens to `topic`, and starts those that rest.
+    fn publish(&mut self, topic: &str, data: &Blob) {
+        let listens = |own: &Own| own.package.setup.listens.iter().any(|own| own == topic);
+        let own = self.addons.iter().filter(|(_, own)| listens(own));
+        let ids: Vec<String> = own.map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            let (topic, data) = (topic.to_owned(), data.clone());
+            self.wake(&id, Letter::Message(ToAddon::Event { topic, data }));
+        }
+    }
+
+    /// Starts an operation, or answers it at once. What the recorder is told of a running game
+    /// goes to `recorder`, so one step stays together.
+    fn start_op(&mut self, key: Key, op: Op, recorder: &mut Vec<RecorderOp>) {
+        let Some(own) = self.addons.get(&key.addon) else { return };
+        if let Err(refused) = permission::check(&own.package, &own.choice.refused, &op) {
+            tracing::warn!("{}: {refused}", key.addon);
+            return self.answer(&key, Err(refused));
+        }
+        if self.open.keys().filter(|open| open.addon == key.addon).count() >= MOST_OPEN {
+            let text = "It has too much open already";
+            return self.answer(&key, Err(fault(FaultKind::Busy, text)));
+        }
+        match op {
+            Op::Sleep(span) => {
+                let millis = u64::try_from(span.millis()).unwrap_or(0);
+                self.open.insert(key.clone(), Doing::Sleep);
+                self.later(Duration::from_millis(millis), Then::Wake(key));
+            }
+            Op::SaveSettings { game, value } => {
+                let written = own.keep.change_settings(game.as_deref(), &value);
+                self.answer(&key, done(written));
+                self.changed(&key.addon, Changed::Settings);
+            }
+            Op::SetSecret { name, value: Some(value) } => {
+                let written = own.keep.set_secret(&name, value);
+                self.answer(&key, done(written));
+                self.changed(&key.addon, Changed::Settings);
+            }
+            // The app looks for the picture itself and deletes with its own question.
+            Op::Clips(ClipOp::SetPicture { .. } | ClipOp::Delete(_)) => {
+                self.ask_app(key, op);
+            }
+            Op::Clips(op) => {
+                self.open.insert(key.clone(), Doing::Work(Arc::default()));
+                let (events, addon) = (self.parts.events.clone(), key.addon.clone());
+                let done = move |result| {
+                    let _ending = events.send(Event::Finished { key, result });
+                };
+                self.parts.librarian.change(&addon, op, done);
+            }
+            Op::Http(request) => {
+                let own = http::Own {
+                    keep: Arc::clone(&own.keep),
+                    hosts: Hosts::of(&own.package, &own.choice.refused),
+                    destinations: own.choice.destinations.clone(),
+                };
+                let media = Arc::clone(&self.parts.media);
+                self.work(key, move |work| http::send(request, &own, &*media, work));
+            }
+            Op::ReadFile { root, path } => {
+                let paths = self.parts.paths.clone();
+                self.work(key, move |_| files::read(&files::root(&root, &paths)?, &path));
+            }
+            Op::ListFiles { root, path } => {
+                let paths = self.parts.paths.clone();
+                self.work(key, move |_| files::list(&files::root(&root, &paths)?, &path));
+            }
+            Op::Offer { file, title } => {
+                let media = Arc::clone(&self.parts.media);
+                self.work(key, move |work| offer::serve(&file, &title, &*media, work));
+            }
+            Op::Job { title } => {
+                let id = self.next_number();
+                let state = JobState { id, addon: key.addon.clone(), title, ..JobState::default() };
+                self.jobs.insert(id, (key.clone(), state));
+                self.open.insert(key, Doing::Job(id));
+                self.is_told_jobs = false;
+            }
+            Op::JobProgress { job, part, text } => {
+                let of = Key { ticket: Ticket(job), ..key.clone() };
+                if let Some(Doing::Job(job)) = self.open.get(&of)
+                    && let Some((_, state)) = self.jobs.get_mut(job)
+                {
+                    state.part = part.or(state.part);
+                    if !text.is_empty() || part.is_none() {
+                        state.text = text;
+                    }
+                    self.is_told_jobs = false;
+                }
+                self.answer(&key, Ok(Blob::default()));
+            }
+            Op::Media(op) => {
+                let media = Arc::clone(&self.parts.media);
+                self.work(key, move |work| media.run(op, work));
+            }
+            Op::Recorder(
+                op
+                @ (RecorderOp::Now { .. } | RecorderOp::Moments(_) | RecorderOp::Bookmark { .. }),
+            ) => {
+                recorder.push(op);
+                self.answer(&key, Ok(Blob::default()));
+            }
+            Op::Recorder(op) => {
+                let recorder = Arc::clone(&self.parts.recorder);
+                self.work(key, move |work| recorder.run(op, work));
+            }
+            Op::Call { interface, method, args } => self.call(key, interface, method, args),
+            // Its thread kept them already.
+            Op::Save { .. } | Op::KeepPicture { .. } => {}
+            Op::SetSecret { value: None, .. }
+            | Op::Confirm { .. }
+            | Op::Tell { .. }
+            | Op::Open(_)
+            | Op::Copy(_)
+            | Op::PickFolder { .. }
+            | Op::Sheet { .. }
+            | Op::CloseSheet { .. } => self.ask_app(key, op),
+        }
+    }
+
+    /// Does something on a thread of its own.
+    fn work(&mut self, key: Key, job: impl FnOnce(&Work) -> Result<Blob, Fault> + Send + 'static) {
+        let cancel = Arc::new(Cancel::default());
+        self.open.insert(key.clone(), Doing::Work(Arc::clone(&cancel)));
+        let library = self.parts.shared.library.clone();
+        let work = Work::new(key.clone(), cancel, self.parts.events.clone(), library);
+        self.pool.run(move || {
+            let result = if work.is_cancelled() { Err(Fault::default()) } else { job(&work) };
+            work.send(Event::Finished { key, result });
+        });
+    }
+
+    fn call(&mut self, key: Key, interface: String, method: String, args: Blob) {
+        let provides = |own: &Own| own.package.setup.provides.iter().any(|own| *own == interface);
+        let mut all = self.addons.iter().filter(|(_, own)| provides(own));
+        let Some(id) = all.find(|(id, _)| self.is_on(id)).map(|(id, _)| id.clone()) else {
+            let text = format!("No add-on that is on provides `{interface}`");
+            return self.answer(&key, Err(fault(FaultKind::Missing, text)));
+        };
+        let call = self.next_number();
+        self.open.insert(key.clone(), Doing::Call(call));
+        self.calls.insert(call, Call { caller: key.clone(), provider: id.clone() });
+        match self.start(&id) {
+            Some(mail) => {
+                mail.send(Letter::Message(ToAddon::Call { call, interface, method, args }));
+            }
+            None => {
+                self.calls.remove(&call);
+                let text = format!("The add-on that provides `{interface}` does not run");
+                self.finish(&key, Err(fault(FaultKind::Missing, text)));
+            }
+        }
+    }
+
+    /// The app does something for an add-on.
+    fn ask_app(&mut self, key: Key, op: Op) {
+        let Some(client) = self.app() else {
+            // Nobody is there to read a line; what needs an answer has none.
+            let result = match op {
+                Op::Tell { .. } | Op::CloseSheet { .. } => Ok(Blob::default()),
+                _ => Err(fault(FaultKind::Unreachable, "Backspin's window is not open")),
+            };
+            return self.answer(&key, result);
+        };
+        let ask = self.next_number();
+        let addon = key.addon.clone();
+        self.open.insert(key.clone(), Doing::Asked(ask));
+        let is_question = matches!(op, Op::Confirm { .. });
+        let asker = if is_question { Asker::Confirm(key) } else { Asker::Addon(key) };
+        self.asks.insert(ask, Ask { asker, client });
+        self.send(client, &FromHost::Ask { ask, addon, op });
+    }
+
+    /// Asks the user once whether clips may go to a place (`http`, Where clips go).
+    fn ask_to_send(
+        &mut self,
+        key: Key,
+        clips: Vec<ClipId>,
+        bytes: u64,
+        to: String,
+        answer: Sender<Result<Blob, Fault>>,
+    ) {
+        let Some(client) = self.app() else {
+            let text = "Backspin's window is not open to ask whether the clip may be sent";
+            let _gone = answer.send(Err(fault(FaultKind::Unreachable, text)));
+            return;
+        };
+        let (ask, addon) = (self.next_number(), key.addon.clone());
+        self.asks.insert(ask, Ask { asker: Asker::Work(key, answer), client });
+        self.send(client, &FromHost::AskToSend { ask, addon, clips, bytes, to });
+    }
+
+    fn answered(&mut self, client: ClientId, ask: u64, result: Result<Blob, Fault>) {
+        if self.asks.get(&ask).is_none_or(|own| own.client != client) {
+            return;
+        }
+        match self.asks.remove(&ask).map(|ask| ask.asker) {
+            Some(Asker::Addon(key)) => self.finish(&key, result),
+            // A no is a fault, so an add-on that waits for the yes stops there by itself.
+            Some(Asker::Confirm(key)) => {
+                let is_yes = |blob: Blob| match decode::<bool>(&blob.0) {
+                    Ok(false) => Err(fault(FaultKind::Declined, "The user said no")),
+                    _ => Ok(blob),
+                };
+                self.finish(&key, result.and_then(is_yes));
+            }
+            Some(Asker::Work(_, answer)) => {
+                let _gone = answer.send(result);
+            }
+            None => {}
+        }
+    }
+
+    // The end of operations.
+
+    /// Answers an operation that was never open.
+    fn answer(&self, key: &Key, result: Result<Blob, Fault>) {
+        self.mail(key, ToAddon::Done { ticket: key.ticket, result });
+    }
+
+    fn mail(&self, key: &Key, message: ToAddon) {
+        let up = self.addons.get(&key.addon).and_then(|own| own.up.as_ref());
+        if let Some(up) = up.filter(|up| up.run == key.run) {
+            up.mail.send(Letter::Message(message));
+        }
+    }
+
+    /// An open operation ended; one nobody waits for any more is nothing.
+    fn finish(&mut self, key: &Key, result: Result<Blob, Fault>) {
+        let Some(doing) = self.open.remove(key) else { return };
+        if let Err(fault) = &result {
+            tracing::info!("{}: an operation did not work: {fault}", key.addon);
+        }
+        if let Doing::Job(job) = doing {
+            self.jobs.remove(&job);
+            self.is_told_jobs = false;
+        }
+        self.answer(key, result);
+    }
+
+    /// Nobody wants an operation any more.
+    fn cancel(&mut self, key: &Key) {
+        // Work that asked the user takes its question along.
+        let of_work = self.asks.iter().find_map(|(ask, own)| match &own.asker {
+            Asker::Work(own, _) if own == key => Some(*ask),
+            _ => None,
+        });
+        if let Some(ask) = of_work {
+            self.close_ask(ask);
+        }
+        match self.open.remove(key) {
+            Some(Doing::Work(cancel)) => cancel.set(),
+            Some(Doing::Asked(ask)) => self.close_ask(ask),
+            Some(Doing::Job(job)) => {
+                self.jobs.remove(&job);
+                self.is_told_jobs = false;
+            }
+            Some(Doing::Call(call)) => {
+                self.calls.remove(&call);
+            }
+            // Its time comes and finds nobody.
+            Some(Doing::Sleep) | None => {}
+        }
+    }
+
+    fn close_ask(&mut self, ask: u64) {
+        if let Some(own) = self.asks.remove(&ask) {
+            self.send(own.client, &FromHost::CancelAsk(ask));
+        }
+    }
+
+    /// The user stops a job: its ticket ends, and the add-on ends the work that holds it.
+    fn cancel_job(&mut self, job: u64) {
+        if let Some((key, _)) = self.jobs.get(&job).cloned() {
+            self.finish(&key, Err(fault(FaultKind::Declined, "The user stopped it")));
+        }
+    }
+
+    // What changed outside.
+
+    fn clips_changed(&mut self, changed: ClipsChanged) {
+        let ClipsChanged { clips, is_ours, saved } = changed;
+        if is_ours {
+            self.everyone(&FromHost::ClipsChanged(clips.clone()));
+        }
+        // A view about one of them is asked again with the clips as they are now.
+        let library = self.parts.shared.library.clips();
+        let has = |ids: &[_]| clips.is_empty() || ids.iter().any(|id| clips.contains(id));
+        let is_about = |about: &About| match about {
+            About::Clip(id) | About::Frames { clip: id, .. } => has(&[*id]),
+            About::Clips(ids) => has(ids),
+            About::Library(game) => {
+                clips.is_empty()
+                    || clips
+                        .iter()
+                        .any(|id| library.get(*id).is_none_or(|held| held.clip.game == *game))
+            }
+            About::None | About::Game(_) | About::Shown(_) | About::Own(_) => false,
+        };
+        for (view, open) in self.views.iter().filter(|(_, open)| is_about(&open.about)) {
+            // One that does not run is asked when it starts.
+            if let Some(up) = self.addons.get(&open.addon).and_then(|own| own.up.as_ref()) {
+                up.mail.send(show(*view, open, true));
+            }
+        }
+        self.everybody_hears(&ToAddon::Changed(Changed::Clips(clips)));
+        if let Some(id) = saved {
+            self.publish(topic::CLIP_SAVED, &Blob(encode(&id)));
+        }
+    }
+
+    fn game_changed(&mut self, run: Option<GameRun>) {
+        let is_same = match (&self.game, &run) {
+            (Some(own), Some(new)) => own.game == new.game,
+            (None, None) => true,
+            _ => false,
+        };
+        if is_same {
+            return;
+        }
+        let running = run.as_ref().map(|run| run.game.clone());
+        let shared = &self.parts.shared.running;
+        *shared.write().unwrap_or_else(PoisonError::into_inner) = running;
+        if let Some(mut over) = std::mem::replace(&mut self.game, run) {
+            over.ended = crate::runner::now();
+            self.publish(topic::GAME_ENDED, &Blob(encode(&over)));
+        }
+        if let Some(run) = self.game.clone() {
+            self.publish(topic::GAME_STARTED, &Blob(encode(&run)));
+        }
+        self.everybody_hears(&ToAddon::Changed(Changed::Running));
+    }
+
+    // How things stand.
+
+    fn tell(&mut self) {
+        if !std::mem::replace(&mut self.is_told_addons, true) {
+            self.everyone(&FromHost::Addons(self.states()));
+        }
+        if !std::mem::replace(&mut self.is_told_jobs, true) {
+            self.everyone(&FromHost::Jobs(self.job_list()));
+        }
+    }
+
+    fn job_list(&self) -> Vec<JobState> {
+        self.jobs.values().map(|(_, state)| state.clone()).collect()
+    }
+
+    fn states(&self) -> Vec<AddonState> {
+        let state = |own: &Own| AddonState {
+            package: (*own.package).clone(),
+            folder: own.found.folder.display().to_string(),
+            is_on: own.choice.is_on,
+            condition: self.condition(own),
+            refused: own.choice.refused.clone(),
+            settings: own.keep.settings(None).unwrap_or_default(),
+            secrets: own.keep.secrets_set(),
+            memory: own.usage.memory.load(Ordering::Relaxed),
+            cpu_ms: own.usage.cpu_ms.load(Ordering::Relaxed),
+            is_ours: own.found.is_ours,
+        };
+        let mut states: Vec<AddonState> = self.addons.values().map(state).collect();
+        states.sort_by_key(|state| state.package.name.to_lowercase());
+        states
+    }
+
+    /// Its condition, or what it lacks: an interface no add-on that is on provides.
+    fn condition(&self, own: &Own) -> Condition {
+        let is_there = |interface: &String| {
+            let provides = |own: &Own| own.package.setup.provides.contains(interface);
+            self.addons.iter().any(|(id, own)| provides(own) && self.is_on(id))
+        };
+        let lacks = own.package.setup.needs.iter().find(|interface| !is_there(interface));
+        match lacks {
+            Some(interface) if own.choice.is_on && own.found.problem.is_none() => {
+                Condition::Cannot(format!("It needs an add-on that provides `{interface}`"))
+            }
+            _ => own.condition.clone(),
+        }
+    }
+}
+
+fn show(view: ViewId, open: &Open, is_again: bool) -> Letter {
+    let (contribution, about) = (open.contribution.clone(), open.about.clone());
+    Letter::Show { view, contribution, about, is_again }
+}
+
+fn done(written: std::io::Result<()>) -> Result<Blob, Fault> {
+    written
+        .map(|()| Blob::default())
+        .map_err(|error| fault(FaultKind::Failed, format!("It was not saved: {error}")))
+}

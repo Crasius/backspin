@@ -271,6 +271,11 @@ impl AppPaths {
         self.local.join("cache").join("addon-views")
     }
 
+    /// The files of videos on their way for add-ons; the add-on host empties it at its start.
+    pub fn studio_dir(&self) -> PathBuf {
+        self.local.join("cache").join("studio")
+    }
+
     /// The modules of add-ons compiled on this PC; a cache of the add-on host.
     pub fn compiled_addons_dir(&self) -> PathBuf {
         self.local.join("cache").join("addon-code")

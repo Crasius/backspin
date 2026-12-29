@@ -1,0 +1,404 @@
+//! The clips as add-ons see them ([`Library`]), in memory, and the thread that keeps them true and
+//! writes what add-ons change ([`Librarian`]).
+//!
+//! - **Reading** is a look into a list that never changes ([`Clips`]): a change makes a new list
+//!   that shares every clip with the old one. An add-on's question is answered on its own thread,
+//!   and waits only for the first scan after the start.
+//! - **Writing** goes through the clip's own lock (`bsp_store::library`), one change after the
+//!   other, so two changes of an add-on never pass each other.
+//! - **Who tells of a change**: the app names the clips it changed, the recorder names the file
+//!   it saved, and what an add-on changed the librarian knows itself. A clip whose file is no
+//!   longer where it was (renamed, deleted) is looked for by a new scan, which reads only what
+//!   changed.
+//!
+//! It holds what the contract says of a clip and where its video lies, nothing else of the
+//! sidecar.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread;
+
+use backspin_contract::clip::{Clip, ClipId, EARLIER_COLLECTIONS, Moment, Origin, Span, Time};
+use backspin_contract::op::{ClipOp, Fault, FaultKind, Query, Track};
+use backspin_contract::{Blob, encode};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use bsp_model::clip::{AudioTrackKind, ClipKind, FacetKind, Sidecar, kinds};
+use bsp_store::library::{self, ClipEntry};
+use bsp_store::{AppPaths, settings_file};
+
+/// A clip and where its video lies.
+#[derive(Debug)]
+pub struct Held {
+    pub clip: Clip,
+    pub video: PathBuf,
+}
+
+/// The clips at one time, the newest first.
+#[derive(Default)]
+pub struct Clips {
+    list: Vec<Arc<Held>>,
+    at: HashMap<ClipId, usize>,
+}
+
+impl Clips {
+    fn new(mut list: Vec<Arc<Held>>) -> Self {
+        list.sort_by_key(|held| std::cmp::Reverse((held.clip.created, held.clip.id)));
+        let at = list.iter().enumerate().map(|(at, held)| (held.clip.id, at)).collect();
+        Self { list, at }
+    }
+
+    pub fn get(&self, id: ClipId) -> Option<&Arc<Held>> {
+        self.at.get(&id).and_then(|&at| self.list.get(at))
+    }
+
+    pub fn of_game(&self, game: &str) -> Vec<Clip> {
+        let own = self.list.iter().filter(|held| held.clip.game == game);
+        own.map(|held| held.clip.clone()).collect()
+    }
+
+    /// The clips a query names, for the add-on `addon`: a fact without an add-on before it is
+    /// its own.
+    pub fn find(&self, query: &Query, addon: &str) -> Vec<Clip> {
+        let fact = query.fact.as_ref().map(|name| match name.contains('/') {
+            true => name.clone(),
+            false => format!("{addon}/{name}"),
+        });
+        let fits = |clip: &Clip| {
+            query.game.as_ref().is_none_or(|game| clip.game == *game)
+                && query.from.is_none_or(|from| clip.created >= from)
+                && query.to.is_none_or(|to| clip.created <= to)
+                && query
+                    .tag
+                    .as_ref()
+                    .is_none_or(|tag| clip.tags.iter().any(|own| own.eq_ignore_ascii_case(tag)))
+                && (!query.only_favourites || clip.favourite)
+                && fact.as_ref().is_none_or(|fact| clip.facts.contains_key(fact))
+        };
+        let most = query.limit.map_or(usize::MAX, |limit| limit as usize);
+        let own = self.list.iter().filter(|held| fits(&held.clip)).take(most);
+        own.map(|held| held.clip.clone()).collect()
+    }
+}
+
+/// The clips as they are now, shared by every thread of the host.
+#[derive(Clone, Default)]
+pub struct Library(Arc<Shared>);
+
+#[derive(Default)]
+struct Shared {
+    now: Mutex<Option<Arc<Clips>>>,
+    loaded: Condvar,
+}
+
+impl Library {
+    /// The clips now; the first call after the start waits for the first scan.
+    pub fn clips(&self) -> Arc<Clips> {
+        let now = self.0.now.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = self.0.loaded.wait_while(now, |now| now.is_none());
+        now.unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default()
+    }
+
+    pub fn get(&self, id: ClipId) -> Option<Arc<Held>> {
+        self.clips().get(id).cloned()
+    }
+
+    fn set(&self, clips: Clips) {
+        *self.0.now.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(clips));
+        self.0.loaded.notify_all();
+    }
+
+    fn known(&self) -> Option<Arc<Clips>> {
+        self.0.now.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+/// What the librarian says about the library.
+pub(crate) struct ClipsChanged {
+    /// Empty means anything may have changed.
+    pub(crate) clips: Vec<ClipId>,
+    /// Whether the host changed them, so the app must hear of it.
+    pub(crate) is_ours: bool,
+    /// The clip the recorder just saved.
+    pub(crate) saved: Option<ClipId>,
+}
+
+enum Work {
+    /// Reads these clips again; an empty list means all.
+    Look(Vec<ClipId>),
+    /// The recorder wrote a new clip.
+    Saved(PathBuf),
+    /// Somebody made a clip for an add-on: it is new for the app too.
+    Made(PathBuf),
+    Change {
+        addon: String,
+        op: ClipOp,
+        done: Box<dyn FnOnce(Result<Blob, Fault>) + Send>,
+    },
+}
+
+/// Gives work to the library's thread, which ends with the last of these.
+#[derive(Clone)]
+pub struct Librarian(Sender<Work>);
+
+impl Librarian {
+    /// Starts the thread and its first scan. `heard` runs on it after every change.
+    pub(crate) fn start(
+        paths: AppPaths,
+        library: Library,
+        heard: impl Fn(ClipsChanged) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let (send, work) = channel();
+        let desk = Desk { paths, library, heard: Box::new(heard) };
+        thread::Builder::new().name("bsp-host-library".into()).spawn(move || desk.run(&work))?;
+        Ok(Self(send))
+    }
+
+    pub(crate) fn look(&self, clips: Vec<ClipId>) {
+        self.send(Work::Look(clips));
+    }
+
+    pub(crate) fn saved(&self, video: PathBuf) {
+        self.send(Work::Saved(video));
+    }
+
+    /// A clip was made for an add-on; its sidecar stands beside `video`.
+    pub fn made(&self, video: PathBuf) {
+        self.send(Work::Made(video));
+    }
+
+    pub(crate) fn change(
+        &self,
+        addon: &str,
+        op: ClipOp,
+        done: impl FnOnce(Result<Blob, Fault>) + Send + 'static,
+    ) {
+        self.send(Work::Change { addon: addon.to_owned(), op, done: Box::new(done) });
+    }
+
+    fn send(&self, work: Work) {
+        // It fails only when the thread is gone, which ends with the host.
+        let _ending = self.0.send(work);
+    }
+}
+
+struct Desk {
+    paths: AppPaths,
+    library: Library,
+    heard: Box<dyn Fn(ClipsChanged) + Send>,
+}
+
+impl Desk {
+    fn run(&self, work: &Receiver<Work>) {
+        self.scan();
+        self.tell(Vec::new(), false);
+        for work in work {
+            match work {
+                Work::Look(clips) => {
+                    self.look(&clips);
+                    self.tell(clips, false);
+                }
+                Work::Saved(video) => self.add(&video, false),
+                Work::Made(video) => self.add(&video, true),
+                Work::Change { addon, op, done } => {
+                    let changed = self.change(&addon, &op);
+                    if let Ok(clips) = &changed
+                        && !clips.is_empty()
+                    {
+                        self.tell(clips.clone(), true);
+                    }
+                    done(changed.map(|_| Blob::default()));
+                }
+            }
+        }
+    }
+
+    fn tell(&self, clips: Vec<ClipId>, is_ours: bool) {
+        (self.heard)(ClipsChanged { clips, is_ours, saved: None });
+    }
+
+    fn scan(&self) {
+        let storage = settings_file::load(&self.paths).settings.storage;
+        let found = library::scan(&self.paths.clone().with_storage(&storage));
+        let here = found.entries.iter().map(|entry| Arc::new(held(entry, true)));
+        let there = found.remote_only.iter().map(|entry| Arc::new(held(entry, false)));
+        let list: Vec<_> = here.chain(there).collect();
+        tracing::debug!("The library has {} clips.", list.len());
+        self.library.set(Clips::new(list));
+    }
+
+    /// Reads the clips again where they were; one that is not there any more, or was never known,
+    /// needs a scan.
+    fn look(&self, clips: &[ClipId]) {
+        let known = self.library.known().unwrap_or_default();
+        let read = |id: &ClipId| {
+            let video = &known.get(*id)?.video;
+            library::read_listed(video).ok().filter(|entry| entry.id.as_u128() == id.0)
+        };
+        let read: Option<Vec<ClipEntry>> = clips.iter().map(read).collect();
+        match read {
+            Some(entries) if !entries.is_empty() => self.put(&entries),
+            _ => self.scan(),
+        }
+    }
+
+    /// Puts these entries in the place of the ones the library has of them.
+    fn put(&self, entries: &[ClipEntry]) {
+        let known = self.library.known().unwrap_or_default();
+        let new: Vec<_> =
+            entries.iter().map(|entry| Arc::new(held(entry, entry.video_path.exists()))).collect();
+        let is_new = |id: ClipId| new.iter().any(|held| held.clip.id == id);
+        let kept = known.list.iter().filter(|held| !is_new(held.clip.id)).cloned();
+        let list = kept.chain(new.iter().cloned()).collect();
+        self.library.set(Clips::new(list));
+    }
+
+    fn add(&self, video: &std::path::Path, is_ours: bool) {
+        match library::read_entry(video) {
+            Ok(entry) => {
+                self.put(std::slice::from_ref(&entry));
+                let id = ClipId(entry.id.as_u128());
+                (self.heard)(ClipsChanged { clips: vec![id], is_ours, saved: Some(id) });
+            }
+            Err(error) => tracing::warn!("A new clip does not read: {error}"),
+        }
+    }
+
+    /// Does what an add-on asked; the clips it changed. The first clip that does not take it ends
+    /// it, and those before it keep their change.
+    fn change(&self, addon: &str, op: &ClipOp) -> Result<Vec<ClipId>, Fault> {
+        let clips = match op {
+            ClipOp::Tag { clips, .. } | ClipOp::SetFavourite { clips, .. } => clips.clone(),
+            ClipOp::SetTitle { clip, .. } => vec![*clip],
+            ClipOp::SetFacts { values, .. } => values.iter().map(|(clip, _)| *clip).collect(),
+            // The picture is made where pictures are decoded, the bin is the app's.
+            ClipOp::SetPicture { .. } | ClipOp::Delete(_) => {
+                return Err(fault(FaultKind::Failed, "The library cannot do that by itself"));
+            }
+        };
+        let mut changed = Vec::new();
+        for id in clips {
+            if self.change_one(addon, op, id)? {
+                changed.push(id);
+            }
+        }
+        Ok(changed)
+    }
+
+    fn change_one(&self, addon: &str, op: &ClipOp, id: ClipId) -> Result<bool, Fault> {
+        let known = self.library.known().and_then(|clips| clips.get(id).cloned());
+        let gone = || fault(FaultKind::Missing, "The clip is gone");
+        let entry = library::read_listed(&known.ok_or_else(gone)?.video).map_err(|_| gone())?;
+        let before = entry.sidecar.clone();
+        let entry = match op {
+            ClipOp::SetTitle { title, .. } => library::rename(&entry, title),
+            _ => library::update_sidecar(&entry, |sidecar| apply(sidecar, addon, op, id)),
+        };
+        let entry = entry.map_err(|error| fault(FaultKind::Failed, error.to_string()))?;
+        if entry.sidecar == before {
+            return Ok(false);
+        }
+        self.put(&[entry]);
+        Ok(true)
+    }
+}
+
+fn apply(sidecar: &mut Sidecar, addon: &str, op: &ClipOp, id: ClipId) {
+    match op {
+        ClipOp::Tag { add, remove, .. } => {
+            let is_removed = |tag: &String| remove.iter().any(|own| own.eq_ignore_ascii_case(tag));
+            let mut tags = std::mem::take(&mut sidecar.tags);
+            tags.retain(|tag| !is_removed(tag));
+            tags.extend(add.iter().cloned());
+            sidecar.tags = bsp_model::clip::tags::cleaned(&tags);
+        }
+        ClipOp::SetFavourite { is_on, .. } => sidecar.favourite = *is_on,
+        ClipOp::SetFacts { name, values } => {
+            let Some((_, value)) = values.iter().rfind(|(own, _)| *own == id) else { return };
+            let name = format!("{addon}/{name}");
+            if value.0.is_empty() {
+                sidecar.ext.remove(&name);
+            } else {
+                sidecar.ext.insert(name, BASE64.encode(&value.0));
+            }
+        }
+        ClipOp::SetTitle { .. } | ClipOp::SetPicture { .. } | ClipOp::Delete(_) => {}
+    }
+}
+
+pub(crate) fn fault(kind: FaultKind, text: impl Into<String>) -> Fault {
+    Fault { kind, text: text.into() }
+}
+
+fn held(entry: &ClipEntry, is_here: bool) -> Held {
+    Held { clip: clip_of(entry, is_here), video: entry.video_path.clone() }
+}
+
+fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
+    let own = &entry.sidecar;
+    let moments = own.markers.iter().map(|marker| {
+        let kind = kinds::find(&own.kinds, &marker.kind);
+        let counted = kind.into_iter().flat_map(|kind| kinds::counted_for(&own.kinds, kind));
+        let counts_as = counted.map(|kind| &kind.id).filter(|id| **id != marker.kind);
+        let is_streak = kind.is_some_and(kinds::MarkerKind::is_streak);
+        Moment {
+            kind: marker.kind.clone(),
+            counts_as: counts_as.cloned().collect(),
+            count: if is_streak { marker.value } else { 0 },
+            label: kind.map_or_else(|| marker.kind.clone(), |kind| kind.label(marker.value)),
+            at: Span(marker.at.as_millis()),
+            weight: kind.map_or(0, |kind| kind.weight),
+            ..Moment::default()
+        }
+    });
+    let facts = own.ext.iter().filter_map(|(name, fact)| {
+        let bytes = BASE64.decode(fact).ok()?;
+        Some((name.clone(), Blob(bytes)))
+    });
+    let earlier: Vec<String> =
+        own.collections.iter().map(|id| format!("{:032x}", id.as_u128())).collect();
+    let earlier =
+        (!earlier.is_empty()).then(|| (EARLIER_COLLECTIONS.to_owned(), Blob(encode(&earlier))));
+    let length = own.duration.as_millis();
+    // The recorder writes down when it saved such a clip, which is its end.
+    let is_dated_at_its_end = matches!(own.kind, ClipKind::Manual | ClipKind::Auto);
+    let created = own.created.as_unix_millis() - if is_dated_at_its_end { length } else { 0 };
+    let session = own.facets.iter().map(|facet| {
+        let name = match facet.kind {
+            FacetKind::Mode => "mode",
+            FacetKind::Map => "map",
+            FacetKind::Scenario => "scenario",
+        };
+        (name.to_owned(), facet.value.clone())
+    });
+    let tracks = own.audio.iter().map(|track| match track.kind {
+        AudioTrackKind::Game => Track::Game,
+        AudioTrackKind::System => Track::Others,
+        AudioTrackKind::Microphone => Track::Microphone,
+    });
+    Clip {
+        id: ClipId(entry.id.as_u128()),
+        game: own.game.as_str().to_owned(),
+        game_name: own.game_name.clone(),
+        title: own.shown_title(),
+        created: Time(created),
+        length: Span(length),
+        origin: match own.kind {
+            ClipKind::Manual => Origin::Hotkey,
+            ClipKind::Auto => Origin::Auto,
+            ClipKind::Recording => Origin::Recording,
+            ClipKind::Export => Origin::Export,
+        },
+        favourite: own.favourite,
+        bytes: entry.size.as_bytes(),
+        is_here,
+        tracks: tracks.collect(),
+        has_copy: !own.copies.is_empty(),
+        session: session.collect(),
+        tags: own.tags.clone(),
+        moments: moments.collect(),
+        facts: facts.chain(earlier).collect(),
+    }
+}

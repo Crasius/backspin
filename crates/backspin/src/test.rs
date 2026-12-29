@@ -250,9 +250,9 @@ impl<T: Addon> TestApp<T> {
 
     /// An app whose library and saved values are there already, at a time.
     pub fn with_sample(id: &str, sample: Sample, now: Time) -> Self {
-        Self::with(id, Library::new(), |app| {
-            app.library.now.set(now);
-            app.library.clips.replace(sample.clips);
+        Self::with(id, Library::in_a_new_world(), |app| {
+            app.library.world.now.set(now);
+            app.library.world.clips.replace(sample.clips);
             app.library.saved.borrow_mut().extend(sample.saved);
         })
     }

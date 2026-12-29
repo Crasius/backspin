@@ -37,6 +37,8 @@ use crate::AppPaths;
 pub const RECORDER_LOG: &str = "recorder.log";
 /// The app's log file; `scripts/start-background.ps1` reads it.
 pub const APP_LOG: &str = "backspin.log";
+/// The add-on host's log file.
+pub const HOST_LOG: &str = "host.log";
 /// The size at which a log rotates.
 pub const MAX_LOG_BYTES: u64 = 5 << 20;
 /// Old files kept next to the current one.

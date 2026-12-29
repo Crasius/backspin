@@ -245,7 +245,8 @@ fn open(app: &mut App, ctx: &Context, addon: &str, target: Target) -> bool {
             }
             known
         }
-        Target::Wall { .. } => {
+        Target::Wall(shows) => {
+            app.library.show_of(addon, &shows);
             actions::navigate(app, ctx, Move::Open(Page::Library));
             true
         }

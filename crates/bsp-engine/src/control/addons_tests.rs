@@ -551,7 +551,7 @@ fn a_kill_after_a_lost_step_says_no_score_rather_than_the_old_one() {
         let event =
             SaidEvent { kind: KILL.to_owned(), value: 0, lead: TimeSpan::ZERO, time: at(second) };
         let said = Said { events: vec![event], step: Some(step), ..Said::default() };
-        ControlMessage::Poll(Box::new(PollUpdate::Said(game.clone(), said)), at(20))
+        ControlMessage::Poll(Box::new(PollUpdate::Said(game.clone(), said, at(20))), at(20))
     };
     for _ in 1..MOST_WAITING {
         door.say(step_of("heart-rate", vec![score("140")]));
@@ -597,7 +597,7 @@ fn a_game_answer_keeps_the_facts_of_its_own_step() {
         .map(|(value, second)| {
             let step = Some(door.say(step_of(LEAGUE, vec![score(value)])));
             let said = Said { events: vec![kill(second)], step, ..Said::default() };
-            ControlMessage::Poll(Box::new(PollUpdate::Said(game.clone(), said)), at(20))
+            ControlMessage::Poll(Box::new(PollUpdate::Said(game.clone(), said, at(20))), at(20))
         })
         .collect();
     for number in 0..100 {

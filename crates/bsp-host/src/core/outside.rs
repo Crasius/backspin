@@ -101,8 +101,9 @@ impl Core {
         if before == self.games {
             return;
         }
-        let shared = &self.parts.shared.running;
-        shared.write().unwrap_or_else(PoisonError::into_inner).clone_from(&self.games);
+        let shared = &self.parts.shared;
+        shared.threads.set_game(!self.games.is_empty());
+        shared.running.write().unwrap_or_else(PoisonError::into_inner).clone_from(&self.games);
         for mut run in before.iter().filter(|run| !is_in(&self.games, run)).cloned() {
             if run.ended == Time::default() {
                 run.ended = crate::runner::now();

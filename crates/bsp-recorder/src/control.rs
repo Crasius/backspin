@@ -574,7 +574,7 @@ impl ControlLoop {
     /// apps up to date with the pipeline's status.
     fn refresh_status(&mut self, broadcast: bool) {
         let status = self.pipeline.as_ref().map(|pipeline| pipeline.status());
-        let now_is = status.clone();
+        let state = status.as_ref().map(|status| status.state.clone());
         let changes = self.report.refresh(status, &self.settings, &self.detected, self.clock.now());
         if let Some(on) = changes.efficiency {
             self.desktop.set_efficiency_mode(on);
@@ -592,8 +592,8 @@ impl ControlLoop {
         if broadcast {
             self.broadcast(&self.report.notice());
         }
-        if let Some(status) = now_is {
-            presence::resume_recording(self, &status);
+        if let Some(state) = state {
+            presence::resume_recording(self, &state);
         }
         codecs::follow(self);
     }

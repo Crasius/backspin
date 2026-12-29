@@ -15,11 +15,13 @@
 //!   while a newer one is there already: until its Welcome is taken, the app speaks of the host
 //!   before. Only that clips or pictures changed stays true without the host.
 //! - **A host that ends** is started again at once, but one that did not live [`LIVES`] is not:
-//!   then the line is down with the reason, and the user tries again.
+//!   then the line is down with the reason, and the user tries again. A host on its way out still
+//!   takes a line for a moment, since the places of its pipe go one after the other: one that was
+//!   there already, that nobody started for this line, and that ends soon says nothing of the next,
+//!   which is started at once; [`MOST_LEAVING`] in a row at most.
 
 use std::cell::Cell;
 use std::io;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -39,6 +41,9 @@ const FIRST_PAUSE: Duration = Duration::from_millis(50);
 const MAX_PAUSE: Duration = Duration::from_secs(1);
 /// How long a host lives at least that is started again by itself (our own number).
 const LIVES: Duration = Duration::from_secs(20);
+/// How many hosts on their way out the line may meet in a row (our own number): as many as a pipe
+/// has places.
+const MOST_LEAVING: u32 = 4;
 /// The most messages that wait for a host that starts: as many as its pipe holds.
 const MOST_WAITING: usize = 4096;
 /// The number while there is no line.
@@ -59,6 +64,9 @@ enum Do {
     Rest,
     Close,
 }
+
+/// Starts the host without waiting for it.
+pub type Start = Box<dyn Fn() -> io::Result<()> + Send>;
 
 pub struct Pipe {
     to: Sender<Do>,
@@ -128,21 +136,22 @@ impl Waiting {
 }
 
 impl Pipe {
-    /// The line to the host at `exe` over the pipe `name`; nothing starts yet.
-    pub fn new(name: String, exe: PathBuf, wake: Wake) -> Self {
+    /// The line over the pipe `name` to the host that `start` starts; nothing starts yet.
+    pub fn new(name: String, start: Start, wake: Wake) -> Self {
         let (to, does) = mpsc::channel();
         let (says, from) = mpsc::channel();
         let state = Arc::new(Mutex::new(State::Quiet));
         let line = Arc::new(AtomicU64::new(NO_LINE));
         let keeper = Keeper {
             name,
-            exe,
+            start,
             says,
             wake,
             own: to.clone(),
             state: Arc::clone(&state),
             made: Cell::new(NO_LINE),
             line: Arc::clone(&line),
+            was_there: Cell::new(false),
         };
         let thread = std::thread::Builder::new().name("bsp-app-host".to_owned());
         if let Err(error) = thread.spawn(move || keeper.run(&does)) {
@@ -191,7 +200,7 @@ impl Line for Pipe {
 /// The thread's side.
 struct Keeper {
     name: String,
-    exe: PathBuf,
+    start: Start,
     says: Sender<Said<FromHost>>,
     wake: Wake,
     own: Sender<Do>,
@@ -200,6 +209,8 @@ struct Keeper {
     made: Cell<u64>,
     /// [`Pipe::line`].
     line: Arc<AtomicU64>,
+    /// Whether the host was there already, and nobody started it for the last line.
+    was_there: Cell<bool>,
 }
 
 /// What came of looking for the host.
@@ -231,6 +242,7 @@ impl Keeper {
     fn run(self, does: &Receiver<Do>) {
         let mut client: Option<HostClient> = None;
         let mut since = Instant::now();
+        let mut leaving = 0;
         while let Ok(next) = does.recv() {
             match next {
                 Do::Close => return,
@@ -278,7 +290,10 @@ impl Keeper {
                 Do::Ended(why) => {
                     client = None;
                     tracing::warn!(why, "the add-on host ended");
-                    if since.elapsed() < LIVES {
+                    let is_young = since.elapsed() < LIVES;
+                    let was_leaving = is_young && self.was_there.get() && leaving < MOST_LEAVING;
+                    leaving = if was_leaving { leaving + 1 } else { 0 };
+                    if is_young && !was_leaving {
                         self.set(State::Down(kept!("addon.program_ended")));
                     } else {
                         // Fails only once the app closes.
@@ -306,6 +321,7 @@ impl Keeper {
     /// Finds the host, starting it when none answers, and says Hello and what waited.
     fn find(&self, does: &Receiver<Do>, mut waiting: Waiting) -> Found {
         self.set(State::Starting);
+        self.was_there.set(true);
         for tries in 0..TRIES {
             match self.connect() {
                 Ok(client) => {
@@ -314,8 +330,8 @@ impl Keeper {
                     return Found::Client(client);
                 }
                 Err(IpcError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
-                    if tries == 0
-                        && let Err(error) = crate::platform::start_recorder(&self.exe)
+                    if self.was_there.replace(false)
+                        && let Err(error) = (self.start)()
                     {
                         return Found::Nothing(error.to_string().into());
                     }

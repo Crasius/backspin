@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use bsp_events::poll::PollUpdate;
-use bsp_integration::GameAsk;
 use bsp_model::event::{Confidence, Event, EventSource};
 use bsp_model::game::GameCatalog;
 use bsp_model::time::Clock;
@@ -16,7 +15,7 @@ use super::*;
 use crate::control::ControlMessage;
 use crate::control::detect_tests::{Harness, at, settings};
 use crate::detect::{DetectorReport, DetectorWatch};
-use crate::test_kinds::{declared, said};
+use crate::test_kinds::declared;
 
 /// The harness clock's wall time at QPC time 0.
 const WALL_AT_ZERO: i64 = 1_762_500_000_000;
@@ -146,8 +145,7 @@ fn a_push_source_waits_receives_and_waits_again_after_its_bound() {
     let mut harness = Harness::new("status-push", "dota-2", installed);
     harness.run_to(at(1));
     assert_eq!(last(&mut harness, "dota-2").state, SourceState::Waiting);
-    let dashboard = GameAsk::Push { body: "{}".to_owned(), at: at(1) };
-    let dashboard = said(&*harness.code("dota-2"), dashboard);
+    let dashboard = harness.games.pushed("dota-2", "{}".to_owned(), at(1));
     let game = GameId::new("dota-2");
     harness.control.handle(ControlMessage::Gsi(game, Box::new(dashboard), at(1)));
     harness.run_to(at(2));

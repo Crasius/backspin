@@ -448,11 +448,11 @@ fn read_token(paths: &AppPaths) -> io::Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
-    use bsp_integration::{GameAsk, SaidEvent};
-    use bsp_model::time::TimeSpan;
+    use bsp_integration::{GsiDef, SaidEvent};
+    use bsp_model::event::{BOOKMARK, EventDef};
 
     use super::*;
-    use crate::test_kinds::{native_codes, said};
+    use crate::test_kinds::Speaking;
 
     fn at(secs: i64) -> Timestamp {
         Timestamp::default() + TimeSpan::from_secs(secs)
@@ -465,8 +465,7 @@ mod tests {
     /// `gsi` hears the payload `body` of the registry's push game `id` at `at`.
     fn hear(gsi: &mut Gsi, id: &str, body: &str, at: Timestamp) {
         let id = GameId::new(id);
-        let code = native_codes()(bsp_games::by_id(&id).expect("a registered game"));
-        let said = said(&*code, GameAsk::Push { body: body.to_owned(), at });
+        let said = Speaking::default().pushed(id.as_str(), body.to_owned(), at);
         gsi.feed(&id, said, at, |_| {});
     }
 
@@ -614,5 +613,89 @@ mod tests {
         gsi.feed(&cs2(), said, at(1), |event| heard.push(event.kind.id()));
         assert_eq!(heard, ["kill"]);
         assert!(!gsi.admits(&cs2(), &IntegrationSettings::default()));
+    }
+
+    const fn mode(key: &'static str, label: &'static str, is_on: bool) -> ModeDef {
+        let (label, switch) = (Text::plain(label), !matches!(key.as_bytes(), b"other"));
+        ModeDef { key, label, in_a_match: label, on_by_default: is_on, switch }
+    }
+
+    static MODES: [ModeDef; 3] =
+        [mode("ranked", "Ranked", true), mode("fun", "Fun", false), mode("other", "Other", true)];
+
+    const fn game(id: &'static str, modes: &'static [ModeDef]) -> Game {
+        let gsi = GsiDef {
+            install_dir: id,
+            config_dir: &["cfg"],
+            config_dir_may_be_missing: false,
+            launch_option: None,
+            components: &["provider"],
+        };
+        Game { modes, events: KILLS, gsi: Some(gsi), ..Game::listed(id, id, &[], Some(1)) }
+    }
+
+    static KILL: EventDef = EventDef { id: "kill", ..BOOKMARK };
+    const KILLS: &[&EventDef] = &[&KILL];
+    static MODAL: Game = game("modal", &MODES);
+    static PLAIN: Game = game("plain", &[]);
+    static LISTED: Game = Game::listed("listed", "Listed", &[], None);
+
+    /// A kill in a match of `mode`, or in none; how many kills came of it.
+    fn kill(gsi: &mut Gsi, game: &Game, mode: Option<&str>) -> usize {
+        let kill = SaidEvent { kind: "kill".into(), value: 0, lead: TimeSpan::ZERO, time: at(1) };
+        let key = mode.unwrap_or_default().to_owned();
+        let current = SaidMatch { mode: key.clone(), mode_value: key.clone(), map: "arena".into() };
+        let current = mode.map(|_| current);
+        let facets = mode.map(|_| (FacetKind::Mode, key)).into_iter().collect();
+        let said = Said { events: vec![kill], current, facets, ..Said::default() };
+        let mut count = 0;
+        gsi.feed(&game.game_id(), said, at(1), |_| count += 1);
+        count
+    }
+
+    fn pushing(games: &[&'static Game]) -> Gsi {
+        Gsi { games: games.to_vec(), ..Gsi::default() }
+    }
+
+    /// The gate's table: each mode with the default settings, a mode turned on, the mode without
+    /// a switch, no match yet, and a game without modes.
+    #[test]
+    fn the_gate_opens_only_in_the_modes_the_owner_allows_and_never_before_a_match() {
+        let modal = MODAL.game_id();
+        let defaults = IntegrationSettings::default();
+        let mut fun_on = IntegrationSettings::default();
+        fun_on.set_auto_clips_in(&modal, &MODES[1], true);
+        let rows = [
+            ("ranked", &defaults, MatchGate::Open),
+            ("fun", &defaults, MatchGate::ModeOff(&MODES[1])),
+            ("fun", &fun_on, MatchGate::Open),
+            ("other", &defaults, MatchGate::Open),
+        ];
+        let key = |gsi: &Gsi, game: &Game| gsi.match_of(&game.game_id()).map(|(mode, _)| mode.key);
+        for (mode, settings, expected) in rows {
+            let mut gsi = pushing(&[&MODAL, &PLAIN]);
+            assert_eq!(gsi.gate(&modal, settings), MatchGate::NoMatch, "no match yet");
+            assert_eq!(kill(&mut gsi, &MODAL, Some(mode)), 1);
+            assert_eq!(gsi.gate(&modal, settings), expected, "{mode}");
+            assert_eq!(key(&gsi, &MODAL), Some(mode));
+        }
+        let mut gsi = pushing(&[&MODAL, &PLAIN]);
+        kill(&mut gsi, &MODAL, Some("fun"));
+        kill(&mut gsi, &MODAL, None);
+        assert_eq!(gsi.gate(&modal, &defaults), MatchGate::NoMatch, "the menu");
+        assert_eq!(gsi.gate(&PLAIN.game_id(), &defaults), MatchGate::Open, "no modes");
+        assert_eq!(key(&gsi, &PLAIN), None);
+    }
+
+    /// A payload counts only for its own game, and a game that does not push has none.
+    #[test]
+    fn a_payload_feeds_its_own_games_tracker_only() {
+        let mut gsi = pushing(&[&MODAL, &PLAIN]);
+        assert_eq!(kill(&mut gsi, &PLAIN, Some("ranked")), 1);
+        assert!(gsi.match_of(&MODAL.game_id()).is_none(), "the other game's match");
+        let mode = |game: &Game| gsi.facet(&game.game_id(), FacetKind::Mode);
+        assert_eq!([mode(&MODAL), mode(&PLAIN), mode(&LISTED)], [None, Some("ranked"), None]);
+        assert_eq!(kill(&mut pushing(&[&PLAIN]), &MODAL, Some("ranked")), 0);
+        assert_eq!(kill(&mut pushing(&[&PLAIN]), &LISTED, Some("ranked")), 0, "it pushes nothing");
     }
 }

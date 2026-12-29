@@ -1,0 +1,21 @@
+{
+  "upload_after": {
+    "count": 3,
+    "unit": "months"
+  },
+  "kinds": {
+    "auto_clips": false,
+    "manual_clips": true,
+    "recordings": true
+  },
+  "place": {
+    "folder": "\\\\nas\\clips\\backspin",
+    "access": "saved",
+    "after_upload": "remove",
+    "last_check": {
+      "at": 1797100000000,
+      "can_delete": false,
+      "stores_crc64nvme": true
+    }
+  }
+}

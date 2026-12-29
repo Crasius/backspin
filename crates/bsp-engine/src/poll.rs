@@ -209,7 +209,7 @@ impl<W: PollWorker> Polls<W> {
                 seen.failure = Some(reason.clone());
                 fail(&label(game), reason.clone());
             }
-            PollUpdate::Said(_, said) => {
+            PollUpdate::Said(_, said, _) => {
                 *seen = PollSeen { answered: Some(at), failure: None };
                 let kinds = bsp_games::by_id(game).map_or(&[][..], |game| game.events);
                 said.events.iter().filter_map(|event| event.received(kinds)).for_each(out);
@@ -253,6 +253,9 @@ mod tests {
     use std::io;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    use bsp_integration::SaidEvent;
+    use bsp_model::time::TimeSpan;
 
     use super::*;
 
@@ -398,5 +401,32 @@ mod tests {
         polls.follow(&[], |_, _| unreachable!("nothing is wanted"), |_, _| {});
         assert_eq!(polls.seen(&game), None, "no longer wanted");
         polls.stop();
+    }
+
+    /// What a round said counts for its own game only, and a silence forgets it. That the next
+    /// round is a baseline is the code's part (`bsp_integration`, `GameAsk::Silent`).
+    #[test]
+    fn a_snapshot_feeds_its_own_games_tracker_and_a_reset_starts_over() {
+        let mut polls = Polls::<PollThread>::default();
+        let (first, second) = (league_id(), GameId::new("cs2"));
+        let time = Timestamp::from_hns(1);
+        let kill = SaidEvent { kind: "kill".into(), value: 0, lead: TimeSpan::ZERO, time };
+        let take = |polls: &mut Polls<_>, update: &PollUpdate| {
+            let mut kills = 0;
+            polls.take(update, time, |_| kills += 1, |what, why| panic!("{what}: {why}"));
+            kills
+        };
+        let said = |game: &GameId, kills: usize| {
+            let facets = vec![(FacetKind::Mode, "ranked".to_owned())];
+            let said = Said { events: vec![kill.clone(); kills], facets, ..Said::default() };
+            PollUpdate::Said(game.clone(), said, time)
+        };
+        assert_eq!(take(&mut polls, &said(&first, 2)), 2);
+        assert_eq!(polls.facet(&first, FacetKind::Mode), Some("ranked"));
+        assert_eq!(polls.facet(&second, FacetKind::Mode), None, "the other game said nothing");
+        assert_eq!(take(&mut polls, &said(&second, 1)), 1);
+        assert_eq!(take(&mut polls, &PollUpdate::Silent(first.clone())), 0);
+        assert_eq!(polls.facet(&first, FacetKind::Mode), None, "the silence forgot it");
+        assert_eq!(polls.facet(&second, FacetKind::Mode), Some("ranked"));
     }
 }

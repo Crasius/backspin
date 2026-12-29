@@ -404,6 +404,9 @@ fn line(values: &mut Map<String, Value>, own: &NetworkLimits) {
 }
 
 #[cfg(test)]
+mod from_main;
+
+#[cfg(test)]
 mod tests {
     use backspin_contract::decode;
     use backspin_contract::package::{Package, Setting, SettingKind, Setup};
@@ -413,7 +416,7 @@ mod tests {
     use super::*;
     use crate::scratch::Scratch;
 
-    fn keep(scratch: &Scratch, id: &str, secrets: &[&str]) -> Keep {
+    pub(super) fn keep(scratch: &Scratch, id: &str, secrets: &[&str]) -> Keep {
         let secret = |key: &&str| Setting {
             key: (*key).to_owned(),
             kind: SettingKind::Secret { placeholder: String::new() },
@@ -431,7 +434,7 @@ mod tests {
         atomic::write(&scratch.paths.settings_file(), switch.as_bytes()).unwrap();
     }
 
-    fn values(keep: &Keep) -> Value {
+    pub(super) fn values(keep: &Keep) -> Value {
         Value::Object(decode(&keep.settings(None).unwrap().0).unwrap())
     }
 

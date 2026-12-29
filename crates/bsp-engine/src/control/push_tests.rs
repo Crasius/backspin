@@ -9,19 +9,17 @@
 
 use std::collections::BTreeSet;
 
-use bsp_integration::GameAsk;
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::EventSource;
 use bsp_model::game::SourceState;
 
 use super::detect_tests::{Harness, KILL, at, markers, near, settings};
 use super::*;
-use crate::test_kinds::said;
 
 const OWNER: &str = "76561198000000001";
 
 /// What a push game posts: its id and the JSON.
-pub(super) struct Payload(&'static str, String);
+pub(super) struct Payload(pub(super) &'static str, pub(super) String);
 
 /// The player's Dota 2 payload with `kills`, in one match on Radiant.
 fn dota(kills: i64) -> Payload {
@@ -93,7 +91,7 @@ pub(super) fn post(harness: &mut Harness, payload: Payload, secs: i64) {
 
 /// [`post`] without a wake of the control thread before it.
 pub(super) fn arrive(harness: &mut Harness, Payload(game, body): Payload, at: Timestamp) {
-    let said = said(&*harness.code(game), GameAsk::Push { body, at });
+    let said = harness.games.pushed(game, body, at);
     harness.control.handle(ControlMessage::Gsi(GameId::new(game), Box::new(said), at));
 }
 

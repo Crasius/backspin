@@ -5,8 +5,13 @@
 //!   process, so nothing the game says is lost while the host starts or after it died. A thread
 //!   that has something asks and waits for the answer. The answer comes with what the add-on said
 //!   in that step, which goes to the engine first; the answer names the step
-//!   (`bsp_integration::Said::step`), so its events and those facts stay together. Without an
-//!   answer it hears [`GameAnswer::Gone`]: the source starts over with a baseline.
+//!   (`bsp_integration::Said::step`), so its events and those facts stay together.
+//! - **A question outlives the host.** The code holds nothing between two questions
+//!   (`bsp_integration::Memory`), so one that was under way when the host or its add-on ended is
+//!   asked again as it was, in the order of all that are open, by the next host or the add-on's next
+//!   start. One that had [`MOST_TRIES`] of them end on it hears [`GameAnswer::Gone`], as does one
+//!   that waited [`PATIENCE`], that whoever asked no longer waits for ([`GameCode::stop`]), or that
+//!   no add-on that is on can answer. Bound: every source has one question open.
 //! - **One thread** (`bsp-host-link`) finds the host, starts it when none answers and sends;
 //!   nobody else waits for it but the threads that asked.
 //! - **When there is a line.** Only while an add-on with code is on ([`HostLink::needs`]): from the
@@ -15,23 +20,29 @@
 //!   background the line is always there: that is how such an add-on runs from the sign-in on.
 //! - **A host that ends** takes along what its add-ons said ([`FromHost::Silent`] of all of them).
 //!   While a line is wanted it is started again at once, unless it did not live [`LIVES`]: then
-//!   the next thing to say tries again, at most every [`LIVES`].
+//!   the next thing to say tries again, at most every [`LIVES`], and the end of that pause does while
+//!   a question is open.
+//! - **A host on its way out** still answers for a moment: its pipe has a place for each of its
+//!   clients, and they go one after the other. A line it took although nobody started it, and that
+//!   ends soon, says nothing of the next host, so that is started at once and no question counts it
+//!   as one that ended on it; [`MOST_LEAVING`] in a row at most.
 //! - **What waits for a host.** A clip that was saved and the end of a game are said once and an
 //!   add-on may live on them, so they are kept while there is no line ([`Keeper::kept`]) and go out
 //!   in their order when there is one. The first of them that comes sets a deadline for the end of
 //!   that pause; nothing looks at a clock otherwise. When no host is there then either, they wait for
 //!   the next thing to say. Bound (our own): [`MOST_KEPT`], the oldest goes first.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use backspin_contract::link::{Answered, FromHost, ToHost, Who};
 use backspin_contract::message::GameRun;
+use backspin_contract::op::FaultKind;
 use backspin_contract::{Blob, CONTRACT, decode, encode};
 use bsp_games::Needs;
 use bsp_integration::{Game, GameAnswer, GameAsk, GameCode};
@@ -39,12 +50,17 @@ use bsp_ipc::{DisconnectReason, HostClient, HostEvent, IpcError};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
 /// The longest a source waits for an answer (our own number): a host that starts anew needs a
-/// second or two, an add-on that hangs is ended long before.
-const ANSWER_WAIT: Duration = Duration::from_secs(20);
+/// second or two, one that died young [`LIVES`] more, and an add-on that hangs is ended long before.
+const PATIENCE: Duration = Duration::from_secs(60);
+/// How many hosts or starts of its add-on may end on one question (our own number).
+const MOST_TRIES: u32 = 3;
 /// How long the line stays after the last game ended: its last clips are written by then.
 const IDLE: Duration = Duration::from_secs(60);
 /// How long a host lives at least that is started again at once.
 const LIVES: TimeSpan = TimeSpan::from_secs(20);
+/// How many hosts on their way out one line may meet in a row (our own number): as many as a pipe has
+/// places.
+const MOST_LEAVING: u32 = 4;
 /// What waits for a host at most: an evening's clips.
 const MOST_KEPT: usize = 128;
 /// Windows announces no pipe that opens, so the line looks again with a growing pause, about 10 s
@@ -73,12 +89,17 @@ struct Line {
 enum Do {
     Say(Box<ToHost>),
     Needs(Needs),
+    /// A question has its answer, or nobody waits for one any more.
+    Settled(u64),
+    /// The add-on ended on a question; why, for the log.
+    Again(u64, String),
     /// The connection ended; why, for the log.
     Ended(String),
     Close,
-    /// Looks at the deadline as its end does, for a clock that a test steps.
+    /// Looks at the deadline as its end does, for a clock that a test steps, and says when all
+    /// before it is done.
     #[cfg(test)]
-    Look,
+    Look(Sender<()>),
 }
 
 impl HostLink {
@@ -96,11 +117,13 @@ impl HostLink {
             start,
             line: Arc::clone(&line),
             client: None,
-            sent: HashSet::new(),
+            open: BTreeMap::new(),
             running: Vec::new(),
             needs: Needs::Nothing,
             since: clock.now(),
             clock,
+            was_there: false,
+            leaving: 0,
             tried: None,
             does,
             later: VecDeque::new(),
@@ -128,7 +151,13 @@ impl HostLink {
 
     /// The code of `game`, in its add-on.
     pub fn code(&self, game: &'static Game) -> Arc<dyn GameCode> {
-        Arc::new(HostCode { line: Arc::clone(&self.0), game })
+        Arc::new(HostCode {
+            line: Arc::clone(&self.0),
+            game,
+            is_stopped: AtomicBool::new(false),
+            asking: Mutex::default(),
+            gone: Mutex::default(),
+        })
     }
 
     /// Ends the line; whoever waits for an answer hears that nobody is there.
@@ -144,6 +173,7 @@ impl Line {
     }
 
     fn answer(&self, ask: u64, answer: GameAnswer) {
+        self.does(Do::Settled(ask));
         let waits = self.waiting.lock().unwrap_or_else(PoisonError::into_inner).remove(&ask);
         if let Some(waits) = waits {
             // It gave up waiting.
@@ -167,10 +197,17 @@ impl Line {
                     Ok(answer) => decode(&answer.0).unwrap_or_else(|_| {
                         GameAnswer::Gone("the add-on's answer did not read".to_owned())
                     }),
+                    Err(fault) if fault.kind == FaultKind::Lost => {
+                        return self.does(Do::Again(ask, fault.text));
+                    }
                     Err(fault) => GameAnswer::Gone(fault.text),
                 };
-                if let GameAnswer::Said(said) = &mut answer {
-                    said.step = step;
+                match &mut answer {
+                    GameAnswer::Said(said, _) => said.step = step,
+                    GameAnswer::Pushed(said, _) => {
+                        said.iter_mut().flatten().for_each(|said| said.step = step);
+                    }
+                    _ => {}
                 }
                 self.answer(ask, answer);
             }
@@ -182,24 +219,72 @@ impl Line {
     }
 }
 
-/// A game's code on the other side of the line.
+/// A game's code on the other side of the line, for one source.
 struct HostCode {
     line: Arc<Line>,
     game: &'static Game,
+    is_stopped: AtomicBool,
+    /// The questions under way.
+    asking: Mutex<HashSet<u64>>,
+    /// Why the last question had no answer, so the log says it once.
+    gone: Mutex<Option<String>>,
+}
+
+impl HostCode {
+    fn asking(&self) -> MutexGuard<'_, HashSet<u64>> {
+        self.asking.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn answered(&self, ask: &GameAsk) -> GameAnswer {
+        let number = self.line.asked.fetch_add(1, Ordering::Relaxed);
+        let (answer, answered) = mpsc::channel();
+        self.line.waiting.lock().unwrap_or_else(PoisonError::into_inner).insert(number, answer);
+        self.asking().insert(number);
+        if self.is_stopped.load(Ordering::SeqCst) {
+            self.stop();
+        } else {
+            let (game, data) = (self.game.id.to_owned(), Blob(encode(ask)));
+            self.line.does(Do::Say(Box::new(ToHost::Heard { ask: number, game, data })));
+        }
+        let answer = answered.recv_timeout(PATIENCE).unwrap_or_else(|_| {
+            self.line.waiting.lock().unwrap_or_else(PoisonError::into_inner).remove(&number);
+            self.line.does(Do::Settled(number));
+            GameAnswer::Gone("the add-on did not answer".to_owned())
+        });
+        self.asking().remove(&number);
+        answer
+    }
 }
 
 impl GameCode for HostCode {
     fn ask(&self, ask: GameAsk) -> GameAnswer {
-        let number = self.line.asked.fetch_add(1, Ordering::Relaxed);
-        let (answer, answered) = mpsc::channel();
-        self.line.waiting.lock().unwrap_or_else(PoisonError::into_inner).insert(number, answer);
-        let (game, data) = (self.game.id.to_owned(), Blob(encode(&ask)));
-        self.line.does(Do::Say(Box::new(ToHost::Heard { ask: number, game, data })));
-        answered.recv_timeout(ANSWER_WAIT).unwrap_or_else(|_| {
-            self.line.waiting.lock().unwrap_or_else(PoisonError::into_inner).remove(&number);
-            GameAnswer::Gone("the add-on did not answer".to_owned())
-        })
+        let answer = self.answered(&ask);
+        let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
+        match &answer {
+            GameAnswer::Gone(why) if gone.as_ref() == Some(why) => {}
+            GameAnswer::Gone(why) => {
+                tracing::warn!("{}: {ask:?} has no answer: {why}", self.game.name);
+                *gone = Some(why.clone());
+            }
+            _ => *gone = None,
+        }
+        answer
     }
+
+    fn stop(&self) {
+        self.is_stopped.store(true, Ordering::SeqCst);
+        let asking: Vec<u64> = self.asking().iter().copied().collect();
+        for ask in asking {
+            self.line.answer(ask, GameAnswer::Gone("nobody waits for it".to_owned()));
+        }
+    }
+}
+
+/// A question without an answer yet (module doc, A question outlives the host).
+struct Open {
+    message: ToHost,
+    /// How many hosts or starts of its add-on ended on it.
+    ended: u32,
 }
 
 /// The thread's side.
@@ -208,13 +293,17 @@ struct Keeper {
     start: StartHost,
     line: Arc<Line>,
     client: Option<HostClient>,
-    /// The questions the host has.
-    sent: HashSet<u64>,
+    /// The questions without an answer, in the order they were asked.
+    open: BTreeMap<u64, Open>,
     /// The games that run, as the engine said last.
     running: Vec<GameRun>,
     needs: Needs,
     /// When the connection was made.
     since: Timestamp,
+    /// Whether the host of the connection was there already, and nobody started it for this line.
+    was_there: bool,
+    /// How many of them in a row were on their way out (module doc).
+    leaving: u32,
     /// When the host was last looked for in vain, or did not live long.
     tried: Option<Timestamp>,
     clock: Arc<dyn Clock>,
@@ -238,15 +327,20 @@ impl Keeper {
             match next {
                 Ok(Do::Say(message)) => self.say(&message),
                 Ok(Do::Needs(needs)) => self.needs(needs),
+                Ok(Do::Settled(ask)) => {
+                    self.open.remove(&ask);
+                }
+                Ok(Do::Again(ask, why)) => self.again(ask, &why),
                 Ok(Do::Ended(why)) => self.ended(&why),
                 #[cfg(test)]
-                Ok(Do::Look) => self.look(),
-                Err(RecvTimeoutError::Timeout) if self.client.is_none() => self.look(),
-                Err(RecvTimeoutError::Timeout) => {
-                    self.client = None;
-                    self.sent.clear();
+                Ok(Do::Look(done)) => {
+                    self.look();
+                    let _over = done.send(());
                 }
+                Err(RecvTimeoutError::Timeout) if self.client.is_none() => self.look(),
+                Err(RecvTimeoutError::Timeout) => self.client = None,
                 Ok(Do::Close) | Err(RecvTimeoutError::Disconnected) => {
+                    self.client = None;
                     self.nobody("the recorder ends");
                     return;
                 }
@@ -258,7 +352,7 @@ impl Keeper {
     /// a host, for [`IDLE`] with a line nobody needs, and without end otherwise.
     fn deadline(&self) -> Option<Duration> {
         if self.client.is_some() {
-            return (!self.is_wanted()).then_some(IDLE);
+            return (!self.is_wanted() && self.open.is_empty()).then_some(IDLE);
         }
         self.is_due.then(|| {
             let left = self.left().as_millis().max(0).cast_unsigned();
@@ -280,10 +374,12 @@ impl Keeper {
         }
     }
 
-    /// The line again, where there is none.
+    /// The line again, where there is none; without one the end of the pause tries again while a
+    /// question is open.
     fn back(&mut self) {
         if let Err(why) = self.reach() {
             tracing::debug!("there is no line to the add-on host: {why}");
+            self.is_due |= !self.open.is_empty();
         }
     }
 
@@ -322,6 +418,7 @@ impl Keeper {
         if needs == Needs::Nothing {
             self.kept.clear();
             self.is_due = false;
+            self.nobody("no add-on is on");
         } else if self.is_wanted() {
             // One is on since this moment: its game runs already, or it works without one.
             self.back();
@@ -344,24 +441,48 @@ impl Keeper {
             self.back();
             return;
         }
-        let ask = if let ToHost::Heard { ask, .. } = message { Some(*ask) } else { None };
+        if let ToHost::Heard { ask, .. } = message {
+            return self.ask(*ask, message);
+        }
         let sent =
             self.reach().and_then(|client| client.send(message).map_err(|error| error.to_string()));
-        if sent.is_err() && is_lasting {
+        let Err(why) = sent else { return };
+        if is_lasting {
             // It is about to be told that this one ended.
             self.keep(message, before);
         }
-        match (sent, ask) {
-            (Ok(()), Some(ask)) => {
-                self.sent.retain(|own| {
-                    let waiting = self.line.waiting.lock();
-                    waiting.unwrap_or_else(PoisonError::into_inner).contains_key(own)
-                });
-                self.sent.insert(ask);
-            }
-            (Ok(()), None) => {}
-            (Err(why), Some(ask)) => self.line.answer(ask, GameAnswer::Gone(why)),
-            (Err(why), None) => tracing::debug!("the add-on host was not told: {why}"),
+        tracing::debug!("the add-on host was not told: {why}");
+    }
+
+    /// Asks the host, or the next one when there is none (module doc, A question outlives the
+    /// host).
+    fn ask(&mut self, ask: u64, message: &ToHost) {
+        if self.needs == Needs::Nothing {
+            return self.line.answer(ask, GameAnswer::Gone("no add-on is on".to_owned()));
+        }
+        self.open.insert(ask, Open { message: message.clone(), ended: 0 });
+        match &self.client {
+            // One that fails is about to be told to have ended.
+            Some(client) => drop(client.send(message)),
+            None => self.back(),
+        }
+    }
+
+    /// The add-on ended on the question `ask`.
+    fn again(&mut self, ask: u64, why: &str) {
+        self.ended_on(ask, why);
+        if let (Some(open), Some(client)) = (self.open.get(&ask), &self.client) {
+            drop(client.send(&open.message));
+        }
+    }
+
+    /// Counts an end on the question `ask`, which has its answer once there were too many.
+    fn ended_on(&mut self, ask: u64, why: &str) {
+        let Some(open) = self.open.get_mut(&ask) else { return };
+        open.ended += 1;
+        if open.ended >= MOST_TRIES {
+            self.open.remove(&ask);
+            self.line.answer(ask, GameAnswer::Gone(why.to_owned()));
         }
     }
 
@@ -392,11 +513,13 @@ impl Keeper {
     /// Finds the host, starting it when none answers, and says who is there.
     fn find(&mut self) -> Result<HostClient, IpcError> {
         let mut tries = 0;
+        self.was_there = true;
         let client = loop {
             match self.connect() {
                 Ok(client) => break client,
                 Err(IpcError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
-                    if tries == 0 {
+                    if self.was_there {
+                        self.was_there = false;
                         (self.start)()?;
                     } else if tries >= TRIES {
                         return Err(error.into());
@@ -416,6 +539,9 @@ impl Keeper {
         while let Some(message) = self.kept.front() {
             client.send(message)?;
             self.kept.pop_front();
+        }
+        for open in self.open.values() {
+            client.send(&open.message)?;
         }
         self.is_due = false;
         tracing::info!("the add-on host is there");
@@ -449,19 +575,28 @@ impl Keeper {
 
     fn ended(&mut self, why: &str) {
         tracing::warn!("the add-on host ended: {why}");
-        self.nobody("the add-on host ended");
-        self.line.hear(FromHost::Silent(String::new()));
+        self.client = None;
         let now = self.clock.now();
-        self.tried = (now.since(self.since) < LIVES).then_some(now);
-        if self.is_wanted() || self.is_due {
+        let is_young = now.since(self.since) < LIVES;
+        let was_leaving = is_young && self.was_there && self.leaving < MOST_LEAVING;
+        if was_leaving {
+            self.leaving += 1;
+        } else {
+            self.leaving = 0;
+            for ask in self.open.keys().copied().collect::<Vec<_>>() {
+                self.ended_on(ask, "the add-on host ended");
+            }
+        }
+        self.line.hear(FromHost::Silent(String::new()));
+        self.tried = (is_young && !was_leaving).then_some(now);
+        if self.is_wanted() || self.is_due || !self.open.is_empty() {
             self.back();
         }
     }
 
-    /// Whoever waits for an answer of this connection hears that there is none.
+    /// Whoever waits for an answer hears that there is none.
     fn nobody(&mut self, why: &str) {
-        self.client = None;
-        for ask in self.sent.drain() {
+        for ask in std::mem::take(&mut self.open).into_keys() {
             self.line.answer(ask, GameAnswer::Gone(why.to_owned()));
         }
     }

@@ -5,8 +5,9 @@
 //! - **Routing.** An update's events count only while a run of its game exists and runs its poll
 //!   source (`poll::runs_for`). Every update feeds the game's code either way, so its baseline
 //!   stays current, and states the match's facets (`clips`, Facets).
-//! - **The sink** stamps each update on arrival and hands it to the bounded control channel with
-//!   `try_send`; a full channel drops it, logged with the game's label.
+//! - **The sink** stamps each update on arrival, what a round said with the time its last body came,
+//!   and hands it to the bounded control channel with `try_send`; a full channel drops it, logged
+//!   with the game's label. A round holds its game from its start (`crate::holds`).
 
 use std::sync::mpsc::{SyncSender, TrySendError};
 
@@ -17,6 +18,7 @@ use bsp_model::time::{Clock, Timestamp};
 
 use crate::clock::SharedClock;
 use crate::control::{Control, ControlMessage, clips};
+use crate::holds::Hold;
 use crate::poll;
 
 /// An update of a poll thread, received at `at` (module doc).
@@ -39,7 +41,7 @@ pub(in crate::control) fn update(control: &mut Control, update: &PollUpdate, at:
     if let Some((what, reason)) = failure {
         control.fail(&what, reason);
     }
-    control.known.reads(if let PollUpdate::Said(_, said) = update { said.step } else { None });
+    control.known.reads(if let PollUpdate::Said(_, said, _) = update { said.step } else { None });
     for event in events {
         clips::on_source_event(control, run, GameSource::LocalApiPoll, event);
     }
@@ -54,11 +56,13 @@ pub(in crate::control) fn follow(control: &mut Control) {
         .flat_map(|run| poll::wanted(control.catalog.by_id(run.game()), &run.settings.auto_clips))
         .collect();
     let (sender, clock) = (control.sender.clone(), control.clock.clone());
-    let codes = control.codes.clone();
+    let (codes, holds) = (control.codes.clone(), control.late.holds.clone());
     let start = |game: &'static Game, def| {
-        let now = clock.clone();
+        let (now, arrival, holds, id) =
+            (clock.clone(), clock.clone(), holds.clone(), game.game_id());
+        let arrive = move || holds.hold(&id, arrival.now());
         let sink = self::sink(sender.clone(), clock.clone());
-        PollThread::start(game.game_id(), def, codes(game), move || now.now(), sink)
+        PollThread::start(game.game_id(), def, codes(game), (move || now.now(), arrive), sink)
     };
     let mut failures = Vec::new();
     control.polls.follow(&wanted, start, |what, reason| failures.push((what.to_owned(), reason)));
@@ -72,13 +76,19 @@ pub(in crate::control) fn follow(control: &mut Control) {
 fn sink(
     sender: SyncSender<ControlMessage>,
     clock: SharedClock,
-) -> impl FnMut(PollUpdate) + Send + 'static {
-    move |update: PollUpdate| {
-        let message = ControlMessage::Poll(Box::new(update), clock.now());
-        if let Err(TrySendError::Full(ControlMessage::Poll(update, _))) = sender.try_send(message) {
+) -> impl FnMut(PollUpdate, Option<Hold>) + Send + 'static {
+    move |update, hold| {
+        let game = update.game().clone();
+        let at = if let PollUpdate::Said(.., at) = &update { *at } else { clock.now() };
+        let message = ControlMessage::Poll(Box::new(update), at);
+        let message = match hold {
+            Some(hold) => ControlMessage::Late(Box::new(message), hold),
+            None => message,
+        };
+        if let Err(TrySendError::Full(_)) = sender.try_send(message) {
             tracing::warn!(
                 "the control thread is behind; a poll update was dropped: {}",
-                poll::label(update.game())
+                poll::label(&game)
             );
         }
     }

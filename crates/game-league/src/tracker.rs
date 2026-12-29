@@ -35,6 +35,7 @@ use bsp_model::event::{Event, EventDef, EventSource};
 use bsp_model::time::{TimeSpan, Timestamp};
 
 use bsp_integration::PollTracker;
+use serde::{Deserialize, Serialize};
 
 use crate::events::{ASSIST, DEATH, KILL, MATCH_WIN};
 use crate::payload::{LeagueEvent, LeagueEventName, LeagueSnapshot};
@@ -43,14 +44,15 @@ use crate::payload::{LeagueEvent, LeagueEventName, LeagueSnapshot};
 pub const MAX_PER_SNAPSHOT: usize = 32;
 
 /// Turns a stream of League of Legends snapshots into events.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct LeagueTracker {
     /// The match since the baseline.
     game: Option<MatchState>,
+    #[serde(skip)]
     events: Vec<Event>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 struct MatchState {
     owner: String,
     seen: BTreeSet<i64>,

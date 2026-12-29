@@ -1,15 +1,25 @@
 //! Every game's code answers the same in its add-on as beside the recorder: the fixtures of its
 //! trackers go to both, question by question, and the answers are equal. What the trackers make
-//! of the fixtures is the games' own tests (`crates/game-*/tests`).
+//! of the fixtures is the games' own tests (`crates/game-*/tests`). What the answers file a clip
+//! under is what `docs/addons/games.md` says.
+
+#[path = "trackers/page.rs"]
+mod page;
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use backspin::prelude::*;
 use backspin::test::TestApp;
-use bsp_integration::{Game, GameAnswer, GameAsk, GameCode, LogLine, LogQuery, Native, RoundError};
+use bsp_integration::{
+    Game, GameAnswer, GameAsk, GameCode, LogFact, LogLine, LogQuery, Native, RoundError,
+};
+use bsp_model::clip::FacetKind;
 use bsp_model::game::GameSource;
-use bsp_model::time::{TimeSpan, Timestamp};
+use bsp_model::time::{TimeSpan, Timestamp, WallTime};
+
+const WRITTEN: WallTime = WallTime::from_unix_millis(1_794_000_000_000);
 
 /// The code of a game in this process and in its add-on.
 struct Both<T: Addon> {
@@ -17,11 +27,20 @@ struct Both<T: Addon> {
     addon: TestApp<T>,
     /// The moments so far, by their ids.
     moments: Vec<String>,
+    /// What a clip was filed under so far, by the names an add-on asks for.
+    session: BTreeSet<String>,
+    game: &'static Game,
 }
 
 impl<T: Addon> Both<T> {
     fn new(game: &'static Game) -> Self {
-        Self { here: Native::new(game), addon: TestApp::new(), moments: Vec::new() }
+        Self {
+            here: Native::new(game),
+            addon: TestApp::new(),
+            moments: Vec::new(),
+            session: BTreeSet::new(),
+            game,
+        }
     }
 
     fn ask(&mut self, ask: GameAsk) -> GameAnswer {
@@ -32,13 +51,42 @@ impl<T: Addon> Both<T> {
         if let GameAnswer::Said(said) = &here {
             self.moments.extend(said.events.iter().map(|event| event.kind.clone()));
         }
+        let names = facets(&here).into_iter().map(|kind| match kind {
+            FacetKind::Mode => "mode",
+            FacetKind::Map => "map",
+            FacetKind::Scenario => "scenario",
+        });
+        self.session.extend(names.map(str::to_owned));
         here
+    }
+
+    /// The page for authors names exactly what the fixtures filed a clip under.
+    fn is_on_the_page(&self) {
+        let row = page::row(self.game.id);
+        assert_eq!(row.session, self.session, "{} in docs/addons/games.md", self.game.name);
     }
 
     fn saw(&self, kinds: &[&str]) {
         for kind in kinds {
             assert!(self.moments.iter().any(|own| own == kind), "{kind}: {:?}", self.moments);
         }
+    }
+}
+
+/// The kinds of what `answer` files a clip under.
+fn facets(answer: &GameAnswer) -> Vec<FacetKind> {
+    match answer {
+        GameAnswer::Said(said) => said.facets.iter().map(|(kind, _)| *kind).collect(),
+        GameAnswer::Run(Ok(run)) => run.facets.iter().map(|facet| facet.kind).collect(),
+        GameAnswer::Log(said) => {
+            let facts = said.iter().flat_map(|said| &said.facts);
+            let matches = facts.filter_map(|fact| match fact {
+                LogFact::Match { current, .. } => current.as_ref(),
+                _ => None,
+            });
+            matches.flat_map(|own| &own.facets).map(|facet| facet.kind).collect()
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -90,6 +138,7 @@ fn counter_strike_2_reads_its_posts_the_same() {
     ];
     posts(&mut both, "game-cs2", &names);
     both.saw(&["kill", "death"]);
+    both.is_on_the_page();
 }
 
 #[test]
@@ -106,6 +155,7 @@ fn dota_2_reads_its_posts_the_same() {
     ];
     posts(&mut both, "game-dota2", &names);
     both.saw(&["kill", "death"]);
+    both.is_on_the_page();
 }
 
 /// A round of League's local API as the recorder gets it: a body per question, until it is whole.
@@ -143,6 +193,7 @@ fn league_of_legends_reads_its_rounds_the_same_and_a_silence_is_a_baseline() {
         assert!(matches!(round(&mut both, second, events), GameAnswer::Said(_)));
     }
     both.saw(&["kill", "death", "assist"]);
+    both.is_on_the_page();
     both.ask(GameAsk::Silent);
     let before = both.moments.len();
     assert!(matches!(round(&mut both, 1000, count), GameAnswer::Said(_)));
@@ -157,19 +208,21 @@ fn the_aim_trainers_read_their_runs_the_same() {
     let own = Some("VT FlyTS Advanced S5 - Challenge - ".to_owned());
     assert!(series == GameAnswer::Series(vec![own, None]));
     let text = fixture("game-kovaaks", "clicking_run.csv");
-    let run = kovaaks.ask(GameAsk::Run { name: name.clone(), text });
+    let run = kovaaks.ask(GameAsk::Run { name: name.clone(), text, written: WRITTEN });
     assert!(matches!(run, GameAnswer::Run(Ok(run)) if run.title == "VT FlyTS Advanced S5 - 541"));
     let text = fixture("game-kovaaks", "tracking_run_cut.csv");
-    kovaaks.ask(GameAsk::Run { name, text });
+    kovaaks.ask(GameAsk::Run { name, text, written: WRITTEN });
+    kovaaks.is_on_the_page();
 
     let mut aimlab = Both::<aimlab::Aimlab>::new(&game_aimlab::GAME);
     let name = "0a1b2c3d-0000-4000-8000-000000000123.json".to_owned();
     aimlab.ask(GameAsk::Series(vec![name.clone()]));
     let text = fixture("game-aimlab", "run.json");
-    let run = aimlab.ask(GameAsk::Run { name: name.clone(), text });
+    let run = aimlab.ask(GameAsk::Run { name: name.clone(), text, written: WRITTEN });
     assert!(matches!(run, GameAnswer::Run(Ok(run)) if run.title == "VT MiniTS VALORANT - 123"));
     let text = fixture("game-aimlab", "run_cut.json");
-    aimlab.ask(GameAsk::Run { name, text });
+    aimlab.ask(GameAsk::Run { name, text, written: WRITTEN });
+    aimlab.is_on_the_page();
 }
 
 /// VALORANT's log is read line by line, from its start. The lines are invented in the shape the
@@ -200,6 +253,7 @@ fn valorant_reads_its_log_the_same_and_only_from_its_start() {
     both.ask(GameAsk::Start(GameSource::LogFile));
     let GameAnswer::Log(said) = both.ask(GameAsk::Log(lines.clone())) else { panic!("a log") };
     assert!(!said.is_empty(), "the lines say something");
+    both.is_on_the_page();
     let anew: Vec<LogLine> = std::iter::once(LogLine::NewFile).chain(lines).collect();
     both.ask(GameAsk::Log(anew));
     let report = GameAsk::Report { of: LogQuery::new(&"no match"), got: Vec::new() };

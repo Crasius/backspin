@@ -463,7 +463,7 @@ fn anchor(page: &Page<'_>, layout: &Layout, top: f32, held: Option<ClipId>) -> O
 }
 
 /// The wall's visible part: the scroll area's clip, never past the wall's own sides, so a hover
-/// overlay stays off the collections rail beside it; above and below it may grow over the clip's
+/// overlay stays off the rail beside it; above and below it may grow over the clip's
 /// edge.
 fn visible_wall(ui: &Ui) -> Rect {
     let (clip, own) = (ui.clip_rect(), ui.max_rect());

@@ -10,7 +10,13 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# The views the programs of contract 2 draw themselves (src/view/).
+pages = ["dep:egui", "dep:ui-theme", "dep:ui-widgets"]
+
 [dependencies]
+# What an add-on says about its storage (src/storage/).
+backspin-contract.workspace = true
 bsp-addon.workspace = true
 bsp-i18n.workspace = true
 bsp-model.workspace = true
@@ -27,11 +33,16 @@ bsp-cloud.workspace = true
 bsp-media.workspace = true
 # The timeline strip kept before a video leaves this PC, on the GPU's decoder (src/copies/work.rs).
 bsp-decode.workspace = true
+# The digest a storage's place is told apart by (src/storage/kept.rs).
+ring.workspace = true
+serde.workspace = true
 tracing.workspace = true
+# The store of addresses somebody else signed (src/storage/signed.rs).
+ureq.workspace = true
 # The view runner's context and the app's theme and widgets (src/view/; never eframe).
-egui.workspace = true
-ui-theme.workspace = true
-ui-widgets.workspace = true
+egui = { workspace = true, optional = true }
+ui-theme = { workspace = true, optional = true }
+ui-widgets = { workspace = true, optional = true }
 # The server end of a data pipe, the add-on's end of a view's section, the work threads'
 # priority (src/platform/).
 windows = { workspace = true, features = [

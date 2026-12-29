@@ -9,75 +9,23 @@ use backspin_contract::link::{About, Condition, FromHost, ToHost, Who};
 use backspin_contract::message::{FromAddon, ViewId};
 use backspin_contract::package::Setup;
 use backspin_contract::place::{Content, Contribution, Place as Where};
-use backspin_contract::view::Value;
+use backspin_contract::view::{Kind, Node, TextStyle, Value};
 use backspin_contract::{Blob, encode};
 use bsp_host::{Host, Seams};
 use bsp_wasm::Limits;
+use support::module::{ASKED, Module};
 use support::{App, Place};
 
-/// Stands for the view's number in the prepared answer; the module puts the asked one there.
-const ANY: ViewId = ViewId(0x7E);
-/// Where the module keeps its answers, and where the host writes.
-const SETUP_AT: usize = 1024;
-const SHOWN_AT: usize = 65_536;
-
-fn wat_bytes(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        write!(text, "\\{byte:02x}").unwrap();
-        text
-    })
-}
-
 /// A module that shows `size` bytes of text in every view, and at an `Act` runs `act` and shows
-/// it again. It knows a message by the first letter of its name, and the view by its place in it.
+/// it again.
 fn module(size: usize, act: &str) -> Vec<u8> {
-    let setup = encode(&vec![FromAddon::Setup(Box::new(setup()))]);
-    let content = Blob(encode(&Content::View(backspin_contract::view::Node {
-        kind: backspin_contract::view::Kind::Text {
-            text: "x".repeat(size),
-            style: backspin_contract::view::TextStyle::default(),
-        },
-        ..Default::default()
-    })));
-    let shown = encode(&vec![FromAddon::Shown { view: ANY, revision: 1, content }]);
-    let view = shown.iter().position(|byte| u64::from(*byte) == ANY.0).unwrap();
-    let pages = (SHOWN_AT + shown.len()).div_ceil(65_536) + 1;
-    let room = (pages - 1) * 65_536;
-    let nothing = SETUP_AT - 8;
-    wat::parse_str(format!(
-        r#"(module
-          (memory (export "memory") {pages})
-          (data (i32.const {nothing}) "\90")
-          (data (i32.const {SETUP_AT}) "{setup}")
-          (data (i32.const {SHOWN_AT}) "{shown}")
-          (func (export "backspin_room") (param i32) (result i32) (i32.const {room}))
-          (func $answer (param $at i32) (param $len i32) (result i64)
-            (i64.or (i64.shl (i64.extend_i32_u (local.get $at)) (i64.const 32))
-                    (i64.extend_i32_u (local.get $len))))
-          (func $show (param $view i32) (result i64)
-            (i32.store8 (i32.const {view_at}) (i32.load8_u (local.get $view)))
-            (call $answer (i32.const {SHOWN_AT}) (i32.const {shown_len})))
-          (func (export "backspin_handle") (param i32) (result i64)
-            (local $kind i32)
-            (local.set $kind (i32.load8_u (i32.const {letter})))
-            (if (i32.eq (i32.load8_u (i32.const {room})) (i32.const 0xA5))
-              (then (return (call $answer (i32.const {SETUP_AT}) (i32.const {setup_len})))))
-            (if (i32.eq (local.get $kind) (i32.const 83)) ;; Show
-              (then (return (call $show (i32.const {in_show})))))
-            (if (i32.eq (local.get $kind) (i32.const 65)) ;; Act
-              (then {act} (return (call $show (i32.const {in_act})))))
-            (call $answer (i32.const {nothing}) (i32.const 1))))"#,
-        setup = wat_bytes(&setup),
-        shown = wat_bytes(&shown),
-        view_at = SHOWN_AT + view,
-        shown_len = shown.len(),
-        setup_len = setup.len(),
-        letter = room + 2,
-        in_show = room + 12,
-        in_act = room + 11,
-    ))
-    .unwrap()
+    let kind = Kind::Text { text: "x".repeat(size), style: TextStyle::default() };
+    let content = Blob(encode(&Content::View(Node { kind, ..Node::default() })));
+    let shown = || {
+        let content = content.clone();
+        vec![FromAddon::Shown { view: ViewId(ASKED), revision: 1, content }]
+    };
+    Module::new(setup()).on("Show", "", shown()).on("Act", act, shown()).made()
 }
 
 fn setup() -> Setup {

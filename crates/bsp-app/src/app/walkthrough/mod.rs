@@ -183,7 +183,6 @@ impl World {
 
     pub fn parts(&self) -> Parts {
         let paths = self.scratch.paths();
-        let collections = Arc::new(bsp_store::collections::DiskWrites::new(&paths));
         let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(NOW_MS));
         Parts {
             settings: settings_file::load(&paths),
@@ -193,7 +192,6 @@ impl World {
             utc_offset_minutes: || 0,
             pictures: clips::plain_pictures(),
             writes: Arc::new(DiskWrites),
-            collections,
             editor_files: Arc::new(DiskFiles { export: no_worker() }),
             delete: super::retention::delete_for_good,
             addons: super::parts::AddonParts::none(),

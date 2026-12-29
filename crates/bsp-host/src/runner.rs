@@ -170,9 +170,9 @@ impl Run {
         let mut input = match at.and_then(|at| inputs.remove(at)) {
             Some((_, input)) => input,
             None => {
-                let video = &self.shared.library.get(clip)?.video;
+                let held = self.shared.library.get(clip).filter(|held| held.has_input)?;
                 // Most clips have none.
-                Recorded::open(&input_path(video)).ok()?
+                Recorded::open(&input_path(&held.video)).ok()?
             }
         };
         let said = read(&mut input);
@@ -366,6 +366,7 @@ fn subject(about: About, library: &Library) -> Option<Subject> {
     };
     Some(match about {
         About::None => Subject::None,
+        About::Whether => Subject::Whether,
         About::Game(game) => Subject::Game(game),
         About::Clip(id) => Subject::Clip(clip(id)?),
         About::Clips(ids) => Subject::Clips(held(&ids)),

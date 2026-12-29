@@ -204,7 +204,6 @@ pub(super) struct Details {
 
 pub(super) struct Session {
     pub entry: ClipEntry,
-    pub organizer: super::viewer::Organizer,
     /// What the clip's copies do now, as the app last said (`Editor::set_copy_line`).
     pub copy_line: Option<super::viewer::CopyLine>,
     /// The title the library shows for the clip; a rename replaces it.
@@ -213,8 +212,6 @@ pub(super) struct Session {
     pub pending_title: Option<String>,
     /// A favourite being written: the button says it until it lands.
     pub pending_favourite: Option<bool>,
-    /// Tags being written: shown until they land.
-    pub pending_tags: Option<Vec<String>>,
     /// The clips before and after it in the library's order (US-02), and their buttons' tips.
     pub neighbours: [Option<Neighbour>; 2],
     pub neighbour_tips: [String; 2],
@@ -254,6 +251,8 @@ pub(super) struct Session {
     pub drag: Option<Drag>,
     pub hover: Hover,
     pub name: Name,
+    /// The side panel showed this clip already: it starts at its top.
+    pub has_aside_shown: bool,
 
     pub delete: Delete,
     pub cut: Cut,
@@ -296,7 +295,7 @@ impl Session {
             drag: None,
             hover: Hover::default(),
             name: Name::default(),
-            organizer: super::viewer::Organizer::default(),
+            has_aside_shown: false,
 
             delete: Delete::Idle,
             cut: Cut::Idle,
@@ -311,7 +310,6 @@ impl Session {
             title,
             pending_title: None,
             pending_favourite: None,
-            pending_tags: None,
             neighbours,
         };
         session.write_words(now, offset_minutes);
@@ -420,11 +418,6 @@ impl Session {
         self.pending_title.as_deref().unwrap_or(&self.title)
     }
 
-    /// The tags shown: pending ones until they land.
-    pub fn tags(&self) -> &[String] {
-        self.pending_tags.as_deref().unwrap_or(&self.entry.sidecar.tags)
-    }
-
     /// The fraction of the clip `at` stands at.
     pub fn fraction(&self, at: TimeSpan) -> f32 {
         let duration = self.duration().as_secs_f64();
@@ -446,7 +439,6 @@ impl Session {
             OpKind::Rename => self.pending_title = None,
             OpKind::Favourite => self.pending_favourite = None,
             OpKind::Cut => self.cut = Cut::Idle,
-            OpKind::Tags => self.pending_tags = None,
             OpKind::Label | OpKind::Delete | OpKind::Overlay | OpKind::RemoveInput => {}
         }
     }

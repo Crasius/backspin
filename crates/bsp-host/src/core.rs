@@ -400,7 +400,9 @@ impl Core {
 
     /// Whether the user wants it and it can run.
     fn is_on(&self, id: &str) -> bool {
-        self.addons.get(id).is_some_and(|own| own.choice.is_on(&own.found) && own.found.problem.is_none())
+        self.addons
+            .get(id)
+            .is_some_and(|own| own.choice.is_on(&own.found) && own.found.problem.is_none())
     }
 
     fn start_background(&mut self) {
@@ -1225,7 +1227,11 @@ impl Core {
                         .iter()
                         .any(|id| library.get(*id).is_none_or(|held| held.clip.game == *game))
             }
-            About::None | About::Game(_) | About::Shown(_) | About::Own(_) => false,
+            About::None
+            | About::Whether
+            | About::Game(_)
+            | About::Shown(_)
+            | About::Own(_) => false,
         };
         for (view, open) in self.views.iter().filter(|(_, open)| is_about(&open.about)) {
             // One that does not run is asked when it starts.

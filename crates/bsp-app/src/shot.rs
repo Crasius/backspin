@@ -27,9 +27,7 @@ use std::path::{Path, PathBuf};
 
 use bsp_i18n::Kept;
 use bsp_model::clip::Sidecar;
-use bsp_model::collection::{Collections, Edit};
 use bsp_store::AppPaths;
-use bsp_store::collections::CollectionWrites;
 use bsp_store::library::{ClipEntry, DeleteOutcome, Trigger};
 use ui_editor::ClipFiles;
 use ui_editor::logic::export::{CutPlan, ExportPlan, OverlayExportPlan};
@@ -67,30 +65,11 @@ pub fn recorder() -> Recorder {
 pub struct NoWrites;
 
 impl Writes for NoWrites {
-    fn set_favourite(
-        &self,
-        _entry: &ClipEntry,
-        _is_favourite: bool,
-        _known: Option<&Collections>,
-    ) -> io::Result<ClipEntry> {
+    fn set_favourite(&self, _entry: &ClipEntry, _is_favourite: bool) -> io::Result<ClipEntry> {
         Err(refused())
     }
 
-    fn set_tags(
-        &self,
-        _entry: &ClipEntry,
-        _tags: &[String],
-        _known: Option<&Collections>,
-    ) -> io::Result<ClipEntry> {
-        Err(refused())
-    }
-
-    fn rename(
-        &self,
-        _entry: &ClipEntry,
-        _title: &str,
-        _known: Option<&Collections>,
-    ) -> io::Result<ClipEntry> {
+    fn rename(&self, _entry: &ClipEntry, _title: &str) -> io::Result<ClipEntry> {
         Err(refused())
     }
 
@@ -99,21 +78,6 @@ impl Writes for NoWrites {
     }
 
     fn write_picture(&self, _video: &Path, _jpeg: &[u8]) -> io::Result<()> {
-        Err(refused())
-    }
-}
-
-impl CollectionWrites for NoWrites {
-    fn save_definitions(&self, _collections: &Collections) -> io::Result<()> {
-        Err(refused())
-    }
-
-    fn edit_membership(
-        &self,
-        _entry: &ClipEntry,
-        _edit: Edit,
-        _known: &Collections,
-    ) -> io::Result<ClipEntry> {
         Err(refused())
     }
 }

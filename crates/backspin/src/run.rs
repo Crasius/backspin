@@ -459,11 +459,7 @@ pub(crate) fn ask(question: Question) -> Answer {
         Question::Settings { .. } | Question::HasSecret(_) => Some(Outside::Settings),
         Question::Running => Some(Outside::Running),
         Question::Words => Some(Outside::Words),
-<<<<<<< HEAD
-=======
         Question::Storage => Some(Outside::Storage),
-        Question::Now | Question::Offset(_) | Question::Saved(_) => None,
->>>>>>> v2
         // What was recorded changes only with its clip, and the view is about that.
         Question::Now
         | Question::Offset(_)

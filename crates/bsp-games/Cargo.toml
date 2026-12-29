@@ -39,6 +39,8 @@ game-league = { workspace = true, optional = true }
 game-overwatch = { workspace = true, optional = true }
 game-the-finals = { workspace = true, optional = true }
 game-valorant = { workspace = true, optional = true }
+# What a package says of itself.
+backspin-contract.workspace = true
 bsp-i18n.workspace = true
 bsp-integration.workspace = true
 bsp-model.workspace = true
@@ -48,8 +50,6 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-# What the package of a game without code says.
-backspin-contract.workspace = true
 bsp-games = { workspace = true, features = ["from-crates"] }
 # Every shipped HUD language loads through the detector's own loader.
 bsp-detect.workspace = true

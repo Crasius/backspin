@@ -5,7 +5,7 @@
 
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
-use backspin_contract::op::{ClipOp, Op};
+use backspin_contract::op::{ClipOp, Op, Target};
 use backspin_contract::package::{self, Package, Permission};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, Picture, TextStyle, Weight};
@@ -280,6 +280,30 @@ fn a_new_host_begins_with_an_empty_screen() {
     assert!(!stage.harness.state().host.asks.is_open(), "nobody waits for the answer any more");
     assert_eq!(stage.harness.state().host.places.jobs().len(), 0);
     assert_eq!(answers(&host, 3), None, "and the new host is not told one");
+}
+
+/// Regression: only games counted, so the first add-on that works in the background left the
+/// recorder without its host until the settings were saved.
+#[test]
+fn the_recorder_looks_again_when_an_add_on_without_a_game_needs_its_host() {
+    let mut works = fake::addons().remove(0);
+    works.package.id = "works".to_owned();
+    works.package.has_code = true;
+    works.package.setup.games.clear();
+    works.package.setup.works_in_background = true;
+    works.is_on = false;
+    let host = FakeHost::new(vec![works]);
+    let mut stage = start("host-needs", &host, &UiState::default());
+    stage.until("the recorder", |app| app.link.status().is_some());
+    stage.open(Page::Addons);
+    for times in [1, 2] {
+        // On, then off.
+        switch(&mut stage, "Matches");
+        stage.until_recorder("the recorder looks again", |recorder| {
+            let commands = recorder.commands();
+            commands.iter().filter(|own| **own == bsp_ipc::Command::ReloadSettings).count() == times
+        });
+    }
 }
 
 #[test]

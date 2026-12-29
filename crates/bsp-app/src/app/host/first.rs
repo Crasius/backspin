@@ -376,7 +376,8 @@ fn draw(paint: &Paint, ui: &Ui, stage: Rect, choice: Choice, (palette, ink): (&P
                 icons::STACK,
                 icons::USERS,
             ];
-            let size = vec2(((2.0 * half - 24.0) / 4.0).min(48.0), 40.0);
+            let tall = (stage.height() - 8.0 - 2.0 * tokens::SPACE_M) / 2.0;
+            let size = vec2(((2.0 * half - 24.0) / 4.0).min(48.0), tall.min(40.0));
             let step = size + Vec2::splat(8.0);
             let first = middle - vec2(1.5 * step.x, 0.5 * step.y);
             for (index, mark) in (0_u8..).zip(all) {

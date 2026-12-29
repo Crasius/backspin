@@ -20,6 +20,7 @@ use ui_player::stills::{RgbaImage, StillError};
 
 use super::addons::dial::PipeDial;
 use super::addons::link::Dial;
+use super::exports::layers::Layers;
 use super::host::HostParts;
 use super::link::{Pause, Recorder};
 use super::retention::{self, Delete};
@@ -80,6 +81,8 @@ pub struct Parts {
     /// The way to the add-on host and what its views showed last (`super::host`).
     pub host: HostParts,
     pub recorder: Recorder,
+    /// How the threads of exports get what add-ons draw over a clip.
+    pub layers: Layers,
     /// The editor's sound: the default output device in the app, none in the walkthroughs.
     pub editor_sound: Sound,
     /// The disk tier of the editor's timeline strips; `None` keeps them in memory only.
@@ -176,7 +179,9 @@ impl Parts {
             })
             .ok()
             .map(Arc::new);
-        let export = super::exports::overlay::exporter(paths.local_dir().to_path_buf());
+        let layers = Layers::default();
+        let export =
+            super::exports::overlay::exporter(paths.local_dir().to_path_buf(), layers.clone());
         Self {
             paths,
             settings,
@@ -186,6 +191,7 @@ impl Parts {
             pictures: Arc::new(still_picture),
             writes: disk.writes,
             editor_files: Arc::new(DiskFiles { export }),
+            layers,
             delete: retention::delete_for_good,
             addons: AddonParts::beside_app(),
             host: HostParts::none(),

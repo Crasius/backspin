@@ -32,6 +32,7 @@ fn job(source: &Path, name: &str, video: Video) -> Job {
         video,
         sound: Sound::Mix { bitrate: Bitrate::from_kbps(192), gains: Vec::new() },
         overlay: None,
+        layers: None,
         adapter: None,
     }
 }

@@ -8,6 +8,7 @@
 //!   removed when the worker has ended ([`JobFile`]). Its name carries the app's process id and
 //!   a count, so a queue's export, a "Save with overlay" beside it and a second app (a shot
 //!   start) never share one.
+//! - **The layers** add-ons draw over the clip are a second file beside it ([`super::layers`]).
 //! - **The queue's worker** ([`Processes`], behind [`Workers`] so the tests start none): a
 //!   thread per export (`bsp-app-export`) picks the new file's free name in the Exports folder,
 //!   writes the job, starts the process and reads its standard output line by line. Everything
@@ -29,6 +30,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use bsp_ipc::{EXPORT_CANCEL, EXPORT_PAUSE, EXPORT_RESUME, ExportJob, ExportNotice};
 use bsp_model::settings::export_file_name;
 
+use super::layers::{Layers, NoLayers, Stop};
 use super::queue::{Order, Told, Word};
 use crate::platform;
 
@@ -52,17 +54,22 @@ pub trait Worker {
     fn say(&self, word: Word);
 }
 
-/// The job file of one export, removed when the export has ended.
+/// A file made for one export (its job, its layers), removed when the export has ended.
 pub struct JobFile(PathBuf);
 
 impl JobFile {
     pub fn write(dir: &Path, job: &ExportJob) -> io::Result<Self> {
         let text = job.to_json()?;
+        let file = Self::named(dir, JOB_FILE, "json")?;
+        std::fs::write(file.path(), text)?;
+        Ok(file)
+    }
+
+    /// A name in `dir` no other export has, for a file that goes with the export.
+    pub fn named(dir: &Path, name: &str, ending: &str) -> io::Result<Self> {
         std::fs::create_dir_all(dir)?;
         let count = NEXT_JOB.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!("{JOB_FILE}-{}-{count}.json", std::process::id()));
-        std::fs::write(&path, text)?;
-        Ok(Self(path))
+        Ok(Self(dir.join(format!("{name}-{}-{count}.{ending}", std::process::id()))))
     }
 
     pub fn path(&self) -> &Path {
@@ -75,7 +82,7 @@ impl Drop for JobFile {
         if let Err(error) = std::fs::remove_file(&self.0)
             && error.kind() != io::ErrorKind::NotFound
         {
-            tracing::warn!(%error, "export: the job file stays in the data folder");
+            tracing::warn!(%error, "export: a file of it stays in the data folder");
         }
     }
 }
@@ -118,21 +125,23 @@ pub fn write_word(input: &mut impl Write, word: Word) {
 /// The shipped app's workers: one process per export, its job file in `job_dir` (module doc).
 pub struct Processes {
     job_dir: PathBuf,
+    layers: Layers,
 }
 
 impl Processes {
-    pub const fn new(job_dir: PathBuf) -> Self {
-        Self { job_dir }
+    pub const fn new(job_dir: PathBuf, layers: Layers) -> Self {
+        Self { job_dir, layers }
     }
 }
 
 impl Workers for Processes {
     fn start(&mut self, order: Order, tell: Tell) -> Box<dyn Worker> {
         let input = Arc::new(Input::default());
-        let (heard, told, job_dir) = (Arc::clone(&input), Arc::clone(&tell), self.job_dir.clone());
+        let (heard, told) = (Arc::clone(&input), Arc::clone(&tell));
+        let (job_dir, layers) = (self.job_dir.clone(), self.layers.clone());
         let thread =
             std::thread::Builder::new().name("bsp-app-export".to_owned()).spawn(move || {
-                supervise(&order, &job_dir, &told, &heard);
+                supervise(&order, (&job_dir, &layers), &told, &heard);
                 told(Told::Gone);
             });
         if let Err(error) = thread {
@@ -154,9 +163,20 @@ struct Pipe {
     stdin: Option<ChildStdin>,
     /// The words said before the process stood.
     held: Vec<Word>,
+    /// What ends the wait for the layers of add-ons, before the process.
+    stop: Option<Stop>,
 }
 
 impl Input {
+    /// The export waits for the layers of add-ons: a cancel ends that.
+    fn waits(&self, stop: Stop) {
+        let mut pipe = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if pipe.held.contains(&Word::Cancel) {
+            stop.now();
+        }
+        pipe.stop = Some(stop);
+    }
+
     /// The process stands: the kept words go first.
     fn attach(&self, mut stdin: ChildStdin) {
         let mut pipe = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -176,13 +196,20 @@ impl Worker for Hand {
         let mut pipe = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
         match &mut pipe.stdin {
             Some(stdin) => write_word(stdin, word),
-            None => pipe.held.push(word),
+            None => {
+                pipe.held.push(word);
+                if word == Word::Cancel
+                    && let Some(stop) = &pipe.stop
+                {
+                    stop.now();
+                }
+            }
         }
     }
 }
 
 /// One export on its thread, from the file's name to the worker's end (module doc).
-fn supervise(order: &Order, job_dir: &Path, tell: &Tell, input: &Input) {
+fn supervise(order: &Order, (job_dir, layers): (&Path, &Layers), tell: &Tell, input: &Input) {
     // The queue starts no export whose preset was gone.
     let Some(make) = &order.make else {
         tell(Told::NoWorker);
@@ -195,6 +222,15 @@ fn supervise(order: &Order, job_dir: &Path, tell: &Tell, input: &Input) {
     };
     let destination = order.folder.join(name);
     tell(Told::Named(destination.clone()));
+    let mut drawn = None;
+    if make.has_layers {
+        let clip = (order.source.as_path(), order.range);
+        match layers.gather(clip, job_dir, |stop| input.waits(stop)) {
+            Ok(file) => drawn = file,
+            // As for the job file below; a cancelled export tells its end alone.
+            Err(NoLayers::Cancelled | NoLayers::NoFile) => return,
+        }
+    }
     let job = ExportJob {
         source: order.source.clone(),
         destination,
@@ -202,6 +238,7 @@ fn supervise(order: &Order, job_dir: &Path, tell: &Tell, input: &Input) {
         video: make.video,
         sound: make.sound.clone(),
         overlay: make.overlay.clone(),
+        layers: drawn.as_ref().map(|file| file.path().to_path_buf()),
     };
     let (job_file, mut worker) = match start(job_dir, &job) {
         Ok(started) => started,
@@ -257,6 +294,7 @@ mod tests {
             video: VideoAsk::AsSource,
             sound: SoundAsk::copy_all(),
             overlay: Some(InputOverlay { on: true, ..InputOverlay::default() }),
+            layers: None,
         };
         let folder = dir.join("local");
         let file = JobFile::write(&folder, &job).unwrap();

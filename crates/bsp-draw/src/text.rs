@@ -5,6 +5,8 @@
 //! - **Letters Inter lacks** (a Korean player's name, a sign in a title) come from Windows' own
 //!   faces ([`SYSTEM_FACES`]), each read the first time a letter asks for it and only for this one
 //!   picture. A letter no face has is left out.
+//! - **Another face first** ([`Words::begin_with`]): a layer over a clip may ask for one of
+//!   Windows' own, as the player draws it; without the file the words stay in Inter.
 //! - **Lines.** A text breaks at its spaces and line breaks; a word wider than the room breaks
 //!   anywhere. A text of one line is cut with an ellipsis.
 
@@ -14,7 +16,7 @@ use std::rc::Rc;
 
 use harfrust::{Feature, ShapeOptions, ShaperData, ShaperInstance, UnicodeBuffer};
 use resvg::tiny_skia::{Path, PathBuilder};
-use skrifa::instance::Size;
+use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
@@ -28,6 +30,9 @@ const SYSTEM_FACES: [&str; 5] =
 /// Where a line's letters stand between its top and its bottom: the share of the free height
 /// above the capitals, so a line's words sit in its middle.
 const CAPITALS: f32 = 0.727;
+
+/// The most texts kept shaped: a layer's words are few, its counting ones many.
+const SHAPED: usize = 512;
 
 /// Figures of one width, as the app shows all of them: a score's columns stand below each other.
 const FIGURES: harfrust::Tag = harfrust::Tag::new(b"tnum");
@@ -78,7 +83,11 @@ pub(crate) struct Words {
     faces: Vec<Face>,
     /// The next of [`SYSTEM_FACES`] to read.
     next_system: usize,
-    shaped: HashMap<(String, u16), Rc<Vec<Glyph>>>,
+    /// The faces asked for by name; `None` for a file this PC has not.
+    named: HashMap<&'static str, Option<usize>>,
+    /// The face every letter is looked for first, and how high its capitals are.
+    first: (usize, f32),
+    shaped: HashMap<(String, u16, usize), Rc<Vec<Glyph>>>,
 }
 
 /// A letter that belongs to the one before it and is drawn with its face.
@@ -88,22 +97,59 @@ fn clings(letter: char) -> bool {
         || matches!(letter, '\u{300}'..='\u{36f}' | '\u{200b}'..='\u{200f}' | '\u{fe00}'..='\u{fe0f}')
 }
 
+/// The file `file` of Windows' font folder.
+fn system_face(file: &str) -> Option<Face> {
+    let folder = std::env::var_os("WINDIR").map(std::path::PathBuf::from)?;
+    let bytes = std::fs::read(folder.join("Fonts").join(file)).ok()?;
+    Some(Face { bytes: Cow::Owned(bytes) })
+}
+
 impl Words {
     pub(crate) fn new() -> Self {
         let inter = Face { bytes: Cow::Borrowed(INTER) };
-        Self { faces: vec![inter], next_system: 0, shaped: HashMap::new() }
+        Self {
+            faces: vec![inter],
+            next_system: 0,
+            named: HashMap::new(),
+            first: (0, CAPITALS),
+            shaped: HashMap::new(),
+        }
+    }
+
+    /// From here on words are set in the file `file` of Windows' font folder; in Inter without one.
+    pub(crate) fn begin_with(&mut self, file: Option<&'static str>) {
+        let known = file.map(|file| (file, self.named.get(file).copied()));
+        let index = match known {
+            None => None,
+            Some((_, Some(index))) => index,
+            Some((file, None)) => {
+                let read = system_face(file).filter(|face| face.font().is_some());
+                let index = read.map(|face| {
+                    self.faces.push(face);
+                    self.faces.len() - 1
+                });
+                self.named.insert(file, index);
+                index
+            }
+        };
+        let capitals = index.and_then(|index| {
+            let font = self.faces.get(index)?.font()?;
+            font.metrics(Size::new(1.0), LocationRef::default()).cap_height
+        });
+        self.first = (index.unwrap_or(0), capitals.unwrap_or(CAPITALS));
     }
 
     /// The face that has `letter`, reading Windows' faces until one does.
     fn face_of(&mut self, letter: char) -> Option<usize> {
+        if self.faces.get(self.first.0).is_some_and(|face| face.has(letter)) {
+            return Some(self.first.0);
+        }
         if let Some(known) = self.faces.iter().position(|face| face.has(letter)) {
             return Some(known);
         }
         while let Some(file) = SYSTEM_FACES.get(self.next_system) {
             self.next_system += 1;
-            let folder = std::env::var_os("WINDIR").map(std::path::PathBuf::from);
-            let bytes = folder.and_then(|dir| std::fs::read(dir.join("Fonts").join(file)).ok());
-            let Some(face) = bytes.map(|bytes| Face { bytes: Cow::Owned(bytes) }) else { continue };
+            let Some(face) = system_face(file) else { continue };
             let is_it = face.has(letter);
             self.faces.push(face);
             if is_it {
@@ -115,7 +161,7 @@ impl Words {
 
     /// `text` as letters in one line, whatever breaks it holds.
     fn shape(&mut self, text: &str, weight: u16) -> Rc<Vec<Glyph>> {
-        let key = (text.to_owned(), weight);
+        let key = (text.to_owned(), weight, self.first.0);
         if let Some(shaped) = self.shaped.get(&key) {
             return Rc::clone(shaped);
         }
@@ -142,6 +188,9 @@ impl Words {
             shape_run(face, (index, weight), (run, from), &mut glyphs);
         }
         let glyphs = Rc::new(glyphs);
+        if self.shaped.len() >= SHAPED {
+            self.shaped.clear();
+        }
         self.shaped.insert(key, Rc::clone(&glyphs));
         glyphs
     }
@@ -194,7 +243,7 @@ impl Words {
         for (number, line) in lines.iter().enumerate() {
             let left = at[0] + (width - line.width * set.size) * beside;
             let top = at[1] + number as f32 * set.line;
-            let base = top + f32::midpoint(set.line, set.size * CAPITALS);
+            let base = top + f32::midpoint(set.line, set.size * self.first.1);
             let mut pen = left;
             for glyph in &line.glyphs {
                 let origin = [pen + glyph.offset[0] * set.size, base - glyph.offset[1] * set.size];

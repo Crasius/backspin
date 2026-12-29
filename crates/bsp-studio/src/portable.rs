@@ -80,6 +80,7 @@ pub(crate) fn portable(
         video: ask(max_height, max_bytes),
         sound: SoundAsk::Mix { bitrate: SOUND, gains: Vec::new() },
         overlay: None,
+        layers: None,
     };
     let text = job.to_json().map_err(|error| failed("The job", &error))?;
     let file = studio.scratch(work.addon, "json")?;

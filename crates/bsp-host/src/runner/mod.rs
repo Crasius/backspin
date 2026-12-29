@@ -16,6 +16,9 @@
 //!   ends a start before the next one begins, and a handler that comes back later writes nothing.
 //! - **A click stands behind what comes of it** ([`crate::runner::clicks`]): what the add-on says in the
 //!   turn of the click, and in the turn of each answer to an operation that began in such a turn.
+//! - **What a game says is heard where the recorder works** (PL-07): the thread of an add-on with a game
+//!   yields to the game as the recorder's own threads do, below normal priority and on their processors
+//!   while one runs ([`NetworkThreads`]).
 //! - **After a trap the instance is gone.** Its module would still answer, with a state that broke
 //!   in the middle; so the thread ends with it, and the next start has a new one.
 
@@ -46,6 +49,7 @@ use backspin_contract::place::{Content, Subject};
 use backspin_contract::{Blob, encode};
 use bsp_input::shared::Recorded;
 use bsp_model::time::{WallTime, utc_offset_minutes_at};
+use bsp_storage::threads::NetworkThreads;
 use bsp_store::library::input::input_path;
 use bsp_wasm::{Instance, Limits, thread_time};
 
@@ -77,6 +81,8 @@ pub(crate) struct Shared {
     pub(crate) windows: Arc<Windows>,
     /// The games that run, the one in front first.
     pub(crate) running: RwLock<Vec<GameRun>>,
+    /// Where the threads of the games' add-ons run (module doc).
+    pub(crate) threads: NetworkThreads,
     pub(crate) language: RwLock<String>,
     pub(crate) limits: Limits,
     pub(crate) lines: Lines,
@@ -286,9 +292,13 @@ impl Runner {
     }
 
     fn work(&mut self) -> Result<(), String> {
+        let has_game = !self.run.package.setup.games.is_empty();
         self.give(&ToAddon::Setup, None)?;
         self.run.send(Event::Began { addon: self.run.package.id.clone(), run: self.run.run });
         while let Some(taken) = self.run.mail.take() {
+            if has_game {
+                self.run.shared.threads.place_current();
+            }
             match taken {
                 Taken::Letter(letter) => {
                     let by = self.behind(&letter);

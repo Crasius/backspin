@@ -411,11 +411,7 @@ impl Desk {
 
     /// Does what an add-on asked: the clips it changed, and how it went. The first clip that does
     /// not take it ends it, and those before it keep their change.
-    pub(crate) fn change(
-        &mut self,
-        addon: &str,
-        op: &ClipOp,
-    ) -> (Vec<ClipId>, Result<(), Fault>) {
+    pub(crate) fn change(&mut self, addon: &str, op: &ClipOp) -> (Vec<ClipId>, Result<(), Fault>) {
         let clips = match op {
             ClipOp::Tag { clips, .. } | ClipOp::SetFavourite { clips, .. } => clips.clone(),
             ClipOp::SetTitle { clip, .. } => vec![*clip],

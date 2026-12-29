@@ -59,6 +59,9 @@ fn every_example_on_the_pages_is_one_that_compiles() {
     let mut count = 0;
     for page in std::fs::read_dir(folder).unwrap() {
         let page = page.unwrap().path();
+        if page.extension().is_none_or(|kind| kind != "md") {
+            continue;
+        }
         let text = std::fs::read_to_string(&page).unwrap();
         for (line, block) in blocks(&text) {
             count += 1;

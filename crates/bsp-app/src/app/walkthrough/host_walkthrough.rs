@@ -10,9 +10,9 @@ use backspin_contract::package::{self, Package, Permission};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, Picture, TextStyle, Weight};
 use bsp_draw::reel::Reader;
-use bsp_model::clip::overlay;
+use bsp_model::clip::{Layers, overlay};
 use bsp_model::ids::ClipId;
-use bsp_model::settings::Theme;
+use bsp_model::settings::{LayerSettings, Theme};
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
@@ -445,6 +445,10 @@ fn an_export_gets_the_layers_the_player_shows() {
         stage.settle();
         asked.write(&folder).unwrap()
     };
+    assert!(gathered(&mut stage).is_none(), "off at first");
+    let all = Some(Layers { on: true, ..Layers::default() });
+    let on = LayerSettings { all, ..LayerSettings::default() };
+    stage.harness.state_mut().settings.set_layers(on, 0.0);
     let file = gathered(&mut stage).unwrap();
     let mut reader = Reader::new(std::fs::File::open(file.path()).unwrap()).unwrap();
     assert!((reader.reel().size[1] - 1080.0).abs() < f32::EPSILON);

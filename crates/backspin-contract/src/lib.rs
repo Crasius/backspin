@@ -45,6 +45,7 @@ pub mod drawing;
 pub mod icons;
 pub mod input;
 pub mod keys;
+pub mod limits;
 pub mod link;
 pub mod message;
 pub mod op;

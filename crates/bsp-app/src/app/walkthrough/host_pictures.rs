@@ -13,9 +13,10 @@ use backspin_contract::Blob;
 use backspin_contract::link::FromHost;
 use backspin_contract::op::Op;
 use backspin_contract::view::{Align, Kind, Node, Space, TextStyle};
+use bsp_model::clip::Layers;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::Theme;
+use bsp_model::settings::{LayerSettings, Theme};
 use bsp_store::library::input::input_path;
 use bsp_store::{AppPaths, json_file};
 use egui::{PointerButton, pos2, vec2};
@@ -97,6 +98,10 @@ fn the_prototype_with_its_library_and_every_add_on() {
     let (clip, video) = richest(&stage, "cs2");
     let seconds = 40 + bsp_input::file::LEAD_MS.div_ceil(1000);
     fs::write(input_path(&video), bsp_input::synthetic::file(seconds, 7)).unwrap();
+    // Off at first, as every layer.
+    let all_on = Some(Layers { on: true, ..Layers::default() });
+    let app = stage.harness.state_mut();
+    app.settings.set_layers(LayerSettings { all: all_on, ..LayerSettings::default() }, 0.0);
     open(&mut stage, clip);
     shoot(&mut stage, "player");
     drop(stage);

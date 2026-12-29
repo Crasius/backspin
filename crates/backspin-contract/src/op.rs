@@ -359,7 +359,8 @@ pub enum Media {
     Clip(ClipId),
     /// The clip's picture as a JPEG.
     Picture(ClipId),
-    /// What a [`MediaOp`] made; gone when the add-on ends.
+    /// What a [`MediaOp`] made; gone when it is given back ([`MediaOp::GiveBack`]) or the add-on
+    /// ends.
     Temp(String),
 }
 
@@ -389,6 +390,8 @@ pub enum MediaOp {
     /// Makes a copy of the clip with what was written in the place of the track. The clip itself
     /// stays as it is. [`ClipId`]
     CopyWithSound { clip: ClipId, track: Track, title: String },
+    /// Gives a [`Media::Temp`] back: nobody needs it any more, and the file goes. Nothing.
+    GiveBack { name: String },
 }
 
 /// A track of a clip's sound.

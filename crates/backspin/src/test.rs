@@ -45,7 +45,7 @@ use backspin_contract::place::{
     Card, Content, Contribution, Group, Mark, Place, Subject, WallFilter,
 };
 use backspin_contract::storage::{Published, SignIn, Storage, StorageOp, StorageState};
-use backspin_contract::view::{self, Kind, MenuEntry, Node, On, PickRow, Spot, Value};
+use backspin_contract::view::{self, BoardPart, Kind, MenuEntry, Node, On, PickRow, Spot, Value};
 use backspin_contract::{Blob, answer, decode, encode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -1313,7 +1313,7 @@ impl<T: Addon> TestApp<T> {
                 library.sounds.borrow_mut().push((id, *track, library.written.take()));
                 answer::CLIP.write(&id)
             }
-            MediaOp::Draw { .. } => answer::nothing(),
+            MediaOp::Draw { .. } | MediaOp::GiveBack { .. } => answer::nothing(),
         }
     }
 
@@ -1576,6 +1576,22 @@ impl<T: Addon> Shown<'_, T> {
         self.change(On::Pick, Value::Picked(key, is_on))
     }
 
+    /// Moves or sizes a part of a board, by what it is called, to `at` and `size`.
+    ///
+    /// # Panics
+    /// When there is none.
+    pub fn places(&mut self, part: &str, at: [f32; 2], size: [f32; 2]) -> &mut Self {
+        let own = parts(self.tree()).into_iter().find(|own| own.label == part);
+        let key =
+            own.unwrap_or_else(|| panic!("no part of a board is called `{part}`")).key.clone();
+        self.change(On::Change, Value::Placed { key, at, size })
+    }
+
+    /// The parts of the board.
+    pub fn parts(&self) -> Vec<&BoardPart> {
+        parts(self.tree())
+    }
+
     /// The rows there are to pick from.
     pub fn rows(&self) -> Vec<&PickRow> {
         rows(self.tree())
@@ -1647,6 +1663,13 @@ fn named<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
         return Some(node);
     }
     node.children.iter().chain(&node.tools).find_map(|child| named(child, name))
+}
+
+fn parts(node: &Node) -> Vec<&BoardPart> {
+    match &node.kind {
+        Kind::Board { parts, .. } => parts.iter().collect(),
+        _ => node.children.iter().flat_map(parts).collect(),
+    }
 }
 
 fn rows(node: &Node) -> Vec<&PickRow> {

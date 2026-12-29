@@ -65,8 +65,11 @@ struct Chosen(Vec<Cap>);
 impl Addon for KeyboardOverlay {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.settings_page("Which keys", Self::page);
-        app.overlay("keys", "Keys", Self::paint).icon(Icon::KEYBOARD).stands(0.0, 0.93);
+        app.settings_page("Key overlay", Self::page);
+        app.overlay("keys", "Keys", Self::paint)
+            .icon(Icon::KEYBOARD)
+            .stands(0.0, 0.93)
+            .needs_input();
         app.may(Permission::Input, "to show the keys you pressed");
     }
 }

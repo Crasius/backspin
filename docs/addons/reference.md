@@ -36,7 +36,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.rename(title: impl Into<String>)` |  |
 | `.set_favourite(is_on: bool)` |  |
 | `.set_picture(picture: Picture)` |  |
-| `.video() -> Media` | Its video, to send it: `http::post(url).file("file", clip.video())`. |
+| `.video() -> File` | Its video, to send it: `http::post(url).file("file", clip.video())`. |
 | `.picture() -> Picture` | Its picture, to show it. |
 | `.picture_at(at: Span) -> Picture` | Its picture at a time. |
 | `.ends() -> Time` | When its last picture was taken. |
@@ -220,9 +220,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.timeout(longest: Span)` | How long the server may take to begin its answer, 30 seconds unless you say something else: `.timeout(secs(3))` for a program on this PC that may not be there. |
 | `.json(value: &impl Serialize)` | Sends a value as JSON. |
 | `.bytes(bytes: Vec<u8>)` | Sends bytes as they are. |
-| `.body(file: Media)` | Sends one file as the whole body. |
+| `.body(file: impl Into<File>)` | Sends one file as the whole body. |
 | `.field(name: &str, value: impl Into<String>)` | A field of a form. |
-| `.file(name: &str, file_name: &str, file: Media)` | A file of a form. |
+| `.file(name: &str, file_name: &str, file: impl Into<File>)` | A file of a form. |
 | `.progress(shown: impl Into<Progress>)` | Shows how far it is, in a job or in a view. |
 | `.any_status()` | Takes an answer of 400 and above too. |
 

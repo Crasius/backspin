@@ -20,7 +20,7 @@ fn page(&self) -> View {
 | Blocks | `card`, `section`, `table`, `setting` |
 | Words | `text`, `small`, `label`, `heading`, `title`, `display`, `chip`, `stat` |
 | Pictures | `icon`, `picture`, `asset("pictures/a.png")`, `letters("Ahri")`, `drawing`, `qr` |
-| Input | `button`, `link`, `toggle`, `switch`, `check`, `field`, `number`, `slider`, `select`, `segments`, `tabs`, `menu`, `picker` |
+| Input | `button`, `link`, `toggle`, `switch`, `check`, `field`, `number`, `slider`, `select`, `segments`, `tabs`, `menu`, `picker`, `board` |
 | Many things | `list`, `keyed_list`, `item` |
 | Of the app | `clip_grid`, `player`, `region` |
 | Meanwhile | `progress`, `skeleton`, `empty` |
@@ -53,6 +53,25 @@ A view only reads. What it finds missing it does not fetch itself: a handler, an
 `app::now()` is a snapshot: time alone draws nothing again. A view that says "three minutes ago" says it until something else it read changes.
 
 Three changes in one handler are one drawing. A view that comes out as before costs a few bytes.
+
+## Parts the user arranges
+
+`board` shows parts the user takes, moves and sizes. The app does the dragging, the lines they land on and the arrow keys, and tells you where a part ends:
+
+```rust
+let parts = self
+    .keys
+    .get()
+    .into_iter()
+    .map(|key| board_part((&key.id, &key.name), key.at, key.size, key.drawing()));
+board([660.0, 264.0], parts)
+    .step(11.0)
+    .picked(self.chosen.get())
+    .on_pick(Self::choose)
+    .on_place(Self::placed)
+```
+
+`placed` gets a `Placed` with the part's key, corner and size. Keep them and show the part there; a place you do not keep springs back.
 
 ## Input that belongs to a value
 

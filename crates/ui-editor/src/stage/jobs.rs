@@ -47,6 +47,7 @@ use std::sync::mpsc::Sender;
 
 use bsp_i18n::{Kept, text};
 use bsp_media::MediaError;
+use bsp_model::clip::layers::Own;
 use bsp_model::clip::{InputOverlay, Label, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_store::library::picture::{self, Moment, PICTURE_WIDTH, Stamp};
@@ -225,6 +226,8 @@ pub enum Op {
     Delete(Option<Label>),
     /// The clip's own input overlay; `None` takes it away, and the clip follows its game's again.
     Overlay(Option<Box<InputOverlay>>),
+    /// The clip's own switches of the layers over it, or that it follows its game's again.
+    Layers(Own),
     /// "Remove input data": the clip's companion file goes, and its own overlay with it.
     RemoveInput,
 }
@@ -237,6 +240,7 @@ pub enum OpKind {
     Label,
     Delete,
     Overlay,
+    Layers,
     RemoveInput,
 }
 
@@ -249,6 +253,7 @@ impl Op {
             Self::Label(_) => OpKind::Label,
             Self::Delete(_) => OpKind::Delete,
             Self::Overlay(_) => OpKind::Overlay,
+            Self::Layers(_) => OpKind::Layers,
             Self::RemoveInput => OpKind::RemoveInput,
         }
     }
@@ -344,6 +349,11 @@ fn write(entry: &ClipEntry, op: Op, files: &dyn ClipFiles) -> Result<Written, Ke
         Op::Overlay(overlay) => files
             .update_sidecar(entry, &mut |sidecar| {
                 sidecar.overlay = overlay.as_deref().cloned();
+            })
+            .map(written),
+        Op::Layers(layers) => files
+            .update_sidecar(entry, &mut |sidecar| {
+                sidecar.layers.clone_from(&layers);
             })
             .map(written),
         Op::RemoveInput => files.remove_input(entry).map(written),

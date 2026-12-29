@@ -159,16 +159,18 @@ impl Line {
         Ok(Turn(&self.shared))
     }
 
-    /// Runs the job `text` with the worker's argument `arg` when its turn comes, and blocks until
-    /// it has ended. `file` takes the job; `heard` reads each line of the worker and gives the
-    /// outcome when the line holds it.
+    /// Runs the job `text` with the worker's argument `arg` when its turn comes and `may` still
+    /// lets it, and blocks until it has ended. `file` takes the job; `heard` reads each line of the
+    /// worker and gives the outcome when the line holds it.
     pub(crate) fn run<T>(
         &self,
         (arg, text, file): (&str, &str, &Scratch),
         cancel: &Cancel,
+        may: impl FnOnce() -> Result,
         heard: &mut dyn FnMut(&str) -> Option<Outcome<T>>,
     ) -> Result<T> {
         let _turn = self.turn(cancel)?;
+        may()?;
         let Worker { input, output, ended } = std::fs::write(&file.0, text)
             .and_then(|()| self.program.start(arg, &file.0))
             .map_err(|error| failed("The export worker did not start", &error))?;

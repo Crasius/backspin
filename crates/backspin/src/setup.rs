@@ -123,6 +123,12 @@ impl<'a> More<'a> {
         self
     }
 
+    /// A layer that draws from the clip's recorded mouse and keys: only for clips that have them.
+    pub fn needs_input(self) -> Self {
+        self.0.needs_input = true;
+        self
+    }
+
     /// A wall tool that is only there while the user narrows the wall with the filter, for one
     /// that works with [`OnWall::filter`].
     pub fn needs_filter(self) -> Self {

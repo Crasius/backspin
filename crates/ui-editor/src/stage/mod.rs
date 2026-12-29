@@ -45,6 +45,7 @@
 mod act;
 mod adds;
 mod ahead;
+mod choice;
 mod details;
 mod dialog;
 mod files;
@@ -79,7 +80,7 @@ use bsp_model::clip::Trim;
 use bsp_model::clip::overlay::{KeySet, Place};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::{ExportPreset, OverlaySettings};
+use bsp_model::settings::{ExportPreset, LayerSettings, OverlaySettings};
 use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
 use egui::{Id, Rect, Ui};
@@ -154,6 +155,10 @@ pub struct Editor {
     /// ([`EditorAction::OverlayDefaults`]).
     overlay_defaults: OverlaySettings,
     overlay_told: OverlaySettings,
+    /// The layers' switches of the clips without their own, and those the app was told of
+    /// ([`EditorAction::LayerDefaults`]).
+    layer_defaults: LayerSettings,
+    layers_told: LayerSettings,
     /// The keys the open clip's game records ("Keys to record"), as the app last told them;
     /// the key picker marks the others.
     recorded_keys: Option<KeySet>,
@@ -207,6 +212,8 @@ impl Editor {
             levels: Vec::new(),
             overlay_defaults: OverlaySettings::default(),
             overlay_told: OverlaySettings::default(),
+            layer_defaults: LayerSettings::default(),
+            layers_told: LayerSettings::default(),
             recorded_keys: None,
             saving: None,
             exports: overlay::export::Exports::default(),
@@ -365,6 +372,10 @@ impl Editor {
                 adds::Here::default()
             }
             _ => adds::Here::default(),
+        };
+        self.layers.over = match (&painter, &self.session) {
+            (Some(painter), Some(session)) => choice::over(painter.places, session),
+            _ => Vec::new(),
         };
         let lanes = Lanes {
             input: self.has_lane(),
@@ -528,6 +539,15 @@ impl Editor {
         }
     }
 
+    /// The layers' switches of the clips without their own, as the settings hold them now. A change
+    /// the user made here and the app has not been told yet stays.
+    pub fn set_layer_defaults(&mut self, defaults: &LayerSettings) {
+        if self.layers_told != *defaults {
+            self.layers_told = defaults.clone();
+            self.layer_defaults = defaults.clone();
+        }
+    }
+
     /// The export presets as the settings hold them now, in menu order: the Export list's entries.
     pub fn set_presets(&mut self, presets: &[ExportPreset]) {
         if self.presets != presets {
@@ -572,6 +592,7 @@ impl Editor {
     /// doc, Points not saved yet), the player closes.
     fn leave(&mut self) {
         overlay::flush(self, true);
+        choice::flush(self, true);
         if let Some(session) = self.session.take() {
             self.exports.left(session.entry.id);
             match session.draft().filter(|_| !session.legacy) {
@@ -647,8 +668,8 @@ impl Editor {
         {
             overlay::back_to_details(session);
         }
-        let overlay_export =
-            self.exports.row(session, &self.overlay_defaults, self.layers.is_there, tick.now);
+        let is_over = self.layers.is_over(session, &self.layer_defaults);
+        let overlay_export = self.exports.row(session, &self.overlay_defaults, is_over, tick.now);
         self.sliders.clear();
         let mut stage = Stage {
             player: &mut self.player,
@@ -670,6 +691,7 @@ impl Editor {
             is_fullscreen: self.fullscreen.is_on,
             full: &mut self.full,
             overlay_defaults: &mut self.overlay_defaults,
+            layer_defaults: &mut self.layer_defaults,
             recorded_keys: self.recorded_keys,
             buffered: self.remote.as_ref().and_then(remote::Remote::buffered),
             on_copy: self.remote.is_some(),
@@ -718,7 +740,7 @@ struct Stage<'a> {
     is_saving: bool,
     /// Why Trim's saves cannot run now.
     export_blocker: Option<&'static str>,
-    /// The rows of "Save with overlay"; `None` for a clip without input data.
+    /// The rows of "Save with overlay"; `None` for a clip nothing can stand over.
     overlay_export: Option<overlay::export::Row>,
     /// The export presets in menu order (`presets`).
     presets: &'a [ExportPreset],
@@ -730,6 +752,7 @@ struct Stage<'a> {
     /// The full-screen player's state.
     full: &'a mut full::Full,
     overlay_defaults: &'a mut OverlaySettings,
+    layer_defaults: &'a mut LayerSettings,
     /// The keys the open clip's game records (`Editor::set_recorded_keys`).
     recorded_keys: Option<KeySet>,
     /// What of a clip only on a copy plays without a fetch (`remote`, What is buffered).

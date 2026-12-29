@@ -7,10 +7,11 @@
 //! ```
 
 use backspin_contract::answer;
-use backspin_contract::op::{Media, Op};
+use backspin_contract::op::Op;
 use serde::de::DeserializeOwned;
 
 use crate::error::{Context, Error, Result};
+use crate::media::File;
 use crate::run::{self, Ask};
 
 /// A file below a folder.
@@ -36,13 +37,15 @@ pub async fn list(root: &str, path: &str) -> Result<Vec<String>> {
 pub struct Offered {
     ask: Ask<()>,
     url: String,
+    _file: File,
 }
 
 /// Offers a file to other devices at home.
-pub async fn offer(file: Media, title: impl Into<String>) -> Result<Offered> {
-    let mut ask = run::work_only(Op::Offer { file, title: title.into() });
+pub async fn offer(file: impl Into<File>, title: impl Into<String>) -> Result<Offered> {
+    let file = file.into();
+    let mut ask = run::work_only(Op::Offer { file: file.media.clone(), title: title.into() });
     if let Some(offer) = ask.progress(answer::OFFER).await {
-        return Ok(Offered { ask, url: offer.url });
+        return Ok(Offered { ask, url: offer.url, _file: file });
     }
     ask.await?;
     Err(Error::new("This PC is in no home network"))

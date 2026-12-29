@@ -15,7 +15,7 @@
 //!   waits for it; [`window`]: what waits for a window that reads slowly.
 //! - [`library`]: the clips in memory and every change of a sidecar; [`keep`]: settings, saved
 //!   values, pictures, secrets; [`files`], [`http`], [`offer`]: the world outside;
-//!   [`permission`]: the one place that says no.
+//!   [`permission`]: the one place that says no; [`places`]: where the user said yes.
 //! - [`code`]: from `addon.wasm` to machine code, by our own compiler only.
 //! - [`seams`]: where the making of videos is put in, and [`studio`], which makes them.
 //! - `core::storage`: where an add-on's clips go besides this PC; the engine behind it is
@@ -36,6 +36,7 @@ mod mail;
 mod offer;
 mod permission;
 mod pictures;
+mod places;
 mod runner;
 #[cfg(test)]
 mod scratch;

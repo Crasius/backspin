@@ -15,7 +15,7 @@ use bsp_store::AppPaths;
 
 use crate::keep::{By, Keep};
 use crate::library::{Desk, Library};
-use crate::{runner, takeover};
+use crate::runner;
 
 /// The clips of a library, read and changed as the host does it, each time at once.
 pub struct Clips {
@@ -54,10 +54,8 @@ pub struct Kept {
 }
 
 impl Kept {
-    pub fn open(paths: &AppPaths, package: &Package) -> io::Result<Self> {
-        let keep = Keep::open(paths, package, KeyStore::in_memory());
-        takeover::collections(paths, &package.id, &keep)?;
-        Ok(Self { id: package.id.clone(), keep })
+    pub fn open(paths: &AppPaths, package: &Package) -> Self {
+        Self { id: package.id.clone(), keep: Keep::open(paths, package, KeyStore::in_memory()) }
     }
 
     pub fn save(&self, name: &str, value: &Blob) -> io::Result<()> {

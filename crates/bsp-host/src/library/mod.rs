@@ -47,7 +47,7 @@ use bsp_model::clip::{AudioTrackKind, ClipKind, FacetKind, Sidecar, kinds};
 use bsp_store::library::{self, ClipEntry};
 use bsp_store::{AppPaths, settings_file};
 
-use crate::takeover;
+use crate::collections;
 
 /// A clip and where its video lies.
 #[derive(Debug, PartialEq)]
@@ -457,11 +457,7 @@ impl Desk {
 
     /// Does what an add-on asked: the clips it changed, and how it went. The first clip that does
     /// not take it ends it, and those before it keep their change.
-    pub(crate) fn change(
-        &mut self,
-        addon: &str,
-        op: &ClipOp,
-    ) -> (Vec<ClipId>, Result<(), Fault>) {
+    pub(crate) fn change(&mut self, addon: &str, op: &ClipOp) -> (Vec<ClipId>, Result<(), Fault>) {
         let clips = match op {
             ClipOp::Tag { clips, .. } | ClipOp::SetFavourite { clips, .. } => clips.clone(),
             ClipOp::SetTitle { clip, .. } => vec![*clip],
@@ -527,6 +523,13 @@ fn apply(sidecar: &mut Sidecar, addon: &str, op: &ClipOp, id: ClipId) {
         ClipOp::SetFacts { name, values } => {
             let Some((_, value)) = values.iter().rfind(|(own, _)| *own == id) else { return };
             let name = format!("{addon}/{name}");
+            if name == collections::FILED {
+                match collections::of_fact(value) {
+                    Ok(own) => sidecar.collections = own,
+                    Err(error) => tracing::warn!("The collections of a clip stay: {error}"),
+                }
+                return;
+            }
             if value.0.is_empty() {
                 sidecar.ext.remove(&name);
             } else {
@@ -631,16 +634,11 @@ fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
         bytes: entry.size.as_bytes(),
         is_here,
         tracks: tracks.collect(),
-        has_copy: !own.copies.is_empty(),
+        has_copy: own.standing_copy().is_some(),
         session: session.collect(),
         tags: own.tags.clone(),
         moments: moments.collect(),
-        // What the add-on wrote itself takes the place of what was there before it.
-        facts: takeover::filed(&own.collections)
-            .into_iter()
-            .chain(facts)
-            .chain(old_looks(own))
-            .collect(),
+        facts: facts.chain(collections::filed(&own.collections)).chain(old_looks(own)).collect(),
     }
 }
 
@@ -662,6 +660,7 @@ fn old_looks(own: &Sidecar) -> impl Iterator<Item = (String, Blob)> {
 mod tests {
     use backspin_contract::decode;
     use bsp_model::clip::ClipMarker;
+    use bsp_model::collection::CollectionId;
     use bsp_model::event::{Confidence, EventSource, Mark};
     use bsp_model::time::TimeSpan;
 
@@ -709,6 +708,28 @@ mod tests {
         assert_eq!(changed, [ClipId(1), ClipId(2)]);
         assert_eq!(result.unwrap_err().text, "2 of 3 clips are done. The clip is gone");
         assert_eq!(desk.library.get(ClipId(2)).unwrap().clip.tags, ["best"]);
+    }
+
+    #[test]
+    fn the_collections_of_a_clip_stay_in_its_own_file() {
+        let scratch = Scratch::new("filed");
+        let mut desk = desk(&scratch, &[1]);
+        let file = scratch.paths.clips_dir().join("cs2/1.json");
+        let own = || serde_json::from_slice::<Sidecar>(&std::fs::read(&file).unwrap()).unwrap();
+        let ids = [CollectionId::from_u128(10), CollectionId::from_u128(11)];
+        let mut put_into = |ids: &[CollectionId]| {
+            let fact = collections::filed(ids).map_or_else(Blob::default, |(_, fact)| fact);
+            let values = vec![(ClipId(1), fact)];
+            let op = ClipOp::SetFacts { name: "filed".to_owned(), values };
+            desk.change("organise", &op).1.unwrap();
+            let clip = desk.library.get(ClipId(1)).unwrap().clip.clone();
+            clip.facts.get(collections::FILED).map(|fact| collections::of_fact(fact).ok().unwrap())
+        };
+        assert_eq!(put_into(&ids), Some(ids.to_vec()));
+        assert_eq!(own().collections, ids);
+        assert!(own().ext.is_empty(), "nowhere else");
+        assert_eq!(put_into(&[]), None);
+        assert_eq!(own().collections, []);
     }
 
     #[test]

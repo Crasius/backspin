@@ -126,7 +126,7 @@ impl Stage {
         for language in ["de", "es"] {
             package.learns(language, said_in(language)).expect("one `setup` in every language");
         }
-        let kept = Rc::new(Kept::open(&self.0.paths, &package).expect("a folder of the test"));
+        let kept = Rc::new(Kept::open(&self.0.paths, &package));
         let (inner, own) = (Rc::downgrade(&self.0), Rc::clone(&kept));
         let bare = Bare::start::<T>(id, move |question| {
             let stage = inner.upgrade().map(Stage);

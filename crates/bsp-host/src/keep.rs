@@ -9,6 +9,8 @@
 //!   note away, so no version of it can leave an address there that passes for the user's.
 //! - **A saved value** is one file, read when the add-on asks (the SDK asks once and keeps it) and
 //!   written whole or not at all. An empty one is no value.
+//!   Those of the add-on that keeps the collections lie where the app had them
+//!   ([`crate::collections`]).
 //! - **There is an end to it** ([`fn@write`]): saved values and pictures take [`MOST_KEPT`] together,
 //!   settings [`MOST_SETTINGS`]. More is `ErrorKind::StorageFull`, as a full drive is, and what is
 //!   there stays.
@@ -38,6 +40,7 @@ use oauth2::basic::BasicTokenResponse;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::collections::{Definitions, ORGANISE};
 use crate::library::fault;
 use crate::net::sign_in::{MayDial, SignIns, Token};
 
@@ -89,6 +92,8 @@ fn of_old_overlay(paths: &AppPaths, addon: &str) -> Option<Settings> {
 pub(crate) struct Keep {
     file: PathBuf,
     data: PathBuf,
+    /// For the add-on that keeps the collections (module doc).
+    collections: Option<Definitions>,
     secrets: KeyStore,
     /// The settings that hold a secret, which never go into the file.
     secret_names: Vec<String>,
@@ -137,6 +142,7 @@ impl Keep {
             sign_ins: SignIns::new(&data, secrets.clone()),
             knows_user: AtomicBool::new(data.join(KNOWS_USER).exists()),
             data,
+            collections: (package.id == ORGANISE).then(|| Definitions::new(paths)),
             secrets,
             secret_names: secret.map(|own| own.key.clone()).collect(),
             settings: Mutex::new(loaded.value),
@@ -213,10 +219,19 @@ impl Keep {
     }
 
     pub(crate) fn saved(&self, name: &str) -> Option<Blob> {
-        fs::read(self.saved_file(name)).ok().filter(|bytes| !bytes.is_empty()).map(Blob)
+        let read = || fs::read(self.saved_file(name)).ok().filter(|own| !own.is_empty()).map(Blob);
+        match &self.collections {
+            Some(own) => own.saved(name, read),
+            None => read(),
+        }
     }
 
     pub(crate) fn save(&self, name: &str, value: &Blob) -> io::Result<()> {
+        if let Some(own) = &self.collections
+            && own.save(name, value)?
+        {
+            return Ok(());
+        }
         write(&self.data, &self.saved_file(name), &value.0)
     }
 

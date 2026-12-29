@@ -13,9 +13,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::is_default;
 use crate::place::{Contribution, Place};
 use crate::view::Icon;
+use crate::{icons, is_default, keys, name_of};
 
 /// Whether `id` can name an add-on: words of small letters and digits with `-` between them, at
 /// most 48 characters, and no name Windows keeps for a device. It is then safe as a folder, a
@@ -131,6 +131,23 @@ impl Setup {
                     "two things are called `{}`: give one of them another name with `.id(\"..\")`",
                     own.id
                 ));
+            }
+        }
+        for icon in self.contributions.iter().filter_map(|own| own.icon.as_ref()) {
+            if !icons::ALL.contains(icon) {
+                problems.push(format!("there is no icon `{}`", icon.0));
+            }
+        }
+        let mut taken = std::collections::BTreeMap::new();
+        for (own, text) in
+            self.contributions.iter().filter_map(|own| Some((own, own.key.as_ref()?)))
+        {
+            let Some(key) = keys::normal(text) else {
+                problems.push(format!("`{text}` is no key: write it like `Ctrl+Shift+D` or `F9`"));
+                continue;
+            };
+            if let Some(other) = taken.insert((name_of(&own.place), &own.game, key), &own.id) {
+                problems.push(format!("`{other}` and `{}` have the same key, `{text}`", own.id));
             }
         }
         let keys: std::collections::BTreeSet<_> =
@@ -251,8 +268,8 @@ impl Permission {
         };
         (!is_right).then(|| {
             format!(
-                "{self:?} says more, or less, than it means: a host is `example.com` or \
-                 `*.example.com`, a folder `appdata:Name`, `steam:730/game` or `riot:valorant`"
+                "{self:?} says more, or less, than it means: a host is `example.com`, \
+                 `*.example.com` or, without a port, `127.0.0.1`, a folder `appdata:Name`, `steam:730/game` or `riot:valorant`"
             )
         })
     }
@@ -462,6 +479,23 @@ mod tests {
         let reason = "to notice kills".to_owned();
         own.permissions.push(Wish { permission: Permission::Game, reason });
         assert_eq!(own.problems(), [""; 0]);
+    }
+
+    #[test]
+    fn a_key_that_is_none_or_taken_twice_is_a_problem() {
+        let command = |id: &str, key: &str| Contribution {
+            key: Some(key.to_owned()),
+            ..Contribution::new(id, Place::Command, "Do it")
+        };
+        let problems = |contributions: Vec<Contribution>| {
+            Setup { contributions, ..Setup::default() }.problems()
+        };
+        assert_eq!(problems(vec![command("a", "Ctrl+M"), command("b", "F9")]), [""; 0]);
+        assert_eq!(problems(vec![command("a", "Ctrl+NotARealKey")]).len(), 1);
+        assert_eq!(
+            problems(vec![command("a", "Ctrl+Shift+M"), command("b", "shift+ctrl+m")]),
+            ["`a` and `b` have the same key, `shift+ctrl+m`"]
+        );
     }
 
     #[test]

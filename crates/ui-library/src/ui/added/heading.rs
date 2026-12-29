@@ -21,8 +21,8 @@ use backspin_contract::view::{Picture, Tone};
 use egui::accesskit::Role;
 use egui::load::SizedTexture;
 use egui::{
-    Align2, Color32, CornerRadius, Id, Image, Rect, Response, Sense, Ui, Vec2, WidgetInfo, pos2,
-    vec2,
+    Align2, Color32, CornerRadius, FontId, Id, Image, Rect, Response, Sense, Ui, Vec2, WidgetInfo,
+    pos2, vec2,
 };
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
@@ -41,7 +41,7 @@ const PICTURE_GAP: f32 = tokens::SPACE_S;
 const SMALL: f32 = 20.0;
 const SMALL_GAP: f32 = tokens::SPACE_2XS;
 /// The dot before a short word, in its tone.
-const DOT: f32 = 6.0;
+pub(in crate::ui) const DOT: f32 = 6.0;
 const DOT_GAP: f32 = 5.0;
 /// A line shorter than this says nothing: it goes whole.
 const LEAST_LINE: f32 = 48.0;
@@ -346,7 +346,7 @@ fn line(
         }
     }
     for chip in &heading.chips {
-        paint_chip(ui, pos2(left, middle), chip, &palette);
+        paint_chip(ui, pos2(left, middle), (chip, TypeRole::Body.font()), &palette);
         left += chip_width(ui, chip) + GAP;
     }
     if has_small && let Some(pictures) = pictures {
@@ -359,20 +359,35 @@ fn line(
     is_cut
 }
 
-fn chip_width(ui: &Ui, chip: &Badge) -> f32 {
+/// How wide a short word is in `font` with its dot.
+pub(in crate::ui) fn chip_wide(ui: &Ui, chip: &Badge, font: FontId) -> f32 {
     let dot = if chip.tone == Tone::Neutral { 0.0 } else { DOT + DOT_GAP };
-    dot + ui_widgets::elide::width(ui, &chip.text, TypeRole::Body.font())
+    dot + ui_widgets::elide::width(ui, &chip.text, font)
+}
+
+fn chip_width(ui: &Ui, chip: &Badge) -> f32 {
+    chip_wide(ui, chip, TypeRole::Body.font())
+}
+
+/// The dot of a tone with its left end at `left`.
+pub(in crate::ui) fn paint_dot(ui: &Ui, left: egui::Pos2, color: Color32) {
+    ui.painter().circle_filled(left + vec2(DOT / 2.0, 0.0), DOT / 2.0, color);
 }
 
 /// A short word at `left` on its middle: a dot in its tone, then the word in the common ink, so a
 /// colour never says something alone.
-fn paint_chip(ui: &Ui, left: egui::Pos2, chip: &Badge, palette: &Palette) {
+pub(in crate::ui) fn paint_chip(
+    ui: &Ui,
+    left: egui::Pos2,
+    (chip, font): (&Badge, FontId),
+    palette: &Palette,
+) {
     let mut x = left.x;
     if let Some(color) = tone(chip.tone, palette) {
-        ui.painter().circle_filled(left + vec2(DOT / 2.0, 0.0), DOT / 2.0, color);
+        paint_dot(ui, left, color);
         x += DOT + DOT_GAP;
     }
     let ink = palette.text_primary;
-    let words = text::line(ui, &chip.text, TypeRole::Body.font(), ink, f32::INFINITY);
+    let words = text::line(ui, &chip.text, font, ink, f32::INFINITY);
     ui.painter().galley(pos2(x, left.y - words.size().y / 2.0), words, ink);
 }

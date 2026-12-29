@@ -239,7 +239,8 @@ mod tests {
 
     fn heard() -> Letter {
         let (interface, method) = (GAME_INTERFACE.to_owned(), GAME_ASK.to_owned());
-        Letter::Message(ToAddon::Call { call: 1, interface, method, args: Blob::default() })
+        let args = Blob::default();
+        Letter::Message(ToAddon::Call { call: 1, interface, method, args, shape: 0 })
     }
 
     fn all(mail: &Mail) -> Vec<String> {

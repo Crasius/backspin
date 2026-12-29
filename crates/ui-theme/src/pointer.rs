@@ -14,7 +14,7 @@
 //!   is under it. Every menu, popover and listening field of the app asks here, so they close
 //!   alike.
 
-use egui::{Context, CursorIcon, Pos2, Rect};
+use egui::{Context, CursorIcon, Event, Pos2, Rect};
 
 use crate::caption;
 
@@ -31,9 +31,16 @@ pub struct Outside {
 impl Outside {
     /// This frame's, from `ctx`.
     pub fn read(ctx: &Context) -> Self {
+        // From the events too: a click that began and ended within one frame has no origin any more,
+        // and a listening key field has taken the events when it asks.
+        let press = |event: &Event| match event {
+            Event::PointerButton { pos, pressed: true, .. } => Some(*pos),
+            _ => None,
+        };
         let (press, has_focus) = ctx.input(|input| {
             let pointer = &input.pointer;
-            (pointer.any_pressed().then(|| pointer.press_origin()).flatten(), input.focused)
+            let origin = pointer.any_pressed().then(|| pointer.press_origin()).flatten();
+            (origin.or_else(|| input.events.iter().find_map(press)), input.focused)
         });
         Self { press, is_frame_pressed: caption::was_pressed(ctx), has_focus }
     }

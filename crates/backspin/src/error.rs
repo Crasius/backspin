@@ -45,6 +45,12 @@ impl Error {
         self.kind
     }
 
+    /// Whether it is an operation of the app that failed for this reason:
+    /// `error.is(FaultKind::Missing)`.
+    pub fn is(&self, kind: FaultKind) -> bool {
+        self.kind == Some(kind)
+    }
+
     /// The same error behind better words.
     #[must_use]
     pub fn context(mut self, text: impl Into<String>) -> Self {

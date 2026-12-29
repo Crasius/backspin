@@ -19,7 +19,7 @@ const FOLDERS: &[&str] = &["pictures", "words", "game"];
 
 /// Builds `projects` and writes a package for each: into `to`, or beside what cargo builds.
 pub(crate) fn pack(projects: &[Project], to: Option<&Path>) -> Result {
-    let all: Vec<_> = projects.iter().collect();
+    let all: Vec<_> = projects.iter().filter(|own| own.fault.is_none()).collect();
     let engine = Engine::new().map_err(|error| error.to_string())?;
     let mut left = Vec::new();
     // Together, what they share is built once. When one does not build, the others still can.
@@ -28,7 +28,8 @@ pub(crate) fn pack(projects: &[Project], to: Option<&Path>) -> Result {
         return together;
     }
     for own in projects {
-        let alone = if together.is_ok() { Ok(()) } else { build::modules(&[own], Speed::Small) };
+        let is_built = together.is_ok() || own.fault.is_some();
+        let alone = if is_built { Ok(()) } else { build::modules(&[own], Speed::Small) };
         if let Err(error) = alone.and_then(|()| pack_one(&engine, own, to)) {
             complain(format!("{}: {error}", own.package.id));
             left.push(own.package.id.as_str());
@@ -39,6 +40,7 @@ pub(crate) fn pack(projects: &[Project], to: Option<&Path>) -> Result {
 
 /// The package of one add-on whose module is built.
 fn pack_one(engine: &Engine, own: &Project, to: Option<&Path>) -> Result {
+    let own = own.sound()?;
     let made = make(engine, own, build::module_of(own, Speed::Small)?.as_deref())?;
     let to = to.map_or_else(|| beside(own), Path::to_owned).join(&own.package.id);
     let compiled = made.module.as_ref().map(|wasm| engine.compile(wasm)).transpose();

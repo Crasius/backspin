@@ -34,6 +34,14 @@ use crate::places::{Added, Places};
 use crate::words;
 
 /// What a view needs of the app to be drawn.
+///
+/// **Ids.** What egui remembers of a view (its focus, a fold, how far it scrolled) hangs on the
+/// `Ui` it is drawn into, the contribution, and what the add-on was asked about. So two add-ons,
+/// or one asked about two clips, may stand in one `Ui`. One contribution asked about the same
+/// thing is the same view: whoever draws it in several places (the headings of a game's wall, the
+/// tools of one section) keeps them apart, with a `Ui` per place whose id is made of what the
+/// place stands for (the group), not of where it is (`egui::UiBuilder::scope_id`). A debug build
+/// paints "First use of widget ID" over those that share one.
 pub struct Painter<'a> {
     pub places: &'a Places,
     pub pictures: &'a mut dyn Pictures,

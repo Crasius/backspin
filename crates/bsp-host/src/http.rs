@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Body, Fault, FaultKind, FormFile, HttpReply, HttpRequest, Media};
-use backspin_contract::{Blob, encode};
+use backspin_contract::{Blob, answer};
 use bsp_cloud::http::{Line, Timeouts};
 use bsp_cloud::secret::Secret;
 use bsp_events::poll::GetError;
@@ -349,7 +349,7 @@ impl<'a> Reader<'a> {
         if hundredth > self.told {
             self.told = hundredth;
             #[expect(clippy::cast_precision_loss, reason = "at most 100")]
-            self.work.progress(&(hundredth as f32 / 100.0));
+            self.work.progress(answer::PART, &(hundredth as f32 / 100.0));
         }
     }
 }
@@ -411,7 +411,7 @@ pub(crate) fn send(
         let Some((_, location)) =
             location.filter(|_| matches!(reply.status, 301..=303 | 307 | 308))
         else {
-            return Ok(Blob(encode(&reply)));
+            return Ok(answer::REPLY.write(&reply));
         };
         let next = Address::read(&address.on(location))?;
         if next.origin() != address.origin() {
@@ -558,7 +558,7 @@ fn on_this_pc(filled: &Filled, root: &str, own: &Own, work: &Work) -> Result<Blo
         }
         Err(error) => return Err(fault(FaultKind::Failed, error.to_string())),
     };
-    Ok(Blob(encode(&HttpReply { status, headers: Vec::new(), body: Blob(body) })))
+    Ok(answer::REPLY.write(&HttpReply { status, headers: Vec::new(), body: Blob(body) }))
 }
 
 #[cfg(test)]

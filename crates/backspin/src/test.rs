@@ -46,7 +46,7 @@ use backspin_contract::place::{
 };
 use backspin_contract::storage::{Published, SignIn, Storage, StorageOp, StorageState};
 use backspin_contract::view::{self, BoardPart, Kind, MenuEntry, Node, On, PickRow, Spot, Value};
-use backspin_contract::{Blob, decode, encode};
+use backspin_contract::{Blob, answer, decode, encode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -276,6 +276,7 @@ pub struct TestApp<T> {
     shown: BTreeMap<ViewId, (u64, Content)>,
     did: Vec<Op>,
     failed: Vec<String>,
+    details: Vec<String>,
     logged: Vec<(Level, String)>,
     /// How many of `failed` and of `logged` the test has looked at.
     looked_at: [Cell<usize>; 2],
@@ -286,6 +287,11 @@ pub struct TestApp<T> {
     /// How many runs of games there were; each has its number.
     runs: u64,
     open: Vec<(Ticket, Op)>,
+    /// What the test keeps on its way ([`TestApp::holds_up`]), and which tickets that is.
+    held_up: Vec<Fits>,
+    on_the_way: BTreeSet<Ticket>,
+    /// The calls another add-on answers right now, with the interface each is of.
+    calls: Vec<(Ticket, String)>,
     asleep: Vec<(Time, Ticket)>,
     picked_folder: Option<String>,
     addon: PhantomData<T>,
@@ -379,8 +385,10 @@ impl<T: Addon> TestApp<T> {
     fn hand_to<U: Addon>(&mut self, other: &mut TestApp<U>) -> bool {
         let events: Vec<_> = self.published.iter().skip(self.handed).cloned().collect();
         self.handed = self.published.len();
-        let is_call = |(_, op): &mut (Ticket, Op)| match op {
-            Op::Call { interface, .. } => other.setup.provides.contains(interface),
+        let is_call = |(ticket, op): &mut (Ticket, Op)| match op {
+            Op::Call { interface, .. } => {
+                other.setup.provides.contains(interface) && !self.on_the_way.contains(ticket)
+            }
             _ => false,
         };
         let calls: Vec<_> = self.open.extract_if(.., is_call).collect();
@@ -394,12 +402,16 @@ impl<T: Addon> TestApp<T> {
             }
         }
         for (ticket, op) in calls {
-            if let Op::Call { interface, method, args } = op {
-                other.tell(ToAddon::Call { call: ticket.0 | FOREIGN, interface, method, args });
+            if let Op::Call { interface, method, args, shape } = op {
+                let call = ticket.0 | FOREIGN;
+                self.calls.push((ticket, interface.clone()));
+                other.tell(ToAddon::Call { call, interface, method, args, shape });
             }
         }
         for (call, result) in std::mem::take(&mut other.returned) {
-            self.tell(ToAddon::Done { ticket: Ticket(call & !FOREIGN), result });
+            let ticket = Ticket(call & !FOREIGN);
+            self.calls.retain(|(own, _)| *own != ticket);
+            self.tell(ToAddon::Done { ticket, result });
         }
         other.hear_of_clips();
         !is_quiet
@@ -428,6 +440,7 @@ impl<T: Addon> TestApp<T> {
             shown: BTreeMap::new(),
             did: Vec::new(),
             failed: Vec::new(),
+            details: Vec::new(),
             logged: Vec::new(),
             looked_at: Default::default(),
             published: Vec::new(),
@@ -436,6 +449,9 @@ impl<T: Addon> TestApp<T> {
             refused: Vec::new(),
             runs: 0,
             open: Vec::new(),
+            held_up: Vec::new(),
+            on_the_way: BTreeSet::new(),
+            calls: Vec::new(),
             asleep: Vec::new(),
             picked_folder: None,
             addon: PhantomData,
@@ -605,6 +621,48 @@ impl<T: Addon> TestApp<T> {
     /// The same for a reason the add-on tells apart: `Busy` while the user records.
     pub fn refuses(&mut self, which: impl Fn(&Op) -> bool + 'static, kind: FaultKind, text: &str) {
         self.refused.push((Box::new(which), Fault { kind, text: text.to_owned() }));
+    }
+
+    /// From here on these operations stay on their way, like a request to a slow server, until
+    /// [`TestApp::goes_on`].
+    ///
+    /// ```ignore
+    /// app.holds_up(|op| matches!(op, Op::Http(_)));
+    /// app.page("song").click("Ask");
+    /// assert!(app.page("song").sees("Asking .."));
+    /// app.answer_http(200, SONG);
+    /// app.goes_on();
+    /// ```
+    pub fn holds_up(&mut self, which: impl Fn(&Op) -> bool + 'static) {
+        self.held_up.push(Box::new(which));
+    }
+
+    /// What was on its way is answered now, as the test says by now, and nothing is held up any
+    /// more.
+    pub fn goes_on(&mut self) {
+        self.held_up.clear();
+        let on_the_way = std::mem::take(&mut self.on_the_way);
+        let ops: Vec<_> =
+            self.open.extract_if(.., |(ticket, _)| on_the_way.contains(ticket)).collect();
+        let mut next = VecDeque::new();
+        for (ticket, op) in ops {
+            self.answer(ticket, op, &mut next);
+        }
+        self.tell_all(next);
+    }
+
+    /// The user switches the add-on beside it off, also while it answers a call of this one.
+    pub fn loses<U: Addon>(&mut self, other: TestApp<U>) {
+        let gone = other.setup.provides.clone();
+        drop(other);
+        self.library.world.provided.borrow_mut().retain(|own| !gone.contains(own));
+        let is_lost = |(_, interface): &mut (Ticket, String)| gone.contains(interface);
+        let lost: Vec<_> = self.calls.extract_if(.., is_lost).collect();
+        for (ticket, _) in lost {
+            let text = "The add-on that does this stopped".to_owned();
+            let result = Err(Fault { kind: FaultKind::Lost, text });
+            self.tell(ToAddon::Done { ticket, result });
+        }
     }
 
     /// The user, or another add-on, changes a clip.
@@ -993,6 +1051,15 @@ impl<T: Addon> TestApp<T> {
         }
     }
 
+    /// The marks in the lane of this title under a clip's timeline.
+    pub fn lane(&mut self, title: &str, clip: ClipId) -> Vec<Mark> {
+        let subject = Subject::Clip(Box::new(self.clip_now(clip)));
+        match self.look_at(&Place::Lane, Some(title), subject) {
+            Content::Marks(marks) => marks,
+            _ => Vec::new(),
+        }
+    }
+
     /// Frames of an overlay.
     pub fn frames(&mut self, subject: Subject) -> Vec<Drawing> {
         match self.look(&Place::Overlay, subject) {
@@ -1039,13 +1106,20 @@ impl<T: Addon> TestApp<T> {
         &self.failed
     }
 
+    /// The same errors with everything that led to them, as the log and `backspin dev` say them.
+    pub fn details(&self) -> &[String] {
+        self.looked_at[0].set(self.failed.len());
+        &self.details
+    }
+
     /// The log: warnings of the SDK stand here too.
     pub fn logged(&self) -> &[(Level, String)] {
         self.looked_at[1].set(self.logged.len());
         &self.logged
     }
 
-    /// Whether it holds something open: a job, an offer, a recording.
+    /// Whether it holds something open: a job, an offer, a recording, or a request that is still on
+    /// its way.
     pub fn holds(&self, fits: impl Fn(&Op) -> bool) -> bool {
         self.open.iter().any(|(_, op)| fits(op))
     }
@@ -1106,7 +1180,10 @@ impl<T: Addon> TestApp<T> {
                 self.asleep.retain(|(_, own)| *own != ticket);
             }
             FromAddon::Publish { topic, data } => self.published.push((topic, data)),
-            FromAddon::Failed { text, .. } => self.failed.push(text),
+            FromAddon::Failed { text, detail, .. } => {
+                self.failed.push(text);
+                self.details.push(detail);
+            }
             FromAddon::Log { level, text } => self.logged.push((level, text)),
             FromAddon::Returned { call, result } if call & FOREIGN != 0 => {
                 self.returned.push((call, result));
@@ -1121,19 +1198,27 @@ impl<T: Addon> TestApp<T> {
 
     fn work(&mut self, ticket: Ticket, op: Op, next: &mut VecDeque<ToAddon>) {
         self.did.push(op.clone());
+        if self.held_up.iter().any(|own| own(&op)) {
+            self.on_the_way.insert(ticket);
+            return self.open.push((ticket, op));
+        }
+        self.answer(ticket, op, next);
+    }
+
+    fn answer(&mut self, ticket: Ticket, op: Op, next: &mut VecDeque<ToAddon>) {
         if let Some(fault) = self.fault(&op) {
             return next.push_back(ToAddon::Done { ticket, result: Err(fault) });
         }
-        let mut progress =
-            |data: Vec<u8>| next.push_back(ToAddon::Progress { ticket, data: Blob(data) });
+        let mut progress = |data: Blob| next.push_back(ToAddon::Progress { ticket, data });
         let result = match &op {
             Op::Job { .. } | Op::Sheet { .. } => return self.open.push((ticket, op)),
             Op::Offer { .. } => {
-                progress(encode(&Offer { url: "http://192.168.0.2:8080/clip".to_owned() }));
+                let url = "http://192.168.0.2:8080/clip".to_owned();
+                progress(answer::OFFER.write(&Offer { url }));
                 return self.open.push((ticket, op));
             }
             Op::Recorder(RecorderOp::Record { .. }) => {
-                progress(encode(&true));
+                progress(answer::RECORDS.write(&true));
                 return self.open.push((ticket, op));
             }
             Op::Sleep(span) => {
@@ -1146,26 +1231,31 @@ impl<T: Addon> TestApp<T> {
                 let text = "The user said no".to_owned();
                 Err(Fault { kind: FaultKind::Declined, text })
             }
-            Op::Http(_) => self.replies.pop_front().map(|reply| encode(&reply)).ok_or_else(|| {
-                let text = "The test has no answer for this request".to_owned();
-                Fault { kind: FaultKind::Unreachable, text }
-            }),
+            Op::Http(_) => {
+                self.replies.pop_front().map(|own| answer::REPLY.write(&own)).ok_or_else(|| {
+                    let text = "The test has no answer for this request".to_owned();
+                    Fault { kind: FaultKind::Unreachable, text }
+                })
+            }
             Op::PickFolder { .. } => {
-                Ok(encode(&self.picked_folder.clone().filter(|_| !self.says_no)))
+                Ok(answer::FOLDER.write(&self.picked_folder.clone().filter(|_| !self.says_no)))
             }
             Op::Media(op) => Ok(self.media(op)),
             // What lies there has the clip's own number; no clip here is one of another PC.
-            Op::Storage(StorageOp::Publish { clip, .. }) => Ok(encode(&Published {
-                video: format!("video-{}", clip.0),
-                length: self.clip_now(*clip).length,
-                ..Published::default()
-            })),
-            Op::Storage(StorageOp::ClipsOf(_)) => Ok(encode(&Vec::<(String, ClipId)>::new())),
-            Op::Storage(StorageOp::BringBack) => Ok(encode(&0_u32)),
+            Op::Storage(StorageOp::Publish { clip, .. }) => {
+                Ok(answer::PUBLISHED.write(&Published {
+                    video: format!("video-{}", clip.0),
+                    length: self.clip_now(*clip).length,
+                    ..Published::default()
+                }))
+            }
+            Op::Storage(StorageOp::ClipsOf(_)) => Ok(answer::CLIPS_OF.write(&Vec::new())),
+            Op::Storage(StorageOp::BringBack) => Ok(answer::COUNT.write(&0)),
             Op::ReadFile { root, path } => {
                 let files = self.library.files.borrow();
                 let file = files.get(&(root.clone(), path.clone()));
-                file.map(|bytes| encode(&Blob(bytes.clone()))).ok_or_else(|| missing(path))
+                let file = file.map(|bytes| answer::FILE.write(&Blob(bytes.clone())));
+                file.ok_or_else(|| missing(path))
             }
             Op::ListFiles { root, path } => {
                 let files = self.library.files.borrow();
@@ -1175,9 +1265,10 @@ impl<T: Addon> TestApp<T> {
                         if path.is_empty() { Some(&**file) } else { file.strip_prefix(&below) };
                     name?.split('/').next()
                 });
-                Ok(encode(&names.collect::<BTreeSet<_>>()))
+                let names: BTreeSet<_> = names.map(str::to_owned).collect();
+                Ok(answer::NAMES.write(&names.into_iter().collect()))
             }
-            Op::Call { interface, method, args } => {
+            Op::Call { interface, method, args, shape } => {
                 if !self.setup.provides.contains(interface) {
                     // It waits for the two to meet.
                     if self.library.world.provided.borrow().contains(interface) {
@@ -1191,36 +1282,44 @@ impl<T: Addon> TestApp<T> {
                     interface: interface.clone(),
                     method: method.clone(),
                     args: args.clone(),
+                    shape: *shape,
                 });
             }
             _ => Ok(self.change(&op, next)),
         };
-        next.push_back(ToAddon::Done { ticket, result: result.map(Blob) });
+        next.push_back(ToAddon::Done { ticket, result });
     }
 
-    fn media(&self, op: &MediaOp) -> Vec<u8> {
+    fn media(&self, op: &MediaOp) -> Blob {
         let library = &self.library;
         match op {
             MediaOp::Compose(own) => {
                 let length = own.parts.iter().map(|part| part.to - part.from).sum::<Span>();
                 let length = own.cover.as_ref().map_or(length, |cover| length + cover.length);
                 let (title, game) = (own.title.clone(), own.game.clone());
-                encode(&library.world.make(Clip { title, game, length, ..Clip::default() }))
+                answer::CLIP.write(&library.world.make(Clip {
+                    title,
+                    game,
+                    length,
+                    ..Clip::default()
+                }))
             }
-            MediaOp::Portable { .. } => encode(&Media::Temp("portable.mp4".to_owned())),
+            MediaOp::Portable { .. } => {
+                answer::MEDIA.write(&Media::Temp("portable.mp4".to_owned()))
+            }
             MediaOp::ReadSound { clip, track, from, count } => {
-                encode(&library.sound(*clip, *track, *from, *count))
+                answer::SOUND.write(&library.sound(*clip, *track, *from, *count))
             }
             MediaOp::WriteSound { from, samples, .. } => {
                 library.write_sound(*from, samples);
-                Vec::new()
+                answer::nothing()
             }
             MediaOp::CopyWithSound { clip, track, title } => {
                 let id = library.world.make(Clip { title: title.clone(), ..self.clip_now(*clip) });
                 library.sounds.borrow_mut().push((id, *track, library.written.take()));
-                encode(&id)
+                answer::CLIP.write(&id)
             }
-            MediaOp::Draw { .. } | MediaOp::GiveBack { .. } => Vec::new(),
+            MediaOp::Draw { .. } | MediaOp::GiveBack { .. } => answer::nothing(),
         }
     }
 
@@ -1241,7 +1340,7 @@ impl<T: Addon> TestApp<T> {
     }
 
     /// Does what only changes the test's own library.
-    fn change(&mut self, op: &Op, next: &mut VecDeque<ToAddon>) -> Vec<u8> {
+    fn change(&mut self, op: &Op, next: &mut VecDeque<ToAddon>) -> Blob {
         let library = &self.library;
         match op {
             Op::Save { name, value } => {
@@ -1300,7 +1399,7 @@ impl<T: Addon> TestApp<T> {
             }
             _ => {}
         }
-        Vec::new()
+        answer::nothing()
     }
 }
 
@@ -1308,7 +1407,7 @@ impl<T> TestApp<T> {
     /// The errors the test has not looked at.
     fn unseen(&self) -> Vec<String> {
         let [failed, logged] = &self.looked_at;
-        let told = self.failed.iter().skip(failed.get());
+        let told = self.details.iter().skip(failed.get());
         let told = told.map(|text| format!("the user was told (`app.failed()`): {text}"));
         let logged = self.logged.iter().skip(logged.get()).filter(|own| own.0 == Level::Error);
         let logged = logged.map(|(_, text)| format!("the log says (`app.logged()`): {text}"));

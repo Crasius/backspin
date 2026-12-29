@@ -41,6 +41,7 @@ impl Addon for Notebook {
         app.page("mirage", "Mirage", Self::mirage).when(Self::has_mirage);
         app.clip_entries("Note", Self::entries);
         app.wall("cs2", "By map", Self::map_of, Self::over);
+        app.page("nuke", "Nuke", Self::nuke);
         app.on(Self::starts);
         app.on(Self::settings_changed);
         app.may(Permission::Game, "to say what was played");
@@ -51,6 +52,16 @@ impl Notebook {
     fn mirage(&self) -> View {
         self.drawn.set(self.drawn.get() + 1);
         text(self.notes.get("mirage").map_or("nothing".to_owned(), |note| note.text))
+    }
+
+    fn nuke(&self) -> View {
+        let note = self.notes.get("nuke").map_or("nothing".to_owned(), |own| own.text);
+        column((text(note), button("More").on_click(Self::more)))
+    }
+
+    fn more(&self) {
+        self.notes.update("nuke", |note| note.text.push('!'));
+        assert!(self.notes.get("nuke").is_some_and(|own| own.text.ends_with('!')), "at once");
     }
 
     fn has_mirage(&self) -> bool {
@@ -96,6 +107,16 @@ fn a_view_is_drawn_again_when_the_value_of_its_key_changes_and_not_for_another()
     app.addon(|own| own.notes.remove("mirage"));
     assert!(app.page("mirage").sees("nothing"));
     assert_eq!(app.sample().saved.len(), 1, "what is removed is gone from the disk");
+}
+
+#[test]
+fn a_view_shows_what_a_click_kept_under_a_key_in_the_same_turn() {
+    let mut app = TestApp::<Notebook>::new();
+    let mut page = app.page("nuke");
+    page.click("More");
+    assert!(page.sees("!"));
+    page.click("More");
+    assert!(page.sees("!!"));
 }
 
 #[test]

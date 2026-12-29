@@ -43,7 +43,7 @@
 //!
 //!     fn card(&self, clip: &Clip) -> Option<CardFace> {
 //!         let _sent = clip.fact::<Sent>()?;
-//!         Some(CardFace::badge(badge(Icon::EXPORT).hint("Sent to Discord")))
+//!         Some(CardFace::new().badge(badge(Icon::EXPORT).hint("Sent to Discord")))
 //!     }
 //! }
 //!

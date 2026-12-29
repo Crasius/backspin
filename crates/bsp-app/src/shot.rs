@@ -57,6 +57,7 @@ pub fn recorder() -> Recorder {
         pipe: format!(r"\\.\pipe\Backspin-shot-{}", std::process::id()),
         exe: PathBuf::from(bsp_model::exe::RECORDER),
         start: Box::new(|| Err(refused())),
+        starts_with_app: true,
         pause: Pause::default(),
     }
 }

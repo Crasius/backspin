@@ -57,7 +57,7 @@ impl Discord {
 
     fn face(&self, clip: &Clip) -> Option<CardFace> {
         let sent = clip.fact::<Sent>()?;
-        Some(CardFace::badge(badge(Icon::EXPORT).hint(format!("Sent {}", sent.at.when()))))
+        Some(CardFace::new().badge(badge(Icon::EXPORT).hint(format!("Sent {}", sent.at.when()))))
     }
 
     fn sent_before(&self) -> Vec<Clip> {
@@ -147,6 +147,14 @@ fn show(clip: Clip) {
 #[interface("backspin.tags/1")]
 pub trait Tags {
     async fn add(&self, clips: Vec<ClipId>, tags: Vec<String>) -> Result;
+}
+
+async fn add_or_say(clips: Vec<ClipId>, tags: Vec<String>) -> Result {
+    match Tags.add(clips, tags).await {
+        Err(error) if error.is(FaultKind::Missing) => app::tell("Switch on an add-on with tags"),
+        answer => answer?,
+    }
+    Ok(())
 }
 
 mod tests {

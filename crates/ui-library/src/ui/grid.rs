@@ -17,7 +17,9 @@
 //! place on screen when the library or the width changes, and new clips that would stand before the
 //! last tile in view wait outside the order ([`GridState::hold`], the derived view's Arrivals), so
 //! no tile in view moves for them, whatever their count. At the top the wall stays at the top, so a
-//! new clip shows. A new filter or search starts at the top. A day's hero stays put while its day
+//! new clip shows, except while the user's hand is on a clip ([`GridState::hand`]): then nothing
+//! moves at all. When groups change, the tile that keeps its place is the one under the pointer,
+//! else the one with the keyboard, else the first. A new filter or search starts at the top. A day's hero stays put while its day
 //! is in view, except for a new clip that ranks best (`hero`).
 //!
 //! Each frame the tiles in view ask for their pictures in drawing order, then the row below
@@ -37,10 +39,12 @@
 //! standing and starts the rest.
 
 mod hero;
+mod slide;
 mod tile_size;
 
 use std::collections::{HashMap, HashSet};
 
+use backspin_contract::place::Place;
 use bsp_i18n::t;
 use bsp_model::clip::ClipKind;
 use bsp_model::ids::ClipId;
@@ -49,23 +53,26 @@ use bsp_model::settings::{LibrarySettings, TileSize};
 use bsp_model::time::TimeSpan;
 use egui::scroll_area::ScrollBarVisibility;
 use egui::{
-    Context, Id, Margin, Pos2, Rect, Role, ScrollArea, Sense, Stroke, Ui, UiBuilder, WidgetInfo,
-    pos2, vec2,
+    Context, Id, Margin, Pos2, Rect, Response, Role, ScrollArea, Sense, Stroke, Ui, UiBuilder,
+    WidgetInfo, pos2, vec2,
 };
 use ui_theme::text;
 use ui_theme::theme;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_widgets::feedback::skeleton::{self, Loading};
 
+use super::added::heading::Said;
 use super::card;
 use super::card::answer::answer;
 use super::hover::overlay;
 use super::layout::{self, Layout};
 use super::menu;
 use super::tile::{self, Chosen, Tile};
-use super::{PAGE_PADDING, Page, View, rail, states};
+use super::{PAGE_PADDING, Page, View, added, rail, states};
+use crate::logic::derived::{Hold, Section};
 use crate::logic::filter::Filter;
-use crate::logic::words::Day;
+use crate::logic::groups::{Group, Over};
+use crate::logic::words::{self, Day};
 use crate::thumbs::Thumb;
 
 /// The wall's padding at its top (`padding: 6px 20px 0`).
@@ -78,6 +85,10 @@ const BAND_ALPHA: f32 = 0.94;
 const HEADING_GAP: f32 = tokens::GAP_10;
 /// Where a line's baseline sits in its height, for Inter (ascent over line height, about).
 const BASELINE_SHARE: f32 = 0.8;
+/// What a group's own heading takes until the first one was measured.
+const OWN_HEIGHT: f32 = 56.0;
+/// The room a tile's ring takes beside it.
+const RING_ROOM: f32 = tokens::RING_WIDTH;
 /// The skeleton's rows, and its heading bar's width: about "Yesterday" (our own numbers).
 const SKELETON_ROWS: usize = 2;
 const SKELETON_HEADING_WIDTH: f32 = 120.0;
@@ -103,8 +114,8 @@ pub struct DrawnCard {
 #[derive(Default)]
 pub(crate) struct GridState {
     anchor: Option<Anchor>,
-    /// The filter, library version, width and tile size the last frame laid out.
-    laid_out: Option<(Filter, u64, u32, TileSize)>,
+    /// What the last frame laid out: the filter, then everything a tile's place hangs on.
+    laid_out: Option<(Filter, Laid)>,
     pub drawn: Vec<DrawnCard>,
     /// An offset the rail, Back to today or the panel's steps asked for.
     jump: Option<f32>,
@@ -120,13 +131,65 @@ pub(crate) struct GridState {
     pub has_menu: bool,
     /// Ctrl+wheel not yet a whole tile size step (`super::tile_size`).
     resize: tile_size::Pending,
+    /// The tile under the pointer last frame, and whether the wall scrolled.
+    pointed: Option<ClipId>,
+    has_scrolled: bool,
+    /// How far each group in one line is slid, by its name (`added::walls::name_of`), and where
+    /// its arrows send it.
+    slid: HashMap<u64, f32>,
+    sliding: HashMap<u64, f32>,
+}
+
+/// What the tiles' places hang on: the order's version and that of the headings' heights, the
+/// width and the tile size.
+type Laid = (u64, u64, u32, TileSize);
+
+/// Where the user's hand is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hand {
+    Free,
+    /// On a clip, with the pointer or the keyboard: it keeps its place.
+    OnClip,
+    /// Dragging, scrolling or in a menu: nothing moves.
+    Busy,
 }
 
 impl GridState {
-    /// The last tile in view while the user is scrolled down: arrivals before it wait (module doc).
-    /// `None` at the top.
-    pub(crate) fn hold(&self) -> Option<ClipId> {
-        self.anchor.and(self.drawn.last().and_then(|tile| tile.clip))
+    /// Other clips stand on the wall from now on: it starts at the top.
+    pub(super) fn start_at_top(&mut self) {
+        self.anchor = None;
+        self.jump = Some(0.0);
+    }
+
+    /// Which arrivals wait (module doc): all while the user's `hand` is on the wall; those before
+    /// the last tile in view while it is scrolled down.
+    pub(crate) fn hold(&self, hand: Hand) -> Hold {
+        if hand != Hand::Free {
+            return Hold::All;
+        }
+        let last = self.anchor.and(self.drawn.last().and_then(|tile| tile.clip));
+        last.map_or(Hold::None, Hold::Before)
+    }
+
+    /// Where the user's hand is on the wall. `has_pointer_come` as in [`View`]: a pointer the
+    /// window came to lie under holds nothing, nor does a window behind another one.
+    pub(crate) fn hand(&self, ctx: &Context, has_pointer_come: bool) -> Hand {
+        if self.has_menu || self.has_scrolled || egui::DragAndDrop::has_any_payload(ctx) {
+            return Hand::Busy;
+        }
+        let is_pointed = self.pointed.is_some() && has_pointer_come;
+        let is_walked = ui_widgets::focus::is_visible(ctx) && self.focused(ctx).is_some();
+        let is_ours = ctx.input(|input| input.focused);
+        if is_ours && (is_pointed || is_walked) { Hand::OnClip } else { Hand::Free }
+    }
+
+    /// The tile in view with the keyboard. By the tiles' ids, not by `Context::read_response` of the
+    /// focused widget: that response of a widget which took the focus this frame and is not drawn
+    /// yet loses it the focus (the rail's in-place rename of a new collection did).
+    pub(super) fn focused(&self, ctx: &Context) -> Option<ClipId> {
+        let focused = ctx.memory(egui::Memory::focused)?;
+        let mut clips = self.drawn.iter().filter_map(|tile| tile.clip);
+        clips.find(|clip| tile::tile_id(*clip) == focused)
     }
 }
 
@@ -140,7 +203,8 @@ struct Anchor {
 /// Draws the wall, its skeleton or its state into `ui`; the tile under the pointer (or under
 /// the overlay the pointer is on).
 pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Option<ClipId> {
-    let has_focus = tile_size::tile_has_focus(ui.ctx(), &page.state.grid.drawn);
+    let focused = page.state.grid.focused(ui.ctx());
+    let has_focus = focused.is_some();
     page.state.grid.drawn.clear();
     page.state.grid.has_menu = false;
     let area = ui.available_rect_before_wrap();
@@ -152,6 +216,13 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Opt
     if page.derived.order().is_empty() {
         page.state.rail.set_shown(false);
         page.state.overlay.close();
+        let top = Rect::from_min_size(
+            area.min + vec2(PAGE_PADDING, WALL_TOP),
+            vec2((area.width() - 2.0 * PAGE_PADDING).max(1.0), 0.0),
+        );
+        let heads = added::views::show_heads(ui, top, page, view);
+        page.state.added.heads = heads;
+        ui.add_space(heads);
         states::show(ui, page, view);
         return None;
     }
@@ -193,15 +264,23 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Opt
                 band
             });
             let origin = ui.max_rect().min;
+            let top = Rect::from_min_size(origin, vec2(ui.max_rect().width(), 0.0));
+            let heads = added::views::show_heads(ui, top, page, view);
+            if (heads - page.state.added.heads).abs() > 0.5 {
+                page.state.added.heads = heads;
+                ui.ctx().request_repaint();
+            }
             hovered = draw(ui, page, view, &layout, (origin, viewport, band));
-            page.state.grid.anchor = anchor(page, &layout, viewport.top());
+            let held = hovered.or(focused);
+            page.state.grid.anchor = anchor(page, &layout, viewport.top(), held);
         })
     });
     let has_scrolled = (offset - page.state.grid.offset).abs() >= SCROLL_STILL;
     page.state.grid.offset = offset;
+    page.state.grid.has_scrolled = has_scrolled;
     page.state.grid.view = output.inner_rect.height();
     if offset > 0.0 {
-        band(ui, wall, page, layout.day_at(offset));
+        band(ui, wall, page, layout.section_at(offset));
     }
     if has_rail {
         rail_beside(
@@ -222,13 +301,43 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Opt
         return None;
     }
     let pointer = ui.ctx().pointer_hover_pos();
-    hovered.or_else(|| page.state.overlay.pointed(pointer))
+    let hovered = hovered.or_else(|| page.state.overlay.pointed(pointer));
+    page.state.grid.pointed = hovered;
+    hovered
 }
 
 /// The day headings of a wall with heroes or without (`layout::Headings`).
 fn headings(has_heroes: bool) -> layout::Headings {
     let pad = if has_heroes { layout::HEADING_PAD } else { layout::PLAIN_PAD };
-    layout::Headings { line: layout::line_box(TypeRole::Heading.size()), pad }
+    let line = layout::line_box(TypeRole::Heading.size());
+    layout::Headings { line, pad, group: added::heading::HEIGHT }
+}
+
+/// The section as the layout needs it.
+fn part(page: &Page<'_>, section: &Section) -> layout::Part {
+    let count = section.range.len();
+    let kind = match &section.over {
+        Over::Day => {
+            let hero = page.state.grid.heroes.get(&section.day);
+            let hero = hero.and_then(|hero| {
+                hero::place(page.model, page.derived, section.range.clone(), hero.clip)
+            });
+            return layout::Part::day(count, hero);
+        }
+        Over::Nothing => layout::Kind::Loose,
+        Over::Group { group, .. } => {
+            let group = page.derived.group_at(*group);
+            let slid = group.filter(|group| group.own().in_one_line).map(|group| {
+                let slid = page.state.grid.slid.get(&added::walls::name_of(group));
+                slid.copied().unwrap_or_default()
+            });
+            let own = group
+                .filter(|group| page.filter.game.is_some() && group.own().heading.alone.is_some());
+            let own = own.map(|group| page.state.added.walls.height_of(group, OWN_HEIGHT));
+            layout::Kind::Group { own, slid }
+        }
+    };
+    layout::Part { count, opens_day: section.opens_day, kind }
 }
 
 /// The wall's layout in `area` and whether it needs the date rail: laid out without the rail
@@ -238,13 +347,9 @@ fn lay_out(page: &Page<'_>, area: Rect, library: LibrarySettings) -> (Layout, bo
     let lay = |with_rail: bool| {
         let width = area.width() - if with_rail { rail::WIDTH } else { 0.0 };
         let columns = layout::columns(width, library.tile_size);
-        let days = page.derived.sections().iter().map(|section| layout::Day {
-            count: section.range.len(),
-            hero: page.state.grid.heroes.get(&section.day).and_then(|hero| {
-                hero::place(page.model, page.derived, section.range.clone(), hero.clip)
-            }),
-        });
-        Layout::new((width - 2.0 * PAGE_PADDING).max(1.0), columns, heading, days)
+        let parts = page.derived.sections().iter().map(|section| part(page, section));
+        let width = (width - 2.0 * PAGE_PADDING).max(1.0);
+        Layout::new((width, page.state.added.heads), columns, heading, parts)
     };
     let layout = lay(false);
     if layout.height() + WALL_TOP > area.height() { (lay(true), true) } else { (layout, false) }
@@ -313,13 +418,14 @@ fn scroll_to(
             return Some(to.min(end).max(0.0));
         }
     }
-    let now = (page.filter.clone(), page.model.version(), width.to_bits(), size);
-    let before = page.state.grid.laid_out.replace(now.clone())?;
-    if before.0 != now.0 {
+    let heights = page.state.added.walls.heights_version();
+    let laid = (page.derived.arranged(), heights, width.to_bits(), size);
+    let before = page.state.grid.laid_out.replace((page.filter.clone(), laid))?;
+    if before.0 != *page.filter {
         page.state.grid.anchor = None;
         return Some(0.0);
     }
-    if (before.1, before.2, before.3) == (now.1, now.2, now.3) {
+    if before.1 == laid {
         return None;
     }
     let anchor = page.state.grid.anchor?;
@@ -346,12 +452,13 @@ pub(super) fn reading_order(page: &Page<'_>, layout: &Layout) -> Vec<ClipId> {
     layout.reading_order().filter_map(|place| clip_at(page, place)).collect()
 }
 
-/// The first tile in view while scrolled down; none at the top.
-fn anchor(page: &Page<'_>, layout: &Layout, top: f32) -> Option<Anchor> {
+/// The tile that keeps its place while the wall is scrolled down: the one the user's hand is on
+/// (`held`), else the first in view; none at the top.
+fn anchor(page: &Page<'_>, layout: &Layout, top: f32, held: Option<ClipId>) -> Option<Anchor> {
     if top <= 0.0 {
         return None;
     }
-    let place = layout.first_below(top)?;
+    let place = held.and_then(|clip| place_of(page, clip)).or_else(|| layout.first_below(top))?;
     Some(Anchor { clip: clip_at(page, place)?, below_top: layout.top_of(place)? - top })
 }
 
@@ -379,7 +486,6 @@ fn draw(
     let (pass, now) = (ctx.cumulative_pass_nr(), ctx.input(|input| input.time));
     let ppp = ctx.pixels_per_point();
     let loading = Loading { id: Id::unique("library pictures"), generation: page.model.version() };
-    let heading_width = ui.max_rect().width();
     let (wall, mut hovered, mut overlay_tile) = (visible_wall(ui), None, None);
     let mut in_view = HashSet::new();
     let has_panel = page.state.details.is_open();
@@ -388,15 +494,20 @@ fn draw(
     let pointer = ctx.pointer_hover_pos();
     let overlay_pointed = page.state.overlay.pointed(pointer);
     let (selected, many) = (card::answer::selected(page), card::answer::many(page));
-    for (section, places) in layout.visible(viewport.y_range()) {
-        if let (Some(day), Some(rect)) = (
-            page.derived.sections().get(section),
-            layout.heading_rect(section, origin, heading_width),
-        ) {
-            heading(ui, rect, section, (&day.label, &day.count));
-            in_view.insert(day.day);
-        }
-        for place in places {
+    ask_cards(page, layout, viewport);
+    let mut places = layout.visible(viewport.y_range()).peekable();
+    for section in layout.sections_in(viewport.y_range()) {
+        in_view.extend(page.derived.sections().get(section).map(|section| section.day));
+        own_heading(ui, page, view, (section, layout, origin));
+        let has_menu = headings_of(ui, page, view, (section, layout, origin));
+        page.state.grid.has_menu |= has_menu;
+        let over = over(page, section);
+        let over = over.as_deref();
+        // Clips in one line are cut off at the wall's sides, their rings' width past the tiles.
+        let whole = ui.clip_rect();
+        let line = layout.line_rect(section, origin).map(|(rect, _)| rect.expand(RING_ROOM));
+        ui.set_clip_rect(line.map_or(whole, |line| line.intersect(whole)));
+        while let Some(place) = places.next_if(|&place| layout.section_of(place) == Some(section)) {
             let (Some((rect, is_hero)), Some(&index)) =
                 (layout.tile_rect(place, origin), page.derived.order().get(place))
             else {
@@ -416,6 +527,9 @@ fn draw(
             let mark = card::mark(page.model, entry, view.copies, now);
             let is_long =
                 rests_long(page, view, (entry.id, &mark), (pointer, overlay_pointed, rect));
+            let clip = || vec![backspin_contract::clip::ClipId(entry.id.as_u128())];
+            let single = page.derived.single(index);
+            let single = single.map(|group| Said::over(page.places, group, clip, 1));
             let tile = Tile {
                 entry,
                 texts,
@@ -434,8 +548,11 @@ fn draw(
                 many: card::answer::many_of(page, entry.id, many),
                 joined: card::answer::joined(page, entry.id, &selected),
                 offered: (view.exports, view.recordings),
+                added: page.places.map(|places| menu::Added { places, model: page.model }),
+                face: page.state.added.cards.face(entry, over),
+                single: single.as_ref(),
             };
-            let out = tile::show(ui, &tile);
+            let out = tile::show(ui, &tile, view.pictures.as_deref_mut());
             page.state.grid.drawn.push(DrawnCard {
                 clip: Some(entry.id),
                 rect,
@@ -451,11 +568,32 @@ fn draw(
             }
             card::answer::respond(&ctx, page, view, (entry.id, place), (&out, layout));
         }
+        if line.is_some() {
+            slide::show(ui, page, layout, (section, origin));
+            ui.set_clip_rect(whole);
+        }
     }
     page.state.grid.in_view = in_view;
     show_overlay(ui, page, view, (overlay_tile, wall), layout);
     prefetch(page, layout, viewport, ppp);
     hovered
+}
+
+/// The add-on whose heading stands over section `index`.
+fn over(page: &Page<'_>, index: usize) -> Option<String> {
+    let Over::Group { group, .. } = page.derived.sections().get(index)?.over else { return None };
+    Some(page.derived.group_at(group)?.added.addon.clone())
+}
+
+/// Asks the add-ons what they say on the cards in `viewport`.
+fn ask_cards(page: &mut Page<'_>, layout: &Layout, viewport: Rect) {
+    let Some(places) = page.places else { return };
+    let (model, order) = (page.model, page.derived.order());
+    let in_view = layout.visible(viewport.y_range()).filter_map(|place| {
+        let entry = model.shown().get(*order.get(place)?)?;
+        Some((entry.id, entry.sidecar.game.as_str()))
+    });
+    page.state.added.cards.ask(places, model, in_view);
 }
 
 /// Whether the pointer rested long enough on the tile of `clip` at `rect` (or its overlay) for the
@@ -546,6 +684,7 @@ fn show_overlay(
         copies: view.copies,
         joined: &card::answer::joined_of(page, clip),
         export: card::answer::export_of((view.exports, view.recordings), entry, many),
+        added: page.places.map(|places| menu::Added { places, model: page.model }),
     };
     if response.drag_started() {
         card::answer::drag(ui.ctx(), page, clip);
@@ -567,10 +706,118 @@ fn chosen(page: &Page<'_>, clip: ClipId) -> Chosen {
     }
 }
 
+/// The headings over section `index`: its day's line where it opens a day, and its group's. Whether
+/// a menu of theirs stands open.
+fn headings_of(
+    ui: &Ui,
+    page: &Page<'_>,
+    view: &mut View<'_>,
+    (index, layout, origin): (usize, &Layout, Pos2),
+) -> bool {
+    let Some(section) = page.derived.sections().get(index) else { return false };
+    let mut is_open = false;
+    if let Some(rect) = layout.day_rect(index, origin) {
+        let day = heading(ui, rect, index, (&section.label, &section.count));
+        if section.over == Over::Day {
+            is_open |= heading_menu(ui, page, &day, (section, None));
+        }
+    }
+    let Over::Group { group, days } = &section.over else { return is_open };
+    let group = page.derived.group_at(*group);
+    let (Some(group), Some(rect)) = (group, layout.group_rect(index, origin)) else {
+        return is_open;
+    };
+    let count = section.range.len();
+    let said = Said::over(page.places, group, || newest_first(page, section.range.clone()), count);
+    if page.filter.game.is_some() && said.heading().alone.is_some() {
+        return is_open;
+    }
+    let game = Some(group.game());
+    let words = added::heading::Words {
+        addon: &said.added.addon,
+        heading: &said.heading(),
+        days: days.as_deref(),
+        count: &words::clips(count),
+        has_menu: page.places.is_some_and(|places| added::menu::has_any(places, Some(&said), game)),
+    };
+    if let Some(width) = layout.shared_width(index) {
+        let y = rect.bottom() + layout::GROUP_GAP / 2.0;
+        let line = Stroke::new(1.0, theme::palette(ui.ctx()).line);
+        ui.painter().hline(rect.left()..=rect.left() + width, y, line);
+    }
+    let id = Id::unique(("library group", added::walls::name_of(group), section.day));
+    let shown = added::heading::show(ui, (id, rect), &words, view.pictures.as_deref_mut());
+    if let Some(more) = shown.1.filter(Response::clicked) {
+        let mut below = shown.0.clone();
+        below.rect = more.rect;
+        ui_widgets::controls::menu::toggle_below(ui, &below);
+    }
+    is_open | (words.has_menu && heading_menu(ui, page, &shown.0, (section, Some(&said))))
+}
+
+/// The heading an add-on drew itself over section `index`, on its game's own wall; its height holds
+/// for the next frame.
+fn own_heading(
+    ui: &mut Ui,
+    page: &mut Page<'_>,
+    view: &mut View<'_>,
+    (index, layout, origin): (usize, &Layout, Pos2),
+) {
+    let Some((group, said)) = own_said(page, index) else { return };
+    let Some(rect) = layout.group_rect(index, origin) else { return };
+    let heading = said.heading();
+    let Some(alone) = heading.alone.as_deref() else { return };
+    let height = added::views::alone(ui, rect, (page, view), (&said.added, &said.about), alone);
+    if page.state.added.walls.note_height(&group, height) {
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The group over section `index` and its words, where it has a heading of its own.
+fn own_said(page: &Page<'_>, index: usize) -> Option<(Group, Said)> {
+    let section = page.derived.sections().get(index)?;
+    let Over::Group { group, .. } = &section.over else { return None };
+    let group = page.derived.group_at(*group)?;
+    if page.filter.game.is_none() || group.own().heading.alone.is_none() {
+        return None;
+    }
+    let clips = || newest_first(page, section.range.clone());
+    Some((group.clone(), Said::over(page.places, group, clips, section.range.len())))
+}
+
+/// The clips at `places` of the wall as an add-on is asked about them.
+fn newest_first(
+    page: &Page<'_>,
+    places: std::ops::Range<usize>,
+) -> Vec<backspin_contract::clip::ClipId> {
+    let mut clips = page.derived.order().get(places).unwrap_or_default().to_vec();
+    clips.sort_unstable();
+    let ids = clips.into_iter().filter_map(|index| page.model.shown().get(index));
+    ids.map(|entry| backspin_contract::clip::ClipId(entry.id.as_u128())).collect()
+}
+
+/// The menu of the heading `owner` of `section`; whether it stands open.
+fn heading_menu(
+    ui: &Ui,
+    page: &Page<'_>,
+    owner: &Response,
+    (section, group): (&Section, Option<&Said>),
+) -> bool {
+    let Some(places) = page.places else { return false };
+    if !owner.secondary_clicked() && !ui_widgets::controls::menu::is_open(ui, owner) {
+        return false;
+    }
+    let clips: Vec<ClipId> =
+        section.range.clone().filter_map(|place| clip_at(page, place)).collect();
+    let target =
+        added::menu::Target { places, place: Place::GroupMenu, model: page.model, clips: &clips };
+    added::menu::heading(ui, owner, group, &target)
+}
+
 /// A day's heading: its name in 15/600 and its count in 13 px secondary, on one baseline 10
 /// apart; a screen reader moves through the wall by its days.
-fn heading(ui: &Ui, rect: Rect, section: usize, (label, count): (&str, &str)) {
-    let response = ui.interact(rect, Id::unique(("library day", section)), Sense::hover());
+fn heading(ui: &Ui, rect: Rect, section: usize, (label, count): (&str, &str)) -> Response {
+    let response = ui.interact(rect, Id::unique(("library day", section)), Sense::CLICK);
     let spoken = format!("{label}, {count}");
     // The widget info gives the node its bounds; a heading is named by its label.
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &spoken));
@@ -579,6 +826,7 @@ fn heading(ui: &Ui, rect: Rect, section: usize, (label, count): (&str, &str)) {
         node.set_label(spoken);
     });
     day_line(ui, rect, (label, count));
+    response
 }
 
 /// A day's name and count from `rect`'s top left, the count on the name's baseline 10 after it.
@@ -622,11 +870,13 @@ fn skeleton(ui: &mut Ui, page: &mut Page<'_>, area: Rect, library: LibrarySettin
     let heading = headings(has_hero);
     let columns = layout::columns(area.width(), library.tile_size);
     let count = if has_hero { 1 + 2 * (columns - 2) } else { columns * SKELETON_ROWS };
-    let day = layout::Day { count, hero: has_hero.then_some(0) };
-    let wall = Layout::new((area.width() - 2.0 * PAGE_PADDING).max(1.0), columns, heading, [day]);
+    let day = layout::Part::day(count, has_hero.then_some(0));
+    let width = (area.width() - 2.0 * PAGE_PADDING).max(1.0);
+    let wall = Layout::new((width, 0.0), columns, heading, [day]);
     let loading = Loading { id: Id::unique("library scan"), generation: 0 };
     let origin = area.min + vec2(PAGE_PADDING, WALL_TOP);
-    if let Some(rect) = wall.heading_rect(0, origin, SKELETON_HEADING_WIDTH) {
+    if let Some(rect) = wall.day_rect(0, origin) {
+        let rect = rect.with_max_x(rect.left() + SKELETON_HEADING_WIDTH);
         skeleton::paint(ui, rect, tokens::RADIUS_SMALL.into(), loading);
         // The page says "Loading" once, not per placeholder.
         let response = ui.interact(rect, Id::unique("library loading"), Sense::hover());

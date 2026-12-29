@@ -12,11 +12,13 @@
 
 use std::path::{Path, PathBuf};
 
+use backspin_contract::place::Place;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{ExportPreset, Taken, Template, clip_facts};
 use bsp_store::library::ClipEntry;
 use egui::{Context, Id, Pos2, Rect};
 
+use crate::ui::added::menu::Target;
 use crate::ui::dialog::{Asking, Confirming};
 use crate::ui::grid::{clip_at, reading_order};
 use crate::ui::layout::Layout;
@@ -197,6 +199,7 @@ pub(in crate::ui) fn answer(
         Ask::Blocked => view.actions.push(Action::OpenSettings(SettingsSection::Addons)),
         Ask::Retry => retry(view, clip),
         Ask::Addon(index, variant) => addon(page, view, clip, (index, variant)),
+        Ask::Added(index, sub) => added(page, clip, (index, sub)),
     }
     ctx.request_repaint();
 }
@@ -218,7 +221,7 @@ fn videos(page: &Page<'_>, clip: ClipId) -> Vec<PathBuf> {
 
 /// The selection in the wall's order when it holds `clip`, else `clip` alone: what every ask
 /// that can act on many acts on (module doc), and a drag.
-fn chosen_with(page: &Page<'_>, clip: ClipId) -> Vec<ClipId> {
+pub(in crate::ui) fn chosen_with(page: &Page<'_>, clip: ClipId) -> Vec<ClipId> {
     if page.state.selection.contains(clip) {
         let order = page.order();
         page.state.selection.in_order(&order).collect()
@@ -264,6 +267,15 @@ fn addon(
     let choice = picked.map(|variant| variant.id.clone());
     let asks = chosen.into_iter().map(|id| AddonAsk::of(id, &offer, choice.clone()));
     view.actions.extend(asks.map(Action::Addon));
+}
+
+/// The entry at `at` of those add-ons put into the menu of `clip` (`crate::ui::added::menu`), for
+/// the clip or the selection it is in.
+fn added(page: &Page<'_>, clip: ClipId, at: (usize, Option<usize>)) {
+    let Some(places) = page.places else { return };
+    let clips = chosen_with(page, clip);
+    let target = Target { places, place: Place::ClipMenu, model: page.model, clips: &clips };
+    crate::ui::added::menu::pick(&target, at);
 }
 
 /// "Try again" on `clip`'s failed upload: its add-on's upload again (`super::UPLOAD_NOW`).

@@ -243,7 +243,7 @@ impl Places {
                 self.waiting.borrow_mut().insert(ask);
                 self.asked.borrow_mut().push(Asked { ask, addon, what: Wanted::Op(op) });
             }
-            FromHost::AskToSend { ask, addon, clips, bytes, to } => {
+            FromHost::AskToSend { ask, addon, clips, bytes, to, .. } => {
                 self.waiting.borrow_mut().insert(ask);
                 let what = Wanted::ToSend { clips, bytes, to };
                 self.asked.borrow_mut().push(Asked { ask, addon, what });

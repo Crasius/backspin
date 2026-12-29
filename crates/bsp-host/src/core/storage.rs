@@ -342,11 +342,7 @@ impl Core {
             kept.asked = Some((ask, key));
         }
         self.asks.insert(ask, Ask { asker: Asker::Place(id.to_owned()), client });
-        let (addon, clips) = (id.to_owned(), Vec::new());
-        self.send(
-            client,
-            &backspin_contract::link::FromHost::AskToSend { ask, addon, clips, bytes: 0, to },
-        );
+        self.ask_whether(client, ask, id, (Vec::new(), 0), to);
     }
 
     /// The user's word on the place of the storage `id`.

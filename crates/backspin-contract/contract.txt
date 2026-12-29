@@ -151,7 +151,7 @@ FromHost
   | Shown view: ViewId revision: u64 content: Blob
   | Resting (ViewId)
   | Ask ask: u64 addon: String op: Op
-  | AskToSend ask: u64 addon: String clips: Vec<ClipId> bytes: u64 to: String
+  | AskToSend ask: u64 addon: String clips: Vec<ClipId> bytes: u64 to: String knows_user?: bool
   | CancelAsk (u64)
   | ClipsChanged (Vec<ClipId>)
   | PictureKept addon: String name: String

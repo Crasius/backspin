@@ -105,6 +105,7 @@ impl Board {
             text("card").on(Key::DELETE, Self::said.with("delete")),
         ))
         .on(Key::ENTER, Self::said.with("around"))
+        .on(Click, Self::said.with("all"))
     }
 
     fn singles(&self) -> View {
@@ -205,7 +206,7 @@ impl Board {
             let share = button("Share").on_click(Self::said.with("share"));
             row((
                 text(format!("card {id}")),
-                share.hidden().when(within("card", FocusWithin), Painted::shown),
+                row(share).hidden().when(within("card", FocusWithin), Painted::shown),
             ))
             .group("card")
             .on_click(Self::picked.with(id))

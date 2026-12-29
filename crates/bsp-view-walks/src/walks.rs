@@ -262,6 +262,8 @@ pub fn a_key_is_heard_once_by_the_innermost_that_has_it<S: Screen>() {
     assert_eq!(walk.heard(), ["save"], "nor for one of the app's own");
     walk.key("Tab").key("Enter");
     assert_eq!(walk.heard(), ["around"], "it has nothing for the key");
+    walk.key("Space");
+    assert_eq!(walk.heard(), [""; 0], "a key clicks what has the keyboard, not what is around it");
 }
 
 pub fn tab_stops_once_at_the_tiles_and_the_arrows_go_on_from_there<S: Screen>() {

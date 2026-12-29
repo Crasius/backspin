@@ -10,15 +10,21 @@
 //!     .make().await?;
 //! ```
 
+use std::future::{Future, IntoFuture};
+use std::pin::Pin;
+
 use backspin_contract::Blob;
 use backspin_contract::clip::{Clip, ClipId, Span};
 use backspin_contract::op::{Compose, Cover, Media, MediaOp, Op, Part, Samples, Track};
 use backspin_contract::view::Picture;
 
 use crate::error::{Error, Result};
-use crate::jobs::Job;
+use crate::jobs::Progress;
 use crate::run;
 use crate::view::IntoView;
+
+/// Two seconds of sound at a time: the add-on's other work gets its turn between two.
+const STRETCH: usize = 96_000;
 
 /// A picture this add-on keeps, by its name.
 pub fn kept(name: impl Into<String>) -> Picture {
@@ -43,14 +49,14 @@ pub async fn draw(name: impl Into<String>, size: (u32, u32), view: impl IntoView
 
 /// A new video from parts of clips; it lands in the library.
 pub fn compose(title: impl Into<String>) -> Video {
-    Video { compose: Compose { title: title.into(), ..Compose::default() }, job: None }
+    Video { compose: Compose { title: title.into(), ..Compose::default() }, shown: None }
 }
 
 /// A video on its way ([`compose`]).
 #[must_use = "`.make()` makes it"]
 pub struct Video {
     compose: Compose,
-    job: Option<Job>,
+    shown: Option<Progress>,
 }
 
 impl Video {
@@ -88,8 +94,8 @@ impl Video {
         self
     }
 
-    pub fn progress(mut self, job: &Job) -> Self {
-        self.job = Some(job.clone());
+    pub fn progress(mut self, shown: impl Into<Progress>) -> Self {
+        self.shown = Some(shown.into());
         self
     }
 
@@ -98,29 +104,58 @@ impl Video {
         if self.compose.parts.is_empty() {
             return Err(Error::new("There is nothing to put into the video"));
         }
-        let mut made = run::work(Op::Media(MediaOp::Compose(self.compose)));
-        if let Some(job) = self.job {
-            while let Some(part) = made.progress::<f32>().await {
-                job.part(part);
-            }
-        }
-        made.await
+        let made = run::work(Op::Media(MediaOp::Compose(self.compose)));
+        made.with_progress(self.shown).await
     }
 }
 
-/// A copy any phone and any site can play: H.264 with one stereo track.
-pub async fn portable(
-    clip: &Clip,
+/// A copy any phone and any site can play: H.264 with one stereo track, at most 1080 lines high.
+/// It is gone when the add-on ends.
+///
+/// ```ignore
+/// let copy = media::portable(&clip).at_most(10_000_000).progress(&job).await?;
+/// ```
+pub fn portable(clip: &Clip) -> Portable {
+    Portable { clip: clip.id, max_height: 1080, max_bytes: None, shown: None }
+}
+
+/// See [`portable`].
+#[must_use = "`.await` makes it"]
+pub struct Portable {
+    clip: ClipId,
     max_height: u32,
     max_bytes: Option<u64>,
-    job: &Job,
-) -> Result<Media> {
-    let op = MediaOp::Portable { clip: clip.id, max_height, max_bytes };
-    let mut made = run::work(Op::Media(op));
-    while let Some(part) = made.progress::<f32>().await {
-        job.part(part);
+    shown: Option<Progress>,
+}
+
+impl Portable {
+    /// The most lines of its picture.
+    pub fn max_height(mut self, lines: u32) -> Self {
+        self.max_height = lines;
+        self
     }
-    made.await
+
+    /// The most bytes it takes; the picture gets as good as fits.
+    pub fn at_most(mut self, bytes: u64) -> Self {
+        self.max_bytes = Some(bytes);
+        self
+    }
+
+    pub fn progress(mut self, shown: impl Into<Progress>) -> Self {
+        self.shown = Some(shown.into());
+        self
+    }
+}
+
+impl IntoFuture for Portable {
+    type Output = Result<Media>;
+    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output>>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let Self { clip, max_height, max_bytes, shown } = self;
+        let made = MediaOp::Portable { clip, max_height, max_bytes };
+        Box::pin(async move { run::work(Op::Media(made)).with_progress(shown).await })
+    }
 }
 
 /// A track of a clip's sound, to change it. The clip stays as it is; what comes out is a copy.
@@ -136,7 +171,7 @@ pub async fn portable(
 ///     .await?;
 /// ```
 pub fn sound(clip: &Clip, track: Track) -> Sound {
-    Sound { clip: clip.id, track, block: 480, delay: 0, job: None }
+    Sound { clip: clip.id, track, block: 480, delay: 0, shown: None }
 }
 
 /// See [`sound`].
@@ -146,7 +181,7 @@ pub struct Sound {
     track: Track,
     block: usize,
     delay: u64,
-    job: Option<Job>,
+    shown: Option<Progress>,
 }
 
 impl Sound {
@@ -158,14 +193,32 @@ impl Sound {
     }
 
     /// By how many samples the function answers late; the copy is shifted back by them.
-    pub fn comes_late(mut self, samples: u32) -> Self {
-        self.delay = u64::from(samples);
+    pub fn comes_late(mut self, samples: usize) -> Self {
+        self.delay = samples as u64;
         self
     }
 
-    pub fn progress(mut self, job: &Job) -> Self {
-        self.job = Some(job.clone());
+    pub fn progress(mut self, shown: impl Into<Progress>) -> Self {
+        self.shown = Some(shown.into());
         self
+    }
+
+    /// Whether nothing is heard in it, as when the microphone was off. It listens only up to the
+    /// first sound.
+    pub async fn is_silent(&self) -> Result<bool> {
+        // 60 dB below the loudest there is.
+        const QUIET: f32 = 0.001;
+        let mut from = 0;
+        loop {
+            let read = self.read(from, STRETCH).await?;
+            if floats(&read.data.0).iter().any(|sample| sample.abs() > QUIET) {
+                return Ok(false);
+            }
+            from += STRETCH as u64;
+            if from >= read.total {
+                return Ok(true);
+            }
+        }
     }
 
     /// The function that changes each block in place.
@@ -191,8 +244,7 @@ impl<F: FnMut(&mut [f32])> Changed<F> {
     /// Makes the copy; its id.
     pub async fn into_copy(self, title: impl Into<String>) -> Result<ClipId> {
         let Self { sound: own, mut change } = self;
-        // Two seconds at a time: the add-on's other work gets its turn between two.
-        let count = (96_000 / own.block).max(1) * own.block;
+        let count = (STRETCH / own.block).max(1) * own.block;
         let (mut from, mut total) = (0, u64::MAX);
         while from < total.saturating_add(own.delay) {
             let read = own.read(from, count).await?;
@@ -215,9 +267,9 @@ impl<F: FnMut(&mut [f32])> Changed<F> {
             let write = MediaOp::WriteSound { clip: own.clip, track: own.track, from: at, samples };
             run::work_only(Op::Media(write)).await?;
             from += count as u64;
-            if let Some(job) = &own.job {
+            if let Some(shown) = &own.shown {
                 #[expect(clippy::cast_precision_loss, reason = "a part of a bar")]
-                job.part((from as f32 / total as f32).min(1.0));
+                shown.part((from as f32 / total as f32).min(1.0));
             }
         }
         let title = title.into();

@@ -58,6 +58,8 @@ const EARLIER_FILE: &str = "collections.json";
 
 impl Addon for Organise {
     fn setup(app: &mut Setup<Self>) {
+        // Collections and tags were a part of Backspin.
+        app.on_at_first();
         app.rail("Collections", Self::rail).icon(Icon::STACK);
         app.shown_head(Self::head);
         let new = app.command("New collection", Self::create.with(None));

@@ -20,6 +20,11 @@
 //! extend the range. A selected tile shows the white check and the white ring, and carries the
 //! selected state for a screen reader.
 //!
+//! What add-ons say about the clip (`super::added::cards`) stands on it too: their marks after the
+//! app's own in the corner; under the pointer their title where the user gave none, and their line
+//! under it. The only clip of a group has no heading over it, so the group's title and line stand on
+//! the card at rest, in small words on the gradient.
+//!
 //! A clip not only on this PC carries its place's mark, and a clip whose upload lives its
 //! upload's pill with "Try again" after a failure (`super::card`); one that needs its
 //! add-on opens Settings, Add-ons on a click or Enter instead of the viewer, and shows no
@@ -36,18 +41,22 @@
 
 use std::path::Path;
 
+use backspin_contract::view::Picture;
 use bsp_i18n::t;
 use bsp_model::clip::ClipKind;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::ExportPreset;
 use bsp_store::library::ClipEntry;
 use egui::accesskit::Role;
-use egui::{Id, Key, Modifiers, PointerButton, Rect, Response, Sense, Ui, WidgetInfo};
+use egui::{Id, Key, Modifiers, PointerButton, Rect, Response, Sense, Ui, Vec2, WidgetInfo, pos2};
 use ui_theme::keys;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
+use ui_view::Pictures;
 use ui_widgets::feedback::skeleton::Loading;
 
+use super::added::cards::{self, Face};
+use super::added::heading::{self, Said};
 use super::card::{self, Copies, Mark};
 use super::menu;
 use super::picture;
@@ -59,8 +68,16 @@ use crate::thumbs::Thumb;
 /// tile's (`padding: 28px 12px 10px`, 14/600 and 12 px).
 const HERO_WORDS: Words = Words { top: 30.0, side: 14.0, bottom: 12.0, title: 16.0, note: 13.0 };
 const HOVER_WORDS: Words = Words { top: 28.0, side: 12.0, bottom: 10.0, title: 14.0, note: 12.0 };
+/// The small line under the title, or alone at rest (our own numbers): 12 px, its picture 18.
+const UNDER_SIZE: f32 = 12.0;
+const UNDER_PICTURE: f32 = 18.0;
+const UNDER_GAP: f32 = tokens::GAP_6;
+const UNDER_TOP: f32 = 20.0;
 /// Between the title and the note when both share a line (our own number, the flex gap's room).
 const WORDS_GAP: f32 = tokens::SPACE_S;
+
+/// Between the last mark and the tile's edge or its plates.
+const MARKS_END: f32 = tokens::SPACE_S;
 
 /// The padding and type of words on a picture's bottom gradient.
 #[derive(Clone, Copy)]
@@ -103,6 +120,40 @@ pub(super) struct Tile<'a> {
     /// The export presets the menu's Export offers and what Re-encode's templates make
     /// (`menu::Export`).
     pub offered: (&'a [ExportPreset], Option<menu::Recordings<'a>>),
+    /// What add-ons put into the menu (`menu::Facts::added`).
+    pub added: Option<menu::Added<'a>>,
+    /// What add-ons say on the card, and the group whose only clip it is.
+    pub face: Face<'a>,
+    pub single: Option<&'a Said>,
+}
+
+impl Tile<'_> {
+    /// The user's title, else an add-on's, else the one from the clip's moments.
+    fn title(&self) -> &str {
+        let own = self.entry.sidecar.title.as_deref().is_some_and(|own| !own.trim().is_empty());
+        if own || self.face.title.is_empty() { &self.texts.title } else { self.face.title }
+    }
+
+    /// The small line on the gradient: the add-on's while the tile is lit, the group's of a single
+    /// clip.
+    fn under(&self, is_lit: bool) -> Option<Under<'_>> {
+        if is_lit && !self.face.line.is_empty() {
+            let picture = self.face.picture;
+            return Some(Under { picture, strong: "", quiet: self.face.line });
+        }
+        let said = self.single?;
+        let own = &said.group()?.heading;
+        let picture = own.picture.as_ref().map(|own| (said.added.addon.as_str(), own));
+        let quiet = if said.is_of_all() { "" } else { &own.line };
+        Some(Under { picture, strong: &own.title, quiet })
+    }
+}
+
+/// The small line on a picture's gradient: a round picture, then words in two inks.
+struct Under<'a> {
+    picture: Option<(&'a str, &'a Picture)>,
+    strong: &'a str,
+    quiet: &'a str,
 }
 
 /// The tile in the page's multi-selection.
@@ -156,6 +207,9 @@ pub(super) enum Ask {
     Extend(Step),
     /// The add-on entry at this place of the menu's offers (`super::menu::in_menu`).
     Addon(usize, Option<usize>),
+    /// The entry at this place of those the add-ons put into the menu (`super::added::menu`), or
+    /// one beside it.
+    Added(usize, Option<usize>),
     /// A click on a clip that needs its add-on: the way to the add-ons.
     Blocked,
     /// "Try again" on a failed upload: the add-on that failed it uploads it again.
@@ -189,7 +243,11 @@ pub(crate) fn tile_id(clip: ClipId) -> Id {
     Id::unique(("library tile", clip))
 }
 
-pub(super) fn show(ui: &mut Ui, tile: &Tile<'_>) -> Out {
+pub(super) fn show(
+    ui: &mut Ui,
+    tile: &Tile<'_>,
+    pictures: Option<&mut (dyn Pictures + '_)>,
+) -> Out {
     ui_widgets::within(ui, tile.rect, |ui| {
         if tile.is_pending {
             ui.multiply_opacity(tokens::PENDING_OPACITY);
@@ -222,10 +280,20 @@ pub(super) fn show(ui: &mut Ui, tile: &Tile<'_>) -> Out {
         let is_menu_open = menu::is_open(ui, &response);
         let is_lit = (is_pointed || has_keyboard) && broken.is_none();
         if tile.is_hero && broken.is_none() {
-            words(ui, frame, HERO_WORDS, (&tile.texts.title, t!("tile.best")));
-        } else if is_lit {
-            let length = tile.entry.sidecar.duration.to_string();
-            words(ui, frame, HOVER_WORDS, (&tile.texts.title, &length));
+            words(ui, frame, HERO_WORDS, (tile.title(), t!("tile.best")), 0.0);
+        } else if broken.is_none() {
+            let line = tile.under(is_lit);
+            let lift = line.as_ref().map_or(0.0, |_| UNDER_PICTURE + UNDER_GAP);
+            if is_lit {
+                let length = tile.entry.sidecar.duration.to_string();
+                words(ui, frame, HOVER_WORDS, (tile.title(), &length), lift);
+            } else if line.is_some() {
+                let height = UNDER_TOP + UNDER_PICTURE + HOVER_WORDS.bottom;
+                picture::gradient(ui, frame, height, picture::GRADIENT_ALPHA);
+            }
+            if let Some(line) = line {
+                under(ui, frame, &line, pictures);
+            }
         }
         rings(ui, tile, (is_lit || is_menu_open || tile.is_shown || is_selected, frame));
         let mut ask = None;
@@ -234,9 +302,13 @@ pub(super) fn show(ui: &mut Ui, tile: &Tile<'_>) -> Out {
         }
         let is_selecting = ui.input(|input| input.modifiers.command);
         let has_check = (is_lit && is_selecting) || tile.chosen != Chosen::Idle;
-        let checked = has_check
-            && picture::check(ui, (id, frame), (is_selected, &tile.texts.title)).clicked();
-        let retried = card::paint(ui, (tile.entry.id, frame), tile.mark, has_check);
+        let checked =
+            has_check && picture::check(ui, (id, frame), (is_selected, tile.title())).clicked();
+        let (retried, after) = card::paint(ui, (tile.entry.id, frame), tile.mark, has_check);
+        // The plates of a lit tile stand at the right end of the corner row.
+        let [star, _] = picture::plates(frame);
+        let right = if is_lit { star.left() } else { frame.right() } - MARKS_END;
+        cards::paint(ui, id, (after, right), &tile.face.badges);
         if folder_button.as_ref().is_some_and(Response::clicked) {
             ask = Some(Ask::OpenFolder);
         }
@@ -290,13 +362,15 @@ fn rings(ui: &Ui, tile: &Tile<'_>, (is_ringed, frame): (bool, Rect)) {
 
 /// The title and its note on the bottom gradient of `frame` in `look`: the title at the left,
 /// the note at the right, on one baseline row.
-fn words(ui: &Ui, frame: Rect, look: Words, (title, note): (&str, &str)) {
+/// `lift` is the room left under them for the small line.
+fn words(ui: &Ui, frame: Rect, look: Words, (title, note): (&str, &str), lift: f32) {
     let title_font = TypeRole::Lead.font_at(look.title);
     let note_font = TypeRole::Body.font_at(look.note);
-    let height = look.top + ui_theme::text::rows_height(ui.ctx(), &title_font, 1) + look.bottom;
+    let height = look.top + ui_theme::text::rows_height(ui.ctx(), &title_font, 1);
+    let height = height + look.bottom + lift;
     picture::gradient(ui, frame, height, picture::GRADIENT_ALPHA);
     let dark = theme::DARK;
-    let bottom = frame.bottom() - look.bottom;
+    let bottom = frame.bottom() - look.bottom - lift;
     let room = frame.width() - 2.0 * look.side;
     let note_width =
         ui_theme::text::line(ui, note, note_font.clone(), dark.text_strong, room).size().x;
@@ -312,6 +386,33 @@ fn words(ui: &Ui, frame: Rect, look: Words, (title, note): (&str, &str)) {
     );
 }
 
+/// Draws `line` at the bottom of `frame`, on the gradient painted before.
+fn under(ui: &Ui, frame: Rect, line: &Under<'_>, pictures: Option<&mut (dyn Pictures + '_)>) {
+    let dark = theme::DARK;
+    let row = Rect::from_min_max(
+        pos2(frame.left() + HOVER_WORDS.side, frame.bottom() - HOVER_WORDS.bottom - UNDER_PICTURE),
+        pos2(frame.right() - HOVER_WORDS.side, frame.bottom() - HOVER_WORDS.bottom),
+    );
+    let mut left = row.left();
+    if let (Some(picture), Some(pictures)) = (line.picture, pictures) {
+        let at = Rect::from_min_size(row.min, Vec2::splat(UNDER_PICTURE));
+        if heading::paint_picture(ui, pictures, picture, (at, tokens::RADIUS_PILL)) {
+            left = at.right() + UNDER_GAP;
+        }
+    }
+    let strong = (TypeRole::Lead.font_at(UNDER_SIZE), dark.text_primary);
+    let quiet = (TypeRole::Body.font_at(UNDER_SIZE), dark.text_strong);
+    for (words, (font, ink)) in [(line.strong, strong), (line.quiet, quiet)] {
+        if words.is_empty() || left >= row.right() {
+            continue;
+        }
+        let galley = ui_theme::text::line(ui, words, font, ink, row.right() - left);
+        let at = pos2(left, row.center().y - galley.size().y / 2.0);
+        left += galley.size().x + UNDER_GAP;
+        ui.painter().galley(at, galley, ink);
+    }
+}
+
 /// The star and More plates of a lit tile; what a click on one asks.
 fn plates(ui: &Ui, tile: &Tile<'_>, response: &Response) -> Option<Ask> {
     let [star_rect, more_rect] = picture::plates(tile.rect);
@@ -324,7 +425,7 @@ fn plates(ui: &Ui, tile: &Tile<'_>, response: &Response) -> Option<Ask> {
         (icons::STAR, is_favourite),
         star_name,
     );
-    let more_name = t!("tile.more", title = &tile.texts.title);
+    let more_name = t!("tile.more", title = tile.title());
     let more = picture::plate(
         ui,
         response.id.with("more"),
@@ -383,6 +484,7 @@ fn facts<'a>(tile: &Tile<'a>) -> menu::Facts<'a> {
         copies: tile.copies,
         joined: tile.joined,
         export: card::answer::export_of(tile.offered, tile.entry, tile.many),
+        added: tile.added,
     }
 }
 
@@ -487,7 +589,11 @@ fn tooltip(response: Response, tile: &Tile<'_>, reason: Unplayable) {
 /// "best of the day" on a hero, "favourite" when starred, and why it cannot play and where when
 /// it cannot.
 fn spoken(tile: &Tile<'_>, broken: Option<Unplayable>) -> String {
-    let mut said = format!("{}, {}", tile.texts.title, tile.texts.meta);
+    let mut said = format!("{}, {}", tile.title(), tile.texts.meta);
+    if let Some(over) = tile.single {
+        said.push_str(", ");
+        said.push_str(&heading::sentence(&over.heading(), None));
+    }
     if tile.is_hero {
         said.push_str(", ");
         said.push_str(t!("tile.spoken.best"));
@@ -497,6 +603,7 @@ fn spoken(tile: &Tile<'_>, broken: Option<Unplayable>) -> String {
         said.push_str(t!("tile.spoken.favourite"));
     }
     said.push_str(&card::spoken(tile.mark));
+    said.push_str(&cards::spoken(&tile.face));
     if let Some(reason) = broken {
         let why = format!("{} {}", reason.sentence(), reason.place(folder(tile.entry)));
         said.push_str(", ");

@@ -6,9 +6,12 @@ use backspin::prelude::*;
 #[expect(clippy::struct_excessive_bools, reason = "each is a switch of its own")]
 pub struct Prefs {
     /// Keys
-    /// Pick your own on the page Which keys.
+    /// Pick your own on the page Which keys, and move them on the page Arrange keys.
     #[setting(default = Keys::LeftHand, per_game)]
     pub keys: Keys,
+    /// Your own keys
+    #[setting(hidden, per_game)]
+    pub arranged: String,
     /// Look
     #[setting(default = Preset::Fill, per_game)]
     pub look: Preset,

@@ -131,6 +131,27 @@ fn the_user_picks_keys_on_the_page_and_the_first_click_makes_the_set_their_own()
 }
 
 #[test]
+fn a_key_the_user_moves_and_names_stands_and_reads_so_over_the_clip() {
+    let mut board = Board::with(pressing());
+    board.wears(|prefs| prefs.keys = Keys::Minimal);
+    let before = board.at(0).size;
+    let mut page = board.app.settings_page("Arrange keys");
+    let at = page.parts().iter().find(|part| part.key == "k17").expect("W on the board").at;
+    page.places("W", [at[0], 0.0], [8.0, 4.0]);
+    let part = page.parts().into_iter().find(|part| part.key == "k17").expect("W still there");
+    assert_eq!((part.at, part.size), ([at[0], 0.0], [8.0, 4.0]));
+    board.app.addon(|own| {
+        own.pick(Picked { key: "k17".into(), is_on: true });
+        own.name("Go".into());
+    });
+    let after = board.at(0);
+    assert!(after.size[1] > before[1], "two rows higher: {:?} {before:?}", after.size);
+    assert!(words(&after.shapes).iter().any(|(own, _)| own == "Go"));
+    board.app.addon(KeyboardOverlay::put_back);
+    assert_eq!(board.at(0).size, before);
+}
+
+#[test]
 fn every_look_draws_every_key_and_what_reaches_beyond_them_has_room() {
     let mut board = Board::with(pressing());
     for look in [Preset::Fill, Preset::Edge, Preset::Rail] {

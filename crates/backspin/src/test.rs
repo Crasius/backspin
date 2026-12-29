@@ -868,6 +868,12 @@ impl<T: Addon> TestApp<T> {
         Shown { app: self, view }
     }
 
+    /// Opens a page of the settings the add-on draws itself, by its title.
+    pub fn settings_page(&mut self, title: &str) -> Shown<'_, T> {
+        let view = self.show(&Place::Settings, Some(title), Subject::None);
+        Shown { app: self, view }
+    }
+
     /// Opens a clip in the player and looks at the panel beside it.
     pub fn player_panel(&mut self, clip: ClipId) -> Shown<'_, T> {
         let clip = Box::new(self.clip_now(clip));

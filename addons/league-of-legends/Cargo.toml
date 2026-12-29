@@ -1,6 +1,6 @@
 [package]
 name = "league-of-legends"
-description = "Your clips by match, with champion, result and build, and a match history."
+description = "Auto clips of your multi-kills, by match with the result."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

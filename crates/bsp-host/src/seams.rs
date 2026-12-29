@@ -34,9 +34,10 @@ pub trait MediaWork: Send + Sync {
     /// [`Librarian::made`].
     fn begin(&mut self, _: AppPaths, _: Library, _: Librarian, _: Pictures) {}
 
-    /// Does `op` and answers with what is written at it, encoded ([`answer`]). It runs on a thread
-    /// of its own and may take as long as it needs, as long as it looks at
-    /// [`Work::is_cancelled`] or tears itself down in [`Work::on_cancel`].
+    /// Does `op` and answers with what is written at it, as [`backspin_contract::answer`] says. It
+    /// runs on a thread for work, no two that write a video at once, and may take as long as it
+    /// needs, as long as it looks at [`Work::is_cancelled`] or tears itself down in
+    /// [`Work::on_cancel`].
     fn run(&self, op: MediaOp, work: &Work) -> Result<Blob, Fault>;
 
     /// The file behind the `Media::Temp(name)` that [`MediaWork::run`] gave the add-on `addon`, to
@@ -45,11 +46,6 @@ pub trait MediaWork: Send + Sync {
 
     /// The add-on stopped: its temporary files go.
     fn forget(&self, addon: &str);
-}
-
-/// An answer of a [`MediaWork`].
-pub fn answer<T: serde::Serialize>(value: &T) -> Blob {
-    Blob(backspin_contract::encode(value))
 }
 
 struct NoMedia;

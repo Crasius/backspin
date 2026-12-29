@@ -14,7 +14,7 @@ use std::sync::{Mutex, PoisonError};
 
 use backspin_contract::op::{Fault, FaultKind};
 use backspin_contract::package::is_id;
-use backspin_contract::{Blob, encode};
+use backspin_contract::{Blob, answer};
 use bsp_store::AppPaths;
 use bsp_store::packages::{self, Found, PACKAGE_FILE};
 
@@ -226,7 +226,7 @@ pub(crate) fn read_in(name: &str, paths: &AppPaths, path: &str) -> Result<Blob, 
 /// The names in a folder of the root `name`.
 pub(crate) fn list_in(name: &str, paths: &AppPaths, path: &str) -> Result<Blob, Fault> {
     if !is_open(name, path) {
-        return Ok(Blob(encode(&[EARLIER])));
+        return Ok(answer::NAMES.write(&vec![EARLIER.to_owned()]));
     }
     list(&root(name, paths)?, path)
 }
@@ -237,8 +237,7 @@ fn read(root: &Path, path: &str) -> Result<Blob, Fault> {
     if fs::metadata(&file).map_err(failed)?.len() > MOST_BYTES {
         return Err(fault(FaultKind::Failed, format!("`{path}` is larger than 32 MB")));
     }
-    // An answer is always encoded, also one that is bytes.
-    fs::read(&file).map(|bytes| Blob(encode(&Blob(bytes)))).map_err(failed)
+    fs::read(&file).map(|bytes| answer::FILE.write(&Blob(bytes))).map_err(failed)
 }
 
 fn list(root: &Path, path: &str) -> Result<Blob, Fault> {
@@ -248,7 +247,7 @@ fn list(root: &Path, path: &str) -> Result<Blob, Fault> {
     let names = listing.flatten().map(|item| item.file_name().to_string_lossy().into_owned());
     let mut names: Vec<String> = names.collect();
     names.sort();
-    Ok(Blob(encode(&names)))
+    Ok(answer::NAMES.write(&names))
 }
 
 #[cfg(test)]
@@ -343,10 +342,10 @@ mod tests {
         fs::write(config.join("settings.json"), "{}").unwrap();
         let own = |path: &str| read_in("backspin:earlier", &scratch.paths, path);
 
-        assert_eq!(own(EARLIER).unwrap(), Blob(encode(&Blob(b"[]".to_vec()))));
+        assert_eq!(answer::FILE.read(&own(EARLIER).unwrap()).unwrap().0, b"[]");
         assert_eq!(own("settings.json").unwrap_err().kind, FaultKind::NotAllowed);
         let names = list_in("backspin:earlier", &scratch.paths, "").unwrap();
-        assert_eq!(names, Blob(encode(&[EARLIER])));
+        assert_eq!(answer::NAMES.read(&names).unwrap(), [EARLIER]);
         assert!(root("backspin:else", &scratch.paths).is_err());
     }
 
@@ -369,8 +368,10 @@ mod tests {
         fs::write(root.join("cfg").join("own.cfg"), "bind").unwrap();
         fs::write(scratch.paths.local_dir().join("other"), "secret").unwrap();
 
-        assert_eq!(read(&root, "cfg/own.cfg").unwrap(), Blob(encode(&Blob(b"bind".to_vec()))));
-        assert_eq!(list(&root, "cfg").unwrap(), Blob(encode(&["own.cfg"])));
+        let own = read(&root, "cfg/own.cfg").unwrap();
+        assert_eq!(answer::FILE.read(&own).unwrap().0, b"bind");
+        let names = list(&root, "cfg").unwrap();
+        assert_eq!(answer::NAMES.read(&names).unwrap(), ["own.cfg"]);
         assert_eq!(read(&root, "../other").unwrap_err().kind, FaultKind::NotAllowed);
         assert_eq!(read(&root, r"C:\Windows\win.ini").unwrap_err().kind, FaultKind::NotAllowed);
         assert_eq!(read(&root, "none").unwrap_err().kind, FaultKind::Missing);

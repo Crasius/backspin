@@ -17,7 +17,7 @@ struct ClockCard;
 
 impl Addon for ClockCard {
     fn setup(app: &mut Setup<Self>) {
-        app.card(|_, _| CardFace::title(app::now().0.to_string()));
+        app.card(|_, _| CardFace::new().title(app::now().0.to_string()));
     }
 }
 
@@ -113,6 +113,55 @@ fn two_add_ons_hear_and_call_each_other_in_one_app() {
     let mut alone = TestApp::<Game>::new();
     alone.pick("End", []);
     assert_eq!(alone.failed(), ["There is no `test.count/1`"]);
+}
+
+/// The same interface as somebody built it who takes another kind of number.
+mod other {
+    use backspin::prelude::*;
+
+    #[interface("test.count/1")]
+    pub trait Count {
+        async fn add(&self, by: i64) -> Result<u32>;
+    }
+
+    #[derive(Default)]
+    pub struct Asks;
+
+    impl Addon for Asks {
+        fn setup(app: &mut Setup<Self>) {
+            app.command("Add", Self::add);
+        }
+    }
+
+    impl Asks {
+        async fn add(&self) -> Result {
+            // As bytes a 2 is a 2: nothing but the signature tells them apart.
+            Count.add(2).await?;
+            Ok(())
+        }
+    }
+}
+
+#[test]
+fn a_caller_built_for_another_version_is_told_so_in_words() {
+    let mut asks = TestApp::<other::Asks>::named("asks");
+    let mut counts = asks.beside::<Counts>("counts");
+    asks.pick("Add", []);
+    asks.meet(&mut counts);
+    assert_eq!(asks.failed(), ["test.count/1: `add` was built for another version"]);
+}
+
+#[test]
+fn a_provider_that_goes_ends_the_calls_that_wait_for_it() {
+    let mut game = TestApp::<Game>::named("game");
+    let mut counts = game.beside::<Counts>("counts");
+    game.pick("End", []);
+    game.meet(&mut counts);
+    assert!(game.failed().is_empty(), "the other one is at it");
+    game.loses(counts);
+    assert_eq!(game.failed(), ["The add-on that does this stopped"]);
+    game.pick("End", []);
+    assert_eq!(game.failed()[1], "There is no `test.count/1`");
 }
 
 #[data]

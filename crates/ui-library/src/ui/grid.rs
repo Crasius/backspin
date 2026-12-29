@@ -790,7 +790,11 @@ fn own_heading(
     let Some(rect) = layout.group_rect(index, origin) else { return };
     let heading = said.heading();
     let Some(alone) = heading.single_game_view.as_deref() else { return };
-    let height = added::views::alone(ui, rect, (page, view), (&said.added, &said.about), alone);
+    let day = page.derived.sections().get(index).map(|section| section.day);
+    let id = Id::unique(("library own heading", added::walls::name_of(&group), day));
+    let room = Rect::from_min_size(rect.min, vec2(rect.width(), f32::INFINITY));
+    let of = (&*said.added, &said.about);
+    let height = added::views::draw_under(ui, (id, room), (page, view), of, alone);
     if page.state.added.walls.note_height(&group, height) {
         ui.ctx().request_repaint();
     }

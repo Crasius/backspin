@@ -19,6 +19,8 @@ fn setup(app: &mut Setup<Self>) {
 
 ## The wall of clips
 
+![The wall, with what add-ons put there: app.page, app.wall, app.card, app.rail](pictures/wall.webp)
+
 | Line | What the user sees | Your method |
 |---|---|---|
 | `app.wall("cs2", "By match", Self::key, Self::heading)` | The clips of a game in groups, with a heading over each | `fn key(&self, clip: &Clip) -> Option<K>` and `fn heading(&self, clips: &[&Clip]) -> Heading` |
@@ -43,6 +45,8 @@ The points of a drawing begin at its top left, and the clips come newest first. 
 
 ## One clip or several
 
+![A clip's menu with an entry of app.clip_menu](pictures/menu.webp)
+
 | Line | What the user sees | Your method |
 |---|---|---|
 | `app.clip_menu("Send", Self::send)` | An entry in a clip's menu | `fn send(&self, clip: Clip)`, or `Vec<Clip>` for a selection |
@@ -53,6 +57,8 @@ The points of a drawing begin at its top left, and the clips come newest first. 
 `.needs_video()` hides an entry where the video is not on this PC, `.needs_track(Track::Microphone)` where that sound is missing.
 
 ## The player
+
+![The player with app.overlay, app.moments and app.player_panel](pictures/player.webp)
 
 | Line | What the user sees | Your method |
 |---|---|---|

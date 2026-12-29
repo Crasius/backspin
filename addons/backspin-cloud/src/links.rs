@@ -185,7 +185,7 @@ impl Cloud {
         let is_blocked = self.links.read(|own| Some(own.of(&account, clip.id)?.is_blocked))?;
         let hint =
             if is_blocked { "Its link was blocked" } else { "Anyone with its link can watch it" };
-        Some(CardFace::badge(badge(Icon::LINK_SIMPLE).hint(hint)))
+        Some(CardFace::new().badge(badge(Icon::LINK_SIMPLE).hint(hint)))
     }
 
     async fn share(&self, (id, quality): (ClipId, Quality)) -> Result {

@@ -3,7 +3,7 @@
 use backspin::prelude::*;
 
 #[derive(Default)]
-struct ClipGoal {
+pub struct ClipGoal {
     /// `Saved` is still there tomorrow. A view that reads it is drawn again when it changes.
     goal: Saved<Goal>,
 }

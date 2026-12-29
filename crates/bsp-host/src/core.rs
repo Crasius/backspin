@@ -37,7 +37,7 @@ use backspin_contract::link::{
 use backspin_contract::message::{Changed, FromAddon, GameRun, ToAddon, ViewId, topic};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, Target};
 use backspin_contract::package::{Package, Permission};
-use backspin_contract::{Blob, CONTRACT, decode, encode};
+use backspin_contract::{Blob, CONTRACT, answer, decode, encode};
 use bsp_ipc::{ClientId, FromClient};
 use bsp_store::AppPaths;
 use bsp_store::packages::{self, Choice, Choices, Found};
@@ -55,7 +55,7 @@ use crate::runner::{Life, Run, Shared, Usage};
 use crate::seams::MediaWork;
 use crate::sign_in;
 use crate::times::{Due, Times};
-use crate::work::{Cancel, Key, Pool, Work};
+use crate::work::{Cancel, Key, Lanes, Pool, Work};
 
 pub use storage::Storages;
 pub(crate) use storage::{STORAGE, Stored};
@@ -287,7 +287,7 @@ pub(crate) struct Parts {
 
 pub(crate) struct Core {
     parts: Parts,
-    pool: Pool,
+    lanes: Lanes,
     addons: BTreeMap<String, Own>,
     clients: HashMap<ClientId, Option<Who>>,
     /// By the host's own number.
@@ -331,7 +331,7 @@ impl Core {
     pub(crate) fn new(parts: Parts) -> Self {
         Self {
             parts,
-            pool: Pool::default(),
+            lanes: Lanes::default(),
             addons: BTreeMap::new(),
             clients: HashMap::new(),
             views: HashMap::new(),
@@ -804,7 +804,7 @@ impl Core {
             ToHost::Saved(video) => self.parts.librarian.saved(video.into()),
             ToHost::Began(order) => {
                 if let Some(key) = self.orders.get(&order) {
-                    let data = Blob(encode(&true));
+                    let data = answer::RECORDS.write(&true);
                     self.mail(key, ToAddon::Progress { ticket: key.ticket, data });
                 }
             }
@@ -838,7 +838,7 @@ impl Core {
             return self.returned(caller, Err(fault(FaultKind::Missing, text)));
         };
         let (interface, method) = (GAME_INTERFACE.to_owned(), GAME_ASK.to_owned());
-        self.ask_addon(caller, &id, interface, method, data);
+        self.ask_addon(caller, &id, interface, method, data, 0);
     }
 
     /// The first add-on that is on and `fits`: ours, then the stranger's switched on first.
@@ -873,13 +873,14 @@ impl Core {
         interface: String,
         method: String,
         args: Blob,
+        shape: u64,
     ) {
         let Some(mail) = self.start(id) else {
             let text = format!("The add-on that provides `{interface}` does not run");
             return self.returned(caller, Err(fault(FaultKind::Missing, text)));
         };
         let call = self.next_number();
-        let letter = Letter::Message(ToAddon::Call { call, interface, method, args });
+        let letter = Letter::Message(ToAddon::Call { call, interface, method, args, shape });
         if !mail.send(letter) {
             let text = "The add-on is behind with what it was asked before";
             return self.returned(caller, Err(fault(FaultKind::Busy, text)));
@@ -1017,7 +1018,8 @@ impl Core {
     fn not_kept(&mut self, id: &str, error: &std::io::Error) {
         tracing::error!("The settings of {id} were not saved: {error}");
         let text = "The setting was not saved".to_owned();
-        self.everyone(&FromHost::Failed { addon: id.to_owned(), what: "settings".into(), text });
+        let (addon, what, detail) = (id.to_owned(), "settings".to_owned(), error.to_string());
+        self.everyone(&FromHost::Failed { addon, what, text, detail });
     }
 
     /// The add-on hears what changed about it, and the app how it stands.
@@ -1041,7 +1043,7 @@ impl Core {
         let ours: HashSet<String> = ours.map(|(id, _)| id.clone()).collect();
         let (path, paths) = (path.to_owned(), self.parts.paths.clone());
         let events = self.parts.events.clone();
-        self.pool.run(move || {
+        self.lanes.quick.run(move || {
             let result = files::install(&path, &paths, |id| ours.contains(id));
             let _ending = events.send(Event::Installed { client, result });
         });
@@ -1057,8 +1059,8 @@ impl Core {
                 self.start_needed(&id);
             }
             Err(text) => {
-                let (addon, what) = (String::new(), "install".to_owned());
-                self.send(client, &FromHost::Failed { addon, what, text });
+                let (addon, what, detail) = (String::new(), "install".to_owned(), String::new());
+                self.send(client, &FromHost::Failed { addon, what, text, detail });
             }
         }
     }
@@ -1139,7 +1141,7 @@ impl Core {
                 }
                 FromAddon::Failed { what, text, detail } => {
                     tracing::warn!("{id}: `{what}` failed: {detail}");
-                    self.everyone(&FromHost::Failed { addon: id.to_owned(), what, text });
+                    self.everyone(&FromHost::Failed { addon: id.to_owned(), what, text, detail });
                 }
                 // For whoever develops it; the log has it already.
                 FromAddon::Log { level, text } => {
@@ -1256,8 +1258,9 @@ impl Core {
             Op::Job { .. } | Op::JobProgress { .. } => self.start_job(&key, op),
             Op::Media(op) if self.behind.is_none() => self.hold(key, op),
             Op::Media(op) => {
-                let media = Arc::clone(&self.parts.media);
-                self.work(key, move |work| media.run(op, work));
+                let cancel = Arc::new(Cancel::default());
+                self.doing(&key, Doing::Work(Arc::clone(&cancel)));
+                self.make(key, cancel, op);
             }
             Op::Recorder(op) => self.start_order(&key, op, recorder),
             Op::Storage(op) => self.storage_op(key, op),
@@ -1279,7 +1282,9 @@ impl Core {
                     Ok(Blob::default())
                 });
             }
-            Op::Call { interface, method, args } => self.call(key, interface, method, args),
+            Op::Call { interface, method, args, shape } => {
+                self.call(key, interface, method, args, shape);
+            }
             // Its thread kept them already.
             Op::Save { .. } | Op::KeepPicture { .. } => {}
             Op::SetSecret { value: None, .. }
@@ -1375,18 +1380,25 @@ impl Core {
     fn work(&mut self, key: Key, job: impl FnOnce(&Work) -> Result<Blob, Fault> + Send + 'static) {
         let cancel = Arc::new(Cancel::default());
         self.doing(&key, Doing::Work(Arc::clone(&cancel)));
-        self.begin(key, cancel, job);
+        self.begin(&self.lanes.quick, key, cancel, job);
+    }
+
+    /// Begins `op` in its line.
+    fn make(&self, key: Key, cancel: Arc<Cancel>, op: MediaOp) {
+        let media = Arc::clone(&self.parts.media);
+        self.begin(self.lanes.of_media(&op), key, cancel, move |work| media.run(op, work));
     }
 
     fn begin(
         &self,
+        lane: &Pool,
         key: Key,
         cancel: Arc<Cancel>,
         job: impl FnOnce(&Work) -> Result<Blob, Fault> + Send + 'static,
     ) {
         let library = self.parts.shared.library.clone();
         let work = Work::new(key.clone(), cancel, self.parts.events.clone(), library);
-        self.pool.run(move || {
+        lane.run(move || {
             let result = if work.is_cancelled() { Err(Fault::default()) } else { job(&work) };
             // Nobody wants it any more, or it begins again after the game.
             if !work.is_cancelled() {
@@ -1407,8 +1419,7 @@ impl Core {
         }
         let cancel = Arc::new(Cancel::default());
         self.doing(&key, Doing::Media(Arc::clone(&cancel), op.clone()));
-        let media = Arc::clone(&self.parts.media);
-        self.begin(key, cancel, move |work| media.run(op, work));
+        self.make(key, cancel, op);
     }
 
     /// A game began: videos nobody clicked for stop, and begin again after it; or it ended.
@@ -1439,12 +1450,12 @@ impl Core {
         up.openings.len() < before
     }
 
-    fn call(&mut self, key: Key, interface: String, method: String, args: Blob) {
+    fn call(&mut self, key: Key, interface: String, method: String, args: Blob, shape: u64) {
         let Some(id) = self.provider(&interface) else {
             let text = format!("No add-on that is on provides `{interface}`");
             return self.answer(&key, Err(fault(FaultKind::Missing, text)));
         };
-        self.ask_addon(Caller::Addon(key), &id, interface, method, args);
+        self.ask_addon(Caller::Addon(key), &id, interface, method, args, shape);
     }
 
     /// The app does something for an add-on, in the window of the click behind it.

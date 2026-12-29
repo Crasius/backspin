@@ -1,0 +1,281 @@
+//! `docs/addons/reference.md` is written from the code by this test, so it says what is there. After
+//! a change run it once with `BACKSPIN_WRITE_REFERENCE=1` and commit the page.
+
+#![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+use quote::ToTokens;
+use syn::{Attribute, FnArg, Item, ItemImpl, Signature, TraitItem, Type, Visibility};
+
+/// What a beginner meets, in the order they meet it: the heading, the type, and the traits whose
+/// methods it has besides its own.
+const TYPES: [(&str, &str, &[&str]); 19] = [
+    ("A place, after the line that adds it", "More", &[]),
+    ("A clip", "Clip", &["ClipExt"]),
+    ("Finding clips: `clips::find()`", "Find", &[]),
+    ("A point in time", "Time", &["TimeExt"]),
+    ("A length of time", "Span", &[]),
+    ("A day", "Day", &[]),
+    ("What happened in a clip", "Moment", &[]),
+    ("A card on the wall", "CardFace", &[]),
+    ("A badge: `badge(icon)`", "Badge", &[]),
+    ("Over a group on the wall", "Heading", &[]),
+    ("On the timeline", "Mark", &[]),
+    ("An entry in a menu: `entry(words, method)`", "Entry", &[]),
+    ("A picture", "Picture", &[]),
+    ("What a colour says", "Tone", &[]),
+    ("A request: `http::get(url)`", "Request", &[]),
+    ("Its answer", "Reply", &[]),
+    ("An error", "Error", &[]),
+    ("Why something failed", "FaultKind", &[]),
+    ("What an add-on asks the user for: `app.may(..)`", "Permission", &[]),
+];
+
+/// The modules whose functions an add-on calls; what each is for.
+const MODULES: [(&str, &str); 9] = [
+    ("app", "The app and the PC"),
+    ("clips", "Clips"),
+    ("recorder", "The recorder"),
+    ("media", "Pictures, sound and new videos"),
+    ("files", "Files, and other devices at home"),
+    ("jobs", "Work that takes long"),
+    ("sheet", "Dialogs"),
+    ("settings", "Settings"),
+    ("storage", "A place for clips: with `app.storage(..)`"),
+];
+
+const HEAD: &str = "\
+# Reference
+
+What you can call and the types you meet first, written from the code by a test. The editor shows \
+the same words, and more: every place is a method of `Setup` (type `app.`), every widget a \
+function of the prelude.
+
+Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
+";
+
+#[test]
+fn the_reference_says_what_the_code_says() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let page = root.join("../../docs/addons/reference.md");
+    let now = written(root);
+    if std::env::var_os("BACKSPIN_WRITE_REFERENCE").is_some() {
+        std::fs::write(&page, &now).unwrap();
+    }
+    let committed = std::fs::read_to_string(&page).unwrap_or_default().replace("\r\n", "\n");
+    assert!(
+        committed == now,
+        "a type of the reference changed: run this test once with BACKSPIN_WRITE_REFERENCE=1 and \
+         commit docs/addons/reference.md"
+    );
+}
+
+fn written(root: &Path) -> String {
+    let mut items = Vec::new();
+    for folder in ["../backspin-contract/src", "src"] {
+        let files = std::fs::read_dir(root.join(folder)).expect("the source is there");
+        let mut files: Vec<_> = files.map(|own| own.expect("it can be read").path()).collect();
+        files.retain(|file| file.extension().is_some_and(|ending| ending == "rs"));
+        files.sort();
+        for file in files {
+            let source = std::fs::read_to_string(file).expect("it is text");
+            items.extend(syn::parse_file(&source).expect("it compiles").items);
+        }
+    }
+    let mut page = HEAD.to_owned();
+    for (module, heading) in MODULES {
+        writeln!(page, "\n## {heading}").unwrap();
+        table(&mut page, functions(root, module));
+    }
+    for (heading, name, traits) in TYPES {
+        let (about, rows) = described(&items, name, traits);
+        assert!(!rows.is_empty(), "`{name}` is not there any more");
+        writeln!(page, "\n## {heading}\n\n`{name}`: {about}").unwrap();
+        table(&mut page, rows);
+    }
+    let icons = backspin::contract::icons::ALL.iter();
+    let icons = icons.map(|icon| format!("`{}`", icon.0.to_uppercase())).collect::<Vec<_>>();
+    let icons = icons.join(", ");
+    writeln!(
+        page,
+        "\n## Icons\n\n`Icon::TROPHY` in the code, `icon = \"trophy\"` in `Cargo.toml`.\n\n{icons}"
+    )
+    .unwrap();
+    page
+}
+
+fn table(page: &mut String, rows: Vec<(String, String)>) {
+    page.push_str("\n| | |\n|---|---|\n");
+    for (code, words) in rows {
+        writeln!(page, "| `{}` | {} |", code.replace('|', "\\|"), words.replace('|', "\\|"))
+            .unwrap();
+    }
+}
+
+/// A row for each function of a module.
+fn functions(root: &Path, module: &str) -> Vec<(String, String)> {
+    let source = std::fs::read_to_string(root.join(format!("src/{module}.rs"))).unwrap();
+    let items = syn::parse_file(&source).expect("it compiles").items;
+    let rows = items.iter().filter_map(|item| match item {
+        Item::Fn(own) if is_open(&own.vis) && !is_hidden(&own.attrs) => {
+            // The prelude has these by their own names.
+            let code = called(&own.sig, module).replace("settings::", "");
+            Some((code, first(&own.attrs)))
+        }
+        _ => None,
+    });
+    rows.collect()
+}
+
+/// What is said about a type, and a row for each of its parts and methods.
+fn described(items: &[Item], name: &str, traits: &[&str]) -> (String, Vec<(String, String)>) {
+    let mut about = String::new();
+    let mut rows = Vec::new();
+    for item in items {
+        match item {
+            Item::Struct(own) if own.ident == name => {
+                about = whole(&own.attrs);
+                for field in own.fields.iter().filter(|field| is_open(&field.vis)) {
+                    if let Some(ident) = &field.ident {
+                        rows.push((format!("{ident}: {}", plain(&field.ty)), first(&field.attrs)));
+                    }
+                }
+            }
+            Item::Enum(own) if own.ident == name => {
+                about = whole(&own.attrs);
+                let variants = own.variants.iter().filter(|variant| variant.ident != "Newer");
+                rows.extend(variants.map(|variant| {
+                    let inside: Vec<_> =
+                        variant.fields.iter().map(|field| plain(&field.ty)).collect();
+                    let inside = match inside.join(", ") {
+                        none if none.is_empty() => none,
+                        inside => format!("({inside})"),
+                    };
+                    (format!("{name}::{}{inside}", variant.ident), first(&variant.attrs))
+                }));
+            }
+            _ => {}
+        }
+    }
+    for item in items {
+        match item {
+            // What a permission does is the host's business.
+            Item::Impl(own) if own.trait_.is_none() && is_of(own, name) && name != "Permission" => {
+                for item in &own.items {
+                    if let syn::ImplItem::Fn(own) = item
+                        && is_open(&own.vis)
+                        && !is_hidden(&own.attrs)
+                    {
+                        rows.push((called(&own.sig, name), first(&own.attrs)));
+                    }
+                }
+            }
+            Item::Trait(own) if traits.iter().any(|name| own.ident == name) => {
+                for item in &own.items {
+                    if let TraitItem::Fn(own) = item
+                        && !is_hidden(&own.attrs)
+                    {
+                        rows.push((called(&own.sig, name), first(&own.attrs)));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (about, rows)
+}
+
+fn is_open(vis: &Visibility) -> bool {
+    matches!(vis, Visibility::Public(_))
+}
+
+fn is_of(own: &ItemImpl, name: &str) -> bool {
+    matches!(&*own.self_ty, Type::Path(own)
+        if own.path.segments.last().is_some_and(|last| last.ident == name))
+}
+
+fn is_hidden(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| attr.meta.to_token_stream().to_string().contains("hidden"))
+}
+
+/// `.line(line: impl Into<String>) -> Self` as it is called.
+fn called(own: &Signature, name: &str) -> String {
+    let has_self = own.inputs.iter().any(|input| matches!(input, FnArg::Receiver(_)));
+    let inputs = own.inputs.iter().filter_map(|input| match input {
+        FnArg::Typed(own) => Some(format!("{}: {}", plain(&own.pat), plain(&own.ty))),
+        FnArg::Receiver(_) => None,
+    });
+    let inputs = inputs.collect::<Vec<_>>().join(", ");
+    let before = if has_self { ".".to_owned() } else { format!("{name}::") };
+    let after = match &own.output {
+        syn::ReturnType::Type(_, ty) if plain(ty) != "Self" => format!(" -> {}", plain(ty)),
+        _ => String::new(),
+    };
+    let waits = if own.asyncness.is_some() { ".await" } else { "" };
+    format!("{before}{}({inputs}){waits}{after}", own.ident)
+}
+
+fn plain(tokens: &impl ToTokens) -> String {
+    let mut text = tokens.to_token_stream().to_string();
+    for (from, to) in [
+        (" :: ", "::"),
+        (" < ", "<"),
+        (" >", ">"),
+        ("< ", "<"),
+        ("& ", "&"),
+        (" ,", ","),
+        (" (", "("),
+        ("( ", "("),
+        (" )", ")"),
+    ] {
+        text = text.replace(from, to);
+    }
+    text
+}
+
+/// Everything said about something, as one paragraph and without its examples.
+fn whole(attrs: &[Attribute]) -> String {
+    let lines = attrs.iter().filter_map(|attr| match &attr.meta {
+        syn::Meta::NameValue(own) if own.path.is_ident("doc") => match &own.value {
+            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(line), .. }) => Some(line.value()),
+            _ => None,
+        },
+        _ => None,
+    });
+    let mut is_code = false;
+    let mut words = Vec::new();
+    for line in lines {
+        let line = line.trim().to_owned();
+        if line.starts_with("```") {
+            is_code = !is_code;
+        } else if !is_code && !line.is_empty() {
+            words.push(line);
+        }
+    }
+    unlinked(&words.join(" "))
+}
+
+/// Its first sentence.
+fn first(attrs: &[Attribute]) -> String {
+    let whole = whole(attrs);
+    let end = whole.match_indices(". ").map(|(at, _)| at + 1).next();
+    end.map_or(whole.clone(), |end| whole[..end].to_owned())
+}
+
+/// `[`Time`]` and `[`Time`](crate::Time)` as `Time`: the page has nowhere to lead.
+fn unlinked(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("[`") {
+        let Some(end) = rest[at..].find("`]") else { break };
+        out.push_str(&rest[..at]);
+        out.push_str(&rest[at + 1..=at + end]);
+        rest = &rest[at + end + 2..];
+        if let Some(link) = rest.strip_prefix('(') {
+            rest = link.split_once(')').map_or("", |(_, after)| after);
+        }
+    }
+    out + rest
+}

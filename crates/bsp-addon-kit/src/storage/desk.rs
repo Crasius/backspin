@@ -24,7 +24,7 @@ use backspin_contract::storage::{
     self as said, Bringing, Check, Doing, Failed, Quality, StorageOp, StorageState, Target as Said,
     Upload,
 };
-use backspin_contract::{Blob, encode};
+use backspin_contract::{Blob, answer};
 use bsp_addon::message::status::Space;
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::{AfterUpload, LineMeasurement, NetworkLimits, TargetCheck};
@@ -204,7 +204,7 @@ impl PlaceDesk {
             let made = maker.make(clip, quality);
             // What a failure left is due now.
             post.own(Mail::LinksChanged);
-            let made = made.map(|published| Blob(encode(&published)));
+            let made = made.map(|published| answer::PUBLISHED.write(&published));
             give(&reply, made.map_err(|why| fault(FaultKind::Failed, why.said())));
         };
         let spawned = std::thread::Builder::new().name("storage-link".to_owned()).spawn(work);
@@ -246,7 +246,7 @@ impl PlaceDesk {
             };
             let all = scan.entries.iter().chain(&scan.remote_only);
             let found: Vec<_> = all.filter_map(own).collect();
-            give(&reply, Ok(Blob(encode(&found))));
+            give(&reply, Ok(answer::CLIPS_OF.write(&found)));
         };
         let spawned = std::thread::Builder::new().name("storage-links".to_owned()).spawn(work);
         if let Err(error) = spawned {
@@ -297,7 +297,7 @@ impl PlaceDesk {
         self.looks.bringing = None;
         for answer in std::mem::take(&mut self.looks.waiting) {
             answer(match added {
-                Ok(added) => Ok(Blob(encode(&count(*added)))),
+                Ok(added) => Ok(answer::COUNT.write(&count(*added))),
                 Err(why) => Err(fault(FaultKind::Failed, why.said())),
             });
         }

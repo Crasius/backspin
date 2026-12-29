@@ -929,7 +929,7 @@ mod tests {
 
         places.switch("matches", false);
         let (addon, text) = ("matches".to_owned(), "It would not stop".to_owned());
-        let failed = FromHost::Failed { addon, what: "switch".to_owned(), text };
+        let failed = FromHost::Failed { addon, what: "switch".to_owned(), text, detail: String::new() };
         host.next.borrow_mut().push_back(failed);
         assert!(says(true));
     }

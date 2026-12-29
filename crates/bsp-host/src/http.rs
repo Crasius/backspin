@@ -41,12 +41,12 @@ use std::time::Duration;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Body, Fault, FaultKind, FormFile, HttpReply, HttpRequest, Media};
-use backspin_contract::{Blob, encode};
+use backspin_contract::{Blob, answer};
 use bsp_cloud::http::{Line, PER_IO, Timeouts};
 use bsp_cloud::secret::Secret;
 use bsp_events::poll::GetError;
 use ring::digest;
-use ureq::http::Uri;
+use ureq::http::{Request, Uri};
 use ureq::{SendBody, Timeout};
 
 use crate::code::hex;
@@ -349,7 +349,7 @@ impl<'a> Reader<'a> {
         if hundredth > self.told {
             self.told = hundredth;
             #[expect(clippy::cast_precision_loss, reason = "at most 100")]
-            self.work.progress(&(hundredth as f32 / 100.0));
+            self.work.progress(answer::PART, &(hundredth as f32 / 100.0));
         }
     }
 }
@@ -413,7 +413,7 @@ pub(crate) fn send(
         let Some((_, location)) =
             location.filter(|_| matches!(reply.status, 301..=303 | 307 | 308))
         else {
-            return Ok(Blob(encode(&reply)));
+            return Ok(answer::REPLY.write(&reply));
         };
         let next = Address::read(&address.on(location))?;
         if next.origin() != address.origin() {
@@ -463,7 +463,7 @@ fn once(
     let line = lines.take(!changes);
     let hung = Arc::clone(&line);
     work.on_cancel(move || hung.hang_up());
-    let mut head = ureq::http::Request::builder().method(filled.method.as_str());
+    let mut head = Request::builder().method(filled.method.as_str());
     head = head.uri(address.uri.clone());
     for (name, value, _) in &filled.headers {
         head = head.header(name.as_str(), value.as_str());
@@ -473,18 +473,19 @@ fn once(
     }
     let bad = |_| fault(FaultKind::Failed, "The request has a header that is none");
     let agent = line.agent();
-    let mut reader = Reader::new(content, work);
-    let body = if content.pieces.is_empty() {
-        SendBody::none()
-    } else {
+    if !content.pieces.is_empty() {
         head = head.header("content-length", content.length);
-        SendBody::from_reader(&mut reader)
-    };
-    let request = agent.configure_request(head.body(body).map_err(bad)?);
+    }
+    let head = agent.configure_request(head.body(()).map_err(bad)?);
     // The wait for the answer is one read, which may take as long.
-    let request =
-        request.timeout_recv_response(Some(wait)).timeout_per_read(Some(wait.max(PER_IO)));
-    let run = agent.run(request.build());
+    let head = head.timeout_recv_response(Some(wait)).timeout_per_read(Some(wait.max(PER_IO)));
+    let (head, ()) = head.build().into_parts();
+    let run = if content.pieces.is_empty() {
+        agent.run(Request::from_parts(head, SendBody::none()))
+    } else {
+        let mut reader = Reader::new(content, work);
+        agent.run(Request::from_parts(head, SendBody::from_reader(&mut reader)))
+    };
     let failed = |error: ureq::Error| {
         work.check()?;
         Err(broken(&error, &address.host, changes))
@@ -581,7 +582,7 @@ fn on_this_pc(
         }
         Err(error) => return Err(fault(FaultKind::Failed, error.to_string())),
     };
-    Ok(Blob(encode(&HttpReply { status, headers: Vec::new(), body: Blob(body) })))
+    Ok(answer::REPLY.write(&HttpReply { status, headers: Vec::new(), body: Blob(body) }))
 }
 
 #[cfg(test)]

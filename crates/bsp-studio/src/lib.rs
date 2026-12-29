@@ -5,8 +5,9 @@
 //!   ([`worker`]), a process of its own, so a fault in an encoder never ends the host. Reading
 //!   sound and drawing a picture need no graphics card and happen here; only a frame of a clip
 //!   in a picture is the worker's.
-//! - **One video at a time**, in the order they were asked for, whoever asks: the graphics card
-//!   has few encoder sessions, and the recorder needs one.
+//! - **Who comes first** is the host's: each call works at once, and one that writes a video takes
+//!   an encoder session, of which the graphics card has few and the recorder needs one. So the
+//!   host has them wait in a line of their own (`bsp-host`, `work`).
 //! - **What comes out.** A new clip lies in the library with its sidecar and its picture before the
 //!   add-on hears its id ([`made`]). A copy to share is a file of the add-on that still says which
 //!   clip it shows ([`Studio::temp`]), until the add-on gives it back or ends
@@ -43,7 +44,7 @@ use bsp_store::library::ClipEntry;
 
 pub use cancel::Cancel;
 
-use crate::worker::{Line, Program};
+use crate::worker::Program;
 
 pub type Result<T = (), E = Fault> = std::result::Result<T, E>;
 
@@ -89,7 +90,7 @@ pub struct Studio {
     clock: Arc<dyn Clock>,
     /// Holds a folder per add-on.
     folder: PathBuf,
-    line: Line,
+    program: Box<dyn Program>,
     sounds: Mutex<HashMap<sound::Key, Arc<Mutex<sound::Changed>>>>,
     /// The copies to share, by the add-on and their names, each with its clip.
     copies: Mutex<HashMap<(String, String), (Scratch, ClipId)>>,
@@ -136,7 +137,7 @@ impl Studio {
             library,
             clock,
             folder,
-            line: Line::new(program),
+            program,
             sounds: Mutex::default(),
             copies: Mutex::default(),
             next: AtomicU64::new(1),
@@ -177,12 +178,6 @@ impl Studio {
         let copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
         let (file, clip) = copies.get(&(addon.to_owned(), name.to_owned()))?;
         Some((file.0.clone(), *clip))
-    }
-
-    /// Holds the work while a game is in front, or lets it go on. It holds for work that comes
-    /// later too.
-    pub fn hold(&self, is_held: bool) {
-        self.line.hold(is_held);
     }
 
     /// `addon` has ended, its work before it: its files go.

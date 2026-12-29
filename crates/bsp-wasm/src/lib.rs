@@ -2,7 +2,7 @@
 //!
 //! - [`Engine`]: one configuration for whoever compiles a module and whoever runs it; wasmtime
 //!   refuses a compiled file whose settings differ. A compiled file is machine code of ours, so
-//!   only a file [`Engine::compile`] made is ever loaded ([`Engine::load`], Safety).
+//!   only a file [`Engine::compile`] made is ever loaded ([`load`], Safety).
 //! - [`Instance`]: a module at work on the thread that made it: [`Instance::handle`] gives it a
 //!   message and takes everything that came of it; its questions go to a function of the host.
 //! - `wasi`: the few system functions Rust's library calls: randomness, the clock, a line to
@@ -22,13 +22,11 @@
 
 mod clock;
 mod instance;
-#[cfg(windows)]
 mod platform;
 #[cfg(feature = "compile")]
 mod setup;
 mod wasi;
 
-use std::path::Path;
 use std::time::Duration;
 
 #[cfg(feature = "compile")]
@@ -36,6 +34,7 @@ use backspin_contract::package::Setup;
 use wasmtime::{Config, Module};
 
 pub use instance::{Instance, Limits, Trap};
+pub use platform::load;
 #[cfg(windows)]
 pub use platform::thread_time;
 
@@ -90,7 +89,7 @@ impl Engine {
         Ok(Self { own, clock })
     }
 
-    /// The module as machine code of this PC, for [`Engine::load`].
+    /// The module as machine code of this PC, for [`load`].
     #[cfg(feature = "compile")]
     pub fn compile(&self, wasm: &[u8]) -> Result<Vec<u8>, Unusable> {
         Ok(self.own.precompile_module(wasm)?)
@@ -123,19 +122,5 @@ impl Engine {
         setup::try_places(self, &code, &setup)?;
         let theirs = languages.iter().map(|words| setup::ask_in(self, &code, words));
         Ok((setup, theirs.collect::<Result<_, _>>()?))
-    }
-
-    /// The compiled module in `file`, mapped into memory. A file of another version of the
-    /// engine is an error, and compiling the module again mends it.
-    ///
-    /// # Safety
-    /// The file holds machine code that runs with every right of this process. It must be one
-    /// that [`Engine::compile`] made, in a folder only this user writes, and stay as it is while
-    /// the module lives.
-    #[expect(unsafe_code, reason = "a compiled module is machine code; the caller vouches for it")]
-    pub unsafe fn load(&self, file: &Path) -> Result<Code, Unusable> {
-        // SAFETY: the caller's promise is the one wasmtime asks for.
-        let module = unsafe { Module::deserialize_file(&self.own, file) };
-        Ok(Code(module?))
     }
 }

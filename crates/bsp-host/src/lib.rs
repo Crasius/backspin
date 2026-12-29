@@ -38,6 +38,7 @@ mod offer;
 mod permission;
 mod pictures;
 mod places;
+mod platform;
 mod runner;
 #[cfg(test)]
 mod scratch;

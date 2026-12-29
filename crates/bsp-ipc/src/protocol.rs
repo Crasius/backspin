@@ -199,6 +199,7 @@ impl Command {
 /// What the recorder tells the app.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type", content = "body")]
+#[expect(clippy::large_enum_variant, reason = "one is made, sent and gone")]
 pub enum Notice {
     /// The recorder's state, sent on [`Command::QueryStatus`] and whenever it changes.
     Status {

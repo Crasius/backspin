@@ -270,7 +270,7 @@ impl Running {
                 match source {
                     GameSource::LocalApiPush => self.push = None,
                     GameSource::LocalApiPoll => (self.round, self.poll) = (None, None),
-                    GameSource::LogFile => self.log = code.log.map(|def| def.tracker()),
+                    GameSource::LogFile => self.log = code.log.map(LogTrackerDef::tracker),
                     _ => {}
                 }
                 GameAnswer::Nothing
@@ -584,8 +584,8 @@ mod tests {
         assert_eq!(event, Event::new(&KILL, time, EventSource::GameApi));
         assert_eq!(SaidEvent { kind: "other".into(), ..kill }.received(GAME.events), None);
 
-        assert!(code.ask(GameAsk::Silent) == GameAnswer::Nothing);
-        assert!(round(&code, "9", 3).1 == GameAnswer::Said(Said::default()), "a new baseline");
+        assert_eq!(code.ask(GameAsk::Silent), GameAnswer::Nothing);
+        assert_eq!(round(&code, "9", 3).1, GameAnswer::Said(Said::default()), "a new baseline");
         let failed = round(&code, "nine", 4).1;
         assert!(matches!(failed, GameAnswer::NoRound(RoundError::Failed(_))), "{failed:?}");
     }
@@ -597,7 +597,7 @@ mod tests {
         let ask = |got: Vec<Reached>| code.ask(GameAsk::Report { of: of.clone(), got });
         let first = ask(Vec::new());
         let path = vec!["key".to_owned()];
-        assert!(first == GameAnswer::Reach(Reach::File { root: ReportRoot::LocalAppData, path }));
+        assert_eq!(first, GameAnswer::Reach(Reach::File { root: ReportRoot::LocalAppData, path }));
         let key = Reached::File(Ok("hunter2".into()));
         let second = ask(vec![key.clone()]);
         let GameAnswer::Reach(Reach::Https { host, path, headers }) = &second else {
@@ -608,9 +608,8 @@ mod tests {
         assert!(!format!("{second:?}{key:?}").contains("hunter2"));
         let answer =
             |status| Reached::Https(Ok(Answer { status, retry_after: None, body: Vec::new() }));
-        assert!(
-            ask(vec![key.clone(), answer(404)]) == GameAnswer::Report(Err(ReportError::NotYet))
-        );
+        let missing = ask(vec![key.clone(), answer(404)]);
+        assert_eq!(missing, GameAnswer::Report(Err(ReportError::NotYet)));
         let GameAnswer::Report(Ok(report)) = ask(vec![key, answer(200)]) else { panic!() };
         assert_eq!(report.received(GAME.events).events[0].kind, &KILL);
     }

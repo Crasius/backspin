@@ -61,7 +61,7 @@ pub struct UiState {
     /// share: its add-on and contribution (`super::host::pages`).
     pub last_pages: BTreeMap<String, (String, String)>,
     /// The first start is through (`super::host::first`). A file from before it says nothing, and
-    /// its user needs none: only a new user has no file (`super::parts`).
+    /// its user needs none: only a new user has no file ([`Self::begin`]).
     pub setup_seen: bool,
 }
 
@@ -89,6 +89,12 @@ impl Default for UiState {
 }
 
 impl UiState {
+    /// Makes this a new user's state, whose first start is still to come. It stays so on the disk
+    /// until they are through, so a window closed before the end asks again.
+    pub fn begin(&mut self) {
+        self.setup_seen = false;
+    }
+
     /// Whether `other` keeps something this state does not: the search is not kept, so typing
     /// in it writes nothing.
     pub fn differs(&self, other: &Self) -> bool {
@@ -308,6 +314,7 @@ mod tests {
     use bsp_store::json_file;
 
     use super::{UiState, write};
+    use crate::app::parts::Parts;
     use crate::app::walkthrough::World;
 
     #[test]
@@ -326,6 +333,21 @@ mod tests {
         assert_eq!(kept(), 0.5_f32.to_bits(), "the older write is dropped");
         write(&file, &state(0.25), (3, &written));
         assert_eq!(kept(), 0.25_f32.to_bits(), "a newer one writes");
+    }
+
+    /// Regression: the file written when the window closed on the first question counted as an
+    /// answer, and it never came again.
+    #[test]
+    fn who_closes_the_window_before_the_first_start_is_through_is_asked_again() {
+        let world = World::new("ui-state-first");
+        let is_asked = || !Parts::for_user(world.scratch.paths()).ui_state.value.setup_seen;
+        let file = world.scratch.paths().ui_state_file();
+        assert!(is_asked(), "a new user");
+        let closed = UiState { setup_seen: false, ..UiState::default() };
+        write(&file, &closed, (1, &Mutex::new(0)));
+        assert!(is_asked(), "the window was closed on the question");
+        std::fs::write(&file, "{}").unwrap();
+        assert!(!is_asked(), "a user from before there was a question");
     }
 
     #[test]

@@ -133,10 +133,11 @@ impl Parts {
             starts_with_app: bsp_model::profile::profile().is_none(),
             pause: Pause::default(),
         };
-        // Only a new user has no UI state yet: theirs is the first start (`super::host::first`).
         let is_new = !paths.ui_state_file().exists();
         let mut parts = Self::on_disk(paths, recorder);
-        parts.ui_state.value.setup_seen = !is_new;
+        if is_new {
+            parts.ui_state.value.begin();
+        }
         parts.addons = AddonParts::on_disk(&parts.paths);
         parts.host = HostParts::beside_app(&parts.paths);
         parts.language = bsp_i18n::system_language();

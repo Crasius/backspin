@@ -1,6 +1,6 @@
 # Product: Backspin
 
-Backspin is a game recorder for Windows. It keeps a replay buffer of your game, saves clips by hotkey or by itself when something happens in the game, records long sessions, and gives you a clip library and a trim editor. It works without any network. An optional cloud module, off by default, moves old clips to your own storage or to storage you rent from us, and plays them from there.
+Backspin is a game recorder for Windows. It keeps a replay buffer of your game, saves clips by hotkey or by itself when something happens in the game, records long sessions, and gives you a clip library and a trim editor. It works without any network. Everything beyond that core is an add-on: each game's own knowledge, collections and tags, the overlays, the storages, the themes (Add-ons). You switch each of them on or off, so Backspin is as small as a bare recorder or as large as a companion for the game you play.
 
 ## Principles
 1. **The game comes first.** Recording must not cost the game frames you can feel (budgets: rule `pipeline`, PL-07).
@@ -8,6 +8,20 @@ Backspin is a game recorder for Windows. It keeps a replay buffer of your game, 
 3. **Anti-cheat safe.** No injection, no hooks, no game memory, no overlay (rule `anticheat`).
 4. **Your data, your choice.** The app works without an account; only the optional Backspin Cloud needs one (Cloud). No telemetry, no update check, no social features. The cloud module connects only while you have it switched on, and then only to the storage you picked. A game integration may call its game publisher's own services (rule `desktop`, Network).
 5. **Quiet.** It lives in the tray, starts with a game, and asks for nothing while one runs.
+6. **Only what you want.** An add-on that is off costs nothing: no memory, no processor time, no entry in a menu. Our own add-ons use the same doors as everybody else's.
+
+## Add-ons
+- **At the first start** Backspin asks once how much of it you want: only the recorder, the recorder with your games, or everything. Settings, Add-ons changes any of it at any time, without a restart.
+- **What an add-on may add.** Pages in the navigation, headings and groups on the clips wall, entries in the clip menu and its submenus, filters, badges on a clip, tabs and strips beside the player, marks on the timeline, a layer over the picture, settings pages, keys, and a theme. Each piece has a switch of its own on the add-on's page.
+- **What an add-on may do** stands on its page in plain words, each with the reason its author gives and a switch: which servers it reaches, which folders it reads, whether it may change or delete clips. Nothing else is possible for it. An add-on that wants to send a clip somewhere asks you before the first time.
+- **Your own and other people's.** "Add from a folder" adds an add-on somebody else wrote; Backspin shows what it may do before it runs. How to write one: `docs/addons/README.md`.
+- **Games.** Each game is an add-on and decides itself what it adds beside its auto clips (Automatic clips). Counter-Strike 2 and League of Legends group their clips by match on the wall and bring a match history: map or champion, score, result, length, and for League the items. A game that states no such data keeps its clips by day.
+- **Collections and tags**, **Moments** (what happens in a clip, as a list beside the player), **Sessions** (the clips of an evening together, those of an aim trainer by scenario), **Auto tags**, **Record matches** (whole matches beside your clips).
+- **Highlights** joins the best moments of an evening or a match into one video, **Best of the day** marks a day's best clip and makes a play of the day from it, **Clean microphone** takes fans, keys and hum out of your voice in a copy of the clip.
+- **Keys** and **Mouse trail** draw the input you recorded over a clip, in the player and, when you want it, in the export.
+- **Discord** sends a clip to a channel, **Send to phone** hands it to your phone at home by a code to scan.
+- **Storages** keep old clips somewhere else (Cloud).
+- **Themes** change the colours, corners and type of the whole app; a game's add-on can give its own pages the look of the game.
 
 ## Recording
 - **Replay buffer (lookback).** While a game runs, the last N seconds stay as encoded video and audio. You set N from 15 s to 20 min; the default is 2 min. The buffer lives mostly in a file on an SSD, which leaves the RAM to the game, or in RAM (Settings, Recording, "Keep it in"). The SSD is the default and is offered only when that file's drive is an SSD. On a hard disk, a USB drive or a card drive the buffer stays in RAM. A hotkey toggles the buffer on and off.
@@ -29,15 +43,15 @@ Backspin is a game recorder for Windows. It keeps a replay buffer of your game, 
 - **Split into clips.** A long recording's menu cuts it into the clips its game's rules make of its moments, lossless and beside it, as if auto clips had run instead. The recording stays.
 
 ## Library
-- Clips grouped by game and day, newest first or oldest first; filters for auto, manual and favourites; search by game, event, title and tag.
-- Tags: your own short words on a clip (lower case, one spelling, at most 16 per clip), stored in its sidecar. The library suggests the tags already in use.
-- Collections: your own folders of clips, nested to any depth. A clip belongs to any number of them, put there by hand or by a collection's saved filter (game, events with a least count, tags, how it was saved, favourite, date, length, title, where it is). A collection shows its sub-collections' clips too. The library shows collections in a rail at the left (Ctrl+B). C adds the clip, the selection or the Viewer's clip through a popover that narrows as you type; tiles dropped on a rail row join it; a collection's rules are one editable sentence over its wall.
+- Clips grouped by day, newest first or oldest first; an add-on can put a heading of its own over the clips it knows more about, such as a match. When you look at one game alone, its add-on can use the whole width for it, and a switch above the wall goes back to days. Filters for auto, manual and favourites; search by game, event, title and tag.
+- Tags (add-on "Collections and tags", on at first): your own short words on a clip (lower case, one spelling, at most 16 per clip), stored in its sidecar. The library suggests the tags already in use.
+- Collections (the same add-on): your own folders of clips, nested to any depth. A clip belongs to any number of them, put there by hand or by a collection's saved filter (game, events with a least count, tags, how it was saved, favourite, date, length, title, where it is). A collection shows its sub-collections' clips too. The library shows collections in a rail at the left (Ctrl+B). C adds the clip, the selection or the Viewer's clip through a popover that narrows as you type; tiles dropped on a rail row join it; a collection's rules are one editable sentence over its wall.
 - Hover preview of the clip's moments (or the whole clip, or off), instant playback, favourite, rename, delete (for good, after a question), show in folder, copy path, copy the file itself to paste it elsewhere.
 - Game tiles with the game's art from the Steam client's own cache when Steam has it (`docs/games.md`, Steam artwork); never fetched.
 - Storage view: space per game and kind; retention rules (rule `desktop`, Clip library).
 
 ## Cloud
-Optional and off by default (the design: `docs/architecture.md`, Cloud).
+Three add-ons, all off by default (the design: `docs/architecture.md`, Cloud).
 - **Target.** One S3-compatible bucket of yours: Amazon S3, Backblaze B2, Cloudflare R2, MinIO or any other by its endpoint. You enter the endpoint, bucket and keys once and test the connection. The keys go to Windows' Credential Manager. On another PC, or after Windows was set up again, "Add to library" on that page reads the bucket and adds the clips your library is missing, with their pictures, titles and tags as they were when the clip went up; the videos stay in the bucket.
 - **Network share.** A second, separate add-on moves old clips to a folder on a NAS or another PC's share (`\\nas\clips`) by the same age, kinds and keep-or-remove rules, checks each copy by reading it back and plays the clips from there. It uses Windows' own sign-in, or a user name and password kept in the Credential Manager. The page's test says whether the folder answers, takes files and how much space is free.
 - **Backspin Cloud.** A third add-on for players without storage of their own. You sign in with an account in your browser and have a plan with a fixed amount of space. It is in a closed test: an account needs an invitation or a gift, and plans are not sold yet. Only the downloads "WithCloud" hold it. Your clips are stored on storage that we rent. Sign in on another PC, or after Windows was set up again, and your library there fills with the clips from the cloud, with their pictures, titles, tags and recorded input. When it is full, new clips stay on this PC. When your plan ends, your clips stay there for 7 days; we email you before they are deleted.
@@ -56,10 +70,10 @@ Optional and off by default (the design: `docs/architecture.md`, Cloud).
 - Export presets for sharing: a re-encoded copy of a clip, a selection or Trim's kept part, written to one Exports folder that Explorer opens when it is done. Shipped presets: Discord (fits 20 MB), YouTube (24 Mbit/s, 1440p60) and Compact (8 Mbit/s, 1080p60), edited under Settings, Export. Start an export from the clip menu's Export, from Export in the Viewer, Trim and full screen, or with X and a digit. A preset a clip is too long for is disabled and says why.
 - Re-encode: old or very large clips encoded again smaller in their own place, one clip or a selection, also clips in cloud storage, which are fetched, re-encoded and uploaded again. Templates: the game's current recording settings, High, Balanced and Small. One question before it starts names what is replaced and any clip that goes below the picture size or frame rate it was recorded at. A clip that would not get smaller stays as it is.
 - Events of the clip shown on the timeline (kill markers), so trimming to the moment is one click.
-- An input layer: the mouse's trail on a pad and the pressed keys, recorded beside the video while the game is in front. It shows over the clip as a layer you switch on per clip, place and style; it is never burned in at recording. Typed text is not stored: only the keys of a capture set are kept, and none while you type.
+- An input layer: the mouse's movements and the pressed keys, recorded beside the video while the game is in front. The add-ons Mouse trail and Keys draw them over the clip as layers you switch on per clip or per game, place and style; they are never burned in at recording, and an export holds them only when you say so. Typed text is not stored: only the keys of a capture set are kept, and none while you type.
 
 ## Settings
-- Hotkeys (keyboard and mouse buttons), recording quality, buffer length, clip lengths, folders and budgets, audio devices and tracks, per-game profiles and auto clip rules, start with Windows, GPU selection, the cloud module (Cloud).
+- Hotkeys (keyboard and mouse buttons), recording quality, buffer length, clip lengths, folders and budgets, audio devices and tracks, per-game profiles and auto clip rules, start with Windows, GPU selection, storages (Cloud), add-ons with their own pages (Add-ons).
 - **Per game.** The Recording and Audio pages are the defaults for all games. Under Games each game has its own Recording and Audio tabs: a value follows the default until you set it for that game. You add games there by hand, from the ones the recorder has seen or as a program file. A change for the game that runs right now says what it does: it applies from the next use, applies now (bitrate, quality level, buffer length, cursor), or restarts the replay buffer, and then it waits for your Apply.
 
 ## Out of scope

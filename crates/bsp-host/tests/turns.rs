@@ -26,7 +26,7 @@ use support::{App, Place, write_package};
 const CLIP: u128 = 0x0a1b_2c3d_4e5f_4a6b_8c7d_9e0f_1a2b_3c4d;
 
 fn setup() -> Setup {
-    let wish = |permission| Wish { permission, reason: String::new() };
+    let wish = |permission| Wish { permission, reason: "for the test".to_owned() };
     Setup {
         contributions: vec![Contribution::new("page", Where::Page, "Page")],
         permissions: vec![
@@ -389,7 +389,7 @@ impl MediaWork for Copies {
         Ok(Blob::default())
     }
 
-    fn temp_file(&self, _: &str, _: &str) -> Option<PathBuf> {
+    fn temp_file(&self, _: &str, _: &str) -> Option<(PathBuf, Vec<ClipId>)> {
         None
     }
 

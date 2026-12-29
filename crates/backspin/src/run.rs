@@ -145,6 +145,11 @@ pub(crate) fn enter(own: &Rc<Runtime>) -> Entered {
     Entered(CURRENT.replace(Rc::clone(own)))
 }
 
+/// The current runtime, for what outlives a call into the add-on.
+pub(crate) fn current() -> Weak<Runtime> {
+    CURRENT.with_borrow(Rc::downgrade)
+}
+
 /// See [`enter`]; it holds the runtime that was current before.
 #[must_use = "the runtime is left when it is dropped"]
 pub(crate) struct Entered(Rc<Runtime>);
@@ -698,7 +703,7 @@ pub(crate) fn work_only(op: Op) -> Ask<()> {
 }
 
 fn start<R>(op: Op, read: fn(Blob) -> Result<R>) -> Ask<R> {
-    let runtime = CURRENT.with_borrow(Rc::downgrade);
+    let runtime = current();
     let ticket = Ticket(next());
     let waiting = Rc::new(RefCell::new(Waiting::default()));
     if is_refused(&op) {

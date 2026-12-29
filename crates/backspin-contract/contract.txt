@@ -348,6 +348,7 @@ MediaOp
   | ReadSound clip: ClipId track: Track from: u64 count: u32
   | WriteSound clip: ClipId track: Track from: u64 samples: Samples
   | CopyWithSound clip: ClipId track: Track title: String
+  | GiveBack name: String
 Track
   | Game
   | Others
@@ -503,6 +504,7 @@ Contribution
   order?: i32
   needs_video?: bool
   needs_track?: Option<Track>
+  needs_input?: bool
   needs_filter?: bool
   one_clip?: bool
   asks?: bool
@@ -811,6 +813,19 @@ Kind
   | Clips clips: Vec<ClipId> in_one_line?: bool
   | Player (ClipId)
   | Region name: String subject?: crate::Blob
+  | Board size: [f32;2] step?: f32 parts: Vec<BoardPart> picked?: String may_overlap?: bool
+BoardPart
+  key?: String
+  label?: String
+  at?: [f32;2]
+  size?: [f32;2]
+  least?: [f32;2]
+  sizing?: Sizing
+  drawing?: Drawing
+Sizing
+  | No
+  | Free
+  | Shape
 PickRow
   key: String
   label: String
@@ -866,6 +881,7 @@ Value
   | Drop (Drop)
   | Range (u32) (u32)
   | Picked (String) (bool)
+  | Placed key: String at: [f32;2] size: [f32;2]
 Look
   gap?: Option<Space>
   pad?: Option<Space>

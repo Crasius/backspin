@@ -15,6 +15,7 @@ use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::library::ClipEntry;
 use egui::Id;
 
+use super::choice::Choice;
 use super::jobs::OpKind;
 use super::overlay::Overlay;
 use super::{Neighbour, Shows};
@@ -202,6 +203,13 @@ pub(super) struct Details {
     pub saved_by: String,
 }
 
+/// The side panel of a clip: it starts at its top the first time it shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Aside {
+    New,
+    Shown,
+}
+
 pub(super) struct Session {
     pub entry: ClipEntry,
     /// What the clip's copies do now, as the app last said (`Editor::set_copy_line`).
@@ -251,8 +259,7 @@ pub(super) struct Session {
     pub drag: Option<Drag>,
     pub hover: Hover,
     pub name: Name,
-    /// The side panel showed this clip already: it starts at its top.
-    pub has_aside_shown: bool,
+    pub aside: Aside,
 
     pub delete: Delete,
     pub cut: Cut,
@@ -262,6 +269,8 @@ pub(super) struct Session {
     pub texts: Texts,
     /// The clip's input overlay; `None` for a clip without input data (`super::overlay`).
     pub overlay: Option<Overlay>,
+    /// Which layers of add-ons stand over the clip.
+    pub choice: Choice,
 }
 
 impl Session {
@@ -295,7 +304,7 @@ impl Session {
             drag: None,
             hover: Hover::default(),
             name: Name::default(),
-            has_aside_shown: false,
+            aside: Aside::New,
 
             delete: Delete::Idle,
             cut: Cut::Idle,
@@ -303,6 +312,7 @@ impl Session {
             has_levels: false,
             texts: Texts::default(),
             overlay: None,
+            choice: Choice::of(&entry.sidecar),
             neighbour_tips: Default::default(),
             neighbour_meta: Default::default(),
             entry,
@@ -439,7 +449,11 @@ impl Session {
             OpKind::Rename => self.pending_title = None,
             OpKind::Favourite => self.pending_favourite = None,
             OpKind::Cut => self.cut = Cut::Idle,
-            OpKind::Label | OpKind::Delete | OpKind::Overlay | OpKind::RemoveInput => {}
+            OpKind::Label
+            | OpKind::Delete
+            | OpKind::Overlay
+            | OpKind::Layers
+            | OpKind::RemoveInput => {}
         }
     }
 

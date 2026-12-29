@@ -18,6 +18,7 @@ use bsp_store::{AppPaths, settings_file};
 use bsp_studio::worker::Recorder;
 use bsp_studio::{Cancel, Made, Studio};
 
+use crate::keep;
 use crate::library::{Librarian, Library, fault};
 use crate::pictures::Pictures;
 use crate::seams::{MediaWork, answer};
@@ -89,8 +90,9 @@ impl MediaWork for StudioWork {
         })
     }
 
-    fn temp_file(&self, addon: &str, name: &str) -> Option<PathBuf> {
-        self.studio.get()?.as_ref().ok()?.temp(addon, name)
+    fn temp_file(&self, addon: &str, name: &str) -> Option<(PathBuf, Vec<ClipId>)> {
+        let (file, clip) = self.studio.get()?.as_ref().ok()?.temp(addon, name)?;
+        Some((file, vec![clip]))
     }
 
     fn forget(&self, addon: &str) {
@@ -127,7 +129,7 @@ impl bsp_studio::Library for Parts {
 
     fn keep_picture(&self, addon: &str, name: &str, picture: Vec<u8>) -> Result<(), Fault> {
         let file = self.paths.kept_picture_file(addon, name);
-        bsp_store::atomic::write(&file, &picture)
-            .map_err(|error| fault(FaultKind::Failed, format!("The picture was not kept: {error}")))
+        keep::write(&self.paths.addon_data_dir(addon), &file, &picture)
+            .map_err(|error| keep::fault_of("The picture", &error))
     }
 }

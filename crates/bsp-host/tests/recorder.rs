@@ -19,7 +19,7 @@ use support::{App, Place};
 
 /// An add-on that brings a game and may record.
 fn setup() -> Setup {
-    let wish = |permission| Wish { permission, reason: String::new() };
+    let wish = |permission| Wish { permission, reason: "for the test".to_owned() };
     Setup {
         contributions: vec![Contribution::new("page", Where::Page, "Page")],
         permissions: vec![wish(Permission::Game), wish(Permission::Record)],

@@ -14,7 +14,7 @@
 //! #[fact]
 //! struct Sent { at: Time }
 //!
-//! #[derive(Settings, Default)]
+//! #[derive(Settings)]
 //! struct Prefs {
 //!     /// Webhook address
 //!     /// Discord shows it under Channel settings, Integrations.

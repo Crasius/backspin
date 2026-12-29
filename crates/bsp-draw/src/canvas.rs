@@ -3,9 +3,11 @@
 use std::collections::HashMap;
 
 use backspin_contract::view::Tone;
+use bsp_input::mesh::{Mesh, Vertex};
+use bsp_input::raster;
 use resvg::tiny_skia::{
-    Color, FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pattern,
-    Pixmap, Rect as SkRect, Shader, SpreadMode, Stroke, Transform,
+    Color, FillRule, FilterQuality, IntSize, LineCap, LineJoin, Mask, Paint, Path, PathBuilder,
+    Pattern, Pixmap, Rect as SkRect, Shader, SpreadMode, Stroke, Transform,
 };
 use resvg::usvg;
 
@@ -200,6 +202,36 @@ impl Canvas {
         self.pixels.stroke_path(path, &paint(ink), &stroke, to_pixels, self.window.as_ref());
     }
 
+    /// A line through points of their own width and colour, as the app draws one
+    /// (`ui_view::drawing`): one surface without seams, its edge fading over a pixel.
+    pub(crate) fn strip(&mut self, path: Vec<([f32; 2], f32, Ink)>) {
+        let scale = self.scale;
+        let to_pixels =
+            |(at, width, ink): ([f32; 2], f32, Ink)| (at.map(|at| at * scale), width * scale, ink);
+        let mesh = strip(path.into_iter().map(to_pixels).collect());
+        let mut low = [f32::INFINITY; 2];
+        let mut high = [0.0_f32; 2];
+        for vertex in &mesh.vertices {
+            for axis in [0, 1] {
+                low[axis] = low[axis].min(vertex.pos[axis]);
+                high[axis] = high[axis].max(vertex.pos[axis]);
+            }
+        }
+        #[expect(clippy::cast_precision_loss, reason = "a picture's sides")]
+        let sides = [self.pixels.width() as f32, self.pixels.height() as f32];
+        let low = low.map(|at| at.max(0.0).floor());
+        let size = [0, 1].map(|axis| whole(high[axis].min(sides[axis]).ceil() - low[axis]));
+        let [Some(width), Some(height)] = size else { return };
+        let mut drawn = raster::Canvas::new(width, height);
+        drawn.draw(&mesh, low.map(|at| -at));
+        let size = IntSize::from_wh(width, height);
+        let pixels = size.and_then(|size| Pixmap::from_vec(drawn.pixels().to_vec(), size));
+        let Some(drawn) = pixels else { return };
+        let place = Transform::from_translate(low[0], low[1]);
+        let plain = resvg::tiny_skia::PixmapPaint::default();
+        self.pixels.draw_pixmap(0, 0, drawn.as_ref(), &plain, place, self.window.as_ref());
+    }
+
     /// The line around `rect`, inside it.
     pub(crate) fn edge(&mut self, rect: Rect, round: f32, (width, ink): (f32, Ink)) {
         let inside = rounded(rect.shrunk(width / 2.0), round - width / 2.0);
@@ -262,6 +294,56 @@ impl Canvas {
             self.pixels.fill_path(&path, &paint, FillRule::Winding, to_pixels, window);
         }
     }
+}
+
+/// The width over which the edge of a strip fades, in pixels.
+const FEATHER: f32 = 1.0;
+
+/// The surface of a line through `path`: across every point its two soft edges and the two sides
+/// between them.
+fn strip(mut path: Vec<([f32; 2], f32, Ink)>) -> Mesh {
+    let mut mesh = Mesh::default();
+    let apart = |a: [f32; 2], b: [f32; 2]| [b[0] - a[0], b[1] - a[1]];
+    path.dedup_by(|next, last| {
+        let [x, y] = apart(last.0, next.0);
+        x.hypot(y) < 0.01
+    });
+    if path.len() < 2 {
+        return mesh;
+    }
+    let unit = |[x, y]: [f32; 2]| {
+        let length = x.hypot(y).max(f32::EPSILON);
+        [x / length, y / length]
+    };
+    let mut before: Option<[f32; 2]> = None;
+    for (at, &(point, width, ink)) in path.iter().enumerate() {
+        // A line thinner than the feather is as wide as it, and as much fainter.
+        let ink = faded(ink, (width / FEATHER).min(1.0));
+        let clear = [ink[0], ink[1], ink[2], 0];
+        let inner = (width - FEATHER).max(0.0) / 2.0;
+        let outer = width.max(FEATHER) / 2.0 + FEATHER / 2.0;
+        let into = before.map(|before| unit(apart(before, point)));
+        let out = path.get(at + 1).map(|after| unit(apart(point, after.0)));
+        let first = into.or(out).unwrap_or_default();
+        let second = out.or(into).unwrap_or_default();
+        let along = unit([first[0] + second[0], first[1] + second[1]]);
+        // The outside of a sharp bend is cut off at twice the width.
+        let bend = (first[0] * along[0] + first[1] * along[1]).max(0.5);
+        let across = [-along[1] / bend, along[0] / bend];
+        for (off, colour) in [(-outer, clear), (-inner, ink), (inner, ink), (outer, clear)] {
+            let pos = [point[0] + across[0] * off, point[1] + across[1] * off];
+            mesh.vertices.push(Vertex { pos, colour });
+        }
+        before = Some(point);
+    }
+    let rows = u32::try_from(path.len()).unwrap_or(0);
+    for row in 1..rows {
+        for column in 0..3 {
+            let (above, below) = ((row - 1) * 4 + column, row * 4 + column);
+            mesh.indices.extend([above, above + 1, below, above + 1, below + 1, below]);
+        }
+    }
+    mesh
 }
 
 /// A side as whole pixels; `None` for none, or for more than any picture here has.

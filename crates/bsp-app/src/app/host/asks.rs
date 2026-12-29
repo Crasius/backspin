@@ -1,23 +1,28 @@
 //! What add-ons ask the user or the app for ([`ui_view::Asked`]), and how it is answered.
 //!
 //! - **Questions** stand one at a time in the app's one dialog, in the order they came: a yes or
-//!   no, a secret, whether clips may leave this PC. The add-on's name is always said, so nobody
-//!   takes its question for Backspin's.
+//!   no, a secret, whether clips may leave this PC. A yes or no starts on Cancel.
+//! - **An add-on always signs** ([`dialog::signature`]): its name stands over the title of its
+//!   questions and dialogs and before its quiet lines, where it cannot draw, so nobody takes its
+//!   words for Backspin's.
 //! - **Sending clips off this PC** is asked once for an address: the first clip, its size and where
 //!   it goes. The host remembers the yes.
 //! - **A dialog of an add-on's own** ([`Sheet`]) holds its view until the user closes it or the
 //!   add-on does; closing it ends what the add-on did in it.
+//! - **Deleting clips** is Backspin's own question and its own way of deleting; the add-on only
+//!   says which.
 //! - **Everything else is done at once**: a quiet line, a page, a clip, an address in the browser,
 //!   text on the clipboard, a folder.
 //!
-//! An add-on that no longer waits (it was switched off, or stopped) takes its question back.
+//! An add-on that no longer waits (it was switched off, or stopped) takes its question back, and
+//! what a host asked goes with it ([`Asks::forget`]).
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use backspin_contract::encode;
 use backspin_contract::link::{About, ToHost};
-use backspin_contract::op::{Fault, FaultKind, Op, Target};
+use backspin_contract::op::{ClipOp, Fault, FaultKind, Op, Target};
 use backspin_contract::package::{Setting, SettingKind};
 use backspin_contract::place::{Contribution, Place};
 use bsp_i18n::t;
@@ -82,6 +87,24 @@ impl Asks {
         !self.questions.is_empty() || !self.sheets.is_empty() || self.removal.is_some()
     }
 
+    /// The host that asked is gone, and nobody waits for an answer any more.
+    pub fn forget(&mut self) {
+        self.questions.clear();
+        self.sheets.clear();
+        self.secret.clear();
+        self.stood = None;
+        self.folder.take_if(|(whom, _)| matches!(whom, Folder::Ask(_)));
+    }
+
+    /// Nobody waits for the answer to `ask` any more.
+    fn cancel(&mut self, ask: u64) {
+        if self.stood == Some(ask) {
+            self.secret.clear();
+        }
+        self.questions.retain(|question| question.ask != ask);
+        self.sheets.retain(|sheet| sheet.ask != ask);
+    }
+
     /// Asks before `addon` is taken out.
     pub fn remove(&mut self, addon: String) {
         self.removal = Some((addon, false));
@@ -94,8 +117,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
         take(app, ctx, asked);
     }
     for gone in app.host.places.take_cancelled() {
-        app.host.asks.questions.retain(|question| question.ask != gone);
-        app.host.asks.sheets.retain(|sheet| sheet.ask != gone);
+        app.host.asks.cancel(gone);
     }
     let now = ctx.input(|input| input.time);
     for (addon, words) in app.host.places.take_failed() {
@@ -126,7 +148,10 @@ fn take(app: &mut App, ctx: &Context, asked: Asked) {
     let ask = asked.ask;
     let now = ctx.input(|input| input.time);
     match asked.what {
-        Wanted::ToSend { .. } | Wanted::Op(Op::Confirm { .. } | Op::SetSecret { .. }) => {
+        Wanted::ToSend { .. }
+        | Wanted::Op(
+            Op::Confirm { .. } | Op::SetSecret { .. } | Op::Clips(ClipOp::Delete(_)),
+        ) => {
             app.host.asks.questions.push_back(asked);
         }
         Wanted::Op(Op::Tell { text, is_error, opens }) => {
@@ -135,7 +160,7 @@ fn take(app: &mut App, ctx: &Context, asked: Asked) {
                 let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), said.clone()));
                 app.toasts.error(now, said, ways);
             } else {
-                app.toasts.success(now, text, opens.and_then(opens_link));
+                app.toasts.success(now, said, opens.and_then(opens_link));
             }
             done(app, ask);
         }
@@ -295,15 +320,20 @@ pub fn show(app: &mut App, ctx: &Context) {
             let name = name_of(app, &question.addon);
             to_send(ctx, (&question, &name, is_new), clip.as_deref(), (clips.len(), *bytes, to))
         }
-        Wanted::Op(Op::Confirm { title, text, yes, is_danger }) => dialog::ask(
+        Wanted::Op(Op::Clips(ClipOp::Delete(clips))) => {
+            let from = from(app, &question.addon);
+            delete(app, ctx, (&question, &from, is_new), clips)
+        }
+        Wanted::Op(Op::Confirm { title, text, yes, is_danger }) => dialog::ask_signed(
             ctx,
+            Some(&from(app, &question.addon)),
             &Question {
                 id: id(&question),
                 title,
                 lines: &[text],
                 yes,
                 is_destructive: *is_danger,
-                focus: if *is_danger { Focus::No } else { Focus::Yes },
+                focus: Focus::No,
                 is_new,
             },
         ),
@@ -322,6 +352,51 @@ pub fn show(app: &mut App, ctx: &Context) {
 
 fn id(question: &Asked) -> Id {
     Id::unique(("add-on question", question.ask))
+}
+
+/// Who asks, over the title.
+fn from(app: &App, addon: &str) -> String {
+    t!("ask.from", name = name_of(app, addon))
+}
+
+/// "Delete 3 clips?", in Backspin's words; a yes deletes them as the user's own delete does.
+fn delete(
+    app: &mut App,
+    ctx: &Context,
+    (question, from, is_new): (&Asked, &str, bool),
+    clips: &[backspin_contract::clip::ClipId],
+) -> Answer {
+    let clips: Vec<_> = clips
+        .iter()
+        .filter_map(|clip| library_id(*clip))
+        .filter(|clip| app.library.entry(*clip).is_some())
+        .collect();
+    let title = match clips.as_slice() {
+        // They are gone already.
+        [] => return Answer::Yes,
+        [clip] => {
+            let entry = app.library.entry(*clip);
+            let title = entry.map(|entry| ui_library::logic::words::title(&entry.sidecar));
+            t!("ask.delete.one", title = title.unwrap_or_default())
+        }
+        several => t!("ask.delete.many", count = several.len()),
+    };
+    let question = Question {
+        id: id(question),
+        title: &title,
+        lines: &[t!("ask.delete.why")],
+        yes: t!("ask.delete.yes"),
+        is_destructive: true,
+        focus: Focus::No,
+        is_new,
+    };
+    let answer = dialog::ask_signed(ctx, Some(from), &question);
+    if answer == Answer::Yes {
+        for clip in clips {
+            app.library.delete_here(clip);
+        }
+    }
+    answer
 }
 
 /// "Send to discord.com?": which clip, how large, and that the yes holds for this address.
@@ -449,6 +524,7 @@ fn show_sheet(app: &mut App, ctx: &Context) {
     let id = Id::unique(("add-on dialog", sheet.ask));
     let draw = |ui: &mut Ui| {
         ui.set_max_height(tallest);
+        dialog::signature(ui, &t!("ask.from", name = &sheet.added.addon_name));
         dialog::title(ui, &sheet.title);
         dialog::gap(ui);
         painter.view(ui, &sheet.added, &About::None);
@@ -492,6 +568,7 @@ fn popup(
             ui.set_width(tokens::MENU_WIDTH);
             ui.set_max_height(tallest);
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            dialog::signature(ui, &t!("ask.from", name = &sheet.added.addon_name));
             if !sheet.title.is_empty() {
                 panel::group_title(ui, &sheet.title);
             }

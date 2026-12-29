@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 backspin-contract.workspace = true
+# Triangles that meet without a seam, for a line that changes along its way (`raster`).
+bsp-input.workspace = true
 # Shaping as egui shapes the app's own words.
 harfrust.workspace = true
 # The painter (its tiny-skia) and the reader of the app's icons, which are SVG.

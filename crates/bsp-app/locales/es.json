@@ -486,8 +486,6 @@
     "needs_exe": "no indica ningún programa, pero necesita uno"
   },
   "addon": {
-    "look": "Usar los colores propios del complemento",
-    "look_where": "En sus páginas, diálogos y paneles",
     "title": "Add-ons",
     "about": "Acerca de {name}",
     "start_again": "Volver a iniciar",
@@ -532,7 +530,6 @@
       "title": "Lo que puede hacer",
       "internet": "Conectarse a {host}",
       "send_clips": "Enviar clips fuera de esta PC",
-      "storage": "Copiar clips al lugar que configures",
       "files_of": "Leer archivos de {name}",
       "files": "Leer los archivos del juego",
       "home_network": "Ofrecer clips a los dispositivos de casa",
@@ -540,8 +537,7 @@
       "make_clips": "Agregar clips nuevos",
       "delete_clips": "Eliminar clips",
       "record": "Iniciar y detener grabaciones",
-      "game": "Notar lo que pasa en el juego",
-      "input": "Ver tus teclas y movimientos del mouse grabados"
+      "game": "Notar lo que pasa en el juego"
     },
     "stopped": "Se detuvo. Se inicia de nuevo cuando lo necesites.",
     "paused": "Se detuvo varias veces y está en pausa.",
@@ -567,6 +563,13 @@
     "jobs": "Add-ons trabajando"
   },
   "ask": {
+    "from": "Del add-on {name}",
+    "delete": {
+      "one": "¿Eliminar «{title}»?",
+      "many": "¿Eliminar {count} clips?",
+      "why": "No se puede deshacer. Las copias en otros lugares se conservan.",
+      "yes": "Eliminar"
+    },
     "failed": "{name} no pudo hacerlo.",
     "no_picker": "La ventana de carpetas no se abrió: {why}",
     "send": {

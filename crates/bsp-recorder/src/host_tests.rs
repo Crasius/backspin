@@ -238,6 +238,28 @@ fn the_next_clip_brings_back_a_host_that_died_young() {
     assert_eq!(next(&heard).1, saved);
 }
 
+/// A host that is about to end takes a line once more. It is no host that died young: the next one is
+/// started at once, and the question that was under way is answered by it.
+#[test]
+fn a_host_on_its_way_out_holds_up_no_question() {
+    let (serves, up) = mpsc::channel();
+    let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
+    let (leaving, heard) = server(&stage.name);
+    stage.link.needs(Needs::Games);
+    let code = stage.link.code(kovaaks());
+    let waits = thread::spawn(move || code.ask(question()));
+    let (_, first) = asked(&heard);
+    drop(leaving);
+
+    let (host, heard) = up.recv().unwrap();
+    assert!(matches!(next(&heard).1, ToHost::Hello { .. }));
+    assert_eq!(next(&heard).1, ToHost::Running(Vec::new()));
+    let (client, again) = asked(&heard);
+    assert_eq!(again, first, "the same question");
+    answer(&host, (client, again), Ok(GameAnswer::Silent(PollMemory::default())));
+    assert!(matches!(waits.join().unwrap(), GameAnswer::Silent(_)));
+}
+
 /// While a host that died young is not started again, a clip is saved and the game ends. The end of
 /// the pause brings one, although nothing more is said, and an add-on hears of both once, in their
 /// order, with the game they belong to before them.

@@ -22,6 +22,10 @@
 //!   While a line is wanted it is started again at once, unless it did not live [`LIVES`]: then
 //!   the next thing to say tries again, at most every [`LIVES`], and the end of that pause does while
 //!   a question is open.
+//! - **A host on its way out** still answers for a moment: its pipe has a place for each of its
+//!   clients, and they go one after the other. A line it took although nobody started it, and that
+//!   ends soon, says nothing of the next host, so that is started at once and no question counts it
+//!   as one that ended on it; [`MOST_LEAVING`] in a row at most.
 //! - **What waits for a host.** A clip that was saved and the end of a game are said once and an
 //!   add-on may live on them, so they are kept while there is no line ([`Keeper::kept`]) and go out
 //!   in their order when there is one. The first of them that comes sets a deadline for the end of
@@ -54,6 +58,9 @@ const MOST_TRIES: u32 = 3;
 const IDLE: Duration = Duration::from_secs(60);
 /// How long a host lives at least that is started again at once.
 const LIVES: TimeSpan = TimeSpan::from_secs(20);
+/// How many hosts on their way out one line may meet in a row (our own number): as many as a pipe has
+/// places.
+const MOST_LEAVING: u32 = 4;
 /// What waits for a host at most: an evening's clips.
 const MOST_KEPT: usize = 128;
 /// Windows announces no pipe that opens, so the line looks again with a growing pause, about 10 s
@@ -115,6 +122,8 @@ impl HostLink {
             needs: Needs::Nothing,
             since: clock.now(),
             clock,
+            was_there: false,
+            leaving: 0,
             tried: None,
             does,
             later: VecDeque::new(),
@@ -291,6 +300,10 @@ struct Keeper {
     needs: Needs,
     /// When the connection was made.
     since: Timestamp,
+    /// Whether the host of the connection was there already, and nobody started it for this line.
+    was_there: bool,
+    /// How many of them in a row were on their way out (module doc).
+    leaving: u32,
     /// When the host was last looked for in vain, or did not live long.
     tried: Option<Timestamp>,
     clock: Arc<dyn Clock>,
@@ -500,11 +513,13 @@ impl Keeper {
     /// Finds the host, starting it when none answers, and says who is there.
     fn find(&mut self) -> Result<HostClient, IpcError> {
         let mut tries = 0;
+        self.was_there = true;
         let client = loop {
             match self.connect() {
                 Ok(client) => break client,
                 Err(IpcError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
-                    if tries == 0 {
+                    if self.was_there {
+                        self.was_there = false;
                         (self.start)()?;
                     } else if tries >= TRIES {
                         return Err(error.into());
@@ -561,12 +576,19 @@ impl Keeper {
     fn ended(&mut self, why: &str) {
         tracing::warn!("the add-on host ended: {why}");
         self.client = None;
-        for ask in self.open.keys().copied().collect::<Vec<_>>() {
-            self.ended_on(ask, "the add-on host ended");
+        let now = self.clock.now();
+        let is_young = now.since(self.since) < LIVES;
+        let was_leaving = is_young && self.was_there && self.leaving < MOST_LEAVING;
+        if was_leaving {
+            self.leaving += 1;
+        } else {
+            self.leaving = 0;
+            for ask in self.open.keys().copied().collect::<Vec<_>>() {
+                self.ended_on(ask, "the add-on host ended");
+            }
         }
         self.line.hear(FromHost::Silent(String::new()));
-        let now = self.clock.now();
-        self.tried = (now.since(self.since) < LIVES).then_some(now);
+        self.tried = (is_young && !was_leaving).then_some(now);
         if self.is_wanted() || self.is_due || !self.open.is_empty() {
             self.back();
         }

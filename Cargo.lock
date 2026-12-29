@@ -541,6 +541,7 @@ dependencies = [
  "backspin",
  "backspin-contract",
  "backspin-words",
+ "bsp-integration",
  "bsp-ipc",
  "bsp-model",
  "bsp-store",
@@ -887,7 +888,6 @@ dependencies = [
  "game-overwatch",
  "game-the-finals",
  "game-valorant",
- "serde",
  "serde_json",
 ]
 
@@ -1097,6 +1097,7 @@ version = "0.7.3"
 dependencies = [
  "backspin-contract",
  "bsp-i18n",
+ "bsp-integration",
  "bsp-model",
  "bsp-testkit",
  "serde",

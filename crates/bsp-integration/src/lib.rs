@@ -46,6 +46,7 @@
 
 mod about;
 mod code;
+mod description;
 mod facts;
 mod gsi;
 mod hud;
@@ -69,6 +70,7 @@ pub use code::{
     Code, GameAnswer, GameAsk, GameCode, LogLine, LogSaid, Native, Reach, Reached, Running, Said,
     SaidEvent, SaidMatch,
 };
+pub use description::{Description, FORMAT};
 pub use facts::{Fact, FactKind};
 pub use gsi::{DynGsiTracker, GsiDef, GsiPayload, GsiTracker, GsiTrackerDef, MatchInfo};
 pub use hud::{HudDef, HudLanguage};
@@ -194,16 +196,28 @@ impl Game {
     /// Its facts as JSON: what its package says of it.
     #[expect(clippy::wrong_self_convention, reason = "a game is copied nowhere")]
     pub fn to_json(&self) -> serde_json::Result<String> {
-        serde_json::to_string(self)
+        #[derive(Serialize)]
+        struct Written<'a> {
+            format: u32,
+            #[serde(flatten)]
+            game: &'a Game,
+        }
+        serde_json::to_string(&Written { format: FORMAT, game: self })
     }
 
-    /// The game a package says. `files` gives every file of a folder below the package's `game/`
-    /// by its name: the HUD profiles, one folder per language. What is read holds for the rest
-    /// of the process ([`bsp_model::kept`]).
+    /// The game a package says, `is_ours` when that came with Backspin; an error when anything is
+    /// wrong with it ([`Description::problems`]). `files` gives every file of a folder below the
+    /// package's `game/` by its name: the HUD profiles, one folder per language. What is read holds
+    /// for the rest of the process ([`bsp_model::kept`]).
     pub fn read(
         json: &str,
+        is_ours: bool,
         mut files: impl FnMut(&str) -> std::io::Result<Vec<(String, Vec<u8>)>>,
     ) -> std::io::Result<&'static Self> {
+        let problems = Description::read(json).map(|own| own.problems(is_ours));
+        if let Some(problem) = problems.map_err(std::io::Error::other)?.into_iter().next() {
+            return Err(std::io::Error::other(problem));
+        }
         let mut game: Self = serde_json::from_str(json)?;
         if let Some(hud) = &mut game.hud {
             let mut languages = hud.languages.to_vec();
@@ -304,14 +318,17 @@ mod tests {
             assert_eq!(folder, "hud/en");
             Ok(vec![("profile.json".to_owned(), b"{}".to_vec())])
         };
-        let read = Game::read(&json, files).unwrap();
+        let read = Game::read(&json, true, files).unwrap();
         assert_eq!(read.to_json().unwrap(), json);
         assert_eq!(read.art_credit.unwrap().get(), GAME.art_credit.unwrap().get());
         assert_eq!(read.event("win").map(|def| def.id), Some("win"));
         assert_eq!(read.hud.unwrap().languages[0].files, [("profile.json", &b"{}"[..])]);
 
         let missing = |_: &str| Err(std::io::ErrorKind::NotFound.into());
-        assert!(Game::read(&json, missing).is_err(), "a HUD game without its profiles is none");
+        assert!(
+            Game::read(&json, true, missing).is_err(),
+            "a HUD game without its profiles is none"
+        );
         let named = read.by_name_only();
         assert!(named.sources().is_empty() && named.executables == GAME.executables);
     }

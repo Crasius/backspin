@@ -72,22 +72,26 @@ fn row(
         (setting.label.as_str(), (!setting.hint.is_empty()).then_some(setting.hint.as_str()));
     let room = control_size(&setting.kind, ui.available_width());
     let height = panel::setting_height(ui, ui.available_width(), words, room);
-    rows.setting_of(ui, height, words, |ui| {
-        if !form::matters(setting, &values) {
-            ui.disable();
-        }
-        if let SettingKind::Secret { placeholder } = &setting.kind {
-            let typed = secret(ui, drafts, (id, setting), (placeholder, is_set))?;
-            return Some(Changed::Secret(id.clone(), setting.key.clone(), typed));
-        }
-        if setting.kind == SettingKind::Folder
-            && Button::secondary(t!("addon.change")).named(&setting.label).show(ui).clicked()
-        {
-            return Some(Changed::Folder(id.clone(), setting.key.clone()));
-        }
-        let value = control(ui, drafts, (id, setting), values.get(&setting.key))?;
-        Some(Changed::Value(id.clone(), setting.key.clone(), value))
-    })
+    // Two settings under different headings may have the same name.
+    let row = |ui: &mut Ui| {
+        rows.setting_of(ui, height, words, |ui| {
+            if !form::matters(setting, &values) {
+                ui.disable();
+            }
+            if let SettingKind::Secret { placeholder } = &setting.kind {
+                let typed = secret(ui, drafts, (id, setting), (placeholder, is_set))?;
+                return Some(Changed::Secret(id.clone(), setting.key.clone(), typed));
+            }
+            if setting.kind == SettingKind::Folder
+                && Button::secondary(t!("addon.change")).named(&setting.label).show(ui).clicked()
+            {
+                return Some(Changed::Folder(id.clone(), setting.key.clone()));
+            }
+            let value = control(ui, drafts, (id, setting), values.get(&setting.key))?;
+            Some(Changed::Value(id.clone(), setting.key.clone(), value))
+        })
+    };
+    ui.push_id(&setting.key, row).inner
 }
 
 /// The most room the control of a kind takes in a row `row` wide.

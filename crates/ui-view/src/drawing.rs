@@ -13,8 +13,8 @@ use egui::{Align2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Stroke, Vec
 use ui_theme::theme::fonts::{self, TextWeight};
 use ui_theme::theme::{Palette, icons, tokens::TypeRole};
 
-use crate::look;
 use crate::parts::{Pictures, Shown};
+use crate::{limits, look};
 
 /// The longest straight piece of a curved line, in points.
 const PIECE: f32 = 2.0;
@@ -22,6 +22,11 @@ const PIECE: f32 = 2.0;
 const FEATHER: f32 = 1.0;
 /// The steps of a quarter circle in a rounded corner.
 const ARC: u8 = 8;
+
+/// The height of a layer's picture (`bsp_draw::HIGH`).
+const PICTURE: f32 = 360.0;
+/// The largest letters on the screen: larger ones would fill the store of the drawn letters.
+const LETTERS: f32 = 256.0;
 
 /// What a drawing takes from the app: the colours of its theme and the pictures of its add-on.
 pub struct Ink<'a> {
@@ -92,11 +97,15 @@ fn settle(shape: &mut Shape, palette: &Palette) {
         | Shape::Icon { color, .. } => fix(color),
         Shape::Rect { fill, line, .. } | Shape::Circle { fill, line, .. } => {
             fill.iter_mut().for_each(fix);
-            line.iter_mut().for_each(|(_, color)| fix(color));
+            if let Some((_, color)) = line {
+                fix(color);
+            }
         }
         Shape::Ink { edge, .. } => edge.iter_mut().for_each(|(_, color)| fix(color)),
         Shape::Cut { shapes, .. } => {
-            shapes.iter_mut().for_each(|shape| settle(shape, palette));
+            for shape in shapes {
+                settle(shape, palette);
+            }
         }
         Shape::Picture { .. } => {}
     }
@@ -169,12 +178,14 @@ impl Hand {
                 }
             }
             Shape::Word { center, text, size, most, color: own, face, is_bold } => {
-                let font = FontId::new(size * self.scale, self.family(*face, *is_bold));
+                let Some(size) = self.letters(*size) else { return };
+                let font = FontId::new(size, self.family(*face, *is_bold));
                 self.word(self.at(*center), (text, font), most * self.scale, color(*own, palette));
             }
             Shape::Text { at, text, size, color: own, align } => {
+                let Some(size) = self.letters(*size) else { return };
                 // Whole half points: a drawing that is sized needs no new glyphs in every frame.
-                let size = (size * self.scale * 2.0).round().max(2.0) / 2.0;
+                let size = (size * 2.0).round().max(2.0) / 2.0;
                 let font = TypeRole::Body.font_at(size);
                 self.painter.text(self.at(*at), anchor(*align), text, font, color(*own, palette));
             }
@@ -214,6 +225,12 @@ impl Hand {
         self.painter.add(line(0.0, None));
     }
 
+    /// The size of letters on the screen; `None` for what an export does not draw either
+    /// (`bsp-draw`): none, or higher than two pictures.
+    fn letters(&self, size: f32) -> Option<f32> {
+        (size > 0.0 && size <= 2.0 * PICTURE).then(|| (size * self.scale).min(LETTERS))
+    }
+
     fn family(&self, face: Face, is_bold: bool) -> FontFamily {
         let (weight, axis) =
             if is_bold { (TextWeight::Bold, 700) } else { (TextWeight::Medium, 500) };
@@ -244,6 +261,10 @@ impl Hand {
     fn polygon(&self, points: &[Pos2], fill: Color32) {
         if is_convex(points) {
             self.painter.add(PathShape::convex_polygon(points.to_vec(), fill, Stroke::NONE));
+            return;
+        }
+        // More take longer than a frame; what comes from an add-on was looked at already.
+        if points.len() > limits::OUTLINE {
             return;
         }
         let mut mesh = Mesh::default();

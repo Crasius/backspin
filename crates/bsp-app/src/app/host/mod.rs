@@ -56,7 +56,7 @@ use self::line::{Line, State};
 use self::list::Asked;
 use self::values::Changed;
 use super::App;
-use super::nav::{Move, Page};
+use super::nav::{Move, Page, Section};
 
 /// What the app needs from outside for its add-ons (`super::parts`).
 pub struct HostParts {
@@ -211,6 +211,9 @@ pub fn follow(app: &mut App, ctx: &Context) {
     if is_new {
         ctx.request_repaint();
     }
+    for (addon, name) in app.host.places.take_changed_pictures() {
+        app.pictures.kept(&addon, &name);
+    }
     pictures::follow(app, ctx, is_new);
     brought::follow(app, ctx, is_new);
     storages::follow(app);
@@ -234,6 +237,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
         app.host.places.send(ToHost::Language(tag.to_owned()));
     }
     if let Some(clips) = app.host.places.take_changed_clips() {
+        app.pictures.clips_changed(&clips);
         let clips: Option<Vec<ClipId>> = clips.into_iter().map(library_id).collect();
         app.library.read_again(&clips.unwrap_or_default(), &app.background);
     }
@@ -310,14 +314,19 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
         Asked::StartHost => app.host.start(),
         Asked::Add => asks::pick_addon(app, ctx),
         Asked::Remove(addon) => app.host.asks.remove(addon),
-        Asked::Piece(addon, piece, shows) => {
-            let key = details::piece_key(&addon, &piece);
+        Asked::Pieces(addon, pieces, shows) => {
             let hidden = &mut app.ui_state.hidden_pieces;
-            hidden.retain(|own| *own != key);
-            if !shows {
-                hidden.push(key);
+            for piece in pieces {
+                let key = details::piece_key(&addon, &piece);
+                hidden.retain(|own| *own != key);
+                if !shows {
+                    hidden.push(key);
+                }
             }
             app.host.places.set_hidden(hidden.clone());
+        }
+        Asked::Colours => {
+            super::actions::navigate(app, ctx, Move::Open(Page::Settings(Section::General)));
         }
         Asked::Allow(id, permission, is_allowed) => {
             app.host.places.allow(&id, &permission, is_allowed);

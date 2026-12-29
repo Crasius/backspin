@@ -150,9 +150,7 @@ fn take(app: &mut App, ctx: &Context, asked: Asked) {
     let now = ctx.input(|input| input.time);
     match asked.what {
         Wanted::ToSend { .. }
-        | Wanted::Op(
-            Op::Confirm { .. } | Op::SetSecret { .. } | Op::Clips(ClipOp::Delete(_)),
-        ) => {
+        | Wanted::Op(Op::Confirm { .. } | Op::SetSecret { .. } | Op::Clips(ClipOp::Delete(_))) => {
             app.host.asks.questions.push_back(asked);
         }
         Wanted::Op(Op::Tell { text, is_error, opens }) => {

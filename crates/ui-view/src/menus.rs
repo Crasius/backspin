@@ -89,7 +89,7 @@ pub(crate) fn keys(d: &Drawer<'_, '_>, ui: &Ui, entries: &[MenuEntry], is_listen
         let is_free = !entry.key.is_empty() && entry.disabled_because.is_none();
         if let Some(action) = entry.action.filter(|_| is_free)
             && let Some(key) = shortcut(&entry.key)
-            && is_pressed(ui.ctx(), &key)
+            && is_pressed(ui.ctx(), key)
         {
             d.run(action, Value::None);
         }
@@ -97,12 +97,12 @@ pub(crate) fn keys(d: &Drawer<'_, '_>, ui: &Ui, entries: &[MenuEntry], is_listen
 }
 
 /// Takes the press of `key`; one without Ctrl or Alt rests while the user types.
-pub(crate) fn is_pressed(ctx: &Context, key: &KeyboardShortcut) -> bool {
+pub(crate) fn is_pressed(ctx: &Context, key: KeyboardShortcut) -> bool {
     let is_plain = !key.modifiers.command && !key.modifiers.alt;
     if is_plain && ui_theme::keys::is_typing(ctx) {
         return false;
     }
-    ctx.input_mut(|input| input.consume_shortcut(key))
+    ctx.input_mut(|input| input.consume_shortcut(&key))
 }
 
 /// A key as an add-on writes it: `F2`, `Del`, `Ctrl+Shift+N`.

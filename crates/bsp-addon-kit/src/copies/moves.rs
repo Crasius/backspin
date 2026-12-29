@@ -293,7 +293,7 @@ impl<M: Send + 'static> Moves<M> {
 
     /// Tells the jobs that wait for a clip what became of it (`super::sends`); `gate` says why no
     /// clip may go now.
-    pub(super) fn answer_sends(&mut self, gate: Option<Kept>) {
+    pub(super) fn answer_sends(&mut self, gate: Option<&Kept>) {
         for clip in self.sends.clips() {
             if self.row.flies(clip) {
                 continue;
@@ -303,7 +303,7 @@ impl<M: Send + 'static> Moves<M> {
                 Err(skipped.reason.clone())
             } else if self.asked.contains(&clip) {
                 let halted = self.halted.clone();
-                let Some(why) = halted.or_else(|| gate.clone()) else { continue };
+                let Some(why) = halted.or_else(|| gate.cloned()) else { continue };
                 self.settled(clip);
                 Err(why)
             } else {

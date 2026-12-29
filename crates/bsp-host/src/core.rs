@@ -133,8 +133,11 @@ pub(crate) enum Event {
         run: u64,
         content: Blob,
     },
-    /// A storage does something else now.
-    Stored(String),
+    /// A storage does something else now, or (not `is_up`) its engine ended.
+    Stored {
+        addon: String,
+        is_up: bool,
+    },
     /// A storage needs an address its add-on signs.
     Sign {
         addon: String,
@@ -153,6 +156,8 @@ pub(crate) enum Event {
         addon: String,
         text: String,
     },
+    /// A run of a game is over, and its clips are in the library.
+    Over(GameRun),
     /// The host shall end.
     Stop,
 }
@@ -294,6 +299,8 @@ pub(crate) struct Core {
     leaves: Option<Due>,
     /// Every game that runs, the one in front first.
     games: Vec<GameRun>,
+    /// Runs that are over, until their last clips are in the library.
+    ending: Vec<GameRun>,
     /// The click behind what an add-on says, while it is read ([`Core::said`]).
     behind: Option<Click>,
     /// The last number given: a start, a view, a question, a job, a call.
@@ -304,7 +311,7 @@ pub(crate) struct Core {
 }
 
 #[expect(clippy::disallowed_methods, reason = "the core waits for its own times on the real clock")]
-fn clock() -> Instant {
+pub(crate) fn clock() -> Instant {
     Instant::now()
 }
 
@@ -328,6 +335,7 @@ impl Core {
             times: Times::default(),
             leaves: None,
             games: Vec::new(),
+            ending: Vec::new(),
             behind: None,
             number: 0,
             is_told_addons: true,
@@ -423,7 +431,7 @@ impl Core {
                     self.declared(&addon, &content);
                 }
             }
-            Event::Stored(addon) => self.stored(&addon),
+            Event::Stored { addon, is_up } => self.stored(&addon, is_up),
             Event::Sign { addon, method, args, answer } => {
                 self.sign(&addon, method, args, answer);
             }
@@ -434,6 +442,7 @@ impl Core {
                 }
             }
             Event::Clips(changed) => self.clips_changed(changed),
+            Event::Over(run) => self.over(&run),
             Event::Stop => self.is_over = true,
         }
     }
@@ -446,10 +455,15 @@ impl Core {
             tracing::warn!("The switches of the add-ons start over: {note:?}");
         }
         let mut choices = choices.addons;
+        let mut new = Vec::new();
         for found in packages::find(&self.parts.paths, &self.parts.programs) {
-            let choice = choices.remove(&found.package.id).unwrap_or_default();
-            self.put(found, choice);
+            let choice = choices.remove(&found.package.id);
+            if choice.is_none() {
+                new.push(found.package.id.clone());
+            }
+            self.put(found, choice.unwrap_or_default());
         }
+        self.take_over(&new);
     }
 
     /// Takes a package in, in the place of the one of its id.
@@ -479,16 +493,19 @@ impl Core {
         self.is_told_addons = false;
     }
 
-    fn save_choices(&mut self) {
+    /// Whether they are on the disk now.
+    fn save_choices(&mut self) -> bool {
         // Those of an add-on that is not there now stay: it may be back tomorrow.
         let (mut choices, _) = Choices::load(&self.parts.paths, false);
         for (id, own) in &self.addons {
             choices.addons.insert(id.clone(), own.choice.clone());
         }
-        if let Err(error) = choices.save(&self.parts.paths) {
+        let saved = choices.save(&self.parts.paths);
+        if let Err(error) = &saved {
             tracing::error!("The switches of the add-ons were not saved: {error}");
         }
         self.is_told_addons = false;
+        saved.is_ok()
     }
 
     /// Whether the user wants it and it can run.
@@ -571,7 +588,7 @@ impl Core {
         let Some(own) = self.addons.get(id) else { return false };
         let is_done =
             own.up.as_ref().is_some_and(|up| up.run == run && up.mail.is_quiet_since(until));
-        let runs = self.games.iter().any(|run| own.games.contains(&run.game));
+        let runs = self.games.iter().chain(&self.ending).any(|run| own.games.contains(&run.game));
         is_done
             && !runs
             && !own.package.setup.works_in_background
@@ -698,6 +715,7 @@ impl Core {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm for each message")]
     fn told(&mut self, client: ClientId, message: ToHost) {
         // A program says first who it is; one of another contract never gets that far.
         if !self.clients.contains_key(&client) && !matches!(message, ToHost::Hello { .. }) {
@@ -1165,6 +1183,7 @@ impl Core {
 
     /// Starts an operation, or answers it at once. What the recorder is told of a running game
     /// goes to `recorder`, so one step stays together.
+    #[expect(clippy::too_many_lines, reason = "one arm for each operation")]
     fn start_op(&mut self, key: Key, op: Op, recorder: &mut Vec<RecorderOp>) {
         let is_opening = matches!(
             op,
@@ -1189,7 +1208,7 @@ impl Core {
                 match self.times.add(clock(), after, Then::Wake(key.clone())) {
                     Some(due) => self.doing(&key, Doing::Sleep(due)),
                     None => {
-                        self.answer(&key, Err(fault(FaultKind::Failed, "Nobody waits so long")))
+                        self.answer(&key, Err(fault(FaultKind::Failed, "Nobody waits so long")));
                     }
                 }
             }
@@ -1229,13 +1248,13 @@ impl Core {
                     offer::serve(&http::path_of(&file, &*media, work)?, &title, work)
                 });
             }
-            Op::Job { .. } | Op::JobProgress { .. } => self.start_job(key, op),
+            Op::Job { .. } | Op::JobProgress { .. } => self.start_job(&key, op),
             Op::Media(op) if self.behind.is_none() => self.hold(key, op),
             Op::Media(op) => {
                 let media = Arc::clone(&self.parts.media);
                 self.work(key, move |work| media.run(op, work));
             }
-            Op::Recorder(op) => self.start_order(key, op, recorder),
+            Op::Recorder(op) => self.start_order(&key, op, recorder),
             Op::Storage(op) => self.storage_op(key, op),
             Op::SignIn(service) => {
                 let own = http::Own {
@@ -1298,13 +1317,13 @@ impl Core {
         }
     }
 
-    fn start_job(&mut self, key: Key, op: Op) {
+    fn start_job(&mut self, key: &Key, op: Op) {
         match op {
             Op::Job { title } => {
                 let id = self.next_number();
                 let state = JobState { id, addon: key.addon.clone(), title, ..JobState::default() };
                 self.jobs.insert(id, (key.clone(), state));
-                self.doing(&key, Doing::Job(id));
+                self.doing(key, Doing::Job(id));
                 self.is_told_jobs = false;
             }
             Op::JobProgress { job, part, text } => {
@@ -1318,31 +1337,31 @@ impl Core {
                     }
                     self.is_told_jobs = false;
                 }
-                self.answer(&key, Ok(Blob::default()));
+                self.answer(key, Ok(Blob::default()));
             }
             _ => {}
         }
     }
 
     /// What is told of a running game goes to `step`, the rest is an order of its own.
-    fn start_order(&mut self, key: Key, op: RecorderOp, step: &mut Vec<RecorderOp>) {
+    fn start_order(&mut self, key: &Key, op: RecorderOp, step: &mut Vec<RecorderOp>) {
         if matches!(
             op,
             RecorderOp::Now { .. } | RecorderOp::Moments(_) | RecorderOp::Bookmark { .. }
         ) {
             step.push(op);
-            return self.answer(&key, Ok(Blob::default()));
+            return self.answer(key, Ok(Blob::default()));
         }
         let Some(recorder) = self.newest(Who::Recorder) else {
             let text = "The recorder does not run";
-            return self.answer(&key, Err(fault(FaultKind::Unreachable, text)));
+            return self.answer(key, Err(fault(FaultKind::Unreachable, text)));
         };
         // It never passes what was said before it.
         self.step(&key.addon, step);
         let order = format!("{}-{}-{}", key.addon, key.run, key.ticket.0);
         let addon = key.addon.clone();
         self.orders.insert(order.clone(), key.clone());
-        self.doing(&key, Doing::Order(order.clone()));
+        self.doing(key, Doing::Order(order.clone()));
         self.send(recorder, &FromHost::Order { order, addon, op });
     }
 
@@ -1613,7 +1632,8 @@ impl Core {
     }
 
     /// A run is over when it leaves the list; what the recorder tells of one that goes on changes
-    /// nothing but who is in front.
+    /// nothing but who is in front. Its end is told once the library has the clips it was told of
+    /// before.
     fn games_changed(&mut self, runs: Vec<GameRun>) {
         let is_in = |runs: &[GameRun], own: &GameRun| runs.iter().any(|run| run.id == own.id);
         let before = std::mem::replace(&mut self.games, runs);
@@ -1622,25 +1642,29 @@ impl Core {
         }
         let shared = &self.parts.shared.running;
         shared.write().unwrap_or_else(PoisonError::into_inner).clone_from(&self.games);
-        let over = before.iter().filter(|run| !is_in(&self.games, run)).cloned();
-        let ended: Vec<GameRun> = over
-            .map(|mut run| {
-                if run.ended == Time::default() {
-                    run.ended = crate::runner::now();
-                }
-                run
-            })
-            .collect();
-        let started: Vec<GameRun> =
-            self.games.iter().filter(|run| !is_in(&before, run)).cloned().collect();
-        for run in ended {
-            self.publish(topic::GAME_ENDED, &Blob(encode(&run)));
+        for mut run in before.iter().filter(|run| !is_in(&self.games, run)).cloned() {
+            if run.ended == Time::default() {
+                run.ended = crate::runner::now();
+            }
+            self.ending.push(run.clone());
+            let events = self.parts.events.clone();
+            self.parts.librarian.after(move || {
+                let _ending = events.send(Event::Over(run));
+            });
         }
+        let new = self.games.iter().filter(|run| !is_in(&before, run));
+        let started: Vec<GameRun> = new.cloned().collect();
         for run in started {
             self.publish(topic::GAME_STARTED, &Blob(encode(&run)));
         }
         self.hold_all();
         self.everybody_hears(&ToAddon::Changed(Changed::Running));
+    }
+
+    /// The clips of a run are in the library.
+    fn over(&mut self, run: &GameRun) {
+        self.publish(topic::GAME_ENDED, &Blob(encode(run)));
+        self.ending.retain(|own| own.id != run.id);
     }
 
     // How things stand.

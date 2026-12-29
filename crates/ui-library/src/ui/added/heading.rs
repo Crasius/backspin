@@ -1,18 +1,20 @@
 //! The line over a group of clips. Every game's has this one form: its picture, its title, a quiet
-//! line about it, short words with a dot in their tone ("Victory"), and small pictures at the end.
-//! It is as wide as its group's tiles, so what has no room goes: the small pictures first, then the
-//! end of the line, last the end of the title; under the pointer the tooltip says all of it.
+//! line about it, short words with a dot in their tone ("Victory"), small pictures, and a small
+//! drawing at the end of its row. It is as wide as its group's tiles, so what has no room goes: the
+//! small pictures first, then the drawing, then the end of the line, last the end of the title;
+//! under the pointer the tooltip says all of its words.
 //!
 //! What it says is about the clips under it: where a filter or a sitting leaves some of a group,
 //! the add-on is asked about those ([`Said`]).
 //!
-//! A heading with a menu shows the three dots at its end under the pointer, and opens it there or
-//! on a right click.
+//! A heading with a menu shows the three dots at its end under the pointer, before the drawing so
+//! that one stays where it is, and opens it there or on a right click.
 
 use std::borrow::Cow;
 use std::rc::Rc;
 
 use backspin_contract::clip::ClipId;
+use backspin_contract::drawing::Drawing;
 use backspin_contract::link::About;
 use backspin_contract::place::{self, Badge, Content, Heading, NamedPicture};
 use backspin_contract::view::{Picture, Tone};
@@ -25,6 +27,7 @@ use egui::{
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, Palette, icons};
+use ui_view::drawing;
 use ui_view::{Added, Pictures, Places, Shown};
 
 use crate::logic::groups::Group;
@@ -42,6 +45,8 @@ const DOT: f32 = 6.0;
 const DOT_GAP: f32 = 5.0;
 /// A line shorter than this says nothing: it goes whole.
 const LEAST_LINE: f32 = 48.0;
+/// The drawing at the end: one row's height and a little over the line, which has the room.
+const DRAWING: Vec2 = vec2(96.0, 24.0);
 /// The menu's button.
 const MORE: f32 = HEIGHT;
 
@@ -200,11 +205,23 @@ pub(in crate::ui) fn show(
     }
     let is_open = ui_widgets::controls::menu::is_open(ui, &response);
     let has_more = words.has_menu && (ui.rect_contains_pointer(rect) || is_open);
+    let mut pictures = pictures;
+    let mut room = rect;
+    if let Some(drawing) = drawing_of(ui, rect, words) {
+        let at =
+            Rect::from_center_size(pos2(rect.right() - DRAWING.x / 2.0, rect.center().y), DRAWING);
+        if let Some(pictures) = pictures.as_deref_mut() {
+            let palette = &theme::palette(ui.ctx());
+            let mut ink = drawing::Ink { palette, addon: words.addon, pictures };
+            drawing::paint(ui.painter(), at, drawing, &mut ink);
+        }
+        room.max.x = at.left() - GAP;
+    }
     let more = has_more.then(|| {
-        let at = Rect::from_min_size(pos2(rect.right() - MORE, rect.top()), Vec2::splat(MORE));
+        let at = Rect::from_min_size(pos2(room.right() - MORE, rect.top()), Vec2::splat(MORE));
+        room.max.x = at.left() - GAP;
         more(ui, id, at, is_open)
     });
-    let room = if has_more { rect.with_max_x(rect.right() - MORE - GAP) } else { rect };
     let is_cut = line(ui, room, words, pictures);
     if is_cut && !is_open {
         return (response.on_hover_text(sentence(heading, words.days)), more);
@@ -212,13 +229,58 @@ pub(in crate::ui) fn show(
     (response, more)
 }
 
+/// The heading's drawing where its row has the room for it beside the picture, the title, the line
+/// and the short words.
+fn drawing_of<'a>(ui: &Ui, rect: Rect, words: &Words<'a>) -> Option<&'a Drawing> {
+    let drawing = words.heading.drawing.as_ref()?;
+    let wants = Wants::of(ui, words);
+    // With the button's room, so the drawing does not go when the pointer comes.
+    let more = if words.has_menu { MORE + GAP } else { 0.0 };
+    let has_room = wants.left + wants.title + wants.line + wants.chips + DRAWING.x + GAP + more
+        <= rect.width();
+    has_room.then_some(drawing)
+}
+
+/// The words beside the title, with the days the wall adds.
+fn line_of(words: &Words<'_>) -> String {
+    let line = &words.heading.line;
+    match words.days {
+        Some(days) if line.is_empty() => days.to_owned(),
+        Some(days) => format!("{days}, {line}"),
+        None => line.clone(),
+    }
+}
+
+/// How wide the parts of a heading are when nothing is cut.
+struct Wants {
+    /// From the start to the title.
+    left: f32,
+    title: f32,
+    line: f32,
+    chips: f32,
+}
+
+impl Wants {
+    fn of(ui: &Ui, words: &Words<'_>) -> Self {
+        let whole = |words: &str, role: TypeRole| ui_widgets::elide::width(ui, words, role.font());
+        let heading = words.heading;
+        let line = line_of(words);
+        Self {
+            left: if heading.picture.is_some() { HEIGHT + PICTURE_GAP } else { 0.0 },
+            title: whole(&heading.title, TypeRole::Group),
+            line: if line.is_empty() { 0.0 } else { whole(&line, TypeRole::Body) + GAP },
+            chips: heading.chips.iter().map(|chip| chip_width(ui, chip) + GAP).sum(),
+        }
+    }
+}
+
 fn more(ui: &Ui, id: Id, rect: Rect, is_open: bool) -> Response {
     let palette = theme::palette(ui.ctx());
     let response = ui.interact(rect, id.with("more"), Sense::CLICK);
     let name = bsp_i18n::t!("group.more");
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
-    let rest = if is_open { palette.raise } else { Color32::TRANSPARENT };
-    let fill = ui_widgets::layout::row::state_fill(ui, &response, rest);
+    let plain = if is_open { palette.raise } else { Color32::TRANSPARENT };
+    let fill = ui_widgets::layout::row::state_fill(ui, &response, plain);
     ui.painter().rect_filled(rect, tokens::RADIUS_SMALL, fill);
     let ink = palette.text_secondary;
     ui_widgets::glyph::paint(ui, icons::DOTS_THREE, rect.center(), tokens::ICON, ink);
@@ -248,18 +310,11 @@ fn line(
         left = at.right() + PICTURE_GAP;
     }
     // The short words keep their room; the title and its line share the rest.
-    let chips: Vec<_> = heading.chips.iter().map(|chip| (chip, chip_width(ui, chip))).collect();
-    let chips_width: f32 = chips.iter().map(|(_, width)| width + GAP).sum();
+    let Wants { title: title_wants, line: line_wants, chips: chips_width, .. } =
+        Wants::of(ui, words);
     let small = heading.pictures.len();
     let small_width = crate::ui::layout::float(small) * (SMALL + SMALL_GAP);
-    let whole = |words: &str, role: TypeRole| ui_widgets::elide::width(ui, words, role.font());
-    let title_wants = whole(&heading.title, TypeRole::Group);
-    let line = match words.days {
-        Some(days) if heading.line.is_empty() => days.to_owned(),
-        Some(days) => format!("{days}, {}", heading.line),
-        None => heading.line.clone(),
-    };
-    let line_wants = if line.is_empty() { 0.0 } else { whole(&line, TypeRole::Body) + GAP };
+    let line = line_of(words);
     let mut free = rect.right() - left - chips_width;
     let has_small = small > 0 && free - title_wants - line_wants >= small_width + GAP;
     if has_small {
@@ -290,9 +345,9 @@ fn line(
             left += width + GAP;
         }
     }
-    for (chip, width) in chips {
+    for chip in &heading.chips {
         paint_chip(ui, pos2(left, middle), chip, &palette);
-        left += width + GAP;
+        left += chip_width(ui, chip) + GAP;
     }
     if has_small && let Some(pictures) = pictures {
         for NamedPicture { picture, .. } in &heading.pictures {

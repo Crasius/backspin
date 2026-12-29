@@ -12,6 +12,7 @@ use backspin_contract::package::Package;
 use backspin_contract::place::{Content, Contribution, Mark, Place};
 use backspin_contract::view::{Icon, Kind, Look, Node, TextStyle, Tone};
 use backspin_contract::{Blob, encode};
+use bsp_model::clip::Sidecar;
 use bsp_model::clip::layers::{Layers, Own};
 use bsp_model::settings::LayerSettings;
 use bsp_model::time::TimeSpan;
@@ -23,7 +24,7 @@ use ui_theme::test_support::shots;
 use ui_view::{Kept, Link, Places};
 
 use crate::fixture::{BOARD_KINDS, BOARD_MOMENTS};
-use crate::overlay::{click, written};
+use crate::overlay::click;
 use crate::overlay_keys::choose;
 use crate::rig::Rig;
 use crate::shots::board;
@@ -425,6 +426,13 @@ fn switch_on(rig: &mut Rig) {
     rig.harness.run_steps(4);
 }
 
+/// The open clip's sidecar as the disk holds it once the stage's writes are through.
+fn kept(rig: &mut Rig) -> Sidecar {
+    rig.settle("the writes", |shell| !shell.editor().is_busy());
+    let clip = rig.last_update().expect("the clip was written");
+    bsp_store::library::read_entry(&clip.video_path).unwrap().sidecar
+}
+
 #[test]
 fn the_user_says_which_layers_stand_over_a_clip_and_over_all_clips_of_its_game() {
     let host = with_layers();
@@ -434,12 +442,12 @@ fn the_user_says_which_layers_stand_over_a_clip_and_over_all_clips_of_its_game()
     rig.harness.run_steps(4);
     assert!(score_rect(&rig).is_some());
     click(&mut rig, Role::Switch, "Mouse way");
-    let own = written(&mut rig).sidecar.own_layers().expect("the clip's own");
+    let own = kept(&mut rig).own_layers().expect("the clip's own");
     assert!(own.shows("matches", "score") && !own.shows("matches", "way"));
     shot(&mut rig, "layers-switched");
 
-    let game = rig.entry.sidecar.game.clone();
-    let name = rig.entry.sidecar.game_name.clone();
+    let clip = kept(&mut rig);
+    let (game, name) = (clip.game, clip.game_name);
     choose(&mut rig, "Whose overlay", &name);
     assert_eq!(score_rect(&rig), None, "those of the game are still off");
     click(&mut rig, Role::Switch, "Show the overlay on this clip");
@@ -450,11 +458,11 @@ fn the_user_says_which_layers_stand_over_a_clip_and_over_all_clips_of_its_game()
         _ => None,
     });
     assert!(told.expect("the app hears of it").games[&game].on);
-    assert_eq!(written(&mut rig).sidecar.own_layers(), Some(own), "the clip keeps its own");
+    assert_eq!(kept(&mut rig).own_layers(), Some(own), "the clip keeps its own");
 
     choose(&mut rig, "Whose overlay", "This clip");
     click(&mut rig, Role::Button, "Follow the wider choice again");
-    assert_eq!(written(&mut rig).sidecar.layers, Own::Follows, "it follows its game");
+    assert_eq!(kept(&mut rig).layers, Own::Follows, "it follows its game");
 }
 
 #[test]

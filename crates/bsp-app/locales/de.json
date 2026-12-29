@@ -341,7 +341,7 @@
     "unplayable": "Die Kopie ließ sich nicht abspielen.",
     "connecting": "Verbindet…",
     "buffering": "Puffert…",
-    "buffering_part": "Puffert {percent}\u00a0%"
+    "buffering_part": "Puffert {percent} %"
   },
   "exports": {
     "several_presets": "Mehrere Vorlageen",
@@ -449,7 +449,7 @@
     "failed": "Das automatische Löschen konnte keine Clips löschen: {error}.",
     "deleted": "{count, plural, one {1 Clip} other {{count} Clips}} automatisch gelöscht ({freed}): {why}.",
     "kept": "{count, plural, one {1 Clip} other {{count} Clips}} nicht automatisch gelöscht: Windows hat die Dateien behalten, vielleicht hat sie ein anderes Programm geöffnet.",
-    "old": "{old} älter als {days}\u00a0Tage",
+    "old": "{old} älter als {days} Tage",
     "over": "{over} über dem Speicherlimit"
   },
   "split": {
@@ -564,7 +564,12 @@
     "foot": "{needs} · Version {version}",
     "program_ended": "Das Programm dafür hat sich beendet.",
     "no_answer": "Das Programm dafür hat nicht geantwortet.",
-    "jobs": "Add-ons bei der Arbeit"
+    "jobs": "Add-ons bei der Arbeit",
+    "look": "Eigene Farben des Add-ons verwenden",
+    "look_where": "Auf seinen Seiten, Dialogen und Leisten",
+    "colours": "Als deine Farben wählen",
+    "colours_where": "In den Einstellungen unter Allgemein",
+    "version": "Version {version}"
   },
   "ask": {
     "from": "Vom Add-on {name}",

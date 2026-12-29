@@ -6,7 +6,8 @@ use backspin_contract::place::Place;
 use bsp_input::synthetic;
 use bsp_store::AppPaths;
 use bsp_store::library::input::input_path;
-use egui_kittest::kittest::Queryable;
+use egui::accesskit::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::Clip;
 use super::host_circle::{shoot, start};
@@ -14,7 +15,7 @@ use super::viewer_walkthrough::viewer_shown;
 use crate::app::ui_state::UiState;
 
 const ADDONS: [&str; 2] = ["mouse-overlay", "keyboard-overlay"];
-/// What a screen reader calls the two layers.
+/// What a screen reader calls the two layers on the picture, before how they are moved.
 const LAYERS: [&str; 2] = ["Mouse trail", "Keys"];
 
 #[test]
@@ -41,7 +42,9 @@ fn the_mouse_and_the_keys_of_a_clip_stand_over_its_picture() {
     stage.harness.key_press(egui::Key::T);
     stage.settle();
     stage.until_drawn("the layers stand on the picture", |stage| {
-        LAYERS.iter().all(|name| stage.harness.query_by_label_contains(name).is_some())
+        let drawn = stage.harness.query_all_by_role(Role::Button);
+        let drawn: Vec<String> = drawn.filter_map(|own| own.accesskit_node().label()).collect();
+        LAYERS.iter().all(|name| drawn.iter().any(|own| own.starts_with(name)))
     });
     stage.settle();
     shoot(&mut stage, "overlay-viewer");

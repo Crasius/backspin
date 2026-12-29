@@ -18,7 +18,7 @@ use bsp_media::TrackSpec;
 use bsp_model::clip::{
     AudioTrackInfo, ClipKind, Facet, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
 };
-use bsp_model::event::{Event, EventDef};
+use bsp_model::event::{BOOKMARK, Event, EventDef, EventKind};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{HNS_PER_SEC, TimeSpan, WallTime};
@@ -26,6 +26,7 @@ use bsp_model::units::{Bitrate, ByteSize};
 
 use crate::clips::known::Ext;
 use crate::clips::timeline::Tracks;
+use crate::clips::window::Label;
 
 /// Who and what a new file is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,9 +106,21 @@ pub(crate) fn draft(draft: &Draft, tracks: &Tracks) -> Sidecar {
 }
 
 /// Makes the events `marked`, each at its offset from the file's first frame, the file's
-/// markers, each described by its event's own definition (module doc, Markers).
-pub(crate) fn mark(sidecar: &mut Sidecar, draft: &Draft, marked: &[(Event, TimeSpan)]) {
+/// markers, each described by its event's own definition (module doc, Markers), a bookmark also
+/// by the words an add-on gave it (`super::window`, Labels).
+pub(crate) fn mark(
+    sidecar: &mut Sidecar,
+    draft: &Draft,
+    marked: &[(Event, TimeSpan)],
+    labels: &[Label],
+) {
     sidecar.mark(marked, draft.events);
+    let bookmark = EventKind::of(&BOOKMARK);
+    let mut labels: Vec<&Label> = labels.iter().collect();
+    for ((event, _), marker) in marked.iter().zip(&mut sidecar.markers) {
+        let own = labels.iter().position(|(at, _)| event.kind == bookmark && *at == event.time);
+        marker.label = own.map(|own| labels.remove(own).1.clone());
+    }
 }
 
 /// Completes `sidecar` from the writer's report (module doc).
@@ -152,7 +165,7 @@ fn average_bitrate(bytes: ByteSize, duration: TimeSpan) -> Bitrate {
 #[cfg(test)]
 mod tests {
     use bsp_model::clip::{AudioTrackKind, ClipMarker};
-    use bsp_model::event::{BOOKMARK, Confidence, EventSource};
+    use bsp_model::event::{Confidence, EventSource};
     use bsp_model::time::Clock;
     use bsp_model::time::{ManualClock, Timestamp};
 
@@ -217,6 +230,7 @@ mod tests {
             at: TimeSpan::from_millis(millis),
             source: EventSource::GameApi,
             confidence: Confidence::CERTAIN,
+            label: None,
         }
     }
 
@@ -250,7 +264,7 @@ mod tests {
             happened(&BOOKMARK, 21_000),
             happened(revive, 22_000),
         ];
-        mark(&mut sidecar, &info, &marked);
+        mark(&mut sidecar, &info, &marked, &[]);
         let ids = ["one_tap", "kill", "round_win", "bookmark", "revive"];
         let markers: Vec<ClipMarker> =
             ids.iter().zip(&marked).map(|(id, (_, at))| marker(id, at.as_millis())).collect();
@@ -273,8 +287,16 @@ mod tests {
         assert_eq!(sidecar.event_title().as_deref(), Some("2 kills, 1 one-tap"));
         // A game without declarations marks by the bookmark alone.
         let plain = Draft { events: &[], ..info };
-        mark(&mut sidecar, &plain, &[happened(&BOOKMARK, 1_000)]);
+        mark(&mut sidecar, &plain, &[happened(&BOOKMARK, 1_000)], &[]);
         let ids: Vec<&str> = sidecar.kinds.iter().map(|kind| kind.id.as_str()).collect();
         assert_eq!((ids, sidecar.event_title().as_deref()), (vec!["bookmark"], Some("Bookmark")));
+        // Two add-ons named theirs in the same step; the hotkey's, a second later, has no words.
+        let at = |second| Timestamp::from_hns(second * HNS_PER_SEC);
+        let set = |second| (Event::new(&BOOKMARK, at(second), EventSource::Hotkey), TimeSpan::ZERO);
+        let labels = [(at(1), "Ward down".to_owned()), (at(1), "Baron".to_owned())];
+        mark(&mut sidecar, &plain, &[set(1), set(1), set(2)], &labels);
+        let label = |own| bsp_model::clip::kinds::label_of(&sidecar.kinds, own);
+        let labels: Vec<String> = sidecar.markers.iter().map(label).collect();
+        assert_eq!(labels, ["Ward down", "Baron", "Bookmark"]);
     }
 }

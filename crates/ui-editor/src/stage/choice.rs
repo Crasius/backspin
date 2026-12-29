@@ -194,8 +194,8 @@ pub(super) fn section(ui: &mut Ui, stage: &mut Stage<'_>) {
     }
     let addons = stage.painter.as_ref().map(|painter| painter.places.addons());
     for added in stage.layers.over.clone() {
-        let (addon, contribution) = (added.addon.as_str(), added.contribution.id.as_str());
-        let mut is_in = layers.has(addon, contribution);
+        let name = (added.addon.as_str(), added.contribution.id.as_str());
+        let mut is_in = layers.has(name.0, name.1);
         let mut addons = addons.iter().flat_map(|all| all.iter());
         let has_look = layer_look::has_look(addons.find(|own| own.package.id == added.addon));
         let (turned, opens) = row(ui, title_of(&added), &mut is_in, has_look);
@@ -203,9 +203,7 @@ pub(super) fn section(ui: &mut Ui, stage: &mut Stage<'_>) {
             stage.session.looks.show(&added);
         }
         if turned {
-            change(stage.session, stage.layer_defaults, |layers| {
-                layers.put((addon, contribution), is_in);
-            });
+            change(stage.session, stage.layer_defaults, |layers| layers.put(name, is_in));
         }
     }
     export::show(ui, stage);

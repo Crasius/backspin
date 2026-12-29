@@ -22,6 +22,8 @@
 mod clock;
 mod instance;
 mod platform;
+#[cfg(feature = "compile")]
+mod setup;
 mod wasi;
 
 use std::path::Path;
@@ -83,6 +85,12 @@ impl Engine {
         Ok(self.own.precompile_module(wasm)?)
     }
 
+    /// The module compiled in place, for a program that has the compiler.
+    #[cfg(feature = "compile")]
+    pub fn module(&self, wasm: &[u8]) -> Result<Code, Unusable> {
+        Ok(Code(Module::new(&self.own, wasm)?))
+    }
+
     /// The compiled module in `file`, mapped into memory. A file of another version of the
     /// engine is an error, and compiling the module again mends it.
     ///
@@ -97,6 +105,3 @@ impl Engine {
         Ok(Code(module?))
     }
 }
-
-#[cfg(all(test, feature = "compile"))]
-mod tests;

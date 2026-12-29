@@ -5089,6 +5089,7 @@ dependencies = [
 name = "ui-library"
 version = "0.7.3"
 dependencies = [
+ "backspin-contract",
  "bsp-decode",
  "bsp-i18n",
  "bsp-media",
@@ -5102,6 +5103,7 @@ dependencies = [
  "tracing-subscriber",
  "ui-base",
  "ui-theme",
+ "ui-view",
  "ui-widgets",
 ]
 

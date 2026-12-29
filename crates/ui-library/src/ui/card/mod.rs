@@ -257,10 +257,15 @@ pub fn icon_of(phase: Option<Upload>) -> icons::Icon {
 }
 
 /// Paints `mark` on the picture `frame` of `clip`; `has_check` moves it beside the selection check.
-/// Whether the user clicked "Try again".
-pub(super) fn paint(ui: &Ui, (clip, frame): (ClipId, Rect), mark: &Mark, has_check: bool) -> bool {
+/// Whether the user clicked "Try again", and where the next mark in the corner stands.
+pub(super) fn paint(
+    ui: &Ui,
+    (clip, frame): (ClipId, Rect),
+    mark: &Mark,
+    has_check: bool,
+) -> (bool, egui::Pos2) {
     if !ui.is_rect_visible(frame) {
-        return false;
+        return (false, frame.min);
     }
     let id = Id::unique(("library mark", clip));
     let left = if has_check {
@@ -301,11 +306,12 @@ pub(super) fn paint(ui: &Ui, (clip, frame): (ClipId, Rect), mark: &Mark, has_che
     }
     if let Some(link) = mark.link {
         linked(ui, (id, frame, after), link);
+        after.x += PILL_HEIGHT + PILLS_GAP;
     }
     if mark.progress.is_some() || mark.step.is_some() {
         bar(ui, frame, mark.progress.unwrap_or(0.0), mark.step.unwrap_or((1, 1)));
     }
-    retried
+    (retried, after)
 }
 
 /// The part of the bar's width that the last of several steps gets (module doc, A job in steps).

@@ -35,6 +35,7 @@ pub mod choices;
 pub mod collections;
 pub mod derived;
 pub mod filter;
+pub mod groups;
 pub mod moment;
 pub mod place;
 pub mod selection;

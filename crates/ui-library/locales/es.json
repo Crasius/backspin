@@ -4,7 +4,13 @@
     "yesterday": "Ayer",
     "this_year": "{weekday}, {day} de {month}",
     "earlier": "{day} de {month} de {year}",
-    "at": "{day} {time}"
+    "at": "{day} {time}",
+    "both": "{first} a {last}"
+  },
+  "group": {
+    "slide_left": "Clips anteriores",
+    "slide_right": "Más clips",
+    "more": "Más sobre este grupo"
   },
   "weekday": {
     "monday": "Lunes",
@@ -291,6 +297,9 @@
     }
   },
   "wall": {
+    "all_clips": "Todos los clips",
+    "by_day": "Por día",
+    "grouping": "Agrupar clips",
     "name": "Clips",
     "loading": "Cargando clips…"
   },
@@ -439,6 +448,7 @@
     },
     "why": {
       "small_already": "El clip ya es así de pequeño.",
+      "no_track": "El clip no tiene esa pista de sonido.",
       "not_here": "El video no está en esta PC.",
       "one_at_a_time": "Un clip a la vez.",
       "not_all_here": "El video de un clip seleccionado no está en esta PC.",

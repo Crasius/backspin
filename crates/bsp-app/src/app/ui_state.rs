@@ -2,15 +2,14 @@
 //! zoom, whether the frame statistics show, the library's filter with its game's sub-filters (its
 //! search does not persist; a kept moment of a shape this build cannot read is no moment and never
 //! fails the file, `ui_library::logic::moment`), the editor's volume and mute per kind of track,
-//! the library's rail and how each game's clips are grouped,
-//! the player's listening volume, mute and speed (never
-//! the recorder's `settings.json`). One JSON file, `AppPaths::ui_state_file`, read once at start
-//! through `bsp_store::json_file` (a damaged file gives the defaults and a line in the activity
-//! log) and written on a worker whenever a kept value changed. Each write carries its number and
-//! writes only while no newer one has: changes in quick succession (a held Down on the listening
-//! volume) start writes that may finish in any order, and the file keeps the newest. The window's
-//! placement counts once the window rested for [`PLACEMENT_REST`] after a move or resize, and in
-//! the pass that closes it.
+//! the library's rail and how each game's clips are grouped, the player's listening volume, mute
+//! and speed (never the recorder's `settings.json`). One JSON file, `AppPaths::ui_state_file`, read
+//! once at start through `bsp_store::json_file` (a damaged file gives the defaults and a line in
+//! the activity log) and written on a worker whenever a kept value changed. Each write carries its
+//! number and writes only while no newer one has: changes in quick succession (a held Down on the
+//! listening volume) start writes that may finish in any order, and the file keeps the newest. The
+//! window's placement counts once the window rested for [`PLACEMENT_REST`] after a move or resize,
+//! and in the pass that closes it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -43,6 +42,7 @@ pub struct UiState {
     /// The library's details panel stays open across starts.
     pub details_open: bool,
     /// The library's rail with the add-ons' sections stands open (Ctrl+B).
+    #[serde(alias = "collections_rail")]
     pub library_rail: bool,
     /// How the user wants each game's clips grouped, where they chose.
     pub grouping: Choices,
@@ -61,6 +61,10 @@ pub struct UiState {
     /// The first start is through (`super::host::first`). A file from before it says nothing, and
     /// its user needs none: only a new user has no file ([`Self::begin`]).
     pub setup_seen: bool,
+    /// What the file says that nobody reads here goes back into it as it was: an add-on takes over
+    /// at its first start what the app kept before it.
+    #[serde(flatten)]
+    pub others: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for UiState {
@@ -81,6 +85,7 @@ impl Default for UiState {
             layers: Vec::new(),
             last_pages: BTreeMap::new(),
             setup_seen: true,
+            others: serde_json::Map::new(),
         }
     }
 }
@@ -359,6 +364,13 @@ mod tests {
         }
     }
 
+    /// The name the rail had before add-ons had sections in it.
+    #[test]
+    fn a_rail_that_was_closed_before_the_add_ons_stays_closed() {
+        let state: UiState = serde_json::from_str(r#"{"collections_rail": false}"#).unwrap();
+        assert!(!state.library_rail);
+    }
+
     #[test]
     fn a_closed_rail_and_the_grouping_of_a_game_come_back_at_the_next_start() {
         let world = World::new("ui-state-wall");
@@ -425,7 +437,7 @@ mod tests {
         ],
         "playback": {"volume": 0.4, "muted": true, "speed": 150, "snap": false, "loops": true},
         "details_open": true,
-        "overlay_backdrops": []
+        "without_sub_collections": ["01J9ZQK3M7Y8W2X4V6B8N0C1D2"]
     }"#;
 
     /// The filter's moment changed its stored shape. A file that did not decode would give the
@@ -480,6 +492,10 @@ mod tests {
         ] {
             expected.library.pick(pick);
         }
+        // Nobody here reads these two; they stay for the add-on that has collections and tags.
+        expected.library.tag = Some("scrim".into());
+        let subs = serde_json::json!(["01J9ZQK3M7Y8W2X4V6B8N0C1D2"]);
+        expected.others.insert("without_sub_collections".to_owned(), subs);
         let read = load(BEFORE_KINDS);
         assert_eq!(read, expected, "everything the old file kept, its multi-kill filter too");
         // Written again, it holds the moment in today's shape and reads the same.

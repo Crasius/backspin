@@ -30,7 +30,7 @@ pub(crate) fn shows(page: &SettingsPage, row: &RowDef) -> bool {
     if row.id == RowId::Places && !places::any_to_pick(page) {
         return false;
     }
-    if row.id == RowId::Look && page.looks.names.is_empty() {
+    if row.id == RowId::Look && page.added.looks.names.is_empty() {
         return false;
     }
     match page.scope() {

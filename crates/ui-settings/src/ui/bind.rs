@@ -35,6 +35,7 @@
 //!   the value stays and the note follows it. The rate row (Bitrate, Quality level) keeps its
 //!   size per hour alone: it shares its setting with the Quality row above, which says the note.
 
+pub(crate) mod addon_keys;
 pub(crate) mod input;
 pub(crate) mod places;
 pub(crate) mod regions;
@@ -452,9 +453,10 @@ fn general(
         }
         RowId::Look => {
             // Backspin's own first, then those of the add-ons that are on.
-            let own = std::iter::once(OWN_LOOK).chain(page.looks.names.iter().map(String::as_str));
+            let own =
+                std::iter::once(OWN_LOOK).chain(page.added.looks.names.iter().map(String::as_str));
             let all: Vec<&str> = own.collect();
-            let worn = page.looks.worn.map_or(0, |at| at + 1);
+            let worn = page.added.looks.worn.map_or(0, |at| at + 1);
             let current = all.get(worn).copied().unwrap_or(OWN_LOOK);
             let choices = Choices::of(&all, &current, |name| (*name).to_owned());
             let picked =

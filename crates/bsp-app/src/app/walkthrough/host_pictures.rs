@@ -197,8 +197,8 @@ fn the_prototype_with_its_library_and_every_add_on() {
     shoot(&mut stage, "addons");
 }
 
-/// The first question and what the add-ons say in German: the wall, both games with their match history, a clip in the
-/// player and the add-ons themselves.
+/// The first question and what the add-ons say in German: the wall, both games with their match
+/// history, a clip in the player and the add-ons themselves.
 #[test]
 #[ignore = "needs the built host, a filled profile and BSP_SHOTS"]
 fn the_prototype_in_german() {

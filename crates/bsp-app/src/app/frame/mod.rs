@@ -9,11 +9,10 @@
 //!   gear opens Settings. While the date rail stands at the wall's right, the head's right end
 //!   keeps clear of it (`padding-right: 92px`). The state line is a button: a click, Enter or Space
 //!   opens the quick settings under it (`quick`), so it always takes the pointer
-//!   ([`title_bar::hole`]). The library's search gives way for its words; where that is not enough
-//!   it is shorter, cut, or left out, before it takes the row's last [`HEAD_DRAG_ROOM`] between the
-//!   library's controls and itself: that stretch drags the window.
-//!   While an add-on that is on has a page, the navigation stands after the mark (`host::pages`); an
-//!   add-on's page wears this head too, without the library's controls. A word of an add-on
+//!   ([`title_bar::hole`]) and is cut, or left out, before it takes the row's last
+//!   [`HEAD_DRAG_ROOM`] between the library's controls and itself: that stretch drags the window.
+//!   While an add-on that is on has a page, the navigation stands after the mark (`host::pages`);
+//!   an add-on's page wears this head too, without the library's controls. A word of an add-on
 //!   (`Place::Status`) stands before the state.
 //! - **Settings**: the sidebar and the section ([`sidebar`]).
 //! - **Viewer**: the clip stage's overlay over the library (`stage`, `ui_editor`'s `viewer`). The

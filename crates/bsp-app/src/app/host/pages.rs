@@ -254,8 +254,8 @@ fn switch(ui: &mut Ui, games: &[(Page, String)], current: Page) -> Option<Page> 
     (at != was).then(|| games[at].0)
 }
 
-/// What `added` shows about `about` as a page in `rect`, under what `head` puts on its top. On a page
-/// of the navigation that stands still, in the settings it scrolls away with the page.
+/// What `added` shows about `about` as a page in `rect`, under what `head` puts on its top. On a
+/// page of the navigation that stands still, in the settings it scrolls away with the page.
 pub fn draw(
     app: &mut App,
     ui: &mut Ui,

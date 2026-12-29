@@ -294,7 +294,7 @@ pub fn dress(app: &mut App, ctx: &Context) {
     look::wear(ctx, looks.worn());
     app.ui_state.look = looks.choice().cloned();
     let names = looks.offered().iter().map(|offered| offered.name.clone()).collect();
-    app.settings.set_looks(ui_settings::Looks { names, worn: looks.worn_at() });
+    app.settings.added().set_looks(ui_settings::Looks { names, worn: looks.worn_at() });
     ctx.request_repaint();
 }
 

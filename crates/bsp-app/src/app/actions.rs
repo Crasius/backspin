@@ -22,7 +22,8 @@
 //!
 //! Only these actions of the user toast here (UW-02): a copied file (the library's Copy file and
 //! the Viewer's Copy alike put the file itself on the clipboard), a file that could not be copied
-//! or dragged out (`drag_out`), and an Explorer that would not open, with the path to copy instead. The editor toasts its own (a saved clip, a failed write).
+//! or dragged out (`drag_out`), and an Explorer that would not open, with the path to copy
+//! instead. The editor toasts its own (a saved clip, a failed write).
 
 use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
@@ -101,8 +102,6 @@ pub fn run_settings_action(app: &mut App, ctx: &egui::Context, action: ui_settin
             app.settings_query.clear();
             navigate(app, ctx, Move::Open(Page::Settings(section)));
         }
-        // No row of the search leads to an add-on: the sidebar has their pages.
-        ui_settings::Action::OpenAddon(_) => {}
         ui_settings::Action::StartRecorder => app.link.start_recorder(),
         ui_settings::Action::OpenLink(address) => open_link(&mut app.toasts, ctx, address),
         // The Games page's "Leave a tip" opens what the sidebar's support link opens.

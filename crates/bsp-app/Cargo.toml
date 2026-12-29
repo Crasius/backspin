@@ -46,6 +46,8 @@ egui.workspace = true
 # The pictures of an add-on's package (src/app/host/pictures.rs).
 image.workspace = true
 serde.workspace = true
+# The fields of `ui-state.json` that the app does not read itself.
+serde_json.workspace = true
 tracing.workspace = true
 # The window's HWND for Copy file: the clipboard needs its owner window (src/platform/).
 raw-window-handle.workspace = true
@@ -80,7 +82,6 @@ ui-editor = { workspace = true, features = ["test-support"] }
 # The player's null output (`Sound::Null`): the add-on tests play a clip's sound without a device.
 ui-player = { workspace = true, features = ["test-support"] }
 egui_kittest = { workspace = true, features = ["eframe"] }
-serde_json.workspace = true
 
 [build-dependencies]
 # The icon and the asInvoker manifest of Backspin.exe (build.rs).

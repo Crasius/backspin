@@ -1,5 +1,5 @@
-//! The rows of a list one picks from while typing: a menu item's look with a three-state check or an
-//! icon before its words and a small text at its end. The list walks its rows with Up and Down
+//! The rows of a list one picks from while typing: a menu item's look with a three-state check or
+//! an icon before its words and a small text at its end. The list walks its rows with Up and Down
 //! ([`arrows`]).
 
 use egui::accesskit::Role;

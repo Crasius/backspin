@@ -6,9 +6,9 @@
 //!   first entry is always chosen: typing and Enter is enough.
 //! - The add-ons' own actions come first, then the pages. An entry of an add-on names it at its
 //!   right end, before its key.
-//! - **An action's key** ([`Contribution::key`]) runs it from every page, and a page's key opens it.
-//!   The app's own keys are read before, so an add-on takes none of them away; while something is
-//!   typed, or a question stands, only the search field and the question have the keys.
+//! - **An action's key** ([`Contribution::key`]) runs it from every page, and a page's key opens
+//!   it. The app's own keys are read before, so an add-on takes none of them away; while something
+//!   is typed, or a question stands, only the search field and the question have the keys.
 //!
 //! [`Contribution::key`]: backspin_contract::place::Contribution::key
 

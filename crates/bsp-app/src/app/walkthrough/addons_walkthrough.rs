@@ -1,8 +1,8 @@
 //! The settings' Add-ons page and an add-on's page against the host in memory: every add-on the
-//! host lists has a row, one that cannot run here says so with its switch disabled, a switch goes to
-//! the host, an add-on that is on brings its page into the sidebar, its details say what it may do,
-//! "Open" asks the add-on for its view, one that ended offers "Start again", and "Uninstall" takes
-//! it off this PC after a question.
+//! host lists has a row, one that cannot run here says so with its switch disabled, a switch goes
+//! to the host, an add-on that is on brings its page into the sidebar, its details say what it may
+//! do, "Open" asks the add-on for its view, one that ended offers "Start again", and "Uninstall"
+//! takes it off this PC after a question.
 
 use backspin_contract::link::{AddonState, Condition, FromHost, ToHost};
 use backspin_contract::package::{Matter, Permission, Wish};

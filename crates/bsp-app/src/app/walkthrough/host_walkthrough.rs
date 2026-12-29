@@ -1,7 +1,7 @@
 //! The add-ons in the app, with the host played by the test (`host::fake`): their pages in the
 //! navigation, the Add-ons page and an add-on's own, the questions they ask, the command search and
-//! the first start. With `BSP_SHOTS` set it writes each of them in the dark and the light look, at a
-//! large and the smallest window.
+//! the first start. With `BSP_SHOTS` set it writes each of them in the dark and the light look, at
+//! a large and the smallest window.
 
 use std::cell::{Cell, RefCell};
 
@@ -676,8 +676,8 @@ fn two_add_ons_that_want_one_key_are_told_apart_on_the_page_keys() {
     assert_eq!(ran(&host), ["second"]);
 }
 
-/// Regression: only the piece that wishes a key got the one the user gave the action, so the command
-/// that does the same outside the library did nothing.
+/// Regression: only the piece that wishes a key got the one the user gave the action, so the
+/// command that does the same outside the library did nothing.
 #[test]
 fn a_key_of_an_action_works_for_the_piece_that_wishes_none() {
     let mut addons = fake::addons();
@@ -790,7 +790,9 @@ fn a_first_start_has_the_pages_of_add_ons_that_ask_once() {
 #[test]
 fn a_backspin_with_every_add_on_off_runs_no_host() {
     let mut addons = fake::addons();
-    addons.iter_mut().for_each(|own| own.is_on = false);
+    for own in &mut addons {
+        own.is_on = false;
+    }
     let host = FakeHost::new(addons);
     let mut stage = start("host-all-off", &host, &UiState::default());
     assert_only_records(&stage, &host);

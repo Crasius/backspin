@@ -1,8 +1,8 @@
 //! The keys of what add-ons add: their actions, their pages and their menu entries that have one.
 //! This is the one place that says who has a key; every surface reads it from the contribution
 //! ([`Places::set_keys`]), and the settings' page Keys shows and changes it
-//! ([`ui_settings::AddonKey`]). What came with Backspin has fixed keys like the library's own, and no
-//! row there.
+//! ([`ui_settings::AddonKey`]). What came with Backspin has fixed keys like the library's own, and
+//! no row there.
 //!
 //! - **Backspin's own keys win**, the ones the user set and the fixed ones. An action runs on every
 //!   page and a page opens from every other, so all of them are taken for those; a menu entry's key
@@ -10,8 +10,8 @@
 //! - **Then what the user chose, the latest first**, then what the add-ons ask for in their order.
 //!   Who comes second has no key, and its row says who uses it, until the user decides.
 //! - **What is one thing to the user has one key**: pieces of an add-on that say they do the same
-//!   ([`Contribution::action`]), a menu's entry and the command beside it. Never by the words shown:
-//!   two actions can read alike in one language and not in the next.
+//!   ([`Contribution::action`]), a menu's entry and the command beside it. Never by the words
+//!   shown: two actions can read alike in one language and not in the next.
 //! - Two that stand only in different games never meet, so both may have the same key.
 //!
 //! The choice is kept as the contract writes keys, by the action's name; an empty one is "no key".
@@ -164,7 +164,7 @@ pub fn follow(app: &mut App, is_new: bool) {
     });
     let shown = shown.collect();
     let seen = Seen { own: own.clone(), chosen: state.addon_keys.clone(), refused, language: tag };
-    app.settings.set_addon_keys(shown);
+    app.settings.added().set_keys(shown);
     app.host.places.set_keys(keys);
     app.host.keys.seen = Some(seen);
     app.host.keys.lines = lines;
@@ -172,7 +172,7 @@ pub fn follow(app: &mut App, is_new: bool) {
 
 /// After the settings drew: the key the user gave a line, or took from it.
 pub fn take(app: &mut App) {
-    let Some((id, key)) = app.settings.take_addon_key() else { return };
+    let Some((id, key)) = app.settings.added().take_key() else { return };
     let Some(line) = app.host.keys.lines.iter().find(|line| line.id == id) else { return };
     let own = &app.settings.settings().hotkeys;
     let refused = key.and_then(|key| match taken(own, key, line.is_everywhere) {

@@ -91,8 +91,8 @@ fn place(
     }
 }
 
-/// Unpacks the base with its add-ons and the placed ones into `staging`, and copies the setup itself there
-/// (it never runs from the install folder, `crate::handover`).
+/// Unpacks the base with its add-ons and the placed ones into `staging`, and copies the setup
+/// itself there (it never runs from the install folder, `crate::handover`).
 fn stage(
     payload: &Payload,
     contents: &Contents,

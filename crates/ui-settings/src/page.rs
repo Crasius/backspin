@@ -14,15 +14,15 @@ pub mod quick;
 mod saved;
 mod wire;
 
-pub use self::addons::{AddonKey, AddonRow, GamePart};
+pub use self::addons::{Added, AddonKey, GamePart, Looks};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
-pub use self::kinds::{Action, Looks, Page, Section, Setup};
+pub use self::kinds::{Action, Page, Section, Setup};
 use self::wire::Wire;
 use bsp_i18n::Kept;
 use bsp_ipc::{Command, IpcError, Notice};
 use bsp_model::control::{DeviceInfo, GpuInfo, MicLevel};
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
-use bsp_model::settings::{AudioSettings, GameField, Hotkey, RecordingSettings, Settings};
+use bsp_model::settings::{AudioSettings, GameField, RecordingSettings, Settings};
 use bsp_model::units::FrameSize;
 use bsp_store::AppPaths;
 use bsp_store::games_file;
@@ -46,6 +46,7 @@ use crate::save::{Saver, When};
 use crate::texts::{Inputs, Sheet, Texts};
 use crate::ui::View;
 use crate::ui::art::Art;
+use crate::ui::search;
 
 /// How often the Audio page renews the microphone meter's lease, in seconds
 /// (`bsp_ipc::Command::MeterMicrophone`: the recorder's lease is 3 s).
@@ -127,12 +128,8 @@ pub struct SettingsPage {
     pub(crate) keyboards: input::Keyboards,
     /// The places off this PC that keep copies of the clips (`addons`).
     pub(crate) places: addons::Places,
-    pub(crate) looks: Looks,
-    /// The add-ons' parts of games' pages ([`Self::set_game_parts`]).
-    pub(crate) parts: Vec<GamePart>,
-    pub(crate) part_at: Option<(GameId, usize, egui::Rect)>,
-    /// The add-ons' keys ([`Self::set_addon_keys`]).
-    pub(crate) addon_keys: addons::AddonKeys,
+    /// What add-ons bring into the settings.
+    pub(crate) added: Added,
 }
 
 impl SettingsPage {
@@ -212,10 +209,7 @@ impl SettingsPage {
             about,
             keyboards: input::Keyboards::default(),
             places: addons::Places::default(),
-            looks: Looks::default(),
-            parts: Vec::new(),
-            part_at: None,
-            addon_keys: addons::AddonKeys::default(),
+            added: Added::default(),
         }
     }
 
@@ -244,27 +238,6 @@ impl SettingsPage {
         }
         crate::ui::page(ui, self, page, query, now);
         self.action.take()
-    }
-
-    /// The parts add-ons have on games' pages, each a tab of its own beside the game's.
-    pub fn set_game_parts(&mut self, parts: Vec<GamePart>) {
-        self.parts = parts;
-    }
-
-    /// The part whose tab [`Self::show`] left empty for the shell this frame: the game, the place
-    /// in the list the shell gave, and where the part goes, under [`crate::part_head`].
-    pub fn shown_part(&mut self) -> Option<(GameId, usize, egui::Rect)> {
-        self.part_at.take()
-    }
-
-    /// What add-ons do by a key, for the page Keys.
-    pub fn set_addon_keys(&mut self, keys: Vec<AddonKey>) {
-        self.addon_keys.all = keys;
-    }
-
-    /// The row whose key the user changed since the last call, with the new one or none.
-    pub fn take_addon_key(&mut self) -> Option<(String, Option<Hotkey>)> {
-        self.addon_keys.asked.take()
     }
 
     /// Takes the size of the monitor the window is on, when egui knows it and it changed.
@@ -298,17 +271,7 @@ impl SettingsPage {
     /// The pages whose rows the search `query` finds, in the sidebar's order (all of them while
     /// it is empty).
     pub fn finds(&self, query: &str) -> Vec<Page> {
-        crate::ui::table::search::pages(self, query)
-    }
-
-    /// Whether the search `query` finds something of an add-on's beside its keys.
-    pub fn finds_addons(&self, query: &str) -> bool {
-        crate::ui::table::search::finds_addons(self, query)
-    }
-
-    /// What of add-ons the search finds, as it is now.
-    pub fn set_addon_rows(&mut self, rows: Vec<AddonRow>) {
-        self.addon_keys.rows = rows;
+        crate::ui::search::pages(self, query)
     }
 
     /// The shell opened `page` from the sidebar or the history: Games shows its gallery, and the
@@ -531,14 +494,14 @@ impl SettingsPage {
         library::set_tile_size(self, size, now);
     }
 
+    /// What add-ons bring into the settings, for the shell to set and to take from.
+    pub fn added(&mut self) -> &mut Added {
+        &mut self.added
+    }
+
     /// The places off this PC as they are now, in the list's order.
     pub fn set_places(&mut self, places: Vec<Place>) {
         self.places.all = places;
-    }
-
-    /// The looks of add-ons as they are now.
-    pub fn set_looks(&mut self, looks: Looks) {
-        self.looks = looks;
     }
 
     /// Opens Change's folder picker in `start`, for a folder the shell asks the user for.
@@ -552,7 +515,7 @@ impl SettingsPage {
 
     /// Whether the search `query` finds "Move clips" ([`Action::MoveClips`]).
     pub fn finds_move(&self, query: &str) -> bool {
-        crate::ui::table::search::finds_move(self, query)
+        search::finds_move(self, query)
     }
 
     /// The microphone's last level the recorder's meter sent, if any came.

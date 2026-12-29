@@ -288,7 +288,7 @@ pub fn storage(id: &str, name: &str, is_on: bool) -> AddonState {
     AddonState { is_on, storage, ..addon(id, (name, "cloud"), "Keeps clips.", setup) }
 }
 
-/// The S3 storage as it ships, in main's words, so the pages show what the user sees.
+/// The S3 storage as it ships, in its own words, so the pages show what the user sees.
 pub fn private_cloud(is_on: bool) -> AddonState {
     let mut own = storage("s3-storage", "Private Cloud", is_on);
     let package = &mut own.package;

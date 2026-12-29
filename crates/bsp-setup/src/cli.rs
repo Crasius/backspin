@@ -9,8 +9,9 @@
 //!
 //! Without `--install-dir` the setup uses the folder of the existing install, else the default
 //! folder; without `--addons` a rerun keeps the installed add-ons and a first install adds none.
-//! `--addons ""` removes every one of them. An add-on is also known by the id it had before Backspin
-//! 2 (`cloud-s3`, `share`); one that is always installed (`crate::payload`) needs no naming.
+//! `--addons ""` removes every one of them. An add-on is also known by the id it had before
+//! Backspin 2 (`cloud-s3`, `share`); one that is always installed (`crate::payload`) needs no
+//! naming.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;

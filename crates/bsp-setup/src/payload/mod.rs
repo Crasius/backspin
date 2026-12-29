@@ -326,7 +326,8 @@ mod tests {
         assert!(describe("network-share", &package("other", r#""name":"X""#)).is_err());
     }
 
-    /// The user is asked about places for clips alone: a game or the collections are Backspin's own.
+    /// The user is asked about places for clips alone: a game or the collections are Backspin's
+    /// own.
     #[test]
     fn an_add_on_that_keeps_no_clips_is_always_installed() {
         assert_eq!(describe("cs2", &package("cs2", r#""name":"Counter-Strike 2""#)).unwrap(), None);

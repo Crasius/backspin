@@ -179,17 +179,24 @@ pub(crate) fn list_in(name: &str, paths: &AppPaths, path: &str) -> Result<Blob, 
 
 fn read(root: &Path, path: &str) -> Result<Blob, Fault> {
     let file = below(root, path)?;
-    let failed = |error: io::Error| fault(FaultKind::Failed, format!("`{path}`: {error}"));
+    let failed = |error: io::Error| unread(path, &error);
     if fs::metadata(&file).map_err(failed)?.len() > MOST_BYTES {
         return Err(fault(FaultKind::Failed, format!("`{path}` is larger than 32 MB")));
     }
     fs::read(&file).map(Blob).map_err(failed)
 }
 
+/// Why `path` was not read. What is not there is no failure: an add-on asks for a file that not
+/// every user has.
+fn unread(path: &str, error: &io::Error) -> Fault {
+    let is_missing = error.kind() == io::ErrorKind::NotFound;
+    let kind = if is_missing { FaultKind::Missing } else { FaultKind::Failed };
+    fault(kind, format!("`{path}`: {error}"))
+}
+
 fn list(root: &Path, path: &str) -> Result<Blob, Fault> {
     let folder = below(root, path)?;
-    let listing = fs::read_dir(folder)
-        .map_err(|error| fault(FaultKind::Failed, format!("`{path}`: {error}")))?;
+    let listing = fs::read_dir(folder).map_err(|error| unread(path, &error))?;
     let names = listing.flatten().map(|item| item.file_name().to_string_lossy().into_owned());
     let mut names: Vec<String> = names.collect();
     names.sort();
@@ -273,6 +280,8 @@ mod tests {
 
         assert_eq!(read(&root, "cfg/own.cfg").unwrap(), Blob(b"bind".to_vec()));
         assert_eq!(list(&root, "cfg").unwrap(), Blob(encode(&["own.cfg"])));
+        assert_eq!(read(&root, "cfg/none.cfg").unwrap_err().kind, FaultKind::Missing);
+        assert_eq!(list(&root, "none").unwrap_err().kind, FaultKind::Missing);
         assert_eq!(read(&root, "../other").unwrap_err().kind, FaultKind::NotAllowed);
         assert_eq!(read(&root, r"C:\Windows\win.ini").unwrap_err().kind, FaultKind::NotAllowed);
         assert_eq!(read(&root, "none").unwrap_err().kind, FaultKind::Missing);

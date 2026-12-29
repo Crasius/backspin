@@ -5,7 +5,7 @@
 
 use crate::finding::{Finding, Rule};
 use crate::items::TEST_FEATURE;
-use crate::repo::Crate;
+use crate::repo::{Crate, CrateDependency};
 
 /// The crates that are tests' own and stand above what they run: they may turn on `test-support` of
 /// a normal dependency, since no program links them. In [`DIRECTION`] other crates name them only as
@@ -172,8 +172,9 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // program links it.
     (
         "bsp-addon-stage",
-        &["backspin", "backspin-contract", "bsp-host", "bsp-store", "ui-view"],
-        &["bsp-ipc", "bsp-media", "bsp-model", "bsp-storage", "bsp-wasm"],
+        // bsp-cloud: the keys the host keeps (KeyStore), in memory here.
+        &["backspin", "backspin-contract", "bsp-cloud", "bsp-host", "bsp-store", "ui-view"],
+        &["bsp-ipc", "bsp-media", "bsp-model", "bsp-storage", "bsp-wasm", "ui-theme", "ui-widgets"],
     ),
     (
         "ui-player",
@@ -338,9 +339,12 @@ fn is_ui_owner(name: &str) -> bool {
 }
 
 /// `bsp-draw` draws covers and layers into a video without a window: it reads the app's icons,
-/// which are SVG, and none of the other UI crates.
-fn may_use(krate: &str, ui_crate: &str) -> bool {
-    is_ui_owner(krate) || (krate == "bsp-draw" && ui_crate == "resvg")
+/// which are SVG, and none of the other UI crates. The tests of `bsp-addon-stage` click through the
+/// storages' pages as the app draws them; its library, which other crates' tests link, does not.
+fn may_use(krate: &str, dependency: &CrateDependency) -> bool {
+    is_ui_owner(krate)
+        || (krate == "bsp-draw" && dependency.name == "resvg")
+        || (krate == "bsp-addon-stage" && dependency.dev_only)
 }
 
 pub fn check_crates(crates: &[Crate]) -> Vec<Finding> {
@@ -377,7 +381,7 @@ pub fn check_crates(crates: &[Crate]) -> Vec<Finding> {
                     ),
                 ));
             }
-            if UI_CRATES.contains(&name) && !may_use(&krate.name, name) {
+            if UI_CRATES.contains(&name) && !may_use(&krate.name, dependency) {
                 findings.push(Finding::file(
                     Rule::UiDependency,
                     &manifest,
@@ -587,7 +591,6 @@ pub fn nesting(value: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::repo::CrateDependency;
 
     #[test]
     fn reads_dependencies_from_every_kind_of_table() {
@@ -719,6 +722,7 @@ mod tests {
             krate("render-icon", &[("resvg", false)]),
             krate("backspin-tool", &[("egui", false), ("egui_kittest", false)]),
             krate("bsp-draw", &[("resvg", false), ("egui", false)]),
+            krate("bsp-addon-stage", &[("egui", false), ("egui_kittest", true)]),
         ];
         assert_eq!(
             found(&crates),
@@ -728,6 +732,7 @@ mod tests {
                 (Rule::CrateDirection, "crates/bsp-recorder/Cargo.toml".to_owned()),
                 (Rule::CrateDirection, "crates/repo-lint/Cargo.toml".to_owned()),
                 (Rule::UiDependency, "crates/bsp-draw/Cargo.toml".to_owned()),
+                (Rule::UiDependency, "crates/bsp-addon-stage/Cargo.toml".to_owned()),
             ]
         );
     }

@@ -41,7 +41,6 @@
 //! - **Clip threads** (`front`): one per stream's open, clip menu and action on a copy, below
 //!   normal priority; four Bring backs at once (`places`).
 
-pub mod asked;
 pub mod control;
 pub mod front;
 pub mod hands;
@@ -51,7 +50,6 @@ pub mod run;
 pub(crate) mod clip;
 mod due;
 mod moves;
-mod places;
 pub(crate) mod sends;
 mod status;
 mod wait;
@@ -77,6 +75,7 @@ use bsp_store::library::ClipEntry;
 
 use self::clip::Site;
 use self::control::Moves;
+pub use self::front::asked;
 pub use self::words::{Kind, Words};
 use crate::beside::StaysInUse;
 use crate::uploads::line::Address;

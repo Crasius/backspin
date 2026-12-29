@@ -52,7 +52,7 @@ Ids are stable: a rule keeps its id, a retired id is never reused, and a retired
 - Enforced by: repo-lint on `cargo metadata` (normal, optional, dev and build dependencies; a dependency counts as dev-only when every declaration of it is a dev-dependency).
 
 ### RL006 ui-dependency
-- Rule: only `bsp-app`, the `ui-*` crates, the setup `bsp-setup` and the icon tool `render-icon` depend on `egui`, `eframe`, `egui_extras`, `egui_kittest` or `resvg` (RS-DO-03). Of them, `ui-theme` and `ui-widgets` never depend on `eframe` in any kind (`src/manifest.rs`, `is_windowless`).
+- Rule: only `bsp-app`, the `ui-*` crates, the setup `bsp-setup` and the icon tool `render-icon` depend on `egui`, `eframe`, `egui_extras`, `egui_kittest` or `resvg` (RS-DO-03). `bsp-addon-stage` may as dev-dependencies only: its tests click through the storages' pages as the app draws them. Of them, `ui-theme` and `ui-widgets` never depend on `eframe` in any kind (`src/manifest.rs`, `is_windowless`).
 - Why: UI crates in the recorder or a domain crate link rendering code into it and make its tests need a window; a window crate in an add-on would let it open windows of its own beside the app.
 - Enforced by: repo-lint on `cargo metadata`.
 

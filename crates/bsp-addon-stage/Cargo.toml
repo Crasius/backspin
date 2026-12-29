@@ -38,7 +38,7 @@ oauth2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # As the add-on names an account's copies.
-sha2 = { version = "0.11", default-features = false }
+sha2.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 ui-theme = { workspace = true, features = ["test-support"] }

@@ -10,25 +10,25 @@ mod held;
 mod notes;
 pub(crate) mod program;
 mod subject;
+mod tasks;
 #[cfg(test)]
 mod tests;
+mod views;
 mod words;
 
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::{Rc, Weak};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::task::{Context, Poll, Wake, Waker};
+use std::sync::{Arc, PoisonError};
 
 use backspin_contract::clip::Clip;
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
 use backspin_contract::place::{Content, Subject};
-use backspin_contract::view::{Phase, Value};
-use backspin_contract::{Blob, encode, name_of, try_encode};
+use backspin_contract::{Blob, name_of, try_encode};
 use serde::Serialize;
 
 use crate::action::{Handler, Task};
@@ -40,12 +40,14 @@ use crate::view::Draft;
 use crate::words::Learned;
 pub use ask::Ask;
 pub(crate) use ask::{call, work, work_only};
-use held::Local;
 pub(crate) use held::{
     close_sheet, injected, keep_instance, live, local, only_reads, open_sheet, rows_handler,
     rows_of, scoped,
 };
 pub(crate) use notes::{log, misused, out_of_place, say_once, warn_once};
+use tasks::{Awake, Job, Waiting, done, poll, progress};
+pub(crate) use tasks::{cancel, spawn, watch};
+use views::{Live, act, draw, show};
 pub(crate) use words::words;
 
 /// Draws a place for its subject; the handlers of what it drew go into the list.
@@ -141,59 +143,6 @@ enum Outside {
     Words,
     Storage,
     Day,
-}
-
-/// The answers of a view a click still finds its handler in (our own). A view that reads its storage
-/// or a state is drawn several times in a row when a clip is through, before the app has shown one of
-/// them.
-const ANSWERS: usize = 8;
-
-/// A view on the screen.
-struct Live {
-    /// Which contribution.
-    name: String,
-    /// The method that draws it, for a message to the author; empty where there is none.
-    method: String,
-    draw: Draw,
-    owner: Rc<dyn Any>,
-    subject: Rc<Subject>,
-    revision: u64,
-    /// The handlers of the last [`ANSWERS`] answers, newest first: a click may still be about one
-    /// before.
-    handlers: VecDeque<(u64, Vec<Handler>)>,
-    /// What was sent last, so an unchanged view is not sent again.
-    last: Vec<u8>,
-    /// The rows a list was asked for, by its key.
-    rows: BTreeMap<String, (u32, u32)>,
-    /// What the components in it remember, by its name.
-    locals: BTreeMap<String, Local>,
-    /// Who heard the start of what the user's hand is doing hears its end, whatever is shown then.
-    grips: BTreeMap<u32, Handler>,
-}
-
-/// A task with what the user started it by, for the words of its error.
-struct Job {
-    what: String,
-    work: Pin<Box<dyn Future<Output = Result>>>,
-}
-
-#[derive(Default)]
-struct Waiting {
-    result: Option<std::result::Result<Blob, Fault>>,
-    progress: VecDeque<Blob>,
-    waker: Option<Waker>,
-}
-
-/// The tasks that can go on. A waker must be `Send`, although nothing here leaves the thread.
-#[derive(Default)]
-struct Awake(Mutex<BTreeSet<u64>>);
-
-struct Wakes(u64, Arc<Awake>);
-
-impl Wake for Wakes {
-    fn wake(self: Arc<Self>) {
-        self.1.0.lock().unwrap_or_else(PoisonError::into_inner).insert(self.0);
-    }
 }
 
 fn with<R>(use_it: impl FnOnce(&Runtime) -> R) -> R {
@@ -332,89 +281,6 @@ pub(crate) fn tell_own<E: Event>(program: &Rc<dyn Program>, event: E) {
     }
 }
 
-fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: Subject) {
-    if subject == Subject::Newer {
-        passed_over(&contribution);
-    }
-    let sheet = with(|own| own.sheets.borrow().get(&contribution).cloned());
-    let (draw, owner) = match sheet {
-        Some(sheet) => (Rc::clone(&sheet.draw), Rc::clone(&sheet.owner)),
-        None => match program.draw(&contribution) {
-            Some(draw) => (draw, program.owner()),
-            None => {
-                return crate::warn(format!(
-                    "The app asked for `{contribution}`, which is not in `setup`"
-                ));
-            }
-        },
-    };
-    let live = Live {
-        method: program.method(&contribution).unwrap_or_default(),
-        name: contribution,
-        draw,
-        owner,
-        subject: Rc::new(subject),
-        revision: 0,
-        handlers: VecDeque::new(),
-        last: Vec::new(),
-        rows: BTreeMap::new(),
-        locals: BTreeMap::new(),
-        grips: BTreeMap::new(),
-    };
-    with(|own| {
-        let mut views = own.views.borrow_mut();
-        let mut live = live;
-        if let Some(was) = views.remove(&view) {
-            // The same view with another subject goes on counting, so an old click cannot hit it.
-            // One on what only changed meanwhile means what it did.
-            live.revision = was.revision;
-            if was.name == live.name && subject::is_about_the_same(&was.subject, &live.subject) {
-                live.handlers = was.handlers;
-            }
-            live.rows = was.rows;
-            live.locals = was.locals;
-            live.grips = was.grips;
-        }
-        views.insert(view, live);
-        own.stale.borrow_mut().insert(view);
-    });
-}
-
-fn act(view: ViewId, revision: u64, action: u32, value: Value) {
-    let found = with(|own| {
-        let mut views = own.views.borrow_mut();
-        let live = views.get_mut(&view)?;
-        let handler = gripped(live, (revision, action), &value)?;
-        Some((handler, Rc::clone(&live.owner), live.name.clone()))
-    });
-    // A click on something that was drawn over many times since: what it meant is gone.
-    let Some((handler, owner, name)) = found else { return };
-    let task = working_at(&name, || handler(&owner, value));
-    spawn(name, task);
-}
-
-/// The handler of an action. A hand that goes on, a drag, keeps the one it began with, whatever
-/// the view shows meanwhile: whoever heard its start hears its end.
-fn gripped(live: &mut Live, (revision, action): (u64, u32), value: &Value) -> Option<Handler> {
-    let grip = match value {
-        Value::Hand(hand) if hand.grip != 0 => Some((hand.grip, hand.phase)),
-        _ => None,
-    };
-    if let Some((grip, phase)) = grip {
-        let is_over = matches!(phase, Phase::End | Phase::Cancel);
-        let own = if is_over { live.grips.remove(&grip) } else { live.grips.get(&grip).cloned() };
-        if own.is_some() {
-            return own;
-        }
-    }
-    let (_, handlers) = live.handlers.iter().find(|(own, _)| *own == revision)?;
-    let handler = Rc::clone(handlers.get(action as usize)?);
-    if let Some((grip, Phase::Start)) = grip {
-        live.grips.insert(grip, Rc::clone(&handler));
-    }
-    Some(handler)
-}
-
 /// Runs `work` as a part of the contribution or the sheet `name`.
 fn working_at<R>(name: &str, work: impl FnOnce() -> R) -> R {
     let before = with(|own| own.at_work.replace(name.to_owned()));
@@ -442,122 +308,12 @@ fn settle() {
     }
 }
 
-fn poll(id: u64) {
-    let Some(mut job) = with(|own| own.tasks.borrow_mut().remove(&id)) else { return };
-    let waker = Waker::from(Arc::new(Wakes(id, with(|own| Arc::clone(&own.awake)))));
-    with(|own| own.polling.set(Some(id)));
-    let polled = working_at(&job.what, || job.work.as_mut().poll(&mut Context::from_waker(&waker)));
-    with(|own| own.polling.set(None));
-    match polled {
-        Poll::Pending => with(|own| {
-            own.tasks.borrow_mut().insert(id, job);
-        }),
-        Poll::Ready(Ok(())) => {}
-        Poll::Ready(Err(error)) => failed(job.what, &error),
-    }
-}
-
 /// Says that something did not work, to the user in a line and to the log in full.
 pub(crate) fn failed(what: impl Into<String>, error: &Error) {
     // What the user declined is no failure.
     if error.kind() != Some(FaultKind::Declined) {
         let (text, detail) = (error.text().to_owned(), error.detail());
         say(FromAddon::Failed { what: what.into(), text, detail });
-    }
-}
-
-/// Runs a task to its first wait, and on from there when it is woken.
-pub(crate) fn spawn(what: impl Into<String>, task: Option<Task>) -> Option<u64> {
-    let work = task?;
-    let id = next();
-    with(|own| {
-        own.tasks.borrow_mut().insert(id, Job { what: what.into(), work });
-        own.awake.0.lock().unwrap_or_else(PoisonError::into_inner).insert(id);
-    });
-    Some(id)
-}
-
-/// Ends a task where it waits; what it holds is dropped.
-pub(crate) fn cancel(id: u64) {
-    let job = with(|own| own.tasks.borrow_mut().remove(&id));
-    drop(job);
-}
-
-fn draw(view: ViewId) {
-    let found = with(|own| {
-        let views = own.views.borrow();
-        let live = views.get(&view)?;
-        Some((Rc::clone(&live.draw), Rc::clone(&live.subject)))
-    });
-    let Some((draw, subject)) = found else { return };
-    let mut handlers = Vec::new();
-    with(|own| {
-        own.drawing.set(Some(view));
-        own.reads_words.set(None);
-    });
-    held::begin_names(view);
-    let mut content = draw(&subject, &mut handlers);
-    held::end_names(view, &mut content, &mut handlers);
-    with(|own| {
-        own.drawing.set(None);
-        let mut views = own.views.borrow_mut();
-        let Some(live) = views.get_mut(&view) else { return };
-        let bytes = encode(&content);
-        let content = if live.revision > 0 && bytes == live.last {
-            // The same picture whose handlers may mean something newer: a click from before still
-            // finds the old ones.
-            Blob::default()
-        } else {
-            live.last.clone_from(&bytes);
-            Blob(bytes)
-        };
-        live.revision += 1;
-        live.handlers.truncate(ANSWERS - 1);
-        live.handlers.push_front((live.revision, handlers));
-        let revision = live.revision;
-        own.out.borrow_mut().push(FromAddon::Shown { view, revision, content });
-    });
-}
-
-/// The task that runs right now ends when the user stops the job `ticket`.
-pub(crate) fn watch(ticket: Ticket) {
-    with(|own| {
-        if let Some(task) = own.polling.get() {
-            own.watched.borrow_mut().insert(ticket, task);
-        }
-    });
-}
-
-fn done(ticket: Ticket, result: std::result::Result<Blob, Fault>) {
-    let task = with(|own| own.watched.borrow_mut().remove(&ticket));
-    let is_stopped = matches!(&result, Err(fault) if fault.kind == FaultKind::Declined);
-    ended(ticket, result);
-    if let Some(task) = task.filter(|_| is_stopped) {
-        cancel(task);
-    }
-}
-
-fn ended(ticket: Ticket, result: std::result::Result<Blob, Fault>) {
-    let Some(waiting) = with(|own| own.waiting.borrow().get(&ticket).cloned()) else {
-        let what = with(|own| own.ordered.borrow_mut().remove(&ticket));
-        if let (Some(what), Err(fault)) = (what, result) {
-            held::unheard(what, &Error::from(fault));
-        }
-        return;
-    };
-    let mut waiting = waiting.borrow_mut();
-    waiting.result = Some(result);
-    if let Some(waker) = waiting.waker.take() {
-        waker.wake();
-    }
-}
-
-fn progress(ticket: Ticket, data: Blob) {
-    let Some(waiting) = with(|own| own.waiting.borrow().get(&ticket).cloned()) else { return };
-    let mut waiting = waiting.borrow_mut();
-    waiting.progress.push_back(data);
-    if let Some(waker) = waiting.waker.take() {
-        waker.wake();
     }
 }
 

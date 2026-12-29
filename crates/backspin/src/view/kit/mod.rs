@@ -106,8 +106,9 @@ mod tests {
     fn every_file_of_the_kit_is_in_the_gallery() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/view/kit");
         let files = std::fs::read_dir(folder).expect("the kit is there");
-        let names = files.map(|own| own.expect("it is read").path());
-        let names = names.filter_map(|own| Some(own.file_stem()?.to_str()?.to_owned()));
+        let files = files.map(|own| own.expect("it is read").path());
+        let modules = files.filter(|own| own.extension().is_some_and(|ending| ending == "rs"));
+        let names = modules.filter_map(|own| Some(own.file_stem()?.to_str()?.to_owned()));
         for name in names.filter(|own| own != "mod" && own != "gallery") {
             assert!(ALL.iter().any(|own| own.0 == name), "`{name}` is missing in `ALL`");
         }

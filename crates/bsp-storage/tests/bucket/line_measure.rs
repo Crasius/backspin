@@ -2,6 +2,8 @@
 //! real upload, so unlike every other test of the storage this one runs on the real clock. It waits
 //! for what the storage tells alone.
 
+use std::sync::Arc;
+
 use backspin_contract::storage::{Found, StorageOp};
 use bsp_cloud::CloudCopy;
 use bsp_cloud::gate::WaitReason;
@@ -9,6 +11,7 @@ use bsp_cloud::target::Target as _;
 use bsp_ipc::storage::message::Status;
 use bsp_model::stats::RecorderState;
 use bsp_model::time::{Clock as _, QpcClock};
+use bsp_storage::pacing::Pacing;
 use bsp_storage::testing::in_game;
 
 use crate::net::{Server, changed, copy_is_up};
@@ -48,7 +51,8 @@ fn net_the_line_measures_itself_at_setup_and_again_when_asked_but_never_during_a
     let left = || target.unfinished(Some(bsp_cloud::measure::OBJECT)).expect("the server lists");
 
     let recorder = recorder_at(&rig, RecorderState::WaitingForGame);
-    let uploader = rig.serve_in_real_time(&cloud);
+    let uploader = rig.begin_on((Arc::new(QpcClock), Pacing::real()));
+    uploader.declare(Some(cloud));
     recorder.is_asked();
     let app = FakeApp::connect(&rig, &uploader);
 

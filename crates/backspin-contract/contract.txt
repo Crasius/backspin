@@ -534,6 +534,36 @@ Target
   | Wall (Shows)
   | Url (String)
   | Folder (ClipId)
+RecorderOp
+  | SaveClip length?: Option<Span>
+  | Bookmark label: String
+  | Record run: RunId title: String
+  | Now name: String value: Blob
+  | Moments (Vec<Happened>)
+Happened
+  kind?: String
+  at?: Time
+  value?: f64
+SignIn
+  secret?: String
+  page?: String
+  tokens?: String
+  ends?: String
+  client?: String
+  scope?: String
+  leads_on?: bool
+Fault
+  kind?: FaultKind
+  text?: String
+FaultKind
+  | NotAllowed
+  | Missing
+  | Unreachable
+  | Busy
+  | Lost
+  | Declined
+  | Full
+  | Failed (and whatever is newer)
 HttpRequest
   method?: String
   url?: String
@@ -592,36 +622,6 @@ Cover
   picture: Picture
   length: Span
   is_clip_picture: bool
-RecorderOp
-  | SaveClip length?: Option<Span>
-  | Bookmark label: String
-  | Record run: RunId title: String
-  | Now name: String value: Blob
-  | Moments (Vec<Happened>)
-Happened
-  kind?: String
-  at?: Time
-  value?: f64
-Fault
-  kind?: FaultKind
-  text?: String
-FaultKind
-  | NotAllowed
-  | Missing
-  | Unreachable
-  | Busy
-  | Lost
-  | Declined
-  | Full
-  | Failed (and whatever is newer)
-SignIn
-  secret?: String
-  page?: String
-  tokens?: String
-  ends?: String
-  client?: String
-  scope?: String
-  leads_on?: bool
 
 == package
 Package
@@ -903,81 +903,6 @@ Space
   used?: u64
   limit?: u64
   is_held?: bool
-StorageState
-  doing?: Doing
-  because?: String
-  trouble?: String
-  is_paused?: bool
-  check?: Check
-  has_passed?: bool
-  going?: Vec<ClipId>
-  waiting?: Option<u32>
-  stored?: Option<u32>
-  run?: Option<Upload>
-  details?: Option<Details>
-  failed?: Option<Failed>
-  tries?: u32
-  speed?: Speed
-  missing?: u32
-  bringing?: Option<Bringing>
-  brought?: Option<Brought>
-Details
-  done?: u32
-  total?: u32
-  part?: f32
-Speed
-  found?: Option<Found>
-  test?: Option<SpeedTest>
-  failed?: String
-  asks?: u32
-  done?: u32
-Found
-  at?: Time
-  upload?: u64
-SpeedTest
-  | Held (String)
-  | AfterClips (u32)
-  | AfterCleanup
-  | Starting
-  | Uploading left: u32 rate?: Option<u64>
-  | Newer (and whatever is newer)
-Brought
-  clips?: u32
-  because?: String
-Bringing
-  done?: u32
-  total?: u32
-Failed
-  clips?: u32
-  details?: u32
-  because?: String
-Doing
-  | NotReady
-  | Looking
-  | UpToDate
-  | Partly
-  | Uploading
-  | Details
-  | Testing
-  | Starting
-  | Held
-  | Waiting
-  | Paused
-  | Stopped
-  | Newer (and whatever is newer)
-Check
-  | None
-  | Due
-  | Running
-  | Passed can_delete: bool free?: Option<u64>
-  | Failed (String)
-  | Newer (and whatever is newer)
-Upload
-  sent?: u64
-  total?: u64
-  part?: f32
-  rate?: Option<u64>
-  left?: Option<Span>
 StorageOp
   | Show
   | Check
@@ -1064,6 +989,81 @@ ReadAddress
 ObjectAddress
   object?: String
   address?: ReadAddress
+StorageState
+  doing?: Doing
+  because?: String
+  trouble?: String
+  is_paused?: bool
+  check?: Check
+  has_passed?: bool
+  going?: Vec<ClipId>
+  waiting?: Option<u32>
+  stored?: Option<u32>
+  run?: Option<Upload>
+  details?: Option<Details>
+  failed?: Option<Failed>
+  tries?: u32
+  speed?: Speed
+  missing?: u32
+  bringing?: Option<Bringing>
+  brought?: Option<Brought>
+Details
+  done?: u32
+  total?: u32
+  part?: f32
+Speed
+  found?: Option<Found>
+  test?: Option<SpeedTest>
+  failed?: String
+  asks?: u32
+  done?: u32
+Found
+  at?: Time
+  upload?: u64
+SpeedTest
+  | Held (String)
+  | AfterClips (u32)
+  | AfterCleanup
+  | Starting
+  | Uploading left: u32 rate?: Option<u64>
+  | Newer (and whatever is newer)
+Brought
+  clips?: u32
+  because?: String
+Bringing
+  done?: u32
+  total?: u32
+Failed
+  clips?: u32
+  details?: u32
+  because?: String
+Doing
+  | NotReady
+  | Looking
+  | UpToDate
+  | Partly
+  | Uploading
+  | Details
+  | Testing
+  | Starting
+  | Held
+  | Waiting
+  | Paused
+  | Stopped
+  | Newer (and whatever is newer)
+Check
+  | None
+  | Due
+  | Running
+  | Passed can_delete: bool free?: Option<u64>
+  | Failed (String)
+  | Newer (and whatever is newer)
+Upload
+  sent?: u64
+  total?: u64
+  part?: f32
+  rate?: Option<u64>
+  left?: Option<Span>
 
 == view
 Icon

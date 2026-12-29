@@ -1,4 +1,4 @@
-//! The places of the Bring backs (`super::front`; `bsp_ipc::storage::message::action`, A selection).
+//! The places of the Bring backs (`super`; `bsp_ipc::storage::message::action`, A selection).
 //!
 //! A Bring back picked on a multi-selection arrives as one job per selected clip, and each download
 //! takes the line and the disk as fast as they go (no speed limit applies to it). So

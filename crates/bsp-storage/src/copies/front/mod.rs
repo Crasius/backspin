@@ -5,7 +5,7 @@
 //! |---|---|
 //! | `OpenStream`, `CloseStream` | a thread per open (`super::clip::stream`), our pipes |
 //! | `ClipActions` | a thread per ask, for all its clips (`super::clip::actions`, `offered`) |
-//! | `Invoke` of an action on a clip's copy (a fetch and a Bring back say how far they are with `Progress`), `Cancel` | a thread per job (`super::clip::actions`); a Bring back beyond the places waits its turn (`super::places`) |
+//! | `Invoke` of an action on a clip's copy (a fetch and a Bring back say how far they are with `Progress`), `Cancel` | a thread per job (`super::clip::actions`); a Bring back beyond the places waits its turn (`places`) |
 //! | everything else: `Hello`, the status, pause and resume, the move's actions | the control thread's mailbox (`super::control`) |
 //!
 //! The dispatch thread never waits for the place or the disk: an open, a menu's actions and a
@@ -14,7 +14,7 @@
 //!
 //! **Bring backs of a selection** (`super::clip::actions`, A selection). The pipe's thread first
 //! asks whether the clip's video is here (a look at one file): then the job is done at once,
-//! with nothing to say. Else the job takes one of the places (`super::places`) and runs on a
+//! with nothing to say. Else the job takes one of the places (`places`) and runs on a
 //! thread of its own, or joins the line without one, in the order the app asked; a job that
 //! ends runs the next one of the line on its own thread. `Cancel` for a job in the line takes it out and ends it with the sentence of a
 //! stopped download.
@@ -31,6 +31,9 @@
 //! placement of the fetch threads, the video paths of the last library read (of the clips here
 //! and of those only on a copy) and the clips being copied.
 
+pub mod asked;
+mod places;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -42,13 +45,13 @@ use bsp_ipc::storage::message::{FromStorage, Outcome, Progress, StreamState, ToS
 use bsp_ipc::{ClientId, FromClient, PipeSender, StoragePipe};
 use bsp_model::ids::ClipId;
 
+use self::asked::{Asked, OnCopy, asked};
+use self::places::Places;
 use super::Shows;
-use super::asked::{Asked, OnCopy, asked};
 use super::clip::stream::Opened;
 use super::clip::{Site, actions, stream};
 use super::hands::Told;
 use super::mailbox::{Mail, Post};
-use super::places::Places;
 use crate::export::InFront;
 use crate::threads::NetworkThreads;
 

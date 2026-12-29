@@ -4,6 +4,7 @@ use bsp_cloud::target::fake::FakeTarget;
 use bsp_model::clip::Sidecar;
 use bsp_model::units::ByteSize;
 
+use super::quality::comes_to;
 use super::*;
 
 /// The menu beside "Share link" names what each quality makes of this clip: 9 s at 1440p120.

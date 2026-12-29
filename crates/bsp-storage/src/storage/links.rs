@@ -31,40 +31,38 @@
 //!
 //! No log names a link's file.
 
+mod files;
+mod quality;
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use backspin_contract::clip::Span;
-use backspin_contract::storage::{ComesTo, Making, MakingStep, Plays, Published, Quality};
+use backspin_contract::storage::{Making, MakingStep, Published, Quality};
 use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::pace::{Pace, Progress};
-use bsp_cloud::target::{Problem, RemoteRef, Session, Target};
+use bsp_cloud::target::{Problem, Session, Target};
 use bsp_cloud::transfer::{FileUpload, Transfer, TransferError};
 use bsp_cloud::wait::{StopSignal, Wait as _};
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_i18n::{Kept, Text, kept, text};
 use bsp_ipc::{ExportFailure, ExportJob, SoundAsk, VideoAsk};
-use bsp_media::codec::av1::Chroma;
-use bsp_media::codec::names::codecs_of;
-use bsp_media::{Mp4File, VideoSpec};
+use bsp_media::Mp4File;
 use bsp_model::addon::AddonId;
-use bsp_model::clip::VideoCodec;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::{
-    ClipFacts, Limit, Picture, RateCap, RateControl, Recode, RecordingSettings, Template,
-    clip_facts,
-};
 use bsp_model::time::WallTime;
 use bsp_model::units::Bitrate;
-use bsp_store::json_file::{load_json, save_json};
-use bsp_store::library::input::input_path;
 use bsp_store::library::{ClipEntry, picture};
 use bsp_store::{AppPaths, settings_file};
-use serde::{Deserialize, Serialize};
 
+pub(super) use self::files::LinkFiles;
+pub use self::files::keep_link_files;
+pub use self::quality::plays;
+use self::quality::{
+    has_browser_chroma, is_already, is_for_browsers, recode_of, shape_of, video_ask,
+};
 use super::DrawsLayers;
 use super::place::Way;
 use crate::copies::hands::{FilmStrip, Hands};
@@ -80,111 +78,6 @@ const SOUND: Bitrate = Bitrate::from_kbps(192);
 const STOPPED: Text = text!("links.stopped");
 /// What a clip says whose stream has no name a browser knows.
 const UNKNOWN: Text = text!("links.unknown");
-
-/// A file of a link at the place of `account`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Own {
-    account: TargetId,
-    object: String,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Pages {
-    files: Vec<Own>,
-    /// The objects that go next.
-    #[serde(skip)]
-    due: Vec<String>,
-}
-
-/// The files that exist for a link alone (module doc, What is left over).
-pub(super) struct LinkFiles {
-    file: PathBuf,
-    pages: Mutex<Pages>,
-}
-
-fn file_of(paths: &AppPaths, addon: &AddonId) -> PathBuf {
-    paths.addon_dir(addon).join("links.json")
-}
-
-/// Writes down the `files` of links to the place of `account` that were made before the storages
-/// were add-ons of the host.
-pub fn keep_link_files(
-    paths: &AppPaths,
-    addon: &AddonId,
-    files: Vec<(TargetId, String)>,
-) -> io::Result<()> {
-    let files = files.into_iter().map(|(account, object)| Own { account, object }).collect();
-    save_json(&file_of(paths, addon), &Pages { files, due: Vec::new() })
-}
-
-impl LinkFiles {
-    /// Those the last run knew; each that `keeps` does not name is due.
-    pub(super) fn load(paths: &AppPaths, addon: &AddonId, keeps: &[String]) -> Self {
-        let file = file_of(paths, addon);
-        let loaded = load_json::<Pages>(&file);
-        if let Some(note) = &loaded.note {
-            tracing::warn!("The files of links: {note:?}");
-        }
-        let mut pages = loaded.value;
-        let objects = pages.files.iter().map(|own| own.object.clone());
-        pages.due = objects.filter(|object| !keeps.contains(object)).collect();
-        Self { file, pages: Mutex::new(pages) }
-    }
-
-    fn pages(&self) -> MutexGuard<'_, Pages> {
-        self.pages.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn change(&self, change: impl FnOnce(&mut Vec<Own>)) {
-        let mut pages = self.pages();
-        change(&mut pages.files);
-        if let Err(error) = save_json(&self.file, &*pages) {
-            tracing::warn!("The files of links were not saved: {error}");
-        }
-    }
-
-    pub(super) fn made(&self, account: &TargetId, object: &str) {
-        let own = Own { account: account.clone(), object: object.to_owned() };
-        self.change(|files| files.push(own));
-    }
-
-    /// Lets go of those among `objects` that exist for a link alone.
-    pub(super) fn give_up(&self, objects: &[String]) {
-        let mut pages = self.pages();
-        let Pages { files, due } = &mut *pages;
-        let is_own = |object: &&String| files.iter().any(|own| own.object == **object);
-        due.extend(objects.iter().filter(is_own).cloned());
-    }
-
-    /// Whether something is due at the place of `account`.
-    pub(super) fn has_due(&self, account: &TargetId) -> bool {
-        let pages = self.pages();
-        pages.files.iter().any(|own| own.account == *account && pages.due.contains(&own.object))
-    }
-
-    /// Deletes what is due at the place `target` of `account`. What does not go waits for the next
-    /// start.
-    pub(super) fn clear(&self, account: &TargetId, target: &dyn Target) {
-        let due: Vec<String> = {
-            let mut pages = self.pages();
-            let Pages { files, due } = &mut *pages;
-            let is_here = |object: &String| {
-                files.iter().any(|own| own.object == *object && own.account == *account)
-            };
-            due.extract_if(.., |object| is_here(object)).collect()
-        };
-        for object in due {
-            match target.delete(&RemoteRef::named(object.clone())) {
-                Err(error) if !error.is(Problem::Missing) => {
-                    tracing::info!("A link's file stays for now: {error}");
-                    break;
-                }
-                Ok(()) | Err(_) => self.change(|files| files.retain(|own| own.object != object)),
-            }
-        }
-    }
-}
 
 /// The folder the jobs' folders lie in.
 fn folder(paths: &AppPaths, addon: &AddonId) -> PathBuf {
@@ -220,133 +113,6 @@ pub(super) fn clear_left_folders(paths: &AppPaths, addon: &AddonId) {
     {
         tracing::warn!("What an earlier link left on this PC stays: {error}");
     }
-}
-
-/// What a smaller copy makes of a clip: the Re-encode menu's own template, in H.264 whatever the
-/// user records in, the one codec every browser plays. `None` for the clip as recorded.
-fn recode_of(quality: Quality) -> Option<Recode> {
-    let template = match quality {
-        Quality::Original => return None,
-        Quality::High => Template::High,
-        Quality::Balanced => Template::Balanced,
-        Quality::Small => Template::Small,
-    };
-    let browsers = RecordingSettings { codec: VideoCodec::H264, ..RecordingSettings::default() };
-    Some(template.recode(&browsers))
-}
-
-/// The clip of `entry` as a copy is planned from it, with the one sound track a link has.
-fn facts_of(entry: &ClipEntry) -> ClipFacts {
-    clip_facts(&entry.sidecar, entry.sidecar.duration, 1)
-}
-
-fn video_of(file: &Mp4File) -> Option<&VideoSpec> {
-    file.video_track().and_then(|at| file.track(at))?.spec.as_video()
-}
-
-/// Whether the clip of `entry` is already what `recode` would make of it, in a picture every
-/// browser plays (8 bits and 4:2:0).
-fn is_already(entry: &ClipEntry, file: &Mp4File, recode: &Recode) -> bool {
-    let Some(video) = video_of(file) else { return false };
-    let info = video.config.info();
-    info.bit_depth == 8
-        && info.chroma == Chroma::Yuv420
-        && recode.gains_nothing(video.config.codec(), &facts_of(entry))
-}
-
-/// Whether a browser gets all of `file` (module doc, Whether a file is made).
-fn is_for_browsers(file: &Mp4File) -> bool {
-    file.audio_tracks().count() <= 1 && !file.is_fragmented()
-}
-
-/// Whether `file` is in a chroma layout browsers play (module doc, 4:4:4).
-fn has_browser_chroma(file: &Mp4File) -> bool {
-    video_of(file)
-        .is_none_or(|video| matches!(video.config.info().chroma, Chroma::Yuv420 | Chroma::Mono))
-}
-
-/// What the exporter is asked for a copy by `recode`: a preset's values, because a re-encode is
-/// for a library clip and refuses 4:4:4, which a copy for a browser gives up.
-fn ask_of(recode: &Recode) -> VideoAsk {
-    let Recode { codec, rate, lines, fps } = *recode;
-    let RateControl::Bitrate(rate) = rate else {
-        return VideoAsk::Recode { codec, rate, lines, fps };
-    };
-    let picture =
-        Picture::ALL.into_iter().find(|picture| lines.is_some() && picture.lines() == lines);
-    let frame_rate = RateCap::ALL.into_iter().find(|cap| fps.is_some() && cap.fps() == fps);
-    VideoAsk::Preset {
-        codec,
-        limit: Limit::Bitrate(rate),
-        picture: picture.unwrap_or(Picture::Source),
-        frame_rate: frame_rate.unwrap_or(RateCap::Source),
-    }
-}
-
-/// What the exporter makes for `quality` of the clip of `entry`; `is_encoded` for an Original whose
-/// picture cannot stay as it is (module doc, 4:4:4 and What add-ons draw).
-fn video_ask(quality: Quality, entry: &ClipEntry, is_encoded: bool) -> VideoAsk {
-    match recode_of(quality) {
-        Some(recode) => ask_of(&recode),
-        None if is_encoded => VideoAsk::Preset {
-            codec: VideoCodec::H264,
-            limit: Limit::Bitrate(facts_of(entry).bitrate),
-            picture: Picture::Source,
-            frame_rate: RateCap::Source,
-        },
-        None => VideoAsk::Keep,
-    }
-}
-
-/// What a browser has to know of `file`; `None` for one without a picture, or with a stream no
-/// browser could be told of.
-fn shape_of(file: &Mp4File) -> Option<Published> {
-    let video = video_of(file)?;
-    Some(Published {
-        length: Span(file.duration().as_millis()),
-        width: video.width,
-        height: video.height,
-        fps: f64::from(video.frame_rate.num) / f64::from(video.frame_rate.den.max(1)),
-        codecs: codecs_of(file)?,
-        ..Published::default()
-    })
-}
-
-/// What public links to the clip of `entry` play, for the add-on `addon` and its `account`.
-pub fn plays(paths: &AppPaths, entry: &ClipEntry, (addon, account): (&str, &str)) -> Plays {
-    let has_copy = || {
-        let copy = CloudCopy::on_addon(&entry.sidecar, addon, &TargetId::new(account)?)?;
-        copy.verified.then_some(())
-    };
-    let settings = settings_file::load(paths).settings;
-    let layers = settings.overlay.of_clip(&entry.sidecar);
-    let shows = layers.on && layers.layers.values().any(|layer| layer.on);
-    let is_drawn = shows && input_path(&entry.video_path).is_file();
-    let name = || serde_json::to_string(layers).unwrap_or_default();
-    Plays {
-        is_reached: entry.video_path.exists() || has_copy().is_some(),
-        comes_to: ComesTo {
-            original: comes_to(Quality::Original, entry),
-            high: comes_to(Quality::High, entry),
-            balanced: comes_to(Quality::Balanced, entry),
-            small: comes_to(Quality::Small, entry),
-        },
-        layers: if is_drawn { name() } else { String::new() },
-        ..Plays::default()
-    }
-}
-
-/// What a link of `quality` to the clip of `entry` plays: "1080p60 · 12 MB".
-fn comes_to(quality: Quality, entry: &ClipEntry) -> String {
-    let facts = facts_of(entry);
-    let (size, frame_rate, bytes) = match recode_of(quality) {
-        None => (facts.size, facts.frame_rate, entry.size),
-        Some(recode) => {
-            let made = recode.plan(&facts);
-            (made.size, made.frame_rate, made.bytes)
-        }
-    };
-    format!("{}p{} · {bytes}", size.height, frame_rate.rounded())
 }
 
 /// How far a job is: which step, and how much of that.

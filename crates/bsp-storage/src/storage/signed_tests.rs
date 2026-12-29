@@ -25,13 +25,13 @@ struct Inside {
 }
 
 /// The service and its store in one: one file, and uploads that nobody finishes.
-struct Service {
+struct SigningStore {
     inside: Mutex<Inside>,
     at: String,
     bytes: Vec<u8>,
 }
 
-impl Service {
+impl SigningStore {
     fn start(bytes: Vec<u8>) -> Arc<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").expect(OWN);
         let at = format!("http://{}", listener.local_addr().expect(OWN));
@@ -97,7 +97,7 @@ impl Service {
     }
 }
 
-impl Signs for Service {
+impl Signs for SigningStore {
     fn call(&self, method: &str, args: Blob, answer: SyncSender<Result<Blob, Fault>>) {
         let own = match method {
             "begin" => encode(&Begun { upload: "upload".to_owned(), parts: 1 }),
@@ -129,7 +129,7 @@ impl Signs for Service {
 }
 
 /// The way to the files of `service`, on a clock the test moves.
-fn target_of(service: &Arc<Service>, tag: &str) -> (SignedTarget, Arc<ManualClock>) {
+fn target_of(service: &Arc<SigningStore>, tag: &str) -> (SignedTarget, Arc<ManualClock>) {
     let wall = WallTime::from_unix_millis(1_794_500_000_000);
     let clock = Arc::new(ManualClock::new(Timestamp::from_hns(1), wall));
     let dir = std::env::temp_dir().join(format!("bsp-signed-{tag}-{}", std::process::id()));
@@ -152,7 +152,7 @@ fn target_of(service: &Arc<Service>, tag: &str) -> (SignedTarget, Arc<ManualCloc
 #[test]
 fn net_a_read_address_is_kept_until_it_runs_out() {
     let bytes: Vec<u8> = (0..=255).cycle().take(4000).collect();
-    let service = Service::start(bytes.clone());
+    let service = SigningStore::start(bytes.clone());
     let (target, clock) = target_of(&service, "read");
     let remote = RemoteRef { object: "clip".to_owned(), etag: Some("e".to_owned()) };
     let reads = |times: usize| {
@@ -179,7 +179,7 @@ fn net_a_read_address_is_kept_until_it_runs_out() {
 /// answers: Backblaze B2 says 401, others 403.
 #[test]
 fn net_a_part_address_that_ran_out_is_asked_for_again() {
-    let service = Service::start(Vec::new());
+    let service = SigningStore::start(Vec::new());
     let (target, _clock) = target_of(&service, "part");
     let bytes = vec![7; 1000];
     for status in [401, 403] {

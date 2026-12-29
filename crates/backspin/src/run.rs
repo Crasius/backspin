@@ -556,8 +556,10 @@ pub(crate) fn close_sheet(id: &str) {
 
 /// An operation the app works on. Awaiting it gives its result, dropping it cancels it.
 pub struct Ask<R> {
-    runtime: Weak<Runtime>,
     ticket: Ticket,
+    /// Whose ticket it is: another add-on can be the current one when this is dropped, and the
+    /// runtime can be gone.
+    runtime: Weak<Runtime>,
     waiting: Rc<RefCell<Waiting>>,
     read: fn(Blob) -> Result<R>,
 }
@@ -601,12 +603,9 @@ impl<R> Future for Ask<R> {
 
 impl<R> Drop for Ask<R> {
     fn drop(&mut self) {
-        let is_open = self.waiting.borrow().result.is_none();
-        // It ends in its own runtime, which another test's may have taken the place of, or which
-        // may itself be what is being dropped.
         let Some(own) = self.runtime.upgrade() else { return };
         own.waiting.borrow_mut().remove(&self.ticket);
-        if is_open {
+        if self.waiting.borrow().result.is_none() {
             own.out.borrow_mut().push(FromAddon::Cancel(self.ticket));
         }
     }
@@ -623,17 +622,17 @@ pub(crate) fn work_only(op: Op) -> Ask<()> {
 }
 
 fn start<R>(op: Op, read: fn(Blob) -> Result<R>) -> Ask<R> {
-    let runtime = CURRENT.with_borrow(Rc::downgrade);
     let ticket = Ticket(next());
+    let runtime = CURRENT.with_borrow(Rc::downgrade);
     let waiting = Rc::new(RefCell::new(Waiting::default()));
     if is_refused(&op) {
         let text = "A view cannot start work".to_owned();
         waiting.borrow_mut().result = Some(Err(Fault { kind: FaultKind::NotAllowed, text }));
-        return Ask { runtime, ticket, waiting, read };
+        return Ask { ticket, runtime, waiting, read };
     }
     with(|own| own.waiting.borrow_mut().insert(ticket, Rc::clone(&waiting)));
     say(FromAddon::Do { ticket, op });
-    Ask { runtime, ticket, waiting, read }
+    Ask { ticket, runtime, waiting, read }
 }
 
 /// A warning about `what`, the first time only.

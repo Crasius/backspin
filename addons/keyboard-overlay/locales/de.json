@@ -1,0 +1,120 @@
+{
+  "addon": {
+    "name": "Tasten",
+    "description": "Zeigt über dem Clip die Tasten, die du gedrückt hast."
+  },
+  "groups": {
+    "keys": "Tasten",
+    "at_rest": "Taste in Ruhe",
+    "pressed": "Gedrückte Taste",
+    "plate": "Platte"
+  },
+  "settings": {
+    "keys": {
+      "name": "Tasten",
+      "hint": "Eigene wählst du auf der Seite „Welche Tasten“."
+    },
+    "look": "Aussehen",
+    "percent": {
+      "name": "Prozent statt Buchstabe",
+      "hint": "Solange eine Taste nur ein Stück gedrückt ist, auf einer Tastatur, die das misst."
+    },
+    "is_own": {
+      "name": "Eigenes Aussehen",
+      "hint": "Nimmt alles hier unten statt des Aussehens oben."
+    },
+    "shows": "Eine gedrückte Taste",
+    "gap": "Abstand zwischen Tasten",
+    "corners": "Ecken",
+    "font": "Schrift",
+    "bold": "Fett",
+    "key": "Farbe",
+    "key_strength": "Stärke",
+    "outline": "Umriss",
+    "pressed": "Farbe",
+    "pressed_outline": "Umriss",
+    "glow": "Leuchten",
+    "glow_color": "Leuchtfarbe",
+    "has_plate": "Platte hinter den Tasten",
+    "plate": "Farbe",
+    "plate_strength": "Stärke"
+  },
+  "choices": {
+    "keys": {
+      "left_hand": "Linke Hand",
+      "minimal": {
+        "name": "Minimal",
+        "hint": "W A S D"
+      },
+      "movement": {
+        "name": "Bewegung",
+        "hint": "W A S D, Umschalt, Strg und Leertaste"
+      },
+      "shooter": "Shooter",
+      "moba": "MOBA",
+      "mmo": "MMO",
+      "racing": "Rennspiel",
+      "own": "Eigene"
+    },
+    "preset": {
+      "fill": {
+        "name": "Füllung",
+        "hint": "Eine Taste füllt sich so weit, wie sie gedrückt ist."
+      },
+      "edge": {
+        "name": "Rand",
+        "hint": "Nur ihr Umriss leuchtet auf."
+      },
+      "rail": {
+        "name": "Leiste",
+        "hint": "Buchstaben auf einer Platte, jeder mit einem Balken darunter."
+      }
+    },
+    "shows": {
+      "fill": "Füllt sich",
+      "edge": "Ihr Umriss leuchtet",
+      "bar": "Füllt einen Balken"
+    },
+    "font": {
+      "inter": "Inter",
+      "bahnschrift": "Bahnschrift",
+      "segoe_ui": "Segoe UI"
+    },
+    "plate": {
+      "black": "Schwarz",
+      "graphite": "Graphit",
+      "white": "Weiß",
+      "blue": "Blau"
+    },
+    "ink": {
+      "white": "Weiß",
+      "dark": "Dunkel",
+      "blue": "Blau",
+      "amber": "Bernstein"
+    }
+  },
+  "page": {
+    "title": "Welche Tasten",
+    "how": "Klick auf eine Taste blendet sie ein oder aus.",
+    "mouse": "Maus"
+  },
+  "mouse": {
+    "left": "Links",
+    "middle": "Mitte",
+    "right": "Rechts",
+    "back": "Zurück",
+    "forward": "Vor",
+    "wheel_up": "Mausrad hoch",
+    "wheel_down": "Mausrad runter"
+  },
+  "key": {
+    "shift": "Umschalt",
+    "ctrl": "Strg",
+    "caps": "Feststell",
+    "menu": "Menü",
+    "space": "Leertaste"
+  },
+  "may": {
+    "input": "um die Tasten zu zeigen, die du gedrückt hast"
+  }
+}

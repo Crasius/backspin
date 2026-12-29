@@ -1,0 +1,120 @@
+{
+  "addon": {
+    "name": "Keys",
+    "description": "Shows the keys you pressed over the clip."
+  },
+  "groups": {
+    "keys": "Keys",
+    "at_rest": "Key at rest",
+    "pressed": "Pressed key",
+    "plate": "Plate"
+  },
+  "settings": {
+    "keys": {
+      "name": "Keys",
+      "hint": "Pick your own on the page Which keys."
+    },
+    "look": "Look",
+    "percent": {
+      "name": "Percent in place of the letter",
+      "hint": "While a key is part of the way down, on a keyboard that measures it."
+    },
+    "is_own": {
+      "name": "Your own look",
+      "hint": "Uses everything below in place of the look above."
+    },
+    "shows": "A pressed key",
+    "gap": "Gap between keys",
+    "corners": "Corners",
+    "font": "Font",
+    "bold": "Bold",
+    "key": "Colour",
+    "key_strength": "Strength",
+    "outline": "Outline",
+    "pressed": "Colour",
+    "pressed_outline": "Outline",
+    "glow": "Glow",
+    "glow_color": "Glow colour",
+    "has_plate": "Plate behind the keys",
+    "plate": "Colour",
+    "plate_strength": "Strength"
+  },
+  "choices": {
+    "keys": {
+      "left_hand": "Left hand",
+      "minimal": {
+        "name": "Minimal",
+        "hint": "W A S D"
+      },
+      "movement": {
+        "name": "Movement",
+        "hint": "W A S D, Shift, Ctrl and Space"
+      },
+      "shooter": "Shooter",
+      "moba": "MOBA",
+      "mmo": "MMO",
+      "racing": "Racing",
+      "own": "Your own"
+    },
+    "preset": {
+      "fill": {
+        "name": "Fill",
+        "hint": "A key fills up as far as it is pressed."
+      },
+      "edge": {
+        "name": "Edge",
+        "hint": "Only its outline lights up."
+      },
+      "rail": {
+        "name": "Rail",
+        "hint": "Letters on one plate, each with a bar below it."
+      }
+    },
+    "shows": {
+      "fill": "Fills up",
+      "edge": "Lights its outline",
+      "bar": "Fills a bar"
+    },
+    "font": {
+      "inter": "Inter",
+      "bahnschrift": "Bahnschrift",
+      "segoe_ui": "Segoe UI"
+    },
+    "plate": {
+      "black": "Black",
+      "graphite": "Graphite",
+      "white": "White",
+      "blue": "Blue"
+    },
+    "ink": {
+      "white": "White",
+      "dark": "Dark",
+      "blue": "Blue",
+      "amber": "Amber"
+    }
+  },
+  "page": {
+    "title": "Which keys",
+    "how": "Click a key to show or hide it.",
+    "mouse": "Mouse"
+  },
+  "mouse": {
+    "left": "Left",
+    "middle": "Middle",
+    "right": "Right",
+    "back": "Back",
+    "forward": "Forward",
+    "wheel_up": "Wheel up",
+    "wheel_down": "Wheel down"
+  },
+  "key": {
+    "shift": "Shift",
+    "ctrl": "Ctrl",
+    "caps": "Caps",
+    "menu": "Menu",
+    "space": "Space"
+  },
+  "may": {
+    "input": "to show the keys you pressed"
+  }
+}

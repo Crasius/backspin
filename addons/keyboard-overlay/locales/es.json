@@ -1,0 +1,120 @@
+{
+  "addon": {
+    "name": "Teclas",
+    "description": "Muestra sobre el clip las teclas que presionaste."
+  },
+  "groups": {
+    "keys": "Teclas",
+    "at_rest": "Tecla en reposo",
+    "pressed": "Tecla pulsada",
+    "plate": "Placa"
+  },
+  "settings": {
+    "keys": {
+      "name": "Teclas",
+      "hint": "Elige las tuyas en la página Qué teclas."
+    },
+    "look": "Estilo",
+    "percent": {
+      "name": "Porcentaje en lugar de la letra",
+      "hint": "Mientras una tecla está a medio presionar, en un teclado que lo mide."
+    },
+    "is_own": {
+      "name": "Tu propio estilo",
+      "hint": "Usa todo lo de abajo en lugar del estilo de arriba."
+    },
+    "shows": "Una tecla pulsada",
+    "gap": "Espacio entre teclas",
+    "corners": "Esquinas",
+    "font": "Fuente",
+    "bold": "Negrita",
+    "key": "Color",
+    "key_strength": "Intensidad",
+    "outline": "Contorno",
+    "pressed": "Color",
+    "pressed_outline": "Contorno",
+    "glow": "Brillo",
+    "glow_color": "Color del brillo",
+    "has_plate": "Placa detrás de las teclas",
+    "plate": "Color",
+    "plate_strength": "Intensidad"
+  },
+  "choices": {
+    "keys": {
+      "left_hand": "Mano izquierda",
+      "minimal": {
+        "name": "Mínimo",
+        "hint": "W A S D"
+      },
+      "movement": {
+        "name": "Movimiento",
+        "hint": "W A S D, Mayús, Ctrl y Espacio"
+      },
+      "shooter": "Shooter",
+      "moba": "MOBA",
+      "mmo": "MMO",
+      "racing": "Carreras",
+      "own": "Las tuyas"
+    },
+    "preset": {
+      "fill": {
+        "name": "Relleno",
+        "hint": "Una tecla se llena tanto como la presionas."
+      },
+      "edge": {
+        "name": "Borde",
+        "hint": "Solo se ilumina su contorno."
+      },
+      "rail": {
+        "name": "Riel",
+        "hint": "Letras sobre una placa, cada una con una barra debajo."
+      }
+    },
+    "shows": {
+      "fill": "Se llena",
+      "edge": "Ilumina su contorno",
+      "bar": "Llena una barra"
+    },
+    "font": {
+      "inter": "Inter",
+      "bahnschrift": "Bahnschrift",
+      "segoe_ui": "Segoe UI"
+    },
+    "plate": {
+      "black": "Negro",
+      "graphite": "Grafito",
+      "white": "Blanco",
+      "blue": "Azul"
+    },
+    "ink": {
+      "white": "Blanco",
+      "dark": "Oscuro",
+      "blue": "Azul",
+      "amber": "Ámbar"
+    }
+  },
+  "page": {
+    "title": "Qué teclas",
+    "how": "Haz clic en una tecla para mostrarla u ocultarla.",
+    "mouse": "Mouse"
+  },
+  "mouse": {
+    "left": "Izquierda",
+    "middle": "Central",
+    "right": "Derecha",
+    "back": "Atrás",
+    "forward": "Adelante",
+    "wheel_up": "Rueda arriba",
+    "wheel_down": "Rueda abajo"
+  },
+  "key": {
+    "shift": "Mayús",
+    "ctrl": "Ctrl",
+    "caps": "Bloq",
+    "menu": "Menú",
+    "space": "Espacio"
+  },
+  "may": {
+    "input": "para mostrar las teclas que presionaste"
+  }
+}

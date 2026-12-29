@@ -42,14 +42,14 @@ const ON_PAGE: f32 = 36.0;
 const GAP: f32 = 4.0;
 const BUTTON: f32 = 88.0;
 /// The mouse on the page.
-const MOUSE: [(Cap, &str); 7] = [
-    (Cap::Button(Buttons::LEFT.0), "Left"),
-    (Cap::Button(Buttons::MIDDLE.0), "Middle"),
-    (Cap::Button(Buttons::RIGHT.0), "Right"),
-    (Cap::Button(Buttons::BACK.0), "Back"),
-    (Cap::Button(Buttons::FORWARD.0), "Forward"),
-    (Cap::WheelUp, "Wheel up"),
-    (Cap::WheelDown, "Wheel down"),
+const MOUSE: [(Cap, Text); 7] = [
+    (Cap::Button(Buttons::LEFT.0), text!("mouse.left")),
+    (Cap::Button(Buttons::MIDDLE.0), text!("mouse.middle")),
+    (Cap::Button(Buttons::RIGHT.0), text!("mouse.right")),
+    (Cap::Button(Buttons::BACK.0), text!("mouse.back")),
+    (Cap::Button(Buttons::FORWARD.0), text!("mouse.forward")),
+    (Cap::WheelUp, text!("mouse.wheel_up")),
+    (Cap::WheelDown, text!("mouse.wheel_down")),
 ];
 
 #[derive(Default)]
@@ -65,9 +65,9 @@ struct Chosen(Vec<Cap>);
 impl Addon for KeyboardOverlay {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.settings_page("Which keys", Self::page);
-        app.overlay("keys", "Keys", Self::paint).icon(Icon::KEYBOARD).stands(0.0, 0.93);
-        app.may(Permission::Input, "to show the keys you pressed");
+        app.settings_page(t!("page.title"), Self::page);
+        app.overlay("keys", t!("addon.name"), Self::paint).icon(Icon::KEYBOARD).stands(0.0, 0.93);
+        app.may(Permission::Input, t!("may.input"));
     }
 }
 
@@ -128,11 +128,12 @@ impl KeyboardOverlay {
             }
             row(line).gap(Space::Tiny)
         });
-        let mouse = MOUSE.map(|(cap, name)| Self::key(cap, name, is_shown(cap)).width(BUTTON));
+        let mouse =
+            MOUSE.map(|(cap, name)| Self::key(cap, name.get(), is_shown(cap)).width(BUTTON));
         column((
-            small("Click a key to show or hide it.").muted(),
+            small(t!("page.how")).muted(),
             column(rows.collect::<Vec<_>>()).gap(Space::Tiny),
-            small("Mouse").muted(),
+            small(t!("page.mouse")).muted(),
             row(Vec::from(mouse)).gap(Space::Tiny),
         ))
     }
@@ -190,14 +191,14 @@ fn page_name(key: Key) -> String {
         0x2B => "\\",
         0x0E => "Back",
         0x0F => "Tab",
-        0x3A => "Caps",
+        0x3A => t!("key.caps"),
         0x1C => "Enter",
-        0x2A | 0x36 => "Shift",
-        0x1D | 0x801D => "Ctrl",
+        0x2A | 0x36 => t!("key.shift"),
+        0x1D | 0x801D => t!("key.ctrl"),
         0x38 | 0x8038 => "Alt",
         0x805B | 0x805C => "Win",
-        0x805D => "Menu",
-        0x39 => "Space",
+        0x805D => t!("key.menu"),
+        0x39 => t!("key.space"),
         0x8048 => "↑",
         0x8050 => "↓",
         0x804B => "←",

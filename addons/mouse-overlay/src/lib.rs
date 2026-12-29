@@ -40,8 +40,8 @@ struct MouseOverlay;
 impl Addon for MouseOverlay {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.overlay("pad", "Mouse trail", Self::paint).icon(Icon::MOUSE).stands(1.0, 0.86);
-        app.may(Permission::Input, "to draw how your mouse moved");
+        app.overlay("pad", t!("addon.name"), Self::paint).icon(Icon::MOUSE).stands(1.0, 0.86);
+        app.may(Permission::Input, t!("may.input"));
     }
 }
 

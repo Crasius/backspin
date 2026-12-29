@@ -39,15 +39,20 @@
 //!   files. [`jobs`]: the work off the UI thread. [`full`]: the full-screen player. [`overlay`]:
 //!   the input overlay. [`remote`]: a clip played from its copy. [`on_copy`]: Trim's saves of such
 //!   a clip, which the app makes. [`presets`]: the Export list of both pages and full screen.
+//!   [`adds`]: what add-ons add to the clip, with [`lanes`] under the filmstrip and [`details`]
+//!   under its preview.
 
 mod act;
+mod adds;
 mod ahead;
+mod details;
 mod dialog;
 mod files;
 mod full;
 mod head;
 pub(crate) mod jobs;
 mod kept;
+mod lanes;
 mod language;
 pub mod layout;
 mod mode;
@@ -81,6 +86,7 @@ use bsp_store::library::ClipEntry;
 use egui::{Id, Rect, Ui};
 use ui_player::{Listening, Player};
 use ui_theme::toasts::Toasts;
+use ui_view::Painter;
 
 use crate::firsts::{FirstFrames, FirstKey};
 use crate::logic::export::Labels;
@@ -90,7 +96,7 @@ pub use jobs::{ClipFiles, DiskFiles};
 use jobs::{Done, Writes};
 use kept::TrimSwitches;
 pub use kept::{Playback, TrackLevel};
-use layout::Places;
+use layout::{Lanes, Places};
 use mode::Fullscreen;
 pub use mode::{Mode, Shows};
 pub use on_copy::{CopyJob, CopySave, JobState};
@@ -166,6 +172,8 @@ pub struct Editor {
     actions: Vec<EditorAction>,
     /// The open clip's copy, while its video is not on this PC (`remote`).
     remote: Option<remote::Remote>,
+    /// What the stage remembers of add-ons' lanes and panels.
+    adds: adds::Adds,
     /// The app's trim of the open clip's copy, as the app last said (`on_copy`).
     copy_job: Option<CopyJob>,
 }
@@ -207,6 +215,7 @@ impl Editor {
             intents: Vec::new(),
             actions: Vec::new(),
             remote: None,
+            adds: adds::Adds::default(),
             copy_job: None,
         }
     }
@@ -336,8 +345,13 @@ impl Editor {
     }
 
     /// Draws the page into `ui`'s rect; toasts of the user's actions go to `toasts`, which the app
-    /// draws into [`Shown::toasts`].
-    pub fn show(&mut self, ui: &mut Ui, toasts: &mut Toasts) -> Shown {
+    /// draws into [`Shown::toasts`]. With a `painter`, what add-ons add to the clip stands on it.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        toasts: &mut Toasts,
+        painter: Option<Painter<'_>>,
+    ) -> Shown {
         let ctx = ui.ctx().clone();
         let tick = Tick { pass: ctx.cumulative_pass_nr(), now: ctx.input(|input| input.time) };
         language::follow(self);
@@ -347,19 +361,31 @@ impl Editor {
         }
         self.fullscreen.follow(&ctx);
         self.full.follow(self.fullscreen.is_on);
+        let here = match (&painter, self.session.as_mut()) {
+            (Some(painter), Some(session)) => self.adds.ask(painter.places, session, self.mode),
+            (None, Some(session)) => {
+                session.hear(Vec::new());
+                adds::Here::default()
+            }
+            _ => adds::Here::default(),
+        };
+        let lanes = Lanes {
+            input: self.has_lane(),
+            added: u8::try_from(here.lanes.len()).unwrap_or(u8::MAX),
+        };
         let places = if self.fullscreen.is_on {
             Places::full_screen(ui.max_rect())
         } else if self.mode == Mode::Viewer {
-            Places::overlay(ui.max_rect(), self.has_lane())
+            Places::overlay(ui.max_rect(), lanes)
         } else {
-            Places::laned(ui.max_rect(), self.has_lane())
+            Places::laned(ui.max_rect(), lanes)
         };
         if self.session.is_some() {
             self.strip_height = strips::pixel_height(ctx.pixels_per_point());
             act::sync(self);
             act::bounds(self, tick.now);
             act::take_keys(self, &ctx);
-            self.draw(ui, &places, tick);
+            self.draw(ui, &places, tick, (here, painter));
             if let Some(remote) = self.remote.as_mut() {
                 remote::show(ui, remote, places.picture, &mut self.player);
             }
@@ -396,6 +422,17 @@ impl Editor {
 
     pub fn player(&self) -> &Player {
         &self.player
+    }
+
+    /// The add-on's panel the user chose beside the player, by its add-on and its own name, for the
+    /// app to keep; `None` is the clip's details.
+    pub fn panel(&self) -> Option<&(String, String)> {
+        self.adds.panel.as_ref()
+    }
+
+    /// The panel the app kept.
+    pub fn set_panel(&mut self, panel: Option<(String, String)>) {
+        self.adds.panel = panel;
     }
 
     /// The start frame's and the end frame's presentation times as Trim holds them.
@@ -598,7 +635,13 @@ impl Editor {
 
     /// Draws the page's parts in reading order (the keyboard's order too); they record what the
     /// user did as intents.
-    fn draw(&mut self, ui: &mut Ui, places: &Places, tick: Tick) {
+    fn draw(
+        &mut self,
+        ui: &mut Ui,
+        places: &Places,
+        tick: Tick,
+        (here, mut painter): (adds::Here, Option<Painter<'_>>),
+    ) {
         let export_blocker = files::export_blocker(self);
         let list_blocker = presets::blocker(self);
         let is_saving = self.saving.is_some();
@@ -638,6 +681,14 @@ impl Editor {
             recorded_keys: self.recorded_keys,
             buffered: self.remote.as_ref().and_then(remote::Remote::buffered),
             on_copy: self.remote.is_some(),
+            here,
+            panel: &mut self.adds.panel,
+            // Lent anew: the page's borrow is shorter than the app's.
+            painter: painter.as_mut().map(|own| Painter {
+                places: own.places,
+                pictures: &mut *own.pictures,
+                parts: &mut *own.parts,
+            }),
         };
         if stage.is_fullscreen {
             full::show(ui, &mut stage, places);
@@ -651,6 +702,7 @@ impl Editor {
             trim::aside(ui, &mut stage, places.aside);
             strip::show(ui, &mut stage, places.strip, ui_widgets::controls::filmstrip::Look::Panel);
             overlay::lane::show(ui, &mut stage, places.lane);
+            lanes::show(ui, &mut stage, places.added);
             trim::controls(ui, &mut stage, places.controls);
         }
         dialog::show(ui, &mut stage);
@@ -691,4 +743,10 @@ struct Stage<'a> {
     buffered: Option<Buffered>,
     /// The clip plays from a copy: its stream says what is wrong with it (`remote`).
     on_copy: bool,
+    /// The add-ons' lanes and panels of this clip.
+    here: adds::Here,
+    /// The panel beside the player the user chose ([`adds::Adds::panel`]).
+    panel: &'a mut Option<adds::Name>,
+    /// Draws what add-ons show; `None` where the app has no add-ons.
+    painter: Option<Painter<'a>>,
 }

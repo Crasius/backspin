@@ -1,0 +1,334 @@
+//! What add-ons add to the player, with a host that answers from a list ([`Host`]): names and details
+//! for the clip's moments, moments and lanes of their own, and a panel beside the player.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use backspin_contract::clip::{Moment, Span};
+use backspin_contract::link::{About, AddonState, FromHost, ToHost};
+use backspin_contract::package::Package;
+use backspin_contract::place::{Content, Contribution, Mark, Place};
+use backspin_contract::view::{Icon, Kind, Look, Node, TextStyle, Tone};
+use backspin_contract::{Blob, encode};
+use bsp_model::time::TimeSpan;
+use egui::accesskit::Role;
+use egui::{Key, Rect, vec2};
+use egui_kittest::kittest::{NodeT, Queryable};
+use ui_editor::{Labels, Mode};
+use ui_theme::test_support::shots;
+use ui_view::{Kept, Link, Places};
+
+use crate::fixture::{BOARD_KINDS, BOARD_MOMENTS};
+use crate::rig::Rig;
+use crate::shots::board;
+
+/// What the test's add-on, "Matches", shows by contribution, and what the app sent.
+#[derive(Default)]
+pub struct Told {
+    shows: Vec<(String, Content)>,
+    queue: VecDeque<FromHost>,
+    sent: Vec<ToHost>,
+}
+
+/// A host whose one add-on answers a `Show` at once.
+#[derive(Clone, Default)]
+pub struct Host(Rc<RefCell<Told>>);
+
+impl Link for Host {
+    fn send(&self, message: ToHost) {
+        let mut told = self.0.borrow_mut();
+        if let ToHost::Show { view, contribution, .. } = &message {
+            let content = told.shows.iter().find(|(id, _)| id == contribution);
+            if let Some((_, content)) = content {
+                let content = Blob(encode(content));
+                told.queue.push_back(FromHost::Shown { view: *view, revision: 1, content });
+            }
+        }
+        told.sent.push(message);
+    }
+
+    fn receive(&self) -> Option<FromHost> {
+        self.0.borrow_mut().queue.pop_front()
+    }
+}
+
+struct Nothing;
+
+impl Kept for Nothing {
+    fn load(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn keep(&self, _: &str, _: &[u8]) {}
+}
+
+fn contribution(id: &str, place: Place, title: &str) -> Contribution {
+    let json = serde_json::json!({ "id": id, "place": place, "title": title, "game": "cs2" });
+    serde_json::from_value(json).unwrap()
+}
+
+impl Host {
+    /// Says that "Matches" is on and shows each content at its place.
+    fn with(shows: Vec<(Contribution, Content)>) -> Self {
+        let host = Self::default();
+        let mut package =
+            Package { id: "matches".into(), name: "Matches".into(), ..Default::default() };
+        let (contributions, shows) =
+            shows.into_iter().map(|(own, content)| (own.clone(), (own.id, content))).unzip();
+        package.setup.contributions = contributions;
+        host.0.borrow_mut().shows = shows;
+        host.say(vec![AddonState { package, is_on: true, ..AddonState::default() }]);
+        host
+    }
+
+    fn say(&self, addons: Vec<AddonState>) {
+        self.0.borrow_mut().queue.push_back(FromHost::Addons(addons));
+    }
+
+    fn places(&self) -> Places {
+        Places::new(Box::new(self.clone()), Box::new(Nothing))
+    }
+}
+
+fn text(words: &str, style: TextStyle) -> Node {
+    Node::from(Kind::Text { text: words.into(), style })
+}
+
+fn column(children: Vec<Node>) -> Node {
+    Node { children, ..Node::from(Kind::Column) }
+}
+
+/// "0:26  Ritter  AK-47" as a line.
+fn kill(time: &str, who: &str, how: &str) -> Node {
+    let mut how = text(how, TextStyle::Small);
+    how.look = Look { is_muted: true, ..Look::default() };
+    let mut time = text(time, TextStyle::Small);
+    time.look = Look { is_muted: true, is_number: true, width: Some(32.0), ..Look::default() };
+    let children = vec![time, text(who, TextStyle::Body), Node::from(Kind::Spacer), how];
+    Node { children, ..Node::from(Kind::Row) }
+}
+
+fn moment(kind: &str, label: &str, at: i64) -> Moment {
+    Moment { kind: kind.into(), label: label.into(), at: Span(at), ..Moment::default() }
+}
+
+fn round(label: &str, from: i64, to: i64, tone: Tone) -> Mark {
+    let moment = Moment { length: Span(to - from), tone, ..moment("round", label, from) };
+    Mark { moment, detail: None }
+}
+
+/// What a match add-on would say about the sample clip.
+fn of_a_match() -> Vec<(Contribution, Content)> {
+    let kills = column(vec![
+        kill("0:12", "Ritter", "AK-47"),
+        kill("0:17", "vexel", "AK-47, headshot"),
+        kill("0:26", "Ona", "Desert Eagle"),
+    ]);
+    let moments = vec![
+        Mark {
+            moment: moment(BOARD_KINDS[2], "Triple kill", BOARD_MOMENTS[2]),
+            detail: Some(kills),
+        },
+        Mark {
+            moment: Moment {
+                icon: Some(Icon::WARNING),
+                tone: Tone::Warning,
+                length: Span(4_000),
+                ..moment("bomb", "Bomb planted", 48_000)
+            },
+            detail: None,
+        },
+    ];
+    let rounds = vec![
+        round("Round 11", 0, 20_600, Tone::Bad),
+        round("Round 12, won", 21_400, 41_000, Tone::Good),
+        round("Round 13", 42_000, 56_000, Tone::Neutral),
+    ];
+    let smoke = Moment { icon: Some(Icon::CLOCK), ..moment("smoke", "Smoke", 7_000) };
+    let calls = vec![
+        Mark { moment: smoke.clone(), detail: None },
+        Mark { moment: Moment { at: Span(30_000), label: "Flash".into(), ..smoke }, detail: None },
+    ];
+    let panel = column(vec![
+        text("Mirage, 13 to 9", TextStyle::Heading),
+        kill("0:12", "Ritter", "AK-47"),
+        kill("0:17", "vexel", "AK-47, headshot"),
+        kill("0:26", "Ona", "Desert Eagle"),
+        kill("0:32", "Milo", "USP-S, headshot"),
+    ]);
+    vec![
+        (contribution("kills", Place::Moments, ""), Content::Marks(moments)),
+        (contribution("rounds", Place::Lane, "Rounds"), Content::Marks(rounds)),
+        (contribution("calls", Place::Lane, "Utility"), Content::Marks(calls)),
+        (contribution("match", Place::PlayerPanel, "Match"), Content::View(panel)),
+    ]
+}
+
+/// The sample clip in `mode` with `host`'s add-on on it.
+fn open(name: &str, mode: Mode, host: &Host) -> (Rig, impl Sized + use<>) {
+    let (mut rig, dir) = board(name, mode, None, BOARD_KINDS);
+    rig.harness.state_mut().added = Some(host.places());
+    // The add-on is known, its answers arrive, and they are drawn.
+    rig.harness.run_steps(4);
+    (rig, dir)
+}
+
+fn jumps(rig: &Rig) -> Vec<String> {
+    let buttons = rig.harness.query_all_by_role(Role::Button);
+    let names = buttons.filter_map(|node| node.accesskit_node().label());
+    names.filter(|name| name.starts_with("Jump to the ")).collect()
+}
+
+fn rest_on(rig: &mut Rig, at: egui::Pos2) {
+    rig.harness.hover_at(at);
+    // Past the dwell: the harness's frames are a quarter second.
+    rig.harness.run_steps(4);
+}
+
+fn fraction(millis: i64) -> f32 {
+    ui_theme::narrow(TimeSpan::from_millis(millis).as_secs_f64() / 56.0)
+}
+
+#[test]
+fn an_add_on_names_a_moment_and_brings_its_own_with_lanes_and_a_panel() {
+    let host = Host::with(of_a_match());
+    let (mut rig, _dir) = open("added-viewer", Mode::Viewer, &host);
+    shot(&mut rig, "added-viewer");
+    assert_eq!(
+        jumps(&rig),
+        [
+            "Jump to the kill at 0:12",
+            "Jump to the headshot at 0:17",
+            "Jump to the triple kill at 0:26",
+            "Jump to the headshot at 0:32",
+            "Jump to the round won at 0:40",
+            "Jump to the bomb planted at 0:48",
+        ]
+    );
+    let places = rig.places();
+    assert_eq!(places.added.x_range(), places.strip.x_range(), "on the strip's time axis");
+    assert!(places.added.top() > places.strip.bottom());
+    assert!(places.added.bottom() < places.controls.top());
+
+    // What the add-on says about the kill stands under the preview.
+    let on_kill = rig.strip_at(fraction(BOARD_MOMENTS[2]));
+    rest_on(&mut rig, on_kill);
+    shot(&mut rig, "added-preview");
+    assert!(rig.harness.query_by_label("Desert Eagle").is_some(), "the detail");
+    let tip = rig.harness.query_all_by_role(Role::Tooltip).next().expect("the preview").rect();
+    assert!(tip.bottom() < places.strip.top(), "{tip:?} clear of the timeline");
+
+    // The lane tells what stands under the pointer.
+    let lane = |at: i64| {
+        let strip = rig.places().added;
+        egui::pos2(strip.left() + strip.width() * fraction(at), strip.top() + 9.0)
+    };
+    let (in_round, _) = (lane(30_000), lane(0));
+    rest_on(&mut rig, in_round);
+    assert!(rig.harness.query_by_label("0:21 to 0:41").is_some(), "the round's time");
+    shot(&mut rig, "added-lane");
+
+    // The panel, chosen and left again.
+    rig.harness.get_by_role_and_label(Role::Tab, "Match").click();
+    rig.harness.run_steps(3);
+    assert!(rig.harness.query_by_label("Mirage, 13 to 9").is_some());
+    assert!(jumps(&rig).is_empty(), "the details made room");
+    shot(&mut rig, "added-panel");
+    let kept = rig.shell().editor().panel().cloned();
+    assert_eq!(kept, Some(("matches".into(), "match".into())));
+    rig.harness.get_by_role_and_label(Role::Tab, "Details").click();
+    rig.harness.run_steps(3);
+    assert_eq!(jumps(&rig).len(), 6);
+}
+
+#[test]
+fn without_an_answer_and_with_an_empty_one_the_player_is_as_without_add_ons() {
+    let (plain, _dir) = board("added-none", Mode::Viewer, None, BOARD_KINDS);
+    let expected = plain.places();
+    let nothing = of_a_match().into_iter().map(|(own, content)| {
+        let is_lane = own.place == Place::Lane;
+        (own, if is_lane { Content::Marks(Vec::new()) } else { Content::Nothing }, content)
+    });
+    let host = Host::with(nothing.map(|(own, content, _)| (own, content)).collect());
+    let (rig, _dir) = open("added-empty", Mode::Viewer, &host);
+    assert_eq!(rig.places(), expected);
+    assert!(rig.harness.query_all_by_role(Role::Tab).next().is_none(), "no tabs");
+    assert_eq!(jumps(&rig).len(), 5);
+}
+
+#[test]
+fn switching_the_add_on_off_takes_everything_of_it_away() {
+    let host = Host::with(of_a_match());
+    let (mut rig, _dir) = open("added-off", Mode::Viewer, &host);
+    assert!(rig.places().added != Rect::NOTHING);
+    host.say(Vec::new());
+    rig.harness.run_steps(3);
+    assert_eq!(rig.places().added, Rect::NOTHING);
+    assert_eq!(jumps(&rig).len(), 5, "the clip's own moments");
+    assert!(rig.harness.query_all_by_role(Role::Tab).next().is_none());
+}
+
+#[test]
+fn trim_and_full_screen_show_the_same_moments() {
+    let host = Host::with(of_a_match());
+    let (mut rig, _dir) = open("added-trim", Mode::Trim, &host);
+    assert!(rig.places().added.height() > 0.0, "the lanes on Trim's strip");
+    let on_kill = rig.strip_at(fraction(BOARD_MOMENTS[2])) + vec2(0.0, 10.0);
+    rest_on(&mut rig, on_kill);
+    shot(&mut rig, "added-trim");
+    assert!(rig.harness.query_by_label("Desert Eagle").is_some());
+    rig.harness.hover_at(egui::pos2(5.0, 5.0));
+    rig.press(Key::F11);
+}
+
+/// A click on a mark of a lane goes to it, and the action reaches the add-on's clip.
+#[test]
+fn a_click_on_a_lane_goes_to_what_is_under_it() {
+    let host = Host::with(of_a_match());
+    let (mut rig, _dir) = open("added-lane-click", Mode::Trim, &host);
+    let lanes = rig.places().added;
+    let at = egui::pos2(lanes.left() + lanes.width() * fraction(30_000), lanes.top() + 9.0);
+    rig.click_at(at);
+    rig.harness.run_steps(2);
+    let position = rig.shell().editor().player().position();
+    assert!((position.as_secs_f64() - 21.4).abs() < 0.05, "the round's start: {position:?}");
+    let asked = host.0.borrow().sent.iter().any(|message| {
+        matches!(message, ToHost::Show { about: About::Clip(_), contribution, .. }
+            if contribution == "rounds")
+    });
+    assert!(asked);
+}
+
+fn shot(rig: &mut Rig, name: &str) {
+    shots::save(&mut rig.harness, name).unwrap();
+}
+
+/// The same scene in the light theme and in the themes that come with Backspin, for people.
+#[test]
+fn the_themes_that_come_with_backspin_dress_the_player() {
+    use ui_theme::theme::look::{self, Look};
+    if std::env::var_os(shots::VAR).is_none() {
+        return;
+    }
+    let host = Host::with(of_a_match());
+    let (mut rig, _dir) = open("added-themes", Mode::Viewer, &host);
+    let on_kill = rig.strip_at(fraction(BOARD_MOMENTS[2]));
+    for (name, json) in [
+        ("own", "{}"),
+        ("hearth", include_str!("../../../../addons/theme-hearth/addon.json")),
+        ("blueprint", include_str!("../../../../addons/theme-blueprint/addon.json")),
+    ] {
+        let theme = serde_json::from_str::<Package>(json).unwrap().setup.theme;
+        let look = theme.map(|theme| Look::read(&theme.dark, &theme.light, theme.radius).0);
+        look::wear(&rig.harness.ctx, look.map(std::sync::Arc::new).as_ref());
+        for (half, setting) in [
+            ("dark", bsp_model::settings::Theme::Dark),
+            ("light", bsp_model::settings::Theme::Light),
+        ] {
+            ui_theme::theme::activate(&rig.harness.ctx, setting);
+            rest_on(&mut rig, on_kill);
+            shot(&mut rig, &format!("player-{name}-{half}"));
+        }
+    }
+}

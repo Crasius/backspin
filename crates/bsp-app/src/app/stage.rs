@@ -388,7 +388,7 @@ impl Stage {
         ui: &mut egui::Ui,
         (toasts, exports): (&mut Toasts, &mut Exports),
     ) -> Vec<EditorAction> {
-        let shown = self.editor.show(ui, toasts);
+        let shown = self.editor.show(ui, toasts, None);
         self.wake_held_close(ui.ctx());
         exports.show_with(ui.ctx(), toasts, shown.toasts);
         shown.actions

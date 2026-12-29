@@ -61,4 +61,4 @@ A missing answer to protects, fails on or missed by means no test. A seam means 
 ## How to tell it is met
 - Shared setup overhead stays constant (`O(1)`) as test count grows, and total check time stays bounded with zero flaky retries under machine load.
 - Every assertion depends on the code under test: its expected value is never the value the test set up itself.
-- After a test diet, every architecture boundary still has its test; the report lists any that was restored. When a smaller tier audits or deletes tests, a stronger reviewer verifies deletions and checks for newly introduced cycles before merge.
+- After a test diet, every architecture boundary still has its test; the report lists any that was restored. When a smaller model audits or deletes tests, a stronger reviewer verifies deletions and checks for newly introduced cycles before merge.

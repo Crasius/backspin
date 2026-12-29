@@ -1,0 +1,118 @@
+{
+  "links": [
+    {
+      "account": "account-0123456789abcdef0123456789abcdef",
+      "id": "id-1",
+      "url": "https://example.com/s/id-1",
+      "object": "video-of-link",
+      "is_blocked": false,
+      "made": {
+        "clip": "00000000000000000000000000000007",
+        "video": {
+          "size": 20971520,
+          "modified": 1796000000000
+        },
+        "overlay": {
+          "on": false,
+          "mouse": {
+            "on": true,
+            "place": {
+              "x": 9000,
+              "y": 8100,
+              "height": 2204
+            },
+            "style": {
+              "preset": "plate"
+            }
+          },
+          "keys": {
+            "on": true,
+            "place": {
+              "x": 1700,
+              "y": 8400,
+              "height": 407
+            },
+            "style": {
+              "preset": "fill"
+            },
+            "preset": "left_hand"
+          }
+        },
+        "played": {
+          "objectId": "video-of-link",
+          "posterId": "picture",
+          "previewId": "strip",
+          "previewCount": 24,
+          "quality": "everywhere",
+          "lengthMs": 31500,
+          "width": 2560,
+          "height": 1440,
+          "fps": 59.94,
+          "codecs": "avc1.640033,mp4a.40.2"
+        },
+        "extras": [
+          "video-of-link",
+          "strip"
+        ],
+        "sent": "0f1e"
+      },
+      "clip": null
+    },
+    {
+      "account": "account-0123456789abcdef0123456789abcdef",
+      "id": "id-2",
+      "url": "",
+      "object": "copy-8",
+      "is_blocked": true,
+      "made": {
+        "clip": "00000000000000000000000000000008",
+        "video": {
+          "size": 1,
+          "modified": 1
+        },
+        "overlay": null,
+        "played": {
+          "objectId": "copy-8",
+          "posterId": null,
+          "previewId": null,
+          "previewCount": 0,
+          "quality": "raw",
+          "lengthMs": 1,
+          "width": 1,
+          "height": 1,
+          "fps": 1.0,
+          "codecs": ""
+        },
+        "extras": [
+          "copy-8"
+        ],
+        "sent": ""
+      },
+      "clip": null
+    },
+    {
+      "account": "account-0123456789abcdef0123456789abcdef",
+      "id": "id-3",
+      "url": "https://example.com/s/id-3",
+      "object": "copy-9",
+      "is_blocked": false,
+      "made": null,
+      "clip": "00000000000000000000000000000009"
+    },
+    {
+      "account": "account-0123456789abcdef0123456789abcdef",
+      "id": "id-4",
+      "url": "https://example.com/s/id-4",
+      "object": "copy-elsewhere",
+      "is_blocked": false,
+      "made": null,
+      "clip": null
+    }
+  ],
+  "leftovers": [
+    {
+      "account": "account-0123456789abcdef0123456789abcdef",
+      "object": "left-over"
+    }
+  ]
+}

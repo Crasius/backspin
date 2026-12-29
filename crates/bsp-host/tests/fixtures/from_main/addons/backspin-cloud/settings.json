@@ -1,0 +1,41 @@
+{
+  "upload_after": {
+    "count": 5,
+    "unit": "days"
+  },
+  "kinds": {
+    "auto_clips": false,
+    "manual_clips": true,
+    "recordings": true
+  },
+  "after_upload": "remove",
+  "network": {
+    "rate_limit": 30000000,
+    "quiet_line": 10000000,
+    "line": 50000000,
+    "metered": true,
+    "hours": [
+      {
+        "days": 31,
+        "start": 1320,
+        "end": 390
+      },
+      {
+        "days": 96,
+        "start": 60,
+        "end": 540
+      }
+    ],
+    "measured": {
+      "at": 1797000000000,
+      "interface": 1689399632855040,
+      "upload": 41000000,
+      "download": 212000000
+    },
+    "by_hand": {
+      "rate_limit": true
+    }
+  },
+  "link_quality": "balanced",
+  "account": "account-0123456789abcdef0123456789abcdef"
+}

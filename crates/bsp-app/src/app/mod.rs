@@ -45,7 +45,7 @@ use bsp_store::json_file::LoadNote;
 use bsp_store::library::view::storage_by_game;
 use egui::{CentralPanel, Frame, Rect, Ui, UiBuilder, Vec2, ViewportBuilder, pos2, vec2};
 use ui_base::frame_stats::FrameStats;
-use ui_base::platform::{self, PlacedWindow, WindowPlacement, title_bar};
+use ui_base::platform::{self, PlacedWindow, title_bar};
 use ui_base::runtime::Background;
 use ui_editor::EditorAction;
 use ui_library::{Library, Sources, View};
@@ -177,10 +177,9 @@ pub struct App {
     window_up: Option<WindowUp>,
 }
 
-/// The add-ons as the user left them.
+/// The add-ons as the user left them, with the places they gave the app's own overlay before.
 fn host_of(parts: &mut Parts, ctx: &egui::Context) -> Host {
-    let overlay = &parts.settings.settings.overlay.defaults;
-    parts.ui_state.value.take_old_places(overlay);
+    parts.ui_state.value.take_old_places(&parts.settings.settings.overlay.defaults);
     let state = &parts.ui_state.value;
     let line = std::mem::replace(&mut parts.host, host::HostParts::none());
     let mut host = Host::new(line, ctx, !state.setup_seen);
@@ -196,12 +195,10 @@ impl App {
         set_language(parts.settings.settings.general.language.over(parts.language));
         let moves = addons::moving::Moves::new(&mut parts);
         let host = host_of(&mut parts, ctx);
+        let (is_caption, placed) = dress_window(cc, &parts, &host.looks);
         let Parts {
             paths, settings, ui_state, clock, utc_offset_minutes, pictures, recorder, ..
         } = parts;
-        let look = (settings.settings.general.theme, parts.reduced_motion);
-        let (is_caption, placed) = dress_window(cc, look, ui_state.value.window);
-        theme::look::wear(ctx, host.looks.worn());
         let background = Background::new(ctx.clone());
         let sources = Sources {
             paths: paths.clone().with_storage(&settings.settings.storage),
@@ -243,7 +240,7 @@ impl App {
             splits: split::Splits::new(files),
             recodes: recodes::Recodes::new(paths.local_dir()),
             exports: exports::Exports::new(ctx, &clock, paths.local_dir(), parts.layers),
-            stage: Stage::new(ctx, editor, parts.editor_sound, &ui_state.value),
+            stage: Stage::new(ctx, editor, parts.editor_out, &ui_state.value),
             clock,
             background,
             library: ui_state.value.library(sources.clone()),
@@ -729,22 +726,23 @@ impl eframe::App for App {
     }
 }
 
-/// The look and the window before the first frame: the theme in `look` (the setting and whether
-/// motion is reduced), the widgets' styles, the integrated caption, then the `saved` placement.
-/// The caption goes first: putting the window back afterwards keeps its saved height. Whether
-/// the caption is the window's, and the placed window to watch.
+/// The look and the window before the first frame: the theme (the setting and whether motion is
+/// reduced), the widgets' styles, the integrated caption, then the saved placement and what an
+/// add-on changes of the look. The caption goes first: putting the window back afterwards keeps its
+/// saved height. Whether the caption is the window's, and the placed window to watch.
 fn dress_window(
     cc: &eframe::CreationContext<'_>,
-    (theme_setting, reduced_motion): (bsp_model::settings::Theme, bool),
-    saved: Option<WindowPlacement>,
+    parts: &Parts,
+    looks: &Looks,
 ) -> (bool, Option<PlacedWindow>) {
-    theme::install(&cc.egui_ctx, theme_setting, reduced_motion);
+    theme::install(&cc.egui_ctx, parts.settings.settings.general.theme, parts.reduced_motion);
     ui_widgets::install(&cc.egui_ctx);
     let is_caption = platform::integrate_caption(cc);
     let placed = PlacedWindow::of(cc);
     if let Some(window) = &placed {
-        window.restore(saved);
+        window.restore(parts.ui_state.value.window);
     }
+    theme::look::wear(&cc.egui_ctx, looks.worn());
     (is_caption, placed)
 }
 

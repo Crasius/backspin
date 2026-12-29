@@ -83,7 +83,8 @@ use bsp_store::settings_file;
 use tracing::{debug, error, info, warn};
 
 use crate::beside;
-use crate::queue::{ControlMsg, ControlQueue};
+use crate::host::HostLink;
+use crate::queue::{ActionSource, ControlMsg, ControlQueue};
 use crate::tray::TrayView;
 
 pub mod codecs;
@@ -114,6 +115,8 @@ pub struct PipelineStart<'a> {
     /// The reader of the input log the window thread writes; `None` when the recorder
     /// keeps no input (no window thread). The pipeline writes the input tracks from it.
     pub input: Option<LogReader>,
+    /// The line to the add-ons, whose code reads the games; `None` when it did not start.
+    pub host: Option<&'a HostLink>,
 }
 
 /// Starts the pipeline: at the start of the loop, and again on a settings reload while the last
@@ -138,6 +141,9 @@ pub trait Desktop: Send {
     fn set_efficiency_mode(&mut self, on: bool);
     fn set_autostart(&mut self, on: bool);
     fn play_clip_sound(&mut self);
+    /// An add-on may have been switched on or off: the games are read anew from the packages
+    /// (`bsp_games::load`). Called on every settings reload.
+    fn load_games(&mut self);
     /// Add-ons are switched on: the background ones among them should run beside the
     /// recorder. Starts each add-on that discovery finds beside the recorder, that runs here,
     /// works in the background and is switched on in `switches`, unless the one started before
@@ -163,6 +169,8 @@ pub struct ControlSetup {
     pub start: StartPipeline,
     /// The reader of the input log the desktop's window thread writes; `None` without one.
     pub input: Option<LogReader>,
+    /// The line to the add-ons (`crate::host`).
+    pub host: Option<HostLink>,
     /// Lists the programs that draw with the GPU now (submodule `programs`).
     pub programs: ListPrograms,
     /// Tries the codecs of a graphics card (submodule `codecs`).
@@ -184,9 +192,9 @@ pub fn input_log_covers(reader: &LogReader, settings: &Settings) -> bool {
     reader.span() >= longest_replay_buffer(settings) + slack
 }
 
-/// The pipeline command for a hotkey or tray action pressed at `at`.
+/// The pipeline command for a hotkey or tray action of `source` pressed at `at`.
 pub fn action_command(
-    action: HotkeyAction,
+    (action, source): (HotkeyAction, ActionSource),
     recording: &RecordingSettings,
     at: Timestamp,
 ) -> PipelineCommand {
@@ -196,7 +204,10 @@ pub fn action_command(
             PipelineCommand::SaveClip { length: Some(recording.short_clip_length), at }
         }
         HotkeyAction::ToggleReplayBuffer => PipelineCommand::ToggleReplayBuffer,
-        HotkeyAction::ToggleRecording => PipelineCommand::ToggleRecording { at, sees_it: false },
+        // The key says "record this"; the tray's entry shows that something is recorded.
+        HotkeyAction::ToggleRecording => {
+            PipelineCommand::ToggleRecording { at, sees_it: source == ActionSource::Tray }
+        }
         HotkeyAction::Bookmark => PipelineCommand::Bookmark { at },
     }
 }
@@ -219,6 +230,7 @@ pub struct ControlLoop {
     desktop: Box<dyn Desktop>,
     start: StartPipeline,
     input: Option<LogReader>,
+    host: Option<HostLink>,
     programs: ListPrograms,
     /// The running-programs listing that runs, with the apps that asked.
     listing: programs::Listing,
@@ -246,6 +258,7 @@ impl ControlLoop {
             desktop: setup.desktop,
             start: setup.start,
             input: setup.input,
+            host: setup.host,
             programs: setup.programs,
             listing: programs::Listing::default(),
             codecs: codecs::Codecs::new(setup.codecs, setup.tested),
@@ -295,6 +308,7 @@ impl ControlLoop {
             clock: &self.clock,
             sink: self.queue.pipeline_sink(),
             input: self.input.clone(),
+            host: self.host.as_ref(),
         };
         match (self.start)(start) {
             Ok(mut pipeline) => {
@@ -320,7 +334,7 @@ impl ControlLoop {
             }
             ControlMsg::Action { action, at, source } => {
                 info!("{} ({source:?})", action.text().source());
-                let command = action_command(action, &self.recording_in_force(), at);
+                let command = action_command((action, source), &self.recording_in_force(), at);
                 self.run_command(command, None);
             }
             ControlMsg::SetGameRecording { game, record } => {
@@ -407,7 +421,9 @@ impl ControlLoop {
                 self.run_command(PipelineCommand::ToggleReplayBuffer, Some(client));
             }
             Command::ToggleRecording => {
-                self.run_command(PipelineCommand::ToggleRecording { at, sees_it: false }, Some(client));
+                // The app's switch shows that something is recorded.
+                let command = PipelineCommand::ToggleRecording { at, sees_it: true };
+                self.run_command(command, Some(client));
             }
             Command::Bookmark => self.run_command(PipelineCommand::Bookmark { at }, Some(client)),
             Command::ReloadSettings => {
@@ -539,6 +555,7 @@ impl ControlLoop {
         }
         self.desktop.set_autostart(self.settings.general.start_with_windows);
         self.start_addons();
+        self.desktop.load_games();
         match &mut self.pipeline {
             Some(pipeline) => pipeline.apply_settings(&self.settings),
             // While the user is away the settings wait for their return.
@@ -663,15 +680,15 @@ mod tests {
         let recording = RecordingSettings::default();
         let at = Timestamp::from_hns(123);
         assert_eq!(
-            action_command(HotkeyAction::SaveShortClip, &recording, at),
+            action_command((HotkeyAction::SaveShortClip, ActionSource::Hotkey), &recording, at),
             PipelineCommand::SaveClip { length: Some(TimeSpan::from_secs(30)), at }
         );
         assert_eq!(
-            action_command(HotkeyAction::SaveClip, &recording, at),
+            action_command((HotkeyAction::SaveClip, ActionSource::Hotkey), &recording, at),
             PipelineCommand::SaveClip { length: None, at }
         );
         assert_eq!(
-            action_command(HotkeyAction::ToggleRecording, &recording, at),
+            action_command((HotkeyAction::ToggleRecording, ActionSource::Hotkey), &recording, at),
             PipelineCommand::ToggleRecording { at, sees_it: false }
         );
     }

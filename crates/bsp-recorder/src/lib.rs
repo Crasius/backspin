@@ -35,6 +35,9 @@
 //!   come, when it is asked for its keyboards and when a device came or went.
 //! - **Codec test thread** (`bsp-codecs`, [`control`]): lives while the codecs of a graphics card
 //!   are tested, once per card and driver; it waits for one process per codec.
+//! - **Host link thread** (`bsp-host-link`, [`host`]): finds and starts the add-on host while an
+//!   add-on is on and sends it what the games say; the threads that hear a game wait for its
+//!   answers, nobody else does.
 //! - **IPC threads** (`bsp-ipc`): one per client slot and one dispatch thread. The dispatch thread
 //!   stamps each command with its arrival time and pushes it to the control queue.
 //! - **Sound thread** (`bsp-sound`, [`sound`]): started at the first clip sound; it calls
@@ -90,6 +93,7 @@ pub mod control;
 #[cfg(test)]
 mod control_tests;
 pub mod export;
+pub mod host;
 pub mod hotkeys;
 pub mod input;
 pub mod media;

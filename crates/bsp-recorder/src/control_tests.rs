@@ -128,6 +128,8 @@ enum DesktopCall {
     Efficiency(bool),
     Autostart(bool),
     Sound,
+    /// The games were read anew.
+    Games,
     /// The add-ons switched on when the desktop was asked to start the background ones.
     Addons(Vec<AddonId>),
     /// The desktop was dropped; whether the pipeline had shut down by then.
@@ -186,6 +188,10 @@ impl Desktop for FakeDesktop {
         self.record(DesktopCall::Sound);
     }
 
+    fn load_games(&mut self) {
+        self.record(DesktopCall::Games);
+    }
+
     fn start_addons(&mut self, switches: &AddonSettings) {
         self.record(DesktopCall::Addons(switches.switched_on().cloned().collect()));
     }
@@ -203,6 +209,7 @@ pub(crate) fn buffering() -> PipelineStatus {
         switched_off: None,
         game_pid: Some(GAME_PID),
         running: Vec::new(),
+        is_recording_lent: false,
     }
 }
 
@@ -304,6 +311,7 @@ impl Harness {
             codecs,
             tested,
             input: Some(InputLog::start(shared_now, TimeSpan::from_secs(120)).1),
+            host: None,
             programs: Arc::new(move || {
                 counted.fetch_add(1, Ordering::SeqCst);
                 // A harness that is gone ends the listing with none.
@@ -605,6 +613,27 @@ fn hotkeys_reach_the_pipeline_with_their_press_time_and_taken_keys_show_in_the_s
     harness.stop(|h| h.push(ControlMsg::Quit));
 }
 
+/// The app's switch and the tray's entry show that something is recorded, so there the user means
+/// "stop"; the key is pressed blind. The pipeline needs to know which it was: the recording may be
+/// an add-on's (`bsp_engine`, module `control::addons`).
+#[test]
+fn a_stop_from_the_app_or_the_tray_is_told_from_the_key() {
+    let harness = Harness::start("who-records", 0);
+    let _started = harness.started();
+    let sees_it = || match harness.calls.recv().unwrap() {
+        Call::Command(PipelineCommand::ToggleRecording { sees_it, .. }) => sees_it,
+        other => panic!("expected the recording's toggle, got {other:?}"),
+    };
+    for (source, sees) in [(ActionSource::Hotkey, false), (ActionSource::Tray, true)] {
+        let (action, at) = (HotkeyAction::ToggleRecording, harness.clock.now());
+        harness.push(ControlMsg::Action { action, at, source });
+        assert_eq!(sees_it(), sees, "{source:?}");
+    }
+    harness.send(&Command::ToggleRecording);
+    assert!(sees_it(), "the app");
+    harness.stop(|h| h.push(ControlMsg::Quit));
+}
+
 /// The settings file with CS2's own short clip length reloads with it (the per-game section
 /// through `bsp_store::settings_file`), and "Save short clip" carries the length of the game that
 /// runs: CS2's own for CS2, the all-games one for a game without its own.
@@ -821,6 +850,42 @@ fn a_lock_stops_the_pipeline_and_the_unlock_starts_it_with_the_recording_that_ra
     let resumed = Call::Command(PipelineCommand::ToggleRecording { at: back, sees_it: false });
     assert_eq!(harness.calls.recv().unwrap(), resumed);
     harness.stop(|h| h.send(&Command::Shutdown));
+}
+
+/// The recording of an add-on ends with the lock: its order is over, and nothing starts it again as
+/// the user's own. One the user took over meanwhile is theirs, although no report said so yet.
+#[test]
+fn only_the_users_own_recording_comes_back_after_a_lock() {
+    for (name, is_recording_lent) in [("lent", true), ("taken-over", false)] {
+        let harness = Harness::start(name, 0);
+        let _started = harness.started();
+        let cs2 = GameId::new("cs2");
+        let elapsed = TimeSpan::from_secs(5);
+        let recording = |is_recording_lent| PipelineStatus {
+            state: RecorderState::Recording { game: cs2.clone(), buffering: true, elapsed },
+            is_recording_lent,
+            ..buffering()
+        };
+        *harness.status.lock().unwrap() = recording(true);
+        harness.push(ControlMsg::Pipeline(PipelineEvent::StatusChanged));
+        harness.send(&Command::QueryStatus);
+        harness
+            .notice(|n| matches!(n, Notice::Status { state: RecorderState::Recording { .. }, .. }));
+        *harness.status.lock().unwrap() = recording(is_recording_lent);
+        harness.push(ControlMsg::Presence(PresenceEvent::Lock));
+        assert_eq!(harness.calls.recv().unwrap(), Call::Shutdown);
+        *harness.status.lock().unwrap() = buffering();
+        harness.push(ControlMsg::Presence(PresenceEvent::Unlock));
+        let _started = harness.started();
+        // The first command after the start tells whether a recording came before it.
+        harness.push(ControlMsg::Pipeline(PipelineEvent::StatusChanged));
+        let (action, at) = (HotkeyAction::Bookmark, harness.clock.now());
+        harness.push(ControlMsg::Action { action, at, source: ActionSource::Hotkey });
+        let first = harness.calls.recv().unwrap();
+        let is_recording = matches!(first, Call::Command(PipelineCommand::ToggleRecording { .. }));
+        assert_eq!(is_recording, !is_recording_lent, "{name}: {first:?}");
+        harness.stop(|h| h.push(ControlMsg::Quit));
+    }
 }
 
 /// The window thread hears what the session records of the input, and the pipeline

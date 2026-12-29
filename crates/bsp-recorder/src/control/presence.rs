@@ -18,10 +18,11 @@
 //!   [`RETRY_EVERY`], [`RETRIES`] times (the GPU may need a moment after a resume); then it stays
 //!   failed as any start does, until the next settings reload. A recording that ran when the user
 //!   left starts again for the same game once it is back, within [`RECORDING_WAIT`]; later it
-//!   is left off, since an old intent should not start a recording by surprise.
+//!   is left off, since an old intent should not start a recording by surprise. Only a recording of
+//!   the user's own: an add-on's ended with its order, and the add-on orders anew.
 
 use bsp_i18n::{Text, text};
-use bsp_model::control::PipelineCommand;
+use bsp_model::control::{PipelineCommand, PipelineStatus};
 use bsp_model::game::GameId;
 use bsp_model::stats::RecorderState;
 use bsp_model::time::{TimeSpan, Timestamp};
@@ -181,7 +182,10 @@ impl Presence {
 
 /// The control thread takes `event` (module doc, Away): the pipeline stops, starts or both.
 pub(super) fn on_event(control: &mut ControlLoop, event: PresenceEvent) {
-    let Some(turn) = control.presence.apply(event, control.report.state()) else {
+    // As it is now: whose recording runs may have changed since the last report.
+    let status = control.pipeline.as_ref().map(|pipeline| pipeline.status());
+    let state = status.map_or_else(|| control.report.state().clone(), users_state);
+    let Some(turn) = control.presence.apply(event, &state) else {
         debug!("{}: the pipeline stays as it is", event.label());
         return;
     };
@@ -200,6 +204,16 @@ pub(super) fn on_event(control: &mut ControlLoop, event: PresenceEvent) {
         start(control);
     }
     control.refresh_status(true);
+}
+
+/// The state with nothing but the user's own recording in it.
+fn users_state(status: PipelineStatus) -> RecorderState {
+    match status.state {
+        RecorderState::Recording { game, .. } if status.is_recording_lent => {
+            RecorderState::Buffering { game }
+        }
+        state => state,
+    }
 }
 
 /// The next start after a failed one, when it is due (module doc, Bounds).

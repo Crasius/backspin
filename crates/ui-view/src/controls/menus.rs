@@ -4,8 +4,8 @@
 //! after a line. An entry with an action and entries is picked itself or as one of them
 //! ([`Entry::variants`]).
 
-use backspin_contract::view::{MenuEntry, Value};
-use egui::{Context, Key, KeyboardShortcut, Modifiers, Response, Ui};
+use backspin_contract::view::{Kind, MenuEntry, Node, On, Value};
+use egui::{Context, Event, Key, KeyboardShortcut, Modifiers, Response, Ui};
 use ui_widgets::controls::menu::{self, Entry, Menu, Pick};
 
 use crate::look;
@@ -112,6 +112,43 @@ pub(crate) fn keys(d: &Drawer<'_, '_>, ui: &Ui, entries: &[MenuEntry], is_listen
             d.run(action, Value::None);
         }
     }
+}
+
+/// The keys of `node` and what is in it that work on the whole page ([`crate::Painter::keys`]).
+pub(crate) fn page_keys<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node) {
+    if let Kind::Opener { key, .. } = &node.kind
+        && !key.is_empty()
+        && is_typed(ui.ctx(), key)
+    {
+        d.act(node, On::Click, Value::None);
+    }
+    if d.is_on_wall(node) {
+        for entry in &node.look.menu {
+            let is_held = |key: &KeyboardShortcut| key.modifiers.command;
+            let key = shortcut(&entry.key).filter(is_held);
+            if let Some(action) = entry.action.filter(|_| entry.disabled_because.is_none())
+                && key.is_some_and(|key| is_pressed(ui.ctx(), key))
+            {
+                d.run(action, Value::None);
+            }
+        }
+    }
+    for child in &node.children {
+        page_keys(d, ui, child);
+    }
+}
+
+/// Takes the press of `key`, or the character it is where no key has its name: `#` lies elsewhere
+/// on every keyboard.
+fn is_typed(ctx: &Context, key: &str) -> bool {
+    if let Some(key) = shortcut(key) {
+        return is_pressed(ctx, key);
+    }
+    ctx.input_mut(|input| {
+        let count = input.events.len();
+        input.events.retain(|event| !matches!(event, Event::Text(text) if text == key));
+        input.events.len() < count
+    })
 }
 
 /// Takes the press of `key`; one without Ctrl or Alt rests while the user types.

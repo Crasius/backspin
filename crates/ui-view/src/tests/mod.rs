@@ -4,13 +4,14 @@
 mod bench;
 mod gallery;
 mod measure;
+mod sorting;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
 use backspin_contract::place::Place;
 use backspin_contract::view::{
-    BoardPart, Counted, Create, Drop, Icon, Kind, MenuEntry, Node, On, PickRow, Picture, Reaction,
-    Refuses, Shows, Sizing, Spot, Takes, TextStyle, Tone, Value, Weight,
+    BoardPart, Counted, Drop, Icon, Kind, MenuEntry, Node, On, Picture, Reaction, Refuses, Shows,
+    Sizing, Spot, Takes, TextStyle, Tone, Value, Weight,
 };
 use bsp_model::settings::Theme;
 use egui::accesskit::{Role, Toggled};
@@ -529,45 +530,6 @@ fn a_list_asks_for_rows_once_before_the_user_reaches_them() {
     answers(&mut harness, rows(first, count));
     assert!(harness.query_by_label("Row 102").is_some());
     assert!(done(&harness).is_empty(), "nothing more to ask for");
-}
-
-fn picker() -> Node {
-    let row = |name: &str, is_on| PickRow {
-        key: name.to_lowercase(),
-        label: name.into(),
-        is_on,
-        ..PickRow::default()
-    };
-    let rows = vec![row("Aces", Some(true)), row("Best of", None), row("Clutches", Some(false))];
-    let create = Some(Create { label: "Create “{name}”".into(), ..Create::default() });
-    let kind = Kind::Picker { rows, placeholder: "Search".into(), create, most: 0, is_one: false };
-    on(on(node(kind, Vec::new()), On::Pick, 1), On::Create, 2)
-}
-
-#[test]
-fn a_picker_switches_the_best_row_makes_a_new_one_and_never_moves_what_is_below() {
-    let column = || node(Kind::Column, vec![picker(), button("Done", Weight::Primary)]);
-    let mut harness = bench(column());
-    let below = harness.get_by_label("Done").rect();
-    harness.get_by_label("Aces").click();
-    harness.run();
-    assert_eq!(done(&harness), [(1, Value::Picked { key: "aces".into(), is_on: false })]);
-    harness.get_by_role(Role::TextInput).focus();
-    harness.run();
-    write(&mut harness, "clu");
-    assert!(harness.query_by_label("Aces").is_none(), "narrowed");
-    shots::save(&mut harness, "picker-dark").expect("the shot is written");
-    assert_eq!(harness.get_by_label("Done").rect(), below);
-    press(&mut harness, Key::Enter);
-    assert_eq!(done(&harness), [(2, Value::Text("clu".into()))], "a name no row has is made");
-    assert!(harness.state().stage.is_closed, "and the sheet closes");
-
-    let mut harness = bench(column());
-    harness.get_by_role(Role::TextInput).focus();
-    harness.run();
-    write(&mut harness, "clutches");
-    press(&mut harness, Key::Enter);
-    assert_eq!(done(&harness), [(1, Value::Picked { key: "clutches".into(), is_on: true })]);
 }
 
 #[test]

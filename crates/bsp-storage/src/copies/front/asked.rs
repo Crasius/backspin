@@ -4,7 +4,7 @@
 //! video the app finished writing (its trim of a clip only on its copy); [`STOP_UPLOAD`] stops the
 //! clip's copy and holds the clip back until the user asks again. The user's actions on a clip's
 //! copy ([`BRING_BACK`], [`FETCH_VIDEO`],
-//! [`REMOVE_FROM_PC`], [`DELETE_REMOTE`]) and the app's [`CHECK_COPY`] are jobs of their own (`super::clip::actions`).
+//! [`REMOVE_FROM_PC`], [`DELETE_REMOTE`]) and the app's [`CHECK_COPY`] are jobs of their own (`crate::copies::clip::actions`).
 
 use bsp_i18n::{Kept, kept};
 use bsp_ipc::storage::message::action::{
@@ -13,7 +13,7 @@ use bsp_ipc::storage::message::action::{
 };
 use bsp_model::ids::ClipId;
 
-use super::Words;
+use crate::copies::Words;
 
 /// An action `Invoke` asked for, checked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub enum Asked {
     /// [`UPLOAD_EDITED`]: as `UploadNow`, for a video the app finished writing.
     UploadEdited(ClipId),
     StopUpload(ClipId),
-    /// An action on the clip's copy (`super::clip::actions`).
+    /// An action on the clip's copy (`crate::copies::clip::actions`).
     OnCopy(OnCopy, ClipId),
 }
 
@@ -40,7 +40,7 @@ pub enum OnCopy {
 }
 
 /// The answer to a message the storage does not serve.
-pub(super) fn not_offered(words: &Words) -> Kept {
+pub(in crate::copies) fn not_offered(words: &Words) -> Kept {
     kept!("asked.not_offered", addon = words.addon())
 }
 

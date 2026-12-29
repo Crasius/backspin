@@ -21,12 +21,8 @@
 
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use backspin_contract::clip::{Time, mins, secs};
 use backspin_contract::op::{Fault, FaultKind};
-use backspin_contract::storage::{
-    self as said, Bringing, Brought, Check, Doing, Failed, StorageOp, StorageState, Target as Said,
-    Upload,
-};
+use backspin_contract::storage::{self as said, StorageOp, StorageState, Target as Said};
 use backspin_contract::{Blob, answer};
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::{AfterUpload, LineMeasurement, NetworkLimits, TargetCheck};
@@ -34,17 +30,17 @@ use bsp_cloud::target::Target;
 use bsp_cloud::transfer::sweep_leftovers;
 use bsp_cloud::wait::StopSignal;
 use bsp_cloud::{CloudSettings, TargetId};
-use bsp_i18n::{Kept, kept, text};
+use bsp_i18n::{Kept, text};
 use bsp_ipc::storage::message::status::Space;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
-use bsp_model::units::ByteSize;
 use bsp_store::library::{self, LibraryScan};
 use bsp_store::{AppPaths, settings_file};
 
+use self::looks::{Looks, by_itself};
 use super::links::{self, LinkFiles};
 use super::memory::rules;
-use super::missing::{Look, Looked, Step, Wanted};
+use super::missing::Step;
 use super::place::{Found, Way, words_of};
 use super::{Answer, Asked, DrawsLayers, fault, signed};
 use crate::beside::StaysInUse;
@@ -55,15 +51,13 @@ use crate::copies::mailbox::Post;
 use crate::copies::run::Ground;
 use crate::copies::{Desk, Kind, Network, Shown, Sweep, Words};
 use crate::export::Exporter;
-use crate::uploads::overview::{Left, Run, State};
 
+mod looks;
 mod sharing;
+mod state;
 
 /// How long the copies rest after the place had no room (our own).
 const AGAIN: TimeSpan = TimeSpan::from_secs(3600);
-
-/// How long after a look at a signed place broke off the next one is made by itself (our own).
-const LOOK_AGAIN: TimeSpan = TimeSpan::from_secs(900);
 
 /// What the keeper and the desk's own threads post to the control thread.
 pub(super) enum Mail {
@@ -84,27 +78,6 @@ pub(super) enum Mail {
         place: TargetId,
         step: Step,
     },
-}
-
-/// The looks for clips that are missing here (module doc).
-#[derive(Default)]
-struct Looks {
-    /// The next one waits for the place, or for the end of the one that runs.
-    due: Option<Wanted>,
-    /// It waits until then: the one before it broke off.
-    not_before: Option<Timestamp>,
-    running: Option<(Wanted, Arc<StopSignal>)>,
-    bringing: Option<Bringing>,
-    /// How many clips the last one that was asked for brought.
-    brought: Option<u32>,
-    /// Why the last one, asked for or not, did not look at every clip.
-    because: String,
-    missing: usize,
-    /// Who asked for the clips.
-    waiting: Vec<Answer>,
-    /// The copies whose clip is gone are to be looked for, and who asked for it.
-    is_recheck_due: bool,
-    rechecks: Vec<Answer>,
 }
 
 /// The public links (module doc).
@@ -193,132 +166,6 @@ impl PlaceDesk {
             is_shown: false,
             looks,
             links,
-        }
-    }
-
-    /// Starts the look that is due, once the place is open.
-    fn look(&mut self, moves: &Moves<Mail>) {
-        let Some(wanted) = self.next_wanted() else { return };
-        // Every look looks for those.
-        self.looks.is_recheck_due = false;
-        let (place, label) = (self.target_id(), self.way.standing().said.name.clone());
-        let reach = match self.way.reach() {
-            Ok(reach) => reach,
-            Err(why) => return self.has_looked(wanted, (0, Some(&why))),
-        };
-        let stop = Arc::new(StopSignal::new());
-        let hung = reach.clone();
-        stop.on_stop(move || hung.target().hang_up());
-        self.looks.running = Some((wanted, Arc::clone(&stop)));
-        self.looks.bringing = (wanted == Wanted::Everything).then(Bringing::default);
-        let look = Look {
-            paths: moves.paths().clone(),
-            addon: self.way.id.clone(),
-            place: place.clone(),
-            label,
-            reach,
-            known: Arc::clone(&self.way.known),
-            wanted,
-            now: moves.wall(),
-            stop,
-        };
-        let post = self.post.clone();
-        let told = move |step| post.own(Mail::Looked { place: place.clone(), step });
-        let spawned = std::thread::Builder::new()
-            .name("storage-look".to_owned())
-            .spawn(move || look.run(&told));
-        if let Err(error) = spawned {
-            self.looks.running = None;
-            let why = kept!("storage.not_looked", error = error.to_string());
-            self.has_looked(wanted, (0, Some(&why)));
-        }
-    }
-
-    /// What the look that begins now is for.
-    fn next_wanted(&mut self) -> Option<Wanted> {
-        if self.looks.running.is_some() {
-            return None;
-        }
-        let is_early = self.looks.not_before.is_some_and(|until| self.clock.now() < until);
-        if !is_early && self.closed().is_none() {
-            self.looks.not_before = None;
-            if let Some(wanted) = self.looks.due.take() {
-                return Some(wanted);
-            }
-        }
-        self.looks.is_recheck_due.then_some(Wanted::Gone)
-    }
-
-    /// Whoever asked for the clips hears what came of it.
-    fn has_looked(&mut self, wanted: Wanted, (added, why): (usize, Option<&Kept>)) {
-        if !self.looks.is_recheck_due {
-            for answer in std::mem::take(&mut self.looks.rechecks) {
-                answer(why.map_or_else(
-                    || Ok(Blob::default()),
-                    |why| Err(fault(FaultKind::Failed, why.said())),
-                ));
-            }
-        }
-        if wanted == Wanted::Gone || self.looks.due == Some(Wanted::Everything) {
-            return;
-        }
-        self.looks.bringing = None;
-        self.looks.because = why.map(Kept::said).unwrap_or_default();
-        if !self.looks.waiting.is_empty() {
-            self.looks.brought = Some(count(added));
-        }
-        for answer in std::mem::take(&mut self.looks.waiting) {
-            answer(match why {
-                None => Ok(answer::COUNT.write(&count(added))),
-                Some(why) => Err(fault(FaultKind::Failed, why.said())),
-            });
-        }
-    }
-
-    fn on_look(&mut self, place: &TargetId, step: Step, moves: &mut Moves<Mail>) {
-        match step {
-            Step::Adding { done, total, added } => {
-                self.looks.bringing = Some(Bringing { done: count(done), total: count(total) });
-                // One clip of the batch: the app reads its whole library again for it.
-                if let Some(clip) = added {
-                    moves.clip_changed(clip);
-                }
-            }
-            Step::Gone(clips) => {
-                tracing::info!("{} clips lie at {} no more.", clips.len(), self.way.id);
-                for clip in clips {
-                    moves.clip_changed(clip);
-                }
-                moves.look_again();
-            }
-            Step::Ended(looked) => {
-                let Some((wanted, _)) = self.looks.running.take() else { return };
-                let Looked { added, missing, why } = looked;
-                tracing::info!(
-                    "{added} clips of {} came back, {missing} are not here.",
-                    self.way.id
-                );
-                if let Some(why) = &why {
-                    tracing::warn!("Not every clip was looked at: {}", why.source());
-                }
-                self.has_looked(wanted, (added, why.as_ref()));
-                if wanted == Wanted::Gone {
-                    return;
-                }
-                if self.target_id() == *place {
-                    self.looks.missing = missing;
-                }
-                if why.is_some() && self.looks.due.is_none() && self.target_id() == *place {
-                    let is_again = by_itself(&self.way.standing().said).is_some();
-                    self.looks.due = is_again.then_some(wanted);
-                    self.looks.not_before = Some(self.clock.now() + LOOK_AGAIN);
-                }
-                if added > 0 {
-                    // They count in the page's figures.
-                    moves.show_figures();
-                }
-                moves.look_again();
-            }
         }
     }
 
@@ -439,25 +286,6 @@ impl PlaceDesk {
         answer(result);
     }
 
-    /// Brings what this library is missing, once the place was looked through.
-    fn bring_back(&mut self, answer: Answer) {
-        if let Some(reason) = self.closed() {
-            return answer(refused(self.waits_text(reason)));
-        }
-        self.looks.due = Some(Wanted::Everything);
-        (self.looks.brought, self.looks.not_before) = (None, None);
-        self.looks.waiting.push(answer);
-    }
-
-    /// Compares the copies with what lies there, as soon as nothing else looks.
-    fn recheck(&mut self, answer: Answer) {
-        if let Some(why) = self.way.standing().why_not() {
-            return answer(refused(why));
-        }
-        self.looks.is_recheck_due = true;
-        self.looks.rechecks.push(answer);
-    }
-
     /// The test of `place` ended.
     fn was_tested(
         &mut self,
@@ -497,65 +325,6 @@ impl PlaceDesk {
         }
         self.tested = Some(found);
     }
-
-    /// How it goes, from what the round found.
-    fn state(&self, shown: &Shown) -> StorageState {
-        let overview = &shown.overview;
-        let (doing, because) = doing(&overview.state);
-        let check = match &self.tested {
-            _ if self.test == Test::Running => Check::Running,
-            _ if self.is_due() => Check::Due,
-            Some(Err(why)) => Check::Failed(why.said()),
-            Some(Ok(found)) => Check::Passed {
-                can_delete: found.can_delete,
-                free: found.free.map(ByteSize::as_bytes),
-            },
-            None => match self.way.standing().memory.check() {
-                Some(check) => Check::Passed { can_delete: check.can_delete, free: None },
-                None => Check::None,
-            },
-        };
-        let measured = self.limits.measured.filter(|_| self.is_networked);
-        let found = measured.map(|found| said::Found {
-            at: Time(found.at.as_unix_millis()),
-            upload: u64::from(found.upload.as_bps()),
-        });
-        let (failed, details) = (overview.failed.as_ref(), overview.details.as_ref());
-        StorageState {
-            doing,
-            because: because.unwrap_or_default(),
-            trouble: overview.trouble.clone().unwrap_or_default(),
-            is_paused: shown.is_paused,
-            has_passed: self.way.standing().memory.check().is_some(),
-            check,
-            going: overview.going.iter().filter_map(|clip| clip.parse().ok()).collect(),
-            waiting: overview.queued.map(count),
-            stored: overview.stored.map(count),
-            run: overview.run.as_ref().map(upload),
-            details: details.map(|own| said::Details {
-                done: count(own.done),
-                total: count(own.total),
-                part: own.share.fraction(),
-            }),
-            failed: failed.map(|own| Failed {
-                clips: count(own.clips),
-                details: count(own.details),
-                because: own.why.clone(),
-            }),
-            tries: overview.tries,
-            speed: said::Speed { found, ..shown.speed.clone() },
-            missing: count(self.looks.missing),
-            bringing: self.looks.bringing,
-            brought: self.brought(),
-        }
-    }
-
-    /// What the looks came to, once there is anything to say of them.
-    fn brought(&self) -> Option<Brought> {
-        let because = self.looks.because.clone();
-        let is_said = self.looks.brought.is_some() || !because.is_empty();
-        is_said.then(|| Brought { clips: self.looks.brought.unwrap_or_default(), because })
-    }
 }
 
 fn refused(why: impl Into<Kept>) -> Result<Blob, Fault> {
@@ -580,45 +349,8 @@ fn library_of(paths: &AppPaths) -> LibraryScan {
     library::scan(&paths.clone().with_storage(&storage))
 }
 
-/// What a place is looked at for by itself (module doc).
-fn by_itself(said: &said::Storage) -> Option<Wanted> {
-    matches!(said.target, Said::Signed(_)).then_some(Wanted::Unknown)
-}
-
 fn count(clips: usize) -> u32 {
     u32::try_from(clips).unwrap_or(u32::MAX)
-}
-
-/// What the uploads do in the words of the contract, and why.
-fn doing(state: &State) -> (Doing, Option<String>) {
-    match state {
-        State::Looking => (Doing::Looking, None),
-        State::UpToDate => (Doing::UpToDate, None),
-        State::Partly => (Doing::Partly, None),
-        State::Going(held) => (Doing::Uploading, held.clone()),
-        State::Details => (Doing::Details, None),
-        State::Starting => (Doing::Starting, None),
-        State::Testing => (Doing::Testing, None),
-        State::NotReady(why) => (Doing::NotReady, Some(why.clone())),
-        State::Held(why) => (Doing::Held, Some(why.clone())),
-        State::Waiting(why) => (Doing::Waiting, Some(why.clone())),
-        State::Paused => (Doing::Paused, None),
-        State::Stopped(why) => (Doing::Stopped, Some(why.clone())),
-    }
-}
-
-fn upload(run: &Run) -> Upload {
-    Upload {
-        sent: run.sent,
-        total: run.total,
-        part: run.share.fraction(),
-        rate: run.rate.map(|rate| u64::from(rate.as_bps())),
-        left: run.left.map(|left| match left {
-            Left::UnderAMinute => secs(30),
-            Left::Minutes(minutes) => mins(i64::from(minutes)),
-            Left::Hours(hours) => mins(i64::from(hours) * 60),
-        }),
-    }
 }
 
 impl Drop for PlaceDesk {

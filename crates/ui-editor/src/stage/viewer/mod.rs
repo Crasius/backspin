@@ -23,7 +23,7 @@ pub use panel::CopyLine;
 use super::act::Intent;
 use super::layout::Places;
 use super::parts::{self, SIDE_PAD};
-use super::{Stage, lanes, overlay, strip, trim, video};
+use super::{Stage, choice, lanes, overlay, strip, trim, video};
 use crate::logic::keys::Command;
 use crate::logic::moments;
 use crate::logic::words::Step;

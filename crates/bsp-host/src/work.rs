@@ -179,7 +179,9 @@ impl Lanes {
                 &self.videos
             }
             MediaOp::Draw { .. } => &self.pictures,
-            MediaOp::ReadSound { .. } | MediaOp::WriteSound { .. } => &self.quick,
+            MediaOp::ReadSound { .. } | MediaOp::WriteSound { .. } | MediaOp::GiveBack { .. } => {
+                &self.quick
+            }
         }
     }
 }

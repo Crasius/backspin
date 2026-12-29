@@ -30,7 +30,8 @@ use bsp_model::units::ByteSize;
 use egui::{Area, Context, Id, Key, Modifiers, Order, Pos2, Ui, vec2};
 use ui_base::platform::PickedFolder;
 use ui_theme::pointer;
-use ui_theme::theme::{self, style, tokens};
+use ui_theme::theme::tokens::{self, TypeRole};
+use ui_theme::theme::{self, style};
 use ui_theme::toasts::{ToastAction, WaysOut};
 use ui_view::looks;
 use ui_view::places::Wanted;
@@ -38,7 +39,6 @@ use ui_view::{Added, Asked, Painter};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::field;
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
-use ui_widgets::layout::panel;
 
 use super::parts::AppParts;
 use super::{library_id, pages};
@@ -568,7 +568,10 @@ fn popup(
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             dialog::signature(ui, &t!("ask.from", name = &sheet.added.addon_name));
             if !sheet.title.is_empty() {
-                panel::group_title(ui, &sheet.title);
+                let (font, ink) = (TypeRole::Label.font(), palette.text_primary);
+                let title = ui_theme::text::line(ui, &sheet.title, font, ink, ui.available_width());
+                ui.label(title);
+                ui.add_space(tokens::SPACE_S);
             }
             painter.view(ui, &sheet.added, &About::None);
         });

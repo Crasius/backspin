@@ -20,6 +20,15 @@ pub struct Place {
     pub standing: Standing,
 }
 
+/// What an add-on adds to games' pages, as a tab beside the game's own; the shell draws it
+/// ([`SettingsPage::shown_part`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GamePart {
+    /// The game it is for; without one it is for all.
+    pub game: Option<bsp_model::game::GameId>,
+    pub title: String,
+}
+
 /// Whether a place gets copies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Standing {

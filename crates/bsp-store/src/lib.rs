@@ -6,7 +6,8 @@
 //! app's UI state ([`json_file`]), the clip library and its index ([`library`]), the user's
 //! collections ([`collections`]), retention ([`retention`]), the size-limited disk caches ([`cache`]), the log files of both programs
 //! ([`logging`]), the Steam client's folder with its pictures of the games ([`steam`]), read
-//! only, and the installed add-ons ([`addons`]), read only.
+//! only, the installed add-ons ([`addons`]), read only, and the packages of the add-on platform
+//! with the user's choices about them ([`packages`]).
 //!
 //! Every write is atomic, every read of a file we did not just write survives a damaged file
 //! (defaults plus a note, never a failure that stops the app), and the library index is a cache
@@ -25,6 +26,7 @@ pub mod games_file;
 pub mod json_file;
 pub mod library;
 pub mod logging;
+pub mod packages;
 mod paths;
 mod platform;
 pub mod retention;

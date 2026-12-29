@@ -1,0 +1,168 @@
+//! The runtime message by message, as the host talks to it.
+
+use std::cell::Cell;
+
+use backspin_contract::message::{FromAddon, Ticket, ToAddon, ViewId};
+use backspin_contract::op::Op;
+use backspin_contract::place::{Content, Subject};
+use backspin_contract::view::Value;
+use backspin_contract::{Blob, decode};
+
+use crate::prelude::*;
+use crate::{program, run};
+
+/// Two values, and a page that shows the first and looks at the second only when it is asked to.
+#[derive(Default)]
+struct Counter {
+    count: State<u32>,
+    other: State<u32>,
+    looks_at_other: State<bool>,
+    drawn: Cell<u32>,
+}
+
+impl Addon for Counter {
+    fn setup(app: &mut Setup<Self>) {
+        app.page("count", "Count", Self::page);
+        app.command("Wait", Self::wait);
+    }
+}
+
+impl Counter {
+    fn page(&self) -> View {
+        self.drawn.set(self.drawn.get() + 1);
+        let count = self.count.get();
+        let other = self.looks_at_other.get().then(|| self.other.get().to_string());
+        column((text(count.to_string()), other, button("More").on_click(Self::add.with(count))))
+    }
+
+    /// Adds one to what the button was drawn with.
+    fn add(&self, drawn_with: u32) {
+        self.count.set(drawn_with + 1);
+    }
+
+    async fn wait(&self) -> Result {
+        let _job = jobs::start("Waiting");
+        app::sleep(secs(5)).await
+    }
+}
+
+const VIEW: ViewId = ViewId(1);
+
+fn begin() {
+    program::begin::<Counter>("counter", std::rc::Rc::new(|question| run::nothing(&question)));
+}
+
+fn show(view: ViewId) -> Vec<FromAddon> {
+    run::handle(ToAddon::Show { view, contribution: "count".into(), subject: Subject::None })
+}
+
+/// The revision and the words of every answer for a view; no words when it looks as before.
+fn shown(answers: &[FromAddon]) -> Vec<(u64, Vec<String>)> {
+    let read = |content: &Blob| match decode(&content.0) {
+        Ok(Content::View(node)) => node.words().into_iter().map(str::to_owned).collect(),
+        _ => Vec::new(),
+    };
+    let shown = answers.iter().filter_map(|answer| match answer {
+        FromAddon::Shown { revision, content, .. } => Some((*revision, read(content))),
+        _ => None,
+    });
+    shown.collect()
+}
+
+fn click(revision: u64) -> Vec<FromAddon> {
+    run::handle(ToAddon::Act { view: VIEW, revision, action: 0, value: Value::None })
+}
+
+fn counter() -> std::rc::Rc<Counter> {
+    inject::<Counter>()
+}
+
+#[test]
+fn a_view_is_drawn_again_only_for_what_it_read_the_last_time() {
+    begin();
+    show(VIEW);
+    let own = counter();
+    own.other.set(1);
+    assert!(run::go_on().is_empty(), "it did not look at the other one");
+    own.looks_at_other.set(true);
+    own.other.set(2);
+    own.count.set(7);
+    // Three changes in one turn are one picture.
+    assert_eq!(shown(&run::go_on()), [(2, vec!["7".into(), "2".into(), "More".into()])]);
+    own.looks_at_other.set(false);
+    run::go_on();
+    // Who no longer looks is found out by the next change, which costs one drawing.
+    own.other.set(3);
+    run::go_on();
+    let before = own.drawn.get();
+    own.other.set(4);
+    run::go_on();
+    assert_eq!(own.drawn.get(), before, "it does not look at it any more");
+}
+
+#[test]
+fn a_view_that_looks_as_before_travels_as_a_revision_only() {
+    begin();
+    show(VIEW);
+    counter().count.set(0);
+    let answers = run::go_on();
+    assert!(
+        matches!(&answers[..], [FromAddon::Shown { revision: 2, content, .. }] if content.0.is_empty()),
+        "{answers:?}"
+    );
+    // Who asks for the whole of it again gets it, and the counting goes on.
+    assert_eq!(shown(&show(VIEW)), [(3, vec!["0".into(), "More".into()])]);
+}
+
+#[test]
+fn a_click_means_what_the_user_saw_up_to_one_picture_back() {
+    begin();
+    show(VIEW);
+    counter().count.set(10);
+    run::go_on();
+    // Drawn with 0, clicked when 10 already stood there.
+    assert_eq!(shown(&click(1)), [(3, vec!["1".into(), "More".into()])]);
+    assert!(click(1).is_empty(), "two pictures back nobody knows any more what it meant");
+    assert_eq!(counter().count.get(), 1);
+    run::handle(ToAddon::Hide(VIEW));
+    assert!(click(3).is_empty(), "the view is gone");
+}
+
+#[test]
+fn what_a_handler_holds_ends_with_it() {
+    begin();
+    let started = run::handle(ToAddon::Run {
+        contribution: "command-wait".into(),
+        subject: Subject::None,
+    });
+    let [
+        FromAddon::Do { ticket: job, op: Op::Job { .. } },
+        FromAddon::Do { ticket: sleep, op: Op::Sleep(_) },
+    ] = &started[..]
+    else {
+        panic!("{started:?}")
+    };
+    let ended = run::handle(ToAddon::Done { ticket: *sleep, result: Ok(Blob::default()) });
+    assert_eq!(ended, [FromAddon::Cancel(*job)], "the job ends, the sleep had ended already");
+    assert!(
+        run::handle(ToAddon::Done { ticket: Ticket(99), result: Ok(Blob::default()) }).is_empty(),
+        "an answer nobody waits for"
+    );
+}
+
+#[test]
+fn a_list_asks_for_the_rows_in_view() {
+    #[derive(Default)]
+    struct Rows;
+    impl Addon for Rows {
+        fn setup(app: &mut Setup<Self>) {
+            app.page("count", "Count", |_| list(3000, 20.0, |at| text(at.to_string())));
+        }
+    }
+    program::begin::<Rows>("rows", std::rc::Rc::new(|question| run::nothing(&question)));
+    let first = shown(&show(VIEW));
+    assert_eq!((first[0].1[0].as_str(), first[0].1.len()), ("0", 40));
+    let value = Value::Range(2990, 40);
+    let further = run::handle(ToAddon::Act { view: VIEW, revision: 1, action: 0, value });
+    assert_eq!((shown(&further)[0].1[0].as_str(), shown(&further)[0].1.len()), ("2990", 10));
+}

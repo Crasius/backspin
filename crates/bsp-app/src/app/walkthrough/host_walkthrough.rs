@@ -1,0 +1,283 @@
+//! The add-ons in the app, with the host played by the test (`host::fake`): their pages in the
+//! navigation, the Add-ons page and an add-on's own, the questions they ask, the command search and
+//! the first start. With `BSP_SHOTS` set it writes each of them in the dark and the light look, at a
+//! large and the smallest window.
+
+use backspin_contract::link::{FromHost, JobState, ToHost};
+use backspin_contract::op::Op;
+use backspin_contract::package::Permission;
+use backspin_contract::view::{Kind, Node, TextStyle};
+use bsp_model::ids::ClipId;
+use bsp_model::settings::Theme;
+use egui::accesskit::Role;
+use egui::{Key, Modifiers, Vec2, vec2};
+use egui_kittest::kittest::Queryable;
+use ui_theme::test_support::shots;
+
+use super::{Clip, Stage, World, shots_on};
+use crate::app::host::fake::{self, FakeHost};
+use crate::app::nav::{Page, Section};
+use crate::app::ui_state::UiState;
+use crate::app::{MINIMUM_WINDOW, host};
+
+const LARGE: Vec2 = vec2(1440.0, 900.0);
+const SMALL: Vec2 = vec2(MINIMUM_WINDOW[0], MINIMUM_WINDOW[1]);
+
+fn words(text: &str) -> Node {
+    Kind::Text { text: text.to_owned(), style: TextStyle::default() }.into()
+}
+
+fn host() -> FakeHost {
+    FakeHost::new(fake::addons())
+        .with_view("matches/matches", words("Three wins today"))
+        .with_view("aim/page", words("Your best run"))
+        .with_view("aim/status", words("Gold"))
+}
+
+/// The app on `host` with a few clips.
+fn start(name: &str, host: &FakeHost, state: &UiState) -> Stage {
+    let world = World::new(name);
+    world.recorder.serve();
+    world.write_clips(&[Clip::new(1), Clip::new(2).days_ago(1), Clip::new(3).days_ago(1)]);
+    world.write_ui_state(state);
+    let mut parts = world.parts();
+    parts.host = host.parts();
+    let mut stage = world.start_with(parts);
+    stage.settle();
+    stage
+}
+
+fn click(stage: &mut Stage, role: Role, name: &str) {
+    stage.harness.get_by_role_and_label(role, name).click();
+    stage.settle();
+}
+
+fn switch(stage: &mut Stage, name: &str) {
+    click(stage, Role::Switch, name);
+}
+
+fn press(stage: &mut Stage, modifiers: Modifiers, key: Key) {
+    stage.harness.key_press_modifiers(modifiers, key);
+    stage.settle();
+}
+
+#[test]
+fn an_add_ons_page_stands_beside_the_clips_until_it_is_switched_off() {
+    let host = host();
+    let mut stage = start("host-pages", &host, &UiState::default());
+    click(&mut stage, Role::Tab, "Matches");
+    assert!(matches!(stage.page(), Page::Own(_)));
+    assert!(stage.harness.query_by_label("Three wins today").is_some(), "its view is the page");
+    assert!(stage.harness.query_by_label("Search clips or tags").is_none(), "nothing of the wall");
+
+    stage.open(Page::Addons);
+    switch(&mut stage, "Matches");
+    let told = host.take_told();
+    let off = ToHost::Switch { addon: "matches".to_owned(), is_on: false };
+    assert!(told.contains(&off), "{told:?}");
+    stage.open(Page::Library);
+    assert!(stage.harness.query_by_role_and_label(Role::Tab, "Matches").is_none());
+    assert!(stage.harness.query_by_role_and_label(Role::Tab, "Aim training").is_some());
+    press(&mut stage, Modifiers::ALT, Key::ArrowLeft);
+    press(&mut stage, Modifiers::ALT, Key::ArrowLeft);
+    assert_eq!(stage.page(), Page::Library, "the way back to its page leads home");
+}
+
+#[test]
+fn an_add_ons_own_page_says_and_changes_what_it_adds_and_may_do() {
+    let host = host();
+    let mut stage = start("host-details", &host, &UiState::default());
+    stage.open(Page::Addons);
+    click(&mut stage, Role::Button, "Start Aim trainers again");
+    let again = ToHost::Reload { addon: "aim".to_owned() };
+    assert!(host.take_told().contains(&again));
+
+    click(&mut stage, Role::Button, "About Highlights");
+    switch(&mut stage, "Add new clips");
+    let taken = ToHost::Allow {
+        addon: "highlights".to_owned(),
+        permission: Permission::MakeClips,
+        is_allowed: false,
+    };
+    assert!(host.take_told().contains(&taken));
+
+    stage.open(Page::Addons);
+    click(&mut stage, Role::Button, "About Matches");
+    switch(&mut stage, "Matches");
+    let hidden = &stage.harness.state().ui_state.hidden_pieces;
+    assert_eq!(*hidden, ["matches/matches"], "its page alone is hidden");
+    stage.open(Page::Library);
+    assert!(stage.harness.query_by_role_and_label(Role::Tab, "Matches").is_none());
+}
+
+#[test]
+fn a_question_names_who_asks_and_the_answer_goes_back() {
+    let host = host();
+    let mut stage = start("host-asks", &host, &UiState::default());
+    host.say(FromHost::AskToSend {
+        ask: 7,
+        addon: "discord".to_owned(),
+        clips: vec![host::contract_id(ClipId::from_u128(1))],
+        bytes: 48 << 20,
+        to: "discord.com".to_owned(),
+    });
+    stage.settle();
+    assert!(stage.harness.query_by_label("Send to discord.com?").is_some());
+    assert!(stage.harness.query_by_label_contains("Discord sends to discord.com").is_some());
+    click(&mut stage, Role::Button, "Send");
+    let answers = |host: &FakeHost, ask: u64| {
+        let told = host.take_told();
+        told.into_iter().find_map(|said| match said {
+            ToHost::Answer { ask: own, result } if own == ask => Some(result.is_ok()),
+            _ => None,
+        })
+    };
+    assert_eq!(answers(&host, 7), Some(true));
+
+    let op = Op::Confirm {
+        title: "Delete the film?".to_owned(),
+        text: "Your clips stay.".to_owned(),
+        yes: "Delete".to_owned(),
+        is_danger: true,
+    };
+    host.say(FromHost::Ask { ask: 8, addon: "highlights".to_owned(), op });
+    stage.settle();
+    press(&mut stage, Modifiers::NONE, Key::Escape);
+    assert_eq!(answers(&host, 8), Some(false), "Escape is a no");
+}
+
+#[test]
+fn ctrl_k_finds_an_action_and_a_page_and_enter_takes_the_first() {
+    let host = host();
+    let mut stage = start("host-commands", &host, &UiState::default());
+    press(&mut stage, Modifiers::COMMAND, Key::K);
+    stage.harness.event(egui::Event::Text("film".to_owned()));
+    stage.settle();
+    press(&mut stage, Modifiers::NONE, Key::Enter);
+    let ran = |host: &FakeHost| {
+        let told = host.take_told();
+        told.iter().any(|said| matches!(said, ToHost::Run { contribution, .. } if contribution == "new"))
+    };
+    assert!(ran(&host));
+
+    press(&mut stage, Modifiers::COMMAND, Key::K);
+    stage.harness.event(egui::Event::Text("stor".to_owned()));
+    stage.settle();
+    press(&mut stage, Modifiers::NONE, Key::Enter);
+    assert_eq!(stage.page(), Page::Settings(Section::Storage));
+
+    stage.open(Page::Library);
+    press(&mut stage, Modifiers::COMMAND, Key::H);
+    assert!(ran(&host), "its key runs it without the search");
+}
+
+#[test]
+fn the_first_start_asks_once_and_sets_only_switches() {
+    let host = host();
+    let state = UiState { setup_seen: false, ..UiState::default() };
+    let mut stage = start("host-first", &host, &state);
+    click(&mut stage, Role::RadioButton, "Only record");
+    for page in ["One key saves the clip", "Record your voice too?", "Where should your clips go?"] {
+        click(&mut stage, Role::Button, "Continue");
+        assert!(stage.harness.query_by_label(page).is_some(), "{page}");
+        stage.check_frame();
+    }
+    click(&mut stage, Role::Button, "Done");
+    assert_eq!(stage.page(), Page::Library);
+    let addons = stage.harness.state().host.places.addons();
+    assert!(addons.iter().all(|addon| !addon.is_on), "every add-on is off");
+    let world = stage.into_world();
+    let mut parts = world.parts();
+    assert!(parts.ui_state.value.setup_seen, "it is through for good");
+    parts.host = host.parts();
+}
+
+#[test]
+fn a_host_that_does_not_start_says_why_and_the_clips_stay_as_they_were() {
+    let host = host().down("access denied");
+    let mut stage = start("host-down", &host, &UiState::default());
+    assert!(stage.harness.query_by_role_and_label(Role::Tab, "Clips").is_none(), "no navigation");
+    stage.open(Page::Addons);
+    assert!(stage.harness.query_by_label("Add-ons can't start right now").is_some());
+    assert!(stage.harness.query_by_label_contains("access denied").is_some());
+}
+
+/// Writes `board` in both looks.
+fn shoot(stage: &mut Stage, board: &str) {
+    for (theme, look) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        ui_theme::theme::activate(&stage.harness.ctx, theme);
+        stage.settle();
+        shots::save(&mut stage.harness, &format!("{board}-{look}")).unwrap();
+    }
+    ui_theme::theme::activate(&stage.harness.ctx, Theme::Dark);
+    stage.settle();
+}
+
+#[test]
+fn the_add_ons_render() {
+    if !shots_on() {
+        return;
+    }
+    let host = host();
+    let mut stage = start("host-shots", &host, &UiState::default());
+    for (size, name) in [(LARGE, "large"), (SMALL, "small")] {
+        stage.harness.set_size(size);
+        stage.settle();
+        stage.open(Page::Library);
+        shoot(&mut stage, &format!("host-library-{name}"));
+        press(&mut stage, Modifiers::COMMAND, Key::K);
+        shoot(&mut stage, &format!("host-commands-{name}"));
+        press(&mut stage, Modifiers::NONE, Key::Escape);
+        stage.open(Page::Addons);
+        shoot(&mut stage, &format!("host-addons-{name}"));
+        for addon in ["Highlights", "Discord", "Matches", "Aim trainers"] {
+            stage.open(Page::Addons);
+            let about = format!("About {addon}");
+            stage.harness.get_by_role_and_label(Role::Button, &about).scroll_to_me();
+            stage.settle();
+            click(&mut stage, Role::Button, &about);
+            shoot(&mut stage, &format!("host-about-{}-{name}", addon.to_lowercase().replace(' ', "-")));
+        }
+    }
+    stage.harness.set_size(LARGE);
+    stage.open(Page::Library);
+    host.jobs(vec![
+        JobState {
+            id: 1,
+            addon: "highlights".to_owned(),
+            title: "Friday's film".to_owned(),
+            part: Some(0.42),
+            text: "12 moments".to_owned(),
+        },
+        JobState { id: 2, addon: "discord".to_owned(), title: "Triple on Nuke".to_owned(), part: Some(0.1), text: String::new() },
+    ]);
+    host.say(FromHost::AskToSend {
+        ask: 7,
+        addon: "discord".to_owned(),
+        clips: vec![host::contract_id(ClipId::from_u128(1))],
+        bytes: 48 << 20,
+        to: "discord.com".to_owned(),
+    });
+    stage.settle();
+    shoot(&mut stage, "host-send");
+}
+
+#[test]
+fn the_first_start_renders() {
+    if !shots_on() {
+        return;
+    }
+    for (size, name) in [(LARGE, "large"), (SMALL, "small")] {
+        let state = UiState { setup_seen: false, ..UiState::default() };
+        let mut stage = start("host-first-shots", &host(), &state);
+        stage.harness.set_size(size);
+        stage.settle();
+        for page in ["choice", "key", "microphone", "folder"] {
+            shoot(&mut stage, &format!("host-first-{page}-{name}"));
+            let on = stage.harness.query_by_role_and_label(Role::Button, "Continue").is_some();
+            if on {
+                click(&mut stage, Role::Button, "Continue");
+            }
+        }
+    }
+}

@@ -60,7 +60,7 @@ fn show<S: Sheet>(title: String, sheet: S, is_popup: bool) {
         return;
     }
     let sheet = Rc::new(sheet);
-    let id = format!("sheet:{:p}", Rc::as_ptr(&sheet));
+    let id = format!("sheet:{}", run::next());
     let drawn = Rc::clone(&sheet);
     let open = OpenSheet {
         draw: Rc::new(move |_, handlers| Content::View(drawn.view().into_node(handlers))),

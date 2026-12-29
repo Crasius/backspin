@@ -415,6 +415,6 @@ mod tests {
         assert_eq!(setup.problems().len(), 1);
         let reason = "Copies your clips to the folder you pick".to_owned();
         setup.permissions.push(Wish { permission: Permission::Storage, reason });
-        assert!(setup.problems().is_empty());
+        assert_eq!(setup.problems(), [""; 0]);
     }
 }

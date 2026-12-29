@@ -9,7 +9,7 @@ use std::sync::Arc;
 use backspin_contract::clip::ClipId as Id;
 use backspin_contract::link::About;
 use backspin_contract::place::{
-    Badge, Card, Content, Contribution, Group, Heading, Place, WallFilter,
+    Badge, Card, Content, Contribution, Group, Heading, Kept, Place, WallFilter,
 };
 use backspin_contract::view::{
     Icon, Kind, MenuEntry, Node, Picture, Shows, Space, TextStyle, Tone, Value, Weight,
@@ -372,7 +372,7 @@ fn a_tool_that_works_with_the_filter_is_there_while_one_is_on_and_gets_it() {
     settle(&mut harness);
     let filter = WallFilter {
         game: Some(LEAGUE.to_owned()),
-        kept: Some((true, false)),
+        kept: Some(Kept { is_here: true, has_copy: false }),
         ..WallFilter::default()
     };
     let about = About::Wall { clips, filter };

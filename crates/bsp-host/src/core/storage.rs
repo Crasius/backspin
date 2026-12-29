@@ -11,9 +11,12 @@
 //!   A no holds until the user checks the place or tries again on the add-on's page.
 //! - **An add-on that signs addresses** is asked through its interface like by any other add-on,
 //!   and an address counts only when its host is one the add-on may reach ([`Signer`]).
-//! - **An engine ends with the host.** While the add-on is off it holds nothing but a thread that
-//!   sleeps.
+//! - **An engine ends with the host, or when its add-on is removed.** While the add-on is off it
+//!   holds nothing but a thread that sleeps. It outlives a start of the add-on, and the package:
+//!   another version of it, or the same loaded again, is bound to the engine that is there
+//!   ([`Ties`]), so an open page hears how the clips go on.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -90,6 +93,9 @@ impl Storages {
 /// The storage of one add-on.
 pub(super) struct Kept {
     storage: Storage,
+    ties: Arc<RwLock<Ties>>,
+    /// How it goes, for every start of the add-on.
+    stored: Stored,
     said: Option<Said>,
     /// Its engine runs: the app reaches it.
     is_up: bool,
@@ -97,6 +103,23 @@ pub(super) struct Kept {
     asked: Option<(u64, String)>,
     /// The place the user said no to.
     refused: Option<String>,
+}
+
+/// The add-on as its storage's threads know it; another package takes its place here.
+struct Ties {
+    package: Arc<Package>,
+    refused: Arc<RwLock<Vec<Permission>>>,
+    keep: Arc<Keep>,
+}
+
+impl Ties {
+    fn of(own: &super::Own) -> Self {
+        Self {
+            package: Arc::clone(&own.package),
+            refused: Arc::clone(&own.refused),
+            keep: Arc::clone(&own.keep),
+        }
+    }
 }
 
 /// The place clips would go to: what it is known by, and how the user reads it.
@@ -141,8 +164,7 @@ fn place_of(target: &Target, name: &str, keep: &Keep) -> Option<Where> {
 /// An add-on that signs addresses, as the engine reaches it.
 struct Signer {
     addon: String,
-    package: Arc<Package>,
-    refused: Arc<RwLock<Vec<Permission>>>,
+    ties: Arc<RwLock<Ties>>,
     events: Sender<Event>,
     /// The host ends: nobody answers any more.
     is_over: Arc<AtomicBool>,
@@ -158,17 +180,19 @@ impl Signs for Signer {
     }
 
     fn may_reach(&self, host: &str) -> bool {
-        let refused = self.refused.read().unwrap_or_else(PoisonError::into_inner);
+        let own = self.ties.read().unwrap_or_else(PoisonError::into_inner);
+        let refused = own.refused.read().unwrap_or_else(PoisonError::into_inner);
         let address = format!("https://{host}");
-        Hosts::of(&self.package, &refused).check(&Entered::new(), &address).is_ok()
+        Hosts::of(&own.package, &refused).check(&Entered::new(), &address).is_ok()
     }
 
     fn home(&self) -> String {
-        let hosts = self.package.setup.permissions.iter().filter_map(|wish| {
+        let own = self.ties.read().unwrap_or_else(PoisonError::into_inner);
+        let mut hosts = own.package.setup.permissions.iter().filter_map(|wish| {
             let Permission::Internet(host) = &wish.permission else { return None };
             (!host.starts_with('*')).then(|| format!("https://{host}"))
         });
-        hosts.into_iter().next().unwrap_or_default()
+        hosts.next().unwrap_or_default()
     }
 }
 
@@ -179,32 +203,60 @@ fn nobody(answer: &SyncSender<Result<Blob, Fault>>) {
 
 #[expect(clippy::multiple_inherent_impl, reason = "the core's part for storages")]
 impl Core {
-    /// Gives the add-ons in `ids`, which nobody chose anything about yet, what the user had before
-    /// them. The user said yes to those places when they were set up.
-    pub(super) fn take_over(&mut self, ids: &[String]) {
+    /// Gives the storages that are not `done` what the user had before them. The user said yes to
+    /// those places when they were set up. `new` are the add-ons nobody chose anything about yet.
+    pub(super) fn take_over(&mut self, new: &[String], done: &BTreeSet<String>) {
         let Some(before) = self.parts.storages.as_ref().map(|own| own.before.clone()) else {
             return;
         };
-        let mut taken = Vec::new();
-        for id in ids {
-            let Some(own) = self.addons.get_mut(id) else { continue };
-            match takeover::take_over(id, &self.parts.paths, &before, &own.keep) {
+        let mut is_saved = true;
+        for id in takeover::STORAGES.map(str::to_owned) {
+            let Some(own) = self.addons.get_mut(&id).filter(|_| !done.contains(&id)) else {
+                continue;
+            };
+            // The user set it up since the attempt that failed.
+            if !new.contains(&id) && own.keep.settings(None).is_some() {
+                self.taken.insert(id, None);
+                continue;
+            }
+            match takeover::take_over(&id, &self.parts.paths, &before, &own.keep) {
                 Ok(Some(known)) => {
-                    own.choice.is_on = Some(known.is_on);
+                    own.choice.is_on = own.choice.is_on.or(Some(known.is_on));
                     let place = known.target.as_ref().and_then(|to| place_of(to, "", &own.keep));
                     own.choice.destinations.extend(place.map(|place| place.key));
                     tracing::info!("{id} goes on where the program before it was");
-                    taken.push(known);
+                    self.taken.insert(id, Some(known));
+                    is_saved = false;
                 }
-                Ok(None) => {}
+                Ok(None) => _ = self.taken.insert(id, None),
                 Err(error) => tracing::error!("What {id} knew before was not read: {error}"),
             }
         }
-        if !taken.is_empty() && self.save_choices() {
-            for known in &taken {
-                known.clear(&before);
-            }
+        if !is_saved {
+            self.save_choices();
         }
+    }
+
+    /// What was taken over is on the disk with the choices: the old secrets go.
+    pub(super) fn clear_taken(&mut self) {
+        let taken = std::mem::take(&mut self.taken);
+        let Some(storages) = &self.parts.storages else { return };
+        for known in taken.values().flatten() {
+            known.clear(&storages.before);
+        }
+    }
+
+    /// The add-on `id` has another package, or the same loaded again: its storage goes by that
+    /// one from now on, and that one hears how it goes.
+    pub(super) fn bind_storage(&mut self, id: &str) {
+        let Some(own) = self.addons.get_mut(id) else { return };
+        let Some(kept) = self.storages.get_mut(id) else { return };
+        own.stored = Arc::clone(&kept.stored);
+        *kept.ties.write().unwrap_or_else(PoisonError::into_inner) = Ties::of(own);
+        if !own.found.is_storage() {
+            kept.said = None;
+        }
+        self.settle(id);
     }
 
     /// The question every start of a storage begins with.
@@ -240,29 +292,38 @@ impl Core {
 
     /// The storage of the add-on `id`, which is made for the first thing it is needed for.
     fn kept(&mut self, id: &str) -> Option<&mut Kept> {
+        if self.going.contains(id) {
+            return None;
+        }
         if !self.storages.contains_key(id) {
-            let storage = match self.new_storage(id)? {
+            let own = self.addons.get(id)?;
+            let (ties, stored) = (Arc::new(RwLock::new(Ties::of(own))), Arc::clone(&own.stored));
+            let storage = match self.new_storage(id, &ties, &stored)? {
                 Ok(storage) => storage,
                 Err(error) => {
                     tracing::error!("The storage of {id} did not start: {error}");
                     return None;
                 }
             };
-            let kept = Kept { storage, said: None, is_up: false, asked: None, refused: None };
+            let (said, asked, refused) = (None, None, None);
+            let kept = Kept { storage, ties, stored, said, is_up: false, asked, refused };
             self.storages.insert(id.to_owned(), kept);
         }
         self.storages.get_mut(id)
     }
 
-    fn new_storage(&self, id: &str) -> Option<io::Result<Storage>> {
+    fn new_storage(
+        &self,
+        id: &str,
+        ties: &Arc<RwLock<Ties>>,
+        stored: &Stored,
+    ) -> Option<io::Result<Storage>> {
         let storages = self.parts.storages.clone()?;
-        let own = self.addons.get(id)?;
         let events = self.parts.events.clone();
-        let (stored, keep) = (Arc::clone(&own.stored), Arc::clone(&own.keep));
+        let (stored, secrets) = (Arc::clone(stored), Arc::clone(ties));
         let signer = Signer {
             addon: id.to_owned(),
-            package: Arc::clone(&own.package),
-            refused: Arc::clone(&own.refused),
+            ties: Arc::clone(ties),
             events: events.clone(),
             is_over: Arc::clone(&self.is_ending),
         };
@@ -281,7 +342,12 @@ impl Core {
                 app_pipe: storage_pipe_name(&named)?,
                 data_pipes: named.clone(),
                 instance: storage_instance(&named)?,
-                secret: Arc::new(move |name| keep.secret(name)),
+                secret: Arc::new(move |name| {
+                    let own = secrets.read().unwrap_or_else(PoisonError::into_inner);
+                    let keep = Arc::clone(&own.keep);
+                    drop(own);
+                    keep.secret(name)
+                }),
                 signs: Arc::new(signer),
                 exporter: storages.exporter,
                 film_strip: storages.film_strip,
@@ -390,6 +456,29 @@ impl Core {
             (kept.said, kept.refused) = (None, None);
             self.settle(id);
             self.is_told_addons = false;
+        }
+    }
+
+    /// The add-on `id` is removed: its storage ends, and says so with [`Event::StorageGone`].
+    pub(super) fn end_storage(&mut self, id: &str) {
+        let Some(kept) = self.storages.remove(id) else { return };
+        self.going.insert(id.to_owned());
+        let (events, own) = (self.parts.events.clone(), id.to_owned());
+        // It ends once what is on its way hangs up, which may wait for a word of this thread.
+        self.lanes.quick.run(id, move || {
+            drop(kept);
+            let _ending = events.send(Event::StorageGone(own));
+        });
+    }
+
+    pub(super) fn storage_gone(&mut self, id: &str) {
+        self.going.remove(id);
+        self.clear_away(id);
+        self.is_told_addons = false;
+        // It was installed again meanwhile: only now can it have a storage of its own.
+        let Some(own) = self.addons.get(id) else { return };
+        if let (Some(up), Some(letter)) = (&own.up, self.storage_letter(&own.package)) {
+            up.mail.send(letter);
         }
     }
 

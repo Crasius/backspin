@@ -122,6 +122,9 @@ ui-view = { path = "crates/ui-view" }
 # The add-ons themselves, in tests of the app alone.
 bsp-addon-stage = { path = "crates/bsp-addon-stage" }
 organise = { path = "addons/organise" }
+s3-storage = { path = "addons/s3-storage" }
+network-share = { path = "addons/network-share" }
+backspin-cloud = { path = "addons/backspin-cloud" }
 # The door to an add-on's module; only the add-on host and its compiler link it.
 bsp-wasm = { path = "crates/bsp-wasm" }
 

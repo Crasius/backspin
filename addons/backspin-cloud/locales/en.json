@@ -1,111 +1,230 @@
 {
   "addon": {
     "name": "Backspin Cloud",
-    "description": "Keeps your clips in the cloud and plays them from there."
-  },
-  "settings": {
-    "frees_space": {
-      "hint": "A clip's video leaves this PC once its copy is checked. It plays from Backspin Cloud while your plan runs, and you can bring it back.",
-      "name": "Free the space on this PC"
-    },
-    "after_days": {
-      "name": "Clips go after",
-      "unit": "days"
-    },
-    "auto_clips": "Clips Backspin made",
-    "own_clips": "Your own clips",
-    "recordings": "Long recordings",
-    "is_limited": "Limit the upload",
-    "most": "At most",
-    "has_hours": "Only at certain hours",
-    "from": {
-      "name": "From",
-      "unit": "o'clock"
-    },
-    "until": {
-      "name": "Until",
-      "unit": "o'clock"
-    },
-    "metered": "Also over a metered connection",
-    "speed": {
-      "name": "Your upload speed",
-      "hint": "0: what the speed test finds.",
-      "unit": "Mbit/s"
-    }
+    "description": "Keeps your clips in Backspin Cloud and plays them from there."
   },
   "page": {
-    "title": "Your account",
-    "way": "The way to Backspin Cloud",
-    "account": "Your account",
-    "sign_out": "Sign out",
-    "used": "{used} of {limit} used"
-  },
-  "welcome": {
-    "title": "Sign in to keep your clips in Backspin Cloud",
-    "how": "Your clips move there by themselves and play from there.",
-    "sign_in": "Sign in"
-  },
-  "leave": {
-    "title": "Sign out of Backspin Cloud?",
-    "detail": "Your clips stay there. They play again once you sign in."
-  },
-  "plan": {
-    "size": "{gigabytes} GB in Backspin Cloud",
-    "unpaid": "{gigabytes} GB. The last payment failed.",
-    "none": "No plan yet",
-    "ended": "Your plan ended. Your clips play until {until}, then they are deleted."
-  },
-  "closed": {
-    "sign_in": "Sign in to Backspin Cloud first",
-    "plan": "Choose a plan first",
-    "other_account": "Another account is signed in"
-  },
-  "refused": {
-    "full": "Your storage is full",
-    "no_plan": "No plan runs",
-    "upload_gone": "The upload is not there any more",
-    "store": "The storage refused it",
-    "busy": "Backspin Cloud is busy",
-    "sign_in": "Sign in to Backspin Cloud again",
-    "missing": "It is not in Backspin Cloud",
-    "other": "Backspin Cloud refused it",
-    "no_clip": "There is no such clip",
-    "unread": "Backspin Cloud answered something else than expected",
-    "no_links": "Your plan does not include sharing links",
-    "foreign_link": "Backspin Cloud answered with a link that is not its own"
+    "title": "Backspin Cloud"
   },
   "may": {
-    "storage": "Uploads your clips to your account",
-    "send_clips": "to upload them",
-    "service": "to sign you in and to keep your clips",
-    "stores": "where your clips lie, in the EU"
+    "network": "Connects only to the servers of Backspin Cloud.",
+    "clips": "Uploads the clips your rules pick and those you pick yourself. A clip gets a link only when you share it.",
+    "remove_videos": "Only after a checked upload, and only if you set it up or ask for it.",
+    "credentials": "Keeps your sign-in in Windows' Credential Manager.",
+    "background": "Keeps uploading when the Backspin window is closed. Automatic uploads wait while a game runs.",
+    "browser": "Opens the sign-in and your account in your browser when you click them.",
+    "graphics_card": "Converts a clip you share when browsers don't play it or you pick a smaller quality."
   },
-  "groups": {
-    "clips": "Which clips",
-    "line": "Your line"
+  "uploads": {
+    "title": "Uploads",
+    "switch": "Upload clips",
+    "stored": "In the cloud",
+    "no_space": "Uploads wait for space."
+  },
+  "account": {
+    "title": "Account",
+    "invited": "In a closed test for now. You need an invitation or a gift.",
+    "start": "Get started",
+    "in_browser": "Finish in your browser. This page follows by itself.",
+    "open_again": "Open again",
+    "unread": "Your plan is loading.",
+    "plan": "Plan",
+    "no_plan": "Signed in. No plan yet.",
+    "open_page": "Open account page",
+    "no_answer": "Backspin Cloud did not answer: {trouble}. Backspin tries again by itself.",
+    "sign_out_ask": "Sign out?",
+    "sign_out": "Sign out",
+    "stay": "Stay signed in",
+    "signed_in_as": "Signed in as",
+    "signed_in": "Signed in",
+    "open": "Open account",
+    "leaving": "{only, plural, one {{only} clip is only in Backspin Cloud. It plays again after you sign in.} other {{only} clips are only in Backspin Cloud. They play again after you sign in.}}"
+  },
+  "restore": {
+    "title": "Adding your clips to this library",
+    "searching": "Looking for clips in Backspin Cloud…",
+    "progress": "{done} of {total}",
+    "added": "{count, plural, =0 {No clip was missing in this library.} one {{count} clip was added to this library.} other {{count} clips were added to this library.}}",
+    "missing": "{count, plural, one {{count} clip is not in this library} other {{count} clips are not in this library}}",
+    "missing_hint": "Stored in Backspin Cloud.",
+    "add": "Add to library",
+    "not_added": "Not every clip was added: {why}. Backspin tries again by itself."
+  },
+  "space": {
+    "full": "Your storage is full. New clips stay on this PC.",
+    "held": "Uploads that never finished hold the space this clip needs. Backspin clears them and tries again within the hour.",
+    "title": "Storage",
+    "change_plan": "Change plan",
+    "used": "{used} of {limit} used",
+    "more": "Get more space",
+    "almost_full": "Almost full: {used}."
+  },
+  "payment": {
+    "failed": "Your last payment failed. Check it on your account page.",
+    "check": "Check payment"
+  },
+  "ended": {
+    "deleting": "Your plan ended. Your clips in Backspin Cloud are being deleted.",
+    "until": "Your plan ended. Your clips play until {until}, then they are deleted from Backspin Cloud. To keep them, use “Move clips…” above.",
+    "none_left": "Your plan ended. No clips are left in Backspin Cloud."
+  },
+  "plays": {
+    "original": "Links play your clip as recorded, with your input overlay if it is on. Some older devices may not play it.",
+    "high": "Links play a copy at up to 1440p and 40 Mbps. It takes a little of your storage.",
+    "balanced": "Links play a 1080p60 copy at 16 Mbps, which works on every phone and PC. It takes a little of your storage.",
+    "small": "Links play a 1080p60 copy at 8 Mbps, which works on every phone and PC and starts fastest. It takes a little of your storage."
+  },
+  "rules": {
+    "what": "What uploads",
+    "age": "Upload clips older than",
+    "after": "After upload",
+    "kept": "The video stays on this PC; Backspin Cloud holds a copy.",
+    "remove_explained": "After a checked upload the video is deleted from this PC to free the disk, and the clip lives in Backspin Cloud alone. It stays in your library with its picture, title and tags, and plays from there while your plan runs.",
+    "question": "Remove videos after a checked upload?",
+    "confirm": "Remove after upload"
+  },
+  "speed": {
+    "to": "to Backspin Cloud",
+    "line": "Too low? Type your own.",
+    "typed": "Uploads need {free} % of it free.",
+    "at": "in Backspin Cloud"
   },
   "link": {
-    "menu": "Links",
-    "share": "Share link",
-    "again": "Share again",
-    "copy": "Copy link",
-    "stop": "Stop sharing",
-    "blocked": "This link was blocked and does not play",
-    "badge": "Anyone with its link can watch it",
-    "badge_blocked": "Its link was blocked",
-    "is_made": "A link to this clip is being made",
-    "job": "Link to {title}",
-    "made": "Link copied. Anyone with it can watch the clip.",
-    "copied": "Link copied",
-    "earlier": "Link copied. Its page shows the earlier details: {error}",
+    "copied": "Link copied.",
+    "shared": "Link copied. Anyone with it can watch the clip.",
+    "out_of_reach": "This clip's video is not on this PC or in Backspin Cloud.",
+    "copied_stale": "Link copied. Its page shows the earlier details: {error}.",
+    "not_allowed": "Your plan does not include sharing links.",
+    "not_allowed_none": "Your plan does not include sharing links. No link was made.",
+    "signed_out": "Sign in to Backspin Cloud in the settings to share clips.",
+    "watched": "people with its link still watch it there",
+    "still_works": "The link still works: {error}.",
+    "not_made": "No link was made: {error}.",
+    "being_made": "A link to this clip is being made.",
+    "none": "This clip has no link.",
     "ended": "The link works no more. Your clip stays.",
-    "still": "The link still works",
-    "gone": "The clip is gone"
+    "blocked": "This link was blocked and does not play.",
+    "title": "Links",
+    "quality": "Default quality"
   },
   "quality": {
     "original": "Original quality",
     "high": "High",
     "balanced": "Balanced",
     "small": "Small"
-  }
+  },
+  "note": {
+    "not_saved": "The settings were not saved: {error}.",
+    "not_started": "The sign-in did not start: {error}.",
+    "cancelled": "The sign-in was cancelled.",
+    "ended": "Your sign-in ended. Sign in again to go on.",
+    "no_browser": "Your browser did not open: {error}.",
+    "nobody_back": "Nobody came back from the browser. Start again."
+  },
+  "waits": {
+    "signed_out": "Sign in to Backspin Cloud to upload.",
+    "no_answer": "Backspin Cloud does not answer. Backspin tries again by itself.",
+    "unread": "Backspin Cloud has not answered yet.",
+    "no_plan": "Choose a plan to upload.",
+    "no_recorder": "Waiting for the recorder to say that no game runs."
+  },
+  "badge": {
+    "signed_out": "Waits: sign in",
+    "unread": "Waits: no answer yet",
+    "no_plan": "Waits: no plan"
+  },
+  "menu": {
+    "stop_sharing": "Stop sharing",
+    "copy_link": "Copy link",
+    "share_link": "Share link",
+    "share_again": "Share again",
+    "stop_link": "Stop making the link"
+  },
+  "share": {
+    "edited": "The clip changed, so its earlier link ends.",
+    "older_devices": "Original quality may not play on older devices.",
+    "shows_overlay": "The video shows your input overlay.",
+    "other_overlay": "The input overlay changed. A new link follows it, and the earlier link ends."
+  },
+  "making": {
+    "download": "Downloading",
+    "download_long": "Sharing, step {at} of {of}: downloading the clip",
+    "prepare": "Preparing",
+    "prepare_long": "Sharing, step {at} of {of}: preparing the video",
+    "encode": "Re-encoding",
+    "encode_long": "Sharing, step {at} of {of}: re-encoding the video",
+    "upload": "Uploading",
+    "upload_long": "Sharing, step {at} of {of}: uploading",
+    "link": "Creating link",
+    "link_long": "Sharing, step {at} of {of}: creating the link",
+    "begun": "Sharing",
+    "begun_long": "Making the link",
+    "stopped": "No link was made."
+  },
+  "card": {
+    "shared": "Shared by link",
+    "shared_long": "Shared: anyone with the link can watch it",
+    "blocked": "Link blocked",
+    "blocked_long": "Its link was blocked and does not play"
+  },
+  "call": {
+    "account": "Reading the account",
+    "storage": "Reading the used space",
+    "links": "Reading the links",
+    "make_link": "Making the link",
+    "end_link": "Ending the link",
+    "delete": "Deleting the clip",
+    "list": "Listing the clips",
+    "start": "Starting the upload",
+    "finish": "Finishing the upload",
+    "unfinished": "Listing the unfinished uploads",
+    "clear": "Clearing an unfinished upload",
+    "resume": "Resuming the upload",
+    "part": "Sending a part",
+    "where": "Asking where the parts go",
+    "ask": "Asking for the clip",
+    "read": "Reading the clip",
+    "sign_in": "Signing in"
+  },
+  "why": {
+    "answered": "{what}: {why} (HTTP {status})",
+    "not_by_name": "uploads are not listed by a clip's name",
+    "no_clip": "no such clip",
+    "signed_out": "you are signed out of Backspin Cloud",
+    "foreign_link": "its address is not one of Backspin Cloud",
+    "unreadable": "the answer could not be read",
+    "no_call": "no such call",
+    "broke_off": "the answer broke off",
+    "no_plan": "no plan runs",
+    "no_links": "the plan does not include links",
+    "full": "the storage is full",
+    "too_many_uploads": "too many uploads are unfinished at once",
+    "expired": "the upload ran out of time",
+    "lacks_part": "the storage lacks a part of the upload",
+    "other_content": "the storage held something else than the clip",
+    "store_refused_call": "the storage refused the call",
+    "too_many_calls": "too many calls at once",
+    "service_busy": "the service cannot do it now",
+    "missing": "it is not in Backspin Cloud",
+    "service_refused": "the service refused it",
+    "no_address": "the service's address cannot be called",
+    "no_refresh_token": "the service's answer holds no refresh token",
+    "no_sign_in": "the service cannot sign you in now",
+    "foreign_address": "the service named an address that is not Backspin Cloud's",
+    "not_open": "the upload is not open any more",
+    "no_part_address": "the service left out the address of a part",
+    "finished_before": "the upload was finished before",
+    "stopped": "stopped",
+    "bytes_not_taken": "the storage did not take the bytes",
+    "address_not_taken": "the storage did not take the address",
+    "replaced": "it was replaced",
+    "ends_before": "it ends before that",
+    "store_busy": "the storage cannot do it now",
+    "store_refused": "the storage refused it",
+    "other_length": "the service expects another length",
+    "whole_clip": "the storage sent the whole clip for a part of it",
+    "other_account": "another account signed in",
+    "of_call": "{what}: {why}"
+  },
+  "date": "{year}-{month}-{day} {clock}"
 }

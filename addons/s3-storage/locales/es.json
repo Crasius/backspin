@@ -1,71 +1,82 @@
 {
   "addon": {
-    "name": "Tu propio almacenamiento en la nube",
-    "description": "Guarda tus clips en tu propio bucket compatible con S3."
-  },
-  "groups": {
-    "place": "A dónde van los clips",
-    "clips": "Qué clips",
-    "line": "Tu conexión"
-  },
-  "settings": {
-    "endpoint": {
-      "name": "Endpoint",
-      "hint": "La página de tu proveedor lo muestra. La región se lee de ahí si la nombra."
-    },
-    "bucket": {
-      "name": "Bucket",
-      "placeholder": "mis-clips"
-    },
-    "key_id": "ID de clave de acceso",
-    "key": "Clave secreta",
-    "folder": {
-      "name": "Carpeta en el bucket",
-      "hint": "Vacío: directamente en el bucket."
-    },
-    "region": {
-      "name": "Región",
-      "hint": "Solo si tu proveedor pide una que el endpoint no nombra."
-    },
-    "frees_space": {
-      "hint": "El video de un clip sale de esta PC cuando su copia está verificada. Se reproduce desde el bucket y puedes traerlo de vuelta.",
-      "name": "Liberar espacio en esta PC"
-    },
-    "after_days": {
-      "name": "Los clips van después de",
-      "unit": "días"
-    },
-    "auto_clips": "Clips que hizo Backspin",
-    "own_clips": "Tus propios clips",
-    "recordings": "Grabaciones largas",
-    "is_limited": "Limitar la subida",
-    "most": "Como máximo",
-    "has_hours": "Solo a ciertas horas",
-    "from": {
-      "name": "Desde las",
-      "unit": "h"
-    },
-    "until": {
-      "name": "Hasta las",
-      "unit": "h"
-    },
-    "metered": "También con una conexión de uso medido",
-    "speed": {
-      "name": "Tu velocidad de subida",
-      "hint": "0: lo que mida la prueba.",
-      "unit": "Mbit/s"
-    }
+    "name": "Private Cloud",
+    "description": "Sube los clips más antiguos a tu propio almacenamiento S3 y los reproduce desde ahí."
   },
   "page": {
-    "title": "Subidas",
-    "way": "El camino al bucket"
-  },
-  "empty": {
-    "title": "Aún no hay bucket",
-    "how": "Completa el endpoint, el bucket y sus claves en la página del add-on."
+    "title": "Private Cloud"
   },
   "may": {
-    "storage": "Sube tus clips al bucket que indiques",
-    "send_clips": "para subirlos"
+    "network": "Se conecta solo al almacenamiento S3 que indicas.",
+    "clips": "Sube los clips que eligen tus reglas y los que eliges tú.",
+    "remove_videos": "Solo tras una subida verificada, y solo si lo configuras o lo pides.",
+    "credentials": "Guarda las claves de tu almacenamiento en el Administrador de credenciales de Windows.",
+    "background": "Sigue subiendo con la ventana de Backspin cerrada. Las subidas automáticas esperan mientras hay un juego abierto."
+  },
+  "uploads": {
+    "title": "Subidas",
+    "switch": "Subir clips",
+    "stored": "En tu bucket"
+  },
+  "test": {
+    "saved": "Guardado. La prueba empieza ahora.",
+    "testing": "Probando la conexión…",
+    "failed": "La prueba falló: {why}",
+    "passed": "Conectado. La clave tiene permiso para eliminar, así que un clip también se puede eliminar ahí.",
+    "passed_no_delete": "Conectado. La clave no tiene permiso para eliminar; los clips se eliminan solo en esta PC.",
+    "again": "Probar de nuevo",
+    "save": "Guardar y probar",
+    "first": "No se sube nada hasta que pase la prueba de conexión."
+  },
+  "place": {
+    "title": "A dónde van los clips",
+    "provider": "Proveedor",
+    "choose_provider": "Elige un proveedor",
+    "other_provider": "Otro compatible con S3",
+    "endpoint": "Endpoint",
+    "r2_endpoint": "<id de cuenta>.r2.cloudflarestorage.com",
+    "region_read": "La región se lee de ahí.",
+    "region": "Región",
+    "region_note": "Opcional. Vacío es us-east-1.",
+    "bucket": "Bucket",
+    "folder": "Carpeta en el bucket",
+    "folder_note": "Vacío es la raíz del bucket.",
+    "optional": "Opcional",
+    "access_key": "Id de clave de acceso",
+    "secret_key": "Clave secreta",
+    "key_kept": "Se guarda en el Administrador de credenciales de Windows.",
+    "keys_stored": "Guardadas. Escribe ambas para reemplazarlas.",
+    "connection": "Conexión"
+  },
+  "missing": {
+    "provider": "Elige un proveedor.",
+    "endpoint": "Completa el endpoint.",
+    "no_region": "Este endpoint no indica ninguna región.",
+    "bucket": "Completa el bucket.",
+    "keys": "Completa ambas claves."
+  },
+  "rules": {
+    "what": "Qué se sube",
+    "age": "Subir clips con más de",
+    "after": "Después de subir",
+    "kept": "El video se queda en esta PC; el bucket guarda una copia.",
+    "remove_explained": "Tras una subida verificada, el video se elimina de esta PC para liberar el disco; la copia del bucket es el respaldo. El clip sigue en tu biblioteca con su imagen, título y etiquetas, y se reproduce desde el bucket.",
+    "question": "¿Quitar los videos tras una subida verificada?",
+    "confirm": "Quitar después de subir"
+  },
+  "speed": {
+    "to": "a tu bucket",
+    "at": "del bucket",
+    "line": "De la prueba de velocidad, quizá baja: escribe la tuya. Las subidas necesitan el {free} % libre.",
+    "typed": "Las subidas solo avanzan mientras el {free} % esté libre."
+  },
+  "restore": {
+    "title": "Clips en este bucket",
+    "hint": "Agrega los que faltan en esta biblioteca.",
+    "add": "Agregar a la biblioteca",
+    "reading": "Leyendo el bucket…",
+    "progress": "{done} de {total}",
+    "added": "{count, plural, =0 {No faltaba ningún clip en esta biblioteca.} one {Se agregó {count} clip a esta biblioteca.} many {Se agregaron {count} clips a esta biblioteca.} other {Se agregaron {count} clips a esta biblioteca.}}",
+    "failed": "No se agregaron todos los clips: {why}"
   }
 }

@@ -376,6 +376,7 @@ name = "kit-storage"
 version = "0.1.0"
 dependencies = [
  "backspin",
+ "serde",
 ]
 
 [[package]]
@@ -427,6 +428,7 @@ version = "0.1.0"
 dependencies = [
  "backspin",
  "kit-storage",
+ "serde",
 ]
 
 [[package]]
@@ -478,6 +480,7 @@ version = "0.1.0"
 dependencies = [
  "backspin",
  "kit-storage",
+ "serde",
 ]
 
 [[package]]

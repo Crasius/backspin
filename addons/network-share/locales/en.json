@@ -1,45 +1,64 @@
 {
   "addon": {
-    "name": "Network share",
-    "description": "Moves your clips to a folder on your NAS or another PC."
-  },
-  "groups": {
-    "place": "Where clips go",
-    "clips": "Which clips"
-  },
-  "settings": {
-    "folder": {
-      "name": "Folder",
-      "hint": "On your NAS or another PC, as Windows shows it in the address line."
-    },
-    "signs_in": {
-      "name": "It asks for a name and a password",
-      "hint": "Off: Windows signs in as you."
-    },
-    "user": "Name",
-    "password": "Password",
-    "frees_space": {
-      "hint": "A clip's video leaves this PC once its copy was read back and is the same. It plays from the folder, and you can bring it back.",
-      "name": "Free the space on this PC"
-    },
-    "after_days": {
-      "name": "Clips go after",
-      "unit": "days"
-    },
-    "auto_clips": "Clips Backspin made",
-    "own_clips": "Your own clips",
-    "recordings": "Long recordings"
+    "name": "Network share (NAS)",
+    "description": "Keeps copies of your clips on a network share or NAS."
   },
   "page": {
-    "title": "Copies",
-    "way": "The way to the folder"
-  },
-  "empty": {
-    "title": "No folder yet",
-    "how": "Pick one on the add-on's page."
+    "title": "Network (NAS)"
   },
   "may": {
-    "storage": "Copies your clips to the folder you pick",
-    "send_clips": "to copy them"
+    "network": "Connects only to the folder you enter.",
+    "clips": "Copies the clips your rules pick and those you pick yourself.",
+    "remove_videos": "Only after a checked copy, and only if you set it up or ask for it.",
+    "credentials": "Keeps the folder's password in Windows' Credential Manager.",
+    "background": "Keeps copying when the Backspin window is closed. Automatic copies wait while a game runs."
+  },
+  "uploads": {
+    "title": "Status",
+    "switch": "Move clips",
+    "stored": "On the share"
+  },
+  "test": {
+    "saved": "Saved. The test starts now.",
+    "testing": "Testing the folder…",
+    "failed": "The test failed: {why}",
+    "again": "Test again",
+    "save": "Save and test",
+    "first": "Nothing moves until the test passed.",
+    "passed": "Reachable and writable.",
+    "passed_free": "Reachable and writable. {free} free.",
+    "passed_no_delete": "Reachable and writable. Files there cannot be deleted, so clips are deleted on this PC only.",
+    "passed_free_no_delete": "Reachable and writable. {free} free. Files there cannot be deleted, so clips are deleted on this PC only."
+  },
+  "place": {
+    "title": "Where clips go",
+    "folder": "Folder",
+    "folder_note": "On a NAS or another PC.",
+    "sign_in": "Sign in with",
+    "windows": "Windows sign-in",
+    "login": "User name and password",
+    "user": "User name",
+    "password": "Password",
+    "password_kept": "Kept in Windows' Credential Manager.",
+    "password_stored": "Stored. Type it to replace it.",
+    "connection": "Connection"
+  },
+  "missing": {
+    "folder": "Fill in the folder.",
+    "no_path": "Type a folder as \\\\server\\share\\folder or D:\\folder.",
+    "user": "Fill in the user name.",
+    "password": "Fill in the password."
+  },
+  "rules": {
+    "what": "What moves",
+    "age": "Move clips older than",
+    "after": "After the copy",
+    "kept": "The video stays on this PC; the share holds a copy.",
+    "remove_explained": "After a checked copy the video is deleted from this PC to free the disk; the share's copy is the backup. The clip stays in your library with its picture, title and tags, and plays from the share.",
+    "question": "Remove videos after a checked copy?",
+    "confirm": "Remove after the copy"
+  },
+  "size": {
+    "bytes": "{count} bytes"
   }
 }

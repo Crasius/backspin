@@ -1,163 +1,90 @@
 //! Clips in a bucket of the user's own, at any S3-compatible service: the user says which bucket
 //! and which clips, the app uploads them, checks each copy and plays it from there.
 
+mod bucket;
+mod page;
+
 use backspin::prelude::*;
-use backspin::storage::{Line, Rules, S3, Storage};
+use backspin::storage::{Line, Storage};
+use kit_storage::{Page, Place, Words};
+
+use bucket::Bucket;
+use page::Form;
 
 #[derive(Default)]
-struct S3Storage;
+pub struct S3Storage {
+    bucket: Saved<Bucket>,
+    page: Page,
+    /// What the user types; none while the page shows what is saved.
+    form: State<Option<Form>>,
+    /// "Save and test" was clicked and the test has not ended.
+    is_saving: State<bool>,
+}
 
 #[derive(Settings)]
 struct Prefs {
-    #[setting(placeholder = "s3.eu-central-003.backblazeb2.com", group = "place")]
-    endpoint: String,
-    #[setting(group = "place")]
-    bucket: String,
-    #[setting(group = "place")]
+    #[setting(hidden)]
     key_id: Secret,
-    #[setting(group = "place")]
+    #[setting(hidden)]
     key: Secret,
-    #[setting(placeholder = "clips", group = "place")]
-    folder: String,
-    #[setting(placeholder = "us-east-1", group = "place")]
-    region: String,
-
-    #[setting(range = 0..=3650, default = 30, group = "clips")]
-    after_days: u32,
-    #[setting(default = true, group = "clips")]
-    auto_clips: bool,
-    #[setting(default = true, group = "clips")]
-    own_clips: bool,
-    #[setting(group = "clips")]
-    recordings: bool,
-    #[setting(group = "clips")]
-    frees_space: bool,
-
-    #[setting(group = "line")]
-    is_limited: bool,
-    #[setting(range = 1..=4000, default = 20, unit = "Mbit/s", group = "line", needs = "is_limited")]
-    most: u32,
-    #[setting(range = 0..=4000, group = "line")]
-    speed: u32,
-    #[setting(group = "line")]
-    has_hours: bool,
-    #[setting(range = 0..=23, default = 1, group = "line", needs = "has_hours")]
-    from: u32,
-    #[setting(range = 0..=23, default = 8, group = "line", needs = "has_hours")]
-    until: u32,
-    #[setting(group = "line")]
-    metered: bool,
 }
-
-/// Amazon wants the bucket in front of the endpoint's name, the others take it behind.
-const AMAZON: &str = ".amazonaws.com";
 
 impl Addon for S3Storage {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.settings_page(t!("page.title"), Self::page);
+        app.settings_page(t!("page.title"), Self::page).icon(Icon::CLOUD);
         app.storage(t!("addon.name"), Self::storage).icon(Icon::CLOUD);
-        app.may(Permission::Storage, t!("may.storage"));
-        app.may(Permission::SendClips, t!("may.send_clips"));
+        app.may(Permission::Storage, t!("may.clips"));
+        app.may(Permission::SendClips, t!("may.clips"));
+        app.rule(Matter::Network, t!("may.network"));
+        app.rule(Matter::Clips, t!("may.clips"));
+        app.rule(Matter::RemoveVideos, t!("may.remove_videos"));
+        app.rule(Matter::Credentials, t!("may.credentials"));
+        app.rule(Matter::Background, t!("may.background"));
     }
 }
 
 impl S3Storage {
     fn storage(&self) -> Option<Storage> {
-        let prefs = settings::<Prefs>();
-        if prefs.endpoint.is_empty() || prefs.bucket.is_empty() {
+        let bucket = self.bucket.get();
+        if !bucket.is_set_up() {
             return None;
         }
-        let name = prefs.bucket.clone();
-        let bucket = S3 {
-            is_bucket_in_host: prefs.endpoint.trim_end_matches('/').ends_with(AMAZON),
-            endpoint: prefs.endpoint,
-            region: prefs.region,
-            bucket: prefs.bucket,
-            folder: prefs.folder,
-            key_id: prefs.key_id.name(),
-            key: prefs.key.name(),
-        };
-        let hours = prefs.has_hours.then(|| kit_storage::between(prefs.from, prefs.until));
-        let line = Line {
-            most: prefs.is_limited.then_some(prefs.most),
-            speed: (prefs.speed > 0).then_some(prefs.speed),
-            metered: prefs.metered,
-            hours: hours.flatten(),
-        };
-        let rules = Rules {
-            after_days: prefs.after_days,
-            auto_clips: prefs.auto_clips,
-            own_clips: prefs.own_clips,
-            recordings: prefs.recordings,
-            frees_space: prefs.frees_space,
-        };
-        Some(Storage { rules, line: Some(line), ..Storage::new(name, bucket) })
+        let prefs = settings::<Prefs>();
+        let chosen = self.page.chosen.get();
+        Some(Storage {
+            rules: chosen.rules,
+            line: Some(chosen.line),
+            cache: bucket.cache,
+            ..Storage::new(bucket.title(), bucket.target((&prefs.key_id, &prefs.key)))
+        })
+    }
+}
+
+impl Place for S3Storage {
+    fn page(&self) -> &Page {
+        &self.page
     }
 
-    fn page(&self) -> View {
-        if self.storage().is_none() {
-            return empty(Icon::CLOUD, t!("empty.title"), t!("empty.how"));
+    fn words() -> Words {
+        Words {
+            uploads: t!("uploads.title"),
+            switch: t!("uploads.switch"),
+            stored: t!("uploads.stored"),
+            is_copy: false,
+            what: t!("rules.what"),
+            age: t!("rules.age"),
+            after: t!("rules.after"),
+            kept: t!("rules.kept"),
+            remove_explained: t!("rules.remove_explained"),
+            question: t!("rules.question"),
+            confirm: t!("rules.confirm"),
+            tested: t!("speed.line", free = Line::FREE),
+            typed: t!("speed.typed", free = Line::FREE),
+            to: t!("speed.to"),
+            at: t!("speed.at"),
         }
-        kit_storage::status::<Self>(t!("page.way"), true)
     }
 }
 
 backspin::export!(S3Storage);
-
-#[cfg(test)]
-mod tests {
-    use backspin::contract::op::Op;
-    use backspin::contract::place::{Place, Subject};
-    use backspin::contract::storage::{StorageOp, Target};
-    use backspin::storage::{Check, Doing, Hours, StorageState};
-    use backspin::test::TestApp;
-
-    use super::*;
-
-    fn filled() -> Prefs {
-        Prefs {
-            endpoint: "s3.eu-central-003.backblazeb2.com".into(),
-            bucket: "clips".into(),
-            ..Prefs::default()
-        }
-    }
-
-    #[test]
-    fn the_bucket_the_rules_and_the_line_are_what_the_user_set() {
-        let mut app = TestApp::<S3Storage>::new();
-        assert_eq!(app.storage(), None);
-
-        app.settings(&Prefs { is_limited: true, has_hours: true, ..filled() });
-        let own = app.storage().unwrap();
-        let line =
-            Line { most: Some(20), hours: Some(Hours { from: 60, to: 480 }), ..Line::default() };
-        assert_eq!(own.line, Some(line));
-        let Target::S3(bucket) = own.target else { panic!() };
-        // The keys' names, never the keys.
-        assert_eq!((bucket.key_id.as_str(), bucket.key.as_str()), ("key_id", "key"));
-        assert!(!bucket.is_bucket_in_host);
-
-        app.settings(&Prefs { endpoint: "https://s3.eu-west-1.amazonaws.com/".into(), ..filled() });
-        let Target::S3(bucket) = app.storage().unwrap().target else { panic!() };
-        assert!(bucket.is_bucket_in_host);
-    }
-
-    #[test]
-    fn the_page_holds_the_uploads_and_tests_the_line() {
-        let mut app = TestApp::<S3Storage>::new();
-        app.settings(&filled());
-        app.storage_does(StorageState {
-            doing: Doing::UpToDate,
-            check: Check::Passed { can_delete: true, free: None },
-            stored: Some(12),
-            speed: Some(45),
-            ..StorageState::default()
-        });
-        let mut page = app.place(&Place::Settings, Subject::None);
-        assert!(page.sees("Up to date") && page.sees("12") && page.sees("45"));
-        page.click("Pause").click("Test the speed");
-        let asked = [StorageOp::Pause(true), StorageOp::Measure].map(Op::Storage);
-        assert!(asked.iter().all(|op| app.did().contains(op)));
-    }
-}

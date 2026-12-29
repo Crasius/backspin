@@ -18,3 +18,4 @@ workspace = true
 [dependencies]
 backspin.workspace = true
 kit-storage = { path = "../kit-storage" }
+serde.workspace = true

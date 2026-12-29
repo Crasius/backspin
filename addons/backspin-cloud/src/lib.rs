@@ -1,254 +1,127 @@
 //! Clips in Backspin Cloud. The user signs in in the browser; the service signs an address for
 //! each piece of a clip, this add-on hands the addresses on ([`Signs`]), and the app moves the
 //! bytes, checks each copy and plays it from there.
+//!
+//! | Module | What it is |
+//! |---|---|
+//! | `service` | the calls of the service, and what a refusal means |
+//! | `account` | the sign-in, what the service said last and when it is asked again |
+//! | `page` | the page |
+//! | `links` | the public links to clips |
 
+mod account;
 mod links;
+mod page;
 mod service;
 
 use backspin::prelude::*;
 use backspin::storage::{
-    Begin, Begun, HeldPart, Line, ObjectAddress, PartAddress, ProvideSigns, ReadAddress, Rules,
-    Signed, Signs, Space as Used, Storage, Stored, WhichParts,
+    Begin, Begun, HeldPart, ObjectAddress, PartAddress, ProvideSigns, Quality, ReadAddress, Signed,
+    Signs, Space, Storage, Stored, WhichParts,
 };
+use kit_storage::Page;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
 
+use account::{Known, Visit, name_of};
 use links::Links;
-use service::{HOST, STORES, token};
+use service::{HOST, STORES, counted, token};
 
-#[derive(Default)]
-struct Cloud {
+#[derive(Clone, Default)]
+pub struct Cloud {
     known: Saved<Known>,
+    sharing: Saved<Sharing>,
     links: Saved<Links>,
-    /// The clips a link is being made for.
-    making: State<Vec<ClipId>>,
+    page: Page,
+    visit: State<Visit>,
+    /// The links that are being made.
+    making: State<Vec<links::Sharing>>,
 }
 
-/// The account as the service said it last. It stays after a sign-out, because the clips do.
+/// What a link plays unless the user picks another quality.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-struct Known {
-    email: String,
-    /// The account's page, for the browser.
-    page: String,
-    /// The plan's size while one runs.
-    gigabytes: Option<u64>,
-    has_failed_payment: bool,
-    /// Whether the plan includes public links.
-    can_share: bool,
-    used: u64,
-    limit: u64,
-    /// The day the clips are deleted because the plan ended.
-    ends: String,
-}
-
-#[derive(Settings)]
-struct Prefs {
-    #[setting(range = 0..=3650, default = 30, group = "clips")]
-    after_days: u32,
-    #[setting(default = true, group = "clips")]
-    auto_clips: bool,
-    #[setting(default = true, group = "clips")]
-    own_clips: bool,
-    #[setting(group = "clips")]
-    recordings: bool,
-    #[setting(group = "clips")]
-    frees_space: bool,
-
-    #[setting(group = "line")]
-    is_limited: bool,
-    #[setting(range = 1..=4000, default = 20, unit = "Mbit/s", group = "line", needs = "is_limited")]
-    most: u32,
-    #[setting(range = 0..=4000, group = "line")]
-    speed: u32,
-    #[setting(group = "line")]
-    has_hours: bool,
-    #[setting(range = 0..=23, default = 1, group = "line", needs = "has_hours")]
-    from: u32,
-    #[setting(range = 0..=23, default = 8, group = "line", needs = "has_hours")]
-    until: u32,
-    #[setting(group = "line")]
-    metered: bool,
+struct Sharing {
+    quality: Quality,
 }
 
 impl Addon for Cloud {
     fn setup(app: &mut Setup<Self>) {
-        app.settings::<Prefs>();
-        app.settings_page(t!("page.title"), Self::page);
+        app.settings_page(t!("page.title"), Self::settings_page).icon(Icon::CLOUD);
         app.storage(t!("addon.name"), Self::storage).icon(Icon::CLOUD);
         app.quick(t!("addon.name"), Self::room);
-        app.clip_entries(t!("link.menu"), Self::link_entries).group(Topic::Share);
+        app.clip_entries(t!("menu.share_link"), Self::link_entries).group(Topic::Share).one_clip();
         app.card(Self::link_badge);
         app.provide::<Signs>();
-        app.may(Permission::Storage, t!("may.storage"));
-        app.may(Permission::SendClips, t!("may.send_clips"));
-        app.may_reach(HOST, t!("may.service"));
+        app.on(|own: &Self, _: SettingsChanged| own.has_ended());
+        app.on(|own: &Self, _: MenuAsked| own.menu_opened());
+        app.may(Permission::Storage, t!("may.clips"));
+        app.may(Permission::SendClips, t!("may.clips"));
+        app.may_reach(HOST, t!("may.network"));
         for store in STORES {
-            app.may_reach(store, t!("may.stores"));
-            app.may_reach(&format!("*.{store}"), t!("may.stores"));
+            app.may_reach(store, t!("may.network"));
+            app.may_reach(&format!("*.{store}"), t!("may.network"));
         }
+        app.rule(Matter::Network, t!("may.network"));
+        app.rule(Matter::Clips, t!("may.clips"));
+        app.rule(Matter::RemoveVideos, t!("may.remove_videos"));
+        app.rule(Matter::Credentials, t!("may.credentials"));
+        app.rule(Matter::Background, t!("may.background"));
+        app.rule(Matter::Browser, t!("may.browser"));
+        app.rule(Matter::GraphicsCard, t!("may.graphics_card"));
     }
 
     fn started(&self) {
-        if token().is_set() {
-            spawn(refresh(self.known.clone(), self.links.clone()));
-        }
+        spawn(self.clone().rounds());
     }
-}
-
-/// Asks the service for the account and its links.
-async fn refresh(known: Saved<Known>, links: Saved<Links>) -> Result {
-    look(known.clone()).await?;
-    let known = known.get();
-    if known.can_share {
-        links::refresh(links, name_of(&known.email)).await?;
-    }
-    Ok(())
-}
-
-/// Asks the service for the account and its space.
-async fn look(known: Saved<Known>) -> Result {
-    let account = service::account().await?;
-    let room = service::room().await?;
-    let plan = account.plan.filter(|plan| plan.status != "Ended");
-    known.set(Known {
-        email: account.email,
-        page: account.page,
-        has_failed_payment: plan.as_ref().is_some_and(|plan| plan.status == "PaymentFailed"),
-        can_share: plan.as_ref().is_some_and(|plan| plan.can_share),
-        gigabytes: plan.map(|plan| plan.gigabytes),
-        used: room.used_bytes,
-        limit: room.limit_bytes.unwrap_or_default(),
-        ends: room.deletion_at.and_then(|at| Some(at.get(..10)?.to_owned())).unwrap_or_default(),
-    });
-    Ok(())
-}
-
-/// The name the copies of this account are known by: 16 bytes of the address's SHA-256, so a file
-/// beside a clip names no one.
-fn name_of(email: &str) -> String {
-    format!("account-{}", short_digest(email.trim().to_lowercase().as_bytes()))
-}
-
-fn short_digest(bytes: &[u8]) -> String {
-    let mut first = [0; 16];
-    first.copy_from_slice(&Sha256::digest(bytes)[..16]);
-    format!("{:032x}", u128::from_be_bytes(first))
 }
 
 impl Cloud {
     fn storage(&self) -> Option<Storage> {
         let known = self.known.get();
-        if known.email.is_empty() {
+        let account = known.account.clone();
+        if account.is_empty() {
             return None;
         }
-        let closed = if !token().is_set() {
-            Some(t!("closed.sign_in"))
-        } else if known.gigabytes.is_none() {
-            Some(t!("closed.plan"))
-        } else {
-            None
+        let seen = known.of_user();
+        let is_out = !token().is_set() || self.visit.read(|visit| visit.leaves.is_some());
+        let has_trouble = self.visit.read(|visit| !visit.trouble.is_empty());
+        let closed = match seen {
+            _ if is_out => Some((t!("waits.signed_out"), t!("badge.signed_out"))),
+            None if has_trouble => Some((t!("waits.no_answer"), t!("badge.unread"))),
+            None => Some((t!("waits.unread"), t!("badge.unread"))),
+            Some(seen) if seen.account.running().is_none() => {
+                Some((t!("waits.no_plan"), t!("badge.no_plan")))
+            }
+            Some(_) => None,
         };
-        let prefs = settings::<Prefs>();
-        let hours = prefs.has_hours.then(|| kit_storage::between(prefs.from, prefs.until));
-        let line = Line {
-            most: prefs.is_limited.then_some(prefs.most),
-            speed: (prefs.speed > 0).then_some(prefs.speed),
-            metered: prefs.metered,
-            hours: hours.flatten(),
-        };
-        let rules = Rules {
-            after_days: prefs.after_days,
-            auto_clips: prefs.auto_clips,
-            own_clips: prefs.own_clips,
-            recordings: prefs.recordings,
-            frees_space: prefs.frees_space,
-        };
-        let space = Used { used: known.used, limit: known.limit };
-        let account = name_of(&known.email);
+        let (closed, waits) = closed.unzip();
+        let chosen = self.page.chosen.get();
+        let space = seen.filter(|seen| seen.account.running().is_some()).and_then(|seen| {
+            Some(Space { used: seen.storage.used_bytes, limit: seen.storage.limit_bytes? })
+        });
         Some(Storage {
-            rules,
+            rules: chosen.rules,
+            line: Some(chosen.line),
             keeps: self.links.read(|links| links.files(&account)),
-            line: Some(line),
             closed: closed.map(str::to_owned),
-            space: (known.limit > 0).then_some(space),
+            waits: waits.unwrap_or_default().to_owned(),
+            space,
             ..Storage::new(t!("addon.name"), Signed { account })
         })
     }
-
-    fn page(&self) -> View {
-        let known = self.known.get();
-        if !token().is_set() {
-            return column((
-                empty(Icon::CLOUD, t!("welcome.title"), t!("welcome.how")),
-                button(t!("welcome.sign_in")).primary().on_click(Self::sign_in),
-            ))
-            .align(Align::Center);
-        }
-        column((
-            card((
-                row((
-                    column((heading(&known.email), plan(&known))),
-                    spacer(),
-                    button(t!("page.account")).on_click(Self::open_account),
-                    button(t!("page.sign_out")).quiet().on_click(Self::sign_out),
-                )),
-                (known.limit > 0).then(|| space(&known)),
-            )),
-            known.gigabytes.map(|_| kit_storage::status::<Self>(t!("page.way"), true)),
-        ))
-    }
-
-    async fn sign_in(&self) -> Result {
-        token().sign_in(service::sign_in()).await?;
-        refresh(self.known.clone(), self.links.clone()).await
-    }
-
-    /// The space, for the quick settings.
-    fn room(&self) -> Option<View> {
-        let known = self.known.get();
-        (token().is_set() && known.limit > 0).then(|| space(&known))
-    }
-
-    async fn sign_out(&self) -> Result {
-        app::confirm(t!("leave.title"), t!("leave.detail"), t!("page.sign_out")).await?;
-        token().sign_out().await
-    }
-
-    /// Only a page of the service itself.
-    fn open_account(&self) {
-        let page = self.known.get().page;
-        if service::is_own_page(&page) {
-            app::open_url(page);
-        }
-    }
-}
-
-fn plan(known: &Known) -> View {
-    match known.gigabytes {
-        Some(gigabytes) if known.has_failed_payment => {
-            small(t!("plan.unpaid", gigabytes)).tone(Tone::Warning)
-        }
-        Some(gigabytes) => small(t!("plan.size", gigabytes)),
-        None if known.ends.is_empty() => small(t!("plan.none")),
-        None => small(t!("plan.ended", until = &known.ends)).tone(Tone::Warning),
-    }
-}
-
-#[expect(clippy::cast_precision_loss, reason = "a bar on the screen")]
-fn space(known: &Known) -> View {
-    let (used, limit) = (known.used, known.limit);
-    let words = t!("page.used", used = kit_storage::size(used), limit = kit_storage::size(limit));
-    column((progress((used as f32 / limit as f32).min(1.0)), small(words).number()))
 }
 
 impl ProvideSigns for Cloud {
     async fn begin(&self, file: Begin) -> Result<Begun> {
-        let begun = service::begin(&file).await;
-        if begun.as_ref().is_err_and(|error| error.kind() == Some(FaultKind::Full)) {
-            spawn(look(self.known.clone()));
-        }
-        begun
+        let full = match service::begin(&file).await? {
+            Ok(begun) => return Ok(begun),
+            Err(full) => full,
+        };
+        let ended = service::ended().await?.iter().map(|(_, size)| size).sum();
+        let is_held = full.is_held(ended, counted(file.bytes));
+        self.had_no_room(file.bytes, is_held);
+        let words = if is_held { t!("space.held") } else { t!("space.full") };
+        Err(Error::of(FaultKind::Full, words))
     }
 
     async fn held(&self, upload: String) -> Result<Vec<HeldPart>> {
@@ -261,7 +134,7 @@ impl ProvideSigns for Cloud {
 
     async fn finish(&self, upload: String) -> Result<Stored> {
         let stored = service::finish(&upload).await?;
-        self.known.update(|known| known.used += stored.bytes);
+        self.has_changed();
         Ok(stored)
     }
 
@@ -270,7 +143,7 @@ impl ProvideSigns for Cloud {
     }
 
     async fn ended(&self) -> Result<Vec<String>> {
-        service::ended().await
+        Ok(service::ended().await?.into_iter().map(|(upload, _)| upload).collect())
     }
 
     async fn read(&self, object: String) -> Result<ReadAddress> {
@@ -284,8 +157,9 @@ impl ProvideSigns for Cloud {
     async fn list(&self) -> Result<Vec<Stored>> {
         let stored = service::list().await?;
         // Asked after the list: that of another account, signed in meanwhile, judges no clip here.
-        if service::account().await?.email != self.known.get().email {
-            return Err(Error::of(FaultKind::Busy, t!("closed.other_account")));
+        let account = name_of(&service::account().await?.email);
+        if account != self.known.read(|known| known.account.clone()) {
+            return Err(Error::of(FaultKind::Busy, t!("why.other_account")));
         }
         Ok(stored)
     }
@@ -294,7 +168,8 @@ impl ProvideSigns for Cloud {
         self.end_link_of(&object).await?;
         service::delete(&object).await?;
         // The space it held is free: uploads that did not fit may go on.
-        look(self.known.clone()).await
+        self.has_changed();
+        Ok(())
     }
 }
 

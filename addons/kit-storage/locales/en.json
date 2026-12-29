@@ -1,53 +1,114 @@
 {
-  "state": {
-    "paused": "Paused",
-    "not_ready": "Not ready",
-    "looking": "Looking at your clips",
-    "up_to_date": "Up to date",
-    "copying": "Copying",
-    "copying_clips": "{count, plural, one {Copying # clip} other {Copying # clips}}",
-    "testing": "Testing how fast your line is",
-    "waiting": "Waiting",
-    "stopped": "Stopped"
-  },
-  "stat": {
-    "copied": "copied",
-    "waiting": "waiting",
-    "speed": "Mbit/s upload"
-  },
-  "failed": "{count, plural, one {# clip did not go} other {# clips did not go}}",
-  "act": {
-    "pause": "Pause",
-    "go_on": "Go on",
+  "uploads": {
+    "looking": "Looking at your library…",
+    "up_to_date": "Up to date.",
+    "partly": "Not everything went through.",
+    "going": "{kind, select, copy {Copying clips.} other {Uploading clips.}}",
+    "going_soon": "{kind, select, copy {Copying clips, less than a minute left.} other {Uploading clips, less than a minute left.}}",
+    "going_minutes": "{kind, select, copy {Copying clips, about {minutes} min left.} other {Uploading clips, about {minutes} min left.}}",
+    "going_hours": "{kind, select, copy {Copying clips, about {hours} h left.} other {Uploading clips, about {hours} h left.}}",
+    "rest": "{going} The rest waits: {why}",
+    "sends_details": "Sending changed input data, titles and pictures.",
+    "starting": "Getting ready…",
+    "held": "{kind, select, copy {{why} Clips wait.} other {{why} Uploads wait.}}",
+    "paused": "{kind, select, copy {Moves are paused.} other {Uploads are paused.}}",
+    "figure_going": "{kind, select, copy {Copying} other {Uploading}}",
+    "figure_queued": "In queue",
+    "far": "{sent} of {total} {unit}",
+    "far_at": "{sent} of {total} {unit}, {rate}",
+    "details": "Input data, titles and pictures",
+    "details_far": "{done, number} of {total, plural, one {# clip} other {# clips}}",
+    "trouble": "Trying again by itself: {why}",
+    "failed": "{count, plural, one {# clip} other {# clips}} could not be uploaded: {why}",
+    "failed_copy": "{count, plural, one {# clip} other {# clips}} could not be copied: {why}",
+    "failed_details": "Input data, titles or pictures of {count, plural, one {# clip} other {# clips}} did not go: {why}",
     "try_again": "Try again",
-    "test_speed": "Test the speed",
-    "check_again": "Check again"
+    "try_again_name": "Try the clips again"
   },
-  "going": {
-    "of": "{sent} of {total}",
-    "rate": "{rate} Mbit/s"
+  "rules": {
+    "age": "Age",
+    "younger": "Younger",
+    "older": "Older",
+    "unit": "Age unit",
+    "auto_clips": "Auto clips",
+    "own_clips": "Your clips and edits",
+    "recordings": "Long recordings",
+    "input_too": "Recorded mouse movements and key presses go along with a clip.",
+    "video": "The video on this PC",
+    "keep": "Keep on this PC",
+    "remove": "Remove from this PC",
+    "keep_after_all": "Keep"
   },
-  "left": {
-    "soon": "less than a minute left",
-    "minutes": "{count} min left",
-    "hours": "{count} h left"
+  "network": {
+    "title": "Network",
+    "limit": "Limit upload speed",
+    "at_most": "Upload at most",
+    "limit_name": "Upload speed limit",
+    "slower": "Slower",
+    "faster": "Faster",
+    "speed": "Your upload speed",
+    "line": "Line speed",
+    "lower": "Lower",
+    "higher": "Higher",
+    "metered": "Upload on metered connections",
+    "paused": "Uploads are paused; switch them on under Uploads."
   },
-  "found": {
-    "nothing": "Not looked at yet",
-    "running": "Writes a small file there and reads it back",
-    "fails": "It does not work",
-    "works": "It works",
-    "free": "{size} free",
-    "no_delete": "files there cannot be deleted"
+  "hours": {
+    "title": "Upload hours",
+    "any": "Upload at any time",
+    "any_note": "Or only in the hours you set.",
+    "set": "Set hours",
+    "name": "Upload hours {number}",
+    "between": "Upload between",
+    "remove": "Remove these hours",
+    "earlier_end": "Earlier end",
+    "later_end": "Later end",
+    "earlier_start": "Earlier start",
+    "later_start": "Later start",
+    "add": "Add hours",
+    "every_day": "Every day",
+    "weekdays": "Weekdays",
+    "weekends": "Weekends"
   },
-  "lost": {
-    "looking": "Looking which clips lie there",
-    "bringing": "Bringing back {done} of {total}",
-    "can": "Clips that only lie there can come back into your library",
-    "there": "{count, plural, one {# clip there is not in your library} other {# clips there are not in your library}}",
-    "stay": "Their videos stay there and play from there",
-    "bring": "Bring them back",
-    "none": "Your library has them all",
-    "back": "{count, plural, one {# clip is in your library again} other {# clips are in your library again}}"
+  "speed": {
+    "title": "Speed test",
+    "test": "Test speed",
+    "testing": "Testing…",
+    "again": "Try again",
+    "tested": "Tested",
+    "never": "Not tested yet. It runs before the first upload.",
+    "measured_today": "{rate} {to}; tested today {time}.",
+    "measured": "{rate} {to}; tested {day} {month} {time}.",
+    "starting": "Starting the speed test…",
+    "uploading_at": "Testing upload speed… {rate}, {left} s left",
+    "uploading": "Testing upload speed… {left} s left",
+    "failed": "The speed test failed: {why}",
+    "after_sweep": "Waiting: the cleanup {at} that runs now ends first.",
+    "after_clip": "Waiting: the clip upload that runs now ends first.",
+    "after_clips": "Waiting: the clip uploads that run now end first.",
+    "waits": "Waiting: {why}",
+    "measuring": "Measuring the connection."
+  },
+  "rate": {
+    "mbit": "{rate} Mbit/s"
+  },
+  "month": {
+    "jan": "Jan",
+    "feb": "Feb",
+    "mar": "Mar",
+    "apr": "Apr",
+    "may": "May",
+    "jun": "Jun",
+    "jul": "Jul",
+    "aug": "Aug",
+    "sep": "Sep",
+    "oct": "Oct",
+    "nov": "Nov",
+    "dec": "Dec"
+  },
+  "age": {
+    "days": "Days",
+    "weeks": "Weeks",
+    "months": "Months"
   }
 }

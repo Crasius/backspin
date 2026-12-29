@@ -1,71 +1,82 @@
 {
   "addon": {
-    "name": "Your own cloud storage",
-    "description": "Keeps your clips in your own S3-compatible bucket."
-  },
-  "groups": {
-    "place": "Where clips go",
-    "clips": "Which clips",
-    "line": "Your line"
-  },
-  "settings": {
-    "endpoint": {
-      "name": "Endpoint",
-      "hint": "Your provider's page shows it. Its region is read from it where it names one."
-    },
-    "bucket": {
-      "name": "Bucket",
-      "placeholder": "my-clips"
-    },
-    "key_id": "Access key ID",
-    "key": "Secret access key",
-    "folder": {
-      "name": "Folder in the bucket",
-      "hint": "Empty: right in the bucket."
-    },
-    "region": {
-      "name": "Region",
-      "hint": "Only when your provider asks for one the endpoint does not name."
-    },
-    "frees_space": {
-      "hint": "A clip's video leaves this PC once its copy is checked. It plays from the bucket, and you can bring it back.",
-      "name": "Free the space on this PC"
-    },
-    "after_days": {
-      "name": "Clips go after",
-      "unit": "days"
-    },
-    "auto_clips": "Clips Backspin made",
-    "own_clips": "Your own clips",
-    "recordings": "Long recordings",
-    "is_limited": "Limit the upload",
-    "most": "At most",
-    "has_hours": "Only at certain hours",
-    "from": {
-      "name": "From",
-      "unit": "o'clock"
-    },
-    "until": {
-      "name": "Until",
-      "unit": "o'clock"
-    },
-    "metered": "Also over a metered connection",
-    "speed": {
-      "name": "Your upload speed",
-      "hint": "0: what the speed test finds.",
-      "unit": "Mbit/s"
-    }
+    "name": "Private Cloud",
+    "description": "Uploads older clips to your own S3 storage and plays them from there."
   },
   "page": {
-    "title": "Uploads",
-    "way": "The way to the bucket"
-  },
-  "empty": {
-    "title": "No bucket yet",
-    "how": "Fill in the endpoint, the bucket and its keys on the add-on's page."
+    "title": "Private Cloud"
   },
   "may": {
-    "storage": "Uploads your clips to the bucket you name",
-    "send_clips": "to upload them"
+    "network": "Connects only to the S3 storage you enter.",
+    "clips": "Uploads the clips your rules pick and those you pick yourself.",
+    "remove_videos": "Only after a checked upload, and only if you set it up or ask for it.",
+    "credentials": "Keeps the keys of your storage in Windows' Credential Manager.",
+    "background": "Keeps uploading when the Backspin window is closed. Automatic uploads wait while a game runs."
+  },
+  "uploads": {
+    "title": "Uploads",
+    "switch": "Upload clips",
+    "stored": "In your bucket"
+  },
+  "test": {
+    "saved": "Saved. The test starts now.",
+    "testing": "Testing the connection…",
+    "failed": "The test failed: {why}",
+    "passed": "Connected. The key may delete, so a clip can be deleted there too.",
+    "passed_no_delete": "Connected. The key may not delete; clips are deleted on this PC only.",
+    "again": "Test again",
+    "save": "Save and test",
+    "first": "Nothing uploads until the connection test passed."
+  },
+  "place": {
+    "title": "Where clips go",
+    "provider": "Provider",
+    "choose_provider": "Choose a provider",
+    "other_provider": "Other S3-compatible",
+    "endpoint": "Endpoint",
+    "r2_endpoint": "<account id>.r2.cloudflarestorage.com",
+    "region_read": "The region is read from it.",
+    "region": "Region",
+    "region_note": "Optional. Empty is us-east-1.",
+    "bucket": "Bucket",
+    "folder": "Folder in the bucket",
+    "folder_note": "Empty is the bucket's top.",
+    "optional": "Optional",
+    "access_key": "Access key id",
+    "secret_key": "Secret key",
+    "key_kept": "Kept in Windows' Credential Manager.",
+    "keys_stored": "Stored. Type both to replace them.",
+    "connection": "Connection"
+  },
+  "missing": {
+    "provider": "Pick a provider.",
+    "endpoint": "Fill in the endpoint.",
+    "no_region": "This endpoint names no region.",
+    "bucket": "Fill in the bucket.",
+    "keys": "Fill in both keys."
+  },
+  "rules": {
+    "what": "What uploads",
+    "age": "Upload clips older than",
+    "after": "After upload",
+    "kept": "The video stays on this PC; the bucket holds a copy.",
+    "remove_explained": "After a checked upload the video is deleted from this PC to free the disk; the bucket's copy is the backup. The clip stays in your library with its picture, title and tags, and plays from the bucket.",
+    "question": "Remove videos after a checked upload?",
+    "confirm": "Remove after upload"
+  },
+  "speed": {
+    "to": "to your bucket",
+    "at": "at the bucket",
+    "line": "From the speed test, likely low: type yours. Uploads need {free} % of it free.",
+    "typed": "Uploads run only while {free} % of it is free."
+  },
+  "restore": {
+    "title": "Clips in this bucket",
+    "hint": "Adds the ones this library is missing.",
+    "add": "Add to library",
+    "reading": "Reading the bucket…",
+    "progress": "{done} of {total}",
+    "added": "{count, plural, =0 {No clip was missing in this library.} one {{count} clip was added to this library.} other {{count} clips were added to this library.}}",
+    "failed": "Not every clip was added: {why}"
   }
 }

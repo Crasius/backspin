@@ -1,71 +1,82 @@
 {
   "addon": {
-    "name": "Eigener Cloud-Speicher",
-    "description": "Speichert deine Clips in deinem eigenen S3-Bucket."
-  },
-  "groups": {
-    "place": "Wohin Clips kommen",
-    "clips": "Welche Clips",
-    "line": "Deine Leitung"
-  },
-  "settings": {
-    "endpoint": {
-      "name": "Endpunkt",
-      "hint": "Die Seite deines Anbieters zeigt ihn. Die Region wird daraus gelesen, wenn er eine nennt."
-    },
-    "bucket": {
-      "name": "Bucket",
-      "placeholder": "meine-clips"
-    },
-    "key_id": "Zugriffsschlüssel-ID",
-    "key": "Geheimer Schlüssel",
-    "folder": {
-      "name": "Ordner im Bucket",
-      "hint": "Leer: direkt im Bucket."
-    },
-    "region": {
-      "name": "Region",
-      "hint": "Nur wenn dein Anbieter eine verlangt, die der Endpunkt nicht nennt."
-    },
-    "frees_space": {
-      "hint": "Das Video eines Clips verlässt diesen PC, sobald seine Kopie geprüft ist. Es spielt aus dem Bucket, und du kannst es zurückholen.",
-      "name": "Platz auf diesem PC frei machen"
-    },
-    "after_days": {
-      "name": "Clips gehen nach",
-      "unit": "Tagen"
-    },
-    "auto_clips": "Clips, die Backspin gemacht hat",
-    "own_clips": "Deine eigenen Clips",
-    "recordings": "Lange Aufnahmen",
-    "is_limited": "Upload begrenzen",
-    "most": "Höchstens",
-    "has_hours": "Nur zu bestimmten Zeiten",
-    "from": {
-      "name": "Von",
-      "unit": "Uhr"
-    },
-    "until": {
-      "name": "Bis",
-      "unit": "Uhr"
-    },
-    "metered": "Auch über eine getaktete Verbindung",
-    "speed": {
-      "name": "Dein Upload-Tempo",
-      "hint": "0: was die Messung ergibt.",
-      "unit": "Mbit/s"
-    }
+    "name": "Private Cloud",
+    "description": "Lädt ältere Clips in deinen eigenen S3-Speicher hoch und spielt sie von dort ab."
   },
   "page": {
-    "title": "Uploads",
-    "way": "Der Weg zum Bucket"
-  },
-  "empty": {
-    "title": "Noch kein Bucket",
-    "how": "Trag auf der Seite des Add-ons den Endpunkt, den Bucket und seine Schlüssel ein."
+    "title": "Private Cloud"
   },
   "may": {
-    "storage": "Lädt deine Clips in den Bucket hoch, den du nennst",
-    "send_clips": "um sie hochzuladen"
+    "network": "Verbindet sich nur mit dem S3-Speicher, den du einträgst.",
+    "clips": "Lädt die Clips hoch, die deine Regeln auswählen, und die, die du selbst auswählst.",
+    "remove_videos": "Erst nach einem geprüften Upload, und nur wenn du es einstellst oder selbst auslöst.",
+    "credentials": "Bewahrt die Schlüssel deines Speichers in der Windows-Anmeldeinformationsverwaltung auf.",
+    "background": "Lädt auch bei geschlossenem Backspin-Fenster hoch. Automatische Uploads warten, solange ein Spiel läuft."
+  },
+  "uploads": {
+    "title": "Uploads",
+    "switch": "Clips hochladen",
+    "stored": "In deinem Bucket"
+  },
+  "test": {
+    "saved": "Gespeichert. Der Test startet jetzt.",
+    "testing": "Verbindung wird getestet…",
+    "failed": "Der Test ist fehlgeschlagen: {why}",
+    "passed": "Verbunden. Der Schlüssel darf löschen, Clips lassen sich also auch dort löschen.",
+    "passed_no_delete": "Verbunden. Der Schlüssel darf nicht löschen; Clips werden nur auf diesem PC gelöscht.",
+    "again": "Erneut testen",
+    "save": "Speichern und testen",
+    "first": "Vor bestandenem Verbindungstest wird nichts hochgeladen."
+  },
+  "place": {
+    "title": "Wohin Clips kommen",
+    "provider": "Anbieter",
+    "choose_provider": "Anbieter wählen",
+    "other_provider": "Anderer S3-kompatibler",
+    "endpoint": "Endpunkt",
+    "r2_endpoint": "<Konto-ID>.r2.cloudflarestorage.com",
+    "region_read": "Die Region wird daraus gelesen.",
+    "region": "Region",
+    "region_note": "Optional. Leer heißt us-east-1.",
+    "bucket": "Bucket",
+    "folder": "Ordner im Bucket",
+    "folder_note": "Leer heißt oberste Ebene.",
+    "optional": "Optional",
+    "access_key": "Zugriffsschlüssel-ID",
+    "secret_key": "Geheimer Schlüssel",
+    "key_kept": "In den Windows-Anmeldeinformationen.",
+    "keys_stored": "Gespeichert. Zum Ersetzen beide eingeben.",
+    "connection": "Verbindung"
+  },
+  "missing": {
+    "provider": "Wähle einen Anbieter.",
+    "endpoint": "Gib den Endpunkt ein.",
+    "no_region": "Dieser Endpunkt nennt keine Region.",
+    "bucket": "Gib den Bucket ein.",
+    "keys": "Gib beide Schlüssel ein."
+  },
+  "rules": {
+    "what": "Was hochgeladen wird",
+    "age": "Clips hochladen, älter als",
+    "after": "Nach dem Upload",
+    "kept": "Das Video bleibt auf diesem PC; im Bucket liegt eine Kopie.",
+    "remove_explained": "Nach einem geprüften Upload wird das Video von diesem PC gelöscht, um Platz zu schaffen; die Kopie im Bucket ist die Sicherung. Der Clip bleibt mit Bild, Titel und Tags in deiner Bibliothek und wird aus dem Bucket abgespielt.",
+    "question": "Videos nach geprüftem Upload entfernen?",
+    "confirm": "Nach dem Upload entfernen"
+  },
+  "speed": {
+    "to": "zu deinem Bucket",
+    "at": "im Bucket",
+    "line": "Aus dem Test, wohl zu niedrig: Gib deine ein. Für Uploads müssen {free} % davon frei sein.",
+    "typed": "Uploads laufen nur, wenn {free} % davon frei sind."
+  },
+  "restore": {
+    "title": "Clips in diesem Bucket",
+    "hint": "Fügt hinzu, was in dieser Bibliothek fehlt.",
+    "add": "Zur Bibliothek hinzufügen",
+    "reading": "Bucket wird gelesen…",
+    "progress": "{done} von {total}",
+    "added": "{count, plural, =0 {In dieser Bibliothek fehlte kein Clip.} one {{count} Clip wurde zu dieser Bibliothek hinzugefügt.} other {{count} Clips wurden zu dieser Bibliothek hinzugefügt.}}",
+    "failed": "Nicht jeder Clip wurde hinzugefügt: {why}"
   }
 }

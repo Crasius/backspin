@@ -956,24 +956,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bsp-host"
-version = "0.7.3"
-dependencies = [
- "backspin-contract",
- "base64 0.23.1",
- "bsp-cloud",
- "bsp-ipc",
- "bsp-model",
- "bsp-store",
- "bsp-wasm",
- "ring",
- "serde",
- "serde_json",
- "tracing",
- "ureq",
-]
-
-[[package]]
 name = "bsp-i18n"
 version = "0.7.3"
 dependencies = [

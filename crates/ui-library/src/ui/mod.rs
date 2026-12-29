@@ -63,6 +63,7 @@ mod tile;
 
 use std::path::{Path, PathBuf};
 
+use backspin_contract::view::Shows;
 use bsp_model::clip::preview::PreviewPiece;
 use bsp_model::clip::tags::TagIndex;
 use bsp_model::collection::CollectionId;
@@ -171,6 +172,8 @@ pub enum Action {
     },
     /// Open a folder in Explorer: the folder of a clip that cannot play.
     OpenFolder(PathBuf),
+    /// Open a web page: a link in an add-on's view was clicked.
+    OpenLink(String),
     OpenSettings(SettingsSection),
     /// The page wrote these to disk; the app updates what else shows the clip.
     Favourite(ClipId, bool),
@@ -438,6 +441,11 @@ pub(crate) fn rail_state(state: &ViewState) -> (bool, Vec<CollectionId>) {
 pub(crate) fn set_rail(state: &mut ViewState, is_open: bool, without_subs: Vec<CollectionId>) {
     state.collections.is_closed = !is_open;
     state.collections.without_subs = without_subs;
+}
+
+/// Puts the clips `addon` names in `shows` alone on the wall.
+pub(crate) fn show_of(page: &mut Page<'_>, addon: &str, shows: &Shows) {
+    added::scope::show_on_wall(page, addon, shows);
 }
 
 /// Draws what stands over another view: the quick add over the Viewer.

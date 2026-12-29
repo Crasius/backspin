@@ -341,6 +341,17 @@ impl Library {
         self
     }
 
+    /// Puts the clips `addon` names in `shows` alone on the wall: a node on another page of the app
+    /// was clicked.
+    pub fn show_of(&mut self, addon: &str, shows: &backspin_contract::view::Shows) {
+        ui::show_of(&mut self.page(), addon, shows);
+    }
+
+    /// The add-on whose clips stand on the wall in place of all, and its key for them.
+    pub fn shown_of(&self) -> Option<(&str, &str)> {
+        self.state.added.shown()
+    }
+
     /// Draws what the page shows over another view (the quick-add popover over the Viewer):
     /// the app calls it after that view, in each frame the page itself is not drawn.
     pub fn show_over(&mut self, ui: &mut Ui, view: &mut View<'_>) {

@@ -24,6 +24,7 @@ use ui_base::platform::{PlacedWindow, WindowPlacement};
 use ui_base::runtime::Spawner;
 use ui_editor::{Editor, Playback, TrackLevel};
 use ui_library::logic::filter::Filter;
+use ui_library::ui::Choices;
 use ui_library::{Library, Sources};
 use ui_settings::Backdrops;
 use ui_theme::zoom::DEFAULT_UI_SCALE;
@@ -46,6 +47,8 @@ pub struct UiState {
     pub collections_rail: bool,
     /// The collections whose wall leaves out their sub-collections' clips.
     pub without_sub_collections: Vec<CollectionId>,
+    /// How the user wants each game's clips grouped on the wall.
+    pub grouping: Choices,
     /// The overlay page's backdrop per scope (`ui_settings::Backdrops`): a view preference of the
     /// overlay editor, so it lives here and not in the settings.
     pub overlay_backdrops: Backdrops,
@@ -74,6 +77,7 @@ impl Default for UiState {
             details_open: false,
             collections_rail: true,
             without_sub_collections: Vec::new(),
+            grouping: Choices::default(),
             overlay_backdrops: Backdrops::default(),
             hidden_pieces: Vec::new(),
             look: None,
@@ -95,6 +99,7 @@ impl UiState {
             || self.details_open != other.details_open
             || self.collections_rail != other.collections_rail
             || self.without_sub_collections != other.without_sub_collections
+            || self.grouping != other.grouping
             || !same_levels(&self.levels, &other.levels)
             || !self.playback.same(other.playback)
             || self.overlay_backdrops != other.overlay_backdrops
@@ -125,21 +130,26 @@ impl UiState {
     }
 
     /// Takes the library's collections rail (open, and the collections whose wall leaves out their
-    /// sub-collections) when the user changed it; allocates nothing to keep otherwise.
+    /// sub-collections) and how each game is grouped when the user changed it; allocates nothing to
+    /// keep otherwise.
     pub fn keep_rail(&mut self, library: &Library) {
         let (is_open, without_subs) = library.rail_state();
         self.collections_rail = is_open;
         if self.without_sub_collections != without_subs {
             self.without_sub_collections = without_subs;
         }
+        if self.grouping != *library.grouping() {
+            self.grouping.clone_from(library.grouping());
+        }
     }
 
-    /// The library on `sources` as this state left it: its filter, its details panel and its
-    /// collections rail.
+    /// The library on `sources` as this state left it: its filter, its details panel, its
+    /// collections rail and how each game is grouped.
     pub fn library(&self, sources: Sources) -> Library {
         Library::new(sources, self.library.clone())
             .with_details_open(self.details_open)
             .with_rail(self.collections_rail, self.without_sub_collections.clone())
+            .with_grouping(self.grouping.clone())
     }
 }
 

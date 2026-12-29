@@ -23,7 +23,7 @@ use bsp_ipc::{DisconnectReason, HostClient, HostEvent, IpcError};
 use ui_view::Link;
 
 use super::Wake;
-use super::line::{Line, State};
+use super::line::{Line, State, needs_host};
 
 const TRIES: u32 = 24;
 const FIRST_PAUSE: Duration = Duration::from_millis(50);
@@ -36,6 +36,8 @@ enum Do {
     Say(Box<ToHost>),
     /// The connection ended; why, for the log.
     Ended(String),
+    /// Nothing needs the host any more.
+    Rest,
     Close,
 }
 
@@ -88,6 +90,10 @@ impl Line for Pipe {
             let _ended = self.to.send(Do::Start);
         }
     }
+
+    fn rest(&self) {
+        let _ended = self.to.send(Do::Rest);
+    }
 }
 
 /// The thread's side.
@@ -125,9 +131,17 @@ impl Keeper {
         while let Ok(next) = does.recv() {
             match next {
                 Do::Close => return,
+                Do::Rest => {
+                    if client.take().is_some() {
+                        self.set(State::Quiet);
+                    }
+                }
                 Do::Say(message) => {
                     if let Some(client) = &client {
                         self.say(client, &message);
+                        continue;
+                    }
+                    if !needs_host(&message) {
                         continue;
                     }
                     // After a failure only the user's own start tries again.
@@ -214,7 +228,7 @@ impl Keeper {
             loop {
                 match does.recv_timeout(until.saturating_duration_since(Instant::now())) {
                     Ok(Do::Say(message)) => waiting.push(*message),
-                    Ok(Do::Start | Do::Ended(_)) => {}
+                    Ok(Do::Start | Do::Ended(_) | Do::Rest) => {}
                     Ok(Do::Close) | Err(RecvTimeoutError::Disconnected) => return Found::Closed,
                     Err(RecvTimeoutError::Timeout) => break,
                 }

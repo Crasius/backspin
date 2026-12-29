@@ -20,6 +20,7 @@ use ui_theme::test_support::shots;
 
 use super::{Clip, Stage, World, shots_on};
 use crate::app::App;
+use crate::app::host::line::State;
 use crate::app::host::{HostParts, contract_id};
 use crate::app::nav::Page;
 use crate::app::ui_state::UiState;
@@ -39,17 +40,14 @@ fn shoot(stage: &mut Stage, name: &str) {
     }
 }
 
-#[test]
-#[ignore = "needs the built host (BSP_HOST_PROGRAMS) and a profile (BACKSPIN_PROFILE)"]
-fn an_add_on_from_the_disk_is_switched_on_set_up_and_run() {
+/// The app in a new profile's own folders with the programs at `BSP_HOST_PROGRAMS`.
+fn start(name: &str, state: &UiState) -> Stage {
     let programs = PathBuf::from(std::env::var_os("BSP_HOST_PROGRAMS").expect("the programs"));
     bsp_model::profile::profile().expect("a profile, never the user's own Backspin");
     let paths = AppPaths::for_user().unwrap();
-    let world = World::new("circle");
+    let world = World::new(name);
     world.recorder.serve();
-    Clip::new(1).seed(&paths, None, |_| {});
-    json_file::save_json(&paths.ui_state_file(), &UiState::default()).unwrap();
-
+    json_file::save_json(&paths.ui_state_file(), state).unwrap();
     let mut parts = world.parts();
     parts.settings = settings_file::load(&paths);
     parts.ui_state = json_file::load_json(&paths.ui_state_file());
@@ -58,7 +56,32 @@ fn an_add_on_from_the_disk_is_switched_on_set_up_and_run() {
     let mut stage = world.start_with(parts);
     stage.harness.set_size(vec2(1440.0, 900.0));
     stage.settle();
+    stage
+}
 
+#[test]
+#[ignore = "needs the built host (BSP_HOST_PROGRAMS) and a profile (BACKSPIN_PROFILE)"]
+fn only_record_lets_go_of_the_real_host_for_good() {
+    let mut stage = start("circle-record", &UiState { setup_seen: false, ..UiState::default() });
+    click(&mut stage, Role::RadioButton, "Only record");
+    click(&mut stage, Role::Button, "Skip");
+    stage.until("the host is let go", |app| {
+        app.host.places.is_known() && matches!(app.host.state(), State::Quiet)
+    });
+    let addons = stage.harness.state().host.places.addons();
+    assert!(!addons.is_empty(), "it said what there is");
+    assert!(addons.iter().all(|own| !own.is_on), "every add-on is off");
+    drop(stage);
+    let again = start("circle-record", &UiState::default());
+    let state = again.harness.state().host.state();
+    assert!(matches!(state, State::Quiet), "the next start asks for none: {state:?}");
+}
+
+#[test]
+#[ignore = "needs the built host (BSP_HOST_PROGRAMS) and a profile (BACKSPIN_PROFILE)"]
+fn an_add_on_from_the_disk_is_switched_on_set_up_and_run() {
+    Clip::new(1).seed(&AppPaths::for_user().unwrap(), None, |_| {});
+    let mut stage = start("circle", &UiState::default());
     stage.open(Page::Addons);
     stage.until("the host says what there is", |app| is_as(app, |_| true));
     stage.settle();

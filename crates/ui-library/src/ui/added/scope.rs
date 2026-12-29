@@ -55,6 +55,11 @@ pub(in crate::ui) fn show_on_wall(page: &mut Page<'_>, addon: &str, shows: &Show
     page.state.added.scope = Some(Scope { addon, shows, is_from_here: false });
 }
 
+/// The add-on whose clips stand on the wall in place of all, and its key for them.
+pub(in crate::ui) fn shown<'p>(page: &'p Page<'_>) -> Option<(&'p str, &'p str)> {
+    page.state.added.shown()
+}
+
 /// Back to all clips.
 pub(in crate::ui) fn leave(page: &mut Page<'_>) {
     page.state.added.scope = None;

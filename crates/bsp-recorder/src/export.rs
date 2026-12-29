@@ -48,8 +48,9 @@ pub fn job_file(mut args: impl Iterator<Item = OsString>) -> Option<PathBuf> {
     args.next().map(PathBuf::from)
 }
 
-/// Runs the export of `job_file` and reports on standard output (module doc).
-pub fn run(job_file: &Path) -> ExitCode {
+/// Makes this process a worker: tunes it, takes the language and the graphics card of the settings
+/// and listens for the words on standard input (module doc).
+pub(crate) fn start() -> (Option<GpuChoice>, Arc<Control>) {
     // The tuning's result has no log to go to; an export at normal priority still works.
     let _tuning = process::tune();
     let general = AppPaths::for_user()
@@ -57,13 +58,18 @@ pub fn run(job_file: &Path) -> ExitCode {
         .unwrap_or_default();
     // The key caps of an overlay are drawn into the picture.
     bsp_i18n::set_language(general.language.over(bsp_i18n::system_language()));
-    let adapter = general.gpu;
     let control = Arc::new(Control::new());
     let heard = Arc::clone(&control);
     // Without the thread no word is heard; the export still ends on its own.
     let _listener = std::thread::Builder::new()
         .name("bsp-export-stdin".to_owned())
         .spawn(move || listen(io::stdin().lock(), &heard));
+    (general.gpu, control)
+}
+
+/// Runs the export of `job_file` and reports on standard output (module doc).
+pub fn run(job_file: &Path) -> ExitCode {
+    let (adapter, control) = start();
     let mut out = io::stdout().lock();
     let text = std::fs::read_to_string(job_file);
     let notice = work(text, adapter, &control, &mut out, |job, control, told| {
@@ -165,7 +171,7 @@ fn work(
 }
 
 /// The kind of failure the app words for the user.
-fn failure(error: &ExportError) -> ExportFailure {
+pub(crate) fn failure(error: &ExportError) -> ExportFailure {
     match error.cause() {
         Cause::Cancelled => ExportFailure::Cancelled,
         Cause::FullChroma => ExportFailure::FullChroma,

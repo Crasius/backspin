@@ -82,7 +82,7 @@ pub(crate) fn add(out: &mut [f32], source: &[f32], gain: f32) {
 }
 
 /// One source track on its way into the mix.
-struct Voice<'a> {
+pub(crate) struct Voice<'a> {
     file: &'a Mp4File,
     track: usize,
     decoder: AudioDecoder,
@@ -105,7 +105,7 @@ struct Voice<'a> {
 impl<'a> Voice<'a> {
     /// The track `index` of `file` for a mix that starts at tick `origin` and ends before tick
     /// `end` of the presentation timeline at 48 kHz; `None` when it presents nothing there.
-    fn open(
+    pub(crate) fn open(
         file: &'a Mp4File,
         index: usize,
         (origin, end): (i64, i64),
@@ -140,7 +140,7 @@ impl<'a> Voice<'a> {
     }
 
     /// Adds this track's next frames to `out`, interleaved stereo.
-    fn add_to(&mut self, mut out: &mut [f32]) -> Result<(), ExportError> {
+    pub(crate) fn add_to(&mut self, mut out: &mut [f32]) -> Result<(), ExportError> {
         let silent = self.lead.min(out.len() / CHANNELS);
         self.lead -= silent;
         out = out.get_mut(silent * CHANNELS..).unwrap_or(&mut []);
@@ -194,6 +194,11 @@ pub(crate) struct Mixed {
 }
 
 impl Mixed {
+    /// A track without a packet yet.
+    pub(crate) const fn new(spec: TrackSpec) -> Self {
+        Self { spec, samples: Vec::new(), data: Vec::new(), starts: Vec::new() }
+    }
+
     /// The bytes of packet `index`.
     pub(crate) fn packet(&self, index: usize) -> Option<&[u8]> {
         let start = *self.starts.get(index)?;
@@ -205,7 +210,7 @@ impl Mixed {
         self.data.len() as u64
     }
 
-    fn push(&mut self, pts: i64, packet: &[u8]) {
+    pub(crate) fn push(&mut self, pts: i64, packet: &[u8]) {
         self.starts.push(self.data.len());
         self.data.extend_from_slice(packet);
         self.samples.push(SampleMeta {
@@ -257,12 +262,7 @@ pub(crate) fn mix(
     let failed = |error: bsp_audio::AudioError| ExportError::Mix(error.to_string());
     let mut encoder = AacEncoder::new(bitrate).map_err(failed)?;
     let asc = encoder.audio_specific_config().to_vec();
-    let mut mixed = Mixed {
-        spec: TrackSpec::Audio(AudioSpec::new(kind, &asc, AAC_PRIMING)?),
-        samples: Vec::with_capacity(total / AAC_FRAME as usize + 1),
-        data: Vec::new(),
-        starts: Vec::new(),
-    };
+    let mut mixed = Mixed::new(TrackSpec::Audio(AudioSpec::new(kind, &asc, AAC_PRIMING)?));
     let mut limiter = Limiter::new();
     let base = TimeBase::new(1, SAMPLE_RATE);
     let mut block = vec![0.0f32; AAC_FRAME as usize * CHANNELS];

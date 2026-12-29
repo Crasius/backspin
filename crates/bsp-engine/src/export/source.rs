@@ -1,4 +1,4 @@
-//! What an export reads: the clip's video and sound, and its input track.
+//! What an export reads: the clip's video and sound.
 //!
 //! - **Frames.** The part an export takes is the frames the clip presents, first to last, or
 //!   the frames a job's range names by their times, as Trim does (`bsp_media::trim`): the frame
@@ -14,35 +14,21 @@
 //!   `bsp_media::SourcedClip` takes a track's first presented tick). A mixed track is
 //!   `super::mix`'s.
 //! - **Picture.** Eight bits, in 4:2:0 or 4:4:4: the GPU's decoder reads both, and the
-//!   export makes 4:2:0 of a 4:4:4 picture (`super::blend`, Fill). A 10-bit clip would need the
+//!   export makes 4:2:0 of a 4:4:4 picture (`super::picture::blend`, Fill). A 10-bit clip would need the
 //!   HDR path and an odd size no hardware encoder takes; both are refused with their reason
 //!   ([`Clip::open`]). An export that keeps the picture's bytes takes every clip
 //!   ([`Clip::find`]).
 //!   "Save with overlay" refuses a 4:4:4 clip too (`super::fit`).
-//! - **Input.** The companion `<stem>.bspinput` is read a window at a time around the frame's
-//!   time ([`Input::track_at`]): the span reaches back as far as any model reads
-//!   (`bsp_input::look::HISTORY_MS`, and the caps' settled time), so the picture is the one the
-//!   editor shows whatever span it holds, and a recording of hours costs one window in memory.
 
-use std::fs::File;
-use std::io::BufReader;
 use std::path::Path;
 
-use bsp_input::file::{ChunkIndex, Overview};
-use bsp_input::look::{HISTORY_MS, SETTLED_MS};
-use bsp_input::track::Track as InputTrack;
 use bsp_media::codec::av1::Chroma;
 use bsp_media::{MediaTime, Mp4File, SampleMeta, Track, TrackSpec, VideoSpec, Window};
 use bsp_model::clip::Trim;
 use bsp_model::time::{HNS_PER_SEC, TimeSpan};
 use bsp_model::units::{Bitrate, FrameSize};
-use bsp_store::library::input::input_path;
 
 use super::ExportError;
-
-/// How much of the input track is read at once, in milliseconds. Ours: half a minute of an
-/// 8 kHz mouse is about 0.4 MB.
-const INPUT_WINDOW_MS: u32 = 30_000;
 
 /// The clip's video as the export reads it (module doc, Frames).
 pub(crate) struct Clip {
@@ -264,59 +250,6 @@ impl AudioPlan {
     }
 }
 
-/// The clip's input track (module doc, Input).
-pub(crate) struct Input {
-    reader: BufReader<File>,
-    index: ChunkIndex,
-    pub overview: Overview,
-    /// Time 0 of the track lies this long before the video's first frame.
-    pub lead_ms: u32,
-    span: InputTrack,
-    /// The track time the span was read for: from its start to its end.
-    covered: Option<(u32, u32)>,
-}
-
-impl Input {
-    /// Opens the companion of the clip whose video is `video`, for the part presented from
-    /// `from` to `to` of the video's time.
-    pub(crate) fn open(
-        video: &Path,
-        (from, to): (TimeSpan, TimeSpan),
-    ) -> Result<Self, ExportError> {
-        let file = File::open(input_path(video)).map_err(|_| ExportError::NoInput)?;
-        let mut reader = BufReader::new(file);
-        let index = ChunkIndex::scan(&mut reader).map_err(|_| ExportError::NoInput)?;
-        let lead_ms = index.header().lead_ms;
-        let track_ms = |at: TimeSpan| {
-            u32::try_from(at.as_millis().max(0)).unwrap_or(u32::MAX).saturating_add(lead_ms)
-        };
-        let span = (track_ms(from), track_ms(to));
-        let overview =
-            Overview::scan(&index, &mut reader, span, 0).map_err(|_| ExportError::NoInput)?;
-        Ok(Self { reader, index, overview, lead_ms, span: InputTrack::default(), covered: None })
-    }
-
-    /// Track time of the video time `at`.
-    pub(crate) fn track_ms(&self, at: TimeSpan) -> u32 {
-        u32::try_from(at.as_millis().max(0)).unwrap_or(u32::MAX).saturating_add(self.lead_ms)
-    }
-
-    /// The span of the track that holds what a frame at track time `at_ms` draws from.
-    pub(crate) fn track_at(&mut self, at_ms: u32) -> Result<&InputTrack, ExportError> {
-        let back = HISTORY_MS.max(u32::from(SETTLED_MS));
-        let needed = at_ms.saturating_sub(back);
-        let holds = self.covered.is_some_and(|(from, to)| from <= needed && at_ms < to);
-        if !holds {
-            let to = at_ms.saturating_add(INPUT_WINDOW_MS);
-            self.index
-                .load(&mut self.reader, needed, to, &mut self.span)
-                .map_err(|_| ExportError::NoInput)?;
-            self.covered = Some((needed, to));
-        }
-        Ok(&self.span)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use bsp_media::test_support::{self, AAC_FRAME, PRIMING, TempDir, frames};
@@ -400,36 +333,5 @@ mod tests {
         assert_eq!(Clip::open(&path, Some(wide)).unwrap().frames(), test_support::FRAMES);
         let backwards = Trim { start: frames(50), end: frames(10) };
         assert!(matches!(Clip::open(&path, Some(backwards)), Err(ExportError::Picture(_))));
-    }
-
-    #[test]
-    fn a_missing_input_track_is_refused_with_its_reason() {
-        let dir = TempDir::new("export-source-refused");
-        assert!(matches!(
-            Input::open(&dir.join("none.mp4"), (TimeSpan::ZERO, TimeSpan::from_secs(1))),
-            Err(ExportError::NoInput)
-        ));
-    }
-
-    #[test]
-    fn the_input_span_reaches_back_as_far_as_the_models_read() {
-        let dir = TempDir::new("export-source-input");
-        let video = dir.join("clip.mp4");
-        std::fs::write(input_path(&video), bsp_input::synthetic::file(70, 7)).unwrap();
-        let mut input = Input::open(&video, (TimeSpan::ZERO, TimeSpan::from_secs(65))).unwrap();
-        assert!(input.overview.has_mouse && input.overview.has_keys);
-        assert_eq!(input.track_ms(TimeSpan::from_millis(40)), input.lead_ms + 40);
-        let whole = bsp_input::synthetic::track(70, 7);
-        for at_ms in [5_000, 20_000, 34_990, 35_010, 64_000, 6_000] {
-            let span = input.track_at(at_ms).unwrap();
-            assert!(
-                span.start_ms <= at_ms.saturating_sub(HISTORY_MS),
-                "{at_ms}: {}",
-                span.start_ms
-            );
-            assert!(span.end_ms > at_ms, "{at_ms}: ends at {}", span.end_ms);
-            assert_eq!(span.mouse_state(at_ms), whole.mouse_state(at_ms), "the mouse at {at_ms}");
-            assert_eq!(span.key_state(at_ms), whole.key_state(at_ms), "the keys at {at_ms}");
-        }
     }
 }

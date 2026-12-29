@@ -1,9 +1,9 @@
 //! The layers add-ons draw over the clip, on an exported frame: the same lists of shapes the player
 //! showed, from the file the app gathered them in (`bsp_draw::reel`), drawn without the add-ons
-//! (`bsp_draw::layer`) and blended like the overlay (`super::blend`).
+//! (`bsp_draw::layer`) and blended into it (`super::blend`).
 //!
-//! They stand over the overlay, as in the player. A file that does not read fails the export: a
-//! video without the layers it was asked for would look finished and is not.
+//! A file that does not read fails the export: a video without the layers it was asked for would
+//! look finished and is not.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -13,8 +13,8 @@ use bsp_draw::layer::Painter;
 use bsp_draw::reel::Reader;
 use bsp_model::time::TimeSpan;
 
-use super::ExportError;
 use super::blend::Nv12;
+use crate::export::ExportError;
 
 pub(crate) struct Layers {
     reader: Reader<BufReader<File>>,
@@ -42,7 +42,7 @@ impl Layers {
             if let Some(layer) = layer {
                 let image = &layer.image;
                 let size = [image.width, image.height];
-                picture.blend_pixels(&image.pixels, size, layer.origin);
+                picture.blend(&image.pixels, size, layer.origin);
             }
         }
         Ok(())

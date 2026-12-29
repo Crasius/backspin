@@ -95,52 +95,6 @@
       "many": "Szenarien"
     }
   },
-  "overlay": {
-    "mouse": {
-      "left": "Linke Maustaste",
-      "right": "Rechte Maustaste",
-      "middle": "Mittlere Maustaste",
-      "x1": "Maustaste 4",
-      "x2": "Maustaste 5",
-      "up": "Mausrad hoch",
-      "down": "Mausrad runter"
-    },
-    "keys": {
-      "minimal": "Minimal",
-      "movement": "Bewegung",
-      "shooter": "Shooter",
-      "racing": "Rennspiel",
-      "left_hand": "Linke Hand"
-    },
-    "trail": {
-      "wrap": "Umlauf",
-      "pan": "Mitlauf",
-      "spring": "Feder"
-    },
-    "speed": {
-      "off": "Aus",
-      "width": "Breite",
-      "colour": "Farbe"
-    },
-    "behind": {
-      "none": "Keiner",
-      "plate": "Platte",
-      "grid": "Raster",
-      "solid": "Einfarbig",
-      "blurred": "Blur"
-    },
-    "pad": {
-      "plate": "Platte",
-      "ink": "Tinte",
-      "heat": "Hitze"
-    },
-    "depth": {
-      "fill": "Füllung",
-      "edge": "Rand",
-      "bar": "Balken",
-      "rail": "Leiste"
-    }
-  },
   "level": {
     "silent": "Sprich, um den Pegel zu sehen.",
     "quiet": "Zu leise",

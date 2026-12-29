@@ -32,7 +32,7 @@ use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::{FrameRate, FrameSize};
 
 use super::ExportError;
-use super::blend::Nv12;
+use super::picture::blend::Nv12;
 use super::spool::Spool;
 use platform::Upload;
 

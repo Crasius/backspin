@@ -145,7 +145,6 @@
     "full_chroma": "A 4:4:4 clip cannot be exported with its overlay.",
     "ten_bit": "A 10-bit clip cannot be exported with its overlay.",
     "no_decoder": "This PC has no decoder for the clip's video.",
-    "no_input": "The clip's input data could not be read.",
     "nothing": "The overlay shows nothing on this clip. Switch Mouse or Keys on and try again.",
     "no_encoder": "The NVIDIA encoder is not available. Another program may be using it, or the graphics driver is too old.",
     "disk_full": "The drive is full. Free some space and try again.",

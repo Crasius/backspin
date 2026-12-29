@@ -1,28 +1,48 @@
 use std::io::Cursor;
 
-use bsp_model::clip::overlay::{CapKey, KeyPos, MousePreset};
+use bsp_model::clip::overlay::{KeyPos, KeySet};
 use bsp_model::time::TimeSpan;
 
 use super::*;
-use crate::keys::{self, CapState};
-use crate::look::{self, HISTORY_MS};
+use crate::reach;
 use crate::sample::{Buttons, DepthSample, KeySample, KeyState, MouseSample};
-use crate::synthetic::{self, caps};
-use crate::track::Track;
-use crate::trail::{self, Trail};
+use crate::synthetic;
+use crate::track::{DepthState, Track};
 
 const HEADER: Header =
     Header { lead_ms: LEAD_MS, keys_recorded: true, auto_counts: None, depth_recorded: false };
 /// The header of a file with a depth track.
 const DEPTH_HEADER: Header = Header { depth_recorded: true, ..HEADER };
 
-/// The span of `bytes` a model needs to draw `at_ms`.
+/// The span of `bytes` a drawing of the last moments before `at_ms` reads.
 fn around(bytes: &[u8], at_ms: u32) -> Track {
     let mut src = Cursor::new(bytes);
     let index = ChunkIndex::scan(&mut src).unwrap();
     let mut span = Track::default();
-    index.load(&mut src, at_ms.saturating_sub(HISTORY_MS), at_ms + 1, &mut span).unwrap();
+    index.load(&mut src, at_ms.saturating_sub(LEAD_MS), at_ms + 1, &mut span).unwrap();
     span
+}
+
+/// What a drawing at `at_ms` sees of `span`: where the mouse is and what is held, and each movement,
+/// key and depth of the last moments with its age.
+type Seen = (([i64; 2], Buttons), (KeySet, bool), DepthState, Vec<(u32, String)>);
+
+fn seen(span: &Track, at_ms: u32) -> Seen {
+    let from = at_ms.saturating_sub(LEAD_MS);
+    let last = |t_ms: u32| (from..=at_ms).contains(&t_ms).then(|| at_ms - t_ms);
+    let mut past: Vec<(u32, String)> = Vec::new();
+    past.extend(span.mouse.iter().filter_map(|own| {
+        Some((last(own.t_ms)?, format!("{:?}", (own.dx, own.dy, own.buttons, own.wheel))))
+    }));
+    past.extend(span.keys.iter().filter_map(|own| {
+        Some((last(own.t_ms)?, format!("{:?}", (own.key, own.vkey, own.state))))
+    }));
+    past.extend(
+        span.depth
+            .iter()
+            .filter_map(|own| Some((last(own.t_ms)?, format!("{:?}", (own.key, own.depth))))),
+    );
+    (span.mouse_state(at_ms + 1), span.key_state(at_ms + 1), span.depth_state(at_ms + 1), past)
 }
 
 #[test]
@@ -121,7 +141,7 @@ fn what_is_no_track_or_a_newer_one_is_an_error_and_never_a_panic() {
 }
 
 #[test]
-fn a_cut_file_draws_the_frames_its_source_drew() {
+fn a_cut_file_shows_at_every_frame_what_its_source_showed() {
     let source = synthetic::file(20, 5);
     // The video cut keeps 6 s to 12 s of the source's video.
     let (in_at, out_at) = (TimeSpan::from_secs(6), TimeSpan::from_secs(12));
@@ -134,24 +154,13 @@ fn a_cut_file_draws_the_frames_its_source_drew() {
     assert_eq!(header, Header { auto_counts: Some(auto), ..HEADER });
     assert!(cut_bytes.len() < source.len() * 6 / 10, "only the lead and the kept part");
 
-    let caps = caps();
-    let (mut from_source, mut from_cut) = (Trail::default(), Trail::default());
-    let (mut caps_source, mut caps_cut) = (Vec::<CapState>::new(), Vec::new());
     // Times in the cut's video: its first frame, the next, the middle, its last.
     for video_ms in [0, 16, 1000, 2504, 3333, 5990] {
         let (source_ms, cut_ms) = (LEAD_MS + 6000 + video_ms, LEAD_MS + video_ms);
         let (source_span, cut_span) = (around(&source, source_ms), around(&cut_bytes, cut_ms));
-        for preset in MousePreset::ALL {
-            let look = preset.look();
-            let counts = look::counts_per_pad(&look, auto);
-            trail::build(&mut from_source, &source_span, &look, counts, source_ms);
-            trail::build(&mut from_cut, &cut_span, &look, counts, cut_ms);
-            assert_eq!(from_cut, from_source, "{preset:?} at {video_ms} ms");
-            assert!(from_cut.points.len() > 2, "{preset:?} at {video_ms} ms draws a line");
-        }
-        keys::state(&mut caps_source, &source_span, &caps, 100, source_ms);
-        keys::state(&mut caps_cut, &cut_span, &caps, 100, cut_ms);
-        assert_eq!(caps_cut, caps_source, "the caps at {video_ms} ms");
+        let from_cut = seen(&cut_span, cut_ms);
+        assert_eq!(from_cut, seen(&source_span, source_ms), "at {video_ms} ms");
+        assert!(from_cut.3.len() > 1000, "the lead is there at {video_ms} ms");
     }
     // The cut ends with its video: nothing after the out point.
     let (_, track) = read(&mut Cursor::new(&cut_bytes)).unwrap();
@@ -174,7 +183,7 @@ fn one_pass_over_a_track_finds_the_lanes_data_the_names_and_the_sensitivity() {
     let index = ChunkIndex::scan(&mut src).unwrap();
     let overview = Overview::scan(&index, &mut src, (0, 8000), 8).unwrap();
     assert!(overview.has_mouse && overview.has_keys && !overview.has_depth);
-    assert_eq!(overview.auto_counts, look::auto_counts(&track.mouse));
+    assert_eq!(overview.auto_counts, reach::auto_counts(&track.mouse));
     // The left button goes down every 900 ms from 100 ms on.
     assert_eq!(overview.clicks, [100, 1000, 1900, 2800, 3700, 4600, 5500, 6400, 7300]);
     // W 7 times, A 7, S 3, D 5 and Space 4.
@@ -216,8 +225,8 @@ fn the_overview_names_the_spans_the_typing_guard_held() {
     let overview = Overview::scan(&index, &mut src, (0, 200_000), 10).unwrap();
     assert_eq!(overview.guards, [(1000, 3000), (50_000, 151_000)]);
     assert_eq!(overview.names.vkey(KeyPos::W), Some(0x5A), "the recorded layout's name");
-    assert!(keys::guarded(&around(&bytes, 120_000), 120_000));
-    assert!(!keys::guarded(&around(&bytes, 4000), 4000));
+    assert!(around(&bytes, 120_000).key_state(120_001).1);
+    assert!(!around(&bytes, 4000).key_state(4001).1);
 }
 
 #[test]
@@ -282,10 +291,6 @@ fn a_file_of_the_first_format_still_reads_and_has_no_depth() {
     assert!(!track.depth_recorded && track.depth.is_empty() && !track.depth_live);
     assert_eq!((&track.mouse, &track.keys), (&now.mouse, &now.keys));
     assert!(track.mouse.len() > 3000 && track.keys.len() > 20);
-    // Its caps are full or empty.
-    let mut states = Vec::new();
-    keys::state(&mut states, &around(&old, 2000), &caps(), look::RAMP_MS, 2000);
-    assert!(states.iter().all(|cap| !cap.live) && states.iter().any(|cap| cap.down));
 }
 
 #[test]
@@ -296,25 +301,17 @@ fn a_cut_file_shows_the_depths_its_source_showed() {
     let header = ChunkIndex::scan(&mut Cursor::new(&cut_bytes)).unwrap().header();
     assert!(header.depth_recorded && header.keys_recorded);
 
-    let caps = caps();
-    let shift = caps.iter().position(|cap| *cap == CapKey::Key(KeyPos::LEFT_SHIFT)).unwrap();
-    let (mut caps_source, mut caps_cut) = (Vec::<CapState>::new(), Vec::new());
     let mut part_way = 0;
     // Times in the cut's video: its first frame, the next, the middle, its last.
     for video_ms in [0, 16, 1000, 2504, 3333, 5990] {
         let (source_ms, cut_ms) = (LEAD_MS + 6000 + video_ms, LEAD_MS + video_ms);
         let (source_span, cut_span) = (around(&source, source_ms), around(&cut_bytes, cut_ms));
-        assert_eq!(
-            cut_span.depth_state(cut_ms + 1),
-            source_span.depth_state(source_ms + 1),
-            "the depths at {video_ms} ms"
-        );
-        keys::state(&mut caps_source, &source_span, &caps, look::RAMP_MS, source_ms);
-        keys::state(&mut caps_cut, &cut_span, &caps, look::RAMP_MS, cut_ms);
-        assert_eq!(caps_cut, caps_source, "the caps at {video_ms} ms");
+        assert_eq!(seen(&cut_span, cut_ms), seen(&source_span, source_ms), "at {video_ms} ms");
         // Shift went down long before the cut: the cut's start state carries it.
-        assert!(caps_cut[shift].live && (caps_cut[shift].depth - 0.4).abs() < 1e-4);
-        part_way += caps_cut.iter().filter(|cap| cap.depth > 0.05 && cap.depth < 0.95).count();
+        let depths = cut_span.depth_state(cut_ms + 1);
+        assert_eq!(depths.depth(KeyPos::LEFT_SHIFT), crate::analog::depth_of(400, 1000));
+        assert!(depths.live);
+        part_way += depths.pressed().filter(|(_, depth)| *depth < 60_000).count();
     }
     assert!(part_way >= 6, "{part_way}");
     // The whole cut: the lead's depth and the kept part's, nothing after the out point.

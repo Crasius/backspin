@@ -30,10 +30,9 @@ use bsp_ipc::storage::message::Outcome;
 use bsp_ipc::storage::message::action::BRING_BACK;
 use bsp_ipc::{ExportFailure, VideoAsk};
 use bsp_media::test_support::{write_clip, write_full_chroma_clip};
-use bsp_model::clip::{AudioTrackKind, InputOverlay, VideoCodec};
-use bsp_model::settings::{LayerSettings, Limit, OverlaySettings, Picture, Settings};
+use bsp_model::clip::{AudioTrackKind, Layers, VideoCodec};
+use bsp_model::settings::{LayerSettings, Limit, Picture, Settings};
 use bsp_model::stats::RecorderState;
-use bsp_store::library::input::input_path;
 use bsp_store::{AppPaths, settings_file};
 
 use self::support::service::Cloud;
@@ -206,8 +205,8 @@ fn net_a_file_made_for_a_link_goes_when_there_is_no_link() {
     assert_eq!(service.files(), 0);
 }
 
-/// Browsers play neither 4:4:4 nor the recorded input: such a clip's picture is encoded again at its
-/// own size, with the overlay the app shows it with.
+/// Browsers play no 4:4:4 and know no add-ons: such a clip's picture is encoded again at its own
+/// size, with what add-ons draw over it where the app shows it so.
 #[test]
 fn net_a_picture_no_browser_shows_is_encoded_again() {
     let encoded = |rig: &Rig| {
@@ -217,22 +216,20 @@ fn net_a_picture_no_browser_shows_is_encoded_again() {
         let VideoAsk::Preset { codec, limit, picture, .. } = &job.video else { panic!("{job:?}") };
         assert_eq!((codec, picture), (&VideoCodec::H264, &Picture::Source));
         assert!(matches!(limit, Limit::Bitrate(_)));
-        job.overlay
+        job.layers.is_some()
     };
     let (rig, _service) = sharing(|video| {
         write_full_chroma_clip(video);
     });
-    assert_eq!(encoded(&rig), None);
+    assert!(!encoded(&rig), "the layers are off");
 
     let (rig, _service) = sharing(|video| {
         write_clip(video, &[AudioTrackKind::Game], None);
     });
-    let on = InputOverlay { on: true, ..InputOverlay::default() };
-    let overlay = OverlaySettings { defaults: on.clone(), ..OverlaySettings::default() };
+    let all = Some(Layers { on: true, ..Layers::default() });
+    let layers = LayerSettings { all, ..LayerSettings::default() };
     let folder = |name: &str| rig.dir.join(name);
     let paths = AppPaths::new(folder("config"), folder("local"), folder("clips"));
-    let layers = LayerSettings::from(&overlay);
-    settings_file::save(&paths, &Settings { overlay, layers, ..Settings::default() }).unwrap();
-    fs::write(input_path(&rig.video), b"input").unwrap();
-    assert_eq!(encoded(&rig), Some(on));
+    settings_file::save(&paths, &Settings { layers, ..Settings::default() }).unwrap();
+    assert!(encoded(&rig));
 }

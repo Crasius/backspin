@@ -3,11 +3,11 @@
 //!
 //! Three kinds of job run through it ([`Job`]):
 //! - **"Save with overlay"** ([`Video::AsSource`]): the clip at its own codec, size, frame rate
-//!   and bitrate with its input overlay burnt in, every sound track copied as bytes. The result
-//!   is a library clip.
+//!   and bitrate with what add-ons draw over it burnt in, every sound track copied as bytes. The
+//!   result is a library clip.
 //! - **An export preset** ([`Video::Preset`]): a copy for sharing. A part of the clip, another
 //!   codec, a smaller picture, fewer frames a second, a bitrate or a file size to stay under,
-//!   one mixed sound track, the overlay burnt in when the clip shows it.
+//!   one mixed sound track, the layers burnt in when the clip shows them.
 //! - **A kept picture** ([`Video::Keep`]): the clip's video as bytes, its tracks mixed into one
 //!   (`keep`). Nothing below on decoding and encoding applies to it.
 //!
@@ -26,8 +26,8 @@
 //!    AAC track; or nothing, when the tracks are copied as they are.
 //! 3. **Encode** (`frames`), one pass: decode on the GPU's own decoder (`bsp_decode`)
 //!    on a thread of its own, from the keyframe before the part, and read each frame back; pick
-//!    the frames of the new rate (`pick`); burn the overlay in (`paint`, `blend`); scale
-//!    (`scale`);
+//!    the frames of the new rate (`pick`); burn the layers in (`picture`); scale
+//!    (`picture::scale`);
 //!    encode with the hardware encoder (`encode`) into a temp file beside the destination
 //!    (`spool`). A job with a size runs this again at a lower bitrate while the result is too
 //!    large, three passes at most (`fit`).
@@ -37,9 +37,9 @@
 //!
 //! # Why the frames are read back
 //! The GPU decodes, and each frame comes back to memory for the CPU blend and the CPU scaler.
-//! Blending there touches only the overlay's pixels, scaling there makes the
+//! Blending there touches only the layers' pixels, scaling there makes the
 //! upload smaller, and neither needs shader code `bsp-gpu` does not have; a 4:4:4 frame becomes
-//! 4:2:0 on the same pass over its chroma (`blend`, Fill). Blending and scaling on the GPU without
+//! 4:2:0 on the same pass over its chroma (`picture::blend`, Fill). Blending and scaling on the GPU without
 //! the read-back are not built.
 //!
 //! # Where it runs
@@ -55,22 +55,17 @@
 //! and the writer removes its `.part` file. Paused, it waits before the next frame or block
 //! with everything open; the file's writing is not paused, it takes seconds.
 
-mod blend;
 pub mod codec_check;
 pub mod compose;
 mod control;
-#[cfg(feature = "drawn-video")]
-pub mod drawn;
 mod encode;
 mod fit;
 mod frames;
 mod job;
-mod layers;
 mod mix;
-mod paint;
 mod pick;
+mod picture;
 pub mod resound;
-mod scale;
 mod source;
 mod spool;
 pub mod still;
@@ -82,19 +77,20 @@ use bsp_media::{TrackSpec, VideoSpec};
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_model::units::FrameSize;
 
-use blend::Nv12;
 use encode::Stage;
 use fit::Target;
-use frames::{Overlay, Pass, Scaled};
-use layers::Layers;
-use paint::Painter;
-use scale::Scaler;
-use source::{Clip, Input};
+use frames::{Pass, Scaled};
+use picture::blend::Nv12;
+use picture::layers::Layers;
+use picture::scale::Scaler;
+use source::Clip;
 use spool::Spool;
 use write::{Encoded, NewFile, Tracks};
 
 /// What a [`Cause::Undecodable`] carries, for the worker that words it (`bsp-recorder`).
 pub use bsp_decode::{DecodeError, Refusal};
+#[cfg(feature = "drawn-video")]
+pub use compose::drawn;
 pub use control::Control;
 pub use job::{Cause, Event, ExportError, Job, Progress, Report, Sound, Step, Timings, Video};
 
@@ -116,7 +112,6 @@ pub fn run(
     let started = clock.now();
     let clip = Clip::open(&job.source, job.range)?;
     let target = Target::resolve(&job.video, &job.sound, &clip)?;
-    let mut overlay = overlay(job, &clip)?;
     let mut layers = job.layers.as_deref().map(Layers::open).transpose()?;
     let mut scaled = scaled(&clip, &target);
     if let Some(folder) = job.destination.parent() {
@@ -151,7 +146,6 @@ pub fn run(
             range: job.range,
             clip: &clip,
             pick: &target.pick,
-            overlay: overlay.as_mut(),
             layers: layers.as_mut(),
             scaled: scaled.as_mut(),
             clock,
@@ -182,31 +176,9 @@ pub fn run(
         passes,
         plan: target.plan,
         pass_bytes,
-        rasters: overlay.as_ref().map_or(0, |overlay| overlay.painter.rasters())
-            + layers.as_ref().map_or(0, Layers::rasters),
+        rasters: layers.as_ref().map_or(0, Layers::rasters),
         timings,
     })
-}
-
-/// The overlay `job` burns into `clip`, if any (see [`Job::overlay`]).
-fn overlay(job: &Job, clip: &Clip) -> Result<Option<Overlay>, ExportError> {
-    let Some(overlay) = &job.overlay else { return Ok(None) };
-    let size = clip.size();
-    let opened = Input::open(&job.source, clip.shown()).and_then(|input| {
-        let painter = Painter::new(overlay, &input.overview, [size.width, size.height])?;
-        if painter.is_empty() {
-            return Err(ExportError::NothingToDraw);
-        }
-        Ok(Overlay { input, painter })
-    });
-    match opened {
-        Err(ExportError::NoInput | ExportError::NothingToDraw)
-            if matches!(job.video, Video::Preset { .. }) || job.layers.is_some() =>
-        {
-            Ok(None)
-        }
-        opened => opened.map(Some),
-    }
 }
 
 /// The scaler for a target smaller than the clip's picture.

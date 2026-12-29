@@ -60,6 +60,7 @@ mod layers;
 pub mod layout;
 mod mode;
 mod on_copy;
+mod opening;
 mod parts;
 mod presets;
 mod receive;
@@ -91,7 +92,7 @@ use ui_view::Painter;
 
 use crate::firsts::{FirstFrames, FirstKey};
 use crate::logic::export::Labels;
-use crate::strips::{self, StripKey, Strips};
+use crate::strips::{self, Strips};
 use act::Intent;
 pub use jobs::{ClipFiles, DiskFiles};
 use jobs::{Done, Writes};
@@ -105,7 +106,7 @@ pub use parts::play_disc_id;
 use receive::Saving;
 pub use recorded::InputShown;
 pub use remote::{Buffered, Fare, Opened, Opener, RemoteClip, RemoteStream, open_on_thread};
-use session::{Course, Session};
+use session::Session;
 pub use shell::{EditorAction, EditorEnv, Neighbour, OpenClip};
 pub use viewer::CopyLine;
 
@@ -234,40 +235,13 @@ impl Editor {
     /// once when the clip it replaces played (module doc, Playing on). A first frame decoded
     /// ahead shows at once (US-03).
     pub fn open(&mut self, clip: OpenClip) {
-        self.open_from(clip, None);
+        opening::open(self, clip, None);
     }
 
     /// Opens `clip`, whose video is not on this PC, from its copy (`remote`) as [`Self::open`]
     /// opens a clip from its file.
     pub fn open_remote(&mut self, clip: OpenClip, copy: RemoteClip) {
-        self.open_from(clip, Some(copy));
-    }
-
-    fn open_from(&mut self, clip: OpenClip, copy: Option<RemoteClip>) {
-        let plays = std::mem::take(&mut self.plays_on);
-        self.leave();
-        let OpenClip { entry, title, previous, next, place } = clip;
-        self.opens += 1;
-        if let Some(copy) = copy {
-            let ctx = self.env.spawner.ctx();
-            let wake = Arc::new(move || ctx.request_repaint());
-            self.remote = Some(remote::Remote::start(copy, wake));
-        } else {
-            self.player.open(&entry.video_path);
-            jobs::facts(entry.id, &entry.video_path, (&self.env.spawner, &self.done));
-        }
-        let now = self.env.clock.wall_now();
-        let mut session =
-            Session::new((entry, title, place), [previous, next], now, self.env.utc_offset_minutes);
-        session.course = if plays { Course::PlayWhenReady } else { Course::Plays };
-        if let Some(draft) = self.drafts.get(&session.entry.id) {
-            session.restore(*draft);
-        }
-        self.session = Some(session);
-        recorded::attach(self);
-        self.full.switched();
-        ahead::strips(self);
-        ahead::firsts(self);
+        opening::open(self, clip, Some(copy));
     }
 
     /// Back in the Viewer returns to the clip details before leaving the clip.
@@ -278,7 +252,7 @@ impl Editor {
     /// Closes the clip: its unsaved points are kept, the player, the strips and the first frames
     /// let go (UM-02), and the window leaves full screen with the next frame.
     pub fn close(&mut self) {
-        self.leave();
+        opening::leave(self);
         self.plays_on = false;
         self.strips.clear();
         self.firsts.clear();
@@ -391,7 +365,7 @@ impl Editor {
             act::apply(self, &ctx);
             act::ask_to_play(self, &ctx);
             ahead::strips(self);
-            self.keep_ahead(tick);
+            ahead::keep(self, tick);
         } else {
             // Lets the player free its GL objects after a close.
             self.player.show(ui, Rect::NOTHING);
@@ -561,63 +535,6 @@ impl Editor {
             session.details.saved_by =
                 crate::logic::words::saved_with(session.entry.sidecar.kind, events);
         }
-    }
-
-    /// Leaves the open clip: the points the user set and did not save stay with the stage (module
-    /// doc, Points not saved yet), the player closes.
-    fn leave(&mut self) {
-        choice::flush(self, true);
-        if let Some(session) = self.session.take() {
-            self.exports.left(session.entry.id);
-            match session.draft().filter(|_| !session.legacy) {
-                Some(draft) => {
-                    self.drafts.insert(session.entry.id, draft);
-                }
-                None => {
-                    self.drafts.remove(&session.entry.id);
-                }
-            }
-        }
-        self.player.close();
-        if let Some(remote) = self.remote.take() {
-            remote.close();
-        }
-    }
-
-    /// Opens the open clip again from `entry`, whose video a cut just replaced: a new session on
-    /// the new file with the neighbours, the title and the place of the old one, on the page the
-    /// app opened.
-    fn reopen(&mut self, entry: ClipEntry) {
-        let Some(old) = self.session.take() else { return };
-        self.drafts.remove(&entry.id);
-        self.opens += 1;
-        self.player.open(&entry.video_path);
-        jobs::facts(entry.id, &entry.video_path, (&self.env.spawner, &self.done));
-        let now = self.env.clock.wall_now();
-        let offset = self.env.utc_offset_minutes;
-        let session = Session::new((entry, old.title, old.place_at), old.neighbours, now, offset);
-        self.session = Some(session);
-        recorded::attach(self);
-        self.mode = self.opened_as;
-        self.full.switched();
-        ahead::strips(self);
-    }
-
-    /// Lets go of the strips and first frames of clips that are no longer the open one or its
-    /// neighbours.
-    fn keep_ahead(&mut self, tick: Tick) {
-        let Some(session) = &self.session else { return };
-        let height = self.strip_height;
-        let mut strips = [StripKey::of(&session.entry, height); 3];
-        let mut firsts = [FirstKey::of(&session.entry); 3];
-        for (slot, neighbour) in session.neighbours.iter().enumerate() {
-            if let Some(neighbour) = neighbour {
-                strips[slot + 1] = StripKey::of(&neighbour.entry, height);
-                firsts[slot + 1] = FirstKey::of(&neighbour.entry);
-            }
-        }
-        self.strips.keep_only(&strips, (tick.pass, tick.now));
-        self.firsts.keep_only(&firsts, (tick.pass, tick.now));
     }
 
     /// Draws the page's parts in reading order (the keyboard's order too); they record what the

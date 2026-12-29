@@ -23,7 +23,6 @@
 //!   press shows over time and the fixed parts of the drawing (the dark edge under the line, the
 //!   click ring's 300 ms) are `bsp_input`'s (`look`, `trail`, `mesh`).
 
-use bsp_i18n::t;
 use serde::{Deserialize, Serialize};
 
 /// An opaque colour.
@@ -66,23 +65,11 @@ pub enum TrailMode {
     Spring,
 }
 
-impl TrailMode {
-    pub const ALL: [Self; 3] = [Self::Wrap, Self::Pan, Self::Spring];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Wrap => t!("overlay.trail.wrap"),
-            Self::Pan => t!("overlay.trail.pan"),
-            Self::Spring => t!("overlay.trail.spring"),
-        }
-    }
-}
-
 /// How many mouse counts cross the pad once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Sensitivity {
-    /// One value per clip, from its movement (`bsp_input::look::auto_counts`).
+    /// One value per clip, from its movement (`bsp_input::file::Overview`).
     #[default]
     Auto,
     /// The user's value.
@@ -101,18 +88,6 @@ pub enum SpeedShows {
     Colour,
 }
 
-impl SpeedShows {
-    pub const ALL: [Self; 3] = [Self::Off, Self::Width, Self::Colour];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Off => t!("overlay.speed.off"),
-            Self::Width => t!("overlay.speed.width"),
-            Self::Colour => t!("overlay.speed.colour"),
-        }
-    }
-}
-
 /// What lies behind the line.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -123,18 +98,6 @@ pub enum Backdrop {
     Plate,
     /// That plate with a dot grid on it, which moves with the path in pan mode.
     Grid,
-}
-
-impl Backdrop {
-    pub const ALL: [Self; 3] = [Self::None, Self::Plate, Self::Grid];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::None => t!("overlay.behind.none"),
-            Self::Plate => t!("overlay.behind.plate"),
-            Self::Grid => t!("overlay.behind.grid"),
-        }
-    }
 }
 
 /// The look of the mouse pad (module doc). The default is the preset Plate.
@@ -231,14 +194,6 @@ pub enum MousePreset {
 impl MousePreset {
     pub const ALL: [Self; 3] = [Self::Plate, Self::Ink, Self::Heat];
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Plate => t!("overlay.pad.plate"),
-            Self::Ink => t!("overlay.pad.ink"),
-            Self::Heat => t!("overlay.pad.heat"),
-        }
-    }
-
     /// The preset's values.
     pub const fn look(self) -> MouseLook {
         let plate = MouseLook {
@@ -289,18 +244,6 @@ pub enum DepthShows {
     Bar,
 }
 
-impl DepthShows {
-    pub const ALL: [Self; 3] = [Self::Fill, Self::Edge, Self::Bar];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Fill => t!("overlay.depth.fill"),
-            Self::Edge => t!("overlay.depth.edge"),
-            Self::Bar => t!("overlay.depth.bar"),
-        }
-    }
-}
-
 /// The face of the cap labels. Inter ships with the app; the other two are Windows' own, read
 /// from the system's font folder and never shipped. A look that names a face this PC lacks
 /// draws in Inter.
@@ -313,18 +256,6 @@ pub enum KeyFont {
     SegoeUi,
 }
 
-impl KeyFont {
-    pub const ALL: [Self; 3] = [Self::Inter, Self::Bahnschrift, Self::SegoeUi];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Inter => "Inter",
-            Self::Bahnschrift => "Bahnschrift",
-            Self::SegoeUi => "Segoe UI",
-        }
-    }
-}
-
 /// What lies behind the group of caps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -335,18 +266,6 @@ pub enum KeysBackdrop {
     Solid,
     /// The picture under that plate, smoothed, under the plate's colour.
     Blurred,
-}
-
-impl KeysBackdrop {
-    pub const ALL: [Self; 3] = [Self::None, Self::Solid, Self::Blurred];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::None => t!("overlay.behind.none"),
-            Self::Solid => t!("overlay.behind.solid"),
-            Self::Blurred => t!("overlay.behind.blurred"),
-        }
-    }
 }
 
 /// How a cap looks in one of its two states, idle and pressed. A colour at 0 % does not show.
@@ -453,14 +372,6 @@ pub enum KeysPreset {
 
 impl KeysPreset {
     pub const ALL: [Self; 3] = [Self::Fill, Self::Edge, Self::Rail];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Fill => t!("overlay.depth.fill"),
-            Self::Edge => t!("overlay.depth.edge"),
-            Self::Rail => t!("overlay.depth.rail"),
-        }
-    }
 
     /// The preset's look values.
     pub const fn look(self) -> KeysLook {

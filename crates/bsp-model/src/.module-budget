@@ -1,0 +1,1 @@
+One module per vocabulary the crates share (clips, settings, events, games, time, units, jobs, add-on switches): each is a public path of this crate that every other one names, and a sub-folder would only lengthen those paths.

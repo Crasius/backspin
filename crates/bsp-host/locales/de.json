@@ -8,7 +8,8 @@
     "not_allowed": "Du erlaubst diesem Add-on nicht, deine Clips aufzubewahren",
     "refused": "Du hast nicht erlaubt, dass Clips dorthin gehen",
     "asks": "Backspin fragt dich erst, ob Clips dorthin dürfen",
-    "no_place": "Es ist noch kein Ort eingerichtet"
+    "no_place": "Es ist noch kein Ort eingerichtet",
+    "no_window": "Das Fenster von Backspin ist nicht offen, und über diesem Clip zeichnen Add-ons"
   },
   "net": {
     "not_found": "{host} wurde nicht gefunden",

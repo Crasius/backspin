@@ -14,7 +14,7 @@
 //! moment, Space plays and pauses, F adds the clip to the favourites or takes it out, Delete asks
 //! to delete it, E opens Trim, F2 puts the keyboard in the Name field, Escape leaves full screen or
 //! goes back to the library. Up, Down and M set the listening volume, "<" and ">" step the speed
-//! ([`typed`]). T shows or hides the clip's input overlay on both pages. X opens the Export list on
+//! ([`typed`]). T shows or hides the layers over the clip on both pages. X opens the Export list on
 //! both pages and in full screen; a digit then picks a preset in it, the list's own keys.
 //!
 //! # Trim's keys
@@ -79,7 +79,7 @@ pub enum Command {
     Slower,
     /// "?": the sheet of every key.
     Keys,
-    /// T: the clip's input overlay on or off; nothing on a clip without input data.
+    /// T: the layers over the clip on or off; nothing on a clip no layer can stand over.
     Overlay,
     /// X: the Export list of presets.
     Export,

@@ -27,13 +27,13 @@ use bsp_draw::reel::{Reel, Stands, Stretch, Writer};
 use bsp_model::clip::Trim;
 use bsp_model::clip::overlay::Place as Stood;
 use egui::{Context, Rect, pos2};
-use ui_editor::logic::layers::{STRETCH, Steps, size_for, stand};
+use ui_editor::logic::layers::{STRETCH, Steps, part_rect, size_for, stand};
 use ui_theme::theme::{self, Palette};
 use ui_view::{Added, Places, drawing};
 
 use super::worker::JobFile;
 use crate::app::App;
-use crate::app::host::{self, State};
+use crate::app::host::{self, line::State};
 
 /// The stretches asked for beyond the one that is waited for.
 const AHEAD: u64 = 2;
@@ -164,7 +164,7 @@ fn write(from: &Receiver<Fed>, dir: &Path) -> io::Result<Result<Option<JobFile>,
 
 /// The window's side: what is being gathered.
 pub(super) struct Gatherer {
-    layers: Layers,
+    pub layers: Layers,
     runs: Vec<Run>,
 }
 
@@ -309,7 +309,7 @@ impl Run {
         let picture = Rect::from_min_max(pos2(0.0, 0.0), pos2(width, height));
         let stood = stand((&added.contribution, drawn), self.size, kept, picture);
         let stands = stood.map_or_else(Stands::default, |(place, extent)| {
-            let rect = ui_overlay::rules::part_rect(place, extent, picture);
+            let rect = part_rect(place, extent, picture);
             let middle = [rect.center().x / width, rect.center().y / height];
             Stands { middle, point: rect.height() / drawn.size[1].max(1.0) / height }
         });

@@ -15,7 +15,8 @@
 //! - **Where clips go.** A clip leaves this PC only for a place the user said yes to, once per
 //!   add-on and place ([`Places`]). A place is the origin with a fingerprint of the path and of the
 //!   secrets that were really put into the request: the webhook of another channel is another
-//!   place, and the user is asked again. A sign-in counts as its service. A copy an add-on had made is the clip it was made of.
+//!   place, and the user is asked again; after a no only when they click. A sign-in counts as its
+//!   service. A copy an add-on had made is the clip it was made of.
 //! - **An add-on that knows something of the user** (`Keep::knows_user`) asks for every request the
 //!   same way, since nobody can say what is in it; and so it does for an address it opens in the
 //!   browser and for a sign-in, whose addresses can hold it as well ([`Own::may_tell`]).
@@ -75,6 +76,8 @@ pub(crate) struct Own {
     pub(crate) hosts: Hosts,
     /// Where it may send clips (module doc).
     pub(crate) places: Arc<Places>,
+    /// Whether a click is behind it, which may bring up a question after a no.
+    pub(crate) is_waited_for: bool,
 }
 
 impl Own {
@@ -100,7 +103,7 @@ impl Own {
         work: &Work,
     ) -> Result<(), Fault> {
         let place = format!("{}#{print}", address.origin());
-        self.places.may_go(&place, work, || {
+        self.places.may_go(&place, (work, self.is_waited_for), || {
             work.ask_to_send(clips.to_vec(), bytes, address.host.clone())?;
             work.send(Event::Destination { addon: work.addon().to_owned(), place: place.clone() });
             Ok(())

@@ -140,6 +140,7 @@ impl Core {
             let text = "It may open or copy one thing for each click of the user";
             return self.answer(&key, Err(fault(FaultKind::NotAllowed, text)));
         }
+        let is_waited_for = self.is_waited_for();
         let Some(own) = self.addons.get(&key.addon) else { return };
         if let Err(refused) = permission::check(&own.package, &own.choice.refused, &own.keep, &op) {
             tracing::warn!("{}: {refused}", key.addon);
@@ -172,7 +173,7 @@ impl Core {
             }
             Op::Clips(op) => self.start_change(key, op),
             Op::Http(request) => {
-                let own = own.for_requests();
+                let own = own.for_requests(is_waited_for);
                 let media = Arc::clone(&self.parts.media);
                 let shared = Arc::clone(&self.parts.shared);
                 self.work(key, move |work| http::send(request, &own, &shared.lines, &*media, work));
@@ -191,7 +192,7 @@ impl Core {
             }
             Op::Job { .. } | Op::JobProgress { .. } => self.start_job(&key, op),
             // Giving a file back costs a game nothing, and until then it lies on the drive.
-            Op::Media(op) if !self.is_waited_for() && !matches!(op, MediaOp::GiveBack { .. }) => {
+            Op::Media(op) if !is_waited_for && !matches!(op, MediaOp::GiveBack { .. }) => {
                 self.hold(key, op);
             }
             Op::Media(op) => {
@@ -202,7 +203,7 @@ impl Core {
             Op::Recorder(op) => self.start_order(&key, op, recorder),
             Op::Storage(op) => self.storage_op(key, op),
             op if op.opens_address().is_some() && own.keep.knows_user() => {
-                let own = own.for_requests();
+                let own = own.for_requests(is_waited_for);
                 self.work(key, move |work| {
                     let address = op.opens_address().unwrap_or_default();
                     let op = match (own.may_tell(address, "browser", work), op) {
@@ -218,7 +219,7 @@ impl Core {
                 });
             }
             Op::SignIn(service) => {
-                let own = own.for_requests();
+                let own = own.for_requests(is_waited_for);
                 // The user began anew: the page of the last one leads nowhere.
                 if let Some(last) = self.signing.insert(key.addon.clone(), key.clone())
                     && let Some(Opened { doing: Doing::Work(cancel), .. }) = self.open.get(&last)
@@ -228,7 +229,7 @@ impl Core {
                 self.work(key, move |work| sign_in::sign_in(service, &own, work));
             }
             Op::SignOut { secret } => {
-                let own = own.for_requests();
+                let own = own.for_requests(is_waited_for);
                 self.work(key, move |work| {
                     own.keep.sign_out(&secret, &|url| own.may_dial(url));
                     work.send(Event::SecretChanged(work.addon().to_owned()));

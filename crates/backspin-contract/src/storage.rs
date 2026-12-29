@@ -20,7 +20,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{ClipId, Span};
 use crate::is_default;
-use crate::op::Media;
 
 /// Where the clips go, which ones, and when.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,9 +197,6 @@ pub struct StorageState {
     /// What the test of the line found, in Mbit/s.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<u32>,
-    /// Clips that lie there and are missing here ([`StorageOp::Find`]).
-    #[serde(skip_serializing_if = "is_default")]
-    pub found: Found,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,23 +235,17 @@ pub enum Check {
 
 /// A stretch of uploads, from its first clip to its last.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Upload {
-    pub done: u32,
-    pub total: u32,
-    /// 0 to 1.
+    /// Bytes, of the clips that go in this stretch.
+    pub sent: u64,
+    pub total: u64,
+    /// 0 to 1; it never runs backwards when clips join.
     pub part: f32,
-    /// How long it still takes, once that is known.
+    /// Bits a second.
+    pub rate: Option<u64>,
+    /// How long it still takes, once that is known; below a minute it is no nearer than that.
     pub left: Option<Span>,
-}
-
-/// The look for clips that lie there and are missing here.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Found {
-    pub is_looking: bool,
-    pub done: u32,
-    pub total: u32,
-    /// How many came into the library.
-    pub added: u32,
 }
 
 /// What an add-on can ask of its storage. Each needs [`crate::package::Permission::Storage`].
@@ -270,15 +260,6 @@ pub enum StorageOp {
     Measure,
     /// Sends clips now, however old they are.
     Send(Vec<ClipId>),
-    /// Brings the clips into the library that lie there and are missing here.
-    Find,
-    /// Sends one more file there, beside no clip. Its name there, a `String`.
-    Put {
-        name: String,
-        file: Media,
-    },
-    /// Deletes what [`StorageOp::Put`] made.
-    Remove(String),
 }
 
 /// The interface an add-on with a [`Signed`] target provides. Its methods; their arguments

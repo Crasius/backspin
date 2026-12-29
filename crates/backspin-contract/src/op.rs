@@ -461,7 +461,7 @@ impl Op {
     pub fn sends_clips(&self) -> bool {
         let request = match self {
             Self::Http(request) => request,
-            Self::Storage(StorageOp::Send(_) | StorageOp::Put { .. }) => return true,
+            Self::Storage(StorageOp::Send(_)) => return true,
             _ => return false,
         };
         match &request.body {

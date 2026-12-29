@@ -558,6 +558,7 @@
     "open": "Abrir",
     "open_of": "Abrir {name}",
     "foot": "{needs} · Versión {version}",
+    "no_answer": "Su programa no respondió.",
     "jobs": "Add-ons trabajando"
   },
   "ask": {

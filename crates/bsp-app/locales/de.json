@@ -558,6 +558,7 @@
     "open": "Öffnen",
     "open_of": "{name} öffnen",
     "foot": "{needs} · Version {version}",
+    "no_answer": "Das Programm dafür hat nicht geantwortet.",
     "jobs": "Add-ons bei der Arbeit"
   },
   "ask": {

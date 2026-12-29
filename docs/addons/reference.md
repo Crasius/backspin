@@ -220,6 +220,21 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.closed()` | The lines of an `item` are folded until the user opens it. |
 | `.drags(item: impl ToString)` | Lets it be dragged; a drop gets `item` as `Dropped::Item`. |
 | `.menu(entries: impl IntoIterator<Item = Entry>)` | Its menu on a right click. |
+| `.on_change(action: impl Action<T, V, M>)` | What a change does: the handler gets the new value. |
+| `.placeholder(own: impl Into<String>)` | What stands in it while it is empty. |
+| `.on_submit(action: impl Action<T, String, M>)` | What Enter does: the handler gets the text. |
+| `.suggests(own: impl IntoIterator<Item = impl Into<String>>)` | Offered while the user types. |
+| `.lines(own: u16)` | A text area of this many lines. |
+| `.focused()` | Takes the keyboard when it appears. |
+| `.on_pick(action: impl Action<T, Picked, M>)` | What switching a row does. |
+| `.on_create(offer: impl Into<String>, action: impl Action<T, String, M>)` | What typing a name no row has does, and what the offer is called: `Create`. |
+| `.step(own: f32)` | Parts land on multiples of it. |
+| `.picked(key: impl Into<String>)` | The part that has its handles, by its key. |
+| `.overlapping()` | A part may be dropped on another one. |
+| `.on_place(action: impl Action<T, Placed, M>)` | What the end of a drag does. |
+| `.on_pick(action: impl Action<T, Picked, M>)` | What a click on a part does: show it as the picked one. |
+| `.step(own: f64)` | How far an arrow or a key goes. |
+| `.unit(own: impl Into<String>)` | What stands behind the number: `s`, `%`. |
 | `.gap(gap: Space)` | Between its children. |
 | `.pad(pad: Space)` | Around its children. |
 | `.align(align: Align)` | Where its children stand across the direction they run in. |
@@ -243,21 +258,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.danger()` | A button that takes something away for good. |
 | `.busy(own: bool)` | A button that is at work. |
 | `.in_one_line()` | Clips in one line that scrolls sideways. |
-| `.on_change(action: impl Action<T, V, M>)` | What a change does: the handler gets the new value. |
-| `.placeholder(own: impl Into<String>)` | What stands in it while it is empty. |
-| `.on_submit(action: impl Action<T, String, M>)` | What Enter does: the handler gets the text. |
-| `.suggests(own: impl IntoIterator<Item = impl Into<String>>)` | Offered while the user types. |
-| `.lines(own: u16)` | A text area of this many lines. |
-| `.focused()` | Takes the keyboard when it appears. |
-| `.on_pick(action: impl Action<T, Picked, M>)` | What switching a row does. |
-| `.on_create(offer: impl Into<String>, action: impl Action<T, String, M>)` | What typing a name no row has does, and what the offer is called: `Create`. |
-| `.step(own: f32)` | Parts land on multiples of it. |
-| `.picked(key: impl Into<String>)` | The part that has its handles, by its key. |
-| `.overlapping()` | A part may be dropped on another one. |
-| `.on_place(action: impl Action<T, Placed, M>)` | What the end of a drag does. |
-| `.on_pick(action: impl Action<T, Picked, M>)` | What a click on a part does: show it as the picked one. |
-| `.step(own: f64)` | How far an arrow or a key goes. |
-| `.unit(own: impl Into<String>)` | What stands behind the number: `s`, `%`. |
 
 ## A drawing: `drawing(..)`
 

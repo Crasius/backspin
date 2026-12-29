@@ -5,6 +5,9 @@
 //! The one exception is a measurement file ([`is_measurement`]): a tool that prints a duration or
 //! a rate. It may read the clock, and every test in it is ignored as `measure: ...`, so the check
 //! never runs it.
+//!
+//! In the add-on SDK ([`ADD_ON_SDK`]) `sleep` is the add-ons' own (`backspin::time::sleep`): an
+//! operation of the host, which goes on when a test says that time passes (`TestApp::passes`).
 
 use crate::finding::{Finding, Rule};
 use crate::items::attribute;
@@ -28,6 +31,7 @@ const CLOCK_NAMES: &[&str] = &[
     "Stopwatch",
     "Watchdog",
 ];
+const ADD_ON_SDK: &str = "crates/backspin/";
 /// A clock only as a call: `RecorderState::Recording` has a field of this name.
 const CLOCK_CALL: &str = "elapsed";
 const MEASURE_REASON: &str = "measure: ";
@@ -45,6 +49,13 @@ pub fn check(path: &str, source: &Source, file_is_test: bool, findings: &mut Vec
     for (index, token) in source.tokens.iter().enumerate() {
         let name = token.text.as_str();
         let is_call = || source.tokens.get(index + 1).is_some_and(|next| next.text == "(");
+        let is_of_a_thread = || {
+            let before = index.checked_sub(3).and_then(|at| source.tokens.get(at));
+            before.is_some_and(|before| before.text == "thread")
+        };
+        if name == "sleep" && path.starts_with(ADD_ON_SDK) && !is_of_a_thread() {
+            continue;
+        }
         let is_clock = CLOCK_NAMES.contains(&name) || (name == CLOCK_CALL && is_call());
         if is_clock && (file_is_test || source.is_test_line(token.line)) {
             findings.push(Finding::at(
@@ -147,6 +158,13 @@ mod tests {
         for (path, file_is_test, expected) in cases {
             assert_eq!(lines_of(path, text, file_is_test), expected, "{path}");
         }
+    }
+
+    #[test]
+    fn the_sleep_of_an_add_on_is_no_clock_and_that_of_a_thread_is() {
+        let text = "sleep(secs(3)).await;\nstd::thread::sleep(PAUSE);\n";
+        assert_eq!(lines_of("crates/backspin/tests/runtime.rs", text, true), [2]);
+        assert_eq!(lines_of("crates/bsp-host/tests/turns.rs", text, true), [1, 2]);
     }
 
     #[test]

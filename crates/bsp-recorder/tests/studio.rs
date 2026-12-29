@@ -18,7 +18,7 @@ use bsp_media::Mp4File;
 use bsp_media::sound::SoundReader;
 use bsp_media::test_support::{TempDir, write_clip, write_nal_clip};
 use bsp_model::clip::{AudioTrackKind, ClipKind, Sidecar, VideoCodec};
-use bsp_model::time::{QpcClock, TimeSpan};
+use bsp_model::time::{ManualClock, TimeSpan};
 use bsp_store::library::picture::{self, Stamp};
 use bsp_store::library::{ClipEntry, read_entry, write_new};
 use bsp_studio::worker::Recorder;
@@ -91,9 +91,13 @@ fn an_addon_gets_a_video_a_copy_and_other_sound_from_the_real_worker() {
     let library = Arc::new(Folder { dir: folder, clips: known, kept: Mutex::default() });
     let recorder = Recorder(PathBuf::from(env!("CARGO_BIN_EXE_backspin-recorder")));
     let own = dir.join("on its way");
-    let studio =
-        Studio::new(Arc::<Folder>::clone(&library), Box::new(recorder), Arc::new(QpcClock), own)
-            .unwrap();
+    let studio = Studio::new(
+        Arc::<Folder>::clone(&library),
+        Box::new(recorder),
+        Arc::new(ManualClock::default()),
+        own,
+    )
+    .unwrap();
 
     let words = Kind::Text { text: "Best of today".to_owned(), style: TextStyle::Display };
     let moment = Kind::Picture(Picture::ClipAt { clip: ClipId(1), at: secs(1) });

@@ -9,7 +9,7 @@
 //! new [`backspin_contract::storage::STORAGE`], which touches no add-on that is none.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use quote::ToTokens;
 use syn::{Attribute, Fields, Item, Type};
@@ -38,18 +38,28 @@ fn lines_only_in(page: &str, other: &str, mark: char) -> String {
     only.map(|line| format!("{mark} {line}")).collect::<Vec<_>>().join("\n")
 }
 
-/// Each file of the contract by its name, in order.
-fn sources(src: &Path) -> Vec<(String, syn::File)> {
-    let files = std::fs::read_dir(src).expect("the source is there");
-    let mut files: Vec<_> = files.map(|own| own.expect("it can be read").path()).collect();
-    files.retain(|file| file.extension().is_some_and(|ending| ending == "rs"));
-    files.sort();
-    let read = |file: std::path::PathBuf| {
-        let source = std::fs::read_to_string(&file).expect("it is text");
-        let name = file.file_stem().unwrap_or_default().display().to_string();
-        (name, syn::parse_file(&source).expect("it compiles"))
+/// Each topic of the contract by its name, in order: a file, or a folder with its `mod.rs` first.
+fn sources(src: &Path) -> Vec<(String, Vec<Item>)> {
+    let topic = |path: PathBuf| {
+        let name = path.file_stem().unwrap_or_default().display().to_string();
+        let mut files = if path.is_dir() { sorted(&path) } else { vec![path] };
+        files.sort_by_key(|file| !file.ends_with("mod.rs"));
+        files.retain(|file| file.extension().is_some_and(|ending| ending == "rs"));
+        files.retain(|file| !file.ends_with("tests.rs"));
+        let read = |file: PathBuf| {
+            let source = std::fs::read_to_string(file).expect("it is text");
+            syn::parse_file(&source).expect("it compiles").items
+        };
+        (name, files.into_iter().flat_map(read).collect())
     };
-    files.into_iter().map(read).collect()
+    sorted(src).into_iter().map(topic).collect()
+}
+
+fn sorted(folder: &Path) -> Vec<PathBuf> {
+    let inside = std::fs::read_dir(folder).expect("the source is there");
+    let mut inside: Vec<_> = inside.map(|own| own.expect("it can be read").path()).collect();
+    inside.sort();
+    inside
 }
 
 /// What an add-on is told grows while add-ons from before are still out there: every enum in it has
@@ -58,8 +68,8 @@ fn sources(src: &Path) -> Vec<(String, syn::File)> {
 fn whatever_an_add_on_is_told_can_grow() {
     let sources = sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
     let mut types = BTreeMap::new();
-    for (module, file) in &sources {
-        for item in &file.items {
+    for (module, items) in &sources {
+        for item in items {
             if let Item::Struct(syn::ItemStruct { ident, .. })
             | Item::Enum(syn::ItemEnum { ident, .. }) = item
             {
@@ -115,8 +125,8 @@ fn names(ty: &Type) -> Vec<(Option<String>, String)> {
 fn contract(src: &Path) -> String {
     let version = backspin_contract::CONTRACT;
     let head = format!("Contract {version}. Written by tests/schema.rs; `?` may be left out.\n");
-    let parts = sources(src).into_iter().map(|(name, source)| {
-        let types: String = source.items.iter().filter_map(described).collect();
+    let parts = sources(src).into_iter().map(|(name, items)| {
+        let types: String = items.iter().filter_map(described).collect();
         if types.is_empty() {
             return types;
         }

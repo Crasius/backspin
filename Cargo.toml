@@ -122,6 +122,11 @@ ui-view = { path = "crates/ui-view" }
 # The door to an add-on's module; only the add-on host and its compiler link it.
 bsp-wasm = { path = "crates/bsp-wasm" }
 
+# Reading and writing Rust: the macros of the add-on SDK, and the tests that write its pages from
+# the code.
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }
 # Serialisation of sidecars, settings, IPC messages and GSI payloads; repo-lint reads
 # `cargo metadata` with serde_json too.
 serde = { version = "1", features = ["derive", "rc"] }

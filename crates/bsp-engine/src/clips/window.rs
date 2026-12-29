@@ -80,7 +80,7 @@ pub(crate) fn plan_clip(
             let mut events = request.markers.clone();
             let bookmarks = recent.within(request.start - MARKER_LEAD, request.end);
             // A match report's request holds the live bookmarks of its window already
-            // (`control::report`, `mark_live`).
+            // (`control::sources::report`, `mark_live`).
             events.extend(bookmarks.filter(|e| e.kind == bookmark && !request.markers.contains(e)));
             events.sort_by_key(|event| event.time);
             ClipPlan {

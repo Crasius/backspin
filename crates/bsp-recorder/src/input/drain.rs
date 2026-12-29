@@ -1,7 +1,7 @@
 //! The drain: while input is kept, the window thread no longer wakes for every Raw
 //! Input report. It reads every queued report once per [`DRAIN_PERIOD`] and gives each a stamp
 //! on the recording clock; the `bsp-analog` thread reads its keyboard the same way
-//! (`crate::analog`).
+//! (`crate::input::analog`).
 //!
 //! - **Why.** A thread's wake-up costs 5 to 13 µs, whatever it then does, and a report's own
 //!   work 2 ns: one wake-up per report is 1.3 % of a core for a 1 kHz mouse

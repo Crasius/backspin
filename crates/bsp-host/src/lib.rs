@@ -43,7 +43,7 @@ mod work;
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, RwLock};
 use std::thread::{self, JoinHandle};
 
@@ -117,8 +117,16 @@ pub struct Host {
     _server: HostServer,
 }
 
-impl Host {
-    pub fn start(launch: Launch) -> Result<Self, IpcError> {
+/// A core that has not begun, with the queue of its events and the pipe that fills it.
+struct Made {
+    core: Core,
+    events: Sender<Event>,
+    arrived: Receiver<Event>,
+    server: HostServer,
+}
+
+impl Made {
+    fn of(launch: Launch) -> Result<Self, IpcError> {
         let Launch { paths, programs, pipe, compiler, secrets, limits, seams, language, stays } =
             launch;
         // Before anything is read; the app says a change (`library`).
@@ -149,7 +157,7 @@ impl Host {
             lines: Lines::default(),
             pictures,
         });
-        let own = Core::new(Parts {
+        let core = Core::new(Parts {
             paths,
             programs,
             shared,
@@ -160,8 +168,15 @@ impl Host {
             storages,
             stays,
         });
+        Ok(Self { core, events, arrived, server })
+    }
+}
+
+impl Host {
+    pub fn start(launch: Launch) -> Result<Self, IpcError> {
+        let Made { core, events, arrived, server } = Made::of(launch)?;
         let core =
-            thread::Builder::new().name("bsp-host".into()).spawn(move || own.run(&arrived))?;
+            thread::Builder::new().name("bsp-host".into()).spawn(move || core.run(&arrived))?;
         Ok(Self { events, core: Some(core), _server: server })
     }
 

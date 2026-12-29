@@ -12,7 +12,7 @@
 //! - **What is kept.** [`InputCapture::keep`] tells the log what the session records
 //!   (`bsp_input::Capture`: nothing while no session records input) and whether the recorded game
 //!   is in front. The capture's `depth` switch passes through for the log's gate; this thread
-//!   reads no press depth (that is the `bsp-analog` thread's, `crate::analog`). The log
+//!   reads no press depth (that is the `bsp-analog` thread's, `crate::input::analog`). The log
 //!   drops every report outside both, every key outside the capture set and everything while
 //!   its typing guard holds (`bsp_input::log`, What is kept). The window thread calls `keep` on
 //!   every change and from its 100 ms foreground poll, which also lets the log close a resting
@@ -33,7 +33,7 @@
 //!   ([`DrainStats`]). The
 //!   line names the depth samples the log took in the session too; the keyboard's reports, their
 //!   gaps and the `bsp-analog` thread's CPU time are that thread's own line
-//!   (`crate::analog::DepthSummary`), which shares the gap buckets and the CPU share below.
+//!   (`crate::input::analog::DepthSummary`), which shares the gap buckets and the CPU share below.
 
 use std::fmt;
 use std::time::Duration;
@@ -41,6 +41,7 @@ use std::time::Duration;
 use bsp_input::{Capture, KeyReport, LogReader, LogStats, LogWriter, MouseReport};
 use bsp_model::time::{TimeSpan, Timestamp};
 
+pub mod analog;
 mod drain;
 
 pub(crate) use drain::spread;

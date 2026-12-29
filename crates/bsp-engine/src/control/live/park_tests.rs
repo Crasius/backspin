@@ -24,7 +24,7 @@ use super::*;
 use crate::control::detect_tests::{Harness, KILL, at, detected, edit_rules, near, settings};
 use crate::control::session::Input;
 use crate::control::settings::take_sent;
-use crate::control::stats_tests::{post as post_stats, watch};
+use crate::control::sources::stats_tests::{post as post_stats, watch};
 use crate::control::{ControlMessage, Scope, clips, effects};
 use crate::test_kinds::declared;
 

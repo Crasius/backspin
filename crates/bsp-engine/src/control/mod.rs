@@ -26,11 +26,9 @@
 //! The session state machine ([`session`]) decides what each input does to a run; [`effects`]
 //! carries out its effects on the holder's pipeline ([`live`]) and the recordings, and hands the
 //! capture from run to run; [`clips`] saves clips, routes each event to the run of the game its
-//! source names and takes the disk thread's reports; [`stats`] runs the stats-files sources of
-//! the runs' games; [`report`] fetches a finished match's report and cuts its clips;
-//! [`log_tail`] runs their log sources, whose facts are the runs' match facts
-//! (`run::facts`: the mode gate and the rounds every source's events obey); [`games`] keeps the
-//! catalog and the detected games in step; [`integrations`] tells what each game's sources do now;
+//! source names and takes the disk thread's reports; [`sources`] runs what hears the games beside
+//! their pictures (stats files, logs, match reports) and tells what each game's sources do now;
+//! [`games`] keeps the catalog and the detected games in step;
 //! [`addons`] takes what the add-ons say and want; [`meter`] runs the Audio page's microphone meter while the app asks for it; [`scope`] holds
 //! which processes and games the engine sees (all of them, but in a test) and where it reads the
 //! focus; [`settings`] keeps each run on its game's settings.
@@ -43,16 +41,13 @@ mod addons;
 mod clips;
 mod effects;
 mod games;
-mod integrations;
 mod live;
-mod log_tail;
 mod meter;
-mod report;
 mod run;
 mod scope;
 mod session;
 mod settings;
-mod stats;
+mod sources;
 mod ticks;
 
 pub(crate) use addons::Mailbox;
@@ -72,15 +67,11 @@ mod games_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]
-mod log_tail_tests;
-#[cfg(test)]
 mod poll_tests;
 #[cfg(test)]
 mod push_tests;
 #[cfg(test)]
 mod runs_tests;
-#[cfg(test)]
-mod stats_tests;
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -123,10 +114,11 @@ use crate::recording::writer::RecordingOutcome;
 use crate::stats::StageCounters;
 use crate::stats_files::{Arrival, StatsWatch};
 
-use self::integrations::Integrations;
 use self::run::Run;
 use self::run::front::Front;
 use self::session::Input;
+use self::sources::integrations::{self, Integrations};
+use self::sources::{log_tail, polls, report, stats};
 
 /// The control channel's bound (crate doc, Queues).
 pub(crate) const CONTROL_MESSAGES: usize = 64;
@@ -447,7 +439,7 @@ impl Control {
             | ControlMessage::Shutdown => {}
             ControlMessage::Command(command) => self.command(&command),
             ControlMessage::Gsi(game, said, at) => clips::gsi_said(self, &game, *said, at),
-            ControlMessage::Poll(update, at) => clips::poll_update(self, &update, at),
+            ControlMessage::Poll(update, at) => polls::update(self, &update, at),
             ControlMessage::Stats(update, arrival) => stats::update(self, *update, arrival),
             ControlMessage::Log(update, arrival) => log_tail::update(self, *update, arrival),
             ControlMessage::Report(update, number, arrival) => {

@@ -21,7 +21,7 @@ use backspin_contract::view::{MenuEntry, Value};
 use bsp_i18n::{Text, text};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::ids::ClipId;
-use egui::{Key, KeyboardShortcut, Modifiers, Response, Ui};
+use egui::{Response, Ui};
 use ui_theme::theme::icons::Icon;
 use ui_view::{Added, Places};
 use ui_widgets::controls::menu::{self, Entry, Menu};
@@ -251,7 +251,8 @@ pub(in crate::ui) fn keys(ui: &Ui, page: &Page<'_>) {
     let lines = lines(&target, false);
     let all = lines.iter().flat_map(|line| std::iter::once(line).chain(&line.beside));
     for line in all.filter(|line| line.why.is_none() && !line.is_resting) {
-        let (Some(does), Some(key)) = (&line.does, line.key.as_deref().and_then(shortcut)) else {
+        let (Some(does), Some(key)) = (&line.does, line.key.as_deref().and_then(ui_view::shortcut))
+        else {
             continue;
         };
         if ctx.input_mut(|input| ui_theme::keys::consume_shortcut(input, key)) {
@@ -259,21 +260,6 @@ pub(in crate::ui) fn keys(ui: &Ui, page: &Page<'_>) {
             return;
         }
     }
-}
-
-/// The key an add-on names: `Ctrl+D`, `Ctrl+Shift+M`, `C`.
-fn shortcut(named: &str) -> Option<KeyboardShortcut> {
-    let mut modifiers = Modifiers::NONE;
-    let mut key = None;
-    for part in named.split('+').map(str::trim) {
-        match part.to_ascii_lowercase().as_str() {
-            "ctrl" => modifiers |= Modifiers::COMMAND,
-            "shift" => modifiers |= Modifiers::SHIFT,
-            "alt" => modifiers |= Modifiers::ALT,
-            _ => key = Some(Key::from_name(part)?),
-        }
-    }
-    Some(KeyboardShortcut::new(modifiers, key?))
 }
 
 /// The menu of a group's or a day's heading `owner` while it is open: the group's own entries, then
@@ -342,21 +328,4 @@ fn pick_own(places: &Places, group: &Said, (index, sub): (usize, Option<usize>))
 pub(in crate::ui) fn has_any(places: &Places, group: Option<&Said>, game: Option<&str>) -> bool {
     group.and_then(Said::group).is_some_and(|group| !group.menu.is_empty())
         || !places.at(&Place::GroupMenu, game).is_empty()
-}
-
-#[cfg(test)]
-mod tests {
-    use egui::{Key, KeyboardShortcut, Modifiers};
-
-    use super::shortcut;
-
-    #[test]
-    fn the_keys_add_ons_name_are_read() {
-        let of = |modifiers, key| Some(KeyboardShortcut::new(modifiers, key));
-        assert_eq!(shortcut("Ctrl+D"), of(Modifiers::COMMAND, Key::D));
-        assert_eq!(shortcut("ctrl + Shift+m"), of(Modifiers::COMMAND | Modifiers::SHIFT, Key::M));
-        assert_eq!(shortcut("C"), of(Modifiers::NONE, Key::C));
-        assert_eq!(shortcut("Ctrl+"), None);
-        assert_eq!(shortcut("Hyper+D"), None);
-    }
 }

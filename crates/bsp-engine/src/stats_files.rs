@@ -29,7 +29,7 @@
 //!   issue. A history that did not answer for a run (`StatsUpdate::HistoryUnread`) is a warning
 //!   in the log under the label and changes no state: the watch reads on, and the run that
 //!   follows was judged by the folder alone.
-//! - **Seen** ([`StatsWatch::seen`], for `control::integrations`): each game's watch since its
+//! - **Seen** ([`StatsWatch::seen`], for `control::sources::integrations`): each game's watch since its
 //!   folder read, cleared when it fails, and its failure until it reads again.
 
 use bsp_events::stats_files::{Highscore, Run, StatsCounts, StatsThread, StatsUpdate};

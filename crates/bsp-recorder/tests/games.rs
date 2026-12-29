@@ -24,7 +24,7 @@ use bsp_host::{Compile, Host, Launch, Seams};
 use bsp_integration::{Game, GameAnswer, GameAsk, GameCode, LogLine, Native, RoundError};
 use bsp_ipc::{HostClient, PipeEvent};
 use bsp_model::game::{GameId, GameSource};
-use bsp_model::time::{QpcClock, TimeSpan, Timestamp, WallTime};
+use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_recorder::host::HostLink;
 use bsp_store::AppPaths;
 use bsp_store::packages::{CODE_FILE, PACKAGE_FILE, SHIPPED_FOLDER};
@@ -110,7 +110,7 @@ impl Stage {
         app.send(&ToHost::Switch { addon: id.to_owned(), is_on: true }).unwrap();
 
         let start = Box::new(|| panic!("the host is there"));
-        let link = HostLink::new(pipe, start, Arc::new(QpcClock)).unwrap();
+        let link = HostLink::new(pipe, start, Arc::new(ManualClock::default())).unwrap();
         let (heard, engine) = channel();
         let numbers = AtomicU64::new(1);
         link.listen(move |said| {

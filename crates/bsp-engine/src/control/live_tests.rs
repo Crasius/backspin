@@ -90,6 +90,20 @@ fn a_lost_device_is_retried_on_schedule_with_the_issue_and_given_up_with_the_rec
     assert_eq!(live.encoder_health().failure(), Some(spent), "the issue stays");
 }
 
+/// A recording on a buffer without threads runs until it is stopped: its feeds stay open, so the
+/// writer of a test's recording never ends by itself.
+#[test]
+fn a_buffer_without_threads_holds_the_feeds_until_the_recording_stops() {
+    let ring = Arc::new(SharedRing::new(ByteSize::from_mib(1), TimeSpan::from_secs(30)));
+    let mut live = Live::without_threads(ring, Arc::new(SessionSpecs::default()));
+    let (video, video_out) = feed(4_096);
+    let (audio, audio_out) = feed(4_096);
+    super::feeds::start(&mut live, Feeds { video, audio });
+    assert!(!video_out.is_finished() && !audio_out.is_finished(), "the recording runs");
+    super::feeds::stop(&mut live);
+    assert!(video_out.is_finished() && audio_out.is_finished(), "the recording ends");
+}
+
 /// A buffer's parks and resumes keep its capture session (module doc, Park; `capture`, Why
 /// kept): 20 of them start no session; a failed resume leaves it parked, not stopped, and the
 /// next try resumes it; only the buffer's stop ends it.

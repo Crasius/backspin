@@ -137,9 +137,9 @@ struct Where {
 
 /// What the user reads of the place of a storage that signs its addresses: the hosts it may send to.
 /// Only one of ours goes by its name there; anybody can call itself so.
-fn signed_to(own: &super::Own, name: &str) -> String {
+fn hosts_of(own: &super::Own) -> Option<String> {
     if own.found.is_ours {
-        return name.to_owned();
+        return None;
     }
     let mut hosts: Vec<&str> = Vec::new();
     for wish in &own.package.setup.permissions {
@@ -150,11 +150,14 @@ fn signed_to(own: &super::Own, name: &str) -> String {
             hosts.push(host);
         }
     }
-    hosts.join(", ")
+    hosts.sort_unstable();
+    Some(hosts.join(", "))
 }
 
-/// Where `target` leads, which the user reads as `signed` where the add-on signs addresses; `None` while something of it is still missing, which the engine says.
-fn place_of(target: &Target, signed: &str, keep: &Keep) -> Option<Where> {
+/// Where `target` leads; `None` while something of it is still missing, which the engine says. Where
+/// the add-on signs addresses the user reads `hosts` and says yes to those and no other, or
+/// `name` for one of ours.
+fn place_of(target: &Target, (name, hosts): (&str, Option<&str>), keep: &Keep) -> Option<Where> {
     let print = |names: &[&String]| {
         let secrets = names.iter().map(|name| keep.secret(name).ok().flatten());
         let secrets: Option<Vec<_>> = secrets.collect();
@@ -180,8 +183,10 @@ fn place_of(target: &Target, signed: &str, keep: &Keep) -> Option<Where> {
             (!path.is_empty()).then_some(place)
         }
         Target::Signed(own) => {
-            let place = Where { key: format!("signed {}", own.account), to: signed.to_owned() };
-            (!own.account.is_empty()).then_some(place)
+            let hosts_known = hosts.map(|hosts| format!("#{}", print_of([hosts].into_iter())));
+            let key = format!("signed {}{}", own.account, hosts_known.unwrap_or_default());
+            let place = Where { key, to: hosts.unwrap_or(name).to_owned() };
+            (!own.account.is_empty() && hosts != Some("")).then_some(place)
         }
     }
 }
@@ -268,7 +273,8 @@ impl Core {
             match takeover::take_over(&id, &self.parts.paths, &before, &own.keep) {
                 Ok(Some(known)) => {
                     own.choice.is_on = own.choice.is_on.or(Some(known.is_on));
-                    let place = known.target.as_ref().and_then(|to| place_of(to, "", &own.keep));
+                    let place =
+                        known.target.as_ref().and_then(|to| place_of(to, ("", None), &own.keep));
                     own.choice.destinations.extend(place.map(|place| place.key));
                     tracing::info!("{id} goes on where the program before it was");
                     self.taken.insert(id, Some(known));
@@ -423,8 +429,9 @@ impl Core {
         };
         let may = |asked| permission::allow(&own.package, &own.choice.refused, &asked).is_ok();
         let is_allowed = may(Permission::Storage) && may(Permission::SendClips);
-        let place =
-            place_of(&said.target, &signed_to(own, &said.name), &own.keep).filter(|_| is_allowed);
+        let hosts = hosts_of(own);
+        let place = place_of(&said.target, (&said.name, hosts.as_deref()), &own.keep);
+        let place = place.filter(|_| is_allowed);
         let unasked = place.filter(|place| !own.choice.destinations.contains(&place.key));
         let is_refused = kept.refused.is_some()
             && kept.refused.as_ref() == unasked.as_ref().map(|place| &place.key);
@@ -476,11 +483,12 @@ impl Core {
         self.settle(id);
     }
 
-    /// The window that was asked is gone: the next one is asked again.
+    /// The window that was asked is gone: another one is asked, or the next that comes.
     pub(super) fn unasked(&mut self, id: &str) {
         if let Some(kept) = self.storages.get_mut(id) {
             kept.asked = None;
         }
+        self.settle(id);
     }
 
     /// A window is there: it is asked what waited for one.

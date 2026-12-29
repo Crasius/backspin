@@ -21,7 +21,7 @@ use backspin_contract::op::{Fault, HttpRequest, Op, Question, SignIn, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
 use backspin_contract::storage::{Folder, STORAGE, Signed, Storage, StorageOp};
-use backspin_contract::{Blob, encode};
+use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::TargetId;
@@ -151,9 +151,14 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     states(&place.app(Who::App));
     assert_eq!(videos_in(&nas), Vec::<PathBuf>::new());
 
-    // Off and on is a new start, and the user is asked again.
+    // Off and on is a new start, and the user is asked again: in the newest window, and in the
+    // other one when that is closed without an answer.
+    let newest = place.app(Who::App);
+    states(&newest);
     app.switch("network-share", false);
     app.switch("network-share", true);
+    asked(&newest);
+    drop(newest);
     let ask = asked(&app).0;
     app.answer(ask, encode(&true));
     app.state("network-share", |own| own.storage.is_some());
@@ -221,6 +226,49 @@ fn a_strangers_storage_is_asked_about_by_its_host_and_after_a_no_only_by_a_click
     let (addon, contribution) = ("cloudy".to_owned(), "again".to_owned());
     app.send(ToHost::Run { addon, contribution, about: About::None });
     assert_eq!(asked(&app).1, "store.example");
+}
+
+/// Regression: a yes to a stranger's storage held for every host a later version of it asked for.
+#[test]
+fn a_yes_to_a_strangers_storage_ends_when_it_may_reach_another_host() {
+    let place = Place::new("more-hosts");
+    let version = |hosts: &[&str]| {
+        let signed = Signed { account: "a".to_owned() };
+        let content = Content::Storage(Box::new(Storage::new("Backspin Cloud", signed)));
+        let (view, content) = (ViewId(ASKED), Blob(encode(&content)));
+        let hosts = hosts.iter().map(|host| Permission::Internet((*host).to_owned()));
+        let own = [Permission::Storage, Permission::SendClips];
+        let permissions: Vec<_> = own.into_iter().chain(hosts).collect();
+        let storage = Contribution::new("storage", Where::Storage, "Backspin Cloud");
+        let setup = may(&permissions, vec![storage]);
+        let shown = vec![FromAddon::Shown { view, revision: 1, content }];
+        let module = Module::new(setup.clone()).on("Show", "", shown).made();
+        write_package(&place.paths.user_packages_dir().join("cloudy"), "cloudy", &module, setup);
+    };
+    version(&["store.example"]);
+    let (seams, _pipe) = storages("hosts-1", KeyStore::in_memory());
+    let host: Host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    app.switch("cloudy", true);
+    let (ask, to) = asked(&app);
+    assert_eq!(to, "store.example");
+    app.answer(ask, encode(&true));
+    app.state("cloudy", |own| own.storage.is_some());
+    drop((app, host));
+
+    version(&["store.example", "more.example"]);
+    let (seams, _pipe) = storages("hosts-2", KeyStore::in_memory());
+    let _host: Host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    let to = app.until(|notice| match notice {
+        FromHost::AskToSend { to, .. } => Some(to),
+        FromHost::Addons(own) | FromHost::Welcome { addons: own, .. } => {
+            assert!(own.iter().all(|own| own.storage.is_none()), "it goes on without a question");
+            None
+        }
+        _ => None,
+    });
+    assert_eq!(to, "more.example, store.example");
 }
 
 /// What an add-on heard or saw may go along with the clips, so the question says it.
@@ -658,9 +706,22 @@ fn the_network_share_works_from_its_settings_to_its_page() {
     app.send(ToHost::SaveSettings { addon, game: None, clip: None, values });
     let (ask, _) = asked(&app);
     app.answer(ask, encode(&true));
-    let state = app.state("network-share", |own| own.storage.is_some());
-    assert_eq!(state.storage.as_deref(), Some("share"));
-    page(&app, "It works");
+    // The page may say so before the host does, so one wait takes both.
+    let (mut name, mut works) = (None, false);
+    app.until(|notice| {
+        match notice {
+            FromHost::Addons(addons) => {
+                name = addons.into_iter().find_map(|own| own.storage).or(name.take());
+            }
+            FromHost::Shown { content, .. } => {
+                let content: Content = decode(&content.0).unwrap();
+                works |= format!("{content:?}").contains("It works");
+            }
+            _ => {}
+        }
+        (works && name.is_some()).then_some(())
+    });
+    assert_eq!(name.as_deref(), Some("share"));
     // It is loaded again under its open page, which goes on.
     app.send(ToHost::Reload { addon: "network-share".to_owned() });
     page(&app, "It works");

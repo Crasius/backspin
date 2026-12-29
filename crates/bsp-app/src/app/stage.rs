@@ -67,7 +67,7 @@ use super::addons::ui::Streaming;
 use super::exports::Exports;
 use super::ui_state::UiState;
 use ui_library::logic::words;
-use ui_player::{Env, Player, Sound};
+use ui_player::{Env, Player, Sound, Surface};
 use ui_theme::toasts::Toasts;
 use ui_view::Painter;
 
@@ -130,11 +130,16 @@ pub struct Stage {
 }
 
 impl Stage {
-    /// The app's one editor on `env`, with its own player on `sound` decoding on the app's GPU,
-    /// and the levels, the listening level and the speed the app kept.
-    pub fn new(ctx: &egui::Context, env: EditorEnv, sound: Sound, kept: &UiState) -> Self {
+    /// The app's one editor on `env`, with its own player on `sound` and `surface` decoding on the
+    /// app's GPU, and the levels, the listening level and the speed the app kept.
+    pub fn new(
+        ctx: &egui::Context,
+        env: EditorEnv,
+        (sound, surface): (Sound, Box<dyn Surface>),
+        kept: &UiState,
+    ) -> Self {
         let clock = Arc::clone(&env.clock);
-        let player = Player::new(Env::new(ctx, Arc::clone(&clock), sound));
+        let player = Player::with_surface(Env::new(ctx, Arc::clone(&clock), sound), surface);
         let mut editor = Editor::new(env, player);
         editor.set_levels(kept.levels.clone());
         editor.set_playback(kept.playback);

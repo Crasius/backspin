@@ -198,7 +198,7 @@ impl World {
             addons: super::parts::AddonParts::none(),
             host: super::host::HostParts::none(),
             recorder: self.recorder.recorder(),
-            editor_sound: Sound::Off,
+            editor_out: (Sound::Off, Box::<ui_player::GlSurface>::default()),
             strips: None,
             reduced_motion: true,
             text_scale: 1.0,

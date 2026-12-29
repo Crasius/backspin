@@ -301,11 +301,19 @@ fn is_windowless(name: &str) -> bool {
     matches!(name, "ui-theme" | "ui-widgets")
 }
 
-/// The app's crates: the `bsp-app` bin and the `ui-*` crates below it, plus `render-icon`, the dev
-/// tool that draws the app icon (a UI asset; it ships nothing and links into no binary), and
-/// `bsp-setup`, the setup with its own window.
+/// The app's crates: the `bsp-app` bin and the `ui-*` crates below it, plus `bsp-setup`, the setup
+/// with its own window, and two tools: `render-icon` draws the app icon (a UI asset; it ships
+/// nothing and links into no binary), `backspin-tool` draws the picture of an add-on's view for its
+/// author.
 fn is_ui_owner(name: &str) -> bool {
-    name == "bsp-app" || name == "bsp-setup" || name == "render-icon" || name.starts_with("ui-")
+    matches!(name, "bsp-app" | "bsp-setup" | "render-icon" | "backspin-tool")
+        || name.starts_with("ui-")
+}
+
+/// `bsp-draw` draws covers and layers into a video without a window: it reads the app's icons,
+/// which are SVG, and none of the other UI crates.
+fn may_use(krate: &str, ui_crate: &str) -> bool {
+    is_ui_owner(krate) || (krate == "bsp-draw" && ui_crate == "resvg")
 }
 
 pub fn check_crates(crates: &[Crate]) -> Vec<Finding> {
@@ -342,7 +350,7 @@ pub fn check_crates(crates: &[Crate]) -> Vec<Finding> {
                     ),
                 ));
             }
-            if UI_CRATES.contains(&name) && !is_ui_owner(&krate.name) {
+            if UI_CRATES.contains(&name) && !may_use(&krate.name, name) {
                 findings.push(Finding::file(
                     Rule::UiDependency,
                     &manifest,
@@ -680,6 +688,8 @@ mod tests {
             krate("bsp-app", &[("ui-player", false), ("egui_kittest", true)]),
             krate("repo-lint", &[("bsp-model", false)]),
             krate("render-icon", &[("resvg", false)]),
+            krate("backspin-tool", &[("egui", false), ("egui_kittest", false)]),
+            krate("bsp-draw", &[("resvg", false), ("egui", false)]),
         ];
         assert_eq!(
             found(&crates),
@@ -688,6 +698,7 @@ mod tests {
                 (Rule::CrateDirection, "crates/bsp-capture/Cargo.toml".to_owned()),
                 (Rule::CrateDirection, "crates/bsp-recorder/Cargo.toml".to_owned()),
                 (Rule::CrateDirection, "crates/repo-lint/Cargo.toml".to_owned()),
+                (Rule::UiDependency, "crates/bsp-draw/Cargo.toml".to_owned()),
             ]
         );
     }

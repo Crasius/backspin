@@ -505,9 +505,14 @@ impl CloudDesk {
 impl Desk for CloudDesk {
     type Mail = Mail;
 
-    const SWEEP: bsp_addon_kit::copies::Sweep = sweep;
+    fn sweep(&self) -> bsp_addon_kit::copies::Sweep {
+        sweep
+    }
+
     /// The service takes no checksum of a whole object.
-    const CHECKSUM: bool = false;
+    fn checksum(&self) -> bool {
+        false
+    }
 
     fn rules(&self) -> CloudSettings {
         self.settings.as_rules()
@@ -550,15 +555,16 @@ impl Desk for CloudDesk {
         self.save(moves);
     }
 
-    fn waits_text(&self, reason: WaitReason) -> Text {
-        match reason {
+    fn waits_text(&self, reason: WaitReason) -> Kept {
+        let words: Text = match reason {
             WaitReason::NoTarget => text!("waits.signed_out"),
             WaitReason::NotTested if self.trouble.is_some() => text!("waits.no_answer"),
             WaitReason::NotTested => text!("waits.unread"),
             WaitReason::KeysMissing => text!("waits.no_plan"),
             WaitReason::NoRecorder => text!("waits.no_recorder"),
             other => other.message(),
-        }
+        };
+        words.into()
     }
 
     fn badge(&self, reason: WaitReason) -> &'static str {

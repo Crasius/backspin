@@ -3,10 +3,14 @@
 //! the first start. With `BSP_SHOTS` set it writes each of them in the dark and the light look, at a
 //! large and the smallest window.
 
+use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
 use backspin_contract::op::Op;
-use backspin_contract::package::{Package, Permission};
-use backspin_contract::view::{Kind, Node, TextStyle};
+use backspin_contract::package::{self, Package, Permission};
+use backspin_contract::place::{Contribution, Place};
+use backspin_contract::view::{Kind, Node, TextStyle, Weight};
+use bsp_draw::reel::Reader;
+use bsp_model::clip::overlay;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
@@ -15,6 +19,7 @@ use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::shots;
 
 use super::{Clip, Stage, World, shots_on};
+use crate::app::exports::layers::NoLayers;
 use crate::app::host::fake::{self, FakeHost};
 use crate::app::nav::{Page, Section};
 use crate::app::ui_state::UiState;
@@ -187,10 +192,33 @@ fn the_first_start_asks_once_and_sets_only_switches() {
     assert_eq!(stage.page(), Page::Library);
     let addons = stage.harness.state().host.places.addons();
     assert!(addons.iter().all(|addon| !addon.is_on), "every add-on is off");
+    assert_only_records(&stage, &host);
+
     let world = stage.into_world();
     let mut parts = world.parts();
     assert!(parts.ui_state.value.setup_seen, "it is through for good");
     parts.host = host.parts();
+    host.take_told();
+    let mut stage = world.start_with(parts);
+    stage.settle();
+    assert_only_records(&stage, &host);
+    assert_eq!(host.take_told(), [], "nobody asked for the host");
+    stage.open(Page::Addons);
+    assert!(host.is_up(), "the list of add-ons is the host's");
+    assert!(stage.harness.query_by_role_and_label(Role::Switch, "Discord").is_some());
+    stage.open(Page::Library);
+    assert_only_records(&stage, &host);
+}
+
+/// The smallest Backspin: no host runs, and nothing of an add-on stands anywhere.
+fn assert_only_records(stage: &Stage, host: &FakeHost) {
+    assert!(!host.is_up(), "no host runs");
+    let places = &stage.harness.state().host.places;
+    for piece in fake::addons().iter().flat_map(|addon| &addon.package.setup.contributions) {
+        let there = places.at_every_game(&piece.place);
+        assert!(there.is_empty(), "{:?} shows {:?}", piece.place, there[0].contribution.title);
+    }
+    assert!(stage.harness.query_by_role(Role::Tab).is_none(), "the library has no navigation");
 }
 
 /// The two themes that come with Backspin, as their packages say them, beside the other add-ons.
@@ -237,6 +265,109 @@ fn a_theme_is_picked_in_the_settings_worn_at_once_and_kept() {
     click(&mut stage, Role::ComboBox, "Colours");
     click(&mut stage, Role::MenuItemCheckBox, "Backspin");
     assert_eq!(ground(&stage), own);
+}
+
+/// An add-on with colours of its own wears them on its page, and the app around it stays as it is.
+#[test]
+fn an_add_ons_page_wears_its_own_colours_until_the_user_switches_them_off() {
+    let mut addons = fake::addons();
+    let own = [("frame", "#0a1420"), ("text_primary", "#f0e6d2"), ("accent", "#c8aa6e")];
+    let light = [("frame", "#f3ecdc"), ("text_primary", "#2b2110"), ("accent", "#8a6a1f")];
+    addons[0].package.setup.look = Some(package::Theme::both(own, light));
+    let id = addons[0].package.id.clone();
+    let name = addons[0].package.name.clone();
+    let host = FakeHost::new(addons).with_view("matches/matches", history());
+    let mut stage = start("host-own-look", &host, &UiState::default());
+    click(&mut stage, Role::Tab, "Match history");
+    if shots_on() {
+        shoot(&mut stage, "own-look");
+    }
+    let wears = |stage: &Stage| stage.harness.state().host.places.look_of(&id).is_some();
+    assert!(wears(&stage));
+
+    stage.open(Page::Addons);
+    click(&mut stage, Role::Button, &format!("About {name}"));
+    switch(&mut stage, "Use the add-on's own colours");
+    assert!(!wears(&stage));
+    assert_eq!(stage.harness.state().ui_state.hidden_pieces, [format!("{id}/:look")]);
+}
+
+/// What an add-on draws over a clip comes to an export as the player shows it: where the user put
+/// it, in the colours worn, for the whole clip, and not at all once the add-on is off.
+#[test]
+fn an_export_gets_the_layers_the_player_shows() {
+    let mut addons = fake::addons();
+    let layer = Contribution::new("keys", Place::Overlay, "Keys");
+    addons[0].package.setup.contributions.push(layer);
+    let id = addons[0].package.id.clone();
+    let piece = format!("{id}/keys");
+    let drawing = Drawing::new(216.0, 108.0).rect([0.0; 2], [216.0, 108.0], 4.0, Color::Text);
+    let host = FakeHost::new(addons).with_layer(&piece, &drawing, 30);
+    // Twice as large as the add-on draws it.
+    let put = overlay::Place { x: 2_500, y: 7_500, height: 1_852 };
+    let layers = vec![((id.clone(), "keys".to_owned()), put)];
+    let mut stage = start("host-layers", &host, &UiState { layers, ..UiState::default() });
+
+    let folder = stage.world.scratch.paths().local_dir().join("layers");
+    let entry = stage.harness.state().library.entries()[0].clone();
+    let layers = stage.harness.state().exports.layers();
+    let gathered = |stage: &mut Stage| {
+        let (_, asked) = layers.ask(&entry.video_path, None).unwrap();
+        stage.settle();
+        asked.write(&folder).unwrap()
+    };
+    let file = gathered(&mut stage).unwrap();
+    let mut reader = Reader::new(std::fs::File::open(file.path()).unwrap()).unwrap();
+    assert!((reader.reel().size[1] - 1080.0).abs() < f32::EPSILON);
+    let last = u64::try_from(entry.sidecar.duration.as_hns() / 10).unwrap() - 1;
+    for at in [0, last] {
+        let shown = reader.at(at).unwrap();
+        let [Some((drawn, stands))] = shown.as_slice() else { panic!("one layer at {at}") };
+        assert!(matches!(&drawn.shapes[..], [Shape::Rect { fill: Some(Color::Rgba(..)), .. }]));
+        assert!((stands.point * 1080.0 - 2.0).abs() < 0.01, "{stands:?}");
+        assert!((stands.middle[0] - 0.25).abs() < 0.001 && (stands.middle[1] - 0.75).abs() < 0.001);
+    }
+    drop(reader);
+    let path = file.path().to_path_buf();
+    drop(file);
+    assert!(!path.exists(), "it goes with the export");
+
+    let (stop, asked) = layers.ask(&entry.video_path, None).unwrap();
+    stop.now();
+    assert_eq!(asked.write(&folder).err(), Some(NoLayers::Cancelled));
+
+    stage.harness.state().host.places.switch(&id, false);
+    stage.settle();
+    assert!(gathered(&mut stage).is_none(), "nothing of an add-on that is off");
+}
+
+/// A page with a title, a card and a few lines of matches.
+fn history() -> Node {
+    let line = |text: &str, style| Node::from(Kind::Text { text: text.to_owned(), style });
+    let row = |name: &str, score: &str| {
+        let children = vec![
+            line(name, TextStyle::Label),
+            Node::from(Kind::Spacer),
+            line(score, TextStyle::Body),
+        ];
+        let row = Node { children, ..Node::from(Kind::Row) };
+        Node { children: vec![row], ..Node::from(Kind::Card) }
+    };
+    let mut button = Node::from(Kind::Button {
+        label: "Play the best clip".to_owned(),
+        icon: None,
+        weight: Weight::Primary,
+        is_busy: false,
+    });
+    button.look.width = Some(180.0);
+    let children = vec![
+        line("Three wins today", TextStyle::Title),
+        row("Ahri, victory", "12 / 3 / 9"),
+        row("Orianna, victory", "7 / 2 / 14"),
+        row("Ahri, defeat", "4 / 6 / 5"),
+        button,
+    ];
+    Node { children, ..Node::from(Kind::Column) }
 }
 
 #[test]

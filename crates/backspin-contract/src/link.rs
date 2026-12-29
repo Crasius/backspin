@@ -20,11 +20,19 @@ use crate::place::WallFilter;
 use crate::view::Value;
 use crate::{Blob, is_default};
 
+/// The interface a game's add-on provides for [`ToHost::Heard`]: its method [`GAME_ASK`] takes an
+/// encoded `bsp_integration::GameAsk` and gives an encoded `GameAnswer`, at once. The host calls it
+/// at the add-on that is on and whose package brings the game, before everything else that waits for it.
+pub const GAME_INTERFACE: &str = "backspin.game/1";
+pub const GAME_ASK: &str = "ask";
+
 /// What a view is about, with clips as ids ([`crate::place::Subject`] is the same with the clips themselves).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum About {
     #[default]
     None,
+    /// Only whether it is there now ([`crate::place::Subject::Whether`]).
+    Whether,
     Game(String),
     Clip(ClipId),
     Clips(Vec<ClipId>),

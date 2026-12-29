@@ -2,10 +2,8 @@
 //! the sheet of the app's frame, over a temp library of synthetic clips, and asserts state and
 //! geometry, never pixels. Each frame also runs `ui_theme`'s accessibility check.
 //!
-//! - [`collections`]: the rail (Ctrl+B, picking, create, rename, reorder and reparent by drag and
-//!   by keyboard, a refused cycle, clips dropped on a row), the quick add of C, the rule line and
-//!   its popover, the filter's Collection field and Save as collection, the delete question, the
-//!   empty collection, the idle frame and the collections' shots.
+//! - [`added`]: what add-ons put on the wall: groups, cards, menus, keys and the choice of a
+//!   grouping, over a played host ([`host`]).
 //! - [`grid`]: the column rule at four widths, the day groups with their counts, the day's best
 //!   clip 2x2 and its switch, a lit tile's plates and the overlay without a moved rect, the
 //!   skeleton's rects, the scroll anchor and the idle frame.
@@ -18,7 +16,7 @@
 //!   chips, the empty wall's ways back, the kept filter, the keyboard alone, and the wheel over
 //!   the hover overlay.
 //! - [`wall`]: the date rail and Back to today, the blurred stand-in, the overlay's switch, and
-//!   the details panel with its reflow, name, tags, favourite and steps.
+//!   the details panel with its reflow, name, favourite and steps.
 //! - [`edits`]: the optimistic favourite, rename and delete, their revert, Retry and the stale
 //!   refresh.
 //! - [`select`]: the multi-selection by Ctrl and Shift click in a filtered grid and by keyboard,
@@ -29,11 +27,12 @@
 //!   entries in the clip menu and the delete dialog's "also there".
 //! - [`states`]: the empty library, no favourites and no match with their ways on, the card of a
 //!   clip that cannot play, and the layout checks.
+//! - [`wall_measure`]: what the groups cost a frame of the scrolling wall (a tool, not a test).
 //!
 //! Each module is `#[cfg(test)]` so the test exemptions in `clippy.toml` cover its helpers too.
 
 #[cfg(test)]
-mod collections;
+mod added;
 #[cfg(test)]
 mod edits;
 #[cfg(test)]
@@ -44,6 +43,8 @@ mod filters;
 mod grid;
 #[cfg(test)]
 mod held;
+#[cfg(test)]
+mod host;
 #[cfg(test)]
 mod interaction;
 #[cfg(test)]
@@ -56,3 +57,5 @@ mod states;
 mod support;
 #[cfg(test)]
 mod wall;
+#[cfg(test)]
+mod wall_measure;

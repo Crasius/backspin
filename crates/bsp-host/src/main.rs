@@ -3,13 +3,29 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use bsp_host::{Host, Launch, Seams};
+use bsp_host::{Host, Launch, Seams, StudioWork};
 use bsp_ipc::{HOST, SingleInstance};
+use bsp_model::exe::RECORDER;
 use bsp_model::time::QpcClock;
 use bsp_store::logging::{self, HOST_LOG};
+
+/// The parts of the host that others make (`bsp_host::Seams`).
+fn seams() -> Seams {
+    let programs = std::env::current_exe().ok();
+    let programs = programs.as_deref().and_then(Path::parent).unwrap_or(Path::new(""));
+    let media = Box::new(StudioWork::new(program(programs, RECORDER, "backspin-recorder.exe")));
+    Seams { media, ..Seams::default() }
+}
+
+/// One of our programs under its shipped name, or under cargo's in a build's folder.
+fn program(folder: &Path, shipped: &str, built: &str) -> PathBuf {
+    let (shipped, built) = (folder.join(shipped), folder.join(built));
+    if shipped.exists() || !built.exists() { shipped } else { built }
+}
 
 fn main() -> ExitCode {
     // Kept until the end: it is what makes this the only one.
@@ -19,7 +35,7 @@ fn main() -> ExitCode {
         Err(_unchecked) => return ExitCode::FAILURE,
     };
     // Without the data folders there is no log to report to, so the exit code is all there is.
-    let Ok(launch) = Launch::of_user(Seams::default()) else { return ExitCode::FAILURE };
+    let Ok(launch) = Launch::of_user(seams()) else { return ExitCode::FAILURE };
     let _log = logging::init(&launch.paths, HOST_LOG, Arc::new(QpcClock)).ok();
     tracing::info!("Backspin Host {} starting", env!("CARGO_PKG_VERSION"));
     match Host::start(launch) {

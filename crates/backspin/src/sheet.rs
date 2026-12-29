@@ -19,7 +19,7 @@ use crate::view::View;
 /// impl Sheet for Phone {
 ///     fn view(&self) -> View { .. }
 ///     async fn run(&self) -> Result {
-///         let offer = lan::offer(self.clip.video(), &self.clip.title).await?;
+///         let offer = files::offer(self.clip.video(), &self.clip.title).await?;
 ///         self.address.set(Some(offer.url().to_owned()));
 ///         offer.fetched().await                  // the user closes: this ends, the offer too
 ///     }
@@ -32,7 +32,7 @@ pub trait Sheet: 'static {
     fn view(&self) -> View;
 
     /// Runs while the sheet is open. Closing ends it where it waits, and everything it holds
-    /// ends with it.
+    /// ends with it. An error closes the sheet, and the user reads its line.
     async fn run(&self) -> Result {
         Ok(())
     }
@@ -68,7 +68,15 @@ fn show<S: Sheet>(title: String, sheet: S, is_popup: bool) {
     };
     run::open_sheet(id.clone(), Rc::new(open));
 
-    let running = run::spawn(id.clone(), Some(Box::pin(async move { sheet.run().await })));
+    let own = id.clone();
+    let work = async move {
+        let result = sheet.run().await;
+        if result.is_err() {
+            run::order(Op::CloseSheet { id: own });
+        }
+        result
+    };
+    let running = run::spawn(id.clone(), Some(Box::pin(work)));
     let closed = run::work_only(Op::Sheet {
         id: id.clone(),
         title,

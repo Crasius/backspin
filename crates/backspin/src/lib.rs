@@ -14,7 +14,7 @@
 //! #[fact]
 //! struct Sent { at: Time }
 //!
-//! #[derive(Settings, Default)]
+//! #[derive(Settings)]
 //! struct Prefs {
 //!     /// Webhook address
 //!     /// Discord shows it under Channel settings, Integrations.
@@ -66,7 +66,9 @@
 //! | show long work | [`jobs`] |
 //! | make a video, change sound | [`media`] |
 //! | save clips, record | [`recorder`] |
+//! | keep clips elsewhere | [`storage`] |
 //! | read a game's files | [`files`] |
+//! | draw over the picture | [`Setup::overlay`], [`input`]: the mouse and the keys of a clip |
 //! | hear what happens | [`event`] |
 //! | work with another add-on | [`mod@interface`] |
 //! | test it | [`test`]: `cargo test`, without the app |
@@ -91,11 +93,13 @@ mod error;
 pub mod event;
 pub mod files;
 pub mod http;
+pub mod input;
 pub mod interface;
 pub mod jobs;
 pub mod media;
 mod program;
 pub mod recorder;
+pub mod region;
 mod run;
 #[cfg(test)]
 mod run_tests;
@@ -103,12 +107,16 @@ pub mod settings;
 pub mod setup;
 pub mod sheet;
 pub mod state;
+pub mod storage;
 pub mod test;
 pub mod time;
 pub mod view;
 #[cfg(target_arch = "wasm32")]
 #[doc(hidden)]
 pub mod wasm;
+
+// `#[interface]` writes `::backspin`, also for the interface this crate declares.
+extern crate self as backspin;
 
 use std::rc::Rc;
 
@@ -203,7 +211,7 @@ pub mod prelude {
     pub use crate::contract::clip::{
         Clip, ClipId, Moment, Origin, Span, Time, hours, millis, mins, secs,
     };
-    pub use crate::contract::drawing::{Anchor, Color, Drawing, Shape};
+    pub use crate::contract::drawing::{Anchor, Color, Dot, Drawing, Face, Shape};
     pub use crate::contract::message::GameRun;
     pub use crate::contract::op::{FaultKind, Media, Target, Track};
     pub use crate::contract::package::{Permission, Theme};
@@ -213,21 +221,21 @@ pub mod prelude {
         ClipSaved, Event, GameEnded, GameStarted, SettingsChanged, Started, event, publish,
     };
     pub use crate::interface::interface;
+    pub use crate::region::region;
     pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};
     pub use crate::setup::{CardFace, Frame, Heading, Mark, OnWall, Setup, badge};
     pub use crate::sheet::Sheet;
     pub use crate::time::{Day, TimeExt};
     pub use crate::view::{
         Children, Entry, IntoView, Picked, View, asset, button, card, check, chip,
-        clips as clip_grid,
-        column, display, divider, drawing, empty, entry, field, grid, heading, icon, item,
-        keyed_list, label, letters, link, list, menu, number, pick_row, picker, picture, player,
-        progress, qr, region, row, scroll, section, segments, select, separator, setting, skeleton,
-        slider, small, spacer, split, stack, stat, submenu, switch, table, tabs, text, text_field,
-        title, toggle, wrap,
+        clips as clip_grid, column, display, divider, drawing, empty, entry, field, grid, heading,
+        icon, item, keyed_list, label, letters, link, list, menu, number, pick_row, picker,
+        picture, player, progress, qr, row, scroll, section, segments, select, separator, setting,
+        skeleton, slider, small, spacer, split, stack, stat, submenu, switch, table, tabs, text,
+        text_field, title, toggle, wrap,
     };
     pub use crate::{
         Addon, Context, Error, Result, Saved, SavedMap, State, app, bail, clips, data, files, http,
-        info, inject, jobs, media, recorder, sheet, spawn, warn,
+        info, inject, input, jobs, media, recorder, sheet, spawn, warn,
     };
 }

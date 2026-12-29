@@ -30,7 +30,7 @@ use super::clip::Site;
 use super::control::{Control, ControlSetup};
 use super::front::{Facts, Front};
 use super::mailbox::{Mail, Mailbox, Post};
-use super::{Desk, Pages, Place};
+use super::{Desk, Place, Shows};
 use crate::export::InFront;
 use crate::pacing::Pacing;
 use crate::program::{self, Program};
@@ -71,6 +71,9 @@ pub struct Setup {
     pub system_language: &'static Language,
     /// The program runs in its own process: it opens its log and lowers its thread.
     pub own_process: bool,
+    /// The add-on's switch in the base's settings decides whether it runs; else whoever starts it
+    /// does.
+    pub has_switch: bool,
 }
 
 impl Setup {
@@ -88,6 +91,7 @@ impl Setup {
             in_front: Arc::default(),
             system_language: bsp_i18n::system_language(),
             own_process: true,
+            has_switch: true,
         })
     }
 }
@@ -116,7 +120,7 @@ pub struct Ground<M> {
 pub struct Parts<D> {
     pub desk: D,
     pub place: Arc<dyn Place>,
-    pub pages: Pages,
+    pub shows: Arc<dyn Shows>,
 }
 
 /// Serves `package` on `setup` on the calling thread until it ends (module doc).
@@ -146,7 +150,7 @@ pub fn serve<D: Desk>(
     let timing = pacing.timing();
     let (post, mailbox) = Mailbox::new(pacing);
     let facts = Arc::new(Facts::new(Arc::clone(&in_front)));
-    let Parts { desk, place, pages } = build(Ground {
+    let Parts { desk, place, shows } = build(Ground {
         paths: paths.clone(),
         clock: Arc::clone(&clock),
         timing: timing.clone(),
@@ -157,14 +161,13 @@ pub fn serve<D: Desk>(
     let words = place.words();
     let time = (Arc::clone(&clock), timing.clone());
     let site = Site::new(paths.clone(), time, place, Arc::clone(&facts));
-    let front = Arc::new(Front::new(site, setup.data_pipes, post.clone(), pages));
+    let front = Arc::new(Front::new(site, setup.data_pipes, post.clone(), Arc::clone(&shows)));
     let serving = Arc::clone(&front);
     let on = move |client, heard| serving.hear(client, heard);
     let server = program::serve(&setup.addon_pipe, on);
     if let Some(server) = &server {
         front.connect(server.notices().clone());
     }
-    let shown = Arc::clone(&front);
     let hears = post.clone();
     // On the thread of the pipe's reader: a game in front is known at once.
     let on = Arc::new(move |heard| {
@@ -184,7 +187,8 @@ pub fn serve<D: Desk>(
         paths,
         clock,
         timing,
-        enabled: base.settings.addons.enabled(package.id.as_str()),
+        enabled: !setup.has_switch || base.settings.addons.enabled(package.id.as_str()),
+        has_switch: setup.has_switch,
         manifest: package.manifest,
         addon: package.id,
         words,
@@ -194,7 +198,7 @@ pub fn serve<D: Desk>(
         recorder,
         notices: server.as_ref().map(|server| server.notices().clone()),
         facts,
-        draw_again: Box::new(move || shown.draw_again()),
+        shows,
     })
     .run();
     front.close_all();

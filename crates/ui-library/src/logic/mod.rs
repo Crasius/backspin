@@ -32,9 +32,9 @@
 
 pub mod best;
 pub mod choices;
-pub mod collections;
 pub mod derived;
 pub mod filter;
+pub mod groups;
 pub mod moment;
 pub mod place;
 pub mod selection;
@@ -47,7 +47,6 @@ use std::path::PathBuf;
 
 use bsp_i18n::t;
 use bsp_model::clip::ClipPlace;
-use bsp_model::collection::Edit as MemberEdit;
 use bsp_model::ids::ClipId;
 use bsp_store::library::view::sort_newest_first;
 use bsp_store::library::{ClipEntry, KeptReason, LibraryScan, ScanNote};
@@ -61,11 +60,6 @@ pub struct Epoch(u64);
 pub enum Change {
     Favourite(bool),
     Title(String),
-    /// The clip's whole tag list, cleaned (`bsp_model::clip::tags::cleaned`).
-    Tags(Vec<String>),
-    /// Into a collection by hand, or out of its manual members: written through the page's
-    /// `CollectionWrites`, shown at once like every other change.
-    Membership(MemberEdit),
     Delete,
 }
 
@@ -347,15 +341,6 @@ impl Model {
             match &edit.change {
                 Change::Favourite(is_favourite) => entry.sidecar.favourite = *is_favourite,
                 Change::Title(title) => entry.sidecar.title = Some(title.trim().to_owned()),
-                Change::Tags(tags) => entry.sidecar.tags.clone_from(tags),
-                Change::Membership(MemberEdit::Add(id)) => {
-                    if !entry.sidecar.collections.contains(id) {
-                        entry.sidecar.collections.push(*id);
-                    }
-                }
-                Change::Membership(MemberEdit::Remove(id)) => {
-                    entry.sidecar.collections.retain(|held| held != id);
-                }
                 Change::Delete => {}
             }
             pending.insert(edit.id);
@@ -390,8 +375,6 @@ fn failed(change: &Change, title: Option<String>, reason: &str) -> String {
         Change::Favourite(true) => t!("fail.star", named, title, reason),
         Change::Favourite(false) => t!("fail.unstar", named, title, reason),
         Change::Title(_) => t!("fail.rename", named, title, reason),
-        Change::Tags(_) => t!("fail.tags", named, title, reason),
-        Change::Membership(_) => t!("fail.collections", named, title, reason),
         Change::Delete => t!("fail.delete", named, title, reason),
     }
 }

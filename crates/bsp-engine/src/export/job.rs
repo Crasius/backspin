@@ -31,6 +31,8 @@ pub struct Job {
     /// that shows nothing on this clip fails a job [`Video::AsSource`], whose point it is, and
     /// is left out of a preset's export.
     pub overlay: Option<InputOverlay>,
+    /// The layers add-ons draw over the clip, to burn in over the overlay (`super::layers`).
+    pub layers: Option<PathBuf>,
     /// The settings' GPU; `None` takes the high-performance one.
     pub adapter: Option<GpuChoice>,
 }
@@ -165,6 +167,9 @@ pub enum ExportError {
     /// No pass got under the job's size.
     #[error("the encoder made {bytes} for a limit of {limit}")]
     TooLarge { bytes: ByteSize, limit: ByteSize },
+    /// The file with the layers of add-ons could not be read.
+    #[error("the layers of the add-ons: {0}")]
+    Layers(#[source] io::Error),
     /// The destination's folder is not there and could not be made.
     #[error("the destination's folder cannot be made: {0}")]
     Destination(#[source] io::Error),
@@ -251,6 +256,7 @@ impl ExportError {
             Self::Destination(_) => Cause::Destination,
             Self::Media(_) | Self::Picture(_) | Self::Sound(_) => Cause::Source,
             Self::Write(_)
+            | Self::Layers(_)
             | Self::Gpu(_)
             | Self::Encoder(_)
             | Self::Mix(_)

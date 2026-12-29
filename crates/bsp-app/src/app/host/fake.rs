@@ -10,6 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
+use backspin_contract::drawing::Drawing;
 use backspin_contract::link::{AddonState, Condition, FromHost, JobState, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::package::{
@@ -20,7 +21,7 @@ use backspin_contract::view::{Choice, Icon, Node};
 use backspin_contract::{Blob, encode};
 use ui_view::Link;
 
-use super::line::{Line, State};
+use super::line::{Line, State, needs_host};
 use super::{HostParts, kept};
 
 /// The host a test plays; clones are the same one.
@@ -53,6 +54,14 @@ impl FakeHost {
         self
     }
 
+    /// The piece `<add-on>/<contribution>` is a layer over the picture that shows `drawing` on
+    /// each of the `count` frames it is asked for at once.
+    pub fn with_layer(self, piece: &str, drawing: &Drawing, count: usize) -> Self {
+        let frames = Content::Frames(vec![drawing.clone(); count]);
+        self.0.views.borrow_mut().insert(piece.to_owned(), frames);
+        self
+    }
+
     /// The host does not start, for this reason.
     pub fn down(self, why: &str) -> Self {
         *self.0.down.borrow_mut() = Some(why.to_owned());
@@ -61,7 +70,18 @@ impl FakeHost {
 
     pub fn parts(&self) -> HostParts {
         let host = self.clone();
-        HostParts { line: Box::new(move |_| Box::new(host)), kept: Box::new(kept::Nothing), starts: true, programs: None }
+        let starts = self.0.addons.borrow().iter().any(|addon| addon.is_on);
+        HostParts {
+            line: Box::new(move |_| Box::new(host)),
+            kept: Box::new(kept::Nothing),
+            starts,
+            programs: None,
+        }
+    }
+
+    /// Whether the host runs.
+    pub fn is_up(&self) -> bool {
+        self.0.is_up.get()
     }
 
     pub fn say(&self, message: FromHost) {
@@ -102,6 +122,9 @@ impl FakeHost {
 
 impl Link for FakeHost {
     fn send(&self, message: ToHost) {
+        if !self.is_up() && !needs_host(&message) {
+            return;
+        }
         self.start();
         match &message {
             ToHost::Show { view, addon, contribution, .. } => {
@@ -153,6 +176,10 @@ impl Line for FakeHost {
             let addons = self.0.addons.borrow().clone();
             self.say(FromHost::Welcome { contract: backspin_contract::CONTRACT, addons });
         }
+    }
+
+    fn rest(&self) {
+        self.0.is_up.set(false);
     }
 }
 

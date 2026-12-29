@@ -9,6 +9,7 @@ use backspin_contract::view::Value;
 use backspin_contract::{Blob, decode};
 
 use crate::prelude::*;
+use crate::test::TestApp;
 use crate::{program, run};
 
 /// Two values, and a page that shows the first and looks at the second only when it is asked to.
@@ -49,7 +50,7 @@ impl Counter {
 const VIEW: ViewId = ViewId(1);
 
 fn begin() {
-    program::begin::<Counter>("counter", std::rc::Rc::new(|question| run::nothing(&question)));
+    program::begin::<Counter>("counter", std::rc::Rc::new(|question| question.unanswered()));
 }
 
 fn show(view: ViewId) -> Vec<FromAddon> {
@@ -157,10 +158,33 @@ fn a_list_asks_for_the_rows_in_view() {
             app.page("count", "Count", |_| list(3000, 20.0, |at| text(at.to_string())));
         }
     }
-    program::begin::<Rows>("rows", std::rc::Rc::new(|question| run::nothing(&question)));
+    program::begin::<Rows>("rows", std::rc::Rc::new(|question| question.unanswered()));
     let first = shown(&show(VIEW));
     assert_eq!((first[0].1[0].as_str(), first[0].1.len()), ("0", 40));
     let value = Value::Range(2990, 40);
     let further = run::handle(ToAddon::Act { view: VIEW, revision: 1, action: 0, value });
     assert_eq!((shown(&further)[0].1[0].as_str(), shown(&further)[0].1.len()), ("2990", 10));
+}
+
+#[test]
+fn what_one_app_drops_while_another_is_at_work_is_its_own() {
+    let mut one = TestApp::<Counter>::new();
+    let mut other = TestApp::<Counter>::new();
+    let dropped = one.addon(|_| run::work_only(Op::Sleep(secs(1))));
+
+    other.addon(|own| {
+        let kept = run::work_only(Op::Sleep(secs(1)));
+        assert_eq!(kept.number(), dropped.number(), "both count from the start");
+        drop(dropped);
+        let count = own.count.clone();
+        spawn(async move {
+            kept.await?;
+            count.set(7);
+            Ok(())
+        });
+    });
+    other.passes(secs(1));
+
+    other.addon(|own| assert_eq!(own.count.get(), 7));
+    assert_eq!(one.failed(), [""; 0]);
 }

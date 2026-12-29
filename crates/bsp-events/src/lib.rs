@@ -43,3 +43,5 @@ pub mod report;
 pub mod stats_files;
 mod steam_library;
 mod vdf;
+
+pub use steam_library::steam_app_folder;

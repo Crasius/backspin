@@ -13,7 +13,7 @@ impl<G: MatchGame> Matches<G> {
 
     pub(crate) fn heading(&self, clips: &[&Clip]) -> Heading {
         let of = clips.first().and_then(|clip| self.of_clip(clip));
-        let Some((of, _)) = of else { return Heading::default() };
+        let Some(InMatch { of, .. }) = of else { return Heading::default() };
         let line = match of.about() {
             about if about.is_empty() => of.kda.to_string(),
             about => format!("{} · {about}", of.kda),
@@ -67,13 +67,22 @@ impl<G: MatchGame> Matches<G> {
     /// The entry of a clip whose match is known.
     pub(crate) fn clip_entries(&self, clips: &[Clip]) -> Vec<Entry> {
         let [clip] = clips else { return Vec::new() };
-        self.of_clip(clip).map(|(of, _)| self.entries(&of).into()).unwrap_or_default()
+        self.of_clip(clip).map(|own| self.entries(&own.of).into()).unwrap_or_default()
     }
 
-    /// A card says what happens in its clip, and in which match.
+    /// A card says what happens in its clip, in which match, and how that stood then. Its last
+    /// numbers stand in the heading.
     pub(crate) fn card(&self, clip: &Clip) -> Option<CardFace> {
-        let (of, kills) = self.of_clip(clip)?;
-        let face = CardFace::line(of.in_one_line()).with_picture(self.face(&of.who));
+        let InMatch { of, cut, kills } = self.of_clip(clip)?;
+        let line = match cut {
+            Some(cut) if (cut.kda, cut.rounds) == (of.kda, of.rounds) => of.in_one_line(),
+            Some(cut) => {
+                let then = format!("{} {}", of.who.name, cut.in_words());
+                join([then, of.result().unwrap_or_default()])
+            }
+            None => join([of.who.name.clone(), of.result().unwrap_or_default()]),
+        };
+        let face = CardFace::line(line).with_picture(self.face(&of.who));
         Some(match timeline::title(clip, &kills) {
             Some(title) => face.with_title(title),
             None => face,

@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use backspin_contract::view::Tone;
 use resvg::tiny_skia::{
-    Color, FillRule, FilterQuality, LineCap, LineJoin, Paint, Path, PathBuilder, Pattern, Pixmap,
-    Rect as SkRect, Shader, SpreadMode, Stroke, Transform,
+    Color, FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pattern,
+    Pixmap, Rect as SkRect, Shader, SpreadMode, Stroke, Transform,
 };
 use resvg::usvg;
 
@@ -88,6 +88,8 @@ pub(crate) struct Canvas {
     /// Pixels a point.
     scale: f32,
     icons: HashMap<String, usvg::Tree>,
+    /// What shows of the shapes that follow; all of them without one.
+    window: Option<Mask>,
 }
 
 fn paint(ink: Ink) -> Paint<'static> {
@@ -124,13 +126,50 @@ impl Canvas {
         let mut pixels = Pixmap::new(size[0], size[1])?;
         let [red, green, blue, alpha] = dark::GROUND;
         pixels.fill(Color::from_rgba8(red, green, blue, alpha));
-        Some(Self { pixels, scale, icons: HashMap::new() })
+        Some(Self { pixels, scale, icons: HashMap::new(), window: None })
     }
 
     /// The finished picture. Nothing of it is clear, so its colours are as they are.
     pub(crate) fn finish(self) -> Image {
         let (width, height) = (self.pixels.width(), self.pixels.height());
         Image { width, height, pixels: self.pixels.take_demultiplied() }
+    }
+
+    /// Nothing, until a [`Canvas::restart`]; its points are pixels.
+    pub(crate) fn empty() -> Self {
+        let pixels = Pixmap::new(1, 1).expect("a picture of one pixel");
+        Self { pixels, scale: 1.0, icons: HashMap::new(), window: None }
+    }
+
+    /// Starts a clear picture of `size` pixels, with the icons read before.
+    pub(crate) fn restart(&mut self, size: [u32; 2]) -> Option<()> {
+        self.pixels = Pixmap::new(size[0], size[1])?;
+        Some(())
+    }
+
+    /// The picture as it is, its colours multiplied with their alpha.
+    pub(crate) fn premultiplied(&self) -> Image {
+        let (width, height) = (self.pixels.width(), self.pixels.height());
+        Image { width, height, pixels: self.pixels.data().to_vec() }
+    }
+
+    /// From here on only what lies in `rect` shows; gives back what showed before.
+    pub(crate) fn window(&mut self, rect: Rect) -> Option<Mask> {
+        let to_pixels = self.to_pixels();
+        let mut window = Mask::new(self.pixels.width(), self.pixels.height())?;
+        if let Some(path) = rounded(rect, 0.0) {
+            window.fill_path(&path, FillRule::Winding, true, to_pixels);
+            if let Some(outer) = &self.window {
+                window = outer.clone();
+                window.intersect_path(&path, FillRule::Winding, true, to_pixels);
+            }
+        }
+        self.window.replace(window)
+    }
+
+    /// Ends a [`Canvas::window`] with what it gave.
+    pub(crate) fn window_ends(&mut self, before: Option<Mask>) {
+        self.window = before;
     }
 
     fn to_pixels(&self) -> Transform {
@@ -140,7 +179,8 @@ impl Canvas {
     pub(crate) fn fill(&mut self, path: Option<&Path>, ink: Ink) {
         if let Some(path) = path {
             let to_pixels = self.to_pixels();
-            self.pixels.fill_path(path, &paint(ink), FillRule::Winding, to_pixels, None);
+            let window = self.window.as_ref();
+            self.pixels.fill_path(path, &paint(ink), FillRule::Winding, to_pixels, window);
         }
     }
 
@@ -157,7 +197,7 @@ impl Canvas {
         let Some(path) = path else { return };
         let stroke = Stroke { width, line_cap, line_join: LineJoin::Round, ..Stroke::default() };
         let to_pixels = self.to_pixels();
-        self.pixels.stroke_path(path, &paint(ink), &stroke, to_pixels, None);
+        self.pixels.stroke_path(path, &paint(ink), &stroke, to_pixels, self.window.as_ref());
     }
 
     /// The line around `rect`, inside it.
@@ -193,7 +233,7 @@ impl Canvas {
         let centre = rect.centre().map(|at| (at * self.scale - side / 2.0).round());
         let place = Transform::from_translate(centre[0], centre[1]);
         let plain = resvg::tiny_skia::PixmapPaint::default();
-        self.pixels.draw_pixmap(0, 0, drawn.as_ref(), &plain, place, None);
+        self.pixels.draw_pixmap(0, 0, drawn.as_ref(), &plain, place, self.window.as_ref());
     }
 
     /// `image` over all of `rect`, what does not fit cut at both sides alike.
@@ -218,7 +258,8 @@ impl Canvas {
         let paint = Paint { shader, anti_alias: true, ..Paint::default() };
         if let Some(path) = rounded(rect, round) {
             let to_pixels = self.to_pixels();
-            self.pixels.fill_path(&path, &paint, FillRule::Winding, to_pixels, None);
+            let window = self.window.as_ref();
+            self.pixels.fill_path(&path, &paint, FillRule::Winding, to_pixels, window);
         }
     }
 }

@@ -180,5 +180,80 @@
     "failed_details": "No se enviaron los inputs, títulos o imágenes de {count, plural, one {# clip} many {# clips} other {# clips}}: {why}",
     "try_again": "Reintentar",
     "try_again_name": "Reintentar los clips"
+  },
+  "storage": {
+    "no_place": "Primero indica adónde van tus clips.",
+    "no_secret": "Falta la clave o la contraseña.",
+    "not_returned": "Windows no devolvió la clave: {error}.",
+    "testing": "Comprobando si se puede usar el lugar…",
+    "no_recorder": "Esperando a que el grabador diga que no hay ningún juego abierto.",
+    "no_address": "la red no conoce el nombre del lugar",
+    "no_line": "Este lugar está en tu casa, así que no hay conexión que probar.",
+    "move_to": "Mover a {name}",
+    "upload_to": "Subir a {name}",
+    "stop_copy": "Detener la copia",
+    "stop_upload": "Detener la subida",
+    "copying_to": "Copiando a {name}",
+    "uploading_to": "Subiendo a {name}",
+    "moved_to": "Movido a {name}",
+    "folder": {
+      "addon": "El complemento de la carpeta de red",
+      "place": "la carpeta de red",
+      "place_first": "La carpeta de red",
+      "at": "en la carpeta de red",
+      "no_delete": "En esta carpeta de red no se pueden eliminar archivos."
+    },
+    "bucket": {
+      "addon": "El complemento de almacenamiento",
+      "place": "tu bucket",
+      "place_first": "Tu bucket",
+      "at": "en tu bucket",
+      "no_delete": "La clave no puede eliminar archivos en tu bucket."
+    },
+    "service": {
+      "addon": "El complemento de la nube",
+      "place": "la nube",
+      "place_first": "La nube",
+      "at": "en la nube",
+      "no_delete": "En la nube no se pueden eliminar archivos."
+    },
+    "line": {
+      "to": "a tu almacenamiento",
+      "from": "desde tu almacenamiento",
+      "at": "en tu almacenamiento",
+      "tested": "Para subir debe quedar libre el {free} %.",
+      "typed": "Para subir debe quedar libre el {free} %."
+    },
+    "call": {
+      "begin": "Inicio de la subida",
+      "resume": "Continuación de la subida",
+      "where": "Consulta de adónde va una parte",
+      "part": "Envío de una parte",
+      "finish": "Fin de la subida",
+      "give_up": "Abandono de una subida",
+      "unfinished": "Consulta de subidas sin terminar",
+      "read": "Lectura del clip",
+      "delete": "Eliminación del archivo"
+    },
+    "signed": {
+      "no_answer": "el complemento no dio una respuesta válida",
+      "foreign": "El complemento indicó una dirección a la que no puede acceder.",
+      "finished_before": "La subida ya había terminado.",
+      "not_open": "La subida ya no está abierta.",
+      "no_address": "El complemento no dio ninguna dirección para esta parte.",
+      "other_length": "la dirección es para una parte de otro tamaño",
+      "not_by_name": "Allí no se pueden buscar subidas por el nombre de un clip."
+    },
+    "store": {
+      "answered": "{why} ({status})",
+      "not_taken": "no se aceptaron los datos",
+      "address_over": "la dirección ya no es válida",
+      "missing": "no está allí",
+      "replaced": "fue reemplazado",
+      "ends_before": "termina antes",
+      "busy": "el almacenamiento está ocupado",
+      "refused": "el almacenamiento lo rechazó",
+      "whole_file": "el almacenamiento envió el archivo entero"
+    }
   }
 }

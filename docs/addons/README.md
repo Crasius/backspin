@@ -1,0 +1,107 @@
+# Add-ons
+
+An add-on is one struct with plain methods. `setup` says where it adds something, the methods do it, and Backspin draws it with its own widgets, so it looks and behaves like the rest of the app without a line about looks.
+
+| Page | What it answers |
+|---|---|
+| This page | From nothing to an add-on in your Backspin, in five minutes |
+| [places.md](places.md) | Where an add-on can add something, with the line that does it |
+| [views.md](views.md) | How a view is built, and why it is always up to date |
+| [cookbook.md](cookbook.md) | Settings, the internet, long work, videos, other add-ons, tests |
+| [for-prism-people.md](for-prism-people.md) | The same ideas under the names you know from WPF and Prism |
+
+## Your first add-on
+
+You need Rust ([rustup.rs](https://rustup.rs)). In this repository the tool is `addons\backspin.cmd`; anywhere else `cargo install --git https://github.com/Crasius/backspin backspin-tool` makes it `cargo backspin`.
+
+```
+cd addons
+.\backspin new clip-goal page
+.\backspin dev clip-goal
+```
+
+Backspin now has a page `Clip goal`. Leave `dev` running, open `addons/clip-goal/src/lib.rs`, change a word in it and save: the page changes a moment later.
+
+This is all of it:
+
+```rust
+use backspin::prelude::*;
+
+#[derive(Default)]
+struct ClipGoal {
+    /// `Saved` is still there tomorrow. A view that reads it is drawn again when it changes.
+    goal: Saved<Goal>,
+}
+
+impl Addon for ClipGoal {
+    fn setup(app: &mut Setup<Self>) {
+        app.page("week", "Clip goal", Self::page).icon(Icon::TARGET);
+    }
+}
+
+impl ClipGoal {
+    fn page(&self) -> View {
+        let week = clips::find().since(app::now() - hours(24 * 7)).all();
+        let goal = self.goal.get().clips;
+        column((
+            title(format!("{} of {goal} clips this week", week.len())),
+            progress(week.len() as f32 / f32::from(goal)),
+            button("One more").on_click(Self::one_more),
+            clip_grid(week.iter().map(|clip| clip.id)),
+        ))
+    }
+
+    fn one_more(&self) {
+        self.goal.update(|goal| goal.clips += 1);
+    }
+}
+
+backspin::export!(ClipGoal);
+```
+
+What you did not have to write: nobody registers the page anywhere else, nobody tells it to redraw, nobody loads or saves the goal. Save a clip while the page is open and the number goes up.
+
+## Three rules
+
+1. **A view only reads.** Change things in a handler. Backspin tells you in the terminal when a view does more.
+2. **`?` is enough.** An error of a handler becomes one line for the user, and the terminal has the rest.
+3. **What you hold, you hold.** A job, a recording or an offer ends when it is dropped, and everything ends with the add-on.
+
+## The tool
+
+| Command | What it does |
+|---|---|
+| `backspin new <name>` | A new add-on that already does something, with its test. It asks what it starts with: `page`, `wall`, `command` or `theme` |
+| `backspin dev [name]` | Builds on every save and hands the result to the running Backspin. The add-on's log and its errors stand in the terminal |
+| `backspin test [name..]` | Runs its tests. No Backspin, no game, no internet, no waiting |
+| `backspin pack [name..]` | Makes the package others can install, and says what it adds and what it may do |
+
+Without a name it is the add-on whose folder you are in.
+
+## What is in the folder
+
+```
+clip-goal/
+  Cargo.toml        its name, its sentence, its icon
+  src/lib.rs        the add-on and its tests
+  pictures/         pictures it shows: asset("pictures/ahri.png")
+```
+
+`[package.metadata.backspin]` in `Cargo.toml` holds the name people read and one of the app's icons. Everything else about it stands in `setup`; there is no second list to keep in step.
+
+## A theme needs no code
+
+`backspin new my-colors theme` makes a folder with one file, `addon.json`. It names the colours it changes, for dark and light, and the rest stays as it is. `addons/theme-hearth` and `addons/theme-blueprint` are two of ours.
+
+## What an add-on may do
+
+It runs in a process of its own, apart from the app and the recorder. A view that takes long never holds up a frame, and an add-on that crashes is started again with what it had saved.
+
+It has no access to the PC beyond what `setup` asks for with a reason the user reads:
+
+```rust
+app.may_reach("discord.com", "to send the clip");
+app.may(Permission::SendClips, "when you pick Send to Discord");
+```
+
+A password or a key is a `Secret`: Windows keeps it, and it goes into a request at the moment it is sent. The add-on itself never sees it.

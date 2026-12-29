@@ -23,6 +23,9 @@ bsp-decode.workspace = true
 ui-theme.workspace = true
 ui-base.workspace = true
 ui-widgets.workspace = true
+# What add-ons put on the wall.
+ui-view.workspace = true
+backspin-contract.workspace = true
 egui.workspace = true
 serde.workspace = true
 

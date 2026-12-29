@@ -26,6 +26,8 @@ pub(super) mod sound;
 #[cfg(test)]
 mod tests;
 
+use std::path::Path;
+
 use bsp_decode::Decoder;
 use bsp_media::{
     ClipSummary, MediaError, MediaTime, SampleMeta, SampleSource, SourcedClip, SourcedTrack,
@@ -155,7 +157,7 @@ pub fn run(
     let reader = spool.finish().map_err(ExportError::Write)?;
     told(FILE_FROM);
     let file = NewFile { spec: &spec, reader, sounds: &sounds, control };
-    let written = file.write(job, clock);
+    let written = file.write(&job.destination, clock);
     let summary = written
         .map_err(|error| if control.is_cancelled() { ExportError::Cancelled } else { error })?;
     told(WHOLE);
@@ -202,23 +204,23 @@ fn play(
 }
 
 /// The new video while its frames come in.
-struct Reel<'a> {
-    stage: &'a mut Stage,
-    spool: Spool,
+pub(super) struct Reel<'a> {
+    pub(super) stage: &'a mut Stage,
+    pub(super) spool: Spool,
     /// The last frames' picture on its way out; made when the first of them comes.
-    faded: Option<Nv12>,
+    pub(super) faded: Option<Nv12>,
     /// How many frames the end takes to go out.
-    fade: usize,
-    done: usize,
-    total: usize,
-    clock: &'a dyn Clock,
-    last_told: Timestamp,
-    told: Told<'a>,
+    pub(super) fade: usize,
+    pub(super) done: usize,
+    pub(super) total: usize,
+    pub(super) clock: &'a dyn Clock,
+    pub(super) last_told: Timestamp,
+    pub(super) told: Told<'a>,
 }
 
 impl Reel<'_> {
     /// Encodes `picture` as the next frame.
-    fn show(&mut self, picture: &Nv12) -> Result<(), ExportError> {
+    pub(super) fn show(&mut self, picture: &Nv12) -> Result<(), ExportError> {
         let left = self.total.saturating_sub(self.done + 1);
         if left < self.fade {
             let faded = match &mut self.faded {
@@ -251,16 +253,16 @@ fn share((from, to): (u32, u32), (done, total): (u64, u64)) -> u32 {
 }
 
 /// The new file, ready to be written.
-struct NewFile<'a> {
-    spec: &'a VideoSpec,
-    reader: SpoolReader,
-    sounds: &'a [Mixed],
-    control: &'a Control,
+pub(super) struct NewFile<'a> {
+    pub(super) spec: &'a VideoSpec,
+    pub(super) reader: SpoolReader,
+    pub(super) sounds: &'a [Mixed],
+    pub(super) control: &'a Control,
 }
 
 impl NewFile<'_> {
     /// Writes the file: every frame lasts one tick of the rate, every track starts with it.
-    fn write(self, job: &ComposeJob, clock: &dyn Clock) -> Result<ClipSummary, ExportError> {
+    pub(super) fn write(self, destination: &Path, clock: &dyn Clock) -> Result<ClipSummary, ExportError> {
         let lasts = self.spec.frame_duration();
         let video: Vec<SampleMeta> = (0i64..)
             .zip(self.reader.samples())
@@ -284,7 +286,7 @@ impl NewFile<'_> {
         let file = SourcedClip { tracks: &tracks, window: Some(window), created };
         let Self { reader, sounds, control, .. } = self;
         let mut source = Samples { reader, sounds, control };
-        Ok(file.write(&job.destination, &mut source)?)
+        Ok(file.write(destination, &mut source)?)
     }
 }
 

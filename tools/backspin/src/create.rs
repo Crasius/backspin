@@ -1,0 +1,177 @@
+//! `backspin new`: a small add-on that already does something, with its test.
+
+use std::fs;
+use std::io::{BufRead, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+
+use backspin_contract::package::is_id;
+
+use crate::{Result, say};
+
+/// What an add-on can start as.
+struct Kind {
+    name: &'static str,
+    what: &'static str,
+    /// A working one called `MyAddon`; the author's name takes its place.
+    text: &'static str,
+}
+
+const THEME: &str = "theme";
+
+const KINDS: &[Kind] = &[
+    Kind { name: "page", what: "a page of its own", text: include_str!("../templates/page.rs") },
+    Kind {
+        name: "wall",
+        what: "clips of a game in groups on the wall",
+        text: include_str!("../templates/wall.rs"),
+    },
+    Kind {
+        name: "command",
+        what: "an entry in a clip's menu",
+        text: include_str!("../templates/command.rs"),
+    },
+    Kind {
+        name: THEME,
+        what: "colors, without any code",
+        text: include_str!("../templates/theme.json"),
+    },
+];
+
+/// The manifest in a workspace that knows the SDK, as `addons/` here does, and in no other.
+const IN_WORKSPACE: &str = include_str!("../templates/Cargo.workspace.toml");
+const ALONE: &str = include_str!("../templates/Cargo.alone.toml");
+/// Where somebody outside this repository gets the SDK.
+const SDK: &str = r#"{ git = "https://github.com/Crasius/backspin" }"#;
+
+pub(crate) fn create(words: &[String]) -> Result {
+    let (name, kind) = match words {
+        [name] => (name, ask()?),
+        // `--theme` is as good as `theme`.
+        [name, kind] => (name, named(kind.trim_start_matches("--"))?),
+        _ => return Err("`backspin new <name>`: small letters, with `-` between words".to_owned()),
+    };
+    if !is_id(name) {
+        return Err(format!(
+            "`{name}` is no name: small letters and digits, with `-` between words"
+        ));
+    }
+    let here = std::env::current_dir().map_err(|error| error.to_string())?;
+    let folder = here.join(name);
+    if folder.exists() {
+        return Err(format!("{} is there already", folder.display()));
+    }
+    for (file, content) in files(name, kind, &here) {
+        write(&folder.join(file), &content)?;
+    }
+    say(format!("{name} is there. Next:\n\n  cd {name}"));
+    if kind.name != THEME {
+        say("  backspin test   its test, without Backspin");
+    }
+    say("  backspin dev    it is in your Backspin, and changes on every save");
+    Ok(())
+}
+
+fn named(word: &str) -> Result<&'static Kind> {
+    let names: Vec<_> = KINDS.iter().map(|kind| kind.name).collect();
+    let kind = KINDS.iter().find(|kind| kind.name == word);
+    kind.ok_or_else(|| format!("`{word}` is none of {}", names.join(", ")))
+}
+
+fn ask() -> Result<&'static Kind> {
+    if !std::io::stdin().is_terminal() {
+        return named("page");
+    }
+    say("What does it start with?\n");
+    for (at, kind) in KINDS.iter().enumerate() {
+        say(format!("  {}  {:<8} {}", at + 1, kind.name, kind.what));
+    }
+    say(format!("\n1 to {}, or Enter for the first:", KINDS.len()));
+    let mut answer = String::new();
+    std::io::stdin().lock().read_line(&mut answer).map_err(|error| error.to_string())?;
+    let answer = answer.trim();
+    let number = if answer.is_empty() { Ok(1) } else { answer.parse::<usize>() };
+    match number {
+        Ok(number) => {
+            KINDS.get(number.wrapping_sub(1)).ok_or_else(|| format!("there is no {number}"))
+        }
+        Err(_) => named(answer),
+    }
+}
+
+fn files(id: &str, kind: &Kind, here: &Path) -> Vec<(&'static str, String)> {
+    let own = |text: &str| {
+        let text = text.replace("\r\n", "\n").replace("MyAddon", &type_name(id));
+        text.replace("My addon", &title(id)).replace("my-addon", id)
+    };
+    if kind.name == THEME {
+        return vec![("addon.json", own(kind.text))];
+    }
+    vec![("Cargo.toml", own(&manifest(here))), ("src/lib.rs", own(kind.text))]
+}
+
+fn manifest(here: &Path) -> String {
+    let workspace = fs::read_to_string(here.join("Cargo.toml")).unwrap_or_default();
+    let knows_the_sdk = workspace.contains("[workspace.dependencies]")
+        && workspace.lines().any(|line| line.starts_with("backspin ="));
+    if knows_the_sdk {
+        return IN_WORKSPACE.to_owned();
+    }
+    let Some(sdk) = sdk_around(here) else { return ALONE.to_owned() };
+    let path = sdk.display().to_string().replace('\\', "/");
+    ALONE.replace(SDK, &format!("{{ path = \"{path}\" }}"))
+}
+
+/// The SDK of the repository we stand in.
+fn sdk_around(here: &Path) -> Option<PathBuf> {
+    let mut sdks = here.ancestors().map(|folder| folder.join("crates/backspin"));
+    sdks.find(|sdk| sdk.join("Cargo.toml").is_file())
+}
+
+/// `clip-of-the-day` as `ClipOfTheDay`.
+fn type_name(id: &str) -> String {
+    let name: String = id.split('-').map(capital).collect();
+    // A type never begins with a digit.
+    if name.starts_with(|c: char| c.is_ascii_digit()) { format!("A{name}") } else { name }
+}
+
+/// `clip-of-the-day` as `Clip of the day`.
+fn title(id: &str) -> String {
+    capital(&id.replace('-', " "))
+}
+
+fn capital(word: &str) -> String {
+    let mut letters = word.chars();
+    let first = letters.next().map(|first| first.to_ascii_uppercase());
+    first.into_iter().chain(letters).collect()
+}
+
+fn write(file: &Path, content: &str) -> Result {
+    let folder = file.parent().unwrap_or(file);
+    let written = fs::create_dir_all(folder).and_then(|()| {
+        fs::File::create_new(file).and_then(|mut file| file.write_all(content.as_bytes()))
+    });
+    written.map_err(|error| format!("{}: {error}", file.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_one_carries_its_name_everywhere() {
+        for kind in KINDS {
+            for (file, content) in files("clip-of-the-day", kind, Path::new("Z:/nowhere")) {
+                let mut own = ["MyAddon", "My addon", "my-addon"].iter();
+                assert_eq!(own.find(|own| content.contains(**own)), None, "{}: {file}", kind.name);
+                assert!(content.contains("Clip of the day"), "{}: {file}", kind.name);
+            }
+        }
+        assert_eq!(type_name("clip-of-the-day"), "ClipOfTheDay");
+        assert_eq!(type_name("2d-clips"), "A2dClips");
+    }
+
+    #[test]
+    fn one_outside_the_repository_gets_the_sdk_from_the_web() {
+        assert!(manifest(Path::new("Z:/nowhere")).contains(SDK));
+    }
+}

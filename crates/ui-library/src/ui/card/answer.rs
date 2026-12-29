@@ -12,11 +12,13 @@
 
 use std::path::{Path, PathBuf};
 
+use backspin_contract::place::Place;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{ExportPreset, Taken, Template, clip_facts};
 use bsp_store::library::ClipEntry;
-use egui::{Context, Id, Pos2, Rect};
+use egui::{Context, Pos2, Rect};
 
+use crate::ui::added::menu::Target;
 use crate::ui::dialog::{Asking, Confirming};
 use crate::ui::grid::{clip_at, reading_order};
 use crate::ui::layout::Layout;
@@ -148,20 +150,6 @@ pub(in crate::ui) fn answer(
         Ask::Show => page.state.details.show_clip(entry),
         Ask::Details => page.state.details.open_on(entry, crate::ui::details::Focus::None),
         Ask::Rename => page.state.details.open_on(entry, crate::ui::details::Focus::Name),
-        Ask::AddTag => {
-            let clips = chosen_with(page, clip);
-            if clips.len() == 1 {
-                page.state.details.open_on(entry, crate::ui::details::Focus::Tag);
-            } else {
-                let (anchor, tile) = anchor(ctx, clip);
-                crate::ui::select::tagging::open(page, clips, anchor, Some(tile));
-            }
-        }
-        Ask::AddToCollection => {
-            let clips = chosen_with(page, clip);
-            let (anchor, tile) = anchor(ctx, clip);
-            crate::ui::collections::open_quick_with(page, clips, anchor, Some(tile));
-        }
         Ask::Trim => view.actions.push(Action::Trim(clip)),
         Ask::Split => view.actions.push(Action::Split(clip)),
         Ask::OpenFolder => {
@@ -197,15 +185,9 @@ pub(in crate::ui) fn answer(
         Ask::Blocked => view.actions.push(Action::OpenSettings(SettingsSection::Addons)),
         Ask::Retry => retry(view, clip),
         Ask::Addon(index, variant) => addon(page, view, clip, (index, variant)),
+        Ask::Added(index, sub) => added(page, clip, (index, sub)),
     }
     ctx.request_repaint();
-}
-
-/// Where the tile of `clip` stands, for a popover that opens at it, and its id, which gets the
-/// focus back when the popover closes.
-fn anchor(ctx: &Context, clip: ClipId) -> (Rect, Id) {
-    let tile = tile::tile_id(clip);
-    (ctx.read_response(tile).map_or(Rect::NOTHING, |response| response.rect), tile)
 }
 
 /// The videos of [`chosen_with`]: what Show in folder and Copy file hand over.
@@ -218,7 +200,7 @@ fn videos(page: &Page<'_>, clip: ClipId) -> Vec<PathBuf> {
 
 /// The selection in the wall's order when it holds `clip`, else `clip` alone: what every ask
 /// that can act on many acts on (module doc), and a drag.
-fn chosen_with(page: &Page<'_>, clip: ClipId) -> Vec<ClipId> {
+pub(in crate::ui) fn chosen_with(page: &Page<'_>, clip: ClipId) -> Vec<ClipId> {
     if page.state.selection.contains(clip) {
         let order = page.order();
         page.state.selection.in_order(&order).collect()
@@ -228,10 +210,10 @@ fn chosen_with(page: &Page<'_>, clip: ClipId) -> Vec<ClipId> {
 }
 
 /// A drag of the tile of `clip` started: its clips, or the selection's, go onto the page's
-/// drag for the collections rail (`crate::ui::collections`).
+/// drag (`crate::ui::drag_out`).
 pub(in crate::ui) fn drag(ctx: &Context, page: &Page<'_>, clip: ClipId) {
     let clips = chosen_with(page, clip);
-    egui::DragAndDrop::set_payload(ctx, crate::ui::collections::Dragged::Clips(clips));
+    egui::DragAndDrop::set_payload(ctx, crate::ui::drag_out::Dragged(clips));
 }
 
 /// The add-on entry at `index` of the menu of `clip`: its question first when it asks one;
@@ -264,6 +246,15 @@ fn addon(
     let choice = picked.map(|variant| variant.id.clone());
     let asks = chosen.into_iter().map(|id| AddonAsk::of(id, &offer, choice.clone()));
     view.actions.extend(asks.map(Action::Addon));
+}
+
+/// The entry at `at` of those add-ons put into the menu of `clip` (`crate::ui::added::menu`), for
+/// the clip or the selection it is in.
+fn added(page: &Page<'_>, clip: ClipId, at: (usize, Option<usize>)) {
+    let Some(places) = page.places else { return };
+    let clips = chosen_with(page, clip);
+    let target = Target { places, place: Place::ClipMenu, model: page.model, clips: &clips };
+    crate::ui::added::menu::pick(&target, at);
 }
 
 /// "Try again" on `clip`'s failed upload: its add-on's upload again (`super::UPLOAD_NOW`).

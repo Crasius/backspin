@@ -14,7 +14,6 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 
-use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
 use backspin_contract::place::{Content, Subject};
@@ -26,6 +25,7 @@ use serde::de::DeserializeOwned;
 use crate::action::{Handler, Task};
 use crate::error::{Error, Result};
 use crate::event::{Event, SettingsChanged};
+use crate::jobs::Progress;
 use crate::sheet::OpenSheet;
 
 /// Draws a place for its subject; the handlers of what it drew go into the list.
@@ -63,6 +63,10 @@ pub(crate) struct Runtime {
     /// What was asked for without waiting, until it is done: its failure is said all the same.
     ordered: RefCell<BTreeMap<Ticket, String>>,
     tasks: RefCell<BTreeMap<u64, Job>>,
+    /// The task that runs right now.
+    polling: Cell<Option<u64>>,
+    /// The task behind a line of the activity list, which the user can stop there.
+    watched: RefCell<BTreeMap<Ticket, u64>>,
     awake: Arc<Awake>,
     views: RefCell<BTreeMap<ViewId, Live>>,
     drawing: Cell<Option<ViewId>>,
@@ -81,6 +85,7 @@ enum Outside {
     Settings,
     Running,
     Words,
+    Storage,
 }
 
 /// A view on the screen.
@@ -287,7 +292,10 @@ fn settle() {
 fn poll(id: u64) {
     let Some(mut job) = with(|own| own.tasks.borrow_mut().remove(&id)) else { return };
     let waker = Waker::from(Arc::new(Wakes(id, with(|own| Arc::clone(&own.awake)))));
-    match job.work.as_mut().poll(&mut Context::from_waker(&waker)) {
+    with(|own| own.polling.set(Some(id)));
+    let polled = job.work.as_mut().poll(&mut Context::from_waker(&waker));
+    with(|own| own.polling.set(None));
+    match polled {
         Poll::Pending => with(|own| {
             own.tasks.borrow_mut().insert(id, job);
         }),
@@ -353,7 +361,25 @@ fn draw(view: ViewId) {
     });
 }
 
+/// The task that runs right now ends when the user stops the job `ticket`.
+pub(crate) fn watch(ticket: u64) {
+    with(|own| {
+        if let Some(task) = own.polling.get() {
+            own.watched.borrow_mut().insert(Ticket(ticket), task);
+        }
+    });
+}
+
 fn done(ticket: Ticket, result: std::result::Result<Blob, Fault>) {
+    let task = with(|own| own.watched.borrow_mut().remove(&ticket));
+    let is_stopped = matches!(&result, Err(fault) if fault.kind == FaultKind::Declined);
+    ended(ticket, result);
+    if let Some(task) = task.filter(|_| is_stopped) {
+        cancel(task);
+    }
+}
+
+fn ended(ticket: Ticket, result: std::result::Result<Blob, Fault>) {
     let Some(waiting) = with(|own| own.waiting.borrow().get(&ticket).cloned()) else {
         let what = with(|own| own.ordered.borrow_mut().remove(&ticket));
         if let (Some(what), Err(fault)) = (what, result) {
@@ -392,55 +418,20 @@ fn answer(program: &Rc<dyn Program>, call: u64, interface: &str, method: &str, a
 }
 
 fn outside_changed(changed: &Changed) {
+    if matches!(changed, Changed::Clips(_)) {
+        crate::input::forget();
+    }
     let outside = match changed {
         Changed::Clips(_) => Outside::Clips,
         Changed::Settings => Outside::Settings,
         Changed::Running => Outside::Running,
         Changed::Language => Outside::Words,
+        Changed::Storage => Outside::Storage,
         // Only this add-on writes what it saved, and it tells its readers itself.
         Changed::Saved(_) => return,
     };
     let readers = with(|own| own.readers.borrow_mut().remove(&outside)).unwrap_or_default();
     redraw(readers);
-    if let Changed::Clips(clips) = changed {
-        renew_subjects(clips);
-    }
-}
-
-/// Gives the views that are about a clip that changed the clip as it is now, and draws those
-/// again that got another one.
-fn renew_subjects(changed: &[ClipId]) {
-    let views = with(|own| own.views.borrow().keys().copied().collect::<Vec<_>>());
-    for view in views {
-        let Some(old) = with(|own| own.views.borrow().get(&view).map(|live| live.subject.clone())) else {
-            continue;
-        };
-        let new = renewed(&old, changed);
-        if new != *old {
-            with(|own| {
-                if let Some(live) = own.views.borrow_mut().get_mut(&view) {
-                    live.subject = Rc::new(new);
-                }
-            });
-            redraw([view]);
-        }
-    }
-}
-
-fn renewed(subject: &Subject, changed: &[ClipId]) -> Subject {
-    let now = |clip: &Clip| {
-        let is_it = changed.is_empty() || changed.contains(&clip.id);
-        is_it.then(|| crate::clips::get(clip.id)).flatten().unwrap_or_else(|| clip.clone())
-    };
-    match subject {
-        Subject::Clip(clip) => Subject::Clip(Box::new(now(clip))),
-        Subject::Clips(clips) => Subject::Clips(clips.iter().map(now).collect()),
-        Subject::Library { game, .. } => {
-            let clips = crate::clips::find().game(game).all();
-            Subject::Library { game: game.clone(), clips }
-        }
-        other => other.clone(),
-    }
 }
 
 /// The view that is being drawn right now.
@@ -468,7 +459,13 @@ pub(crate) fn ask(question: Question) -> Answer {
         Question::Settings { .. } | Question::HasSecret(_) => Some(Outside::Settings),
         Question::Running => Some(Outside::Running),
         Question::Words => Some(Outside::Words),
-        Question::Now | Question::Offset(_) | Question::Saved(_) => None,
+        Question::Storage => Some(Outside::Storage),
+        // What was recorded changes only with its clip, and the view is about that.
+        Question::Now
+        | Question::Offset(_)
+        | Question::Saved(_)
+        | Question::AboutInput(_)
+        | Question::Input { .. } => None,
     };
     if let (Some(view), Some(outside)) = (drawing(), outside) {
         with(|own| own.readers.borrow_mut().entry(outside).or_default().insert(view));
@@ -476,22 +473,7 @@ pub(crate) fn ask(question: Question) -> Answer {
     let host = with(|own| own.host.borrow().clone());
     match host {
         Some(host) => host(question),
-        None => nothing(&question),
-    }
-}
-
-/// The answer when nobody is there to ask.
-pub(crate) fn nothing(question: &Question) -> Answer {
-    match question {
-        Question::Now => Answer::Now(backspin_contract::clip::Time(0)),
-        Question::Offset(_) => Answer::Offset(0),
-        Question::Clip(_) => Answer::Clip(None),
-        Question::Clips(_) => Answer::Clips(Vec::new()),
-        Question::Settings { .. } => Answer::Settings(None),
-        Question::Saved(_) => Answer::Saved(None),
-        Question::HasSecret(_) => Answer::HasSecret(false),
-        Question::Running => Answer::Running(None),
-        Question::Words => Answer::Words(None),
+        None => question.unanswered(),
     }
 }
 
@@ -621,6 +603,16 @@ impl<R> Ask<R> {
         decode(&blob.await?.0).ok()
     }
 
+    /// Waits for the result and shows how far it is until then.
+    pub(crate) async fn with_progress(mut self, shown: Option<Progress>) -> Result<R> {
+        if let Some(shown) = shown {
+            while let Some(part) = self.progress::<f32>().await {
+                shown.part(part);
+            }
+        }
+        self.await
+    }
+
     pub(crate) fn number(&self) -> u64 {
         self.ticket.0
     }
@@ -645,6 +637,7 @@ impl<R> Drop for Ask<R> {
     fn drop(&mut self) {
         let Some(own) = self.runtime.upgrade() else { return };
         own.waiting.borrow_mut().remove(&self.ticket);
+        own.watched.borrow_mut().remove(&self.ticket);
         if self.waiting.borrow().result.is_none() {
             own.out.borrow_mut().push(FromAddon::Cancel(self.ticket));
         }
@@ -662,8 +655,8 @@ pub(crate) fn work_only(op: Op) -> Ask<()> {
 }
 
 fn start<R>(op: Op, read: fn(Blob) -> Result<R>) -> Ask<R> {
-    let ticket = Ticket(next());
     let runtime = CURRENT.with_borrow(Rc::downgrade);
+    let ticket = Ticket(next());
     let waiting = Rc::new(RefCell::new(Waiting::default()));
     if is_refused(&op) {
         let text = "A view cannot start work".to_owned();
@@ -677,8 +670,12 @@ fn start<R>(op: Op, read: fn(Blob) -> Result<R>) -> Ask<R> {
 
 /// A warning about `what`, the first time only.
 pub(crate) fn warn_once(what: &str, text: &str) {
+    say_once(Level::Warning, what, text);
+}
+
+pub(crate) fn say_once(level: Level, what: &str, text: &str) {
     if with(|own| own.warned.borrow_mut().insert(what.to_owned())) {
-        log(Level::Warning, format!("`{what}` {text}"));
+        log(level, format!("`{what}` {text}"));
     }
 }
 

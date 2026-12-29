@@ -24,6 +24,9 @@ game-kovaaks = { path = "../crates/game-kovaaks" }
 game-league = { path = "../crates/game-league" }
 game-valorant = { path = "../crates/game-valorant" }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+# Libraries for add-ons that are no add-on themselves.
+kit-matches = { path = "kit-matches" }
+kit-moments = { path = "kit-moments" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -41,6 +44,11 @@ unused_async = "allow"
 # A handler and a view are methods, whether or not they look at the add-on.
 unused_self = "allow"
 match_bool = "allow"
+# Settings are switches, and their comments are what the user reads: no code marks in them.
+struct_excessive_bools = "allow"
+doc_markdown = "allow"
+# The key of a wall is an `Option`, also where every clip has one.
+unnecessary_wraps = "allow"
 
 # Small files that load fast. The compiler's own work on them is done once, when a package is made.
 [profile.release]
@@ -49,3 +57,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The network runs a hundred times per second of sound: there speed goes before size.
+[profile.release.package.nnnoiseless]
+opt-level = 3

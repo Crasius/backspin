@@ -77,8 +77,6 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use bsp_i18n::{Language, language};
 use bsp_model::clip::Trim;
 use bsp_model::clip::overlay::{KeySet, Place};
-use bsp_model::clip::tags::TagIndex;
-use bsp_model::collection::Collections;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{ExportPreset, OverlaySettings};
@@ -250,10 +248,6 @@ impl Editor {
 
     fn open_from(&mut self, clip: OpenClip, copy: Option<RemoteClip>) {
         let plays = std::mem::take(&mut self.plays_on);
-        let mut organizer = viewer::Organizer::default();
-        if let Some(session) = &self.session {
-            organizer.follow(&session.organizer);
-        }
         self.leave();
         let OpenClip { entry, title, previous, next, place } = clip;
         self.opens += 1;
@@ -268,7 +262,6 @@ impl Editor {
         let now = self.env.clock.wall_now();
         let mut session =
             Session::new((entry, title, place), [previous, next], now, self.env.utc_offset_minutes);
-        session.organizer = organizer;
         session.course = if plays { Course::PlayWhenReady } else { Course::Plays };
         if let Some(draft) = self.drafts.get(&session.entry.id) {
             session.restore(*draft);
@@ -558,22 +551,6 @@ impl Editor {
         self.session.as_ref().is_some_and(|session| session.overlay.is_some())
     }
 
-    /// The current library snapshots, shared until either index changes.
-    pub fn set_organizer(
-        &mut self,
-        tags: Arc<TagIndex>,
-        folders: Option<Arc<Collections>>,
-        entry: &ClipEntry,
-        here: bool,
-    ) {
-        if let Some(session) = self.session.as_mut() {
-            if session.entry.sidecar.collections != entry.sidecar.collections {
-                session.entry.sidecar.collections.clone_from(&entry.sidecar.collections);
-            }
-            session.organizer.sync(tags, folders, entry, here, self.env.clock.wall_now());
-        }
-    }
-
     /// What the open clip's copies do now, for the Viewer's header; the app sets it every frame
     /// from its add-ons (`head`, The copy's line).
     pub fn set_copy_line(&mut self, line: Option<CopyLine>) {
@@ -665,13 +642,17 @@ impl Editor {
         // details page must reveal it before drawing the picture and handling input there.
         if self.fullscreen.is_on
             || self.mode != Mode::Viewer
-            || session.organizer.picking()
             || session.name.wants_focus
             || self.list.asked
         {
             overlay::back_to_details(session);
         }
-        let overlay_export = self.exports.row(session, &self.overlay_defaults, tick.now);
+        let overlay_export = self.exports.row(
+            session,
+            &self.overlay_defaults,
+            self.layers.is_there,
+            tick.now,
+        );
         self.sliders.clear();
         let mut stage = Stage {
             player: &mut self.player,

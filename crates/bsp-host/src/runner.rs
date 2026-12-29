@@ -13,9 +13,10 @@
 //! - **After a trap the instance is gone.** Its module would still answer, with a state that broke
 //!   in the middle; so the thread ends with it, and the next start has a new one.
 
-use std::collections::HashMap;
-use std::fs;
+use std::collections::{HashMap, VecDeque};
+use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::BufReader;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
@@ -25,23 +26,33 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use backspin_contract::clip::{Clip, ClipId, Time};
 use backspin_contract::link::{About, FromHost};
-use backspin_contract::message::{FromAddon, Level, Ticket, ToAddon, ViewId};
+use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, FaultKind, Op, Question};
-use backspin_contract::package::Package;
+use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::{Blob, encode};
+use bsp_input::shared::Recorded;
 use bsp_ipc::{ClientId, HostPipe, PipeSender};
 use bsp_model::time::{WallTime, utc_offset_minutes_at};
+use bsp_store::library::input::input_path;
 use bsp_wasm::{Instance, Limits, thread_time};
 
 use crate::code::Codes;
 use crate::core::Event;
+use crate::http::Lines;
 use crate::keep::Keep;
 use crate::library::{Library, fault};
 use crate::mail::{Letter, Mail};
+use crate::permission;
+use crate::pictures::Pictures;
 
 /// How many bits of a revision are the add-on's own; the start stands above them.
 const OWN_BITS: u32 = 32;
+
+/// The recorded input of a clip, open to read.
+type Input = Recorded<BufReader<File>>;
+/// Clips whose input stays open for an add-on: the one that plays, and the one before it.
+const INPUTS: usize = 2;
 
 /// The host's view and whose it is: the client and its own number for it.
 pub(crate) type Views = Mutex<HashMap<ViewId, (ClientId, ViewId)>>;
@@ -56,6 +67,8 @@ pub(crate) struct Shared {
     pub(crate) running: RwLock<Option<String>>,
     pub(crate) language: RwLock<String>,
     pub(crate) limits: Limits,
+    pub(crate) lines: Lines,
+    pub(crate) pictures: Pictures,
 }
 
 /// What an add-on holds and used, for the Add-ons page.
@@ -72,6 +85,9 @@ pub(crate) struct Run {
     pub(crate) folder: PathBuf,
     pub(crate) is_ours: bool,
     pub(crate) keep: Arc<Keep>,
+    pub(crate) refused: Arc<RwLock<Vec<Permission>>>,
+    /// The input it asked for last.
+    pub(crate) inputs: Mutex<VecDeque<(ClipId, Input)>>,
     pub(crate) usage: Arc<Usage>,
     pub(crate) mail: Arc<Mail>,
     pub(crate) shared: Arc<Shared>,
@@ -112,6 +128,9 @@ impl Run {
 
     fn answer(&self, question: Question) -> Answer {
         let clips = || self.shared.library.clips();
+        if !self.may_ask(&question) {
+            return question.unanswered();
+        }
         match question {
             Question::Now => Answer::Now(now()),
             Question::Offset(at) => {
@@ -129,7 +148,45 @@ impl Run {
                 Answer::Running(running.clone())
             }
             Question::Words => Answer::Words(self.words()),
+            Question::Storage => Answer::Storage(None),
+            // Lane host answers these from the clip's companion file.
+            Question::AboutInput(clip) => {
+                Answer::AboutInput(self.input(clip, |own| Some(own.about().clone())).map(Box::new))
+            }
+            Question::Input { clip, from, to } => {
+                Answer::Input(self.input(clip, |own| own.between(from, to).ok()).map(Box::new))
+            }
         }
+    }
+
+    /// Reads the recorded input of a clip, which stays open for the next question ([`INPUTS`]).
+    fn input<T>(&self, clip: ClipId, read: impl FnOnce(&mut Input) -> Option<T>) -> Option<T> {
+        let mut inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = inputs.iter().position(|(own, _)| *own == clip);
+        let mut input = match at.and_then(|at| inputs.remove(at)) {
+            Some((_, input)) => input,
+            None => {
+                let held = self.shared.library.get(clip).filter(|held| held.has_input)?;
+                // Most clips have none.
+                Recorded::open(&input_path(&held.video)).ok()?
+            }
+        };
+        let said = read(&mut input);
+        inputs.truncate(INPUTS - 1);
+        inputs.push_front((clip, input));
+        said
+    }
+
+    /// Closes the files of recorded input.
+    fn forget_inputs(&self) {
+        self.inputs.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+
+    /// Whether the package asked for what a question needs and the user lets it.
+    fn may_ask(&self, question: &Question) -> bool {
+        let Some(asked) = question.needs() else { return true };
+        let refused = self.refused.read().unwrap_or_else(PoisonError::into_inner);
+        permission::is_allowed(&self.package, &refused, &asked)
     }
 
     /// Its own words in the user's language (`words/de.json`), else the English ones.
@@ -213,8 +270,16 @@ impl Runner {
                 Some(ToAddon::Act { view, revision, action, value })
             }
             Letter::Message(message) => {
-                if let ToAddon::Hide(view) = &message {
-                    self.asked.remove(view);
+                match &message {
+                    ToAddon::Hide(view) => {
+                        self.asked.remove(view);
+                        if self.asked.is_empty() {
+                            self.run.forget_inputs();
+                        }
+                    }
+                    // The file may be another one by now.
+                    ToAddon::Changed(Changed::Clips(_)) => self.run.forget_inputs(),
+                    _ => {}
                 }
                 Some(message)
             }
@@ -291,15 +356,16 @@ impl Runner {
 /// What a letter is about, with the clips filled in; `None` when its one clip is gone.
 fn subject(about: About, library: &Library) -> Option<Subject> {
     let clip = |id: ClipId| library.get(id).map(|held| Box::new(held.clip.clone()));
+    let held = |ids: &[ClipId]| -> Vec<Clip> {
+        let clips = library.clips();
+        ids.iter().filter_map(|id| clips.get(*id)).map(|held| held.clip.clone()).collect()
+    };
     Some(match about {
         About::None => Subject::None,
+        About::Whether => Subject::Whether,
         About::Game(game) => Subject::Game(game),
         About::Clip(id) => Subject::Clip(clip(id)?),
-        About::Clips(ids) => {
-            let clips = library.clips();
-            let own = ids.iter().filter_map(|id| clips.get(*id));
-            Subject::Clips(own.map(|held| held.clip.clone()).collect::<Vec<Clip>>())
-        }
+        About::Clips(ids) => Subject::Clips(held(&ids)),
         About::Library(game) => {
             let clips = library.clips().of_game(&game);
             Subject::Library { game, clips }
@@ -310,6 +376,7 @@ fn subject(about: About, library: &Library) -> Option<Subject> {
             Subject::Frames { clip: clip(id)?, size, from, step_us, count }
         }
         About::Shown(key) => Subject::Shown(key),
+        About::Wall { clips, filter } => Subject::Wall { clips: held(&clips), filter },
         About::Own(own) => Subject::Own(own),
     })
 }

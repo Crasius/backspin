@@ -14,6 +14,31 @@ struct Prefs {
     /// Write the clip's title into the message
     #[setting(default = true)]
     with_title: bool,
+    /// Largest file
+    /// A larger clip is sent as a smaller copy.
+    #[setting(default = Largest::Any)]
+    largest: Largest,
+}
+
+/// What Discord takes in one message hangs on the server.
+#[derive(Choices, Clone, Copy)]
+enum Largest {
+    /// 10 MB, for every server
+    Any,
+    /// 50 MB, from boost level 2
+    Level2,
+    /// 100 MB, from boost level 3
+    Level3,
+}
+
+impl Largest {
+    fn bytes(self) -> u64 {
+        match self {
+            Self::Any => 10_000_000,
+            Self::Level2 => 50_000_000,
+            Self::Level3 => 100_000_000,
+        }
+    }
 }
 
 /// What this add-on knows about a clip.
@@ -21,9 +46,6 @@ struct Prefs {
 struct Sent {
     at: Time,
 }
-
-/// What Discord takes in one message without a boost.
-const MOST_BYTES: u64 = 10_000_000;
 
 impl Addon for Discord {
     fn setup(app: &mut Setup<Self>) {
@@ -39,26 +61,39 @@ impl Discord {
     async fn send(&self, clip: Clip) -> Result {
         let prefs = settings::<Prefs>();
         prefs.webhook.ask_once().await?;
-        app::confirm("Send this clip to Discord?", "Everyone in the channel can see it.", "Send").await?;
+        app::confirm("Send this clip to Discord?", "Everyone in the channel can see it.", "Send")
+            .await?;
 
         let job = jobs::start("Sending to Discord");
-        let video = match clip.bytes > MOST_BYTES {
-            true => media::portable(&clip, 1080, Some(MOST_BYTES), &job).await?,
+        let largest = prefs.largest.bytes();
+        let video = match clip.bytes > largest {
+            true => media::portable(&clip).at_most(largest).progress(&job).await?,
             false => clip.video(),
         };
         let mut post = http::post(&prefs.webhook).file("file", "clip.mp4", video).progress(&job);
-        if prefs.with_title {
+        if prefs.with_title && !clip.title.is_empty() {
             post = post.field("content", &clip.title);
         }
-        post.await?;
+        match post.any_status().await?.status() {
+            200..=299 => {}
+            401 | 404 => {
+                bail!("Discord no longer knows this address. Set a new one in the settings")
+            }
+            413 => {
+                bail!("The clip is too large for this server. Pick a smaller size in the settings")
+            }
+            429 => bail!("Discord takes no more for now. Try again in a minute"),
+            other => bail!("Discord did not take the clip (error {other})"),
+        }
         clip.set_fact(&Sent { at: app::now() });
         app::tell("The clip is in your channel");
         Ok(())
     }
 
     fn card(&self, clip: &Clip) -> Option<CardFace> {
-        clip.fact::<Sent>()?;
-        Some(CardFace::badge(badge(Icon::ARROW_SQUARE_OUT).hint("Sent to Discord")))
+        let sent = clip.fact::<Sent>()?;
+        let hint = format!("Sent to Discord on {}", sent.at.day().name());
+        Some(CardFace::badge(badge(Icon::ARROW_SQUARE_OUT).hint(hint)))
     }
 }
 
@@ -66,6 +101,7 @@ backspin::export!(Discord);
 
 #[cfg(test)]
 mod tests {
+    use backspin::contract::op::{Body, Op};
     use backspin::test::{TestApp, clip};
 
     use super::*;
@@ -82,7 +118,27 @@ mod tests {
         assert_eq!(app.failed(), [""; 0]);
         // The add-on never sees the address: the app puts it in.
         assert_eq!(app.requests()[0].url, "{webhook}");
-        assert_eq!(app.card(ace).unwrap().badges[0].hint, "Sent to Discord");
+        let hint = &app.card(ace).unwrap().badges[0].hint;
+        assert_eq!(hint, "Sent to Discord on Tuesday, 14 November");
+    }
+
+    #[test]
+    fn a_clip_too_large_for_the_server_goes_as_a_smaller_copy() {
+        let sends = |largest| {
+            let mut app = TestApp::<Discord>::new();
+            app.settings(&Prefs { largest, ..Prefs::default() });
+            app.secret("webhook");
+            app.answer_http(200, "");
+            let own = app.clip(Clip { bytes: 40_000_000, ..clip("cs2") });
+            app.pick("Send to Discord", [own]);
+            assert_eq!(app.failed(), [""; 0]);
+            match &app.requests()[0].body {
+                Body::Form { files, .. } => files[0].2 != Media::Clip(own),
+                other => panic!("no form: {other:?}"),
+            }
+        };
+        assert!(sends(Largest::Any));
+        assert!(!sends(Largest::Level2));
     }
 
     #[test]
@@ -94,8 +150,8 @@ mod tests {
 
         app.pick("Send to Discord", [ace]);
 
-        assert!(app.requests().is_empty());
-        assert!(app.failed().is_empty());
+        assert_eq!(app.requests().len(), 0);
+        assert_eq!(app.failed(), [""; 0]);
         assert!(app.card(ace).is_none());
     }
 
@@ -108,7 +164,9 @@ mod tests {
 
         app.pick("Send to Discord", [ace]);
 
-        assert_eq!(app.failed(), ["The server answered 404"]);
-        assert!(!app.holds(|op| matches!(op, backspin::contract::op::Op::Job { .. })));
+        let line = "Discord no longer knows this address. Set a new one in the settings";
+        assert_eq!(app.failed(), [line]);
+        assert!(app.card(ace).is_none());
+        assert!(!app.holds(|op| matches!(op, Op::Job { .. })));
     }
 }

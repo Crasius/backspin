@@ -1,0 +1,62 @@
+{
+  "addon": {
+    "name": "League of Legends",
+    "description": "Auto clips of your multi-kills, by match with the result."
+  },
+  "settings": {
+    "pictures": {
+      "name": "Pictures of champions and items",
+      "hint": "They come from Riot's public picture server. Nothing about you is sent."
+    },
+    "from_client": {
+      "name": "Add matches from the League client",
+      "hint": "Reads your last 20 matches with their queue and damage from the client on this PC. Riot does not support this for other programs, so an update of the client can end it."
+    }
+  },
+  "page": {
+    "title": "League matches",
+    "search": "Champion or mode",
+    "empty": "Play a match and it stands here with its clips."
+  },
+  "start_client": "Start the League client once, then your past matches are added",
+  "no_client": "The League client is not running",
+  "stat": {
+    "minions": "CS",
+    "minions_a_minute": "CS per minute",
+    "participation": "Kill participation",
+    "damage": "Damage"
+  },
+  "team": {
+    "blue": "Blue team",
+    "red": "Red team",
+    "all": "Players"
+  },
+  "run": {
+    "double": "Double kill",
+    "triple": "Triple kill",
+    "quadra": "Quadra kill",
+    "penta": "Penta kill"
+  },
+  "mode": {
+    "rift": "Summoner's Rift",
+    "swiftplay": "Swiftplay",
+    "mayhem": "ARAM: Mayhem",
+    "arena": "Arena",
+    "one_for_all": "One for All",
+    "spellbook": "Ultimate Spellbook",
+    "nexus_blitz": "Nexus Blitz",
+    "tutorial": "Tutorial",
+    "custom": "Custom game",
+    "normal": "Normal",
+    "ranked_solo": "Ranked Solo",
+    "ranked_flex": "Ranked Flex",
+    "quickplay": "Quickplay",
+    "clash": "Clash",
+    "bots": "Co-op vs. AI"
+  },
+  "may": {
+    "pictures": "to show champions and items",
+    "client": "to ask the League client on this PC, when you switch it on",
+    "files": "to find the League client, when you switch it on"
+  }
+}

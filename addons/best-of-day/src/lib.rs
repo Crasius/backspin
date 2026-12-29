@@ -8,25 +8,18 @@ struct BestOfDay;
 
 #[derive(Settings)]
 struct Prefs {
-    /// Mark the best clip of each day
-    /// With a small trophy on its picture.
     #[setting(default = true)]
     marks: bool,
-    /// Title
-    #[setting(default = "Play of the day", group = "The video")]
+    /// Empty for the usual one, in the user's language.
+    #[setting(group = "video")]
     title: String,
-    /// Title length
-    #[setting(range = 1..=8, default = 3, unit = "s", group = "The video")]
+    #[setting(range = 1..=8, default = 3, unit = "s", group = "video")]
     title_length: u32,
-    /// Before the play
-    #[setting(range = 1..=20, default = 4, unit = "s", group = "The video")]
+    #[setting(range = 1..=20, default = 4, unit = "s", group = "video")]
     before: u32,
-    /// After the play
-    #[setting(range = 1..=20, default = 4, unit = "s", group = "The video")]
+    #[setting(range = 1..=20, default = 4, unit = "s", group = "video")]
     after: u32,
-    /// Keep my voice
-    /// Without it the video has the sound of the game alone.
-    #[setting(default = true, group = "The video")]
+    #[setting(default = true, group = "video")]
     with_voice: bool,
 }
 
@@ -39,10 +32,10 @@ impl Addon for BestOfDay {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
         app.card(Self::trophy);
-        app.group_menu("Make the play of the day", Self::make).icon(Icon::TROPHY).needs_video();
-        app.command("Make the play of today", Self::make_today).icon(Icon::TROPHY);
+        app.group_menu(t!("make"), Self::make).icon(Icon::TROPHY).needs_video();
+        app.command(t!("make_today"), Self::make_today).icon(Icon::TROPHY);
         app.works_in_background();
-        app.may(Permission::MakeClips, "to put the finished video into your library");
+        app.may(Permission::MakeClips, t!("may.make_clips"));
     }
 }
 
@@ -55,7 +48,7 @@ impl BestOfDay {
         let all = settings::<Prefs>().stretches(&day);
         // The best of one is no news.
         let is_best = day.len() > 1 && kit_moments::best(&all)?.clip == clip.id;
-        is_best.then(|| CardFace::new().badge(badge(Icon::TROPHY).hint("The best of this day")))
+        is_best.then(|| CardFace::new().badge(badge(Icon::TROPHY).hint(t!("best_of_day"))))
     }
 
     async fn make_today(&self) -> Result {
@@ -65,13 +58,17 @@ impl BestOfDay {
     async fn make(&self, clips: Vec<Clip>) -> Result {
         let prefs = settings::<Prefs>();
         let all = prefs.stretches(&clips);
-        let play = kit_moments::best(&all).context("Nothing happens in these clips")?;
-        let clip = clips::get(play.clip).context("The clip is gone")?;
+        let play = kit_moments::best(&all).context(t!("nothing"))?;
+        let clip = clips::get(play.clip).context(t!("gone"))?;
 
-        let job = jobs::start("Making the play of the day");
+        let job = jobs::start(t!("making"));
         let day = evening(clip.created).name();
-        media::draw("title", (1920, 1080), title_picture(&prefs.title, &clip, play, &day)).await?;
-        let mut video = media::compose(format!("{}, {day}", prefs.title))
+        let title = match prefs.title.trim() {
+            "" => t!("play_of_the_day"),
+            own => own,
+        };
+        media::draw("title", (1920, 1080), title_picture(title, &clip, play, &day)).await?;
+        let mut video = media::compose(t!("video_title", title, day = &day))
             .game(&clip.game)
             .cover(media::kept("title"), secs(prefs.title_length.into()))
             .part(play.clip, play.from, play.to)
@@ -81,7 +78,7 @@ impl BestOfDay {
             video = video.tracks(&[Track::Game]);
         }
         let made = video.make().await?;
-        app::tell_and_open("The play of the day is ready", Target::Clip { clip: made, at: None });
+        app::tell_and_open(t!("ready"), Target::Clip { clip: made, at: None });
         Ok(())
     }
 }

@@ -1,12 +1,11 @@
 [package]
 name = "my-addon"
-description = "What it is good for, in one sentence."
 authors = ["You"]
 version = "0.1.0"
 edition = "2024"
 
+# Its name and what it is good for stand in `locales`, in every language.
 [package.metadata.backspin]
-name = "My addon"
 icon = "star"
 
 [lib]

@@ -1,0 +1,13 @@
+{
+  "addon": {
+    "name": "Momentos",
+    "description": "Muestra lo que pasa en un clip. Un clic salta ahí."
+  },
+  "settings": {
+    "ahead": {
+      "name": "Saltar antes del momento",
+      "hint": "Así ves cómo empezó."
+    },
+    "deaths": "Mostrar muertes"
+  }
+}

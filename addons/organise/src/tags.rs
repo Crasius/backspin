@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use backspin::prelude::*;
 use kit_tags::ProvideTags;
 
-use crate::{Organise, count_of};
+use crate::Organise;
 
 /// The longest tag, and the most of them on one clip: they stand as chips in a small panel.
 const MOST_CHARS: usize = 32;
@@ -41,7 +41,7 @@ pub fn in_use(clips: &[Clip]) -> Vec<String> {
 /// Puts a tag on clips. Those that hold the most a clip can stay as they are, and the user reads
 /// so.
 pub fn add(ids: &[ClipId], raw: &str) -> Result {
-    let Some(tag) = spelled(raw) else { bail!("A tag needs a letter or a digit") };
+    let Some(tag) = spelled(raw) else { bail!("{}", t!("tags.nothing")) };
     let all = ids.iter().filter_map(|id| clips::get(*id));
     let without: Vec<Clip> = all.filter(|clip| !clip.tags.contains(&tag)).collect();
     let (full, free): (Vec<_>, Vec<_>) = without.iter().partition(|clip| clip.tags.len() >= MOST);
@@ -49,8 +49,7 @@ pub fn add(ids: &[ClipId], raw: &str) -> Result {
         clips::tag(free.iter().map(|clip| clip.id), &[&tag]);
     }
     if !full.is_empty() {
-        let has = if full.len() == 1 { "has" } else { "have" };
-        bail!("{} {has} {MOST} tags already, the most there can be", count_of(full.len()));
+        bail!("{}", t!("tags.full", count = full.len(), most = MOST));
     }
     Ok(())
 }
@@ -69,14 +68,15 @@ impl Organise {
         let missing: Vec<&String> = known.iter().filter(|tag| !clip.tags.contains(tag)).collect();
         let own = clip.tags.iter().map(|tag| {
             let untag = Self::untag.with((id, tag.clone()));
-            chip(tag).icon(Icon::X).hint(format!("Remove {tag}")).on_click(untag)
+            chip(tag).icon(Icon::X).hint(t!("tags.remove_this", tag)).on_click(untag)
         });
         let offered = missing.iter().take(SUGGESTED).map(|tag| {
             let add = Self::tag.with((id, (*tag).clone()));
-            chip(*tag).icon(Icon::PLUS).muted().hint(format!("Add {tag}")).on_click(add)
+            chip(*tag).icon(Icon::PLUS).muted().hint(t!("tags.add_this", tag = *tag)).on_click(add)
         });
-        let more =
-            field(&self.typed_tag).placeholder("Add a tag").suggests(missing.iter().copied());
+        let more = field(&self.typed_tag)
+            .placeholder(t!("tags.add_one"))
+            .suggests(missing.iter().copied());
         column((
             wrap(own.collect::<Vec<_>>()),
             more.on_submit(Self::tag_typed.with(id)),
@@ -105,7 +105,7 @@ impl Organise {
 
     pub(crate) fn pick_tags(&self, clips: Vec<Clip>) {
         let clips: Vec<ClipId> = clips.iter().map(|clip| clip.id).collect();
-        sheet::popup(format!("Tags of {}", count_of(clips.len())), PickTags { clips });
+        sheet::popup(t!("tags.of", count = clips.len()), PickTags { clips });
     }
 }
 
@@ -122,8 +122,8 @@ impl Sheet for PickTags {
             let held = own.iter().filter(|clip| clip.tags.contains(&tag)).count();
             crate::share_row(&tag, &tag, held, own.len())
         });
-        let picker = picker("Find or add a tag", rows);
-        picker.on_pick(Self::switch).on_create("Add", Self::create).into_view()
+        let picker = picker(t!("tags.find"), rows);
+        picker.on_pick(Self::switch).on_create(t!("tags.add"), Self::create).into_view()
     }
 }
 

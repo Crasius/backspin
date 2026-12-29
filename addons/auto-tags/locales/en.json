@@ -1,0 +1,29 @@
+{
+  "addon": {
+    "name": "Auto tags",
+    "description": "Tags new clips with their mode, map and best kills."
+  },
+  "settings": {
+    "mode": {
+      "name": "Mode",
+      "hint": "Such as competitive or deathmatch."
+    },
+    "map": {
+      "name": "Map",
+      "hint": "Such as de_mirage."
+    },
+    "scenario": {
+      "name": "Scenario",
+      "hint": "What you trained in KovaaK's or Aim Lab."
+    },
+    "kills": {
+      "name": "Kills in a row",
+      "hint": "Such as triple-kill or ace."
+    }
+  },
+  "tag_all": "Tag all clips",
+  "tagged": "{count, plural, =0 {Every clip has its tags already} one {One clip got new tags} other {# clips got new tags}}",
+  "may": {
+    "change_clips": "to put the tags on your clips"
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "time": {
+    "today": "Hoy {clock}",
+    "yesterday": "Ayer {clock}",
+    "at": "{day} {clock}"
+  },
+  "day": {
+    "name": "{weekday}, {day} de {month}",
+    "short": "{day} {month}",
+    "short_with_year": "{day} {month} {year}"
+  },
+  "weekday": {
+    "monday": "Lunes",
+    "tuesday": "Martes",
+    "wednesday": "Miércoles",
+    "thursday": "Jueves",
+    "friday": "Viernes",
+    "saturday": "Sábado",
+    "sunday": "Domingo"
+  },
+  "month": {
+    "january": "enero",
+    "february": "febrero",
+    "march": "marzo",
+    "april": "abril",
+    "may": "mayo",
+    "june": "junio",
+    "july": "julio",
+    "august": "agosto",
+    "september": "septiembre",
+    "october": "octubre",
+    "november": "noviembre",
+    "december": "diciembre"
+  },
+  "month_short": {
+    "january": "ene",
+    "february": "feb",
+    "march": "mar",
+    "april": "abr",
+    "may": "may",
+    "june": "jun",
+    "july": "jul",
+    "august": "ago",
+    "september": "sep",
+    "october": "oct",
+    "november": "nov",
+    "december": "dic"
+  },
+  "http": {
+    "the_server": "El servidor",
+    "other_form": "El servidor respondió algo inesperado",
+    "answered": "{host} respondió {status}"
+  },
+  "no": {
+    "home_network": "Esta PC no está en ninguna red doméstica",
+    "parts": "No hay nada que poner en el video",
+    "track": "El clip no tiene esa pista",
+    "recording": "La grabación terminó antes de empezar"
+  }
+}

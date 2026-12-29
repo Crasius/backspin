@@ -1,0 +1,8 @@
+{
+  "addon": {
+    "name": "My addon",
+    "description": "What it is good for, in one sentence."
+  },
+  "by_day": "By day",
+  "line": "{clips, plural, one {# clip} other {# clips}} with {moments, plural, one {# moment} other {# moments}}"
+}

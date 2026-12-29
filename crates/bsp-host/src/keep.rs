@@ -28,6 +28,7 @@ use backspin_contract::storage::SignIn;
 use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
+use bsp_i18n::t;
 use bsp_store::packages::file_name;
 use bsp_store::{AppPaths, atomic, json_file};
 use oauth2::basic::BasicTokenResponse;
@@ -201,7 +202,7 @@ impl Keep {
             Token::Ended => {
                 held(&self.known).insert(name.to_owned(), false);
                 ended();
-                Err(fault(FaultKind::NotAllowed, "The sign-in ended. Sign in again"))
+                Err(fault(FaultKind::NotAllowed, t!("sign_in.ended")))
             }
             Token::None => self.secret(name).map_err(|error| {
                 let why = format!("Windows did not give `{name}`: {}", error.kind());

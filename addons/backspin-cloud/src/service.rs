@@ -273,7 +273,7 @@ pub async fn share(page: Value) -> Result<Shared> {
     let shared: Shared = ask(http::post(at("shares")).json(&page)).await?;
     // The clipboard gets a page of the service and nothing else.
     if !is_own_page(&shared.url) {
-        return Err(Error::new("Backspin Cloud answered with a link that is not its own"));
+        return Err(Error::new(t!("refused.foreign_link")));
     }
     Ok(shared)
 }
@@ -307,7 +307,7 @@ fn of_object(object: &str, what: &str) -> Result<String> {
 /// clip's file beside it says it, and anyone can write one.
 fn id(id: &str) -> Result<&str> {
     let is_id = id.len() == 36 && id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
-    is_id.then_some(id).ok_or_else(|| Error::of(FaultKind::Missing, "There is no such clip"))
+    is_id.then_some(id).ok_or_else(|| Error::of(FaultKind::Missing, t!("refused.no_clip")))
 }
 
 /// Sends `request` with the user's token; an empty answer reads as nothing.
@@ -320,7 +320,7 @@ async fn ask<T: DeserializeOwned>(request: Request) -> Result<T> {
         [] => Value::Null,
         bytes => serde_json::from_slice(bytes)?,
     };
-    serde_json::from_value(value).context("Backspin Cloud answered something else than expected")
+    serde_json::from_value(value).context(t!("refused.unread"))
 }
 
 /// What a refusal means, and how it reads.
@@ -329,24 +329,22 @@ fn refusal(status: u16, body: &str) -> Error {
     let known = body["type"].as_str().and_then(|own| own.strip_prefix(PROBLEM)).unwrap_or("");
     let name = known.rsplit('/').next().unwrap_or_default();
     let (kind, why) = match (name, status) {
-        ("not-enough-space", _) => (FaultKind::Full, "Your storage is full"),
-        ("no-plan", _) => (FaultKind::NotAllowed, "No plan runs"),
-        ("sharing-not-allowed", _) => {
-            (FaultKind::NotAllowed, "Your plan does not include sharing links")
-        }
+        ("not-enough-space", _) => (FaultKind::Full, t!("refused.full")),
+        ("no-plan", _) => (FaultKind::NotAllowed, t!("refused.no_plan")),
+        ("sharing-not-allowed", _) => (FaultKind::NotAllowed, t!("refused.no_links")),
         ("upload-expired" | "parts-missing" | "parts-mismatch" | "upload-discarded", _) => {
-            (FaultKind::Missing, "The upload is not there any more")
+            (FaultKind::Missing, t!("refused.upload_gone"))
         }
-        ("store-refused", _) => (FaultKind::Failed, "The storage refused it"),
+        ("store-refused", _) => (FaultKind::Failed, t!("refused.store")),
         (
             "too-many-requests" | "too-many-uploads" | "store-busy" | "store-unavailable"
             | "unavailable",
             _,
         )
-        | (_, 408 | 429 | 500..) => (FaultKind::Busy, "Backspin Cloud is busy"),
-        (_, 401) => (FaultKind::NotAllowed, "Sign in to Backspin Cloud again"),
-        (_, 404) => (FaultKind::Missing, "It is not in Backspin Cloud"),
-        _ => (FaultKind::Failed, "Backspin Cloud refused it"),
+        | (_, 408 | 429 | 500..) => (FaultKind::Busy, t!("refused.busy")),
+        (_, 401) => (FaultKind::NotAllowed, t!("refused.sign_in")),
+        (_, 404) => (FaultKind::Missing, t!("refused.missing")),
+        _ => (FaultKind::Failed, t!("refused.other")),
     };
     Error::of(kind, why)
 }

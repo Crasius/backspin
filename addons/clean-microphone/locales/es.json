@@ -1,0 +1,21 @@
+{
+  "addon": {
+    "name": "Micrófono limpio",
+    "description": "Quita ventiladores, teclas y zumbidos de tu voz."
+  },
+  "settings": {
+    "strength": {
+      "name": "Intensidad",
+      "hint": "Con menos se oye algo de tu habitación."
+    }
+  },
+  "clean": "Limpiar el micrófono en una copia",
+  "silent": "El micrófono está en silencio en este clip",
+  "cleaning": "Limpiando el micrófono",
+  "copy_title": "{title} (micrófono limpio)",
+  "ready": "La copia está lista",
+  "may": {
+    "sound": "para quitar el ruido de tu voz, en esta PC",
+    "make_clips": "para poner la copia junto al clip"
+  }
+}

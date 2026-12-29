@@ -33,11 +33,21 @@ impl Addon for Cs2 {
     }
 }
 
+const COMPETITIVE: Text = text!("mode.competitive");
+const WINGMAN: Text = text!("mode.wingman");
+const CASUAL: Text = text!("mode.casual");
+const DEATHMATCH: Text = text!("mode.deathmatch");
+const ARMS_RACE: Text = text!("mode.arms_race");
+const RETAKES: Text = text!("mode.retakes");
+const WORKSHOP: Text = text!("mode.workshop");
+
 impl MatchGame for Cs2 {
     const GAME: &'static str = "cs2";
-    const PAGE: &'static str = "CS2 matches";
-    const SEARCH: &'static str = "Map or mode";
-    const EMPTY: &'static str = "Play a match and it stands here with its clips.";
+    const PAGE: Text = text!("page.title");
+    const SEARCH: Text = text!("page.search");
+    const EMPTY: Text = text!("page.empty");
+    const WORDS: &'static [Text] =
+        &[COMPETITIVE, WINGMAN, CASUAL, DEATHMATCH, ARMS_RACE, RETAKES, WORKSHOP];
 
     fn goes_on(last: &Match, seen: &Match, silent: Span) -> bool {
         let played = |of: &Match| of.rounds.map_or(0, |(won, lost)| won + lost);
@@ -201,19 +211,19 @@ impl Map {
     /// competitive.
     fn mode_name(&self) -> String {
         if self.name.to_ascii_lowercase().starts_with("workshop/") {
-            return "Workshop".to_owned();
+            return WORKSHOP.in_english().to_owned();
         }
         let name = match self.mode.as_str() {
-            "competitive" => "Competitive",
-            "scrimcomp2v2" => "Wingman",
-            "casual" => "Casual",
-            "deathmatch" => "Deathmatch",
-            "gungameprogressive" => "Arms Race",
-            "retakes" => "Retakes",
-            "custom" => "Workshop",
-            other => other,
+            "competitive" => COMPETITIVE,
+            "scrimcomp2v2" => WINGMAN,
+            "casual" => CASUAL,
+            "deathmatch" => DEATHMATCH,
+            "gungameprogressive" => ARMS_RACE,
+            "retakes" => RETAKES,
+            "custom" => WORKSHOP,
+            other => return other.to_owned(),
         };
-        name.to_owned()
+        name.in_english().to_owned()
     }
 }
 

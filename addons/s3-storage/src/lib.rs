@@ -9,67 +9,43 @@ struct S3Storage;
 
 #[derive(Settings)]
 struct Prefs {
-    /// Endpoint
-    /// Your provider's page shows it. Its region is read from it where it names one.
-    #[setting(placeholder = "s3.eu-central-003.backblazeb2.com", group = "Where clips go")]
+    #[setting(placeholder = "s3.eu-central-003.backblazeb2.com", group = "place")]
     endpoint: String,
-    /// Bucket
-    #[setting(placeholder = "my-clips", group = "Where clips go")]
+    #[setting(group = "place")]
     bucket: String,
-    /// Access key ID
-    #[setting(group = "Where clips go")]
+    #[setting(group = "place")]
     key_id: Secret,
-    /// Secret access key
-    #[setting(group = "Where clips go")]
+    #[setting(group = "place")]
     key: Secret,
-    /// Folder in the bucket
-    /// Empty: right in the bucket.
-    #[setting(placeholder = "clips", group = "Where clips go")]
+    #[setting(placeholder = "clips", group = "place")]
     folder: String,
-    /// Region
-    /// Only when your provider asks for one the endpoint does not name.
-    #[setting(placeholder = "us-east-1", group = "Where clips go")]
+    #[setting(placeholder = "us-east-1", group = "place")]
     region: String,
 
-    /// Clips go after
-    #[setting(range = 0..=3650, default = 30, unit = "days", group = "Which clips")]
+    #[setting(range = 0..=3650, default = 30, group = "clips")]
     after_days: u32,
-    /// Clips Backspin made
-    #[setting(default = true, group = "Which clips")]
+    #[setting(default = true, group = "clips")]
     auto_clips: bool,
-    /// Your own clips
-    #[setting(default = true, group = "Which clips")]
+    #[setting(default = true, group = "clips")]
     own_clips: bool,
-    /// Long recordings
-    #[setting(group = "Which clips")]
+    #[setting(group = "clips")]
     recordings: bool,
-    /// Free the space on this PC
-    /// A clip's video leaves this PC once its copy is checked. It plays from the bucket, and you
-    /// can bring it back.
-    #[setting(group = "Which clips")]
+    #[setting(group = "clips")]
     frees_space: bool,
 
-    /// Limit the upload
-    #[setting(group = "Your line")]
+    #[setting(group = "line")]
     is_limited: bool,
-    /// At most
-    #[setting(range = 1..=4000, default = 20, unit = "Mbit/s", group = "Your line", needs = "is_limited")]
+    #[setting(range = 1..=4000, default = 20, unit = "Mbit/s", group = "line", needs = "is_limited")]
     most: u32,
-    /// Your upload speed
-    /// 0: what the speed test finds.
-    #[setting(range = 0..=4000, unit = "Mbit/s", group = "Your line")]
+    #[setting(range = 0..=4000, group = "line")]
     speed: u32,
-    /// Only at certain hours
-    #[setting(group = "Your line")]
+    #[setting(group = "line")]
     has_hours: bool,
-    /// From
-    #[setting(range = 0..=23, default = 1, unit = "o'clock", group = "Your line", needs = "has_hours")]
+    #[setting(range = 0..=23, default = 1, group = "line", needs = "has_hours")]
     from: u32,
-    /// Until
-    #[setting(range = 0..=23, default = 8, unit = "o'clock", group = "Your line", needs = "has_hours")]
+    #[setting(range = 0..=23, default = 8, group = "line", needs = "has_hours")]
     until: u32,
-    /// Also over a metered connection
-    #[setting(group = "Your line")]
+    #[setting(group = "line")]
     metered: bool,
 }
 
@@ -79,10 +55,10 @@ const AMAZON: &str = ".amazonaws.com";
 impl Addon for S3Storage {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.settings_page("Uploads", Self::page);
-        app.storage("Your own cloud storage", Self::storage).icon(Icon::CLOUD);
-        app.may(Permission::Storage, "Uploads your clips to the bucket you name");
-        app.may(Permission::SendClips, "to upload them");
+        app.settings_page(t!("page.title"), Self::page);
+        app.storage(t!("addon.name"), Self::storage).icon(Icon::CLOUD);
+        app.may(Permission::Storage, t!("may.storage"));
+        app.may(Permission::SendClips, t!("may.send_clips"));
     }
 }
 
@@ -121,10 +97,9 @@ impl S3Storage {
 
     fn page(&self) -> View {
         if self.storage().is_none() {
-            let how = "Fill in the endpoint, the bucket and its keys on the add-on's page.";
-            return empty(Icon::CLOUD, "No bucket yet", how);
+            return empty(Icon::CLOUD, t!("empty.title"), t!("empty.how"));
         }
-        kit_storage::status::<Self>("the bucket", true)
+        kit_storage::status::<Self>(t!("page.way"), true)
     }
 }
 

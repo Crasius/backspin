@@ -109,16 +109,16 @@ pub fn kills_in_a_row(clip: &Clip) -> usize {
 }
 
 /// What players call so many kills in a row; nothing for one.
-pub fn run_name(game: &str, kills: usize) -> Option<&'static str> {
+pub fn run_name(game: &str, kills: usize) -> Option<Text> {
     // Five in a round is the whole enemy team there.
     let has_rounds = ["cs2", "valorant"].contains(&game);
     match kills {
         0 | 1 => None,
-        2 => Some("Double kill"),
-        3 => Some("Triple kill"),
-        4 => Some("Quadra kill"),
-        _ if has_rounds => Some("Ace"),
-        _ => Some("Penta kill"),
+        2 => Some(text!("run.double")),
+        3 => Some(text!("run.triple")),
+        4 => Some(text!("run.quadra")),
+        _ if has_rounds => Some(text!("run.ace")),
+        _ => Some(text!("run.penta")),
     }
 }
 

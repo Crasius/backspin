@@ -4,7 +4,7 @@
 use backspin::prelude::*;
 
 use crate::tree::{Id, Wanted};
-use crate::{Organise, count_of, filed, share_row};
+use crate::{Organise, filed, share_row};
 
 struct PickCollections {
     clips: Vec<ClipId>,
@@ -13,7 +13,7 @@ struct PickCollections {
 impl Organise {
     pub(crate) fn pick_collections(&self, clips: Vec<Clip>) {
         let clips: Vec<ClipId> = clips.iter().map(|clip| clip.id).collect();
-        sheet::popup(format!("Add {} to…", count_of(clips.len())), PickCollections { clips });
+        sheet::popup(t!("pick.title", count = clips.len()), PickCollections { clips });
     }
 }
 
@@ -29,13 +29,13 @@ impl Sheet for PickCollections {
                 let row = share_row(&own.id.to_string(), &tree.path(own.id), held, clips.len());
                 let rules = own.rules.as_ref();
                 let by_rule = rules.is_some_and(|own| clips.iter().any(|clip| own.fits(clip, now)));
-                let row = if by_rule && held == 0 { row.detail("by its rules") } else { row };
-                row.group(if own.used.is_some() { "Recent" } else { "Others" })
+                let row = if by_rule && held == 0 { row.detail(t!("pick.by_rule")) } else { row };
+                row.group(if own.used.is_some() { t!("pick.recent") } else { t!("pick.others") })
             };
             tree.by_use().into_iter().map(row).collect::<Vec<_>>()
         });
-        let picker = picker("Find or create a collection", rows);
-        picker.on_pick(Self::switch).on_create("Create", Self::create).into_view()
+        let picker = picker(t!("pick.find"), rows);
+        picker.on_pick(Self::switch).on_create(t!("pick.create"), Self::create).into_view()
     }
 }
 

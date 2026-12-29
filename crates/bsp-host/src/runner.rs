@@ -20,9 +20,9 @@
 //!   in the middle; so the thread ends with it, and the next start has a new one.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::{self, File};
+use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
@@ -35,7 +35,7 @@ use backspin_contract::link::About;
 use backspin_contract::message::{
     Changed, FromAddon, GameRun, Level, PORTION, Ticket, ToAddon, ViewId,
 };
-use backspin_contract::op::{Answer, Op, Question};
+use backspin_contract::op::{Answer, Op, Question, Words};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::{Blob, encode};
@@ -59,6 +59,8 @@ const OWN_BITS: u32 = 32;
 
 /// The recorded input of a clip, open to read.
 type Input = Recorded<BufReader<File>>;
+/// The largest language file that is read; ours have a few KB, and it lies in the add-on's memory.
+const WORDS: u64 = 1 << 20;
 /// Clips whose input stays open for an add-on: the one that plays, and the one before it.
 const INPUTS: usize = 2;
 
@@ -218,18 +220,19 @@ impl Run {
         permission::may_ask(&self.package, &refused, &self.keep, question)
     }
 
-    /// Its own words in the user's language (`words/de.json`), else the English ones.
-    fn words(&self) -> Option<Blob> {
-        let language = self.shared.language.read().unwrap_or_else(PoisonError::into_inner);
+    /// Its words in the user's language (`locales/de.json`); `None` in English, which stands in
+    /// its code. A language it does not have is still named: numbers and dates follow it.
+    fn words(&self) -> Option<Box<Words>> {
+        let language = self.shared.language.read().unwrap_or_else(PoisonError::into_inner).clone();
         let is_tag = language.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
-        let read = |tag: &str| {
-            let file = self.folder.join("words").join(format!("{tag}.json"));
-            let words: serde_json::Map<String, serde_json::Value> =
-                serde_json::from_slice(&fs::read(file).ok()?).ok()?;
-            Some(Blob(encode(&words)))
-        };
-        let own = if is_tag { read(&language) } else { None };
-        own.or_else(|| read("en"))
+        if language == "en" || !is_tag {
+            return None;
+        }
+        let file = self.folder.join("locales").join(format!("{language}.json"));
+        let mut read = Vec::new();
+        let file = File::open(file).and_then(|file| file.take(WORDS).read_to_end(&mut read));
+        let messages = file.ok().and_then(|_| serde_json::from_slice(&read).ok());
+        Some(Box::new(Words { language, messages: messages.unwrap_or_default() }))
     }
 }
 

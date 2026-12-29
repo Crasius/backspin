@@ -9,7 +9,9 @@
 //! - **A revision says which start it belongs to** ([`Run::told`]): the SDK counts from one after
 //!   every start, and a click on what an earlier start drew must not reach a handler of this one.
 //! - **A view is asked again only when what it is about changed**: the clips a letter names are
-//!   filled in when it is its turn, and not when each is the version the view knows.
+//!   filled in when it is its turn, and not when each is the version the view knows. Of a list it
+//!   gets the clips that are different ([`update`]), so one changed clip costs its own size and
+//!   not the library's; a long list comes in portions.
 //! - **What a start keeps and shows counts only while it is the living one** ([`Life`]): the core
 //!   ends a start before the next one begins, and a handler that comes back later writes nothing.
 //! - **A click stands behind everything that comes of it** ([`Click`]): what the add-on says in the
@@ -17,7 +19,7 @@
 //! - **After a trap the instance is gone.** Its module would still answer, with a state that broke
 //!   in the middle; so the thread ends with it, and the next start has a new one.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::BufReader;
@@ -30,7 +32,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use backspin_contract::clip::{Clip, ClipId, Time};
 use backspin_contract::link::About;
-use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
+use backspin_contract::message::{Changed, FromAddon, Level, PORTION, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, FaultKind, Op, Question};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Subject};
@@ -44,7 +46,7 @@ use crate::code::Codes;
 use crate::core::{Event, STORAGE, Stored};
 use crate::http::Lines;
 use crate::keep::Keep;
-use crate::library::{Clips, Library, fault};
+use crate::library::{Clips, Held, Library, fault};
 use crate::mail::{Click, Letter, Mail, Taken};
 use crate::permission;
 use crate::pictures::Pictures;
@@ -240,6 +242,8 @@ struct Asked {
     contribution: String,
     /// What it was last asked with ([`identity`]).
     about: u64,
+    /// The clips of a list it knows, by their versions.
+    clips: Vec<(ClipId, u64)>,
 }
 
 /// What a start works with, on its own thread.
@@ -278,7 +282,10 @@ impl Runner {
             match taken {
                 Taken::Letter(letter) => {
                     let by = self.behind(&letter);
-                    if let Some(message) = self.opened(letter) {
+                    if let Some(mut message) = self.opened(letter) {
+                        for ahead in ahead_of(&mut message) {
+                            self.give(&ahead, by)?;
+                        }
                         self.give(&message, by)?;
                     }
                 }
@@ -308,12 +315,20 @@ impl Runner {
         match letter {
             Letter::Show { view, contribution, about, is_again } => {
                 let clips = self.run.shared.library.clips();
-                let own =
-                    Asked { contribution: contribution.clone(), about: identity(&about, &clips) };
-                let known = own.about;
-                let was = self.asked.insert(view, own);
-                if is_again && was.is_some_and(|was| was.about == known) {
+                let own = Asked {
+                    contribution: contribution.clone(),
+                    about: identity(&about, &clips),
+                    clips: listed(&about, &clips),
+                };
+                let was = self.asked.remove(&view).filter(|_| is_again);
+                let is_same = was.as_ref().is_some_and(|was| was.about == own.about);
+                let update = was.and_then(|was| update(view, &was.clips, &own.clips, &clips));
+                self.asked.insert(view, own);
+                if is_same {
                     return None;
+                }
+                if update.is_some() {
+                    return update;
                 }
                 let Some(subject) = subject(about, &clips) else {
                     // Its clip is gone: the place is empty until the clip is back.
@@ -375,8 +390,10 @@ impl Runner {
             ToAddon::Show { contribution, .. } | ToAddon::Run { contribution, .. } => {
                 title(contribution)
             }
-            ToAddon::Act { view, .. } => {
-                self.asked.get(view).map_or("a click", |own| title(&own.contribution))
+            ToAddon::Act { view, .. }
+            | ToAddon::Ahead { view, .. }
+            | ToAddon::Update { view, .. } => {
+                self.asked.get(view).map_or("a view", |own| title(&own.contribution))
             }
             ToAddon::Event { topic, .. } => topic,
             ToAddon::Call { method, .. } => method,
@@ -477,6 +494,54 @@ fn identity(about: &About, clips: &Clips) -> u64 {
     hasher.finish()
 }
 
+/// The clips of a list, by their versions; none for anything else.
+fn listed(about: &About, clips: &Clips) -> Vec<(ClipId, u64)> {
+    let own = |held: &Arc<Held>| (held.clip.id, held.version);
+    match about {
+        About::Clips(ids) | About::Wall { clips: ids, .. } => {
+            ids.iter().filter_map(|id| clips.get(*id)).map(own).collect()
+        }
+        About::Library(game) => clips.of_game(game).map(own).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// What makes the list `now` of the list `was`; `None` where the whole list is the shorter way.
+fn update(
+    view: ViewId,
+    was: &[(ClipId, u64)],
+    now: &[(ClipId, u64)],
+    clips: &Clips,
+) -> Option<ToAddon> {
+    let known: HashMap<ClipId, u64> = was.iter().copied().collect();
+    let new = now.iter().filter(|(id, version)| known.get(id) != Some(version));
+    let new: Vec<ClipId> = new.map(|(id, _)| *id).collect();
+    if was.is_empty() || new.len() > PORTION.min(now.len() / 2) {
+        return None;
+    }
+    let is_there: HashSet<ClipId> = now.iter().map(|(id, _)| *id).collect();
+    let gone = was.iter().map(|(id, _)| *id).filter(|id| !is_there.contains(id)).collect();
+    let clips = new.iter().filter_map(|id| clips.get(*id)).map(|held| held.clip.clone()).collect();
+    Some(ToAddon::Update { view, clips, gone })
+}
+
+/// Takes from a long list what goes ahead of it, so no message is larger than its portion.
+fn ahead_of(message: &mut ToAddon) -> Vec<ToAddon> {
+    let ToAddon::Show { view, subject, .. } = message else { return Vec::new() };
+    let view = *view;
+    let (Subject::Clips(clips) | Subject::Library { clips, .. } | Subject::Wall { clips, .. }) =
+        subject
+    else {
+        return Vec::new();
+    };
+    let mut ahead = Vec::new();
+    while clips.len() > PORTION {
+        let rest = clips.split_off(PORTION);
+        ahead.push(ToAddon::Ahead { view, clips: std::mem::replace(clips, rest) });
+    }
+    ahead
+}
+
 /// What a letter is about, with the clips filled in; `None` when its one clip is gone.
 fn subject(about: About, clips: &Clips) -> Option<Subject> {
     let clip = |id: ClipId| clips.get(id).map(|held| Box::new(held.clip.clone()));
@@ -514,12 +579,12 @@ mod tests {
     fn a_start_that_is_over_writes_nothing_and_its_end_waits_for_what_it_writes() {
         let (life, written) = (Arc::new(Life::default()), Arc::new(Mutex::new(Vec::new())));
         let ending = life.while_living(|| {
-            let (own, written, (began, is_there)) =
+            let (own, after, (began, is_there)) =
                 (Arc::clone(&life), Arc::clone(&written), channel());
             let ending = thread::spawn(move || {
                 began.send(()).unwrap();
                 own.end();
-                written.lock().unwrap().push("the next start");
+                after.lock().unwrap().push("the next start");
             });
             is_there.recv().unwrap();
             written.lock().unwrap().push("the old one");
@@ -528,5 +593,27 @@ mod tests {
         ending.unwrap().join().unwrap();
         assert_eq!(life.while_living(|| written.lock().unwrap().push("too late")), None);
         assert_eq!(*written.lock().unwrap(), ["the old one", "the next start"]);
+    }
+
+    #[test]
+    fn a_long_list_comes_in_portions_and_in_its_order() {
+        let clip = |id| Clip { id: ClipId(id), ..Clip::default() };
+        let ids = 1..=2 * PORTION as u128 + 3;
+        let subject = Subject::Clips(ids.clone().map(clip).collect());
+        let mut message = ToAddon::Show { view: ViewId(1), contribution: String::new(), subject };
+
+        let mut all = ahead_of(&mut message);
+        all.push(message);
+
+        let portions: Vec<Vec<Clip>> = all
+            .into_iter()
+            .filter_map(|message| match message {
+                ToAddon::Ahead { clips, .. } => Some(clips),
+                ToAddon::Show { subject: Subject::Clips(clips), .. } => Some(clips),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(portions.iter().map(Vec::len).collect::<Vec<_>>(), [PORTION, PORTION, 3]);
+        assert!(portions.concat().iter().map(|clip| clip.id.0).eq(ids));
     }
 }

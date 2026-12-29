@@ -15,7 +15,7 @@ use backspin_contract::message::{FromAddon, GameRun, Ticket, ViewId};
 use backspin_contract::op::{Fault, MediaOp, Op, RecorderOp, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
-use backspin_contract::view::Value;
+use backspin_contract::view::{Kind, Node, TextStyle, Value};
 use backspin_contract::{Blob, CONTRACT, encode};
 use bsp_host::{MediaWork, Seams, Work};
 use bsp_wasm::Limits;
@@ -253,6 +253,42 @@ fn an_add_on_nobody_looks_at_rests_once_nothing_of_it_is_open() {
     });
     app.show(2, "own", "page", About::None);
     app.shown(2);
+}
+
+#[test]
+fn a_view_of_a_long_list_gets_the_clip_that_changed_alone() {
+    let place = Place::new("update");
+    let says = |text: &str| {
+        let kind = Kind::Text { text: text.to_owned(), style: TextStyle::default() };
+        let content = Blob(encode(&Content::View(Node { kind, ..Node::default() })));
+        vec![FromAddon::Shown { view: ViewId(ASKED), revision: 1, content }]
+    };
+    let module = Module::new(setup()).on("Ahead", "", Vec::new()).on("Show", "", says("whole")).on(
+        "Update",
+        "",
+        says("changed"),
+    );
+    place.package("own", &module.made(), Some(setup()));
+    let sidecar = include_str!("clip.json");
+    let own = |id: u128| sidecar.replace("0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d", &format!("{id:032x}"));
+    for id in 1..=5 {
+        place.clip(id, &own(id), 1);
+    }
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.switch("own", true);
+    let words = || {
+        let Content::View(node) = app.shown(1).1 else { return Vec::new() };
+        node.words().into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    app.show(1, "own", "page", About::Library("cs2".to_owned()));
+    assert_eq!(words(), ["whole"]);
+
+    // One that is as it was asks nobody anything; the other one changed.
+    app.send(ToHost::ClipsChanged(vec![ClipId(2)]));
+    place.clip(3, &own(3).replace("Ace on Mirage", "Clutch"), 1);
+    app.send(ToHost::ClipsChanged(vec![ClipId(3)]));
+    assert_eq!(words(), ["changed"]);
 }
 
 /// Says which clip a copy is made of when it begins, and goes on until it is told to end or

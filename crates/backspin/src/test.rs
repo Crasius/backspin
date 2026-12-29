@@ -302,6 +302,18 @@ pub struct Sample {
     pub saved: Vec<(String, Blob)>,
 }
 
+/// The variable that names the folder of [`Shown::shot`].
+#[doc(hidden)]
+pub const SHOTS: &str = "BACKSPIN_SHOTS";
+
+/// A view a test hands over to be drawn.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
+pub struct Shot {
+    pub place: Place,
+    pub content: Content,
+}
+
 impl<T: Addon> TestApp<T> {
     pub fn new() -> Self {
         Self::named("test")
@@ -1292,6 +1304,30 @@ impl<T: Addon> Shown<'_, T> {
     /// Whether the add-on shows nothing here.
     pub fn is_empty(&self) -> bool {
         matches!(self.app.shown.get(&self.view), Some((_, Content::Nothing)))
+    }
+
+    /// Hands the view over to `backspin shot`, which makes a picture of it; in any other test run
+    /// this does nothing.
+    ///
+    /// ```ignore
+    /// app.page("week").shot("a full week");
+    /// ```
+    ///
+    /// # Panics
+    /// When the picture's place cannot be written.
+    pub fn shot(&self, name: &str) -> &Self {
+        if let Some(folder) = std::env::var_os(SHOTS) {
+            let folder = std::path::PathBuf::from(folder);
+            let contribution = self.app.subjects.get(&self.view).map(|(own, _)| own);
+            let mut added = self.app.setup.contributions.iter();
+            let own = added.find(|own| Some(&own.id) == contribution);
+            let place = own.map_or(Place::Page, |own| own.place.clone());
+            let shot = Shot { place, content: Content::View(self.tree().clone()) };
+            let written = std::fs::create_dir_all(&folder)
+                .and_then(|()| std::fs::write(folder.join(format!("{name}.view")), encode(&shot)));
+            written.unwrap_or_else(|error| panic!("{}: {error}", folder.display()));
+        }
+        self
     }
 
     /// Something happens elsewhere while the view stays open.

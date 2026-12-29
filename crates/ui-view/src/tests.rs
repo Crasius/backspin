@@ -309,7 +309,7 @@ fn a_menu_in_the_head_of_the_window_takes_no_key() {
     harness.get_by_label("More").focus();
     harness.run();
     press_its_keys(&mut harness);
-    assert!(done(&harness).is_empty());
+    assert_eq!(done(&harness), []);
 }
 
 fn region(name: &str) -> Node {
@@ -370,7 +370,7 @@ fn what_is_disabled_takes_no_click() {
     harness.get_by_label("Send").click();
     harness.get_by_label("Ranked").click();
     harness.run();
-    assert!(done(&harness).is_empty());
+    assert_eq!(done(&harness), []);
 }
 
 fn line(name: &str, action: u32, children: Vec<Node>) -> Node {
@@ -437,7 +437,7 @@ fn a_name_given_up_stays_as_it_was() {
     press(&mut harness, Key::F2);
     write(&mut harness, "Worst");
     press(&mut harness, Key::Escape);
-    assert!(done(&harness).is_empty());
+    assert_eq!(done(&harness), []);
     assert!(harness.query_by_label("Best").is_some());
 }
 

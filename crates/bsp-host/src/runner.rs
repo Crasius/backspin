@@ -1,0 +1,315 @@
+//! An add-on at work ([`Run`]): one thread that owns its instance, takes its mail one letter at a
+//! time and hands on what comes of it.
+//!
+//! - **What a view shows goes straight to the app's pipe** from here, unopened and in order; a
+//!   thread that made more than the app has read yet waits before it takes the next letter, so
+//!   only the add-on that floods is slowed. Everything else goes to the core.
+//! - **Its questions are answered here too**, from memory: the clips, its settings, its saved
+//!   values.
+//! - **A revision says which start it belongs to** ([`Run::told`]): the SDK counts from one after
+//!   every start, and a click on what an earlier start drew must not reach a handler of this one.
+//! - **A view is asked again only when what it is about changed**: the clips a letter names are
+//!   filled in when it is its turn, and the same bytes as last time are not sent.
+//! - **After a trap the instance is gone.** Its module would still answer, with a state that broke
+//!   in the middle; so the thread ends with it, and the next start has a new one.
+
+use std::collections::HashMap;
+use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use backspin_contract::clip::{Clip, ClipId, Time};
+use backspin_contract::link::{About, FromHost};
+use backspin_contract::message::{FromAddon, Level, Ticket, ToAddon, ViewId};
+use backspin_contract::op::{Answer, FaultKind, Op, Question};
+use backspin_contract::package::Package;
+use backspin_contract::place::{Content, Subject};
+use backspin_contract::{Blob, encode};
+use bsp_ipc::{ClientId, HostPipe, PipeSender};
+use bsp_model::time::{WallTime, utc_offset_minutes_at};
+use bsp_wasm::{Instance, Limits, thread_time};
+
+use crate::code::Codes;
+use crate::core::Event;
+use crate::keep::Keep;
+use crate::library::{Library, fault};
+use crate::mail::{Letter, Mail};
+
+/// How many bits of a revision are the add-on's own; the start stands above them.
+const OWN_BITS: u32 = 32;
+
+/// The host's view and whose it is: the client and its own number for it.
+pub(crate) type Views = Mutex<HashMap<ViewId, (ClientId, ViewId)>>;
+
+/// What every add-on's thread reads.
+pub(crate) struct Shared {
+    pub(crate) codes: Codes,
+    pub(crate) library: Library,
+    pub(crate) views: Views,
+    pub(crate) app: PipeSender<HostPipe>,
+    /// The game that runs, by its id.
+    pub(crate) running: RwLock<Option<String>>,
+    pub(crate) language: RwLock<String>,
+    pub(crate) limits: Limits,
+}
+
+/// What an add-on holds and used, for the Add-ons page.
+#[derive(Default)]
+pub(crate) struct Usage {
+    pub(crate) memory: AtomicU64,
+    /// The processor time of all its starts.
+    pub(crate) cpu_ms: AtomicU64,
+}
+
+/// One start of an add-on.
+pub(crate) struct Run {
+    pub(crate) package: Arc<Package>,
+    pub(crate) folder: PathBuf,
+    pub(crate) is_ours: bool,
+    pub(crate) keep: Arc<Keep>,
+    pub(crate) usage: Arc<Usage>,
+    pub(crate) mail: Arc<Mail>,
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) events: Sender<Event>,
+    /// Which start it is, counted over all add-ons.
+    pub(crate) run: u64,
+}
+
+impl Run {
+    /// Starts the thread; its end is an [`Event::Ended`].
+    pub(crate) fn start(self) -> std::io::Result<()> {
+        let name = format!("addon-{}", self.package.id);
+        let thread = thread::Builder::new().name(name).stack_size(bsp_wasm::THREAD_STACK);
+        let own = Arc::new(self);
+        thread.spawn(move || {
+            let why = Runner::new(&own).and_then(|mut runner| runner.work()).err();
+            own.mail.close();
+            own.usage.memory.store(0, Ordering::Relaxed);
+            own.send(Event::Ended { addon: own.package.id.clone(), run: own.run, why });
+        })?;
+        Ok(())
+    }
+
+    fn send(&self, event: Event) {
+        // It fails only when the host ends.
+        let _ending = self.events.send(event);
+    }
+
+    /// The revision as the app is told it (module doc).
+    fn told(&self, revision: u64) -> u64 {
+        (self.run << OWN_BITS) | revision
+    }
+
+    /// The add-on's own revision; `None` for one of another start.
+    fn own(&self, told: u64) -> Option<u64> {
+        (told >> OWN_BITS == self.run).then_some(told & ((1 << OWN_BITS) - 1))
+    }
+
+    fn answer(&self, question: Question) -> Answer {
+        let clips = || self.shared.library.clips();
+        match question {
+            Question::Now => Answer::Now(now()),
+            Question::Offset(at) => {
+                Answer::Offset(utc_offset_minutes_at(WallTime::from_unix_millis(at.0)))
+            }
+            Question::Clip(id) => {
+                Answer::Clip(clips().get(id).map(|held| Box::new(held.clip.clone())))
+            }
+            Question::Clips(query) => Answer::Clips(clips().find(&query, &self.package.id)),
+            Question::Settings { game } => Answer::Settings(self.keep.settings(game.as_deref())),
+            Question::Saved(name) => Answer::Saved(self.keep.saved(&name)),
+            Question::HasSecret(name) => Answer::HasSecret(self.keep.has_secret(&name)),
+            Question::Running => {
+                let running = self.shared.running.read().unwrap_or_else(PoisonError::into_inner);
+                Answer::Running(running.clone())
+            }
+            Question::Words => Answer::Words(self.words()),
+        }
+    }
+
+    /// Its own words in the user's language (`words/de.json`), else the English ones.
+    fn words(&self) -> Option<Blob> {
+        let language = self.shared.language.read().unwrap_or_else(PoisonError::into_inner);
+        let is_tag = language.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
+        let read = |tag: &str| {
+            let file = self.folder.join("words").join(format!("{tag}.json"));
+            let words: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+            Some(Blob(encode(&words)))
+        };
+        let own = if is_tag { read(&language) } else { None };
+        own.or_else(|| read("en"))
+    }
+}
+
+pub(crate) fn now() -> Time {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    Time(i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// What a start works with, on its own thread.
+struct Runner {
+    run: Arc<Run>,
+    instance: Instance,
+    /// The bytes each view was last asked with, as a number.
+    asked: HashMap<ViewId, u64>,
+    /// The processor time of earlier starts.
+    cpu_before: u64,
+}
+
+impl Runner {
+    fn new(run: &Arc<Run>) -> Result<Self, String> {
+        let shared = &run.shared;
+        let code = shared.codes.load(&run.package.id, &run.folder, run.is_ours)?;
+        let own = Arc::clone(run);
+        let answers = move |question| own.answer(question);
+        let instance = Instance::new(&shared.codes.engine, &code, shared.limits, answers);
+        let instance = instance.map_err(|error| error.to_string())?;
+        let cpu_before = run.usage.cpu_ms.load(Ordering::Relaxed);
+        Ok(Self { run: Arc::clone(run), instance, asked: HashMap::new(), cpu_before })
+    }
+
+    fn work(&mut self) -> Result<(), String> {
+        self.give(&ToAddon::Setup)?;
+        self.run.send(Event::Began { addon: self.run.package.id.clone(), run: self.run.run });
+        while let Some(letter) = self.run.mail.take() {
+            if let Some(message) = self.opened(letter) {
+                self.give(&message)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The message a letter means now; `None` for one that means nothing any more.
+    fn opened(&mut self, letter: Letter) -> Option<ToAddon> {
+        match letter {
+            Letter::Show { view, contribution, about, is_again } => {
+                let Some(subject) = subject(about, &self.run.shared.library) else {
+                    // Its clip is gone: the place is empty until the clip is back.
+                    self.asked.remove(&view);
+                    self.show(view, self.run.told(0), Blob(encode(&Content::Nothing)));
+                    return None;
+                };
+                let mut hasher = DefaultHasher::new();
+                encode(&subject).hash(&mut hasher);
+                let hash = hasher.finish();
+                let was = self.asked.insert(view, hash);
+                if is_again && was == Some(hash) {
+                    return None;
+                }
+                Some(ToAddon::Show { view, contribution, subject })
+            }
+            Letter::Run { contribution, about } => {
+                let subject = subject(about, &self.run.shared.library)?;
+                Some(ToAddon::Run { contribution, subject })
+            }
+            Letter::Message(ToAddon::Act { view, revision, action, value }) => {
+                let revision = self.run.own(revision)?;
+                Some(ToAddon::Act { view, revision, action, value })
+            }
+            Letter::Message(message) => {
+                if let ToAddon::Hide(view) = &message {
+                    self.asked.remove(view);
+                }
+                Some(message)
+            }
+        }
+    }
+
+    fn give(&mut self, message: &ToAddon) -> Result<(), String> {
+        let answers = self.instance.handle(message);
+        let usage = &self.run.usage;
+        let memory = u64::try_from(self.instance.memory()).unwrap_or(u64::MAX);
+        usage.memory.store(memory, Ordering::Relaxed);
+        let worked = u64::try_from(thread_time().as_millis()).unwrap_or(u64::MAX);
+        usage.cpu_ms.store(self.cpu_before.saturating_add(worked), Ordering::Relaxed);
+        self.deliver(answers.map_err(|trap| trap.to_string())?);
+        Ok(())
+    }
+
+    fn deliver(&self, said: Vec<FromAddon>) {
+        let mut others = Vec::new();
+        for said in said {
+            match said {
+                FromAddon::Shown { view, revision, content } => {
+                    self.show(view, self.run.told(revision), content);
+                }
+                // What it keeps for itself is written here, so the next value of the same name
+                // waits for this one.
+                FromAddon::Do { ticket, op: Op::Save { name, value } } => {
+                    self.kept(ticket, &name, self.run.keep.save(&name, &value));
+                }
+                FromAddon::Do { ticket, op: Op::KeepPicture { name, data } } => {
+                    self.kept(ticket, &name, self.run.keep.keep_picture(&name, &data));
+                }
+                FromAddon::Log { level, text } => self.log(level, text),
+                other => others.push(other),
+            }
+        }
+        if !others.is_empty() {
+            let (addon, run) = (self.run.package.id.clone(), self.run.run);
+            self.run.send(Event::Said { addon, run, said: others });
+        }
+    }
+
+    fn show(&self, view: ViewId, revision: u64, content: Blob) {
+        let views = self.run.shared.views.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some((client, view)) = views.get(&view).copied() else { return };
+        drop(views);
+        let app = &self.run.shared.app;
+        if let Err(error) = app.send(client, &FromHost::Shown { view, revision, content }) {
+            tracing::debug!("a view had nobody to go to: {error}");
+        }
+        app.await_room(client);
+    }
+
+    fn kept(&self, ticket: Ticket, name: &str, written: std::io::Result<()>) {
+        let result = written.map(|()| Blob::default()).map_err(|error| {
+            tracing::warn!("{}: `{name}` was not kept: {error}", self.run.package.id);
+            fault(FaultKind::Failed, format!("`{name}` was not kept: {error}"))
+        });
+        self.run.mail.send(Letter::Message(ToAddon::Done { ticket, result }));
+    }
+
+    fn log(&self, level: Level, text: String) {
+        let addon = &self.run.package.id;
+        match level {
+            Level::Debug => tracing::debug!("{addon}: {text}"),
+            Level::Info => tracing::info!("{addon}: {text}"),
+            Level::Warning => tracing::warn!("{addon}: {text}"),
+            Level::Error => tracing::error!("{addon}: {text}"),
+        }
+        self.run.send(Event::Wrote { addon: addon.clone(), level, text });
+    }
+}
+
+/// What a letter is about, with the clips filled in; `None` when its one clip is gone.
+fn subject(about: About, library: &Library) -> Option<Subject> {
+    let clip = |id: ClipId| library.get(id).map(|held| Box::new(held.clip.clone()));
+    Some(match about {
+        About::None => Subject::None,
+        About::Game(game) => Subject::Game(game),
+        About::Clip(id) => Subject::Clip(clip(id)?),
+        About::Clips(ids) => {
+            let clips = library.clips();
+            let own = ids.iter().filter_map(|id| clips.get(*id));
+            Subject::Clips(own.map(|held| held.clip.clone()).collect::<Vec<Clip>>())
+        }
+        About::Library(game) => {
+            let clips = library.clips().of_game(&game);
+            Subject::Library { game, clips }
+        }
+        #[expect(clippy::cast_precision_loss, reason = "a picture's size in points")]
+        About::Frames { clip: id, size, from, step_us, count } => {
+            let size = size.map(|own| own as f32);
+            Subject::Frames { clip: clip(id)?, size, from, step_us, count }
+        }
+        About::Shown(key) => Subject::Shown(key),
+        About::Own(own) => Subject::Own(own),
+    })
+}

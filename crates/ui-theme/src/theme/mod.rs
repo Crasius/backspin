@@ -1,9 +1,11 @@
 //! The theme: palettes, tokens, fonts, icons and motion. [`install`] runs once at start and sets
 //! egui's dark and light styles from [`DARK`] and [`LIGHT`]; [`activate`] switches between them
-//! when the user changes the theme setting. Views read colours through [`palette`](fn@palette).
+//! when the user changes the theme setting. Views read colours through [`palette`](fn@palette). A
+//! theme of an add-on lies over both ([`mod@look`]).
 
 pub mod fonts;
 pub mod icons;
+pub mod look;
 pub mod motion;
 pub mod palette;
 pub mod style;
@@ -14,18 +16,21 @@ use egui::{Context, Theme, ThemePreference};
 
 pub use palette::{DARK, LIGHT, Markers, Palette, contrast};
 
-/// The palette of the theme egui shows now.
+/// The palette of what stands on a clip's picture: dark in both themes, in the look worn now.
+pub fn on_picture(ctx: &Context) -> Palette {
+    look::palette(ctx, Theme::Dark)
+}
+
+/// The palette of the theme egui shows now, in the look the app or this page wears.
 pub fn palette(ctx: &Context) -> Palette {
-    match ctx.theme() {
-        Theme::Dark => DARK,
-        Theme::Light => LIGHT,
-    }
+    look::palette(ctx, ctx.theme())
 }
 
 /// Fonts, both styles, the wheel's pace, the user's theme and the system's reduced-motion setting:
 /// once at start.
 pub fn install(ctx: &Context, setting: ThemeSetting, reduced_motion: bool) {
     fonts::install(ctx);
+    look::install(ctx);
     for (theme, palette) in [(Theme::Dark, DARK), (Theme::Light, LIGHT)] {
         let current = (*ctx.style_of(theme)).clone();
         ctx.set_style_of(theme, style::styled(current, &palette));

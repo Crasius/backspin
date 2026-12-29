@@ -17,7 +17,7 @@ mod wire;
 pub use self::addons::GamePart;
 pub use self::addons::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
-pub use self::kinds::{Action, Page, Section, Setup};
+pub use self::kinds::{Action, Looks, Page, Section, Setup};
 use self::wire::Wire;
 use bsp_i18n::Kept;
 
@@ -133,6 +133,7 @@ pub struct SettingsPage {
     pub(crate) keyboards: input::Keyboards,
     /// The places off this PC that keep copies of the clips (`addons`).
     pub(crate) places: addons::Places,
+    pub(crate) looks: Looks,
     /// The add-ons' parts of games' pages ([`Self::set_game_parts`]).
     pub(crate) parts: Vec<GamePart>,
     pub(crate) part_at: Option<(GameId, usize, egui::Rect)>,
@@ -219,6 +220,7 @@ impl SettingsPage {
             utc_offset_minutes,
             keyboards: input::Keyboards::default(),
             places: addons::Places::default(),
+            looks: Looks::default(),
             parts: Vec::new(),
             part_at: None,
         }
@@ -531,6 +533,11 @@ impl SettingsPage {
     /// The places off this PC as they are now, in the list's order.
     pub fn set_places(&mut self, places: Vec<Place>) {
         self.places.all = places;
+    }
+
+    /// The looks of add-ons as they are now.
+    pub fn set_looks(&mut self, looks: Looks) {
+        self.looks = looks;
     }
 
     /// The move of clips as it is now; `None` takes its card away.

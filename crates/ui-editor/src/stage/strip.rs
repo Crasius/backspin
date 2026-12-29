@@ -29,13 +29,13 @@ use bsp_i18n::t;
 use bsp_model::time::TimeSpan;
 use egui::{Id, Painter, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::theme::{self, tokens};
-use ui_widgets::controls::filmstrip::preview::preview_card;
+use ui_widgets::controls::filmstrip::preview::{UNDER_CARD, UNDER_POPUP, preview_card};
 use ui_widgets::controls::filmstrip::{self, Look, Strip, Tick};
 
 use super::act::Intent;
 use super::session::Grab;
-use super::{Mode, Stage};
-use crate::logic::moments;
+use super::{Mode, Stage, details};
+use crate::logic::moments::{self, Detail};
 use crate::strips::StripKey;
 
 /// The strip's id: the stage's keys stay its own while it has the focus.
@@ -96,7 +96,10 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
         hover,
         look,
     };
-    let palette = if look == Look::Picture { theme::DARK } else { theme::palette(ui.ctx()) };
+    let palette = match look {
+        Look::Picture => theme::on_picture(ui.ctx()),
+        Look::Panel => theme::palette(ui.ctx()),
+    };
     shown.paint(ui.painter(), rect, &palette);
     if let Some(buffered) = &stage.buffered {
         // Above the kept part's border where the strip draws one (module doc).
@@ -114,37 +117,46 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
     };
     let x = filmstrip::x_at(rect, at);
     let id = Id::unique("stage strip popup");
+    // The moment's group names every moment at its time ("Kill, round won"), and shows what add-ons
+    // say about each.
+    let group = near.and_then(|index| {
+        let group = session.groups.get(moments::group_of(&session.groups, index)?)?;
+        Some((group.words.as_str(), session.moments.get(group.moments.clone())?))
+    });
+    let told: Vec<&Detail> =
+        group.iter().flat_map(|(_, moments)| *moments).flat_map(|own| &own.details).collect();
+    let about = super::adds::about(session.entry.id);
+    let painter = stage.painter.as_mut();
     match look {
         Look::Panel => {
-            let moment = near
-                .and_then(|index| session.moments.get(index))
-                .map_or("", |moment| moment.label.as_str());
+            let words = (time_text, group.map_or("", |(words, _)| words));
             let top = if stage.mode == Mode::Viewer {
                 rect.top() - tokens::ROW_CONTROL - tokens::SPACE_XS
             } else {
                 rect.top()
             };
-            filmstrip::preview_popup(ui.ctx(), id, (x, top), frame, (time_text, moment));
+            details::under(ui, painter, (&told, &about), UNDER_POPUP, |under| {
+                filmstrip::preview_popup(ui.ctx(), id, (x, top), frame, words, under)
+            });
         }
         Look::Picture => {
-            // The moment's group names every moment at its time ("Kill, round won").
-            let moment = near.and_then(|index| {
-                let group = session.groups.get(moments::group_of(&session.groups, index)?)?;
-                let first = session.moments.get(group.moments.start)?;
-                Some((first.mark, group.words.as_str()))
+            let moment = group.and_then(|(words, moments)| Some((moments.first()?.sign, words)));
+            details::under(ui, painter, (&told, &about), UNDER_CARD, |under| {
+                preview_card(ui.ctx(), id, (x, rect), frame, (time_text, moment), under)
             });
-            preview_card(ui.ctx(), id, (x, rect), frame, (time_text, moment));
         }
     }
 }
 
 fn event_ticks(stage: &Stage<'_>) -> Vec<Tick> {
-    stage
-        .session
-        .moments
-        .iter()
-        .map(|moment| Tick::of(stage.session.fraction(moment.at), moment.mark))
-        .collect()
+    let session = &*stage.session;
+    let ticks = session.moments.iter().map(|moment| Tick {
+        at: session.fraction(moment.at),
+        sign: moment.sign,
+        until: moment.until.map(|until| session.fraction(until)),
+        weight: moment.weight,
+    });
+    ticks.collect()
 }
 
 /// Paints the buffered band along the foot of the strip at `rect`, `raised` points above it

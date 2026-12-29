@@ -77,12 +77,12 @@ fn one(
     for input in &method.sig.inputs {
         match input {
             FnArg::Receiver(_) => {}
-            FnArg::Typed(typed) => {
-                let Pat::Ident(own) = &*typed.pat else {
-                    return Err(syn::Error::new_spanned(&typed.pat, "give the argument a name"));
+            FnArg::Typed(own) => {
+                let Pat::Ident(name) = &*own.pat else {
+                    return Err(syn::Error::new_spanned(&own.pat, "give the argument a name"));
                 };
-                names.push(&own.ident);
-                types.push(&typed.ty);
+                names.push(&name.ident);
+                types.push(&own.ty);
             }
         }
     }

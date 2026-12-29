@@ -118,6 +118,8 @@
     "start_with_windows_also": "startup",
     "theme": "Theme",
     "theme_also": "dark light",
+    "look": "Colours",
+    "look_also": "colors look design",
     "clip_sound": "Sound when a clip is saved",
     "clip_sound_hint": "The only feedback while you play.",
     "best_clip": "Show the best clip of each day big",

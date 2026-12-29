@@ -283,6 +283,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-ipc",
             "bsp-model",
             "bsp-store",
+            "bsp-view",
             "bsp-wasm",
             "ui-theme",
             "ui-view",
@@ -330,8 +331,7 @@ fn is_windowless(name: &str) -> bool {
 
 /// The app's crates: the `bsp-app` bin and the `ui-*` crates below it, plus `bsp-setup`, the setup
 /// with its own window, and two tools: `render-icon` draws the app icon (a UI asset; it ships
-/// nothing and links into no binary), `backspin-tool` draws the picture of an add-on's view for its
-/// author.
+/// nothing and links into no binary), `backspin-tool` shows an add-on's view to its author.
 fn is_ui_owner(name: &str) -> bool {
     matches!(name, "bsp-app" | "bsp-setup" | "render-icon" | "backspin-tool")
         || name.starts_with("ui-")

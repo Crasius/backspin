@@ -25,7 +25,7 @@ bsp-integration.workspace = true
 bsp-wasm = { workspace = true, features = ["compile"] }
 serde_json.workspace = true
 
-# `dev` and `shot` (src/main.rs).
+# `dev`, `preview` and `shot` (src/main.rs).
 [target.'cfg(windows)'.dependencies]
 # The pipe to the running add-on host, for `dev`.
 bsp-ipc.workspace = true
@@ -34,10 +34,16 @@ bsp-model.workspace = true
 bsp-store.workspace = true
 # Tells when a file of the add-on was saved.
 notify.workspace = true
-# `shot`: the app's widgets, drawn off the screen.
+# `preview` and `shot`: the app's widgets, in a window and off the screen.
+bsp-view.workspace = true
+eframe.workspace = true
 egui.workspace = true
 egui_kittest = { workspace = true, features = ["wgpu", "snapshot"] }
 image.workspace = true
 ui-theme.workspace = true
 ui-view.workspace = true
 ui-widgets.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+bsp-model = { workspace = true, features = ["test-support"] }
+ui-theme = { workspace = true, features = ["test-support"] }

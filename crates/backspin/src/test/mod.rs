@@ -57,6 +57,8 @@ pub use backspin_contract::place::{Place, Subject};
 #[doc(hidden)]
 pub use bare::Bare;
 use library::{Library, put};
+#[doc(hidden)]
+pub use seen::is_called;
 pub use shown::Shown;
 use shown::{entry, regions};
 
@@ -131,12 +133,18 @@ impl<T: Addon> Default for TestApp<T> {
 #[doc(hidden)]
 pub const SHOTS: &str = "BACKSPIN_SHOTS";
 
-/// A view a test hands over to be drawn.
+/// A view a test hands over to be drawn, with what the test did to it. What lives in the app
+/// (`Look::lives`) begins where the test left it.
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct Shot {
     pub place: Place,
     pub content: Content,
+    /// The room the test gave it, where it gave one.
+    pub size: Option<[f32; 2]>,
+    /// What the pointer rests on and what has the keyboard, by the names [`is_called`] knows.
+    pub hovered: Option<String>,
+    pub focused: Option<String>,
 }
 
 #[expect(clippy::multiple_inherent_impl, reason = "what a test does with the app stands by topic")]

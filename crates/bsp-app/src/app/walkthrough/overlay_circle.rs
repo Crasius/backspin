@@ -9,9 +9,9 @@ use bsp_store::library::input::input_path;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 
-use super::Clip;
 use super::host_circle::{shoot, start};
 use super::viewer_walkthrough::viewer_shown;
+use super::{Clip, Stage};
 use crate::app::ui_state::UiState;
 
 const ADDONS: [&str; 2] = ["mouse-overlay", "keyboard-overlay"];
@@ -48,4 +48,41 @@ fn the_mouse_and_the_keys_of_a_clip_stand_over_its_picture() {
     });
     stage.settle();
     shoot(&mut stage, "overlay-viewer");
+}
+
+/// The keyboard's page in the settings: which keys, and where each stands with what it says.
+#[test]
+#[ignore = "needs the built host (BSP_HOST_PROGRAMS) and a profile (BACKSPIN_PROFILE)"]
+fn the_keys_are_chosen_and_arranged_on_a_page_of_their_own() {
+    let mut stage = start("circle-keys", &UiState::default());
+    stage.until("the host says what there is", |app| app.host.places.is_known());
+    stage.harness.state().host.places.switch("keyboard-overlay", true);
+    stage.until("its page is there", |app| {
+        app.host.places.at(&Place::Settings, None).iter().any(|own| own.addon == "keyboard-overlay")
+    });
+    stage.harness.get_by_role_and_label(Role::Button, "Settings").click();
+    stage.settle();
+    stage.harness.get_by_role_and_label(Role::Button, "Key overlay").click();
+    stage.until_drawn("the keys to choose", |stage| {
+        stage.harness.query_by_label("Which keys").is_some()
+    });
+    stage.settle();
+    shoot(&mut stage, "keys-choose");
+    stage.harness.get_by_label("Arrange them").click();
+    let q = |stage: &Stage| {
+        stage.harness.query_by_role_and_label(Role::Button, "Q").map(|own| own.rect())
+    };
+    stage.until_drawn("the keys on their board", |stage| {
+        stage.harness.query_by_label_contains("Click a key to move it").is_some()
+    });
+    stage.settle();
+    let before = q(&stage).unwrap();
+    stage.harness.get_by_role_and_label(Role::Button, "Q").click();
+    stage.until_drawn("what can be done with it", |stage| {
+        stage.harness.query_by_label("Put it back").is_some()
+    });
+    stage.harness.key_press(egui::Key::ArrowUp);
+    stage.until_drawn("it moved", |stage| q(stage).is_some_and(|own| own.top() < before.top()));
+    stage.settle();
+    shoot(&mut stage, "keys-arrange");
 }

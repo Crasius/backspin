@@ -259,6 +259,7 @@ impl Library {
         self.scan.is_some()
             || !self.reads.is_empty()
             || self.input.is_some()
+            || self.state.input.asked.is_some()
             || self.write.is_some()
             || !self.queue.is_empty()
             || self.thumbs.is_busy()

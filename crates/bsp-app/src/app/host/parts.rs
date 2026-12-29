@@ -33,7 +33,6 @@ enum Does {
     Open(ClipId),
     /// An add-on's clips on the wall.
     ShowOnWall(String, Shows),
-    Link(String),
 }
 
 /// The parts of one page in one frame.
@@ -173,10 +172,6 @@ impl Parts for AppParts<'_> {
         self.library.shown_of().filter(|(own, _)| *own == addon).map(|(_, key)| key.to_owned())
     }
 
-    fn open_url(&mut self, url: &str) {
-        self.does.push(Does::Link(url.to_owned()));
-    }
-
     fn close(&mut self) {
         self.is_closed = true;
     }
@@ -195,7 +190,6 @@ pub fn run(app: &mut App, ctx: &Context, done: Done) {
                 app.library.show_of(&addon, &shows);
                 actions::navigate(app, ctx, Move::Open(Page::Library));
             }
-            Does::Link(address) => actions::open_link(&mut app.toasts, ctx, &address),
         }
         ctx.request_repaint();
     }

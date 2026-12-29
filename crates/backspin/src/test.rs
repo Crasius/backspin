@@ -1841,7 +1841,7 @@ fn named<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
         Kind::Item { label, .. }
         | Kind::Setting { label }
         | Kind::Button { label, .. }
-        | Kind::Link { label, .. }
+        | Kind::Link { label }
         | Kind::Toggle { label, .. }
         | Kind::Check { label, .. }
         | Kind::Menu { label, .. } => label,

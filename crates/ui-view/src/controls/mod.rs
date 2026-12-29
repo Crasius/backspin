@@ -60,7 +60,7 @@ fn button(node: &Node) -> Option<Button<'_>> {
         Kind::Menu { label, icon, .. } if label.is_empty() || icon.is_some() => {
             (label, icon, Weight::Normal, false)
         }
-        Kind::Link { label, .. } => {
+        Kind::Link { label } => {
             return Some(Button::secondary(label).outlined().opens_browser());
         }
         _ => return None,
@@ -221,15 +221,7 @@ fn pressed(d: &mut Drawer<'_, '_>, ui: &mut Ui, node: &Node) -> Option<Response>
     let is_wide = node.look.width.is_some() || node.look.grow > 0.0;
     let button = if is_wide { button.min_width(ui.available_width()) } else { button };
     let response = button.show(ui);
-    if !response.clicked() {
-        return Some(response);
-    }
-    if let Kind::Link { url, .. } = &node.kind {
-        // As an add-on's `Op::Open` has it.
-        if url.starts_with("https://") {
-            d.painter.parts.open_url(url);
-        }
-    } else {
+    if response.clicked() {
         clicked(d, node);
     }
     Some(response)

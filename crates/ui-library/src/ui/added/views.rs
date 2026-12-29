@@ -17,7 +17,7 @@ use ui_theme::theme::tokens;
 use ui_view::{Added, NoPictures, Painter, Parts, Pictures, Places};
 
 use super::scope;
-use crate::ui::{Action, Page, View};
+use crate::ui::{Page, View};
 
 /// Between two heads, and between the last one and the wall.
 const GAP: f32 = tokens::SPACE_M;
@@ -28,7 +28,6 @@ pub(in crate::ui) struct Wall {
     shows: Option<Shows>,
     /// What the wall shows now, and of which add-on.
     scope: Option<(String, String)>,
-    link: Option<String>,
 }
 
 impl Parts for Wall {
@@ -47,10 +46,6 @@ impl Parts for Wall {
 
     fn on_wall(&self, addon: &str) -> Option<String> {
         self.scope.as_ref().filter(|(own, _)| own == addon).map(|(_, key)| key.clone())
-    }
-
-    fn open_url(&mut self, url: &str) {
-        self.link = Some(url.to_owned());
     }
 
     // Nothing here can be closed.
@@ -78,9 +73,6 @@ pub(in crate::ui) fn draw(
         painter.node(ui, added, about, node);
         ui.min_rect().height()
     });
-    if let Some(link) = wall.link {
-        view.actions.push(Action::OpenLink(link));
-    }
     if let Some(shows) = wall.shows {
         scope::show_on_wall(page, &added.addon, &shows);
         ui.ctx().request_repaint();

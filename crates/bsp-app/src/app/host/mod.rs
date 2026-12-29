@@ -174,6 +174,12 @@ impl Host {
         Slot(u16::try_from(at).unwrap_or(u16::MAX))
     }
 
+    /// How many pieces have a slot.
+    #[cfg(test)]
+    pub fn slots(&self) -> usize {
+        self.names.len()
+    }
+
     /// The add-on and the contribution of a slot.
     pub fn name_of(&self, slot: Slot) -> (&str, &str) {
         self.names

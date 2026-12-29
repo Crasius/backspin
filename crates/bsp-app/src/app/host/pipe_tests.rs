@@ -1,0 +1,169 @@
+//! The app's line against a host's pipe in this process. Every step waits for a message, none for a
+//! time.
+
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use backspin_contract::Blob;
+use backspin_contract::link::{AddonState, JobState};
+use backspin_contract::op::Op;
+use bsp_ipc::{ClientId, HostServer};
+use ui_view::Places;
+
+use super::*;
+
+/// More than one frame takes.
+const MANY: usize = 300;
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+/// The app's end, and what woke it.
+struct Stage {
+    name: String,
+    pipe: Rc<Pipe>,
+    woken: Receiver<()>,
+}
+
+impl Stage {
+    fn new() -> Self {
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!(r"\\.\pipe\bsp-app-host-test.{}.{number}", std::process::id());
+        let (wakes, woken) = mpsc::channel();
+        let wake = Arc::new(move || {
+            let _over = wakes.send(());
+        });
+        let pipe = Rc::new(Pipe::new(name.clone(), PathBuf::from("no such program"), wake));
+        Self { name, pipe, woken }
+    }
+
+    /// Waits until the line stands as `is_it` says; each change of it wakes the app.
+    fn until(&self, is_it: impl Fn(&State) -> bool) {
+        while !is_it(&self.pipe.state()) {
+            self.woken.recv().unwrap();
+        }
+    }
+
+    /// The line is up to a host that heard Hello.
+    fn up(&self) -> Host {
+        let (heard, commands) = mpsc::channel();
+        let serve = move |client, command| {
+            let _over = heard.send((client, command));
+        };
+        let server = HostServer::start(&self.name, serve).unwrap();
+        self.pipe.start();
+        let (client, hello) = commands.recv().unwrap();
+        assert!(matches!(hello, ToHost::Hello { who: Who::App, .. }));
+        self.until(|state| matches!(state, State::Up));
+        Host { server, client, commands }
+    }
+
+    /// The host is gone, and the line knows.
+    fn lose(&self, host: Host) {
+        drop(host);
+        self.until(|state| matches!(state, State::Down(_)));
+    }
+}
+
+struct Host {
+    server: HostServer,
+    client: ClientId,
+    commands: Receiver<(ClientId, ToHost)>,
+}
+
+impl Host {
+    fn say(&self, message: &FromHost) {
+        self.server.send(self.client, message).unwrap();
+    }
+}
+
+fn question(ask: u64) -> FromHost {
+    let op = Op::Confirm {
+        title: "Delete the film?".to_owned(),
+        text: String::new(),
+        yes: "Delete".to_owned(),
+        is_danger: true,
+    };
+    FromHost::Ask { ask, addon: "highlights".to_owned(), op }
+}
+
+/// Regression: what waited behind one frame's worth of messages was taken after the line was given
+/// up, and a job and a question of a host that was gone stood in the app for good.
+#[test]
+fn nothing_a_lost_host_said_comes_after_it_was_forgotten() {
+    let stage = Stage::new();
+    let places = Places::new(Box::new(Own(Rc::clone(&stage.pipe))), Box::new(NothingKept));
+    let host = stage.up();
+    while stage.woken.try_recv().is_ok() {}
+    let job = JobState { id: 1, addon: "highlights".to_owned(), ..JobState::default() };
+    for _ in 0..MANY {
+        host.say(&FromHost::Addons(vec![AddonState::default()]));
+    }
+    host.say(&FromHost::Jobs(vec![job]));
+    host.say(&question(1));
+    // Each of them wakes the app once it waits there.
+    for _ in 0..MANY + 2 {
+        stage.woken.recv().unwrap();
+    }
+
+    places.begin_frame();
+    stage.lose(host);
+    places.forget_host();
+    for _ in 0..3 {
+        places.begin_frame();
+    }
+    assert!(places.jobs().is_empty(), "the job of a host that is gone");
+    assert!(places.take_asked().is_empty(), "its question");
+}
+
+/// Each host numbers its questions from the start, so an answer meant for the one before would
+/// answer another question.
+#[test]
+fn an_answer_reaches_only_the_host_that_asked() {
+    let answer = |ask| ToHost::Answer { ask, result: Ok(Blob::default()) };
+    let stage = Stage::new();
+    let first = stage.up();
+    let of_the_first = stage.pipe.say(answer(1));
+    stage.lose(first);
+
+    let second = stage.up();
+    stage.pipe.to.send(of_the_first).unwrap();
+    stage.pipe.send(answer(2));
+    assert_eq!(second.commands.recv().unwrap().1, answer(2));
+}
+
+/// The line for the places and the test.
+struct Own(Rc<Pipe>);
+
+impl Link for Own {
+    fn send(&self, message: ToHost) {
+        self.0.send(message);
+    }
+
+    fn receive(&self) -> Option<FromHost> {
+        self.0.receive()
+    }
+}
+
+/// A host that takes its time does not make the app grow.
+#[test]
+fn what_waits_for_a_host_has_an_end() {
+    let mut waiting = Waiting::default();
+    for ask in 0..10_000 {
+        waiting.add(ToHost::ClipsChanged(vec![backspin_contract::clip::ClipId(ask)]));
+        waiting.add(ToHost::Answer { ask: 1, result: Ok(Blob::default()) });
+    }
+    assert_eq!(waiting.0, [ToHost::ClipsChanged(Vec::new())], "any clip may have changed");
+    for _ in 0..10_000 {
+        waiting.add(ToHost::Reload { addon: "matches".to_owned() });
+    }
+    assert_eq!(waiting.0.len(), MOST_WAITING);
+}
+
+struct NothingKept;
+
+impl ui_view::Kept for NothingKept {
+    fn load(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn keep(&self, _: &str, _: &[u8]) {}
+}

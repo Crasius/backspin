@@ -38,6 +38,7 @@
 
 #[cfg(feature = "from-crates")]
 pub mod crates;
+mod needs;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -49,6 +50,8 @@ use bsp_integration::{Description, Game, HudNeeds};
 use bsp_model::game::{GameCatalog, GameId};
 use bsp_store::AppPaths;
 use bsp_store::packages::{self, Choices, Found};
+
+pub use self::needs::Needs;
 
 /// The folder of a package with its game's HUD files and pictures.
 pub const GAME_FOLDER: &str = "game";

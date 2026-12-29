@@ -65,7 +65,7 @@ use crate::control::{
     ControlLoop, ControlSetup, Desktop, ListPrograms, PipelineStart, StartPipeline, VERSION,
     longest_replay_buffer,
 };
-use crate::host::{HostLink, Needs};
+use crate::host::HostLink;
 use crate::input::InputCapture;
 use crate::platform;
 use crate::process::{self, CpuSetChoice};
@@ -233,13 +233,7 @@ fn load_games(paths: &AppPaths, programs: &Path, host: Option<&HostLink>) {
         warn!("a game was not read: {problem}");
     }
     if let Some(host) = host {
-        host.needs(if on.iter().any(|own| own.package.setup.works_in_background) {
-            Needs::Always
-        } else if on.iter().any(|own| own.package.has_code) {
-            Needs::Games
-        } else {
-            Needs::Nothing
-        });
+        host.needs(bsp_games::Needs::of(on.iter().map(|own| &own.package)));
     }
 }
 

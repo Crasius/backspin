@@ -102,7 +102,7 @@ fn a_clip_goes_to_a_channel_after_the_user_said_yes_and_its_card_says_so() {
     app.send(run.clone());
     // First the address, which goes to Windows' store and never to the add-on.
     let (secret, op) = ask(&app);
-    assert!(matches!(op, Op::SetSecret { value: None, .. }), "{op:?}");
+    assert!(matches!(op, Op::AskSecret { .. }), "{op:?}");
     let value = format!("http://127.0.0.1:{port}/api/webhooks/1/x");
     app.send(ToHost::SetSecret { addon, name: "webhook".to_owned(), value });
     app.answer(secret, encode(&()));

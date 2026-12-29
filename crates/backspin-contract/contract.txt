@@ -285,7 +285,8 @@ Op
   | Sleep (Span)
   | Save name: String value: Blob
   | SaveSettings game: Option<String> value: Blob
-  | SetSecret name: String value: Option<String>
+  | AskSecret name: String
+  | ForgetSecret name: String
   | SignIn (SignIn)
   | SignOut secret: String
   | KeepPicture name: String data: Blob
@@ -809,7 +810,7 @@ Kind
   | Qr (String)
   | Drawing (Drawing)
   | Button label: String icon?: Option<Icon> weight?: Weight is_busy?: bool
-  | Link label: String url: String
+  | Link label: String
   | Toggle label?: String is_on: bool
   | Check label: String is_on: bool
   | Field text: String placeholder?: String is_secret?: bool lines?: u16 suggestions?: Vec<String> takes_focus?: bool icon?: Option<Icon>

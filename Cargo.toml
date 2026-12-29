@@ -81,6 +81,8 @@ game-overwatch = { path = "crates/game-overwatch" }
 game-the-finals = { path = "crates/game-the-finals" }
 game-valorant = { path = "crates/game-valorant" }
 bsp-games = { path = "crates/bsp-games" }
+# The add-on host as a library: the recorder's tests have a real one at the other end of the line.
+bsp-host = { path = "crates/bsp-host" }
 bsp-testkit = { path = "crates/bsp-testkit" }
 bsp-ring = { path = "crates/bsp-ring" }
 bsp-store = { path = "crates/bsp-store" }

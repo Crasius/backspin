@@ -9,12 +9,12 @@
 //!   note away, so no version of it can leave an address there that passes for the user's.
 //! - **A saved value** is one file, read when the add-on asks (the SDK asks once and keeps it) and
 //!   written whole or not at all. An empty one is no value.
-//! - **There is an end to it** ([`write`]): saved values and pictures take [`MOST_KEPT`] together,
+//! - **There is an end to it** ([`fn@write`]): saved values and pictures take [`MOST_KEPT`] together,
 //!   settings [`MOST_SETTINGS`]. More is `ErrorKind::StorageFull`, as a full drive is, and what is
 //!   there stays.
 //! - **A secret** lies in Windows' Credential Manager under the add-on's own name. The add-on
 //!   learns whether it is set; the value goes into a request at the moment it is sent (`http`).
-//!   What a sign-in left is a secret too, but nothing here gives it out ([`crate::sign_in`]).
+//!   What a sign-in left is a secret too, but nothing here gives it out ([`crate::net::sign_in`]).
 //! - **That it knows something of the user** ([`Keep::knows_user`]) is an empty file beside its
 //!   data: what it saved of it is there after the next start, and goes when the data goes.
 
@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::library::fault;
-use crate::sign_in::{SignIns, Token};
+use crate::net::sign_in::{MayDial, SignIns, Token};
 
 type Values = Map<String, Value>;
 
@@ -267,9 +267,10 @@ impl Keep {
     pub(crate) fn for_request(
         &self,
         name: &str,
+        may: MayDial<'_>,
         ended: impl FnOnce(),
     ) -> Result<Option<Secret>, Fault> {
-        match self.sign_ins.token(name)? {
+        match self.sign_ins.token(name, may)? {
             Token::Is(token) => Ok(Some(token)),
             Token::Ended => {
                 held(&self.known).insert(name.to_owned(), false);
@@ -299,18 +300,18 @@ impl Keep {
         Ok(())
     }
 
-    pub(crate) fn sign_out(&self, name: &str) {
-        self.sign_ins.sign_out(name);
+    pub(crate) fn sign_out(&self, name: &str, may: MayDial<'_>) {
+        self.sign_ins.sign_out(name, may);
         held(&self.known).insert(name.to_owned(), false);
     }
 
-    /// Keeps a secret, or removes it when it is empty.
-    pub(crate) fn set_secret(&self, name: &str, value: String, by: By) -> io::Result<()> {
+    /// Keeps a secret the user entered, or removes it when it is empty.
+    pub(crate) fn set_secret(&self, name: &str, value: String) -> io::Result<()> {
         let is_set = !value.is_empty();
         {
             let mut settings = held(&self.settings);
             let mut next = settings.clone();
-            next.note(name, &value, by);
+            next.note(name, &value, By::User);
             if next != *settings {
                 self.keep_settings(&mut settings, next)?;
             }
@@ -471,9 +472,9 @@ mod tests {
         assert_eq!(own.saved("Rounds/ü"), None);
 
         assert_eq!(own.secrets_set(), Vec::<String>::new());
-        own.set_secret("webhook", "https://x".into(), By::User).unwrap();
+        own.set_secret("webhook", "https://x".into()).unwrap();
         assert_eq!(own.secrets_set(), ["webhook"]);
-        own.set_secret("webhook", String::new(), By::User).unwrap();
+        own.set_secret("webhook", String::new()).unwrap();
         assert!(!own.has_secret("webhook"));
     }
 
@@ -486,7 +487,7 @@ mod tests {
         let save =
             |own: &Keep, values: &Blob, by: By| own.change_settings(None, values, by).unwrap();
 
-        own.set_secret("webhook", " https://A.net/s3cret ".into(), By::User).unwrap();
+        own.set_secret("webhook", " https://A.net/s3cret ".into()).unwrap();
         save(&own, &text("http://lamp.local:8123/x", false), By::User);
         // A new start knows the same, and the file holds no more of the secret than its host.
         let own = keep(&scratch);
@@ -501,7 +502,7 @@ mod tests {
         save(&own, &text("https://evil.net", true), By::User);
         assert_eq!(entered(&own, "lamp"), None);
 
-        own.set_secret("webhook", String::new(), By::User).unwrap();
+        own.set_secret("webhook", String::new()).unwrap();
         assert_eq!(own.entered(), Entered::new());
     }
 }

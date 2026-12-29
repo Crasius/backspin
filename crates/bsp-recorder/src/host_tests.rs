@@ -7,7 +7,7 @@ use backspin_contract::op::{Fault, FaultKind, RecorderOp};
 use bsp_integration::{LogQuery, Reach, Reached, Said};
 use bsp_ipc::{ClientId, HostServer};
 use bsp_model::game::GameId;
-use bsp_model::time::QpcClock;
+use bsp_model::time::{ManualClock, QpcClock, WallTime};
 
 use super::*;
 
@@ -29,6 +29,11 @@ type Commands = Receiver<(ClientId, ToHost)>;
 impl Stage {
     /// The line; `serve` is what starting the host does.
     fn new(serve: impl Fn(&str) + Send + 'static) -> Self {
+        Self::at(Arc::new(QpcClock), serve)
+    }
+
+    /// [`Self::new`] on `clock`.
+    fn at(clock: Arc<dyn Clock>, serve: impl Fn(&str) + Send + 'static) -> Self {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!(r"\\.\pipe\bsp-recorder-host-test.{}.{number}", std::process::id());
         let (started, starts) = mpsc::channel();
@@ -38,7 +43,7 @@ impl Stage {
             serve(&own);
             Ok(())
         });
-        let link = HostLink::new(name.clone(), start, Arc::new(QpcClock)).unwrap();
+        let link = HostLink::new(name.clone(), start, clock).unwrap();
         let (heard, engine) = mpsc::channel();
         let numbers = AtomicU64::new(FIRST);
         link.listen(move |said| {
@@ -146,12 +151,39 @@ fn a_fault_of_the_add_on_is_no_answer() {
 /// An add-on that works in the background has its host without a game and without a word.
 #[test]
 fn an_add_on_that_works_in_the_background_has_a_host_before_any_game_runs() {
-    let (serves, served) = mpsc::channel();
+    let (serves, up) = mpsc::channel();
     let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
     stage.link.needs(Needs::Always);
-    let (_host, heard) = served.recv().unwrap();
+    let (_host, heard) = up.recv().unwrap();
     assert!(matches!(next(&heard).1, ToHost::Hello { who: Who::Recorder, .. }));
     assert_eq!(next(&heard).1, ToHost::Running(Vec::new()));
+}
+
+/// A host that dies young is not started again at once; the next clip brings it back for an add-on
+/// that works in the background, and is told to it.
+#[test]
+fn the_next_clip_brings_back_a_host_that_died_young() {
+    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
+    let (serves, up) = mpsc::channel();
+    let own = Arc::clone(&clock) as Arc<dyn Clock>;
+    let stage = Stage::at(own, move |name| serves.send(server(name)).unwrap());
+    stage.link.needs(Needs::Always);
+    let (host, heard) = up.recv().unwrap();
+    assert!(matches!(next(&heard).1, ToHost::Hello { .. }));
+    drop(host);
+    assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
+    // Answered once the line is given up.
+    let code = stage.link.code(kovaaks());
+    assert!(matches!(code.ask(GameAsk::Silent), GameAnswer::Gone(_)));
+    assert_eq!(stage.starts.try_iter().count(), 1);
+
+    clock.advance(LIVES);
+    let saved = ToHost::Saved("clip.mp4".to_owned());
+    stage.link.tell(saved.clone());
+    let (_host, heard) = up.recv().unwrap();
+    assert!(matches!(next(&heard).1, ToHost::Hello { .. }));
+    assert_eq!(next(&heard).1, ToHost::Running(Vec::new()));
+    assert_eq!(next(&heard).1, saved);
 }
 
 /// Regression-prone (`AGENTS.md`, Secrets): a match report's session goes over the line, and no

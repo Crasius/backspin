@@ -5,13 +5,20 @@
 //!
 //! - **Starting.** Windows announces no pipe that opens, so the thread tries again with a growing
 //!   pause ([`pause`]), at most [`TRIES`] times (about 15 s: the first start compiles the add-ons).
-//!   What is said meanwhile waits. Views are not among it: the places show all of theirs again to
-//!   a host that says Welcome ([`ui_view::places`]).
+//!   What the user does meanwhile waits ([`Waiting`]).
+//! - **A line has a number**, and what goes over it counts for that line alone. Of a line that is
+//!   gone nothing is taken any more, however much of it still waits for a frame: its jobs and
+//!   questions would stand in the app with nobody behind them. In the same way a host never gets
+//!   what was meant for the one before it ([`is_for_one_line`]): each numbers its questions from
+//!   the start, and the places show all their views again to a host that says Welcome
+//!   ([`ui_view::places`]). Only that clips or pictures changed stays true without the host.
 //! - **A host that ends** is started again at once, but one that did not live [`LIVES`] is not: then
 //!   the line is down with the reason, and the user tries again.
 
+use std::cell::Cell;
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -30,10 +37,20 @@ const FIRST_PAUSE: Duration = Duration::from_millis(50);
 const MAX_PAUSE: Duration = Duration::from_secs(1);
 /// How long a host lives at least that is started again by itself (our own number).
 const LIVES: Duration = Duration::from_secs(20);
+/// The most messages that wait for a host that starts: as many as its pipe holds.
+const MOST_WAITING: usize = 4096;
+/// The number while there is no line.
+const NO_LINE: u64 = 0;
+
+/// A message and the line it was said on ([`NO_LINE`] without one).
+struct Said<T> {
+    line: u64,
+    message: T,
+}
 
 enum Do {
     Start,
-    Say(Box<ToHost>),
+    Say(Box<Said<ToHost>>),
     /// The connection ended; why, for the log.
     Ended(String),
     /// Nothing needs the host any more.
@@ -43,8 +60,55 @@ enum Do {
 
 pub struct Pipe {
     to: Sender<Do>,
-    from: Receiver<FromHost>,
+    from: Receiver<Said<FromHost>>,
     state: Arc<Mutex<State>>,
+    /// The number of the line there is.
+    line: Arc<AtomicU64>,
+}
+
+/// Whether `message` speaks of something one host numbered or was shown, and says nothing to the
+/// next one.
+fn is_for_one_line(message: &ToHost) -> bool {
+    matches!(
+        message,
+        ToHost::Show { .. }
+            | ToHost::Hide(_)
+            | ToHost::Act { .. }
+            | ToHost::Answer { .. }
+            | ToHost::Progress { .. }
+            | ToHost::CancelJob(_)
+    )
+}
+
+/// Whether what a host said stays true once it is gone: it is on the disk.
+fn outlives_its_line(message: &FromHost) -> bool {
+    matches!(message, FromHost::ClipsChanged(_) | FromHost::PictureKept { .. })
+}
+
+/// What the user does while the host starts. Clips that changed are told as one message, and of the
+/// rest at most [`MOST_WAITING`] wait.
+#[derive(Default)]
+struct Waiting(Vec<ToHost>);
+
+impl Waiting {
+    fn add(&mut self, message: ToHost) {
+        if is_for_one_line(&message) {
+            return;
+        }
+        if matches!(message, ToHost::ClipsChanged(_)) {
+            let is_it = |own: &&mut ToHost| matches!(own, ToHost::ClipsChanged(_));
+            if let Some(own) = self.0.iter_mut().find(is_it) {
+                // Any clip may have.
+                *own = ToHost::ClipsChanged(Vec::new());
+                return;
+            }
+        }
+        if self.0.len() == MOST_WAITING {
+            tracing::warn!("too much waits for the add-on host; the newest is left out");
+            return;
+        }
+        self.0.push(message);
+    }
 }
 
 impl Pipe {
@@ -53,13 +117,28 @@ impl Pipe {
         let (to, does) = mpsc::channel();
         let (says, from) = mpsc::channel();
         let state = Arc::new(Mutex::new(State::Quiet));
-        let keeper = Keeper { name, exe, says, wake, own: to.clone(), state: Arc::clone(&state) };
+        let line = Arc::new(AtomicU64::new(NO_LINE));
+        let keeper = Keeper {
+            name,
+            exe,
+            says,
+            wake,
+            own: to.clone(),
+            state: Arc::clone(&state),
+            made: Cell::new(NO_LINE),
+            line: Arc::clone(&line),
+        };
         let thread = std::thread::Builder::new().name("bsp-app-host".to_owned());
         if let Err(error) = thread.spawn(move || keeper.run(&does)) {
             *state.lock().unwrap_or_else(PoisonError::into_inner) =
                 State::Down(error.to_string().into());
         }
-        Self { to, from, state }
+        Self { to, from, state, line }
+    }
+
+    /// `message` as said on the line there is now.
+    fn say(&self, message: ToHost) -> Do {
+        Do::Say(Box::new(Said { line: self.line.load(Ordering::Acquire), message }))
     }
 }
 
@@ -72,11 +151,13 @@ impl Drop for Pipe {
 
 impl Link for Pipe {
     fn send(&self, message: ToHost) {
-        let _ended = self.to.send(Do::Say(Box::new(message)));
+        let _ended = self.to.send(self.say(message));
     }
 
     fn receive(&self) -> Option<FromHost> {
-        self.from.try_recv().ok()
+        let line = self.line.load(Ordering::Acquire);
+        let is_ours = |said: &Said<FromHost>| said.line == line || outlives_its_line(&said.message);
+        self.from.try_iter().find(is_ours).map(|said| said.message)
     }
 }
 
@@ -100,10 +181,14 @@ impl Line for Pipe {
 struct Keeper {
     name: String,
     exe: PathBuf,
-    says: Sender<FromHost>,
+    says: Sender<Said<FromHost>>,
     wake: Wake,
     own: Sender<Do>,
     state: Arc<Mutex<State>>,
+    /// The number of the last line.
+    made: Cell<u64>,
+    /// [`Pipe::line`].
+    line: Arc<AtomicU64>,
 }
 
 /// What came of looking for the host.
@@ -140,12 +225,16 @@ impl Keeper {
                 Do::Close => return,
                 Do::Rest => {
                     if client.take().is_some() {
+                        self.line.store(NO_LINE, Ordering::Release);
                         self.set(State::Quiet);
                     }
                 }
-                Do::Say(message) => {
+                Do::Say(said) => {
+                    let Said { line, message } = *said;
                     if let Some(client) = &client {
-                        say(client, &message);
+                        if line == self.made.get() || !is_for_one_line(&message) {
+                            say(client, &message);
+                        }
                         continue;
                     }
                     if !needs_host(&message) {
@@ -159,7 +248,9 @@ impl Keeper {
                     if is_down {
                         continue;
                     }
-                    client = match self.find(does, vec![*message]) {
+                    let mut waiting = Waiting::default();
+                    waiting.add(message);
+                    client = match self.find(does, waiting) {
                         Found::Closed => return,
                         found => self.took(found),
                     };
@@ -167,7 +258,7 @@ impl Keeper {
                 }
                 Do::Start if client.is_some() => {}
                 Do::Start => {
-                    client = match self.find(does, Vec::new()) {
+                    client = match self.find(does, Waiting::default()) {
                         Found::Closed => return,
                         found => self.took(found),
                     };
@@ -202,21 +293,13 @@ impl Keeper {
     }
 
     /// Finds the host, starting it when none answers, and says Hello and what waited.
-    fn find(&self, does: &Receiver<Do>, mut waiting: Vec<ToHost>) -> Found {
+    fn find(&self, does: &Receiver<Do>, mut waiting: Waiting) -> Found {
         self.set(State::Starting);
         for tries in 0..TRIES {
             match self.connect() {
                 Ok(client) => {
                     say(&client, &ToHost::Hello { who: Who::App, contract: CONTRACT });
-                    let is_view = |message: &ToHost| {
-                        matches!(
-                            message,
-                            ToHost::Show { .. } | ToHost::Hide(_) | ToHost::Act { .. }
-                        )
-                    };
-                    waiting.iter().filter(|said| !is_view(said)).for_each(|said| {
-                        say(&client, said);
-                    });
+                    waiting.0.iter().for_each(|said| say(&client, said));
                     return Found::Client(client);
                 }
                 Err(IpcError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
@@ -233,7 +316,7 @@ impl Keeper {
             let until = Instant::now() + pause(tries);
             loop {
                 match does.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                    Ok(Do::Say(message)) => waiting.push(*message),
+                    Ok(Do::Say(said)) => waiting.add(said.message),
                     Ok(Do::Start | Do::Ended(_) | Do::Rest) => {}
                     Ok(Do::Close) | Err(RecvTimeoutError::Disconnected) => return Found::Closed,
                     Err(RecvTimeoutError::Timeout) => break,
@@ -245,17 +328,37 @@ impl Keeper {
 
     fn connect(&self) -> Result<HostClient, IpcError> {
         let (says, wake, own) = (self.says.clone(), Arc::clone(&self.wake), self.own.clone());
-        HostClient::connect(&self.name, move |event| match event {
+        let line = self.made.get() + 1;
+        self.made.set(line);
+        // Before the first message of it can come.
+        self.line.store(line, Ordering::Release);
+        let there = Arc::clone(&self.line);
+        // The line there is may be a later one.
+        let gone = move || {
+            let _is_later =
+                there.compare_exchange(line, NO_LINE, Ordering::AcqRel, Ordering::Acquire);
+        };
+        let lost = gone.clone();
+        let made = HostClient::connect(&self.name, move |event| match event {
             HostEvent::Notice(message) => {
                 // The frame's end is gone with the app.
-                if says.send(message).is_ok() {
+                if says.send(Said { line, message }).is_ok() {
                     wake();
                 }
             }
             HostEvent::Disconnected(DisconnectReason::Stopped) => {}
             HostEvent::Disconnected(why) => {
+                lost();
                 let _closed = own.send(Do::Ended(format!("{why:?}")));
             }
-        })
+        });
+        if made.is_err() {
+            gone();
+        }
+        made
     }
 }
+
+#[cfg(test)]
+#[path = "pipe_tests.rs"]
+mod tests;

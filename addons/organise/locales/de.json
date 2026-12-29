@@ -3,6 +3,10 @@
     "name": "Sammlungen und Tags",
     "description": "Ordnet deine Clips in Sammlungen und gibt ihnen Tags."
   },
+  "fail": {
+    "tags": "Die Tags von {named, select, true {„{title}“} other {diesem Clip}} ließen sich nicht ändern: {reason}",
+    "collections": "Die Sammlungen von {named, select, true {„{title}“} other {diesem Clip}} ließen sich nicht ändern: {reason}"
+  },
   "collections": {
     "with_subs": "Mit Untersammlungen",
     "actions": "Aktionen für die Sammlung",

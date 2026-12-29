@@ -25,6 +25,7 @@
 pub(crate) mod pictures;
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
@@ -455,8 +456,8 @@ impl Desk {
         }
     }
 
-    /// Does what an add-on asked: the clips it changed, and how it went. The first clip that does
-    /// not take it ends it, and those before it keep their change.
+    /// Does what an add-on asked: the clips it changed, and how it went. A clip that does not take
+    /// it keeps none of the others from it, and the fault names the first one's reason.
     pub(crate) fn change(&mut self, addon: &str, op: &ClipOp) -> (Vec<ClipId>, Result<(), Fault>) {
         let clips = match op {
             ClipOp::Tag { clips, .. } | ClipOp::SetFavourite { clips, .. } => clips.clone(),
@@ -471,18 +472,19 @@ impl Desk {
         let known = self.library.known().unwrap_or_default();
         let mut changed = Vec::new();
         let mut result = Ok(());
-        for (done, id) in clips.iter().enumerate() {
+        let mut left = 0;
+        for id in &clips {
             match change_one(&known, addon, op, *id) {
                 Ok(entry) => changed.extend(entry),
-                Err(mut fault) => {
-                    if done > 0 {
-                        let (total, why) = (clips.len(), fault.text.as_str());
-                        fault.text = t!("clip.partly", done, total, why);
-                    }
-                    result = Err(fault);
-                    break;
+                Err(fault) => {
+                    left += 1;
+                    result = result.and(Err(fault));
                 }
             }
+        }
+        if let (Err(fault), true) = (&mut result, left < clips.len()) {
+            let (total, why) = (clips.len(), fault.text.as_str());
+            fault.text = t!("clip.partly", done = total - left, total, why);
         }
         if !changed.is_empty() {
             self.put(&changed);
@@ -498,7 +500,7 @@ fn change_one(
     op: &ClipOp,
     id: ClipId,
 ) -> Result<Option<ClipEntry>, Fault> {
-    let gone = || fault(FaultKind::Missing, t!("clip.gone"));
+    let gone = || fault(FaultKind::Missing, t!("why.gone"));
     let video = &known.get(id).ok_or_else(gone)?.video;
     let entry = library::read_listed(video).map_err(|_| gone())?;
     let before = entry.sidecar.clone();
@@ -506,8 +508,24 @@ fn change_one(
         ClipOp::SetTitle { title, .. } => library::rename(&entry, title),
         _ => library::update_sidecar(&entry, |sidecar| apply(sidecar, addon, op, id)),
     };
-    let entry = entry.map_err(|error| fault(FaultKind::Failed, error.to_string()))?;
+    let entry = entry.map_err(|error| not_written(&error))?;
     Ok((entry.sidecar != before).then_some(entry))
+}
+
+/// Why a clip's files did not take a change, in the library's own words.
+fn not_written(error: &io::Error) -> Fault {
+    let (kind, why) = match error.kind() {
+        io::ErrorKind::AlreadyExists => (FaultKind::Failed, t!("why.exists").to_owned()),
+        io::ErrorKind::NotFound => (FaultKind::Missing, t!("why.gone").to_owned()),
+        io::ErrorKind::PermissionDenied => (FaultKind::Failed, t!("why.denied").to_owned()),
+        io::ErrorKind::InvalidInput => (FaultKind::Failed, t!("why.bad_title").to_owned()),
+        // Another part of Backspin needs the clip as it is, and says why.
+        io::ErrorKind::ResourceBusy if error.get_ref().is_some() => {
+            (FaultKind::Busy, error.to_string())
+        }
+        _ => (FaultKind::Failed, t!("why.other", detail = error.to_string())),
+    };
+    fault(kind, why)
 }
 
 fn apply(sidecar: &mut Sidecar, addon: &str, op: &ClipOp, id: ClipId) {
@@ -697,17 +715,22 @@ mod tests {
     }
 
     #[test]
-    fn what_was_changed_before_a_clip_that_is_gone_is_told_and_the_answer_says_how_much() {
+    fn a_clip_that_is_gone_keeps_the_change_from_no_other_and_the_answer_says_how_much() {
         let scratch = Scratch::new("partial");
         let mut desk = desk(&scratch, &[1, 2, 3]);
-        std::fs::remove_file(scratch.paths.clips_dir().join("cs2/3.json")).unwrap();
-        std::fs::remove_file(scratch.paths.clips_dir().join("cs2/3.mp4")).unwrap();
+        std::fs::remove_file(scratch.paths.clips_dir().join("cs2/2.json")).unwrap();
+        std::fs::remove_file(scratch.paths.clips_dir().join("cs2/2.mp4")).unwrap();
 
         let (changed, result) = desk.change("tags", &tag(&[1, 2, 3]));
 
-        assert_eq!(changed, [ClipId(1), ClipId(2)]);
-        assert_eq!(result.unwrap_err().text, "2 of 3 clips are done. The clip is gone");
-        assert_eq!(desk.library.get(ClipId(2)).unwrap().clip.tags, ["best"]);
+        assert_eq!(changed, [ClipId(1), ClipId(3)]);
+        let gone = "Its files were moved or deleted outside Backspin.";
+        let fault = result.unwrap_err();
+        assert_eq!(fault.kind, FaultKind::Missing);
+        assert_eq!(fault.text, format!("2 of 3 clips are done. {gone}"));
+        assert_eq!(desk.library.get(ClipId(3)).unwrap().clip.tags, ["best"]);
+        let alone = desk.change("tags", &tag(&[2])).1.unwrap_err();
+        assert_eq!(alone.text, gone, "one clip needs no count");
     }
 
     #[test]

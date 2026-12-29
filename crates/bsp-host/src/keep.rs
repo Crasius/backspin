@@ -21,6 +21,7 @@
 //!   data: what it saved of it is there after the next start, and goes when the data goes.
 
 use std::collections::BTreeMap;
+use std::error::Error;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -40,7 +41,7 @@ use oauth2::basic::BasicTokenResponse;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::collections::{Definitions, ORGANISE};
+use crate::collections::{Definitions, NotSaved, ORGANISE};
 use crate::library::fault;
 use crate::net::sign_in::{MayDial, SignIns, Token};
 
@@ -356,7 +357,8 @@ fn full(text: &str) -> io::Error {
 pub(crate) fn fault_of(what: &str, error: &io::Error) -> Fault {
     let is_full = error.kind() == io::ErrorKind::StorageFull;
     let kind = if is_full { FaultKind::Full } else { FaultKind::Failed };
-    fault(kind, format!("{what} was not kept: {error}"))
+    let is_said = error.get_ref().is_some_and(<dyn Error + Send + Sync>::is::<NotSaved>);
+    fault(kind, if is_said { error.to_string() } else { format!("{what} was not kept: {error}") })
 }
 
 /// Writes one of the files an add-on keeps below its folder `data`, or removes it when it is empty

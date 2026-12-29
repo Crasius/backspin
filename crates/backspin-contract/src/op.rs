@@ -14,7 +14,7 @@ use crate::clip::{Clip, ClipId, Described, Span, Time, secs};
 use crate::message::{GameRun, RunId, Ticket};
 use crate::package::{Permission, is_host};
 use crate::storage::{StorageOp, StorageState};
-use crate::view::{Node, Picture, Shows};
+use crate::view::{Node, Picture, Shows, Tone};
 use crate::{Blob, input, is_default};
 
 /// A fact the add-on needs at once.
@@ -210,11 +210,18 @@ pub enum Op {
         yes: String,
         is_danger: bool,
     },
-    /// A quiet line at the edge of the window.
+    /// A quiet line at the edge of the window. Its tone says what it is about: something that
+    /// worked, something that did not come about ([`Tone::Warning`]), or something that failed
+    /// ([`Tone::Bad`]), which stands until the user takes it away.
+    /// [`answer::AGAIN`](crate::answer::AGAIN)
     Tell {
         text: String,
-        is_error: bool,
+        tone: Tone,
         opens: Option<Target>,
+        /// With a button to try it again. The answer comes when the user takes it, or when the line
+        /// had to go for newer ones.
+        #[serde(default, skip_serializing_if = "is_default")]
+        asks_again: bool,
     },
     /// Opens something.
     Open(Target),

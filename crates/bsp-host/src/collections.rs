@@ -15,11 +15,13 @@
 //!
 //! The file is read each time it is asked for; an add-on asks once in its life.
 
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 
 use backspin_contract::{Blob, decode, encode};
+use bsp_i18n::t;
 use bsp_model::clip::{ClipKind, Facet};
 use bsp_model::collection::CollectionId;
 use bsp_model::game::GameId;
@@ -114,14 +116,25 @@ impl Definitions {
             return Err(not_mine("there are no collections in it".to_owned()));
         };
         // A file that cannot be read is somebody's work still.
-        match fs::read(&self.file) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
-        atomic::write_json(&self.file, &tree)?;
-        Ok(true)
+        let written = match fs::read(&self.file) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => atomic::write_json(&self.file, &tree),
+        };
+        written.map(|()| true).map_err(|error| io::Error::other(NotSaved(error)))
     }
 }
+
+/// The user's collections were not written: in the words for them, which the user reads.
+#[derive(Debug)]
+pub(crate) struct NotSaved(io::Error);
+
+impl fmt::Display for NotSaved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&t!("shelf.not_saved", error = self.0.to_string()))
+    }
+}
+
+impl std::error::Error for NotSaved {}
 
 /// The file as it is, once it is one that every Backspin reads ([`Shape`]).
 #[derive(Default, Deserialize)]

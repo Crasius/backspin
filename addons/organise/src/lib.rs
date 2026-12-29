@@ -9,6 +9,7 @@
 //! - **A file that cannot be read** is never written over: there are no collections then, and none
 //!   can be made ([`Organise::change`]).
 
+mod change;
 mod head;
 mod index;
 mod quick;
@@ -23,6 +24,7 @@ mod viewer;
 use backspin::contract::op::Target;
 use backspin::prelude::*;
 
+use change::What;
 use index::Index;
 use rules::Rules;
 use tree::{Id, Refusal, Tree};
@@ -102,14 +104,29 @@ impl Filing {
     fn out_of(id: Id) -> Self {
         Self { into: None, out_of: Some(id) }
     }
+
+    /// Where `clip` is by hand afterwards; the ids no collection has any more are left out.
+    fn of(self, clip: &Clip, saved: &Saved<Shelf>) -> Filed {
+        let mut collections = saved.read(|shelf| shelf.tree.known(&filed(clip)));
+        collections.retain(|own| Some(*own) != self.out_of);
+        collections.extend(self.into.filter(|into| !collections.contains(into)));
+        Filed { collections }
+    }
+}
+
+/// Tells the user why something did not come about, and ends what they started.
+fn refused(why: impl Into<String>) -> Error {
+    let why = why.into();
+    app::tell_warning(&why);
+    Error::of(FaultKind::Declined, why)
 }
 
 impl Organise {
     /// Says once what became of the file.
     fn started(&self, _: Started) -> Result {
         self.shelf.read(|shelf| match (&shelf.unread, shelf.is_damaged) {
-            (Some(error), _) => bail!(t!("shelf.not_read", error)),
-            (None, true) => bail!(t!("shelf.damaged")),
+            (Some(error), _) => Err(refused(t!("shelf.not_read", error))),
+            (None, true) => Err(refused(t!("shelf.damaged"))),
             (None, false) => Ok(()),
         })
     }
@@ -121,9 +138,10 @@ impl Organise {
     /// Changes the collections, or says why not and leaves them.
     fn change<R>(&self, change: impl FnOnce(&mut Tree) -> Result<R, Refusal>) -> Result<R> {
         if !self.can_change() {
-            bail!(t!("shelf.locked"));
+            return Err(refused(t!("shelf.locked")));
         }
-        Ok(self.shelf.try_update(|shelf| change(&mut shelf.tree))?)
+        let changed = self.shelf.try_update(|shelf| change(&mut shelf.tree));
+        changed.map_err(|refusal| refused(refusal.to_string()))
     }
 
     /// Makes one, shows it and asks for its name.
@@ -153,7 +171,7 @@ impl Organise {
     async fn delete(&self, id: Id) -> Result {
         let index = self.index();
         let tree = self.shelf.read(|shelf| shelf.tree.clone());
-        let own = tree.get(id).ok_or(Refusal::Gone)?;
+        let own = tree.get(id).ok_or_else(|| refused(Refusal::Gone.to_string()))?;
         let inside: Vec<&str> = tree.below(id).iter().map(|own| own.name.as_str()).collect();
         let inside = match inside.as_slice() {
             [] => String::new(),
@@ -193,20 +211,19 @@ impl Organise {
         if let Some(id) = filing.into {
             self.change(|tree| tree.mark_used(id, app::now()))?;
         }
-        let filed = self.shelf.read(|shelf| {
-            let filed = ids.iter().filter_map(|id| {
-                let old = filed(&clips::get(*id)?);
-                let mut new = shelf.tree.known(&old);
-                new.retain(|own| Some(*own) != filing.out_of);
-                new.extend(filing.into.filter(|into| !new.contains(into)));
-                let is_moved = filing.into.is_some_and(|id| !old.contains(&id))
-                    || filing.out_of.is_some_and(|id| old.contains(&id));
-                is_moved.then_some((*id, Filed { collections: new }))
+        let is_moved = |clip: &Clip| {
+            let old = filed(clip);
+            filing.into.is_some_and(|id| !old.contains(&id))
+                || filing.out_of.is_some_and(|id| old.contains(&id))
+        };
+        let ids = ids.iter().filter_map(|id| clips::get(*id)).filter(is_moved);
+        let ids: Vec<ClipId> = ids.map(|clip| clip.id).collect();
+        if !ids.is_empty() {
+            let saved = self.shelf.clone();
+            change::clips(ids, What::Collections, move |ids| {
+                let of = |id: &ClipId| Some((*id, filing.of(&clips::get(*id)?, &saved)));
+                clips::facts_of(ids.iter().filter_map(of).collect::<Vec<_>>())
             });
-            filed.collect::<Vec<_>>()
-        });
-        if !filed.is_empty() {
-            clips::set_facts(filed);
         }
         Ok(())
     }

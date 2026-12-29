@@ -3,6 +3,10 @@
     "name": "Collections and tags",
     "description": "Sorts your clips into collections and puts tags on them."
   },
+  "fail": {
+    "tags": "Could not change the tags of {named, select, true {“{title}”} other {the clip}}: {reason}",
+    "collections": "Could not change the collections of {named, select, true {“{title}”} other {the clip}}: {reason}"
+  },
   "collections": {
     "with_subs": "Include sub-collections",
     "actions": "Collection actions",

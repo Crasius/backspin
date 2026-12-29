@@ -81,6 +81,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `app::tell(text: impl Into<String>)` | A quiet line at the edge of the window. |
+| `app::tell_warning(text: impl Into<String>)` | The same for something that did not come about, such as a name that is taken. |
+| `app::tell_failed(text: impl Into<String>, opens: Option<Target>, can_retry: bool).await -> bool` | Says that something failed, with a button to `opens` and, when it `can_retry`, one to try it again: whether the user wants that. |
 | `app::tell_and_open(text: impl Into<String>, opens: Target)` | A quiet line that opens something when it is clicked: a clip that was just made, a page. |
 | `app::confirm(title: impl Into<String>, text: impl Into<String>, yes: impl Into<String>).await -> Result` | Asks before something happens; the handler goes on only when the user says yes. |
 | `app::confirm_danger(title: impl Into<String>, text: impl Into<String>, yes: impl Into<String>).await -> Result` | `confirm` for something that cannot be taken back. |
@@ -108,8 +110,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `clips::find() -> Find` | Looks for clips: `clips::find().game("cs2").favourites().all()`. |
 | `clips::tag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])` | Puts words on clips: `clips::tag([clip.id], &["ace", "clutch"])`. |
 | `clips::untag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])` | Takes words off clips. |
-| `clips::retag(clip: ClipId, remove: &[impl AsRef<str>], add: &[impl AsRef<str>])` | Takes words off a clip and puts others on, in one change: with all it has in `remove` it has `add` afterwards, in that order. |
 | `clips::set_facts(facts: impl IntoIterator<Item =(ClipId, F)>)` | Keeps something about several clips at once, each with its own: one change of the library, not one for every clip. |
+| `clips::facts_of(facts: impl IntoIterator<Item =(ClipId, F)>) -> ClipOp` | The change `set_facts` makes, for `change`. |
+| `clips::change(op: ClipOp).await -> crate::Result` | Changes clips and waits for it, for whoever has more to do when one does not take it than let the app say so. |
 | `clips::delete(clips: Vec<ClipId>).await -> crate::Result` | Moves clips to the bin, after the app asked the user. |
 
 ## The recorder

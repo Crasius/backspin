@@ -21,6 +21,7 @@ use backspin_contract::op::{Fault, HttpRequest, Op, Question, SignIn, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
 use backspin_contract::storage::{Folder, STORAGE, Signed, Storage, StorageOp};
+use backspin_contract::view::Tone;
 use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::S3Keys;
@@ -187,7 +188,8 @@ fn a_strangers_storage_is_asked_about_by_its_host_and_after_a_no_only_by_a_click
     let content = Content::Storage(Box::new(Storage::new("Backspin Cloud", signed)));
     let (view, content) = (ViewId(ASKED), Blob(encode(&content)));
     let does = |ticket, op| FromAddon::Do { ticket: Ticket(ticket), op };
-    let tell = Op::Tell { text: "looked".to_owned(), is_error: false, opens: None };
+    let tell =
+        Op::Tell { text: "looked".to_owned(), tone: Tone::Good, opens: None, asks_again: false };
     let by_itself = vec![does(1, Op::Storage(StorageOp::Check)), does(2, tell)];
     let setup = may(
         &[

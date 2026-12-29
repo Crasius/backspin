@@ -166,9 +166,7 @@ fn collections_and_tags_from_before_there_were_add_ons_are_there_and_their_files
             FromHost::Shown { content, .. } => match decode(&content.0) {
                 Ok(Content::View(view)) => {
                     let words: Vec<String> = view.words().into_iter().map(str::to_owned).collect();
-                    (words.iter().any(|word| word == "mirage")
-                        && words.iter().any(|word| word == "Best"))
-                    .then_some(words)
+                    words.iter().any(|word| word == "Best").then_some(words)
                 }
                 _ => None,
             },
@@ -181,8 +179,8 @@ fn collections_and_tags_from_before_there_were_add_ons_are_there_and_their_files
             let (at, _) = at.next().unwrap_or_else(|| panic!("no {name} in {words:?}"));
             words[at + 1].clone()
         };
-        let counts = ["Best", "By every rule", "By its title", "mirage"].map(line);
-        assert_eq!(counts, ["2", "1", "1", "1"], "at {start} start");
+        let counts = ["Best", "By every rule", "By its title"].map(line);
+        assert_eq!(counts, ["2", "1", "1"], "at {start} start");
         assert_eq!(words.iter().filter(|word| *word == "Best").count(), 1, "at {start} start");
         drop(app);
         drop(host);

@@ -4,6 +4,13 @@
     "not_here": "The clip's video is not on this PC",
     "partly": "{done} of {total} clips are done. {why}"
   },
+  "why": {
+    "exists": "A clip with that name is already in its folder.",
+    "gone": "Its files were moved or deleted outside Backspin.",
+    "denied": "Windows denied access; another program may have it open.",
+    "bad_title": "The title has no characters a file name can use.",
+    "other": "Windows reported: {detail}."
+  },
   "storage": {
     "not_allowed": "You do not let this add-on keep your clips",
     "refused": "You did not let clips go there",
@@ -53,5 +60,8 @@
     "shipped": "{name} comes with Backspin already",
     "not_copied": "{name} could not be copied",
     "too_large": "{name} is too large for an add-on"
+  },
+  "shelf": {
+    "not_saved": "Could not save your collections: {error}"
   }
 }

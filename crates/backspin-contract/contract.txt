@@ -320,7 +320,7 @@ Op
   | ListFiles root: String path: String
   | Offer file: Media title: String
   | Confirm title: String text: String yes: String is_danger: bool
-  | Tell text: String is_error: bool opens?: Option<Target>
+  | Tell text: String tone: Tone opens?: Option<Target> asks_again?: bool
   | Open (Target)
   | Copy (String)
   | PickFolder title: String

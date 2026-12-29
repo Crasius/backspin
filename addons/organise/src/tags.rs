@@ -5,9 +5,11 @@
 //! - **One clip** gets its tags in the panel with its details, where key T puts the keyboard into
 //!   the field; **several** in a small dialog at the clip the key was pressed on.
 
+use backspin::clips::ClipOp;
 use backspin::prelude::*;
 
 use crate::Organise;
+use crate::change::{self, What};
 
 /// The longest tag, and the most of them on one clip: they stand as chips in a small panel.
 pub const MOST_CHARS: usize = 32;
@@ -61,6 +63,15 @@ pub fn with(tags: &[String], raw: impl Iterator<Item = impl AsRef<str>>) -> Vec<
     tags
 }
 
+/// Puts `add` on the clips and takes `remove` off them.
+pub fn put(ids: Vec<ClipId>, add: Vec<String>, remove: Vec<String>) {
+    change::clips(ids, What::Tags, move |ids| ClipOp::Tag {
+        clips: ids.to_vec(),
+        add: add.clone(),
+        remove: remove.clone(),
+    });
+}
+
 /// Puts a tag on the clips that have room for it.
 fn add(ids: &[ClipId], raw: &str) {
     let Some(tag) = spelled(raw) else { return };
@@ -68,7 +79,7 @@ fn add(ids: &[ClipId], raw: &str) {
     let free = ids.iter().filter_map(|id| clips::get(*id)).filter(takes);
     let free: Vec<ClipId> = free.map(|clip| clip.id).collect();
     if !free.is_empty() {
-        clips::tag(free, &[&tag]);
+        put(free, vec![tag], Vec::new());
     }
 }
 
@@ -100,7 +111,7 @@ impl Organise {
     }
 
     fn untag(&self, clip: ClipId, tag: String) {
-        clips::untag([clip], &[tag]);
+        put(vec![clip], Vec::new(), vec![tag]);
     }
 
     fn tag_left(&self) {

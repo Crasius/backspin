@@ -15,7 +15,7 @@ use backspin::prelude::*;
 use crate::index::Index;
 use crate::tags::{self, MOST, MOST_CHARS};
 use crate::tree::{Collection, Id, Tree};
-use crate::{Filing, Organise, filed};
+use crate::{Filing, Organise, filed, refused};
 
 /// How many collections stand there while the list is closed, and how many tags are offered.
 const FEW: usize = 4;
@@ -259,7 +259,7 @@ impl Organise {
         let Some(clip) = own.id.and_then(clips::get) else { return };
         let after = change(&clip.tags);
         if after != clip.tags {
-            clips::retag(clip.id, &clip.tags, &after);
+            tags::put(vec![clip.id], after, clip.tags.clone());
             own.undo.set(Some(Undo::Tags(clip.tags)));
         }
     }
@@ -285,9 +285,9 @@ impl Organise {
         own.undo.set(None);
         own.typed.set(String::new());
         let wanted = self.shelf.read(|shelf| shelf.tree.wanted(&typed));
-        let Some((parent, name)) = wanted else { bail!(t!("collect.no_target")) };
+        let Some((parent, name)) = wanted else { return Err(refused(t!("collect.no_target"))) };
         if parent.is_none() && typed.contains('/') {
-            bail!(t!("collect.no_parent"));
+            return Err(refused(t!("collect.no_parent")));
         }
         let id = self.change(|tree| tree.create(parent, &name))?;
         self.file(&[clip], Filing::into(id))
@@ -299,7 +299,7 @@ impl Organise {
         match undo {
             Undo::Tags(before) => {
                 let now = clips::get(clip).map(|clip| clip.tags).unwrap_or_default();
-                clips::retag(clip, &now, &before);
+                tags::put(vec![clip], before, now);
                 Ok(())
             }
             Undo::File(filing) => self.file(&[clip], filing),

@@ -99,16 +99,16 @@ fn a_file_that_cannot_be_read_says_why_and_nothing_is_written_over_it() {
     let mut app = App::before(|app| app.saved_before("Shelf", &unread));
     let one = app.clip(clip("cs2"));
     let why = "Could not read your collections, so they cannot change now: access denied";
-    assert_eq!(app.failed(), [why]);
+    assert_eq!(app.warned(), [why]);
     rail(&mut app).click("New collection (Ctrl+N)");
-    assert_eq!(app.failed()[1], "Your collections cannot change until they are read.");
+    assert_eq!(app.warned()[1], "Your collections cannot change until they are read.");
     app.pick("Add to collection…", [one]);
     assert!(!app.holds(|op| matches!(op, Op::Sheet { .. } | Op::Save { .. })));
 
     let damaged = serde_json::json!({ "is_damaged": true });
     let mut app = App::before(|app| app.saved_before("Shelf", &damaged));
     let why = "Your collections file was damaged and was set aside; you start with none.";
-    assert_eq!(app.failed(), [why]);
+    assert_eq!(app.warned(), [why]);
     rail(&mut app).click("New collection (Ctrl+N)");
     assert!(rail(&mut app).sees("New collection"));
 }
@@ -135,7 +135,7 @@ fn a_new_collection_is_shown_and_asks_for_its_name() {
     let mut rail = self::rail(&mut app);
     rail.renames("New collection 2", " aces ");
     assert!(asks(&rail, second), "a name that is taken leaves the field open");
-    assert_eq!(app.failed(), ["\"Aces\" is already here."]);
+    assert_eq!(app.warned(), ["\"Aces\" is already here."]);
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn collections_are_put_in_order_and_into_each_other() {
     let refused = rail.drag("Funny", Spot::On, "Aces");
     let why = "A collection cannot go inside itself or one of its own sub-collections.".to_owned();
     assert_eq!(refused, Err(why.clone()));
-    assert_eq!(app.failed(), [why], "dropped all the same, the user reads why");
+    assert_eq!(app.warned(), [why], "dropped all the same, the user reads why");
 
     self::rail(&mut app).click("New collection (Ctrl+N)").renames("New collection", "Aces");
     let refused = self::rail(&mut app).drag("Aces", Spot::After, "Funny");

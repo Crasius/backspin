@@ -4,19 +4,48 @@ use backspin_contract::answer;
 use backspin_contract::clip::{ClipId, Span, Time};
 use backspin_contract::message::GameRun;
 use backspin_contract::op::{Answer, Op, Question, Target};
-use backspin_contract::view::Shows;
+use backspin_contract::view::{Shows, Tone};
 
 use crate::error::Result;
 use crate::run;
 
 /// A quiet line at the edge of the window.
 pub fn tell(text: impl Into<String>) {
-    run::order(Op::Tell { text: text.into(), is_error: false, opens: None });
+    run::order(line(text, Tone::Good, None));
+}
+
+/// The same for something that did not come about, such as a name that is taken.
+pub fn tell_warning(text: impl Into<String>) {
+    run::order(line(text, Tone::Warning, None));
+}
+
+/// Says that something failed, with a button to `opens` and, when it `can_retry`, one to try it
+/// again: whether the user wants that.
+///
+/// ```ignore
+/// while let Err(error) = send(&clip).await {
+///     if !app::tell_failed(error.text(), None, true).await { break }
+/// }
+/// ```
+pub async fn tell_failed(text: impl Into<String>, opens: Option<Target>, can_retry: bool) -> bool {
+    let mut line = line(text, Tone::Bad, opens);
+    if let Op::Tell { asks_again, .. } = &mut line {
+        *asks_again = can_retry;
+    }
+    if can_retry {
+        return run::work(line, answer::AGAIN).await.unwrap_or(false);
+    }
+    run::order(line);
+    false
+}
+
+fn line(text: impl Into<String>, tone: Tone, opens: Option<Target>) -> Op {
+    Op::Tell { text: text.into(), tone, opens, asks_again: false }
 }
 
 /// A quiet line that opens something when it is clicked: a clip that was just made, a page.
 pub fn tell_and_open(text: impl Into<String>, opens: Target) {
-    run::order(Op::Tell { text: text.into(), is_error: false, opens: Some(opens) });
+    run::order(line(text, Tone::Good, Some(opens)));
 }
 
 /// Asks before something happens; the handler goes on only when the user says yes.

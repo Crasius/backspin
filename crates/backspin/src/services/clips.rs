@@ -13,7 +13,7 @@
 use std::rc::Rc;
 
 use backspin_contract::clip::{Clip, ClipId, Described, Moment, Span, Time};
-use backspin_contract::op::{Answer, ClipOp, Media, Op, Query, Question};
+use backspin_contract::op::{Answer, Media, Op, Query, Question};
 use backspin_contract::view::Picture;
 use backspin_contract::{Blob, decode};
 use serde::Serialize;
@@ -23,6 +23,7 @@ use super::every;
 use crate::media::File;
 use crate::run;
 
+pub use backspin_contract::op::ClipOp;
 pub use backspin_macros::fact;
 
 /// Something an add-on knows about a clip, kept with it for good: it moves with the clip to a
@@ -124,24 +125,26 @@ pub fn untag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])
     run::order(Op::Clips(ClipOp::Tag { clips, add: Vec::new(), remove }));
 }
 
-/// Takes words off a clip and puts others on, in one change: with all it has in `remove` it has
-/// `add` afterwards, in that order.
-pub fn retag(clip: ClipId, remove: &[impl AsRef<str>], add: &[impl AsRef<str>]) {
-    let all = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
-    let remove: Vec<&str> = remove.iter().map(AsRef::as_ref).collect();
-    let add: Vec<&str> = add.iter().map(AsRef::as_ref).collect();
-    let (add, remove) = (all(&add), all(&remove));
-    run::order(Op::Clips(ClipOp::Tag { clips: vec![clip], add, remove }));
-}
-
 /// Keeps something about several clips at once, each with its own: one change of the library, not
 /// one for every clip.
 pub fn set_facts<F: Fact>(facts: impl IntoIterator<Item = (ClipId, F)>) {
-    let written = |(clip, fact)| Some((clip, run::written(F::NAME, &fact)?));
-    let values: Vec<_> = facts.into_iter().filter_map(written).collect();
-    if !values.is_empty() {
-        run::order(Op::Clips(ClipOp::SetFacts { name: F::NAME.to_owned(), values }));
+    let op = facts_of(facts);
+    if !matches!(&op, ClipOp::SetFacts { values, .. } if values.is_empty()) {
+        run::order(Op::Clips(op));
     }
+}
+
+/// The change [`set_facts`] makes, for [`change`].
+pub fn facts_of<F: Fact>(facts: impl IntoIterator<Item = (ClipId, F)>) -> ClipOp {
+    let written = |(clip, fact)| Some((clip, run::written(F::NAME, &fact)?));
+    let values = facts.into_iter().filter_map(written).collect();
+    ClipOp::SetFacts { name: F::NAME.to_owned(), values }
+}
+
+/// Changes clips and waits for it, for whoever has more to do when one does not take it than let
+/// the app say so. The others have their change then all the same.
+pub async fn change(op: ClipOp) -> crate::Result {
+    run::work_only(Op::Clips(op)).await
 }
 
 /// Moves clips to the bin, after the app asked the user.

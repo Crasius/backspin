@@ -3,6 +3,10 @@
     "name": "Colecciones y etiquetas",
     "description": "Ordena tus clips en colecciones y les pone etiquetas."
   },
+  "fail": {
+    "tags": "No se pudieron cambiar las etiquetas {named, select, true {de “{title}”} other {del clip}}: {reason}",
+    "collections": "No se pudieron cambiar las colecciones {named, select, true {de “{title}”} other {del clip}}: {reason}"
+  },
   "collections": {
     "with_subs": "Incluir subcolecciones",
     "actions": "Acciones de la colección",

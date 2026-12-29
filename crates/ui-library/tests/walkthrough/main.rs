@@ -4,10 +4,6 @@
 //!
 //! - [`added`]: what add-ons put on the wall: groups, cards, menus, keys and the choice of a
 //!   grouping, over a played host ([`host`]).
-//! - [`collections`]: the rail (Ctrl+B, picking, create, rename, reorder and reparent by drag and
-//!   by keyboard, a refused cycle, clips dropped on a row), the quick add of C, the rule line and
-//!   its popover, the filter's Collection field and Save as collection, the delete question, the
-//!   empty collection, the idle frame and the collections' shots.
 //! - [`grid`]: the column rule at four widths, the day groups with their counts, the day's best
 //!   clip 2x2 and its switch, a lit tile's plates and the overlay without a moved rect, the
 //!   skeleton's rects, the scroll anchor and the idle frame.
@@ -20,7 +16,7 @@
 //!   chips, the empty wall's ways back, the kept filter, the keyboard alone, and the wheel over
 //!   the hover overlay.
 //! - [`wall`]: the date rail and Back to today, the blurred stand-in, the overlay's switch, and
-//!   the details panel with its reflow, name, tags, favourite and steps.
+//!   the details panel with its reflow, name, favourite and steps.
 //! - [`edits`]: the optimistic favourite, rename and delete, their revert, Retry and the stale
 //!   refresh.
 //! - [`select`]: the multi-selection by Ctrl and Shift click in a filtered grid and by keyboard,
@@ -37,8 +33,6 @@
 
 #[cfg(test)]
 mod added;
-#[cfg(test)]
-mod collections;
 #[cfg(test)]
 mod edits;
 #[cfg(test)]

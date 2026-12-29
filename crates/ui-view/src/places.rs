@@ -174,7 +174,14 @@ impl Places {
             FromHost::Shown { view, revision, content } => {
                 return self.shown(view, revision, &content.0);
             }
-            FromHost::Resting(_) | FromHost::Log { .. } => return false,
+            FromHost::Resting(_)
+            | FromHost::Log { .. }
+            // The recorder's own; the app has another pipe.
+            | FromHost::Read { .. }
+            | FromHost::Step { .. }
+            | FromHost::Order { .. }
+            | FromHost::Release(_)
+            | FromHost::Silent(_) => return false,
             FromHost::Ask { ask, addon, op } => {
                 self.asked.borrow_mut().push(Asked { ask, addon, what: Wanted::Op(op) });
             }

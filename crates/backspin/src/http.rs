@@ -67,7 +67,7 @@ pub fn delete(address: impl Address) -> Request {
 /// A request; `.await` sends it.
 #[must_use = "`.await` sends it"]
 pub struct Request {
-    request: HttpRequest,
+    asked: HttpRequest,
     fields: Vec<(String, String)>,
     files: Vec<(String, String, Media)>,
     takes_any_status: bool,
@@ -82,31 +82,31 @@ impl Request {
         let method = method.to_owned();
         let request = HttpRequest { method, url, secrets, ..HttpRequest::default() };
         let (fields, files) = (Vec::new(), Vec::new());
-        Self { request, fields, files, takes_any_status: false, shown: None, error: None }
+        Self { asked: request, fields, files, takes_any_status: false, shown: None, error: None }
     }
 
     pub fn header(mut self, name: &str, value: impl Into<String>) -> Self {
-        self.request.headers.push((name.to_owned(), value.into()));
+        self.asked.headers.push((name.to_owned(), value.into()));
         self
     }
 
     /// A header with a secret in it: `.secret_header("Authorization", "Bearer ", &prefs.token)`.
     pub fn secret_header(mut self, name: &str, before: &str, secret: &Secret) -> Self {
-        self.request.secrets.push(secret.0.clone());
+        self.asked.secrets.push(secret.0.clone());
         self.header(name, format!("{before}{}", secret.placeholder()))
     }
 
     /// Trusts this one root certificate (PEM) and no other: for a program on this PC that signs its
     /// own, `http::get("https://127.0.0.1:2999/..")`.
     pub fn root(mut self, pem: impl Into<String>) -> Self {
-        self.request.root = Some(pem.into());
+        self.asked.root = Some(pem.into());
         self
     }
 
     /// Sends a value as JSON.
     pub fn json(mut self, value: &impl Serialize) -> Self {
         match serde_json::to_vec(value) {
-            Ok(bytes) => self.request.body = Body::Bytes(Blob(bytes)),
+            Ok(bytes) => self.asked.body = Body::Bytes(Blob(bytes)),
             Err(error) => self.error = Some(error.into()),
         }
         self.header("Content-Type", "application/json")
@@ -114,13 +114,13 @@ impl Request {
 
     /// Sends bytes as they are.
     pub fn bytes(mut self, bytes: Vec<u8>) -> Self {
-        self.request.body = Body::Bytes(Blob(bytes));
+        self.asked.body = Body::Bytes(Blob(bytes));
         self
     }
 
     /// Sends one file as the whole body.
     pub fn body(mut self, file: Media) -> Self {
-        self.request.body = Body::File(file);
+        self.asked.body = Body::File(file);
         self
     }
 
@@ -153,13 +153,14 @@ impl Request {
             return Err(error);
         }
         if !self.fields.is_empty() || !self.files.is_empty() {
-            self.request.body = Body::Form { fields: self.fields, files: self.files };
+            self.asked.body = Body::Form { fields: self.fields, files: self.files };
         }
-        let host = match self.request.secrets.is_empty() {
-            true => host_of(&self.request.url).to_owned(),
-            false => "The server".to_owned(),
+        let host = if self.asked.secrets.is_empty() {
+            host_of(&self.asked.url).to_owned()
+        } else {
+            "The server".to_owned()
         };
-        let sent = run::work::<HttpReply>(Op::Http(self.request));
+        let sent = run::work::<HttpReply>(Op::Http(self.asked));
         let reply = Reply(sent.with_progress(self.shown).await?);
         if !self.takes_any_status && reply.status() >= 400 {
             let answer = Error::new(reply.text());
@@ -203,6 +204,8 @@ impl Reply {
     /// The JSON of the answer as a type.
     pub fn json<T: DeserializeOwned>(&self) -> Result<T> {
         let read = serde_json::from_slice(&self.0.body.0);
-        read.map_err(|error| Error::from(error).context("The answer has another form than expected"))
+        read.map_err(|error| {
+            Error::from(error).context("The answer has another form than expected")
+        })
     }
 }

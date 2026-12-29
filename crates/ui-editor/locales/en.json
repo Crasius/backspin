@@ -342,7 +342,12 @@
     "limit_chars": "Up to {most} characters per tag",
     "limit_clip": "Up to {most} tags per clip"
   },
+  "lane": {
+    "from": "From {addon}"
+  },
   "viewer": {
+    "details": "Details",
+    "pages": "What this panel shows",
     "export": "Export",
     "mix": "Listening mix",
     "keep": "Keep in saved clip",

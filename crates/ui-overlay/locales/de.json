@@ -14,6 +14,8 @@
     "size_keyboard": "Größe des Tasten-Overlays ändern",
     "pad": "Maus-Overlay. Pfeiltasten verschieben es, mit Umschalt ändern sie die Größe.",
     "size_pad": "Größe des Maus-Overlays ändern",
+    "layer": "{title}. Die Pfeiltasten verschieben, mit Umschalt ändern sie die Größe.",
+    "size_layer": "Größe von {title} ändern",
     "corner": "{handle}, Ecke {corner, select, top_left {oben links} top_right {oben rechts} bottom_left {unten links} other {unten rechts}}",
     "mouse": "Maus",
     "keys": "Tasten"

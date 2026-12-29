@@ -7,7 +7,7 @@
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::spanned::Spanned;
-use syn::{Attribute, Data, DeriveInput, Expr, ExprLit, Field, Fields, Lit, Meta, Type};
+use syn::{Attribute, Data, DeriveInput, Expr, ExprLit, Field, Fields, Ident, Lit, Meta, Type};
 
 /// The words of a doc comment: the first line, and the rest in one.
 fn words(attrs: &[Attribute]) -> (String, String) {
@@ -58,7 +58,8 @@ fn said(field: &Field) -> syn::Result<Says> {
                 }
                 "step" => {
                     let step: Expr = meta.value()?.parse()?;
-                    says.drawn.push(quote! { step: ::core::option::Option::Some(f64::from(#step)), });
+                    says.drawn
+                        .push(quote! { step: ::core::option::Option::Some(f64::from(#step)), });
                 }
                 "unit" => {
                     let unit: Lit = meta.value()?.parse()?;
@@ -93,12 +94,11 @@ fn last_name(ty: &Type) -> String {
     path.path.segments.last().map(|last| last.ident.to_string()).unwrap_or_default()
 }
 
-const DRAWN: &[&str] = &[
-    "bool", "String", "Secret", "u8", "u16", "u32", "u64", "usize", "i32", "i64", "f32", "f64",
-];
+const DRAWN: &[&str] =
+    &["bool", "String", "Secret", "u8", "u16", "u32", "u64", "usize", "i32", "i64", "f32", "f64"];
 
 pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
-    let named = match &input.data {
+    let own = match &input.data {
         Data::Struct(data) => match &data.fields {
             Fields::Named(fields) => &fields.named,
             _ => return Err(syn::Error::new_spanned(&input.ident, "settings have named fields")),
@@ -108,7 +108,7 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
     let ident = &input.ident;
     let (mut fields, mut values, mut names, mut keys, mut types) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for field in named {
+    for field in own {
         let Some(name) = &field.ident else { continue };
         let (key, ty) = (name.to_string(), &field.ty);
         let (label, hint) = words(&field.attrs);
@@ -126,10 +126,10 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
             }
         };
         let (group, per_game) = (&says.group, says.is_per_game);
-        let needs = match &says.needs {
-            Some(needs) => quote! { ::core::option::Option::Some(#needs.to_owned()) },
-            None => quote! { ::core::option::Option::None },
-        };
+        let needs = says.needs.as_ref().map_or_else(
+            || quote! { ::core::option::Option::None },
+            |needs| quote! { ::core::option::Option::Some(#needs.to_owned()) },
+        );
         fields.push(quote! {
             ::backspin::contract::package::Setting {
                 key: #key.to_owned(),
@@ -147,6 +147,7 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
         keys.push(key);
         types.push(ty);
     }
+    let travels = travels(ident, &names, &types);
     Ok(quote! {
         impl ::backspin::settings::Settings for #ident {
             fn fields() -> ::std::vec::Vec<::backspin::contract::package::Setting> {
@@ -164,8 +165,14 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
             }
         }
 
-        // A value the user never changed is not in the file, so each has the shipped one to fall
-        // back on.
+        #travels
+    })
+}
+
+/// How they are written and read. A value the user never changed is not in the file, so each has
+/// the shipped one to fall back on.
+fn travels(ident: &Ident, names: &[&Ident], types: &[&Type]) -> TokenStream {
+    quote! {
         const _: () = {
             #[derive(::backspin::serde::Serialize)]
             #[serde(crate = "::backspin::serde")]
@@ -200,7 +207,7 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
                 }
             }
         };
-    })
+    }
 }
 
 /// A field's shipped value.

@@ -45,6 +45,117 @@ pub struct Spec {
     pub extent: Extent,
 }
 
+/// Who a part is to the pointer, the keyboard and a screen reader: its ids, its name and the name
+/// of its handles.
+pub(crate) struct Names<'a> {
+    pub id: Id,
+    pub handle: Id,
+    pub name: &'a str,
+    pub handle_name: &'a str,
+}
+
+/// What a frame needs to know of the hold on a part.
+pub(crate) struct Hold<'a> {
+    /// The grip of a drag that is on its way.
+    pub grip: Option<Grip>,
+    /// Since when the pointer rests on the part.
+    pub rest: &'a mut Option<f64>,
+    pub is_selected: bool,
+    pub now: f64,
+    /// Another part a drag lands on.
+    pub other: Option<Rect>,
+}
+
+/// What a frame did to a hold.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Turn {
+    /// As it was.
+    Stays,
+    /// The user took hold of the part.
+    Began(Grip),
+    /// The drag ended where the part stands.
+    Ended,
+    /// The drag ended without a release: the part goes back to where it was.
+    GivenUp,
+}
+
+/// A part after the pointer and the keys of a frame.
+pub(crate) struct Handled {
+    pub place: Place,
+    pub response: Response,
+    pub turn: Turn,
+}
+
+/// The pointer and the keys on a part of `extent` standing at `before` on `picture` (module doc).
+/// `tag` draws over the outline of a selected part.
+pub(crate) fn handled(
+    ui: &mut Ui,
+    names: &Names<'_>,
+    hold: Hold<'_>,
+    (before, extent): (Place, Extent),
+    picture: Rect,
+    tag: impl FnOnce(&Ui, Rect, Place),
+) -> Handled {
+    let rect = rules::part_rect(before, extent, picture);
+    let response = ui.interact(rect.intersect(picture), names.id, Sense::click_and_drag());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, names.name));
+    let inward = Corner::of(rect, picture);
+    let Hold { grip, rest: rests_since, is_selected, now, other } = hold;
+    let rests = rests_since.is_some_and(|since| now - since >= DWELL);
+    let shows_chrome = grip.is_some() || is_selected || rests || response.has_focus();
+    let handles: Vec<(Corner, Response)> = if shows_chrome {
+        CORNERS.iter().map(|corner| (*corner, handle(ui, names, *corner, (rect, inward)))).collect()
+    } else {
+        Vec::new()
+    };
+    let on_handle = handles.iter().find(|(_, handle)| handle.hovered()).map(|(corner, _)| *corner);
+    rest(ui, rests_since, response.hovered() || on_handle.is_some(), now);
+
+    let origin = || ui.input(|input| input.pointer.press_origin());
+    let sized = handles.iter().find(|(_, handle)| handle.drag_started()).map(|(corner, _)| *corner);
+    let taken = if response.drag_started() {
+        Some(Grip::Move(origin().map_or(Vec2::ZERO, |at| at - rect.center())))
+    } else {
+        sized.map(Grip::Size)
+    };
+    let mut turn = taken.map_or(Turn::Stays, Turn::Began);
+    let held = taken.or(grip);
+    let (pointer, is_free) = ui.input(|input| (input.pointer.interact_pos(), input.modifiers.alt));
+    let dragged = response.dragged() || handles.iter().any(|(_, handle)| handle.dragged());
+    let mut place = before;
+    let mut guides = Guides::default();
+    if let (Some(grip), Some(pointer), true) = (held, pointer, dragged) {
+        let snap = Snap { other, is_on: !is_free };
+        (place, guides) = match grip {
+            Grip::Move(held) => rules::moved(place, extent, pointer - held, picture, snap),
+            Grip::Size(corner) => rules::sized(place, extent, (corner, pointer), picture, snap),
+        };
+    }
+    // egui ends a drag itself when Escape comes in: that drag stays for the caller's Escape,
+    // which puts the part back (`crate::escape`). Any other end without a release puts it back
+    // here.
+    let (is_released, is_down) =
+        ui.input(|input| (input.pointer.any_released(), input.pointer.any_down()));
+    if is_released {
+        turn = Turn::Ended;
+    } else if !is_down && held.is_some() {
+        return Handled { place: before, response, turn: Turn::GivenUp };
+    }
+    if response.has_focus() {
+        place = keys(ui, &response, extent, place, picture);
+    }
+    cursor(ui, held, (response.hovered(), on_handle));
+    if shows_chrome {
+        let rect = rules::part_rect(place, extent, picture);
+        chrome(ui, &response, rect, is_selected || grip.is_some());
+        if is_selected {
+            tag(ui, rect, place);
+        }
+    }
+    guides.paint(ui, picture);
+    Handled { place, response, turn }
+}
+
 /// The pointer and the keys on the part of `spec` standing at `before` on `picture` (module doc):
 /// the place the user left it at in this frame, written into the overlay, and the part's response
 /// for the caller's clicks.
@@ -55,78 +166,47 @@ pub fn interact<T: Target>(
     before: Place,
     picture: Rect,
 ) -> (Place, Response) {
-    let rect = rules::part_rect(before, spec.extent, picture);
-    let id = Id::unique(spec.id);
-    let response = ui.interact(rect.intersect(picture), id, Sense::click_and_drag());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, spec.name.get()));
-    ctx.sliders.push(response.id);
-    let now = ctx.now;
+    let names = Names {
+        id: Id::unique(spec.id),
+        handle: Id::unique(spec.handle),
+        name: spec.name.get(),
+        handle_name: spec.handle_name.get(),
+    };
+    ctx.sliders.push(names.id);
     let slot = spec.part.index();
-    let inward = Corner::of(rect, picture);
-    let is_dragging = ctx.edit.drag.as_ref().is_some_and(|drag| drag.part == spec.part);
-    let is_selected = ctx.edit.selected == Some(spec.part);
-    let rests = ctx.edit.rest[slot].is_some_and(|since| now - since >= DWELL);
-    let shows_chrome = is_dragging || is_selected || rests || response.has_focus();
-    let handles: Vec<(Corner, Response)> = if shows_chrome {
-        CORNERS.iter().map(|corner| (*corner, handle(ui, spec, *corner, (rect, inward)))).collect()
-    } else {
-        Vec::new()
+    let grip = ctx.edit.drag.as_ref().filter(|drag| drag.part == spec.part).map(|drag| drag.grip);
+    let other = ctx.other_rect(spec.part, picture);
+    let whole = ctx.before();
+    let hold = Hold {
+        grip,
+        rest: &mut ctx.edit.rest[slot],
+        is_selected: ctx.edit.selected == Some(spec.part),
+        now: ctx.now,
+        other,
     };
-    let on_handle = handles.iter().find(|(_, handle)| handle.hovered()).map(|(corner, _)| *corner);
-    rest(ui, &mut ctx.edit.rest[slot], response.hovered() || on_handle.is_some(), now);
-
-    let origin = || ui.input(|input| input.pointer.press_origin());
-    let sized = handles.iter().find(|(_, handle)| handle.drag_started()).map(|(corner, _)| *corner);
-    let grip = if response.drag_started() {
-        Some(Grip::Move(origin().map_or(Vec2::ZERO, |at| at - rect.center())))
-    } else {
-        sized.map(Grip::Size)
+    let words = &mut ctx.edit.canvas.tags[slot];
+    let tag = |ui: &Ui, rect: Rect, place: Place| {
+        let percent = spec.extent.percent(place);
+        let name = spec.part.name();
+        let words =
+            words.of(u32::from(percent), |percent| format!("{name}\u{a0}\u{a0}{percent}\u{a0}%"));
+        crate::canvas::tag(ui, rect, words, picture);
     };
-    if let Some(grip) = grip {
-        let before = ctx.before();
-        ctx.edit.drag = Some(PartDrag { part: spec.part, grip, before });
-    }
-    let (pointer, is_free) = ui.input(|input| (input.pointer.interact_pos(), input.modifiers.alt));
-    let dragged = response.dragged() || handles.iter().any(|(_, handle)| handle.dragged());
-    let held = ctx.edit.drag.as_ref().filter(|drag| drag.part == spec.part).map(|drag| drag.grip);
-    let mut place = before;
-    let mut guides = Guides::default();
-    if let (Some(grip), Some(pointer), true) = (held, pointer, dragged) {
-        let snap = Snap { other: ctx.other_rect(spec.part, picture), is_on: !is_free };
-        (place, guides) = match grip {
-            Grip::Move(held) => rules::moved(place, spec.extent, pointer - held, picture, snap),
-            Grip::Size(corner) => {
-                rules::sized(place, spec.extent, (corner, pointer), picture, snap)
+    let Handled { place, response, turn } =
+        handled(ui, &names, hold, (before, spec.extent), picture, tag);
+    match turn {
+        Turn::Stays => {}
+        Turn::Began(grip) => {
+            ctx.edit.drag = Some(PartDrag { part: spec.part, grip, before: whole });
+        }
+        Turn::Ended => ctx.edit.drag = None,
+        Turn::GivenUp => {
+            if let Some(drag) = ctx.edit.drag.take() {
+                ctx.target.restore(drag.before);
             }
-        };
-    }
-    // egui ends a drag itself when Escape comes in: that drag stays for the caller's Escape,
-    // which puts the part back (`crate::escape`). Any other end without a release puts it back
-    // here.
-    let (is_released, is_down) =
-        ui.input(|input| (input.pointer.any_released(), input.pointer.any_down()));
-    if is_released {
-        ctx.edit.drag = None;
-    } else if !is_down && let Some(drag) = ctx.edit.drag.take() {
-        ctx.target.restore(drag.before);
-        return (before, response);
-    }
-    if response.has_focus() {
-        place = keys(ui, &response, spec.extent, place, picture);
-    }
-    cursor(ui, held, (response.hovered(), on_handle));
-    if shows_chrome {
-        let rect = rules::part_rect(place, spec.extent, picture);
-        chrome(ui, &response, rect, is_selected || is_dragging);
-        if is_selected {
-            let percent = spec.extent.percent(place);
-            let name = spec.part.name();
-            let words = ctx.edit.canvas.tags[slot]
-                .of(u32::from(percent), |percent| format!("{name}\u{a0}\u{a0}{percent}\u{a0}%"));
-            crate::canvas::tag(ui, rect, words, picture);
+            return (before, response);
         }
     }
-    guides.paint(ui, picture);
     if place != before {
         let part = spec.part;
         ctx.target.change(|overlay| *part.place_mut(overlay) = place);
@@ -143,18 +223,15 @@ const CORNERS: [Corner; 4] = [
 ];
 
 /// The handle of `corner` of `rect` and its room for the pointer; the one toward the picture's
-/// centre (`inward`) keeps the spec's name and id, the others add their corner.
-fn handle(ui: &Ui, spec: &Spec, corner: Corner, (rect, inward): (Rect, Corner)) -> Response {
+/// centre (`inward`) keeps the name and the id, the others add their corner.
+fn handle(ui: &Ui, names: &Names<'_>, corner: Corner, (rect, inward): (Rect, Corner)) -> Response {
     let at = Rect::from_center_size(corner.on(rect), Vec2::splat(HANDLE_REACH));
     let is_inward = corner == inward;
-    let id = if is_inward {
-        Id::unique(spec.handle)
-    } else {
-        Id::unique((spec.handle, corner.right, corner.bottom))
-    };
+    let id =
+        if is_inward { names.handle } else { names.handle.with((corner.right, corner.bottom)) };
     let response = ui.interact(at, id, Sense::drag());
     response.widget_info(|| {
-        let handle = spec.handle_name.get();
+        let handle = names.handle_name;
         let name = if is_inward {
             handle.to_owned()
         } else {

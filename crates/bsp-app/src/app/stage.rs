@@ -69,6 +69,7 @@ use super::ui_state::UiState;
 use ui_library::logic::words;
 use ui_player::{Env, Player, Sound};
 use ui_theme::toasts::Toasts;
+use ui_view::Painter;
 
 /// How long a close waits for the editor's work (module doc).
 pub const EXIT_HOLD: TimeSpan = TimeSpan::from_secs(60);
@@ -137,6 +138,8 @@ impl Stage {
         let mut editor = Editor::new(env, player);
         editor.set_levels(kept.levels.clone());
         editor.set_playback(kept.playback);
+        editor.set_panel(kept.player_panel.clone());
+        editor.set_layer_places(kept.layers.iter().cloned().collect());
         let game = Arc::new(AtomicBool::new(true));
         Self {
             editor,
@@ -382,13 +385,15 @@ impl Stage {
     }
 
     /// Draws the open stage into `ui`, and the export card with the toasts above it into the
-    /// room it leaves for them (UL-14); the editor's actions for the shell.
+    /// room it leaves for them (UL-14); the editor's actions for the shell. `painter` draws what
+    /// add-ons add.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         (toasts, exports): (&mut Toasts, &mut Exports),
+        painter: Painter<'_>,
     ) -> Vec<EditorAction> {
-        let shown = self.editor.show(ui, toasts);
+        let shown = self.editor.show(ui, toasts, Some(painter));
         self.wake_held_close(ui.ctx());
         exports.show_with(ui.ctx(), toasts, shown.toasts);
         shown.actions

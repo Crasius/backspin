@@ -16,9 +16,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::op::{Op, host_of, origin_of};
 use crate::place::{Contribution, Place};
+use crate::storage::SignIn;
 use crate::view::Icon;
-use crate::{icons, is_default, keys, name_of};
+use crate::{Blob, decode, icons, is_default, keys, name_of};
 
 /// What makes a folder a package.
 pub const PACKAGE_FILE: &str = "addon.json";
@@ -256,6 +258,33 @@ impl Setup {
                 problems.push(format!("the setting `{}` needs one that does not exist", own.key));
             }
         }
+        for wish in &self.permissions {
+            if let Permission::Entered(key) = &wish.permission
+                && !self.settings.iter().any(|own| own.key == *key && own.holds_an_address())
+            {
+                problems.push(format!(
+                    "`{key}` of `may_reach_entered` is no setting the user enters an address into: a \
+                     text without a shipped value or a secret, the same for every game"
+                ));
+            }
+        }
+        // A secret goes into a request and nowhere else.
+        let goes_out = |own: &Wish| {
+            matches!(
+                own.permission,
+                Permission::Internet(_) | Permission::Entered(_) | Permission::Storage
+            )
+        };
+        if let Some(own) = self.settings.iter().find(|own| own.is_secret())
+            && !self.permissions.iter().any(goes_out)
+        {
+            let entered = Permission::Entered(own.key.clone()).line();
+            problems.push(format!(
+                "no request can use the secret `{}`: add {entered} if it is an address of the user's \
+                 own, or app.may_reach(\"example.com\", \"to ..\") for the host it is meant for",
+                own.key
+            ));
+        }
         let has_storage = self.contributions.iter().any(|own| own.place == Place::Storage);
         if has_storage && !self.permissions.iter().any(|own| own.permission == Permission::Storage)
         {
@@ -280,6 +309,84 @@ impl Setup {
         problems.extend(self.permissions.iter().filter_map(|wish| wish.permission.problem()));
         problems
     }
+
+    /// The setting of [`Permission::Entered`] that `op` would change, which only the user does.
+    /// `now` are the settings as they hold where it would, an encoded map as in
+    /// [`Op::SaveSettings`]: a whole map that leaves the address as it is changes nothing.
+    pub fn changes_entered(&self, op: &Op, now: Option<&Blob>) -> Option<&str> {
+        type Texts = BTreeMap<String, Option<SettingValue>>;
+        let mut entered = self.permissions.iter().filter_map(|wish| match &wish.permission {
+            Permission::Entered(key) => Some(key.as_str()),
+            _ => None,
+        });
+        match op {
+            Op::SetSecret { name, value: Some(value) } if !value.is_empty() => {
+                entered.find(|key| key == name)
+            }
+            Op::SignIn(SignIn { secret, .. }) => entered.find(|key| key == secret),
+            Op::SaveSettings { value, .. } => {
+                let read = |own: &Blob| decode::<Texts>(&own.0).ok();
+                let (next, now) = (read(value), now.and_then(read).unwrap_or_default());
+                let text = |own: Option<&Option<SettingValue>>| match own {
+                    None | Some(None) => SettingValue::Text(String::new()),
+                    Some(Some(own)) => own.clone(),
+                };
+                let is_text =
+                    |key: &str| self.settings.iter().any(|own| own.key == key && !own.is_secret());
+                entered.find(|key| {
+                    is_text(key)
+                        && next.as_ref().is_none_or(|next| {
+                            next.contains_key(*key) && text(next.get(*key)) != text(now.get(*key))
+                        })
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The addresses that stand in an add-on's settings because the user entered them: the setting's
+/// key and the address's [origin](origin_of).
+pub type Entered = BTreeMap<String, String>;
+
+/// Whether an add-on with the permissions `own` may send a request to the whole address `url`.
+///
+/// A host the package names is reached over `https`, or on this PC itself; an address the user
+/// entered as they entered it.
+pub fn reaches(own: &[Permission], entered: &Entered, url: &str) -> bool {
+    let (Some(host), Some(origin)) = (host_of(url), origin_of(url)) else { return false };
+    let is_safe = origin.starts_with("https:") || is_this_pc(&host);
+    let host = Permission::Internet(host);
+    own.iter().any(|own| match own {
+        Permission::Entered(key) => entered.get(key) == Some(&origin),
+        own => is_safe && own.covers(&host),
+    })
+}
+
+/// What a request to `url` says that no permission in `setup` covers.
+pub fn missing_for(entered: &Entered, url: &str) -> String {
+    let (Some(host), Some(origin)) = (host_of(url), origin_of(url)) else {
+        return "A request needs a whole address, `https://example.com/..`".to_owned();
+    };
+    let is_plain = origin.starts_with("http:") && !is_this_pc(&host);
+    let named = Permission::Internet(host);
+    match entered.iter().find(|(_, own)| **own == origin) {
+        Some((key, _)) if is_plain => Permission::Entered(key.clone()).missing(),
+        Some((key, _)) => format!(
+            "{}, or {} if everybody has this host",
+            Permission::Entered(key.clone()).missing(),
+            named.line()
+        ),
+        None if is_plain => "`http://` is for this PC and for an address at home that the user \
+                             entered; every other one begins with `https://`"
+            .to_owned(),
+        None => named.missing(),
+    }
+}
+
+/// Whether a host is this PC itself, where a game or another program answers.
+pub fn is_this_pc(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "localhost")
 }
 
 /// A permission with the reason the user reads.
@@ -295,6 +402,10 @@ pub enum Permission {
     /// A host by its name, `discord.com`; `*.example.com` for all below it, with at least two words
     /// behind the `*.`.
     Internet(String),
+    /// The address the user entered into this setting of the add-on, a text or a secret, by its key:
+    /// that scheme, host and port and no other, as it stands there at the moment of the request.
+    /// Only the user can change that setting. `http` works where the address is one at home.
+    Entered(String),
     /// Send a clip's video or picture to the hosts it may reach. An add-on that ever used
     /// [`Permission::Sound`] or [`Permission::Input`] needs it for each request, whatever is in it.
     /// The user is asked once for every place it sends to.
@@ -327,14 +438,19 @@ pub enum Permission {
 impl Permission {
     /// What an operation that needs it says while `setup` does not ask for it: the line to add.
     pub fn missing(&self) -> String {
-        let line = match self {
+        format!("`setup` does not ask for it yet; add {}", self.line())
+    }
+
+    /// The line of `setup` that asks for it.
+    fn line(&self) -> String {
+        match self {
             Self::Internet(host) => format!("app.may_reach(\"{host}\", \"to ..\")"),
+            Self::Entered(key) => format!("app.may_reach_entered(\"{key}\", \"to ..\")"),
             Self::Files(root) => {
                 format!("app.may(Permission::Files(\"{root}\".into()), \"to ..\")")
             }
             own => format!("app.may(Permission::{own:?}, \"to ..\")"),
-        };
-        format!("`setup` does not ask for it yet; add {line}")
+        }
     }
 
     /// Whether it gives an add-on something of the user themselves: what they said, what they
@@ -406,6 +522,19 @@ pub struct Setting {
     /// The key of a switch that must be on for this one to matter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs: Option<String>,
+}
+
+impl Setting {
+    /// Whether what stands in it is the user's own and may be an address ([`Permission::Entered`]).
+    fn holds_an_address(&self) -> bool {
+        let is_empty = matches!(&self.default, SettingValue::Text(own) if own.is_empty());
+        let is_text = matches!(self.kind, SettingKind::Text { .. }) && is_empty;
+        (is_text || self.is_secret()) && !self.is_per_game
+    }
+
+    fn is_secret(&self) -> bool {
+        matches!(self.kind, SettingKind::Secret { .. })
+    }
 }
 
 /// What a setting holds.
@@ -570,6 +699,115 @@ mod tests {
         let reason = "to notice kills".to_owned();
         own.permissions.push(Wish { permission: Permission::Game, reason });
         assert_eq!(own.problems(), [""; 0]);
+    }
+
+    fn setting(key: &str, kind: SettingKind) -> Setting {
+        let default = SettingValue::Text(String::new());
+        Setting { key: key.to_owned(), kind, default, ..Setting::default() }
+    }
+
+    fn text() -> SettingKind {
+        SettingKind::Text { placeholder: String::new() }
+    }
+
+    fn secret() -> SettingKind {
+        SettingKind::Secret { placeholder: String::new() }
+    }
+
+    fn entered(key: &str, settings: Vec<Setting>) -> Setup {
+        let permission = Permission::Entered(key.to_owned());
+        let permissions = vec![Wish { permission, reason: "to switch your lamps".to_owned() }];
+        Setup { permissions, settings, ..Setup::default() }
+    }
+
+    #[test]
+    fn an_entered_address_stands_in_a_setting_only_the_user_fills() {
+        let problems = |own: Setting| entered("lamp", vec![own]).problems().len();
+        assert_eq!(problems(setting("lamp", text())), 0);
+        assert_eq!(problems(setting("lamp", secret())), 0);
+        assert_eq!(problems(setting("lamps", text())), 1);
+        assert_eq!(problems(setting("lamp", SettingKind::Folder)), 1);
+        assert_eq!(problems(Setting { is_per_game: true, ..setting("lamp", text()) }), 1);
+        let default = SettingValue::Text("https://ours.example.com".to_owned());
+        assert_eq!(problems(Setting { default, ..setting("lamp", text()) }), 1);
+    }
+
+    #[test]
+    fn a_secret_no_request_can_use_is_a_problem() {
+        let mut own = entered("lamp", vec![setting("lamp", secret())]);
+        assert_eq!(own.problems(), [""; 0]);
+        own.permissions.clear();
+        let problems = own.problems();
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("app.may_reach_entered(\"lamp\", \"to ..\")"), "{problems:?}");
+    }
+
+    #[test]
+    fn an_add_on_changes_every_setting_but_the_address_the_user_entered() {
+        let own = entered("lamp", vec![setting("lamp", text()), setting("note", text())]);
+        let values = |lamp: &str, note: &str| {
+            let text = |own: &str| SettingValue::Text(own.to_owned());
+            Blob(encode(&SettingValues::from([
+                ("lamp".to_owned(), text(lamp)),
+                ("note".to_owned(), text(note)),
+            ])))
+        };
+        let changes = |value: Blob, now: Option<&Blob>| {
+            own.changes_entered(&Op::SaveSettings { game: None, value }, now).map(str::to_owned)
+        };
+        let now = values("https://a.net", "old");
+        assert_eq!(changes(values("https://a.net", "new"), Some(&now)), None);
+        assert_eq!(
+            changes(values("", "new"), None),
+            None,
+            "nothing is entered and nothing changes"
+        );
+        let refused = Some("lamp".to_owned());
+        assert_eq!(changes(values("https://b.net", "old"), Some(&now)), refused);
+        let nothing = Blob(encode(&BTreeMap::from([("lamp", ())])));
+        assert_eq!(changes(nothing, Some(&now)), refused);
+        assert_eq!(changes(Blob(vec![0xc1]), Some(&now)), refused, "nobody can read it");
+
+        let own = entered("lamp", vec![setting("lamp", secret())]);
+        let set = |name: &str, value: Option<&str>| {
+            let value = value.map(str::to_owned);
+            let op = Op::SetSecret { name: name.to_owned(), value };
+            own.changes_entered(&op, None).is_some()
+        };
+        assert!(set("lamp", Some("https://b.net")));
+        assert!(!set("lamp", None), "the user is asked");
+        assert!(!set("token", Some("x")));
+    }
+
+    #[test]
+    fn a_request_goes_to_a_named_host_or_exactly_where_the_user_entered() {
+        let own = [
+            Permission::Internet("*.discord.com".to_owned()),
+            Permission::Internet("127.0.0.1".to_owned()),
+            Permission::Entered("lamp".to_owned()),
+        ];
+        let entered = Entered::from([
+            ("lamp".to_owned(), "http://homeassistant.local:8123".to_owned()),
+            ("other".to_owned(), "https://other.net".to_owned()),
+        ]);
+        for (url, may) in [
+            ("https://API.discord.com/x", true),
+            ("http://api.discord.com/x", false),
+            ("https://discord.com.evil.net/x", false),
+            ("http://127.0.0.1:2999/x", true),
+            ("http://homeassistant.local:8123/api/webhook/1", true),
+            ("https://homeassistant.local:8123/", false),
+            ("http://homeassistant.local/", false),
+            ("http://homeassistant.local:8123@evil.net/", false),
+            ("https://other.net/", false),
+        ] {
+            assert_eq!(reaches(&own, &entered, url), may, "{url}");
+        }
+        assert!(!reaches(&own, &Entered::new(), "http://homeassistant.local:8123/"));
+        assert!(
+            missing_for(&entered, "https://other.net/x").contains("may_reach_entered(\"other\"")
+        );
+        assert!(missing_for(&entered, "https://a.net/x").contains("may_reach(\"a.net\""));
     }
 
     #[test]

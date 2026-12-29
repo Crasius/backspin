@@ -4,7 +4,7 @@
 //! #[test]
 //! fn a_clip_goes_to_the_channel_once() {
 //!     let mut app = TestApp::<Discord>::new();
-//!     app.secret("webhook");
+//!     app.secret("webhook", "https://discord.com/api/webhooks/1/x");
 //!     let clip = app.clip(Clip { title: "Ace".into(), ..clip("cs2") });
 //!     app.answer_http(200, "");
 //!
@@ -38,9 +38,11 @@ use backspin_contract::message::{
 };
 use backspin_contract::op::{
     Answer, ClipOp, Compose, Fault, FaultKind, HttpReply, HttpRequest, Media, MediaOp, Offer, Op,
-    Query, Question, RecorderOp, Samples, Target, Track, Words,
+    Query, Question, RecorderOp, Samples, Target, Track, Words, origin_of,
 };
-use backspin_contract::package::{Permission, Setup};
+use backspin_contract::package::{
+    Entered, Permission, SettingValue, SettingValues, Setup, missing_for, reaches,
+};
 use backspin_contract::place::{
     Card, Content, Contribution, Group, Mark, Place, Subject, WallFilter,
 };
@@ -92,9 +94,10 @@ struct Library {
     world: Rc<World>,
     settings: RefCell<BTreeMap<Option<String>, Blob>>,
     saved: RefCell<BTreeMap<String, Blob>>,
-    /// Each with the number it was given under, so another value counts as another secret.
-    secrets: RefCell<BTreeMap<String, usize>>,
-    given: Cell<usize>,
+    /// What the test says stands in each; nothing for one the add-on only asked for.
+    secrets: RefCell<BTreeMap<String, Option<String>>>,
+    /// Where the addresses lead that the user entered, as the app notes them.
+    entered: RefCell<Entered>,
     /// Tracks of clips, and what is written for a copy.
     sounds: RefCell<Vec<(ClipId, Track, Vec<f32>)>>,
     written: RefCell<Vec<f32>>,
@@ -113,10 +116,50 @@ struct Library {
 }
 
 impl Library {
-    /// A value nobody gave before.
-    fn give_secret(&self, name: &str) {
-        self.given.set(self.given.get() + 1);
-        self.secrets.borrow_mut().insert(name.to_owned(), self.given.get());
+    /// The user, or with `is_user` false the add-on, has given a secret this value.
+    fn give_secret(&self, name: &str, value: Option<&str>, is_user: bool) {
+        let origin = value.and_then(|own| origin_of(own.trim())).filter(|_| is_user);
+        note(&mut self.entered.borrow_mut(), name, origin);
+        self.secrets.borrow_mut().insert(name.to_owned(), value.map(str::to_owned));
+    }
+
+    /// Notes where the texts lead that the user changed; those of the add-on lead nowhere.
+    fn note_texts(&self, next: &Blob, is_user: bool) {
+        let read = |own: &Blob| decode::<SettingValues>(&own.0).unwrap_or_default();
+        let now = self.settings.borrow().get(&None).map(read).unwrap_or_default();
+        for (key, value) in read(next) {
+            let SettingValue::Text(text) = &value else { continue };
+            if now.get(&key) != Some(&value) && !self.secrets.borrow().contains_key(&key) {
+                let origin = origin_of(text.trim()).filter(|_| is_user);
+                note(&mut self.entered.borrow_mut(), &key, origin);
+            }
+        }
+    }
+
+    /// Whether the app would send the request where it leads once its secrets are in it, by the
+    /// permissions the add-on asks for.
+    fn may_reach(&self, request: &HttpRequest) -> Result<(), Fault> {
+        let refused = |kind, text| Err(Fault { kind, text });
+        let mut url = request.url.clone();
+        for name in &request.secrets {
+            match self.secrets.borrow().get(name) {
+                None => return refused(FaultKind::Missing, format!("`{name}` is not set yet")),
+                Some(Some(value)) => url = url.replace(&format!("{{{name}}}"), value.trim()),
+                Some(None) if url.contains(&format!("{{{name}}}")) => {
+                    let text = format!(
+                        "the test does not say what the user entered as `{name}`: \
+                         `app.secret(\"{name}\", \"https://..\")`"
+                    );
+                    return refused(FaultKind::Missing, text);
+                }
+                Some(None) => {}
+            }
+        }
+        let entered = self.entered.borrow();
+        if reaches(&self.may.borrow(), &entered, &url) {
+            return Ok(());
+        }
+        refused(FaultKind::NotAllowed, missing_for(&entered, &url))
     }
 
     /// The place a request goes to: its address, and the secrets in it.
@@ -605,13 +648,16 @@ impl<T: Addon> TestApp<T> {
     }
 
     pub fn settings<S: Settings>(&mut self, settings: &S) {
-        self.library.settings.borrow_mut().insert(None, Blob(encode(settings)));
+        let settings = Blob(encode(settings));
+        self.library.note_texts(&settings, true);
+        self.library.settings.borrow_mut().insert(None, settings);
         self.tell(ToAddon::Changed(Changed::Settings));
     }
 
-    /// The user has given this secret; a second time it is another one.
-    pub fn secret(&mut self, name: &str) {
-        self.library.give_secret(name);
+    /// The user has entered this secret: `app.secret("webhook", "https://discord.com/api/x")`. An
+    /// address in it has to be one the add-on may reach, as in the app.
+    pub fn secret(&mut self, name: &str, value: &str) {
+        self.library.give_secret(name, Some(value), true);
     }
 
     /// The next request is answered with this.
@@ -1390,15 +1436,33 @@ impl<T: Addon> TestApp<T> {
         if let Some((_, fault)) = self.refused.iter().find(|(which, _)| which(op)) {
             return Some(fault.clone());
         }
+        let not_allowed = |text| Some(Fault { kind: FaultKind::NotAllowed, text });
+        if let Some(key) = self.changes_entered(op) {
+            return not_allowed(format!("`{key}` is an address only the user enters"));
+        }
         let wishes = &self.setup.permissions;
         let may = |asked: &Permission| wishes.iter().any(|wish| wish.permission.covers(asked));
         let knows_user = &self.library.knows_user;
         let needs = op.needs(knows_user.get());
-        let Some(lacks) = needs.iter().find(|own| !may(own)) else {
-            knows_user.set(knows_user.get() || needs.iter().any(Permission::tells_of_user));
-            return None;
+        if let Some(lacks) = needs.iter().find(|own| !may(own)) {
+            return not_allowed(lacks.missing());
+        }
+        knows_user.set(knows_user.get() || needs.iter().any(Permission::tells_of_user));
+        match op {
+            Op::Http(request) => self.library.may_reach(request).err(),
+            _ => None,
+        }
+    }
+
+    /// The address of the user's own that `op` would change.
+    fn changes_entered(&self, op: &Op) -> Option<String> {
+        let settings = self.library.settings.borrow();
+        let now = match op {
+            Op::SaveSettings { game: Some(game), .. } => settings.get(&Some(game.clone())),
+            _ => None,
         };
-        Some(Fault { kind: FaultKind::NotAllowed, text: lacks.missing() })
+        let now = now.or_else(|| settings.get(&None));
+        self.setup.changes_entered(op, now).map(str::to_owned)
     }
 
     /// Does what only changes the test's own library.
@@ -1410,11 +1474,21 @@ impl<T: Addon> TestApp<T> {
                 put(&mut saved, name, value);
             }
             Op::SaveSettings { game, value } => {
+                if game.is_none() {
+                    library.note_texts(value, false);
+                }
                 library.settings.borrow_mut().insert(game.clone(), value.clone());
                 next.push_back(ToAddon::Changed(Changed::Settings));
             }
-            Op::SetSecret { name, .. } | Op::SignIn(SignIn { secret: name, .. }) => {
-                library.give_secret(name);
+            Op::SetSecret { name, value } => {
+                match value.as_deref() {
+                    Some("") => drop(library.secrets.borrow_mut().remove(name)),
+                    value => library.give_secret(name, value, false),
+                }
+                next.push_back(ToAddon::Changed(Changed::Settings));
+            }
+            Op::SignIn(SignIn { secret, .. }) => {
+                library.give_secret(secret, Some("the token of the hour"), false);
                 next.push_back(ToAddon::Changed(Changed::Settings));
             }
             Op::SignOut { secret } => {
@@ -1764,6 +1838,14 @@ fn put(all: &mut BTreeMap<String, Blob>, name: &str, value: &Blob) {
     } else {
         all.insert(name.to_owned(), value.clone());
     }
+}
+
+/// Notes where an address the user entered leads, or that none stands there.
+fn note(entered: &mut Entered, name: &str, origin: Option<String>) {
+    match origin {
+        Some(origin) => entered.insert(name.to_owned(), origin),
+        None => entered.remove(name),
+    };
 }
 
 fn entry(entries: &[MenuEntry], name: &str) -> Option<u32> {

@@ -441,6 +441,8 @@
     "may": {
       "title": "Lo que puede hacer",
       "internet": "Conectarse a {host}",
+      "entered": "Conectarse a la dirección que ingresaste en {name} ({host})",
+      "entered_nothing": "Conectarse a la dirección que ingreses en {name} (todavía ninguna)",
       "this_pc": "Hablar con un programa de este PC",
       "send_clips": "Enviar clips fuera de esta PC",
       "storage": "Copiar clips al lugar que configures",

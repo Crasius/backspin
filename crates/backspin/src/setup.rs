@@ -689,6 +689,16 @@ impl<T: 'static> Setup<T> {
         self.may(Permission::Internet(host.to_owned()), reason);
     }
 
+    /// Asks for the address the user enters into a setting of this add-on, a text or a [`Secret`] by
+    /// its field's name: `app.may_reach_entered("webhook", "to switch your lamps")`. Each request
+    /// then goes to that scheme, host and port as they stand there now. `http://` works for this PC
+    /// and for devices at home. The add-on cannot change that setting itself.
+    ///
+    /// [`Secret`]: crate::settings::Secret
+    pub fn may_reach_entered(&mut self, setting: &str, reason: &str) {
+        self.may(Permission::Entered(setting.to_owned()), reason);
+    }
+
     /// Brings a game: what `bsp-integration` knows of it. Backspin's own games are on until the
     /// user says otherwise.
     pub fn brings_game(&mut self, game: String) {

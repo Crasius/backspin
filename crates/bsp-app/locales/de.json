@@ -441,6 +441,8 @@
     "may": {
       "title": "Was es darf",
       "internet": "Mit {host} verbinden",
+      "entered": "Die Adresse erreichen, die du unter {name} eingetragen hast ({host})",
+      "entered_nothing": "Die Adresse erreichen, die du unter {name} einträgst (noch keine eingetragen)",
       "this_pc": "Mit einem Programm auf diesem PC sprechen",
       "send_clips": "Clips von diesem PC wegschicken",
       "storage": "Clips an den Ort kopieren, den du einrichtest",

@@ -249,7 +249,7 @@ fn row(ui: &mut Ui, rows: &mut Rows, addon: &AddonState, ends: (bool, bool)) -> 
     asked.or_else(|| response.clicked().then(|| Asked::Open(id.clone())))
 }
 
-/// A name over a line in the middle of `room`; a line that is cut says the whole on hover.
+/// A name over a line in the middle of `room`; what is cut says the whole on hover.
 pub fn two_lines(ui: &Ui, room: Rect, name: &str, (words, ink): (&str, Color32)) {
     let palette = theme::palette(ui.ctx());
     let width = room.width().max(0.0);
@@ -268,6 +268,10 @@ pub fn two_lines(ui: &Ui, room: Rect, name: &str, (words, ink): (&str, Color32))
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, words));
     if below.elided {
         response.on_hover_text(words);
+    }
+    if title.elided {
+        let place = Rect::from_min_size(pos2(room.left(), top), title.size());
+        ui.interact(place, id.with("name"), Sense::hover()).on_hover_text(name);
     }
     ui.painter().galley(pos2(room.left(), top), title, palette.text_primary);
     ui.painter().galley(at, below, ink);

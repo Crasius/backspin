@@ -19,6 +19,7 @@ use std::rc::Rc;
 use backspin_contract::clip::{Clip, ClipId, Moment, Span};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::message::topic;
+use backspin_contract::op::Track;
 use backspin_contract::package::{Permission, Wish};
 use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject};
 use backspin_contract::view::{Icon, Picture, Tone};
@@ -96,6 +97,12 @@ impl<'a> More<'a> {
     /// Only for clips whose video lies on this PC.
     pub fn needs_video(self) -> Self {
         self.0.needs_video = true;
+        self
+    }
+
+    /// Only for clips with this track of sound: `.needs_track(Track::Microphone)`.
+    pub fn needs_track(self, track: Track) -> Self {
+        self.0.needs_track = Some(track);
         self
     }
 
@@ -230,9 +237,24 @@ impl<T: 'static> Setup<T> {
 
     /// Above the wall while its game is picked: `.game("..")` says which.
     pub fn wall_head(&mut self, view: impl Fn(&T, &str) -> View + 'static) -> More<'_> {
-        self.show(named(&view), Place::WallHead, "", move |this, subject, handlers| match subject {
-            Subject::Game(game) => Content::View(view(this, game).into_node(handlers)),
-            _ => Content::Nothing,
+        self.show(named(&view), Place::WallHead, "", move |this, subject, handlers| {
+            match subject {
+                Subject::Game(game) => Content::View(view(this, game).into_node(handlers)),
+                _ => Content::Nothing,
+            }
+        })
+    }
+
+    /// Above the wall while it shows what a view of this add-on put there: the method gets the
+    /// key it said in [`View::shows`].
+    pub fn shown_head<V: Into<Option<View>>>(
+        &mut self,
+        view: impl Fn(&T, &str) -> V + 'static,
+    ) -> More<'_> {
+        self.show(named(&view), Place::ShownHead, "", move |this, subject, handlers| {
+            let Subject::Shown(key) = subject else { return Content::Nothing };
+            let view: Option<View> = view(this, key).into();
+            view.map_or(Content::Nothing, |view| Content::View(view.into_node(handlers)))
         })
     }
 
@@ -277,15 +299,23 @@ impl<T: 'static> Setup<T> {
         title: &str,
         make: impl Fn(&T, &[Clip]) -> Vec<Entry> + 'static,
     ) -> More<'_> {
-        let more =
-            self.show(slug(title), Place::ClipMenu, title, move |this, subject, handlers| {
-                match subject {
-                    Subject::Clips(clips) => Content::Menu(entries(make(this, clips), handlers)),
-                    _ => Content::Nothing,
-                }
-            });
+        let more = self.show(slug(title), Place::ClipMenu, title, move |this, subject, handlers| {
+            match subject {
+                Subject::Clips(clips) => Content::Menu(entries(make(this, clips), handlers)),
+                _ => Content::Nothing,
+            }
+        });
         more.0.asks = true;
         more
+    }
+
+    /// A part of a clip's details beside the wall.
+    pub fn clip_details(
+        &mut self,
+        title: &str,
+        view: impl Fn(&T, &Clip) -> View + 'static,
+    ) -> More<'_> {
+        self.about_clip(Place::Details, title, view)
     }
 
     /// An entry in the menu of a day or a group on the wall, for all its clips.
@@ -319,7 +349,16 @@ impl<T: 'static> Setup<T> {
         title: &str,
         view: impl Fn(&T, &Clip) -> View + 'static,
     ) -> More<'_> {
-        self.show(slug(title), Place::PlayerPanel, title, move |this, subject, handlers| {
+        self.about_clip(Place::PlayerPanel, title, view)
+    }
+
+    fn about_clip(
+        &mut self,
+        place: Place,
+        title: &str,
+        view: impl Fn(&T, &Clip) -> View + 'static,
+    ) -> More<'_> {
+        self.show(slug(title), place, title, move |this, subject, handlers| {
             clip_of(subject).map_or(Content::Nothing, |clip| {
                 Content::View(view(this, clip).into_node(handlers))
             })
@@ -440,7 +479,8 @@ impl<T: 'static> Setup<T> {
 
     /// Listens to an event; its type says to which: `fn saved(&self, ClipSaved(clip): ClipSaved)`.
     pub fn on<E: Event, M>(&mut self, action: impl Action<T, E, M>) {
-        if !self.says.listens.iter().any(|own| own == E::TOPIC) {
+        let is_told_here = E::TOPIC.starts_with(crate::event::OWN);
+        if !is_told_here && !self.says.listens.iter().any(|own| own == E::TOPIC) {
             self.says.listens.push(E::TOPIC.to_owned());
         }
         let heard: Heard<T> = Rc::new(move |this, data| {
@@ -486,6 +526,7 @@ fn contribution(id: String, place: Place, title: impl Into<String>) -> Contribut
         key: None,
         order: 0,
         needs_video: false,
+        needs_track: None,
         one_clip: false,
         asks: false,
         runs: false,

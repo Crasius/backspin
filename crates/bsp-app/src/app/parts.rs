@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bsp_i18n::Language;
+use bsp_model::profile::named;
 use bsp_model::time::{Clock, QpcClock};
 use bsp_store::AppPaths;
 use bsp_store::collections::CollectionWrites;
@@ -26,9 +27,6 @@ use super::ui_state::UiState;
 use crate::platform;
 use crate::second_start::WindowUp;
 
-/// The pipe name when Windows does not give the user's name. A recorder that cannot get it
-/// either opens no pipe, so the link reports the recorder as not running.
-const FALLBACK_PIPE: &str = r"\.\pipe\Backspin";
 /// The format of the editor's strip pixels on disk; a new layout takes the next number.
 const STRIP_FORMAT: u32 = 1;
 
@@ -125,7 +123,9 @@ impl Parts {
     pub fn for_user(paths: AppPaths) -> Self {
         let exe =
             platform::recorder_path().unwrap_or_else(|_| PathBuf::from(bsp_model::exe::RECORDER));
-        let pipe = bsp_ipc::default_pipe_name().unwrap_or_else(|_| FALLBACK_PIPE.to_owned());
+        // Without the user's name a name nobody serves: a recorder that cannot get it either
+        // opens no pipe, so the link reports the recorder as not running.
+        let pipe = bsp_ipc::default_pipe_name().unwrap_or_else(|_| format!(r"\\.\pipe\{}", named()));
         let start = exe.clone();
         let recorder = Recorder {
             pipe,

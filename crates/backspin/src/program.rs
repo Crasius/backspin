@@ -4,9 +4,9 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use backspin_contract::Blob;
 use backspin_contract::package;
 use backspin_contract::place::Subject;
+use backspin_contract::Blob;
 
 use crate::Addon;
 use crate::action::Task;
@@ -34,8 +34,10 @@ pub(crate) fn begin<T: Addon>(id: &str, host: Host) {
     T::setup(&mut setup);
     let this = Rc::new(T::default());
     run::keep_instance(Rc::clone(&this));
-    run::begin(Rc::new(Runs { this: Rc::clone(&this), setup }), host);
+    let program: Rc<dyn Program> = Rc::new(Runs { this: Rc::clone(&this), setup });
+    run::begin(Rc::clone(&program), host);
     this.started();
+    run::tell_own(&program, crate::event::Started);
 }
 
 /// What the add-on `T` adds, without an instance of it.

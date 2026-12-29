@@ -9,11 +9,10 @@ use crate::clip::{ClipId, Span};
 use crate::message::ViewId;
 use crate::op::{Fault, Op};
 use crate::package::Package;
-use crate::place::Subject;
 use crate::view::Value;
 use crate::{Blob, is_default};
 
-/// What a view is about, with clips as ids ([`Subject`] is the same with the clips themselves).
+/// What a view is about, with clips as ids ([`crate::place::Subject`] is the same with the clips themselves).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum About {
     #[default]
@@ -21,6 +20,8 @@ pub enum About {
     Game(String),
     Clip(ClipId),
     Clips(Vec<ClipId>),
+    /// What the wall shows, by the add-on's own key.
+    Shown(String),
     /// A game with all its clips.
     Library(String),
     Frames {
@@ -112,7 +113,8 @@ pub enum ToHost {
     Remove {
         addon: String,
     },
-    /// Loads an add-on again from its folder: `backspin dev` built it anew.
+    /// Loads an add-on again from its folder: `backspin dev` built it anew, or the user starts
+    /// one again that stopped or is paused.
     Reload {
         addon: String,
     },
@@ -144,7 +146,20 @@ pub enum FromHost {
         addon: String,
         op: Op,
     },
+    /// May clips leave this PC? Asked once for an add-on and a destination. An answer without a
+    /// fault is a yes, which holds until the destination or the secret in it changes; a no is
+    /// [`crate::op::FaultKind::Declined`].
+    AskToSend {
+        ask: u64,
+        addon: String,
+        clips: Vec<ClipId>,
+        bytes: u64,
+        to: String,
+    },
     CancelAsk(u64),
+    /// These clips were changed, made or deleted for an add-on; an empty list means any may have.
+    /// The app reads them again.
+    ClipsChanged(Vec<ClipId>),
     Jobs(Vec<JobState>),
     /// Something the user started in an add-on did not work.
     Failed {

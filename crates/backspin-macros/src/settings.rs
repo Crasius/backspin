@@ -58,8 +58,7 @@ fn said(field: &Field) -> syn::Result<Says> {
                 }
                 "step" => {
                     let step: Expr = meta.value()?.parse()?;
-                    says.drawn
-                        .push(quote! { step: ::core::option::Option::Some(f64::from(#step)), });
+                    says.drawn.push(quote! { step: ::core::option::Option::Some(f64::from(#step)), });
                 }
                 "unit" => {
                     let unit: Lit = meta.value()?.parse()?;
@@ -94,8 +93,9 @@ fn last_name(ty: &Type) -> String {
     path.path.segments.last().map(|last| last.ident.to_string()).unwrap_or_default()
 }
 
-const DRAWN: &[&str] =
-    &["bool", "String", "Secret", "u8", "u16", "u32", "u64", "usize", "i32", "i64", "f32", "f64"];
+const DRAWN: &[&str] = &[
+    "bool", "String", "Secret", "u8", "u16", "u32", "u64", "usize", "i32", "i64", "f32", "f64",
+];
 
 pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
     let named = match &input.data {
@@ -137,6 +137,7 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
                 hint: #hint.to_owned(),
                 group: #group.to_owned(),
                 kind: #kind,
+                default: ::backspin::settings::shipped(&own.#name),
                 is_per_game: #per_game,
                 needs: #needs,
             }
@@ -149,6 +150,7 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
     Ok(quote! {
         impl ::backspin::settings::Settings for #ident {
             fn fields() -> ::std::vec::Vec<::backspin::contract::package::Setting> {
+                let own = <Self as ::backspin::settings::Settings>::unchanged();
                 ::std::vec![#(#fields),*]
             }
             fn unchanged() -> Self {

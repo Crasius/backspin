@@ -96,6 +96,13 @@ impl Request {
         self.header(name, format!("{before}{}", secret.placeholder()))
     }
 
+    /// Trusts this one root certificate (PEM) and no other: for a program on this PC that signs its
+    /// own, `http::get("https://127.0.0.1:2999/..")`.
+    pub fn root(mut self, pem: impl Into<String>) -> Self {
+        self.request.root = Some(pem.into());
+        self
+    }
+
     /// Sends a value as JSON.
     pub fn json(mut self, value: &impl Serialize) -> Self {
         match serde_json::to_vec(value) {
@@ -201,8 +208,6 @@ impl Reply {
     /// The JSON of the answer as a type.
     pub fn json<T: DeserializeOwned>(&self) -> Result<T> {
         let read = serde_json::from_slice(&self.0.body.0);
-        read.map_err(|error| {
-            Error::from(error).context("The answer has another form than expected")
-        })
+        read.map_err(|error| Error::from(error).context("The answer has another form than expected"))
     }
 }

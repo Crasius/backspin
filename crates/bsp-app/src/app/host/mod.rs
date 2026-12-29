@@ -1,0 +1,235 @@
+//! The add-ons in the app: the one [`Places`] every page asks, the line to the add-on host, and
+//! the app's own surfaces around them.
+//!
+//! No add-on code runs here, and nothing here waits: a page asks a place in the frame it draws
+//! ([`ui_view::places`]) and gets what the add-on showed last.
+//!
+//! - [`line`]: the way to `Backspin Host.exe`, started when the first message goes to it.
+//! - [`kept`]: what pages showed last, on the disk, so the first frame is whole.
+//! - [`list`] and [`details`]: the Add-ons page. [`sentences`] has its words, [`values`] draws
+//!   an add-on's settings with the settings pages' own rows.
+//! - [`pages`]: an add-on's page in the navigation and in the settings. [`games`]: its part of a
+//!   game's page.
+//! - [`asks`]: what an add-on asks the user or the app for: a question, a secret, a dialog of
+//!   its own, a page to open.
+//! - [`jobs`]: the work of add-ons the user can watch, in the corner where exports are.
+//! - [`commands`]: the command search (Ctrl+K) and the add-ons' keys.
+//! - [`first`]: the first start.
+//!
+//! The contract-2 add-ons (`super::addons`) run beside this until their storage moved over.
+
+pub mod asks;
+pub mod commands;
+pub mod details;
+#[cfg(test)]
+pub mod fake;
+pub mod first;
+pub mod games;
+pub mod jobs;
+pub mod kept;
+pub mod key_text;
+pub mod line;
+pub mod list;
+pub mod pages;
+pub mod sentences;
+pub mod values;
+
+use std::sync::Arc;
+
+use backspin_contract::link::ToHost;
+use bsp_i18n::language;
+use bsp_model::ids::ClipId;
+use egui::Context;
+use ui_theme::theme::icons;
+use ui_view::{Added, Kept, Places};
+
+use self::line::{Line, State};
+use self::list::Asked;
+use self::values::Changed;
+use super::App;
+use super::nav::{Move, Page};
+
+/// What the app needs from outside for its add-ons (`super::parts`).
+pub struct HostParts {
+    /// Makes the way to the host; it gets what wakes the window.
+    pub line: Box<dyn FnOnce(Wake) -> Box<dyn Line>>,
+    pub kept: Box<dyn Kept>,
+}
+
+/// Asks for a frame, from any thread.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+impl HostParts {
+    /// No host and no add-on.
+    pub fn none() -> Self {
+        Self { line: Box::new(|_| Box::new(line::NoLine)), kept: Box::new(kept::Nothing) }
+    }
+}
+
+/// A piece of an add-on that has a page, by its place in [`Host::name_of`]: a [`Page`] of the
+/// history stays a plain number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Slot(u16);
+
+/// The add-ons as the shell holds them.
+pub struct Host {
+    pub places: Places,
+    line: line::Shared,
+    /// Add-on and contribution of every page that was opened. None is taken out, so there are at
+    /// most as many as the installed add-ons have pages.
+    names: Vec<(String, String)>,
+    pub asks: asks::Asks,
+    pub commands: commands::Commands,
+    pub first: first::First,
+    pub drafts: values::Drafts,
+    /// The language the host was told.
+    told: Option<&'static str>,
+}
+
+impl Host {
+    pub fn new(parts: HostParts, ctx: &Context, is_first_start: bool) -> Self {
+        let ctx = ctx.clone();
+        let line = line::Shared::new((parts.line)(Arc::new(move || ctx.request_repaint())));
+        Self {
+            places: Places::new(Box::new(line.clone()), parts.kept),
+            line,
+            names: Vec::new(),
+            asks: asks::Asks::default(),
+            commands: commands::Commands::default(),
+            first: first::First::new(is_first_start),
+            drafts: values::Drafts::default(),
+            told: None,
+        }
+    }
+
+    /// How the line to the host stands.
+    pub fn state(&self) -> State {
+        self.line.state()
+    }
+
+    /// Makes sure the host runs, for a page that needs the whole list.
+    pub fn start(&self) {
+        self.line.start();
+    }
+
+    /// The slot of an add-on's piece; an empty `contribution` is the add-on itself.
+    pub fn slot(&mut self, addon: &str, contribution: &str) -> Slot {
+        let is_it = |name: &(String, String)| name.0 == addon && name.1 == contribution;
+        let at = self.names.iter().position(is_it).unwrap_or_else(|| {
+            self.names.push((addon.to_owned(), contribution.to_owned()));
+            self.names.len() - 1
+        });
+        Slot(u16::try_from(at).unwrap_or(u16::MAX))
+    }
+
+    /// The add-on and the contribution of a slot.
+    pub fn name_of(&self, slot: Slot) -> (&str, &str) {
+        self.names
+            .get(usize::from(slot.0))
+            .map_or(("", ""), |(addon, contribution)| (addon.as_str(), contribution.as_str()))
+    }
+
+    /// Tells the host which clips the app changed itself.
+    pub fn clips_changed(&self, clips: &[ClipId]) {
+        if self.places.is_known() {
+            let clips = clips.iter().map(|clip| contract_id(*clip)).collect();
+            self.places.send(ToHost::ClipsChanged(clips));
+        }
+    }
+}
+
+/// A clip's id as the contract writes it.
+pub fn contract_id(clip: ClipId) -> backspin_contract::clip::ClipId {
+    clip.to_string().parse().unwrap_or_default()
+}
+
+/// The library's id of a clip an add-on named.
+pub fn library_id(clip: backspin_contract::clip::ClipId) -> Option<ClipId> {
+    clip.to_string().parse().ok()
+}
+
+/// Whether the add-on of `slot` is installed no more.
+fn is_out(host: &Host, slot: Slot) -> bool {
+    let (id, _) = host.name_of(slot);
+    host.places.is_known() && !host.places.addons().iter().any(|addon| addon.package.id == id)
+}
+
+/// Every pass, also while the window is minimized: what the host sent, and what follows from it.
+pub fn follow(app: &mut App, ctx: &Context) {
+    if app.host.places.begin_frame() {
+        ctx.request_repaint();
+    }
+    let tag = language().tag;
+    if app.host.places.is_known() && app.host.told != Some(tag) {
+        app.host.told = Some(tag);
+        app.host.places.send(ToHost::Language(tag.to_owned()));
+    }
+    if app.host.places.take_changed_clips().is_some() {
+        // The library reads its folder again and leaves every card that did not change.
+        app.library.refresh(&app.background);
+    }
+    asks::follow(app, ctx);
+    jobs::follow(app);
+    first::follow(app);
+    // The page of an add-on that was switched off is gone.
+    let home = match app.history.current() {
+        Page::Own(slot) if pages::is_gone(&app.host, slot) => Page::Library,
+        Page::OwnSettings(slot) if pages::is_gone(&app.host, slot) => Page::Addons,
+        Page::OneAddon(slot) if is_out(&app.host, slot) => Page::Addons,
+        _ => return,
+    };
+    super::actions::navigate(app, ctx, Move::Open(home));
+}
+
+/// What stands over every page: an add-on's dialogs and questions, and the command search. The
+/// first start has none of them: they wait until it is through.
+pub fn show_over(app: &mut App, ctx: &Context) {
+    if !app.host.first.is_open() {
+        asks::show(app, ctx);
+        commands::show(app, ctx);
+    }
+}
+
+/// The icon a piece names, when the app has it.
+pub fn own_icon(added: &Added) -> Option<icons::Icon> {
+    added.contribution.icon.as_ref().and_then(|icon| icons::Icon::named(&icon.0))
+}
+
+/// Carries out what the user asked on the Add-ons page or an add-on's.
+pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
+    match asked {
+        Asked::Open(id) => {
+            let slot = app.host.slot(&id, "");
+            super::actions::navigate(app, ctx, Move::Open(Page::OneAddon(slot)));
+        }
+        Asked::Settings(id, contribution) => {
+            let slot = app.host.slot(&id, &contribution);
+            super::actions::navigate(app, ctx, Move::Open(Page::OwnSettings(slot)));
+        }
+        Asked::Switch(id, is_on) => app.host.places.switch(&id, is_on),
+        Asked::StartAgain(addon) => app.host.places.send(ToHost::Reload { addon }),
+        Asked::StartHost => app.host.start(),
+        Asked::Add => asks::pick_addon(app, ctx),
+        Asked::Remove(addon) => app.host.asks.remove(addon),
+        Asked::Piece(addon, piece, shows) => {
+            let key = details::piece_key(&addon, &piece);
+            let hidden = &mut app.ui_state.hidden_pieces;
+            hidden.retain(|own| *own != key);
+            if !shows {
+                hidden.push(key);
+            }
+            app.host.places.set_hidden(hidden.clone());
+        }
+        Asked::Allow(id, permission, is_allowed) => {
+            app.host.places.allow(&id, &permission, is_allowed);
+        }
+        Asked::Values(Changed::Values(id, game, values)) => {
+            app.host.places.save_settings(&id, game.as_deref(), &values);
+        }
+        Asked::Values(Changed::Secret(addon, name, value)) => {
+            app.host.places.send(ToHost::SetSecret { addon, name, value });
+        }
+        Asked::Values(Changed::Folder(addon, key)) => asks::pick_for(app, ctx, addon, key),
+    }
+    ctx.request_repaint();
+}

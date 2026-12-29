@@ -36,7 +36,6 @@ use super::{details, page_icon, settings_pages, standing};
 
 /// The page's title, which the app's page head shows.
 pub const TITLE: Text = text!("addons.title");
-const NONE: Text = text!("addons.none");
 /// Between a row's icon and its words, and between the controls at its right end.
 const GAP: f32 = tokens::SPACE_M;
 /// Between a row's name and the line under it, as in every settings row.
@@ -65,16 +64,11 @@ pub(super) struct Shown<'a> {
     found: &'a Discovered,
 }
 
-/// Draws the page into `ui` (module doc); the switches change `settings` at `now`.
-pub fn show(ui: &mut Ui, addons: &Addons, settings: &mut SettingsPage, now: f64) -> Option<Asked> {
+/// Draws the card with every add-on (module doc); the switches change `settings` at `now`.
+pub fn rows(ui: &mut Ui, addons: &Addons, settings: &mut SettingsPage, now: f64) -> Option<Asked> {
     let shown = by_name(addons);
     let mut asked = None;
-    frame::area("addons page").show(ui, |ui| {
-        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        if shown.is_empty() {
-            panel::message(ui, NONE.get(), Tone::Neutral, None);
-            return;
-        }
+    ui.push_id("add-ons of the contract before", |ui| {
         card(ui, None, |ui, rows| {
             let open_id = Id::unique("add-on details");
             let open: Option<String> = ui.data(|data| data.get_temp(open_id)).flatten();

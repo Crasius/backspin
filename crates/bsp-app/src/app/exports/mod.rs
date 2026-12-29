@@ -126,6 +126,8 @@ pub struct Exports {
     /// The re-encodes' card this pass (`super::recodes`), and what the user took on it.
     pub(super) recode_card: Option<super::recodes::words::Standing>,
     pub(super) recode_took: Option<Act>,
+    /// The add-ons' jobs, on the card above them (`super::host::jobs`).
+    pub(super) addon_jobs: super::host::jobs::Jobs,
 }
 
 impl Exports {
@@ -148,6 +150,7 @@ impl Exports {
             close: Close::default(),
             recode_card: None,
             recode_took: None,
+            addon_jobs: super::host::jobs::Jobs::default(),
         }
     }
 
@@ -172,6 +175,9 @@ impl Exports {
             let shown = job_card::show_lines(ctx, t!("recode.name"), &lines, free);
             self.recode_took = self.recode_took.or(shown.act);
             free = above(free, shown.rect);
+        }
+        if let Some(card) = self.addon_jobs.show(ctx, free) {
+            free = above(free, card);
         }
         free
     }

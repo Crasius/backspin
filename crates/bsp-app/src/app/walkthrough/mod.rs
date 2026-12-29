@@ -195,6 +195,7 @@ impl World {
             editor_files: Arc::new(DiskFiles { export: no_worker() }),
             delete: super::retention::delete_for_good,
             addons: super::parts::AddonParts::none(),
+            host: super::host::HostParts::none(),
             recorder: self.recorder.recorder(),
             editor_sound: Sound::Off,
             strips: None,

@@ -20,6 +20,7 @@ use ui_player::stills::{RgbaImage, StillError};
 
 use super::addons::dial::PipeDial;
 use super::addons::link::Dial;
+use super::host::HostParts;
 use super::link::{Pause, Recorder};
 use super::retention::{self, Delete};
 use super::ui_state::UiState;
@@ -81,6 +82,8 @@ pub struct Parts {
     /// The add-ons beside the app and how they are reached: their pipes in the app; none in a
     /// shot start and the walkthroughs, which pass the in-memory add-on where they need one.
     pub addons: AddonParts,
+    /// The way to the add-on host and what its views showed last (`super::host`).
+    pub host: HostParts,
     pub recorder: Recorder,
     /// The editor's sound: the default output device in the app, none in the walkthroughs.
     pub editor_sound: Sound,
@@ -133,7 +136,12 @@ impl Parts {
             start: Box::new(move || platform::start_recorder(&start)),
             pause: Pause::default(),
         };
-        Self { language: bsp_i18n::system_language(), ..Self::on_disk(paths, recorder) }
+        // Only a new user has no UI state yet: theirs is the first start (`super::host::first`).
+        let is_new = !paths.ui_state_file().exists();
+        let mut parts = Self::on_disk(paths, recorder);
+        parts.ui_state.value.setup_seen = !is_new;
+        parts.language = bsp_i18n::system_language();
+        parts
     }
 
     /// A shot start's ([`crate::shot`]): its own folders on the disk as [`Self::for_user`] reads
@@ -152,6 +160,7 @@ impl Parts {
             editor_files: refused,
             delete: crate::shot::no_delete,
             addons: AddonParts::none(),
+            host: HostParts::none(),
             ..self
         }
     }
@@ -183,6 +192,7 @@ impl Parts {
             editor_files: Arc::new(DiskFiles { export }),
             delete: retention::delete_for_good,
             addons: AddonParts::beside_app(),
+            host: HostParts::none(),
             recorder,
             editor_sound: Sound::Device,
             strips,

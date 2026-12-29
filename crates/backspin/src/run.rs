@@ -54,6 +54,15 @@ thread_local! {
     static CURRENT: RefCell<Rc<Runtime>> = RefCell::default();
 }
 
+/// The language the user reads.
+#[derive(Clone, Copy, Default)]
+enum InUse {
+    #[default]
+    Unasked,
+    /// `None` is English, which every message brings along.
+    Is(Option<&'static Learned>),
+}
+
 #[derive(Default)]
 pub(crate) struct Runtime {
     /// The add-on's id.
@@ -79,8 +88,7 @@ pub(crate) struct Runtime {
     drawing: Cell<Option<ViewId>>,
     stale: RefCell<BTreeSet<ViewId>>,
     readers: RefCell<BTreeMap<Outside, BTreeSet<ViewId>>>,
-    /// The language in use, once it was asked for; `Some(None)` is English.
-    words: Cell<Option<Option<&'static Learned>>>,
+    words: Cell<InUse>,
     /// Every language it was asked in, so a switch back finds the same one.
     learned: RefCell<Vec<&'static Learned>>,
     /// The view that is known to read words, so that its next word says nothing new.
@@ -480,7 +488,7 @@ fn outside_changed(changed: &Changed) {
     }
     if *changed == Changed::Language {
         with(|own| {
-            own.words.set(None);
+            own.words.set(InUse::Unasked);
             own.reads_words.set(None);
         });
     }
@@ -551,14 +559,14 @@ pub(crate) fn words() -> Option<&'static Learned> {
             own.readers.borrow_mut().entry(Outside::Words).or_default().insert(view);
         }
     });
-    if let Some(words) = with(|own| own.words.get()) {
+    if let InUse::Is(words) = with(|own| own.words.get()) {
         return words;
     }
     let words = match ask(Question::Words) {
         Answer::Words(Some(words)) => Some(learned(*words)),
         _ => None,
     };
-    with(|own| own.words.set(Some(words)));
+    with(|own| own.words.set(InUse::Is(words)));
     words
 }
 

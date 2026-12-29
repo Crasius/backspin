@@ -145,6 +145,10 @@ impl Setup {
         {
             problems.push("a storage needs `app.may(Permission::Storage, \"..\")`".to_owned());
         }
+        let reads_a_game = self.provides.iter().any(|own| own == crate::link::GAME_INTERFACE);
+        if reads_a_game && !self.permissions.iter().any(|own| own.permission == Permission::Game) {
+            problems.push("who reads a game needs `app.may(Permission::Game, \"..\")`".to_owned());
+        }
         for own in &self.contributions {
             if let crate::place::Place::Region(name) = &own.place
                 && !name.contains('/')
@@ -441,6 +445,16 @@ impl Theme {
 mod tests {
     use super::*;
     use crate::{decode, encode};
+
+    #[test]
+    fn who_reads_a_game_without_asking_for_it_is_a_problem() {
+        let provides = vec![crate::link::GAME_INTERFACE.to_owned()];
+        let mut own = Setup { provides, ..Setup::default() };
+        assert_eq!(own.problems().len(), 1);
+        let reason = "to notice kills".to_owned();
+        own.permissions.push(Wish { permission: Permission::Game, reason });
+        assert_eq!(own.problems(), [""; 0]);
+    }
 
     #[test]
     fn a_permission_that_means_more_than_it_says_is_a_problem() {

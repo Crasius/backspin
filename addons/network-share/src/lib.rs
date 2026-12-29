@@ -25,7 +25,7 @@ struct Prefs {
     password: Secret,
 
     /// Clips go after
-    #[setting(range = 0..=365, default = 30, unit = "days", group = "Which clips")]
+    #[setting(range = 0..=3650, default = 30, unit = "days", group = "Which clips")]
     after_days: u32,
     /// Clips Backspin made
     #[setting(default = true, group = "Which clips")]

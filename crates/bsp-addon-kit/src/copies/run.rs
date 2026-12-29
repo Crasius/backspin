@@ -150,7 +150,7 @@ pub fn serve<D: Desk>(
     let timing = pacing.timing();
     let (post, mailbox) = Mailbox::new(pacing);
     let facts = Arc::new(Facts::new(Arc::clone(&in_front)));
-    let Parts { desk, place, shows } = build(Ground {
+    let Parts { mut desk, place, shows } = build(Ground {
         paths: paths.clone(),
         clock: Arc::clone(&clock),
         timing: timing.clone(),
@@ -160,7 +160,8 @@ pub fn serve<D: Desk>(
     });
     let words = place.words();
     let time = (Arc::clone(&clock), timing.clone());
-    let site = Site::new(paths.clone(), time, place, Arc::clone(&facts));
+    let site = Arc::new(Site::new(paths.clone(), time, place, Arc::clone(&facts)));
+    desk.begin(&site);
     let front = Arc::new(Front::new(site, setup.data_pipes, post.clone(), Arc::clone(&shows)));
     let serving = Arc::clone(&front);
     let on = move |client, heard| serving.hear(client, heard);

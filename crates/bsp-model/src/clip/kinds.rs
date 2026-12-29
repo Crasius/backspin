@@ -201,8 +201,12 @@ pub fn is_moment(kinds: &[MarkerKind], id: &str) -> bool {
     find(kinds, id).is_none_or(|kind| !kind.is_streak())
 }
 
-/// What `marker` reads as ([`MarkerKind::label`]); the id itself for a kind without an entry.
+/// What `marker` reads as: its own words, else its kind's ([`MarkerKind::label`]); the id itself
+/// for a kind without an entry.
 pub fn label_of(kinds: &[MarkerKind], marker: &ClipMarker) -> String {
+    if let Some(own) = &marker.label {
+        return own.clone();
+    }
     find(kinds, &marker.kind).map_or_else(|| marker.kind.clone(), |kind| kind.label(marker.value))
 }
 

@@ -449,7 +449,7 @@
     "failed": "Retention could not delete clips: {error}.",
     "deleted": "Retention deleted {count, plural, one {1 clip} other {{count} clips}} ({freed}): {why}.",
     "kept": "Retention left {count, plural, one {1 clip} other {{count} clips}} in place: Windows kept the files, another program may have them open.",
-    "old": "{old} older than {days}\u00a0days",
+    "old": "{old} older than {days} days",
     "over": "{over} over their storage budget"
   },
   "split": {
@@ -566,7 +566,12 @@
     "foot": "{needs} · Version {version}",
     "program_ended": "Its program ended.",
     "no_answer": "Its program did not answer.",
-    "jobs": "Add-ons at work"
+    "jobs": "Add-ons at work",
+    "look": "Use the add-on's own colours",
+    "look_where": "On its pages, dialogs and panels",
+    "colours": "Pick it as your colours",
+    "colours_where": "In the settings, under General",
+    "version": "Version {version}"
   },
   "ask": {
     "from": "From the add-on {name}",

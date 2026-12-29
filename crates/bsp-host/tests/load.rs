@@ -139,7 +139,7 @@ fn every_shipped_add_on_goes_on_answering_beside_bad_ones() {
     }
 
     let tool = place.app(Who::Tool);
-    for (id, ..) in &BAD[..FLOOD as usize] {
+    for (id, ..) in BAD.iter().zip(0..FLOOD).map(|(own, _)| own) {
         tool.state(id, |own| matches!(own.condition, Condition::Paused(_)));
     }
     let now = place.app(Who::Tool).until(|notice| match notice {

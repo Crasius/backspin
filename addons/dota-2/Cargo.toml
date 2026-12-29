@@ -9,7 +9,7 @@ publish.workspace = true
 
 [package.metadata.backspin]
 name = "Dota 2"
-icon = "swords"
+icon = "skull"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

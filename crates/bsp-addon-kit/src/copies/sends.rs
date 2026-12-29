@@ -51,7 +51,7 @@ impl Sends {
 }
 
 /// Has the control thread behind `post` send `clip` and blocks until its word or the stop.
-pub(super) fn send<M: Send + 'static>(post: &Post<M>, clip: ClipId, stop: &StopSignal) -> Word {
+pub(crate) fn send<M: Send + 'static>(post: &Post<M>, clip: ClipId, stop: &StopSignal) -> Word {
     // The control thread's word and the stop's: neither waits for the other.
     let (word, heard): (SyncSender<Word>, Receiver<Word>) = sync_channel(2);
     post.send(Mail::Send(Sending { clip, word: word.clone() }));

@@ -158,7 +158,7 @@ impl Watcher {
             let run = reads
                 .file(&entry.name)
                 .map_err(|error| (StatsError::Incomplete, error.to_string()))
-                .and_then(|text| self.run(&entry.name, text));
+                .and_then(|text| self.run(entry, text));
             match run {
                 Ok(run) => {
                     self.forget(entry);
@@ -190,10 +190,10 @@ impl Watcher {
         }
     }
 
-    /// The run of the file `name` whose text is `text`; without the game's code it reads as one
+    /// The run of the file `entry` whose text is `text`; without the game's code it reads as one
     /// still being written.
-    fn run(&self, name: &str, text: String) -> Result<StatsRun, (StatsError, String)> {
-        match self.code.ask(GameAsk::Run { name: name.to_owned(), text }) {
+    fn run(&self, entry: &Entry, text: String) -> Result<StatsRun, (StatsError, String)> {
+        match self.code.ask(asked(entry, text)) {
             GameAnswer::Run(run) => run.map_err(|error| (error.clone(), error.to_string())),
             GameAnswer::Gone(why) => Err((StatsError::Incomplete, why)),
             _ => Err((StatsError::Incomplete, t!("stats.no_series").to_owned())),
@@ -273,25 +273,25 @@ impl Watcher {
         listing: &[Entry],
         reads: &mut dyn Reads,
     ) -> Result<Option<f64>, Unread> {
-        let earlier: Vec<String> = listing
+        let earlier: Vec<&Entry> = listing
             .iter()
             .filter(|other| {
                 (other.written, &other.name) < (entry.written, &entry.name)
                     && other.name.starts_with(prefix)
             })
-            .map(|other| other.name.clone())
             .collect();
         let mut best: Option<f64> = None;
-        for names in earlier.chunks(NAMES) {
-            let series = self.series(names.to_vec()).map_err(Unread::Gone)?;
+        for files in earlier.chunks(NAMES) {
+            let names = files.iter().map(|own| own.name.clone()).collect();
+            let series = self.series(names).map_err(Unread::Gone)?;
             let of_series =
-                names.iter().zip(series).filter(|(_, own)| own.as_deref() == Some(prefix));
-            for (name, _) in of_series {
+                files.iter().zip(series).filter(|(_, own)| own.as_deref() == Some(prefix));
+            for (file, _) in of_series {
                 if reads.stop() {
                     return Err(Unread::Stopped);
                 }
-                let Ok(text) = reads.file(name) else { continue };
-                let earlier = match self.code.ask(GameAsk::Run { name: name.clone(), text }) {
+                let Ok(text) = reads.file(&file.name) else { continue };
+                let earlier = match self.code.ask(asked(file, text)) {
                     GameAnswer::Run(earlier) => earlier.ok(),
                     GameAnswer::Gone(why) => return Err(Unread::Gone(why)),
                     _ => None,
@@ -303,6 +303,11 @@ impl Watcher {
         }
         Ok(best)
     }
+}
+
+/// What the game's code is asked about a run's file.
+fn asked(entry: &Entry, text: String) -> GameAsk {
+    GameAsk::Run { name: entry.name.clone(), text, written: entry.written }
 }
 
 #[cfg(test)]

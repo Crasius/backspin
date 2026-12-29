@@ -524,6 +524,7 @@ fn e2e_the_output_follows_a_larger_content_and_the_files_over_the_change_open() 
         tracks,
         draft: draft(ClipKind::Manual),
         events: Vec::new(),
+        labels: Vec::new(),
         input: None,
         paths,
         utc_offset_minutes: 0,

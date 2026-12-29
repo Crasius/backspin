@@ -183,7 +183,6 @@ impl World {
 
     pub fn parts(&self) -> Parts {
         let paths = self.scratch.paths();
-        let collections = Arc::new(bsp_store::collections::DiskWrites::new(&paths));
         let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(NOW_MS));
         Parts {
             settings: settings_file::load(&paths),
@@ -193,8 +192,8 @@ impl World {
             utc_offset_minutes: || 0,
             pictures: clips::plain_pictures(),
             writes: Arc::new(DiskWrites),
-            collections,
             editor_files: Arc::new(DiskFiles { export: no_worker() }),
+            layers: crate::app::exports::layers::Layers::default(),
             delete: super::retention::delete_for_good,
             addons: super::parts::AddonParts::none(),
             host: super::host::HostParts::none(),
@@ -481,6 +480,13 @@ impl Stage {
             }
             Page::Library => {
                 self.harness.get_by_role_and_label(Role::Button, "Back to clips").click();
+            }
+            Page::Own(_) => {
+                if !matches!(self.page(), Page::Library | Page::Own(_)) {
+                    self.open(Page::Library);
+                }
+                let title = self.sidebar_label(page);
+                self.harness.get_by_role_and_label(Role::Tab, &title).click();
             }
             page => {
                 if matches!(self.page(), Page::Library | Page::Own(_)) {

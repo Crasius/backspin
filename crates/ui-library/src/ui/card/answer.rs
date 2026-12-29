@@ -16,7 +16,7 @@ use backspin_contract::place::Place;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{ExportPreset, Taken, Template, clip_facts};
 use bsp_store::library::ClipEntry;
-use egui::{Context, Id, Pos2, Rect};
+use egui::{Context, Pos2, Rect};
 
 use crate::ui::added::menu::Target;
 use crate::ui::dialog::{Asking, Confirming};
@@ -150,20 +150,6 @@ pub(in crate::ui) fn answer(
         Ask::Show => page.state.details.show_clip(entry),
         Ask::Details => page.state.details.open_on(entry, crate::ui::details::Focus::None),
         Ask::Rename => page.state.details.open_on(entry, crate::ui::details::Focus::Name),
-        Ask::AddTag => {
-            let clips = chosen_with(page, clip);
-            if clips.len() == 1 {
-                page.state.details.open_on(entry, crate::ui::details::Focus::Tag);
-            } else {
-                let (anchor, tile) = anchor(ctx, clip);
-                crate::ui::select::tagging::open(page, clips, anchor, Some(tile));
-            }
-        }
-        Ask::AddToCollection => {
-            let clips = chosen_with(page, clip);
-            let (anchor, tile) = anchor(ctx, clip);
-            crate::ui::collections::open_quick_with(page, clips, anchor, Some(tile));
-        }
         Ask::Trim => view.actions.push(Action::Trim(clip)),
         Ask::Split => view.actions.push(Action::Split(clip)),
         Ask::OpenFolder => {
@@ -204,13 +190,6 @@ pub(in crate::ui) fn answer(
     ctx.request_repaint();
 }
 
-/// Where the tile of `clip` stands, for a popover that opens at it, and its id, which gets the
-/// focus back when the popover closes.
-fn anchor(ctx: &Context, clip: ClipId) -> (Rect, Id) {
-    let tile = tile::tile_id(clip);
-    (ctx.read_response(tile).map_or(Rect::NOTHING, |response| response.rect), tile)
-}
-
 /// The videos of [`chosen_with`]: what Show in folder and Copy file hand over.
 fn videos(page: &Page<'_>, clip: ClipId) -> Vec<PathBuf> {
     chosen_with(page, clip)
@@ -231,10 +210,10 @@ pub(in crate::ui) fn chosen_with(page: &Page<'_>, clip: ClipId) -> Vec<ClipId> {
 }
 
 /// A drag of the tile of `clip` started: its clips, or the selection's, go onto the page's
-/// drag for the collections rail (`crate::ui::collections`).
+/// drag (`crate::ui::drag_out`).
 pub(in crate::ui) fn drag(ctx: &Context, page: &Page<'_>, clip: ClipId) {
     let clips = chosen_with(page, clip);
-    egui::DragAndDrop::set_payload(ctx, crate::ui::collections::Dragged::Clips(clips));
+    crate::ui::drag_out::carry(ctx, &clips);
 }
 
 /// The add-on entry at `index` of the menu of `clip`: its question first when it asks one;

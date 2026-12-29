@@ -1,6 +1,6 @@
 //! An add-on's own drawing: its shapes in the space it gets, as large as fits and in the middle.
 
-use backspin_contract::drawing::{Anchor, Color, Dot, Drawing, Shape, curve};
+use backspin_contract::drawing::{Anchor, Color, Dot, Drawing, Face, Shape, curve};
 use resvg::tiny_skia::{Path, PathBuilder};
 
 use crate::canvas::{Ink, Rect, dark, faded, tone};
@@ -71,16 +71,17 @@ impl Drawer<'_> {
         let scale = place.scale;
         match shape {
             Shape::Line { points, width, color } => {
-                self.line(place.path(points, false).as_ref(), (width * scale, ink(*color)), false);
+                self.line(place.path(points, false).as_ref(), (width * scale, ink(*color)));
             }
             Shape::Trail { points, width, color, from, to } => {
-                let count = points.len().saturating_sub(1);
-                for (at, part) in points.windows(2).enumerate() {
+                let last = points.len().saturating_sub(1).max(1);
+                let point = |(at, point): (usize, &[f32; 2])| {
                     #[expect(clippy::cast_precision_loss, reason = "a share of a line")]
-                    let along = (at as f32 + 0.5) / count as f32;
+                    let along = at as f32 / last as f32;
                     let ink = faded(ink(*color), from + (to - from) * along);
-                    self.line(place.path(part, false).as_ref(), (width * scale, ink), true);
-                }
+                    (place.point(*point), width * scale, ink)
+                };
+                self.canvas.strip(points.iter().enumerate().map(point).collect());
             }
             Shape::Polygon { points, fill } => {
                 self.canvas.fill(place.path(points, true).as_ref(), ink(*fill));
@@ -107,11 +108,12 @@ impl Drawer<'_> {
                 }
                 self.canvas.window_ends(before);
             }
-            // The words of a cover are the app's own, whatever face a layer asks for.
-            Shape::Word { center, text, size, most, color, face: _, is_bold } => {
+            Shape::Word { center, text, size, most, color, face, is_bold } => {
                 let own = (text.as_str(), if *is_bold { 700 } else { 500 });
                 let sizes = (size * scale, most * scale);
+                self.words.begin_with(file_of(*face, *is_bold));
                 self.word(own, sizes, place.point(*center), ink(*color));
+                self.words.begin_with(None);
             }
             Shape::Icon { at, size, icon, color } => {
                 self.canvas.icon(&icon.0, place.rect(*at, [*size; 2]), ink(*color));
@@ -143,20 +145,18 @@ impl Drawer<'_> {
         self.canvas.fill(path.as_ref(), ink);
     }
 
-    /// A line of changing width and colour, in short pieces; its edge first.
+    /// A line of changing width and colour; its edge first.
     fn ink(&mut self, points: &[Dot], edge: Option<(f32, Color)>, place: Place) {
         let scale = place.scale;
         let drawn = curve(points, 2.0 / scale);
         let edge = edge.map(|(beyond, color)| (2.0 * beyond, Some(ink(color))));
         for (wider, own) in edge.into_iter().chain([(0.0, None)]) {
-            for [from, to] in drawn.array_windows::<2>() {
-                let alpha = f32::midpoint(from.color[3].into(), to.color[3].into()) / 255.0;
-                let [red, green, blue, _] = to.color;
-                let ink = faded(own.unwrap_or([red, green, blue, 255]), alpha);
-                let width = (f32::midpoint(from.width, to.width) + wider) * scale;
-                let path = place.path(&[from.at, to.at], false);
-                self.line(path.as_ref(), (width, ink), true);
-            }
+            let point = |dot: &Dot| {
+                let [red, green, blue, alpha] = dot.color;
+                let ink = faded(own.unwrap_or([red, green, blue, 255]), f32::from(alpha) / 255.0);
+                (place.point(dot.at), (dot.width + wider) * scale, ink)
+            };
+            self.canvas.strip(drawn.iter().map(point).collect());
         }
     }
 
@@ -196,6 +196,16 @@ impl Drawer<'_> {
         if let Some(line) = line {
             self.canvas.edge(rect, round, line);
         }
+    }
+}
+
+/// The file of a face that is Windows' own, as the player takes it.
+const fn file_of(face: Face, is_bold: bool) -> Option<&'static str> {
+    match face {
+        Face::App => None,
+        Face::Bahnschrift => Some("bahnschrift.ttf"),
+        Face::SegoeUi if is_bold => Some("segoeuib.ttf"),
+        Face::SegoeUi => Some("segoeui.ttf"),
     }
 }
 

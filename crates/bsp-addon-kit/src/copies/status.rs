@@ -11,6 +11,7 @@
 //! and names the one that started first; the page gets them all.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use bsp_addon::message::slot::{ClipSlot, MAX_LINKS, MAX_SLOTS, Phase, Tone};
 use bsp_addon::message::status::{Activity, FailedClip, InFlight, MAX_FAILED_LISTED, Problem};
@@ -22,7 +23,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 
 use super::moves::Moves;
-use super::{Desk, Shown};
+use super::{Desk, Shown, Shows};
 use crate::uploads::jobs::{Running, What};
 use crate::uploads::measure::{MEASURING, Speed};
 use crate::uploads::overview::{Look, Overview};
@@ -33,6 +34,7 @@ const DONE_KEPT: usize = 32;
 /// The apps' end of the status (module doc).
 pub(super) struct Board {
     notices: Option<PipeSender<AddonPipe>>,
+    shows: Arc<dyn Shows>,
     watching: HashSet<ClientId>,
     shown: Status,
     slots: Vec<ClipSlot>,
@@ -44,9 +46,10 @@ pub(super) struct Board {
 }
 
 impl Board {
-    pub(super) fn new(notices: Option<PipeSender<AddonPipe>>) -> Self {
+    pub(super) fn new(notices: Option<PipeSender<AddonPipe>>, shows: Arc<dyn Shows>) -> Self {
         Self {
             notices,
+            shows,
             watching: HashSet::new(),
             shown: Status::default(),
             slots: Vec::new(),
@@ -129,6 +132,9 @@ impl Board {
     }
 
     pub(super) fn broadcast(&self, message: &FromAddon) {
+        if let FromAddon::ClipChanged { clip } = message {
+            self.shows.clip_changed(clip);
+        }
         if let Some(notices) = &self.notices
             && let Err(error) = notices.broadcast(message)
         {

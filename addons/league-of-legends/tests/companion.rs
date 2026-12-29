@@ -6,7 +6,7 @@ use backspin::contract::place::{Place, Subject};
 use backspin::contract::view::{Kind, Value};
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip};
-use kit_matches::{InMatch, MatchEnded, MatchStarted, Matches, Outcome};
+use kit_matches::{InMatch, Kda, MatchEnded, MatchStarted, Matches, Outcome};
 use league_of_legends::{League, Prefs};
 use serde_json::{Value as Json, json};
 
@@ -124,8 +124,18 @@ fn the_clips_of_a_match_stand_together_under_champion_score_and_result() {
     assert_eq!((heading.chips[0].text.as_str(), heading.chips[0].tone), ("Victory", Tone::Good));
     assert_eq!(heading.picture, Some(letters("Ahri")), "until its picture is here");
     assert!(heading.pictures.is_empty(), "no letters for items");
-    assert_eq!(app.card(clips[0]).unwrap().line, "Ahri 3/1/4 · Victory");
     assert!(app.card(stranger).is_none());
+}
+
+#[test]
+fn a_clip_keeps_the_numbers_of_its_cut_when_the_match_goes_on() {
+    let mut app = app();
+    let [quiet, fight] = a_match(&mut app, "Win");
+    let line = |app: &mut TestApp<League>, clip| app.card(clip).unwrap().line;
+    assert_eq!(line(&mut app, quiet), "Ahri 0/1/4 · Victory");
+    assert_eq!(line(&mut app, fight), "Ahri 2/1/4 after 5 min · Victory");
+    let own = app.clip_now(fight).fact::<InMatch>().unwrap();
+    assert_eq!((own.cut.unwrap().kda, own.of.kda), (Kda::new(2, 1, 4), Kda::new(3, 1, 4)));
 }
 
 #[test]

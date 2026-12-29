@@ -20,8 +20,8 @@ use std::sync::Arc;
 
 use backspin_contract::link::AddonState;
 use backspin_contract::package::Theme;
-use serde::{Deserialize, Serialize};
 use egui::{Context, Ui};
+use serde::{Deserialize, Serialize};
 use ui_theme::theme::look::{self, Look};
 
 use crate::Places;
@@ -50,12 +50,7 @@ pub(crate) fn own(addons: &[AddonState], before: &[Own]) -> Vec<Own> {
 }
 
 /// Draws a surface that is `addon`'s alone, in its own look when it has one.
-pub fn dressed<R>(
-    places: &Places,
-    ui: &mut Ui,
-    addon: &str,
-    add: impl FnOnce(&mut Ui) -> R,
-) -> R {
+pub fn dressed<R>(places: &Places, ui: &mut Ui, addon: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     match places.look_of(addon) {
         Some(own) => look::scoped(ui, &own, add),
         None => add(ui),
@@ -63,12 +58,7 @@ pub fn dressed<R>(
 }
 
 /// [`dressed`] for a dialog or a popup of the add-on, with its ground.
-pub fn dressed_over<R>(
-    places: &Places,
-    ctx: &Context,
-    addon: &str,
-    add: impl FnOnce() -> R,
-) -> R {
+pub fn dressed_over<R>(places: &Places, ctx: &Context, addon: &str, add: impl FnOnce() -> R) -> R {
     match places.look_of(addon) {
         Some(own) => look::scoped_over(ctx, &own, add),
         None => add(),

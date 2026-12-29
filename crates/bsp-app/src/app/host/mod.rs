@@ -11,7 +11,7 @@
 //!   an add-on's settings with the settings pages' own rows.
 //! - [`pages`]: an add-on's page in the navigation and in the settings. [`games`]: its part of a
 //!   game's page.
-//! - [`pictures`]: the pictures add-ons show.
+//! - [`pictures`]: the pictures add-ons show; [`parts`]: the app's own clips inside their views.
 //! - [`asks`]: what an add-on asks the user or the app for: a question, a secret, a dialog of
 //!   its own, a page to open.
 //! - [`jobs`]: the work of add-ons the user can watch, in the corner where exports are.
@@ -33,9 +33,11 @@ pub mod key_text;
 pub mod line;
 pub mod list;
 pub mod pages;
+pub mod parts;
 pub mod pictures;
 pub mod pipe;
 pub mod sentences;
+mod storages;
 pub mod values;
 
 use std::path::{Path, PathBuf};
@@ -112,6 +114,8 @@ pub struct Host {
     pub drafts: values::Drafts,
     /// The looks they bring, and the one the app wears.
     pub looks: Looks,
+    /// Whether the line stood in the last pass.
+    was_up: bool,
     /// The language the host was told.
     told: Option<&'static str>,
 }
@@ -132,6 +136,7 @@ impl Host {
             first: first::First::new(is_first_start),
             drafts: values::Drafts::default(),
             looks: Looks::default(),
+            was_up: false,
             told: None,
         }
     }
@@ -195,17 +200,29 @@ pub fn follow(app: &mut App, ctx: &Context) {
         ctx.request_repaint();
     }
     pictures::follow(app, ctx, is_new);
+    storages::follow(app);
     if app.host.looks.follow(&app.host.places) {
         dress(app, ctx);
     }
+    rest(app);
+    let is_up = matches!(app.host.state(), State::Up);
+    if std::mem::replace(&mut app.host.was_up, is_up) && !is_up {
+        app.host.places.forget_host();
+    }
+    if app.host.places.take_host_gone() {
+        app.host.asks.forget();
+    }
     let tag = language().tag;
-    if app.host.places.is_known() && app.host.told != Some(tag) {
+    if !is_up {
+        // The next host is told again.
+        app.host.told = None;
+    } else if app.host.places.is_known() && app.host.told != Some(tag) {
         app.host.told = Some(tag);
         app.host.places.send(ToHost::Language(tag.to_owned()));
     }
-    if app.host.places.take_changed_clips().is_some() {
-        // The library reads its folder again and leaves every card that did not change.
-        app.library.refresh(&app.background);
+    if let Some(clips) = app.host.places.take_changed_clips() {
+        let clips: Option<Vec<ClipId>> = clips.into_iter().map(library_id).collect();
+        app.library.read_again(&clips.unwrap_or_default(), &app.background);
     }
     asks::follow(app, ctx);
     jobs::follow(app);
@@ -218,6 +235,23 @@ pub fn follow(app: &mut App, ctx: &Context) {
         _ => return,
     };
     super::actions::navigate(app, ctx, Move::Open(home));
+}
+
+/// Lets go of the host while no add-on is on and no page or first start asks for one: a Backspin
+/// that only records runs no program but the recorder and itself.
+fn rest(app: &App) {
+    let places = &app.host.places;
+    let is_asked = match app.history.current() {
+        Page::Addons | Page::OneAddon(_) | Page::OwnSettings(_) => true,
+        _ => app.host.first.is_open(),
+    };
+    let is_needed = is_asked
+        || !places.is_known()
+        || places.is_switching()
+        || places.addons().iter().any(|addon| addon.is_on);
+    if !is_needed && matches!(app.host.state(), State::Up) {
+        app.host.line.rest();
+    }
 }
 
 /// Puts the look the user picked on, tells the settings which there are, and keeps the choice.

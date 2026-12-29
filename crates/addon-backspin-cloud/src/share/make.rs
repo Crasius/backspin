@@ -278,6 +278,7 @@ impl Maker<'_> {
             video,
             sound: SoundAsk::Mix { bitrate: SOUND, gains: Vec::new() },
             overlay: overlay.cloned(),
+            layers: None,
         };
         let hears = (self.hands.stop, told.as_ref() as &dyn Fn(u64, u64));
         export((self.exporter, self.hands.in_front()), &work.0, &job, hears)

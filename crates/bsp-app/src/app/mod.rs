@@ -53,7 +53,7 @@ use ui_settings::{Frames, Level, LibraryClip, SettingsPage, Setup};
 use ui_theme::theme::{self, tokens};
 use ui_theme::toasts::Toasts;
 use ui_theme::zoom::{self, Zoom};
-use ui_view::{Looks, NoParts, Painter};
+use ui_view::{Looks, Painter};
 use ui_widgets::layout::{panel, settle};
 
 use self::addons::Addons;
@@ -202,7 +202,6 @@ impl App {
             utc_offset_minutes,
             pictures,
             writes: parts.writes,
-            collections: parts.collections,
         };
         let labels = settings.settings.auto_clips.verdict_labels;
         let workers = (background.spawner(), parts.strips, paths.kept_strips_dir().ok());
@@ -238,7 +237,7 @@ impl App {
             moves,
             splits: split::Splits::new(files),
             recodes: recodes::Recodes::new(paths.local_dir()),
-            exports: exports::Exports::new(ctx, &clock, paths.local_dir()),
+            exports: exports::Exports::new(ctx, &clock, paths.local_dir(), parts.layers),
             stage: Stage::new(ctx, editor, parts.editor_sound, &ui_state.value),
             clock,
             background,
@@ -357,7 +356,7 @@ impl App {
     }
 
     /// The add-ons follow their switches when the settings changed (`addons`).
-    fn follow_addons(&mut self) {
+    pub(in crate::app) fn follow_addons(&mut self) {
         let revision = self.settings.revision();
         if self.addons_kept.follow != Some(revision) {
             self.addons_kept.follow = Some(revision);
@@ -381,10 +380,10 @@ impl App {
         let paths = self.paths.clone().with_storage(storage);
         if paths.clips_dir() != self.sources.paths.clips_dir() {
             self.sources.paths = paths;
-            let (rail, without_subs) = self.library.rail_state();
             self.library = Library::new(self.sources.clone(), self.library.filter().clone())
                 .with_details_open(self.library.is_details_open())
-                .with_rail(rail, without_subs);
+                .with_rail(self.library.is_rail_open())
+                .with_grouping(self.library.grouping().clone());
             self.usage_of = None;
         }
     }
@@ -459,8 +458,14 @@ impl App {
                     }
                     match page {
                         Page::Library => self.show_library(&mut under, body, &mut out),
-                        Page::Own(slot) => self.show_own(&mut under, body, slot, &mut out),
-                        page => self.show_settings(&mut under, body, page, &mut out),
+                        Page::Own(slot) => {
+                            self.poll_library(ui.ctx(), &mut out);
+                            self.show_own(&mut under, body, slot, &mut out);
+                        }
+                        page => {
+                            self.poll_library(ui.ctx(), &mut out);
+                            self.show_settings(&mut under, body, page, &mut out);
+                        }
                     }
                 }
                 if is_open {
@@ -473,18 +478,19 @@ impl App {
                         addons::ui::copy_line(ui.ctx(), &self.addons, entry, is_here)
                     });
                     self.stage.set_copy_lines(line, job);
-                    self.stage.set_collections(&self.library);
-                    // Before the stage, so the quick add over it takes its keys (Escape) first.
-                    self.show_library_over(ui, &mut out);
+                    self.poll_library(ui.ctx(), &mut out);
                     let (stage, notes) = (&mut self.stage, (&mut self.toasts, &mut self.exports));
+                    let mut parts = host::parts::AppParts::new(&self.library, &self.pictures);
                     let view = frame::View { t: reveal, is_over };
                     let painter = Painter {
                         places: &self.host.places,
                         pictures: &mut self.pictures,
-                        parts: &mut NoParts,
+                        parts: &mut parts,
                     };
                     let show = |ui: &mut Ui| stage.show(ui, notes, painter);
                     out.editor = frame::stage_view(ui, body, view, show);
+                    let done = parts.done();
+                    host::parts::run(self, ui.ctx(), done);
                 } else {
                     out.editor = self.stage.poll(ui, &mut self.toasts);
                     // Toasts stand in the page's corner, never over the title bar (UL-14).
@@ -499,33 +505,19 @@ impl App {
             .inner
     }
 
-    /// The library's popovers over the stage: the quick add the Viewer's C opened. Under the Viewer
-    /// the library draws in a disabled `Ui` that leaves its popovers out (UL-10); here they stand
-    /// in a foreground layer and, drawn before the stage, take the pointer and their keys (Escape)
-    /// ahead of the Viewer.
-    fn show_library_over(&mut self, ui: &mut Ui, out: &mut PageOut) {
+    /// The library's reads and writes go on while another page stands in its place.
+    fn poll_library(&mut self, ctx: &egui::Context, out: &mut PageOut) {
         let settings = self.settings.settings();
-        let copies = addons::ui::HostCopies {
-            addons: &self.addons,
-            trims: &self.trims,
-            deletes: &self.addons_kept.deletes,
-        };
-        let recordings = |game: &GameId| settings.recording_for(game);
-        let mut view =
-            View::new(&self.background, &mut self.toasts, &settings.hotkeys, &settings.recording)
-                .with_library(settings.library)
-                .with_exports(&settings.export.presets)
-                .with_recordings(&recordings)
-                .with_preview(&mut self.preview)
-                .with_copies(&copies)
-                .with_pointer(self.pointer.has_come() && ui.is_enabled());
-        self.library.show_over(ui, &mut view);
+        let (hotkeys, recording) = (&settings.hotkeys, &settings.recording);
+        let mut view = View::new(&self.background, &mut self.toasts, hotkeys, recording);
+        self.library.poll(ctx, &mut view);
         out.library.append(&mut view.actions);
     }
 
     /// The library page in `rect`: its head, the notice under it and the library.
     fn show_library(&mut self, ui: &mut Ui, rect: Rect, out: &mut PageOut) {
         let alerts: &[Alert] = if self.words.hidden.is_some() { &[] } else { &self.words.alerts };
+        let pages = host::pages::tabs(&mut self.host, &Place::Page);
         let settings = self.settings.settings();
         let copies = addons::ui::HostCopies {
             addons: &self.addons,
@@ -533,7 +525,7 @@ impl App {
             deletes: &self.addons_kept.deletes,
         };
         let recordings = |game: &GameId| settings.recording_for(game);
-        let mut view =
+        let view =
             View::new(&self.background, &mut self.toasts, &settings.hotkeys, &settings.recording)
                 .with_library(settings.library)
                 .with_exports(&settings.export.presets)
@@ -543,7 +535,6 @@ impl App {
                 .with_pointer(self.pointer.has_come() && ui.is_enabled());
         let state = quick::state_line(&self.words.state, &self.settings);
         let (library, state) = (&mut self.library, state.as_ref());
-        let pages = host::pages::tabs(&mut self.host, &Place::Page);
         let addons = frame::AddonHead {
             host: &self.host,
             pages: &pages,
@@ -569,6 +560,7 @@ impl App {
             notice::show(ui, alerts)
         });
         let below = Rect::from_min_max(pos2(rect.left(), top.cursor().top()), rect.max);
+        let mut view = view.with_places(&self.host.places, &mut self.pictures);
         ui_widgets::within(&mut page, below, |ui| library.show(ui, &mut view));
         out.library = view.actions;
     }
@@ -760,7 +752,7 @@ impl eframe::App for App {
         self.zoom.show_overlay(&ctx, &mut self.ui_state.ui_scale);
         self.ui_state.library.clone_from(self.library.filter());
         self.ui_state.details_open = self.library.is_details_open();
-        self.ui_state.keep_rail(&self.library);
+        self.ui_state.keep_library(&self.library);
         self.ui_state.keep_levels(self.stage.editor().levels());
         self.ui_state.playback = self.stage.editor().playback();
         self.ui_state.keep_player(self.stage.editor());

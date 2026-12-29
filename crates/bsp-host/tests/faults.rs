@@ -1,40 +1,23 @@
 //! What a bad add-on can do to the host and to the others: nothing. Each test runs a module of a
 //! few lines that shows a view and, at a click, does the one thing it is there for.
 
+#![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+
 mod support;
 
 use std::time::Duration;
 
 use backspin_contract::link::{About, Condition, FromHost, ToHost, Who};
-use backspin_contract::message::{FromAddon, ViewId};
-use backspin_contract::package::Setup;
-use backspin_contract::place::{Content, Contribution, Place as Where};
-use backspin_contract::view::{Kind, Node, TextStyle, Value};
-use backspin_contract::{Blob, encode};
+use backspin_contract::message::ViewId;
+use backspin_contract::place::Content;
+use backspin_contract::view::Value;
 use bsp_host::{Host, Seams};
 use bsp_wasm::Limits;
-use support::module::{ASKED, Module};
+use support::module::{page, showing};
 use support::{App, Place};
 
-/// A module that shows `size` bytes of text in every view, and at an `Act` runs `act` and shows
-/// it again.
-fn module(size: usize, act: &str) -> Vec<u8> {
-    let kind = Kind::Text { text: "x".repeat(size), style: TextStyle::default() };
-    let content = Blob(encode(&Content::View(Node { kind, ..Node::default() })));
-    let shown = || {
-        let content = content.clone();
-        vec![FromAddon::Shown { view: ViewId(ASKED), revision: 1, content }]
-    };
-    Module::new(setup()).on("Show", "", shown()).on("Act", act, shown()).made()
-}
-
-fn setup() -> Setup {
-    let contributions = vec![Contribution::new("page", Where::Page, "Page")];
-    Setup { contributions, ..Setup::default() }
-}
-
 fn started(place: &Place, limits: Limits, size: usize, act: &str) -> (Host, App) {
-    place.package("bad", &module(size, act), Some(setup()));
+    place.package("bad", &showing(size, act), Some(page()));
     let host = place.host(limits, Seams::default());
     let app = place.app(Who::App);
     app.switch("bad", true);

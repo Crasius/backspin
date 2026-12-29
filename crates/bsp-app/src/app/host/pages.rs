@@ -10,7 +10,7 @@
 use std::rc::Rc;
 
 use backspin_contract::link::About;
-use backspin_contract::place::Place;
+use backspin_contract::place::{Content, Place};
 use bsp_i18n::t;
 use egui::{Id, Rect, Ui, UiBuilder, vec2};
 use ui_theme::theme::{self, tokens};
@@ -19,6 +19,7 @@ use ui_view::{Added, NoParts, Painter, Pictures};
 use ui_widgets::controls::{dropdown, tabs};
 use ui_widgets::layout::panel;
 
+use super::parts::AppParts;
 use super::{Host, Slot};
 use crate::app::App;
 use crate::app::nav::Page;
@@ -142,23 +143,22 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, added: &Added, about: &About
     let salt = (&added.addon, &added.contribution.id);
     let mut page = ui.new_child(UiBuilder::new().id_salt(salt).max_rect(rect));
     page.set_clip_rect(rect.intersect(ui.clip_rect()));
-    let mut painter = Painter {
-        places: &app.host.places,
-        pictures: &mut app.pictures,
-        parts: &mut NoParts,
-    };
-    if added.contribution.place != Place::Page {
-        painter.page(&mut page, added, about);
-        return;
-    }
     let places = &app.host.places;
-    let has_ground = places.look_of(&added.addon).is_some();
-    looks::dressed(places, &mut page, &added.addon, |page| {
-        if has_ground {
-            page.painter().rect_filled(rect, 0, theme::palette(page.ctx()).frame);
-        }
-        painter.page(page, added, about);
-    });
+    let mut parts = AppParts::new(&app.library, &app.pictures);
+    let mut painter = Painter { places, pictures: &mut app.pictures, parts: &mut parts };
+    if added.contribution.place == Place::Page {
+        let has_ground = places.look_of(&added.addon).is_some();
+        looks::dressed(places, &mut page, &added.addon, |page| {
+            if has_ground {
+                page.painter().rect_filled(rect, 0, theme::palette(page.ctx()).frame);
+            }
+            painter.page(page, added, about);
+        });
+    } else {
+        painter.page(&mut page, added, about);
+    }
+    let done = parts.done();
+    super::parts::run(app, ui.ctx(), done);
 }
 
 /// The head of an add-on's page in the settings; the room under it.

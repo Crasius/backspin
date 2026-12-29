@@ -2,6 +2,8 @@
 //! from `cargo build --release --target wasm32-wasip1` in `addons/`; without them there is nothing
 //! to run, so these tests run when asked for.
 
+#![expect(clippy::unwrap_used, clippy::panic, reason = "a test fails by panicking")]
+
 mod support;
 
 use std::io::{Read as _, Write as _};

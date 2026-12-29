@@ -1,0 +1,21 @@
+[package]
+name = "send-to-phone"
+description = "Hands a clip to your phone at home with a code to scan."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[package.metadata.backspin]
+name = "Send to phone"
+icon = "broadcast"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin.workspace = true

@@ -65,10 +65,10 @@ impl Clips {
     /// The clips a query names, for the add-on `addon`: a fact without an add-on before it is
     /// its own.
     pub fn find(&self, query: &Query, addon: &str) -> Vec<Clip> {
-        let fact = query.fact.as_ref().map(|name| match name.contains('/') {
-            true => name.clone(),
-            false => format!("{addon}/{name}"),
-        });
+        let fact = query
+            .fact
+            .as_ref()
+            .map(|name| if name.contains('/') { name.clone() } else { format!("{addon}/{name}") });
         let fits = |clip: &Clip| {
             query.game.as_ref().is_none_or(|game| clip.game == *game)
                 && query.from.is_none_or(|from| clip.created >= from)

@@ -30,8 +30,17 @@ pub(crate) struct State {
     pub cards: cards::Cards,
     /// What an add-on put on the wall in place of all clips.
     pub scope: Option<scope::Scope>,
+    /// Whether an add-on puts a section into the rail, as of the last frame of the page.
+    pub has_rail: bool,
     /// The user closed the rail; the app keeps it.
     pub is_rail_closed: bool,
     /// The height the heads over the wall took when they were drawn last.
     pub heads: f32,
+}
+
+impl State {
+    /// The add-on whose clips stand on the wall in place of all, and its key for them.
+    pub fn shown(&self) -> Option<(&str, &str)> {
+        self.scope.as_ref().map(|scope| (scope.addon.as_str(), scope.shows.key.as_str()))
+    }
 }

@@ -3,10 +3,14 @@
 //! the first start. With `BSP_SHOTS` set it writes each of them in the dark and the light look, at a
 //! large and the smallest window.
 
+use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
-use backspin_contract::op::Op;
+use backspin_contract::op::{ClipOp, Op};
 use backspin_contract::package::{self, Package, Permission};
+use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, TextStyle, Weight};
+use bsp_draw::reel::Reader;
+use bsp_model::clip::overlay;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
@@ -15,6 +19,7 @@ use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::shots;
 
 use super::{Clip, Stage, World, shots_on};
+use crate::app::exports::layers::NoLayers;
 use crate::app::host::fake::{self, FakeHost};
 use crate::app::nav::{Page, Section};
 use crate::app::ui_state::UiState;
@@ -126,13 +131,6 @@ fn a_question_names_who_asks_and_the_answer_goes_back() {
     assert!(stage.harness.query_by_label("Send to discord.com?").is_some());
     assert!(stage.harness.query_by_label_contains("Discord sends to discord.com").is_some());
     click(&mut stage, Role::Button, "Send");
-    let answers = |host: &FakeHost, ask: u64| {
-        let told = host.take_told();
-        told.into_iter().find_map(|said| match said {
-            ToHost::Answer { ask: own, result } if own == ask => Some(result.is_ok()),
-            _ => None,
-        })
-    };
     assert_eq!(answers(&host, 7), Some(true));
 
     let op = Op::Confirm {
@@ -145,6 +143,98 @@ fn a_question_names_who_asks_and_the_answer_goes_back() {
     stage.settle();
     press(&mut stage, Modifiers::NONE, Key::Escape);
     assert_eq!(answers(&host, 8), Some(false), "Escape is a no");
+
+    let op = Op::Confirm {
+        title: "Backspin Update".to_owned(),
+        text: "It is ready.".to_owned(),
+        yes: "Install".to_owned(),
+        is_danger: false,
+    };
+    host.say(FromHost::Ask { ask: 9, addon: "highlights".to_owned(), op });
+    stage.settle();
+    assert!(stage.harness.query_by_label("From the add-on Highlights").is_some(), "it signs");
+    press(&mut stage, Modifiers::NONE, Key::Enter);
+    assert_eq!(answers(&host, 9), Some(false), "a stray Enter is a no");
+}
+
+/// What the user answered to `ask`, when they did.
+fn answers(host: &FakeHost, ask: u64) -> Option<bool> {
+    host.take_told().into_iter().find_map(|said| match said {
+        ToHost::Answer { ask: own, result } if own == ask => Some(result.is_ok()),
+        _ => None,
+    })
+}
+
+#[test]
+fn clips_an_add_on_wants_gone_are_asked_for_and_deleted_as_the_users_own() {
+    let host = host();
+    let mut stage = start("host-delete", &host, &UiState::default());
+    click(&mut stage, Role::Tab, "Match history");
+    let delete = |clip| {
+        let clips = vec![host::contract_id(ClipId::from_u128(clip))];
+        let op = Op::Clips(ClipOp::Delete(clips));
+        FromHost::Ask { ask: 7, addon: "highlights".to_owned(), op }
+    };
+    host.say(delete(2));
+    stage.settle();
+    press(&mut stage, Modifiers::NONE, Key::Enter);
+    assert_eq!(answers(&host, 7), Some(false), "the question starts on Cancel");
+    assert_eq!(stage.harness.state().library.entries().len(), 3);
+
+    let video = |stage: &Stage| {
+        let entry = stage.harness.state().library.entry(ClipId::from_u128(2)).unwrap();
+        entry.video_path.clone()
+    };
+    let video = video(&stage);
+    host.say(delete(2));
+    stage.settle();
+    click(&mut stage, Role::Button, "Delete");
+    assert_eq!(answers(&host, 7), Some(true));
+    stage.until("the clip gone", |app| app.library.entries().len() == 2);
+    assert!(!video.exists());
+}
+
+#[test]
+fn a_new_host_begins_with_an_empty_screen() {
+    let host = host();
+    let mut stage = start("host-again", &host, &UiState::default());
+    let job = JobState { id: 1, addon: "highlights".to_owned(), ..JobState::default() };
+    host.jobs(vec![job]);
+    let op = Op::Confirm {
+        title: "Delete the film?".to_owned(),
+        text: String::new(),
+        yes: "Delete".to_owned(),
+        is_danger: true,
+    };
+    host.say(FromHost::Ask { ask: 3, addon: "highlights".to_owned(), op });
+    stage.settle();
+    assert!(stage.harness.state().host.asks.is_open());
+    assert_eq!(stage.harness.state().host.places.jobs().len(), 1);
+
+    let addons = stage.harness.state().host.places.addons().as_ref().clone();
+    host.say(FromHost::Welcome { contract: backspin_contract::CONTRACT, addons });
+    stage.settle();
+    assert!(!stage.harness.state().host.asks.is_open(), "nobody waits for the answer any more");
+    assert!(stage.harness.state().host.places.jobs().is_empty());
+    assert_eq!(answers(&host, 3), None, "and the new host is not told one");
+}
+
+#[test]
+fn a_clip_an_add_on_changed_is_read_again_and_not_the_library() {
+    let host = host();
+    let mut stage = start("host-changed", &host, &UiState::default());
+    let clip = ClipId::from_u128(2);
+    let entry = stage.harness.state().library.entry(clip).unwrap().clone();
+    bsp_store::library::rename(&entry, "Ace on Mirage").unwrap();
+    // Nobody named this one: only a look at the whole folder would find it.
+    Clip::new(9).seed(&stage.harness.state().sources.paths, None, |_| {});
+    host.say(FromHost::ClipsChanged(vec![host::contract_id(clip)]));
+    stage.until("the new title", |app| {
+        let entry = app.library.entry(clip).unwrap();
+        ui_library::logic::words::title(&entry.sidecar) == "Ace on Mirage"
+    });
+    stage.settle();
+    assert_eq!(stage.harness.state().library.entries().len(), 3, "the folder was left alone");
 }
 
 #[test]
@@ -187,10 +277,33 @@ fn the_first_start_asks_once_and_sets_only_switches() {
     assert_eq!(stage.page(), Page::Library);
     let addons = stage.harness.state().host.places.addons();
     assert!(addons.iter().all(|addon| !addon.is_on), "every add-on is off");
+    assert_only_records(&stage, &host);
+
     let world = stage.into_world();
     let mut parts = world.parts();
     assert!(parts.ui_state.value.setup_seen, "it is through for good");
     parts.host = host.parts();
+    host.take_told();
+    let mut stage = world.start_with(parts);
+    stage.settle();
+    assert_only_records(&stage, &host);
+    assert_eq!(host.take_told(), [], "nobody asked for the host");
+    stage.open(Page::Addons);
+    assert!(host.is_up(), "the list of add-ons is the host's");
+    assert!(stage.harness.query_by_role_and_label(Role::Switch, "Discord").is_some());
+    stage.open(Page::Library);
+    assert_only_records(&stage, &host);
+}
+
+/// The smallest Backspin: no host runs, and nothing of an add-on stands anywhere.
+fn assert_only_records(stage: &Stage, host: &FakeHost) {
+    assert!(!host.is_up(), "no host runs");
+    let places = &stage.harness.state().host.places;
+    for piece in fake::addons().iter().flat_map(|addon| &addon.package.setup.contributions) {
+        let there = places.at_every_game(&piece.place);
+        assert!(there.is_empty(), "{:?} shows {:?}", piece.place, there[0].contribution.title);
+    }
+    assert!(stage.harness.query_by_role(Role::Tab).is_none(), "the library has no navigation");
 }
 
 /// The two themes that come with Backspin, as their packages say them, beside the other add-ons.
@@ -262,6 +375,55 @@ fn an_add_ons_page_wears_its_own_colours_until_the_user_switches_them_off() {
     switch(&mut stage, "Use the add-on's own colours");
     assert!(!wears(&stage));
     assert_eq!(stage.harness.state().ui_state.hidden_pieces, [format!("{id}/:look")]);
+}
+
+/// What an add-on draws over a clip comes to an export as the player shows it: where the user put
+/// it, in the colours worn, for the whole clip, and not at all once the add-on is off.
+#[test]
+fn an_export_gets_the_layers_the_player_shows() {
+    let mut addons = fake::addons();
+    let layer = Contribution::new("keys", Place::Overlay, "Keys");
+    addons[0].package.setup.contributions.push(layer);
+    let id = addons[0].package.id.clone();
+    let piece = format!("{id}/keys");
+    let drawing = Drawing::new(216.0, 108.0).rect([0.0; 2], [216.0, 108.0], 4.0, Color::Text);
+    let host = FakeHost::new(addons).with_layer(&piece, &drawing, 30);
+    // Twice as large as the add-on draws it.
+    let put = overlay::Place { x: 2_500, y: 7_500, height: 1_852 };
+    let layers = vec![((id.clone(), "keys".to_owned()), put)];
+    let mut stage = start("host-layers", &host, &UiState { layers, ..UiState::default() });
+
+    let folder = stage.world.scratch.paths().local_dir().join("layers");
+    let entry = stage.harness.state().library.entries()[0].clone();
+    let layers = stage.harness.state().exports.layers();
+    let gathered = |stage: &mut Stage| {
+        let (_, asked) = layers.ask(&entry.video_path, None).unwrap();
+        stage.settle();
+        asked.write(&folder).unwrap()
+    };
+    let file = gathered(&mut stage).unwrap();
+    let mut reader = Reader::new(std::fs::File::open(file.path()).unwrap()).unwrap();
+    assert!((reader.reel().size[1] - 1080.0).abs() < f32::EPSILON);
+    let last = u64::try_from(entry.sidecar.duration.as_hns() / 10).unwrap() - 1;
+    for at in [0, last] {
+        let shown = reader.at(at).unwrap();
+        let [Some((drawn, stands))] = shown.as_slice() else { panic!("one layer at {at}") };
+        assert!(matches!(&drawn.shapes[..], [Shape::Rect { fill: Some(Color::Rgba(..)), .. }]));
+        assert!((stands.point * 1080.0 - 2.0).abs() < 0.01, "{stands:?}");
+        assert!((stands.middle[0] - 0.25).abs() < 0.001 && (stands.middle[1] - 0.75).abs() < 0.001);
+    }
+    drop(reader);
+    let path = file.path().to_path_buf();
+    drop(file);
+    assert!(!path.exists(), "it goes with the export");
+
+    let (stop, asked) = layers.ask(&entry.video_path, None).unwrap();
+    stop.now();
+    assert_eq!(asked.write(&folder).err(), Some(NoLayers::Cancelled));
+
+    stage.harness.state().host.places.switch(&id, false);
+    stage.settle();
+    assert!(gathered(&mut stage).is_none(), "nothing of an add-on that is off");
 }
 
 /// A page with a title, a card and a few lines of matches.

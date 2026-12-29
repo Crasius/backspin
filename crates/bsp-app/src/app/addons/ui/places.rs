@@ -17,7 +17,6 @@
 //!   sidebar's search draw what holds in that frame.
 
 use backspin_contract::link::ToHost;
-use backspin_contract::place::Place as Contributes;
 use bsp_i18n::{Text, language, t, text};
 use bsp_ipc::storage::message::status::{Activity, Space, Status};
 use bsp_model::addon::AddonId;
@@ -28,9 +27,8 @@ use ui_settings::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 
 use super::super::link::LinkState;
 use super::super::{Standing as Stands, Storage};
-use crate::app::App;
-use crate::app::host;
-use crate::app::nav::Page;
+use crate::app::nav::{Move, Page};
+use crate::app::{App, actions, host};
 
 const NEW_STAY: Text = text!("places.new_stay");
 
@@ -164,17 +162,12 @@ pub fn start_again(app: &App, id: &str) {
     }
 }
 
-/// Opens the page the storage `id` brings into the settings, or its own on the Add-ons page.
+/// Opens the page the storage `id` has in the settings, or the Add-ons page while it has none.
 pub fn open(app: &mut App, ctx: &Context, id: &str) {
     let Some(addon) = app.addons.storage(id).map(|own| own.addon.clone()) else { return };
-    let pages = app.host.places.at(&Contributes::Settings, None);
-    let page = pages.iter().find(|page| page.addon == addon);
-    let asked = match page {
-        Some(page) => host::manage::list::Asked::Settings(addon, page.contribution.id.clone()),
-        None => host::manage::list::Asked::Open(addon),
-    };
+    let page = host::page_of(&mut app.host, &addon).unwrap_or(Page::Addons);
     app.settings_query.clear();
-    host::run(app, ctx, asked);
+    actions::navigate(app, ctx, Move::Open(page));
 }
 
 /// Switches the storage `id` on or off.

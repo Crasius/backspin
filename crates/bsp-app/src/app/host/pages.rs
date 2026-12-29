@@ -9,24 +9,26 @@
 //!   Its page has a switch between the games on top, in the navigation's order; one game alone has
 //!   none. The tab opens the game that was open last, across starts too, and whatever opens a page
 //!   of another game (a link, a key, the command search) moves the switch with it.
-//! - **The settings' sidebar names whose page it is**, as "Uploads" among Backspin's own pages says
-//!   nobody's: the add-on's name, and the page's after it only where an add-on has several. The page
-//!   itself has its own title.
-//! - A page whose add-on was switched off or taken out is gone ([`is_gone`]); the shell goes home.
+//! - **The settings' sidebar has one item per page**, by the page's own title.
+//! - A page of the navigation whose add-on was switched off or taken out is gone ([`is_gone`]); the
+//!   shell goes home. One of the settings says that its add-on is off ([`settings_page`]).
 
 use std::rc::Rc;
 
-use backspin_contract::link::About;
+use backspin_contract::link::{About, Condition};
 use backspin_contract::place::{Content, Place, Topic};
 use bsp_i18n::t;
-use egui::{Id, Rect, Sense, Ui, UiBuilder, vec2};
+use egui::{Align2, Id, Rect, Sense, Ui, UiBuilder, vec2};
 use ui_settings::SettingsPage;
-use ui_theme::theme::{self, tokens};
+use ui_theme::theme;
+use ui_theme::theme::tokens::{self, TypeRole};
 use ui_view::looks;
 use ui_view::{Added, NoParts, Painter, Pictures};
+use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::{dropdown, tabs};
 use ui_widgets::layout::{page, panel};
 
+use super::manage::list::{Asked, TITLE};
 use super::parts::AppParts;
 use super::{Host, Slot};
 use crate::app::App;
@@ -137,19 +139,20 @@ pub fn keep_last(app: &mut App) {
     }
 }
 
+/// The title of the page of `slot`.
+#[cfg(test)]
+pub fn title_of(host: &Host, slot: Slot) -> String {
+    added(host, slot).map_or_else(String::new, |added| title(&added))
+}
+
 /// The add-ons' pages in the settings, as items of the sidebar.
 pub fn in_settings(host: &mut Host) -> Vec<(Page, String)> {
     let all = standing(host, &Place::Settings);
-    let item = |added: &Rc<Added>| {
-        let has_one = all.iter().filter(|other| other.addon == added.addon).count() == 1;
-        let title = match title(added) {
-            title if title == added.addon_name => title,
-            _ if has_one => added.addon_name.clone(),
-            title => format!("{}: {title}", added.addon_name),
-        };
-        (Page::OwnSettings(host.slot(&added.addon, &added.contribution.id)), title)
+    let own = |added: &Rc<Added>| {
+        let page = Page::OwnSettings(host.slot(&added.addon, &added.contribution.id));
+        (page, title(added))
     };
-    all.iter().map(item).collect()
+    all.iter().map(own).collect()
 }
 
 /// The navigation in the library's head: "Clips" and the add-ons' pages, as tabs where `room`
@@ -288,7 +291,44 @@ pub fn settings_head(ui: &mut Ui, content: Rect, title: &str) -> Rect {
     content.with_min_y(band.bottom())
 }
 
-/// The title of the page of `slot`.
-pub fn title_of(host: &Host, slot: Slot) -> String {
-    added(host, slot).map_or_else(String::new, |added| title(&added))
+/// An add-on's page in the settings, in `content` under its head. Until the add-on has shown
+/// something, and when it stopped or is off, the place says so in the app's words. What the user
+/// asked of it.
+pub fn settings_page(app: &mut App, ui: &mut Ui, content: Rect, slot: Slot) -> Option<Asked> {
+    let Some(added) = added(&app.host, slot) else {
+        let below = settings_head(ui, content, TITLE.get());
+        say(ui, below, t!("addons.page_off"));
+        return None;
+    };
+    let below = settings_head(ui, content, &title(&added));
+    let addons = app.host.places.addons();
+    let addon = addons.iter().find(|own| own.package.id == added.addon);
+    let shows = app.host.places.show(&added, About::None).is_some();
+    match addon.map(|own| &own.condition) {
+        Some(Condition::Paused(why)) => stopped(ui, below, (&added.addon, why)),
+        Some(Condition::Stopped(why)) if !shows => stopped(ui, below, (&added.addon, why)),
+        _ if !shows => {
+            say(ui, below, t!("addons.page_starting"));
+            None
+        }
+        _ => {
+            draw(app, ui, below, (&added, &About::None), |_, _| {});
+            None
+        }
+    }
+}
+
+/// Why the add-on shows nothing, with the way to start it again under it.
+fn stopped(ui: &mut Ui, rect: Rect, (addon, why): (&str, &str)) -> Option<Asked> {
+    say(ui, rect, &t!("addons.stopped_why", why));
+    let size = vec2(160.0, tokens::ROW_CONTROL);
+    let below = Rect::from_center_size(rect.center() + vec2(0.0, 40.0), size);
+    let again = ui_widgets::within(ui, below, |ui| Button::secondary(t!("start_again")).show(ui));
+    again.clicked().then(|| Asked::Restart(addon.to_owned()))
+}
+
+/// Words in the middle of the page's place.
+fn say(ui: &Ui, rect: Rect, words: &str) {
+    let (font, ink) = (TypeRole::Body.font(), theme::palette(ui.ctx()).text_secondary);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, words, font, ink);
 }

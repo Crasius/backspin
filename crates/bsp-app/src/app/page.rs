@@ -3,12 +3,12 @@
 //! what the user asked for comes back in [`PageOut`].
 
 use bsp_model::game::GameId;
-use egui::{CentralPanel, Frame, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{CentralPanel, Frame, Rect, Ui, UiBuilder, Vec2, pos2};
 use ui_editor::EditorAction;
 use ui_library::View;
 use ui_theme::theme::{self, tokens};
 use ui_view::Painter;
-use ui_widgets::layout::{panel, settle};
+use ui_widgets::layout::{self, settle};
 
 use super::nav::{Move, Page, Section};
 use super::notice::Alert;
@@ -189,21 +189,12 @@ fn show_own(app: &mut App, ui: &mut Ui, rect: Rect, slot: host::Slot, out: &mut 
 fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mut PageOut) {
     let (bar, content) = frame::sidebar::split(rect);
     let found = app.settings.finds(&app.settings_query);
-    let finds_addons = app.settings.finds_addons(&app.settings_query);
     let items = host::pages::in_settings(&mut app.host);
-    let query = (&mut app.settings_query, found.as_slice());
+    let query = (&mut app.settings_query, found.as_slice(), None);
     let tips = ui_settings::asks_for_tips(&app.settings);
-    let pages = frame::sidebar::Pages { own: &items, finds_addons, asks_for_tips: tips };
-    out.nav = frame::sidebar::show(ui, bar, current, query, &pages);
+    out.nav = frame::sidebar::show(ui, bar, current, query, (&items, tips));
     let mut page = ui.new_child(UiBuilder::new().id_salt(current).max_rect(content));
     page.set_clip_rect(content.intersect(ui.clip_rect()));
-    // The results stand in the place of whichever page shows.
-    let is_searching = !app.settings_query.trim().is_empty();
-    let current = match current {
-        Page::Settings(_) => current,
-        _ if is_searching => Page::Settings(app.section),
-        _ => current,
-    };
     match current {
         Page::Settings(section) => {
             host::games::follow(app);
@@ -213,11 +204,9 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
             host::keys::take(app);
         }
         Page::Addons => show_addons(app, &mut page, content, out),
-        Page::OneAddon(slot) => show_one_addon(app, &mut page, content, slot, out),
+        Page::OneAddon(slot) => show_form(app, &mut page, content, slot, out),
         Page::OwnSettings(slot) => {
-            let title = host::pages::title_of(&app.host, slot);
-            let below = host::pages::settings_head(&mut page, content, &title);
-            host::pages::body(app, &mut page, below, slot, &[]);
+            out.host = host::pages::settings_page(app, &mut page, content, slot);
         }
         Page::Library | Page::Own(_) => {}
     }
@@ -226,43 +215,33 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
 /// The Add-ons page.
 fn show_addons(app: &mut App, page: &mut Ui, content: Rect, out: &mut PageOut) {
     app.host.start();
-    let band = Rect::from_min_size(content.min, vec2(content.width(), tokens::HEADER_HEIGHT));
-    let has_addons = !app.host.places.addons().is_empty();
-    let adds = panel::page_head_in(page, band, |ui| host::manage::list::head(ui, has_addons));
-    let body = content.with_min_y(band.bottom());
+    let body = host::pages::settings_head(page, content, host::manage::list::TITLE.get());
     let mut below = page.new_child(UiBuilder::new().max_rect(body));
     let known = app.host.places.addons();
-    let shown = (known.as_slice(), app.host.places.is_known(), &app.host.state());
-    out.host = host::manage::list::show(&mut below, shown).or(adds);
+    let shown = known.iter().map(|addon| {
+        let status = addon.storage.as_deref().and_then(|id| app.addons.status(id));
+        let page = host::page_of(&mut app.host, &addon.package.id);
+        host::manage::list::Shown { addon, page, status }
+    });
+    let shown = shown.collect();
+    let state = (&app.host.state(), app.host.places.is_known());
+    out.host = host::manage::list::show(&mut below, shown, state);
 }
 
-/// One add-on's page (`host::details`).
-fn show_one_addon(
-    app: &mut App,
-    page: &mut Ui,
-    content: Rect,
-    slot: host::Slot,
-    out: &mut PageOut,
-) {
+/// The settings of an add-on that brings no page for them (`host::manage::values`).
+fn show_form(app: &mut App, page: &mut Ui, content: Rect, slot: host::Slot, out: &mut PageOut) {
     app.host.start();
     let addons = app.host.places.addons();
     let (id, _) = app.host.name_of(slot);
-    let addon = addons.iter().find(|addon| addon.package.id == id);
-    let band = Rect::from_min_size(content.min, vec2(content.width(), tokens::HEADER_HEIGHT));
-    let did = panel::page_head_in(page, band, |ui| host::manage::details::head(ui, addon));
-    match did {
-        Some(host::manage::details::Head::Back) => {
-            out.nav = Some(Move::Open(Page::Addons).into());
-        }
-        Some(host::manage::details::Head::Asked(asked)) => out.host = Some(asked),
-        None => {}
-    }
-    let below = content.with_min_y(band.bottom());
-    let mut below = page.new_child(UiBuilder::new().max_rect(below));
-    let (state, hidden) = (app.host.state(), app.ui_state.hidden_pieces.as_slice());
-    let asked =
-        host::manage::details::show(&mut below, addon, (hidden, &state), &mut app.host.drafts);
-    out.host = asked.or(out.host.take());
+    let Some(addon) = addons.iter().find(|addon| addon.package.id == id) else { return };
+    let body = host::pages::settings_head(page, content, &addon.package.name);
+    let mut below = page.new_child(UiBuilder::new().max_rect(body));
+    let drafts = &mut app.host.drafts;
+    layout::page::area("add-on settings").id_salt(slot).show(&mut below, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        let changed = host::manage::values::show(ui, drafts, addon);
+        out.host = changed.map(host::manage::list::Asked::Values);
+    });
 }
 
 impl PageOut {

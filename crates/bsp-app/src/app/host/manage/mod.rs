@@ -1,7 +1,9 @@
-//! The Add-ons page: [`list`] has every add-on, [`details`] one of them. [`sentences`] has their
-//! words, [`values`] draws an add-on's settings with the settings pages' own rows.
+//! The Add-ons page: [`list`] has every add-on and `details` what it shows of the one the user
+//! opened, with its `rules`; [`uninstall`] is its question and what a yes does. [`values`] draws the
+//! settings of an add-on that brings no page of its own.
 
-pub mod details;
+mod details;
 pub mod list;
-pub mod sentences;
+mod rules;
+pub mod uninstall;
 pub mod values;

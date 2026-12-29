@@ -2,9 +2,9 @@
 //!
 //! - **Questions** stand one at a time in the app's one dialog, in the order they came: a yes or
 //!   no, a secret, whether clips may leave this PC. A yes or no starts on Cancel.
-//! - **An add-on always signs** ([`dialog::signature`]): its name stands over the title of its
-//!   questions and dialogs and before its quiet lines, where it cannot draw, so nobody takes its
-//!   words for Backspin's.
+//! - **An add-on from elsewhere always signs** ([`dialog::signature`]): its name stands over the
+//!   title of its questions and dialogs and before its quiet lines, where it cannot draw, so nobody
+//!   takes its words for Backspin's. One that came with Backspin speaks as Backspin does.
 //! - **Sending clips off this PC** is asked once for an address: the first clip, its size and where
 //!   it goes. The host remembers the yes.
 //! - **A dialog of an add-on's own** ([`Sheet`]) holds its view until the user closes it or the
@@ -40,6 +40,7 @@ use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::field;
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
 
+use super::manage::uninstall;
 use super::manage::values::Whose;
 use super::parts::AppParts;
 use super::{library_id, pages, save};
@@ -56,8 +57,6 @@ pub struct Asks {
     secret: String,
     sheets: Vec<Sheet>,
     folder: Option<(Folder, Receiver<PickedFolder>)>,
-    /// The add-on the user wants to take out, and whether the question stood before.
-    removal: Option<(String, bool)>,
 }
 
 /// Who gets the folder the user picks.
@@ -65,8 +64,6 @@ enum Folder {
     /// An add-on that asked.
     Ask(u64),
     Setting(Whose),
-    /// The user adds an add-on from elsewhere.
-    Install,
 }
 
 /// A dialog of an add-on's own.
@@ -84,7 +81,7 @@ struct Sheet {
 impl Asks {
     /// Whether something of an add-on stands over the page.
     pub fn is_open(&self) -> bool {
-        !self.questions.is_empty() || !self.sheets.is_empty() || self.removal.is_some()
+        !self.questions.is_empty() || !self.sheets.is_empty()
     }
 
     /// The host that asked is gone, and nobody waits for an answer any more.
@@ -104,11 +101,6 @@ impl Asks {
         self.questions.retain(|question| question.ask != ask);
         self.sheets.retain(|sheet| sheet.ask != ask);
     }
-
-    /// Asks before `addon` is taken out.
-    pub fn remove(&mut self, addon: String) {
-        self.removal = Some((addon, false));
-    }
 }
 
 /// Every pass: takes what add-ons asked, and does at once what needs no answer of the user.
@@ -122,9 +114,13 @@ pub fn follow(app: &mut App, ctx: &Context) {
     }
     let now = ctx.input(|input| input.time);
     for (addon, words) in app.host.places.take_failed() {
+        if let Some(name) = app.host.uninstalls.take_failed(&addon) {
+            uninstall::failed(app, now, (&name, &words));
+            continue;
+        }
         let name = name_of(app, &addon);
         let said =
-            if words.is_empty() { t!("ask.failed", name) } else { format!("{name}: {words}") };
+            if words.is_empty() { t!("ask.failed", name) } else { signed(app, &addon, &words) };
         let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), said.clone()));
         app.toasts.error(now, said, ways);
     }
@@ -136,6 +132,16 @@ fn name_of(app: &App, id: &str) -> String {
     let addons = app.host.places.addons();
     let addon = addons.iter().find(|addon| addon.package.id == id);
     addon.map_or_else(|| id.to_owned(), |addon| addon.package.name.clone())
+}
+
+/// Whether the add-on came with Backspin, so what it says is Backspin's own word (module doc).
+fn is_ours(app: &App, id: &str) -> bool {
+    app.host.places.addons().iter().any(|own| own.package.id == id && own.is_ours)
+}
+
+/// `words` of an add-on, with its name before them unless it came with Backspin.
+fn signed(app: &App, addon: &str, words: &str) -> String {
+    if is_ours(app, addon) { words.to_owned() } else { format!("{}: {words}", name_of(app, addon)) }
 }
 
 fn done(app: &App, ask: u64) {
@@ -155,7 +161,7 @@ fn take(app: &mut App, ctx: &Context, asked: Asked) {
             app.host.asks.questions.push_back(asked);
         }
         Wanted::Op(Op::Tell { text, is_error, opens }) => {
-            let said = format!("{}: {text}", name_of(app, &asked.addon));
+            let said = signed(app, &asked.addon, &text);
             if is_error {
                 let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), said.clone()));
                 app.toasts.error(now, said, ways);
@@ -219,7 +225,7 @@ fn open(app: &mut App, ctx: &Context, addon: &str, target: Target) -> bool {
             let page = if pages::named(&app.host, (addon, &id)).is_some() {
                 Page::OwnSettings(app.host.slot(addon, &id))
             } else {
-                Page::OneAddon(app.host.slot(addon, ""))
+                super::page_of(&mut app.host, addon).unwrap_or(Page::Addons)
             };
             actions::navigate(app, ctx, Move::Open(page));
             true
@@ -269,11 +275,6 @@ pub fn pick_for(app: &mut App, ctx: &Context, whose: Whose) {
     pick(app, ctx, Folder::Setting(whose));
 }
 
-/// Picks the folder of an add-on from elsewhere.
-pub fn pick_addon(app: &mut App, ctx: &Context) {
-    pick(app, ctx, Folder::Install);
-}
-
 fn take_folder(app: &mut App, now: f64) {
     let Some((_, answer)) = &app.host.asks.folder else { return };
     let picked = match answer.try_recv() {
@@ -292,15 +293,13 @@ fn take_folder(app: &mut App, now: f64) {
         (Folder::Setting(whose), Some(folder)) => {
             save(&app.host, whose, Some(SettingValue::Text(folder)));
         }
-        (Folder::Install, Some(path)) => app.host.places.send(ToHost::Install { path }),
-        (Folder::Setting(..) | Folder::Install, None) => {}
+        (Folder::Setting(..), None) => {}
     }
 }
 
 /// Draws the newest dialog of an add-on, and the question that waits longest over it.
 pub fn show(app: &mut App, ctx: &Context) {
     show_sheet(app, ctx);
-    show_removal(app, ctx);
     let Some(question) = app.host.asks.questions.front().cloned() else {
         app.host.asks.stood = None;
         return;
@@ -326,11 +325,11 @@ pub fn show(app: &mut App, ctx: &Context) {
         }
         Wanted::Op(Op::Clips(ClipOp::Delete(clips))) => {
             let from = from(app, &question.addon);
-            delete(app, ctx, (&question, &from, is_new), clips)
+            delete(app, ctx, (&question, from.as_deref(), is_new), clips)
         }
         Wanted::Op(Op::Confirm { title, text, yes, is_danger }) => dialog::ask_signed(
             ctx,
-            Some(&from(app, &question.addon)),
+            from(app, &question.addon).as_deref(),
             &Question {
                 id: id(&question),
                 title,
@@ -358,16 +357,16 @@ fn id(question: &Asked) -> Id {
     Id::unique(("add-on question", question.ask))
 }
 
-/// Who asks, over the title.
-fn from(app: &App, addon: &str) -> String {
-    t!("ask.from", name = name_of(app, addon))
+/// Who asks, over the title; nobody when it is Backspin itself (module doc).
+fn from(app: &App, addon: &str) -> Option<String> {
+    (!is_ours(app, addon)).then(|| t!("ask.from", name = name_of(app, addon)))
 }
 
 /// "Delete 3 clips?", in Backspin's words; a yes deletes them as the user's own delete does.
 fn delete(
     app: &mut App,
     ctx: &Context,
-    (question, from, is_new): (&Asked, &str, bool),
+    (question, from, is_new): (&Asked, Option<&str>, bool),
     clips: &[backspin_contract::clip::ClipId],
 ) -> Answer {
     let clips: Vec<_> = clips
@@ -394,7 +393,7 @@ fn delete(
         focus: Focus::No,
         is_new,
     };
-    let answer = dialog::ask_signed(ctx, Some(from), &question);
+    let answer = dialog::ask_signed(ctx, from, &question);
     if answer == Answer::Yes {
         for clip in clips {
             app.library.delete_here(clip);
@@ -476,33 +475,11 @@ fn secret(app: &mut App, ctx: &Context, (question, key, is_new): (&Asked, &str, 
     }
 }
 
-/// "Remove Discord?": what it knows about clips stays, as the host keeps it.
-fn show_removal(app: &mut App, ctx: &Context) {
-    let Some((addon, stood)) = app.host.asks.removal.take() else { return };
-    let name = name_of(app, &addon);
-    let question = Question {
-        id: Id::unique(("remove an add-on", &addon)),
-        title: &t!("ask.remove.title", name),
-        lines: &[t!("ask.remove.why")],
-        yes: t!("addon.remove"),
-        is_destructive: true,
-        focus: Focus::No,
-        is_new: !stood,
-    };
-    match dialog::ask(ctx, &question) {
-        Answer::Open => app.host.asks.removal = Some((addon, true)),
-        Answer::Yes => {
-            app.host.places.send(ToHost::Remove { addon });
-            ctx.request_repaint();
-        }
-        Answer::No => ctx.request_repaint(),
-    }
-}
-
 /// The dialog of an add-on that opened last.
 fn show_sheet(app: &mut App, ctx: &Context) {
     let has_question = !app.host.asks.questions.is_empty();
     let Some(sheet) = app.host.asks.sheets.last() else { return };
+    let from = from(app, &sheet.added.addon);
     let mut parts = AppParts::new(&app.library, &app.pictures);
     let mut painter =
         Painter { places: &app.host.places, pictures: &mut app.pictures, parts: &mut parts };
@@ -521,7 +498,9 @@ fn show_sheet(app: &mut App, ctx: &Context) {
     let id = Id::unique(("add-on dialog", sheet.ask));
     let draw = |ui: &mut Ui| {
         ui.set_max_height(tallest);
-        dialog::signature(ui, &t!("ask.from", name = &sheet.added.addon_name));
+        if let Some(from) = &from {
+            dialog::signature(ui, from);
+        }
         dialog::title(ui, &sheet.title);
         dialog::gap(ui);
         painter.view(ui, &sheet.added, &About::None);

@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
 use backspin_contract::op::{ClipOp, Op, Target};
-use backspin_contract::package::{self, Package, Permission, SettingValue};
+use backspin_contract::package::{self, Package, SettingValue};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, Picture, TextStyle, Weight};
 use bsp_draw::reel::Reader;
@@ -95,66 +95,52 @@ fn an_add_ons_page_stands_beside_the_clips_until_it_is_switched_off() {
     assert_eq!(stage.page(), Page::Library, "the way back to its page leads home");
 }
 
-/// "Uploads" among Backspin's own pages says nobody's.
+/// The pages of add-ons in the settings stand in the sidebar by their own titles.
 #[test]
-fn the_settings_sidebar_names_the_add_on_whose_page_it_is() {
+fn the_settings_sidebar_has_every_page_of_an_add_on_by_its_title() {
     let mut addons = fake::addons();
     let page = |id: &str, title: &str| Contribution::new(id, Place::Settings, title);
-    for (id, pages) in [
-        ("discord", vec![page("sent", "Sent")]),
-        ("aim", vec![page("goals", "Goals"), page("runs", "Runs")]),
-    ] {
-        let own = addons.iter_mut().find(|addon| addon.package.id == id).unwrap();
-        own.package.setup.contributions.extend(pages);
-    }
+    let aim = addons.iter_mut().find(|addon| addon.package.id == "aim").unwrap();
+    aim.package.setup.contributions.extend([page("goals", "Goals"), page("runs", "Runs")]);
+    aim.condition = backspin_contract::link::Condition::Working;
     let host = FakeHost::new(addons)
-        .with_view("discord/sent", words("Nothing sent yet"))
         .with_view("aim/goals", words("No goal yet"))
         .with_view("aim/runs", words("No run yet"));
     let mut stage = start("host-sidebar", &host, &UiState::default());
     stage.open(Page::Settings(Section::General));
-    for several in ["Aim trainers: Goals", "Aim trainers: Runs"] {
-        assert!(stage.harness.query_by_label(several).is_some(), "{several}");
-    }
-    assert!(stage.harness.query_by_label("Sent").is_none());
-    stage.harness.get_by_label("Discord").click();
-    stage.settle();
+    assert!(stage.harness.query_by_label("Runs").is_some());
+    click(&mut stage, Role::Button, "Goals");
     assert!(matches!(stage.page(), Page::OwnSettings(_)));
-    assert!(stage.harness.query_by_label("Sent").is_some(), "the page keeps its title");
+    assert!(stage.harness.query_by_role_and_label(Role::Heading, "Goals").is_some());
+    assert!(stage.harness.query_by_label("No goal yet").is_some());
 }
 
+/// The settings of an add-on that brings no page for them stand behind "Open", and "Add-ons" stays
+/// lit in the sidebar.
 #[test]
-fn an_add_ons_own_page_says_and_changes_what_it_adds_and_may_do() {
+fn open_leads_to_the_settings_of_an_add_on_without_a_page_of_its_own() {
     let host = host();
-    let mut stage = start("host-details", &host, &UiState::default());
+    let mut stage = start("host-form", &host, &UiState::default());
     stage.open(Page::Addons);
-    click(&mut stage, Role::Button, "Start Aim trainers again");
-    let again = ToHost::Reload { addon: "aim".to_owned() };
-    assert!(host.take_told().contains(&again));
-
-    click(&mut stage, Role::Button, "About Highlights");
+    click(&mut stage, Role::Button, "Details of Highlights");
+    click(&mut stage, Role::Button, "Open");
+    assert!(matches!(stage.page(), Page::OneAddon(_)));
+    assert!(stage.harness.query_by_role_and_label(Role::Heading, "Highlights").is_some());
     let more = stage.harness.query_all_by_label("Raise At most").count();
     assert_eq!(more, 2, "two settings of one name under two headings stay two");
-    switch(&mut stage, "Add new clips");
-    let taken = ToHost::Allow {
-        addon: "highlights".to_owned(),
-        permission: Permission::MakeClips,
-        is_allowed: false,
-    };
-    assert!(host.take_told().contains(&taken));
-
+    switch(&mut stage, "Make a film after each evening");
+    let saved =
+        |told: &ToHost| matches!(told, ToHost::SaveSettings { addon, .. } if addon == "highlights");
+    assert!(host.take_told().iter().any(saved));
+    stage.audit("the settings of an add-on");
     stage.open(Page::Addons);
-    click(&mut stage, Role::Button, "About Matches");
-    switch(&mut stage, "Match history");
-    let hidden = &stage.harness.state().ui_state.hidden_pieces;
-    assert_eq!(*hidden, ["matches/matches"], "its page alone is hidden");
-    stage.open(Page::Library);
-    assert!(stage.harness.query_by_role_and_label(Role::Tab, "Match history").is_none());
+    switch(&mut stage, "Highlights");
+    assert!(stage.harness.query_by_role_and_label(Role::Button, "Open").is_none(), "it is off");
 }
 
 #[test]
 fn what_the_host_refuses_is_said_with_the_add_ons_name() {
-    let host = host();
+    let host = FakeHost::new(from_elsewhere(fake::addons(), "matches"));
     let mut stage = start("host-refusal", &host, &UiState::default());
     let refused = |addon: &str, text: &str| FromHost::Failed {
         addon: addon.to_owned(),
@@ -166,11 +152,15 @@ fn what_the_host_refuses_is_said_with_the_add_ons_name() {
     stage.settle();
     let said = stage.harness.query_by_label_contains("Matches: Too many of its pages are open");
     assert!(said.is_some());
+    // One that came with Backspin speaks as Backspin does.
+    host.say(refused("cs2", "The match is not there yet"));
+    stage.settle();
+    assert!(stage.harness.query_by_label("The match is not there yet").is_some());
 }
 
 #[test]
 fn a_question_names_who_asks_and_the_answer_goes_back() {
-    let host = host();
+    let host = FakeHost::new(from_elsewhere(fake::addons(), "highlights"));
     let mut stage = start("host-asks", &host, &UiState::default());
     host.say(FromHost::AskToSend {
         ask: 7,
@@ -222,8 +212,9 @@ fn a_question_names_who_asks_and_the_answer_goes_back() {
         yes: "Delete".to_owned(),
         is_danger: true,
     };
-    host.say(FromHost::Ask { ask: 8, addon: "highlights".to_owned(), op });
+    host.say(FromHost::Ask { ask: 8, addon: "matches".to_owned(), op });
     stage.settle();
+    assert!(stage.harness.query_by_label_contains("From the add-on").is_none(), "it is ours");
     press(&mut stage, Modifiers::NONE, Key::Escape);
     assert_eq!(answers(&host, 8), Some(false), "Escape is a no");
 
@@ -417,13 +408,13 @@ fn every_tab_of_a_games_page_says_whose_it_is() {
     assert!(name(&stage).is_none_or(|at| at.bottom() < place.top()), "it scrolls away");
 }
 
-/// The settings' search finds an add-on's key, one of its settings and its page in the settings,
-/// also while the Add-ons page stands there, and leads to each.
+/// The settings' search finds the page of an add-on by its title, and the key of an add-on from
+/// elsewhere.
 #[test]
-fn the_settings_search_finds_the_keys_and_the_settings_of_add_ons() {
+fn the_settings_search_finds_the_pages_and_the_keys_of_add_ons() {
     let mut all = fake::addons();
     all.iter_mut().filter(|own| own.package.id == "cloud-s3").for_each(|own| own.is_on = true);
-    let host = FakeHost::new(all);
+    let host = FakeHost::new(from_elsewhere(all, "highlights"));
     let mut stage = start("host-search", &host, &UiState::default());
     stage.open(Page::Addons);
     let search = |stage: &mut Stage, words: &str| {
@@ -434,50 +425,20 @@ fn the_settings_search_finds_the_keys_and_the_settings_of_add_ons() {
         stage.harness.query_by_role_and_label(role, name).is_some()
     };
     search(&mut stage, "highlight film");
-    assert!(has(&stage, Role::Label, "Keys, Add-ons"), "the key stands among the results");
-    assert!(has(&stage, Role::Button, "Keys"), "and its page in the sidebar");
+    assert!(has(&stage, Role::Button, "Keys"), "the page with the key");
     assert!(!has(&stage, Role::Button, "Recording"));
-    stage.audit("the search's results of add-ons");
-    search(&mut stage, "webhooks");
-    assert!(has(&stage, Role::Button, "Add-ons"), "the sidebar's item");
-    click(&mut stage, Role::Button, "Open Add-ons for Address of your channel");
-    let Page::OneAddon(slot) = stage.page() else { panic!("the page of the add-on") };
-    assert_eq!(stage.harness.state().host.name_of(slot).0, "discord");
-    assert!(stage.harness.state().settings_query.is_empty(), "the search is over");
     search(&mut stage, "own storage");
-    let pages = stage.harness.query_all_by_label("Open Add-ons for Your own storage");
-    assert_eq!(pages.count(), 2, "the add-on and its page");
-    stage.harness.get_all_by_label("Open Add-ons for Your own storage").last().unwrap().click();
-    stage.settle();
+    assert!(has(&stage, Role::Button, "Add-ons"), "the item over its pages");
+    click(&mut stage, Role::Button, "Your own storage");
     let Page::OwnSettings(slot) = stage.page() else { panic!("its page in the settings") };
     assert_eq!(stage.harness.state().host.name_of(slot), ("cloud-s3", "settings"));
-    search(&mut stage, "zzz");
-    assert!(stage.harness.query_by_label_contains("No setting matches").is_some());
+    assert!(stage.harness.state().settings_query.is_empty(), "the search is over");
 }
 
-/// Regression: beside the add-ons' pages the recorder's state was cut while the search before it kept
-/// its full width.
-#[test]
-fn the_recorders_state_is_read_whole_beside_the_add_ons_pages() {
-    let mut stage = start("host-head-state", &host(), &UiState::default());
-    stage.until("the recorder", |app| app.link.status().is_some());
-    for (wide, words) in
-        [(1440.0, "Counter-Strike 2, keeping the last 1:30"), (1280.0, "Counter-Strike 2, 1:30")]
-    {
-        stage.harness.set_size(vec2(wide, 800.0));
-        stage.settle();
-        let name = crate::app::frame::QUICK_SETTINGS.get();
-        let button = stage.harness.get_by_role_and_label(Role::Button, name).rect();
-        let shapes = &stage.harness.output().shapes;
-        let read = shapes.iter().filter_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if button.contains(text.pos) => Some(&text.galley),
-            _ => None,
-        });
-        let read: Vec<_> = read.collect();
-        assert!(read.iter().all(|galley| !galley.elided), "cut at {wide}");
-        let read: String = read.iter().map(|galley| galley.job.text.as_str()).collect();
-        assert_eq!(read, words, "at {wide}");
-    }
+/// `addons` with the one called `id` made by somebody else.
+fn from_elsewhere(mut addons: Vec<AddonState>, id: &str) -> Vec<AddonState> {
+    addons.iter_mut().filter(|own| own.package.id == id).for_each(|own| own.is_ours = false);
+    addons
 }
 
 /// Regression: beside a text field the smallest window leaves a name little room, and it was cut.
@@ -658,6 +619,7 @@ fn two_add_ons_that_want_one_key_are_told_apart_on_the_page_keys() {
         let mut act = Contribution::new(id, Place::Command, format!("Do the {id}"));
         act.key = Some("Ctrl+Shift+M".to_owned());
         addons[at].is_on = true;
+        addons[at].is_ours = false;
         addons[at].package.setup.contributions.push(act);
     }
     let host = FakeHost::new(addons);
@@ -745,7 +707,12 @@ fn a_page_opens_by_its_key() {
 
 #[test]
 fn ctrl_k_finds_an_action_and_a_page_and_enter_takes_the_first() {
-    let host = host();
+    // Without an add-on from elsewhere that has something to find there is no search.
+    let mut stage = start("host-no-commands", &host(), &UiState::default());
+    press(&mut stage, Modifiers::COMMAND, Key::K);
+    assert!(!stage.harness.state().host.commands.is_open());
+
+    let host = FakeHost::new(from_elsewhere(fake::addons(), "highlights"));
     let mut stage = start("host-commands", &host, &UiState::default());
     press(&mut stage, Modifiers::COMMAND, Key::K);
     stage.harness.event(egui::Event::Text("film".to_owned()));
@@ -769,31 +736,47 @@ fn ctrl_k_finds_an_action_and_a_page_and_enter_takes_the_first() {
     assert!(ran(&host), "its key runs it without the search");
 }
 
+/// Main has no first start, so without an add-on that asks something nobody sees one.
 #[test]
-fn the_first_start_asks_once_and_sets_only_switches() {
+fn a_first_start_shows_the_library_at_once() {
     let host = host();
     let new = UiState { setup_seen: false, ..UiState::default() };
+    let mut stage = start("host-first-none", &host, &new);
+    assert_eq!(stage.page(), Page::Library);
+    assert!(stage.harness.query_by_label("Search clips or tags").is_some());
+    assert!(stage.harness.state().ui_state.setup_seen);
+    stage.check_frame();
+}
+
+#[test]
+fn a_first_start_has_the_pages_of_add_ons_that_ask_once() {
+    let mut addons = fake::addons();
+    for (id, title) in [("matches", "Your matches"), ("discord", "Your channel")] {
+        let own = addons.iter_mut().find(|own| own.package.id == id).unwrap();
+        own.package.setup.contributions.push(Contribution::new("first", Place::FirstStart, title));
+    }
+    let host = FakeHost::new(addons)
+        .with_view("matches/first", words("Which one do you use?"))
+        .with_view("discord/first", words("Which one is yours?"));
+    let new = UiState { setup_seen: false, ..UiState::default() };
     let mut stage = start("host-first", &host, &new);
-    click(&mut stage, Role::RadioButton, "Only record");
-    for page in ["One key saves the clip", "Record your voice too?", "Where should your clips go?"]
-    {
-        click(&mut stage, Role::Button, "Continue");
+    for (page, way) in [("Which one do you use?", "Continue"), ("Which one is yours?", "Done")] {
         assert!(stage.harness.query_by_label(page).is_some(), "{page}");
         stage.check_frame();
+        click(&mut stage, Role::Button, way);
     }
-    click(&mut stage, Role::Button, "Done");
     assert_eq!(stage.page(), Page::Library);
-    let addons = stage.harness.state().host.places.addons();
-    assert!(addons.iter().all(|addon| !addon.is_on), "every add-on is off");
-    assert_only_records(&stage, &host);
-
     let world = stage.into_world();
-    let mut parts = world.parts();
-    assert!(parts.ui_state.value.setup_seen, "it is through for good");
-    parts.host = host.parts();
-    host.take_told();
-    let mut stage = world.start_with(parts);
-    stage.settle();
+    assert!(world.parts().ui_state.value.setup_seen, "it is through for good");
+}
+
+/// With every add-on off no host runs, and none of them stands anywhere.
+#[test]
+fn a_backspin_with_every_add_on_off_runs_no_host() {
+    let mut addons = fake::addons();
+    addons.iter_mut().for_each(|own| own.is_on = false);
+    let host = FakeHost::new(addons);
+    let mut stage = start("host-all-off", &host, &UiState::default());
     assert_only_records(&stage, &host);
     assert_eq!(host.take_told(), [], "nobody asked for the host");
     stage.open(Page::Addons);
@@ -862,27 +845,19 @@ fn a_theme_is_picked_in_the_settings_worn_at_once_and_kept() {
 
 /// An add-on with colours of its own wears them on its page, and the app around it stays as it is.
 #[test]
-fn an_add_ons_page_wears_its_own_colours_until_the_user_switches_them_off() {
+fn an_add_ons_page_wears_its_own_colours() {
     let mut addons = fake::addons();
     let own = [("frame", "#0a1420"), ("text_primary", "#f0e6d2"), ("accent", "#c8aa6e")];
     let light = [("frame", "#f3ecdc"), ("text_primary", "#2b2110"), ("accent", "#8a6a1f")];
     addons[0].package.setup.look = Some(package::Theme::both(own, light));
     let id = addons[0].package.id.clone();
-    let name = addons[0].package.name.clone();
     let host = FakeHost::new(addons).with_view("matches/matches", history());
     let mut stage = start("host-own-look", &host, &UiState::default());
     click(&mut stage, Role::Tab, "Match history");
     if shots_on() {
         shoot(&mut stage, "own-look");
     }
-    let wears = |stage: &Stage| stage.harness.state().host.places.look_of(&id).is_some();
-    assert!(wears(&stage));
-
-    stage.open(Page::Addons);
-    click(&mut stage, Role::Button, &format!("About {name}"));
-    switch(&mut stage, "Use the add-on's own colours");
-    assert!(!wears(&stage));
-    assert_eq!(stage.harness.state().ui_state.hidden_pieces, [format!("{id}/:look")]);
+    assert!(stage.harness.state().host.places.look_of(&id).is_some());
 }
 
 /// What an add-on draws over a clip comes to an export as the player shows it: where the user put
@@ -1059,8 +1034,8 @@ fn a_host_that_does_not_start_says_why_and_the_clips_stay_as_they_were() {
     let mut stage = start("host-down", &host, &UiState::default());
     assert!(stage.harness.query_by_role_and_label(Role::Tab, "Clips").is_none(), "no navigation");
     stage.open(Page::Addons);
-    assert!(stage.harness.query_by_label("Add-ons can't start right now").is_some());
-    assert!(stage.harness.query_by_label_contains("access denied").is_some());
+    assert!(stage.harness.query_by_label_contains("It stopped: access denied").is_some());
+    click(&mut stage, Role::Button, "Start again");
 }
 
 /// Writes `board` in both looks.
@@ -1086,24 +1061,19 @@ fn the_add_ons_render() {
         stage.settle();
         stage.open(Page::Library);
         shoot(&mut stage, &format!("host-library-{name}"));
-        press(&mut stage, Modifiers::COMMAND, Key::K);
-        shoot(&mut stage, &format!("host-commands-{name}"));
-        press(&mut stage, Modifiers::NONE, Key::Escape);
         stage.open(Page::Addons);
         shoot(&mut stage, &format!("host-addons-{name}"));
-        for addon in ["Highlights", "Discord", "Matches", "Aim trainers"] {
-            stage.open(Page::Addons);
-            let about = format!("About {addon}");
-            stage.harness.get_by_role_and_label(Role::Button, &about).scroll_to_me();
-            stage.settle();
-            click(&mut stage, Role::Button, &about);
-            shoot(
-                &mut stage,
-                &format!("host-about-{}-{name}", addon.to_lowercase().replace(' ', "-")),
-            );
-        }
     }
     stage.harness.set_size(LARGE);
+    stage.settle();
+    for addon in ["Highlights", "Discord", "Matches", "Aim trainers"] {
+        stage.open(Page::Addons);
+        let about = format!("Details of {addon}");
+        stage.harness.get_by_role_and_label(Role::Button, &about).scroll_to_me();
+        stage.settle();
+        click(&mut stage, Role::Button, &about);
+        shoot(&mut stage, &format!("host-about-{}", addon.to_lowercase().replace(' ', "-")));
+    }
     stage.open(Page::Library);
     host.jobs(vec![
         JobState {
@@ -1131,24 +1101,4 @@ fn the_add_ons_render() {
     });
     stage.settle();
     shoot(&mut stage, "host-send");
-}
-
-#[test]
-fn the_first_start_renders() {
-    if !shots_on() {
-        return;
-    }
-    for (size, name) in [(LARGE, "large"), (SMALL, "small")] {
-        let new = UiState { setup_seen: false, ..UiState::default() };
-        let mut stage = start("host-first-shots", &host(), &new);
-        stage.harness.set_size(size);
-        stage.settle();
-        for page in ["choice", "key", "microphone", "folder"] {
-            shoot(&mut stage, &format!("host-first-{page}-{name}"));
-            let on = stage.harness.query_by_role_and_label(Role::Button, "Continue").is_some();
-            if on {
-                click(&mut stage, Role::Button, "Continue");
-            }
-        }
-    }
 }

@@ -46,8 +46,6 @@ pub struct UiState {
     pub library_rail: bool,
     /// How the user wants each game's clips grouped, where they chose.
     pub grouping: Choices,
-    /// The pieces of add-ons the user hid, by `<add-on>/<contribution>` (`super::host::manage::details`).
-    pub hidden_pieces: Vec<String>,
     /// The keys the user gave what add-ons do, the latest first (`super::host::keys`): the piece,
     /// and the key as the contract writes it, empty for none.
     pub addon_keys: Vec<(String, String)>,
@@ -77,7 +75,6 @@ impl Default for UiState {
             details_open: false,
             library_rail: true,
             grouping: Choices::default(),
-            hidden_pieces: Vec::new(),
             addon_keys: Vec::new(),
             look: None,
             player_panel: None,
@@ -107,7 +104,6 @@ impl UiState {
             || self.grouping != other.grouping
             || !same_levels(&self.levels, &other.levels)
             || !self.playback.same(other.playback)
-            || self.hidden_pieces != other.hidden_pieces
             || self.addon_keys != other.addon_keys
             || self.look != other.look
             || self.player_panel != other.player_panel

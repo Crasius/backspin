@@ -18,6 +18,7 @@ use crate::takeover;
 #[expect(clippy::multiple_inherent_impl, reason = "the core's part for packages")]
 impl Core {
     pub(super) fn find_addons(&mut self) {
+        packages::sweep(&self.parts.paths, &self.parts.programs);
         let (choices, note) = Choices::load(&self.parts.paths, true);
         if let Some(note) = note {
             tracing::warn!("The switches of the add-ons start over: {note:?}");
@@ -146,13 +147,18 @@ impl Core {
         }
     }
 
-    pub(super) fn remove(&mut self, id: &str) {
+    /// Uninstalls the add-on `id` ([`packages::uninstall`]) and leaves it switched off, for a later
+    /// install. A package that does not go stays as it is, and `client` hears why.
+    pub(super) fn remove(&mut self, client: ClientId, id: &str) {
         let Some(own) = self.addons.get(id) else { return };
-        let (is_ours, folder) = (own.found.is_ours, own.found.folder.clone());
-        self.switch(id, false);
-        if is_ours {
+        let folder = own.found.folder.clone();
+        if let Err(error) = packages::uninstall(&folder) {
+            let (addon, text) = (id.to_owned(), error.to_string());
+            let (what, detail) = ("uninstall".to_owned(), String::new());
+            self.send(client, &FromHost::Failed { addon, what, text, detail });
             return;
         }
+        self.switch(id, false);
         self.addons.remove(id);
         self.end_storage(id);
         self.removed.insert(id.to_owned(), folder);
@@ -170,7 +176,7 @@ impl Core {
         let Some(folder) = self.removed.remove(id) else { return };
         self.parts.shared.pictures.forget(id);
         self.parts.shared.codes.forget(id);
-        clear_folder(id, &folder);
+        packages::sweep_package(&folder);
     }
 
     pub(super) fn reload(&mut self, id: &str) {
@@ -184,12 +190,6 @@ impl Core {
             tracing::warn!("{id} has no package any more");
         }
         self.start_needed(id);
-    }
-}
-
-pub(super) fn clear_folder(id: &str, folder: &Path) {
-    if let Err(error) = std::fs::remove_dir_all(folder) {
-        tracing::error!("{id} was not removed whole: {error}");
     }
 }
 

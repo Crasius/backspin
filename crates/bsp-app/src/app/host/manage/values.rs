@@ -14,6 +14,7 @@
 use backspin_contract::decode;
 use backspin_contract::link::AddonState;
 use backspin_contract::package::{Setting, SettingKind, SettingValue, SettingValues};
+use backspin_contract::place::Place;
 use bsp_i18n::t;
 use egui::Ui;
 use ui_theme::theme::tokens::{self, TypeRole};
@@ -62,9 +63,24 @@ pub fn show_for(
     cards(ui, drafts, addon, Some(game))
 }
 
+/// Whether `addon` has settings that stand on a page of the app's: it is on, brings no page for
+/// them itself, and they are neither a game's, which stand on the game's page, nor a layer's, which
+/// stand where layers are edited.
+pub fn has_form(addon: &AddonState) -> bool {
+    let setup = &addon.package.setup;
+    let has = |place: &Place| setup.contributions.iter().any(|own| own.place == *place);
+    addon.is_on
+        && setup.games.is_empty()
+        && !has(&Place::Settings)
+        && !has(&Place::Overlay)
+        && setup.settings.iter().any(|own| !own.is_hidden)
+}
+
 /// Whether a game can have settings of its own of `addon`.
 pub fn has_per_game(addon: &AddonState) -> bool {
-    addon.package.setup.settings.iter().any(|own| own.is_per_game && !own.is_hidden)
+    let setup = &addon.package.setup;
+    let is_layer = setup.contributions.iter().any(|own| own.place == Place::Overlay);
+    !is_layer && setup.settings.iter().any(|own| own.is_per_game && !own.is_hidden)
 }
 
 fn cards(

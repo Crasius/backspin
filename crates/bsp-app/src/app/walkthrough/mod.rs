@@ -33,6 +33,8 @@
 //! waits and no frame asks for another, so what the walkthrough reads next no longer changes.
 
 mod about_shots;
+mod addon_sheet_walkthrough;
+mod addons_walkthrough;
 mod audit_walkthrough;
 mod clip_saved_walkthrough;
 pub(in crate::app) mod clips;
@@ -78,6 +80,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 use bsp_i18n::t;
 use bsp_model::settings::Settings;
@@ -324,6 +327,31 @@ impl Stage {
             }
         }
         self.harness.step();
+    }
+
+    /// Counts from now on the repaints the app is asked for within a second, beside the waits'
+    /// own wakes; [`Self::stop_counting`] ends the count.
+    pub fn count_repaints(&self) -> Arc<std::sync::atomic::AtomicU32> {
+        let asked = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let (counted, repaint) = (Arc::clone(&asked), self.wakes.wake());
+        let later = later_wake(&self.later);
+        self.harness.ctx.set_request_repaint_callback(move |info| {
+            if info.delay < Duration::from_secs(1) {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }
+            if info.delay.is_zero() {
+                repaint();
+            } else {
+                later();
+            }
+        });
+        asked
+    }
+
+    /// Ends [`Self::count_repaints`]: the requests only wake the waits again.
+    pub fn stop_counting(&self) {
+        let later = Some(later_wake(&self.later));
+        ui_theme::test_support::wait::tap(&self.harness.ctx, self.wakes.wake(), later);
     }
 
     /// Blocks until something asks for the next frame (module doc).

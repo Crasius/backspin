@@ -33,7 +33,6 @@ fn host_of(parts: &mut Parts, ctx: &egui::Context) -> Host {
     let state = &parts.ui_state.value;
     let line = std::mem::replace(&mut parts.host, host::HostParts::none());
     let mut host = Host::new(line, ctx, !state.setup_seen);
-    host.places.set_hidden(state.hidden_pieces.clone());
     host.looks = Looks::new(state.look.clone());
     host
 }

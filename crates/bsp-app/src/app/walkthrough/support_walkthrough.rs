@@ -13,16 +13,11 @@ use ui_theme::theme::tokens;
 
 use super::{Stage, World};
 use crate::app::MINIMUM_WINDOW;
-use crate::app::frame::sidebar::{SUPPORT, SUPPORT_URL};
+use crate::app::frame::sidebar::{ADDONS, SUPPORT, SUPPORT_URL};
 use crate::app::nav::{Page, Section};
 
 const LARGE: Vec2 = vec2(1280.0, 900.0);
 const SMALL: Vec2 = vec2(MINIMUM_WINDOW[0], MINIMUM_WINDOW[1]);
-
-/// The words of the lowest item without a page of an add-on's.
-fn last_item() -> &'static str {
-    Section::ALL.last().expect("sections").label()
-}
 
 /// The app on the settings' Recording page at `size`.
 fn start(name: &str, size: Vec2) -> Stage {
@@ -50,9 +45,9 @@ fn the_support_link_stands_at_the_sidebars_foot_under_every_item() {
         let pad = tokens::SPACE_M;
         assert_eq!(link.bottom(), window.bottom() - pad, "{size:?}: on the foot's padding");
         assert_eq!((link.left(), link.right()), (pad, tokens::SIDEBAR_WIDTH - pad), "{size:?}");
-        stage.harness.get_by_role_and_label(Role::Button, last_item()).scroll_to_me();
+        stage.harness.get_by_role_and_label(Role::Button, ADDONS.get()).scroll_to_me();
         stage.settle();
-        let last = stage.harness.get_by_role_and_label(Role::Button, last_item()).rect();
+        let last = stage.harness.get_by_role_and_label(Role::Button, ADDONS.get()).rect();
         assert!(last.bottom() < link.top(), "{size:?}: {last:?} above the link {link:?}");
         let back = stage.harness.get_by_role_and_label(Role::Button, "Back to clips").rect();
         assert!(back.bottom() < link.top(), "{size:?}: the head above it");
@@ -69,7 +64,7 @@ fn the_support_link_opens_its_page_by_pointer_and_keys_and_stays_through_a_searc
     stage.settle();
     assert_eq!(opened_links(), [SUPPORT_URL]);
     assert_eq!(stage.page(), Page::Settings(Section::Recording), "the page stays");
-    stage.harness.get_by_role_and_label(Role::Button, last_item()).focus();
+    stage.harness.get_by_role_and_label(Role::Button, ADDONS.get()).focus();
     stage.settle();
     stage.harness.key_press(Key::Tab);
     stage.settle();
@@ -100,9 +95,9 @@ fn the_store_build_has_no_support_link() {
         stage.settle();
         stage.open(Page::Settings(Section::Recording));
         assert!(stage.harness.query_by_label(SUPPORT.get()).is_none(), "{size:?}: no support link");
-        stage.harness.get_by_role_and_label(Role::Button, last_item()).scroll_to_me();
+        stage.harness.get_by_role_and_label(Role::Button, ADDONS.get()).scroll_to_me();
         stage.settle();
-        let last = stage.harness.get_by_role_and_label(Role::Button, last_item()).rect();
+        let last = stage.harness.get_by_role_and_label(Role::Button, ADDONS.get()).rect();
         let foot = stage.harness.ctx.content_rect().bottom() - tokens::SPACE_M;
         assert!(last.bottom() <= foot, "{size:?}: {last:?} inside the padding at {foot}");
         stage.check_frame();

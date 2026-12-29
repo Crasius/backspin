@@ -101,7 +101,8 @@ pub fn run_settings_action(app: &mut App, ctx: &egui::Context, action: ui_settin
             app.settings_query.clear();
             navigate(app, ctx, Move::Open(Page::Settings(section)));
         }
-        ui_settings::Action::OpenAddon(at) => super::host::search::open(app, ctx, at),
+        // No row of the search leads to an add-on: the sidebar has their pages.
+        ui_settings::Action::OpenAddon(_) => {}
         ui_settings::Action::StartRecorder => app.link.start_recorder(),
         ui_settings::Action::OpenLink(address) => open_link(&mut app.toasts, ctx, address),
         // The Games page's "Leave a tip" opens what the sidebar's support link opens.
@@ -359,7 +360,8 @@ pub fn run_editor_actions(
             EditorAction::CopyTrimAgain(clip) => trim::again(app, clip),
             EditorAction::TryUploadAgain(id) => try_upload_again(app, ctx, id),
             EditorAction::OpenPage(addon, page) => {
-                super::host::open_page(app, ctx, (&addon, &page));
+                let slot = app.host.slot(&addon, &page);
+                navigate(app, ctx, Move::Open(Page::OwnSettings(slot)));
             }
             EditorAction::Export { clip, range, preset, gains } => {
                 exports::entries::from_editor(app, clip, (range, gains), &preset);

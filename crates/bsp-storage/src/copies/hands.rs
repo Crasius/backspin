@@ -28,7 +28,7 @@ use bsp_model::time::Clock;
 use bsp_store::library::ClipEntry;
 use bsp_store::library::strip::Strip;
 
-use super::clip::{Site, actions, stream};
+use super::clip::{Site, stream};
 use super::sends;
 use crate::export::InFront;
 
@@ -104,7 +104,7 @@ impl Hands<'_> {
 
     fn copy(&self, entry: &ClipEntry) -> Result<CloudCopy, Kept> {
         let copy = self.site.place.copy_of(entry);
-        copy.ok_or_else(|| actions::no_copy(self.site.place.words()))
+        copy.ok_or_else(|| self.site.place.words().no_copy())
     }
 
     /// Downloads the video of the copy of `entry` to `dest`; `told` hears how far it is.

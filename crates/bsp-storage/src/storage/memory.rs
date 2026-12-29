@@ -12,18 +12,21 @@ use std::path::PathBuf;
 
 use backspin_contract::encode;
 use backspin_contract::storage::{self as said, Hours, Line, Rules, Storage, Target};
+use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::{
     AfterUpload, AgeUnit, HandSet, LineMeasurement, NetworkLimits, TargetCheck, TimeWindow,
     UploadAge, UploadKinds, Weekdays,
 };
 use bsp_cloud::{CloudSettings, TargetId};
-use bsp_i18n::{Kept, text};
+use bsp_i18n::Kept;
 use bsp_model::addon::AddonId;
 use bsp_model::units::Bitrate;
 use bsp_store::AppPaths;
 use bsp_store::json_file::{load_json, save_json};
 use ring::digest;
 use serde::{Deserialize, Serialize};
+
+use super::place::words_of;
 
 /// What is kept (module doc).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,13 +188,35 @@ impl Standing {
         }
     }
 
+    /// The first thing that is missing before a clip can go there.
+    pub(super) fn missing(&self) -> Option<WaitReason> {
+        match () {
+            () if self.said.closed.is_some() => Some(WaitReason::ModuleOff),
+            () if !self.is_set_up() => Some(WaitReason::NoTarget),
+            () if !self.has_secrets => Some(WaitReason::KeysMissing),
+            () => self.is_untested().then_some(WaitReason::NotTested),
+        }
+    }
+
+    /// Its test did not pass yet. A place that signs its addresses needs none: whether the user is
+    /// signed in is all there is to find out, and the add-on says it.
+    pub(super) fn is_untested(&self) -> bool {
+        !self.is_signed() && self.memory.check().is_none()
+    }
+
+    /// Whether files can be deleted there; `None` before the test found out. A service that signs
+    /// addresses deletes too.
+    pub(super) fn can_delete(&self) -> Option<bool> {
+        self.is_signed().then_some(true).or_else(|| Some(self.memory.check()?.can_delete))
+    }
+
+    pub(super) fn is_signed(&self) -> bool {
+        matches!(self.said.target, Target::Signed(_))
+    }
+
     /// The place's name while a clip can go there.
     pub(super) fn open(&self) -> Option<String> {
-        let is_open = self.is_set_up()
-            && self.has_secrets
-            && self.said.closed.is_none()
-            && self.memory.check().is_some();
-        is_open.then(|| self.said.name.clone())
+        self.missing().is_none().then(|| self.said.name.clone())
     }
 
     pub(super) fn after_upload(&self) -> AfterUpload {
@@ -208,7 +233,7 @@ impl Standing {
             rate_limit: line.most.map(rate),
             line: line.speed.map(rate),
             metered: line.metered,
-            hours: line.hours.iter().filter_map(window).take(Line::HOURS).collect(),
+            hours: line.hours.iter().copied().filter_map(window).take(Line::HOURS).collect(),
             measured: self.memory.own.measured,
             by_hand: HandSet { rate_limit: line.most.is_some() },
             ..NetworkLimits::default()
@@ -219,15 +244,19 @@ impl Standing {
 
     /// Why nothing is reached at the moment.
     pub(super) fn why_not(&self) -> Option<Kept> {
+        let words = words_of(&self.said);
         if !self.is_set_up() {
-            return Some(text!("storage.no_place").into());
+            return Some(words.no_place());
         }
-        (!self.has_secrets).then(|| text!("storage.no_secret").into())
+        if !self.has_secrets {
+            return Some(words.no_secret(&self.said.name));
+        }
+        self.said.away.clone().map(Kept::from)
     }
 }
 
 /// Hours as the gates read them; none without a day.
-fn window(own: &Hours) -> Option<TimeWindow> {
+fn window(own: Hours) -> Option<TimeWindow> {
     let days: Vec<u8> = (0..7).filter(|day| own.days.has(*day)).collect();
     let last = 24 * 60 - 1;
     let (start, end) = (own.from.min(last), own.to.min(last));
@@ -255,6 +284,7 @@ pub(super) fn rules(own: &Rules) -> CloudSettings {
 #[cfg(test)]
 mod tests {
     use backspin_contract::storage::{Age, Days, Folder, S3, Signed};
+    use bsp_model::time::WallTime;
 
     use super::*;
 
@@ -280,6 +310,30 @@ mod tests {
         let after = Age { count: 2, unit: said::AgeUnit::Weeks };
         let plan = rules(&Rules { after, ..Rules::default() });
         assert_eq!(plan.upload_after, UploadAge { count: 2, unit: AgeUnit::Weeks });
+    }
+
+    #[test]
+    fn the_s3_module_gate_names_what_is_missing_first() {
+        let set_up = S3 { endpoint: "https://e".into(), bucket: "b".into(), ..S3::default() };
+        let gate = |closed: bool, target: &S3, has_secrets: bool, is_tested: bool| {
+            let mut said = Storage::new("Private Cloud", target.clone());
+            said.closed = closed.then(|| "Off".to_owned());
+            let own = File {
+                check: is_tested.then_some(TargetCheck {
+                    at: WallTime::from_unix_millis(1),
+                    can_delete: true,
+                    stores_crc64nvme: false,
+                }),
+                ..File::default()
+            };
+            let memory = Memory { path: PathBuf::new(), own };
+            Standing { has_secrets, ..Standing::new(said, memory) }.missing()
+        };
+        assert_eq!(gate(false, &set_up, true, true), None);
+        assert_eq!(gate(true, &S3::default(), false, false), Some(WaitReason::ModuleOff));
+        assert_eq!(gate(false, &S3::default(), false, false), Some(WaitReason::NoTarget));
+        assert_eq!(gate(false, &set_up, false, false), Some(WaitReason::KeysMissing));
+        assert_eq!(gate(false, &set_up, true, false), Some(WaitReason::NotTested));
     }
 
     /// What a sidecar says stays true: another password or another way to write the address is the

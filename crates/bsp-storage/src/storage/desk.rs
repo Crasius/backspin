@@ -10,7 +10,10 @@
 //!   that something changed about its space, and are tried again every [`AGAIN`].
 //! - **Clips that are missing here** ([`missing`]) are looked for when the add-on asks. A place the
 //!   add-on signs in to is looked at by itself too, after the first test that passes and whenever
-//!   the account is another. One look runs at a time, on a thread of its own.
+//!   the account is another; one that broke off is made again after [`LOOK_AGAIN`]. One look runs
+//!   at a time, on a thread of its own.
+//! - **Copies whose clip is gone** are looked for when the add-on asks and when a clip was not there
+//!   to be read, also while the storage is closed.
 //! - **The files of public links** ([`links`], `sharing`) are made on a thread each, as long as somebody
 //!   waits for them; those no link plays any more go on another, one round at a time.
 //! - **How it goes** ([`StorageState`]) is made once a round; the host hears it when it is another
@@ -42,7 +45,7 @@ use bsp_store::{AppPaths, settings_file};
 use super::links::{self, LinkFiles};
 use super::memory::rules;
 use super::missing::{Look, Looked, Step, Wanted};
-use super::place::{Found, Way};
+use super::place::{Found, Way, words_of};
 use super::{Answer, Asked, DrawsLayers, fault, signed};
 use crate::beside::StaysInUse;
 use crate::copies::clip::Site;
@@ -50,7 +53,7 @@ use crate::copies::control::Moves;
 use crate::copies::hands::FilmStrip;
 use crate::copies::mailbox::Post;
 use crate::copies::run::Ground;
-use crate::copies::{Desk, Network, Shown, Sweep};
+use crate::copies::{Desk, Kind, Network, Shown, Sweep, Words};
 use crate::export::Exporter;
 use crate::uploads::overview::{Left, Run, State};
 
@@ -58,6 +61,9 @@ mod sharing;
 
 /// How long the copies rest after the place had no room (our own).
 const AGAIN: TimeSpan = TimeSpan::from_secs(3600);
+
+/// How long after a look at a signed place broke off the next one is made by itself (our own).
+const LOOK_AGAIN: TimeSpan = TimeSpan::from_secs(900);
 
 /// What the keeper and the desk's own threads post to the control thread.
 pub(super) enum Mail {
@@ -69,6 +75,8 @@ pub(super) enum Mail {
         place: TargetId,
         found: Result<Found, Kept>,
     },
+    /// A file was not there to be read.
+    Gone,
     /// The files of a link are there, or what was made of them is due.
     LinksChanged,
     /// The look at the place with this id goes on.
@@ -83,13 +91,20 @@ pub(super) enum Mail {
 struct Looks {
     /// The next one waits for the place, or for the end of the one that runs.
     due: Option<Wanted>,
-    running: Option<Arc<StopSignal>>,
+    /// It waits until then: the one before it broke off.
+    not_before: Option<Timestamp>,
+    running: Option<(Wanted, Arc<StopSignal>)>,
     bringing: Option<Bringing>,
-    /// What the last one that was asked for came to.
-    brought: Option<Brought>,
+    /// How many clips the last one that was asked for brought.
+    brought: Option<u32>,
+    /// Why the last one, asked for or not, did not look at every clip.
+    because: String,
     missing: usize,
     /// Who asked for the clips.
     waiting: Vec<Answer>,
+    /// The copies whose clip is gone are to be looked for, and who asked for it.
+    is_recheck_due: bool,
+    rechecks: Vec<Answer>,
 }
 
 /// The public links (module doc).
@@ -100,6 +115,7 @@ struct Links {
     layers: DrawsLayers,
     /// What stops those that are being made.
     making: Vec<Weak<StopSignal>>,
+    threads: super::Threads,
     site: Option<Arc<Site>>,
 }
 
@@ -126,9 +142,13 @@ pub(super) struct PlaceDesk {
     again: Option<Timestamp>,
     limits: NetworkLimits,
     is_networked: bool,
+    connection: super::AsksConnection,
+    words: Words,
     /// How it goes, for the host.
     state: Arc<Mutex<StorageState>>,
     is_started: bool,
+    /// The host heard how it goes: from the first word on the app reaches the storage.
+    is_shown: bool,
     looks: Looks,
     links: Links,
 }
@@ -138,10 +158,10 @@ impl PlaceDesk {
         ground: &super::Ground,
         way: Way,
         own: &Ground<Mail>,
-        state: Arc<Mutex<StorageState>>,
+        (state, threads): (Arc<Mutex<StorageState>>, super::Threads),
     ) -> Self {
         let standing = way.standing();
-        let is_untested = standing.memory.check().is_none();
+        let is_untested = standing.is_untested();
         let (limits, is_networked) = (standing.limits(), standing.said.line.is_some());
         let looks = Looks { due: by_itself(&standing.said), ..Looks::default() };
         links::clear_left_folders(&own.paths, &way.id);
@@ -151,8 +171,10 @@ impl PlaceDesk {
             film_strip: ground.film_strip,
             layers: Arc::clone(&ground.layers),
             making: Vec::new(),
+            threads,
             site: None,
         };
+        let words = words_of(&standing.said);
         drop(standing);
         Self {
             way,
@@ -164,8 +186,11 @@ impl PlaceDesk {
             again: None,
             limits,
             is_networked,
+            connection: ground.connection,
+            words,
             state,
             is_started: false,
+            is_shown: false,
             looks,
             links,
         }
@@ -173,19 +198,18 @@ impl PlaceDesk {
 
     /// Starts the look that is due, once the place is open.
     fn look(&mut self, moves: &Moves<Mail>) {
-        if self.looks.running.is_some() || self.closed().is_some() {
-            return;
-        }
-        let Some(wanted) = self.looks.due.take() else { return };
+        let Some(wanted) = self.next_wanted() else { return };
+        // Every look looks for those.
+        self.looks.is_recheck_due = false;
         let (place, label) = (self.target_id(), self.way.standing().said.name.clone());
         let reach = match self.way.reach() {
             Ok(reach) => reach,
-            Err(why) => return self.has_looked((0, Some(&why))),
+            Err(why) => return self.has_looked(wanted, (0, Some(&why))),
         };
         let stop = Arc::new(StopSignal::new());
         let hung = reach.clone();
         stop.on_stop(move || hung.target().hang_up());
-        self.looks.running = Some(Arc::clone(&stop));
+        self.looks.running = Some((wanted, Arc::clone(&stop)));
         self.looks.bringing = (wanted == Wanted::Everything).then(Bringing::default);
         let look = Look {
             paths: moves.paths().clone(),
@@ -206,16 +230,42 @@ impl PlaceDesk {
         if let Err(error) = spawned {
             self.looks.running = None;
             let why = kept!("storage.not_looked", error = error.to_string());
-            self.has_looked((0, Some(&why)));
+            self.has_looked(wanted, (0, Some(&why)));
         }
     }
 
+    /// What the look that begins now is for.
+    fn next_wanted(&mut self) -> Option<Wanted> {
+        if self.looks.running.is_some() {
+            return None;
+        }
+        let is_early = self.looks.not_before.is_some_and(|until| self.clock.now() < until);
+        if !is_early && self.closed().is_none() {
+            self.looks.not_before = None;
+            if let Some(wanted) = self.looks.due.take() {
+                return Some(wanted);
+            }
+        }
+        self.looks.is_recheck_due.then_some(Wanted::Gone)
+    }
+
     /// Whoever asked for the clips hears what came of it.
-    fn has_looked(&mut self, (added, why): (usize, Option<&Kept>)) {
+    fn has_looked(&mut self, wanted: Wanted, (added, why): (usize, Option<&Kept>)) {
+        if !self.looks.is_recheck_due {
+            for answer in std::mem::take(&mut self.looks.rechecks) {
+                answer(why.map_or_else(
+                    || Ok(Blob::default()),
+                    |why| Err(fault(FaultKind::Failed, why.said())),
+                ));
+            }
+        }
+        if wanted == Wanted::Gone || self.looks.due == Some(Wanted::Everything) {
+            return;
+        }
         self.looks.bringing = None;
+        self.looks.because = why.map(Kept::said).unwrap_or_default();
         if !self.looks.waiting.is_empty() {
-            let because = why.map(Kept::said).unwrap_or_default();
-            self.looks.brought = Some(Brought { clips: count(added), because });
+            self.looks.brought = Some(count(added));
         }
         for answer in std::mem::take(&mut self.looks.waiting) {
             answer(match why {
@@ -242,7 +292,7 @@ impl PlaceDesk {
                 moves.look_again();
             }
             Step::Ended(looked) => {
-                self.looks.running = None;
+                let Some((wanted, _)) = self.looks.running.take() else { return };
                 let Looked { added, missing, why } = looked;
                 tracing::info!(
                     "{added} clips of {} came back, {missing} are not here.",
@@ -251,11 +301,17 @@ impl PlaceDesk {
                 if let Some(why) = &why {
                     tracing::warn!("Not every clip was looked at: {}", why.source());
                 }
+                self.has_looked(wanted, (added, why.as_ref()));
+                if wanted == Wanted::Gone {
+                    return;
+                }
                 if self.target_id() == *place {
                     self.looks.missing = missing;
                 }
-                if self.looks.due != Some(Wanted::Everything) {
-                    self.has_looked((added, why.as_ref()));
+                if why.is_some() && self.looks.due.is_none() && self.target_id() == *place {
+                    let is_again = by_itself(&self.way.standing().said).is_some();
+                    self.looks.due = is_again.then_some(wanted);
+                    self.looks.not_before = Some(self.clock.now() + LOOK_AGAIN);
                 }
                 if added > 0 {
                     // They count in the page's figures.
@@ -269,15 +325,18 @@ impl PlaceDesk {
     /// The add-on says something new.
     fn declared(&mut self, storage: said::Storage, moves: &mut Moves<Mail>) {
         let mut standing = self.way.standing();
-        let space = standing.said.space;
+        let (space, rules) = (standing.said.space, standing.said.rules.clone());
         let kept = std::mem::take(&mut standing.said.keeps);
         let let_go: Vec<String> =
             kept.into_iter().filter(|object| !storage.keeps.contains(object)).collect();
         self.links.files.give_up(&let_go);
         let is_moved = standing.declare(storage);
-        let has_other_space = standing.said.space != space;
+        let room = |space: Option<said::Space>| space.map(|own| own.limit.saturating_sub(own.used));
+        // Less of it is what the clips on their way take.
+        let has_more_room = room(standing.said.space) > room(space);
+        let has_other_rules = standing.said.rules != rules;
         self.limits = standing.limits();
-        let is_untested = standing.memory.check().is_none();
+        let is_untested = standing.is_untested();
         drop(standing);
         self.way.look_for_secrets();
         if is_moved {
@@ -286,20 +345,24 @@ impl PlaceDesk {
             moves.sweep_again();
             moves.go_on();
             self.tested = None;
-            if let Some(look) = &self.looks.running {
+            if let Some((_, look)) = &self.looks.running {
                 look.stop();
             }
             (self.looks.missing, self.looks.brought) = (0, None);
+            (self.looks.because, self.looks.not_before) = (String::new(), None);
             self.looks.due = by_itself(&self.way.standing().said);
         }
         if is_moved || (is_untested && self.tested.is_none() && self.test == Test::Idle) {
             self.test = Test::Due;
         }
-        if has_other_space && self.again.take().is_some() {
+        if has_more_room && self.again.take().is_some() {
             moves.go_on();
         }
-        moves.look_again();
-        moves.show_figures();
+        if is_moved || has_other_rules {
+            // Which clips go is another question now, and the page shows its figures.
+            moves.look_again();
+            moves.show_figures();
+        }
     }
 
     fn ask(&mut self, op: StorageOp, asker: Asked, moves: &mut Moves<Mail>) {
@@ -330,6 +393,7 @@ impl PlaceDesk {
                 moves.show_figures();
                 let own = by_itself(&self.way.standing().said);
                 self.looks.due = self.looks.due.max(own);
+                self.looks.not_before = None;
                 Ok(Blob::default())
             }
             StorageOp::Pause(is_paused) => {
@@ -341,7 +405,7 @@ impl PlaceDesk {
                 self.again = None;
                 moves.go_on();
                 moves.try_again();
-                if self.way.standing().memory.check().is_none() {
+                if self.way.standing().is_untested() {
                     self.test = Test::Due;
                 }
                 Ok(Blob::default())
@@ -359,8 +423,19 @@ impl PlaceDesk {
                     refused(self.waits_text(reason))
                 } else {
                     self.looks.due = Some(Wanted::Everything);
-                    self.looks.brought = None;
+                    (self.looks.brought, self.looks.not_before) = (None, None);
                     self.looks.waiting.push(answer);
+                    return;
+                }
+            }
+            StorageOp::Recheck if !is_signed => refused(text!("storage.folder.no_list").into()),
+            StorageOp::Recheck => {
+                let why = self.way.standing().why_not();
+                if let Some(why) = why {
+                    refused(why)
+                } else {
+                    self.looks.is_recheck_due = true;
+                    self.looks.rechecks.push(answer);
                     return;
                 }
             }
@@ -473,8 +548,17 @@ impl PlaceDesk {
             speed: said::Speed { found, ..shown.speed.clone() },
             missing: count(self.looks.missing),
             bringing: self.looks.bringing,
-            brought: self.looks.brought.clone(),
+            brought: self.brought(),
         }
+    }
+}
+
+impl PlaceDesk {
+    /// What the looks came to, once there is anything to say of them.
+    fn brought(&self) -> Option<Brought> {
+        let because = self.looks.because.clone();
+        let is_said = self.looks.brought.is_some() || !because.is_empty();
+        is_said.then(|| Brought { clips: self.looks.brought.unwrap_or_default(), because })
     }
 }
 
@@ -538,7 +622,7 @@ fn upload(run: &Run) -> Upload {
 
 impl Drop for PlaceDesk {
     fn drop(&mut self) {
-        if let Some(look) = &self.looks.running {
+        if let Some((_, look)) = &self.looks.running {
             look.stop();
         }
         self.links.making.iter().filter_map(Weak::upgrade).for_each(|making| making.stop());
@@ -577,20 +661,14 @@ impl Desk for PlaceDesk {
     }
 
     fn closed(&self) -> Option<WaitReason> {
-        let standing = self.way.standing();
-        match () {
-            () if standing.said.closed.is_some() => Some(WaitReason::ModuleOff),
-            () if !standing.is_set_up() => Some(WaitReason::NoTarget),
-            () if !standing.has_secrets => Some(WaitReason::KeysMissing),
-            () => standing.memory.check().is_none().then_some(WaitReason::NotTested),
-        }
+        self.way.standing().missing()
     }
 
     fn network(&self) -> Option<Network<'_>> {
         self.is_networked.then(|| Network {
             limits: &self.limits,
             address: self.way.address(),
-            connection: bsp_cloud::connection,
+            connection: self.connection,
         })
     }
 
@@ -606,12 +684,12 @@ impl Desk for PlaceDesk {
             return words.into();
         }
         match (reason, &self.tested) {
+            _ if self.words.kind() != Kind::Service => self.words.waits(reason),
             (WaitReason::NotTested, Some(Err(why))) => why.clone(),
             (WaitReason::NotTested, _) => text!("storage.testing").into(),
             (WaitReason::NoTarget, _) => text!("storage.no_place").into(),
             (WaitReason::KeysMissing, _) => text!("storage.no_secret").into(),
-            (WaitReason::NoRecorder, _) => text!("storage.no_recorder").into(),
-            (other, _) => other.message().into(),
+            _ => self.words.waits(reason),
         }
     }
 
@@ -630,21 +708,36 @@ impl Desk for PlaceDesk {
         self.links.site = Some(Arc::clone(site));
     }
 
-    /// A clip that gets another picture leaves the one a link shows.
+    /// A clip that gets another picture leaves the one a link shows, which exists for that link alone
+    /// from then on.
     fn stays_in_use(&self) -> Arc<StaysInUse> {
         let keeps = self.way.standing().said.keeps.clone();
-        Arc::new(move |object| keeps.iter().any(|own| own == object))
+        let (files, place) = (Arc::clone(&self.links.files), self.target_id());
+        Arc::new(move |object| {
+            let is_kept = keeps.iter().any(|own| own == object);
+            if is_kept {
+                files.made(&place, object);
+            }
+            is_kept
+        })
     }
 
     fn on(&mut self, mail: Mail, moves: &mut Moves<Mail>) {
         match mail {
             Mail::Declared(storage) => self.declared(*storage, moves),
             Mail::SecretsChanged => {
+                let had_secrets = self.way.standing().has_secrets;
                 self.way.look_for_secrets();
-                self.test = Test::Due;
+                let standing = self.way.standing();
+                // One given in the place of another is proven anew.
+                if standing.is_untested() || had_secrets && !standing.is_signed() {
+                    self.test = Test::Due;
+                }
+                drop(standing);
                 moves.go_on();
             }
             Mail::Ask(op, asker) => self.ask(op, asker, moves),
+            Mail::Gone => self.looks.is_recheck_due = true,
             // The round looks at them.
             Mail::LinksChanged => {}
             Mail::Tested { place, found } => self.was_tested(&place, found, moves),
@@ -655,7 +748,6 @@ impl Desk for PlaceDesk {
     fn round(&mut self, moves: &mut Moves<Mail>) {
         if !std::mem::replace(&mut self.is_started, true) {
             moves.set_paused(self.way.standing().memory.is_paused());
-            moves.show_figures();
         }
         if self.again.is_some_and(|again| self.clock.now() >= again) {
             self.again = None;
@@ -691,7 +783,8 @@ impl Desk for PlaceDesk {
     }
 
     fn next_look(&self) -> Option<TimeSpan> {
-        let again = self.again?;
+        let look = self.looks.not_before.filter(|_| self.looks.due.is_some());
+        let again = self.again.into_iter().chain(look).min()?;
         Some(again.since(self.clock.now()).max(TimeSpan::from_secs(1)))
     }
 
@@ -703,17 +796,21 @@ impl Desk for PlaceDesk {
 
     fn space(&self) -> Option<Space> {
         let space = self.way.standing().said.space?;
-        Some(Space { used: space.used, limit: space.limit, full: self.again.is_some() })
+        Some(Space {
+            used: space.used,
+            limit: space.limit,
+            full: self.again.is_some() && !space.is_held,
+        })
     }
 
     fn can_delete(&self) -> Option<bool> {
-        self.way.standing().memory.check().map(|check| check.can_delete)
+        self.way.standing().can_delete()
     }
 
     fn show(&mut self, shown: Shown) -> bool {
         let new = self.state(&shown);
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let is_new = *state != new;
+        let is_new = !std::mem::replace(&mut self.is_shown, true) || *state != new;
         *state = new;
         is_new
     }

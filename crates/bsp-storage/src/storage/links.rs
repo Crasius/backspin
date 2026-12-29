@@ -17,7 +17,8 @@
 //! - **A clip only at the place** is downloaded into the job's folder first when a file is made of
 //!   it; to be played as it lies there, only its index and its keyframes are read.
 //! - **The picture** a page shows is a file of its own, also where the clip's own lies there: that
-//!   one goes when the clip gets another.
+//!   one goes when the clip gets another. A picture of the clip a link shows all the same, as one
+//!   made elsewhere does, is the link's own from then on.
 //! - **The job's folder** ([`WorkFolder`]) holds everything the job writes on this PC and goes with
 //!   it, however it ends; [`clear_left_folders`] takes the ones of a program that crashed. No two
 //!   have the same name, also not those of two runs of the host: the app may still write what the
@@ -143,7 +144,7 @@ impl LinkFiles {
         }
     }
 
-    fn made(&self, account: &TargetId, object: &str) {
+    pub(super) fn made(&self, account: &TargetId, object: &str) {
         let own = Own { account: account.clone(), object: object.to_owned() };
         self.change(|files| files.push(own));
     }
@@ -485,20 +486,24 @@ impl Maker<'_> {
         made: &mut Vec<String>,
     ) -> Result<Published, Kept> {
         let shape = shape_of(&file).ok_or(UNKNOWN)?;
+        let steps = if self.copy(entry).is_none() { 2 } else { 1 };
+        let first = if steps == 2 { MakingStep::Uploading } else { MakingStep::Linking };
+        self.steps.begin(first, (1, steps));
         let strip = self.strip(&file);
         // Its upload may take the video off this PC, which an open file would hold here.
         drop(file);
         let mut entry = entry.clone();
         if self.copy(&entry).is_none() {
-            self.steps.begin(MakingStep::Uploading, (1, 2));
-            let steps = Arc::clone(self.steps);
+            let told = Arc::clone(self.steps);
             self.hands
-                .send_clip(entry.id, Arc::new(move |upload| steps.on_upload(upload)))
+                .send_clip(entry.id, Arc::new(move |upload| told.on_upload(upload)))
                 .map_err(|why| if self.hands.stop.stopped() { STOPPED.into() } else { why })?;
             entry = self.hands.entry(entry.id)?;
+            self.steps.begin(MakingStep::Linking, (steps, steps));
         }
         let copy = self.copy(&entry).ok_or(text!("links.not_uploaded"))?;
-        let pictures = self.pictures(&entry, strip, work, made);
+        let preview = self.preview(entry.id, strip, work, made);
+        let pictures = Pictures { picture: copy.sibling("jpg"), preview };
         Ok(Published { video: copy.object, ..pictures.with(shape) })
     }
 
@@ -556,7 +561,15 @@ impl Maker<'_> {
         let stem = entry.video_path.file_stem().unwrap_or_default().to_string_lossy();
         let name = format!("{}/{stem} (link).mp4", entry.sidecar.game_name);
         let video = self.upload(entry.id, (&destination, &name), (up, work), made)?;
-        let pictures = self.pictures(entry, strip, work, made);
+        self.steps.begin(MakingStep::Linking, (steps, steps));
+        let preview = self.preview(entry.id, strip, work, made);
+        let own = picture::picture_path(&entry.video_path);
+        let picture = match self.copy(entry).and_then(|copy| copy.sibling("jpg")) {
+            Some(picture) => Some(picture),
+            None if own.is_file() => self.picture(entry.id, (&own, "link picture.jpg"), work, made),
+            None => None,
+        };
+        let pictures = Pictures { picture, preview };
         let is_encoded = is_encoded || quality != Quality::Original;
         Ok(Published { video, is_encoded, ..pictures.with(shape) })
     }
@@ -570,33 +583,36 @@ impl Maker<'_> {
         (self.film_strip)(file, (PREVIEWS, PREVIEW_WIDTH))
     }
 
-    /// Uploads the clip's picture and the preview strip.
-    fn pictures(
+    /// Uploads the preview strip; a link works without one.
+    fn preview(
         &self,
-        entry: &ClipEntry,
+        clip: ClipId,
         strip: Option<Vec<u8>>,
         work: &WorkFolder,
         made: &mut Vec<String>,
-    ) -> Pictures {
-        let mut send = |path: &Path, name: &str| {
-            let quiet = Box::new(|_done, _total| {});
-            self.upload(entry.id, (path, name), (quiet, work), made)
-                .map_err(|why| tracing::info!("A link lacks a picture: {}", why.source()))
-                .ok()
-        };
-        let own = picture::picture_path(&entry.video_path);
-        let picture = own.is_file().then(|| send(&own, "link picture.jpg")).flatten();
-        let preview = strip.and_then(|strip| {
-            let file = work.0.join("preview.jpg");
-            match fs::write(&file, strip) {
-                Ok(()) => send(&file, "link preview.jpg"),
-                Err(error) => {
-                    tracing::info!("A link gets no preview strip: {error}");
-                    None
-                }
+    ) -> Option<String> {
+        let file = work.0.join("preview.jpg");
+        match fs::write(&file, strip?) {
+            Ok(()) => self.picture(clip, (&file, "link preview.jpg"), work, made),
+            Err(error) => {
+                tracing::info!("A link gets no preview strip: {error}");
+                None
             }
-        });
-        Pictures { picture, preview }
+        }
+    }
+
+    /// Uploads the picture `path`, named `name`; a link works without it.
+    fn picture(
+        &self,
+        clip: ClipId,
+        picture: (&Path, &str),
+        work: &WorkFolder,
+        made: &mut Vec<String>,
+    ) -> Option<String> {
+        let quiet = Box::new(|_done, _total| {});
+        self.upload(clip, picture, (quiet, work), made)
+            .map_err(|why| tracing::info!("A link lacks a picture: {}", why.source()))
+            .ok()
     }
 
     /// Uploads the file `path` as an object of its own, named `name`; its id. The journal lies in
@@ -692,3 +708,7 @@ fn not_made(why: NotMade, quality: Quality) -> Kept {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "links_tests.rs"]
+mod tests;

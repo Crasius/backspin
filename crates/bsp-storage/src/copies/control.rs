@@ -46,7 +46,6 @@ use std::sync::Arc;
 
 use bsp_cloud::gate::{WaitReason, game_gate};
 use bsp_cloud::measure::MeasureError;
-use bsp_cloud::plan::Plan;
 use bsp_cloud::settings::LineMeasurement;
 use bsp_cloud::target::{ErrorClass, Problem};
 use bsp_cloud::wait::Timing;
@@ -56,15 +55,15 @@ use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_store::AppPaths;
 
 use super::asked::Asked;
+use super::due::Due;
 use super::front::Facts;
 use super::mailbox::{Mail, Mailbox, Post};
 pub use super::moves::Moves;
-use super::moves::RESCAN;
 use super::sends::Sends;
 use super::status::{self, Board};
+use super::wait::WaitLog;
 use super::work::{Job, Outcome};
 use super::{Desk, Files, Network, Shows, Words};
-use crate::beside::Behind;
 use crate::language::Said;
 use crate::recorder::RECONNECT;
 use crate::uploads::gates::{self, Gates, TICK, look_again};
@@ -76,6 +75,8 @@ use crate::uploads::recorder::GameLink;
 
 /// The longest sleep with nothing to do (our own).
 const LONGEST: TimeSpan = TimeSpan::from_secs(900);
+/// The next look while a gate keeps the library from being read (our own).
+const LOOK: TimeSpan = TimeSpan::from_secs(300);
 
 /// What the control thread starts with.
 pub(super) struct ControlSetup<D: Desk> {
@@ -84,7 +85,7 @@ pub(super) struct ControlSetup<D: Desk> {
     /// How a job's waits follow `clock`.
     pub(super) timing: Timing,
     pub(super) addon: AddonId,
-    pub(super) words: &'static Words,
+    pub(super) words: Words,
     pub(super) desk: D,
     pub(super) mailbox: Mailbox<D::Mail>,
     pub(super) post: Post<D::Mail>,
@@ -103,6 +104,8 @@ pub(super) struct Control<D: Desk> {
     gates: Gates,
     /// The gate the last round found closed for what it wanted to start.
     held: Option<WaitReason>,
+    /// The library may be read: no game runs, or for a clip the user asked for.
+    is_readable: bool,
     said: Said,
     shows: Arc<dyn Shows>,
     drawn: Drawn,
@@ -118,7 +121,9 @@ impl<D: Desk> Control<D> {
         let resolved = setup.post.clone();
         let told = Arc::new(move |round, address| resolved.send(Mail::Resolved { round, address }));
         let gates = Gates::new(Arc::clone(&setup.clock), setup.recorder, connection, told);
+        let reads_again = setup.words.kind().reads_again();
         let moves = Moves {
+            due: Due::new(setup.paths.clone(), setup.addon.clone(), reads_again),
             paths: setup.paths,
             files,
             clock: setup.clock,
@@ -128,22 +133,14 @@ impl<D: Desk> Control<D> {
             post: setup.post,
             facts: setup.facts,
             board: Board::new(setup.notices, Arc::clone(&setup.shows)),
+            waits: WaitLog::default(),
             paused: false,
-            entries: Vec::new(),
-            scanned: None,
-            plan: Plan::default(),
-            behind: Behind::default(),
             counting: Counting::default(),
-            asked: Vec::new(),
-            complete: Vec::new(),
-            held_back: Vec::new(),
-            moving: Vec::new(),
-            skipped: Vec::new(),
             sends: Sends::default(),
             row: Row::new(places),
             rates: Rates::default(),
             measuring: Measuring::default(),
-            swept: false,
+            sweep_at: None,
             halted: None,
         };
         Self {
@@ -152,6 +149,7 @@ impl<D: Desk> Control<D> {
             mailbox: setup.mailbox,
             gates,
             held: None,
+            is_readable: false,
             said: Said::now(),
             shows: setup.shows,
             drawn: Drawn::default(),
@@ -255,11 +253,18 @@ impl<D: Desk> Control<D> {
         let now = self.moves.clock.now();
         self.gates.recorder.connect(now);
         let module = self.closed();
-        if module.is_none() {
-            self.gates.recorder.ask(now);
-        }
-        self.moves.facts.set_no_game(self.gates.recorder.no_game());
-        let game = game_gate(self.gates.recorder.recorder(now), now).err();
+        let no_game = self.gates.recorder.no_game();
+        self.moves.facts.set_no_game(no_game);
+        // Where the gates of the line are told one by one, they ask the recorder in their turn.
+        let is_told = self.moves.words.kind().tells_waits();
+        let game = if is_told {
+            None
+        } else {
+            if module.is_none() {
+                self.gates.recorder.ask(now);
+            }
+            game_gate(self.gates.recorder.recorder(now), now).err()
+        };
         if game.is_some() {
             self.moves.row.stop(Which::Automatic);
         }
@@ -275,10 +280,12 @@ impl<D: Desk> Control<D> {
             self.desk.start_due(&mut self.moves);
         }
         let open = module.is_none() && self.moves.halted.is_none();
-        let readable = game.is_none() || !self.moves.asked.is_empty();
+        let may_read = if is_told { no_game } else { game.is_none() };
+        self.is_readable = may_read || !self.moves.due.asked().is_empty();
         let is_wanted = self.moves.counting.is_wanted() && self.desk.label().is_some();
-        if is_wanted || (open && readable && self.moves.needs_scan(now)) {
-            self.moves.scan(&self.desk, now);
+        let wants_read = self.moves.due.wants_read(self.moves.clock.wall_now());
+        if is_wanted || (open && self.is_readable && wants_read) {
+            self.moves.scan(&self.desk);
         }
         let by_hand = if open { self.advance_asked() } else { None };
         let own = if open && by_hand.is_none() { self.advance_own(game) } else { None };
@@ -287,7 +294,8 @@ impl<D: Desk> Control<D> {
         self.moves.answer_sends(held_by.as_ref());
         let another_language = self.said.changes();
         let reason = module.or(self.held).or(game);
-        let is_new = status::publish(&mut self.desk, &mut self.moves, reason) || another_language;
+        let found = status::Found { reason, other: self.gates.line.other() };
+        let is_new = status::publish(&mut self.desk, &mut self.moves, found) || another_language;
         // While a job runs the next round comes by itself.
         let at_once = another_language || self.moves.row.is_empty();
         if self.drawn.is_due(now, is_new, at_once) {
@@ -299,7 +307,7 @@ impl<D: Desk> Control<D> {
     /// holds a copy by hand holds every one. The closed gate.
     fn advance_asked(&mut self) -> Option<WaitReason> {
         let flies = self.moves.row.jobs().iter().any(Running::is_by_hand);
-        if !flies && !self.moves.plan.due.iter().any(|due| due.asked) {
+        if !flies && !self.moves.due.queue().any(|(_, is_asked)| is_asked) {
             return None;
         }
         if let Err(reason) = self.ask_line(true, false) {
@@ -316,15 +324,15 @@ impl<D: Desk> Control<D> {
     /// What goes first). The closed gate, `game` among them.
     fn advance_own(&mut self, game: Option<WaitReason>) -> Option<WaitReason> {
         let now = self.moves.clock.now();
-        let (row, due) = (&self.moves.row, &self.moves.plan.due);
+        let (row, due) = (&self.moves.row, &self.moves.due);
         // The user's own clips go before the test and the sweep.
         let asked = row.jobs().iter().any(Running::is_by_hand)
-            || due.iter().any(|due| due.asked && !row.flies(due.clip));
+            || due.queue().any(|(entry, is_asked)| is_asked && !row.flies(entry.id));
         let test = !asked && !row.is_alone() && self.wants_test(now);
-        let sweep = !asked && !self.moves.swept;
+        let sweep = !asked && self.moves.wants_sweep();
         let runs = row.jobs().iter().any(|job| !job.is_by_hand());
-        let changed = !self.moves.behind.clips().is_empty();
-        if !runs && !test && !sweep && !changed && !due.iter().any(|due| !due.asked) {
+        let changed = !due.behind.clips().is_empty();
+        if !runs && !test && !sweep && !changed && !due.queue().any(|(_, is_asked)| !is_asked) {
             return None;
         }
         let clips = row.jobs().iter().any(|job| job.uploads() && !job.is_by_hand());
@@ -397,23 +405,24 @@ impl<D: Desk> Control<D> {
         let moves = &self.moves;
         let busy = !moves.row.is_empty() || self.desk.is_due() || self.desk.is_busy();
         let module = self.closed();
-        if busy || (module.is_none() && (!moves.plan.due.is_empty() || !moves.asked.is_empty())) {
-            return Some(TICK);
-        }
-        // A gate that holds a test or the sweep opens by itself, but for a game's.
+        let is_asked = !moves.due.asked().is_empty();
+        let is_waited_for = moves.due.next().is_some() || is_asked;
+        // A gate opens by itself, but for a game's.
         let connected = self.gates.recorder.connected();
         let held = self.held.and_then(|reason| look_again(reason, connected));
+        let is_held = self.held.is_some() && !is_asked && moves.words.kind().tells_waits();
+        if busy || (module.is_none() && is_waited_for && !is_held) {
+            return Some(TICK);
+        }
         let look = self.desk.next_look().into_iter().chain(held).min();
         if module.is_some() || moves.halted.is_some() {
             // Only the app's word, the recorder's or the place's own look changes it.
             return look;
         }
         let wall = moves.clock.wall_now();
-        let change = moves.plan.next_change.map(|change| {
-            TimeSpan::from_millis(change.as_unix_millis().saturating_sub(wall.as_unix_millis()))
-                .max(TICK)
-        });
-        let longest = look.unwrap_or(LONGEST);
-        Some(change.unwrap_or(LONGEST).min(LONGEST).min(RESCAN).min(longest))
+        // While the library may not be read the recorder's word comes first.
+        let read = if self.is_readable { moves.due.next_read(wall) } else { LOOK };
+        let next = [Some(read), moves.next_sweep(wall), look].into_iter().flatten().min();
+        Some(next.unwrap_or(LONGEST).max(TICK).min(LONGEST))
     }
 }

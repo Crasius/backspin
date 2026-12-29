@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use backspin_contract::storage::{
-    Age, AgeUnit, Check, Doing, Folder, Rules, Signed, Storage as Said, StorageOp, StorageState,
+    Age, AgeUnit, Doing, Folder, Rules, Signed, Storage as Said, StorageOp,
 };
 use bsp_ipc::storage::message::Outcome;
 use bsp_ipc::storage::message::action::{
@@ -17,6 +17,7 @@ use bsp_ipc::storage::message::action::{
 use bsp_model::stats::RecorderState;
 use tracing::level_filters::LevelFilter;
 
+use crate::is_open;
 use crate::support::service::Cloud;
 use crate::support::{NoSigns, OWN, Rig, in_game, lock, videos_in};
 
@@ -26,10 +27,6 @@ const PART: usize = 16 << 20;
 /// A place that signs its addresses, with these rules.
 fn signed(rules: Rules) -> Said {
     Said { rules, ..Said::new("Cloud", Signed { account: "ada".to_owned() }) }
-}
-
-fn passed(state: &StorageState) -> bool {
-    matches!(state.check, Check::Passed { .. })
 }
 
 /// A game that starts hangs up on the clip that went by itself, and none goes while it runs. The
@@ -45,7 +42,7 @@ fn net_a_game_ends_what_goes_by_itself_and_nothing_the_user_asked_for() {
         ..Rules::default()
     })));
     rig.recorder.heard(&rig.clock);
-    rig.until(passed);
+    rig.until(is_open);
     rig.recorder.walk(&rig.clock, &RecorderState::WaitingForGame, 61);
     service.until_stalled(1);
 
@@ -68,6 +65,7 @@ fn net_a_game_ends_what_goes_by_itself_and_nothing_the_user_asked_for() {
 
     service.answers_again();
     rig.app_does(UPLOAD_NOW).unwrap();
+    rig.ask(StorageOp::Show).unwrap();
     rig.until(|state| state.stored == Some(1));
     assert!(rig.copy().is_some_and(|copy| copy.stands_for_video));
 }
@@ -81,8 +79,9 @@ fn net_no_action_on_a_copy_waits_for_a_game_or_costs_the_clip() {
     let folder = Folder { path: nas.display().to_string(), ..Folder::default() };
     rig.storage().declare(Some(Said::new("NAS", folder)));
     rig.recorder.heard(&rig.clock);
-    rig.until(passed);
+    rig.until(is_open);
     rig.app_does(UPLOAD_NOW).unwrap();
+    rig.ask(StorageOp::Show).unwrap();
     rig.until(|state| state.stored == Some(1));
     let there = videos_in(&nas).remove(0);
 
@@ -121,7 +120,7 @@ fn net_an_upload_goes_on_after_a_restart_and_one_that_ran_out_starts_over() {
         let mut rig = Rig::with("backspin-cloud", Arc::clone(&service) as _, write);
         rig.storage().declare(Some(signed(Rules::default())));
         rig.recorder.heard(&rig.clock);
-        rig.until(passed);
+        rig.until(is_open);
         service.stalls_after(1);
         rig.app_does(UPLOAD_NOW).unwrap();
         service.until_stalled(2);
@@ -137,9 +136,10 @@ fn net_an_upload_goes_on_after_a_restart_and_one_that_ran_out_starts_over() {
         }
         rig.storage().declare(Some(signed(Rules::default())));
         rig.recorder.heard(&rig.clock);
-        rig.until(passed);
+        rig.until(is_open);
         rig.app_does(UPLOAD_NOW).unwrap();
         rig.recorder.walk(&rig.clock, &in_game(), 60);
+        rig.ask(StorageOp::Show).unwrap();
         rig.until(|state| state.stored == Some(1));
         let object = rig.copy().expect("the clip went up").detail["object"].clone();
         assert_eq!(service.held(object.as_str().expect(OWN)), Some(bytes));
@@ -155,7 +155,7 @@ fn net_an_address_on_a_foreign_host_is_not_dialled() {
     service.is_foreign();
     rig.storage().declare(Some(signed(Rules::default())));
     rig.recorder.heard(&rig.clock);
-    rig.until(passed);
+    rig.until(is_open);
     rig.app_does(UPLOAD_NOW).unwrap();
     let state = rig.until(|state| state.doing == Doing::Stopped);
     assert_ne!(state.because, "");
@@ -206,8 +206,9 @@ fn net_no_address_is_logged_or_written_down() {
     let mut rig = Rig::with("backspin-cloud", Arc::clone(&service) as _, write);
     rig.storage().declare(Some(signed(Rules::default())));
     rig.recorder.heard(&rig.clock);
-    rig.until(passed);
+    rig.until(is_open);
     rig.ask(StorageOp::Send(vec![rig.clip()])).unwrap();
+    rig.ask(StorageOp::Show).unwrap();
     rig.until(|state| state.stored == Some(1) && state.going.is_empty());
     rig.app_does(BRING_BACK).unwrap();
     rig.restart();

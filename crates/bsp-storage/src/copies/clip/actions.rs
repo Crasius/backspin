@@ -49,25 +49,20 @@ use super::{Site, stream};
 use crate::beside::{bring, delete_copy};
 use crate::check::check;
 use crate::copies::asked::OnCopy;
-use crate::copies::{Place, Words, work};
+use crate::copies::{Place, work};
 use crate::library::{mark_brought_back, patch_own_copy};
 
 /// What a download the user stopped says: while it ran, or while it waited for its turn.
 pub(in crate::copies) const STOPPED: Text = text!("clip.stopped");
-
-/// Why nothing can be done with a copy the clip does not have.
-pub(in crate::copies) fn no_copy(words: &Words) -> Kept {
-    kept!("clip.no_copy", at = words.at)
-}
 
 /// The copy's own entry for a clip (module doc), while it has one: the stop while it is
 /// `copying`, else the send of `entry`, the clip as it was found.
 fn upload_entry(place: &dyn Place, (copying, entry): (bool, Option<&ClipEntry>)) -> Option<Action> {
     let words = place.words();
     let (id, label) = if copying {
-        (STOP_UPLOAD, words.stop.get().to_owned())
+        (STOP_UPLOAD, words.stop().to_owned())
     } else {
-        (UPLOAD_NOW, (words.send)(&upload_place(place, entry?)?))
+        (UPLOAD_NOW, words.send(&upload_place(place, entry?)?))
     };
     Some(Action { id: id.to_owned(), label, disabled: None })
 }
@@ -107,22 +102,21 @@ fn on_copy(place: &dyn Place, entry: &ClipEntry) -> Vec<Action> {
     let Some(copy) = place.copy_of(entry) else { return Vec::new() };
     let (can_delete, words) = (place.may_delete(), place.words());
     let is_kept = place.keeps(entry).is_some();
-    let why = |held: bool, sentence: Text| held.then(|| sentence.get().to_owned());
     let entry_of = |id: &str, label: &str, disabled: Option<String>| Action {
         id: id.to_owned(),
         label: label.to_owned(),
         disabled,
     };
     let here = entry.video_path.exists();
-    let unverified = (!copy.verified).then(|| t!("clip.not_checked", at = words.at));
+    let unverified = (!copy.verified).then(|| words.not_checked());
     let mut actions = vec![if here {
         let label = t!("clip.remove_from_pc");
         entry_of(REMOVE_FROM_PC, label, unverified)
     } else {
         entry_of(BRING_BACK, back_label(&copy, can_delete && !is_kept), None)
     }];
-    let no_right = why(!can_delete, words.no_delete);
-    actions.push(entry_of(DELETE_REMOTE, &t!("clip.delete", at = words.at), no_right));
+    let no_right = (!can_delete).then(|| words.no_delete().said());
+    actions.push(entry_of(DELETE_REMOTE, &words.delete(), no_right));
     actions
 }
 
@@ -170,24 +164,22 @@ fn bring_back(
     let stays = if !proven {
         Some(kept!("stays.not_proven"))
     } else if !site.place.may_delete() {
-        Some(kept!("stays.no_delete"))
+        Some(words.stays_no_delete().into())
     } else if let Some(why) = site.place.keeps(entry) {
         Some(why.into())
     } else if let Err(error) = marked {
         Some(kept!("stays.not_marked", error = error.to_string()))
     } else {
         let refused = delete_copy(line, copy).err();
-        refused.map(|error| kept!("stays.refused", place = words.place, error = error.what))
+        refused.map(|error| words.stays_refused(error.what))
     };
     if let Some(why) = stays {
-        let sentence = kept!("clip.back_copy_stays", at = words.at, why);
+        let sentence = words.back_copy_stays(why);
         return Ok((Outcome::ChangedInPart, Some(sentence), changed));
     }
     let sentence = match forget_copy(site, (entry, copy)) {
-        Ok(_) => kept!("clip.moved_back", place = words.place),
-        Err(error) => {
-            kept!("clip.moved_back_still_named", place = words.place, error = error.to_string())
-        }
+        Ok(_) => words.moved_back(),
+        Err(error) => words.moved_back_still_named(error.to_string()),
     };
     Ok((Outcome::Changed, Some(sentence), changed))
 }
@@ -195,7 +187,10 @@ fn bring_back(
 /// Removes the video of `entry` from this PC while `copy` on `line` stands for it (module doc,
 /// Remove from this PC).
 fn remove_from_pc(site: &Site, (entry, copy): (&ClipEntry, &CloudCopy), line: &dyn Target) -> Ran {
-    // The timeline strip stays on this PC, as after a copy set to remove.
+    // The picture and the timeline strip stay on this PC, as after a copy set to remove.
+    if site.place.words().kind().makes_pictures() {
+        work::keep_picture(site.clock.as_ref(), entry, "Remove from this PC");
+    }
     work::keep_strip(&site.paths, entry);
     let why = "the user removed it from this PC";
     release_copy(line, copy, (AfterUpload::Remove, &|_| true), entry, why)
@@ -204,7 +199,7 @@ fn remove_from_pc(site: &Site, (entry, copy): (&ClipEntry, &CloudCopy), line: &d
     if let Err(error) = mark_brought_back(&entry.sidecar_path, entry.id, false) {
         tracing::warn!("Clip {} stays marked as brought back: {error}", entry.id);
     }
-    let sentence = kept!("clip.video_left", place = site.place.words().place);
+    let sentence = site.place.words().video_left();
     let changed = Some(FromStorage::ClipChanged { clip: entry.id.to_string() });
     Ok((Outcome::Changed, Some(sentence), changed))
 }
@@ -277,7 +272,7 @@ pub(in crate::copies) fn run(
         return check_copy(site, &entry);
     }
     let copy = site.place.copy_of(&entry);
-    let copy = copy.ok_or_else(|| no_copy(words))?;
+    let copy = copy.ok_or_else(|| words.no_copy())?;
     let line = site.place.reach(&copy)?;
     let changed = || Some(FromStorage::ClipChanged { clip: entry.id.to_string() });
     match on_copy {
@@ -299,16 +294,16 @@ pub(in crate::copies) fn run(
         OnCopy::Check => check_copy(site, &entry),
         OnCopy::DeleteRemote => {
             if !site.place.may_delete() {
-                return Err(kept!("clip.nothing_deleted", why = words.no_delete));
+                return Err(words.nothing_deleted());
             }
-            delete_copy(line.as_ref(), &copy).map_err(|error| {
-                kept!("clip.not_deleted", place = words.place_first, error = error.what)
-            })?;
-            let message = forget_copy(site, (&entry, &copy)).map_err(|error| {
-                kept!("clip.deleted_still_named", at = words.at, error = error.to_string())
-            })?;
-            let sentence = kept!("clip.deleted", at = words.at);
-            Ok((Outcome::Changed, Some(sentence), message))
+            delete_copy(line.as_ref(), &copy).map_err(|error| words.not_deleted(error.what))?;
+            let message = forget_copy(site, (&entry, &copy))
+                .map_err(|error| words.deleted_still_named(error.to_string()))?;
+            Ok((Outcome::Changed, Some(words.deleted()), message))
         }
     }
 }
+
+#[cfg(test)]
+#[path = "actions_tests.rs"]
+mod tests;

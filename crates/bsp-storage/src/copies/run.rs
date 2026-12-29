@@ -93,7 +93,7 @@ pub fn serve<D: Desk>(
         timing: timing.clone(),
         post: post.clone(),
     });
-    let words = place.words();
+    let words = place.words().clone();
     let time = (Arc::clone(&clock), timing.clone());
     let site = Arc::new(Site::new(paths.clone(), time, place, Arc::clone(&facts)));
     desk.begin(&site);

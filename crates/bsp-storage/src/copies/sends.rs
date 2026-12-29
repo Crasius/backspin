@@ -88,7 +88,7 @@ pub(crate) fn send<M: Send + 'static>(
     stop: &StopSignal,
 ) -> Word {
     // The control thread's word and the stop's: neither waits for the other.
-    let (word, heard): (SyncSender<Word>, Receiver<Word>) = sync_channel(2);
+    let (word, answer): (SyncSender<Word>, Receiver<Word>) = sync_channel(2);
     post.send(Mail::Send(Sending { clip, hears, word: word.clone() }));
     let back = post.clone();
     stop.on_stop(move || {
@@ -97,5 +97,5 @@ pub(crate) fn send<M: Send + 'static>(
             back.send(Mail::Unsend(clip));
         }
     });
-    heard.recv().unwrap_or_else(|_program_ends| Err(STOPPED.into()))
+    answer.recv().unwrap_or_else(|_program_ends| Err(STOPPED.into()))
 }

@@ -2,7 +2,9 @@
 //! changed since (`crate::beside`), the sweep of what earlier runs left there
 //! (`super::Desk::SWEEP`), or a test of the line's speed (`crate::uploads::measure`).
 //!
-//! **A clip** goes through
+//! **A clip** that goes to a bucket first gets its picture when it has none or a stale one
+//! ([`keep_picture`]), while its video is here: nothing decodes a copy for a picture, and the card of
+//! a clip only on its copy would show the poster for good. Then it goes through
 //! `bsp_cloud::transfer` and its journal: the video in parts, the proof of what the place holds,
 //! then a recording's layout, the picture, the input track and the sidecar. The copy goes into the
 //! sidecar under this storage's id, the journal goes, and with "Remove" set the video leaves this PC
@@ -41,10 +43,11 @@ use bsp_model::clip::{ClipCopy, ClipKind};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_store::AppPaths;
+use bsp_store::library::picture::{Moment, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry, CopyPatch, input, picture, strip};
 
 use super::mailbox::{Mail, Post};
-use super::{Files, Sweep};
+use super::{Files, Sweep, Words};
 use crate::beside::{self, Sender, StaysInUse, delete_copy, drop_old_input};
 use crate::library::leaves_after_upload;
 use crate::uploads::jobs::Seat;
@@ -69,6 +72,7 @@ pub(super) struct Bench {
     pub(super) checksum: bool,
     /// Whether a replaced file stays (`super::Desk::stays_in_use`).
     pub(super) stays_in_use: Arc<StaysInUse>,
+    pub(super) words: Words,
     /// The job's place in the row of jobs: what they share, its stop and its progress.
     pub(super) seat: Seat,
 }
@@ -154,19 +158,21 @@ pub(super) fn start<M: Send + 'static>(
         if let Err(error) = crate::threads::begin_background_mode() {
             tracing::warn!("The copy thread reads at normal I/O priority: {error}");
         }
-        let outcome = match job {
-            Job::Sweep(sweep) => {
-                let journals = bench.files.journals_dir();
-                Outcome::Swept(sweep(bench.target.as_ref(), &journals, bench.clock.wall_now()))
-            }
-            Job::Clip(entry) => Outcome::Clip { clip: entry.id, result: copy(&bench, &entry) },
-            Job::Beside(clip, video) => {
-                Outcome::Beside { clip, result: send_beside(&bench, &video) }
-            }
-            Job::Measure(address) => Outcome::Measured(measure(&bench, &address)),
-        };
-        last.say(outcome);
+        last.say(run(job, &bench));
     })
+}
+
+/// Does `job` on this thread.
+pub(super) fn run(job: Job, bench: &Bench) -> Outcome {
+    match job {
+        Job::Sweep(sweep) => {
+            let journals = bench.files.journals_dir();
+            Outcome::Swept(sweep(bench.target.as_ref(), &journals, bench.clock.wall_now()))
+        }
+        Job::Clip(entry) => Outcome::Clip { clip: entry.id, result: copy(bench, &entry) },
+        Job::Beside(clip, video) => Outcome::Beside { clip, result: send_beside(bench, &video) },
+        Job::Measure(address) => Outcome::Measured(measure(bench, &address)),
+    }
 }
 
 /// Tests the line's speed. The test holds space at the place while it runs, so one that a gate
@@ -207,7 +213,10 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     if let Some(folder) = journal.parent()
         && let Err(error) = std::fs::create_dir_all(folder)
     {
-        return Err(file_failure(kept!("work.no_journal", error = error.to_string())));
+        return Err(file_failure(bench.words.no_journal(error.to_string())));
+    }
+    if bench.words.kind().makes_pictures() {
+        keep_picture(bench.clock.as_ref(), entry, "the upload");
     }
     let picture = picture::picture_path(&entry.video_path);
     let input = input::input_path(&entry.video_path);
@@ -303,6 +312,37 @@ fn keep_strip_with(
     }
 }
 
+/// Makes the picture of `entry` beside it on the GPU's decoder when it has none or a
+/// stale one, for `by` (module doc, A clip); a failure of it is logged, never raised: the copy
+/// and the move go on, and the card shows the poster.
+pub(super) fn keep_picture(clock: &dyn Clock, entry: &ClipEntry, by: &str) {
+    keep_picture_with(clock, entry, by, |video, moment| {
+        bsp_decode::stills::thumbnail(video, moment.at, moment.earliest, PICTURE_WIDTH)
+    });
+}
+
+/// [`keep_picture`] with the frame `still` makes of the video at a moment.
+fn keep_picture_with(
+    clock: &dyn Clock,
+    entry: &ClipEntry,
+    by: &str,
+    still: impl FnOnce(&Path, Moment) -> Result<RgbaImage, StillError>,
+) {
+    let stamp = Stamp::of(entry);
+    if picture::read_stored(&entry.video_path, stamp).is_some() {
+        return;
+    }
+    let started = clock.now();
+    let made = still(&entry.video_path, stamp.moment).map_err(io::Error::other).and_then(|image| {
+        picture::log_made(entry.id, &entry.video_path, stamp, by, clock.now() - started);
+        let jpeg = picture::encode(image.width, image.height, &image.pixels, stamp)?;
+        picture::write_picture(&entry.video_path, &jpeg)
+    });
+    if let Err(error) = made {
+        tracing::info!("No picture of clip {} is made: {error}", entry.id);
+    }
+}
+
 /// The failure of a transfer error (module doc, Failures).
 pub(super) fn failure_of(error: &TransferError) -> Failure {
     let class = match error {
@@ -336,6 +376,7 @@ const fn file_failure(reason: Kept) -> Failure {
 mod tests {
     use bsp_media::test_support::{TempDir, write_clip};
     use bsp_model::clip::Sidecar;
+    use bsp_model::time::{ManualClock, Timestamp, WallTime};
 
     use super::*;
 
@@ -390,5 +431,30 @@ mod tests {
             panic!("a clip the place will not take is skipped")
         };
         assert_eq!(retry_in, CLIP_SKIP);
+    }
+
+    /// Regression: a clip whose video left this PC before the app made its picture showed the
+    /// poster for good. The upload makes it while the video is here, once: a current picture is not
+    /// made again.
+    #[test]
+    fn the_upload_keeps_a_current_picture_beside_the_clip() {
+        let (_dir, _paths, entry) = clip_on_disk("copies-picture-kept");
+        let wall = WallTime::from_unix_millis(1);
+        let clock = ManualClock::new(Timestamp::from_hns(1), wall);
+        keep_picture(&clock, &entry, "the upload");
+        let stored = picture::read_stored(&entry.video_path, Stamp::of(&entry));
+        assert!(stored.is_some(), "made on the GPU's decoder, with the clip's stamp");
+        let mut stale = entry.clone();
+        stale.sidecar.duration = TimeSpan::from_secs(30);
+        let made = std::cell::Cell::new(0);
+        let still = |_: &Path, _: Moment| {
+            made.set(made.get() + 1);
+            Ok(RgbaImage { width: 16, height: 9, pixels: vec![90; 16 * 9 * 4] })
+        };
+        keep_picture_with(&clock, &entry, "the upload", still);
+        assert_eq!(made.get(), 0, "a current picture is not made again");
+        keep_picture_with(&clock, &stale, "the upload", still);
+        assert_eq!(made.get(), 1, "a stale one is");
+        assert!(picture::read_stored(&stale.video_path, Stamp::of(&stale)).is_some());
     }
 }

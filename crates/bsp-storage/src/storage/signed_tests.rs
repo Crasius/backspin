@@ -1,0 +1,206 @@
+//! How long a signed address is used, against a store on loopback that takes one no more when the
+//! test says.
+
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+
+use backspin_contract::clip::mins;
+use bsp_cloud::verify::Md5;
+use bsp_model::addon::AddonId;
+use bsp_model::time::ManualClock;
+use bsp_store::AppPaths;
+
+use super::*;
+
+const OWN: &str = "the test's own loopback listener is sound";
+
+#[derive(Default)]
+struct Inside {
+    /// The addresses signed so far; each names its count.
+    signed: u32,
+    /// The addresses up to this one ran out, and the store answers them with that status.
+    ran_out: (u32, u16),
+    /// The addresses asked for to read.
+    reads: u32,
+}
+
+/// The service and its store in one: one file, and uploads that nobody finishes.
+struct Service {
+    inside: Mutex<Inside>,
+    at: String,
+    bytes: Vec<u8>,
+}
+
+impl Service {
+    fn start(bytes: Vec<u8>) -> Arc<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").expect(OWN);
+        let at = format!("http://{}", listener.local_addr().expect(OWN));
+        let own = Arc::new(Self { inside: Mutex::default(), at, bytes });
+        let store = Arc::clone(&own);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let store = Arc::clone(&store);
+                std::thread::spawn(move || store.serve(stream));
+            }
+        });
+        own
+    }
+
+    /// Every address it signed ran out now.
+    fn all_ran_out(&self, status: u16) {
+        let mut inside = lock(&self.inside);
+        inside.ran_out = (inside.signed, status);
+    }
+
+    fn address(&self) -> String {
+        let mut inside = lock(&self.inside);
+        inside.signed += 1;
+        format!("{}/{}", self.at, inside.signed)
+    }
+
+    /// Answers one connection of the store until its other end is done.
+    fn serve(&self, stream: TcpStream) -> Option<()> {
+        let mut out = stream.try_clone().ok()?;
+        let mut stream = BufReader::new(stream);
+        loop {
+            let mut head = Vec::new();
+            loop {
+                let mut line = String::new();
+                if stream.read_line(&mut line).ok()? == 0 {
+                    return None;
+                }
+                match line.trim_end() {
+                    "" => break,
+                    line => head.push(line.to_ascii_lowercase()),
+                }
+            }
+            let of = |name: &str| {
+                head.iter().find_map(|line| Some(line.strip_prefix(name)?.trim().to_owned()))
+            };
+            let mut body = vec![0; of("content-length:").map_or(0, |own| own.parse().unwrap())];
+            stream.read_exact(&mut body).ok()?;
+            let count: u32 = head[0].split(' ').nth(1)?.strip_prefix('/')?.parse().ok()?;
+            let (last, status) = lock(&self.inside).ran_out;
+            let (status, etag, body) = if count <= last {
+                (status, String::new(), &[][..])
+            } else if let Some(range) = of("range: bytes=") {
+                let (from, to) = range.split_once('-')?;
+                let range = from.parse().ok()?..=to.parse().ok()?;
+                (206, String::new(), self.bytes.get(range)?)
+            } else {
+                (200, format!("etag: \"{}\"\r\n", Md5::of(&body)), &[][..])
+            };
+            let length = body.len();
+            write!(out, "HTTP/1.1 {status} Said\r\n{etag}content-length: {length}\r\n\r\n").ok()?;
+            out.write_all(body).ok()?;
+        }
+    }
+}
+
+impl Signs for Service {
+    fn call(&self, method: &str, args: Blob, answer: SyncSender<Result<Blob, Fault>>) {
+        let own = match method {
+            "begin" => encode(&Begun { upload: "upload".to_owned(), parts: 1 }),
+            "parts" => {
+                let (which,): (WhichParts,) = decode(&args.0).unwrap();
+                let part = |number| {
+                    let url = self.address();
+                    PartAddress { number, bytes: 1000, url, holds: mins(15) }
+                };
+                encode(&which.numbers.into_iter().map(part).collect::<Vec<_>>())
+            }
+            "read" => {
+                lock(&self.inside).reads += 1;
+                let (url, bytes) = (self.address(), self.bytes.len() as u64);
+                encode(&ReadAddress { url, bytes, etag: "e".to_owned(), holds: mins(15) })
+            }
+            other => panic!("nobody expected `{other}`"),
+        };
+        answer.send(Ok(Blob(own))).unwrap();
+    }
+
+    fn may_reach(&self, host: &str) -> bool {
+        host == "127.0.0.1"
+    }
+
+    fn home(&self) -> String {
+        self.at.clone()
+    }
+}
+
+/// The way to the files of `service`, on a clock the test moves.
+fn target_of(service: &Arc<Service>, tag: &str) -> (SignedTarget, Arc<ManualClock>) {
+    let wall = WallTime::from_unix_millis(1_794_500_000_000);
+    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(1), wall));
+    let dir = std::env::temp_dir().join(format!("bsp-signed-{tag}-{}", std::process::id()));
+    let _absent = std::fs::remove_dir_all(&dir);
+    let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
+    let known = Arc::new(Known::load(&paths, &AddonId::new("test").unwrap()));
+    let (signs, time) = (Arc::clone(service) as _, Arc::clone(&clock) as _);
+    let notes = (dir.join("journals"), dir.join("speed-test.json"));
+    (
+        SignedTarget::new(
+            Shared::new(signs, time, notes, (known, Box::new(|| {}))),
+            "Backspin Cloud".to_owned(),
+        ),
+        clock,
+    )
+}
+
+/// One signed address serves every range of a clip until shortly before it runs out, or until the
+/// store takes it no more; the service counts them.
+#[test]
+fn net_a_read_address_is_kept_until_it_runs_out() {
+    let bytes: Vec<u8> = (0..=255).cycle().take(4000).collect();
+    let service = Service::start(bytes.clone());
+    let (target, clock) = target_of(&service, "read");
+    let remote = RemoteRef { object: "clip".to_owned(), etag: Some("e".to_owned()) };
+    let reads = |times: usize| {
+        for from in 0..times {
+            let mut into = vec![0; 1000];
+            let range = ByteRange { start: from as u64, len: 1000 };
+            let read = target.read(&remote, range, &mut into).expect("it reads");
+            assert_eq!((read, &into[..]), (1000, &bytes[from..from + 1000]));
+        }
+        lock(&service.inside).reads
+    };
+    assert_eq!(reads(5), 1, "one address serves every range");
+    clock.advance(TimeSpan::from_secs(13 * 60));
+    assert_eq!(reads(1), 1);
+    clock.advance(TimeSpan::from_secs(61));
+    assert_eq!(reads(2), 2, "a new one before the last runs out");
+    for (status, asked) in [(403, 3), (401, 4)] {
+        service.all_ran_out(status);
+        assert_eq!(reads(2), asked, "the store took the last one no more ({status})");
+    }
+}
+
+/// A part whose address ran out goes up with a new one at the next try, whichever status the store
+/// answers: Backblaze B2 says 401, others 403.
+#[test]
+fn net_a_part_address_that_ran_out_is_asked_for_again() {
+    let service = Service::start(Vec::new());
+    let (target, _clock) = target_of(&service, "part");
+    let bytes = vec![7; 1000];
+    for status in [401, 403] {
+        let plan = ObjectPlan {
+            name: "clip".to_owned(),
+            is_full_name: false,
+            size: ByteSize::from_bytes(1000),
+            part_size: ByteSize::from_bytes(5_242_880),
+            checksum: false,
+            clip: None,
+        };
+        let session = target.begin(&plan, None).expect("it begins");
+        let send = || {
+            let (md5, mut body) = (Md5::of(&bytes), &bytes[..]);
+            let piece = Piece { number: 1, len: 1000, md5, crc64nvme: None, body: &mut body };
+            target.send(&session, piece)
+        };
+        // The first send keeps the address, which then runs out.
+        send().expect("the first address holds");
+        service.all_ran_out(status);
+        assert_eq!(send().expect_err("it ran out").problem, Problem::Busy, "{status}");
+        send().expect("a new address");
+    }
+}

@@ -32,6 +32,8 @@ pub enum Place {
 
     // The wall.
     /// How a game's clips are grouped. Subject: the game with all its clips. Content: groups.
+    /// Where only some clips of a group stand together (a filter is on, or it goes on over days)
+    /// it is asked again with those alone, so its heading is about the clips under it.
     Wall,
     /// Above the wall while its game is picked. Subject: the game. Content: a view.
     WallHead,
@@ -82,6 +84,7 @@ pub enum Place {
 
 /// One thing an add-on adds to one place.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[expect(clippy::struct_excessive_bools, reason = "each is one independent word of the SDK")]
 pub struct Contribution {
     /// Unique in its add-on and stable over versions: the user's choices hang on it.
     pub id: String,
@@ -118,6 +121,10 @@ pub struct Contribution {
     /// Whether it runs when picked, or only shows something.
     #[serde(default, skip_serializing_if = "is_default")]
     pub runs: bool,
+    /// Where an overlay smaller than the picture stands until the user moves it: across and down,
+    /// from 0 (left, top) to 1 (right, bottom). In the middle without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stands: Option<[f32; 2]>,
 }
 
 impl Contribution {
@@ -137,6 +144,7 @@ impl Contribution {
             one_clip: false,
             asks: false,
             runs: false,
+            stands: None,
         }
     }
 }
@@ -198,6 +206,7 @@ pub struct WallFilter {
 
 /// What an add-on answers for a place.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[expect(clippy::large_enum_variant, reason = "one exists per shown view, never a list of them")]
 pub enum Content {
     /// Nothing to show here; the place stays as if the add-on were not there.
     #[default]
@@ -222,9 +231,9 @@ pub struct Mark {
     pub detail: Option<Node>,
 }
 
-/// Clips that belong together on the wall. While only its game is shown the groups stand in the
-/// order the add-on gives them; among other games' clips a group stands where its newest clip
-/// does.
+/// Clips that belong together on the wall. While only its game is shown the groups stand whole, in
+/// the order the add-on gives them. Among other games' clips a group stands where its newest clip
+/// does, and one that goes on over days (a scenario, a map) once for each time it was played.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Group {
     /// The add-on's own name for it, unique in its game.

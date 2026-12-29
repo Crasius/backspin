@@ -585,9 +585,11 @@ dependencies = [
 name = "backspin-contract"
 version = "0.7.3"
 dependencies = [
+ "quote",
  "rmp-serde",
  "serde",
  "serde_json",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -845,6 +847,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsp-draw"
+version = "0.7.3"
+dependencies = [
+ "backspin-contract",
+ "harfrust",
+ "image",
+ "resvg",
+ "skrifa",
+ "tracing",
+]
+
+[[package]]
 name = "bsp-encode"
 version = "0.7.3"
 dependencies = [
@@ -959,6 +973,7 @@ dependencies = [
  "serde_json",
  "tracing",
  "ureq",
+ "wat",
 ]
 
 [[package]]
@@ -1042,14 +1057,17 @@ dependencies = [
 name = "bsp-recorder"
 version = "0.7.3"
 dependencies = [
+ "backspin-contract",
  "bsp-addon",
  "bsp-engine",
  "bsp-games",
  "bsp-i18n",
  "bsp-input",
  "bsp-ipc",
+ "bsp-media",
  "bsp-model",
  "bsp-store",
+ "bsp-studio",
  "bsp-testkit",
  "serde_json",
  "tracing",
@@ -1108,6 +1126,21 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "windows",
+]
+
+[[package]]
+name = "bsp-studio"
+version = "0.7.3"
+dependencies = [
+ "backspin-contract",
+ "bsp-draw",
+ "bsp-ipc",
+ "bsp-media",
+ "bsp-model",
+ "bsp-store",
+ "image",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -5462,6 +5495,7 @@ dependencies = [
 name = "ui-editor"
 version = "0.7.3"
 dependencies = [
+ "backspin-contract",
  "bsp-i18n",
  "bsp-input",
  "bsp-media",
@@ -5471,12 +5505,14 @@ dependencies = [
  "egui_kittest",
  "image",
  "serde",
+ "serde_json",
  "tracing",
  "ui-base",
  "ui-editor",
  "ui-overlay",
  "ui-player",
  "ui-theme",
+ "ui-view",
  "ui-widgets",
 ]
 
@@ -5571,6 +5607,8 @@ dependencies = [
  "bsp-model",
  "egui",
  "egui_kittest",
+ "serde",
+ "serde_json",
  "tracing",
  "ui-theme",
  "ui-widgets",
@@ -5835,7 +5873,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebaca0b540bdb15d195ff34fb23074255948708b8916a11a339ba4513dc61906"
 dependencies = [
  "leb128fmt",
- "wasmparser",
+ "wasmparser 0.254.2",
+]
+
+[[package]]
+name = "wasm-encoder"
+version = "0.264.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "574848c680febb315739f766586b322da8ef271572c495ff5504c780d5de40ad"
+dependencies = [
+ "leb128fmt",
+ "wasmparser 0.264.0",
 ]
 
 [[package]]
@@ -5852,6 +5900,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "wasmparser"
+version = "0.264.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fef67d509e777f18cd3854c71b8ed194dec928860e306f620077d9b7c9b32224"
+dependencies = [
+ "bitflags 2.13.2",
+ "indexmap",
+ "semver",
+]
+
+[[package]]
 name = "wasmprinter"
 version = "0.254.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5859,7 +5918,7 @@ checksum = "8b03c8f270f3f384f70f42869b5ff7f6253fe4f0aa8590f7edd332c1943e5f51"
 dependencies = [
  "anyhow",
  "termcolor",
- "wasmparser",
+ "wasmparser 0.254.2",
 ]
 
 [[package]]
@@ -5887,7 +5946,7 @@ dependencies = [
  "serde_derive",
  "smallvec",
  "target-lexicon",
- "wasmparser",
+ "wasmparser 0.254.2",
  "wasmtime-environ",
  "wasmtime-internal-core",
  "wasmtime-internal-cranelift",
@@ -5923,8 +5982,8 @@ dependencies = [
  "sha2 0.10.9",
  "smallvec",
  "target-lexicon",
- "wasm-encoder",
- "wasmparser",
+ "wasm-encoder 0.254.2",
+ "wasmparser 0.254.2",
  "wasmprinter",
  "wasmtime-internal-component-util",
  "wasmtime-internal-core",
@@ -5966,7 +6025,7 @@ dependencies = [
  "smallvec",
  "target-lexicon",
  "thiserror 2.0.21",
- "wasmparser",
+ "wasmparser 0.254.2",
  "wasmtime-environ",
  "wasmtime-internal-core",
  "wasmtime-internal-unwinder",
@@ -6029,6 +6088,28 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "wast"
+version = "264.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "398d8ec24feb170a7225c6111ed41b3a25ed592c1fdd12671669036570352ef5"
+dependencies = [
+ "bumpalo",
+ "leb128fmt",
+ "memchr",
+ "unicode-width",
+ "wasm-encoder 0.264.0",
+]
+
+[[package]]
+name = "wat"
+version = "1.264.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "503b6b35edf5f4dd672a2a3104a377744f340d65d10d4214546fe6892f956f93"
+dependencies = [
+ "wast",
 ]
 
 [[package]]

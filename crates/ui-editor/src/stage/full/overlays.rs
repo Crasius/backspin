@@ -21,7 +21,7 @@ use ui_theme::theme::icons::{self, Icon};
 use ui_theme::theme::motion;
 use ui_theme::theme::tokens::{TypeRole, full as sizes};
 use ui_widgets::controls::filmstrip::{Plate, Tick};
-use ui_widgets::markers::{self, Mark};
+use ui_widgets::markers::Mark;
 use ui_widgets::picture::button::{self, Height, IconButton, Kind};
 use ui_widgets::picture::pill::{self, Lead};
 use ui_widgets::picture::{PALETTE, black, card, white};
@@ -66,7 +66,7 @@ pub(super) fn rest_line(ui: &mut Ui, stage: &Stage<'_>, picture: Rect, alpha: f3
         ui.multiply_opacity(alpha);
         let dots = session.groups.iter().filter_map(|group| {
             let first = session.moments.get(group.moments.start)?;
-            Some((session.fraction(group.at), markers::color(first.mark, &PALETTE)))
+            Some((session.fraction(group.at), first.sign.color(&PALETTE)))
         });
         pill::rest_line(ui, picture, played, dots);
     });
@@ -136,7 +136,7 @@ fn paint_pill(ui: &Ui, stage: &Stage<'_>, said: &feedback::Pill, foot: Pos2, alp
             let mut ticks = [Tick::of(0.0, Mark::Plain); 5];
             let mut len = 0;
             for moment in session.moments[group.moments.clone()].iter().take(ticks.len()) {
-                ticks[len] = Tick::of(0.0, moment.mark);
+                ticks[len] = Tick { sign: moment.sign, ..Tick::of(0.0, Mark::Plain) };
                 len += 1;
             }
             let plate = Plate::of(Pos2::ZERO, &ticks[..len]);

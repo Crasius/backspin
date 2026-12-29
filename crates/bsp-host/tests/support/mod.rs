@@ -1,0 +1,169 @@
+//! A host for one test with folders of its own, and an app at its pipe.
+
+#![allow(dead_code, reason = "each test program uses its part")]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+
+use backspin_contract::link::{About, AddonState, FromHost, ToHost, Who};
+use backspin_contract::message::ViewId;
+use backspin_contract::package::{Package, Setup};
+use backspin_contract::place::Content;
+use backspin_contract::{Blob, CONTRACT, decode};
+use bsp_cloud::KeyStore;
+use bsp_host::{Compile, Host, Launch, Seams};
+use bsp_ipc::{HostClient, PipeEvent};
+use bsp_store::AppPaths;
+use bsp_store::packages::{CODE_FILE, PACKAGE_FILE, SHIPPED_FOLDER};
+use bsp_wasm::{Engine, Limits};
+
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+/// The compiler inside the test program.
+struct Here;
+
+impl Compile for Here {
+    fn compile(&self, wasm: &Path, code: &Path) -> Result<(), String> {
+        let module = fs::read(wasm).map_err(|error| error.to_string())?;
+        let made = Engine::new().and_then(|engine| engine.compile(&module));
+        fs::write(code, made.map_err(|error| error.to_string())?).map_err(|error| error.to_string())
+    }
+}
+
+pub struct Place {
+    root: PathBuf,
+    pub paths: AppPaths,
+    pipe: String,
+    keys: KeyStore,
+}
+
+impl Place {
+    pub fn new(name: &str) -> Self {
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let own = format!("bsp-host-{name}-{}-{number}", std::process::id());
+        let root = std::env::temp_dir().join(&own);
+        let _none = fs::remove_dir_all(&root);
+        let [config, local, clips] = ["config", "local", "clips"].map(|own| root.join(own));
+        for folder in [&config, &local, &clips] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let paths = AppPaths::new(config, local, clips);
+        Self { root, paths, pipe: format!(r"\\.\pipe\{own}"), keys: KeyStore::in_memory() }
+    }
+
+    /// Puts a package among the shipped ones: `wasm`, and the setup it says or the one given.
+    pub fn package(&self, id: &str, wasm: &[u8], setup: Option<Setup>) -> Package {
+        let folder = self.root.join("programs").join(SHIPPED_FOLDER).join(id);
+        fs::create_dir_all(&folder).unwrap();
+        let setup = setup.unwrap_or_else(|| Engine::new().unwrap().setup_of(wasm).unwrap());
+        let package = Package {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            contract: CONTRACT,
+            has_code: true,
+            setup,
+            ..Package::default()
+        };
+        fs::write(folder.join(PACKAGE_FILE), serde_json::to_vec(&package).unwrap()).unwrap();
+        fs::write(folder.join(CODE_FILE), wasm).unwrap();
+        package
+    }
+
+    /// A clip with a video of `bytes` bytes.
+    pub fn clip(&self, id: u128, sidecar: &str, bytes: usize) {
+        let folder = self.paths.clips_dir().join("cs2");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(format!("clip {id}.json")), sidecar).unwrap();
+        fs::write(folder.join(format!("clip {id}.mp4")), vec![7; bytes]).unwrap();
+    }
+
+    pub fn host(&self, limits: Limits, seams: Seams) -> Host {
+        let keys = self.keys.clone();
+        Host::start(Launch {
+            paths: self.paths.clone(),
+            programs: self.root.join("programs"),
+            pipe: self.pipe.clone(),
+            compiler: Box::new(Here),
+            secrets: Box::new(move |_| keys.clone()),
+            limits,
+            seams,
+            stays: true,
+        })
+        .unwrap()
+    }
+
+    pub fn app(&self, who: Who) -> App {
+        let (seen, notices) = channel();
+        let client = HostClient::connect(&self.pipe, move |event| {
+            if let PipeEvent::Notice(notice) = event {
+                let _over = seen.send(notice);
+            }
+        });
+        let app = App { client: client.unwrap(), notices };
+        app.send(ToHost::Hello { who, contract: CONTRACT });
+        app
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _left = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// The app, or a tool, at the other end.
+pub struct App {
+    client: HostClient,
+    pub notices: Receiver<FromHost>,
+}
+
+impl App {
+    pub fn send(&self, message: ToHost) {
+        self.client.send(&message).unwrap();
+    }
+
+    /// Waits for the next message `pick` takes; what comes before it is passed over.
+    pub fn until<T>(&self, mut pick: impl FnMut(FromHost) -> Option<T>) -> T {
+        loop {
+            if let Some(found) = pick(self.notices.recv().expect("the host is there")) {
+                return found;
+            }
+        }
+    }
+
+    pub fn switch(&self, addon: &str, is_on: bool) {
+        self.send(ToHost::Switch { addon: addon.to_owned(), is_on });
+        self.state(addon, |state| state.is_on == is_on);
+    }
+
+    /// Waits until an add-on is as `is_it` wants it.
+    pub fn state(&self, addon: &str, is_it: impl Fn(&AddonState) -> bool) -> AddonState {
+        self.until(|notice| match notice {
+            FromHost::Addons(addons) | FromHost::Welcome { addons, .. } => {
+                addons.into_iter().find(|own| own.package.id == addon).filter(|own| is_it(own))
+            }
+            _ => None,
+        })
+    }
+
+    pub fn show(&self, view: u64, addon: &str, contribution: &str, about: About) {
+        let (addon, contribution) = (addon.to_owned(), contribution.to_owned());
+        self.send(ToHost::Show { view: ViewId(view), addon, contribution, about });
+    }
+
+    /// The next content of a view, with its revision.
+    pub fn shown(&self, view: u64) -> (u64, Content) {
+        self.until(|notice| match notice {
+            FromHost::Shown { view: own, revision, content } if own == ViewId(view) => {
+                Some((revision, decode(&content.0).unwrap()))
+            }
+            _ => None,
+        })
+    }
+
+    pub fn answer(&self, ask: u64, result: Vec<u8>) {
+        self.send(ToHost::Answer { ask, result: Ok(Blob(result)) });
+    }
+}

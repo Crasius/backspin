@@ -68,8 +68,8 @@ pub struct Instance {
 }
 
 impl Instance {
-    /// Makes an instance of `code`; its questions go to `answers`. None of the add-on's own code
-    /// has run by then.
+    /// Makes an instance of `code`; its questions go to `answers`. It has said nothing by
+    /// then.
     pub fn new(
         engine: &Engine,
         code: &Code,
@@ -98,7 +98,10 @@ impl Instance {
         wasi::link(&mut linker)?;
         linker.func_wrap("backspin", "ask", ask)?;
         linker.define_unknown_imports_as_traps(&code.0)?;
+        // A module may run code of its own while it is made.
+        let running = engine.clock.enter();
         let instance = linker.instantiate(&mut store, &code.0)?;
+        drop(running);
         let memory = instance.get_memory(&mut store, "memory");
         let memory = memory.ok_or_else(|| Unusable("it has no memory".to_owned()))?;
         let room = instance.get_typed_func(&mut store, "backspin_room")?;

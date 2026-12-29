@@ -92,6 +92,7 @@ mod control_tests;
 pub mod export;
 pub mod hotkeys;
 pub mod input;
+pub mod media;
 mod platform;
 pub mod process;
 pub mod queue;

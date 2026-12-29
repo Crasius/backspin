@@ -32,6 +32,39 @@ pub(crate) fn filetime_now() -> u64 {
     (u64::from(ft.dwHighDateTime) << 32) | u64::from(ft.dwLowDateTime)
 }
 
+/// Minutes to add to UTC for local time at `unix_millis`; 0 when Windows cannot tell.
+pub(crate) fn utc_offset_minutes_at(unix_millis: i64) -> i32 {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{
+        FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTimeEx,
+    };
+    /// 1601-01-01 to 1970-01-01, and a minute, in 100 ns.
+    const TO_1970: i64 = 116_444_736_000_000_000;
+    const MINUTE: i64 = 600_000_000;
+    let Some(own) = unix_millis.checked_mul(10_000).and_then(|own| own.checked_add(TO_1970)) else {
+        return 0;
+    };
+    let Ok(ticks) = u64::try_from(own) else { return 0 };
+    #[expect(clippy::cast_possible_truncation, reason = "the two halves of the number")]
+    let time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    // SAFETY: both structures are plain integers, for which all zeros is a valid value.
+    let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = unsafe { std::mem::zeroed() };
+    let mut there = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    // SAFETY: every pointer is a live, aligned local; a null zone means the PC's own.
+    let is_known = unsafe {
+        FileTimeToSystemTime(&raw const time, &raw mut utc) != 0
+            && SystemTimeToTzSpecificLocalTimeEx(std::ptr::null(), &raw const utc, &raw mut local)
+                != 0
+            && SystemTimeToFileTime(&raw const local, &raw mut there) != 0
+    };
+    if !is_known {
+        return 0;
+    }
+    let there = (u64::from(there.dwHighDateTime) << 32) | u64::from(there.dwLowDateTime);
+    // The way there and back drops what is below a millisecond, so nothing is left over.
+    i32::try_from((there.cast_signed() - own) / MINUTE).unwrap_or(0)
+}
+
 /// Minutes to add to UTC for local time now; 0 when Windows cannot tell.
 pub(crate) fn utc_offset_minutes() -> i32 {
     use windows_sys::Win32::System::Time::{

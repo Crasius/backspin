@@ -55,7 +55,8 @@ pub fn number(ui: &mut Ui, number: &Number<'_>, width: f32) -> Option<f64> {
         pos2(rect.left() + cell + 1.0, rect.top()),
         pos2(rect.right() - cell - 1.0, rect.bottom()),
     );
-    let typed = editor(ui, (id.with("value"), room, rect), &shown, number.name);
+    let words = (shown.as_str(), number.name);
+    let typed = editor(ui, (id.with("value"), room, rect), words, number.range.0 < 0.0);
     let stepped = if steps.less.clicked() {
         Some(step(current, number.step, false))
     } else if steps.more.clicked() {
@@ -103,8 +104,8 @@ pub fn count(
 fn editor(
     ui: &mut Ui,
     (id, room, frame): (Id, Rect, Rect),
-    shown: &str,
-    name: &str,
+    (shown, name): (&str, &str),
+    may_be_negative: bool,
 ) -> Option<f64> {
     let palette = theme::palette(ui.ctx());
     let draft = id.with("draft");
@@ -152,13 +153,14 @@ fn editor(
     if ui.input(|input| input.key_pressed(Key::Escape)) {
         return None;
     }
-    parse(&text)
+    parse(&text, may_be_negative)
 }
 
-/// The number in `text` ("250", "1.2", "1,2"); `None` for anything else.
-fn parse(text: &str) -> Option<f64> {
+/// The number in `text` ("250", "1.2", "1,2"); `None` for anything else, and for one below zero
+/// where the setting has none.
+fn parse(text: &str, may_be_negative: bool) -> Option<f64> {
     let value: f64 = text.trim().replace(',', ".").parse().ok()?;
-    (value.is_finite() && value >= 0.0).then_some(value)
+    (value.is_finite() && (may_be_negative || value >= 0.0)).then_some(value)
 }
 
 /// `value` with at most `decimals` decimals in the language's sign, trailing zeros left off
@@ -304,9 +306,10 @@ mod tests {
         assert_eq!(format(0.25, 2), "0.25");
         assert_eq!(format(250.0, 1), "250");
         assert_eq!(format(1.2, 2), "1.2");
-        assert_eq!(parse(" 1,2 "), Some(1.2));
-        assert_eq!(parse("fast"), None);
-        assert_eq!(parse("-3"), None);
+        assert_eq!(parse(" 1,2 ", false), Some(1.2));
+        assert_eq!(parse("fast", true), None);
+        assert_eq!(parse("-3", false), None);
+        assert_eq!(parse("-3", true), Some(-3.0));
         assert!((step(97.0, 5.0, true) - 100.0).abs() < 1e-9);
         assert!((step(97.0, 5.0, false) - 95.0).abs() < 1e-9);
         assert!((step(100.0, 5.0, false) - 95.0).abs() < 1e-9);

@@ -14,7 +14,6 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 
-use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
 use backspin_contract::place::{Content, Subject};
@@ -184,7 +183,9 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
     let Some(program) = with(|own| own.program.borrow().clone()) else { return Vec::new() };
     match message {
         ToAddon::Setup => say(FromAddon::Setup(Box::new(program.setup()))),
-        ToAddon::Show { view, contribution, subject } => show(&program, view, contribution, subject),
+        ToAddon::Show { view, contribution, subject } => {
+            show(&program, view, contribution, subject);
+        }
         ToAddon::Hide(view) => with(|own| {
             own.views.borrow_mut().remove(&view);
         }),
@@ -227,7 +228,11 @@ fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: 
         Some(sheet) => (Rc::clone(&sheet.draw), Rc::clone(&sheet.owner)),
         None => match program.draw(&contribution) {
             Some(draw) => (draw, program.owner()),
-            None => return crate::warn(format!("The app asked for `{contribution}`, which is not in `setup`")),
+            None => {
+                return crate::warn(format!(
+                    "The app asked for `{contribution}`, which is not in `setup`"
+                ));
+            }
         },
     };
     let live = Live {
@@ -267,9 +272,8 @@ fn act(view: ViewId, revision: u64, action: u32, value: Value) {
 /// Draws what is stale and runs what is awake until nothing is left to do.
 fn settle() {
     loop {
-        let task = with(|own| {
-            own.awake.0.lock().unwrap_or_else(PoisonError::into_inner).pop_first()
-        });
+        let task =
+            with(|own| own.awake.0.lock().unwrap_or_else(PoisonError::into_inner).pop_first());
         if let Some(task) = task {
             poll(task);
             continue;
@@ -397,48 +401,6 @@ fn outside_changed(changed: &Changed) {
     };
     let readers = with(|own| own.readers.borrow_mut().remove(&outside)).unwrap_or_default();
     redraw(readers);
-    if let Changed::Clips(clips) = changed {
-        renew_subjects(clips);
-    }
-}
-
-/// Gives the views that are about a clip that changed the clip as it is now, and draws those
-/// again that got another one.
-fn renew_subjects(changed: &[ClipId]) {
-    let views = with(|own| own.views.borrow().keys().copied().collect::<Vec<_>>());
-    for view in views {
-        let old = with(|own| own.views.borrow().get(&view).map(|live| Rc::clone(&live.subject)));
-        let Some(old) = old else { continue };
-        let Some(new) = renewed(&old, changed).filter(|new| *new != *old) else { continue };
-        with(|own| {
-            if let Some(live) = own.views.borrow_mut().get_mut(&view) {
-                live.subject = Rc::new(new);
-            }
-        });
-        redraw([view]);
-    }
-}
-
-/// The subject with its clips as they are now; `None` when it has none of those that changed. A
-/// clip that is gone leaves a list, and a view about it alone keeps what it had.
-fn renewed(subject: &Subject, changed: &[ClipId]) -> Option<Subject> {
-    let is_it = |clip: &Clip| changed.is_empty() || changed.contains(&clip.id);
-    match subject {
-        Subject::Clip(clip) if is_it(clip) => {
-            crate::clips::get(clip.id).map(|clip| Subject::Clip(Box::new(clip)))
-        }
-        Subject::Clips(clips) if clips.iter().any(is_it) => {
-            let now = |clip: &Clip| {
-                if is_it(clip) { crate::clips::get(clip.id) } else { Some(clip.clone()) }
-            };
-            Some(Subject::Clips(clips.iter().filter_map(now).collect()))
-        }
-        Subject::Library { game, .. } => {
-            let clips = crate::clips::find().game(game).all();
-            Some(Subject::Library { game: game.clone(), clips })
-        }
-        _ => None,
-    }
 }
 
 /// The view that is being drawn right now.
@@ -449,7 +411,9 @@ pub(crate) fn drawing() -> Option<ViewId> {
 /// Has these views drawn again.
 pub(crate) fn redraw(views: impl IntoIterator<Item = ViewId>) {
     let drawing = drawing();
-    with(|own| own.stale.borrow_mut().extend(views.into_iter().filter(|view| Some(*view) != drawing)));
+    with(|own| {
+        own.stale.borrow_mut().extend(views.into_iter().filter(|view| Some(*view) != drawing));
+    });
 }
 
 /// Adds a message to what comes back from this turn.
@@ -625,17 +589,13 @@ impl<R> Future for Ask<R> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let mut waiting = self.waiting.borrow_mut();
-        match waiting.result.take() {
-            Some(result) => {
-                // Dropping it now cancels nothing.
-                waiting.result = Some(Ok(Blob::default()));
-                Poll::Ready(result.map_err(Error::from).and_then(self.read))
-            }
-            None => {
-                waiting.waker = Some(cx.waker().clone());
-                Poll::Pending
-            }
-        }
+        let Some(result) = waiting.result.take() else {
+            waiting.waker = Some(cx.waker().clone());
+            return Poll::Pending;
+        };
+        // Dropping it now cancels nothing.
+        waiting.result = Some(Ok(Blob::default()));
+        Poll::Ready(result.map_err(Error::from).and_then(self.read))
     }
 }
 

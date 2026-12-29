@@ -5,9 +5,9 @@
 //! // ... it goes on until `recording` is dropped
 //! ```
 
+use backspin_contract::Blob;
 use backspin_contract::clip::{Span, Time};
 use backspin_contract::op::{Happened, Op, RecorderOp};
-use backspin_contract::Blob;
 
 use crate::clips::Fact;
 use crate::error::Result;
@@ -43,13 +43,11 @@ impl Recording {
 /// ([`crate::interface::FaultKind::Busy`]), and it never ends one.
 pub async fn record(title: impl Into<String>) -> Result<Recording> {
     let mut ask = run::work_only(Op::Recorder(RecorderOp::Record { title: title.into() }));
-    match ask.progress::<bool>().await {
-        Some(_) => Ok(Recording(ask)),
-        None => {
-            ask.await?;
-            Err(crate::Error::new("The recording ended before it began"))
-        }
+    if ask.progress::<bool>().await.is_some() {
+        return Ok(Recording(ask));
     }
+    ask.await?;
+    Err(crate::Error::new("The recording ended before it began"))
 }
 
 /// What the game says now. The recorder writes it into every clip it cuts from here on, so a

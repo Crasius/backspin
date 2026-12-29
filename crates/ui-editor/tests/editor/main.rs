@@ -34,6 +34,7 @@
 //! - [`remote`]: a clip only on a copy: connecting, playing, buffering, a lost stream and a
 //!   failed open with "Try again", and Trim's "Bring back to this PC".
 //! - [`language`]: a switch to German and back rewrites every word the stage keeps.
+//! - [`added`]: what add-ons add: names, details and moments on the strip, lanes, a panel.
 //! - [`audit`]: Save as the one primary button after Cancel and "Save as new clip", and the clip
 //!   audit over the stage's states.
 //! - [`shots`]: the Viewer and Trim with their popups, their rects pinned.
@@ -43,6 +44,8 @@
 //! Each module is `#[cfg(test)]` so the test exemptions in `clippy.toml` cover its helpers too.
 //! ui-base's counting allocator is the binary's allocator.
 
+#[cfg(test)]
+mod added;
 #[cfg(test)]
 mod audit;
 #[cfg(test)]

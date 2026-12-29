@@ -140,6 +140,7 @@ impl Parts {
         let is_new = !paths.ui_state_file().exists();
         let mut parts = Self::on_disk(paths, recorder);
         parts.ui_state.value.setup_seen = !is_new;
+        parts.host = HostParts::beside_app(&parts.paths);
         parts.language = bsp_i18n::system_language();
         parts
     }

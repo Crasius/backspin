@@ -57,7 +57,8 @@ pub enum Tone {
 }
 
 impl Tone {
-    fn color(self, palette: &Palette) -> Color32 {
+    /// The colour of `self` in `palette`.
+    pub fn color(self, palette: &Palette) -> Color32 {
         match self {
             Self::Neutral => palette.text_secondary,
             Self::Accent => palette.accent,

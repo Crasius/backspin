@@ -64,11 +64,13 @@ pub(crate) fn link(linker: &mut Linker<State>) -> Result<()> {
     linker.func_wrap(
         WASI,
         "environ_sizes_get",
-        |mut caller: Caller<'_, State>, count: u32, size: u32| {
-            match write(&mut caller, count, &[0; 4]) {
-                FINE => write(&mut caller, size, &[0; 4]),
-                error => error,
-            }
+        |mut caller: Caller<'_, State>, count: u32, size: u32| match write(
+            &mut caller,
+            count,
+            &[0; 4],
+        ) {
+            FINE => write(&mut caller, size, &[0; 4]),
+            error => error,
         },
     )?;
     linker.func_wrap(

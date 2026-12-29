@@ -12,6 +12,7 @@
 use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::message::{Fed, FromAddon, GameRun, topic};
 use backspin_contract::{Blob, decode, encode};
+use serde::Serialize;
 
 use crate::run;
 
@@ -33,7 +34,16 @@ pub fn publish(event: impl Event) {
         return;
     }
     let (topic, data) = (topic_of(&event), event.write());
-    run::say(FromAddon::Publish { topic, data });
+    // Empty when it could not be written, which was said then.
+    if !data.0.is_empty() {
+        run::say(FromAddon::Publish { topic, data });
+    }
+}
+
+/// An event of somebody's own as bytes; the code `#[event]` writes uses it.
+#[doc(hidden)]
+pub fn written<E: Event + Serialize>(event: &E) -> Blob {
+    run::written(E::TOPIC, event).unwrap_or_default()
 }
 
 fn topic_of<E: Event>(_: &E) -> String {

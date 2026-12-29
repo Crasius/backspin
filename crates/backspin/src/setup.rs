@@ -12,8 +12,7 @@
 //! }
 //! ```
 
-use std::collections::HashMap;
-use std::hash::Hash;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use backspin_contract::clip::{Clip, ClipId, Moment, Span};
@@ -23,7 +22,7 @@ use backspin_contract::op::Track;
 use backspin_contract::package::{Permission, Wish};
 use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject};
 use backspin_contract::view::{Icon, Picture, Tone};
-use backspin_contract::{Blob, decode, package};
+use backspin_contract::{Blob, decode, name_of, package};
 
 use crate::action::{Action, Handler, Task};
 use crate::error::{Error, Result};
@@ -41,6 +40,8 @@ type Served<T> = Rc<dyn Fn(Rc<T>, &str, Blob) -> Option<Calling>>;
 /// One thing that was added.
 pub(crate) struct Added<T> {
     pub(crate) contribution: Contribution,
+    /// Whether its id was made from its handler.
+    has_own_id: bool,
     pub(crate) drawn: Option<Drawn<T>>,
     pub(crate) runs: Option<Runs<T>>,
 }
@@ -54,7 +55,7 @@ pub struct Setup<T> {
 }
 
 /// What was just added, to say more about it.
-pub struct More<'a>(&'a mut Contribution);
+pub struct More<'a>(&'a mut Contribution, &'a mut bool);
 
 #[expect(clippy::return_self_not_must_use, reason = "each says its word on the entry itself")]
 impl<'a> More<'a> {
@@ -62,7 +63,8 @@ impl<'a> More<'a> {
         let at = added.len();
         added.push(new);
         #[expect(clippy::indexing_slicing, reason = "the entry pushed a line above")]
-        Self(&mut added[at].contribution)
+        let new = &mut added[at];
+        Self(&mut new.contribution, &mut new.has_own_id)
     }
 
     pub fn icon(self, icon: Icon) -> Self {
@@ -106,10 +108,12 @@ impl<'a> More<'a> {
         self
     }
 
-    /// Another name than the one made from its title, when the title changes but the user's
-    /// choices about it shall stay.
+    /// The name the app keeps the user's choices about it under. Without one it is made from the
+    /// place and the method, `clip-menu-send`; give it one before you rename the method, or when
+    /// the handler is a closure.
     pub fn id(self, id: &str) -> Self {
         id.clone_into(&mut self.0.id);
+        *self.1 = true;
         self
     }
 }
@@ -145,37 +149,53 @@ impl<T: 'static> Setup<T> {
         Self { added, heard, served, says: package::Setup::default() }
     }
 
+    /// The same method in the same place for several games: each is called after its game too.
+    pub(crate) fn tell_apart(&mut self) {
+        let mut counts = BTreeMap::<String, u32>::new();
+        for added in &self.added {
+            *counts.entry(added.contribution.id.clone()).or_default() += 1;
+        }
+        for added in self.added.iter_mut().filter(|added| !added.has_own_id) {
+            let own = &mut added.contribution;
+            if let (Some(2..), Some(game)) = (counts.get(&own.id), &own.game) {
+                own.id = format!("{}-{game}", own.id);
+            }
+        }
+    }
+
     fn show(
         &mut self,
-        id: String,
+        name: Name,
         place: Place,
         title: impl Into<String>,
         drawn: impl Fn(&Rc<T>, &Subject, &mut Vec<Handler>) -> Content + 'static,
     ) -> More<'_> {
-        let contribution = contribution(id, place, title);
-        More::of(&mut self.added, Added { contribution, drawn: Some(Rc::new(drawn)), runs: None })
+        let mut added = Added::new(name, place, title);
+        added.drawn = Some(Rc::new(drawn));
+        More::of(&mut self.added, added)
     }
 
     fn do_it(
         &mut self,
-        id: String,
+        name: Name,
         place: Place,
         title: impl Into<String>,
         runs: impl Fn(Rc<T>, Subject) -> Option<Task> + 'static,
     ) -> More<'_> {
-        let mut contribution = contribution(id, place, title);
-        contribution.runs = true;
-        More::of(&mut self.added, Added { contribution, drawn: None, runs: Some(Rc::new(runs)) })
+        let mut added = Added::new(name, place, title);
+        added.contribution.runs = true;
+        added.runs = Some(Rc::new(runs));
+        More::of(&mut self.added, added)
     }
 
     fn view(
         &mut self,
-        id: String,
+        name: Name,
         place: Place,
         title: impl Into<String>,
         view: impl Fn(&T) -> View + 'static,
     ) -> More<'_> {
-        self.show(id, place, title, move |this, _, handlers| {
+        self.show(name, place, title, move |this, _, handlers| {
             Content::View(view(this).into_node(handlers))
         })
     }
@@ -184,12 +204,12 @@ impl<T: 'static> Setup<T> {
 
     /// A page with an entry in the navigation.
     pub fn page(&mut self, id: &str, title: &str, view: impl Fn(&T) -> View + 'static) -> More<'_> {
-        self.view(id.to_owned(), Place::Page, title, view)
+        self.view(Name::Given(id.to_owned()), Place::Page, title, view)
     }
 
     /// Something to do from the command search, and by a key: `.key("Ctrl+M")`.
     pub fn command<M>(&mut self, title: &str, action: impl Action<T, (), M>) -> More<'_> {
-        self.do_it(slug(title), Place::Command, title, move |this, _| action.start(this, ()))
+        self.do_it(named(&action), Place::Command, title, move |this, _| action.start(this, ()))
     }
 
     /// A small word or icon in the window's head.
@@ -199,7 +219,7 @@ impl<T: 'static> Setup<T> {
 
     /// A step of the first start.
     pub fn first_start(&mut self, title: &str, view: impl Fn(&T) -> View + 'static) -> More<'_> {
-        self.view(slug(title), Place::FirstStart, title, view)
+        self.view(named(&view), Place::FirstStart, title, view)
     }
 
     // The wall.
@@ -222,7 +242,7 @@ impl<T: 'static> Setup<T> {
         key: impl Fn(&T, &Clip) -> Option<K> + 'static,
         heading: impl Fn(&T, &[&Clip]) -> Heading + 'static,
     ) -> More<'_> {
-        self.show(slug(title), Place::Wall, title, move |this, subject, handlers| {
+        self.show(named(&key), Place::Wall, title, move |this, subject, handlers| {
             let Subject::Library { clips, .. } = subject else { return Content::Nothing };
             let groups = grouped(clips, |clip| key(this, clip).map(|key| key.to_string()));
             let groups = groups.into_iter().map(|(key, clips)| {
@@ -275,7 +295,7 @@ impl<T: 'static> Setup<T> {
 
     /// A section of the list on the left of the wall.
     pub fn rail(&mut self, title: &str, view: impl Fn(&T) -> View + 'static) -> More<'_> {
-        self.view(slug(title), Place::Rail, title, view)
+        self.view(named(&view), Place::Rail, title, view)
     }
 
     /// A button above the wall. The handler gets the clips that are shown.
@@ -299,7 +319,7 @@ impl<T: 'static> Setup<T> {
         title: &str,
         make: impl Fn(&T, &[Clip]) -> Vec<Entry> + 'static,
     ) -> More<'_> {
-        let more = self.show(slug(title), Place::ClipMenu, title, move |this, subject, handlers| {
+        let more = self.show(named(&make), Place::ClipMenu, title, move |this, subject, handlers| {
             match subject {
                 Subject::Clips(clips) => Content::Menu(entries(make(this, clips), handlers)),
                 _ => Content::Nothing,
@@ -329,7 +349,7 @@ impl<T: 'static> Setup<T> {
         title: &str,
         action: impl Action<T, A, M>,
     ) -> More<'_> {
-        let more = self.do_it(slug(title), place, title, move |this, subject| {
+        let more = self.do_it(named(&action), place, title, move |this, subject| {
             let clips = match subject {
                 Subject::Clips(clips) | Subject::Library { clips, .. } => clips,
                 Subject::Clip(clip) => vec![*clip],
@@ -358,7 +378,7 @@ impl<T: 'static> Setup<T> {
         title: &str,
         view: impl Fn(&T, &Clip) -> View + 'static,
     ) -> More<'_> {
-        self.show(slug(title), place, title, move |this, subject, handlers| {
+        self.show(named(&view), place, title, move |this, subject, handlers| {
             clip_of(subject).map_or(Content::Nothing, |clip| {
                 Content::View(view(this, clip).into_node(handlers))
             })
@@ -378,17 +398,17 @@ impl<T: 'static> Setup<T> {
         title: &str,
         make: impl Fn(&T, &Clip) -> Vec<Mark> + 'static,
     ) -> More<'_> {
-        self.on_timeline(slug(title), Place::Lane, title, make)
+        self.on_timeline(named(&make), Place::Lane, title, make)
     }
 
     fn on_timeline(
         &mut self,
-        id: String,
+        name: Name,
         place: Place,
         title: &str,
         make: impl Fn(&T, &Clip) -> Vec<Mark> + 'static,
     ) -> More<'_> {
-        self.show(id, place, title, move |this, subject, handlers| {
+        self.show(name, place, title, move |this, subject, handlers| {
             let Some(clip) = clip_of(subject) else { return Content::Nothing };
             let marks = make(this, clip).into_iter().map(|mark| mark.into_mark(handlers));
             Content::Marks(marks.collect())
@@ -403,7 +423,7 @@ impl<T: 'static> Setup<T> {
         title: &str,
         paint: impl Fn(&T, &Clip, Frame) -> Drawing + 'static,
     ) -> More<'_> {
-        self.show(id.to_owned(), Place::Overlay, title, move |this, subject, _| {
+        self.show(Name::Given(id.to_owned()), Place::Overlay, title, move |this, subject, _| {
             let Subject::Frames { clip, size, from, step_us, count } = subject else {
                 return Content::Nothing;
             };
@@ -425,7 +445,7 @@ impl<T: 'static> Setup<T> {
 
     /// A page of the settings the add-on draws itself.
     pub fn settings_page(&mut self, title: &str, view: impl Fn(&T) -> View + 'static) -> More<'_> {
-        self.view(slug(title), Place::Settings, title, view)
+        self.view(named(&view), Place::Settings, title, view)
     }
 
     /// A part of a game's page in the settings.
@@ -434,7 +454,7 @@ impl<T: 'static> Setup<T> {
         title: &str,
         view: impl Fn(&T, &str) -> View + 'static,
     ) -> More<'_> {
-        self.show(slug(title), Place::GameSettings, title, move |this, subject, handlers| {
+        self.show(named(&view), Place::GameSettings, title, move |this, subject, handlers| {
             match subject {
                 Subject::Game(game) => Content::View(view(this, game).into_node(handlers)),
                 _ => Content::Nothing,
@@ -444,12 +464,12 @@ impl<T: 'static> Setup<T> {
 
     /// A row of the quick settings.
     pub fn quick(&mut self, title: &str, view: impl Fn(&T) -> View + 'static) -> More<'_> {
-        self.view(slug(title), Place::Quick, title, view)
+        self.view(named(&view), Place::Quick, title, view)
     }
 
     /// An entry in the recorder's tray menu.
     pub fn tray<M>(&mut self, title: &str, action: impl Action<T, (), M>) -> More<'_> {
-        self.do_it(slug(title), Place::Tray, title, move |this, _| action.start(this, ()))
+        self.do_it(named(&action), Place::Tray, title, move |this, _| action.start(this, ()))
     }
 
     // Other add-ons.
@@ -483,7 +503,10 @@ impl<T: 'static> Setup<T> {
             self.says.listens.push(E::TOPIC.to_owned());
         }
         let heard: Heard<T> = Rc::new(move |this, data| {
-            let event = E::read(data)?;
+            let Some(event) = E::read(data) else {
+                crate::run::warn_once(E::TOPIC, "came in a form this add-on cannot read");
+                return None;
+            };
             action.start(this, event)
         });
         self.heard.push((E::TOPIC, heard));
@@ -514,34 +537,86 @@ impl<T: 'static> Setup<T> {
     }
 }
 
-fn contribution(id: String, place: Place, title: impl Into<String>) -> Contribution {
-    Contribution {
-        id,
-        place,
-        title: title.into(),
-        icon: None,
-        game: None,
-        submenu: None,
-        key: None,
-        order: 0,
-        needs_video: false,
-        needs_track: None,
-        one_clip: false,
-        asks: false,
-        runs: false,
+impl<T> Added<T> {
+    fn new(name: Name, place: Place, title: impl Into<String>) -> Self {
+        let (id, has_own_id) = match name {
+            Name::Given(id) => (id, true),
+            Name::Handler(own) => (joined(&place, &own), false),
+        };
+        let contribution = Contribution {
+            id,
+            place,
+            title: title.into(),
+            icon: None,
+            game: None,
+            submenu: None,
+            key: None,
+            order: 0,
+            needs_video: false,
+            needs_track: None,
+            one_clip: false,
+            asks: false,
+            runs: false,
+        };
+        Self { contribution, has_own_id, drawn: None, runs: None }
     }
 }
 
-/// `Send to Discord` as `send-to-discord`.
-fn slug(title: &str) -> String {
-    let words = title.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty());
-    words.map(str::to_lowercase).collect::<Vec<_>>().join("-")
+/// Where the id of a contribution comes from.
+enum Name {
+    Given(String),
+    /// The name of its method; empty for a closure.
+    Handler(String),
 }
 
-/// A method's own name: `discord::Discord::badge` as `badge`.
-fn named<F>(_: &F) -> String {
-    let name = std::any::type_name::<F>();
-    slug(name.rsplit("::").find(|part| !part.starts_with('{')).unwrap_or(name))
+/// `clip-menu-send`: one method can stand in several places.
+fn joined(place: &Place, handler: &str) -> String {
+    let mut id = String::new();
+    for letter in name_of(place).chars() {
+        if letter.is_ascii_uppercase() && !id.is_empty() {
+            id.push('-');
+        }
+        id.push(letter.to_ascii_lowercase());
+    }
+    let region = match place {
+        Place::Region(name) => name.as_str(),
+        _ => "",
+    };
+    let parts = [region, handler].into_iter().flat_map(|part| part.split(['_', '/', '.']));
+    for part in parts.filter(|part| !part.is_empty()) {
+        id.push('-');
+        id.push_str(&part.to_ascii_lowercase());
+    }
+    id
+}
+
+fn named<F>(_: &F) -> Name {
+    Name::Handler(handler_name(std::any::type_name::<F>()))
+}
+
+/// A method's own name in its type's: `discord::Discord::badge` as `badge`. A closure has none; one
+/// written in `install` is called after that, one written in `setup` stays without.
+fn handler_name(mut name: &str) -> String {
+    // `Self::open.with(id)`: the method is the first of the two types in it.
+    while let Some(bound) = name.strip_prefix("backspin::action::Bound<") {
+        name = bound;
+    }
+    let mut depth = 0_u32;
+    let mut plain = String::new();
+    for letter in name.chars() {
+        match letter {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => break,
+            _ if depth == 0 => plain.push(letter),
+            _ => {}
+        }
+    }
+    let own = plain.rsplit("::").find(|part| !part.is_empty() && !part.starts_with('{'));
+    match own {
+        Some("setup") | None => String::new(),
+        Some(own) => own.to_owned(),
+    }
 }
 
 /// The frame an overlay paints, in the size of the picture it lies on.
@@ -553,12 +628,12 @@ pub struct Frame {
 }
 
 /// The clips of each key, in the order of its first clip.
-fn grouped<K: Clone + Eq + Hash>(
+fn grouped(
     clips: &[Clip],
-    key: impl Fn(&Clip) -> Option<K>,
-) -> Vec<(K, Vec<&Clip>)> {
-    let mut groups: Vec<(K, Vec<&Clip>)> = Vec::new();
-    let mut places: HashMap<K, usize> = HashMap::new();
+    key: impl Fn(&Clip) -> Option<String>,
+) -> Vec<(String, Vec<&Clip>)> {
+    let mut groups: Vec<(String, Vec<&Clip>)> = Vec::new();
+    let mut places: BTreeMap<String, usize> = BTreeMap::new();
     for clip in clips {
         let Some(key) = key(clip) else { continue };
         let place = *places.entry(key.clone()).or_insert(groups.len());
@@ -772,4 +847,24 @@ impl CardFace {
 #[doc(hidden)]
 pub fn arguments<A: serde::de::DeserializeOwned>(args: &Blob) -> Result<A> {
     decode(&args.0).map_err(Error::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Place, handler_name, joined};
+
+    #[test]
+    fn an_id_is_made_from_the_place_and_the_method_and_never_from_words() {
+        let cases = [
+            ("discord::Discord::send_it", "clip-menu-send-it"),
+            ("<league::League as backspin::Addon>::setup::{{closure}}", "clip-menu"),
+            ("kit::install<league::League, i32>::{{closure}}", "clip-menu-install"),
+            ("backspin::action::Bound<a::A::open, alloc::vec::Vec<u8>>", "clip-menu-open"),
+            ("<a::A as kit::Card<b::B>>::face", "clip-menu-face"),
+        ];
+        for (name, id) in cases {
+            assert_eq!(joined(&Place::ClipMenu, &handler_name(name)), id, "{name}");
+        }
+        assert_eq!(joined(&Place::Region("league/match".into()), "view"), "region-league-match-view");
+    }
 }

@@ -22,7 +22,7 @@
 use backspin_contract::op::{Answer, Op, Question};
 use backspin_contract::package::Setting;
 use backspin_contract::view::Choice;
-use backspin_contract::{Blob, decode, encode};
+use backspin_contract::{Blob, decode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -71,7 +71,9 @@ fn read<S: Settings>(game: Option<String>) -> S {
 pub fn change_settings<S: Settings>(change: impl FnOnce(&mut S)) {
     let mut own: S = settings();
     change(&mut own);
-    run::order(Op::SaveSettings { game: None, value: Blob(encode(&own)) });
+    if let Some(value) = run::written("The settings", &own) {
+        run::order(Op::SaveSettings { game: None, value });
+    }
 }
 
 /// A secret: a password, a key, an address with a key in it. Windows keeps it; the add-on uses

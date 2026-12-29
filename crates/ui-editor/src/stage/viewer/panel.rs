@@ -203,13 +203,6 @@ fn head_row(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
                 (TypeRole::Body.font(), palette.text_secondary),
                 room,
             );
-            let undo = Button::icon(icons::ARROW_COUNTER_CLOCKWISE, t!("viewer.undo")).head();
-            if stage.session.organizer.undo.is_some()
-                && ui.available_width() >= right + GAP + undo.width(ui)
-                && undo.show(ui).clicked()
-            {
-                stage.intents.push(Intent::Undo);
-            }
             push_right(ui, right);
             if favourite.show(ui).clicked() {
                 stage.intents.push(Intent::Favourite(!is_favourite));

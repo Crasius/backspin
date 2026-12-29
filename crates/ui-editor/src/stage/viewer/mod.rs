@@ -15,12 +15,9 @@ use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::{field, slider, tabs, toggles};
 
 mod around;
-mod collections;
 mod cut;
-mod organize;
 mod panel;
 
-pub(super) use organize::{Organizer, Undo, reverse};
 pub use panel::CopyLine;
 
 use super::act::Intent;
@@ -75,21 +72,16 @@ pub(super) fn detail_scroll(
 }
 
 fn aside(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
-    let picker = stage.session.organizer.picking();
     ui_widgets::within(ui, rect, |ui| {
-        let reset = stage.session.organizer.reset_scroll();
-        detail_scroll(ui, rect, ("viewer aside", picker), reset).show(ui, |ui| {
+        let is_new = !std::mem::replace(&mut stage.session.has_aside_shown, true);
+        detail_scroll(ui, rect, "viewer aside", is_new).show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ui.set_width(rect.width());
             ui.add_space(tokens::SPACE_M);
-            if !picker && stage.session.overlay.is_some() {
+            if stage.session.overlay.is_some() {
                 overlay::section::show(ui, stage);
-                divider(ui);
             }
-            organize::show(ui, stage);
-            if !picker {
-                playback_details(ui, stage);
-            }
+            playback_details(ui, stage);
         });
     });
 }
@@ -110,8 +102,11 @@ pub(super) fn detail_heading(ui: &mut Ui, title: &str) -> Rect {
     row
 }
 
+/// The heading of a section, under a line where another section stands above it.
 fn playback_heading(ui: &mut Ui, title: &str) {
-    divider(ui);
+    if ui.min_rect().height() > tokens::SPACE_M + 1.0 {
+        divider(ui);
+    }
     detail_heading(ui, title);
     ui.add_space(tokens::SPACE_XS);
 }

@@ -5169,7 +5169,12 @@ name = "ui-view"
 version = "0.7.3"
 dependencies = [
  "backspin-contract",
+ "bsp-model",
+ "egui",
+ "egui_kittest",
  "tracing",
+ "ui-theme",
+ "ui-widgets",
 ]
 
 [[package]]

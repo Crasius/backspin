@@ -486,6 +486,8 @@
     "needs_exe": "no indica ningún programa, pero necesita uno"
   },
   "addon": {
+    "look": "Usar los colores propios del complemento",
+    "look_where": "En sus páginas, diálogos y paneles",
     "title": "Add-ons",
     "about": "Acerca de {name}",
     "start_again": "Volver a iniciar",

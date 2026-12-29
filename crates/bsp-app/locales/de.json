@@ -486,6 +486,8 @@
     "needs_exe": "es nennt kein Programm, braucht aber eins"
   },
   "addon": {
+    "look": "Eigene Farben des Add-ons verwenden",
+    "look_where": "Auf seinen Seiten, Dialogen und Leisten",
     "title": "Add-ons",
     "about": "Über {name}",
     "start_again": "Neu starten",

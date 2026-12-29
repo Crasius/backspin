@@ -256,15 +256,12 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
     match note {
         Note::Finished { clip, result: Ok((outcome, sentence)), .. } => {
             let id = clip.as_deref().and_then(|clip| clip.parse::<ClipId>().ok());
-            match (outcome, id) {
-                (Outcome::Changed | Outcome::ChangedInPart, id) => {
-                    // The video may have left this PC: the stage lets go of it first.
-                    if let Some(id) = id {
-                        app.stage.let_go(id);
-                    }
-                    app.library.refresh(&app.background);
+            if matches!(outcome, Outcome::Changed | Outcome::ChangedInPart) {
+                // The video may have left this PC: the stage lets go of it first.
+                if let Some(id) = id {
+                    app.stage.let_go(id);
                 }
-                _ => {}
+                app.library.refresh(&app.background);
             }
             match sentence {
                 // Not all of what the user asked for was done: the sentence says what stayed.

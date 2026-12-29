@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
@@ -107,7 +108,9 @@ impl Cloud {
     /// The uploads that began for videos, in their order.
     pub(crate) fn videos(&self) -> Vec<String> {
         let inside = self.inside();
-        let videos = inside.begun.iter().filter(|(_, file)| file.name.ends_with(".mp4"));
+        let videos = inside.begun.iter().filter(|(_, file)| {
+            Path::new(&file.name).extension().is_some_and(|extension| extension == "mp4")
+        });
         let mut videos: Vec<_> = videos.map(|(id, _)| id.clone()).collect();
         videos.sort();
         videos
@@ -189,6 +192,7 @@ impl Cloud {
         Some(!is_silent)
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per call of `backspin.signs/1`")]
     fn answer(&self, method: &str, args: &Blob) -> Result<Vec<u8>, Fault> {
         fn only<T: DeserializeOwned>(args: &Blob) -> T {
             let (own,): (T,) = decode(&args.0).expect(OWN);

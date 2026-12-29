@@ -269,7 +269,7 @@ pub fn switched_on(paths: &AppPaths, programs: &Path) -> Vec<Found> {
 
 #[cfg(test)]
 mod tests {
-    use backspin_contract::package::Setup;
+    use backspin_contract::package::{Setup, Wish};
     use backspin_contract::place::Contribution;
 
     use super::*;
@@ -372,7 +372,9 @@ mod tests {
         let shipped = programs.join(SHIPPED_FOLDER);
         for id in ["network-share", "s3-storage"] {
             let place = Contribution::new("place", Place::Storage, "NAS");
-            let setup = Setup { contributions: vec![place], ..Setup::default() };
+            let wish = Wish { permission: Permission::Storage, reason: "keep clips".to_owned() };
+            let (contributions, permissions) = (vec![place], vec![wish]);
+            let setup = Setup { contributions, permissions, ..Setup::default() };
             let package =
                 Package { id: id.to_owned(), contract: CONTRACT, setup, ..Package::default() };
             put(&shipped, id, &serde_json::to_string(&package).unwrap());

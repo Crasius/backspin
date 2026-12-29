@@ -114,6 +114,8 @@ pub(crate) fn in_game() -> RecorderState {
     RecorderState::Buffering { game: GameId::new("test") }
 }
 
+type Starts = Box<dyn Fn(&Arc<Steps>, Sender<StorageState>) -> Storage>;
+
 /// The PC (module doc). A game runs at first.
 pub(crate) struct Rig {
     pub(crate) dir: PathBuf,
@@ -128,7 +130,7 @@ pub(crate) struct Rig {
     storage: Option<Storage>,
     states: Receiver<StorageState>,
     /// Starts the storage on a clock and with what hears its states.
-    starts: Box<dyn Fn(&Arc<Steps>, Sender<StorageState>) -> Storage>,
+    starts: Starts,
     pipe: String,
     addon: AddonId,
 }
@@ -238,11 +240,13 @@ impl Rig {
     pub(crate) fn until(&self, right: impl Fn(&StorageState) -> bool) -> StorageState {
         let mut last = StorageState::default();
         loop {
-            match self.states.recv() {
-                Ok(state) if right(&state) => return state,
-                Ok(state) => last = state,
-                Err(_ended) => panic!("the storage ended; its last word was {last:?}"),
+            let state = self.states.recv();
+            let state = state
+                .unwrap_or_else(|ended| panic!("{ended}; the storage's last word was {last:?}"));
+            if right(&state) {
+                return state;
             }
+            last = state;
         }
     }
 

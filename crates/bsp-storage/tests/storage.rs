@@ -6,6 +6,13 @@
 //! the signed addresses a listener on loopback, and the recorder a pipe the test serves. Nothing
 //! here meets the user's recorder, library, keys or network.
 
+#![expect(
+    clippy::unwrap_used,
+    clippy::unwrap_in_result,
+    clippy::panic,
+    reason = "a test fails by panicking"
+)]
+
 mod rules;
 mod support;
 
@@ -15,7 +22,7 @@ use std::sync::Arc;
 
 use backspin_contract::decode;
 use backspin_contract::storage::{
-    Check, Doing, Folder, Published, Quality, Rules, Signed, Storage as Said, StorageOp,
+    Check, Doing, Folder, Line, Published, Quality, Rules, Signed, Storage as Said, StorageOp,
     StorageState,
 };
 use bsp_cloud::wait::StopSignal;
@@ -82,7 +89,7 @@ fn net_a_clip_goes_to_the_address_the_add_on_signs_and_comes_back() {
     let rig = Rig::new("backspin-cloud", Arc::clone(&service) as _);
     let place = |account: &str| {
         let signed = Signed { account: account.to_owned() };
-        Some(Said { line: Some(Default::default()), ..Said::new("Cloud", signed) })
+        Some(Said { line: Some(Line::default()), ..Said::new("Cloud", signed) })
     };
     rig.storage().declare(place("ada"));
     rig.recorder.heard(&rig.clock);
@@ -123,17 +130,17 @@ fn sharing(write: impl FnOnce(&Path)) -> (Rig, Arc<Cloud>) {
         write(video);
         fs::write(video.with_extension("jpg"), b"a picture").unwrap();
     });
-    rig.storage().declare(playing(&[]));
+    rig.storage().declare(Some(playing(&[])));
     rig.recorder.heard(&rig.clock);
     rig.until(|state| matches!(state.check, Check::Passed { .. }));
     (rig, service)
 }
 
 /// The place while links play these files.
-fn playing(files: &[String]) -> Option<Said> {
+fn playing(files: &[String]) -> Said {
     let signed = Signed { account: "ada".to_owned() };
-    let line = Some(Default::default());
-    Some(Said { line, keeps: files.to_vec(), ..Said::new("Cloud", signed) })
+    let line = Some(Line::default());
+    Said { line, keeps: files.to_vec(), ..Said::new("Cloud", signed) }
 }
 
 fn publish(rig: &Rig, quality: Quality) -> Result<Published, String> {
@@ -162,13 +169,13 @@ fn net_a_link_plays_the_clip_that_lies_there_and_holds_it() {
     let found: Vec<(String, backspin_contract::clip::ClipId)> = decode(&found.0).unwrap();
     assert_eq!(found, [(link.video.clone(), rig.clip())]);
 
-    rig.storage().declare(playing(&link.files()));
+    rig.storage().declare(Some(playing(&link.files())));
     let files = service.files();
     fs::remove_file(&rig.video).unwrap();
     assert_eq!(rig.app_does(BRING_BACK), Ok(Outcome::ChangedInPart), "people still watch it");
     assert_eq!(service.files(), files);
 
-    rig.storage().declare(playing(&[]));
+    rig.storage().declare(Some(playing(&[])));
     service.until_files(files - 2);
     assert!(service.held(&link.video).is_some(), "the clip's own file is no link's");
 }

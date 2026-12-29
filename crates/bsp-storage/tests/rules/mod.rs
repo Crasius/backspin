@@ -24,8 +24,8 @@ use crate::support::{NoSigns, OWN, Rig, in_game, lock, videos_in};
 const PART: usize = 16 << 20;
 
 /// A place that signs its addresses, with these rules.
-fn signed(rules: Rules) -> Option<Said> {
-    Some(Said { rules, ..Said::new("Cloud", Signed { account: "ada".to_owned() }) })
+fn signed(rules: Rules) -> Said {
+    Said { rules, ..Said::new("Cloud", Signed { account: "ada".to_owned() }) }
 }
 
 fn passed(state: &StorageState) -> bool {
@@ -39,7 +39,11 @@ fn net_a_game_ends_what_goes_by_itself_and_nothing_the_user_asked_for() {
     let service = Arc::new(Cloud::start());
     let rig = Rig::new("backspin-cloud", Arc::clone(&service) as _);
     service.stalls_after(0);
-    rig.storage().declare(signed(Rules { after_days: 1, auto_clips: true, ..Rules::default() }));
+    rig.storage().declare(Some(signed(Rules {
+        after_days: 1,
+        auto_clips: true,
+        ..Rules::default()
+    })));
     rig.recorder.heard(&rig.clock);
     rig.until(passed);
     rig.recorder.walk(&rig.clock, &RecorderState::WaitingForGame, 61);
@@ -115,7 +119,7 @@ fn net_an_upload_goes_on_after_a_restart_and_one_that_ran_out_starts_over() {
         let bytes: Vec<u8> = (0..=250_u8).cycle().take(2 * PART + 1000).collect();
         let write = |video: &Path| fs::write(video, &bytes).expect(OWN);
         let mut rig = Rig::with("backspin-cloud", Arc::clone(&service) as _, write);
-        rig.storage().declare(signed(Rules::default()));
+        rig.storage().declare(Some(signed(Rules::default())));
         rig.recorder.heard(&rig.clock);
         rig.until(passed);
         service.stalls_after(1);
@@ -131,7 +135,7 @@ fn net_an_upload_goes_on_after_a_restart_and_one_that_ran_out_starts_over() {
         if ran_out {
             service.forgets(&first[0]);
         }
-        rig.storage().declare(signed(Rules::default()));
+        rig.storage().declare(Some(signed(Rules::default())));
         rig.recorder.heard(&rig.clock);
         rig.until(passed);
         rig.app_does(UPLOAD_NOW).unwrap();
@@ -149,12 +153,12 @@ fn net_an_address_on_a_foreign_host_is_not_dialled() {
     let service = Arc::new(Cloud::start());
     let rig = Rig::new("backspin-cloud", Arc::clone(&service) as _);
     service.is_foreign();
-    rig.storage().declare(signed(Rules::default()));
+    rig.storage().declare(Some(signed(Rules::default())));
     rig.recorder.heard(&rig.clock);
     rig.until(passed);
     rig.app_does(UPLOAD_NOW).unwrap();
     let state = rig.until(|state| state.doing == Doing::Stopped);
-    assert!(!state.because.is_empty());
+    assert_ne!(state.because, "");
     assert_eq!((service.puts(), service.files(), rig.copy()), (0, 0, None));
 }
 
@@ -200,7 +204,7 @@ fn net_no_address_is_logged_or_written_down() {
     let bytes = vec![7; 300_000];
     let write = |video: &Path| fs::write(video, &bytes).expect(OWN);
     let mut rig = Rig::with("backspin-cloud", Arc::clone(&service) as _, write);
-    rig.storage().declare(signed(Rules::default()));
+    rig.storage().declare(Some(signed(Rules::default())));
     rig.recorder.heard(&rig.clock);
     rig.until(passed);
     rig.ask(StorageOp::Send(vec![rig.clip()])).unwrap();

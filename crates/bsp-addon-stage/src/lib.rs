@@ -460,16 +460,10 @@ impl Stage {
 
     fn show(&self, view: ViewId, addon: String, contribution: String, about: About) {
         let subject = self.0.clips.borrow().subject(about.clone());
-        let mut views = self.0.views.borrow_mut();
-        let was = views.get(&view).and_then(|open| open.subject.as_ref());
-        if was.is_some() && was == subject.as_ref() {
-            return;
-        }
         let id = addon.clone();
         let own =
             Open { addon, contribution: contribution.clone(), about, subject: subject.clone() };
-        views.insert(view, own);
-        drop(views);
+        self.0.views.borrow_mut().insert(view, own);
         if let Some(subject) = subject {
             self.tell(&id, ToAddon::Show { view, contribution, subject });
             return;
@@ -479,7 +473,7 @@ impl Stage {
         self.say(FromHost::Shown { view, revision: 0, content });
     }
 
-    /// Every view about clips is shown again with the clips as they are now, and everybody hears
+    /// Every view about clips that are another now is shown again with the clips as they are now, and everybody hears
     /// of it.
     fn clips_changed(&self, clips: &[ClipId]) {
         let views: Vec<_> = {
@@ -497,7 +491,16 @@ impl Stage {
             {
                 open.subject = None;
             }
-            self.show(view, addon, contribution, about);
+            let subject = self.0.clips.borrow().subject(about.clone());
+            let is_as_before = self
+                .0
+                .views
+                .borrow()
+                .get(&view)
+                .is_some_and(|open| open.subject.is_some() && open.subject == subject);
+            if !is_as_before {
+                self.show(view, addon, contribution, about);
+            }
         }
     }
 

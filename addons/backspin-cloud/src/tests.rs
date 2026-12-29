@@ -13,7 +13,7 @@ const UPLOAD: &str = "0197f0aa-0000-7000-8000-000000000001";
 /// Signed in with a plan that runs.
 fn signed_in() -> TestApp<Cloud> {
     TestApp::before(|app| {
-        app.secret("account");
+        app.secret("account", "the token");
         app.answer_http(200, ACCOUNT);
         app.answer_http(200, ROOM);
         app.answer_http(200, r#"{"shares":[]}"#);
@@ -84,7 +84,7 @@ fn a_clip_goes_through_the_service() {
 #[test]
 fn without_a_plan_the_place_says_what_to_do() {
     let mut app = TestApp::<Cloud>::before(|app| {
-        app.secret("account");
+        app.secret("account", "the token");
         let ended = ACCOUNT.replace("Active", "Ended");
         app.answer_http(200, ended);
         app.answer_http(200, r#"{"usedBytes":5,"deletionAt":"2027-01-18T12:00:00+00:00"}"#);

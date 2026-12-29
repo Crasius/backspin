@@ -110,6 +110,30 @@ struct MatchOver {
     won: bool,
 }
 
+#[derive(Settings)]
+struct Home {
+    /// Webhook
+    webhook: Secret,
+}
+
+#[derive(Default)]
+struct Lamps;
+
+impl Addon for Lamps {
+    fn setup(app: &mut Setup<Self>) {
+        app.settings::<Home>();
+        app.may_reach_entered("webhook", "to switch your lamps");
+        app.on(Self::saved);
+    }
+}
+
+impl Lamps {
+    async fn saved(&self, ClipSaved(clip): ClipSaved) -> Result {
+        http::post(&settings::<Home>().webhook).json(&clip.title).await?;
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct Riot {
     matches: State<Vec<Match>>,
@@ -166,7 +190,7 @@ mod tests {
     #[test]
     fn a_clip_goes_to_the_channel_and_says_so() {
         let mut app = TestApp::<Discord>::new();
-        app.secret("webhook");
+        app.secret("webhook", "https://discord.com/api/webhooks/1/x");
         app.answer_http(200, "");
         let ace = app.clip(Clip { title: "Ace".into(), ..clip("cs2") });
 
@@ -179,7 +203,7 @@ mod tests {
     #[test]
     fn a_channel_that_is_gone_is_said() {
         let mut app = TestApp::<Discord>::new();
-        app.secret("webhook");
+        app.secret("webhook", "https://discord.com/api/webhooks/1/x");
         app.answer_http(404, "Unknown webhook");
         let own = app.clip(clip("cs2"));
 

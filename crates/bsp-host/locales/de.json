@@ -18,6 +18,8 @@
     "late": "{host} hat nicht rechtzeitig geantwortet",
     "broke_off": "{host} hat die Antwort abgebrochen",
     "unsure": "{host} hat nicht gesagt, ob es angekommen ist; sieh dort nach, bevor du es noch einmal sendest",
+    "not_at_home": "{host} ist keine Adresse, die ein Add-on erreichen darf. Außerhalb deines Zuhauses muss sie mit https:// beginnen",
+    "sent_on": "{host} schickt die Anfrage weiter an {to}, und dorthin darf sie nicht",
     "this_pc": "Das Programm auf diesem PC antwortet nicht",
     "this_pc_late": "Das Programm auf diesem PC hat nicht rechtzeitig geantwortet"
   },

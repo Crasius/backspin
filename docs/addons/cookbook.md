@@ -39,6 +39,27 @@ let matches: Vec<Match> = http::get("https://api.example.com/matches").await?.js
 
 A status that is an error is an error here too, so `?` is all there is to do. A `Secret` stands in an address or in `.secret_header(..)`; you never hold its value.
 
+## A server of the user's own
+
+A lamp server or a webhook lies on another host for everybody. So the user enters the address, and the permission names the setting:
+
+```rust
+app.settings::<Home>();
+app.may_reach_entered("webhook", "to switch your lamps");
+app.on(Self::saved);
+```
+
+```rust
+async fn saved(&self, ClipSaved(clip): ClipSaved) -> Result {
+    http::post(&settings::<Home>().webhook).json(&clip.title).await?;
+    Ok(())
+}
+```
+
+`webhook` is a `Secret`, or a `String` when the address itself is no secret. A request goes to the scheme, host and port that stand there now, and the path is yours: `http::get(format!("{}/api/states", prefs.address))`. The add-ons page shows the user where that is. Only the user changes this setting; `change_settings` with another address in it fails.
+
+`https://` works for every host, `http://` for this PC and for devices at home, like `http://homeassistant.local:8123`. A server that sends the request on to another host is not followed there, unless the add-on may reach that one too. Over `http://` it never is.
+
 ## Long work
 
 ```rust
@@ -52,7 +73,7 @@ async fn send(&self, clip: Clip) -> Result {
 }
 ```
 
-A server has 30 seconds to begin its answer. For a program on this PC that may not be there, say less: `http::get(&url).timeout(secs(3))`. `http://` works for `127.0.0.1` and `localhost`, everything else is `https://`. The permission names the host alone, without a port: `app.may_reach("127.0.0.1", "to ask which song plays")`.
+A server has 30 seconds to begin its answer. For a program on this PC that may not be there, say less: `http::get(&url).timeout(secs(3))`. `http://` works for `127.0.0.1` and `localhost`, every other host you name is `https://`. The permission names the host alone, without a port: `app.may_reach("127.0.0.1", "to ask which song plays")`.
 
 The job stands in the app while `job` lives. When the user stops it, the handler ends where it waits.
 
@@ -201,7 +222,7 @@ fn over(&self, own: MatchOver) {
 #[test]
 fn a_clip_goes_to_the_channel_and_says_so() {
     let mut app = TestApp::<Discord>::new();
-    app.secret("webhook");
+    app.secret("webhook", "https://discord.com/api/webhooks/1/x");
     app.answer_http(200, "");
     let ace = app.clip(Clip { title: "Ace".into(), ..clip("cs2") });
 
@@ -230,7 +251,7 @@ fn a_clip_goes_to_the_channel_and_says_so() {
 
 A test with two add-ons names the other one under `[dev-dependencies]`, and its struct is `pub`: `TestApp::<spotify::TheAddon>`.
 
-What `setup` does not ask for fails here as it does in the app. A test that ends with an error nobody looked at is red and says which one, so a forgotten permission is no surprise. Where an error is what you expect, look at it:
+What `setup` does not ask for fails here as it does in the app. That holds for the address in a secret too: `app.secret("webhook", "https://..")` says what the user entered, and a request there needs its permission. A test that ends with an error nobody looked at is red and says which one, so a forgotten permission is no surprise. Where an error is what you expect, look at it:
 
 ```rust
 assert_eq!(app.failed(), ["The server answered 404"]);

@@ -48,7 +48,7 @@ impl AutoTags {
 
     /// The clips of this match learn how it went. Some games tell the result only later, so the
     /// matches of the day before it are looked at again.
-    fn match_ended(&self, MatchEnded { game, of }: MatchEnded) {
+    fn match_ended(&self, MatchEnded { game, of, .. }: MatchEnded) {
         for clip in clips::find().game(game).since(of.started - hours(24)).all() {
             tag(&clip);
         }
@@ -165,7 +165,7 @@ mod tests {
 
         let won = of(Outcome::Won);
         app.changes(own, |clip| *clip = in_match(clip.clone(), &won));
-        app.event(&MatchEnded { game: "cs2".into(), of: won.clone() });
+        app.event(&MatchEnded { game: "cs2".into(), run: None, of: won.clone() });
         assert_eq!(app.clip_now(own).tags, ["lee-sin", "ranked-solo", "victory"]);
     }
 

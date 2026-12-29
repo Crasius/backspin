@@ -26,6 +26,7 @@
 //! (`bsp_wasm::Limits`); and its end takes everything it started along. What the host itself does
 //! for it stands in this crate alone.
 
+mod clicks;
 mod code;
 mod core;
 mod files;

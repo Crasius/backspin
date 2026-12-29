@@ -14,6 +14,7 @@ use backspin_contract::{decode, encode};
 use bsp_cloud::KeyStore;
 
 use super::*;
+use crate::keep::By;
 use crate::library::Library;
 use crate::scratch::Scratch;
 use crate::work::{Cancel, Key};
@@ -81,15 +82,18 @@ struct Setting {
 
 impl Setting {
     fn new(name: &str) -> Self {
+        Self::with(name, Permission::Internet("127.0.0.1".into()))
+    }
+
+    fn with(name: &str, permission: Permission) -> Self {
         let scratch = Scratch::new(name);
         let video = scratch.paths.local_dir().join("clip.mp4");
         std::fs::write(&video, "the video").unwrap();
-        let permission = Permission::Internet("127.0.0.1".into());
         let permissions = vec![Wish { permission, reason: String::new() }];
         let setup = Setup { permissions, ..Setup::default() };
         let package = Package { id: "own".into(), setup, ..Package::default() };
         let keep = Keep::open(&scratch.paths, &package, KeyStore::in_memory());
-        keep.set_secret("token", TOKEN.into()).unwrap();
+        keep.set_secret("token", TOKEN.into(), By::User).unwrap();
         let own =
             Own { keep: Arc::new(keep), hosts: Hosts::of(&package, &[]), places: Arc::default() };
         let (send, events) = channel();
@@ -314,6 +318,60 @@ fn a_request_goes_on_only_where_the_add_on_may_go_and_without_its_secret() {
     assert!(serving.join().unwrap()[0].contains(TOKEN));
     let there = other.join().unwrap().remove(0).to_lowercase();
     assert!(there.contains("x-own: 1") && !there.contains(TOKEN), "{there}");
+}
+
+/// The user's own server, whose address stands in a secret; `127.0.0.1` stands for one at home.
+#[test]
+fn a_request_goes_to_the_address_the_user_entered_and_nowhere_a_server_sends_it() {
+    let setting = Setting::with("http-entered", Permission::Entered("lamp".into()));
+    let elsewhere = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let other = format!("http://{}/new", elsewhere.local_addr().unwrap());
+    let (port, serving) = server(vec![to("/moved", 307), ok("on"), to(&other, 307)]);
+    let request = || HttpRequest { secrets: vec!["lamp".into()], ..get("{lamp}/on".into()) };
+    let enter = |lamp: &str, by| setting.own.keep.set_secret("lamp", lamp.into(), by).unwrap();
+
+    let own = format!("http://127.0.0.1:{port}");
+    enter(&own, By::AddOn);
+    assert_eq!(setting.send(request()).unwrap_err().kind, FaultKind::NotAllowed);
+    enter(&own, By::User);
+    assert_eq!(setting.send(request()).unwrap().body, Blob(b"on".to_vec()));
+
+    let sent_on = setting.send(request()).unwrap_err();
+    assert_eq!(sent_on.kind, FaultKind::NotAllowed);
+    assert_eq!(sent_on.text, "127.0.0.1 sends the request on to 127.0.0.1, where it may not go");
+    // The address itself, written out by the add-on: the user entered that one and no other.
+    assert_eq!(setting.send(get(other)).unwrap_err().kind, FaultKind::NotAllowed);
+    serving.join().unwrap();
+    elsewhere.set_nonblocking(true).unwrap();
+    assert_eq!(elsewhere.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}
+
+/// Whoever is on the way of plain `http` could write the redirect.
+#[test]
+fn a_server_at_home_without_https_sends_nothing_on() {
+    let setting = Setting::with("http-plain", Permission::Internet("a.net".into()));
+    let goes_on = |from: &str, to: &str| {
+        let read = |url: &str| Address::read(url).unwrap();
+        setting.own.goes_on(&read(from), &read(to)).is_ok()
+    };
+    assert!(goes_on("https://a.net/x", "https://a.net:8443/x"));
+    assert!(goes_on("http://127.0.0.1:2999/x", "https://a.net/x"));
+    assert!(!goes_on("http://lamp.local/x", "https://a.net/x"));
+    assert!(!goes_on("https://a.net/x", "https://b.net/x"));
+}
+
+/// Neither address is dialled: the one is link-local, the other is none of a home (it is reserved
+/// for documents).
+#[test]
+fn an_entered_address_is_shut_where_a_cloud_keeps_its_keys_and_over_http_outside() {
+    let setting = Setting::with("http-shut", Permission::Entered("lamp".into()));
+    for lamp in ["http://169.254.169.254", "https://169.254.169.254", "http://203.0.113.7"] {
+        setting.own.keep.set_secret("lamp", lamp.into(), By::User).unwrap();
+        let request = HttpRequest { secrets: vec!["lamp".into()], ..get("{lamp}/x".into()) };
+        let shut = setting.send(request).unwrap_err();
+        assert_eq!(shut.kind, FaultKind::NotAllowed, "{lamp}: {shut}");
+        assert!(shut.text.contains("is no address an add-on may reach"), "{shut}");
+    }
 }
 
 #[test]

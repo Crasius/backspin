@@ -38,7 +38,7 @@ use bsp_store::{AppPaths, json_file, settings_file};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::keep::Keep;
+use crate::keep::{By, Keep};
 
 /// What the refresh token of Backspin Cloud was kept as.
 const SESSION: &str = "backspin-cloud.sign-in";
@@ -210,7 +210,7 @@ pub(crate) fn take_over(
         _ => None,
     };
     let Some((values, target, old)) = known else { return Ok(None) };
-    keep.change_settings(None, &Blob(encode(&values)))?;
+    keep.change_settings(None, &Blob(encode(&values)), By::User)?;
     let is_on = settings_file::load(paths).settings.addons.enabled(name_in_sidecars(id));
     Ok(Some(Taken { is_on, target, old }))
 }
@@ -230,8 +230,8 @@ fn bucket(paths: &AppPaths, store: &KeyStore, keep: &Keep) -> io::Result<Known> 
     };
     let TargetKind::S3(own) = target.kind;
     if let Some(keys) = store.load(&target.id)? {
-        keep.set_secret("key_id", keys.access_key_id().to_owned())?;
-        keep.set_secret("key", keys.secret_key().to_owned())?;
+        keep.set_secret("key_id", keys.access_key_id().to_owned(), By::User)?;
+        keep.set_secret("key", keys.secret_key().to_owned(), By::User)?;
     }
     put(
         &mut values,
@@ -272,7 +272,7 @@ fn folder(paths: &AppPaths, store: &KeyStore, keep: &Keep) -> io::Result<Known> 
         && let Some((user, password)) = login.expose().split_once('\n')
     {
         (folder.user, folder.password) = (user.to_owned(), "password".to_owned());
-        keep.set_secret("password", password.to_owned())?;
+        keep.set_secret("password", password.to_owned(), By::User)?;
         entry = Some(SHARE.to_owned());
     }
     put(

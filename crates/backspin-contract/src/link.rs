@@ -291,6 +291,9 @@ pub struct AddonState {
     /// The secrets that are set, by name.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<String>,
+    /// Where the addresses in its settings and secrets lead that the user entered.
+    #[serde(skip_serializing_if = "crate::is_default")]
+    pub entered: crate::package::Entered,
     /// The memory it holds right now; zero while it rests.
     #[serde(skip_serializing_if = "is_default")]
     pub memory: u64,

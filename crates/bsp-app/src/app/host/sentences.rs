@@ -2,7 +2,7 @@
 //! do, how it is doing. No word here names a technique.
 
 use backspin_contract::link::{AddonState, Condition};
-use backspin_contract::package::Permission;
+use backspin_contract::package::{Permission, is_this_pc};
 use backspin_contract::place::{Contribution, Place};
 use bsp_i18n::t;
 use bsp_model::units::ByteSize;
@@ -42,9 +42,17 @@ pub fn piece(piece: &Contribution) -> (&str, Option<&'static str>) {
     if piece.title.is_empty() { (at, None) } else { (&piece.title, Some(at)) }
 }
 
-/// What a permission lets an add-on do.
-pub fn permission(permission: &Permission) -> String {
+/// What a permission lets `addon` do.
+pub fn permission(addon: &AddonState, permission: &Permission) -> String {
     match permission {
+        Permission::Entered(key) => {
+            let setting = addon.package.setup.settings.iter().find(|own| own.key == *key);
+            let name = setting.map_or(key.as_str(), |own| own.label.as_str());
+            match addon.entered.get(key).and_then(|own| own.split_once("://")) {
+                Some((_, host)) => t!("addon.may.entered", name, host),
+                None => t!("addon.may.entered_nothing", name),
+            }
+        }
         Permission::Internet(host) if is_this_pc(host) => t!("addon.may.this_pc").to_owned(),
         Permission::Internet(host) => {
             t!("addon.may.internet", host = host.trim_start_matches("*."))
@@ -68,11 +76,6 @@ pub fn permission(permission: &Permission) -> String {
         Permission::Input => t!("addon.may.input").to_owned(),
         Permission::Sound => t!("addon.may.sound").to_owned(),
     }
-}
-
-/// Whether an address is this PC itself, where a game or another program answers.
-fn is_this_pc(host: &str) -> bool {
-    matches!(host, "127.0.0.1" | "localhost")
 }
 
 /// An add-on's own reason as a line: its first letter large, as every line here begins.
@@ -118,12 +121,16 @@ pub fn needs(addon: &AddonState) -> String {
 
 #[cfg(test)]
 mod tests {
+    use backspin_contract::package::Setting;
+
     use super::*;
 
     #[test]
     fn a_reason_and_a_folder_read_as_a_persons_words() {
         assert_eq!(reason(" to send the clip"), "To send the clip");
         assert_eq!(reason(""), "");
+        let nobody = AddonState::default();
+        let permission = |own: &Permission| permission(&nobody, own);
         let files = |root: &str| permission(&Permission::Files(root.to_owned()));
         assert_eq!(files("appdata:FPSAimTrainer/stats"), "Read files of FPSAimTrainer");
         assert_eq!(files("steam:730/game/csgo"), "Read the game's files");
@@ -134,6 +141,21 @@ mod tests {
             let own = Permission::Internet(own.to_owned());
             assert_eq!(permission(&own), "Talk to a program on this PC");
         }
+    }
+
+    #[test]
+    fn an_entered_address_is_named_with_its_setting_and_what_stands_there() {
+        let mut lamps = AddonState::default();
+        let label = "Webhook".to_owned();
+        let setting = Setting { key: "hook".to_owned(), label, ..Setting::default() };
+        lamps.package.setup.settings = vec![setting];
+        let own = Permission::Entered("hook".to_owned());
+        let nothing = "Reach the address you entered under Webhook (no address entered yet)";
+        assert_eq!(permission(&lamps, &own), nothing);
+        let address = "http://homeassistant.local:8123".to_owned();
+        lamps.entered.insert("hook".to_owned(), address);
+        let now = "Reach the address you entered under Webhook (homeassistant.local:8123)";
+        assert_eq!(permission(&lamps, &own), now);
     }
 
     #[test]

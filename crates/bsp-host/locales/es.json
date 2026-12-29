@@ -18,6 +18,8 @@
     "late": "{host} no respondió a tiempo",
     "broke_off": "{host} interrumpió su respuesta",
     "unsure": "{host} no dijo si llegó; revisa ahí antes de enviarlo de nuevo",
+    "not_at_home": "{host} no es una dirección a la que un complemento pueda llegar. Fuera de tu casa debe empezar con https://",
+    "sent_on": "{host} reenvía la solicitud a {to}, y ahí no puede ir",
     "this_pc": "El programa de esta PC no responde",
     "this_pc_late": "El programa de esta PC no respondió a tiempo"
   },

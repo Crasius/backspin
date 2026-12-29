@@ -14,7 +14,7 @@
 //!   not the library's; a long list comes in portions.
 //! - **What a start keeps and shows counts only while it is the living one** ([`Life`]): the core
 //!   ends a start before the next one begins, and a handler that comes back later writes nothing.
-//! - **A click stands behind everything that comes of it** ([`Click`]): what the add-on says in the
+//! - **A click stands behind what comes of it** ([`crate::clicks`]): what the add-on says in the
 //!   turn of the click, and in the turn of each answer to an operation that began in such a turn.
 //! - **After a trap the instance is gone.** Its module would still answer, with a state that broke
 //!   in the middle; so the thread ends with it, and the next start has a new one.
@@ -44,12 +44,13 @@ use bsp_model::time::{WallTime, utc_offset_minutes_at};
 use bsp_store::library::input::input_path;
 use bsp_wasm::{Instance, Limits, thread_time};
 
+use crate::clicks::{Clicks, Turn};
 use crate::code::Codes;
-use crate::core::{Event, STORAGE, Stored};
+use crate::core::{Event, STORAGE, Stored, clock};
 use crate::http::Lines;
 use crate::keep::{self, Keep};
 use crate::library::{Clips, Held, Library};
-use crate::mail::{Click, Letter, Mail, Taken};
+use crate::mail::{Letter, Mail, Taken};
 use crate::permission;
 use crate::pictures::Pictures;
 use crate::window::Windows;
@@ -256,8 +257,7 @@ struct Runner {
     run: Arc<Run>,
     instance: Instance,
     asked: HashMap<ViewId, Asked>,
-    /// The click behind each open operation that has one.
-    clicks: HashMap<Ticket, Click>,
+    clicks: Clicks,
     /// The processor time of earlier starts.
     cpu_before: u64,
 }
@@ -275,7 +275,7 @@ impl Runner {
             run: Arc::clone(run),
             instance,
             asked: HashMap::new(),
-            clicks: HashMap::new(),
+            clicks: Clicks::default(),
             cpu_before,
         })
     }
@@ -306,12 +306,13 @@ impl Runner {
     }
 
     /// The click behind a letter (module doc).
-    fn behind(&mut self, letter: &Letter) -> Option<Click> {
+    fn behind(&mut self, letter: &Letter) -> Option<Turn> {
         match letter {
-            Letter::Act { click, .. } | Letter::Run { click, .. } => Some(*click),
-            Letter::Message(ToAddon::Done { ticket, .. }) => self.clicks.remove(ticket),
-            Letter::Message(ToAddon::Progress { ticket, .. }) => self.clicks.get(ticket).copied(),
-            Letter::Message(_) | Letter::Show { .. } => None,
+            Letter::Act { click, .. } | Letter::Run { click, .. } => {
+                Some(Turn::of(*click, clock()))
+            }
+            Letter::Message(message) => self.clicks.turn(message, clock()),
+            Letter::Show { .. } => None,
         }
     }
 
@@ -409,7 +410,7 @@ impl Runner {
         }
     }
 
-    fn give(&mut self, message: &ToAddon, by: Option<Click>) -> Result<(), String> {
+    fn give(&mut self, message: &ToAddon, by: Option<Turn>) -> Result<(), String> {
         let answers = self.instance.handle(message);
         let usage = &self.run.usage;
         let memory = u64::try_from(self.instance.memory()).unwrap_or(u64::MAX);
@@ -420,16 +421,16 @@ impl Runner {
         Ok(())
     }
 
-    fn deliver(&mut self, said: Vec<FromAddon>, by: Option<Click>) {
+    fn deliver(&mut self, said: Vec<FromAddon>, by: Option<Turn>) {
         let mut others = Vec::new();
         for said in said {
             match &said {
-                FromAddon::Do { ticket, .. } => {
-                    if let Some(click) = by {
-                        self.clicks.insert(*ticket, click);
+                FromAddon::Do { ticket, op } => {
+                    if let Some(turn) = by {
+                        self.clicks.begins(*ticket, op, turn);
                     }
                 }
-                FromAddon::Cancel(ticket) => drop(self.clicks.remove(ticket)),
+                FromAddon::Cancel(ticket) => self.clicks.forget(*ticket),
                 _ => {}
             }
             match said {
@@ -455,6 +456,7 @@ impl Runner {
         if !others.is_empty() {
             self.run.mail.may_say();
             let (addon, run) = (self.run.package.id.clone(), self.run.run);
+            let by = by.map(|turn| turn.click);
             self.run.send(Event::Said { addon, run, by, said: others });
         }
     }

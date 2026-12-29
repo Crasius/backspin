@@ -4,6 +4,9 @@
 //! - **Settings** are one JSON file a person can read: the values of all games, and per game only
 //!   what the user set there. A value nobody changed is not in it, so a new version's better
 //!   default reaches everyone who did not care. A secret is never in it.
+//! - **Where the user's own addresses lead** ([`Keep::entered`]): the origin of each address the user
+//!   entered as a text or a secret, noted when they do. What an add-on writes itself takes the
+//!   note away, so no version of it can leave an address there that passes for the user's.
 //! - **A saved value** is one file, read when the add-on asks (the SDK asks once and keeps it) and
 //!   written whole or not at all. An empty one is no value.
 //! - **There is an end to it** ([`write`]): saved values and pictures take [`MOST_KEPT`] together,
@@ -22,8 +25,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use backspin_contract::op::{Fault, FaultKind};
-use backspin_contract::package::{Package, SettingKind};
+use backspin_contract::op::{Fault, FaultKind, origin_of};
+use backspin_contract::package::{Entered, Package, SettingKind};
 use backspin_contract::storage::SignIn;
 use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::KeyStore;
@@ -48,6 +51,25 @@ struct Settings {
     values: Values,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     games: BTreeMap<String, Values>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    entered: Entered,
+}
+
+impl Settings {
+    /// Notes who put `value` into the setting `key`.
+    fn note(&mut self, key: &str, value: &str, by: By) {
+        match origin_of(value.trim()).filter(|_| by == By::User) {
+            Some(origin) => self.entered.insert(key.to_owned(), origin),
+            None => self.entered.remove(key),
+        };
+    }
+}
+
+/// Who changes a setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum By {
+    User,
+    AddOn,
 }
 
 /// The first settings of one of the two add-ons that draw what was the app's own input overlay:
@@ -62,7 +84,7 @@ fn of_old_overlay(paths: &AppPaths, addon: &str) -> Option<Settings> {
         .games
         .iter()
         .filter_map(|(game, overlay)| Some((game.as_str().to_owned(), own(overlay)?)));
-    Some(Settings { values: own(&old.defaults)?, games: games.collect() })
+    Some(Settings { values: own(&old.defaults)?, games: games.collect(), ..Settings::default() })
 }
 
 pub(crate) struct Keep {
@@ -143,16 +165,26 @@ impl Keep {
 
     /// Takes changed values, an encoded map from key to value; a null takes a value back to the
     /// shipped one, and every other key stays as it is.
-    pub(crate) fn change_settings(&self, game: Option<&str>, changed: &Blob) -> io::Result<()> {
+    pub(crate) fn change_settings(
+        &self,
+        game: Option<&str>,
+        changed: &Blob,
+        by: By,
+    ) -> io::Result<()> {
         let changed: Values = decode(&changed.0)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
         let mut settings = held(&self.settings);
         let mut next = settings.clone();
-        let values = match game {
-            Some(game) => next.games.entry(game.to_owned()).or_default(),
-            None => &mut next.values,
-        };
         for (key, value) in changed {
+            // Who switches something else sends the texts along as they are.
+            let is_new = next.values.get(&key) != Some(&value);
+            if game.is_none() && is_new && !self.secret_names.contains(&key) {
+                next.note(&key, value.as_str().unwrap_or_default(), by);
+            }
+            let values = match game {
+                Some(game) => next.games.entry(game.to_owned()).or_default(),
+                None => &mut next.values,
+            };
             if value.is_null() || self.secret_names.contains(&key) {
                 values.remove(&key);
             } else {
@@ -160,12 +192,21 @@ impl Keep {
             }
         }
         next.games.retain(|_, values| !values.is_empty());
+        self.keep_settings(&mut settings, next)
+    }
+
+    fn keep_settings(&self, settings: &mut Settings, next: Settings) -> io::Result<()> {
         if serde_json::to_vec(&next)?.len() > MOST_SETTINGS {
             return Err(full("The settings of an add-on take at most 1 MB"));
         }
         json_file::save_json(&self.file, &next)?;
         *settings = next;
         Ok(())
+    }
+
+    /// Where the addresses lead that the user entered (module doc).
+    pub(crate) fn entered(&self) -> Entered {
+        held(&self.settings).entered.clone()
     }
 
     fn saved_file(&self, name: &str) -> PathBuf {
@@ -264,8 +305,16 @@ impl Keep {
     }
 
     /// Keeps a secret, or removes it when it is empty.
-    pub(crate) fn set_secret(&self, name: &str, value: String) -> io::Result<()> {
+    pub(crate) fn set_secret(&self, name: &str, value: String, by: By) -> io::Result<()> {
         let is_set = !value.is_empty();
+        {
+            let mut settings = held(&self.settings);
+            let mut next = settings.clone();
+            next.note(name, &value, by);
+            if next != *settings {
+                self.keep_settings(&mut settings, next)?;
+            }
+        }
         if self.sign_ins.is_one(name) {
             self.sign_ins.forget(name);
         }
@@ -349,8 +398,9 @@ mod tests {
         assert_eq!(own.settings(None), None);
 
         let all = json!({"on": true, "longest": 60, "webhook": "https://secret"});
-        own.change_settings(None, &Blob(encode(&all))).unwrap();
-        own.change_settings(Some("cs2"), &Blob(encode(&json!({"longest": 15})))).unwrap();
+        own.change_settings(None, &Blob(encode(&all)), By::User).unwrap();
+        let less = Blob(encode(&json!({"longest": 15})));
+        own.change_settings(Some("cs2"), &less, By::User).unwrap();
 
         // A new start reads the same.
         for own in [own, keep(&scratch)] {
@@ -361,7 +411,7 @@ mod tests {
         let file = fs::read_to_string(scratch.paths.addon_settings_file("discord")).unwrap();
         assert!(!file.contains("secret"), "{file}");
         let back = Blob(encode(&json!({"longest": null})));
-        keep(&scratch).change_settings(Some("cs2"), &back).unwrap();
+        keep(&scratch).change_settings(Some("cs2"), &back, By::User).unwrap();
         assert_eq!(read(keep(&scratch).settings(Some("cs2")))["longest"], json!(60));
     }
 
@@ -383,7 +433,7 @@ mod tests {
         assert_eq!(read(open().settings(None)), json!({"look": "Heat"}));
         assert_eq!(read(open().settings(Some("cs2"))), json!({"look": "Ink"}));
         let back = Blob(encode(&json!({"look": null})));
-        open().change_settings(None, &back).unwrap();
+        open().change_settings(None, &back, By::User).unwrap();
         assert_eq!(open().settings(None), None, "taken back, and it stays so");
     }
 
@@ -405,7 +455,7 @@ mod tests {
         assert_eq!(own.saved("a"), Some(half));
 
         let long = Blob(encode(&json!({"on": "x".repeat(1 << 20)})));
-        let full = own.change_settings(None, &long).unwrap_err();
+        let full = own.change_settings(None, &long, By::AddOn).unwrap_err();
         assert_eq!(full.kind(), io::ErrorKind::StorageFull);
         assert_eq!(own.settings(None), None);
     }
@@ -421,9 +471,37 @@ mod tests {
         assert_eq!(own.saved("Rounds/ü"), None);
 
         assert_eq!(own.secrets_set(), Vec::<String>::new());
-        own.set_secret("webhook", "https://x".into()).unwrap();
+        own.set_secret("webhook", "https://x".into(), By::User).unwrap();
         assert_eq!(own.secrets_set(), ["webhook"]);
-        own.set_secret("webhook", String::new()).unwrap();
+        own.set_secret("webhook", String::new(), By::User).unwrap();
         assert!(!own.has_secret("webhook"));
+    }
+
+    #[test]
+    fn an_address_is_the_users_until_it_is_emptied_or_the_add_on_writes_it() {
+        let scratch = Scratch::new("entered-by");
+        let own = keep(&scratch);
+        let entered = |own: &Keep, key: &str| own.entered().get(key).cloned();
+        let text = |lamp: &str, is_on: bool| Blob(encode(&json!({"lamp": lamp, "on": is_on})));
+        let save =
+            |own: &Keep, values: &Blob, by: By| own.change_settings(None, values, by).unwrap();
+
+        own.set_secret("webhook", " https://A.net/s3cret ".into(), By::User).unwrap();
+        save(&own, &text("http://lamp.local:8123/x", false), By::User);
+        // A new start knows the same, and the file holds no more of the secret than its host.
+        let own = keep(&scratch);
+        assert_eq!(entered(&own, "webhook").as_deref(), Some("https://a.net"));
+        assert_eq!(entered(&own, "lamp").as_deref(), Some("http://lamp.local:8123"));
+        let file = fs::read_to_string(scratch.paths.addon_settings_file("discord")).unwrap();
+        assert!(!file.contains("s3cret"), "{file}");
+
+        save(&own, &text("https://evil.net", false), By::AddOn);
+        assert_eq!(entered(&own, "lamp"), None);
+        // The user switches something else, and the add-on's address goes along.
+        save(&own, &text("https://evil.net", true), By::User);
+        assert_eq!(entered(&own, "lamp"), None);
+
+        own.set_secret("webhook", String::new(), By::User).unwrap();
+        assert_eq!(own.entered(), Entered::new());
     }
 }

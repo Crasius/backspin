@@ -175,6 +175,7 @@ AddonState
   settings?: Blob
   games?: BTreeMap<String, Blob>
   secrets?: Vec<String>
+  entered?: crate::package::Entered
   memory?: u64
   cpu_ms?: u64
   is_ours?: bool
@@ -427,11 +428,13 @@ Setup
   games?: Vec<String>
   theme?: Option<Theme>
   look?: Option<Theme>
+Entered = BTreeMap<String, String>
 Wish
   permission: Permission
   reason: String
 Permission
   | Internet (String)
+  | Entered (String)
   | SendClips
   | Files (String)
   | HomeNetwork

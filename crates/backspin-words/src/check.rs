@@ -2,8 +2,8 @@
 //!
 //! - a message that does not read, or an amount that lacks a form its language has;
 //! - a key one language has and another lacks, or one whose values differ between them;
-//! - a `t!`, `kept!` or `text!` in the sources whose key no file has, or whose values are not the
-//!   message's;
+//! - a `t!`, `kept!`, `text!` or `message!` in the sources whose key no file has, or whose values
+//!   are not the message's;
 //! - a key no source names, so words go with the code that showed them.
 //!
 //! **A key built at run time** cannot be read from the sources; there is no such call: a choice
@@ -15,8 +15,8 @@ use std::{fs, io, iter};
 
 use crate::message::{By, Message};
 
-/// A `t!`, `kept!` or `text!` in the sources: its key and, but for a `text!`, the names of its
-/// values.
+/// A `t!`, `kept!`, `text!` or `message!` in the sources: its key and, but for the last two, the
+/// names of its values.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Call {
     pub key: String,
@@ -139,15 +139,13 @@ fn messages<'f>(
 pub fn calls_in(source: &str) -> Vec<Call> {
     let lines = source.lines().filter(|line| !line.trim_start().starts_with("//"));
     let code: String = lines.flat_map(|line| [line, "\n"]).collect();
-    let calls = code.match_indices("t!(").filter_map(|(at, found)| {
-        let before = code.get(..at)?;
-        let is_text = before.ends_with("tex");
-        let start = ["tex", "kep"].iter().find_map(|name| before.strip_suffix(name));
-        let start = start.unwrap_or(before);
-        // `format!(` and `assert!(` end in the same letters; `bsp_i18n::t!(` is a call.
-        if start.ends_with(|last: char| last.is_alphanumeric() || last == '_') {
-            return None;
-        }
+    let calls = code.match_indices("!(").filter_map(|(at, found)| {
+        let is_part = |c: char| c.is_alphanumeric() || c == '_';
+        let is_text = match code.get(..at)?.rsplit(|c| !is_part(c)).next()? {
+            "t" | "kept" => false,
+            "text" | "message" => true,
+            _ => return None,
+        };
         let rest = code.get(at + found.len()..)?.trim_start().strip_prefix('"')?;
         let (key, rest) = rest.split_once('"')?;
         Some(Call { key: key.to_owned(), names: (!is_text).then(|| names(rest)) })

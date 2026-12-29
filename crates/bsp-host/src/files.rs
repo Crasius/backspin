@@ -45,7 +45,7 @@ pub(crate) fn install(
     if !is_id(&id) {
         return Err(t!("install.no_id").to_owned());
     }
-    if is_shipped(&id) {
+    if is_shipped(&id) || packages::is_reserved(&id) {
         return Err(t!("install.shipped", name = package.name.as_str()));
     }
     let to = paths.user_packages_dir().join(&id);
@@ -286,8 +286,10 @@ mod tests {
         // Its own folder is a place to install from: a developer builds right into it.
         assert!(put_in(&found.folder, &scratch.paths).is_ok());
 
-        package(&from, "discord", "1");
-        assert!(put_in(&from, &scratch.paths).is_err());
+        for shipped in ["discord", "cloud-s3", "share"] {
+            package(&from, shipped, "1");
+            assert!(put_in(&from, &scratch.paths).is_err(), "{shipped}");
+        }
         package(&from, "../tags", "1");
         assert!(put_in(&from, &scratch.paths).is_err());
     }

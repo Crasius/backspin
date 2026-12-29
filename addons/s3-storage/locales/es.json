@@ -16,6 +16,7 @@
   "uploads": {
     "title": "Subidas",
     "switch": "Subir clips",
+    "no_place": "No hay ningún destino en la nube configurado.",
     "stored": "En tu bucket"
   },
   "test": {

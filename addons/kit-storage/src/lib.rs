@@ -89,6 +89,8 @@ pub struct Words {
     pub switch: &'static str,
     /// The figure of the clips at the place ("In the cloud").
     pub stored: &'static str,
+    /// Why nothing goes while there is no place yet; one whose page has no such card leaves it out.
+    pub no_place: &'static str,
     /// The place is a folder: clips are copied there.
     pub is_copy: bool,
 

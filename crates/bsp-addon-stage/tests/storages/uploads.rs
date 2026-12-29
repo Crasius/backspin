@@ -16,8 +16,8 @@ use crate::states;
 /// The page set up, while the clips go like `state`.
 fn had(state: StorageState) -> Had {
     let own = set_up();
-    let StorageState { check, speed, .. } = own.state;
-    Had { state: StorageState { check, speed, ..state }, ..own }
+    let StorageState { check, has_passed, speed, .. } = own.state;
+    Had { state: StorageState { check, has_passed, speed, ..state }, ..own }
 }
 
 fn page(state: StorageState) -> Page {

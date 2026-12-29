@@ -128,13 +128,14 @@ impl NetworkShare {
         } else {
             (t!("test.save"), Icon::LINK_SIMPLE)
         };
+        let is_testing = own.check == Check::Running;
         let button = button(label)
             .primary()
             .icon(icon)
-            .busy(own.check == Check::Running)
+            .busy(is_testing)
             .keeps([&password])
             .on_click(Self::save);
-        let button = if missing.is_some() { button.disabled("") } else { button };
+        let button = if missing.is_some() || is_testing { button.disabled("") } else { button };
         rows.push(setting(t!("place.connection"), button).hint(missing.unwrap_or("")).one_line());
         rows.extend(match outcome(&own.check, self.is_saving.get()) {
             Some((line, tone)) => Some(message(line).tone(tone)),

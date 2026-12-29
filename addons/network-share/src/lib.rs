@@ -80,6 +80,7 @@ impl Place for NetworkShare {
             uploads: t!("uploads.title"),
             switch: t!("uploads.switch"),
             stored: t!("uploads.stored"),
+            no_place: t!("uploads.no_place"),
             is_copy: true,
             what: t!("rules.what"),
             age: t!("rules.age"),

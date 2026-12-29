@@ -14,7 +14,7 @@ use crate::states;
 
 const ID: &str = "network-share";
 
-fn page(had: &Had, theme: Theme) -> Page {
+pub fn page(had: &Had, theme: Theme) -> Page {
     Bench::open::<network_share::TheAddon>(ID, had, theme, PAGE)
 }
 

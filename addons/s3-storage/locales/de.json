@@ -16,6 +16,7 @@
   "uploads": {
     "title": "Uploads",
     "switch": "Clips hochladen",
+    "no_place": "Es ist kein Cloud-Ziel eingerichtet.",
     "stored": "In deinem Bucket"
   },
   "test": {

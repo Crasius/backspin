@@ -33,6 +33,8 @@ impl Place for Cloud {
             uploads: t!("uploads.title"),
             switch: t!("uploads.switch"),
             stored: t!("uploads.stored"),
+            // Signed out, the page has no such card.
+            no_place: "",
             is_copy: false,
             what: t!("rules.what"),
             age: t!("rules.age"),
@@ -111,8 +113,8 @@ impl Cloud {
     fn who(&self, visit: &Visit) -> Vec<View> {
         if let Some(only) = visit.leaving {
             let buttons = row((
-                button(t!("account.sign_out")).on_click(Self::leave),
                 button(t!("account.stay")).on_click(Self::stay),
+                button(t!("account.sign_out")).on_click(Self::leave),
             ));
             return vec![
                 message(t!("account.leaving", only)).tone(Tone::Warning),
@@ -123,8 +125,8 @@ impl Cloud {
         let label =
             if email.is_some() { t!("account.signed_in_as") } else { t!("account.signed_in") };
         let buttons = row((
-            button(t!("account.sign_out")).on_click(Self::sign_out),
             email.is_some().then(|| account_page(button(t!("account.open")))),
+            button(t!("account.sign_out")).on_click(Self::sign_out),
         ));
         vec![setting(label, buttons).hint(email.unwrap_or_default()).one_line()]
     }
@@ -161,7 +163,8 @@ fn account_page(button: View) -> View {
 fn missing(visit: &Visit, own: &StorageState) -> Vec<View> {
     let add = |is_busy: bool| {
         let button = button(t!("restore.add")).icon(Icon::PLUS).busy(is_busy);
-        button.on_click(Cloud::add_clips)
+        let button = button.on_click(Cloud::add_clips);
+        if is_busy { button.disabled("") } else { button }
     };
     let coming = own.bringing.filter(|far| far.total > 0);
     if coming.is_some() || visit.is_searching {

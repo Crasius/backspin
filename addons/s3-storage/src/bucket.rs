@@ -79,6 +79,7 @@ impl Provider {
 /// The bucket as the user set it up.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_field_names, reason = "what every such service calls it")]
 pub struct Bucket {
     pub provider: Provider,
     /// The user's name for it; empty takes the provider's.

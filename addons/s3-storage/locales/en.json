@@ -16,6 +16,7 @@
   "uploads": {
     "title": "Uploads",
     "switch": "Upload clips",
+    "no_place": "No cloud target is set up.",
     "stored": "In your bucket"
   },
   "test": {

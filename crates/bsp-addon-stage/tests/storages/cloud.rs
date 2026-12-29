@@ -148,7 +148,8 @@ fn all() -> Vec<(&'static str, Stands)> {
     let of = |state: StorageState| Stands { state, ..running(120 * GB) };
     let several = StorageState { speed: speed(), ..states::going(8, 12) };
     let network = json!({
-        "rate_limit": 50_000_000, "line": 500_000_000, "metered": true,
+        "rate_limit": 50_000_000, "by_hand": { "rate_limit": true },
+        "line": 500_000_000, "metered": true,
         "hours": [{ "days": 127, "start": 22 * 60, "end": 6 * 60 }],
     });
     let test = Some(SpeedTest::Uploading { left: 6, rate: Some(84_000_000) });

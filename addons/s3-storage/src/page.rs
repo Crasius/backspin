@@ -102,7 +102,7 @@ impl S3Storage {
             rows.extend(fields(provider, &form.own));
             rows.extend(keys(&prefs, are_keys_stored));
             rows.extend(self.connection(own, (&form, &saved), &prefs, are_keys_stored));
-            if are_keys_stored && saved.is_set_up() && matches!(own.check, Check::Passed { .. }) {
+            if are_keys_stored && saved.is_set_up() && own.has_passed {
                 rows.extend(clips_in_bucket(own));
             }
         }
@@ -130,7 +130,7 @@ impl S3Storage {
             .busy(is_testing)
             .keeps([&prefs.key_id, &prefs.key])
             .on_click(Self::save);
-        let button = if missing.is_some() { button.disabled("") } else { button };
+        let button = if missing.is_some() || is_testing { button.disabled("") } else { button };
         let row = setting(t!("place.connection"), button).hint(missing.unwrap_or("")).one_line();
         let line = match outcome(&own.check, self.is_saving.get()) {
             Some((line, tone)) => Some(message(line).tone(tone)),
@@ -250,6 +250,7 @@ fn clips_in_bucket(own: &StorageState) -> Vec<View> {
         .icon(Icon::PLUS)
         .busy(far.is_some())
         .on_click(S3Storage::add_clips);
+    let button = if far.is_some() { button.disabled("") } else { button };
     let hint = far.as_ref().map_or(t!("restore.hint"), |(words, _)| words);
     let mut rows = vec![setting(t!("restore.title"), button).hint(hint).one_line()];
     rows.extend(far.map(|(words, part)| progress(part).named(words)));

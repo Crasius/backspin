@@ -3,9 +3,15 @@
 
 use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::storage::{Details, Doing, Failed, StorageState, Upload};
+use bsp_i18n::language;
 
 const GB: u64 = 1_000_000_000;
-const GAME: &str = "A game is running.";
+
+/// What holds the clips while a game runs, as the app says it.
+fn game() -> String {
+    let is_german = language().tag == "de";
+    if is_german { "Ein Spiel läuft." } else { "A game is running." }.to_owned()
+}
 
 /// Everything is up.
 pub fn idle() -> StorageState {
@@ -48,7 +54,6 @@ pub fn failed(clips: u32) -> Failed {
 
 /// Every state by its name.
 pub fn all() -> Vec<(&'static str, StorageState)> {
-    let game = || GAME.to_owned();
     let waiting = StorageState { doing: Doing::Held, because: game(), waiting: Some(12), ..idle() };
     let behind = StorageState { details: Some(details(135, 1_461)), ..idle() };
     let trouble = "The storage does not answer.".to_owned();

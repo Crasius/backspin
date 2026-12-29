@@ -12,7 +12,7 @@ use backspin_contract::clip::{ClipId, Time};
 use backspin_contract::link::{About, ToHost};
 use backspin_contract::op::{Op, Target};
 use backspin_contract::place::Place;
-use backspin_contract::storage::{Storage, StorageOp, StorageState};
+use backspin_contract::storage::{Doing, Storage, StorageOp, StorageState};
 use backspin_contract::view::{Picture, Shows};
 use bsp_addon_stage::{Outside, Stage};
 use bsp_cloud::KeyStore;
@@ -79,7 +79,7 @@ impl Parts for Nothing {
 }
 
 /// What a page starts with.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Had {
     /// The settings file of the program before the add-on, and its folder's name.
     pub before: Option<(&'static str, String)>,
@@ -90,6 +90,19 @@ pub struct Had {
     /// The world outside.
     pub outside: Option<Rc<Outside>>,
     pub state: StorageState,
+}
+
+/// Nothing before it, and the app has just begun to look at the library.
+impl Default for Had {
+    fn default() -> Self {
+        Self {
+            before: None,
+            old_secrets: None,
+            secrets: Vec::new(),
+            outside: None,
+            state: StorageState { doing: Doing::Looking, ..StorageState::default() },
+        }
+    }
 }
 
 pub struct Bench {

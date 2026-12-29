@@ -16,6 +16,7 @@
   "uploads": {
     "title": "Status",
     "switch": "Clips verschieben",
+    "no_place": "Richte zuerst ein, wohin Clips sollen.",
     "stored": "Auf der Freigabe"
   },
   "test": {

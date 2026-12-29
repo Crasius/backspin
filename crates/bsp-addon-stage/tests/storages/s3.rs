@@ -62,7 +62,7 @@ fn had(cloud: &CloudSettings) -> Had {
             let own = S3Keys::new("an id".to_owned(), "a key".to_owned()).unwrap();
             keys.store(&TargetId::new("main").unwrap(), &own).unwrap();
         }),
-        state: StorageState { check: passed(), speed, ..states::idle() },
+        state: StorageState { check: passed(), has_passed: true, speed, ..states::idle() },
         ..Had::default()
     }
 }
@@ -116,6 +116,15 @@ fn a_target_is_set_up_from_a_provider_and_saved_with_its_keys() {
     assert!(stage.has_secret(ID, &own.key_id) && stage.has_secret(ID, &own.key));
     let left = page.get_by_role_and_label(Role::PasswordInput, "Secret key");
     assert_eq!(left.value().unwrap_or_default(), "", "the key left the form");
+}
+
+/// Regression: before a place was set up the app had no reason to give, and the page showed the
+/// sign of a warning without words.
+#[test]
+fn a_page_without_a_place_says_so() {
+    let nothing = || Had { state: StorageState::default(), ..Had::default() };
+    page(&nothing()).get_by_label("No cloud target is set up.");
+    crate::share::page(&nothing(), Theme::Dark).get_by_label("Set up where clips go to start.");
 }
 
 /// The place rows of B2 (no Region) and of MinIO and Other S3-compatible (an optional Region,
@@ -173,7 +182,7 @@ fn the_test_says_the_keys_rights_and_runs_again_on_ask() {
 #[test]
 fn the_clips_in_the_bucket_are_added_to_the_library_on_a_click() {
     let had = set_up();
-    let untested = StorageState { check: Check::None, ..had.state.clone() };
+    let untested = StorageState { check: Check::None, has_passed: false, ..had.state.clone() };
     let page_before = page(&Had { state: untested, ..had.clone() });
     assert!(
         page_before.query_by_label("Add to library").is_none(),
@@ -300,6 +309,7 @@ fn the_page_fills_the_window_and_shows_the_endpoint_hint_whole() {
             clear(&mut page, "Endpoint");
             page.get_by_role_and_label(Role::TextInput, "Endpoint").scroll_to_me();
             page.ctx.memory_mut(egui::Memory::stop_text_input);
+            page.remove_cursor();
             page.run();
             let status = page.get_by_role_and_label(Role::Label, "Uploads").rect();
             let rules = page.get_by_role_and_label(Role::Label, "What uploads").rect();

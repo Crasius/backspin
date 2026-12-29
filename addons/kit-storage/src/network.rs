@@ -100,7 +100,7 @@ fn hours<T: Place>(own: &[Hours]) -> Vec<View> {
         return vec![setting(t!("hours.any"), set).hint(t!("hours.any_note")).one_line()];
     }
     let mut rows: Vec<View> =
-        own.iter().enumerate().map(|(at, window)| window_row::<T>(at, window)).collect();
+        own.iter().enumerate().map(|(at, window)| window_row::<T>(at, *window)).collect();
     if own.len() < Line::HOURS {
         let more = button(t!("hours.add")).quiet().icon(Icon::PLUS).on_click(add::<T>);
         rows.push(setting("", more).one_line());
@@ -108,7 +108,7 @@ fn hours<T: Place>(own: &[Hours]) -> Vec<View> {
     rows
 }
 
-fn window_row<T: Place>(at: usize, window: &Hours) -> View {
+fn window_row<T: Place>(at: usize, window: Hours) -> View {
     let sets = [Days::EVERY, Days::WEEKDAYS, Days::WEEKENDS];
     let names = [t!("hours.every_day"), t!("hours.weekdays"), t!("hours.weekends")];
     let label = if at == 0 { t!("hours.between") } else { "" };

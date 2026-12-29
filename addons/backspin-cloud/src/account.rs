@@ -76,10 +76,14 @@ pub struct Visit {
     /// The reads that failed so far: the next one waits for the last of them.
     failed: u32,
     read_at: Option<Time>,
-    /// The copies were compared with the service's list since the plan ended with this time.
-    rechecked: Option<Option<Time>>,
+    /// The plan's end since which the copies were compared with the service's list.
+    rechecked: Option<PlanEnd>,
     is_rechecking: bool,
 }
+
+/// That a plan ended, and when its clips are deleted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PlanEnd(Option<Time>);
 
 /// A word on a sign-in, in the language the app speaks when it is read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -223,7 +227,8 @@ impl Cloud {
         let Some(at) = ended else {
             return self.visit.update(|visit| visit.rechecked = None);
         };
-        let is_done = self.visit.read(|visit| visit.is_rechecking || visit.rechecked == Some(at));
+        let is_done =
+            self.visit.read(|visit| visit.is_rechecking || visit.rechecked == Some(PlanEnd(at)));
         if is_done || at.is_some_and(|at| app::now() < at) {
             return;
         }
@@ -233,7 +238,7 @@ impl Cloud {
             let compared = storage::recheck().await;
             visit.update(|visit| {
                 visit.is_rechecking = false;
-                visit.rechecked = compared.is_ok().then_some(at);
+                visit.rechecked = compared.is_ok().then_some(PlanEnd(at));
             });
             compared
         });

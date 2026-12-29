@@ -24,7 +24,11 @@ const PART: f32 = 12.0;
 pub fn card<T: Place>(place: &T, own: &StorageState, stopped: Option<&str>) -> View {
     let words = T::words();
     let kind = kind(words.is_copy);
-    let (line, tone) = line(own, kind, stopped);
+    let (line, tone) = match own.doing {
+        // The app has a reason of its own only once it knows a place.
+        Doing::NotReady if own.because.is_empty() => (words.no_place.to_owned(), Tone::Warning),
+        _ => line(own, kind, stopped),
+    };
     let known = own.stored.is_some() || own.doing != Doing::NotReady;
     let going = u32::try_from(own.going.len()).unwrap_or(u32::MAX);
     let switch = switch(!own.is_paused).on_change(switched::<T>);

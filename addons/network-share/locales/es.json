@@ -16,6 +16,7 @@
   "uploads": {
     "title": "Estado",
     "switch": "Mover clips",
+    "no_place": "Configura a dónde van los clips para empezar.",
     "stored": "En la carpeta"
   },
   "test": {

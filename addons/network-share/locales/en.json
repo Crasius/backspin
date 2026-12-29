@@ -16,6 +16,7 @@
   "uploads": {
     "title": "Status",
     "switch": "Move clips",
+    "no_place": "Set up where clips go to start.",
     "stored": "On the share"
   },
   "test": {

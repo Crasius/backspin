@@ -179,6 +179,8 @@ pub struct App {
 
 /// The add-ons as the user left them.
 fn host_of(parts: &mut Parts, ctx: &egui::Context) -> Host {
+    let overlay = &parts.settings.settings.overlay.defaults;
+    parts.ui_state.value.take_old_places(overlay);
     let state = &parts.ui_state.value;
     let line = std::mem::replace(&mut parts.host, host::HostParts::none());
     let mut host = Host::new(line, ctx, !state.setup_seen);
@@ -194,7 +196,6 @@ impl App {
         set_language(parts.settings.settings.general.language.over(parts.language));
         let moves = addons::moving::Moves::new(&mut parts);
         let host = host_of(&mut parts, ctx);
-        parts.ui_state.value.take_old_places(&parts.settings.settings.overlay.defaults);
         let Parts {
             paths, settings, ui_state, clock, utc_offset_minutes, pictures, recorder, ..
         } = parts;

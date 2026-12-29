@@ -359,7 +359,7 @@ pub fn run_editor_actions(
             EditorAction::CopyTrimAgain(clip) => trim::again(app, clip),
             EditorAction::TryUploadAgain(id) => try_upload_again(app, ctx, id),
             EditorAction::OpenPage(addon, page) => {
-                super::host::open_page(app, ctx, (&addon, &page))
+                super::host::open_page(app, ctx, (&addon, &page));
             }
             EditorAction::Export { clip, range, preset, gains } => {
                 exports::entries::from_editor(app, clip, (range, gains), &preset);

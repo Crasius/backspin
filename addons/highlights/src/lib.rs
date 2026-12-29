@@ -38,7 +38,7 @@ impl Addon for Highlights {
 }
 
 impl Highlights {
-    async fn match_ended(&self, MatchEnded { game, of }: MatchEnded) -> Result {
+    async fn match_ended(&self, MatchEnded { game, of, .. }: MatchEnded) -> Result {
         match settings::<Prefs>().after_match {
             true => self.make_if_worth_it(kit_matches::clips_of(&game, &of)).await,
             false => Ok(()),
@@ -48,7 +48,8 @@ impl Highlights {
     async fn game_ended(&self, GameEnded(run): GameEnded) -> Result {
         match settings::<Prefs>().after_game {
             true => {
-                let clips = clips::find().game(run.game).since(run.started).all();
+                // The game may run again by now, and that evening is not over.
+                let clips = clips::find().game(run.game).since(run.started).until(run.ended).all();
                 self.make_if_worth_it(clips).await
             }
             false => Ok(()),
@@ -168,10 +169,29 @@ mod tests {
             app.clip(kills(-60, &vec![9; kills_before]));
             app.game_starts("cs2");
             app.clip(kills(5, &vec![9; kills_now]));
+            app.now(Time(1_700_000_000_000) + mins(30));
             app.game_ends("cs2");
             app.videos().len()
         });
         assert_eq!(made, [0, 0, 1]);
+    }
+
+    #[test]
+    fn a_game_started_again_keeps_its_clips_out_of_the_video_of_the_first_run() {
+        let mut app = TestApp::<Highlights>::new();
+        app.settings(&Prefs { after_game: true, ..Prefs::default() });
+        app.game_starts("cs2");
+        let first = app.clip(kills(5, &[9, 10, 11]));
+        app.now(Time(1_700_000_000_000) + mins(10));
+        app.game_closes("cs2");
+        app.game_starts("cs2");
+        app.clip(kills(15, &[9, 10, 11]));
+        app.now(Time(1_700_000_000_000) + mins(20));
+        app.game_ends("cs2");
+
+        assert_eq!(app.failed(), [""; 0]);
+        let clips: Vec<_> = app.videos()[0].parts.iter().map(|part| part.clip).collect();
+        assert_eq!(clips, [first]);
     }
 
     #[test]
@@ -191,7 +211,7 @@ mod tests {
         let own = app.clip(in_match(kills(5, &[9, 10]), &of("now")));
         let last = app.clip(in_match(kills(9, &[9]), &of("now")));
 
-        app.event(&MatchEnded { game: "cs2".into(), of: of("now") });
+        app.event(&MatchEnded { game: "cs2".into(), run: None, of: of("now") });
         app.pick("Make a highlights video", [own]);
 
         for video in app.videos() {

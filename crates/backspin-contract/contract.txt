@@ -156,7 +156,7 @@ FromHost
   | ClipsChanged (Vec<ClipId>)
   | PictureKept addon: String name: String
   | Jobs (Vec<JobState>)
-  | Failed addon: String what: String text: String
+  | Failed addon: String what: String text: String detail: String
   | Log addon: String level: crate::message::Level text: String
   | Step addon: String ops: Vec<RecorderOp> answer: Option<Answered>
   | Order order: String addon: String op: RecorderOp

@@ -8,15 +8,22 @@
 //! it can do is what stands here, and the host checks each one against the permissions
 //! ([`Op::needs`]).
 
+mod fault;
+mod http;
+mod media;
+
 use serde::{Deserialize, Serialize};
 
-use crate::clip::{Clip, ClipId, Described, Span, Time, secs};
+use crate::clip::{Clip, ClipId, Described, Span, Time};
 use crate::message::{GameRun, RunId, Ticket};
 use crate::package::Permission;
 pub use crate::package::address::{host_of, origin_of};
 use crate::storage::{Plays, StorageOp, StorageState};
-use crate::view::{Node, Picture, Shows, Tone};
+use crate::view::{Picture, Shows, Tone};
 use crate::{Blob, input, is_default};
+pub use fault::{Fault, FaultKind};
+pub use http::{Body, FormFile, HttpReply, HttpRequest};
+pub use media::{Compose, Cover, Media, MediaOp, Offer, Part, Samples, Track};
 
 /// A fact the add-on needs at once.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -351,179 +358,6 @@ pub enum Target {
     Folder(ClipId),
 }
 
-/// A request over HTTPS (or to a loopback port that was declared).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct HttpRequest {
-    pub method: String,
-    pub url: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub headers: Vec<(String, String)>,
-    #[serde(skip_serializing_if = "is_default")]
-    pub body: Body,
-    /// Headers and addresses with a secret in them: `{name}` stands for the secret, and the
-    /// host puts it in when it sends.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub secrets: Vec<String>,
-    /// The one root certificate (PEM) a server on this PC (`https://127.0.0.1:..`) must chain to,
-    /// for a program that signs its own. Refused for any other host.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub root: Option<String>,
-    /// How long the server may take to begin its answer once it has the whole request;
-    /// [`HttpRequest::WAIT`] when nothing is said.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub timeout: Option<Span>,
-}
-
-impl HttpRequest {
-    pub const WAIT: Span = secs(30);
-
-    /// What a field of the form it sends holds.
-    pub fn field(&self, name: &str) -> Option<&str> {
-        let Body::Form { fields, .. } = &self.body else { return None };
-        fields.iter().find(|(own, _)| own == name).map(|(_, value)| value.as_str())
-    }
-
-    /// The file in a field of the form it sends.
-    pub fn file(&self, field: &str) -> Option<&Media> {
-        let Body::Form { files, .. } = &self.body else { return None };
-        files.iter().find(|own| own.field == field).map(|own| &own.file)
-    }
-}
-
-/// What a request sends. A clip's file is read and sent by the host and never enters the add-on.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub enum Body {
-    #[default]
-    None,
-    Bytes(Blob),
-    File(Media),
-    /// `multipart/form-data`: fields by name, then files.
-    Form {
-        fields: Vec<(String, String)>,
-        files: Vec<FormFile>,
-    },
-}
-
-/// A file in a form ([`Body::Form`]).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct FormFile {
-    /// The field it fills.
-    pub field: String,
-    /// What the server is told it is called.
-    pub name: String,
-    pub file: Media,
-}
-
-/// Answers at any status; an error is only a request that got no answer.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct HttpReply {
-    pub status: u16,
-    pub headers: Vec<(String, String)>,
-    pub body: Blob,
-}
-
-/// A file the host holds for the add-on.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Media {
-    /// The clip's video as it is.
-    Clip(ClipId),
-    /// The clip's picture as a JPEG.
-    Picture(ClipId),
-    /// What a [`MediaOp`] made; gone when it is given back ([`MediaOp::GiveBack`]) or the add-on
-    /// ends.
-    Temp(String),
-}
-
-/// A clip on offer in the home network.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Offer {
-    pub url: String,
-}
-
-/// Work on pictures and sound, done by the app's own export.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum MediaOp {
-    /// Joins parts of clips into a new one. [`ClipId`]
-    Compose(Compose),
-    /// A copy that plays anywhere: H.264, one stereo track, no larger than asked. Its height is
-    /// the largest of 1440, 1080, 720 and 480 lines that is not above `max_height`, and never
-    /// more than the clip's. [`Media`]
-    Portable { clip: ClipId, max_height: u32, max_bytes: Option<u64> },
-    /// Draws a view as a picture of `size` pixels and keeps it under the name. Whatever its
-    /// pixels, the picture is 360 points high (640 by 360 for a wide one), so a view looks the
-    /// same at every size. It has the app's dark colours; controls are left out. Nothing.
-    Draw { name: String, view: Box<Node>, size: [u32; 2] },
-    /// Sound as 48 kHz mono samples, `count` from `from`. [`Samples`]
-    ReadSound { clip: ClipId, track: Track, from: u64, count: u32 },
-    /// Puts samples in the place of the track's own at `from`.
-    WriteSound { clip: ClipId, track: Track, from: u64, samples: Samples },
-    /// Makes a copy of the clip with what was written in the place of the track. The clip itself
-    /// stays as it is. [`ClipId`]
-    CopyWithSound { clip: ClipId, track: Track, title: String },
-    /// Gives a [`Media::Temp`] back: nobody needs it any more, and the file goes. Nothing.
-    GiveBack { name: String },
-}
-
-/// A track of a clip's sound.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Track {
-    Game,
-    Others,
-    Microphone,
-    /// One this version does not know yet.
-    #[serde(other)]
-    Newer,
-}
-
-/// Samples from -1 to 1, as little-endian 32-bit floats.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Samples {
-    pub data: Blob,
-    /// How many samples the whole track has.
-    pub total: u64,
-}
-
-/// A video made from parts of clips.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Compose {
-    pub title: String,
-    /// The game the new clip belongs to.
-    pub game: String,
-    pub parts: Vec<Part>,
-    /// Stands before the first part.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cover: Option<Cover>,
-    /// The tracks it keeps; none named means all.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub tracks: Vec<Track>,
-    /// How long the last picture takes to go dark.
-    #[serde(skip_serializing_if = "is_default")]
-    pub fade_out: Span,
-}
-
-/// A stretch of a clip.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Part {
-    pub clip: ClipId,
-    pub from: Span,
-    pub to: Span,
-}
-
-/// A picture before a video.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Cover {
-    pub picture: Picture,
-    pub length: Span,
-    /// Whether the new clip shows it as its own picture in the library.
-    pub is_clip_picture: bool,
-}
-
 /// What an add-on may ask of the recorder.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum RecorderOp {
@@ -562,48 +396,6 @@ pub struct Happened {
     #[serde(skip_serializing_if = "is_default")]
     pub value: f64,
 }
-
-/// Why an operation failed.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Fault {
-    pub kind: FaultKind,
-    /// What happened, for the log and the developer.
-    pub text: String,
-}
-
-/// Why an operation did not work, for code that goes on another way then.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum FaultKind {
-    /// The add-on has no permission for it.
-    NotAllowed,
-    /// The thing asked for does not exist: the clip, the file, the other add-on.
-    Missing,
-    /// No answer: the network, the recorder.
-    Unreachable,
-    /// Something else goes first.
-    Busy,
-    /// It broke off on its way and may have been done all the same, such as a message that was sent
-    /// and never confirmed. Nothing tries it again by itself.
-    Lost,
-    /// The user said no.
-    Declined,
-    /// There is no room for it.
-    Full,
-    /// It was tried and did not work: whatever has no word of its own above, or one this version
-    /// does not know yet.
-    #[default]
-    #[serde(other)]
-    Failed,
-}
-
-impl std::fmt::Display for Fault {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.text)
-    }
-}
-
-impl std::error::Error for Fault {}
 
 impl Op {
     /// Whether it sends a clip's video or picture off this PC.

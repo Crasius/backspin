@@ -9,12 +9,12 @@
 //!   note away, so no version of it can leave an address there that passes for the user's.
 //! - **A saved value** is one file, read when the add-on asks (the SDK asks once and keeps it) and
 //!   written whole or not at all. An empty one is no value.
-//! - **There is an end to it** ([`write`]): saved values and pictures take [`MOST_KEPT`] together,
+//! - **There is an end to it** ([`fn@write`]): saved values and pictures take [`MOST_KEPT`] together,
 //!   settings [`MOST_SETTINGS`]. More is `ErrorKind::StorageFull`, as a full drive is, and what is
 //!   there stays.
 //! - **A secret** lies in Windows' Credential Manager under the add-on's own name. The add-on
 //!   learns whether it is set; the value goes into a request at the moment it is sent (`http`).
-//!   What a sign-in left is a secret too, but nothing here gives it out ([`crate::sign_in`]).
+//!   What a sign-in left is a secret too, but nothing here gives it out ([`crate::net::sign_in`]).
 //! - **That it knows something of the user** ([`Keep::knows_user`]) is an empty file beside its
 //!   data: what it saved of it is there after the next start, and goes when the data goes.
 
@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::library::fault;
-use crate::sign_in::{MayDial, SignIns, Token};
+use crate::net::sign_in::{MayDial, SignIns, Token};
 
 type Values = Map<String, Value>;
 

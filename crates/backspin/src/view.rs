@@ -19,11 +19,12 @@ use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::place::Subject;
 use backspin_contract::view::{
-    Align, Choice, Icon, Kind, Look, MenuEntry, Node, On, PickRow, Picture, Shows, Space, Takes,
+    Align, Choice, Drop as Dropped, Icon, Kind, Look, MenuEntry, Node, On, PickRow, Picture,
+    Shows, Space, Takes,
     TextStyle, Tone, Value, Weight,
 };
 
-use crate::action::{Action, Dropped, FromValue, Handler, erase};
+use crate::action::{Action, Carried, FromValue, Handler, Moved, both, erase, erase_drop};
 use crate::run;
 use crate::state::Bind;
 
@@ -111,43 +112,105 @@ impl<V> View<V> {
     pub fn takes_clips<T: 'static, M: 'static>(
         mut self,
         says: impl Into<String>,
-        action: impl Action<T, Dropped, M>,
+        action: impl Action<T, Vec<ClipId>, M>,
     ) -> Self {
-        self.look.takes = Some(Takes { clips: true, says: says.into(), ..Takes::default() });
-        self.handled(On::Drop, erase(action))
+        self.takes().clips = says.into();
+        let read = |own: Dropped| (own.from.is_none() && !own.clips.is_empty()).then_some(own.clips);
+        self.handled(On::Drop, erase_drop(read, action))
     }
 
-    /// Takes what other views of this add-on carry ([`View::drags`]), beside clips when it takes
-    /// those too. The items in `refuses` cannot be dropped here, and `because` says why.
+    /// Takes clips the user moves here with Shift, out of what the wall shows ([`View::shows`]):
+    /// `Move to Aces`.
     #[must_use]
-    pub fn takes_items(
+    pub fn moves_clips<T: 'static, M: 'static>(
         mut self,
-        refuses: impl IntoIterator<Item = String>,
+        says: impl Into<String>,
+        action: impl Action<T, Moved, M>,
+    ) -> Self {
+        self.takes().moves = says.into();
+        let read = |own: Dropped| own.from.map(|from| Moved { clips: own.clips, from });
+        self.handled(On::Drop, erase_drop(read, action))
+    }
+
+    /// Takes what other views of this add-on carry ([`View::drags`]): `Move into Aces`.
+    #[must_use]
+    pub fn takes_items<T: 'static, M: 'static>(
+        mut self,
+        says: impl Into<String>,
+        action: impl Action<T, Carried, M>,
+    ) -> Self {
+        self.takes().items = says.into();
+        let read = |own: Dropped| own.item.map(|item| Carried { item, spot: own.spot });
+        self.handled(On::Drop, erase_drop(read, action))
+    }
+
+    /// Items can go before and after it too, for lines the user puts in order: `Move here`.
+    #[must_use]
+    pub fn takes_beside(mut self, says: impl Into<String>) -> Self {
+        self.takes().beside = says.into();
+        self
+    }
+
+    /// The items that cannot be dropped here, and why.
+    #[must_use]
+    pub fn refuses(
+        mut self,
+        items: impl IntoIterator<Item = impl ToString>,
         because: impl Into<String>,
     ) -> Self {
-        let takes = self.look.takes.get_or_insert_default();
-        takes.items = true;
-        takes.refuses.extend(refuses);
+        let takes = self.takes();
+        takes.refuses.extend(items.into_iter().map(|item| item.to_string()));
         takes.because = because.into();
         self
     }
 
+    fn takes(&mut self) -> &mut Takes {
+        self.look.takes.get_or_insert_default()
+    }
+
     /// Puts these clips on the wall when it is clicked, at once and without asking the add-on.
+    /// `key` is your own name for them: the wall follows when the clips of this key change, and
+    /// [`crate::Setup::shown_head`] says what stands above them.
     #[must_use]
-    pub fn shows(mut self, title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>) -> Self {
-        let (title, clips) = (title.into(), clips.into_iter().collect());
-        self.look.shows = Some(Shows { title, clips });
+    pub fn shows(
+        mut self,
+        key: impl ToString,
+        title: impl Into<String>,
+        clips: impl IntoIterator<Item = ClipId>,
+    ) -> Self {
+        let (key, title, clips) = (key.to_string(), title.into(), clips.into_iter().collect());
+        self.look.shows = Some(Shows { title, clips, key });
         self
     }
 
-    /// Lets the user type over its label; the handler gets the new one. An error it returns
-    /// stands under the field, which stays open.
+    /// Lets the user type over its label, with F2 or a double click; the handler gets the new
+    /// one.
     #[must_use]
     pub fn renamed<T: 'static, M: 'static>(self, action: impl Action<T, String, M>) -> Self {
         self.handled(On::Rename, erase(action))
     }
 
-    /// Buttons at the end of an [`item`] while the pointer is over it.
+    /// Asks for its name right now: the label is a field with the keyboard in it for as long as
+    /// this says so. The handler of [`View::renamed`] ends that; it also hears the label as it
+    /// was when the user gives up, and leaves the field open when it refuses the name.
+    ///
+    /// ```ignore
+    /// item(&own.name, ()).renamed(Self::rename.with(own.id)).renaming(self.naming.get() == Some(own.id))
+    ///
+    /// fn rename(&self, id: Id, name: String) -> Result {
+    ///     self.change(|all| all.rename(id, &name))?;
+    ///     self.naming.set(None);
+    ///     Ok(())
+    /// }
+    /// ```
+    #[must_use]
+    pub fn renaming(mut self, is_renaming: bool) -> Self {
+        self.look.is_renaming = is_renaming;
+        self
+    }
+
+    /// Buttons at the end of an [`item`] while the pointer is over it; at the end of the heading
+    /// of a [`section`] and of a rail section, always.
     #[must_use]
     pub fn tools(mut self, tools: impl Children) -> Self {
         self.tools.extend(tools.into_views());
@@ -186,8 +249,12 @@ impl<V> View<V> {
         self
     }
 
+    /// One view has one handler for each thing a user does; a second one runs after the first.
     fn handled(mut self, on: On, handler: Handler) -> Self {
-        self.on.push((on, handler));
+        match self.on.iter_mut().find(|(own, _)| *own == on) {
+            Some((_, own)) => *own = both(own.clone(), handler),
+            None => self.on.push((on, handler)),
+        }
         self
     }
 
@@ -529,6 +596,13 @@ impl Entry {
         self.entry.disabled_because = Some(because.into());
         self
     }
+
+    /// Its key, `Del` or `Ctrl+Shift+N`, while what has the menu has the focus.
+    #[must_use]
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.entry.key = key.into();
+        self
+    }
 }
 
 pub(crate) fn entries(own: Vec<Entry>, handlers: &mut Vec<Handler>) -> Vec<MenuEntry> {
@@ -577,6 +651,13 @@ impl<I: IntoView> IntoView for Option<I> {
 impl<I: IntoView> Children for I {
     fn into_views(self) -> Vec<View> {
         vec![self.into_view()]
+    }
+}
+
+/// Nothing: a line without lines below it, `item("Aces", ())`.
+impl Children for () {
+    fn into_views(self) -> Vec<View> {
+        Vec::new()
     }
 }
 
@@ -771,7 +852,8 @@ pub fn link(label: impl Into<String>, url: impl Into<String>) -> View {
     View::of(Kind::Link { label: label.into(), url: url.into() })
 }
 
-/// A switch that follows a value of the add-on.
+/// A switch that follows a value of the add-on. This and every control below also takes a plain
+/// value, `toggle(&is_on).on_change(Self::switched)`, for what is kept somewhere else.
 pub fn toggle(value: &impl Bind<bool>) -> View<bool> {
     let is_on = value.bound();
     View::of(Kind::Toggle { label: String::new(), is_on }).follows(value)
@@ -901,7 +983,8 @@ pub fn pick_row(
     label: impl Into<String>,
     is_on: impl Into<Option<bool>>,
 ) -> PickRow {
-    PickRow { key: key.to_string(), label: label.into(), icon: None, is_on: is_on.into() }
+    let (key, label, is_on) = (key.to_string(), label.into(), is_on.into());
+    PickRow { key, label, is_on, ..PickRow::default() }
 }
 
 /// Clips as the library shows them, with their pictures and menus.

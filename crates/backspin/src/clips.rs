@@ -104,6 +104,16 @@ pub fn untag(clips: impl IntoIterator<Item = ClipId>, words: &[&str]) {
     run::order(Op::Clips(ClipOp::Tag { clips, add: Vec::new(), remove }));
 }
 
+/// Keeps something about several clips at once, each with its own: one change of the library, not
+/// one for every clip.
+pub fn set_facts<F: Fact>(facts: impl IntoIterator<Item = (ClipId, F)>) {
+    let values: Vec<_> =
+        facts.into_iter().map(|(clip, fact)| (clip, Blob(encode(&fact)))).collect();
+    if !values.is_empty() {
+        run::order(Op::Clips(ClipOp::SetFacts { name: F::NAME.to_owned(), values }));
+    }
+}
+
 /// Moves clips to the bin, after the app asked the user.
 pub async fn delete(clips: Vec<ClipId>) -> crate::Result {
     run::work_only(Op::Clips(ClipOp::Delete(clips))).await
@@ -146,13 +156,13 @@ impl ClipExt for Clip {
     }
 
     fn set_fact<F: Fact>(&self, fact: &F) {
-        let (name, value) = (F::NAME.to_owned(), Blob(encode(fact)));
-        run::order(Op::Clips(ClipOp::SetFact { clip: self.id, name, value }));
+        let (name, values) = (F::NAME.to_owned(), vec![(self.id, Blob(encode(fact)))]);
+        run::order(Op::Clips(ClipOp::SetFacts { name, values }));
     }
 
     fn forget_fact<F: Fact>(&self) {
-        let (name, value) = (F::NAME.to_owned(), Blob::default());
-        run::order(Op::Clips(ClipOp::SetFact { clip: self.id, name, value }));
+        let (name, values) = (F::NAME.to_owned(), vec![(self.id, Blob::default())]);
+        run::order(Op::Clips(ClipOp::SetFacts { name, values }));
     }
 
     fn tag(&self, word: &str) {

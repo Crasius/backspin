@@ -8,14 +8,25 @@ use serde::ser::{
 use super::Fail;
 
 pub(crate) fn write<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Fail> {
-    let mut writer = Writer { out: Vec::new() };
+    let mut writer = Writer { out: Vec::new(), only_name: false };
     value.serialize(&mut writer)?;
     Ok(writer.out)
+}
+
+/// The name of the variant an enum's value is; what the variant holds is never looked at.
+pub(crate) fn name<T: Serialize + ?Sized>(value: &T) -> String {
+    let mut writer = Writer { out: Vec::new(), only_name: true };
+    // With data it stops at the name, which is an error by name only.
+    let _stopped = value.serialize(&mut writer);
+    // One byte says how long it is: no variant's name has more than 31 letters.
+    String::from_utf8_lossy(writer.out.get(1..).unwrap_or_default()).into_owned()
 }
 
 /// What is written so far.
 pub(crate) struct Writer {
     out: Vec<u8>,
+    /// Stops behind the name of a variant.
+    only_name: bool,
 }
 
 /// The first bytes of something with a length: in the byte itself up to `most`, then behind one of
@@ -99,9 +110,14 @@ impl Writer {
     }
 
     /// The start of a variant with data: a map of one entry, and its name.
-    fn variant(&mut self, name: &str) {
+    fn variant(&mut self, name: &str) -> Result<(), Fail> {
+        if self.only_name {
+            self.text(name);
+            return Err(Fail::new(format_args!("only the name was wanted")));
+        }
         self.out.push(0x81);
         self.text(name);
+        Ok(())
     }
 
     /// A head whose length is only known at its end.
@@ -272,7 +288,7 @@ impl<'a> Serializer for &'a mut Writer {
         variant: &'static str,
         value: &T,
     ) -> Result<(), Fail> {
-        self.variant(variant);
+        self.variant(variant)?;
         value.serialize(self)
     }
 
@@ -296,7 +312,7 @@ impl<'a> Serializer for &'a mut Writer {
         variant: &'static str,
         len: usize,
     ) -> Result<Self, Fail> {
-        self.variant(variant);
+        self.variant(variant)?;
         self.serialize_tuple(len)
     }
 
@@ -316,7 +332,7 @@ impl<'a> Serializer for &'a mut Writer {
         variant: &'static str,
         len: usize,
     ) -> Result<Self, Fail> {
-        self.variant(variant);
+        self.variant(variant)?;
         self.serialize_struct(name, len)
     }
 }

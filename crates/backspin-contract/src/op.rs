@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{Clip, ClipId, Span, Time};
 use crate::package::Permission;
-use crate::view::{Node, Picture};
+use crate::view::{Node, Picture, Shows};
 use crate::{Blob, is_default};
 
 /// A fact the add-on needs at once.
@@ -148,10 +148,11 @@ pub enum Op {
         id: String,
         title: String,
         subject: Blob,
+        /// Small, and at what the user just clicked: a list to pick from, one setting.
+        #[serde(default, skip_serializing_if = "is_default")]
+        is_popup: bool,
     },
-    CloseSheet {
-        id: String,
-    },
+    CloseSheet { id: String },
 
     // Work the user can watch.
     /// A line in the activity list until the ticket is dropped.
@@ -183,25 +184,12 @@ pub enum Op {
 /// What can be done to clips.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ClipOp {
-    Tag {
-        clips: Vec<ClipId>,
-        add: Vec<String>,
-        remove: Vec<String>,
-    },
-    SetTitle {
-        clip: ClipId,
-        title: String,
-    },
-    SetFavourite {
-        clips: Vec<ClipId>,
-        is_on: bool,
-    },
-    /// Keeps what the add-on knows about a clip, under its own id; an empty blob removes it.
-    SetFact {
-        clip: ClipId,
-        name: String,
-        value: Blob,
-    },
+    Tag { clips: Vec<ClipId>, add: Vec<String>, remove: Vec<String> },
+    SetTitle { clip: ClipId, title: String },
+    SetFavourite { clips: Vec<ClipId>, is_on: bool },
+    /// Keeps what the add-on knows about clips, under its own id; an empty blob removes it. One
+    /// change for all of them.
+    SetFacts { name: String, values: Vec<(ClipId, Blob)> },
     /// Uses a picture as the clip's own.
     SetPicture {
         clip: ClipId,
@@ -217,15 +205,9 @@ pub enum Target {
     /// A page of an add-on (its own when the id has no `/`).
     Page(String),
     Settings(String),
-    Clip {
-        clip: ClipId,
-        at: Option<Span>,
-    },
-    /// The wall with these clips only.
-    Wall {
-        title: String,
-        clips: Vec<ClipId>,
-    },
+    Clip { clip: ClipId, at: Option<Span> },
+    /// The wall with these clips only, as a click on a node that shows them does it.
+    Wall(Shows),
     /// An address in the browser.
     Url(String),
     /// A clip's file in Windows' Explorer.
@@ -445,7 +427,7 @@ impl Op {
             }
             Self::Offer { .. } => Some(Permission::HomeNetwork),
             Self::Clips(ClipOp::Delete(_)) => Some(Permission::DeleteClips),
-            Self::Clips(ClipOp::SetFact { .. }) => None,
+            Self::Clips(ClipOp::SetFacts { .. }) => None,
             Self::Clips(_) => Some(Permission::ChangeClips),
             Self::Media(MediaOp::Compose(_) | MediaOp::CopyWithSound { .. }) => {
                 Some(Permission::MakeClips)

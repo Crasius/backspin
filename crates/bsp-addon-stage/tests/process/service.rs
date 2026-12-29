@@ -54,6 +54,8 @@ pub enum Holds {
     Parts,
     /// To every upload that is completed: its object is there.
     Completions,
+    /// To every upload that is given up: it is gone.
+    GivenUp,
 }
 
 /// What the stand-in holds and answers.
@@ -87,6 +89,8 @@ pub struct State {
     pub ran_out: Option<u16>,
     /// Answers to give once in place of the real one, by the method and a part of the path.
     pub once: Vec<(&'static str, &'static str, u16, Value)>,
+    /// The seconds those answers name until the next try.
+    pub retry_after: u32,
     /// The host its signed addresses name in place of its own.
     pub foreign: Option<&'static str>,
     /// The answers to a refresh it loses from now on: the tokens are spent, the connection closes.
@@ -311,6 +315,9 @@ impl StandIn {
             if call.path.ends_with("/complete") {
                 self.keep_back(Holds::Completions);
             }
+            if call.method == "DELETE" && call.path.contains("/storage/uploads/") {
+                self.keep_back(Holds::GivenUp);
+            }
             let is_lost = call.path == "/connect/token"
                 && self.set(|state| {
                     let left = state.loses_refreshes.checked_sub(1);
@@ -400,7 +407,7 @@ fn answer(state: &mut State, call: &Call) -> Reply {
     if let Some(at) = once {
         let (_, _, status, body) = state.once.remove(at);
         let mut reply = reply(status, &body);
-        reply.headers.push(("retry-after", "0".to_owned()));
+        reply.headers.push(("retry-after", state.retry_after.to_string()));
         return reply;
     }
     if let Some(path) = call.path.strip_prefix("/store/") {

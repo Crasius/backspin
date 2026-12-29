@@ -149,8 +149,10 @@ impl Line {
                 let step = self.hear(FromHost::Step { addon, ops, answer: None });
                 let Some(Answered { ask, result }) = answer else { return };
                 let mut answer = match result {
-                    Ok(answer) => decode(&answer.0)
-                        .unwrap_or_else(|error| GameAnswer::Gone(format!("{error}"))),
+                    // Without the reader's own words: an answer may hold a credential.
+                    Ok(answer) => decode(&answer.0).unwrap_or_else(|_| {
+                        GameAnswer::Gone("the add-on's answer did not read".to_owned())
+                    }),
                     Err(fault) => GameAnswer::Gone(fault.text),
                 };
                 if let GameAnswer::Said(said) = &mut answer {

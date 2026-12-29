@@ -2,35 +2,23 @@
 //! best run of kills. A word you take off stays off.
 
 use backspin::prelude::*;
-use kit_matches::MatchEnded;
+use kit_matches::{MatchEnded, Outcome};
 
 #[derive(Default)]
 struct AutoTags;
 
 #[derive(Settings)]
 struct Prefs {
-    /// Champion, hero or map
-    /// What a match is known by, such as ahri or nuke.
     #[setting(default = true)]
     who: bool,
-    /// Mode
-    /// Such as competitive or deathmatch.
     #[setting(default = true)]
     mode: bool,
-    /// Map
-    /// Such as de_mirage.
     #[setting(default = true)]
     map: bool,
-    /// Result
-    /// Such as victory or defeat, once the match is over.
     #[setting(default = true)]
     result: bool,
-    /// Scenario
-    /// What you trained in KovaaK's or Aim Lab.
     #[setting(default = true)]
     scenario: bool,
-    /// Kills in a row
-    /// Such as triple-kill or ace.
     #[setting(default = true)]
     kills: bool,
 }
@@ -47,9 +35,9 @@ impl Addon for AutoTags {
         app.settings::<Prefs>();
         app.on(Self::clip_saved);
         app.on(Self::match_ended);
-        app.command("Tag all clips", Self::tag_all).icon(Icon::TAG);
+        app.command(t!("tag_all"), Self::tag_all).icon(Icon::TAG);
         app.works_in_background();
-        app.may(Permission::ChangeClips, "to put the words on your clips");
+        app.may(Permission::ChangeClips, t!("may.change_clips"));
     }
 }
 
@@ -68,11 +56,7 @@ impl AutoTags {
 
     fn tag_all(&self) {
         let tagged = clips::find().all().iter().filter(|clip| tag(clip)).count();
-        app::tell(match tagged {
-            0 => "Every clip has its words already".to_owned(),
-            1 => "One clip got new words".to_owned(),
-            _ => format!("{tagged} clips got new words"),
-        });
+        app::tell(t!("tagged", count = tagged));
     }
 }
 
@@ -97,13 +81,21 @@ fn words(clip: &Clip) -> Vec<String> {
     let of = kit_matches::match_of(clip);
     let who = of.as_ref().map(|of| of.who.name.as_str());
     let mode = clip.session("mode").or(of.as_ref().map(|of| of.mode.as_str()));
-    let result = of.as_ref().filter(|of| of.outcome.is_told()).and_then(|of| of.outcome.word());
+    // A tag has no language: it is searched for, and rules name it.
+    let result = of.as_ref().and_then(|of| match of.outcome {
+        Outcome::Draw => Some("draw"),
+        Outcome::Remake => Some("remake"),
+        own if own.won() => Some("victory"),
+        own if own.lost() => Some("defeat"),
+        _ => None,
+    });
     let run = kit_moments::run_name(&clip.game, kit_moments::kills_in_a_row(clip));
+    let run = run.map(Text::in_english);
     let all = [
         (prefs.who, who),
         (prefs.mode, mode),
         (prefs.map, clip.session("map")),
-        (prefs.result, result.as_deref()),
+        (prefs.result, result),
         (prefs.scenario, clip.session("scenario")),
         (prefs.kills, run),
     ];
@@ -124,7 +116,7 @@ backspin::export!(AutoTags);
 mod tests {
     use backspin::test::{TestApp, clip};
     use kit_matches::sample::in_match;
-    use kit_matches::{Match, Outcome, Thing};
+    use kit_matches::{Match, Thing};
 
     use super::*;
 

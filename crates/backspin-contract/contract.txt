@@ -156,7 +156,7 @@ FromHost
   | ClipsChanged (Vec<ClipId>)
   | PictureKept addon: String name: String
   | Jobs (Vec<JobState>)
-  | Failed addon: String what: String text: String
+  | Failed addon: String what: String text: String detail?: String
   | Log addon: String level: crate::message::Level text: String
   | Step addon: String ops: Vec<RecorderOp> answer: Option<Answered>
   | Order order: String addon: String op: RecorderOp
@@ -206,7 +206,7 @@ ToAddon
   | Done ticket: Ticket result: Result<Blob, Fault>
   | Progress ticket: Ticket data: Blob
   | Event topic: String data: Blob
-  | Call call: u64 interface: String method: String args: Blob
+  | Call call: u64 interface: String method: String args: Blob shape?: u64
   | Changed (Changed)
   | Newer (and whatever is newer)
 Changed
@@ -263,10 +263,14 @@ Answer
   | Saved (Option<Blob>)
   | HasSecret (bool)
   | Running (Vec<GameRun>)
-  | Words (Option<Blob>)
+  | Words (Option<Box<Words>>)
   | Storage (Option<Box<StorageState>>)
   | AboutInput (Option<Box<input::About>>)
   | Input (Option<Box<input::Input>>)
+Words
+  language?: String
+  messages?: Messages
+Messages = std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>
 Query
   game?: Option<String>
   from?: Option<Time>
@@ -300,7 +304,7 @@ Op
   | Media (MediaOp)
   | Recorder (RecorderOp)
   | Storage (StorageOp)
-  | Call interface: String method: String args: Blob
+  | Call interface: String method: String args: Blob shape?: u64
 ClipOp
   | Tag clips: Vec<ClipId> add: Vec<String> remove: Vec<String>
   | SetTitle clip: ClipId title: String
@@ -322,6 +326,7 @@ HttpRequest
   body?: Body
   secrets?: Vec<String>
   root?: Option<String>
+  timeout?: Option<Span>
 Body
   | None
   | Bytes (Blob)
@@ -406,6 +411,7 @@ Package
   icon?: Option<Icon>
   has_code?: bool
   setup?: Setup (its fields stand here)
+  translations?: BTreeMap<String, BTreeMap<String, String>>
 Setup
   contributions?: Vec<Contribution>
   permissions?: Vec<Wish>

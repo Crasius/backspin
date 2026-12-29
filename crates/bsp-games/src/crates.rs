@@ -43,8 +43,10 @@ pub(crate) fn with_shipped(known: Vec<Known>) -> Vec<Known> {
         .iter()
         .map(|game| (game.to_json().expect("a game writes itself"), folder(game.id)))
         .collect();
-    let packages: Vec<_> =
-        written.iter().map(|(json, folder)| Package { json, folder, is_on: true }).collect();
+    let packages: Vec<_> = written
+        .iter()
+        .map(|(json, folder)| Package { json, folder, is_ours: true, is_on: true })
+        .collect();
     let (known, problems) = taken(known, &packages);
     assert!(problems.is_empty(), "{problems:?}");
     known

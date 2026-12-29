@@ -199,6 +199,7 @@ fn addon(id: &str, (name, icon): (&str, &str), description: &str, setup: Setup) 
         icon: Some(Icon(icon.to_owned().into())),
         has_code: true,
         setup,
+        ..Package::default()
     };
     AddonState { package, is_on: true, is_ours: true, ..AddonState::default() }
 }
@@ -268,6 +269,7 @@ pub fn settings() -> Vec<Setting> {
 }
 
 /// Every add-on of the pictures, one with a problem.
+#[expect(clippy::too_many_lines, reason = "the played add-ons, one after the other")]
 pub fn addons() -> Vec<AddonState> {
     let matches = Setup {
         contributions: vec![

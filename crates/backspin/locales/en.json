@@ -1,0 +1,60 @@
+{
+  "time": {
+    "today": "Today {clock}",
+    "yesterday": "Yesterday {clock}",
+    "at": "{day} {clock}"
+  },
+  "day": {
+    "name": "{weekday}, {day} {month}",
+    "short": "{day} {month}",
+    "short_with_year": "{day} {month} {year}"
+  },
+  "weekday": {
+    "monday": "Monday",
+    "tuesday": "Tuesday",
+    "wednesday": "Wednesday",
+    "thursday": "Thursday",
+    "friday": "Friday",
+    "saturday": "Saturday",
+    "sunday": "Sunday"
+  },
+  "month": {
+    "january": "January",
+    "february": "February",
+    "march": "March",
+    "april": "April",
+    "may": "May",
+    "june": "June",
+    "july": "July",
+    "august": "August",
+    "september": "September",
+    "october": "October",
+    "november": "November",
+    "december": "December"
+  },
+  "month_short": {
+    "january": "Jan",
+    "february": "Feb",
+    "march": "Mar",
+    "april": "Apr",
+    "may": "May",
+    "june": "Jun",
+    "july": "Jul",
+    "august": "Aug",
+    "september": "Sep",
+    "october": "Oct",
+    "november": "Nov",
+    "december": "Dec"
+  },
+  "http": {
+    "the_server": "The server",
+    "other_form": "The server answered something unexpected",
+    "answered": "{host} answered {status}"
+  },
+  "no": {
+    "home_network": "This PC is in no home network",
+    "parts": "There is nothing to put into the video",
+    "track": "The clip has no such track",
+    "recording": "The recording ended before it began"
+  }
+}

@@ -1,0 +1,14 @@
+[package]
+name = "backspin-words"
+description = "The messages of a language file: read, checked against each other and the code, and written with their values. Backspin, the SDK, its macros and the tool `backspin` share it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json.workspace = true

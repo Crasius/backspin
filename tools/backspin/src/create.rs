@@ -12,28 +12,31 @@ use crate::{Result, say};
 struct Kind {
     name: &'static str,
     what: &'static str,
-    /// A working one called `MyAddon`; the author's name takes its place.
-    text: &'static str,
+    /// The files of a working one called `MyAddon`; the author's name takes its place.
+    files: &'static [(&'static str, &'static str)],
 }
 
 const THEME: &str = "theme";
 
+macro_rules! template {
+    ($kind:literal) => {
+        &[
+            ("src/lib.rs", include_str!(concat!("../templates/", $kind, "/lib.rs"))),
+            ("locales/en.json", include_str!(concat!("../templates/", $kind, "/en.json"))),
+            ("locales/de.json", include_str!(concat!("../templates/", $kind, "/de.json"))),
+            ("locales/es.json", include_str!(concat!("../templates/", $kind, "/es.json"))),
+        ]
+    };
+}
+
 const KINDS: &[Kind] = &[
-    Kind { name: "page", what: "a page of its own", text: include_str!("../templates/page.rs") },
-    Kind {
-        name: "wall",
-        what: "clips of a game in groups on the wall",
-        text: include_str!("../templates/wall.rs"),
-    },
-    Kind {
-        name: "command",
-        what: "an entry in a clip's menu",
-        text: include_str!("../templates/command.rs"),
-    },
+    Kind { name: "page", what: "a page of its own", files: template!("page") },
+    Kind { name: "wall", what: "clips of a game in groups on the wall", files: template!("wall") },
+    Kind { name: "command", what: "an entry in a clip's menu", files: template!("command") },
     Kind {
         name: THEME,
         what: "colors, without any code",
-        text: include_str!("../templates/theme.json"),
+        files: &[("addon.json", include_str!("../templates/theme.json"))],
     },
 ];
 
@@ -114,10 +117,9 @@ fn files(id: &str, kind: &Kind, here: &Path) -> Vec<(&'static str, String)> {
         let text = text.replace("\r\n", "\n").replace("MyAddon", &type_name(id));
         text.replace("My addon", &title(id)).replace("my-addon", id)
     };
-    if kind.name == THEME {
-        return vec![("addon.json", own(kind.text))];
-    }
-    vec![("Cargo.toml", own(&manifest(here))), ("src/lib.rs", own(kind.text))]
+    let manifest = (kind.name != THEME).then(|| ("Cargo.toml", own(&manifest(here))));
+    let files = kind.files.iter().map(|(file, text)| (*file, own(text)));
+    manifest.into_iter().chain(files).collect()
 }
 
 fn manifest(here: &Path) -> String {
@@ -171,10 +173,12 @@ mod tests {
     #[test]
     fn a_new_one_carries_its_name_everywhere() {
         for kind in KINDS {
-            for (file, content) in files("clip-of-the-day", kind, Path::new("Z:/nowhere")) {
+            let files = files("clip-of-the-day", kind, Path::new("Z:/nowhere"));
+            for (file, content) in files {
                 let mut own = ["MyAddon", "My addon", "my-addon"].iter();
                 assert_eq!(own.find(|own| content.contains(**own)), None, "{}: {file}", kind.name);
-                assert!(content.contains("Clip of the day"), "{}: {file}", kind.name);
+                let is_named = content.contains("Clip of the day") || file == "Cargo.toml";
+                assert!(is_named, "{}: {file}", kind.name);
             }
         }
         assert_eq!(type_name("clip-of-the-day"), "ClipOfTheDay");

@@ -531,6 +531,7 @@
     "may": {
       "title": "Was es darf",
       "internet": "Mit {host} verbinden",
+      "this_pc": "Mit einem Programm auf diesem PC sprechen",
       "send_clips": "Clips von diesem PC wegschicken",
       "storage": "Clips an den Ort kopieren, den du einrichtest",
       "files_of": "Dateien von {name} lesen",
@@ -567,8 +568,6 @@
     "program_ended": "Das Programm dafür hat sich beendet.",
     "no_answer": "Das Programm dafür hat nicht geantwortet.",
     "jobs": "Add-ons bei der Arbeit",
-    "look": "Eigene Farben des Add-ons verwenden",
-    "look_where": "Auf seinen Seiten, Dialogen und Leisten",
     "colours": "Als deine Farben wählen",
     "colours_where": "In den Einstellungen unter Allgemein",
     "version": "Version {version}"
@@ -630,5 +629,9 @@
     "done": "Fertig",
     "skip": "Überspringen",
     "page": "Seite {page} von {pages}"
+  },
+  "addon_keys": {
+    "used_by": "{name} benutzt {key}.",
+    "no": "{key} geht hier nicht. Nimm eine Taste der Tastatur."
   }
 }

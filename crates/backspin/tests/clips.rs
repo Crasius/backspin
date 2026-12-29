@@ -21,7 +21,7 @@ impl Addon for Reads {
 impl Reads {
     fn line(&self, clip: &Clip) -> CardFace {
         let kills = clip.moments_of("kill").count();
-        CardFace::line(format!("{} {} {kills}", clip.created.day(), clip.created.clock()))
+        CardFace::new().line(format!("{} {} {kills}", clip.created.day(), clip.created.clock()))
     }
 
     fn clean(&self, _: Clip) {}

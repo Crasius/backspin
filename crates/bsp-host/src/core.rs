@@ -37,7 +37,8 @@ use backspin_contract::link::{
 use backspin_contract::message::{Changed, FromAddon, GameRun, ToAddon, ViewId, topic};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, Target};
 use backspin_contract::package::{Package, Permission};
-use backspin_contract::{Blob, CONTRACT, decode, encode};
+use backspin_contract::{Blob, CONTRACT, answer, decode, encode};
+use bsp_i18n::t;
 use bsp_ipc::{ClientId, FromClient};
 use bsp_store::AppPaths;
 use bsp_store::packages::{self, Choice, Choices, Found};
@@ -804,7 +805,7 @@ impl Core {
             ToHost::Saved(video) => self.parts.librarian.saved(video.into()),
             ToHost::Began(order) => {
                 if let Some(key) = self.orders.get(&order) {
-                    let data = Blob(encode(&true));
+                    let data = answer::RECORDS.write(&true);
                     self.mail(key, ToAddon::Progress { ticket: key.ticket, data });
                 }
             }
@@ -815,7 +816,10 @@ impl Core {
             }
             ToHost::Language(language) => {
                 let own = &self.parts.shared.language;
-                *own.write().unwrap_or_else(PoisonError::into_inner) = language;
+                own.write().unwrap_or_else(PoisonError::into_inner).clone_from(&language);
+                self.parts.librarian.speak(language);
+                // Their names and titles are in it too.
+                self.is_told_addons = false;
                 self.everybody_hears(&ToAddon::Changed(Changed::Language));
             }
         }
@@ -838,7 +842,7 @@ impl Core {
             return self.returned(caller, Err(fault(FaultKind::Missing, text)));
         };
         let (interface, method) = (GAME_INTERFACE.to_owned(), GAME_ASK.to_owned());
-        self.ask_addon(caller, &id, interface, method, data);
+        self.ask_addon(caller, &id, interface, method, data, 0);
     }
 
     /// The first add-on that is on and `fits`: ours, then the stranger's switched on first.
@@ -873,13 +877,14 @@ impl Core {
         interface: String,
         method: String,
         args: Blob,
+        shape: u64,
     ) {
         let Some(mail) = self.start(id) else {
             let text = format!("The add-on that provides `{interface}` does not run");
             return self.returned(caller, Err(fault(FaultKind::Missing, text)));
         };
         let call = self.next_number();
-        let letter = Letter::Message(ToAddon::Call { call, interface, method, args });
+        let letter = Letter::Message(ToAddon::Call { call, interface, method, args, shape });
         if !mail.send(letter) {
             let text = "The add-on is behind with what it was asked before";
             return self.returned(caller, Err(fault(FaultKind::Busy, text)));
@@ -943,7 +948,7 @@ impl Core {
     fn recorder_gone(&mut self) {
         let keys: Vec<Key> = self.orders.values().cloned().collect();
         for key in keys {
-            self.finish(&key, Err(fault(FaultKind::Unreachable, "The recorder ended")));
+            self.finish(&key, Err(fault(FaultKind::Unreachable, t!("recorder.ended"))));
         }
         self.games_changed(Vec::new());
     }
@@ -1016,8 +1021,9 @@ impl Core {
 
     fn not_kept(&mut self, id: &str, error: &std::io::Error) {
         tracing::error!("The settings of {id} were not saved: {error}");
-        let text = "The setting was not saved".to_owned();
-        self.everyone(&FromHost::Failed { addon: id.to_owned(), what: "settings".into(), text });
+        let text = t!("setting.not_saved").to_owned();
+        let (addon, what, detail) = (id.to_owned(), "settings".to_owned(), error.to_string());
+        self.everyone(&FromHost::Failed { addon, what, text, detail });
     }
 
     /// The add-on hears what changed about it, and the app how it stands.
@@ -1054,11 +1060,12 @@ impl Core {
                 let choice = self.addons.get(&id).map(|own| own.choice.clone()).unwrap_or_default();
                 tracing::info!("{id} {} was installed.", found.package.version);
                 self.put(found, choice);
+                self.parts.librarian.learn_games();
                 self.start_needed(&id);
             }
             Err(text) => {
-                let (addon, what) = (String::new(), "install".to_owned());
-                self.send(client, &FromHost::Failed { addon, what, text });
+                let (addon, what, detail) = (String::new(), "install".to_owned(), String::new());
+                self.send(client, &FromHost::Failed { addon, what, text, detail });
             }
         }
     }
@@ -1085,6 +1092,7 @@ impl Core {
             (own.found.folder.clone(), own.found.is_ours, own.choice.clone());
         if let Some(found) = packages::read(&folder, is_ours) {
             self.put(found, choice);
+            self.parts.librarian.learn_games();
         } else {
             tracing::warn!("{id} has no package any more");
         }
@@ -1139,7 +1147,7 @@ impl Core {
                 }
                 FromAddon::Failed { what, text, detail } => {
                     tracing::warn!("{id}: `{what}` failed: {detail}");
-                    self.everyone(&FromHost::Failed { addon: id.to_owned(), what, text });
+                    self.everyone(&FromHost::Failed { addon: id.to_owned(), what, text, detail });
                 }
                 // For whoever develops it; the log has it already.
                 FromAddon::Log { level, text } => {
@@ -1280,7 +1288,9 @@ impl Core {
                     Ok(Blob::default())
                 });
             }
-            Op::Call { interface, method, args } => self.call(key, interface, method, args),
+            Op::Call { interface, method, args, shape } => {
+                self.call(key, interface, method, args, shape);
+            }
             // Its thread kept them already.
             Op::Save { .. } | Op::KeepPicture { .. } => {}
             Op::SetSecret { value: None, .. }
@@ -1355,7 +1365,7 @@ impl Core {
             return self.answer(key, Ok(Blob::default()));
         }
         let Some(recorder) = self.newest(Who::Recorder) else {
-            let text = "The recorder does not run";
+            let text = t!("recorder.off");
             return self.answer(key, Err(fault(FaultKind::Unreachable, text)));
         };
         // It never passes what was said before it.
@@ -1446,12 +1456,12 @@ impl Core {
         up.openings.len() < before
     }
 
-    fn call(&mut self, key: Key, interface: String, method: String, args: Blob) {
+    fn call(&mut self, key: Key, interface: String, method: String, args: Blob, shape: u64) {
         let Some(id) = self.provider(&interface) else {
             let text = format!("No add-on that is on provides `{interface}`");
             return self.answer(&key, Err(fault(FaultKind::Missing, text)));
         };
-        self.ask_addon(Caller::Addon(key), &id, interface, method, args);
+        self.ask_addon(Caller::Addon(key), &id, interface, method, args, shape);
     }
 
     /// The app does something for an add-on, in the window of the click behind it.
@@ -1691,8 +1701,10 @@ impl Core {
     }
 
     fn states(&self) -> Vec<AddonState> {
+        let language = &self.parts.shared.language;
+        let language = language.read().unwrap_or_else(PoisonError::into_inner).clone();
         let state = |own: &Own| AddonState {
-            package: (*own.package).clone(),
+            package: own.package.in_language(&language),
             folder: own.found.folder.display().to_string(),
             is_on: own.choice.is_on(&own.found),
             condition: self.condition(own),

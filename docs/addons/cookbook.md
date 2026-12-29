@@ -23,7 +23,7 @@ struct Prefs {
 let prefs = settings::<Prefs>();
 ```
 
-The first line of a field's comment is its name, the rest is the hint below it. `settings_for::<Prefs>("cs2")` gives the values of one game where `per_game` is set.
+The first line of a field's comment is its name, the rest is the hint below it. An add-on with [languages](languages.md) has both in its files instead. `settings_for::<Prefs>("cs2")` gives the values of one game where `per_game` is set.
 
 A field you add later has its shipped value. When you change what a field holds, a saved value that no longer fits falls back to the shipped one, the log names it, and the others stay as the user set them.
 
@@ -51,6 +51,8 @@ async fn send(&self, clip: Clip) -> Result {
     Ok(())
 }
 ```
+
+A server has 30 seconds to begin its answer. For a program on this PC that may not be there, say less: `http::get(&url).timeout(secs(3))`. `http://` works for `127.0.0.1` and `localhost`, everything else is `https://`. The permission names the host alone, without a port: `app.may_reach("127.0.0.1", "to ask which song plays")`.
 
 The job stands in the app while `job` lives. When the user stops it, the handler ends where it waits.
 
@@ -161,7 +163,16 @@ pub trait Tags {
 }
 ```
 
-This trait is a small crate both sides use (`addons/kit-tags`). One says `app.provide::<Tags>()` and implements `ProvideTags`, the other calls `Tags.add(clips, tags).await?`. When nobody provides it, the call is an error of the kind `Missing`.
+This trait is a small crate both sides use (`addons/kit-tags`). One says `app.provide::<Tags>()` and implements `ProvideTags`, the other calls `Tags.add(clips, tags).await?`. Nobody may provide it, and you can go on without:
+
+```rust
+match Tags.add(clips, tags).await {
+    Err(error) if error.is(FaultKind::Missing) => app::tell("Switch on an add-on with tags"),
+    answer => answer?,
+}
+```
+
+Change what a method takes or gives, and the interface gets a new number, `backspin.tags/2`. An add-on that was built for the old one is told so, also where the new type looks the same.
 
 For news instead of questions, tell an event:
 
@@ -212,7 +223,12 @@ fn a_clip_goes_to_the_channel_and_says_so() {
 | Say no to a question | `app.says_no()` |
 | Close Backspin and start it again | `let app = app.started_again();` |
 | Let a second add-on take part | `let mut other = app.beside::<Tips>("tips"); app.meet(&mut other);` |
-| See what went wrong for the user | `app.failed()` |
+| Read a lane | `app.lane("Song", clip)` |
+| Have a server take its time | `app.holds_up(\|op\| matches!(op, Op::Http(_)))`, then `app.answer_http(200, "..")` and `app.goes_on()` |
+| Switch the other one off, also in the middle of a call | `app.loses(other)` |
+| See what went wrong for the user | `app.failed()`, and `app.details()` with everything that led to it |
+
+A test with two add-ons names the other one under `[dev-dependencies]`, and its struct is `pub`: `TestApp::<spotify::TheAddon>`.
 
 What `setup` does not ask for fails here as it does in the app. A test that ends with an error nobody looked at is red and says which one, so a forgotten permission is no surprise. Where an error is what you expect, look at it:
 

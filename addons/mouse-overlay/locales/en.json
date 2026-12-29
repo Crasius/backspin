@@ -1,0 +1,86 @@
+{
+  "addon": {
+    "name": "Mouse trail",
+    "description": "Draws how your mouse moved over the clip."
+  },
+  "groups": {
+    "movement": "Movement",
+    "line": "Line",
+    "pad": "Pad"
+  },
+  "settings": {
+    "look": "Look",
+    "is_own": {
+      "name": "Your own look",
+      "hint": "Uses everything below in place of the look above."
+    },
+    "mode": "When the mouse leaves the pad",
+    "fits": {
+      "name": "Fit the pad to each clip",
+      "hint": "A quick move fills two fifths of the pad."
+    },
+    "counts": {
+      "name": "Mouse counts across the pad",
+      "hint": "Holds when the pad is not fitted to the clip."
+    },
+    "trail": "Trail length",
+    "width": "Line width",
+    "color": "Colour",
+    "speed": "Speed shows as",
+    "clicks": "Show clicks",
+    "behind": "Behind the line",
+    "plate": "Plate colour",
+    "strength": "Plate strength",
+    "corners": "Corners",
+    "padding": "Padding",
+    "opacity": "Opacity"
+  },
+  "choices": {
+    "preset": {
+      "plate": {
+        "name": "Plate",
+        "hint": "A white line on a dark plate, readable on any scene."
+      },
+      "ink": {
+        "name": "Ink",
+        "hint": "Only the line, thinner where the mouse is fast."
+      },
+      "heat": {
+        "name": "Heat",
+        "hint": "Springs back to the middle and glows with speed."
+      }
+    },
+    "mode": {
+      "wrap": "It comes back in on the other side",
+      "pan": "The pad moves along",
+      "spring": "The line springs back to the middle"
+    },
+    "speed": {
+      "nothing": "Nothing",
+      "width": "Width",
+      "color": "Colour"
+    },
+    "behind": {
+      "nothing": "Nothing",
+      "plate": "Plate",
+      "dots": "Plate with dots"
+    },
+    "line": {
+      "white": "White",
+      "blue": "Blue",
+      "amber": "Amber",
+      "green": "Green",
+      "red": "Red",
+      "violet": "Violet"
+    },
+    "plate": {
+      "black": "Black",
+      "graphite": "Graphite",
+      "white": "White",
+      "blue": "Blue"
+    }
+  },
+  "may": {
+    "input": "to draw how your mouse moved"
+  }
+}

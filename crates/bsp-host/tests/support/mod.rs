@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use backspin_contract::link::{About, AddonState, FromHost, ToHost, Who};
+use backspin_contract::link::{About, AddonState, Condition, FromHost, ToHost, Who};
 use backspin_contract::message::ViewId;
 use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::Content;
@@ -90,6 +90,7 @@ impl Place {
             secrets: Box::new(move |_| keys.clone()),
             limits,
             seams,
+            language: &bsp_i18n::LANGUAGES[0],
             stays: true,
         })
         .unwrap()
@@ -131,6 +132,15 @@ impl Drop for Place {
     }
 }
 
+/// Fails with the reason when the add-on stopped or cannot run: nothing it owes a test comes then.
+pub fn assert_runs(own: &AddonState) {
+    let why = match &own.condition {
+        Condition::Stopped(why) | Condition::Paused(why) | Condition::Cannot(why) => Some(why),
+        Condition::Resting | Condition::Working => None,
+    };
+    assert_eq!(why, None, "{} does not run", own.package.id);
+}
+
 /// The app, or a tool, at the other end.
 pub struct App {
     client: HostClient,
@@ -167,7 +177,9 @@ impl App {
         loop {
             let notice = self.notices.recv().expect("the host is there");
             let failed = match &notice {
-                FromHost::Failed { addon, what, text } => Some(format!("{addon}, {what}: {text}")),
+                FromHost::Failed { addon, what, text, .. } => {
+                    Some(format!("{addon}, {what}: {text}"))
+                }
                 _ => None,
             };
             if let Some(found) = pick(notice) {
@@ -180,6 +192,12 @@ impl App {
     pub fn switch(&self, addon: &str, is_on: bool) {
         self.send(ToHost::Switch { addon: addon.to_owned(), is_on });
         self.state(addon, |state| state.is_on == is_on);
+    }
+
+    /// Switches an add-on on that has to run; fails with the reason when it cannot.
+    pub fn start(&self, addon: &str) {
+        self.send(ToHost::Switch { addon: addon.to_owned(), is_on: true });
+        assert_runs(&self.state(addon, |state| state.is_on));
     }
 
     /// Waits until an add-on is as `is_it` wants it.

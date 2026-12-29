@@ -3,7 +3,7 @@
 use backspin::prelude::*;
 
 #[derive(Default)]
-struct MyAddon {
+pub struct MyAddon {
     /// `Saved` is still there tomorrow. A view that reads it is drawn again when it changes.
     goal: Saved<Goal>,
 }
@@ -22,7 +22,7 @@ impl Default for Goal {
 impl Addon for MyAddon {
     /// What it adds to Backspin. Nothing runs here; it is asked once, when the package is made.
     fn setup(app: &mut Setup<Self>) {
-        app.page("week", "My addon", Self::page).icon(Icon::TARGET);
+        app.page("week", t!("addon.name"), Self::page).icon(Icon::TARGET);
     }
 }
 
@@ -31,11 +31,11 @@ impl MyAddon {
         let week = clips::find().since(app::now() - hours(24 * 7)).all();
         let goal = self.goal.get().clips;
         column((
-            title(format!("{} of {goal} clips this week", week.len())),
+            title(t!("week", clips = week.len(), goal)),
             progress(week.len() as f32 / f32::from(goal)),
             row((
-                button("One less").quiet().on_click(Self::one_less),
-                button("One more").on_click(Self::one_more),
+                button(t!("less")).quiet().on_click(Self::one_less),
+                button(t!("more")).on_click(Self::one_more),
             )),
             clip_grid(week.iter().map(|clip| clip.id)),
         ))

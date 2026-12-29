@@ -12,9 +12,11 @@ rust-version = "1.99.1"
 license-file = "../LICENSE"
 publish = false
 
-# Who the user reads as the author of these.
+# Who the user reads as the author of these, and what they speak besides English: one that lacks a
+# word in one of these languages is not packed.
 [workspace.metadata.backspin]
 author = "Northbyte"
+languages = ["de", "es"]
 
 [workspace.dependencies]
 backspin = { path = "../crates/backspin" }
@@ -55,6 +57,8 @@ struct_excessive_bools = "allow"
 doc_markdown = "allow"
 # The key of a wall is an `Option`, also where every clip has one.
 unnecessary_wraps = "allow"
+# `assert!(list.is_empty())` says what it means.
+assert_is_empty = "allow"
 
 # Small files that load fast. The compiler's own work on them is done once, when a package is made.
 [profile.release]

@@ -7,10 +7,11 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use backspin_contract::Blob;
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Fault, FaultKind, MediaOp};
 use backspin_contract::view::Picture;
+use backspin_contract::{Blob, answer};
+use bsp_i18n::t;
 use bsp_model::clip::Sidecar;
 use bsp_model::time::{Clock as _, QpcClock, utc_offset_minutes};
 use bsp_store::library::{self, ClipEntry};
@@ -21,7 +22,7 @@ use bsp_studio::{Cancel, Made, Studio};
 use crate::keep;
 use crate::library::{Librarian, Library, fault};
 use crate::pictures::Pictures;
-use crate::seams::{MediaWork, answer};
+use crate::seams::MediaWork;
 use crate::work::Work;
 
 /// The media part of the host (module doc).
@@ -72,13 +73,13 @@ impl MediaWork for StudioWork {
         let cancel = Arc::new(Cancel::default());
         let own = Arc::clone(&cancel);
         work.on_cancel(move || own.cancel());
-        let told = |part: f32| work.progress(&part);
+        let told = |part: f32| work.progress(answer::PART, &part);
         let asked = bsp_studio::Work { addon: work.addon(), cancel: &cancel, told: &told };
         Ok(match self.studio()?.run(op, asked)? {
-            Made::Nothing => Blob::default(),
-            Made::Clip(clip) => answer(&clip),
-            Made::File(file) => answer(&file),
-            Made::Samples(samples) => answer(&samples),
+            Made::Nothing => answer::nothing(),
+            Made::Clip(clip) => answer::CLIP.write(&clip),
+            Made::File(file) => answer::MEDIA.write(&file),
+            Made::Samples(samples) => answer::SOUND.write(&samples),
         })
     }
 
@@ -96,11 +97,11 @@ impl MediaWork for StudioWork {
 
 impl bsp_studio::Library for Parts {
     fn clip(&self, clip: ClipId) -> Result<ClipEntry, Fault> {
-        let gone = || fault(FaultKind::Missing, "The clip is gone");
+        let gone = || fault(FaultKind::Missing, t!("clip.gone"));
         let video = self.library.get(clip).ok_or_else(gone)?.video.clone();
         library::read_entry(&video).map_err(|error| {
             tracing::info!("A clip is not here: {error}");
-            fault(FaultKind::Missing, "The clip's video is not on this PC")
+            fault(FaultKind::Missing, t!("clip.not_here"))
         })
     }
 

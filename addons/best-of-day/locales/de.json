@@ -1,0 +1,44 @@
+{
+  "addon": {
+    "name": "Bester des Tages",
+    "description": "Findet den besten Clip des Tages und macht ein Video daraus."
+  },
+  "groups": {
+    "video": "Das Video"
+  },
+  "settings": {
+    "marks": {
+      "name": "Besten Clip jedes Tages markieren",
+      "hint": "Mit einem kleinen Pokal auf seinem Bild."
+    },
+    "after_match": {
+      "name": "Nach jedem Match ein Play of the Game erstellen",
+      "hint": "In Spielen, die melden, wann ein Match endet."
+    },
+    "title": {
+      "name": "Titel",
+      "hint": "Für einen Tag. Das Beste eines Matches heißt immer Play of the Game.",
+      "placeholder": "Play of the Day"
+    },
+    "title_length": "Länge des Titels",
+    "before": "Vor der Szene",
+    "after": "Nach der Szene",
+    "with_voice": {
+      "name": "Meine Stimme behalten",
+      "hint": "Sonst hat das Video nur den Ton des Spiels."
+    }
+  },
+  "make": "Video der besten Szene erstellen",
+  "make_today": "Play of the Day von heute erstellen",
+  "best_of_day": "Der beste dieses Tages",
+  "nothing": "In diesen Clips passiert nichts",
+  "gone": "Den Clip gibt es nicht mehr",
+  "making": "Video wird erstellt: {title}",
+  "video_title": "{title}, {day}",
+  "ready": "{title}: Das Video ist fertig",
+  "play_of_the_day": "Play of the Day",
+  "may": {
+    "make_clips": "um das fertige Video in deine Bibliothek zu legen"
+  },
+  "play_of_the_game": "Play of the Game"
+}

@@ -7,11 +7,8 @@ struct Moments;
 
 #[derive(Settings)]
 struct Prefs {
-    /// Jump ahead of the moment
-    /// So you see how it began.
     #[setting(range = 0..=10, default = 2, unit = "s")]
     ahead: u8,
-    /// Show deaths
     #[setting(default = true)]
     deaths: bool,
 }
@@ -21,7 +18,7 @@ impl Addon for Moments {
         // The list was a part of Backspin's player.
         app.on_at_first();
         app.settings::<Prefs>();
-        app.player_panel("Moments", Self::panel).icon(Icon::MOMENTS);
+        app.player_panel(t!("addon.name"), Self::panel).icon(Icon::MOMENTS);
     }
 }
 

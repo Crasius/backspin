@@ -135,6 +135,7 @@ impl Parts {
             pipe,
             exe,
             start: Box::new(move || platform::start_recorder(&start)),
+            starts_with_app: bsp_model::profile::profile().is_none(),
             pause: Pause::default(),
         };
         // Only a new user has no UI state yet: theirs is the first start (`super::host::first`).

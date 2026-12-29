@@ -26,7 +26,7 @@ use backspin_contract::op::{Fault, FaultKind, host_of};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Place};
 use backspin_contract::storage::{SIGNS, Storage as Said, StorageOp, StorageState, Target};
-use backspin_contract::{Blob, decode};
+use backspin_contract::{Blob, answer, decode};
 use bsp_addon_kit::copies::own::{FilmStrip, film_strip};
 use bsp_addon_kit::export::{Exporter, Program};
 use bsp_addon_kit::pacing::Pacing;
@@ -34,6 +34,7 @@ use bsp_addon_kit::storage::{Asked, Ground, Signs, Storage, name_in_sidecars};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
 use bsp_cloud::wait::StopSignal;
+use bsp_i18n::t;
 use bsp_ipc::{addon_instance, addon_pipe_name, default_pipe_name};
 use bsp_model::addon::AddonId;
 use bsp_model::time::{Clock, QpcClock};
@@ -310,9 +311,9 @@ impl Core {
         let is_refused = kept.refused.is_some()
             && kept.refused.as_ref() == unasked.as_ref().map(|place| &place.key);
         let closed = match &unasked {
-            _ if !is_allowed => Some("You do not let this add-on keep your clips"),
-            Some(_) if is_refused => Some("You did not let clips go there"),
-            Some(_) => Some("Backspin asks you first whether clips may go there"),
+            _ if !is_allowed => Some(t!("storage.not_allowed")),
+            Some(_) if is_refused => Some(t!("storage.refused")),
+            Some(_) => Some(t!("storage.asks")),
             None => None,
         };
         if let Some(why) = closed {
@@ -402,7 +403,7 @@ impl Core {
             self.settle(&key.addon);
         }
         if !self.storages.contains_key(&key.addon) {
-            let text = "No place is set up yet";
+            let text = t!("storage.no_place");
             return self.answer(&key, Err(fault(FaultKind::Failed, text)));
         }
         let (cancel, stop) = (Arc::<Cancel>::default(), Arc::new(StopSignal::new()));
@@ -413,7 +414,7 @@ impl Core {
         let work = Work::new(key.clone(), Arc::clone(&cancel), events.clone(), library);
         let stopped = Arc::clone(&stop);
         work.on_cancel(move || stopped.stop());
-        let told = Arc::new(move |part: f32| work.progress(&part));
+        let told = Arc::new(move |part: f32| work.progress(answer::PART, &part));
         let answer = Box::new(move |result| {
             let _ending = events.send(Event::Finished { key, result });
         });
@@ -443,7 +444,7 @@ impl Core {
         let caller = Caller::Storage(answer);
         let provides = |own: &super::Own| own.package.setup.provides.iter().any(|own| own == SIGNS);
         if self.addons.get(id).is_some_and(provides) {
-            return self.ask_addon(caller, id, SIGNS.to_owned(), method, args);
+            return self.ask_addon(caller, id, SIGNS.to_owned(), method, args, 0);
         }
         let text = "This add-on signs no addresses";
         self.returned(caller, Err(fault(FaultKind::Failed, text)));

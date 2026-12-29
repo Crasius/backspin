@@ -13,7 +13,7 @@ use std::thread::{self, JoinHandle};
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, FromHost, ToHost, Who};
-use backspin_contract::op::Op;
+use backspin_contract::op::{Fault, FaultKind, Op};
 use backspin_contract::package::{Package, Permission, Wish};
 use backspin_contract::place::{Content, Place as Where};
 use backspin_contract::{decode, encode};
@@ -45,6 +45,15 @@ fn id_at(package: &Package, place: &Where) -> String {
 fn ask(app: &App) -> (u64, Op) {
     app.until(|notice| match notice {
         FromHost::Ask { ask, op, .. } => Some((ask, op)),
+        _ => None,
+    })
+}
+
+/// The app's question before a clip goes to a new place, and how large the clip is.
+fn asked_to_send(app: &App) -> (u64, u64) {
+    app.until(|notice| match notice {
+        FromHost::AskToSend { ask, bytes, .. } => Some((ask, bytes)),
+        FromHost::Ask { op, .. } => panic!("asks something else: {op:?}"),
         _ => None,
     })
 }
@@ -97,19 +106,14 @@ fn a_clip_goes_to_a_channel_after_the_user_said_yes_and_its_card_says_so() {
     let value = format!("http://127.0.0.1:{port}/api/webhooks/1/x");
     app.send(ToHost::SetSecret { addon, name: "webhook".to_owned(), value });
     app.answer(secret, encode(&()));
-    let (sure, op) = ask(&app);
-    assert!(matches!(op, Op::Confirm { .. }), "{op:?}");
-    app.answer(sure, encode(&false));
+    let (may, _) = asked_to_send(&app);
+    let (kind, text) = (FaultKind::Declined, "No".to_owned());
+    app.send(ToHost::Answer { ask: may, result: Err(Fault { kind, text }) });
 
-    // The user said no, so nothing is sent; asked again it knows the address.
+    // The user said no, so nothing is sent; the next time it knows the address, and the one
+    // question is where the clip goes.
     app.send(run);
-    let (sure, op) = ask(&app);
-    assert!(matches!(op, Op::Confirm { .. }), "{op:?}");
-    app.answer(sure, encode(&true));
-    let (may, bytes) = app.until(|notice| match notice {
-        FromHost::AskToSend { ask, bytes, .. } => Some((ask, bytes)),
-        _ => None,
-    });
+    let (may, bytes) = asked_to_send(&app);
     assert_eq!(bytes, 5000);
     app.answer(may, encode(&()));
 

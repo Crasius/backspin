@@ -136,29 +136,9 @@ impl<'de> Deserialize<'de> for Text {
 /// The messages of a file. One that does not read is left out, so its key falls back; the
 /// crate's check names it before it ships.
 fn parse(file: &str) -> Messages {
-    let mut messages = Messages::new();
-    if let Ok(json) = serde_json::from_str(file) {
-        flatten(&json, "", &mut |key, words| {
-            if let Ok(message) = Message::parse(words) {
-                messages.insert(key.into(), message);
-            }
-        });
-    }
-    messages
-}
-
-/// Calls `each` with every message of `json` under its dotted key.
-pub(crate) fn flatten(json: &Json, key: &str, each: &mut impl FnMut(&str, &str)) {
-    match json {
-        Json::Object(entries) => {
-            for (name, entry) in entries {
-                let path = if key.is_empty() { name.clone() } else { format!("{key}.{name}") };
-                flatten(entry, &path, each);
-            }
-        }
-        Json::String(words) => each(key, words),
-        _ => {}
-    }
+    let read = backspin_words::read(file).unwrap_or_default();
+    let messages = read.into_iter();
+    messages.filter_map(|(key, words)| Some((key.into(), Message::parse(&words).ok()?))).collect()
 }
 
 /// A message by its name, said when asked ([`crate::text!`]).

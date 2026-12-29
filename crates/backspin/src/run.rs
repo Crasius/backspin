@@ -14,21 +14,23 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 
+use backspin_contract::answer::{self, Kind};
 use backspin_contract::clip::Clip;
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
-use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
+use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question, Words};
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::view::Value;
-use backspin_contract::{Blob, decode, encode, name_of, try_encode};
+use backspin_contract::{Blob, encode, name_of, try_encode};
 use serde::Serialize;
-use serde::de::DeserializeOwned;
 
 use crate::action::{Handler, Task};
 use crate::error::{Error, Result};
 use crate::event::{Event, SettingsChanged};
+use crate::interface::Asked;
 use crate::jobs::Progress;
 use crate::sheet::OpenSheet;
 use crate::subject;
+use crate::words::Learned;
 
 /// Draws a place for its subject; the handlers of what it drew go into the list.
 pub(crate) type Draw = Rc<dyn Fn(&Subject, &mut Vec<Handler>) -> Content>;
@@ -40,7 +42,7 @@ pub(crate) trait Program {
     fn draw(&self, contribution: &str) -> Option<Draw>;
     fn run(&self, contribution: &str, subject: Subject) -> Option<Task>;
     fn event(&self, topic: &str, data: &Blob) -> Vec<Task>;
-    fn call(&self, interface: &str, method: &str, args: Blob) -> Option<Calling>;
+    fn call(&self, asked: Asked) -> Option<Calling>;
 }
 
 /// A call of another add-on that is being answered.
@@ -53,6 +55,15 @@ thread_local! {
     static CURRENT: RefCell<Rc<Runtime>> = RefCell::default();
 }
 
+/// The language the user reads.
+#[derive(Clone, Copy, Default)]
+enum InUse {
+    #[default]
+    Unasked,
+    /// `None` is English, which every message brings along.
+    Is(Option<&'static Learned>),
+}
+
 #[derive(Default)]
 pub(crate) struct Runtime {
     /// The add-on's id.
@@ -60,6 +71,8 @@ pub(crate) struct Runtime {
     host: RefCell<Option<Host>>,
     program: RefCell<Option<Rc<dyn Program>>>,
     out: RefCell<Vec<FromAddon>>,
+    /// What `out` has the host keep, by name: whoever reads it in this turn gets it from here.
+    unsent: RefCell<BTreeMap<String, Blob>>,
     tickets: Cell<u64>,
     waiting: RefCell<BTreeMap<Ticket, Rc<RefCell<Waiting>>>>,
     /// What was asked for without waiting, until it is done: its failure is said all the same.
@@ -78,6 +91,11 @@ pub(crate) struct Runtime {
     drawing: Cell<Option<ViewId>>,
     stale: RefCell<BTreeSet<ViewId>>,
     readers: RefCell<BTreeMap<Outside, BTreeSet<ViewId>>>,
+    words: Cell<InUse>,
+    /// Every language it was asked in, so a switch back finds the same one.
+    learned: RefCell<Vec<&'static Learned>>,
+    /// The view that is known to read words, so that its next word says nothing new.
+    reads_words: Cell<Option<ViewId>>,
     instances: RefCell<BTreeMap<TypeId, Rc<dyn Any>>>,
     sheets: RefCell<BTreeMap<String, Rc<OpenSheet>>>,
     /// What was warned of, so a wall of clips says it once.
@@ -231,8 +249,8 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
                 spawn(topic.as_str(), Some(task));
             }
         }
-        ToAddon::Call { call, interface, method, args } => {
-            answer(&program, call, &interface, &method, args);
+        ToAddon::Call { call, interface, method, args, shape } => {
+            serve(&program, call, Asked { interface, method, args, shape });
         }
         ToAddon::Changed(changed) => {
             outside_changed(&changed);
@@ -242,8 +260,16 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
         }
         ToAddon::Newer => passed_over("a message"),
     }
+    end_turn()
+}
+
+/// Does what is left to do in this turn; what came of it goes to the host.
+fn end_turn() -> Vec<FromAddon> {
     settle();
-    with(|own| own.out.take())
+    with(|own| {
+        own.unsent.take();
+        own.out.take()
+    })
 }
 
 /// Says that the app, which is newer than this add-on, spoke of something the add-on cannot know.
@@ -385,7 +411,10 @@ fn draw(view: ViewId) {
     });
     let Some((draw, subject)) = found else { return };
     let mut handlers = Vec::new();
-    with(|own| own.drawing.set(Some(view)));
+    with(|own| {
+        own.drawing.set(Some(view));
+        own.reads_words.set(None);
+    });
     let content = draw(&subject, &mut handlers);
     with(|own| {
         own.drawing.set(None);
@@ -450,8 +479,9 @@ fn progress(ticket: Ticket, data: Blob) {
     }
 }
 
-fn answer(program: &Rc<dyn Program>, call: u64, interface: &str, method: &str, args: Blob) {
-    let Some(calling) = program.call(interface, method, args) else {
+fn serve(program: &Rc<dyn Program>, call: u64, asked: Asked) {
+    let (interface, method) = (asked.interface.clone(), asked.method.clone());
+    let Some(calling) = program.call(asked) else {
         let text = format!("`{interface}` has no `{method}` here");
         let fault = Fault { kind: FaultKind::Missing, text };
         return say(FromAddon::Returned { call, result: Err(fault) });
@@ -467,6 +497,12 @@ fn answer(program: &Rc<dyn Program>, call: u64, interface: &str, method: &str, a
 fn outside_changed(changed: &Changed) {
     if matches!(changed, Changed::Clips(_)) {
         crate::input::forget();
+    }
+    if *changed == Changed::Language {
+        with(|own| {
+            own.words.set(InUse::Unasked);
+            own.reads_words.set(None);
+        });
     }
     let outside = match changed {
         Changed::Clips(_) => Outside::Clips,
@@ -518,6 +554,11 @@ pub(crate) fn ask(question: Question) -> Answer {
     if let (Some(view), Some(outside)) = (drawing(), outside) {
         with(|own| own.readers.borrow_mut().entry(outside).or_default().insert(view));
     }
+    if let Question::Saved(name) = &question
+        && let Some(value) = with(|own| own.unsent.borrow().get(name).cloned())
+    {
+        return Answer::Saved(Some(value).filter(|value| !value.0.is_empty()));
+    }
     let host = with(|own| own.host.borrow().clone());
     match host {
         Some(host) => host(question),
@@ -525,10 +566,42 @@ pub(crate) fn ask(question: Question) -> Answer {
     }
 }
 
+/// The words of the user's language, or `None` in English; a view that says one is drawn again
+/// when the language changes.
+pub(crate) fn words() -> Option<&'static Learned> {
+    with(|own| {
+        if let Some(view) = own.drawing.get()
+            && own.reads_words.replace(Some(view)) != Some(view)
+        {
+            own.readers.borrow_mut().entry(Outside::Words).or_default().insert(view);
+        }
+    });
+    if let InUse::Is(words) = with(|own| own.words.get()) {
+        return words;
+    }
+    let words = match ask(Question::Words) {
+        Answer::Words(Some(words)) => Some(learned(*words)),
+        _ => None,
+    };
+    with(|own| own.words.set(InUse::Is(words)));
+    words
+}
+
+fn learned(words: Words) -> &'static Learned {
+    with(|own| {
+        let mut learned = own.learned.borrow_mut();
+        let same = learned.iter().find(|own| own.words.language == words.language);
+        same.copied().unwrap_or_else(|| {
+            let new: &'static Learned = Box::leak(Box::new(Learned::new(words)));
+            learned.push(new);
+            new
+        })
+    })
+}
+
 /// Goes on with what was started from outside a message: a test.
 pub(crate) fn go_on() -> Vec<FromAddon> {
-    settle();
-    with(|own| own.out.take())
+    end_turn()
 }
 
 /// A number no other ticket, task or sheet of this add-on has.
@@ -556,6 +629,12 @@ pub(crate) fn order(op: Op) {
     if !is_refused(&op) {
         order_even_now(op);
     }
+}
+
+/// Has the app keep a value of the add-on; an empty one takes it away.
+pub(crate) fn save(name: String, value: Blob) {
+    with(|own| own.unsent.borrow_mut().insert(name.clone(), value.clone()));
+    order_even_now(Op::Save { name, value });
 }
 
 /// [`order`] of the SDK itself, also while a view is being drawn.
@@ -631,12 +710,15 @@ pub struct Ask<R> {
     /// runtime can be gone.
     runtime: Weak<Runtime>,
     waiting: Rc<RefCell<Waiting>>,
-    read: fn(Blob) -> Result<R>,
+    read: Read<R>,
 }
+
+/// What makes a result of its bytes.
+type Read<R> = Box<dyn Fn(Blob) -> Result<R>>;
 
 impl<R> Ask<R> {
     /// The next word on how it goes, before its result.
-    pub(crate) async fn progress<P: DeserializeOwned>(&mut self) -> Option<P> {
+    pub(crate) async fn progress<P>(&mut self, kind: Kind<P>) -> Option<P> {
         let blob = std::future::poll_fn(|cx| {
             let mut waiting = self.waiting.borrow_mut();
             if let Some(data) = waiting.progress.pop_front() {
@@ -648,13 +730,13 @@ impl<R> Ask<R> {
             waiting.waker = Some(cx.waker().clone());
             Poll::Pending
         });
-        decode(&blob.await?.0).ok()
+        kind.read(&blob.await?).ok()
     }
 
     /// Waits for the result and shows how far it is until then.
     pub(crate) async fn with_progress(mut self, shown: Option<Progress>) -> Result<R> {
         if let Some(shown) = shown {
-            while let Some(part) = self.progress::<f32>().await {
+            while let Some(part) = self.progress(answer::PART).await {
                 shown.part(part);
             }
         }
@@ -677,7 +759,7 @@ impl<R> Future for Ask<R> {
         };
         // Dropping it now cancels nothing.
         waiting.result = Some(Ok(Blob::default()));
-        Poll::Ready(result.map_err(Error::from).and_then(self.read))
+        Poll::Ready(result.map_err(Error::from).and_then(|blob| (self.read)(blob)))
     }
 }
 
@@ -693,16 +775,21 @@ impl<R> Drop for Ask<R> {
 }
 
 /// Has the app do something and waits for what it answers.
-pub(crate) fn work<R: DeserializeOwned + 'static>(op: Op) -> Ask<R> {
-    start(op, |blob| Ok(decode(&blob.0)?))
+pub(crate) fn work<R: 'static>(op: Op, kind: Kind<R>) -> Ask<R> {
+    start(op, Box::new(move |blob| Ok(kind.read(&blob)?)))
+}
+
+/// Calls another add-on. What comes back is still its bytes.
+pub(crate) fn call(op: Op) -> Ask<Blob> {
+    start(op, Box::new(Ok))
 }
 
 /// [`work`] whose end says nothing.
 pub(crate) fn work_only(op: Op) -> Ask<()> {
-    start(op, |_| Ok(()))
+    start(op, Box::new(|_| Ok(())))
 }
 
-fn start<R>(op: Op, read: fn(Blob) -> Result<R>) -> Ask<R> {
+fn start<R>(op: Op, read: Read<R>) -> Ask<R> {
     let runtime = current();
     let ticket = Ticket(next());
     let waiting = Rc::new(RefCell::new(Waiting::default()));

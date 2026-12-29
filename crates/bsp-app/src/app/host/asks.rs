@@ -30,7 +30,8 @@ use bsp_model::units::ByteSize;
 use egui::{Area, Context, Id, Key, Modifiers, Order, Pos2, Ui, vec2};
 use ui_base::platform::PickedFolder;
 use ui_theme::pointer;
-use ui_theme::theme::{self, style, tokens};
+use ui_theme::theme::tokens::{self, TypeRole};
+use ui_theme::theme::{self, style};
 use ui_theme::toasts::{ToastAction, WaysOut};
 use ui_view::looks;
 use ui_view::places::Wanted;
@@ -38,7 +39,6 @@ use ui_view::{Added, Asked, Painter};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::field;
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
-use ui_widgets::layout::panel;
 
 use super::parts::AppParts;
 use super::{library_id, pages};
@@ -135,6 +135,18 @@ fn name_of(app: &App, id: &str) -> String {
     let addons = app.host.places.addons();
     let addon = addons.iter().find(|addon| addon.package.id == id);
     addon.map_or_else(|| id.to_owned(), |addon| addon.package.name.clone())
+}
+
+/// Whether an add-on that asks without a clip only asks about the place it brings for them. One
+/// that may hear clips or see keys never does, whatever else it is: the user must know that.
+fn is_only_storage(app: &App, id: &str) -> bool {
+    let addons = app.host.places.addons();
+    let own = addons.iter().find(|addon| addon.package.id == id);
+    own.is_some_and(|own| {
+        let setup = &own.package.setup;
+        setup.contributions.iter().any(|piece| piece.place == Place::Storage)
+            && !setup.permissions.iter().any(|wish| wish.permission.tells_of_user())
+    })
 }
 
 fn done(app: &App, ask: u64) {
@@ -317,7 +329,17 @@ pub fn show(app: &mut App, ctx: &Context) {
             let entry = first.and_then(|clip| app.library.entry(clip));
             let clip = entry.map(|entry| ui_library::logic::words::title(&entry.sidecar));
             let name = name_of(app, &question.addon);
-            to_send(ctx, (&question, &name, is_new), clip.as_deref(), (clips.len(), *bytes, to))
+            let size = ByteSize::from_bytes(*bytes).to_string();
+            let what = match clip.as_deref() {
+                _ if clips.is_empty() && is_only_storage(app, &question.addon) => {
+                    // Before the first clip is picked.
+                    t!("ask.send.as_set_up").to_owned()
+                }
+                _ if clips.is_empty() => t!("ask.send.knows").to_owned(),
+                Some(clip) if clips.len() == 1 => t!("ask.send.clip", clip, size),
+                _ => t!("ask.send.clips", count = clips.len(), size),
+            };
+            to_send(ctx, (&question, &name, is_new), &what, to)
         }
         Wanted::Op(Op::Clips(ClipOp::Delete(clips))) => {
             let from = from(app, &question.addon);
@@ -398,29 +420,21 @@ fn delete(
     answer
 }
 
-/// "Send to discord.com?": which clip, how large, and that the yes holds for this address.
+/// "Send to discord.com?": `what` goes there, and that the yes holds for this address.
 fn to_send(
     ctx: &Context,
     (question, name, is_new): (&Asked, &str, bool),
-    clip: Option<&str>,
-    (count, bytes, to): (usize, u64, &str),
+    what: &str,
+    to: &str,
 ) -> Answer {
     let title = t!("ask.send.title", to);
-    let size = ByteSize::from_bytes(bytes).to_string();
-    let what = match clip {
-        // A storage asks before the first clip is picked.
-        _ if count == 0 => t!("ask.send.as_set_up").to_owned(),
-        Some(clip) if count == 1 => t!("ask.send.clip", clip, size),
-        _ if count == 0 => t!("ask.send.knows").to_owned(),
-        _ => t!("ask.send.clips", count, size),
-    };
     let from_now_on = t!("ask.send.from_now_on", name, to);
     dialog::ask(
         ctx,
         &Question {
             id: id(question),
             title: &title,
-            lines: &[&what, &from_now_on],
+            lines: &[what, &from_now_on],
             yes: t!("ask.send.yes"),
             is_destructive: false,
             focus: Focus::No,
@@ -569,7 +583,10 @@ fn popup(
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             dialog::signature(ui, &t!("ask.from", name = &sheet.added.addon_name));
             if !sheet.title.is_empty() {
-                panel::group_title(ui, &sheet.title);
+                let (font, ink) = (TypeRole::Label.font(), palette.text_primary);
+                let title = ui_theme::text::line(ui, &sheet.title, font, ink, ui.available_width());
+                ui.label(title);
+                ui.add_space(tokens::SPACE_S);
             }
             painter.view(ui, &sheet.added, &About::None);
         });

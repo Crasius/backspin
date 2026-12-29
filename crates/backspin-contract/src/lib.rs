@@ -7,10 +7,12 @@
 //! - [`view`]: what an add-on shows: a tree of the app's own widgets ([`view::Node`]).
 //! - [`drawing`]: free drawing, for a chart or a layer over the picture.
 //! - [`icons`]: the app's icons, a constant each.
+//! - [`keys`]: the keys a command can have.
 //! - [`input`]: what the mouse and the keys did in a clip.
 //! - [`place`]: where an add-on can add something, and what it answers there.
 //! - [`storage`]: a place that keeps clips elsewhere.
 //! - [`op`]: what an add-on can ask for: the services.
+//! - [`answer`]: what each of them answers with.
 //! - [`message`]: the messages themselves.
 //! - [`link`]: what the app and the host say to each other.
 //! - [`package`]: `addon.json`, what is known of an add-on before any of its code runs.
@@ -36,11 +38,13 @@
 
 #![forbid(unsafe_code)]
 
+pub mod answer;
 mod bytes;
 pub mod clip;
 pub mod drawing;
 pub mod icons;
 pub mod input;
+pub mod keys;
 pub mod limits;
 pub mod link;
 pub mod message;
@@ -57,9 +61,17 @@ use serde::de::DeserializeOwned;
 /// The generation of this contract. The host serves this one and says so to an add-on of another.
 pub const CONTRACT: u32 = 3;
 
-/// Bytes on their own, written as one block and not as a list of numbers.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+/// Bytes on their own, written as one block and not as a list of numbers. Its `Debug` says only
+/// how many: what a game's add-on is sent may hold a credential (a match report's session), and
+/// the text of a message may end in a log.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub struct Blob(pub Vec<u8>);
+
+impl std::fmt::Debug for Blob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Blob({} bytes)", self.0.len())
+    }
+}
 
 impl Serialize for Blob {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -100,7 +112,7 @@ pub struct Malformed(String);
 
 impl std::fmt::Display for Malformed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "not a message of contract {CONTRACT}: {}", self.0)
+        write!(f, "it has another form: {}", self.0)
     }
 }
 

@@ -6,12 +6,12 @@ use backspin::prelude::*;
 const GAME: &str = "cs2";
 
 #[derive(Default)]
-struct MyAddon;
+pub struct MyAddon;
 
 impl Addon for MyAddon {
     /// What it adds to Backspin. Nothing runs here; it is asked once, when the package is made.
     fn setup(app: &mut Setup<Self>) {
-        app.wall(GAME, "By day", Self::day, Self::heading).icon(Icon::STACK);
+        app.wall(GAME, t!("by_day"), Self::day, Self::heading).icon(Icon::STACK);
     }
 }
 
@@ -25,7 +25,7 @@ impl MyAddon {
     fn heading(&self, clips: &[&Clip]) -> Heading {
         let moments: usize = clips.iter().map(|clip| clip.moments.len()).sum();
         Heading::new(clips[0].created.day().name())
-            .line(format!("{} clips with {moments} moments", clips.len()))
+            .line(t!("line", clips = clips.len(), moments))
     }
 }
 

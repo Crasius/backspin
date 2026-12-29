@@ -436,6 +436,7 @@ impl FakeRecorder {
                 inner.woke();
                 Ok(())
             }),
+            starts_with_app: true,
             pause: Pause::Stepped(Arc::clone(&self.inner.steps)),
         }
     }

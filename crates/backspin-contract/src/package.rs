@@ -4,18 +4,21 @@
 //! addons/<id>/
 //!   addon.json      this module: written by `backspin pack`, never by hand
 //!   addon.wasm      the code; absent for a theme or a game the screen rules alone read
-//!   pictures/ words/ game/
+//!   pictures/ game/
+//!   locales/        what its code says in other languages, a file for each: [`crate::op::Messages`]
 //! ```
 //!
 //! `pack` builds the add-on, sends it [`crate::message::ToAddon::Setup`] and writes down what
 //! it answered ([`Setup`]). So the app can draw its entries, the recorder can know its game and
 //! the user can read what it may do, all without starting it.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
-use crate::is_default;
 use crate::place::{Contribution, Place};
 use crate::view::Icon;
+use crate::{icons, is_default, keys, name_of};
 
 /// Whether `id` can name an add-on: words of small letters and digits with `-` between them, at
 /// most 48 characters, and no name Windows keeps for a device. It is then safe as a folder, a
@@ -68,6 +71,96 @@ pub struct Package {
     pub has_code: bool,
     #[serde(flatten)]
     pub setup: Setup,
+    /// The words of this file in other languages, by the language and by what they stand for:
+    /// `{"de": {"name": "Sammlungen", "contributions.page.title": "Sammlungen"}}`. The app shows
+    /// them while the add-on does not run. What is not here is said in English.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub translations: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl Package {
+    /// As a user of the language `tag` reads it.
+    #[must_use]
+    pub fn in_language(&self, tag: &str) -> Self {
+        let mut own = Self { translations: BTreeMap::new(), ..self.clone() };
+        if let Some(words) = self.translations.get(tag) {
+            own.each_word(&mut |place, own| {
+                if let Some(word) = words.get(place) {
+                    own.clone_from(word);
+                }
+            });
+        }
+        own
+    }
+
+    /// Takes its words in the language `tag` from `said`, the same package as it says it there.
+    /// An error when that is not the same package.
+    pub fn learns(&mut self, tag: &str, mut said: Self) -> Result<(), String> {
+        let mut theirs = Vec::new();
+        said.each_word(&mut |_, word| theirs.push(word.clone()));
+        let mut theirs = theirs.into_iter();
+        let mut words = BTreeMap::new();
+        let mut is_whole = true;
+        self.each_word(&mut |place, own| match theirs.next() {
+            Some(word) if word != *own => {
+                words.insert(place.to_owned(), word);
+            }
+            Some(_) => {}
+            None => is_whole = false,
+        });
+        if !is_whole || theirs.next().is_some() {
+            return Err(format!("`setup` adds other things in the language `{tag}`"));
+        }
+        if !words.is_empty() {
+            self.translations.insert(tag.to_owned(), words);
+        }
+        Ok(())
+    }
+
+    /// Calls `each` with every word a user reads here and the place it stands in.
+    fn each_word(&mut self, each: &mut dyn FnMut(&str, &mut String)) {
+        // What is empty has no word in any language.
+        let mut each = |place: &str, word: &mut String| {
+            if !word.is_empty() {
+                each(place, word);
+            }
+        };
+        each("name", &mut self.name);
+        each("description", &mut self.description);
+        for own in &mut self.setup.contributions {
+            let place = format!("contributions.{}", own.id);
+            each(&format!("{place}.title"), &mut own.title);
+            if let Some(submenu) = &mut own.submenu {
+                each(&format!("{place}.submenu"), submenu);
+            }
+        }
+        for (at, wish) in self.setup.permissions.iter_mut().enumerate() {
+            each(&format!("permissions.{at}.reason"), &mut wish.reason);
+        }
+        for own in &mut self.setup.settings {
+            let place = format!("settings.{}", own.key);
+            each(&format!("{place}.label"), &mut own.label);
+            each(&format!("{place}.hint"), &mut own.hint);
+            each(&format!("{place}.group"), &mut own.group);
+            match &mut own.kind {
+                SettingKind::Number { unit, .. } => each(&format!("{place}.unit"), unit),
+                SettingKind::Text { placeholder } | SettingKind::Secret { placeholder } => {
+                    each(&format!("{place}.placeholder"), placeholder);
+                }
+                SettingKind::Choice { choices } => {
+                    for choice in choices {
+                        let place = format!("{place}.{}", choice.value);
+                        each(&format!("{place}.label"), &mut choice.label);
+                        each(&format!("{place}.hint"), &mut choice.hint);
+                    }
+                }
+                SettingKind::Switch | SettingKind::Folder | SettingKind::Key => {}
+            }
+        }
+        if let Some(theme) = &mut self.setup.theme {
+            each("theme.name", &mut theme.name);
+        }
+    }
 }
 
 /// What an add-on says about itself when it is set up.
@@ -131,6 +224,23 @@ impl Setup {
                     "two things are called `{}`: give one of them another name with `.id(\"..\")`",
                     own.id
                 ));
+            }
+        }
+        for icon in self.contributions.iter().filter_map(|own| own.icon.as_ref()) {
+            if !icons::ALL.contains(icon) {
+                problems.push(format!("there is no icon `{}`", icon.0));
+            }
+        }
+        let mut taken = std::collections::BTreeMap::new();
+        for (own, text) in
+            self.contributions.iter().filter_map(|own| Some((own, own.key.as_ref()?)))
+        {
+            let Some(key) = keys::normal(text) else {
+                problems.push(format!("`{text}` is no key: write it like `Ctrl+Shift+D` or `F9`"));
+                continue;
+            };
+            if let Some(other) = taken.insert((name_of(&own.place), &own.game, key), &own.id) {
+                problems.push(format!("`{other}` and `{}` have the same key, `{text}`", own.id));
             }
         }
         let keys: std::collections::BTreeSet<_> =
@@ -251,8 +361,8 @@ impl Permission {
         };
         (!is_right).then(|| {
             format!(
-                "{self:?} says more, or less, than it means: a host is `example.com` or \
-                 `*.example.com`, a folder `appdata:Name`, `steam:730/game` or `riot:valorant`"
+                "{self:?} says more, or less, than it means: a host is `example.com`, \
+                 `*.example.com` or, without a port, `127.0.0.1`, a folder `appdata:Name`, `steam:730/game` or `riot:valorant`"
             )
         })
     }
@@ -457,6 +567,23 @@ mod tests {
     }
 
     #[test]
+    fn a_key_that_is_none_or_taken_twice_is_a_problem() {
+        let command = |id: &str, key: &str| Contribution {
+            key: Some(key.to_owned()),
+            ..Contribution::new(id, Place::Command, "Do it")
+        };
+        let problems = |contributions: Vec<Contribution>| {
+            Setup { contributions, ..Setup::default() }.problems()
+        };
+        assert_eq!(problems(vec![command("a", "Ctrl+M"), command("b", "F9")]), [""; 0]);
+        assert_eq!(problems(vec![command("a", "Ctrl+NotARealKey")]).len(), 1);
+        assert_eq!(
+            problems(vec![command("a", "Ctrl+Shift+M"), command("b", "shift+ctrl+m")]),
+            ["`a` and `b` have the same key, `shift+ctrl+m`"]
+        );
+    }
+
+    #[test]
     fn a_permission_that_means_more_than_it_says_is_a_problem() {
         let problems = |permission: Permission| {
             let permissions = vec![Wish { permission, reason: "to work".to_owned() }];
@@ -533,6 +660,39 @@ mod tests {
         assert_eq!(decode::<SettingValues>(&bytes).unwrap(), values);
         let json = serde_json::to_string(&values).unwrap();
         assert_eq!(serde_json::from_str::<SettingValues>(&json).unwrap(), values);
+    }
+
+    #[test]
+    fn a_package_reads_in_the_users_language_and_in_english_where_a_word_is_missing() {
+        let page = |title: &str| Contribution::new("week", Place::Page, title);
+        let send = |label: &str| Setting {
+            key: "send".to_owned(),
+            label: label.to_owned(),
+            ..Setting::default()
+        };
+        let said = |name: &str, title: &str, label: &str| Package {
+            id: "week".to_owned(),
+            name: name.to_owned(),
+            setup: Setup {
+                contributions: vec![page(title)],
+                settings: vec![send(label)],
+                ..Setup::default()
+            },
+            ..Package::default()
+        };
+        let mut own = said("Week", "Your week", "Send it");
+        own.learns("de", said("Woche", "Deine Woche", "Send it")).unwrap();
+        let json = serde_json::to_string(&own).unwrap();
+        assert!(json.contains(r#""contributions.week.title":"Deine Woche""#), "{json}");
+        assert!(!json.contains("settings.send.label"), "the same word is kept once: {json}");
+        let own: Package = serde_json::from_str(&json).unwrap();
+        assert_eq!(own.in_language("de"), said("Woche", "Deine Woche", "Send it"));
+        assert_eq!(own.in_language("es"), said("Week", "Your week", "Send it"));
+
+        let mut more = said("Woche", "Deine Woche", "Send it");
+        more.setup.contributions.push(page("Noch eine"));
+        let mut own = own;
+        assert!(own.learns("de", more).unwrap_err().contains("`de`"));
     }
 
     #[test]

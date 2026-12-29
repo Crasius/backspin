@@ -1,0 +1,42 @@
+{
+  "addon": {
+    "name": "Discord",
+    "description": "Envía un clip a un canal de Discord."
+  },
+  "settings": {
+    "webhook": {
+      "name": "Dirección del webhook",
+      "hint": "En Discord: ajustes del canal, Integraciones, Webhooks, Copiar URL de webhook."
+    },
+    "with_title": "Escribir el título del clip en el mensaje",
+    "with_match": {
+      "name": "Escribir en el mensaje cómo fue la partida",
+      "hint": "Por ejemplo Ahri 5/1/7 · Victoria."
+    },
+    "largest": {
+      "name": "Archivo más grande",
+      "hint": "Un clip más grande se envía como una copia más pequeña."
+    }
+  },
+  "choices": {
+    "largest": {
+      "any": "10 MB, para cualquier servidor",
+      "level2": "50 MB, desde el nivel 2 de mejora",
+      "level3": "100 MB, desde el nivel 3 de mejora"
+    }
+  },
+  "send": "Enviar a Discord",
+  "sending": "Enviando a Discord",
+  "sent": "El clip está en tu canal",
+  "sent_on": "Enviado a Discord: {day}",
+  "fail": {
+    "address": "Discord ya no conoce esta dirección. Pon una nueva en los ajustes",
+    "too_large": "El clip es demasiado grande para este servidor. Elige un tamaño menor en los ajustes",
+    "too_many": "Discord no acepta más por ahora. Inténtalo de nuevo en un minuto",
+    "other": "Discord no aceptó el clip (error {code})"
+  },
+  "may": {
+    "internet": "para enviar el clip",
+    "send_clips": "cuando eliges Enviar a Discord"
+  }
+}

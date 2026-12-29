@@ -55,15 +55,16 @@ use std::sync::{Arc, RwLock};
 use std::thread::{self, JoinHandle};
 
 use bsp_cloud::KeyStore;
+use bsp_i18n::Language;
 use bsp_ipc::{HostServer, IpcError, host_pipe_name};
-use bsp_store::AppPaths;
+use bsp_store::{AppPaths, settings_file};
 use bsp_wasm::{Engine, Limits};
 
 pub use crate::core::Storages;
 pub use code::{Compile, Compiler};
 pub use library::{Clips, Held, Librarian, Library};
 pub use pictures::Pictures;
-pub use seams::{MediaWork, Seams, answer};
+pub use seams::{MediaWork, Seams};
 pub use studio::StudioWork;
 pub use work::Work;
 
@@ -72,6 +73,8 @@ use crate::core::{Core, Event, Parts};
 use crate::http::Lines;
 use crate::runner::Shared;
 use crate::window::Windows;
+
+bsp_i18n::catalog!("en", "de", "es");
 
 /// Where the secrets of an add-on lie, by its id.
 pub type Secrets = Box<dyn Fn(&str) -> KeyStore + Send>;
@@ -86,6 +89,8 @@ pub struct Launch {
     pub secrets: Secrets,
     pub limits: Limits,
     pub seams: Seams,
+    /// The one the user reads at the start.
+    pub language: &'static Language,
     /// Whether it goes on although nobody is connected; else it ends a while after the last
     /// client left (`core`).
     pub stays: bool,
@@ -96,14 +101,17 @@ impl Launch {
     pub fn of_user(seams: Seams) -> io::Result<Self> {
         let program = std::env::current_exe()?;
         let programs = program.parent().map(PathBuf::from).unwrap_or_default();
+        let paths = AppPaths::for_user()?;
+        let chosen = settings_file::load(&paths).settings.general.language;
         Ok(Self {
-            paths: AppPaths::for_user()?,
+            paths,
             compiler: Box::new(Compiler::beside(&programs)),
             programs,
             pipe: host_pipe_name()?,
             secrets: Box::new(KeyStore::of_addon),
             limits: Limits::default(),
             seams,
+            language: chosen.over(bsp_i18n::system_language()),
             stays: false,
         })
     }
@@ -118,7 +126,10 @@ pub struct Host {
 
 impl Host {
     pub fn start(launch: Launch) -> Result<Self, IpcError> {
-        let Launch { paths, programs, pipe, compiler, secrets, limits, seams, stays } = launch;
+        let Launch { paths, programs, pipe, compiler, secrets, limits, seams, language, stays } =
+            launch;
+        // Before anything is read; the app says a change (`library`).
+        bsp_i18n::set_language(language);
         let Seams { mut media, storages } = seams;
         let engine = Engine::new().map_err(|error| io::Error::other(error.to_string()))?;
         let (events, arrived) = channel();
@@ -129,9 +140,10 @@ impl Host {
         })?;
         let library = Library::default();
         let heard = events.clone();
-        let librarian = Librarian::start(paths.clone(), library.clone(), move |changed| {
-            let _ending = heard.send(Event::Clips(changed));
-        })?;
+        let librarian =
+            Librarian::start(paths.clone(), programs.clone(), library.clone(), move |changed| {
+                let _ending = heard.send(Event::Clips(changed));
+            })?;
         let pictures = Pictures::new(paths.clone(), library.clone());
         media.begin(paths.clone(), library.clone(), librarian.clone(), pictures.clone());
         let shared = Arc::new(Shared {
@@ -139,7 +151,7 @@ impl Host {
             library,
             windows: Arc::new(Windows::new(server.notices().clone())),
             running: RwLock::default(),
-            language: RwLock::new("en".to_owned()),
+            language: RwLock::new(language.tag.to_owned()),
             limits,
             lines: Lines::default(),
             pictures,

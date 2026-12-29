@@ -1,0 +1,38 @@
+{
+  "addon": {
+    "name": "Highlights",
+    "description": "Macht aus den besten Momenten eines Matches oder Abends ein Video."
+  },
+  "settings": {
+    "after_match": {
+      "name": "Nach jedem Match eins erstellen",
+      "hint": "In Spielen, die melden, wann ein Match endet."
+    },
+    "after_game": {
+      "name": "Eins erstellen, wenn das Spiel zugeht",
+      "hint": "Aus allem, was du seit dem Start des Spiels geclippt hast."
+    },
+    "fewest": {
+      "name": "Mindestens so viele Kills",
+      "hint": "Bei weniger entsteht von selbst kein Video. Über ein Menü geht es immer."
+    },
+    "longest": {
+      "name": "Längstes Video",
+      "hint": "Die besten Momente kommen zuerst hinein."
+    },
+    "before": "Vor jedem Moment",
+    "after": "Nach jedem Moment",
+    "with_title": "Mit einem Titel beginnen"
+  },
+  "make": "Highlight-Video erstellen",
+  "nothing": "In diesen Clips passiert nichts",
+  "gone": "Den Clip gibt es nicht mehr",
+  "making": "Deine Highlights werden erstellt",
+  "video_title": "Highlights, {day}",
+  "ready": "Deine Highlights sind fertig",
+  "title": "Highlights",
+  "moments": "{day} · {count, plural, one {# Moment} other {# Momente}}",
+  "may": {
+    "make_clips": "um das fertige Video in deine Bibliothek zu legen"
+  }
+}

@@ -577,8 +577,11 @@ version = "0.7.3"
 dependencies = [
  "backspin-contract",
  "backspin-macros",
+ "backspin-words",
+ "quote",
  "serde",
  "serde_json",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -596,6 +599,7 @@ dependencies = [
 name = "backspin-macros"
 version = "0.7.3"
 dependencies = [
+ "backspin-words",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -607,6 +611,7 @@ version = "0.7.3"
 dependencies = [
  "backspin",
  "backspin-contract",
+ "backspin-words",
  "bsp-ipc",
  "bsp-model",
  "bsp-store",
@@ -619,6 +624,13 @@ dependencies = [
  "ui-theme",
  "ui-view",
  "ui-widgets",
+]
+
+[[package]]
+name = "backspin-words"
+version = "0.7.3"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -1004,6 +1016,8 @@ dependencies = [
  "bsp-addon-kit",
  "bsp-cloud",
  "bsp-events",
+ "bsp-games",
+ "bsp-i18n",
  "bsp-input",
  "bsp-ipc",
  "bsp-media",
@@ -1024,6 +1038,7 @@ dependencies = [
 name = "bsp-i18n"
 version = "0.7.3"
 dependencies = [
+ "backspin-words",
  "fixed_decimal",
  "icu_locale_core",
  "icu_plurals",

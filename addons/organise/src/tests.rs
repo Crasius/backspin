@@ -236,6 +236,20 @@ fn the_filter_of_the_wall_is_kept_as_rules_and_changed_by_its_words() {
 }
 
 #[test]
+fn the_rules_read_as_one_sentence_in_german_too() {
+    let mut app = App::new();
+    app.clip(ace(&[]));
+    let moment = backspin::contract::place::MomentFilter { kind: "ace".into(), at_least: 1 };
+    let filter = WallFilter { moment: Some(moment), ..WallFilter::default() };
+    app.use_tool("Save as collection", filter, []);
+    let id = opened(&app);
+    app.speaks("de");
+    let head = head(&mut app, id);
+    assert!(head.sees("mit") && head.sees("Ace") && head.sees("1 Clip"));
+    assert!(head.sees("New collection"), "a name the user has stays as it is");
+}
+
+#[test]
 fn a_collection_can_leave_out_what_is_inside_it() {
     let mut app = app();
     let one = app.clip(clip("cs2"));

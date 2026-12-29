@@ -37,10 +37,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Body, Fault, FaultKind, FormFile, HttpReply, HttpRequest, Media};
-use backspin_contract::{Blob, encode};
+use backspin_contract::{Blob, answer};
 use bsp_cloud::http::{Line, Timeouts};
 use bsp_cloud::secret::Secret;
 use bsp_events::poll::GetError;
+use bsp_i18n::t;
 use ring::digest;
 use ureq::http::Uri;
 use ureq::{SendBody, Timeout};
@@ -224,7 +225,7 @@ impl Content {
 
     fn file(&mut self, file: &Media, media: &dyn MediaWork, work: &Work) -> Result<(), Fault> {
         let (path, clips) = source_of(file, media, work)?;
-        let gone = |_| fault(FaultKind::Missing, "The clip's file is not on this PC");
+        let gone = |_| fault(FaultKind::Missing, t!("clip.not_here"));
         let length = std::fs::metadata(&path).map_err(gone)?.len();
         for clip in clips {
             if !self.clips.contains(&clip) {
@@ -312,7 +313,7 @@ fn source_of(
     work: &Work,
 ) -> Result<(PathBuf, Vec<ClipId>), Fault> {
     let held = |clip: ClipId| {
-        let gone = || fault(FaultKind::Missing, "The clip is gone");
+        let gone = || fault(FaultKind::Missing, t!("clip.gone"));
         work.library.get(clip).ok_or_else(gone)
     };
     match file {
@@ -349,7 +350,7 @@ impl<'a> Reader<'a> {
         if hundredth > self.told {
             self.told = hundredth;
             #[expect(clippy::cast_precision_loss, reason = "at most 100")]
-            self.work.progress(&(hundredth as f32 / 100.0));
+            self.work.progress(answer::PART, &(hundredth as f32 / 100.0));
         }
     }
 }
@@ -411,7 +412,7 @@ pub(crate) fn send(
         let Some((_, location)) =
             location.filter(|_| matches!(reply.status, 301..=303 | 307 | 308))
         else {
-            return Ok(Blob(encode(&reply)));
+            return Ok(answer::REPLY.write(&reply));
         };
         let next = Address::read(&address.on(location))?;
         if next.origin() != address.origin() {
@@ -507,14 +508,14 @@ fn once(
 
 /// A request without an answer, in words without its address (module doc).
 fn broken(error: &ureq::Error, host: &str, changes: bool) -> Fault {
-    let never_left = |text: &str| fault(FaultKind::Unreachable, format!("{host} {text}"));
+    let never_left = |text: String| fault(FaultKind::Unreachable, text);
     match error {
-        ureq::Error::HostNotFound => never_left("was not found"),
+        ureq::Error::HostNotFound => never_left(t!("net.not_found", host)),
         ureq::Error::ConnectionFailed
         | ureq::Error::Timeout(Timeout::Resolve | Timeout::Connect) => {
-            never_left("does not answer")
+            never_left(t!("net.silent", host))
         }
-        ureq::Error::Rustls(_) | ureq::Error::Tls(_) => never_left("has no certificate to trust"),
+        ureq::Error::Rustls(_) | ureq::Error::Tls(_) => never_left(t!("net.no_trust", host)),
         ureq::Error::Io(error)
             if matches!(
                 error.kind(),
@@ -523,16 +524,13 @@ fn broken(error: &ureq::Error, host: &str, changes: bool) -> Fault {
                     | ErrorKind::NetworkUnreachable
             ) =>
         {
-            never_left("does not answer")
+            never_left(t!("net.silent", host))
         }
         ureq::Error::BadUri(_) | ureq::Error::Http(_) | ureq::Error::RequireHttpsOnly(_) => {
             fault(FaultKind::Failed, "The request is not one that can be sent")
         }
-        _ if changes => fault(
-            FaultKind::Lost,
-            format!("{host} did not say whether it arrived; look there before you send it again"),
-        ),
-        _ => never_left("broke off its answer"),
+        _ if changes => fault(FaultKind::Lost, t!("net.unsure", host)),
+        _ => never_left(t!("net.broke_off", host)),
     }
 }
 
@@ -554,11 +552,11 @@ fn on_this_pc(filled: &Filled, root: &str, own: &Own, work: &Work) -> Result<Blo
         Ok(body) => (200, body),
         Err(GetError::Status(status)) => (status, Vec::new()),
         Err(GetError::Unreachable) => {
-            return Err(fault(FaultKind::Unreachable, "The program on this PC does not answer"));
+            return Err(fault(FaultKind::Unreachable, t!("net.this_pc")));
         }
         Err(error) => return Err(fault(FaultKind::Failed, error.to_string())),
     };
-    Ok(Blob(encode(&HttpReply { status, headers: Vec::new(), body: Blob(body) })))
+    Ok(answer::REPLY.write(&HttpReply { status, headers: Vec::new(), body: Blob(body) }))
 }
 
 #[cfg(test)]

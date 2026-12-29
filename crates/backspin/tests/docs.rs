@@ -1,12 +1,11 @@
 //! What the pages in `docs/addons` show is compiled: every block of Rust there stands, line by line,
-//! in one of the files beside this one.
+//! in one of the files beside this one. The first add-on is what `backspin new` lays down, which
+//! the test of the tool builds.
 #![expect(dead_code, reason = "the examples are shown, not run")]
 #![expect(
-    clippy::cast_precision_loss,
     clippy::needless_pass_by_value,
     clippy::redundant_closure,
     clippy::struct_field_names,
-    clippy::unused_async_trait_impl,
     clippy::unused_self,
     reason = "they read as an add-on is written, which asks for no such care"
 )]
@@ -21,6 +20,11 @@ mod readme;
 mod views;
 
 use std::path::Path;
+
+/// What `backspin new clip-goal page` writes.
+fn first_addon() -> String {
+    include_str!("../../../tools/backspin/templates/page/lib.rs").replace("MyAddon", "ClipGoal")
+}
 
 const COMPILED: [&str; 4] = [
     include_str!("docs/cookbook.rs"),
@@ -54,12 +58,17 @@ fn blocks(page: &str) -> Vec<(usize, String)> {
 
 #[test]
 fn every_example_on_the_pages_is_one_that_compiles() {
-    let compiled: Vec<Vec<&str>> = COMPILED.iter().map(|own| plain(own)).collect();
+    let first = first_addon();
+    let compiled: Vec<Vec<&str>> =
+        COMPILED.into_iter().chain([first.as_str()]).map(plain).collect();
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/addons");
     let mut unknown = Vec::new();
     let mut count = 0;
     for page in std::fs::read_dir(folder).unwrap() {
         let page = page.unwrap().path();
+        if page.extension().is_none_or(|kind| kind != "md") {
+            continue;
+        }
         let text = std::fs::read_to_string(&page).unwrap();
         for (line, block) in blocks(&text) {
             count += 1;

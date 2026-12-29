@@ -5,148 +5,96 @@ use backspin::prelude::*;
 #[derive(Settings)]
 #[expect(clippy::struct_excessive_bools, reason = "each is a switch of its own")]
 pub struct Prefs {
-    /// Keys
-    /// Pick your own on the page Key overlay.
     #[setting(default = Keys::LeftHand, per_game)]
     pub keys: Keys,
-    /// Look
     #[setting(default = Preset::Fill, per_game)]
     pub look: Preset,
-    /// Percent in place of the letter
-    /// While a key is part of the way down, on a keyboard that measures it.
     #[setting(default = false, per_game)]
     pub percent: bool,
-    /// Your own look
-    /// Uses everything below in place of the look above.
     #[setting(default = false, per_game)]
     pub is_own: bool,
 
-    /// A pressed key
-    #[setting(default = Shows::Fill, group = "Keys", needs = "is_own", per_game)]
+    #[setting(default = Shows::Fill, group = "keys", needs = "is_own", per_game)]
     pub shows: Shows,
-    /// Gap between keys
-    #[setting(default = 4, range = 0..=16, unit = "px", group = "Keys", needs = "is_own", per_game)]
+    #[setting(default = 4, range = 0..=16, unit = "px", group = "keys", needs = "is_own", per_game)]
     pub gap: u32,
-    /// Corners
-    #[setting(default = 8, range = 0..=22, unit = "px", group = "Keys", needs = "is_own", per_game)]
+    #[setting(default = 8, range = 0..=22, unit = "px", group = "keys", needs = "is_own", per_game)]
     pub corners: u32,
-    /// Font
-    #[setting(default = Font::Inter, group = "Keys", needs = "is_own", per_game)]
+    #[setting(default = Font::Inter, group = "keys", needs = "is_own", per_game)]
     pub font: Font,
-    /// Bold
-    #[setting(default = false, group = "Keys", needs = "is_own", per_game)]
+    #[setting(default = false, group = "keys", needs = "is_own", per_game)]
     pub bold: bool,
 
-    /// Colour
-    #[setting(default = Plate::Graphite, group = "Key at rest", needs = "is_own", per_game)]
+    #[setting(default = Plate::Graphite, group = "at_rest", needs = "is_own", per_game)]
     pub key: Plate,
-    /// Strength
-    #[setting(default = 80, range = 0..=100, step = 5, unit = "%", group = "Key at rest", needs = "is_own", per_game)]
+    #[setting(default = 80, range = 0..=100, step = 5, unit = "%", group = "at_rest", needs = "is_own", per_game)]
     pub key_strength: u32,
-    /// Outline
-    #[setting(default = 1.0, range = 0..=4, step = 0.5, unit = "px", group = "Key at rest", needs = "is_own", per_game)]
+    #[setting(default = 1.0, range = 0..=4, step = 0.5, unit = "px", group = "at_rest", needs = "is_own", per_game)]
     pub outline: f32,
 
-    /// Colour
-    #[setting(default = Ink::White, group = "Pressed key", needs = "is_own", per_game)]
+    #[setting(default = Ink::White, group = "pressed", needs = "is_own", per_game)]
     pub pressed: Ink,
-    /// Outline
-    #[setting(default = 2.0, range = 0..=4, step = 0.5, unit = "px", group = "Pressed key", needs = "is_own", per_game)]
+    #[setting(default = 2.0, range = 0..=4, step = 0.5, unit = "px", group = "pressed", needs = "is_own", per_game)]
     pub pressed_outline: f32,
-    /// Glow
-    #[setting(default = 0, range = 0..=24, unit = "px", group = "Pressed key", needs = "is_own", per_game)]
+    #[setting(default = 0, range = 0..=24, unit = "px", group = "pressed", needs = "is_own", per_game)]
     pub glow: u32,
-    /// Glow colour
-    #[setting(default = Ink::Blue, group = "Pressed key", needs = "is_own", per_game)]
+    #[setting(default = Ink::Blue, group = "pressed", needs = "is_own", per_game)]
     pub glow_color: Ink,
 
-    /// Plate behind the keys
-    #[setting(default = false, group = "Plate", needs = "is_own", per_game)]
+    #[setting(default = false, group = "plate", needs = "is_own", per_game)]
     pub has_plate: bool,
-    /// Colour
-    #[setting(default = Plate::Black, group = "Plate", needs = "is_own", per_game)]
+    #[setting(default = Plate::Black, group = "plate", needs = "is_own", per_game)]
     pub plate: Plate,
-    /// Strength
-    #[setting(default = 55, range = 0..=100, step = 5, unit = "%", group = "Plate", needs = "is_own", per_game)]
+    #[setting(default = 55, range = 0..=100, step = 5, unit = "%", group = "plate", needs = "is_own", per_game)]
     pub plate_strength: u32,
 }
 
 #[derive(Choices, Clone, Copy, Debug, PartialEq)]
 pub enum Keys {
-    /// Left hand
     LeftHand,
-    /// Minimal
-    /// W A S D
     Minimal,
-    /// Movement
-    /// W A S D, Shift, Ctrl and Space
     Movement,
-    /// Shooter
     Shooter,
-    /// MOBA
     Moba,
-    /// MMO
     Mmo,
-    /// Racing
     Racing,
-    /// Your own
     Own,
 }
 
 #[derive(Choices, Clone, Copy, PartialEq)]
 pub enum Preset {
-    /// Fill
-    /// A key fills up as far as it is pressed.
     Fill,
-    /// Edge
-    /// Only its outline lights up.
     Edge,
-    /// Rail
-    /// Letters on one plate, each with a bar below it.
     Rail,
 }
 
 #[derive(Choices, Clone, Copy, Debug, PartialEq)]
 pub enum Shows {
-    /// Fills up
     Fill,
-    /// Lights its outline
     Edge,
-    /// Fills a bar
     Bar,
 }
 
 #[derive(Choices, Clone, Copy, PartialEq)]
 pub enum Font {
-    /// Inter
     Inter,
-    /// Bahnschrift
     Bahnschrift,
-    /// Segoe UI
     SegoeUi,
 }
 
 #[derive(Choices, Clone, Copy, PartialEq)]
 pub enum Plate {
-    /// Black
     Black,
-    /// Graphite
     Graphite,
-    /// White
     White,
-    /// Blue
     Blue,
 }
 
 #[derive(Choices, Clone, Copy, PartialEq)]
 pub enum Ink {
-    /// White
     White,
-    /// Dark
     Dark,
-    /// Blue
     Blue,
-    /// Amber
     Amber,
 }
 

@@ -126,32 +126,32 @@ impl Part {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Games => "Game",
-            Self::Moments => "Moment",
-            Self::Tags => "Tag",
-            Self::SavedAs => "Saved as",
-            Self::Favourite => "Favourite",
-            Self::Created => "Date",
-            Self::Kept => "Where",
-            Self::Session => "Session",
-            Self::Length => "Length",
-            Self::Title => "Title",
+            Self::Games => t!("rule.name.games"),
+            Self::Moments => t!("rule.name.moments"),
+            Self::Tags => t!("rule.name.tags"),
+            Self::SavedAs => t!("rule.name.saved_as"),
+            Self::Favourite => t!("rule.name.favourite"),
+            Self::Created => t!("rule.name.created"),
+            Self::Kept => t!("rule.name.kept"),
+            Self::Session => t!("rule.name.session"),
+            Self::Length => t!("rule.name.length"),
+            Self::Title => t!("rule.name.title"),
         }
     }
 
     /// The words before its value.
     fn lead(self) -> &'static str {
         match self {
-            Self::Games => "from",
-            Self::Moments => "with",
-            Self::Tags => "tagged",
-            Self::SavedAs => "saved as",
-            Self::Favourite => "that are",
-            Self::Created => "in the",
-            Self::Kept => "kept",
-            Self::Session => "on",
-            Self::Length => "lasting",
-            Self::Title => "named",
+            Self::Games => t!("rule.lead.games"),
+            Self::Moments => t!("rule.lead.moments"),
+            Self::Tags => t!("rule.lead.tags"),
+            Self::SavedAs => t!("rule.lead.saved_as"),
+            Self::Favourite => t!("rule.lead.favourite"),
+            Self::Created => t!("rule.lead.created"),
+            Self::Kept => t!("rule.lead.kept"),
+            Self::Session => t!("rule.lead.session"),
+            Self::Length => t!("rule.lead.length"),
+            Self::Title => t!("rule.lead.title"),
         }
     }
 }
@@ -210,16 +210,19 @@ fn name_of(known: &[(String, String)], key: &str) -> String {
     known.iter().find(|(own, _)| own == key).map_or(key, |(_, name)| name).to_owned()
 }
 
-const SAVED_AS: [(SavedAs, &str, &str); 4] = [
-    (SavedAs::Manual, "Clip", "a clip"),
-    (SavedAs::Auto, "Auto clip", "an auto clip"),
-    (SavedAs::Recording, "Recording", "a recording"),
-    (SavedAs::Export, "Edit", "an edit"),
+/// A fixed choice: its value, how a list calls it, and how the sentence does.
+type Choice<T> = (T, Text, Text);
+
+const SAVED_AS: [Choice<SavedAs>; 4] = [
+    (SavedAs::Manual, text!("saved_as.manual"), text!("value.manual")),
+    (SavedAs::Auto, text!("saved_as.auto"), text!("value.auto")),
+    (SavedAs::Recording, text!("saved_as.recording"), text!("value.recording")),
+    (SavedAs::Export, text!("saved_as.edit"), text!("value.edit")),
 ];
-const KEPT: [(Kept, &str, &str); 3] = [
-    (Kept::ThisPcOnly, "Only on this PC", "only on this PC"),
-    (Kept::AlsoCopied, "Also in the cloud", "also in the cloud"),
-    (Kept::OnlyCopy, "Only in the cloud", "only in the cloud"),
+const KEPT: [Choice<Kept>; 3] = [
+    (Kept::ThisPcOnly, text!("kept.this_pc"), text!("value.this_pc")),
+    (Kept::AlsoCopied, text!("kept.also_copied"), text!("value.also_copied")),
+    (Kept::OnlyCopy, text!("kept.only_copy"), text!("value.only_copy")),
 ];
 const LAST_DAYS: [u32; 4] = [7, 30, 90, 365];
 
@@ -323,7 +326,7 @@ impl Rules {
             }
             Part::SavedAs => offers(&SAVED_AS, |own| self.saved_as.contains(own)),
             Part::Kept => offers(&KEPT, |own| self.places.contains(own)),
-            Part::Favourite => [(true, "Starred"), (false, "Not starred")]
+            Part::Favourite => [(true, t!("rule.starred")), (false, t!("rule.not_starred"))]
                 .map(|(key, label)| Offer {
                     key: key.to_string(),
                     label: label.to_owned(),
@@ -333,7 +336,7 @@ impl Rules {
             Part::Created => LAST_DAYS
                 .map(|days| Offer {
                     key: days.to_string(),
-                    label: format!("Last {days} days"),
+                    label: t!("rule.last_days", days),
                     is_on: self.created == Some(Created::LastDays(days)),
                 })
                 .into(),
@@ -392,33 +395,37 @@ impl Rules {
 
     fn value(&self, part: Part, known: &Known) -> String {
         match part {
-            Part::Games => list("or", self.games.iter().map(|game| name_of(&known.games, game))),
-            Part::Moments => list("or", self.events.iter().map(|rule| rule.words(known))),
+            Part::Games => any_of(self.games.iter().map(|game| name_of(&known.games, game))),
+            Part::Moments => any_of(self.events.iter().map(|rule| rule.words(known))),
             Part::Tags => {
-                let word = if self.asks_all_tags() { "and" } else { "or" };
-                list(word, self.tags.iter().flat_map(TagRule::tags).cloned())
+                let tags = self.tags.iter().flat_map(TagRule::tags).cloned();
+                if self.asks_all_tags() { all_of(tags) } else { any_of(tags) }
             }
-            Part::SavedAs => words(&SAVED_AS, &self.saved_as),
-            Part::Kept => words(&KEPT, &self.places),
+            Part::SavedAs => values(&SAVED_AS, &self.saved_as),
+            Part::Kept => values(&KEPT, &self.places),
             Part::Favourite => {
-                if self.favourite == Some(false) { "not starred" } else { "starred" }.to_owned()
+                let is_not = self.favourite == Some(false);
+                if is_not { t!("value.not_starred") } else { t!("value.starred") }.to_owned()
             }
             Part::Created => match self.created {
-                Some(Created::LastDays(1)) => "last day".to_owned(),
-                Some(Created::LastDays(days)) => format!("last {days} days"),
-                _ => "set dates".to_owned(),
+                Some(Created::LastDays(days)) => t!("value.last_days", days),
+                _ => t!("value.set_dates").to_owned(),
             },
-            Part::Session => list("or", self.facets.iter().map(|own| own.value.clone())),
+            Part::Session => any_of(self.facets.iter().map(|own| own.value.clone())),
             Part::Length => {
                 let secs = |ticks: i64| ticks / TICKS_IN_A_MILLISECOND / 1000;
                 match self.duration.map(|own| (own.min, own.max)) {
-                    Some((Some(min), Some(max))) => format!("{} to {} s", secs(min), secs(max)),
-                    Some((Some(min), None)) => format!("at least {} s", secs(min)),
-                    Some((None, Some(max))) => format!("at most {} s", secs(max)),
+                    Some((Some(min), Some(max))) => {
+                        t!("value.between", least = secs(min), most = secs(max))
+                    }
+                    Some((Some(min), None)) => t!("value.at_least", least = secs(min)),
+                    Some((None, Some(max))) => t!("value.at_most", most = secs(max)),
                     _ => String::new(),
                 }
             }
-            Part::Title => format!("“{}”", self.title.as_deref().unwrap_or_default()),
+            Part::Title => {
+                t!("value.quoted", title = self.title.as_deref().unwrap_or_default())
+            }
         }
     }
 }
@@ -435,11 +442,15 @@ impl MomentRule {
 
     /// `an ace`, `3 × kill`
     fn words(&self, known: &Known) -> String {
-        let name = name_of(&known.moments, &self.kind).to_lowercase();
-        let has_vowel = name.starts_with(['a', 'e', 'i', 'o', 'u']);
+        let name = name_of(&known.moments, &self.kind);
+        // German writes a noun large wherever it stands.
+        let kind = if backspin::words::language() == "de" { name } else { name.to_lowercase() };
         match self.at_least {
-            0 | 1 => format!("{} {name}", if has_vowel { "an" } else { "a" }),
-            count => format!("{count} × {name}"),
+            0 | 1 => {
+                let has_vowel = kind.starts_with(['a', 'e', 'i', 'o', 'u']);
+                t!("value.moment", article = if has_vowel { "an" } else { "a" }, kind)
+            }
+            count => t!("value.moments", count, kind),
         }
     }
 }
@@ -503,24 +514,25 @@ fn kept(clip: &Clip) -> Kept {
     }
 }
 
-/// The fixed choices of a part, by their names.
-fn offers<T>(all: &[(T, &str, &str)], is_on: impl Fn(&T) -> bool) -> Vec<Offer> {
-    let offer = |(own, label, _): &(T, &str, &str)| {
-        let label = (*label).to_owned();
-        Offer { key: label.clone(), label, is_on: is_on(own) }
+/// The fixed choices of a part; the key of each is its place.
+fn offers<T>(all: &[Choice<T>], is_on: impl Fn(&T) -> bool) -> Vec<Offer> {
+    let offer = |(at, (own, label, _)): (usize, &Choice<T>)| Offer {
+        key: at.to_string(),
+        label: (*label).into(),
+        is_on: is_on(own),
     };
-    all.iter().map(offer).collect()
+    all.iter().enumerate().map(offer).collect()
 }
 
-fn switch_known<T: Copy + PartialEq>(held: &mut Vec<T>, all: &[(T, &str, &str)], key: &str) {
-    if let Some((own, _, _)) = all.iter().find(|(_, label, _)| *label == key) {
+fn switch_known<T: Copy + PartialEq>(held: &mut Vec<T>, all: &[Choice<T>], key: &str) {
+    if let Some((own, _, _)) = key.parse().ok().and_then(|at: usize| all.get(at)) {
         switch(held, *own);
     }
 }
 
-fn words<T: PartialEq>(all: &[(T, &str, &str)], held: &[T]) -> String {
+fn values<T: PartialEq>(all: &[Choice<T>], held: &[T]) -> String {
     let held = all.iter().filter(|(own, _, _)| held.contains(own));
-    list("or", held.map(|(_, _, words)| (*words).to_owned()))
+    any_of(held.map(|(_, _, value)| (*value).into()))
 }
 
 fn switch<T: PartialEq>(held: &mut Vec<T>, value: T) {
@@ -531,11 +543,20 @@ fn switch<T: PartialEq>(held: &mut Vec<T>, value: T) {
 }
 
 /// `a, b or c`
-pub fn list(word: &str, all: impl Iterator<Item = String>) -> String {
+fn any_of(all: impl Iterator<Item = String>) -> String {
+    listed(all, |first, last| t!("list.or", first, last))
+}
+
+/// `a, b and c`
+pub fn all_of(all: impl Iterator<Item = String>) -> String {
+    listed(all, |first, last| t!("list.and", first, last))
+}
+
+fn listed(all: impl Iterator<Item = String>, joined: impl Fn(&str, &str) -> String) -> String {
     let mut all: Vec<String> = all.collect();
     match all.pop() {
         Some(last) if all.is_empty() => last,
-        Some(last) => format!("{} {word} {last}", all.join(", ")),
+        Some(last) => joined(&all.join(", "), &last),
         None => String::new(),
     }
 }

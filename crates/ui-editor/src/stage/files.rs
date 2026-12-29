@@ -31,7 +31,7 @@ use super::jobs::{self, Op};
 use super::on_copy::{self, CopySave};
 use super::receive::Saving;
 use super::session::{Cut, Delete};
-use super::{Editor, EditorAction, TrackLevel, overlay};
+use super::{Editor, EditorAction, TrackLevel, choice, overlay};
 use crate::logic::export::{CutPlan, ExportPlan, Made, verdict};
 
 /// Why neither of Trim's saves can run now; `None` when they can.
@@ -103,6 +103,7 @@ pub(super) fn cut(editor: &mut Editor) {
     editor.drafts.remove(&session.entry.id);
     // The look the user set goes into the sidecar before the cut rewrites it.
     overlay::flush(editor, true);
+    choice::flush(editor, true);
     let Some(session) = editor.session.as_mut() else { return };
     if editor.remote.is_some() {
         // The app cuts it (module doc); the copy plays on until then.
@@ -137,6 +138,7 @@ pub(super) fn save_new(editor: &mut Editor) {
         made,
         editor.env.labels,
     );
+    plan.sidecar.layers = session.choice.to_save(sidecar);
     if let Some(overlay) = &session.overlay {
         // The look as the user has it now, also while its write is on its way.
         plan.sidecar.overlay.clone_from(&overlay.own);

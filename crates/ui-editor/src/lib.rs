@@ -3,7 +3,7 @@
 //!
 //! Both pages are one grid from the window's top: a 56 px header, the picture panel and the side
 //! panel side by side, and the bottom panel with the 16-frame filmstrip and the control row. The
-//! Viewer's side panel holds the Name, the Moments, the Sound per track and the Details;
+//! Viewer's side panel holds the Name, the Sound per track and the Details;
 //! Trim's holds the Start and End steppers, the keep switches of the tracks, "Snap to moments" and
 //! the new clip's size. Trim's Save keeps the start and end in the clip's sidecar and the Viewer
 //! plays that part from then on; "Save as new clip" writes the kept part to a new file, losslessly

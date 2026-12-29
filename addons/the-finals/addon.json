@@ -3,7 +3,7 @@
   "name": "THE FINALS",
   "version": "1.0.0",
   "contract": 3,
-  "description": "Auto clips of your multi-kills, read from the banner below the crosshair.",
+  "description": "Auto clips of your multi-kills.",
   "author": "Northbyte",
   "has_code": false,
   "contributions": [],

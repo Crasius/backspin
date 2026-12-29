@@ -226,6 +226,7 @@ impl Clip {
             brought_back: false,
             moved_from: Vec::new(),
             input_removed: false,
+            layers: bsp_model::clip::layers::Own::Unsaid,
             ext: std::collections::BTreeMap::new(),
             collections: Vec::new(),
             rounds: Vec::new(),
@@ -611,10 +612,20 @@ pub fn settle(harness: &mut Harness<'_, App>) {
             continue;
         }
         if !state.library.is_busy() {
+            assert_eq!(clashes(harness), Vec::<String>::new(), "each widget has an id of its own");
             return;
         }
         state.wakes.next();
     }
+}
+
+/// What egui painted over widgets that share an id, which only a debug build does.
+fn clashes(harness: &Harness<'_, App>) -> Vec<String> {
+    let texts = harness.output().shapes.iter().filter_map(|clipped| match &clipped.shape {
+        egui::Shape::Text(text) => Some(text.galley.text()),
+        _ => None,
+    });
+    texts.filter(|text| text.contains(" use of ")).map(str::to_owned).collect()
 }
 
 /// The mouse wheel under the pointer: `down` in `unit`s, then settled. Put the pointer in the

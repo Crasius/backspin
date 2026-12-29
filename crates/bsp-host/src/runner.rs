@@ -35,7 +35,7 @@ use backspin_contract::link::About;
 use backspin_contract::message::{
     Changed, FromAddon, GameRun, Level, PORTION, Ticket, ToAddon, ViewId,
 };
-use backspin_contract::op::{Answer, FaultKind, Op, Question};
+use backspin_contract::op::{Answer, Op, Question};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::{Blob, encode};
@@ -47,8 +47,8 @@ use bsp_wasm::{Instance, Limits, thread_time};
 use crate::code::Codes;
 use crate::core::{Event, STORAGE, Stored};
 use crate::http::Lines;
-use crate::keep::Keep;
-use crate::library::{Clips, Held, Library, fault};
+use crate::keep::{self, Keep};
+use crate::library::{Clips, Held, Library};
 use crate::mail::{Click, Letter, Mail, Taken};
 use crate::permission;
 use crate::pictures::Pictures;
@@ -67,7 +67,7 @@ pub(crate) struct Shared {
     pub(crate) codes: Codes,
     pub(crate) library: Library,
     pub(crate) windows: Arc<Windows>,
-    /// The game that runs, by its id.
+    /// The games that run, the one in front first.
     pub(crate) running: RwLock<Vec<GameRun>>,
     pub(crate) language: RwLock<String>,
     pub(crate) limits: Limits,
@@ -117,6 +117,7 @@ pub(crate) struct Run {
     pub(crate) shared: Arc<Shared>,
     pub(crate) events: Sender<Event>,
     /// Which start it is, counted over all add-ons.
+    #[expect(clippy::struct_field_names, reason = "every message calls it so")]
     pub(crate) run: u64,
 }
 
@@ -193,13 +194,12 @@ impl Run {
     fn input<T>(&self, clip: ClipId, read: impl FnOnce(&mut Input) -> Option<T>) -> Option<T> {
         let mut inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
         let at = inputs.iter().position(|(own, _)| *own == clip);
-        let mut input = match at.and_then(|at| inputs.remove(at)) {
-            Some((_, input)) => input,
-            None => {
-                let held = self.shared.library.get(clip).filter(|held| held.has_input)?;
-                // Most clips have none.
-                Recorded::open(&input_path(&held.video)).ok()?
-            }
+        let mut input = if let Some((_, input)) = at.and_then(|at| inputs.remove(at)) {
+            input
+        } else {
+            let held = self.shared.library.get(clip).filter(|held| held.has_input)?;
+            // Most clips have none.
+            Recorded::open(&input_path(&held.video)).ok()?
         };
         let said = read(&mut input);
         inputs.truncate(INPUTS - 1);
@@ -466,7 +466,7 @@ impl Runner {
         let Some(written) = self.run.life.while_living(|| write(&self.run.keep)) else { return };
         let result = written.map(|()| Blob::default()).map_err(|error| {
             tracing::warn!("{}: `{name}` was not kept: {error}", self.run.package.id);
-            fault(FaultKind::Failed, format!("`{name}` was not kept: {error}"))
+            keep::fault_of(&format!("`{name}`"), &error)
         });
         self.run.mail.send(Letter::Message(ToAddon::Done { ticket, result }));
     }
@@ -608,8 +608,8 @@ mod tests {
         let portions: Vec<Vec<Clip>> = all
             .into_iter()
             .filter_map(|message| match message {
-                ToAddon::Ahead { clips, .. } => Some(clips),
-                ToAddon::Show { subject: Subject::Clips(clips), .. } => Some(clips),
+                ToAddon::Ahead { clips, .. }
+                | ToAddon::Show { subject: Subject::Clips(clips), .. } => Some(clips),
                 _ => None,
             })
             .collect();

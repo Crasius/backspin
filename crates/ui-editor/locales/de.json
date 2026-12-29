@@ -1,4 +1,10 @@
 {
+  "layers": {
+    "show": "Overlay auf diesem Clip zeigen",
+    "show_key": "Overlay (T)",
+    "whose": "Wessen Overlay",
+    "reset": "Wieder der allgemeineren Wahl folgen"
+  },
   "input": {
     "newer": "Mit einer neueren Version von Backspin aufgenommen.",
     "damaged": "Die Eingabedaten ließen sich nicht lesen.",

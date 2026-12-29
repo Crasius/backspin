@@ -12,15 +12,20 @@ use backspin_contract::package::Package;
 use backspin_contract::place::{Content, Contribution, Mark, Place};
 use backspin_contract::view::{Icon, Kind, Look, Node, TextStyle, Tone};
 use backspin_contract::{Blob, encode};
+use bsp_model::clip::Sidecar;
+use bsp_model::clip::layers::{Layers, Own};
+use bsp_model::settings::LayerSettings;
 use bsp_model::time::TimeSpan;
 use egui::accesskit::Role;
 use egui::{Key, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_editor::Mode;
+use ui_editor::{EditorAction, Mode};
 use ui_theme::test_support::shots;
 use ui_view::{Kept, Link, Places};
 
 use crate::fixture::{BOARD_KINDS, BOARD_MOMENTS};
+use crate::overlay::click;
+use crate::overlay_keys::choose;
 use crate::rig::Rig;
 use crate::shots::board;
 
@@ -78,7 +83,7 @@ impl Kept for Nothing {
     fn keep(&self, _: &str, _: &[u8]) {}
 }
 
-fn contribution(id: &str, place: Place, title: &str) -> Contribution {
+fn contribution(id: &str, place: &Place, title: &str) -> Contribution {
     let json = serde_json::json!({ "id": id, "place": place, "title": title, "game": "cs2" });
     serde_json::from_value(json).unwrap()
 }
@@ -173,10 +178,10 @@ fn of_a_match() -> Vec<(Contribution, Content)> {
         kill("0:32", "Milo", "USP-S, headshot"),
     ]);
     vec![
-        (contribution("kills", Place::Moments, ""), Content::Marks(moments)),
-        (contribution("rounds", Place::Lane, "Rounds"), Content::Marks(rounds)),
-        (contribution("calls", Place::Lane, "Utility"), Content::Marks(calls)),
-        (contribution("match", Place::PlayerPanel, "Match"), Content::View(panel)),
+        (contribution("kills", &Place::Moments, ""), Content::Marks(moments)),
+        (contribution("rounds", &Place::Lane, "Rounds"), Content::Marks(rounds)),
+        (contribution("calls", &Place::Lane, "Utility"), Content::Marks(calls)),
+        (contribution("match", &Place::PlayerPanel, "Match"), Content::View(panel)),
     ]
 }
 
@@ -189,10 +194,26 @@ fn open(name: &str, mode: Mode, host: &Host) -> (Rig, impl Sized + use<>) {
     (rig, dir)
 }
 
-fn jumps(rig: &Rig) -> Vec<String> {
+/// The clip's moments as full screen lists them.
+fn jumps(rig: &mut Rig) -> Vec<String> {
+    for button in ["Full screen", "Moments"] {
+        rig.harness.get_by_role_and_label(Role::Button, button).click();
+        rig.harness.run_steps(2);
+    }
     let buttons = rig.harness.query_all_by_role(Role::Button);
     let names = buttons.filter_map(|node| node.accesskit_node().label());
-    names.filter(|name| name.starts_with("Jump to the ")).collect()
+    let jumps = names.filter(|name| name.starts_with("Jump to the ")).collect();
+    for _ in 0..2 {
+        rig.press(Key::Escape);
+        rig.harness.run_steps(2);
+    }
+    assert!(!rig.shell().editor().is_fullscreen());
+    jumps
+}
+
+/// Whether the clip's details show beside it.
+fn has_details(rig: &Rig) -> bool {
+    rig.harness.query_by_role_and_label(Role::Heading, "Listening mix").is_some()
 }
 
 fn rest_on(rig: &mut Rig, at: egui::Pos2) {
@@ -211,7 +232,7 @@ fn an_add_on_names_a_moment_and_brings_its_own_with_lanes_and_a_panel() {
     let (mut rig, _dir) = open("added-viewer", Mode::Viewer, &host);
     shot(&mut rig, "added-viewer");
     assert_eq!(
-        jumps(&rig),
+        jumps(&mut rig),
         [
             "Jump to the kill at 0:12",
             "Jump to the headshot at 0:17",
@@ -248,13 +269,13 @@ fn an_add_on_names_a_moment_and_brings_its_own_with_lanes_and_a_panel() {
     rig.harness.get_by_role_and_label(Role::Tab, "Match").click();
     rig.harness.run_steps(3);
     assert!(rig.harness.query_by_label("Mirage, 13 to 9").is_some());
-    assert!(jumps(&rig).is_empty(), "the details made room");
+    assert!(!has_details(&rig), "the details made room");
     shot(&mut rig, "added-panel");
     let kept = rig.shell().editor().panel().cloned();
     assert_eq!(kept, Some(("matches".into(), "match".into())));
     rig.harness.get_by_role_and_label(Role::Tab, "Details").click();
     rig.harness.run_steps(3);
-    assert_eq!(jumps(&rig).len(), 6);
+    assert!(has_details(&rig));
 }
 
 #[test]
@@ -266,10 +287,10 @@ fn without_an_answer_and_with_an_empty_one_the_player_is_as_without_add_ons() {
         (own, if is_lane { Content::Marks(Vec::new()) } else { Content::Nothing }, content)
     });
     let host = Host::with(nothing.map(|(own, content, _)| (own, content)).collect());
-    let (rig, _dir) = open("added-empty", Mode::Viewer, &host);
+    let (mut rig, _dir) = open("added-empty", Mode::Viewer, &host);
     assert_eq!(rig.places(), expected);
     assert!(rig.harness.query_all_by_role(Role::Tab).next().is_none(), "no tabs");
-    assert_eq!(jumps(&rig).len(), 5);
+    assert_eq!(jumps(&mut rig).len(), 5);
 }
 
 #[test]
@@ -280,7 +301,7 @@ fn switching_the_add_on_off_takes_everything_of_it_away() {
     host.say(Vec::new());
     rig.harness.run_steps(3);
     assert_eq!(rig.places().added, Rect::NOTHING);
-    assert_eq!(jumps(&rig).len(), 5, "the clip's own moments");
+    assert_eq!(jumps(&mut rig).len(), 5, "the clip's own moments");
     assert!(rig.harness.query_all_by_role(Role::Tab).next().is_none());
 }
 
@@ -384,9 +405,9 @@ fn way(size: [u32; 2], at: Span) -> Drawing {
 }
 
 fn with_layers() -> Host {
-    let mut own = contribution("score", Place::Overlay, "Score");
+    let mut own = contribution("score", &Place::Overlay, "Score");
     own.stands = Some([1.0, 0.0]);
-    let all = [own, contribution("way", Place::Overlay, "Mouse way")];
+    let all = [own, contribution("way", &Place::Overlay, "Mouse way")];
     let host = Host::with(all.map(|own| (own, Content::Nothing)).into());
     host.0.borrow_mut().paints = vec![("score".into(), score), ("way".into(), way)];
     host
@@ -414,10 +435,57 @@ fn score_rect(rig: &Rig) -> Option<Rect> {
     nodes.find(|node| node.accesskit_node().label().is_some_and(named)).map(|node| node.rect())
 }
 
+/// The layers of every clip without its own switches, as the settings hold them.
+fn switch_on(rig: &mut Rig) {
+    let all = Some(Layers { on: true, ..Layers::default() });
+    rig.editor().set_layer_defaults(&LayerSettings { all, ..LayerSettings::default() });
+    rig.harness.run_steps(4);
+}
+
+/// The open clip's sidecar as the disk holds it once the stage's writes are through.
+fn kept(rig: &mut Rig) -> Sidecar {
+    rig.settle("the writes", |shell| !shell.editor().is_busy());
+    let clip = rig.last_update().expect("the clip was written");
+    bsp_store::library::read_entry(&clip.video_path).unwrap().sidecar
+}
+
+#[test]
+fn the_user_says_which_layers_stand_over_a_clip_and_over_all_clips_of_its_game() {
+    let host = with_layers();
+    let (mut rig, _dir) = open("layers-switched", Mode::Viewer, &host);
+    assert_eq!((score_rect(&rig), stretches(&host).len()), (None, 0), "off at first, none asked");
+    rig.press(Key::T);
+    rig.harness.run_steps(4);
+    assert!(score_rect(&rig).is_some());
+    click(&mut rig, Role::Switch, "Mouse way");
+    let own = kept(&mut rig).own_layers().expect("the clip's own");
+    assert!(own.shows("matches", "score") && !own.shows("matches", "way"));
+    shot(&mut rig, "layers-switched");
+
+    let clip = kept(&mut rig);
+    let (game, name) = (clip.game, clip.game_name);
+    choose(&mut rig, "Whose overlay", &name);
+    assert_eq!(score_rect(&rig), None, "those of the game are still off");
+    click(&mut rig, Role::Switch, "Show the overlay on this clip");
+    rig.harness.run_steps(2);
+    assert!(score_rect(&rig).is_some());
+    let told = rig.shell().actions.iter().rev().find_map(|action| match action {
+        EditorAction::LayerDefaults(own) => Some((**own).clone()),
+        _ => None,
+    });
+    assert!(told.expect("the app hears of it").games[&game].on);
+    assert_eq!(kept(&mut rig).own_layers(), Some(own), "the clip keeps its own");
+
+    choose(&mut rig, "Whose overlay", "This clip");
+    click(&mut rig, Role::Button, "Follow the wider choice again");
+    assert_eq!(kept(&mut rig).layers, Own::Follows, "it follows its game");
+}
+
 #[test]
 fn a_layer_is_painted_ahead_while_the_clip_plays_and_frame_by_frame_while_it_stands() {
     let host = with_layers();
     let (mut rig, _dir) = open("layers", Mode::Viewer, &host);
+    switch_on(&mut rig);
     shot(&mut rig, "layers-viewer");
     let standing = stretches(&host);
     assert!(standing.iter().all(|(_, count)| *count == 1), "{standing:?}");
@@ -434,6 +502,7 @@ fn a_layer_is_painted_ahead_while_the_clip_plays_and_frame_by_frame_while_it_sta
 fn the_user_moves_a_layer_and_the_add_on_paints_nothing_again() {
     let host = with_layers();
     let (mut rig, _dir) = open("layers-moved", Mode::Viewer, &host);
+    switch_on(&mut rig);
     let before = score_rect(&rig).expect("the layer");
     let picture = rig.places().picture;
     assert!(before.center().x > picture.center().x && before.center().y < picture.center().y);

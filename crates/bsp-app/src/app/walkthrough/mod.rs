@@ -53,6 +53,7 @@ mod menu_walkthrough;
 mod moving_walkthrough;
 mod navigation_walkthrough;
 mod notice_walkthrough;
+mod overlay_circle;
 mod places_walkthrough;
 mod preview_walkthrough;
 mod quick_settings_walkthrough;

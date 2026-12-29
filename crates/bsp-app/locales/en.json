@@ -495,6 +495,7 @@
       "title": "Send to {to}?",
       "clip": "“{clip}”, {size}, leaves this PC.",
       "clips": "{count, plural, one {{count} clip} other {{count} clips}}, {size}, will leave this PC.",
+      "knows": "It has heard your clips or seen your keys, and may send some of that.",
       "as_set_up": "Clips go there as you set it up.",
       "from_now_on": "After this, {name} sends to {to} without asking.",
       "yes": "Send"

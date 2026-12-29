@@ -230,7 +230,7 @@ impl Keeper {
                 None => self.does.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match next {
-                Ok(Do::Say(message)) => self.say(*message),
+                Ok(Do::Say(message)) => self.say(&message),
                 Ok(Do::Needs(needs)) => self.needs(needs),
                 Ok(Do::Ended(why)) => self.ended(&why),
                 Err(RecvTimeoutError::Timeout) => {
@@ -258,27 +258,27 @@ impl Keeper {
         self.needs = needs;
         if self.client.is_none() && self.is_wanted() {
             // One is on since this moment: its game runs already, or it works without one.
-            self.say(ToHost::Running(self.running.clone()));
+            self.say(&ToHost::Running(self.running.clone()));
         }
     }
 
-    fn say(&mut self, message: ToHost) {
-        if let ToHost::Running(runs) = &message {
+    fn say(&mut self, message: &ToHost) {
+        if let ToHost::Running(runs) = message {
             self.running.clone_from(runs);
         }
         // That no game runs is no reason to start a host.
-        let is_silence = matches!(&message, ToHost::Running(runs) if runs.is_empty());
+        let is_silence = matches!(message, ToHost::Running(runs) if runs.is_empty());
         if self.client.is_none() && is_silence && !self.is_wanted() {
             return;
         }
-        let ask = if let ToHost::Heard { ask, .. } = &message { Some(*ask) } else { None };
+        let ask = if let ToHost::Heard { ask, .. } = message { Some(*ask) } else { None };
         let is_new = self.client.is_none();
         let sent = self.reach().and_then(|client| {
             // A new line said which game runs.
             if is_new && matches!(message, ToHost::Running(_)) {
                 return Ok(());
             }
-            client.send(&message).map_err(|error| error.to_string())
+            client.send(message).map_err(|error| error.to_string())
         });
         match (sent, ask) {
             (Ok(()), Some(ask)) => {
@@ -376,7 +376,7 @@ impl Keeper {
         let now = self.clock.now();
         self.tried = (now.since(self.since) < LIVES).then_some(now);
         if self.is_wanted() {
-            self.say(ToHost::Running(self.running.clone()));
+            self.say(&ToHost::Running(self.running.clone()));
         }
     }
 

@@ -49,6 +49,7 @@ use bsp_i18n::Language;
 use bsp_input::{Capture, InputLog};
 use bsp_ipc::{IpcServer, RECORDER, SingleInstance, default_pipe_name, host_pipe_name};
 use bsp_model::control::Pipeline;
+use bsp_model::control::codec_test::TestedGpu;
 use bsp_model::settings::{HotkeyAction, HotkeySettings};
 use bsp_model::time::{Clock, QpcClock};
 use bsp_store::AppPaths;
@@ -119,18 +120,14 @@ pub fn run(
     }
     beside::keep_apart(&mut loaded.settings);
     bsp_i18n::set_language(loaded.settings.general.language.over(system));
-    let programs_dir = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned()));
-    let programs_dir = programs_dir.unwrap_or_default();
+    let programs_dir = programs_dir();
     let host = start_host_link(programs_dir.clone(), &clock);
     load_games(&paths, &programs_dir, host.as_ref());
     let detected = games_file::load(&paths);
     if let Some(note) = &detected.note {
         warn!("games.json: {note:?}");
     }
-    let (tested, note) = codecs::load(&paths);
-    if let Some(note) = note {
-        warn!("codecs.json: {note:?}");
-    }
+    let tested = tested_codecs(&paths);
     log_tuning(&process::tune());
     let queue = ControlQueue::new();
     let server = start_server(&queue, &clock);
@@ -212,6 +209,21 @@ fn start_host_link(programs: PathBuf, clock: &Arc<dyn Clock>) -> Option<HostLink
     name.and_then(|name| HostLink::new(name, start, Arc::clone(clock)))
         .inspect_err(|e| error!("add-ons say nothing: the line to their host did not start: {e}"))
         .ok()
+}
+
+/// The folder this program lies in, with the other programs of the app.
+fn programs_dir() -> PathBuf {
+    let own = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned()));
+    own.unwrap_or_default()
+}
+
+/// What an earlier run found out about the graphics cards' codecs.
+fn tested_codecs(paths: &AppPaths) -> Vec<TestedGpu> {
+    let (tested, note) = codecs::load(paths);
+    if let Some(note) = note {
+        warn!("codecs.json: {note:?}");
+    }
+    tested
 }
 
 /// Reads the games from the packages that are on (`bsp_games`).

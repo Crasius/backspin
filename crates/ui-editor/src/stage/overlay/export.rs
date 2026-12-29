@@ -14,8 +14,7 @@
 //!   without it, so the side panel still shows the Details. It is greyed while there is nothing
 //!   to export or the export cannot start, and its tooltip says why: the layer is off, no part
 //!   is on, the track is still read, a clip is being exported, the clip is being cut or deleted.
-//!   Where add-ons draw over the clip, theirs is enough: they are burnt in too, whatever the
-//!   overlay shows.
+//!   Where add-ons draw over the clip, theirs are burnt in and the app draws nothing itself.
 //! - **It says that it re-encodes** before it runs (rule `ui`, Player and editor): its tooltip,
 //!   and the line under the bar while it runs.
 //! - **What is exported** is the overlay the clip shows by itself (its own, else its game's,
@@ -34,6 +33,7 @@
 use std::sync::Arc;
 
 use bsp_i18n::{Value, t};
+use bsp_model::clip::InputOverlay;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::OverlaySettings;
 use bsp_store::library::ClipEntry;
@@ -47,6 +47,7 @@ use ui_theme::toasts::{Toasts, WaysOut};
 use ui_widgets::controls::buttons::{self, Button};
 use ui_widgets::controls::slider;
 
+use super::Overlay;
 use super::section::{self, GAP};
 use crate::input::State;
 use crate::logic::export::{Made, OverlayExportPlan};
@@ -157,15 +158,19 @@ impl Exports {
     }
 
     /// What the section of `session` shows at the input time `now` (module doc); `None` for a
-    /// clip without input data.
+    /// clip nothing can stand over. `is_over` says whether layers of add-ons stand over it, `None`
+    /// where there are none.
     pub(in crate::stage) fn row(
         &self,
         session: &Session,
         defaults: &OverlaySettings,
-        has_layers: bool,
+        is_over: Option<bool>,
         now: f64,
     ) -> Option<Row> {
-        let overlay = session.overlay.as_ref()?;
+        let overlay = session.overlay.as_ref();
+        if overlay.is_none() && is_over.is_none() {
+            return None;
+        }
         let id = session.entry.id;
         if let Some(running) = self.running.as_ref().filter(|running| running.source.id == id) {
             let (fraction, is_cancelling) =
@@ -173,28 +178,39 @@ impl Exports {
             let blocker = Some(t!("overlay.save.busy"));
             return Some(Row { blocker, below: Below::Running { fraction, is_cancelling } });
         }
-        let game = &session.entry.sidecar.game;
-        let shown = super::home(overlay.own.as_ref(), Whose::Clip, game, defaults);
         let blocker = if self.running.is_some() {
             Some(t!("overlay.save.other_busy"))
         } else if session.delete == Delete::Writing || session.cut == Cut::Writing {
             Some(t!("overlay.save.changing"))
-        } else if has_layers && !shown.on {
-            None
-        } else if !shown.on {
-            Some(t!("overlay.save.is_off"))
-        } else if !shown.mouse.on && !shown.keys.on {
-            Some(t!("overlay.save.no_part"))
+        } else if let Some(is_over) = is_over {
+            (!is_over).then(|| t!("overlay.save.is_off"))
         } else {
-            match overlay.layer.state {
-                State::Loading => Some(t!("overlay.save.loading")),
-                State::Unreadable(_) => Some(t!("overlay.save.unreadable")),
-                State::Ready(_) => None,
-            }
+            overlay.and_then(|overlay| own_blocker(overlay, session, defaults))
         };
         let told = self.told.filter(|(told, _, until)| *told == id && now < *until);
         let below = told.map_or(Below::Nothing, |(_, told, until)| Below::Told(told, until - now));
         Some(Row { blocker, below })
+    }
+}
+
+/// Why the overlay the app draws itself cannot be saved now.
+fn own_blocker(
+    overlay: &Overlay,
+    session: &Session,
+    defaults: &OverlaySettings,
+) -> Option<&'static str> {
+    let game = &session.entry.sidecar.game;
+    let shown = super::home(overlay.own.as_ref(), Whose::Clip, game, defaults);
+    if !shown.on {
+        return Some(t!("overlay.save.is_off"));
+    }
+    if !shown.mouse.on && !shown.keys.on {
+        return Some(t!("overlay.save.no_part"));
+    }
+    match overlay.layer.state {
+        State::Loading => Some(t!("overlay.save.loading")),
+        State::Unreadable(_) => Some(t!("overlay.save.unreadable")),
+        State::Ready(_) => None,
     }
 }
 
@@ -203,21 +219,24 @@ impl Exports {
 pub(in crate::stage) fn start(editor: &mut Editor, ctx: &Context) {
     let Some(session) = editor.session.as_ref() else { return };
     let now = ctx.input(|input| input.time);
-    let row = {
-        let has_layers = editor.layers.is_there;
-        editor.exports.row(session, &editor.overlay_defaults, has_layers, now)
-    };
-    let is_free = row.is_some_and(|row| row.blocker.is_none());
-    let Some(overlay) = session.overlay.as_ref().filter(|_| is_free) else { return };
+    let is_over = editor.layers.is_over(session, &editor.layer_defaults);
+    let row = editor.exports.row(session, &editor.overlay_defaults, is_over, now);
+    if row.is_none_or(|row| row.blocker.is_some()) {
+        return;
+    }
     let sidecar = &session.entry.sidecar;
-    let shown =
-        super::home(overlay.own.as_ref(), Whose::Clip, &sidecar.game, &editor.overlay_defaults);
+    // Where add-ons draw, the exporter asks them; the app draws nothing itself.
+    let own = session.overlay.as_ref().filter(|_| is_over.is_none());
+    let shown = own.map_or_else(InputOverlay::default, |overlay| {
+        super::home(overlay.own.as_ref(), Whose::Clip, &sidecar.game, &editor.overlay_defaults)
+            .clone()
+    });
     let clock = editor.env.clock.as_ref();
     let created = clock.wall_now();
     let local = created.with_offset_minutes(editor.env.utc_offset_minutes);
     let made = Made { id: ClipId::new(clock), created, local };
     let video = session.entry.video_path.as_path();
-    let plan = OverlayExportPlan::new((sidecar, video), shown.clone(), made);
+    let plan = OverlayExportPlan::new((sidecar, video), shown, made);
     let wake = ctx.clone();
     let watch = Arc::new(ExportWatch::new(move || wake.request_repaint()));
     let running = Running { source: session.entry.clone(), watch: Arc::clone(&watch) };
@@ -280,7 +299,7 @@ pub(super) fn head_width(ui: &Ui, stage: &Stage<'_>) -> f32 {
 }
 
 /// "Save with overlay" at the right end of the head's `room` (module doc).
-pub(super) fn head(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect) {
+pub(in crate::stage) fn head(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect) {
     let Some(row) = stage.overlay_export else { return };
     let is_free = row.blocker.is_none();
     let (name, words) = (t!("overlay.save.name"), head_words(ui));
@@ -294,7 +313,7 @@ pub(super) fn head(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect) {
 
 /// The rows below the parts: the progress and the line under it while the clip is exported, the
 /// result's line while it is fresh, nothing at rest (module doc).
-pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>) {
+pub(in crate::stage) fn show(ui: &mut Ui, stage: &mut Stage<'_>) {
     let Some(row) = stage.overlay_export else { return };
     if row.below == Below::Nothing {
         return;

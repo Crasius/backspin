@@ -19,8 +19,8 @@ use bsp_media::RgbaImage;
 use bsp_model::game::GameId;
 use bsp_model::settings::Theme;
 use bsp_store::library::picture;
-use egui::accesskit::Role;
-use egui::{Key, Modifiers, MouseWheelUnit, Vec2, pos2, vec2};
+use egui::accesskit::{Role, Toggled};
+use egui::{Key, Modifiers, MouseWheelUnit, Pos2, Rect, Vec2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_library::logic::filter::{Filter, Pick};
@@ -242,17 +242,18 @@ fn host() -> Added {
     (host, addons)
 }
 
-/// A line that shows `clips` on the wall.
-fn shows(label: &str, clips: &[u128]) -> Node {
-    let kind = Kind::Button {
+/// A line that shows `clips` on the wall, over the lines below it.
+fn shows(label: &str, clips: &[u128], below: Vec<Node>) -> Node {
+    let kind = Kind::Item {
         label: label.to_owned(),
         icon: Some(Icon("stack".into())),
-        weight: Weight::Quiet,
-        is_busy: false,
+        trailing: clips.len().to_string(),
+        starts_closed: false,
     };
     let clips = clips.iter().copied().map(Id).collect();
     let mut node = Node::from(kind);
     node.look.shows = Some(Shows { title: label.to_owned(), clips, key: label.to_owned() });
+    node.children = below;
     node
 }
 
@@ -260,19 +261,23 @@ fn shows(label: &str, clips: &[u128]) -> Node {
 fn collections(aces: &[u128]) -> Content {
     let mut list = Node::from(Kind::Column);
     list.look.gap = Some(Space::None);
+    let below = vec![shows("Clutches", &[15, 40], Vec::new()), shows("Aces", aces, Vec::new())];
     list.children = vec![
-        shows("Highlights", &[1, 2, 7, 15, 40]),
-        shows("Aces", aces),
-        shows("For the montage", &[5, 9, 31]),
+        shows("Highlights", &[1, 2, 7, 15, 40], below),
+        shows("For the montage", &[5, 9, 31], Vec::new()),
     ];
-    let mut new = Node::from(Kind::Button {
-        label: String::new(),
-        icon: Some(Icon("plus".into())),
-        weight: Weight::Quiet,
-        is_busy: false,
-    });
-    new.look.hint = "New collection".to_owned();
-    list.tools = vec![new];
+    list.tools = [("Find a collection", "magnifying_glass"), ("New collection", "plus")]
+        .map(|(hint, icon)| {
+            let mut tool = Node::from(Kind::Button {
+                label: String::new(),
+                icon: Some(Icon(icon.into())),
+                weight: Weight::Quiet,
+                is_busy: false,
+            });
+            tool.look.hint = hint.to_owned();
+            tool
+        })
+        .into();
     Content::View(list)
 }
 
@@ -296,6 +301,26 @@ fn with_rail((host, mut addons): Added) -> Added {
     host.show("organise", "rules", About::Shown("Aces".to_owned()), line(rules));
     let record = "7 matches, 5 won, most kills with Ahri";
     host.show("records", "record", About::Game(LEAGUE.to_owned()), line(record));
+    (host, addons)
+}
+
+fn stat(value: &str, label: &str) -> Node {
+    Node::from(Kind::Stat { value: value.to_owned(), label: label.to_owned() })
+}
+
+/// VALORANT's match in one line under a heading of its own, as its wall alone shows it.
+fn with_own((host, addons): Added) -> Added {
+    let mut row = Node::from(Kind::Row);
+    row.look.gap = Some(Space::Large);
+    row.children =
+        vec![stat("13 : 9", "Ascent"), stat("24 / 14 / 6", "Jett"), stat("31 %", "Headshots")];
+    let heading = Heading {
+        title: "Jett".to_owned(),
+        single_game_view: Some(row.into()),
+        ..Heading::default()
+    };
+    let own = Group { in_one_line: true, ..group("v1", 7..15, heading) };
+    host.show("valorant", "wall", About::Library(VALORANT.to_owned()), Content::Groups(vec![own]));
     (host, addons)
 }
 
@@ -526,6 +551,22 @@ fn a_groups_own_menu_acts_and_an_add_on_that_is_off_leaves_the_plain_wall() {
 }
 
 #[test]
+fn all_clips_is_lit_only_when_nothing_narrows_the_wall_and_takes_away_what_does() {
+    let filter = Filter { search: "round".to_owned(), ..only(LEAGUE) };
+    let (mut harness, _host, _scratch) = stage_of(with_rail(host()), filter, Theme::Dark, BOARD);
+    let is_lit = |harness: &Harness<'_, App>| {
+        let line = harness.get_by_label_contains("All clips, ");
+        line.accesskit_node().toggled() == Some(Toggled::True)
+    };
+    assert!(!is_lit(&harness));
+    harness.get_by_label_contains("All clips, ").click();
+    settle(&mut harness);
+    assert!(is_lit(&harness));
+    let said = headings(&harness);
+    assert!(said.iter().any(|said| said == "Today, 21 clips"), "{said:?}");
+}
+
+#[test]
 fn a_line_of_the_rail_shows_its_clips_at_once_and_follows_its_add_on() {
     let added = with_rail(host());
     let (mut harness, host, _scratch) = stage_of(added, Filter::default(), Theme::Dark, BOARD);
@@ -567,7 +608,7 @@ fn the_grouped_wall_holds_at_every_window_of_the_audit() {
 
 type Scene = fn(&mut Harness<'static, App>);
 
-const SCENES: [(&str, Option<&str>, Scene); 10] = [
+const SCENES: [(&str, Option<&str>, Scene); 11] = [
     ("1-mixed", None, |_| {}),
     ("2-lit", None, |harness| {
         harness.hover_at(card_rect(harness, 3).center());
@@ -593,6 +634,7 @@ const SCENES: [(&str, Option<&str>, Scene); 10] = [
         harness.hover_at(pos2(4.0, 300.0));
         wheel(harness, MouseWheelUnit::Point, 420.0);
     }),
+    ("10-own", Some(VALORANT), |_| {}),
     ("6-heading", None, |harness| {
         harness.hover_at(harness.get_by_label_contains("Ahri, Ranked").rect().center());
         harness.step();
@@ -610,7 +652,11 @@ fn the_wall_with_add_ons_in_both_themes_at_two_windows() {
     for (scene, game, set_up) in SCENES.into_iter().filter(|(scene, ..)| is_wanted(scene)) {
         for (theme, look) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
             for (size, window) in [(BOARD, "1440"), (SMALLEST, "960")] {
-                let added = if scene.contains("rail") { with_rail(host()) } else { host() };
+                let added = match scene {
+                    _ if scene.contains("rail") => with_rail(host()),
+                    _ if scene.contains("own") => with_own(host()),
+                    _ => host(),
+                };
                 let (mut harness, _host, _scratch) =
                     stage_of(added, game.map(only).unwrap_or_default(), theme, size);
                 set_up(&mut harness);
@@ -640,4 +686,66 @@ fn the_drawing_of_a_heading_stands_where_its_row_has_the_room() {
     assert!(painted.has(&mark("beside its words")));
     assert!(!painted.has(&mark("no room")), "the words go first");
     assert!(!painted.has(&mark("one clip")), "which has no heading");
+}
+
+#[test]
+fn a_group_in_one_line_says_that_more_clips_follow_and_slides_to_them() {
+    let (mut harness, ..) = stage_of(with_own(host()), only(VALORANT), Theme::Dark, BOARD);
+    // Six whole tiles fill the line: no cut one hints at the two that follow.
+    let is_seen = |harness: &Harness<'_, App>, clip: u128| {
+        let window = Rect::from_min_size(Pos2::ZERO, BOARD);
+        cards(harness)
+            .iter()
+            .any(|(own, rect)| own.as_u128() == clip && window.contains_rect(*rect))
+    };
+    let ends = |harness: &Harness<'_, App>| (is_seen(harness, 7), is_seen(harness, 14));
+    let first = ends(&harness);
+    assert_ne!(first.0, first.1, "one end of the line is in view");
+    assert!(harness.query_by_label("Earlier clips").is_none());
+    harness.get_by_label("More clips").click();
+    settle(&mut harness);
+    assert_eq!(ends(&harness), (first.1, first.0), "the other end");
+    assert!(harness.query_by_label("More clips").is_none());
+    harness.get_by_label("Earlier clips").click();
+    settle(&mut harness);
+    assert_eq!(ends(&harness), first);
+}
+
+#[test]
+fn ctrl_b_closes_and_opens_the_rail_only_while_an_add_on_has_a_place_in_it() {
+    let press = |harness: &mut Harness<'_, App>| {
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::B);
+        settle(harness);
+    };
+    let (mut harness, ..) = stage_of(with_rail(host()), Filter::default(), Theme::Dark, BOARD);
+    let beside = card_rect(&harness, 1).left();
+    press(&mut harness);
+    assert!(harness.query_by_label("Collections").is_none());
+    assert!(!harness.state().library.is_rail_open(), "what the app keeps for the next start");
+    assert!(card_rect(&harness, 1).left() < beside, "the wall takes the room");
+    press(&mut harness);
+    assert!(harness.query_by_label("Collections").is_some());
+    let (mut plain, ..) = stage(Theme::Dark, BOARD);
+    press(&mut plain);
+    assert!(plain.state().library.is_rail_open(), "nothing to close");
+}
+
+#[test]
+fn headings_of_their_own_may_show_the_same_pictures_and_words() {
+    let (host, addons) = host();
+    let heading = || {
+        let item = || {
+            let mut item = Node::from(Kind::Picture(Picture::Asset("Luden's Echo".to_owned())));
+            (item.look.width, item.look.height) = (Some(24.0), Some(24.0));
+            item
+        };
+        let mut row = Node::from(Kind::Row);
+        row.children = vec![item(), item(), stat("12 / 3 / 9", "Ahri")];
+        Heading { single_game_view: Some(row.into()), ..Heading::default() }
+    };
+    let own = vec![group("m1", [2, 3, 4], heading()), group("m2", [5, 6], heading())];
+    host.show("league", "wall", About::Library(LEAGUE.to_owned()), Content::Groups(own));
+    // `settle` looks for ids used twice.
+    let (harness, ..) = stage_of((host, addons), only(LEAGUE), Theme::Dark, BOARD);
+    assert_eq!(harness.query_all_by_label_contains("12 / 3 / 9").count(), 2);
 }

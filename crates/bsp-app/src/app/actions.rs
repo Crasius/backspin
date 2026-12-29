@@ -341,6 +341,7 @@ pub fn run_editor_actions(
             }
             // "Applies to" a game or all games: the settings hold those overlays.
             EditorAction::OverlayDefaults(overlay) => app.settings.set_overlay(*overlay, now),
+            EditorAction::LayerDefaults(layers) => app.settings.set_layers(*layers, now),
             EditorAction::Deleted(id) => {
                 app.host.clips_changed(&[id]);
                 app.stage.deleted(ctx, &app.library, id);

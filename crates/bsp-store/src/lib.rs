@@ -3,9 +3,9 @@
 //! [`check_clips_folder`]), atomic writes ([`atomic`]), settings ([`settings_file`]), the
 //! detected games the recorder remembers ([`games_file`]), the user's own pictures of games and
 //! their programs' icons ([`game_picture`]), small JSON state files such as the
-//! app's UI state ([`json_file`]), the clip library and its index ([`library`]), the user's
-//! collections ([`collections`]), retention ([`retention`]), the size-limited disk caches ([`cache`]), the log files of both programs
-//! ([`logging`]), the Steam client's folder with its pictures of the games ([`steam`]), read
+//! app's UI state ([`json_file`]), the clip library and its index ([`library`]),
+//! retention ([`retention`]), the size-limited disk caches ([`cache`]), the log files of both
+//! programs ([`logging`]), the Steam client's folder with its pictures of the games ([`steam`]), read
 //! only, and the packages of the add-on platform
 //! with the user's choices about them ([`packages`]).
 //!
@@ -19,7 +19,6 @@ bsp_i18n::catalog!("en", "de", "es");
 
 pub mod atomic;
 pub mod cache;
-pub mod collections;
 pub mod game_picture;
 pub mod games_file;
 pub mod json_file;

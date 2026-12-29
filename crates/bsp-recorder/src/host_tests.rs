@@ -237,7 +237,8 @@ fn the_clips_of_a_long_evening_without_a_host_still_belong_to_their_game() {
     let stage = Stage::at(own, move |name| serves.send(server(name)).unwrap());
     stage.link.needs(Needs::Games);
     stage.link.tell(runs());
-    let (host, _heard) = up.recv().unwrap();
+    let (host, heard) = up.recv().unwrap();
+    assert!(matches!(next(&heard).1, ToHost::Hello { .. }), "it is there before it goes");
     drop(host);
     assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
 

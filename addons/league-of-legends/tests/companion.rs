@@ -435,7 +435,7 @@ mod the_client {
     fn a_client_that_does_not_run_is_said_once_when_it_is_switched_on() {
         let mut app = app();
         switch_on(&mut app);
-        assert_eq!(app.failed(), []);
+        assert_eq!(app.failed(), [""; 0]);
         let told = app.did().iter().filter(|op| matches!(op, Op::Tell { .. })).count();
         assert_eq!(told, 1);
     }

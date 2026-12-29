@@ -44,7 +44,7 @@ A hub skill has the bare layer name (`work`). It routes to its micro skills with
 - **The name stands alone.** Under listing pressure only the name survives. `work-review`, not `work-rv`.
 - **No stories.** No dates, task IDs or "we once"; the story goes into the commit message.
 - **No maintainer values in skills.** Names, languages, approvals and IDs live in `AGENTS.md`. Skills name the slot.
-- **No harness names in skills.** "A sub-agent of tier mid" or "the harness browser"; tool and model names belong in the adapters.
+- **No harness names in skills.** "A sub-agent" or "the harness browser"; tool and model names belong in the adapters.
 - **Simplified English** (`work-writing`). No emojis.
 - **Grow down, not sideways.** A skill near its budget moves depth into `references/`. It never gets a half-overlapping sibling.
 

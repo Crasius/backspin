@@ -14,6 +14,7 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 
+use backspin_contract::clip::Clip;
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
 use backspin_contract::place::{Content, Subject};
@@ -27,6 +28,7 @@ use crate::error::{Error, Result};
 use crate::event::{Event, SettingsChanged};
 use crate::jobs::Progress;
 use crate::sheet::OpenSheet;
+use crate::subject;
 
 /// Draws a place for its subject; the handlers of what it drew go into the list.
 pub(crate) type Draw = Rc<dyn Fn(&Subject, &mut Vec<Handler>) -> Content>;
@@ -71,6 +73,8 @@ pub(crate) struct Runtime {
     watched: RefCell<BTreeMap<Ticket, u64>>,
     awake: Arc<Awake>,
     views: RefCell<BTreeMap<ViewId, Live>>,
+    /// Clips that came ahead of the view they are for.
+    ahead: RefCell<BTreeMap<ViewId, Vec<Clip>>>,
     drawing: Cell<Option<ViewId>>,
     stale: RefCell<BTreeSet<ViewId>>,
     readers: RefCell<BTreeMap<Outside, BTreeSet<ViewId>>>,
@@ -191,11 +195,24 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
     let Some(program) = with(|own| own.program.borrow().clone()) else { return Vec::new() };
     match message {
         ToAddon::Setup => say(FromAddon::Setup(Box::new(program.setup()))),
-        ToAddon::Show { view, contribution, subject } => {
+        ToAddon::Ahead { view, clips } => with(|own| {
+            own.ahead.borrow_mut().entry(view).or_default().extend(clips);
+        }),
+        ToAddon::Show { view, contribution, mut subject } => {
+            if let Some(ahead) = with(|own| own.ahead.borrow_mut().remove(&view)) {
+                subject::join(ahead, &mut subject);
+            }
             show(&program, view, contribution, subject);
         }
+        ToAddon::Update { view, clips, gone } => with(|own| {
+            if let Some(live) = own.views.borrow_mut().get_mut(&view) {
+                subject::update(Rc::make_mut(&mut live.subject), clips, &gone);
+                own.stale.borrow_mut().insert(view);
+            }
+        }),
         ToAddon::Hide(view) => with(|own| {
             own.views.borrow_mut().remove(&view);
+            own.ahead.borrow_mut().remove(&view);
         }),
         ToAddon::Act { view, revision, action, value } => act(view, revision, action, value),
         ToAddon::Run { contribution, subject } => {

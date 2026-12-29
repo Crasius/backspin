@@ -672,6 +672,11 @@ impl Core {
             .or_else(|| self.newest(Who::App))
     }
 
+    /// The window an open operation belongs to.
+    fn window_of(&self, key: &Key) -> Option<ClientId> {
+        self.window(self.open.get(key).and_then(|own| own.by))
+    }
+
     /// The newest one: a program that was started again is there before the old one is gone.
     fn newest(&self, who: Who) -> Option<ClientId> {
         let own = self.clients.iter().filter(|(_, own)| **own == Some(who));
@@ -1131,6 +1136,14 @@ impl Core {
     /// Starts an operation, or answers it at once. What the recorder is told of a running game
     /// goes to `recorder`, so one step stays together.
     fn start_op(&mut self, key: Key, op: Op, recorder: &mut Vec<RecorderOp>) {
+        let is_opening = matches!(
+            op,
+            Op::Open(Target::Url(_) | Target::Folder(_)) | Op::Copy(_) | Op::SignIn(_)
+        );
+        if is_opening && !self.opens(&key.addon) {
+            let text = "It may open or copy one thing for each click of the user";
+            return self.answer(&key, Err(fault(FaultKind::NotAllowed, text)));
+        }
         let Some(own) = self.addons.get(&key.addon) else { return };
         if let Err(refused) = permission::check(&own.package, &own.choice.refused, &own.keep, &op) {
             tracing::warn!("{}: {refused}", key.addon);
@@ -1191,12 +1204,6 @@ impl Core {
             Op::Media(op) => {
                 let media = Arc::clone(&self.parts.media);
                 self.work(key, move |work| media.run(op, work));
-            }
-            Op::Open(Target::Url(_) | Target::Folder(_)) | Op::Copy(_) | Op::SignIn(_)
-                if !self.opens(&key.addon) =>
-            {
-                let text = "It may open or copy one thing for each click of the user";
-                self.answer(&key, Err(fault(FaultKind::NotAllowed, text)));
             }
             Op::Recorder(op) => self.start_order(key, op, recorder),
             Op::Storage(op) => self.storage_op(key, op),
@@ -1413,8 +1420,7 @@ impl Core {
         to: String,
         answer: Sender<Result<Blob, Fault>>,
     ) {
-        let by = self.open.get(&key).and_then(|own| own.by);
-        let Some(client) = self.window(by) else {
+        let Some(client) = self.window_of(&key) else {
             let text = "Backspin's window is not open to ask whether the clip may be sent";
             let _gone = answer.send(Err(fault(FaultKind::Unreachable, text)));
             return;
@@ -1426,7 +1432,7 @@ impl Core {
 
     /// Has the app do something for work that goes on after it.
     fn ask_for_work(&mut self, key: Key, op: Op, answer: Sender<Result<Blob, Fault>>) {
-        let Some(client) = self.app() else {
+        let Some(client) = self.window_of(&key) else {
             let text = "Backspin's window is not open";
             let _gone = answer.send(Err(fault(FaultKind::Unreachable, text)));
             return;

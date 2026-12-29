@@ -355,12 +355,13 @@ impl Core {
         {
             self.settle(&key.addon);
         }
-        let events = self.parts.events.clone();
-        let Some(kept) = self.storages.get(&key.addon) else {
+        if !self.storages.contains_key(&key.addon) {
             let text = "No place is set up yet";
             return self.answer(&key, Err(fault(FaultKind::Failed, text)));
-        };
+        }
         self.doing(&key, Doing::Work(Arc::default()));
+        let Some(kept) = self.storages.get(&key.addon) else { return };
+        let events = self.parts.events.clone();
         let answer = move |result| {
             let _ending = events.send(Event::Finished { key, result });
         };

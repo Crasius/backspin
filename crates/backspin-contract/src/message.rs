@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Blob;
-use crate::clip::ClipId;
+use crate::clip::{Clip, ClipId};
 use crate::op::{Fault, Op};
 use crate::package::Setup;
 use crate::place::Subject;
@@ -23,16 +23,24 @@ pub struct ViewId(pub u64);
 #[serde(transparent)]
 pub struct Ticket(pub u64);
 
+/// The most clips of a list in one message.
+pub const PORTION: usize = 1000;
+
 /// What the host tells an add-on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToAddon {
     /// Say what you add ([`FromAddon::Setup`]). Sent alone when a package is made, and first
     /// whenever an add-on starts.
     Setup,
-    /// A place appears. The add-on answers now and again whenever its answer changes.
-    /// When clips of its subject change, the host sends it again for the same view with the clips
-    /// as they are now.
+    /// The first clips of a subject too long for one message ([`PORTION`]). They stand before
+    /// those of the [`ToAddon::Show`] of the same view that follows.
+    Ahead { view: ViewId, clips: Vec<Clip> },
+    /// A place appears. The add-on answers now and again whenever its answer changes. It can come
+    /// again for the same view with another subject.
     Show { view: ViewId, contribution: String, subject: Subject },
+    /// Clips of a view's subject are different: these take the place of those of their ids, one it
+    /// does not have stands where its time puts it (the newest first), and those of `gone` leave it.
+    Update { view: ViewId, clips: Vec<Clip>, gone: Vec<ClipId> },
     /// The place is gone.
     Hide(ViewId),
     /// The user did something in a view. `revision` is the answer they saw.

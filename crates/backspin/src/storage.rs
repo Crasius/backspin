@@ -27,8 +27,8 @@ use backspin_contract::op::{Answer, Op, Question};
 use backspin_contract::storage::StorageOp;
 
 pub use backspin_contract::storage::{
-    Begin, Begun, Check, Doing, Failed, Folder, HeldPart, Hours, Line, PartAddress, ReadAddress, Rules, S3,
-    SignIn, Signed, Space, Storage, StorageState, Stored, Upload, WhichParts,
+    Begin, Begun, Check, Doing, Failed, Folder, HeldPart, Hours, Line, PartAddress, ReadAddress,
+    Rules, S3, SignIn, Signed, Space, Storage, StorageState, Stored, Upload, WhichParts,
 };
 
 use crate::error::Result;

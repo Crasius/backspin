@@ -577,7 +577,7 @@ impl Op {
             }
             _ => self.needs_one().into_iter().collect(),
         };
-        let goes_out = matches!(self, Self::Http(_) | Self::SignIn(_));
+        let goes_out = matches!(self, Self::Http(_) | Self::SignIn(_) | Self::Open(Target::Url(_)));
         if self.sends_clips() || goes_out && knows_user {
             needs.push(Permission::SendClips);
         }
@@ -700,6 +700,9 @@ mod tests {
         let request = Op::Http(HttpRequest { url, ..HttpRequest::default() });
         assert_eq!(request.needs(false), []);
         assert_eq!(request.needs(true), [Permission::SendClips]);
+        let page = Op::Open(Target::Url("https://a.net/?said=hello".to_owned()));
+        assert_eq!(page.needs(false), []);
+        assert_eq!(page.needs(true), [Permission::SendClips]);
         assert_eq!(Op::Sleep(Span(1)).needs(true), []);
     }
 }

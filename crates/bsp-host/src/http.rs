@@ -17,7 +17,8 @@
 //!   secrets that were really put into the request: the webhook of another channel is another
 //!   place, and the user is asked again. A sign-in counts as its service. A copy an add-on had made is the clip it was made of.
 //! - **An add-on that knows something of the user** (`Keep::knows_user`) asks for every request the
-//!   same way, since nobody can say what is in it.
+//!   same way, since nobody can say what is in it; and so it does for an address it opens in the
+//!   browser and for a sign-in, whose addresses can hold it as well ([`Own::may_tell`]).
 //!
 //! # What an add-on hears
 //! - Every status is an answer. A fault is a request without one, in words without the address,
@@ -81,6 +82,35 @@ impl Own {
         self.hosts.check(&self.keep.entered(), &address.uri.to_string())
     }
 
+    /// Has the user say yes before an add-on that knows something of them says something to
+    /// `address`, which is no request of its own (module doc). One yes holds for all of `what`.
+    pub(crate) fn may_tell(&self, address: &str, what: &str, work: &Work) -> Result<(), Fault> {
+        if !self.keep.knows_user() {
+            return Ok(());
+        }
+        self.ask_once(&Address::read(address)?, &print_of([what].into_iter()), (&[], 0), work)
+    }
+
+    /// Asks the user about the place `print` at `address`, unless they said yes to it before.
+    fn ask_once(
+        &self,
+        address: &Address,
+        print: &str,
+        (clips, bytes): (&[ClipId], u64),
+        work: &Work,
+    ) -> Result<(), Fault> {
+        let place = format!("{}#{print}", address.origin());
+        self.places.may_go(&place, work, || {
+            work.ask_to_send(clips.to_vec(), bytes, address.host.clone())?;
+            work.send(Event::Destination { addon: work.addon().to_owned(), place: place.clone() });
+            Ok(())
+        })
+    }
+
+    pub(crate) fn may_dial(&self, url: &str) -> Result<(), Fault> {
+        self.check(&Address::read(url)?)
+    }
+
     /// Whether the server at `from` may send a request on to `to`, another origin.
     fn goes_on(&self, from: &Address, to: &Address) -> Result<(), Fault> {
         if !from.is_plain() && self.check(to).is_ok() {
@@ -131,14 +161,16 @@ pub(crate) fn print_of<'a>(secrets: impl Iterator<Item = &'a str>) -> String {
     hex(sum.finish().as_ref().get(..16).unwrap_or_default())
 }
 
-fn filled(request: &HttpRequest, keep: &Keep, work: &Work) -> Result<Filled, Fault> {
+fn filled(request: &HttpRequest, own: &Own, work: &Work) -> Result<Filled, Fault> {
+    let keep = &own.keep;
     let mut url = request.url.clone();
-    let own = request.headers.iter().map(|(name, value)| (name.clone(), value.clone(), false));
-    let mut headers: Vec<_> = own.collect();
+    let headers = request.headers.iter();
+    let headers = headers.map(|(name, value)| (name.clone(), value.clone(), false));
+    let mut headers: Vec<_> = headers.collect();
     let mut put_in = Vec::new();
     for name in &request.secrets {
         let ended = || work.send(Event::SecretChanged(work.addon().to_owned()));
-        let secret = keep.for_request(name, ended)?;
+        let secret = keep.for_request(name, &|url| own.may_dial(url), ended)?;
         let secret =
             secret.ok_or_else(|| fault(FaultKind::Missing, format!("`{name}` is not set yet")))?;
         let (hole, value) = (format!("{{{name}}}"), secret.expose().trim());
@@ -407,7 +439,7 @@ pub(crate) fn send(
     media: &dyn MediaWork,
     work: &Work,
 ) -> Result<Blob, Fault> {
-    let mut filled = filled(&request, &own.keep, work)?;
+    let mut filled = filled(&request, own, work)?;
     let wait = u64::try_from(request.timeout.unwrap_or(HttpRequest::WAIT).millis());
     let wait = Duration::from_millis(wait.unwrap_or_default().max(1));
     if let Some(root) = &request.root {
@@ -426,7 +458,7 @@ pub(crate) fn send(
             && std::mem::take(&mut may_renew)
             && request.secrets.iter().any(refused)
         {
-            filled = self::filled(&request, &own.keep, work)?;
+            filled = self::filled(&request, own, work)?;
             continue;
         }
         may_renew = false;
@@ -466,12 +498,7 @@ fn may_go(
         return Ok(());
     }
     let print = print_of([address.uri.path(), &filled.print].into_iter());
-    let place = format!("{}#{print}", address.origin());
-    own.places.may_go(&place, work, || {
-        work.ask_to_send(clips.to_vec(), bytes, address.host.clone())?;
-        work.send(Event::Destination { addon: work.addon().to_owned(), place: place.clone() });
-        Ok(())
-    })
+    own.ask_once(address, &print, (clips, bytes), work)
 }
 
 fn once(

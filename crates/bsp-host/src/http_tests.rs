@@ -260,6 +260,34 @@ fn a_place_with_a_sign_in_stays_the_same_when_its_token_changes() {
     assert!(serving.join().unwrap()[1].contains("Bearer two"));
 }
 
+/// Regression: a sign-out told the service, and a renewal asked it, after the user had taken the
+/// permission to reach it back.
+#[test]
+fn a_sign_in_says_nothing_to_a_service_the_add_on_may_not_reach_any_more() {
+    let mut setting = Setting::new("http-revoked");
+    let service = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let at = format!("http://{}", service.local_addr().unwrap());
+    let sign_in = SignIn {
+        secret: "account".into(),
+        tokens: format!("{at}/token"),
+        ends: format!("{at}/revoke"),
+        ..SignIn::default()
+    };
+    let tokens = r#"{"access_token":"a","refresh_token":"r","token_type":"bearer","expires_in":0}"#;
+    setting.own.keep.signed_in(sign_in, &serde_json::from_str(tokens).unwrap()).unwrap();
+    setting.own.hosts = Hosts::default();
+
+    let request =
+        HttpRequest { secrets: vec!["account".into()], ..get(format!("{at}/{{account}}")) };
+    assert_eq!(setting.send(request).unwrap_err().kind, FaultKind::NotAllowed);
+    let own = &setting.own;
+    own.keep.sign_out("account", &|url| own.may_dial(url));
+
+    assert!(!own.keep.has_secret("account"));
+    service.set_nonblocking(true).unwrap();
+    assert_eq!(service.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}
+
 #[test]
 fn an_add_on_that_knows_the_user_asks_for_every_place_it_talks_to() {
     let setting = Setting::new("http-knows");

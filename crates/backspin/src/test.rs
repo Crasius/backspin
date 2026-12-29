@@ -1309,30 +1309,37 @@ impl<T: Addon> TestApp<T> {
         }
     }
 
-    /// Asks what the app asks before it does this. Clips go to a new place only after a yes, which
-    /// holds until the address or a secret in it changes.
+    /// Asks what the app asks before it does this. Clips, and whatever an add-on says that heard or
+    /// saw the user, go to a new place only after a yes, which holds until the address or a secret in
+    /// it changes.
     fn ask_user(&mut self, op: &Op) -> Result<(), Fault> {
-        let place = match op {
+        let is_told = op.needs(self.library.knows_user.get()).contains(&Permission::SendClips);
+        let (place, to) = match op {
+            Op::Http(request) if is_told => (self.library.destination(request), &request.url),
+            Op::Open(Target::Url(page)) | Op::SignIn(SignIn { page, .. }) if is_told => {
+                let place = page.split(['?', '#']).next().unwrap_or_default().to_owned();
+                (place, page)
+            }
             Op::Confirm { title, .. } => {
                 self.questions.push(title.clone());
-                None
+                return self.users_word();
             }
-            Op::SignIn(_) | Op::AskSecret { .. } => None,
-            Op::Http(request) if op.needs(false).contains(&Permission::SendClips) => {
-                let place = self.library.destination(request);
-                if self.destinations.contains(&place) {
-                    return Ok(());
-                }
-                self.questions.push(format!("May clips go to {}?", request.url));
-                Some(place)
-            }
+            Op::SignIn(_) | Op::AskSecret { .. } => return self.users_word(),
             _ => return Ok(()),
         };
+        if !self.destinations.contains(&place) {
+            self.questions.push(format!("May clips go to {to}?"));
+            self.users_word()?;
+            self.destinations.insert(place);
+        }
+        Ok(())
+    }
+
+    fn users_word(&self) -> Result<(), Fault> {
         if self.says_no {
             let text = "The user said no".to_owned();
             return Err(Fault { kind: FaultKind::Declined, text });
         }
-        self.destinations.extend(place);
         Ok(())
     }
 

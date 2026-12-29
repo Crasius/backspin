@@ -20,7 +20,7 @@ use backspin_contract::message::{FromAddon, Ticket, ViewId};
 use backspin_contract::op::{Fault, HttpRequest, Op, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
-use backspin_contract::storage::{Folder, SignIn, Storage};
+use backspin_contract::storage::{Folder, SignIn, Signed, Storage, StorageOp};
 use backspin_contract::{Blob, encode};
 use bsp_cloud::KeyStore;
 use bsp_host::{Host, Seams, Storages};
@@ -35,7 +35,7 @@ use bsp_storage::export::Program;
 use bsp_storage::pacing::Pacing;
 use bsp_wasm::Limits;
 use support::module::{ASKED, Module};
-use support::{App, Place};
+use support::{App, Place, write_package};
 
 const CLIP: u128 = 0x0a1b_2c3d_4e5f_4a6b_8c7d_9e0f_1a2b_3c4d;
 
@@ -161,6 +161,56 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     app.state("network-share", |own| own.storage.is_some());
     moves_clip(&pipe, another_id);
     assert_eq!(videos_in(&nas).len(), 2);
+}
+
+/// Regression: a stranger's storage was asked about by the name it gave itself, and a timer of it
+/// brought the question back as often as the user said no.
+#[test]
+fn a_strangers_storage_is_asked_about_by_its_host_and_after_a_no_only_by_a_click() {
+    let place = Place::new("signed");
+    let signed = Signed { account: "a".to_owned() };
+    let content = Content::Storage(Box::new(Storage::new("Backspin Cloud", signed)));
+    let (view, content) = (ViewId(ASKED), Blob(encode(&content)));
+    let does = |ticket, op| FromAddon::Do { ticket: Ticket(ticket), op };
+    let tell = Op::Tell { text: "looked".to_owned(), is_error: false, opens: None };
+    let by_itself = vec![does(1, Op::Storage(StorageOp::Check)), does(2, tell)];
+    let setup = may(
+        &[
+            Permission::Storage,
+            Permission::SendClips,
+            Permission::Internet("store.example".to_owned()),
+        ],
+        vec![
+            Contribution::new("storage", Where::Storage, "Backspin Cloud"),
+            Contribution::new("again", Where::Command, "Try again"),
+        ],
+    );
+    let module = Module::new(setup.clone())
+        .on("Show", "", vec![FromAddon::Shown { view, revision: 1, content }])
+        .on("Changed", "", by_itself)
+        .on("Run", "", vec![does(3, Op::Storage(StorageOp::TryAgain))])
+        .made();
+    write_package(&place.paths.user_packages_dir().join("cloudy"), "cloudy", &module, setup);
+    let (seams, _pipe) = storages("signed", KeyStore::in_memory());
+    let _host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    app.switch("cloudy", true);
+
+    let (ask, to) = asked(&app);
+    assert_eq!(to, "store.example");
+    app.send(ToHost::Answer { ask, result: Err(Fault::default()) });
+
+    // Nobody clicks: the add-on looks because something changed.
+    app.send(ToHost::Language("en".to_owned()));
+    app.until(|notice| match notice {
+        FromHost::AskToSend { .. } => panic!("the user said no"),
+        FromHost::Ask { op: Op::Tell { .. }, .. } => Some(()),
+        _ => None,
+    });
+
+    let (addon, contribution) = ("cloudy".to_owned(), "again".to_owned());
+    app.send(ToHost::Run { addon, contribution, about: About::None });
+    assert_eq!(asked(&app).1, "store.example");
 }
 
 /// What an add-on heard or saw may go along with the clips, so the question says it.

@@ -100,7 +100,11 @@ fn two_add_ons_hear_and_call_each_other_in_one_app() {
     game.pick("End", []);
     assert_eq!(game.addon(|own| own.counted.get()), None);
     game.meet(&mut counts);
-    assert_eq!((counts.addon(|own| own.wins.get()), game.addon(|own| own.counted.get())), (1, None), "it is asleep");
+    assert_eq!(
+        (counts.addon(|own| own.wins.get()), game.addon(|own| own.counted.get())),
+        (1, None),
+        "it is asleep"
+    );
     counts.passes(secs(1));
     game.meet(&mut counts);
     assert_eq!(game.addon(|own| own.counted.get()), Some(3));
@@ -248,6 +252,15 @@ fn a_sheet_ends_everything_it_holds_when_it_closes() {
 }
 
 #[test]
+fn a_job_the_user_stops_takes_the_work_behind_it_along() {
+    let mut app = TestApp::<Keeper>::new();
+    app.pick("Phone", []);
+    app.stops_job("Offering");
+    assert!(!app.holds(|op| matches!(op, Op::Job { .. } | Op::Sleep(_))));
+    assert!(app.failed().is_empty(), "{:?}", app.failed());
+}
+
+#[test]
 fn what_sleeps_wakes_when_the_test_lets_time_pass() {
     let mut app = TestApp::<Keeper>::new();
     app.pick("Remind", []);
@@ -319,7 +332,8 @@ fn a_filter_that_answers_late_leaves_the_sound_where_it_was() {
     let mut app = TestApp::<Matches>::new();
     let own = app.clip(clip("sound"));
     // Longer than two of the stretches the SDK reads, and no whole number of blocks.
-    let voice: Vec<f32> = (0..200_123_u32).map(|at| f32::from(u16::try_from(at % 1000).unwrap()) / 4000.0).collect();
+    let voice: Vec<f32> =
+        (0..200_123_u32).map(|at| f32::from(u16::try_from(at % 1000).unwrap()) / 4000.0).collect();
     app.sound(own, Track::Microphone, voice.clone());
     app.pick("Double", []);
     assert_eq!(app.failed(), [""; 0]);

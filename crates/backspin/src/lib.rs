@@ -219,12 +219,11 @@ pub mod prelude {
     pub use crate::time::{Day, TimeExt};
     pub use crate::view::{
         Children, Entry, IntoView, Picked, View, asset, button, card, check, chip,
-        clips as clip_grid,
-        column, display, divider, drawing, empty, entry, field, grid, heading, icon, item,
-        keyed_list, label, letters, link, list, menu, number, pick_row, picker, picture, player,
-        progress, qr, region, row, scroll, section, segments, select, separator, setting, skeleton,
-        slider, small, spacer, split, stack, stat, submenu, switch, table, tabs, text, text_field,
-        title, toggle, wrap,
+        clips as clip_grid, column, display, divider, drawing, empty, entry, field, grid, heading,
+        icon, item, keyed_list, label, letters, link, list, menu, number, pick_row, picker,
+        picture, player, progress, qr, region, row, scroll, section, segments, select, separator,
+        setting, skeleton, slider, small, spacer, split, stack, stat, submenu, switch, table, tabs,
+        text, text_field, title, toggle, wrap,
     };
     pub use crate::{
         Addon, Context, Error, Result, Saved, SavedMap, State, app, bail, clips, data, files, http,

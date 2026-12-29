@@ -63,6 +63,10 @@ pub(crate) struct Runtime {
     /// What was asked for without waiting, until it is done: its failure is said all the same.
     ordered: RefCell<BTreeMap<Ticket, String>>,
     tasks: RefCell<BTreeMap<u64, Job>>,
+    /// The task that runs right now.
+    polling: Cell<Option<u64>>,
+    /// The task behind a line of the activity list, which the user can stop there.
+    watched: RefCell<BTreeMap<Ticket, u64>>,
     awake: Arc<Awake>,
     views: RefCell<BTreeMap<ViewId, Live>>,
     drawing: Cell<Option<ViewId>>,
@@ -287,7 +291,10 @@ fn settle() {
 fn poll(id: u64) {
     let Some(mut job) = with(|own| own.tasks.borrow_mut().remove(&id)) else { return };
     let waker = Waker::from(Arc::new(Wakes(id, with(|own| Arc::clone(&own.awake)))));
-    match job.work.as_mut().poll(&mut Context::from_waker(&waker)) {
+    with(|own| own.polling.set(Some(id)));
+    let polled = job.work.as_mut().poll(&mut Context::from_waker(&waker));
+    with(|own| own.polling.set(None));
+    match polled {
         Poll::Pending => with(|own| {
             own.tasks.borrow_mut().insert(id, job);
         }),
@@ -353,7 +360,25 @@ fn draw(view: ViewId) {
     });
 }
 
+/// The task that runs right now ends when the user stops the job `ticket`.
+pub(crate) fn watch(ticket: u64) {
+    with(|own| {
+        if let Some(task) = own.polling.get() {
+            own.watched.borrow_mut().insert(Ticket(ticket), task);
+        }
+    });
+}
+
 fn done(ticket: Ticket, result: std::result::Result<Blob, Fault>) {
+    let task = with(|own| own.watched.borrow_mut().remove(&ticket));
+    let is_stopped = matches!(&result, Err(fault) if fault.kind == FaultKind::Declined);
+    ended(ticket, result);
+    if let Some(task) = task.filter(|_| is_stopped) {
+        cancel(task);
+    }
+}
+
+fn ended(ticket: Ticket, result: std::result::Result<Blob, Fault>) {
     let Some(waiting) = with(|own| own.waiting.borrow().get(&ticket).cloned()) else {
         let what = with(|own| own.ordered.borrow_mut().remove(&ticket));
         if let (Some(what), Err(fault)) = (what, result) {
@@ -412,7 +437,8 @@ fn outside_changed(changed: &Changed) {
 fn renew_subjects(changed: &[ClipId]) {
     let views = with(|own| own.views.borrow().keys().copied().collect::<Vec<_>>());
     for view in views {
-        let Some(old) = with(|own| own.views.borrow().get(&view).map(|live| live.subject.clone())) else {
+        let Some(old) = with(|own| own.views.borrow().get(&view).map(|live| live.subject.clone()))
+        else {
             continue;
         };
         let new = renewed(&old, changed);
@@ -643,6 +669,7 @@ impl<R> Drop for Ask<R> {
         let is_open = self.waiting.borrow().result.is_none();
         let end = |own: &Runtime| {
             own.waiting.borrow_mut().remove(&self.ticket);
+            own.watched.borrow_mut().remove(&self.ticket);
             if is_open {
                 own.out.borrow_mut().push(FromAddon::Cancel(self.ticket));
             }

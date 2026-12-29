@@ -71,7 +71,6 @@
 
 pub mod logic;
 mod page;
-mod shelf;
 mod sources;
 pub mod thumbs;
 pub mod ui;

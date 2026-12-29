@@ -36,6 +36,7 @@ struct Notebook {
 
 impl Addon for Notebook {
     fn setup(app: &mut Setup<Self>) {
+        app.look(Theme::dark([("frame", "#0a1420"), ("accent", "#c8aa6e")]));
         app.settings::<Prefs>();
         app.page("mirage", "Mirage", Self::mirage).when(Self::has_mirage);
         app.clip_entries("Note", Self::entries);
@@ -124,6 +125,16 @@ fn a_heading_is_about_the_clips_that_stand_under_it() {
     assert_eq!(app.wall("cs2")[0].heading.line, "3 clips");
     let part = app.wall_part([clips[0], clips[2]]);
     assert_eq!((part.len(), part[0].heading.line.as_str()), (1, "2 clips"));
+}
+
+#[test]
+fn the_colours_of_its_own_pages_stand_in_the_package() {
+    let app = TestApp::<Notebook>::new();
+    let setup = app.setup();
+    let look = setup.look.expect("a look");
+    assert_eq!(look.dark["accent"], "#c8aa6e");
+    assert!(look.light.is_empty(), "the light half stays the app's");
+    assert!(setup.theme.is_none(), "nothing the user could pick for the whole app");
 }
 
 #[test]

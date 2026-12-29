@@ -11,8 +11,8 @@
 //! it. What goes wrong is one sentence with the place; the compiler's own words are passed on as
 //! they are, because they are good.
 //!
-//! The parts: [`project`] finds the add-ons, [`build`] has cargo build them, [`setup`] asks a
-//! module what it adds, [`pack`] writes the package, [`dev`] is the loop, [`create`] makes a new
+//! The parts: [`project`] finds the add-ons, [`build`] has cargo build them, [`pack`] asks a
+//! module what it adds and writes the package, [`dev`] is the loop, [`create`] makes a new
 //! one.
 
 mod build;
@@ -20,7 +20,6 @@ mod create;
 mod dev;
 mod pack;
 mod project;
-mod setup;
 
 use std::io::Write;
 use std::path::PathBuf;

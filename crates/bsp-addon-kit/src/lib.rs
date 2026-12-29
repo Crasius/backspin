@@ -10,7 +10,7 @@
 //! - [`threads`]: the placement of the add-on's work threads: below normal priority, background
 //!   I/O, and the recorder's processors while a game runs (PL-07).
 //! - [`stream`]: the stream server: a clip's bytes in blocks on data pipes for the app's player.
-//! - [`view`]: the view runner: an egui context without a window, dressed as the app's, frame
+//! - `view` (feature `pages`): the view runner: an egui context without a window, dressed as the app's, frame
 //!   in through the shared section, paint list out.
 //! - [`library`]: the one change an add-on makes to a sidecar, its own copy's entry, under the
 //!   clip's lock, and how it finds the clips the app names.
@@ -26,6 +26,8 @@
 //!   by side, the quiet line, the speed test.
 //! - [`copies`]: the whole program of an add-on that keeps copies of clips in one place, built on
 //!   the parts above; the add-on brings the place and its page.
+//! - [`storage`]: the same without a program: the storage of an add-on the host runs, from plain
+//!   data.
 //! - [`pacing`]: how the control thread waits for its clock: real time in the product, a clock
 //!   the test steps in the process tests, with the round barrier their negative checks wait on.
 //!
@@ -50,8 +52,10 @@ pub mod pacing;
 pub mod program;
 pub mod recorder;
 pub mod restore;
+pub mod storage;
 pub mod stream;
 pub mod uploads;
+#[cfg(feature = "pages")]
 pub mod view;
 
 bsp_i18n::catalog!("en", "de", "es");

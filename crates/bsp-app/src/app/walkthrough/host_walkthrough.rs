@@ -5,8 +5,8 @@
 
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
 use backspin_contract::op::Op;
-use backspin_contract::package::{Package, Permission};
-use backspin_contract::view::{Kind, Node, TextStyle};
+use backspin_contract::package::{self, Package, Permission};
+use backspin_contract::view::{Kind, Node, TextStyle, Weight};
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
@@ -237,6 +237,60 @@ fn a_theme_is_picked_in_the_settings_worn_at_once_and_kept() {
     click(&mut stage, Role::ComboBox, "Colours");
     click(&mut stage, Role::MenuItemCheckBox, "Backspin");
     assert_eq!(ground(&stage), own);
+}
+
+/// An add-on with colours of its own wears them on its page, and the app around it stays as it is.
+#[test]
+fn an_add_ons_page_wears_its_own_colours_until_the_user_switches_them_off() {
+    let mut addons = fake::addons();
+    let own = [("frame", "#0a1420"), ("text_primary", "#f0e6d2"), ("accent", "#c8aa6e")];
+    let light = [("frame", "#f3ecdc"), ("text_primary", "#2b2110"), ("accent", "#8a6a1f")];
+    addons[0].package.setup.look = Some(package::Theme::both(own, light));
+    let id = addons[0].package.id.clone();
+    let name = addons[0].package.name.clone();
+    let host = FakeHost::new(addons).with_view("matches/matches", history());
+    let mut stage = start("host-own-look", &host, &UiState::default());
+    click(&mut stage, Role::Tab, "Match history");
+    if shots_on() {
+        shoot(&mut stage, "own-look");
+    }
+    let wears = |stage: &Stage| stage.harness.state().host.places.look_of(&id).is_some();
+    assert!(wears(&stage));
+
+    stage.open(Page::Addons);
+    click(&mut stage, Role::Button, &format!("About {name}"));
+    switch(&mut stage, "Use the add-on's own colours");
+    assert!(!wears(&stage));
+    assert_eq!(stage.harness.state().ui_state.hidden_pieces, [format!("{id}/:look")]);
+}
+
+/// A page with a title, a card and a few lines of matches.
+fn history() -> Node {
+    let line = |text: &str, style| Node::from(Kind::Text { text: text.to_owned(), style });
+    let row = |name: &str, score: &str| {
+        let children = vec![
+            line(name, TextStyle::Label),
+            Node::from(Kind::Spacer),
+            line(score, TextStyle::Body),
+        ];
+        let row = Node { children, ..Node::from(Kind::Row) };
+        Node { children: vec![row], ..Node::from(Kind::Card) }
+    };
+    let mut button = Node::from(Kind::Button {
+        label: "Play the best clip".to_owned(),
+        icon: None,
+        weight: Weight::Primary,
+        is_busy: false,
+    });
+    button.look.width = Some(180.0);
+    let children = vec![
+        line("Three wins today", TextStyle::Title),
+        row("Ahri, victory", "12 / 3 / 9"),
+        row("Orianna, victory", "7 / 2 / 14"),
+        row("Ahri, defeat", "4 / 6 / 5"),
+        button,
+    ];
+    Node { children, ..Node::from(Kind::Column) }
 }
 
 #[test]

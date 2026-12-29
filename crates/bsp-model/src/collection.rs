@@ -1,7 +1,7 @@
-//! The collections a clip was put in by hand before an add-on kept them (`Sidecar::collections`).
-//! Backspin writes none any more: the add-on `organise` reads these ids and the file of the
-//! collections themselves, `collections.json` beside the settings, and takes both over. The ids
-//! stay in the sidecar, so a clip loses nothing without that add-on.
+//! The collections a clip was put in by hand (`Sidecar::collections`). An add-on keeps them, and
+//! the file of the collections themselves is `collections.json` beside the settings; the host puts
+//! both where every Backspin had them (`bsp_host::collections`), so a clip loses nothing without
+//! that add-on.
 
 use std::fmt;
 use std::str::FromStr;

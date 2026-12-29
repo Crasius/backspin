@@ -3,6 +3,7 @@
 pub mod app;
 pub mod clips;
 pub mod event;
+pub(crate) mod every;
 pub mod files;
 pub mod http;
 pub mod input;

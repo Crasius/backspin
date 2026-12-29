@@ -5,7 +5,7 @@ use backspin_words::{By, Tongue, rules};
 use crate::check::faults;
 use crate::kept::Kept;
 use crate::language::{LANGUAGES, Language, in_english, inside, language, set_language};
-use crate::message::{Message, Value, forms};
+use crate::message::{Message, Value, forms, said};
 use crate::number;
 
 static WORDS: Catalog = Catalog::new(&[
@@ -94,6 +94,14 @@ fn plain_values_keep_their_digits_and_quotes_hold_signs() {
 }
 
 #[test]
+fn a_message_from_outside_is_filled_in_the_language_in_use_or_said_as_it_is() {
+    let shown = |message: &str| said(message, &[("shown", 1_200_u32.into()), ("key", "W".into())]);
+    set_language(of("de"));
+    assert_eq!(shown("{shown, plural, one {# Taste} other {# Tasten}}, {key}"), "1.200 Tasten, W");
+    assert_eq!(shown("{shown, date}"), "{shown, date}");
+}
+
+#[test]
 fn a_message_that_does_not_read_says_why() {
     let why = |message: &str| Message::parse(message).unwrap_err().to_string();
     assert_eq!(why("{n, plural, one {#}}"), "the choice by `n` has no `other`");
@@ -138,9 +146,8 @@ fn a_tag_with_a_region_finds_its_language() {
 
 #[test]
 fn the_check_names_every_fault() {
-    let en = r#"{ "a": { "save": "Save {name}", "gone": "Gone" }, "n": "{n, plural, one {#} other {#}}" }"#;
-    let de =
-        r#"{ "a": { "save": "Speichern {nam}", "new": "Neu" }, "n": "{n, plural, other {#}}" }"#;
+    let en = r#"{ "a": { "save": "Save {name}", "gone": "Gone", "count": "{n}" }, "n": "{n, plural, one {#} other {#}}" }"#;
+    let de = r#"{ "a": { "save": "Speichern {nam}", "new": "Neu", "count": "{n}" }, "n": "{n, plural, other {#}}" }"#;
     let code = r#"
         // t!("comment")
         let a = t!("a.save", name = list(1, ")")); format!("{a}");
@@ -149,6 +156,7 @@ fn the_check_names_every_fault() {
         );
         const C: Text = text!("a.none");
         let d = kept!("n", k = 1);
+        let e = message!("a.count"); my_text!("a.other");
     "#;
     let mut found = faults(&[("en", en), ("de", de)], &calls_in(code));
     found.sort();

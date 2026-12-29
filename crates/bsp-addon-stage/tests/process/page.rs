@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use backspin_contract::Blob;
 use backspin_contract::link::AddonState;
-use backspin_contract::storage::{Bringing, Doing, Line, Rules, Speed as Tested, StorageState};
+use backspin_contract::storage::{Bringing, Doing, Speed as Tested, StorageState};
 use backspin_contract::view::{Kind, Node, On, Tone};
 use bsp_ipc::storage::message::FromStorage;
 use serde::Deserialize;
@@ -85,15 +85,6 @@ pub struct Model {
     pub is_searching: bool,
     pub can_share: bool,
     pub is_paused: bool,
-    pub chosen: Chosen,
-}
-
-/// The rules and the line, as the add-on keeps them.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct Chosen {
-    pub rules: Rules,
-    pub line: Line,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -135,7 +126,6 @@ pub struct Now {
     pub page: Option<Node>,
     pub revision: u64,
     pub known: Option<Blob>,
-    pub chosen: Option<Blob>,
     pub storage: StorageState,
     /// The add-on said where its clips go.
     pub is_placed: bool,
@@ -185,7 +175,6 @@ impl Now {
             is_searching,
             can_share: seen.and_then(|seen| Some(seen.account.plan?.can_share)).unwrap_or(false),
             is_paused: own.is_paused,
-            chosen: read(self.chosen.as_ref()).unwrap_or_default(),
         })
     }
 

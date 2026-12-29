@@ -3,7 +3,7 @@
 //! search does not persist; a kept moment of a shape this build cannot read is no moment and never
 //! fails the file, `ui_library::logic::moment`), the editor's volume and mute per kind of track,
 //! the library's rail and how each game's clips are grouped, the player's listening volume, mute
-//! and speed (never the recorder's `settings.json`). One JSON file, `AppPaths::ui_state_file`, read
+//! and speed, and the overlay page's backdrop per scope (never the recorder's `settings.json`). One JSON file, `AppPaths::ui_state_file`, read
 //! once at start through `bsp_store::json_file` (a damaged file gives the defaults and a line in
 //! the activity log) and written on a worker whenever a kept value changed. Each write carries its
 //! number and writes only while no newer one has: changes in quick succession (a held Down on the
@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_i18n::t;
-use bsp_model::clip::overlay::{InputOverlay, Place, of_addon};
 use bsp_store::json_file;
 use serde::{Deserialize, Serialize};
 use ui_base::platform::{PlacedWindow, WindowPlacement};
@@ -24,6 +23,7 @@ use ui_base::runtime::Spawner;
 use ui_editor::{Editor, Playback, TrackLevel};
 use ui_library::logic::filter::Filter;
 use ui_library::{Choices, Library, Sources};
+use ui_settings::Backdrops;
 use ui_theme::zoom::DEFAULT_UI_SCALE;
 use ui_view::looks::Chosen;
 
@@ -53,8 +53,9 @@ pub struct UiState {
     pub look: Option<Chosen>,
     /// The add-on's panel beside the player, by add-on and contribution; `None` is the details.
     pub player_panel: Option<(String, String)>,
-    /// Where the user put the layers of add-ons over the picture.
-    pub layers: Vec<((String, String), Place)>,
+    /// The overlay page's backdrop per scope (`ui_settings::Backdrops`): a view preference of the
+    /// overlay editor, so it lives here and not in the settings.
+    pub overlay_backdrops: Backdrops,
     /// Which of the pages of several games that are one to the user was open last, by the name they
     /// share: its add-on and contribution (`super::host::pages`).
     pub last_pages: BTreeMap<String, (String, String)>,
@@ -82,7 +83,7 @@ impl Default for UiState {
             addon_keys: Vec::new(),
             look: None,
             player_panel: None,
-            layers: Vec::new(),
+            overlay_backdrops: Backdrops::default(),
             last_pages: BTreeMap::new(),
             setup_seen: true,
             others: serde_json::Map::new(),
@@ -112,20 +113,9 @@ impl UiState {
             || self.addon_keys != other.addon_keys
             || self.look != other.look
             || self.player_panel != other.player_panel
-            || self.layers != other.layers
+            || self.overlay_backdrops != other.overlay_backdrops
             || self.last_pages != other.last_pages
             || self.setup_seen != other.setup_seen
-    }
-
-    /// Takes the places the user gave the parts of the overlay the app drew itself, for the layers
-    /// that have none yet.
-    pub fn take_old_places(&mut self, overlay: &InputOverlay) {
-        for (name, place) in of_addon::places(overlay) {
-            if self.layers.iter().all(|(own, _)| *own != name) {
-                self.layers.push((name, place));
-            }
-        }
-        self.layers.sort_by(|(a, _), (b, _)| a.cmp(b));
     }
 
     /// Takes the editor's levels when the user changed one; allocates nothing otherwise.
@@ -135,15 +125,11 @@ impl UiState {
         }
     }
 
-    /// Takes what the user made of the add-ons' pieces at the player; allocates nothing while it is
-    /// the same.
-    pub fn keep_player(&mut self, editor: &Editor) {
+    /// Takes the add-on's panel the user opened beside the player; allocates nothing while it is the
+    /// same.
+    pub fn keep_panel(&mut self, editor: &Editor) {
         if self.player_panel.as_ref() != editor.panel() {
             self.player_panel = editor.panel().cloned();
-        }
-        let places = editor.layer_places();
-        if !places.iter().eq(self.layers.iter().map(|(name, place)| (name, place))) {
-            self.layers = places.iter().map(|(name, place)| (name.clone(), *place)).collect();
         }
     }
 
@@ -438,6 +424,7 @@ mod tests {
         ],
         "playback": {"volume": 0.4, "muted": true, "speed": 150, "snap": false, "loops": true},
         "details_open": true,
+        "overlay_backdrops": [],
         "without_sub_collections": ["01J9ZQK3M7Y8W2X4V6B8N0C1D2"]
     }"#;
 
@@ -494,7 +481,7 @@ mod tests {
         ] {
             expected.library.pick(pick);
         }
-        // Nobody here reads it; it stays for the add-on that has collections.
+        // Nobody here reads this one; it stays for the add-on that has the collections.
         let subs = serde_json::json!(["01J9ZQK3M7Y8W2X4V6B8N0C1D2"]);
         expected.others.insert("without_sub_collections".to_owned(), subs);
         let read = load(BEFORE_KINDS);

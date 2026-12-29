@@ -69,10 +69,11 @@ impl View<String> {
         self
     }
 
-    /// Takes the keyboard when it appears.
+    /// Takes the keyboard when it appears; the field of [`tokens`](super::tokens) also when its view
+    /// begins to say so.
     #[must_use]
     pub fn focused(mut self) -> Self {
-        if let Kind::Field { takes_focus, .. } = &mut self.kind {
+        if let Kind::Field { takes_focus, .. } | Kind::Tokens { takes_focus, .. } = &mut self.kind {
             *takes_focus = true;
         }
         self

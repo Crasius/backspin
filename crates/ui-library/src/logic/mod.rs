@@ -445,7 +445,6 @@ pub(crate) mod tests {
             brought_back: false,
             moved_from: Vec::new(),
             input_removed: false,
-            layers: bsp_model::clip::layers::Own::Unsaid,
             ext: std::collections::BTreeMap::new(),
             collections: Vec::new(),
             rounds: Vec::new(),

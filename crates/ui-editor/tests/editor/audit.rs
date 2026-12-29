@@ -79,6 +79,10 @@ fn audit_stages(tag: &str) {
     rig.press(Key::Escape);
     rig.harness.run_steps(2);
 
+    rig.press(Key::C);
+    rig.harness.run_steps(3);
+    found.extend(rig.audit(tag, "viewer collections", &WINDOWS));
+    rig.press(Key::Escape);
     rig.press(Key::Period);
     rig.settle_on(1);
     rig.press(Key::I);

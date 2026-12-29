@@ -121,6 +121,8 @@ backspin-words = { path = "crates/backspin-words" }
 ui-view = { path = "crates/ui-view" }
 # The add-ons themselves, in tests of the app alone.
 bsp-addon-stage = { path = "crates/bsp-addon-stage" }
+keyboard-overlay = { path = "addons/keyboard-overlay" }
+mouse-overlay = { path = "addons/mouse-overlay" }
 organise = { path = "addons/organise" }
 s3-storage = { path = "addons/s3-storage" }
 network-share = { path = "addons/network-share" }

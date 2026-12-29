@@ -19,6 +19,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bsp_media::RgbaImage;
+use bsp_model::collection::CollectionId;
+use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{LibrarySettings, Settings};
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
@@ -33,8 +35,10 @@ use ui_library::PictureSource;
 use ui_library::logic::words::Day;
 
 use super::clips::{Clip, NEWEST_MS};
+use super::file::{ClipFilter, Collections, EventRule};
 use super::{Stage, World};
 use crate::app::Parts;
+use crate::app::ui_state::UiState;
 
 /// The window of every shot.
 const SIZE: Vec2 = vec2(1440.0, 900.0);
@@ -147,13 +151,14 @@ fn board_pictures(shots: &[Shot]) -> PictureSource {
 
 /// The app on `shots` at the shots' size and today, with `library` and the recorder serving.
 fn start(name: &str, shots: &[Shot], library: LibrarySettings) -> Stage {
-    let world = world(name, shots, library);
+    // These shots show the library without the collections rail: it is closed.
+    let world = world(name, shots, library, false);
     open_on(world, shots)
 }
 
-/// The world of a shot: `shots` on disk, `library` in the settings, the recorder
-/// serving.
-pub(super) fn world(name: &str, shots: &[Shot], library: LibrarySettings) -> World {
+/// The world of a shot: `shots` on disk, `library` in the settings, the rail open or closed, the
+/// recorder serving.
+pub(super) fn world(name: &str, shots: &[Shot], library: LibrarySettings, has_rail: bool) -> World {
     let world = World::new(name);
     // The library keeps a JPEG beside each clip it has shown. Seed these so a long shot does not
     // need a decode and a durable write for every off-screen tile. Reuse an encode only for the
@@ -175,6 +180,7 @@ pub(super) fn world(name: &str, shots: &[Shot], library: LibrarySettings) -> Wor
         fs::write(picture::picture_path(&video), jpeg).unwrap();
     }
     world.write_settings(&Settings { library, ..Settings::default() });
+    world.write_ui_state(&UiState { library_rail: has_rail, ..UiState::default() });
     world.recorder.serve();
     world
 }
@@ -189,6 +195,7 @@ pub(super) fn open_with(world: World, shots: &[Shot], setup: impl FnOnce(&mut Pa
     let mut parts = world.parts();
     let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(BOARD_NOW_MS));
     parts.clock = Arc::new(clock);
+    parts.host = world.host(BOARD_NOW_MS);
     parts.pictures = board_pictures(shots);
     setup(&mut parts);
     let mut stage = world.start_with(parts);
@@ -425,8 +432,9 @@ fn board_wall_menu_the_clip_menu_at_the_pointer() {
     stage.click_at(pos2(640.0, 170.0), PointerButton::Secondary);
     let items: Vec<Rect> =
         stage.harness.get_all_by_role(Role::MenuItem).map(|item| item.rect()).collect();
-    // Eight items, Export, Re-encode and Select after Play (a selection starts from the menu).
-    assert_eq!(items.len(), 11, "the menu's items");
+    // Nine items, "Add to collection…", Export, Re-encode and Select after Play (a selection starts
+    // from the menu).
+    assert_eq!(items.len(), 13, "the menu's items");
     // The menu's frame at 640, 170, 232 wide: the 1 px edge and 4 of padding inside it around
     // 32 px items, so the items start at 645, 175 and are 222 wide.
     let frame = Rect::from_min_max(items[0].min - Vec2::splat(5.0), items[0].max + vec2(5.0, 0.0));
@@ -450,11 +458,23 @@ fn board_wall_edit_the_details_panel_renames_the_hero() {
     let mut shots = day(7, 100, Some((15, "Triple on B site")), &[0, 1, 2, 3, 5, 6, 7, 8, 9]);
     shots.extend(day(6, 200, Some((4, TITLES[4])), &[13, 14, 0, 1, 2, 3, 6, 7, 10]));
     let hero = &mut shots[0].clip;
-    *hero = hero.clone().sized(412_000_000);
+    *hero = hero.clone().tagged(&["mirage", "highlight"]).sized(412_000_000);
     // The tile beside the hero was saved after it, so the hero has a clip before it and Previous
     // clip is live; the wall still opens with the hero.
     let newer = &mut shots[1].clip;
     *newer = newer.clone().at(ago(7, (23, 30)));
+    // The tags by use: clutch, funny, for-video (the suggestions the hero lacks).
+    for (n, tags) in [
+        &["clutch", "funny", "for-video"][..],
+        &["clutch", "funny", "mirage"],
+        &["clutch", "highlight"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let shot = &mut shots[11 + n].clip;
+        *shot = shot.clone().tagged(tags);
+    }
     let mut stage = start("shot-edit", &shots, LibrarySettings::default());
     count_as(&mut stage, &[(7, 16), (6, 23)]);
     stage.harness.get_by_label_contains("Triple on B site,").focus();
@@ -481,14 +501,28 @@ fn board_wall_edit_the_details_panel_renames_the_hero() {
     {
         assert!(stage.harness.query_by_label(&format!("{label}: {value}")).is_some(), "{label}");
     }
-    // The panel's content starts 21 in (its 1 px line and 20 of padding), the picture 320 wide.
-    // Under the name follow the facts: the favourite is the star in the head, and tags are an
-    // add-on's.
+    for tag in ["clutch", "funny", "for-video"] {
+        assert!(stage.harness.query_by_label(&format!("+ {tag}")).is_some(), "suggests {tag}");
+    }
+    // The panel's content starts 21 in (its 1 px line and 20 of padding), the picture 320 wide. The
+    // tag field stays in the box's first row after the two chips, up to the box's padding; the
+    // suggestions are one 28 px row 8 under the box, and the facts follow 16 under them: the
+    // favourite is the star in the head, no row of its own, and the head is 34 high.
+    let field = stage.harness.get_by_role_and_label(Role::TextInput, "Add a tag").rect();
+    assert!(field.left() > 1101.0 + 150.0, "after the chips: {field:?}");
+    let row = Rect::from_min_max(pos2(field.left(), 434.0), pos2(1412.0, 462.0));
+    assert_at(field, row, "the tag field");
+    let clutch = stage.harness.get_by_label("+ clutch").rect();
+    assert_at(clutch, board(1101.0, 478.0, vec2(clutch.width(), 28.0)), "the first suggestion");
     let game = stage.harness.get_by_label("Game: Counter-Strike 2").rect();
-    assert_at(game, board(1101.0, 402.0, vec2(319.0, 32.0)), "the first fact");
+    assert_at(game, board(1101.0, 522.0, vec2(319.0, 32.0)), "the first fact");
     // The controls end at the panel's padding, 1420: the 320 px picture, a point wider than the
     // panel's 319 of content, does not widen them.
     assert!((game.right() - 1420.0).abs() < 0.01, "the fact's right: {game:?}");
+    assert!((field.right() - (1420.0 - 8.0)).abs() < 0.01, "the tag field's right: {field:?}");
+    // The chips stand 8 inside the box, as the field does (2 lower under the 34 px head).
+    let chip = stage.harness.get_by_role_and_label(Role::Label, "mirage").rect();
+    assert_at(chip, board(1109.0, 434.0, vec2(chip.width(), 28.0)), "the first tag chip");
     for button in ["Previous clip", "Next clip"] {
         let node = stage.harness.get_by_role_and_label(Role::Button, button);
         assert!(!node.accesskit_node().is_disabled(), "{button} is live");
@@ -520,4 +554,52 @@ fn board_wall_hover_the_overlay_plays_the_cut_at_six_seconds() {
     assert_at(rect, board(408.0, 72.0, vec2(390.0, 219.0)), "the overlay");
     assert!(!has_check(&stage), "the hovered tile shows no selection check");
     shoot(&mut stage, "WallHover");
+}
+
+/// The shots' shelf of collections: Highlights with Headshots (a saved filter: Counter-Strike
+/// 2 with a headshot) and Clutches, For video with Raw, and Funny; the ids of Highlights, Clutches,
+/// Raw and Funny, the collections a clip joins by hand.
+pub(super) fn write_shelf(world: &World) -> [CollectionId; 4] {
+    let mut held = Collections::new();
+    let highlights = held.create("Highlights", None);
+    let headshots = held.create("Headshots", Some(highlights));
+    let rule = ClipFilter {
+        games: vec![GameId::new("cs2")],
+        events: vec![EventRule { kind: HEADSHOT.to_owned(), at_least: 1 }],
+        ..ClipFilter::default()
+    };
+    held.get_mut(headshots).set_filter(rule);
+    let clutches = held.create("Clutches", Some(highlights));
+    let for_video = held.create("For video", None);
+    let raw = held.create("Raw", Some(for_video));
+    let funny = held.create("Funny", None);
+    held.save(&world.scratch.paths());
+    [highlights, clutches, raw, funny]
+}
+
+/// The rail's row of the collection `name`.
+pub(super) fn rail_row(stage: &Stage, name: &str) -> Rect {
+    let prefix = format!("{name}, ");
+    let row = stage
+        .harness
+        .query_all_by_role(Role::TreeItem)
+        .find(|node| node.accesskit_node().label().is_some_and(|label| label.starts_with(&prefix)));
+    row.unwrap_or_else(|| panic!("a row {name}")).rect()
+}
+
+/// Ctrl and a click on each tile of `ids`.
+pub(super) fn pick_tiles(stage: &mut Stage, ids: &[u128]) {
+    for &id in ids {
+        let at = tile(stage, id).center();
+        // Ctrl held for the frame (egui reads the frame's modifiers, not the event's).
+        let modifiers = Modifiers::COMMAND;
+        stage.harness.event(Event::PointerMoved(at));
+        stage.harness.event(Event::ModifiersChanged(modifiers));
+        for pressed in [true, false] {
+            let button = PointerButton::Primary;
+            stage.harness.event(Event::PointerButton { pos: at, button, pressed, modifiers });
+        }
+        stage.harness.event(Event::ModifiersChanged(Modifiers::NONE));
+        stage.harness.run();
+    }
 }

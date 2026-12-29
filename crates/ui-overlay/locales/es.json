@@ -1,7 +1,51 @@
 {
+  "stage": {
+    "layout": "Diseño",
+    "background": "Fondo"
+  },
+  "zoom": {
+    "fit": "Ajustar",
+    "name": "Zoom",
+    "tooltip": "Ajustar la imagen"
+  },
   "part": {
-    "layer": "{title}. Las flechas lo mueven; Mayús y las flechas cambian su tamaño.",
-    "size_layer": "Cambiar el tamaño de {title}",
     "corner": "{handle} desde la esquina {corner, select, top_left {superior izquierda} top_right {superior derecha} bottom_left {inferior izquierda} other {inferior derecha}}"
+  },
+  "custom": "Personalizado",
+  "whose": {
+    "own": "Estilo propio",
+    "built_in": "Estilo predeterminado",
+    "reset_built_in": "Restablecer al estilo predeterminado",
+    "follows": "Igual que {name}",
+    "reset_to": "Restablecer a {name}"
+  },
+  "tray": {
+    "cap": {
+      "delete": "Supr",
+      "click": "Clic",
+      "drag": "Arrastrar",
+      "wheel": "Rueda",
+      "control": "Ctrl"
+    },
+    "hint": {
+      "no_snap": "sin ajuste",
+      "size": "tamaño",
+      "next_part": "parte siguiente",
+      "one_second": "un segundo"
+    },
+    "sheet": {
+      "select": "Seleccionar parte",
+      "move": "Mover; borde o esquina: tamaño",
+      "free": "Arrastrar sin líneas de ajuste",
+      "step": "Mover la parte enfocada",
+      "size": "Cambiar el tamaño de lo enfocado",
+      "next": "Parte siguiente",
+      "stages": "Diseño, Fondo",
+      "zoom": "Zoom en el puntero",
+      "undo": "Deshacer; Ctrl+Y rehace",
+      "back": "Cancelar y volver un nivel",
+      "name": "Atajos"
+    },
+    "size": "Tamaño {percent}"
   }
 }

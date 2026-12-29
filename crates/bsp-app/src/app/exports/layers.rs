@@ -5,8 +5,11 @@
 //!   for the file, so a queue of exports holds no drawings while it waits.
 //! - **Who answers.** The add-ons speak with the window's thread, which asks them stretch by
 //!   stretch in every pass, also minimized ([`follow`]), and hands each on. An export
-//!   takes the layers as they stand when it starts: their places, the settings, the colours worn.
-//! - **Only the layers the clip shows** ([`bsp_model::settings::LayerSettings::of_clip`]).
+//!   takes the layers as they stand when it starts.
+//! - **The overlay** whose layers are burnt in is the one the export was asked for with, as the clip
+//!   showed it then. Each layer is drawn for the clip's own pixels at the times of its own frames
+//!   (`ui_overlay::drawn::on_frames`): a smaller video is made from the finished picture.
+//! - **What the clip's track holds** is read on the thread that asks: it reads the whole file.
 //! - **The next stretches** ([`AHEAD`]) are asked for while one is painted. What is held at once is
 //!   those and what the places keep of the last ones.
 //! - **An add-on that is switched off, or stopped too often,** leaves its layer out from there on:
@@ -27,19 +30,21 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::drawing::Drawing;
-use backspin_contract::encode;
-use backspin_contract::link::Condition;
+use backspin_contract::input::About as Input;
+use backspin_contract::link::{About, Condition};
 use backspin_contract::op::{Fault, FaultKind};
-use backspin_contract::place::{Content, Place};
+use backspin_contract::place::Content;
+use backspin_contract::{Blob, encode};
 use bsp_draw::reel::{Reel, Stands, Stretch, Writer};
 use bsp_i18n::t;
+use bsp_input::shared::Recorded;
 use bsp_model::clip::Trim;
-use bsp_model::clip::overlay::Place as Stood;
-use bsp_store::library::ClipEntry;
+use bsp_model::clip::overlay::InputOverlay;
 use bsp_store::library::input::input_path;
-use egui::{Context, Rect, pos2};
-use ui_editor::logic::layers::{STRETCH, Steps, part_rect, size_for, stand};
+use egui::{Context, vec2};
+use ui_overlay::drawn::{OnFrames, on_frames};
+use ui_overlay::frames::Steps;
+use ui_overlay::layers::Layers as Shown;
 use ui_theme::theme::{self, Palette};
 use ui_view::{Added, Places, drawing};
 
@@ -58,20 +63,33 @@ enum Fed {
     Reel(Reel),
     Stretch(Stretch),
     End,
+    /// The layers draw from the clip's track, which does not read.
+    NoInput,
     Stop,
 }
 
 /// An export's thread that waits for the layers of a clip.
 struct Wanted {
-    source: PathBuf,
-    range: Option<Trim>,
+    clip: ForClip,
+    /// What the clip's track holds, where it has one that reads.
+    input: Option<Input>,
     to: Sender<Fed>,
+}
+
+/// The clip whose layers an export takes: its video, the part of it, and its overlay.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForClip {
+    pub source: PathBuf,
+    pub range: Option<Trim>,
+    pub overlay: InputOverlay,
 }
 
 /// Why there is no file of layers and no export either.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoLayers {
     Cancelled,
+    /// The clip's track is gone or does not read, and every layer draws from it.
+    NoInput,
     /// The file could not be written; the log says why.
     NoFile,
 }
@@ -103,51 +121,52 @@ impl Layers {
         self.0.ctx.get_or_init(|| ctx.clone());
     }
 
-    /// The layers over `range` of the clip `source` as a file in `dir`, or none when nothing is
-    /// drawn over it. It waits for the add-ons, so it is for an export's own thread; `stops` gets
-    /// what ends the wait.
+    /// The layers over `clip` as a file in `dir`, or none when nothing is drawn over it. It waits for
+    /// the add-ons, so it is for an export's own thread; `stops` gets what ends the wait.
     pub(super) fn gather(
         &self,
-        (source, range): (&Path, Option<Trim>),
+        clip: ForClip,
         dir: &Path,
         stops: impl FnOnce(Stop),
     ) -> Result<Option<JobFile>, NoLayers> {
-        let Some((stop, asked)) = self.ask(source, range) else { return Ok(None) };
+        let (stop, asked) = self.ask(clip);
         stops(stop);
         asked.write(dir)
     }
 
-    /// Asks the window for the layers, and does not wait for them; `None` without a window.
-    pub(in crate::app) fn ask(
-        &self,
-        source: &Path,
-        range: Option<Trim>,
-    ) -> Option<(Stop, AskedFor)> {
-        let ctx = self.0.ctx.get()?;
+    /// The layers over `clip`, to be waited for on another thread ([`AskedFor::write`]).
+    pub(in crate::app) fn ask(&self, clip: ForClip) -> (Stop, AskedFor) {
         let (to, from) = mpsc::channel();
-        let stop = Stop(to.clone());
-        let wanted = Wanted { source: source.to_path_buf(), range, to };
-        self.0.wanted.lock().unwrap_or_else(PoisonError::into_inner).push(wanted);
-        ctx.request_repaint();
-        Some((stop, AskedFor(from)))
+        (Stop(to.clone()), AskedFor { layers: self.clone(), clip, to, from })
     }
 }
 
-/// Layers on their way to an export's thread.
-pub(in crate::app) struct AskedFor(Receiver<Fed>);
+/// Layers an export's thread is about to wait for.
+pub(in crate::app) struct AskedFor {
+    layers: Layers,
+    clip: ForClip,
+    to: Sender<Fed>,
+    from: Receiver<Fed>,
+}
 
 impl AskedFor {
-    /// Waits for them and writes them into a file in `dir`.
-    pub fn write(&self, dir: &Path) -> Result<Option<JobFile>, NoLayers> {
+    /// Waits for them and writes them into a file in `dir`; none without a window.
+    pub fn write(self, dir: &Path) -> Result<Option<JobFile>, NoLayers> {
         self.write_into(|| JobFile::named(dir, "export-layers", "bin"))
     }
 
     /// Waits for them and writes them into the file `named` gives.
     fn write_into(
-        &self,
+        self,
         named: impl Fn() -> io::Result<JobFile>,
     ) -> Result<Option<JobFile>, NoLayers> {
-        write(&self.0, named).unwrap_or_else(|error| {
+        let Self { layers, clip, to, from } = self;
+        let Some(ctx) = layers.0.ctx.get().filter(|_| clip.overlay.on) else { return Ok(None) };
+        let input = Recorded::open(&input_path(&clip.source)).ok();
+        let wanted = Wanted { clip, input: input.map(|own| own.about().clone()), to };
+        layers.0.wanted.lock().unwrap_or_else(PoisonError::into_inner).push(wanted);
+        ctx.request_repaint();
+        write(&from, named).unwrap_or_else(|error| {
             tracing::warn!(%error, "export: the layers of the add-ons were not written");
             Err(NoLayers::NoFile)
         })
@@ -180,6 +199,7 @@ fn write(
                 writer.finish()?;
                 return Ok(Ok(Some(file)));
             }
+            Ok(Fed::NoInput) => return Ok(Err(NoLayers::NoInput)),
             Ok(Fed::Stop) | Err(_) => return Ok(Err(NoLayers::Cancelled)),
         }
     }
@@ -190,6 +210,9 @@ pub(super) struct Gatherer {
     pub layers: Layers,
     runs: Vec<Run>,
     for_host: Vec<ForHost>,
+    /// The clips taken from the exports' threads so far.
+    #[cfg(test)]
+    pub taken: usize,
 }
 
 /// A file the host there is asked for (module doc). Dropped, it is cancelled, and what its thread
@@ -210,7 +233,13 @@ impl Drop for ForHost {
 
 impl Gatherer {
     pub fn new(layers: Layers) -> Self {
-        Self { layers, runs: Vec::new(), for_host: Vec::new() }
+        Self {
+            layers,
+            runs: Vec::new(),
+            for_host: Vec::new(),
+            #[cfg(test)]
+            taken: 0,
+        }
     }
 
     /// The host waits no longer for the answer to `ask`.
@@ -237,13 +266,19 @@ impl Gatherer {
 struct Run {
     to: Sender<Fed>,
     clip: ClipId,
-    size: [u32; 2],
     steps: Steps,
     /// The stretch to hand on next, and the last one.
     next: u64,
     last: u64,
-    /// The lowest first, each with the place the user gave it.
-    layers: Vec<(Arc<str>, Arc<str>, Option<Stood>)>,
+    /// The lowest first.
+    layers: Vec<Own>,
+}
+
+/// One layer of it.
+struct Own {
+    added: Rc<Added>,
+    drawn: Blob,
+    stands: Stands,
 }
 
 /// Takes the clips the host wants the layers of, and tells it of those that are done (module doc).
@@ -251,11 +286,13 @@ fn serve_host(app: &mut App, ctx: &Context) {
     for (ask, clip, file) in app.host.places.take_to_draw() {
         let gatherer = &mut app.exports.gatherer;
         let entry = host::library_id(clip).and_then(|clip| app.library.entry(clip));
-        let asked = entry.and_then(|entry| gatherer.layers.ask(&entry.video_path, None));
-        let Some((stop, asked)) = asked else {
+        let Some(entry) = entry else {
             app.host.places.answer(ask, Ok(encode(&false)));
             continue;
         };
+        let overlay = app.settings.settings().overlay.of_clip(&entry.sidecar).clone();
+        let clip = ForClip { source: entry.video_path.clone(), range: None, overlay };
+        let (stop, asked) = gatherer.layers.ask(clip);
         let ((tell, made), ctx) = (mpsc::channel(), ctx.clone());
         let work = move || {
             // The file goes when nobody waits for it any more.
@@ -272,6 +309,8 @@ fn serve_host(app: &mut App, ctx: &Context) {
         let made = match drawing.made.try_recv() {
             Err(TryRecvError::Empty) => return true,
             Err(TryRecvError::Disconnected) => Err(NoLayers::NoFile),
+            // Nothing to draw from is nothing drawn, as in the player.
+            Ok(Err(NoLayers::NoInput)) => Ok(None),
             Ok(made) => made,
         };
         let result = made.map(|made| encode(&made.map(JobFile::keep).is_some()));
@@ -292,12 +331,16 @@ pub(super) fn follow(app: &mut App, ctx: &Context) {
         let shared = Arc::clone(&app.exports.gatherer.layers.0);
         let wanted =
             std::mem::take(&mut *shared.wanted.lock().unwrap_or_else(PoisonError::into_inner));
+        #[cfg(test)]
+        {
+            app.exports.gatherer.taken += wanted.len();
+        }
         for wanted in wanted {
             let to = wanted.to.clone();
             match begin(app, wanted) {
-                Some(run) => app.exports.gatherer.runs.push(run),
+                Ok(run) => app.exports.gatherer.runs.push(run),
                 // A thread that waits no more was cancelled.
-                None => drop(to.send(Fed::End)),
+                Err(end) => drop(to.send(end)),
             }
         }
     }
@@ -322,39 +365,44 @@ pub(super) fn follow(app: &mut App, ctx: &Context) {
     });
 }
 
-/// The layers of add-ons that can stand over the clip of `entry`.
-pub(super) fn over(app: &App, entry: &ClipEntry) -> Vec<Rc<Added>> {
-    let mut all = app.host.places.at(&Place::Overlay, Some(entry.sidecar.game.as_str()));
-    all.retain(|added| !added.contribution.needs_input || input_path(&entry.video_path).is_file());
-    all
-}
-
-/// The run for `wanted`; `None` when no layer stands over its clip.
-fn begin(app: &App, wanted: Wanted) -> Option<Run> {
-    let Wanted { source, range, to } = wanted;
-    let entry = app.library.entries().iter().find(|entry| entry.video_path == source)?;
+/// The run for `wanted`, or what its thread hears when no layer stands over its clip.
+fn begin(app: &App, wanted: Wanted) -> Result<Run, Fed> {
+    let Wanted { clip: ForClip { source, range, overlay }, input, to } = wanted;
+    let entry = app.library.entries().iter().find(|entry| entry.video_path == source);
+    let entry = entry.ok_or(Fed::End)?;
     let sidecar = &entry.sidecar;
-    let shown = app.settings.settings().layers.of_clip(sidecar);
-    let layers: Vec<_> = over(app, entry)
-        .iter()
-        .filter(|added| shown.shows(&added.addon, &added.contribution.id))
-        .map(|added| {
-            let name = (added.addon.clone(), added.contribution.id.clone());
-            let kept = app.ui_state.layers.iter().find(|(own, _)| *own == name);
-            (name.0.into(), name.1.into(), kept.map(|(_, place)| *place))
+    let clip = host::contract_id(entry.id);
+    let video = &sidecar.video;
+    #[expect(clippy::cast_precision_loss, reason = "a video's sides, a few thousand")]
+    let size = vec2(video.width as f32, video.height as f32);
+    let shown = Shown::of(&app.host.places, Some(sidecar.game.as_str()));
+    let on: Vec<_> = shown.iter().filter(|layer| layer.look(&overlay).on).collect();
+    let can_draw = |added: &Added| input.is_some() || !added.contribution.needs_input;
+    if !on.is_empty() && !on.iter().any(|layer| can_draw(&layer.added)) {
+        return Err(Fed::NoInput);
+    }
+    let input = input.as_ref();
+    let nothing = Input::default();
+    let about = input.unwrap_or(&nothing);
+    let layers: Vec<Own> = on
+        .into_iter()
+        .filter(|layer| can_draw(&layer.added))
+        .map(|layer| {
+            let own = on_frames(layer, layer.look(&overlay), (clip, about), size);
+            let OnFrames { drawn, rect } = own;
+            let middle = [rect.center().x / size.x, rect.center().y / size.y];
+            let stands = Stands { middle, size: rect.size().into() };
+            Own { added: Rc::clone(&layer.added), drawn, stands }
         })
         .collect();
-    let steps = Steps::of(sidecar.video.frame_rate);
-    let size = size_for((sidecar.video.width, sidecar.video.height));
-    let count = u32::try_from(layers.len()).ok().filter(|count| *count > 0)?;
-    #[expect(clippy::cast_precision_loss, reason = "at most 16,384")]
-    let points = size.map(|side| side as f32);
-    to.send(Fed::Reel(Reel { size: points, step_us: steps.us(), layers: count })).ok()?;
-    let stretch = |at| steps.at(at) / u64::from(STRETCH);
-    Some(Run {
+    let steps = Steps::every(video.frame_rate);
+    let count = u32::try_from(layers.len()).ok().filter(|count| *count > 0).ok_or(Fed::End)?;
+    let reel = Reel { size: size.into(), rate: steps.rate(), layers: count };
+    to.send(Fed::Reel(reel)).map_err(|_| Fed::Stop)?;
+    let stretch = |at| steps.at(at) / u64::from(steps.stretch());
+    Ok(Run {
         to,
-        clip: host::contract_id(entry.id),
-        size,
+        clip,
         steps,
         next: range.map_or(0, |range| stretch(range.start)),
         last: stretch(range.map_or(sidecar.duration, |range| range.end)),
@@ -368,18 +416,25 @@ impl Run {
     fn step(&mut self, places: &Places, palette: &Palette) -> bool {
         let mut made = Vec::new();
         let mut is_whole = true;
-        for (at, (addon, contribution, kept)) in (0..).zip(&self.layers) {
-            let Some(added) = there(places, (addon, contribution)) else { continue };
-            for ahead in (self.next + 1..=self.next + AHEAD).filter(|own| *own <= self.last) {
-                places.show(&added, self.about(ahead));
+        for (at, own) in (0..).zip(&self.layers) {
+            if !is_there(places, &own.added) {
+                continue;
             }
-            let Some(content) = places.show(&added, self.about(self.next)) else {
+            for ahead in (self.next + 1..=self.next + AHEAD).filter(|own| *own <= self.last) {
+                places.show(&own.added, self.about(own, ahead));
+            }
+            let Some(content) = places.show(&own.added, self.about(own, self.next)) else {
                 is_whole = false;
                 continue;
             };
             if let Content::Frames(frames) = &*content {
-                let first = self.next * u64::from(STRETCH);
-                made.extend(self.stretch((at, first), (&added, frames, *kept), palette));
+                // Nothing is drawn on them: the file leaves them out.
+                if frames.iter().any(|drawing| !drawing.shapes.is_empty()) {
+                    let settled = frames.iter().map(|drawing| drawing::settled(drawing, palette));
+                    let first = self.next * u64::from(self.steps.stretch());
+                    let (stands, frames) = (own.stands, settled.collect());
+                    made.push(Stretch { layer: at, stands, first, frames });
+                }
             }
         }
         if !is_whole {
@@ -396,40 +451,22 @@ impl Run {
         true
     }
 
-    fn about(&self, stretch: u64) -> backspin_contract::link::About {
-        self.steps.about(self.clip, self.size, (stretch * u64::from(STRETCH), STRETCH))
-    }
-
-    /// The `frames` of a layer for the file; `None` when nothing is drawn on them.
-    fn stretch(
-        &self,
-        (layer, first): (u32, u64),
-        (added, frames, kept): (&Added, &[Drawing], Option<Stood>),
-        palette: &Palette,
-    ) -> Option<Stretch> {
-        let drawn = frames.iter().find(|drawing| !drawing.shapes.is_empty())?;
-        #[expect(clippy::cast_precision_loss, reason = "at most 16,384")]
-        let [width, height] = self.size.map(|side| side as f32);
-        let picture = Rect::from_min_max(pos2(0.0, 0.0), pos2(width, height));
-        let stood = stand((&added.contribution, drawn), self.size, kept, picture);
-        let stands = stood.map_or_else(Stands::default, |(place, extent)| {
-            let rect = part_rect(place, extent, picture);
-            let middle = [rect.center().x / width, rect.center().y / height];
-            Stands { middle, point: rect.height() / drawn.size[1].max(1.0) / height }
-        });
-        let frames = frames.iter().map(|drawing| drawing::settled(drawing, palette)).collect();
-        Some(Stretch { layer, stands, first, frames })
+    fn about(&self, own: &Own, stretch: u64) -> About {
+        let count = self.steps.stretch();
+        About::Frames {
+            clip: self.clip,
+            from: self.steps.from(stretch * u64::from(count)),
+            step_us: self.steps.us(),
+            count,
+            surface: 0,
+            drawn: own.drawn.clone(),
+        }
     }
 }
 
-/// The layer while its add-on is on and has not stopped too often.
-fn there(places: &Places, (addon, contribution): (&str, &str)) -> Option<Added> {
+/// Whether the layer's add-on is on and has not stopped too often.
+fn is_there(places: &Places, added: &Added) -> bool {
     let addons = places.addons();
-    let own = addons.iter().find(|own| own.package.id == addon && own.is_on)?;
-    if matches!(own.condition, Condition::Paused(_) | Condition::Cannot(_)) {
-        return None;
-    }
-    let all = &own.package.setup.contributions;
-    let contribution = all.iter().find(|own| own.id == contribution)?.clone();
-    Some(Added { addon: addon.to_owned(), addon_name: own.package.name.clone(), contribution })
+    let own = addons.iter().find(|own| own.package.id == added.addon && own.is_on);
+    own.is_some_and(|own| !matches!(own.condition, Condition::Paused(_) | Condition::Cannot(_)))
 }

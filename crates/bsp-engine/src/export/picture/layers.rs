@@ -40,9 +40,7 @@ impl Layers {
         for (painter, shown) in self.painters.iter_mut().zip(shown) {
             let layer = shown.and_then(|shown| painter.paint(shown, whole, frame));
             if let Some(layer) = layer {
-                let image = &layer.image;
-                let size = [image.width, image.height];
-                picture.blend(&image.pixels, size, layer.origin);
+                picture.blend(layer.pixels, layer.size, layer.origin);
             }
         }
         Ok(())
@@ -72,10 +70,11 @@ mod tests {
             0.0,
             Color::Rgba(255, 255, 255, 255),
         );
-        let reel = Reel { size: [160.0, 90.0], step_us: 20_000, layers: 1 };
+        let reel = Reel { size: [160.0, 90.0], rate: [50, 1], layers: 1 };
         let mut writer = Writer::new(File::create(&file).unwrap(), &reel).unwrap();
         let frames = vec![Drawing::new(160.0, 90.0), white.clone(), white];
-        writer.add(&Stretch { layer: 0, stands: Stands::default(), first: 0, frames }).unwrap();
+        let stands = Stands { middle: [0.5, 0.5], size: [160.0, 90.0] };
+        writer.add(&Stretch { layer: 0, stands, first: 0, frames }).unwrap();
         writer.finish().unwrap();
 
         let mut layers = Layers::open(&file).unwrap();

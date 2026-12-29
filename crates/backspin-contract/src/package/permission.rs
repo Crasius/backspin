@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::Matter;
-use crate::op::{host_of, origin_of};
+use super::address::{host_of, origin_of};
 
 /// Whether `host` is a host's name, or its address in numbers, in the one way it is written here:
 /// small letters, no dot at its end.

@@ -145,11 +145,15 @@ impl Parts for Stage {
     fn everything(&self) -> Option<Everything> {
         let is_shown = self.wall.is_empty();
         let (label, name) = ("All clips".to_owned(), "All clips, 12 clips".to_owned());
-        Some(Everything { label, name, count: "12".to_owned(), is_shown })
+        Some(Everything { label, name, count: "12".to_owned(), is_shown, takes_focus: false })
     }
 
     fn show_everything(&mut self) {
         self.wall.clear();
+    }
+
+    fn shown_count(&self) -> String {
+        "12 clips".to_owned()
     }
 
     fn close(&mut self) {

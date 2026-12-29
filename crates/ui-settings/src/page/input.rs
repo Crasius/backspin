@@ -1,11 +1,11 @@
 //! The page's part of the input rows: the keyboards with analog keys the recorder found, for the
-//! line under "Record press depth", and the switches of the layers over the clips the Viewer
+//! line under "Record press depth", and the input overlay's defaults the editor's "Applies to"
 //! changed.
 
 use bsp_i18n::{Text, text};
 use bsp_ipc::Command;
 use bsp_model::control::{AnalogKeyboard, AnalogState};
-use bsp_model::settings::LayerSettings;
+use bsp_model::settings::OverlaySettings;
 
 use super::{Page, SettingsPage};
 use crate::logic::fields::Field;
@@ -60,11 +60,11 @@ pub(super) fn ask_keyboards(settings: &mut SettingsPage, page: Page) {
     }
 }
 
-/// The Viewer changed the layers' switches of a game or of all games: the settings hold them from
-/// now on and are saved.
-pub(super) fn set_layers(settings: &mut SettingsPage, layers: LayerSettings, now: f64) {
-    if settings.draft.layers != layers {
-        settings.draft.layers = layers;
-        settings.commit(Field::Layers, When::Now, now);
+/// The editor's "Applies to" changed the input overlay of a game or of all games: the settings
+/// hold it from now on and are saved.
+pub(super) fn set_overlay(settings: &mut SettingsPage, overlay: OverlaySettings, now: f64) {
+    if settings.draft.overlay != overlay {
+        settings.draft.overlay = overlay;
+        settings.commit(Field::Overlay, When::Now, now);
     }
 }

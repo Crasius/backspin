@@ -111,7 +111,6 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
         tags: Vec::new(),
         overlay: None,
         input_removed: false,
-        layers: bsp_model::clip::layers::Own::Unsaid,
         collections: Vec::new(),
         rounds: Vec::new(),
         matches: Vec::new(),

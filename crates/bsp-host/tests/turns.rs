@@ -185,6 +185,7 @@ fn notices(place: &Place) -> (Host, App) {
         text: "Done".to_owned(),
         tone: Tone::Good,
         opens: Some(Target::Url(format!("https://{host}/?said=hello"))),
+        asks_again: false,
     };
     let module = Module::new(own.clone()).on("Show", "", vec![shown()]);
     let module = module.on("Act", "", vec![does(1, notice("one.example"))]);

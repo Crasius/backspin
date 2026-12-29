@@ -151,6 +151,12 @@ fn a_network_share_of_main_goes_on_whole() {
 struct Told {
     id: String,
     is_blocked: bool,
+    made: Option<ToldMade>,
+}
+
+#[derive(serde::Deserialize)]
+struct ToldMade {
+    layers: String,
 }
 
 #[test]
@@ -166,6 +172,9 @@ fn an_account_of_main_goes_on_whole_with_its_links() {
     let links: Vec<Told> = decode(&own.saved(LINKS).unwrap().0).unwrap();
     let said: Vec<_> = links.iter().map(|link| (&*link.id, link.is_blocked)).collect();
     assert_eq!(said, [("id-1", false), ("id-2", true), ("id-3", false), ("id-4", false)]);
+    let layers = links.iter().filter_map(|link| Some(&*link.made.as_ref()?.layers));
+    let drawn: Vec<_> = layers.map(|layers| layers.contains(r#""on":true"#)).collect();
+    assert_eq!(drawn, [true, false], "the overlay a link was made with");
     let files = scratch.paths.local_dir().join("addons/backspin-cloud/links.json");
     let files = fs::read_to_string(files).unwrap();
     for own in ["left-over", "video-of-link", "strip", "copy-8"] {

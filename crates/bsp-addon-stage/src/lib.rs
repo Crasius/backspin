@@ -321,14 +321,26 @@ impl Stage {
     }
 
     fn list(&self) {
-        let addons = self.0.addons.borrow();
-        self.say(FromHost::Addons(addons.iter().map(|own| own.state.borrow().clone()).collect()));
+        let language = self.0.language.borrow();
+        let spoken = |own: &Rc<Own>| {
+            let own = own.state.borrow();
+            AddonState { package: own.package.in_language(&language), ..own.clone() }
+        };
+        let addons = self.0.addons.borrow().iter().map(spoken).collect();
+        self.say(FromHost::Addons(addons));
     }
 
     /// Tells an add-on something, and does what it says to that.
     fn tell(&self, id: &str, message: ToAddon) {
         let Some(own) = self.addon(id) else { return };
-        for said in own.bare.handle(message) {
+        // What it asks to be done is done after all it said, as in the host, where that takes a
+        // while: a view drawn before a change never comes after the one drawn for it.
+        let (asked, said): (Vec<_>, Vec<_>) = own
+            .bare
+            .handle(message)
+            .into_iter()
+            .partition(|said| matches!(said, FromAddon::Do { .. }));
+        for said in said.into_iter().chain(asked) {
             match said {
                 // Without a content it is as it was.
                 FromAddon::Shown { view: STORAGE, content, .. } if content.0.is_empty() => {}
@@ -477,10 +489,16 @@ impl Stage {
             });
             own.collect()
         };
+        self.everybody_hears(&ToAddon::Changed(Changed::Clips(clips.to_vec())));
         for (view, addon, contribution, about) in views {
+            // The input drawn on a frame is no part of what is said of the clip.
+            if matches!(about, About::Frames { clip, .. } if clips.contains(&clip))
+                && let Some(open) = self.0.views.borrow_mut().get_mut(&view)
+            {
+                open.subject = None;
+            }
             self.show(view, addon, contribution, about);
         }
-        self.everybody_hears(&ToAddon::Changed(Changed::Clips(clips.to_vec())));
     }
 
     fn everybody_hears(&self, message: &ToAddon) {
@@ -519,6 +537,7 @@ impl Link for Stage {
             ToHost::Answer { ask, result } => self.answered(ask, result),
             ToHost::ClipsChanged(clips) => {
                 self.0.clips.borrow_mut().look(&clips);
+                self.0.addons.borrow().iter().for_each(|own| own.kept.clips_changed());
                 self.clips_changed(&clips);
             }
             ToHost::Switch { addon, is_on } => {
@@ -530,8 +549,11 @@ impl Link for Stage {
             ToHost::SetSecrets { addon, values } => self.set_secrets(&addon, values),
             ToHost::Language(language) => {
                 self.0.language.replace(language);
+                // Its titles are in it too.
+                self.list();
                 self.everybody_hears(&ToAddon::Changed(Changed::Language));
             }
+            ToHost::Day => self.everybody_hears(&ToAddon::Changed(Changed::Day)),
             _ => {}
         }
     }

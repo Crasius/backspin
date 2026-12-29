@@ -84,6 +84,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `pick_choice(key: impl ToString, label: impl Into<String>, choices: impl IntoIterator<Item = impl Into<String>>, chosen: usize) -> PickRow` | A row of a `picker` with a few choices side by side; `.on_set(..)` gets the place. |
 | `pick_row(key: impl ToString, label: impl Into<String>, is_on: impl Into<Option<bool>>) -> PickRow` | A row of a `picker`; `is_on` is `None` when it holds for some of what this is about. |
 | `clip_grid(clips: impl IntoIterator<Item = ClipId>) -> View` | Clips as the library shows them, with their pictures and menus. |
+| `shown_count() -> View` | `6 clips`: how many the wall shows now, with what the user narrowed. |
 | `player(clip: ClipId) -> View` | The app's player with a clip. |
 
 ## The app and the PC
@@ -92,6 +93,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 |---|---|
 | `app::tell(text: impl Into<String>)` | A quiet line at the edge of the window: something is done. |
 | `app::note(text: impl Into<String>)` | A quiet line that only says something: nothing was made or changed. |
+| `app::tell_warning(text: impl Into<String>)` | The same for something that did not come about, such as a name that is taken. |
+| `app::tell_failed(text: impl Into<String>, opens: Option<Target>, can_retry: bool).await -> bool` | Says that something failed, with a button to `opens` and, when it `can_retry`, one to try it again: whether the user wants that. |
 | `app::tell_and_open(text: impl Into<String>, opens: Target)` | A quiet line that opens something when it is clicked: a clip that was just made, a page. |
 | `app::confirm(title: impl Into<String>, text: impl Into<String>, yes: impl Into<String>).await -> Result` | Asks before something happens; the handler goes on only when the user says yes. |
 | `app::confirm_danger(title: impl Into<String>, text: impl Into<String>, yes: impl Into<String>).await -> Result` | `confirm` for something that cannot be taken back. |
@@ -115,10 +118,14 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `clips::get(id: ClipId) -> Option<Clip>` | The clip of an id, if it is still there. |
+| `clips::described() -> Described` | What the clips are described by, in the user's language: the kinds of their moments, and what a game said of their sessions. |
 | `clips::find() -> Find` | Looks for clips: `clips::find().game("cs2").favourites().all()`. |
+| `clips::every() -> Rc<Vec<Clip>>` | Every clip, the newest first, for what is worked out of the whole library. |
 | `clips::tag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])` | Puts words on clips: `clips::tag([clip.id], &["ace", "clutch"])`. |
 | `clips::untag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])` | Takes words off clips. |
 | `clips::set_facts(facts: impl IntoIterator<Item =(ClipId, F)>)` | Keeps something about several clips at once, each with its own: one change of the library, not one for every clip. |
+| `clips::facts_of(facts: impl IntoIterator<Item =(ClipId, F)>) -> ClipOp` | The change `set_facts` makes, for `change`. |
+| `clips::change(op: ClipOp).await -> crate::Result` | Changes clips and waits for it, for whoever has more to do when one does not take it than let the app say so. |
 | `clips::delete(clips: Vec<ClipId>).await -> crate::Result` | Moves clips to the bin, after the app asked the user. |
 
 ## The recorder
@@ -173,7 +180,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 |---|---|
 | `settings() -> S` | The settings as they are now. |
 | `settings_for(game: &str) -> S` | The settings as they hold for a game: its own values where it has some. |
-| `settings_on(clip: &Clip) -> S` | The settings as they hold for a clip: what the user set for it alone, else for its game, else for all. |
 | `change_settings(change: impl FnOnce(&mut S))` | Changes the settings: `change_settings(\|prefs: &mut Prefs\| prefs.longest = 30)`. |
 
 ## A place for clips: with `app.storage(..)`
@@ -212,11 +218,11 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.group(topic: Topic)` | What an entry of a menu belongs to, so it stands with what is alike, of the app and of other add-ons: `.group(Topic::Share)`; `Topic` says where. |
 | `.submenu(name: &str)` | The submenu it stands in; entries of several add-ons can share one. |
 | `.order(order: i32)` | Before others when lower; zero says nothing. |
-| `.stands(across: f32, down: f32)` | Where a layer smaller than the picture stands until the user moves it: across and down, from 0 (left, top) to 1 (right, bottom). |
+| `.layer(layer: Layer)` | What the app's editor knows of a layer: where it stands until the user moves it, the values of its look and its pieces (`layer`). |
 | `.needs_video()` | Only for clips whose video lies on this PC. |
 | `.needs_track(track: Track)` | Only for clips with this track of sound: `.needs_track(Track::Microphone)`. |
 | `.needs_input()` | A layer that draws from the clip's recorded mouse and keys: only for clips that have them. |
-| `.needs_filter()` | A wall tool that works with `OnWall::filter`: it stands in the filter, above Clear all, and rests while nothing narrows the wall. |
+| `.needs_filter()` | A wall tool that works with `OnWall::filter`: it stands in the filter, above Clear all, and rests while nothing narrows the wall or the add-on's own list beside it has no menu, so takes no new line. |
 | `.id(id: &str)` | The name the app keeps the user's choices about it under. |
 
 ## A page, after `app.page(..)`
@@ -249,6 +255,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.takes_beside(says: impl Into<String>)` | Items can go before and after it too, for lines the user puts in order: `Move here`. |
 | `.refuses(items: impl IntoIterator<Item = impl ToString>, beside: impl Into<Option<bool>>, because: impl Into<String>)` | The items that cannot be dropped here, and why; `beside` for before and after it alone, or for on it alone. |
 | `.shows(key: impl ToString, title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>)` | Puts these clips on the wall when it is clicked, at once and without asking the add-on. |
+| `.showing(shows: Shows)` | `View::shows` with what your handlers open too: `app::open(Target::Wall(shows))`. |
 | `.when_empty((icon, title): (Icon, impl Into<String>), text: impl Into<String>, way: impl Into<String>)` | What stands on the wall while `View::shows` has no clip: a title, how clips get there, and the button that leads back to all clips. |
 | `.renamed(action: impl Action<T, String, M>)` | Lets the user type over its label, with F2 or a double click; the handler gets the new one. |
 | `.renaming(is_renaming: bool)` | Asks for its name right now: the label is a field with the keyboard in it for as long as this says so. |
@@ -263,7 +270,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.on_submit(action: impl Action<T, String, M>)` | What Enter does: the handler gets the text. |
 | `.suggests(own: impl IntoIterator<Item = impl Into<String>>)` | Offered while the user types. |
 | `.lines(own: u16)` | A text area of this many lines. |
-| `.focused()` | Takes the keyboard when it appears. |
+| `.focused()` | Takes the keyboard when it appears; the field of `tokens` also when its view begins to say so. |
 | `.on_pick(action: impl Action<T, Picked, M>)` | What switching a row does. |
 | `.on_create(offer: impl Fn(&str) -> String, action: impl Action<T, String, M>)` | What typing a name no row has does, and what the offer is called: `\|name\| t!("create", name)`. |
 | `.create_hint(own: impl Into<String>)` | What the pointer reads over the offer of `View::on_create`. |
@@ -353,11 +360,12 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `Shape::Trail { points: Vec<[f32 ; 2]>, width: f32, color: Color, from: f32, to: f32 }` | A line whose strength runs from its first point to its last, for a trail that fades. |
 | `Shape::Polygon { points: Vec<[f32 ; 2]>, fill: Color }` | A filled area whose corners are the points. |
 | `Shape::Rect { at: [f32 ; 2], size: [f32 ; 2], round: f32, fill: Option<Color>, line: Option<Stroke> }` | A rectangle, filled, with a line around it, or both. |
-| `Shape::Circle { at: [f32 ; 2], radius: f32, fill: Option<Color>, line: Option<Stroke> }` | The same as a circle. |
-| `Shape::Ink { points: Packed<Dot>, edge: Option<Stroke> }` | A smooth line whose width and colour change from point to point: ink, the trail of a mouse. |
+| `Shape::Circle { at: [f32 ; 2], radius: f32, fill: Option<Color>, line: Option<Stroke>, dashes: u8 }` | The same as a circle. |
+| `Shape::Ink { points: Packed<Dot> }` | A smooth line whose width and colour change from point to point: ink, the trail of a mouse. |
 | `Shape::Glow { at: [f32 ; 2], size: [f32 ; 2], round: f32, reach: f32, color: Color }` | Light around a rectangle: `color` at its edge, gone `reach` points outside it. |
+| `Shape::Blur { at: [f32 ; 2], size: [f32 ; 2], round: f32 }` | What lies under the drawing there, the picture, out of focus: frosted glass. |
 | `Shape::Cut { at: [f32 ; 2], size: [f32 ; 2], shapes: Vec<Shape> }` | Shapes of which only what lies in a rectangle shows: a glass filled half way. |
-| `Shape::Word { center: [f32 ; 2], text: String, size: f32, most: f32, color: Color, face: Face, is_bold: bool }` | What stands on a key or a badge: the middle of its capitals is `center`, and it is drawn smaller when it is wider than `most`. |
+| `Shape::Word { center: [f32 ; 2], text: String, size: f32, most: f32, color: Color, face: Face, is_bold: bool, is_number: bool }` | What stands on a key or a badge: the middle of its capitals is `center`, and it is drawn smaller when it is wider than `most`. |
 | `Shape::Text { at: [f32 ; 2], text: String, size: f32, color: Color, align: Anchor }` | Words; `align` says which point of them stands at `at`. |
 | `Shape::Icon { at: [f32 ; 2], size: f32, icon: Icon, color: Color }` | One of the app's icons. |
 | `Shape::Picture { at: [f32 ; 2], size: [f32 ; 2], picture: Picture, round: f32 }` | A picture that fills the rectangle. |

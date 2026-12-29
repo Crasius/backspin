@@ -123,7 +123,8 @@
 //!   when the link drops. A game's integration status, its detector profile's state included, comes
 //!   only with `Notice::Integrations`.
 //! - What the clips use ([`SettingsPage::set_usage`]), and the library's clips
-//!   ([`SettingsPage::set_clips`]), whose pictures show the games.
+//!   ([`SettingsPage::set_clips`]), whose frames the overlay page decodes through the
+//!   [`Frames`] of its [`Setup`]; it keeps [`SettingsPage::backdrops`] in its UI state.
 //! - The places off this PC that keep copies of the clips ([`SettingsPage::set_places`]), each with
 //!   its state in words; the shell switches, opens and starts them ([`Action::Place`]). Moving
 //!   the clips of one away is the shell's, on that add-on's page: the search leads there
@@ -160,7 +161,7 @@ pub use activity::{ACTIVITY_BOUND, ActivityLog, Entry as ActivityEntry, Level};
 pub use drive::DriveCheck;
 pub use free::{FreeSpace, REREAD};
 pub use link::RecorderLink;
-pub use logic::clips::LibraryClip;
+pub use logic::backdrop::{Backdrops, LibraryClip};
 pub use logic::fields::{Field, FieldMessage, Fix, Remedy, Tone};
 pub use page::{Action, METER_RENEWAL, Page, SCREEN, Section, SettingsPage, Setup, quick};
 pub use page::{Added, AddonKey, GamePart, Looks};
@@ -168,5 +169,6 @@ pub use page::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use playback::PlaybackProbe;
 pub use save::SAVE_DELAY;
 pub use ui::art::GamePicture;
+pub use ui::bind::backdrop::Frames;
 pub use ui::export::open_export;
 pub use ui::game::{Tab as GameTab, part_head};

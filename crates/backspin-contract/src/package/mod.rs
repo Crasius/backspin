@@ -12,6 +12,7 @@
 //! it answered ([`Setup`]). So the app can draw its entries, the recorder can know its game and
 //! the user can read what it may do, all without starting it.
 
+pub(crate) mod address;
 mod permission;
 mod rule;
 mod setting;
@@ -27,9 +28,7 @@ use crate::{Blob, decode, icons, is_default, keys, name_of};
 pub(crate) use permission::is_host;
 pub use permission::{Entered, Permission, Wish, is_this_pc, missing_for, reaches};
 pub use rule::{Matter, Rule};
-pub use setting::{
-    CLIP_SETTINGS, Setting, SettingChoice, SettingKind, SettingValue, SettingValues,
-};
+pub use setting::{Setting, SettingChoice, SettingKind, SettingValue, SettingValues};
 
 /// What makes a folder a package.
 pub const PACKAGE_FILE: &str = "addon.json";
@@ -141,6 +140,9 @@ impl Package {
             }
             if let Some(submenu) = &mut own.submenu {
                 each(&format!("{place}.submenu"), submenu);
+            }
+            if let Some(layer) = &mut own.layer {
+                layer.each_word(&format!("{place}.layer"), &mut each);
             }
         }
         for (at, wish) in self.setup.permissions.iter_mut().enumerate() {

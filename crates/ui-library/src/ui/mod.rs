@@ -338,8 +338,11 @@ pub(crate) struct Page<'p> {
 }
 
 impl Page<'_> {
-    /// The derived view again after the user changed the filter in this frame.
+    /// The derived view again after the user changed the filter in this frame. The clips of an
+    /// add-on's line come from its list; a line that is gone is picked no longer
+    /// (`added::scope::take`).
     fn derive(&mut self) {
+        added::scope::take(self);
         let hold = self.state.grid.hold(self.hand, self.derived.has_groups());
         self.derived.update(self.model, self.filter, (self.today, self.offset_minutes), hold);
     }
@@ -416,9 +419,8 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let order = page.order();
     page.state.selection.keep_shown(&order);
     select::keys(ui, page, &order);
-    added::rail::keys(ui, page);
+    added::rail::keys(ui, page, view);
     added::menu::keys(ui, page, ui_view::KeyTurn::Last);
-    added::scope::keys(ui, page);
     let panel_width = if page.state.details.is_open() { tokens::DETAILS_WIDTH } else { 0.0 };
     let (rail, full_rest) = added::rail::split(full, page, panel_width);
     if let Some(rail) = rail {
@@ -427,12 +429,7 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
         page.derive();
     }
     let (wall, panel) = details::split(full_rest, page.state.details.is_open());
-    let mut wall = wall;
-    if page.state.added.scope.is_some() {
-        let (head, below) = wall.split_top_bottom_at_y(wall.top() + added::scope::HEAD_HEIGHT);
-        added::scope::head(ui, head, page);
-        wall = below;
-    }
+    let wall = added::scope::head(ui, wall, page, view);
     let wall = filters::chips(ui, wall, page);
     let hovered = ui_widgets::within(ui, wall, |ui| grid::show(ui, page, view));
     if let Some(panel) = panel {
@@ -455,5 +452,5 @@ pub(crate) fn rail_is_hidden(ui: &Ui, state: &ViewState) -> bool {
     let full = ui.ctx().content_rect();
     let panel = if state.details.is_open() { tokens::DETAILS_WIDTH } else { 0.0 };
     let has_room = added::rail::has_room(full, panel);
-    state.added.has_rail && (state.added.is_rail_closed || !has_room)
+    state.added.has_rail() && (state.added.is_rail_closed || !has_room)
 }

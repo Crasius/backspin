@@ -31,9 +31,9 @@ use backspin_contract::view::Tone;
 use bsp_i18n::t;
 use bsp_model::units::ByteSize;
 use egui::{Context, Id, Key, Modifiers, Rect, Ui, Vec2};
-use ui_base::platform::PickedFolder;
+use ui_base::platform::{PickedFolder, open_folder_action};
 use ui_theme::theme::tokens;
-use ui_theme::toasts::{ToastAction, WaysOut};
+use ui_theme::toasts::{MAX_VISIBLE, ToastAction, WaysOut, take_retry};
 use ui_view::places::Wanted;
 use ui_view::{Added, Asked, Painter, Picked};
 use ui_view::{looks, popup};
@@ -57,6 +57,8 @@ pub struct Asks {
     /// The secret being typed.
     secret: String,
     sheets: Vec<Sheet>,
+    /// The lines that stand with a button to try something again, the newest last.
+    again: VecDeque<u64>,
     folder: Option<(Folder, Receiver<PickedFolder>)>,
 }
 
@@ -91,6 +93,7 @@ impl Asks {
         self.sheets.clear();
         self.secret.clear();
         self.stood = None;
+        self.again.clear();
         self.folder.take_if(|(whom, _)| matches!(whom, Folder::Ask(_)));
     }
 
@@ -99,6 +102,7 @@ impl Asks {
         if self.stood == Some(ask) {
             self.secret.clear();
         }
+        self.again.retain(|own| *own != ask);
         self.questions.retain(|question| question.ask != ask);
         self.sheets.retain(|sheet| sheet.ask != ask);
     }
@@ -113,6 +117,14 @@ pub fn follow(app: &mut App, ctx: &Context) {
         app.host.asks.cancel(gone);
         app.exports.stop_drawing(gone);
     }
+    let (asks, places) = (&mut app.host.asks, &app.host.places);
+    asks.again.retain(|ask| {
+        let is_taken = take_retry(ctx, again_id(*ask));
+        if is_taken {
+            places.answer(*ask, Ok(encode(&true)));
+        }
+        !is_taken
+    });
     let now = ctx.input(|input| input.time);
     for (addon, words) in app.host.places.take_failed() {
         if let Some(name) = app.host.uninstalls.take_failed(&addon) {
@@ -161,18 +173,7 @@ fn take(app: &mut App, ctx: &Context, asked: Asked) {
         | Wanted::Op(Op::Confirm { .. } | Op::AskSecret { .. } | Op::Clips(ClipOp::Delete(_))) => {
             app.host.asks.questions.push_back(asked);
         }
-        Wanted::Op(Op::Tell { text, tone, opens }) => {
-            let said = signed(app, &asked.addon, &text);
-            match tone {
-                Tone::Bad => {
-                    let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), said.clone()));
-                    app.toasts.error(now, said, ways);
-                }
-                Tone::Good => app.toasts.success(now, said, opens.and_then(opens_link)),
-                _ => app.toasts.info(now, said),
-            }
-            done(app, ask);
-        }
+        Wanted::Op(op @ Op::Tell { .. }) => tell(app, now, (ask, &asked.addon), op),
         Wanted::Op(Op::Open(target)) => {
             if open(app, ctx, &asked.addon, target) {
                 done(app, ask);
@@ -213,10 +214,66 @@ fn at_hand(ctx: &Context) -> Picked {
     Picked { rect: Rect::from_center_size(at, Vec2::ZERO), from: None }
 }
 
-/// The quiet line's way to an address.
-fn opens_link(target: Target) -> Option<ToastAction> {
-    let Target::Url(address) = target else { return None };
-    actions::opens(&address)
+/// A quiet line of an add-on.
+fn tell(app: &mut App, now: f64, (ask, addon): (u64, &str), op: Op) {
+    let Op::Tell { text, tone, opens, asks_again } = op else { return };
+    let said = signed(app, addon, &text);
+    let opens = opens.and_then(|target| way_to(app, target));
+    let again = asks_again.then(|| again(app, ask));
+    match (tone, again, opens) {
+        (Tone::Bad, None, None) => {
+            let copy = ToastAction::copy(t!("copy_message"), said.clone());
+            app.toasts.error(now, said, WaysOut::new(copy));
+        }
+        (Tone::Bad, Some(first), next) => {
+            app.toasts.error(now, said, WaysOut::new(first).and_some(next));
+        }
+        (Tone::Bad, None, Some(only)) => app.toasts.error(now, said, only.into()),
+        (Tone::Warning, again, opens) => {
+            let ways = match again {
+                Some(first) => Some(WaysOut::new(first).and_some(opens)),
+                None => opens.map(WaysOut::new),
+            };
+            app.toasts.warning(now, said, ways);
+        }
+        // It only says something: nothing was made or changed.
+        (Tone::Neutral, None, None) => app.toasts.info(now, said),
+        (_, again, opens) => app.toasts.success(now, said, again.or(opens)),
+    }
+    if !asks_again {
+        app.host.places.answer(ask, Ok(encode(&false)));
+    }
+}
+
+/// The button of a line that tries it again. A line has to go for two newer ones, and whoever
+/// waited for its button then waits no more.
+fn again(app: &mut App, ask: u64) -> ToastAction {
+    let lines = &mut app.host.asks.again;
+    if lines.len() == MAX_VISIBLE
+        && let Some(gone) = lines.pop_front()
+    {
+        app.host.places.answer(gone, Ok(encode(&false)));
+    }
+    lines.push_back(ask);
+    ToastAction::retry(again_id(ask))
+}
+
+fn again_id(ask: u64) -> Id {
+    Id::unique(("an add-on tries again", ask))
+}
+
+/// The way from a quiet line to what it names: an address, a clip's folder (the one of all clips
+/// when it is gone).
+fn way_to(app: &App, target: Target) -> Option<ToastAction> {
+    match target {
+        Target::Url(address) => actions::opens(&address),
+        Target::Folder(clip) => {
+            let entry = library_id(clip).and_then(|clip| app.library.entry(clip));
+            let folder = entry.and_then(|entry| entry.video_path.parent());
+            Some(open_folder_action(folder.unwrap_or_else(|| app.sources.paths.clips_dir())))
+        }
+        _ => None,
+    }
 }
 
 /// Opens what an add-on names; whether there is such a thing.
@@ -254,7 +311,8 @@ fn open(app: &mut App, ctx: &Context, addon: &str, target: Target) -> bool {
             }
             known
         }
-        Target::Wall { .. } => {
+        Target::Wall(shows) => {
+            app.library.show_of(addon, &shows);
             actions::navigate(app, ctx, Move::Open(Page::Library));
             true
         }
@@ -350,7 +408,7 @@ pub fn show(app: &mut App, ctx: &Context) {
             &Question {
                 id: id(&question),
                 title,
-                lines: &[text],
+                lines: &text.lines().collect::<Vec<_>>(),
                 yes,
                 is_destructive: *is_danger,
                 focus: Focus::No,

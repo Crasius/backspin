@@ -25,7 +25,7 @@ use ui_editor::overlay_export::{ExportDone, ExportFailure, Exporter};
 use ui_editor::{EditorAction, Labels};
 
 use crate::fixture;
-use crate::input::{click, with_a_layer, written};
+use crate::overlay::{click, overlay_of, written};
 use crate::rig::{BOARD, Rig, Setup};
 
 const EXPORT: &str = "Save with overlay";
@@ -70,19 +70,19 @@ fn stepped() -> (Exporter, Sender<Step>) {
     (exporter, steps)
 }
 
-/// A stage with the fixture clip and its input track open in the Viewer and an add-on's layers to
-/// stand over it, exports going to `exporter`.
+/// A stage with the fixture clip and its input track open in the Viewer, exports going to
+/// `exporter`.
 fn open(name: &str, exporter: Exporter) -> Rig {
     let mut setup = Setup::labels(Labels::Off);
     setup.export = exporter;
     let mut rig = Rig::new(name, BOARD, setup);
     fixture::add_input(&rig.entry, 3, 7);
     rig.open_entry(rig.entry.clone());
-    with_a_layer(&mut rig);
+    rig.settle("the input track", |shell| overlay_of(shell.editor()).is_ready());
     rig
 }
 
-/// [`open`] with the layers switched on and its write landed.
+/// [`open`] with the layer switched on and its write landed.
 fn open_on(name: &str, exporter: Exporter) -> Rig {
     let mut rig = open(name, exporter);
     rig.press(Key::T);
@@ -98,10 +98,10 @@ fn is_disabled(rig: &Rig, name: &str) -> bool {
     rig.harness.get_by_role_and_label(Role::Button, name).accesskit_node().is_disabled()
 }
 
-/// The Overlay section's height: from its head to the next heading.
+/// The Overlay section's height: from its head to the first tag row below it.
 fn section_height(rig: &Rig) -> f32 {
     let head = rig.harness.get_by_role_and_label(Role::Heading, "Overlay").rect();
-    rig.harness.get_by_role_and_label(Role::Heading, "Listening mix").rect().top() - head.top()
+    rig.harness.get_by_role_and_label(Role::Heading, "Tags").rect().top() - head.top()
 }
 
 /// Whether "Export" shows `reason` as its tooltip.
@@ -133,12 +133,13 @@ fn videos(rig: &Rig) -> Vec<String> {
 fn the_export_shows_its_progress_and_the_new_clip_joins_the_library() {
     let (exporter, steps) = stepped();
     let mut rig = open("overlay-export", exporter);
-    // The layers are off: "Export" is there, greyed, and its tooltip says why.
+    // The layer is off: "Export" is there, greyed, and its tooltip says why.
     assert!(is_disabled(&rig, EXPORT), "nothing to export yet");
     assert!(tells(&mut rig, "Switch the overlay on to save it."));
     let rest = section_height(&rig);
     rig.press(Key::T);
     written(&mut rig);
+    // The button comes on with the parts drawn from the track.
     rig.settle_tree("the export on", |harness| {
         let button = harness.get_by_role_and_label(Role::Button, EXPORT);
         !button.accesskit_node().is_disabled()
@@ -177,8 +178,7 @@ fn the_export_shows_its_progress_and_the_new_clip_joins_the_library() {
     assert!(rig.took(|action| matches!(action, EditorAction::Saved(entry) if entry.id == new.id)));
     assert_eq!(new.sidecar.kind, ClipKind::Export);
     assert_eq!(new.sidecar.source_clip, Some(rig.entry.id));
-    let layers = new.sidecar.own_layers().expect("its own");
-    assert!(!layers.on, "burnt in: none stands over it again");
+    assert_eq!(new.sidecar.overlay, None, "burnt in: no layer to switch");
     assert_eq!(new.sidecar.duration, LENGTH);
     assert_eq!(read_entry(&new.video_path).unwrap().sidecar, new.sidecar, "its sidecar on disk");
     assert!(!input_path(&new.video_path).exists(), "no companion");
@@ -222,8 +222,10 @@ fn a_failed_export_says_why_and_leaves_no_file() {
     rig.settle("the failed export", |shell| !shell.editor().is_exporting());
     rig.harness.run_steps(3);
     assert!(has_label(&rig, "The clip was not saved."));
-    let reason =
-        format!("The clip was not saved with the overlay. {}", ExportFailure::NoWorker.sentence());
+    let reason = format!(
+        "The clip was not saved with the overlay. {}",
+        ExportFailure::NoWorker.sentence("")
+    );
     assert!(rig.harness.query_by_label_contains(&reason).is_some(), "the toast names the reason");
     assert!(
         rig.harness.query_by_role_and_label(Role::Button, "Open folder").is_some(),
@@ -231,9 +233,10 @@ fn a_failed_export_says_why_and_leaves_no_file() {
     );
     assert_eq!(rig.shell().library.len(), 1, "no new clip");
     assert_eq!(videos(&rig).len(), 1, "only the clip");
-    // No layer on: nothing to export, and the tooltip says so.
-    click(&mut rig, Role::Switch, "Score");
-    click(&mut rig, Role::Switch, "Mouse way");
+    // No part on: nothing to export, and the tooltip says so.
+    click(&mut rig, Role::Switch, "Mouse");
+    click(&mut rig, Role::Switch, "Keys");
+    assert!(overlay_of(rig.shell().editor()).is_on, "the layer stays on");
     assert!(is_disabled(&rig, EXPORT));
-    assert!(tells(&mut rig, "Switch the overlay on to save it."));
+    assert!(tells(&mut rig, "Switch Mouse or Keys on to save it."));
 }

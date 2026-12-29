@@ -209,8 +209,8 @@ impl Core {
                     let op = match (own.may_tell(address, "browser", work), op) {
                         (Ok(()), op) => op,
                         // Its words stay on this PC, so it says them without the button.
-                        (Err(_no), Op::Tell { text, tone, .. }) => {
-                            Op::Tell { text, tone, opens: None }
+                        (Err(_no), Op::Tell { text, tone, asks_again, .. }) => {
+                            Op::Tell { text, tone, opens: None, asks_again }
                         }
                         (Err(no), _) => return Err(no),
                     };

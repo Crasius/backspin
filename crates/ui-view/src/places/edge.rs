@@ -38,12 +38,11 @@ pub struct Picked {
     pub from: Option<Id>,
 }
 
-/// Whom a setting is for: every clip, those of a game, or one clip.
+/// Whom a setting is for: every clip, or those of a game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum For<'a> {
     All,
     Game(&'a str),
-    Clip(ClipId),
 }
 
 /// Something only the app can do, asked by an add-on; [`super::Places::answer`] ends it.

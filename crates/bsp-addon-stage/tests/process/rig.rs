@@ -20,7 +20,7 @@ use backspin_contract::link::{About, Condition, FromHost, ToHost, Who};
 use backspin_contract::message::{Changed, FromAddon, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Op, Question, Target};
 use backspin_contract::package::{Permission, Wish};
-use backspin_contract::place::{Content, Place, Subject};
+use backspin_contract::place::{Content, Place};
 use backspin_contract::view::{MenuEntry, Value};
 use backspin_contract::{Blob, CONTRACT, decode, encode};
 use bsp_addon_stage::package_of;
@@ -406,7 +406,7 @@ fn look(board: &Board, said: &[FromAddon], answers: &dyn Fn(Question) -> Answer)
             _ => None,
         })
     };
-    let (known, chosen) = (saved("Known"), saved("Chosen"));
+    let known = saved("Known");
     let Answer::Storage(storage) = answers(Question::Storage) else { return };
     let placed = said.iter().rev().find_map(|said| match said {
         FromAddon::Shown { view: ViewId(0), content, .. } if !content.0.is_empty() => {
@@ -415,7 +415,7 @@ fn look(board: &Board, said: &[FromAddon], answers: &dyn Fn(Question) -> Answer)
         _ => None,
     });
     board.set(|now| {
-        (now.known, now.chosen) = (known, chosen);
+        now.known = known;
         now.storage = storage.map(|own| *own).unwrap_or_default();
         now.is_placed = placed.unwrap_or(now.is_placed);
     });

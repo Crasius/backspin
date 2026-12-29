@@ -9,6 +9,8 @@
 //!   note away, so no version of it can leave an address there that passes for the user's.
 //! - **A saved value** is one file, read when the add-on asks (the SDK asks once and keeps it) and
 //!   written whole or not at all. An empty one is no value.
+//!   Those of the add-on that keeps the collections lie where the app had them
+//!   ([`crate::collections`]).
 //! - **There is an end to it** ([`fn@write`]): saved values and pictures take [`MOST_KEPT`] together,
 //!   settings [`MOST_SETTINGS`]. More is `ErrorKind::StorageFull`, as a full drive is, and what is
 //!   there stays.
@@ -19,6 +21,7 @@
 //!   data: what it saved of it is there after the next start, and goes when the data goes.
 
 use std::collections::BTreeMap;
+use std::error::Error;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -31,13 +34,13 @@ use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
 use bsp_i18n::t;
-use bsp_model::clip::overlay::of_addon;
 use bsp_store::packages::file_name;
-use bsp_store::{AppPaths, atomic, json_file, settings_file};
+use bsp_store::{AppPaths, atomic, json_file};
 use oauth2::basic::BasicTokenResponse;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::collections::{Definitions, NotSaved, ORGANISE};
 use crate::library::fault;
 use crate::net::sign_in::{MayDial, SignIns, Token};
 use crate::world::World;
@@ -72,24 +75,11 @@ pub(crate) enum By {
     AddOn,
 }
 
-/// The first settings of one of the two add-ons that draw what was the app's own input overlay:
-/// the look the user gave it, for all games and per game (`bsp_model::clip::overlay::of_addon`).
-fn of_old_overlay(paths: &AppPaths, addon: &str) -> Option<Settings> {
-    if !of_addon::ALL.contains(&addon) {
-        return None;
-    }
-    let old = settings_file::load(paths).settings.overlay;
-    let own = |overlay| of_addon::values(addon, overlay);
-    let games = old
-        .games
-        .iter()
-        .filter_map(|(game, overlay)| Some((game.as_str().to_owned(), own(overlay)?)));
-    Some(Settings { values: own(&old.defaults)?, games: games.collect(), ..Settings::default() })
-}
-
 pub(crate) struct Keep {
     file: PathBuf,
     data: PathBuf,
+    /// For the add-on that keeps the collections (module doc).
+    collections: Option<Definitions>,
     secrets: KeyStore,
     /// The settings that hold a secret, which never go into the file.
     secret_names: Vec<String>,
@@ -122,17 +112,9 @@ impl Keep {
         secrets: KeyStore,
     ) -> Self {
         let file = paths.addon_settings_file(&package.id);
-        let mut loaded = json_file::load_json(&file);
+        let loaded = json_file::load_json(&file);
         if let Some(note) = &loaded.note {
             tracing::warn!("The settings of {} start over: {note:?}", package.id);
-        }
-        if !file.exists()
-            && let Some(old) = of_old_overlay(paths, &package.id)
-        {
-            if let Err(error) = json_file::save_json(&file, &old) {
-                tracing::warn!("The old look of {} was not kept: {error}", package.id);
-            }
-            loaded.value = old;
         }
         let settings = package.setup.settings.iter();
         let secret = settings.filter(|own| matches!(own.kind, SettingKind::Secret { .. }));
@@ -142,6 +124,7 @@ impl Keep {
             sign_ins: SignIns::new(&data, secrets.clone(), world.clone()),
             knows_user: AtomicBool::new(data.join(KNOWS_USER).exists()),
             data,
+            collections: (package.id == ORGANISE).then(|| Definitions::new(paths)),
             secrets,
             secret_names: secret.map(|own| own.key.clone()).collect(),
             settings: Mutex::new(loaded.value),
@@ -218,10 +201,19 @@ impl Keep {
     }
 
     pub(crate) fn saved(&self, name: &str) -> Option<Blob> {
-        fs::read(self.saved_file(name)).ok().filter(|bytes| !bytes.is_empty()).map(Blob)
+        let read = || fs::read(self.saved_file(name)).ok().filter(|own| !own.is_empty()).map(Blob);
+        match &self.collections {
+            Some(own) => own.saved(name, read),
+            None => read(),
+        }
     }
 
     pub(crate) fn save(&self, name: &str, value: &Blob) -> io::Result<()> {
+        if let Some(own) = &self.collections
+            && own.save(name, value)?
+        {
+            return Ok(());
+        }
         write(&self.data, &self.saved_file(name), &value.0)
     }
 
@@ -353,7 +345,8 @@ fn full(text: &str) -> io::Error {
 pub(crate) fn fault_of(what: &str, error: &io::Error) -> Fault {
     let is_full = error.kind() == io::ErrorKind::StorageFull;
     let kind = if is_full { FaultKind::Full } else { FaultKind::Failed };
-    fault(kind, format!("{what} was not kept: {error}"))
+    let is_said = error.get_ref().is_some_and(<dyn Error + Send + Sync>::is::<NotSaved>);
+    fault(kind, if is_said { error.to_string() } else { format!("{what} was not kept: {error}") })
 }
 
 /// Writes one of the files an add-on keeps below its folder `data`, or removes it when it is empty
@@ -383,8 +376,6 @@ const fn takes(bytes: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use backspin_contract::package::{Setting, Setup};
-    use bsp_model::clip::overlay::{MousePreset, MouseStyle};
-    use bsp_model::game::GameId;
     use serde_json::json;
 
     use super::*;
@@ -425,28 +416,6 @@ mod tests {
         let back = Blob(encode(&json!({"longest": null})));
         keep(&scratch).change_settings(Some("cs2"), &back, By::User).unwrap();
         assert_eq!(read(keep(&scratch).settings(Some("cs2")))["longest"], json!(60));
-    }
-
-    /// The look the user gave the overlay the app drew itself is the first one of its add-on, once:
-    /// what they change there afterwards stays, whatever the old settings say.
-    #[test]
-    fn the_old_look_is_read_at_the_first_start_and_never_again() {
-        let scratch = Scratch::new("old-look");
-        let mut settings = settings_file::load(&scratch.paths).settings;
-        settings.overlay.defaults.mouse.style = MouseStyle::Preset(MousePreset::Heat);
-        let mut own = settings.overlay.defaults.clone();
-        own.mouse.style = MouseStyle::Preset(MousePreset::Ink);
-        settings.overlay.set_for_game(&GameId::new("cs2"), own);
-        settings_file::save(&scratch.paths, &settings).unwrap();
-        let open = || {
-            let package = Package { id: "mouse-overlay".into(), ..Package::default() };
-            Keep::open((&scratch.paths, &World::default()), &package, KeyStore::in_memory())
-        };
-        assert_eq!(read(open().settings(None)), json!({"look": "Heat"}));
-        assert_eq!(read(open().settings(Some("cs2"))), json!({"look": "Ink"}));
-        let back = Blob(encode(&json!({"look": null})));
-        open().change_settings(None, &back, By::User).unwrap();
-        assert_eq!(open().settings(None), None, "taken back, and it stays so");
     }
 
     #[test]

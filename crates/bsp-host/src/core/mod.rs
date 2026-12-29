@@ -18,7 +18,6 @@ mod storage;
 mod times;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
@@ -151,11 +150,6 @@ pub(crate) enum Event {
         place: String,
     },
     Clips(ClipsChanged),
-    /// What the user set for a clip did not get into its file.
-    NotKept {
-        addon: String,
-        text: String,
-    },
     /// A package the client asked for lies in its place, or why it does not.
     Installed {
         client: ClientId,
@@ -402,7 +396,6 @@ impl Core {
                 }
             }
             Event::Finished { key, result } => self.finish(&key, result),
-            Event::NotKept { addon, text } => self.not_kept(&addon, &io::Error::other(text)),
             Event::Progress { key, data } => {
                 if self.open.contains_key(&key) {
                     self.mail(&key, ToAddon::Progress { ticket: key.ticket, data });

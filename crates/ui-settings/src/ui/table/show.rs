@@ -4,7 +4,7 @@ use super::{GROUPS, GroupDef, RowDef, RowId};
 use crate::logic::games::is_offered;
 use crate::logic::rules;
 use crate::page::{Page, SettingsPage, encoder};
-use crate::ui::bind::places;
+use crate::ui::bind::{input, places};
 
 /// The groups of `page` the page itself draws (not its per-game ones).
 pub(crate) fn groups_of(page: Page) -> impl Iterator<Item = &'static GroupDef> {
@@ -33,10 +33,19 @@ pub(crate) fn shows(page: &SettingsPage, row: &RowDef) -> bool {
     if row.id == RowId::Look && page.added.looks.names.is_empty() {
         return false;
     }
-    match page.scope() {
-        Some(_) => row.id.game_field().is_some_and(is_offered),
-        None => row.id != RowId::KeepItIn || page.ssd.is_ssd(),
+    if row.id.is_overlay() && !has_layer(page, row.id) {
+        return false;
     }
+    match page.scope() {
+        Some(_) => row.id.is_overlay() || row.id.game_field().is_some_and(is_offered),
+        None => row.id != RowId::OverlayOwn && (row.id != RowId::KeepItIn || page.ssd.is_ssd()),
+    }
+}
+
+/// Whether an add-on draws the layer the overlay's row `id` is for, or any for the others.
+fn has_layer(page: &SettingsPage, id: RowId) -> bool {
+    let at = if let RowId::OverlayLayer(at) = id { at } else { 0 };
+    page.layers.iter().nth(at).is_some()
 }
 
 /// Whether the search `query` (trimmed, lower case, not empty) finds `row` of `group`: a row that
@@ -61,6 +70,9 @@ pub(crate) fn matches(page: &SettingsPage, group: &GroupDef, row: &RowDef, query
     if let Some(hint) = row.hint {
         add(&hint.text(page));
         add(hint.source());
+    }
+    if let RowId::OverlayLayer(at) = row.id {
+        add(input::layer_words(page, at));
     }
     if row.id == RowId::Targets {
         add(rules::search_words());

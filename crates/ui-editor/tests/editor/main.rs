@@ -20,16 +20,23 @@
 //!   sheet, Trim in full screen, the end card's countdown, idle frames, merged plates.
 //! - [`moments`]: a kill's count is no moment of its own: the Viewer's list, the plates, J and L,
 //!   the full-screen popup and pill on a streak clip, its sidecar untouched.
-//! - [`input`]: a clip with recorded mouse and keys: its lane and the layers' switch on it, a track
-//!   that does not read, the typing guard, both saves carrying the track.
+//! - [`overlay`]: the input overlay on a clip with an input track: the lane and the section only
+//!   with input data, T and the switches, the pad's drag, corner and keys, a click on it that
+//!   plays, the look through a reopen, both saves carrying the track, idle frames; its dark shots,
+//!   and on request (`--ignored`) the light and the large ones.
 //! - [`export`]: the Export list: X then a digit in Trim with the kept part and tracks, the
 //!   Viewer's whole clip with its sound, "Edit presets…", a typed "x" in the Name field.
 //! - [`overlay_export`]: "Save with overlay": the greyed button and its reason, the bar with
 //!   the worker's progress, the new clip in the library, Cancel, a failure's toast.
+//! - [`overlay_keys`]: the keyboard part: its row and switch, presets and layouts, inside the keys,
+//!   moving and sizing it apart from the pad, the press depth at a seek, the caps' fixed boxes,
+//!   the typing guard, "Look of" and its resets, "Remove input data", the section's height.
+//! - [`overlays`]: the two add-ons that draw it, behind the stage.
 //! - [`remote`]: a clip only on a copy: connecting, playing, buffering, a lost stream and a
 //!   failed open with "Try again", and Trim's "Bring back to this PC".
 //! - [`language`]: a switch to German and back rewrites every word the stage keeps.
 //! - [`added`]: what add-ons add: names, details and moments on the strip, lanes, a panel.
+//! - [`organise`]: the add-on for collections and tags itself, for the Viewer's tags and collections.
 //! - [`audit`]: Save as the one primary button after Cancel and "Save as new clip", and the clip
 //!   audit over the stage's states.
 //! - [`shots`]: the Viewer and Trim with their popups, their rects pinned.
@@ -46,19 +53,29 @@ mod audit;
 #[cfg(test)]
 mod export;
 #[cfg(test)]
+#[path = "../../../ui-library/tests/walkthrough/collections/file.rs"]
+#[expect(dead_code, reason = "the library's helpers; these walkthroughs only write the file")]
+mod file;
+#[cfg(test)]
 mod fixture;
 #[cfg(test)]
 mod full;
 #[cfg(test)]
 mod full_shots;
 #[cfg(test)]
-mod input;
-#[cfg(test)]
 mod language;
 #[cfg(test)]
 mod moments;
 #[cfg(test)]
+mod organise;
+#[cfg(test)]
+mod overlay;
+#[cfg(test)]
 mod overlay_export;
+#[cfg(test)]
+mod overlay_keys;
+#[cfg(test)]
+mod overlays;
 #[cfg(test)]
 mod remote;
 #[cfg(test)]

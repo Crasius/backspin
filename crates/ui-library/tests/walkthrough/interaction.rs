@@ -19,11 +19,13 @@ use crate::grid::plain;
 use crate::support::{self, App, Scratch, WINDOW, card_rect, cards, drawn, settle, wheel};
 
 /// The clip menu's items in order.
-const ITEMS: [&str; 10] = [
+const ITEMS: [&str; 12] = [
     "Play",
     "Select",
     "Edit details",
     "Rename",
+    "Add tag",
+    "Add to collection\u{2026}",
     "Favourite",
     "Trim",
     "Show in folder",
@@ -272,6 +274,11 @@ fn every_menu_item_does_what_its_key_does() {
     support::choose(&mut harness, 2, "Edit details");
     assert!(harness.state().library.is_details_open(), "Edit details opens the panel");
     assert!(harness.query_by_label("Clip details").is_some());
+    harness.get_by_role_and_label(Role::Button, "Close details").click();
+    harness.run();
+    support::choose(&mut harness, 2, "Add tag");
+    let tag = harness.get_by_label("Add a tag");
+    assert!(tag.is_focused(), "Add tag focuses the tag field");
     harness.get_by_role_and_label(Role::Button, "Close details").click();
     harness.run();
     support::choose(&mut harness, 2, "Delete");

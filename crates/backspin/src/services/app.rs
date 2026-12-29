@@ -11,17 +11,46 @@ use crate::run;
 
 /// A quiet line at the edge of the window: something is done.
 pub fn tell(text: impl Into<String>) {
-    run::order(Op::Tell { text: text.into(), tone: Tone::Good, opens: None });
+    run::order(line(text, Tone::Good, None));
 }
 
 /// A quiet line that only says something: nothing was made or changed.
 pub fn note(text: impl Into<String>) {
-    run::order(Op::Tell { text: text.into(), tone: Tone::Neutral, opens: None });
+    run::order(line(text, Tone::Neutral, None));
+}
+
+/// The same for something that did not come about, such as a name that is taken.
+pub fn tell_warning(text: impl Into<String>) {
+    run::order(line(text, Tone::Warning, None));
+}
+
+/// Says that something failed, with a button to `opens` and, when it `can_retry`, one to try it
+/// again: whether the user wants that.
+///
+/// ```ignore
+/// while let Err(error) = send(&clip).await {
+///     if !app::tell_failed(error.text(), None, true).await { break }
+/// }
+/// ```
+pub async fn tell_failed(text: impl Into<String>, opens: Option<Target>, can_retry: bool) -> bool {
+    let mut line = line(text, Tone::Bad, opens);
+    if let Op::Tell { asks_again, .. } = &mut line {
+        *asks_again = can_retry;
+    }
+    if can_retry {
+        return run::work(line, answer::AGAIN).await.unwrap_or(false);
+    }
+    run::order(line);
+    false
+}
+
+fn line(text: impl Into<String>, tone: Tone, opens: Option<Target>) -> Op {
+    Op::Tell { text: text.into(), tone, opens, asks_again: false }
 }
 
 /// A quiet line that opens something when it is clicked: a clip that was just made, a page.
 pub fn tell_and_open(text: impl Into<String>, opens: Target) {
-    run::order(Op::Tell { text: text.into(), tone: Tone::Good, opens: Some(opens) });
+    run::order(line(text, Tone::Good, Some(opens)));
 }
 
 /// Asks before something happens; the handler goes on only when the user says yes.
@@ -77,7 +106,7 @@ pub fn open_clip_at(clip: ClipId, at: Span) {
 /// Shows these clips on the wall under a title.
 pub fn open_wall(title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>) {
     let (title, clips) = (title.into(), clips.into_iter().collect());
-    open(Target::Wall(Shows { title, clips, key: String::new(), empty: None }));
+    open(Target::Wall(Shows { title, clips, clears_filter: true, ..Shows::default() }));
 }
 
 /// Opens an address in the browser.
@@ -100,7 +129,7 @@ pub async fn sleep(span: Span) -> Result {
     run::work_only(Op::Sleep(span)).await
 }
 
-/// What time it is.
+/// What time it is. A view that asks is drawn again on a new day, not with every second.
 pub fn now() -> Time {
     match run::ask(Question::Now) {
         Answer::Now(now) => now,

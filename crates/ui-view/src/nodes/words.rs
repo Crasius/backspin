@@ -1,5 +1,6 @@
 //! What a view says and shows without a control: texts, icons, pictures and chips.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use backspin_contract::view::{Kind, Node, Picture, TextStyle};
@@ -23,6 +24,15 @@ const PICTURE: f32 = 40.0;
 /// Up to this side a picture has the small corners.
 const SMALL_PICTURE: f32 = 32.0;
 
+/// The words of a text, and those the app says itself.
+fn said<'n>(d: &Drawer<'_, '_>, node: &'n Node) -> Option<(Cow<'n, str>, TextStyle)> {
+    match &node.kind {
+        Kind::Text { text, style } => Some((Cow::Borrowed(text), *style)),
+        Kind::ShownCount => Some((Cow::Owned(d.painter.parts.shown_count()), TextStyle::Body)),
+        _ => None,
+    }
+}
+
 fn galley(
     ui: &Ui,
     palette: &Palette,
@@ -40,11 +50,11 @@ fn galley(
 }
 
 pub(crate) fn wide(d: &Drawer<'_, '_>, ui: &Ui, node: &Node) -> f32 {
+    if let Some((text, style)) = said(d, node) {
+        let room = (f32::INFINITY, Align::LEFT);
+        return galley(ui, &d.palette, (&text, style), node, room).0.size().x;
+    }
     match &node.kind {
-        Kind::Text { text, style } => {
-            let room = (f32::INFINITY, Align::LEFT);
-            galley(ui, &d.palette, (text, *style), node, room).0.size().x
-        }
         Kind::Chip { text, icon } => chip(node, text, icon.as_ref()).size(ui).x,
         Kind::Picture(picture) => picture_size(node, picture, f32::INFINITY).x,
         _ => node.look.height.unwrap_or(tokens::ICON),
@@ -52,10 +62,10 @@ pub(crate) fn wide(d: &Drawer<'_, '_>, ui: &Ui, node: &Node) -> f32 {
 }
 
 pub(crate) fn high(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, width: f32) -> f32 {
+    if let Some((text, style)) = said(d, node) {
+        return galley(ui, &d.palette, (&text, style), node, (width, Align::LEFT)).0.size().y;
+    }
     match &node.kind {
-        Kind::Text { text, style } => {
-            galley(ui, &d.palette, (text, *style), node, (width, Align::LEFT)).0.size().y
-        }
         Kind::Chip { text, icon } => chip(node, text, icon.as_ref()).size(ui).y,
         Kind::Picture(picture) => picture_size(node, picture, width).y,
         _ => node.look.width.unwrap_or(tokens::ICON),
@@ -64,9 +74,9 @@ pub(crate) fn high(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, width: f32) -> f32 
 
 /// The size of a one-line text and how far below its top its baseline is.
 pub(crate) fn baseline(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, width: f32) -> Option<(f32, f32)> {
-    let Kind::Text { text, style } = &node.kind else { return None };
-    let (galley, _) = galley(ui, &d.palette, (text, *style), node, (width, Align::LEFT));
-    (galley.rows.len() == 1).then(|| (look::role(*style).size(), text::baseline(&galley)))
+    let (words, style) = said(d, node)?;
+    let (galley, _) = galley(ui, &d.palette, (&words, style), node, (width, Align::LEFT));
+    (galley.rows.len() == 1).then(|| (look::role(style).size(), text::baseline(&galley)))
 }
 
 /// Whether a picture takes the whole width it can get: a clip's, when the view gives it no size.
@@ -84,8 +94,10 @@ pub(crate) fn draw(
     rect: Rect,
     owner: Option<&Response>,
 ) {
+    if let Some((text, style)) = said(d, node) {
+        return draw_text(d, ui, node, (&text, style), (rect, owner));
+    }
     match &node.kind {
-        Kind::Text { text, style } => draw_text(d, ui, node, (text, *style), (rect, owner)),
         Kind::Chip { text, icon } => {
             chip(node, text, icon.as_ref()).show(ui);
             let is_lit = owner.is_some_and(egui::Response::hovered);

@@ -19,6 +19,7 @@ use ureq::http::Uri;
 
 use crate::keep::{By, Keep};
 use crate::library::{Desk, Library};
+use crate::runner::input::Inputs;
 use crate::world::World;
 use crate::{runner, takeover};
 
@@ -89,6 +90,7 @@ impl Clips {
 pub struct Kept {
     id: String,
     keep: Keep,
+    inputs: Inputs,
     paths: AppPaths,
 }
 
@@ -96,9 +98,9 @@ impl Kept {
     /// `secrets` holds what it is given, and what the user had before it ([`KeyStore::before`]).
     pub fn open(paths: &AppPaths, package: &Package, secrets: KeyStore) -> io::Result<Self> {
         let keep = Keep::open((paths, &World::default()), package, secrets);
-        takeover::collections(paths, &package.id, &keep)?;
         let _was_on = takeover::take_over(&package.id, paths, &keep)?;
-        Ok(Self { id: package.id.clone(), keep, paths: paths.clone() })
+        let (id, paths) = (package.id.clone(), paths.clone());
+        Ok(Self { id, keep, inputs: Inputs::default(), paths })
     }
 
     pub fn save(&self, name: &str, value: &Blob) -> io::Result<()> {
@@ -118,7 +120,13 @@ impl Kept {
         self.keep.has_secret(name)
     }
 
-    /// Answers what an add-on asks of its clips and of what it kept; `None` for anything else.
+    /// Clips changed: the files that were recorded beside them may be others.
+    pub fn clips_changed(&self) {
+        self.inputs.forget();
+    }
+
+    /// Answers what an add-on asks of its clips, of what was recorded beside them and of what it kept;
+    /// `None` for anything else.
     pub fn answer(&self, question: &Question, clips: &Clips) -> Option<Answer> {
         let library = clips.library.clips();
         Some(match question {
@@ -126,12 +134,20 @@ impl Kept {
                 Answer::Clip(library.get(*id).map(|held| Box::new(held.clip.clone())))
             }
             Question::Clips(query) => Answer::Clips(library.find(query, &self.id)),
+            Question::Described => Answer::Described(Box::new(library.described().clone())),
             Question::Settings { game } => Answer::Settings(self.keep.settings(game.as_deref())),
             Question::Saved(name) => Answer::Saved(self.keep.saved(name)),
             Question::HasSecret(name) => Answer::HasSecret(self.keep.has_secret(name)),
             Question::Plays { clip, account } => {
                 let clip = library.get(*clip).map(|held| &**held);
                 Answer::Plays(runner::plays(&self.paths, clip, (&self.id, account)))
+            }
+            Question::AboutInput(clip) => {
+                Answer::AboutInput(self.inputs.about(&clips.library, *clip).map(Box::new))
+            }
+            Question::Input { clip, from, to } => {
+                let input = self.inputs.between(&clips.library, *clip, (*from, *to));
+                Answer::Input(input.map(Box::new))
             }
             _ => return None,
         })

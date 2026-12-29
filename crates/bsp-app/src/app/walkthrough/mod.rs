@@ -16,8 +16,9 @@
 //! Everything outside the process is a stand-in: temp data folders with synthetic clips (a few
 //! bytes of "video" and a real sidecar, `clips`; the editor's clips are a real 3 s MP4 from
 //! `bsp_media::test_support`), plain grey pictures for the thumbnails, a fake recorder behind
-//! `bsp-ipc` on a pipe name of its own (`recorder`) and players without sound. Deletes are the
-//! app's own, for good, inside the temp folders. The user's data, audio devices and the real
+//! `bsp-ipc` on a pipe name of its own (`recorder`), players without sound, and the add-on for
+//! collections and tags itself at the app's line to the host (`organised`). Deletes are the app's
+//! own, for good, inside the temp folders. The user's data, audio devices and the real
 //! recorder are never touched.
 //!
 //! Every frame runs the accessibility check (UT-03, `ui_theme::test_support::install`), and every
@@ -44,6 +45,9 @@ mod copy_trim_walkthrough;
 mod delete_walkthrough;
 mod editor_walkthrough;
 mod encoder_walkthrough;
+#[path = "../../../../ui-library/tests/walkthrough/collections/file.rs"]
+#[expect(dead_code, reason = "the library's helpers; these walkthroughs only write the file")]
+mod file;
 mod games_walkthrough;
 mod host_circle;
 mod host_walkthrough;
@@ -56,7 +60,9 @@ mod menu_walkthrough;
 mod moving_walkthrough;
 mod navigation_walkthrough;
 mod notice_walkthrough;
+mod organised;
 mod overlay_circle;
+mod overlay_walkthrough;
 mod places_walkthrough;
 mod preview_walkthrough;
 mod quick_settings_walkthrough;
@@ -80,6 +86,7 @@ mod wall_size_walkthrough;
 
 use std::fs;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -155,6 +162,7 @@ fn no_worker() -> ui_editor::overlay_export::Exporter {
 pub struct World {
     pub scratch: Scratch,
     pub recorder: FakeRecorder,
+    beside: organised::Beside,
 }
 
 impl World {
@@ -162,7 +170,7 @@ impl World {
     pub fn new(name: &str) -> Self {
         let scratch = Scratch::new(name);
         let recorder = FakeRecorder::new(name, &scratch.root.join("app"));
-        Self { scratch, recorder }
+        Self { scratch, recorder, beside: organised::Beside::default() }
     }
 
     pub fn write_clips(&self, clips: &[Clip]) {
@@ -187,6 +195,12 @@ impl World {
         settings_file::save(&self.scratch.paths(), settings).unwrap();
     }
 
+    /// The add-on host at `now` (`organised`).
+    fn host(&self, now: i64) -> super::host::HostParts {
+        let now = WallTime::from_unix_millis(now);
+        organised::host(self.scratch.paths(), now, Rc::clone(&self.beside))
+    }
+
     pub fn parts(&self) -> Parts {
         let paths = self.scratch.paths();
         let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(NOW_MS));
@@ -202,7 +216,7 @@ impl World {
             layers: crate::app::exports::layers::Layers::default(),
             delete: super::retention::delete_for_good,
             addons: super::parts::AddonParts::none(),
-            host: super::host::HostParts::none(),
+            host: self.host(NOW_MS),
             recorder: self.recorder.recorder(),
             editor_out: (Sound::Off, Box::<ui_player::GlSurface>::default()),
             strips: None,
@@ -240,6 +254,10 @@ impl World {
 
     /// [`Self::start`] on `parts` (this world's [`Self::parts`], changed).
     pub fn start_with(self, parts: Parts) -> Stage {
+        // The host lists the storages a test plays, as it lists every package.
+        let storages = parts.addons.storages.iter();
+        let listed = storages.map(|own| super::host::fake::storage(&own.addon, &own.name, true));
+        self.beside.replace(listed.collect());
         let wakes = Wakes::new();
         let repaint = wakes.wake();
         let later = Arc::new(AtomicBool::new(false));
@@ -317,6 +335,12 @@ impl Stage {
     }
 
     fn run_until(&mut self, done: impl Fn(&Self) -> bool) {
+        self.run_just_until(done);
+        self.harness.step();
+    }
+
+    /// Runs frames until `done` holds, and no frame more: what the last one started still runs.
+    pub fn run_just_until(&mut self, done: impl Fn(&Self) -> bool) {
         if !done(self) {
             loop {
                 self.wakes.drain();
@@ -328,7 +352,6 @@ impl Stage {
                 self.wait();
             }
         }
-        self.harness.step();
     }
 
     /// Counts from now on the repaints the app is asked for within a second, beside the waits'

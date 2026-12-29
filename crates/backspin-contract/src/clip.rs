@@ -13,6 +13,12 @@ use crate::{Blob, is_default};
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct ClipId(pub u128);
 
+impl ClipId {
+    /// The made-up clip the app shows a layer with while there is none: its input is a few seconds
+    /// that begin again without a seam ([`crate::input`]). It is in no library.
+    pub const SAMPLE: Self = Self(u128::MAX);
+}
+
 impl fmt::Display for ClipId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:032x}", self.0)
@@ -261,6 +267,41 @@ pub struct Moment {
     pub icon: Option<Icon>,
     #[serde(skip_serializing_if = "is_default")]
     pub tone: Tone,
+}
+
+/// What the clips of the library are described by, in the user's language.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Described {
+    /// Every kind of moment they know, those of the newest clip first.
+    pub kinds: Vec<MomentKind>,
+    /// The values of [`Clip::session`] the user reads in other words than the file has.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub session: Vec<SessionWords>,
+}
+
+/// The words of a kind of moment ([`Moment::kind`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MomentKind {
+    pub id: String,
+    /// `Kill`
+    pub one: String,
+    /// `Kills`
+    pub many: String,
+    /// It sums up others ([`Moment::count`]) and is no moment by itself.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_sum: bool,
+}
+
+/// What the user reads for a value of [`Clip::session`]: `Wettkampf` for the `mode`
+/// `Competitive`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionWords {
+    pub name: String,
+    pub value: String,
+    pub words: String,
 }
 
 impl Moment {

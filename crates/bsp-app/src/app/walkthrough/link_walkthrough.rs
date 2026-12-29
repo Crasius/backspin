@@ -20,7 +20,6 @@ use bsp_ipc::storage::message::ToStorage;
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
-use bsp_model::time::Clock as _;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
@@ -122,7 +121,8 @@ fn storage() -> Arc<FakeDial> {
     }))
 }
 
-/// The add-on at work, set up as the user had it in the program before it.
+/// The add-on at work beside the one for collections and tags, set up as the user had it in the
+/// program before it.
 fn host(world: &World, now: Time, service: &Service) -> bsp_addon_stage::Stage {
     let paths = world.scratch.paths();
     let folder = paths.addon_dir(&AddonId::new(CLOUD).unwrap());
@@ -143,6 +143,7 @@ fn host(world: &World, now: Time, service: &Service) -> bsp_addon_stage::Stage {
     let comes_to = ComesTo { original, high, balanced, small };
     host.set_plays(Plays { is_reached: true, comes_to, ..Plays::default() });
     host.with::<backspin_cloud::TheAddon>(CLOUD, "Backspin Cloud", "cloud")
+        .with::<organise::TheAddon>("organise", "Collections and tags", "stack")
 }
 
 fn started(world: World, service: Service) -> Shares {
@@ -204,7 +205,7 @@ impl Shares {
         self.app.settle();
     }
 
-    fn item(&self, role: Role, label: &str) -> egui_kittest::Node<'_> {
+    fn item<'a>(&'a self, role: Role, label: &'a str) -> egui_kittest::Node<'a> {
         self.app.harness.get_by_role_and_label(role, label)
     }
 

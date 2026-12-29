@@ -211,7 +211,7 @@ impl Link for FakeHost {
                     }
                 }
             }),
-            ToHost::SaveSettings { addon, game, clip: None, values } => {
+            ToHost::SaveSettings { addon, game, values } => {
                 type Changed = BTreeMap<String, Option<SettingValue>>;
                 self.change(addon, |addon| {
                     let own = match game {

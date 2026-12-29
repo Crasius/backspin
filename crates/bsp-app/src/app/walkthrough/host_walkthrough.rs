@@ -6,16 +6,18 @@
 use std::cell::{Cell, RefCell};
 
 use backspin_contract::drawing::{Color, Drawing, Shape};
+use backspin_contract::layer::Layer;
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
 use backspin_contract::op::{ClipOp, Op, Target};
 use backspin_contract::package::{self, Package, SettingValue};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, Picture, TextStyle, Weight};
 use bsp_draw::reel::Reader;
-use bsp_model::clip::{Layers, overlay};
+use bsp_model::clip::InputOverlay;
+use bsp_model::clip::overlay::{LayerLook, Place as Stood};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::{LayerSettings, Theme};
+use bsp_model::settings::{OverlaySettings, Theme};
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
@@ -24,7 +26,7 @@ use ui_theme::test_support::shots;
 use ui_view::{Pictures, Shown, form};
 
 use super::{Clip, FakeRecorder, Stage, World, shots_on};
-use crate::app::exports::layers::NoLayers;
+use crate::app::exports::layers::{ForClip, NoLayers};
 use crate::app::host::fake::{self, FakeHost};
 use crate::app::link::LinkState;
 use crate::app::nav::{Page, Section};
@@ -854,7 +856,8 @@ fn a_theme_is_picked_in_the_settings_worn_at_once_and_kept() {
 
     // The next start wears it before a host has said a word.
     let world = stage.into_world();
-    let parts = world.parts();
+    let mut parts = world.parts();
+    parts.host = host::HostParts::none();
     let mut stage = world.start_with(parts);
     stage.settle();
     assert_eq!(ground(&stage), hearth);
@@ -888,35 +891,66 @@ fn an_add_ons_page_wears_its_own_colours() {
     assert!(stage.harness.state().host.places.look_of(&id).is_some());
 }
 
+/// A layer of the first add-on.
+fn a_layer() -> Contribution {
+    let mut layer = Contribution::new("keys", Place::Overlay, "Keys");
+    layer.layer = Some(Box::new(Layer::default()));
+    layer
+}
+
+/// Shows the overlay on every clip, the layer `name` in `look`.
+fn shows(stage: &mut Stage, name: &str, look: LayerLook) -> InputOverlay {
+    let mut overlay = InputOverlay { on: true, ..InputOverlay::default() };
+    overlay.layers.insert(name.to_owned(), look);
+    let mut all = OverlaySettings::default();
+    all.set_for_all(overlay.clone());
+    stage.harness.state_mut().settings.set_overlay(all, 0.0);
+    overlay
+}
+
 /// What an add-on draws over a clip comes to an export as the player shows it: where the user put
 /// it, in the colours worn, for the whole clip, and not at all once the add-on is off.
 #[test]
 fn an_export_gets_the_layers_the_player_shows() {
     let mut addons = fake::addons();
-    let layer = Contribution::new("keys", Place::Overlay, "Keys");
-    addons[0].package.setup.contributions.push(layer);
+    addons[0].package.setup.contributions.push(a_layer());
     let id = addons[0].package.id.clone();
     let piece = format!("{id}/keys");
     let drawing = Drawing::new(216.0, 108.0).rect([0.0; 2], [216.0, 108.0], 4.0, Color::Text);
     let host = FakeHost::new(addons).with_layer(&piece, &drawing, 30);
-    // Twice as large as the add-on draws it.
-    let put = overlay::Place { x: 2_500, y: 7_500, height: 1_852 };
-    let layers = vec![((id.clone(), "keys".to_owned()), put)];
-    let mut stage = start("host-layers", &host, &UiState { layers, ..UiState::default() });
+    let mut stage = start("host-layers", &host, &UiState::default());
 
     let folder = stage.world.scratch.paths().local_dir().join("layers");
     let entry = stage.harness.state().library.entries()[0].clone();
     let layers = stage.harness.state().exports.layers();
-    let gathered = |stage: &mut Stage| {
-        let (_, asked) = layers.ask(&entry.video_path, None).unwrap();
-        stage.settle();
-        asked.write(&folder).unwrap()
+    let of = |overlay: &InputOverlay| {
+        let source = entry.video_path.clone();
+        ForClip { source, range: None, overlay: overlay.clone() }
     };
-    assert!(gathered(&mut stage).is_none(), "off at first");
-    let all = Some(Layers { on: true, ..Layers::default() });
-    let on = LayerSettings { all, ..LayerSettings::default() };
-    stage.harness.state_mut().settings.set_layers(on, 0.0);
-    let file = gathered(&mut stage).unwrap();
+    let gathered = |stage: &mut Stage, overlay: &InputOverlay| {
+        let (_, asked) = layers.ask(of(overlay));
+        let ((tell, told), folder) = (std::sync::mpsc::channel(), folder.clone());
+        let ctx = stage.harness.ctx.clone();
+        // An export's own thread waits for them.
+        let write = std::thread::spawn(move || {
+            tell.send(asked.write(&folder)).unwrap();
+            ctx.request_repaint();
+        });
+        let made = Cell::new(None);
+        stage.until_outside("the layers are written", || {
+            made.set(made.take().or_else(|| told.try_recv().ok()));
+            let made_now = made.take();
+            let is_made = made_now.is_some();
+            made.set(made_now);
+            is_made
+        });
+        write.join().unwrap();
+        made.into_inner().unwrap().unwrap()
+    };
+    assert!(gathered(&mut stage, &InputOverlay::default()).is_none(), "off at first");
+    let put = LayerLook::at(Stood { x: 2_500, y: 7_500, height: 2_000 });
+    let on = shows(&mut stage, &piece, put);
+    let file = gathered(&mut stage, &on).unwrap();
     let mut reader = Reader::new(std::fs::File::open(file.path()).unwrap()).unwrap();
     assert!((reader.reel().size[1] - 1080.0).abs() < f32::EPSILON);
     let last = u64::try_from(entry.sidecar.duration.as_hns() / 10).unwrap() - 1;
@@ -924,7 +958,7 @@ fn an_export_gets_the_layers_the_player_shows() {
         let shown = reader.at(at).unwrap();
         let [Some((drawn, stands))] = shown.as_slice() else { panic!("one layer at {at}") };
         assert!(matches!(&drawn.shapes[..], [Shape::Rect { fill: Some(Color::Rgba(..)), .. }]));
-        assert!((stands.point * 1080.0 - 2.0).abs() < 0.01, "{stands:?}");
+        assert!(stands.size.iter().all(|side| (side - 216.0).abs() < 0.01), "{stands:?}");
         assert!((stands.middle[0] - 0.25).abs() < 0.001 && (stands.middle[1] - 0.75).abs() < 0.001);
     }
     drop(reader);
@@ -953,13 +987,13 @@ fn an_export_gets_the_layers_the_player_shows() {
     assert!(Reader::new(std::fs::File::open(&named).unwrap()).is_ok());
     std::fs::remove_file(&named).unwrap();
 
-    let (stop, asked) = layers.ask(&entry.video_path, None).unwrap();
+    let (stop, asked) = layers.ask(of(&on));
     stop.now();
     assert_eq!(asked.write(&folder).err(), Some(NoLayers::Cancelled));
 
     stage.harness.state().host.places.switch(&id, false);
     stage.settle();
-    assert!(gathered(&mut stage).is_none(), "nothing of an add-on that is off");
+    assert!(gathered(&mut stage, &on).is_none(), "nothing of an add-on that is off");
     host.say(says(78));
     assert_eq!(answered(&mut stage), Some((78, false)));
     assert!(!named.exists());
@@ -970,14 +1004,16 @@ fn an_export_gets_the_layers_the_player_shows() {
 #[test]
 fn a_drawing_for_a_lost_host_never_answers_the_next_one() {
     let mut addons = fake::addons();
-    addons[0].package.setup.contributions.push(Contribution::new("keys", Place::Overlay, "Keys"));
+    addons[0].package.setup.contributions.push(a_layer());
     let id = addons[0].package.id.clone();
     let drawing = Drawing::new(216.0, 108.0).rect([0.0; 2], [216.0, 108.0], 4.0, Color::Text);
     let host = FakeHost::new(addons.clone()).with_layer(&format!("{id}/keys"), &drawing, 30);
     let mut stage = start("host-late-layers", &host, &UiState::default());
-    let all = Some(Layers { on: true, ..Layers::default() });
-    let on = LayerSettings { all, ..LayerSettings::default() };
-    stage.harness.state_mut().settings.set_layers(on, 0.0);
+    shows(
+        &mut stage,
+        &format!("{id}/keys"),
+        LayerLook::at(Stood { x: 5_000, y: 5_000, height: 2_000 }),
+    );
     let clip = |stage: &Stage, at: usize| {
         let id = stage.harness.state().library.entries()[at].id;
         backspin_contract::clip::ClipId(id.as_u128())
@@ -1017,7 +1053,7 @@ fn a_drawing_for_a_lost_host_never_answers_the_next_one() {
     stage.harness.state().host.places.switch(&id, false);
     stage.settle();
     host.say(draw(old, "none.bin"));
-    stage.harness.step();
+    stage.run_just_until(|stage| stage.harness.state().exports.layers_taken() == 1);
     stage.harness.state_mut().exports.wait_for_drawing();
     next_host_gets_its_own(&mut stage, "first.bin");
 

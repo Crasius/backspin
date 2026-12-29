@@ -132,12 +132,6 @@ pub(crate) enum Hand {
 }
 
 impl GridState {
-    /// Other clips stand on the wall from now on: it starts at the top.
-    pub(super) fn start_at_top(&mut self) {
-        self.anchor = None;
-        self.jump = Some(0.0);
-    }
-
     /// Which arrivals wait (module doc): those before the last tile in view while the wall is
     /// scrolled down; on one with groups all while the user's `hand` is on it, since an arrival can
     /// move its whole group.
@@ -179,7 +173,7 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Opt
     page.state.grid.drawn.clear();
     page.state.grid.has_menu = false;
     let area = ui.available_rect_before_wrap();
-    if !page.model.is_scanned() {
+    if !page.model.is_scanned() || page.state.added.lists.is_waiting() {
         page.state.rail.set_shown(false);
         skeleton::show(ui, page, area, view.library);
         return None;

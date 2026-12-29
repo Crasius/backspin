@@ -18,7 +18,7 @@ use egui::{
 };
 use egui_kittest::Harness;
 
-use crate::host::{Host, Painted, adds};
+use crate::host::{Host, adds};
 use crate::support::{self, App, HeldWrites, Scratch, cards, settle};
 
 const WINDOW: Vec2 = vec2(1440.0, 900.0);
@@ -80,7 +80,7 @@ fn stage(is_grouped: bool, scratch: &Scratch) -> Harness<'static, App> {
             ..Card::default()
         };
         host.cards("matches", "cards", (1..=CLIPS).map(card).collect());
-        app.added = Some((host.clone(), host.places(&addons), Painted::default()));
+        app = app.with_added(&host, host.places(&addons));
     }
     let mut harness = support::harness_in(app, WINDOW, Theme::Dark);
     settle(&mut harness);

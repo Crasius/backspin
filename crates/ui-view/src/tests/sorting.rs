@@ -230,8 +230,9 @@ fn words_go_into_the_box_and_out_of_it() {
     let kind = Kind::Tokens {
         tokens: vec!["ace".into(), "clutch".into(), "for-video".into()],
         placeholder: "Add tag".into(),
+        takes_focus: false,
     };
-    let own = on(on(node(kind, Vec::new()), On::Submit, 1), On::Remove, 2);
+    let own = on(on(on(node(kind, Vec::new()), On::Submit, 1), On::Remove, 2), On::Leave, 3);
     let mut harness = Bench::harness(own, Place::Page, Theme::Dark, vec2(300.0, 200.0));
     shots::save(&mut harness, "tokens-dark").expect("the shot is written");
     harness.get_by_label("Remove tag clutch").click();
@@ -245,6 +246,26 @@ fn words_go_into_the_box_and_out_of_it() {
     let field = harness.get_by_role(Role::TextInput);
     assert!(field.is_focused(), "for the next one");
     assert_eq!(field.value().unwrap_or_default(), "", "empty again");
+    press(&mut harness, Key::Escape);
+    assert_eq!(done(&harness), [(3, Value::None)]);
+}
+
+#[test]
+fn the_field_of_the_box_takes_the_keyboard_when_its_view_begins_to_say_so() {
+    let words = |takes_focus| {
+        let kind = Kind::Tokens { tokens: Vec::new(), placeholder: "Add tag".into(), takes_focus };
+        on(node(kind, Vec::new()), On::Leave, 3)
+    };
+    let mut harness = bench(words(false));
+    let field = |harness: &Harness<'_, Bench>| harness.get_by_role(Role::TextInput).is_focused();
+    assert!(!field(&harness));
+    answers(&mut harness, words(true));
+    assert!(field(&harness));
+    press(&mut harness, Key::Escape);
+    assert!(!field(&harness), "once, not in every pass");
+    answers(&mut harness, words(false));
+    answers(&mut harness, words(true));
+    assert!(field(&harness), "and again");
 }
 
 fn shelf() -> Node {
@@ -267,6 +288,7 @@ fn shelf() -> Node {
         all: "All collections".into(),
         show: names("Show"),
         hide: names("Hide"),
+        naming: "Collection name".into(),
     };
     let mut shelf = node(kind, vec![best]);
     shelf.look.menu = vec![MenuEntry {

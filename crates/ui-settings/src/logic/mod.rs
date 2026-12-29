@@ -7,12 +7,12 @@
 //! of a game's match report ([`integrations::report`]), which games the gallery lists
 //! ([`games`]), what a change does to the game that runs ([`live`]), the Quality row's entries
 //! and an hour of play's size ([`lists::quality`]), what a drag or a key makes of a sharper
-//! region ([`regions`]), what the page knows of the library's clips ([`clips`]) and a game's
+//! region ([`regions`]), what stands behind the overlay page's parts ([`backdrop`]) and a game's
 //! auto clip rules as its page reads and writes them ([`rules`]), and the Export section's words,
 //! choices and list edits with its "What you get" table ([`export`]). `words` holds the parts of a
 //! sentence they share.
 
-pub mod clips;
+pub mod backdrop;
 pub mod export;
 pub mod fields;
 pub mod games;

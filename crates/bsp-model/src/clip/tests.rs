@@ -118,7 +118,6 @@ fn sidecar_round_trips() {
         brought_back: true,
         moved_from: vec![crate::addon::AddonId::cloud_s3()],
         input_removed: true,
-        layers: crate::clip::layers::Own::Unsaid,
         ext: [("league/match".to_owned(), "gaF4AQ==".to_owned())].into(),
         collections: vec![CollectionId::from_u128(9), CollectionId::from_u128(4)],
         rounds: vec![RoundMark { at: TimeSpan::from_secs(4), state: RoundState::Over }],
@@ -158,7 +157,7 @@ fn a_file_without_the_newer_fields_loads_and_names_none_of_them() {
     // What a clip does not have it does not name, so its file keeps the older versions' shape.
     let newer =
         ["kinds", "tags", "copies", "overlay", "brought_back", "moved_from", "input_removed"];
-    for field in newer.into_iter().chain(["collections", "layers"]) {
+    for field in newer.into_iter().chain(["collections"]) {
         assert!(!json.contains(field), "{field}: {json}");
     }
 }
@@ -173,7 +172,7 @@ fn fixture(name: &str) -> Sidecar {
 /// its version added and without what came later.
 #[test]
 fn the_sidecar_fixtures_of_versions_1_to_5_load() {
-    use overlay::{CapPreset, DepthShows, KeysStyle, MousePreset, MouseStyle, Place};
+    use overlay::{CapPreset, DepthShows, File, KeysStyle, MousePreset, MouseStyle, Place};
     let v1 = fixture("sidecar_v1.json");
     assert_eq!((v1.version, v1.kind), (1, ClipKind::Auto));
     assert_eq!(v1.markers, [ClipMarker { value: 3, ..at("multi_kill", 20) }]);
@@ -198,7 +197,7 @@ fn the_sidecar_fixtures_of_versions_1_to_5_load() {
 
     let v4 = fixture("sidecar_v4_depth.json");
     assert_eq!((v4.version, v4.copies.len()), (4, 0));
-    let overlay = v4.overlay.clone().unwrap();
+    let overlay = File::from(v4.overlay.clone().unwrap());
     assert!(overlay.on && overlay.mouse.on && !overlay.keys.on);
     assert_eq!(overlay.mouse.place, Place { x: 8800, y: 7900, height: 2500 });
     assert_eq!(overlay.mouse.style, MouseStyle::Preset(MousePreset::Heat));
@@ -207,8 +206,6 @@ fn the_sidecar_fixtures_of_versions_1_to_5_load() {
     assert_eq!((overlay.keys.preset, overlay.keys.place.height), (CapPreset::Movement, 500));
     let caps = overlay.keys.caps.unwrap();
     assert_eq!((caps.len(), caps[1].label.as_deref()), (2, Some("Jump")));
-    let layers = v4.own_layers().unwrap();
-    assert!(layers.shows("mouse-overlay", "pad") && !layers.shows("keyboard-overlay", "keys"));
     let v5 = fixture("sidecar_v5.json");
     assert_eq!((v5.version, v5.copies.len()), (5, 2));
     for sidecar in [v3, v4, v5] {

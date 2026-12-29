@@ -25,26 +25,28 @@
 pub(crate) mod pictures;
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
 
-use backspin_contract::clip::{Clip, ClipId, Moment, Origin, Span, Time};
+use backspin_contract::Blob;
+use backspin_contract::clip::{
+    Clip, ClipId, Described, Moment, MomentKind, Origin, SessionWords, Span, Time,
+};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, Query, Track};
-use backspin_contract::package::CLIP_SETTINGS;
 use backspin_contract::view::Icon;
-use backspin_contract::{Blob, encode};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bsp_i18n::t;
 use bsp_i18n::{Language, set_language};
-use bsp_model::clip::overlay::of_addon;
+use bsp_model::clip::words::facet as said;
 use bsp_model::clip::{AudioTrackKind, ClipKind, FacetKind, Sidecar, kinds};
 use bsp_store::library::{self, ClipEntry};
 use bsp_store::{AppPaths, settings_file};
 
-use crate::takeover;
+use crate::collections;
 
 /// A clip and where its video lies.
 #[derive(Debug, PartialEq)]
@@ -54,6 +56,8 @@ pub struct Held {
     /// Whether what was recorded of the mouse and the keys may be shown: not once the user took it
     /// out of the clip, even while the file still lies there.
     pub has_input: bool,
+    /// What its own file describes its moments and its session by; clips that say the same share it.
+    pub described: Arc<Described>,
     /// Another one each time any of this changed (module doc).
     pub version: u64,
 }
@@ -63,13 +67,38 @@ pub struct Held {
 pub struct Clips {
     list: Vec<Arc<Held>>,
     at: HashMap<ClipId, usize>,
+    /// What they are described by together, put together when somebody asks first.
+    described: OnceLock<Described>,
 }
 
 impl Clips {
     fn new(mut list: Vec<Arc<Held>>) -> Self {
         list.sort_by_key(|held| std::cmp::Reverse((held.clip.created, held.clip.id)));
         let at = list.iter().enumerate().map(|(at, held)| (held.clip.id, at)).collect();
-        Self { list, at }
+        Self { list, at, described: OnceLock::new() }
+    }
+
+    pub fn described(&self) -> &Described {
+        self.described.get_or_init(|| {
+            let mut all = Described::default();
+            let mut seen: HashSet<*const Described> = HashSet::new();
+            for own in self.list.iter().map(|held| &held.described) {
+                if !seen.insert(Arc::as_ptr(own)) {
+                    continue;
+                }
+                for kind in &own.kinds {
+                    if all.kinds.iter().all(|known| known.id != kind.id) {
+                        all.kinds.push(kind.clone());
+                    }
+                }
+                for words in &own.session {
+                    if !all.session.contains(words) {
+                        all.session.push(words.clone());
+                    }
+                }
+            }
+            all
+        })
     }
 
     pub fn get(&self, id: ClipId) -> Option<&Arc<Held>> {
@@ -134,6 +163,7 @@ impl Library {
             clip: Clip { id, ..Clip::default() },
             video,
             has_input: true,
+            described: Arc::default(),
             version: 0,
         })]));
         own
@@ -261,6 +291,8 @@ pub(crate) struct Desk {
     heard: Box<dyn Fn(ClipsChanged) + Send>,
     /// The last one given.
     version: u64,
+    /// What the clips of the last scan and those since say of their moments, each once.
+    described: HashSet<Arc<Described>>,
 }
 
 impl Desk {
@@ -270,7 +302,7 @@ impl Desk {
         library: Library,
         heard: Box<dyn Fn(ClipsChanged) + Send>,
     ) -> Self {
-        Self { paths, programs, library, heard, version: 0 }
+        Self { paths, programs, library, heard, version: 0, described: HashSet::new() }
     }
 
     fn run(&mut self, work: &Receiver<Work>) {
@@ -348,6 +380,7 @@ impl Desk {
         let storage = settings_file::load(&self.paths).settings.storage;
         let found = library::scan(&self.paths.clone().with_storage(&storage));
         let known = self.library.known().unwrap_or_default();
+        self.described.clear();
         let here = found.entries.iter().map(|entry| (entry, true));
         let there = found.remote_only.iter().map(|entry| (entry, false));
         let list: Vec<_> =
@@ -358,7 +391,8 @@ impl Desk {
 
     /// The clip as it is now; the very same one when nothing of it changed.
     fn held(&mut self, known: &Clips, entry: &ClipEntry, is_here: bool) -> Arc<Held> {
-        let mut new = held(entry, is_here);
+        let described = self.described(&entry.sidecar);
+        let mut new = held(entry, is_here, described);
         if let Some(own) = known.get(new.clip.id) {
             new.version = own.version;
             if **own == new {
@@ -368,6 +402,17 @@ impl Desk {
         self.version += 1;
         new.version = self.version;
         Arc::new(new)
+    }
+
+    /// What the clip's file describes it by, the one everybody has who says the same.
+    fn described(&mut self, own: &Sidecar) -> Arc<Described> {
+        let own = described(own);
+        if let Some(known) = self.described.get(&own) {
+            return Arc::clone(known);
+        }
+        let own = Arc::new(own);
+        self.described.insert(Arc::clone(&own));
+        own
     }
 
     /// Reads the clips again where they were; one that is not there any more, or was never known,
@@ -409,8 +454,8 @@ impl Desk {
         }
     }
 
-    /// Does what an add-on asked: the clips it changed, and how it went. The first clip that does
-    /// not take it ends it, and those before it keep their change.
+    /// Does what an add-on asked: the clips it changed, and how it went. A clip that does not take
+    /// it keeps none of the others from it, and the fault names the first one's reason.
     pub(crate) fn change(&mut self, addon: &str, op: &ClipOp) -> (Vec<ClipId>, Result<(), Fault>) {
         let clips = match op {
             ClipOp::Tag { clips, .. } | ClipOp::SetFavourite { clips, .. } => clips.clone(),
@@ -425,18 +470,19 @@ impl Desk {
         let known = self.library.known().unwrap_or_default();
         let mut changed = Vec::new();
         let mut result = Ok(());
-        for (done, id) in clips.iter().enumerate() {
+        let mut left = 0;
+        for id in &clips {
             match change_one(&known, addon, op, *id) {
                 Ok(entry) => changed.extend(entry),
-                Err(mut fault) => {
-                    if done > 0 {
-                        let (total, why) = (clips.len(), fault.text.as_str());
-                        fault.text = t!("clip.partly", done, total, why);
-                    }
-                    result = Err(fault);
-                    break;
+                Err(fault) => {
+                    left += 1;
+                    result = result.and(Err(fault));
                 }
             }
+        }
+        if let (Err(fault), true) = (&mut result, left < clips.len()) {
+            let (total, why) = (clips.len(), fault.text.as_str());
+            fault.text = t!("clip.partly", done = total - left, total, why);
         }
         if !changed.is_empty() {
             self.put(&changed);
@@ -452,7 +498,7 @@ fn change_one(
     op: &ClipOp,
     id: ClipId,
 ) -> Result<Option<ClipEntry>, Fault> {
-    let gone = || fault(FaultKind::Missing, t!("clip.gone"));
+    let gone = || fault(FaultKind::Missing, t!("why.gone"));
     let video = &known.get(id).ok_or_else(gone)?.video;
     let entry = library::read_listed(video).map_err(|_| gone())?;
     let before = entry.sidecar.clone();
@@ -460,8 +506,24 @@ fn change_one(
         ClipOp::SetTitle { title, .. } => library::rename(&entry, title),
         _ => library::update_sidecar(&entry, |sidecar| apply(sidecar, addon, op, id)),
     };
-    let entry = entry.map_err(|error| fault(FaultKind::Failed, error.to_string()))?;
+    let entry = entry.map_err(|error| not_written(&error))?;
     Ok((entry.sidecar != before).then_some(entry))
+}
+
+/// Why a clip's files did not take a change, in the library's own words.
+fn not_written(error: &io::Error) -> Fault {
+    let (kind, why) = match error.kind() {
+        io::ErrorKind::AlreadyExists => (FaultKind::Failed, t!("why.exists").to_owned()),
+        io::ErrorKind::NotFound => (FaultKind::Missing, t!("why.gone").to_owned()),
+        io::ErrorKind::PermissionDenied => (FaultKind::Failed, t!("why.denied").to_owned()),
+        io::ErrorKind::InvalidInput => (FaultKind::Failed, t!("why.bad_title").to_owned()),
+        // Another part of Backspin needs the clip as it is, and says why.
+        io::ErrorKind::ResourceBusy if error.get_ref().is_some() => {
+            (FaultKind::Busy, error.to_string())
+        }
+        _ => (FaultKind::Failed, t!("why.other", detail = error.to_string())),
+    };
+    fault(kind, why)
 }
 
 fn apply(sidecar: &mut Sidecar, addon: &str, op: &ClipOp, id: ClipId) {
@@ -477,6 +539,13 @@ fn apply(sidecar: &mut Sidecar, addon: &str, op: &ClipOp, id: ClipId) {
         ClipOp::SetFacts { name, values } => {
             let Some((_, value)) = values.iter().rfind(|(own, _)| *own == id) else { return };
             let name = format!("{addon}/{name}");
+            if name == collections::FILED {
+                match collections::of_fact(value) {
+                    Ok(own) => sidecar.collections = own,
+                    Err(error) => tracing::warn!("The collections of a clip stay: {error}"),
+                }
+                return;
+            }
             if value.0.is_empty() {
                 sidecar.ext.remove(&name);
             } else {
@@ -491,11 +560,39 @@ pub(crate) fn fault(kind: FaultKind, text: impl Into<String>) -> Fault {
     Fault { kind, text: text.into() }
 }
 
-fn held(entry: &ClipEntry, is_here: bool) -> Held {
+/// The names of what a game says of a session ([`Clip::session`]).
+const fn session_name(kind: FacetKind) -> &'static str {
+    match kind {
+        FacetKind::Mode => "mode",
+        FacetKind::Map => "map",
+        FacetKind::Scenario => "scenario",
+    }
+}
+
+fn described(own: &Sidecar) -> Described {
+    let kinds = own.kinds.iter().map(|kind| MomentKind {
+        id: kind.id.clone(),
+        one: kind.one().to_owned(),
+        many: kind.many().to_owned(),
+        is_sum: kind.is_streak(),
+    });
+    let session = own.facets.iter().filter_map(|facet| {
+        let words = said(facet.kind, &facet.value);
+        (words != facet.value).then(|| SessionWords {
+            name: session_name(facet.kind).to_owned(),
+            value: facet.value.clone(),
+            words: words.to_owned(),
+        })
+    });
+    Described { kinds: kinds.collect(), session: session.collect() }
+}
+
+fn held(entry: &ClipEntry, is_here: bool, described: Arc<Described>) -> Held {
     Held {
         clip: clip_of(entry, is_here),
         video: entry.video_path.clone(),
         has_input: !entry.sidecar.input_removed,
+        described,
         version: 0,
     }
 }
@@ -527,10 +624,10 @@ pub(crate) fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
     // The recorder writes down when it saved such a clip, which is its end.
     let is_dated_at_its_end = matches!(own.kind, ClipKind::Manual | ClipKind::Auto);
     let created = own.created.as_unix_millis() - if is_dated_at_its_end { length } else { 0 };
-    let kinds_of_session =
-        [(FacetKind::Mode, "mode"), (FacetKind::Map, "map"), (FacetKind::Scenario, "scenario")];
-    let session = kinds_of_session.into_iter().filter_map(|(kind, name)| {
-        Some((name.to_owned(), own.facet(kind, &entry.video_path)?.to_owned()))
+    // An older clip says it in its moments and its file's name.
+    let session = FacetKind::ALL.into_iter().filter_map(|kind| {
+        let value = own.facet(kind, &entry.video_path)?;
+        Some((session_name(kind).to_owned(), value.to_owned()))
     });
     let tracks = own.audio.iter().map(|track| match track.kind {
         AudioTrackKind::Game => Track::Game,
@@ -554,37 +651,18 @@ pub(crate) fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
         bytes: entry.size.as_bytes(),
         is_here,
         tracks: tracks.collect(),
-        has_copy: !own.copies.is_empty(),
+        has_copy: own.standing_copy().is_some(),
         session: session.collect(),
         tags: own.tags.clone(),
         moments: moments.collect(),
-        // What the add-on wrote itself takes the place of what was there before it.
-        facts: takeover::filed(&own.collections)
-            .into_iter()
-            .chain(facts)
-            .chain(old_looks(own))
-            .collect(),
+        facts: facts.chain(collections::filed(&own.collections)).collect(),
     }
-}
-
-/// The clip's own look from when the app drew the input overlay itself, as the settings of the
-/// add-ons that draw it now, until the user gives the clip another there. The sidecar keeps it as
-/// it is.
-fn old_looks(own: &Sidecar) -> impl Iterator<Item = (String, Blob)> {
-    of_addon::ALL.iter().filter_map(|addon| {
-        let name = format!("{addon}/{CLIP_SETTINGS}");
-        if own.ext.contains_key(&name) {
-            return None;
-        }
-        let values = of_addon::values(addon, own.overlay.as_ref()?)?;
-        Some((name, Blob(encode(&values))))
-    })
 }
 
 #[cfg(test)]
 mod tests {
-    use backspin_contract::decode;
     use bsp_model::clip::ClipMarker;
+    use bsp_model::collection::CollectionId;
     use bsp_model::event::{Confidence, EventSource, Mark};
     use bsp_model::time::TimeSpan;
 
@@ -603,7 +681,7 @@ mod tests {
         }
         let (paths, library) = (scratch.paths.clone(), Library::default());
         let programs = PathBuf::new();
-        let mut desk = Desk { paths, programs, library, heard: Box::new(|_| {}), version: 0 };
+        let mut desk = Desk::new(paths, programs, library, Box::new(|_| {}));
         desk.scan();
         desk
     }
@@ -621,17 +699,44 @@ mod tests {
     }
 
     #[test]
-    fn what_was_changed_before_a_clip_that_is_gone_is_told_and_the_answer_says_how_much() {
+    fn a_clip_that_is_gone_keeps_the_change_from_no_other_and_the_answer_says_how_much() {
         let scratch = Scratch::new("partial");
         let mut desk = desk(&scratch, &[1, 2, 3]);
-        std::fs::remove_file(scratch.paths.clips_dir().join("cs2/3.json")).unwrap();
-        std::fs::remove_file(scratch.paths.clips_dir().join("cs2/3.mp4")).unwrap();
+        std::fs::remove_file(scratch.paths.clips_dir().join("cs2/2.json")).unwrap();
+        std::fs::remove_file(scratch.paths.clips_dir().join("cs2/2.mp4")).unwrap();
 
         let (changed, result) = desk.change("tags", &tag(&[1, 2, 3]));
 
-        assert_eq!(changed, [ClipId(1), ClipId(2)]);
-        assert_eq!(result.unwrap_err().text, "2 of 3 clips are done. The clip is gone");
-        assert_eq!(desk.library.get(ClipId(2)).unwrap().clip.tags, ["best"]);
+        assert_eq!(changed, [ClipId(1), ClipId(3)]);
+        let gone = "Its files were moved or deleted outside Backspin.";
+        let fault = result.unwrap_err();
+        assert_eq!(fault.kind, FaultKind::Missing);
+        assert_eq!(fault.text, format!("2 of 3 clips are done. {gone}"));
+        assert_eq!(desk.library.get(ClipId(3)).unwrap().clip.tags, ["best"]);
+        let alone = desk.change("tags", &tag(&[2])).1.unwrap_err();
+        assert_eq!(alone.text, gone, "one clip needs no count");
+    }
+
+    #[test]
+    fn the_collections_of_a_clip_stay_in_its_own_file() {
+        let scratch = Scratch::new("filed");
+        let mut desk = desk(&scratch, &[1]);
+        let file = scratch.paths.clips_dir().join("cs2/1.json");
+        let own = || serde_json::from_slice::<Sidecar>(&std::fs::read(&file).unwrap()).unwrap();
+        let ids = [CollectionId::from_u128(10), CollectionId::from_u128(11)];
+        let mut put_into = |ids: &[CollectionId]| {
+            let fact = collections::filed(ids).map_or_else(Blob::default, |(_, fact)| fact);
+            let values = vec![(ClipId(1), fact)];
+            let op = ClipOp::SetFacts { name: "filed".to_owned(), values };
+            desk.change("organise", &op).1.unwrap();
+            let clip = desk.library.get(ClipId(1)).unwrap().clip.clone();
+            clip.facts.get(collections::FILED).map(|fact| collections::of_fact(fact).ok().unwrap())
+        };
+        assert_eq!(put_into(&ids), Some(ids.to_vec()));
+        assert_eq!(own().collections, ids);
+        assert!(own().ext.keys().eq(["someone-else/note"]), "nowhere else");
+        assert_eq!(put_into(&[]), None);
+        assert_eq!(own().collections, []);
     }
 
     #[test]
@@ -659,34 +764,32 @@ mod tests {
         assert_eq!(signs.collect::<Vec<_>>(), expected);
     }
 
-    /// A clip from when the app drew the overlay looks as it did, until the user gives it a look of
-    /// its own; its file keeps the old one.
     #[test]
-    fn a_clips_old_look_is_a_fact_of_the_add_ons_until_it_has_one_of_its_own() {
-        let scratch = Scratch::new("old-looks");
-        let mut desk = desk(&scratch, &[1]);
+    fn the_clips_say_what_their_moments_are_called_each_kind_once() {
+        let scratch = Scratch::new("described");
+        let mut desk = desk(&scratch, &[1, 2]);
         let file = scratch.paths.clips_dir().join("cs2/1.json");
-        let mut json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-        json["overlay"] = serde_json::json!({ "mouse": { "style": { "preset": "heat" } } });
-        std::fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
+        let mut own: Sidecar = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        own.markers = vec![ClipMarker {
+            kind: "headshot".to_owned(),
+            value: 0,
+            lead: TimeSpan::ZERO,
+            at: TimeSpan::from_millis(900),
+            source: EventSource::Detector,
+            confidence: Confidence::CERTAIN,
+            label: None,
+        }];
+        own.kinds = kinds::describe(&own.markers, &[]);
+        std::fs::write(&file, serde_json::to_vec(&own).unwrap()).unwrap();
         desk.scan();
-        let looks = |desk: &Desk| -> Vec<serde_json::Value> {
-            let clip = desk.library.get(ClipId(1)).unwrap().clip.clone();
-            let facts =
-                clip.facts.iter().filter(|(name, _)| name.as_str() == "mouse-overlay/settings");
-            facts.map(|(_, own)| decode(&own.0).unwrap()).collect()
+        let clips = desk.library.clips();
+        let kinds = &clips.described().kinds;
+        let read = |id: &str| {
+            let all = kinds.iter().filter(|kind| kind.id == id);
+            all.map(|kind| (kind.one.as_str(), kind.many.as_str())).collect::<Vec<_>>()
         };
-        assert_eq!(looks(&desk), [serde_json::json!({ "look": "Heat" })]);
-
-        let own = Blob(encode(&serde_json::json!({ "look": "Ink" })));
-        let values = vec![(ClipId(1), own)];
-        let op = ClipOp::SetFacts { name: CLIP_SETTINGS.to_owned(), values };
-        desk.change("mouse-overlay", &op).1.unwrap();
-        assert_eq!(looks(&desk), [serde_json::json!({ "look": "Ink" })]);
-        let json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-        assert_eq!(json["overlay"]["mouse"]["style"]["preset"], "heat");
+        assert_eq!(read("headshot"), [("Headshot", "Headshots")]);
+        assert_eq!(read("kill"), [("Kill", "Kills")], "what it counts as is described too");
     }
 
     #[test]

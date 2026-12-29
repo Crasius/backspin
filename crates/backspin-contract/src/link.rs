@@ -48,11 +48,13 @@ pub enum About {
     Library(String),
     Frames {
         clip: ClipId,
-        /// The picture's size in points.
-        size: [u32; 2],
         from: Span,
         step_us: u32,
         count: u32,
+        /// Which place of the app it is for: each has one view of its own for the frame it is at.
+        surface: u8,
+        /// An encoded [`crate::layer::Drawn`]: how, and how large.
+        drawn: Blob,
     },
     Own(Blob),
 }
@@ -115,13 +117,10 @@ pub enum ToHost {
         is_allowed: bool,
     },
     /// Changed values of the add-on's settings, as an encoded map from key to value; a null takes
-    /// one back. They are for all, for a game, or with a clip for that clip alone: then the map is
-    /// all it has of its own.
+    /// one back. They are for all or for a game.
     SaveSettings {
         addon: String,
         game: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipId>,
         values: Blob,
     },
     /// The secrets the user typed, by their names; an empty one removes it. What belongs together,
@@ -146,6 +145,8 @@ pub enum ToHost {
     },
     /// The user's language, `en`.
     Language(String),
+    /// A new day began where the user is.
+    Day,
     /// From the recorder, whenever it changes: every game that runs, the one in front first; one the
     /// user only switched away from stays in it. A game that was closed stays with its
     /// [`GameRun::ended`] set until its last clips are told of ([`ToHost::Saved`]) or have failed. So

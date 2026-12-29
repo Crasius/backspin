@@ -133,7 +133,13 @@ fn the_head_holds_the_search_and_one_filter_button() {
             format!("{:?} {}", node.role(), name.unwrap_or_default())
         })
         .collect();
-    let expected = ["TextInput Search clips or tags", "Button Filter", "Heading Today, 3 clips"];
+    // The walkthroughs keep the rail closed, so the head offers it.
+    let expected = [
+        "TextInput Search clips or tags",
+        "Button Filter",
+        "Button Show collections (Ctrl+B)",
+        "Heading Today, 3 clips",
+    ];
     assert_eq!(above, expected, "the head's controls and the first day; no chip row at rest");
     // The search is 324 wide where the row has the room; the button stands 10 after it, 34 square,
     // on the head's centre line.

@@ -1,6 +1,7 @@
 //! Shots of library management and the cloud upload (`BSP_SHOTS`, rule `ui`, Acceptance), on the
-//! library shots' wall and pictures (`shots_walkthrough`): a search, the filter with
-//! several filters, the favourites; then each clip's upload state
+//! library shots' wall and pictures (`shots_walkthrough`): clips in nested collections by hand, the
+//! saved-filter editor of a collection, a search, the filter with several filters, a drag of three
+//! clips onto a collection, a tag for a selection, the favourites; then each clip's upload state
 //! against the cloud add-on in memory (queued, going, waiting for the game, failed with Try again,
 //! in the cloud, only in the cloud) and the menu's Move back. They are ignored: they exist for the
 //! pictures, and the states they drive are asserted by the walkthroughs of each feature; run them
@@ -8,14 +9,16 @@
 //!
 //! No real place is named: the add-on's place is "Cloud", with no endpoint, bucket or account.
 
+use std::collections::HashMap;
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use bsp_ipc::storage::message::action::{Action, UPLOAD_NOW};
 use bsp_ipc::storage::message::slot::{ClipSlot, Phase, Tone};
 use bsp_ipc::storage::message::{FromStorage, Outcome, Progress, ToStorage};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::{ClipCopy, ClipKind};
+use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
 use bsp_store::library::picture::{self, PICTURE_WIDTH, Stamp};
@@ -25,10 +28,14 @@ use egui::{Event, PointerButton, pos2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::copies_walkthrough::cloud;
-use super::shots_walkthrough::{Shot, count_as, hybrid, open_on, open_with, shoot, tile};
+use super::shots_walkthrough::{
+    Shot, count_as, has_check, hybrid, open_on, open_with, pick_tiles, rail_row, shoot, tile,
+    write_shelf,
+};
 use super::{Stage, World};
 use crate::app::addons::fake::{self, FakeDial};
 use crate::app::addons::link::LinkState;
+use crate::app::ui_state::UiState;
 
 /// The add-on's id and its place's name on the cards.
 const ID: &str = "cloud-s3";
@@ -44,6 +51,7 @@ const AWAY: egui::Pos2 = pos2(8.0, 880.0);
 /// favourites, and `on_disk` changing each clip's entry once it is written.
 fn shelf_world(
     name: &str,
+    has_rail: bool,
     settings: &Settings,
     on_disk: impl Fn(u128, &ClipEntry),
 ) -> (World, Vec<Shot>) {
@@ -58,12 +66,37 @@ fn shelf_world(
     }
     let world = World::new(name);
     world.write_settings(settings);
+    world.write_ui_state(&UiState { library_rail: has_rail, ..UiState::default() });
     for shot in &shots {
         let entry = shot.clip.write(&world.scratch.paths());
         on_disk(shot.clip.id, &entry);
     }
     world.recorder.serve();
     (world, shots)
+}
+
+/// The wall with the shelf of collections, clips in them by hand, the rail open.
+fn shelf_stage(name: &str) -> Stage {
+    let entries = Mutex::new(HashMap::new());
+    let (world, shots) = shelf_world(name, true, &Settings::default(), |clip, entry| {
+        entries.lock().unwrap().insert(clip, entry.clone());
+    });
+    let [highlights, clutches, raw, funny] = write_shelf(&world);
+    let by_hand: [(u128, CollectionId); 7] = [
+        (101, clutches),
+        (103, clutches),
+        (107, clutches),
+        (201, clutches),
+        (105, raw),
+        (102, funny),
+        (100, highlights),
+    ];
+    let entries = entries.into_inner().unwrap();
+    for (clip, collection) in by_hand {
+        let entry = entries.get(&clip).expect("a shot's clip");
+        library::update_sidecar(entry, |sidecar| sidecar.collections.push(collection)).unwrap();
+    }
+    open_on(world, &shots)
 }
 
 fn rest_away(stage: &mut Stage) {
@@ -92,8 +125,54 @@ fn pick_entry(stage: &mut Stage, start: &str) {
 
 #[test]
 #[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
+fn media_collections_nested_with_clips_by_hand() {
+    let mut stage = shelf_stage("media2-nested");
+    let row = rail_row(&stage, "Clutches");
+    stage.click_at(row.center(), PointerButton::Primary);
+    stage.settle();
+    rest_away(&mut stage);
+    assert_eq!(stage.cards().len(), 4, "the four clips put in Clutches by hand");
+    shoot(&mut stage, "media2-collection-by-hand");
+}
+
+#[test]
+#[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
+fn media_collection_saved_filter_editor() {
+    let mut stage = shelf_stage("media2-filter-editor");
+    let row = rail_row(&stage, "Headshots");
+    stage.click_at(row.center(), PointerButton::Primary);
+    stage.settle();
+    click_button(&mut stage, "Moment");
+    stage.harness.event(Event::PointerMoved(AWAY));
+    stage.harness.run();
+    shoot(&mut stage, "media2-saved-filter-editor");
+}
+
+#[test]
+#[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
+fn media_drag_three_clips_onto_a_collection() {
+    let mut stage = shelf_stage("media2-drag");
+    pick_tiles(&mut stage, &[101, 102, 106]);
+    let from = tile(&stage, 106).center();
+    let to = rail_row(&stage, "Funny").center();
+    stage.harness.event(Event::PointerMoved(from));
+    stage.harness.step();
+    let (button, modifiers) = (PointerButton::Primary, egui::Modifiers::NONE);
+    stage.harness.event(Event::PointerButton { pos: from, button, pressed: true, modifiers });
+    stage.harness.step();
+    for step in 1..=8u8 {
+        stage.harness.event(Event::PointerMoved(from + (to - from) * (f32::from(step) / 8.0)));
+        stage.harness.step();
+    }
+    stage.harness.step();
+    assert!(has_check(&stage), "the three stay picked while they move");
+    shoot(&mut stage, "media2-drag-onto-collection");
+}
+
+#[test]
+#[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
 fn media_search_with_results() {
-    let (world, shots) = shelf_world("media2-search", &Settings::default(), |_, _| {});
+    let (world, shots) = shelf_world("media2-search", false, &Settings::default(), |_, _| {});
     let mut stage = open_on(world, &shots);
     let search = stage
         .harness
@@ -113,7 +192,7 @@ fn media_search_with_results() {
 #[test]
 #[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
 fn media_filter_with_several_filters() {
-    let (world, shots) = shelf_world("media2-filters", &Settings::default(), |_, _| {});
+    let (world, shots) = shelf_world("media2-filters", false, &Settings::default(), |_, _| {});
     let mut stage = open_on(world, &shots);
     click_button(&mut stage, "Filter");
     click_button(&mut stage, "Game");
@@ -141,7 +220,7 @@ fn media_filter_with_several_filters() {
 #[test]
 #[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
 fn media_favourites() {
-    let (world, shots) = shelf_world("media2-favourites", &Settings::default(), |_, _| {});
+    let (world, shots) = shelf_world("media2-favourites", false, &Settings::default(), |_, _| {});
     let mut stage = open_on(world, &shots);
     click_button(&mut stage, "Filter");
     let favourites =
@@ -152,6 +231,25 @@ fn media_favourites() {
     stage.settle();
     assert_eq!(stage.cards().len(), 5, "the two heroes and three more");
     shoot(&mut stage, "media2-favourites");
+}
+
+#[test]
+#[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
+fn media_tag_for_a_selection() {
+    let (world, shots) = shelf_world("media2-tag", false, &Settings::default(), |_, _| {});
+    let mut stage = open_on(world, &shots);
+    count_as(&mut stage, &[(7, 16), (6, 23)]);
+    pick_tiles(&mut stage, &[101, 102, 106]);
+    let on = tile(&stage, 106).center();
+    stage.click_at(on, PointerButton::Secondary);
+    let add = stage.harness.get_by_role_and_label(Role::MenuItem, "Add tag to 3 clips").rect();
+    stage.click_at(add.center(), PointerButton::Primary);
+    stage.harness.run();
+    stage.harness.get_by_label("Add a tag to 3 clips").type_text("clutch");
+    stage.harness.run();
+    stage.harness.event(Event::PointerMoved(AWAY));
+    stage.harness.run();
+    shoot(&mut stage, "media2-tag-selection");
 }
 
 /// The cloud add-on in memory: every clip's menu holds the upload, the clip only in the cloud
@@ -220,7 +318,7 @@ fn slot(n: u128, phase: Phase, text: &str) -> ClipSlot {
 /// The library shots' wall with the cloud add-on on and ready, and every upload state on a clip.
 fn cloud_stage(name: &str, dial: &Arc<FakeDial>) -> Stage {
     let settings = Settings::default();
-    let (world, shots) = shelf_world(name, &settings, in_the_cloud);
+    let (world, shots) = shelf_world(name, false, &settings, in_the_cloud);
     let mut stage = open_with(world, &shots, |parts| {
         parts.addons = cloud(dial);
     });

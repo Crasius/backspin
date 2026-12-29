@@ -33,7 +33,7 @@ use egui::{Id, Layout, Rect, ScrollArea, Ui, UiBuilder, vec2};
 use ui_theme::theme::tokens;
 
 pub(crate) use column::{column, stacked};
-pub(crate) use size::{high, least, wide};
+pub(crate) use size::{exactly_wide, high, least, wide};
 
 use crate::controls::{self, picker};
 use crate::look;
@@ -113,7 +113,11 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
             let line = egui::Stroke::new(1.0, d.palette.line);
             ui.painter().hline(rect.x_range(), rect.center().y, line);
         }
-        Kind::Text { .. } | Kind::Icon(_) | Kind::Picture(_) | Kind::Chip { .. } => {
+        Kind::Text { .. }
+        | Kind::ShownCount
+        | Kind::Icon(_)
+        | Kind::Picture(_)
+        | Kind::Chip { .. } => {
             words::draw(d, ui, node, inner, owner.as_ref());
         }
         Kind::Stat { .. }

@@ -356,7 +356,7 @@ pub(crate) fn tokens_high(ui: &Ui, node: &Node, width: f32) -> f32 {
 /// The box: a click on a word's cross takes it out, Enter in the field adds what was typed and
 /// keeps the keyboard there.
 pub(crate) fn tokens(d: &Drawer<'_, '_>, ui: &mut Ui, node: &Node, id: Id, rect: Rect) {
-    let Kind::Tokens { tokens, placeholder } = &node.kind else { return };
+    let Kind::Tokens { tokens, placeholder, takes_focus } = &node.kind else { return };
     let (fill, edge) = (d.palette.field, Stroke::new(1.0, d.palette.line_strong));
     ui.painter().rect(rect, tokens::RADIUS_CONTROL, fill, edge, StrokeKind::Inside);
     let inner = rect.shrink(BOX_PAD);
@@ -375,10 +375,25 @@ pub(crate) fn tokens(d: &Drawer<'_, '_>, ui: &mut Ui, node: &Node, id: Id, rect:
     let field = ui_widgets::within(ui, slot.translate(offset), |ui| {
         box_field(ui, (id.with("field"), placeholder), &mut typed)
     });
+    // Asked in the pass before too, it has had the keyboard already.
+    let (asked, pass) = (id.with("asked"), ui.ctx().cumulative_pass_nr());
+    let before = ui.data(|data| data.get_temp::<u64>(asked));
+    if *takes_focus {
+        if before.is_none_or(|last| last + 1 < pass) {
+            field.request_focus();
+        }
+        ui.data_mut(|data| data.insert_temp(asked, pass));
+    }
+    // `lost_focus` says so for two passes; the add-on hears of it once.
+    let (held_id, has_focus) = (id.with("held"), field.has_focus());
+    let was_held = ui.data(|data| data.get_temp::<bool>(held_id)).unwrap_or(false);
+    ui.data_mut(|data| data.insert_temp(held_id, has_focus));
     let is_entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
     if is_entered && !typed.trim().is_empty() {
         d.act(node, On::Submit, Value::Text(std::mem::take(&mut typed)));
         field.request_focus();
+    } else if was_held && !has_focus {
+        d.act(node, On::Leave, Value::None);
     }
     ui.data_mut(|data| data.insert_temp(typed_id, typed));
 }

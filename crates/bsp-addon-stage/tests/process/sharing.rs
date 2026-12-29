@@ -8,7 +8,7 @@ use backspin_contract::view::MenuEntry;
 use bsp_ipc::storage::message::action::REMOVE_FROM_PC;
 use bsp_ipc::{ExportFailure, VideoAsk};
 use bsp_model::clip::{InputOverlay, VideoCodec};
-use bsp_model::settings::{LayerSettings, Limit, OverlaySettings, Picture, RateCap};
+use bsp_model::settings::{Limit, OverlaySettings, Picture, RateCap};
 use bsp_model::stats::RecorderState;
 use bsp_model::units::Bitrate;
 use bsp_storage::testing::{STRIP, Work, in_game};
@@ -261,7 +261,6 @@ fn net_a_clip_in_full_chroma_is_encoded_again_for_its_link() {
 fn show(rig: &Rig, overlay: &InputOverlay) {
     let mut base = settings_file::load(&rig.paths).settings;
     base.overlay = OverlaySettings { defaults: overlay.clone(), ..OverlaySettings::default() };
-    base.layers = LayerSettings::from(&base.overlay);
     settings_file::save(&rig.paths, &base).expect(OWN);
 }
 

@@ -5,7 +5,7 @@
 //! on leaving (UW-07); and a trim an older version kept in the sidecar.
 
 use bsp_media::test_support::frames;
-use bsp_model::clip::{AudioTrackKind, ClipKind, Label, Trim};
+use bsp_model::clip::{AudioTrackKind, ClipKind, Label, Sidecar, Trim};
 use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
 use egui::accesskit::Role;
@@ -230,6 +230,20 @@ fn save_as_new_clip_writes_the_kept_part_losslessly_with_the_kept_tracks() {
     });
     let source = bsp_store::library::read_entry(rig.clip_path()).unwrap();
     assert_eq!(source.sidecar.trim, None, "no trim goes into a sidecar");
+}
+
+/// Regression: the tags and collections come from an add-on, whose write the stage hears of a moment
+/// after the file has it, and a clip saved in that moment lacked them.
+#[test]
+fn a_tag_written_right_before_save_as_new_clip_is_in_the_new_clip() {
+    let mut rig = Rig::trim("trim-tagged", Labels::Off);
+    keep_a_second(&mut rig, 0);
+    let tag = |sidecar: &mut Sidecar| sidecar.tags = vec!["ace".to_owned()];
+    bsp_store::library::update_sidecar(&rig.entry, tag).unwrap();
+    assert!(rig.shell().editor().clip().unwrap().sidecar.tags.is_empty(), "not heard of yet");
+    click(&mut rig, Role::Button, "Save as new clip");
+    rig.settle("the new clip", |shell| shell.library.len() == 2);
+    assert_eq!(rig.shell().library[1].sidecar.tags, ["ace"]);
 }
 
 /// Regression: the free-name check looked at the video only, so a sidecar left behind under the new

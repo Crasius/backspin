@@ -36,9 +36,9 @@ pub use widgets::{
     divider, drawing, empty, field, figure, figures, finder, flash, grid, heading, hour, icon,
     item, keyed_list, label, lead, letters, level, link, list, menu, message, meter, number,
     opener, options, phrase, pick_action, pick_choice, pick_row, picker, picture, player, progress,
-    qr, rate, row, scroll, secret_field, section, segments, select, sentence, setting, shelf, sign,
-    skeleton, slider, small, spacer, split, stack, stat, switch, table, tabs, text, text_field,
-    tick, title, toggle, tokens, wrap,
+    qr, rate, row, scroll, secret_field, section, segments, select, sentence, setting, shelf,
+    shown_count, sign, skeleton, slider, small, spacer, split, stack, stat, switch, table, tabs,
+    text, text_field, tick, title, toggle, tokens, wrap,
 };
 
 /// A piece of a view. `V` is what its `on_change` brings: the text of a field, the state of a
@@ -217,13 +217,19 @@ impl<V> View<V> {
     /// [`crate::Setup::shown_head`] says what stands above them.
     #[must_use]
     pub fn shows(
-        mut self,
+        self,
         key: impl ToString,
         title: impl Into<String>,
         clips: impl IntoIterator<Item = ClipId>,
     ) -> Self {
         let (key, title, clips) = (key.to_string(), title.into(), clips.into_iter().collect());
-        self.look.shows = Some(Shows { title, clips, key, empty: None });
+        self.showing(Shows { title, clips, key, ..Shows::default() })
+    }
+
+    /// [`View::shows`] with what your handlers open too: `app::open(Target::Wall(shows))`.
+    #[must_use]
+    pub fn showing(mut self, shows: Shows) -> Self {
+        self.look.shows = Some(shows);
         self
     }
 

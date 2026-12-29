@@ -42,6 +42,18 @@ Moment
   weight?: u8
   icon?: Option<Icon>
   tone?: Tone
+Described
+  kinds?: Vec<MomentKind>
+  session?: Vec<SessionWords>
+MomentKind
+  id?: String
+  one?: String
+  many?: String
+  is_sum?: bool
+SessionWords
+  name?: String
+  value?: String
+  words?: String
 
 == drawing
 Color
@@ -60,11 +72,12 @@ Shape
   | Trail points: Vec<[f32;2]> width: f32 color: Color from: f32 to: f32
   | Polygon points: Vec<[f32;2]> fill: Color
   | Rect at: [f32;2] size: [f32;2] round: f32 fill?: Option<Color> line?: Option<Stroke>
-  | Circle at: [f32;2] radius: f32 fill?: Option<Color> line?: Option<Stroke>
-  | Ink points: Packed<Dot> edge?: Option<Stroke>
+  | Circle at: [f32;2] radius: f32 fill?: Option<Color> line?: Option<Stroke> dashes?: u8
+  | Ink points: Packed<Dot>
   | Glow at: [f32;2] size: [f32;2] round: f32 reach: f32 color: Color
+  | Blur at: [f32;2] size: [f32;2] round: f32
   | Cut at: [f32;2] size: [f32;2] shapes: Vec<Shape>
-  | Word center: [f32;2] text: String size: f32 most: f32 color: Color face?: Face is_bold?: bool
+  | Word center: [f32;2] text: String size: f32 most: f32 color: Color face?: Face is_bold?: bool is_number?: bool
   | Text at: [f32;2] text: String size: f32 color: Color align: Anchor
   | Icon at: [f32;2] size: f32 icon: Icon color: Color
   | Picture at: [f32;2] size: [f32;2] picture: Picture round: f32
@@ -109,6 +122,143 @@ Start
   is_deep?: bool
   depth?: Vec<(Key, u16)>
 
+== layer
+Spot
+  x: u16
+  y: u16
+  height: u16
+Layer
+  spot?: Spot
+  words?: LayerWords
+  looks?: Vec<Look>
+  sections?: Vec<Section>
+  pieces?: Option<Box<Pieces>>
+LayerWords
+  look?: String
+  customize?: String
+  on_picture?: String
+  corner?: String
+  sums_up?: String
+  no_keys?: String
+  search?: String
+Look
+  id?: String
+  label?: String
+  values?: SettingValues
+Section
+  label?: String
+  states?: Vec<String>
+  rows?: Vec<Row>
+Row
+  label?: String
+  name?: String
+  state?: u8
+  needs?: Option<String>
+  does: Control
+Control
+  | Size
+  | Set
+  | Switch key: String
+  | Choice key: String choices: Vec<LayerChoice> is_list?: bool
+  | Slider (Slider)
+  | Colors key: String colors: Vec<Swatch> strength?: Option<String>
+  | NoDepth (String)
+LayerChoice
+  value?: String
+  label?: String
+Slider
+  key?: String
+  min?: f64
+  max?: f64
+  step?: f64
+  keeps?: f64
+  shows?: f64
+  unit?: String
+  is_log?: bool
+  snaps?: bool
+  zero?: String
+  fits?: Option<Fits>
+Fits
+  name?: String
+  word?: String
+Swatch
+  value?: String
+  label?: String
+  also?: Vec<(String, SettingValue)>
+Pieces
+  all?: Vec<Piece>
+  groups?: Vec<PieceGroup>
+  sets?: Vec<PieceSet>
+  set?: String
+  words?: Box<PieceWords>
+Piece
+  id?: String
+  key?: Option<Key>
+  label?: String
+  name?: String
+  chip?: String
+  home?: Cell
+Cell
+  (u16)
+  (u16)
+  (u8)
+  (u8)
+PieceGroup
+  label?: String
+  lines?: Vec<Vec<String>>
+PieceSet
+  id?: String
+  label?: String
+  pieces?: Vec<String>
+PieceWords
+  stage?: String
+  shown?: String
+  shown_spoken?: String
+  count?: String
+  count_line?: String
+  click?: String
+  moved?: String
+  taken?: String
+  refused?: String
+  unrecorded?: String
+  size_width?: String
+  size_height?: String
+  label?: String
+  label_name?: String
+  wide?: String
+  width_name?: String
+  narrower?: String
+  wider?: String
+  high?: String
+  height_name?: String
+  lower?: String
+  higher?: String
+  hide?: String
+  reset?: String
+  reset_all?: String
+  keys?: PieceKeys
+PieceKeys
+  hides?: String
+  select?: String
+  step?: String
+  size?: String
+  next?: String
+  stages?: String
+  open?: String
+  hide?: String
+Drawn
+  surface?: u8
+  size?: [f32;2]
+  scale?: f32
+  values?: SettingValues
+  pieces?: Vec<Placed>
+  grid?: [u16;2]
+  is_still?: bool
+Placed
+  id?: String
+  label?: String
+  cell?: Cell
+
 == lib
 Blob is written by hand
 
@@ -122,7 +272,7 @@ About
   | Shown (String)
   | Wall clips: Vec<ClipId> filter: WallFilter
   | Library (String)
-  | Frames clip: ClipId size: [u32;2] from: Span step_us: u32 count: u32
+  | Frames clip: ClipId from: Span step_us: u32 count: u32 surface: u8 drawn: Blob
   | Own (Blob)
 Who
   | App
@@ -139,13 +289,14 @@ ToHost
   | ClipsChanged (Vec<ClipId>)
   | Switch addon: String is_on: bool
   | Allow addon: String permission: crate::package::Permission is_allowed: bool
-  | SaveSettings addon: String game?: Option<String> clip?: Option<ClipId> values: Blob
+  | SaveSettings addon: String game?: Option<String> values: Blob
   | SetSecrets addon: String values: Vec<(String, String)>
   | CancelJob (u64)
   | Install path: String
   | Remove addon: String
   | Reload addon: String
   | Language (String)
+  | Day
   | Running (Vec<GameRun>)
   | Heard ask: u64 game: String data: Blob
   | Saved (String)
@@ -224,6 +375,7 @@ Changed
   | Saved (String)
   | Running
   | Language
+  | Day
   | Storage
   | Newer (and whatever is newer)
 FromAddon
@@ -264,6 +416,7 @@ Question
   | Plays clip: ClipId account: String
   | AboutInput (ClipId)
   | Input clip: ClipId from: Span to: Span
+  | Described
 Answer
   | Now (Time)
   | Offset (i32)
@@ -278,6 +431,7 @@ Answer
   | Plays (Option<Box<Plays>>)
   | AboutInput (Option<Box<input::About>>)
   | Input (Option<Box<input::Input>>)
+  | Described (Box<Described>)
   | Newer (and whatever is newer)
 Words
   language?: String
@@ -308,7 +462,7 @@ Op
   | ListFiles root: String path: String
   | Offer file: Media title: String
   | Confirm title: String text: String yes: String is_danger: bool
-  | Tell text: String tone: Tone opens?: Option<Target>
+  | Tell text: String tone: Tone opens?: Option<Target> asks_again?: bool
   | Open (Target)
   | Copy (String)
   | PickFolder title: String
@@ -569,7 +723,7 @@ Contribution
   changes_clip?: bool
   on_selection?: Option<SelectionButton>
   does?: Does
-  stands?: Option<[f32;2]>
+  layer?: Option<Box<Layer>>
 SelectionButton
   label?: String
   hint?: String
@@ -584,7 +738,7 @@ Subject
   | Shown (String)
   | Wall clips: Vec<Clip> filter: WallFilter
   | Library game: String clips: Vec<Clip>
-  | Frames clip: Box<Clip> size: [u32;2] from: Span step_us: u32 count: u32
+  | Frames clip: Box<Clip> from: Span step_us: u32 count: u32 drawn: Box<Drawn>
   | Own (Blob)
   | Newer (and whatever is newer)
 WallFilter
@@ -595,6 +749,7 @@ WallFilter
   only_favourites?: bool
   kept?: Option<Kept>
   session?: BTreeMap<String, String>
+  shown?: Option<String>
 MomentFilter
   kind?: String
   at_least?: u32
@@ -947,6 +1102,7 @@ Shows
   clips?: Vec<ClipId>
   key?: String
   empty?: Option<Box<EmptyWall>>
+  clears_filter?: bool
 EmptyWall
   icon?: Option<Icon>
   title?: String
@@ -1042,6 +1198,7 @@ Kind
   | Meter text: String detail?: String part: f32
   | Level (f32)
   | Text text: String style?: TextStyle
+  | ShownCount
   | Icon (Icon)
   | Picture (Picture)
   | Chip text: String icon?: Option<Icon>
@@ -1059,7 +1216,7 @@ Kind
   | Field text: String placeholder?: String is_secret?: bool lines?: u16 suggestions?: Vec<String> takes_focus?: bool icon?: Option<Icon>
   | Secret name: String placeholder?: String is_shown?: bool
   | Opener label: String key?: String
-  | Tokens tokens: Vec<String> placeholder: String
+  | Tokens tokens: Vec<String> placeholder: String takes_focus?: bool
   | Finder text: String placeholder: String
   | Number value: f64 min: f64 max: f64 step: f64 unit?: String
   | Rate value: f64 min: f64 max: f64
@@ -1070,7 +1227,7 @@ Kind
   | Tabs choices: Vec<Choice> chosen: u32
   | Menu label: String icon?: Option<Icon> entries: Vec<MenuEntry>
   | Item label: String icon?: Option<Icon> trailing?: String starts_closed?: bool
-  | Shelf one: String all: String show: String hide: String
+  | Shelf one: String all: String show: String hide: String naming: String
   | Tick label: String icon?: Option<Icon> is_on: bool hue?: Option<u32> by_itself?: String
   | Sentence icon?: Option<Icon> start: String phrases?: Vec<Phrase>
   | Picker rows: Vec<PickRow> placeholder?: String create?: Option<Create> most?: u32 is_one?: bool

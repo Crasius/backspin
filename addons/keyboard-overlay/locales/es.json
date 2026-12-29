@@ -3,123 +3,153 @@
     "name": "Overlay de teclas",
     "description": "Muestra sobre el clip las teclas que presionaste."
   },
-  "groups": {
-    "keys": "Teclas",
-    "at_rest": "Tecla en reposo",
-    "pressed": "Tecla pulsada",
-    "plate": "Placa"
+  "look": "Estilo de las teclas",
+  "cap": {
+    "sided": "{key} {side, select, left {izquierda} other {derecha}}",
+    "sided_short": "{key} {side, select, left {izq.} other {der.}}",
+    "space": "Espacio",
+    "shown": "{shown} de {total}",
+    "shown_line": "{shown} de {total}, haz clic en una tecla para mostrarla u ocultarla",
+    "taken": "Ese espacio está ocupado: suelta la tecla en un espacio libre.",
+    "refused": "Ese espacio estaba ocupado, así que la tecla quedó donde estaba.",
+    "unrecorded": "{name}, sin grabar",
+    "size_width": "Cambiar el ancho de la tecla",
+    "size_height": "Cambiar el alto de la tecla",
+    "label": "Etiqueta",
+    "label_name": "Etiqueta de la tecla",
+    "wide": "Columnas",
+    "width_name": "Ancho de la tecla, en teclas",
+    "narrower": "Tecla más angosta",
+    "wider": "Tecla más ancha",
+    "high": "Filas",
+    "height_name": "Alto de la tecla, en teclas",
+    "lower": "Tecla más baja",
+    "higher": "Tecla más alta",
+    "hide": "Ocultar tecla",
+    "reset": "Restablecer tecla",
+    "reset_all": "Restablecer todas las teclas"
   },
-  "settings": {
+  "overlay": {
+    "mouse": {
+      "up": "Rueda arriba",
+      "down": "Rueda abajo"
+    },
     "keys": {
-      "name": "Teclas",
-      "hint": "Elige, mueve y nombra las tuyas en la página Overlay de teclas."
-    },
-    "look": "Estilo",
-    "percent": {
-      "name": "Porcentaje en lugar de la letra",
-      "hint": "Mientras una tecla está a medio presionar, en un teclado que lo mide."
-    },
-    "is_own": {
-      "name": "Tu propio estilo",
-      "hint": "Usa todo lo de abajo en lugar del estilo de arriba."
-    },
-    "shows": "Una tecla pulsada",
-    "gap": "Espacio entre teclas",
-    "corners": "Esquinas",
-    "font": "Fuente",
-    "bold": "Negrita",
-    "key": "Color",
-    "key_strength": "Intensidad",
-    "outline": "Contorno",
-    "pressed": "Color",
-    "pressed_outline": "Contorno",
-    "glow": "Brillo",
-    "glow_color": "Color del brillo",
-    "has_plate": "Placa detrás de las teclas",
-    "plate": "Color",
-    "plate_strength": "Intensidad"
-  },
-  "choices": {
-    "keys": {
-      "left_hand": "Mano izquierda",
-      "minimal": {
-        "name": "Mínimo",
-        "hint": "W A S D"
-      },
-      "movement": {
-        "name": "Movimiento",
-        "hint": "W A S D, Mayús, Ctrl y Espacio"
-      },
+      "minimal": "Mínimo",
+      "movement": "Movimiento",
       "shooter": "Shooter",
-      "moba": "MOBA",
-      "mmo": "MMO",
       "racing": "Carreras",
-      "own": "Las tuyas"
+      "left_hand": "Mano izquierda"
     },
-    "preset": {
-      "fill": {
-        "name": "Relleno",
-        "hint": "Una tecla se llena tanto como la presionas."
-      },
-      "edge": {
-        "name": "Borde",
-        "hint": "Solo se ilumina su contorno."
-      },
-      "rail": {
-        "name": "Riel",
-        "hint": "Letras sobre una placa, cada una con una barra debajo."
-      }
+    "depth": {
+      "fill": "Relleno",
+      "edge": "Borde",
+      "bar": "Barra",
+      "rail": "Riel"
     },
-    "shows": {
-      "fill": "Se llena",
-      "edge": "Ilumina su contorno",
-      "bar": "Llena una barra"
-    },
-    "font": {
-      "inter": "Inter",
-      "bahnschrift": "Bahnschrift",
-      "segoe_ui": "Segoe UI"
-    },
-    "plate": {
-      "black": "Negro",
-      "graphite": "Grafito",
-      "white": "Blanco",
-      "blue": "Azul"
-    },
-    "ink": {
-      "white": "Blanco",
-      "dark": "Oscuro",
-      "blue": "Azul",
-      "amber": "Ámbar"
+    "behind": {
+      "none": "Ninguno",
+      "solid": "Sólido",
+      "blurred": "Blur"
     }
   },
-  "page": {
-    "how": "Haz clic en una tecla para mostrarla u ocultarla.",
-    "mouse": "Mouse",
-    "which": "Qué teclas",
-    "arrange": "Ordenarlas",
-    "how_to_arrange": "Haz clic en una tecla para moverla, cambiar su tamaño o cambiar lo que dice.",
-    "words": "Tus propias palabras",
-    "put_back": "Restablecer"
+  "picker": {
+    "letters": "Letras",
+    "numbers": "Números y símbolos",
+    "function": "Teclas de función",
+    "control": "Teclas de control",
+    "arrows": "Flechas",
+    "mouse": "Mouse"
   },
-  "mouse": {
-    "left": "Izquierda",
-    "middle": "Central",
-    "right": "Derecha",
-    "back": "Atrás",
-    "forward": "Adelante",
-    "wheel_up": "Rueda arriba",
-    "wheel_down": "Rueda abajo"
+  "search": "aspecto relleno borde riel teclas teclado",
+  "customize": "Personalizar el overlay de teclas",
+  "part": {
+    "keyboard": "Overlay del teclado. Las flechas lo mueven; Mayús y las flechas cambian su tamaño.",
+    "size_keyboard": "Cambiar el tamaño del overlay del teclado",
+    "keys": "Teclas"
   },
-  "key": {
-    "shift": "Mayús",
-    "ctrl": "Ctrl",
-    "caps": "Bloq",
-    "menu": "Menú",
-    "space": "Espacio"
+  "tray": {
+    "keys": "{set}, {count, plural, one {# tecla} many {# teclas} other {# teclas}}",
+    "keys_shown": "Teclas visibles",
+    "keys_spoken": "Teclas visibles, {line}",
+    "hint": {
+      "hide_key": "ocultar tecla"
+    },
+    "sheet": {
+      "select": "Seleccionar parte o tecla",
+      "step": "Mover la parte o tecla enfocada",
+      "size": "Cambiar el tamaño de lo enfocado",
+      "next": "Parte o tecla siguiente",
+      "stages": "Diseño, Teclas, Fondo",
+      "keys": "Las teclas; también con doble clic",
+      "hide": "Ocultar la tecla elegida"
+    }
+  },
+  "no_keys": "No hay datos de teclas en este clip",
+  "keys": {
+    "layout": "Diseño",
+    "preset": "Preset",
+    "preset_name": "Diseño de las teclas",
+    "place": "Posición",
+    "size": "Tamaño",
+    "size_name": "Tamaño de las teclas",
+    "gap": "Espacio",
+    "gap_name": "Espacio entre teclas",
+    "depth": "Profundidad",
+    "caps": "Teclas",
+    "idle": "Reposo",
+    "pressed": "Pulsada",
+    "glow_and_font": "Brillo y fuente",
+    "glow": "Brillo",
+    "backdrop": "Fondo",
+    "shown_as": "Mostrar",
+    "percent": "Porcentaje",
+    "percent_name": "Mostrar la profundidad en porcentaje",
+    "no_depth": "Este clip no tiene datos de profundidad",
+    "key": "Tecla",
+    "key_name": "Color de la tecla",
+    "strength": "Intensidad",
+    "strength_name": "Intensidad de la tecla",
+    "outline": "Contorno",
+    "outline_name": "Color del contorno",
+    "width": "Ancho",
+    "width_name": "Ancho del contorno",
+    "corners": "Esquinas",
+    "corners_name": "Esquinas de las teclas",
+    "text": "Texto",
+    "text_name": "Color del texto",
+    "glow_off": "No",
+    "glow_name": "Radio del brillo",
+    "glow_colour": "Color brillo",
+    "font": "Fuente",
+    "font_name": "Fuente de las teclas",
+    "bold": "Negrita",
+    "bold_name": "Etiquetas de teclas en negrita",
+    "kind": "Tipo",
+    "colour": "Color",
+    "colour_name": "Color de la placa",
+    "opacity": "Opacidad",
+    "opacity_name": "Opacidad de la placa",
+    "padding": "Margen",
+    "padding_name": "Margen de la placa",
+    "plate_corners_name": "Esquinas de la placa",
+    "places": "Posiciones propias; cada preset las mantiene"
+  },
+  "colour": {
+    "black": "Negro",
+    "graphite": "Grafito",
+    "white": "Blanco",
+    "blue": "Azul",
+    "dark": "Oscuro",
+    "amber": "Ámbar"
+  },
+  "stage": {
+    "keys": "Teclas"
+  },
+  "panel": {
+    "click_a_key": "Haz clic en una tecla para mostrarla u ocultarla."
   },
   "may": {
     "input": "para mostrar las teclas que presionaste"
-  },
-  "overlay": "Teclas"
+  }
 }

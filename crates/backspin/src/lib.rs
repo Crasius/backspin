@@ -69,7 +69,7 @@
 //! | save clips, record | [`recorder`] |
 //! | keep clips elsewhere | [`storage`] |
 //! | read a game's files | [`files`] |
-//! | draw over the picture | [`Setup::overlay`], [`input`]: the mouse and the keys of a clip |
+//! | draw over the picture | [`Setup::overlay`], [`input`]: the mouse and the keys of a clip, [`layer`]: what the user changes of it |
 //! | hear what happens | [`event`] |
 //! | work with another add-on | [`mod@interface`] |
 //! | test it | [`test`]: `cargo test`, without the app |
@@ -90,6 +90,7 @@
 pub mod action;
 mod error;
 pub mod interface;
+mod memo;
 #[doc(hidden)]
 pub mod platform;
 pub mod region;
@@ -111,8 +112,10 @@ use std::rc::Rc;
 use backspin_contract::message::Level;
 
 pub use backspin_contract as contract;
+pub use backspin_contract::layer;
 pub use backspin_macros::data;
 pub use error::{Context, Error, Result};
+pub use memo::Memo;
 #[doc(hidden)]
 pub use serde;
 pub use services::{app, clips, event, files, http, input, jobs, media, recorder, storage, time};
@@ -196,7 +199,7 @@ pub mod prelude {
     pub use crate::contract::package::{Matter, Permission, Theme};
     pub use crate::contract::place::{Badge, Topic};
     pub use crate::contract::view::{
-        Align, BoardPart, Choice, Icon, Phrase, PickRow, Picture, Sizing, Space, Spot, Tone,
+        Align, BoardPart, Choice, Icon, Phrase, PickRow, Picture, Shows, Sizing, Space, Spot, Tone,
     };
     pub use crate::event::{
         ClipSaved, Event, GameEnded, GameStarted, MenuAsked, SettingsChanged, Started, event,
@@ -204,9 +207,7 @@ pub mod prelude {
     };
     pub use crate::interface::interface;
     pub use crate::region::region;
-    pub use crate::settings::{
-        Choices, Secret, Settings, change_settings, settings, settings_for, settings_on,
-    };
+    pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};
     pub use crate::setup::{CardFace, Frame, Heading, Mark, OnWall, Setup, badge};
     pub use crate::sheet::Sheet;
     pub use crate::time::{Day, TimeExt};
@@ -217,12 +218,12 @@ pub mod prelude {
         keyed_list, label, lead, letters, level, link, list, menu, message, meter, number, opener,
         options, phrase, pick_action, pick_choice, pick_row, picker, picture, player, progress, qr,
         rate, row, scroll, secret_field, section, segments, select, sentence, separator, setting,
-        shelf, sign, skeleton, slider, small, spacer, split, stack, stat, submenu, switch, table,
-        tabs, text, text_field, tick, title, toggle, tokens, wrap,
+        shelf, shown_count, sign, skeleton, slider, small, spacer, split, stack, stat, submenu,
+        switch, table, tabs, text, text_field, tick, title, toggle, tokens, wrap,
     };
-    pub use crate::words::{Text, t, text};
+    pub use crate::words::{Text, message, t, text};
     pub use crate::{
-        Addon, Context, Error, Result, Saved, SavedMap, State, Task, app, bail, clips, data, files,
-        http, info, inject, input, jobs, media, recorder, sheet, spawn, warn,
+        Addon, Context, Error, Memo, Result, Saved, SavedMap, State, Task, app, bail, clips, data,
+        files, http, info, inject, input, jobs, media, recorder, sheet, spawn, warn,
     };
 }

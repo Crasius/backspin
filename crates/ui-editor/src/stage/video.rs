@@ -4,7 +4,8 @@
 //! clip of another aspect; a clip only slivers off the panel's aspect covers it, `ui_player::fit`),
 //! its skeleton while it opens, and the state of a clip that does not play, with its reason and its
 //! ways out (UW-08). A click plays or pauses, a double-click in the panel enters full screen; in
-//! full screen it stays two clicks. Over the clip stand the layers of add-ons (`super::layers`).
+//! full screen it stays two clicks. Over the clip stand the layers of its input overlay
+//! (`super::overlay::parts`), drawn live and never part of the video.
 //!
 //! In the Viewer the picture drags the clip's file out as a file: a press that moves past egui's
 //! click distance asks for the file drag once ([`drags_out`]); a press that stays put is still a
@@ -102,6 +103,10 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, frame: Frame)
             return;
         }
     }
+    // While the inspector is open the picture is the overlay's canvas: the frame stands where its
+    // zoom puts it, clipped to the picture's room.
+    let zoomed = super::overlay::frame_in(stage, ui, rect, frame);
+    let place_in = zoomed.unwrap_or(rect);
     let mut clipped = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     clipped.set_clip_rect(ui.clip_rect().intersect(rect));
     // The frame held ahead goes under the player's, which may arrive in this frame's show.
@@ -111,11 +116,11 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, frame: Frame)
     {
         let [width, height] = held.size;
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        let place = fit(rect, width.max(1), height.max(1));
+        let place = fit(place_in, width.max(1), height.max(1));
         clipped.painter().image(held.texture.id(), place, uv, Color32::WHITE);
         is_held = true;
     }
-    stage.player.show(&mut clipped, rect);
+    stage.player.show(&mut clipped, place_in);
     // What shows is decided after the show took what the decode thread sent: the frame that brings
     // the first picture draws the overlay over it too. Nothing asks for the next frame of a paused
     // clip, so the pad stayed away until the pointer moved.
@@ -126,7 +131,7 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, frame: Frame)
     } else {
         placeholder(ui, stage, rect);
     }
-    super::layers::show(ui, stage, rect, frame);
+    super::overlay::parts(ui, stage, rect, frame);
 }
 
 /// Whether the press on `surface` moved past egui's click distance in this frame, for the first

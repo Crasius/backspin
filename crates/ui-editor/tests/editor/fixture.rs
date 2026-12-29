@@ -107,7 +107,6 @@ fn marked(id: u128, kinds: &[AudioTrackKind], markers: Vec<ClipMarker>) -> Sidec
         brought_back: false,
         moved_from: Vec::new(),
         input_removed: false,
-        layers: bsp_model::clip::layers::Own::Unsaid,
         ext: std::collections::BTreeMap::new(),
         collections: Vec::new(),
         rounds: Vec::new(),
@@ -136,6 +135,14 @@ pub fn clip_entry_of(dir: &Path, name: &str, id: u128, kinds: &[AudioTrackKind])
 pub fn add_input(entry: &ClipEntry, seconds: u32, seed: u64) {
     let lead = bsp_input::file::LEAD_MS.div_ceil(1000);
     let track = bsp_input::synthetic::file(seconds + lead, seed);
+    std::fs::write(library::input::input_path(&entry.video_path), track).unwrap();
+}
+
+/// [`add_input`] from a session with a keyboard with analog keys: the same mouse and keys, and
+/// the press depth of `bsp_input::synthetic::depths` (Shift held at 40 % from 0.2 s on).
+pub fn add_input_with_depth(entry: &ClipEntry, seconds: u32, seed: u64) {
+    let lead = bsp_input::file::LEAD_MS.div_ceil(1000);
+    let track = bsp_input::synthetic::file_with_depth(seconds + lead, seed);
     std::fs::write(library::input::input_path(&entry.video_path), track).unwrap();
 }
 

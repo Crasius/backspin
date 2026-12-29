@@ -34,19 +34,17 @@
 //! `unit` and `placeholder` can stand there too. A field, a `group = "video"` or a variant of a
 //! `Choices` enum (`Order::Best`) without its word there does not compile.
 //!
-//! A field marked `per_game` can have another value for a game and for a single clip:
-//! `settings_on::<Prefs>(clip)`. One marked `hidden` is on no page of the app and needs no words, for
-//! a value your own page changes.
+//! A field marked `per_game` can have another value for a game: `settings_for::<Prefs>("cs2")`. One
+//! marked `hidden` is on no page of the app and needs no words, for a value your own page changes.
 //!
 //! `Prefs::default()` has the shipped values, so a test says only what it changes:
 //! `app.settings(&Prefs { longest: 30, ..Prefs::default() })`.
 
-use backspin_contract::clip::Clip;
 use backspin_contract::message::Level;
 pub use backspin_contract::op::SignIn;
 use backspin_contract::op::{Answer, Op, Question};
 use backspin_contract::package::{
-    CLIP_SETTINGS, Setting, SettingChoice, SettingKind, SettingValue, SettingValues,
+    Setting, SettingChoice, SettingKind, SettingValue, SettingValues,
 };
 use backspin_contract::{Blob, decode, encode};
 use serde::de::DeserializeOwned;
@@ -85,18 +83,6 @@ pub fn settings<S: Settings>() -> S {
 /// The settings as they hold for a game: its own values where it has some.
 pub fn settings_for<S: Settings>(game: &str) -> S {
     read(Some(game.to_owned()))
-}
-
-/// The settings as they hold for a clip: what the user set for it alone, else for its game, else
-/// for all. A layer reads them so (`Setup::overlay`).
-pub fn settings_on<S: Settings>(clip: &Clip) -> S {
-    let name = format!("{}/{CLIP_SETTINGS}", crate::id());
-    let own = clip.facts.get(&name).and_then(|own| decode::<SettingValues>(&own.0).ok());
-    let Some(own) = own.filter(|own| !own.is_empty()) else { return settings_for(&clip.game) };
-    let mut all: SettingValues =
-        asked(Some(clip.game.clone())).and_then(|bytes| decode(&bytes).ok()).unwrap_or_default();
-    all.extend(own);
-    from_bytes(&encode(&all))
 }
 
 fn asked(game: Option<String>) -> Option<Vec<u8>> {

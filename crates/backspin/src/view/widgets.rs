@@ -28,7 +28,8 @@ pub fn column(children: impl Children) -> View {
     parent(Kind::Column, children)
 }
 
-/// Side by side, going on in the next line.
+/// Side by side, going on in the next line. A `.height(..)` is that of the first line, in whose
+/// middle they stand.
 pub fn wrap(children: impl Children) -> View {
     parent(Kind::Wrap, children)
 }
@@ -389,8 +390,8 @@ pub fn item(label: impl Into<String>, lines: impl Children) -> View {
 /// offers them too, and its own buttons call them by their name. Put the tools of the title and a
 /// menu whose keys work on the whole page after it.
 pub fn shelf(names: Shelf, lines: impl Children) -> View {
-    let Shelf { one, all, show, hide } = names;
-    parent(Kind::Shelf { one, all, show, hide }, lines)
+    let Shelf { one, all, show, hide, naming } = names;
+    parent(Kind::Shelf { one, all, show, hide, naming }, lines)
 }
 
 /// What the app calls the lines of a [`shelf`], in the user's language.
@@ -404,6 +405,8 @@ pub struct Shelf {
     pub show: String,
     /// `Hide collections`
     pub hide: String,
+    /// `Collection name`: the field over the name of one.
+    pub naming: String,
 }
 
 /// One thing among others that is switched as a whole: a folder the clip is in.
@@ -438,7 +441,7 @@ pub fn phrase(
 /// Small words in one box with a field behind them: `.on_remove(..)` and `.on_submit(..)`.
 pub fn tokens(own: impl IntoIterator<Item = impl Into<String>>) -> View<String> {
     let tokens = own.into_iter().map(Into::into).collect();
-    View::of(Kind::Tokens { tokens, placeholder: String::new() })
+    View::of(Kind::Tokens { tokens, placeholder: String::new(), takes_focus: false })
 }
 
 /// Looks like a search field and opens something when it is clicked; `key` does the same.
@@ -518,6 +521,11 @@ pub fn pick_row(
 /// Clips as the library shows them, with their pictures and menus.
 pub fn clips(clips: impl IntoIterator<Item = ClipId>) -> View {
     View::of(Kind::Clips { clips: clips.into_iter().collect(), in_one_line: false })
+}
+
+/// `6 clips`: how many the wall shows now, with what the user narrowed. For what stands over it.
+pub fn shown_count() -> View {
+    View::of(Kind::ShownCount)
 }
 
 /// The app's player with a clip.

@@ -62,6 +62,9 @@ pub const MEDIA: Kind<Media> = kind();
 /// `MediaOp::ReadSound`.
 pub const SOUND: Kind<Samples> = kind();
 
+/// `Op::Tell`: whether the user wants it tried again.
+pub const AGAIN: Kind<bool> = kind();
+
 /// `StorageOp::Publish`.
 pub const PUBLISHED: Kind<Published> = kind();
 /// `StorageOp::ClipsOf`: each file that is a clip's, with the clip.

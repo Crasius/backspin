@@ -17,6 +17,8 @@
 //!   the hover overlay.
 //! - [`wall`]: the date rail and Back to today, the blurred stand-in, the overlay's switch, and
 //!   the details panel with its reflow, name, favourite and steps.
+//! - [`collections`]: the rail with its tree, the quick add, a collection's head and rules, the
+//!   filter's field and Save as collection, with the add-on itself ([`stage`]).
 //! - [`edits`]: the optimistic favourite, rename and delete, their revert, Retry and the stale
 //!   refresh.
 //! - [`select`]: the multi-selection by Ctrl and Shift click in a filtered grid and by keyboard,
@@ -33,6 +35,8 @@
 
 #[cfg(test)]
 mod added;
+#[cfg(test)]
+mod collections;
 #[cfg(test)]
 mod edits;
 #[cfg(test)]
@@ -51,6 +55,8 @@ mod interaction;
 mod places;
 #[cfg(test)]
 mod select;
+#[cfg(test)]
+mod stage;
 #[cfg(test)]
 mod states;
 #[cfg(test)]

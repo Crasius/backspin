@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use backspin_contract::clip::{Clip, ClipId, Origin, Span, Time};
+use backspin_contract::clip::{Clip, ClipId, Described, MomentKind, Origin, Span, Time};
 use backspin_contract::message::GameRun;
 use backspin_contract::op::{
     Answer, Fault, FaultKind, HttpRequest, Query, Question, Samples, Track, Words, origin_of,
@@ -25,6 +25,8 @@ pub(super) struct World {
     pub(super) now: Cell<Time>,
     pub(super) offset: Cell<i32>,
     pub(super) clips: RefCell<Vec<Clip>>,
+    /// What the test said the clips are described by.
+    pub(super) described: RefCell<Described>,
     /// How often clips changed.
     pub(super) changes: Cell<u64>,
     /// How many videos were made.
@@ -162,6 +164,7 @@ impl Library {
             Question::Plays { clip, .. } => {
                 Answer::Plays(self.plays.borrow().get(&clip).cloned().map(Box::new))
             }
+            Question::Described => Answer::Described(Box::new(self.described())),
             Question::AboutInput(clip) => {
                 let inputs = self.inputs.borrow();
                 Answer::AboutInput(inputs.get(&clip).map(|(about, _)| Box::new(about.clone())))
@@ -171,6 +174,20 @@ impl Library {
                 Answer::Input(inputs.get(&clip).map(|(_, all)| Box::new(part_of(all, from, to))))
             }
         }
+    }
+
+    /// What the test said the clips are described by, then the kinds of their moments under the
+    /// words those have themselves.
+    fn described(&self) -> Described {
+        let mut own = self.world.described.borrow().clone();
+        for moment in self.find(&Query::default()).into_iter().flat_map(|clip| clip.moments) {
+            if own.kinds.iter().any(|kind| kind.id == moment.kind) {
+                continue;
+            }
+            let (one, many) = (moment.label.clone(), moment.label);
+            own.kinds.push(MomentKind { id: moment.kind, one, many, is_sum: moment.count > 0 });
+        }
+        own
     }
 
     pub(super) fn find(&self, query: &Query) -> Vec<Clip> {
@@ -186,7 +203,7 @@ impl Library {
                 && query.fact.as_ref().is_none_or(|fact| has_fact(clip, fact))
         };
         let mut clips: Vec<Clip> = self.world.clips.borrow().iter().filter(fits).cloned().collect();
-        clips.sort_by_key(|clip| std::cmp::Reverse(clip.created));
+        clips.sort_by_key(|clip| std::cmp::Reverse((clip.created, clip.id)));
         clips.truncate(query.limit.map_or(usize::MAX, |limit| limit as usize));
         clips
     }

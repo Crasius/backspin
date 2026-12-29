@@ -9,7 +9,7 @@ use ui_base::frame_stats::FrameStats;
 use ui_base::platform::{self, PlacedWindow};
 use ui_base::runtime::Background;
 use ui_library::Sources;
-use ui_settings::{Level, SettingsPage, Setup};
+use ui_settings::{Frames, Level, SettingsPage, Setup};
 use ui_theme::theme;
 use ui_theme::toasts::Toasts;
 use ui_theme::zoom::Zoom;
@@ -27,9 +27,8 @@ use super::ui_state::{StateFile, WindowWatch};
 use super::words::Words;
 use super::{App, Parts, addons, exports, host, quick, recodes, split, stage, ui_state};
 
-/// The add-ons as the user left them, with the places they gave the app's own overlay before.
+/// The add-ons as the user left them.
 fn host_of(parts: &mut Parts, ctx: &egui::Context) -> Host {
-    parts.ui_state.value.take_old_places(&parts.settings.settings.overlay.defaults);
     let state = &parts.ui_state.value;
     let line = std::mem::replace(&mut parts.host, host::HostParts::none());
     let mut host = Host::new(line, ctx, !state.setup_seen);
@@ -75,6 +74,8 @@ pub fn start(cc: &eframe::CreationContext<'_>, mut parts: Parts) -> App {
         free_space: parts.free_space,
         buffer_drive: parts.buffer_drive,
         playback: ui_player::hardware::full_chroma,
+        frames: backdrop_frames(&sources.pictures),
+        backdrops: ui_state.value.overlay_backdrops.clone(),
     };
     let mut app = App {
         preview: PlayerPreview::new(ctx, Arc::clone(&clock), &paths),
@@ -164,4 +165,19 @@ fn storages(
     let ctx = ctx.clone();
     let wake = Arc::new(move || ctx.request_repaint());
     Addons::new(dial, wake, Arc::clone(clock))
+}
+
+/// The overlay page's frames (`ui_settings::Frames`): the library's picture source, which decodes
+/// on the GPU's decoder; a clip that does not decode gives no picture, and the page shows its
+/// default.
+fn backdrop_frames(pictures: &ui_library::PictureSource) -> Frames {
+    let pictures = Arc::clone(pictures);
+    Arc::new(move |video, moment, width| {
+        let image = pictures(video, moment, width).ok()?;
+        Some(bsp_store::library::picture::Picture {
+            width: image.width,
+            height: image.height,
+            pixels: image.pixels,
+        })
+    })
 }

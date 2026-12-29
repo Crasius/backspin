@@ -39,13 +39,7 @@ impl<R: Read + Seek> Recorded<R> {
     pub fn new(mut source: R) -> Result<Self, ReadError> {
         let index = ChunkIndex::scan(&mut source)?;
         let overview = Overview::scan(&index, &mut source, (0, 0), 0)?;
-        let about = About {
-            has_mouse: overview.has_mouse,
-            has_keys: overview.has_keys,
-            has_depth: overview.has_depth,
-            reach: overview.auto_counts,
-            names: names(&overview.names),
-        };
+        let about = about(&overview);
         let lead = i64::from(index.header().lead_ms);
         Ok(Self { index, source, about, lead })
     }
@@ -69,7 +63,10 @@ impl<R: Read + Seek> Recorded<R> {
             start: start_of(&track),
             mouse: track.mouse.iter().map(|own| moved(own, at(own.t_ms))).collect(),
             keys: track.keys.iter().map(|own| pressed(*own, at(own.t_ms))).collect(),
-            depth: track.depth.iter().map(|own| depth(*own, at(own.t_ms))).collect(),
+            // A clip whose press depth was not recorded has none, whatever its file holds.
+            depth: (track.depth.iter().filter(|_| track.depth_recorded))
+                .map(|own| depth(*own, at(own.t_ms)))
+                .collect(),
         })
     }
 
@@ -82,6 +79,17 @@ impl<R: Read + Seek> Recorded<R> {
 
 fn key(key: KeyPos) -> Key {
     Key(key.bits())
+}
+
+/// What is said of the whole track that `overview` read.
+pub fn about(overview: &Overview) -> About {
+    About {
+        has_mouse: overview.has_mouse,
+        has_keys: overview.has_keys,
+        has_depth: overview.has_depth,
+        reach: overview.auto_counts,
+        names: names(&overview.names),
+    }
 }
 
 /// What stands on every key of the board.

@@ -90,6 +90,7 @@ pub fn places(app: &App) -> Vec<Place> {
         };
         places.push(Place { id, name, standing: Standing::Missing(words) });
     }
+    places.sort_by(|a, b| a.name.cmp(&b.name));
     places
 }
 

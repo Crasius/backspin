@@ -41,7 +41,6 @@ mod export;
 mod general;
 mod gpu;
 mod hotkeys;
-mod layers;
 mod library;
 mod overlay;
 mod per_game;
@@ -77,7 +76,6 @@ pub use gpu::GpuChoice;
 pub use hotkeys::{
     Hotkey, HotkeyAction, HotkeyInput, HotkeySettings, Modifiers, MouseButton, vk_name,
 };
-pub use layers::LayerSettings;
 pub use library::{HoverPreview, LibrarySettings, LibrarySort, TileSize};
 pub use overlay::OverlaySettings;
 pub use per_game::{AudioOverrides, GameField, GameOverrides, PerGameSettings, RecordingOverrides};
@@ -110,9 +108,6 @@ pub struct Settings {
     /// How the input overlay of a clip without its own looks.
     #[serde(deserialize_with = "crate::clip::overlay::read_or_default")]
     pub overlay: OverlaySettings,
-    /// Which layers of add-ons stand over the clips without switches of their own.
-    #[serde(deserialize_with = "crate::clip::overlay::read_or_default")]
-    pub layers: LayerSettings,
     /// What the app's player found its hardware decoder to play in 4:4:4, per GPU and driver
     /// version. Not a choice of the user's and on no settings page: the app measures it
     /// and keeps it here because the recorder reads this file and never asks the decoder itself
@@ -142,7 +137,6 @@ impl Default for Settings {
             general: GeneralSettings::default(),
             library: LibrarySettings::default(),
             overlay: OverlaySettings::default(),
-            layers: LayerSettings::at_first(),
             playback: Vec::new(),
             addons: AddonSettings::default(),
             export: ExportSettings::default(),
@@ -171,9 +165,6 @@ impl Settings {
         self.integrations.games.retain(|_, choices| !choices.is_empty());
         self.addons = std::mem::take(&mut self.addons).normalized();
         self.overlay = std::mem::take(&mut self.overlay).normalized();
-        if self.layers.all.is_none() {
-            self.layers = LayerSettings::from(&self.overlay);
-        }
         self.export = std::mem::take(&mut self.export).normalized();
         self.version = SETTINGS_VERSION;
         self

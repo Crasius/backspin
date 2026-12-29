@@ -52,6 +52,7 @@ fn own(node: &Node, below: Vec<Node>) -> Option<Node> {
         | Kind::Card
         | Kind::Spacer
         | Kind::Divider
+        | Kind::ShownCount
         | Kind::Text { .. }
         | Kind::Icon(_)
         | Kind::Picture(_)

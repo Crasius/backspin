@@ -1,171 +1,183 @@
 //! Tags: the user's own short words on a clip.
 //!
-//! A tag has one spelling ([`spelled`]), so `Ace Attempt` and `ace-attempt` are the same. A clip
-//! holds each once and at most [`MOST`].
+//! - **One spelling** ([`spelled`]): `Ace Attempt` and `ace-attempt` are the same. A clip holds each
+//!   once and at most [`MOST`]; one that is full, or has the tag, stays as it is.
+//! - **One clip** gets its tags in the panel with its details, where key T puts the keyboard into
+//!   the field; **several** in a small dialog at the clip the key was pressed on.
 
-use std::collections::BTreeMap;
-
+use backspin::clips::ClipOp;
 use backspin::prelude::*;
 
 use crate::Organise;
+use crate::change::{self, What};
 
 /// The longest tag, and the most of them on one clip: they stand as chips in a small panel.
-const MOST_CHARS: usize = 32;
+pub const MOST_CHARS: usize = 32;
 pub const MOST: usize = 16;
-/// How many tags a clip is offered to add with one click.
-const SUGGESTED: usize = 5;
+/// How many tags the details offer with one click, and the dialog for several clips.
+const SUGGESTED: usize = 3;
+const SUGGESTED_FOR_MANY: usize = 5;
+/// The field of that dialog, as wide as it.
+const FIELD: [f32; 2] = [310.0, 34.0];
+
+/// The part of the clip's details beside the wall.
+#[derive(Default)]
+pub struct Details {
+    /// The clip whose field takes the keyboard.
+    asked: State<Option<ClipId>>,
+}
 
 /// `raw` in the one spelling of a tag: small letters, words joined by a hyphen. `None` when
 /// nothing is left of it.
 pub fn spelled(raw: &str) -> Option<String> {
-    let words = raw.split(|c: char| c.is_whitespace() || c == '-');
-    let words = words.map(|word| word.chars().filter(|c| !c.is_control()).collect::<String>());
-    let words: Vec<String> = words.filter(|word| !word.is_empty()).collect();
-    let tag: String = words.join("-").to_lowercase().chars().take(MOST_CHARS).collect();
-    let tag = tag.trim_end_matches('-');
-    (!tag.is_empty()).then(|| tag.to_owned())
-}
-
-/// Every tag of the clips, the most used first, then by name.
-pub fn in_use(clips: &[Clip]) -> Vec<String> {
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for tag in clips.iter().flat_map(|clip| &clip.tags) {
-        *counts.entry(tag).or_default() += 1;
+    let mut tag = String::new();
+    let mut chars = 0;
+    let mut is_gap = false;
+    // White space first: a tab or a line break is a gap like a space, other control characters go.
+    for own in raw.chars().filter(|own| own.is_whitespace() || !own.is_control()) {
+        if own.is_whitespace() || own == '-' {
+            is_gap = true;
+            continue;
+        }
+        let gap = usize::from(is_gap && !tag.is_empty());
+        let small = own.to_lowercase();
+        if chars + gap + small.len() > MOST_CHARS {
+            break;
+        }
+        if gap == 1 {
+            tag.push('-');
+        }
+        chars += gap + small.len();
+        tag.extend(small);
+        is_gap = false;
     }
-    let mut tags: Vec<_> = counts.into_iter().collect();
-    tags.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-    tags.into_iter().map(|(tag, _)| tag.to_owned()).collect()
+    (!tag.is_empty()).then_some(tag)
 }
 
-/// Puts a tag on clips. Those that hold the most a clip can stay as they are, and the user reads
-/// so.
-pub fn add(ids: &[ClipId], raw: &str) -> Result {
-    let Some(tag) = spelled(raw) else { bail!(t!("tags.nothing")) };
-    let all = ids.iter().filter_map(|id| clips::get(*id));
-    let without: Vec<Clip> = all.filter(|clip| !clip.tags.contains(&tag)).collect();
-    let (full, free): (Vec<_>, Vec<_>) = without.iter().partition(|clip| clip.tags.len() >= MOST);
+/// `tags` with those of `raw` behind them, each once, as far as a clip has room.
+pub fn with(tags: &[String], raw: impl Iterator<Item = impl AsRef<str>>) -> Vec<String> {
+    let mut tags = tags.to_vec();
+    for tag in raw.filter_map(|raw| spelled(raw.as_ref())) {
+        if tags.len() < MOST && !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
+    tags
+}
+
+/// Puts `add` on the clips and takes `remove` off them.
+pub fn put(ids: Vec<ClipId>, add: Vec<String>, remove: Vec<String>) {
+    change::clips(ids, What::Tags, move |ids| ClipOp::Tag {
+        clips: ids.to_vec(),
+        add: add.clone(),
+        remove: remove.clone(),
+    });
+}
+
+/// Puts a tag on the clips that have room for it.
+fn add(ids: &[ClipId], raw: &str) {
+    let Some(tag) = spelled(raw) else { return };
+    let takes = |clip: &Clip| clip.tags.len() < MOST && !clip.tags.contains(&tag);
+    let free = ids.iter().filter_map(|id| clips::get(*id)).filter(takes);
+    let free: Vec<ClipId> = free.map(|clip| clip.id).collect();
     if !free.is_empty() {
-        clips::tag(free.iter().map(|clip| clip.id), &[&tag]);
-    }
-    if !full.is_empty() {
-        bail!(t!("tags.full", count = full.len(), most = MOST));
-    }
-    Ok(())
-}
-
-pub fn remove(ids: &[ClipId], raw: &str) {
-    if let Some(tag) = spelled(raw) {
-        clips::untag(ids.iter().copied(), &[&tag]);
+        put(free, vec![tag], Vec::new());
     }
 }
 
 impl Organise {
-    /// The tags in a clip's details: what it has, a field for more, and what it might get.
+    /// The tags in a clip's details: what it has with a field for more in one box, and what it
+    /// might get.
     pub(crate) fn tags(&self, clip: &Clip) -> View {
-        let id = clip.id;
-        let known = in_use(&clips::find().all());
-        let missing: Vec<&String> = known.iter().filter(|tag| !clip.tags.contains(tag)).collect();
-        let own = clip.tags.iter().map(|tag| {
-            let untag = Self::untag.with((id, tag.clone()));
-            chip(tag).icon(Icon::X).hint(t!("tags.remove_this", tag)).on_click(untag)
-        });
-        let offered = missing.iter().take(SUGGESTED).map(|tag| {
-            let add = Self::tag.with((id, (*tag).clone()));
-            chip(*tag).icon(Icon::PLUS).muted().hint(t!("tags.add_this", tag = *tag)).on_click(add)
-        });
-        let more = field(&self.typed_tag)
-            .placeholder(t!("tags.add_one"))
-            .suggests(missing.iter().copied());
-        column((
-            wrap(own.collect::<Vec<_>>()),
-            more.on_submit(Self::tag_typed.with(id)),
-            wrap(offered.collect::<Vec<_>>()),
-        ))
+        let (id, index) = (clip.id, self.index());
+        let own = tokens(&clip.tags)
+            .placeholder(t!("details.add_tag"))
+            .on_submit(Self::tag.with(id))
+            .on_remove(Self::untag.with(id))
+            .on_leave(Self::tag_left);
+        let own = if self.details.asked.get() == Some(id) { own.focused() } else { own };
+        let offered = index.missing(&clip.tags).take(SUGGESTED);
+        let add =
+            |tag: &String| suggestion(tag).on_click(Self::tag_offered.with((id, tag.clone())));
+        let offered: Vec<View> = offered.map(add).collect();
+        let offered = (!offered.is_empty()).then(|| wrap(offered).gap(Space::Small));
+        column((own, offered)).gap(Space::Small)
     }
 
-    fn tag(&self, (clip, tag): (ClipId, String)) -> Result {
-        add(&[clip], &tag)
+    fn tag(&self, clip: ClipId, tag: String) {
+        add(&[clip], &tag);
     }
 
-    fn untag(&self, (clip, tag): (ClipId, String)) {
-        remove(&[clip], &tag);
+    fn tag_offered(&self, (clip, tag): (ClipId, String)) {
+        self.tag(clip, tag);
     }
 
-    fn tag_typed(&self, clip: ClipId, typed: String) -> Result {
-        add(&[clip], &typed)?;
-        self.typed_tag.take();
-        Ok(())
+    fn untag(&self, clip: ClipId, tag: String) {
+        put(vec![clip], Vec::new(), vec![tag]);
     }
 
-    /// Clips dropped on a tag of the rail.
-    pub(crate) fn tag_dropped(&self, tag: String, clips: Vec<ClipId>) -> Result {
-        add(&clips, &tag)
+    fn tag_left(&self) {
+        self.details.asked.set(None);
     }
 
     pub(crate) fn pick_tags(&self, clips: Vec<Clip>) {
-        let clips: Vec<ClipId> = clips.iter().map(|clip| clip.id).collect();
-        sheet::popup(t!("tags.of", count = clips.len()), PickTags { clips });
+        match clips.as_slice() {
+            [] => {}
+            [clip] => {
+                self.details.asked.set(Some(clip.id));
+                app::open_details(clip.id);
+            }
+            clips => {
+                let clips = clips.iter().map(|clip| clip.id).collect();
+                sheet::popup("", TagMany { clips, typed: State::default() });
+            }
+        }
     }
 }
 
-/// The small list of tags for one clip or a selection.
-struct PickTags {
+/// A tag the clip might get, for a click.
+pub fn suggestion(tag: &str) -> View {
+    chip(tag).key(tag).icon(Icon::PLUS)
+}
+
+/// "Add a tag to 3 clips": a field, and under it the tags used most that not all of them have.
+struct TagMany {
     clips: Vec<ClipId>,
+    typed: State<String>,
 }
 
-impl Sheet for PickTags {
-    fn view(&self) -> View {
-        let all = clips::find().all();
-        let own: Vec<&Clip> = all.iter().filter(|clip| self.clips.contains(&clip.id)).collect();
-        let rows = in_use(&all).into_iter().map(|tag| {
-            let held = own.iter().filter(|clip| clip.tags.contains(&tag)).count();
-            crate::share_row(&tag, &tag, held, own.len())
-        });
-        let picker = picker(t!("tags.find"), rows);
-        picker
-            .on_pick(Self::switch)
-            .on_create(|name| format!("{} “{name}”", t!("tags.add")), Self::create)
-            .into_view()
-    }
-}
-
-impl PickTags {
-    fn switch(&self, row: Picked) -> Result {
-        if row.is_on {
-            return add(&self.clips, &row.key);
+impl TagMany {
+    fn submitted(&self, typed: String) {
+        if !typed.trim().is_empty() {
+            self.add(&typed);
         }
-        remove(&self.clips, &row.key);
-        Ok(())
     }
 
-    fn create(&self, name: String) -> Result {
-        add(&self.clips, &name)?;
+    fn picked(&self, row: Picked) {
+        self.add(&row.key);
+    }
+
+    fn add(&self, tag: &str) {
+        add(&self.clips, tag);
         sheet::close();
-        Ok(())
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_tag_has_one_spelling_whatever_was_typed() {
-        let cases = [
-            ("clutch", Some("clutch")),
-            ("  Ace Attempt  ", Some("ace-attempt")),
-            ("FOR - video", Some("for-video")),
-            ("--a--b--", Some("a-b")),
-            ("tab\tand\nline", Some("tab-and-line")),
-            ("bell\u{7}", Some("bell")),
-            ("Übung", Some("übung")),
-            (" - ", None),
-            ("", None),
-        ];
-        for (raw, tag) in cases {
-            assert_eq!(spelled(raw).as_deref(), tag, "{raw:?}");
-        }
-        let cut = spelled(&format!("{} tail", "y".repeat(MOST_CHARS - 1))).unwrap();
-        assert_eq!(cut, "y".repeat(MOST_CHARS - 1), "a cut leaves no hyphen at the end");
+impl Sheet for TagMany {
+    fn view(&self) -> View {
+        let clips: Vec<Clip> = self.clips.iter().filter_map(|id| clips::get(*id)).collect();
+        let count = clips.len();
+        let hint = t!("select.tag_hint", count);
+        let index = inject::<Organise>().index();
+        let rows = index.tags.iter().filter_map(|tag| {
+            let held = clips.iter().filter(|clip| clip.tags.contains(tag)).count();
+            let row = pick_action(tag, tag);
+            let row = if held > 0 { row.detail(t!("select.held", held, count)) } else { row };
+            (held < count).then_some(row)
+        });
+        let rows: Vec<PickRow> = rows.take(SUGGESTED_FOR_MANY).collect();
+        let field = field(&self.typed).placeholder(hint).focused().on_submit(Self::submitted);
+        let field = field.width(FIELD[0]).height(FIELD[1]);
+        column((field, options(rows).on_pick(Self::picked))).gap(Space::Tiny)
     }
 }

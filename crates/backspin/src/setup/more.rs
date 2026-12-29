@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use backspin_contract::layer::Layer;
 use backspin_contract::op::Track;
 use backspin_contract::place::{COUNT, Contribution, Does, SelectionButton, Topic};
 use backspin_contract::view::Icon;
@@ -100,10 +101,10 @@ impl<'a> More<'a> {
         self
     }
 
-    /// Where a layer smaller than the picture stands until the user moves it: across and down, from
-    /// 0 (left, top) to 1 (right, bottom). `stands(1.0, 0.0)` is the top right corner.
-    pub fn stands(self, across: f32, down: f32) -> Self {
-        self.0.stands = Some([across, down]);
+    /// What the app's editor knows of a layer: where it stands until the user moves it, the values
+    /// of its look and its pieces ([`layer`](backspin_contract::layer)).
+    pub fn layer(self, layer: Layer) -> Self {
+        self.0.layer = Some(Box::new(layer));
         self
     }
 
@@ -126,7 +127,8 @@ impl<'a> More<'a> {
     }
 
     /// A wall tool that works with [`OnWall::filter`]: it stands in the filter, above Clear all,
-    /// and rests while nothing narrows the wall.
+    /// and rests while nothing narrows the wall or the add-on's own list beside it has no menu,
+    /// so takes no new line.
     pub fn needs_filter(self) -> Self {
         self.0.needs_filter = true;
         self

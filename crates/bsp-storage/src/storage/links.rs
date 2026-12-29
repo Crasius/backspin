@@ -318,9 +318,11 @@ pub fn plays(paths: &AppPaths, entry: &ClipEntry, (addon, account): (&str, &str)
         let copy = CloudCopy::on_addon(&entry.sidecar, addon, &TargetId::new(account)?)?;
         copy.verified.then_some(())
     };
-    let layers = settings_file::load(paths).settings.layers.of_clip(&entry.sidecar);
-    let is_drawn = layers.on && input_path(&entry.video_path).is_file();
-    let name = || serde_json::to_string(&layers).unwrap_or_default();
+    let settings = settings_file::load(paths).settings;
+    let layers = settings.overlay.of_clip(&entry.sidecar);
+    let shows = layers.on && layers.layers.values().any(|layer| layer.on);
+    let is_drawn = shows && input_path(&entry.video_path).is_file();
+    let name = || serde_json::to_string(layers).unwrap_or_default();
     Plays {
         is_reached: entry.video_path.exists() || has_copy().is_some(),
         comes_to: ComesTo {
@@ -466,7 +468,7 @@ impl Maker<'_> {
     /// nothing is drawn.
     fn layers(&self, entry: &ClipEntry, work: &WorkFolder) -> Result<Option<PathBuf>, Kept> {
         let settings = settings_file::load(self.paths).settings;
-        if !settings.layers.of_clip(&entry.sidecar).on {
+        if !settings.overlay.of_clip(&entry.sidecar).on {
             return Ok(None);
         }
         let file = work.0.join("layers.bin");

@@ -240,7 +240,7 @@ fn copy_link_puts_the_add_ons_text_on_the_clipboard_and_says_its_sentence() {
     let said = "The link is on the clipboard.".to_owned();
     let addon = ID.to_owned();
     host.say(FromHost::Ask { ask: 1, addon: addon.clone(), op: Op::Copy(LINK.to_owned()) });
-    let op = Op::Tell { text: said.clone(), tone: Tone::Good, opens: None };
+    let op = Op::Tell { text: said.clone(), tone: Tone::Good, opens: None, asks_again: false };
     host.say(FromHost::Ask { ask: 2, addon, op });
     stage.harness.step();
     assert_eq!(copied(&stage).as_deref(), Some(LINK), "the link is on the clipboard");

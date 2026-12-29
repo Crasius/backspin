@@ -22,9 +22,6 @@
 //!   (`crate::net::sign_in::SignIns::take_over`).
 //! - **The public links** of Backspin Cloud lay in `shares.json` beside its settings. The add-on gets
 //!   them as its own list, and the engine the files that exist for them alone.
-//! - **The collections** lay in `collections.json` beside the settings, and which of them a clip is in
-//!   in the clip's own file. The add-on `organise` finds the first as its own list
-//!   ([`collections`]), the second as its own fact ([`filed`]). Neither file is written.
 //! - **What the user chose** the add-ons find as they save it themselves, to the bit a second and the
 //!   minute: the rules and the line ([`CHOSEN`]), the bucket ([`BUCKET`]), the folder ([`FOLDER`])
 //!   and what a link plays ([`SHARING`]). A speed limit counts when the user set it, as it did before.
@@ -43,7 +40,7 @@ use bsp_cloud::settings::{
     TargetId, TargetKind, UploadAge, UploadKinds,
 };
 use bsp_model::addon::AddonId;
-use bsp_model::collection::CollectionId;
+use bsp_model::clip::InputOverlay;
 use bsp_model::ids::ClipId;
 use bsp_model::units::Bitrate;
 use bsp_storage::storage::{Before, keep_link_files};
@@ -153,6 +150,9 @@ struct OldLink {
 struct OldMade {
     clip: ClipId,
     video: OldVideo,
+    /// The input overlay in the picture.
+    #[serde(default)]
+    overlay: Option<InputOverlay>,
     played: Played,
     extras: Vec<String>,
 }
@@ -199,6 +199,8 @@ struct Link {
 struct Made {
     published: Published,
     bytes: u64,
+    /// As the app names what is drawn over a clip (`bsp_storage::storage::plays`).
+    layers: String,
 }
 
 const LINKS: &str = "Links";
@@ -254,30 +256,6 @@ pub(crate) fn is_set_up(id: &str, keep: &Keep) -> bool {
         "network-share" => keep.saved(FOLDER).is_some(),
         _ => keep.sign_ins().is_one(ACCOUNT),
     }
-}
-
-/// The add-on that keeps the collections, and what it saves them as.
-const ORGANISE: &str = "organise";
-const SHELF: &str = "Shelf";
-
-/// Gives [`ORGANISE`] the collections the user had before it, unless it has some of its own. A
-/// file that cannot be read stays as it is and is tried again at the next start.
-pub(crate) fn collections(paths: &AppPaths, id: &str, keep: &Keep) -> io::Result<()> {
-    let file = paths.config_dir().join("collections.json");
-    if id != ORGANISE || !file.exists() || keep.saved(SHELF).is_some() {
-        return Ok(());
-    }
-    let tree: Value = serde_json::from_slice(&std::fs::read(file)?)?;
-    keep.save(SHELF, &Blob(encode(&json!({ "tree": tree }))))
-}
-
-/// The collections a clip was put into before [`ORGANISE`] kept them, as that writes them. They are
-/// read from the clip's own file each time, so one that comes back from a storage years later is
-/// still in its place.
-pub(crate) fn filed(own: &[CollectionId]) -> Option<(String, Blob)> {
-    let own: Vec<String> = own.iter().map(ToString::to_string).collect();
-    let fact = || Blob(encode(&json!({ "collections": own })));
-    (!own.is_empty()).then(|| (format!("{ORGANISE}/filed"), fact()))
 }
 
 fn save(keep: &Keep, name: &str, value: &impl Serialize) -> io::Result<()> {
@@ -367,7 +345,7 @@ fn cloud(paths: &AppPaths, keep: &Keep) -> io::Result<bool> {
     if let Some(account) = old.account.filter(TargetId::is_valid) {
         // What the service said last, so the page and the menus know the plan before its next word.
         let file = paths.addon_dir(&id).join("account.json");
-        let seen = json_file::load_json::<Option<serde_json::Value>>(&file).value;
+        let seen = json_file::load_json::<Option<Value>>(&file).value;
         save(keep, KNOWN, &json!({ "account": account.as_str(), "seen": seen }))?;
         let place = Target::Signed(Signed { account: account.as_str().to_owned() });
         let before = Before { measured: old.network.measured, ..Before::default() };
@@ -393,7 +371,9 @@ fn links(paths: &AppPaths, id: &AddonId, keep: &Keep) -> io::Result<()> {
         let clip = old.made.as_ref().map(|made| made.clip).or(old.clip);
         let made = old.made.map(|made| {
             files.extend(made.extras.into_iter().map(|object| (old.account.clone(), object)));
-            Made { published: made.played.into(), bytes: made.video.size }
+            let named = made.overlay.map(|overlay| serde_json::to_string(&overlay));
+            let layers = named.and_then(Result::ok).unwrap_or_default();
+            Made { published: made.played.into(), bytes: made.video.size, layers }
         });
         own.push(Link {
             account: old.account.as_str().to_owned(),
@@ -599,30 +579,6 @@ mod tests {
         assert_eq!(saved(&own, FOLDER), share);
         assert_eq!(own.secret("password").unwrap().unwrap().expose(), "test-word");
         assert_eq!(store.load_secret(SHARE).unwrap().unwrap().expose(), login);
-    }
-
-    #[test]
-    fn the_collections_are_taken_over_once_and_a_damaged_file_later() {
-        let scratch = Scratch::new("takeover-collections");
-        let own = keep(&scratch, ORGANISE, &[]);
-        let take = || collections(&scratch.paths, ORGANISE, &own);
-        let shelf = || own.saved(SHELF).map(|own| decode::<Value>(&own.0).unwrap());
-        take().unwrap();
-        assert_eq!(shelf(), None, "there was nothing");
-
-        let file = scratch.paths.config_dir().join("collections.json");
-        atomic::write(&file, b"{ damaged").unwrap();
-        assert!(take().is_err());
-        assert_eq!((shelf(), std::fs::read(&file).unwrap()), (None, b"{ damaged".to_vec()));
-
-        let before = r#"{"version":1,"collections":[{"id":"0a","name":"Best"}]}"#;
-        atomic::write(&file, before.as_bytes()).unwrap();
-        take().unwrap();
-        assert_eq!(shelf().unwrap()["tree"]["collections"][0]["name"], "Best");
-
-        own.save(SHELF, &Blob(encode(&json!({ "tree": {} })))).unwrap();
-        take().unwrap();
-        assert_eq!(shelf(), Some(json!({ "tree": {} })), "what the user did since stays");
     }
 
     /// A link as the add-on reads it.

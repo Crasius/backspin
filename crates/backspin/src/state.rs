@@ -1,7 +1,7 @@
 //! What an add-on remembers: [`State`] while it runs, [`Saved`] for good, [`SavedMap`] for many of
-//! one kind.
+//! one kind, and [`Memo`] for what it worked out of them.
 //!
-//! Both are read with `get` and changed with `set` or `update`, and every view that read one is
+//! The first two are read with `get` and changed with `set` or `update`, and every view that read one is
 //! drawn again when it changes. An add-on is one thread, so there is no lock.
 //!
 //! **While a handler waits at an `await`, others run.** What it read before is old after it: never
@@ -24,16 +24,16 @@ use crate::run;
 
 /// Who read a value while being drawn.
 #[derive(Default)]
-struct Readers(RefCell<BTreeSet<ViewId>>);
+pub(crate) struct Readers(RefCell<BTreeSet<ViewId>>);
 
 impl Readers {
-    fn add(&self) {
+    pub(crate) fn add(&self) {
         if let Some(view) = run::drawing() {
             self.0.borrow_mut().insert(view);
         }
     }
 
-    fn tell(&self) {
+    pub(crate) fn tell(&self) {
         // Each reads it again while it is drawn, so a view that no longer does falls out here.
         run::redraw(std::mem::take(&mut *self.0.borrow_mut()));
     }

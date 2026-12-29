@@ -1,7 +1,51 @@
 {
+  "stage": {
+    "layout": "Layout",
+    "background": "Background"
+  },
+  "zoom": {
+    "fit": "Fit",
+    "name": "Zoom",
+    "tooltip": "Fit the picture"
+  },
   "part": {
-    "layer": "{title}. The arrows move it, Shift and the arrows size it.",
-    "size_layer": "Size {title}",
     "corner": "{handle} from its {corner, select, top_left {top left} top_right {top right} bottom_left {bottom left} other {bottom right}} corner"
+  },
+  "custom": "Custom",
+  "whose": {
+    "own": "Own look",
+    "built_in": "Built-in look",
+    "reset_built_in": "Reset to the built-in look",
+    "follows": "Follows {name}",
+    "reset_to": "Reset to {name}"
+  },
+  "tray": {
+    "cap": {
+      "delete": "Del",
+      "click": "Click",
+      "drag": "Drag",
+      "wheel": "Wheel",
+      "control": "Ctrl"
+    },
+    "hint": {
+      "no_snap": "no snap",
+      "size": "size",
+      "next_part": "next part",
+      "one_second": "one second"
+    },
+    "sheet": {
+      "select": "Select a part",
+      "move": "Move it; a corner or an edge sizes it",
+      "free": "Drag without the snap lines",
+      "step": "Move the focused part",
+      "size": "Size the focused part",
+      "next": "The next part",
+      "stages": "Layout, Background",
+      "zoom": "Zoom at the pointer",
+      "undo": "Undo; Ctrl+Y redoes",
+      "back": "A list or a drag, then Layout, then back",
+      "name": "Shortcuts"
+    },
+    "size": "Size {percent}"
   }
 }

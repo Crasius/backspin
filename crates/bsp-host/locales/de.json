@@ -4,6 +4,13 @@
     "not_here": "Das Video des Clips ist nicht auf diesem PC",
     "partly": "{done} von {total} Clips sind fertig. {why}"
   },
+  "why": {
+    "exists": "In seinem Ordner liegt schon ein Clip mit diesem Namen.",
+    "gone": "Die Dateien wurden außerhalb von Backspin verschoben oder gelöscht.",
+    "denied": "Windows hat den Zugriff verweigert; vielleicht hat ein anderes Programm die Datei geöffnet.",
+    "bad_title": "Der Titel enthält kein Zeichen, das in einem Dateinamen erlaubt ist.",
+    "other": "Windows meldet: {detail}."
+  },
   "storage": {
     "not_allowed": "Du erlaubst diesem Add-on nicht, deine Clips aufzubewahren",
     "refused": "Du hast nicht erlaubt, dass Clips dorthin gehen",
@@ -59,5 +66,8 @@
     "shipped": "{name} ist in Backspin schon dabei",
     "not_copied": "{name} ließ sich nicht kopieren",
     "too_large": "{name} ist zu groß für ein Add-on"
+  },
+  "shelf": {
+    "not_saved": "Deine Sammlungen ließen sich nicht speichern: {error}"
   }
 }

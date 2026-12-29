@@ -189,7 +189,8 @@ fn a_strangers_storage_is_asked_about_by_its_host_and_after_a_no_only_by_a_click
     let content = Content::Storage(Box::new(Storage::new("Backspin Cloud", signed)));
     let (view, content) = (ViewId(ASKED), Blob(encode(&content)));
     let does = |ticket, op| FromAddon::Do { ticket: Ticket(ticket), op };
-    let tell = Op::Tell { text: "looked".to_owned(), tone: Tone::Good, opens: None };
+    let tell =
+        Op::Tell { text: "looked".to_owned(), tone: Tone::Good, opens: None, asks_again: false };
     let by_itself = vec![does(1, Op::Storage(StorageOp::Check)), does(2, tell)];
     let setup = may(
         &[
@@ -730,7 +731,7 @@ fn the_network_share_works_from_its_settings_to_its_page() {
 
     let values = serde_json::json!({ "folder": nas.display().to_string() });
     let (addon, values) = ("network-share".to_owned(), Blob(encode(&values)));
-    app.send(ToHost::SaveSettings { addon, game: None, clip: None, values });
+    app.send(ToHost::SaveSettings { addon, game: None, values });
     let (ask, _) = asked(&app);
     app.answer(ask, encode(&true));
     // The page may say so before the host does, so one wait takes both.

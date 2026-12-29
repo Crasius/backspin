@@ -148,3 +148,58 @@ mod one_key {
         }
     }
 }
+
+mod on_the_picture {
+    use backspin::contract::package::SettingValue;
+    use backspin::layer::{Layer, Look, Row, Section, Slider, Spot, from_hex};
+    use backspin::prelude::*;
+
+    #[derive(Default)]
+    struct Trails;
+
+    impl Addon for Trails {
+        fn setup(app: &mut Setup<Self>) {
+            app.overlay("trail", "Trail", Self::paint).layer(layer());
+        }
+    }
+
+    /// What the user chose: the keys of the values are its fields.
+    #[data]
+    #[derive(Default)]
+    #[serde(default)]
+    struct Line {
+        width: u8,
+        colour: String,
+    }
+
+    fn layer() -> Layer {
+        let look = |id: &str, width: f64, colour: &str| Look {
+            id: id.to_owned(),
+            label: id.to_owned(),
+            values: [
+                ("width".to_owned(), SettingValue::Number(width)),
+                ("colour".to_owned(), SettingValue::Text(colour.to_owned())),
+            ]
+            .into(),
+        };
+        let width = Slider::new("width", (1.0, 8.0), 0.5).keeps(10.0).shows(1.0, "px");
+        let rows = vec![Row::new("Width", width)];
+        Layer {
+            spot: Spot { x: 9_000, y: 8_100, height: 2_000 },
+            looks: vec![look("Thin", 20.0, "#ffffff"), look("Bold", 60.0, "#4f8cff")],
+            sections: vec![Section { label: "Line".to_owned(), rows, ..Section::default() }],
+            ..Layer::default()
+        }
+    }
+
+    impl Trails {
+        fn paint(&self, _: &Clip, frame: &Frame) -> Drawing {
+            let line = frame.look::<Line>();
+            let [red, green, blue] = from_hex(&line.colour).unwrap_or_default();
+            let width = f32::from(line.width) / 10.0 * frame.drawn.scale;
+            let ends = vec![[0.0, 0.0], [frame.width, frame.height]];
+            let colour = Color::Rgba(red, green, blue, 255);
+            Drawing::new(frame.width, frame.height).line(ends, width, colour)
+        }
+    }
+}

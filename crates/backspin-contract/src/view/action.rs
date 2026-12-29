@@ -21,6 +21,9 @@ pub struct Shows {
     /// What stands on the wall while there is no clip in it and the user narrowed nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub empty: Option<Box<EmptyWall>>,
+    /// Takes the filter away that is there: these clips stand for what it found.
+    #[serde(skip_serializing_if = "is_default")]
+    pub clears_filter: bool,
 }
 
 /// The words of a wall without clips, with one way out: back to all clips.

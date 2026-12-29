@@ -144,7 +144,6 @@ impl Stage {
         editor.set_levels(kept.levels.clone());
         editor.set_playback(kept.playback);
         editor.set_panel(kept.player_panel.clone());
-        editor.set_layer_places(kept.layers.iter().cloned().collect());
         let game = Arc::new(AtomicBool::new(true));
         Self {
             editor,
@@ -211,14 +210,20 @@ impl Stage {
         self.editor.set_labels(Labels::opted_in(opted_in));
     }
 
-    /// The layers' switches of the clips without their own, from the settings.
-    pub fn set_layer_defaults(&mut self, defaults: &bsp_model::settings::LayerSettings) {
-        self.editor.set_layer_defaults(defaults);
+    /// The input overlay of the clips without their own, from the settings.
+    pub fn set_overlay_defaults(&mut self, defaults: &bsp_model::settings::OverlaySettings) {
+        self.editor.set_overlay_defaults(defaults);
     }
 
     /// The export presets the editor's Export list offers, from the settings.
     pub fn set_presets(&mut self, presets: &[bsp_model::settings::ExportPreset]) {
         self.editor.set_presets(presets);
+    }
+
+    /// The keys each game records ("Keys to record"), from the settings: the key picker marks the
+    /// open clip's game's others.
+    pub fn set_recorded_keys(&mut self, settings: &bsp_model::settings::Settings) {
+        self.editor.set_recorded_keys(|game| settings.recording_for(game).input_keys);
     }
 
     /// Opens clip `id` of `library` in the hidden editor, ahead of a click; the stage stays
@@ -356,6 +361,14 @@ impl Stage {
         self.close();
         if let Some(id) = focus {
             ctx.memory_mut(|memory| memory.request_focus(id));
+        }
+    }
+
+    /// What add-ons wrote into the open clip, for what the stage makes of it.
+    pub fn follow(&mut self, library: &Library) {
+        let id = self.editor.clip().map(|entry| entry.id);
+        if let Some(entry) = id.and_then(|id| library.entry(id)) {
+            self.editor.follow(entry);
         }
     }
 

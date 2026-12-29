@@ -1,7 +1,51 @@
 {
+  "stage": {
+    "layout": "Layout",
+    "background": "Hintergrund"
+  },
+  "zoom": {
+    "fit": "Einpassen",
+    "name": "Zoom",
+    "tooltip": "Bild einpassen"
+  },
   "part": {
-    "layer": "{title}. Die Pfeiltasten verschieben, mit Umschalt ändern sie die Größe.",
-    "size_layer": "Größe von {title} ändern",
     "corner": "{handle}, Ecke {corner, select, top_left {oben links} top_right {oben rechts} bottom_left {unten links} other {unten rechts}}"
+  },
+  "custom": "Eigene",
+  "whose": {
+    "own": "Eigener Look",
+    "built_in": "Standard-Look",
+    "reset_built_in": "Auf den Standard-Look zurücksetzen",
+    "follows": "Folgt: {name}",
+    "reset_to": "Auf {name} zurücksetzen"
+  },
+  "tray": {
+    "cap": {
+      "delete": "Entf",
+      "click": "Klick",
+      "drag": "Ziehen",
+      "wheel": "Rad",
+      "control": "Strg"
+    },
+    "hint": {
+      "no_snap": "ohne Einrasten",
+      "size": "Größe",
+      "next_part": "nächster Teil",
+      "one_second": "eine Sekunde"
+    },
+    "sheet": {
+      "select": "Teil wählen",
+      "move": "Verschieben; am Rand: Größe",
+      "free": "Ziehen ohne Einrasten",
+      "step": "Teil verschieben",
+      "size": "Größe ändern",
+      "next": "Nächster Teil",
+      "stages": "Layout, Hintergrund",
+      "zoom": "Zoom am Mauszeiger",
+      "undo": "Rückgängig; Strg+Y wiederholt",
+      "back": "Abbrechen, dann eine Ebene zurück",
+      "name": "Tastenkürzel"
+    },
+    "size": "Größe {percent}"
   }
 }

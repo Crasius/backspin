@@ -13,7 +13,6 @@ use super::{Core, Event, Own};
 use crate::files;
 use crate::keep::Keep;
 use crate::net::places::Places;
-use crate::takeover;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the core's part for packages")]
 impl Core {
@@ -33,11 +32,6 @@ impl Core {
             self.put(found, choice.unwrap_or_default());
         }
         self.take_over(&new, &done);
-        for (id, own) in &self.addons {
-            if let Err(error) = takeover::collections(&self.parts.paths, id, &own.keep) {
-                tracing::error!("The collections from before {id} were not read: {error}");
-            }
-        }
     }
 
     /// Takes a package in, in the place of the one of its id.

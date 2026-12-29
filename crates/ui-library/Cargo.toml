@@ -28,10 +28,11 @@ ui-view.workspace = true
 backspin-contract.workspace = true
 egui.workspace = true
 serde.workspace = true
-# The saved filter's fields that this crate does not read itself.
-serde_json.workspace = true
 
 [dev-dependencies]
+# The add-on for collections and tags at work on the page (`tests/walkthrough/stage.rs`).
+bsp-addon-stage.workspace = true
+organise.workspace = true
 bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 # Stills decode on the pattern backend in the tests.
@@ -40,6 +41,7 @@ bsp-decode = { workspace = true, features = ["test-support"] }
 bsp-store = { workspace = true, features = ["test-support"] }
 ui-theme = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true
+serde_json.workspace = true
 # The walkthroughs read the log lines of a delete (select.rs).
 tracing.workspace = true
 tracing-subscriber.workspace = true

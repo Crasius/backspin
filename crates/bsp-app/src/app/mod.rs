@@ -368,6 +368,7 @@ impl eframe::App for App {
         self.ui_state.keep_levels(self.stage.editor().levels());
         self.ui_state.playback = self.stage.editor().playback();
         self.ui_state.keep_player(self.stage.editor());
+        host::pages::keep_last(self);
         let built = self.clock.now().since(started);
         self.frame_stats.finish(ui, frame, built, &mut self.ui_state.frame_stats);
         // Also in the pass that closes the window: the exit waits for this write.

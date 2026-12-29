@@ -14,7 +14,7 @@
 //!   permissions the user took back, and where clips may be sent. The host is the only writer;
 //!   the app and the recorder read them, also while no host runs. An add-on nobody switched is
 //!   off, but for a shipped one that says it stands for something Backspin did before
-//!   (`Setup::on_at_first`), and a storage that was on before Backspin 2 ([`name_in_sidecars`]):
+//!   (`Setup::enabled_by_default`), and a storage that was on before Backspin 2 ([`name_in_sidecars`]):
 //!   the clips that lie there still play before the host first ran.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -257,21 +257,21 @@ impl Choices {
     /// Whether an add-on is on (module doc).
     pub fn is_on(&self, found: &Found) -> bool {
         let choice = self.addons.get(&found.package.id).and_then(|choice| choice.is_on);
-        choice.unwrap_or(found.is_on_at_first())
+        choice.unwrap_or(found.is_on_by_default())
     }
 }
 
 impl Choice {
     /// Whether the add-on `found`, which this choice is about, is on.
     pub fn is_on(&self, found: &Found) -> bool {
-        self.is_on.unwrap_or(found.is_on_at_first())
+        self.is_on.unwrap_or(found.is_on_by_default())
     }
 }
 
 impl Found {
     /// Whether it is on until the user says otherwise.
-    fn is_on_at_first(&self) -> bool {
-        self.is_ours && (self.package.setup.on_at_first || self.was_on)
+    fn is_on_by_default(&self) -> bool {
+        self.is_ours && (self.package.setup.enabled_by_default || self.was_on)
     }
 
     /// Whether it keeps clips elsewhere.
@@ -381,8 +381,8 @@ mod tests {
         };
         let shipped = programs.join(SHIPPED_FOLDER);
         put(&shipped, "a", &json("a", ""));
-        put(&shipped, "game", &json("game", r#","on_at_first":true"#));
-        put(&paths.user_packages_dir(), "theirs", &json("theirs", r#","on_at_first":true"#));
+        put(&shipped, "game", &json("game", r#","enabled_by_default":true"#));
+        put(&paths.user_packages_dir(), "theirs", &json("theirs", r#","enabled_by_default":true"#));
         let on = || -> Vec<String> {
             switched_on(&paths, &programs).into_iter().map(|own| own.package.id).collect()
         };

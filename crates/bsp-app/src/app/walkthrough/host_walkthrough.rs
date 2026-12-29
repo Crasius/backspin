@@ -3,7 +3,7 @@
 //! the first start. With `BSP_SHOTS` set it writes each of them in the dark and the light look, at a
 //! large and the smallest window.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
@@ -31,10 +31,10 @@ use crate::app::nav::{Page, Section};
 use crate::app::ui_state::UiState;
 use crate::app::{App, MINIMUM_WINDOW, host};
 
-const LARGE: Vec2 = vec2(1440.0, 900.0);
-const SMALL: Vec2 = vec2(MINIMUM_WINDOW[0], MINIMUM_WINDOW[1]);
+pub(super) const LARGE: Vec2 = vec2(1440.0, 900.0);
+pub(super) const SMALL: Vec2 = vec2(MINIMUM_WINDOW[0], MINIMUM_WINDOW[1]);
 
-fn words(text: &str) -> Node {
+pub(super) fn words(text: &str) -> Node {
     Kind::Text { text: text.to_owned(), style: TextStyle::default() }.into()
 }
 
@@ -46,7 +46,7 @@ fn host() -> FakeHost {
 }
 
 /// The app on `host` with a few clips.
-fn start(name: &str, host: &FakeHost, left: &UiState) -> Stage {
+pub(super) fn start(name: &str, host: &FakeHost, left: &UiState) -> Stage {
     let world = World::new(name);
     world.recorder.serve();
     world.write_clips(&[Clip::new(1), Clip::new(2).days_ago(1), Clip::new(3).days_ago(1)]);
@@ -58,7 +58,7 @@ fn start(name: &str, host: &FakeHost, left: &UiState) -> Stage {
     stage
 }
 
-fn click(stage: &mut Stage, role: Role, name: &str) {
+pub(super) fn click(stage: &mut Stage, role: Role, name: &str) {
     stage.harness.get_by_role_and_label(role, name).click();
     stage.settle();
 }
@@ -282,7 +282,7 @@ fn a_new_host_begins_with_an_empty_screen() {
     let host = host();
     let mut stage = start("host-again", &host, &UiState::default());
     let job = JobState { id: 1, addon: "highlights".to_owned(), ..JobState::default() };
-    host.jobs(vec![job]);
+    host.jobs(vec![job.clone()]);
     let op = Op::Confirm {
         title: "Delete the film?".to_owned(),
         text: String::new(),
@@ -295,11 +295,23 @@ fn a_new_host_begins_with_an_empty_screen() {
     assert_eq!(stage.harness.state().host.places.jobs().len(), 1);
 
     let addons = stage.harness.state().host.places.addons().as_ref().clone();
-    host.say(FromHost::Welcome { contract: backspin_contract::CONTRACT, addons });
+    let welcome = FromHost::Welcome { contract: backspin_contract::CONTRACT, addons };
+    host.say(welcome.clone());
     stage.settle();
     assert!(!stage.harness.state().host.asks.is_open(), "nobody waits for the answer any more");
     assert_eq!(stage.harness.state().host.places.jobs().len(), 0);
     assert_eq!(answers(&host, 3), None, "and the new host is not told one");
+
+    // The X on a job, and the host is gone before the next pass tells it.
+    host.jobs(vec![job.clone()]);
+    stage.settle();
+    stage.harness.get_by_role_and_label(Role::Button, "Cancel export").click();
+    stage.harness.step();
+    host.say(welcome);
+    host.jobs(vec![job]);
+    stage.settle();
+    let is_cancel = |told: &ToHost| matches!(told, ToHost::CancelJob(_));
+    assert!(!host.take_told().iter().any(is_cancel), "the next host's job of the same number");
 }
 
 /// An add-on that is off, brings no game and works in the background.
@@ -899,6 +911,68 @@ fn an_export_gets_the_layers_the_player_shows() {
     host.say(says(78));
     assert_eq!(answered(&mut stage), Some((78, false)));
     assert!(!named.exists());
+}
+
+/// Regression: each host numbers its asks from the start, so what was drawn for a host that is gone
+/// answered the next one's ask of the same number, and its public link went out without the layers.
+#[test]
+fn a_drawing_for_a_lost_host_never_answers_the_next_one() {
+    let mut addons = fake::addons();
+    addons[0].package.setup.contributions.push(Contribution::new("keys", Place::Overlay, "Keys"));
+    let id = addons[0].package.id.clone();
+    let drawing = Drawing::new(216.0, 108.0).rect([0.0; 2], [216.0, 108.0], 4.0, Color::Text);
+    let host = FakeHost::new(addons.clone()).with_layer(&format!("{id}/keys"), &drawing, 30);
+    let mut stage = start("host-late-layers", &host, &UiState::default());
+    let all = Some(Layers { on: true, ..Layers::default() });
+    let on = LayerSettings { all, ..LayerSettings::default() };
+    stage.harness.state_mut().settings.set_layers(on, 0.0);
+    let clip = |stage: &Stage, at: usize| {
+        let id = stage.harness.state().library.entries()[at].id;
+        backspin_contract::clip::ClipId(id.as_u128())
+    };
+    let (old, new) = (clip(&stage, 0), clip(&stage, 1));
+    let folder = stage.world.scratch.paths().local_dir().to_path_buf();
+    let draw = |clip, name: &str| {
+        let file = folder.join(name).display().to_string();
+        FromHost::Draw { ask: 77, clip, file }
+    };
+    let welcome =
+        || FromHost::Welcome { contract: backspin_contract::CONTRACT, addons: addons.clone() };
+    // The next host asks under the same number, and hears one answer: that its own is drawn.
+    let next_host_gets_its_own = |stage: &mut Stage, name: &str| {
+        host.take_told();
+        host.say(welcome());
+        host.say(draw(new, name));
+        let answers = RefCell::new(Vec::new());
+        let take = || {
+            answers.borrow_mut().extend(host.take_told().into_iter().filter_map(
+                |told| match told {
+                    ToHost::Answer { ask, result } => Some((ask, result.map(|is| is.0))),
+                    _ => None,
+                },
+            ));
+            !answers.borrow().is_empty()
+        };
+        stage.until_outside("the answer to the next host", take);
+        stage.settle();
+        take();
+        assert_eq!(answers.take(), [(77, Ok(backspin_contract::encode(&true)))]);
+        let mut reader = Reader::new(std::fs::File::open(folder.join(name)).unwrap()).unwrap();
+        assert_eq!(reader.at(0).unwrap().iter().flatten().count(), 1, "its own layer");
+    };
+
+    // Drawn, but not told yet, when the host goes: nothing, for the add-on is off.
+    stage.harness.state().host.places.switch(&id, false);
+    stage.settle();
+    host.say(draw(old, "none.bin"));
+    stage.harness.step();
+    stage.harness.state_mut().exports.wait_for_drawing();
+    next_host_gets_its_own(&mut stage, "first.bin");
+
+    // Under way when the host goes.
+    host.say(draw(old, "lost.bin"));
+    stage.harness.step();
+    next_host_gets_its_own(&mut stage, "second.bin");
 }
 
 /// A page with a title, a card and a few lines of matches.

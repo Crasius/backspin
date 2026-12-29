@@ -178,15 +178,16 @@ impl Secret {
         matches!(run::ask(Question::HasSecret(self.0.clone())), Answer::HasSecret(true))
     }
 
-    /// Asks the user for it, if it is not set.
-    pub async fn ask_once(&self) -> crate::Result {
+    /// Asks the user to enter it when it is not set, and goes on once it is; when they close the
+    /// dialog, the handler ends there.
+    pub async fn ask_if_missing(&self) -> crate::Result {
         if !self.is_set() {
             run::work_only(Op::AskSecret { name: self.0.clone() }).await?;
         }
         Ok(())
     }
 
-    /// Forgets it, as when a server no longer knows it: [`Secret::ask_once`] then asks anew.
+    /// Forgets it, as when a server no longer knows it: [`Secret::ask_if_missing`] then asks anew.
     pub fn forget(&self) {
         run::order(Op::ForgetSecret { name: self.0.clone() });
     }

@@ -149,6 +149,41 @@ pub enum Mark {
     Plain,
 }
 
+impl Mark {
+    /// Its name among the icons an add-on is told (`mark_diamond`), so it can show the same sign.
+    pub const fn icon_name(self) -> &'static str {
+        match self {
+            Self::Diamond => "mark_diamond",
+            Self::RingWithDot => "mark_ring_with_dot",
+            Self::Bullet => "mark_bullet",
+            Self::TriangleUp => "mark_triangle_up",
+            Self::Plus => "mark_plus",
+            Self::Ribbon => "mark_ribbon",
+            Self::Square => "mark_square",
+            Self::Cross => "mark_cross",
+            Self::Trophy => "mark_trophy",
+            Self::Plain => "mark_plain",
+        }
+    }
+
+    /// The mark of an [`Mark::icon_name`].
+    pub fn of_icon(name: &str) -> Option<Self> {
+        let all = [
+            Self::Diamond,
+            Self::RingWithDot,
+            Self::Bullet,
+            Self::TriangleUp,
+            Self::Plus,
+            Self::Ribbon,
+            Self::Square,
+            Self::Cross,
+            Self::Trophy,
+            Self::Plain,
+        ];
+        all.into_iter().find(|mark| mark.icon_name() == name)
+    }
+}
+
 /// What a kind's target does as shipped: whether it makes a clip, and the seconds its clip
 /// shows before and after the event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,6 +251,17 @@ pub static BOOKMARK: EventDef = EventDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mark_is_found_by_the_name_of_its_icon_and_an_icon_of_the_app_is_none() {
+        for mark in [Mark::Diamond, Mark::RingWithDot, Mark::Bullet, Mark::TriangleUp, Mark::Plus] {
+            assert_eq!(Mark::of_icon(mark.icon_name()), Some(mark));
+        }
+        for mark in [Mark::Ribbon, Mark::Square, Mark::Cross, Mark::Trophy, Mark::Plain] {
+            assert_eq!(Mark::of_icon(mark.icon_name()), Some(mark));
+        }
+        assert_eq!(Mark::of_icon("trophy"), None);
+    }
 
     const fn kind(id: &'static str, counts_as: Option<&'static str>) -> EventDef {
         EventDef { id, counts_as, ..BLANK }

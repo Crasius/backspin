@@ -172,6 +172,19 @@ impl Exports {
         self.gatherer.stop(ask);
     }
 
+    /// The host is gone: what is drawn for it is cancelled, and an X the user pressed on a job of its
+    /// add-ons says nothing to the next one.
+    pub(super) fn forget_host(&mut self) {
+        self.gatherer.forget_host();
+        self.addon_jobs = super::host::jobs::Jobs::default();
+    }
+
+    /// Waits until what the host asked for is drawn; the next pass takes it.
+    #[cfg(test)]
+    pub(super) fn wait_for_drawing(&mut self) {
+        self.gatherer.wait_for_drawing();
+    }
+
     /// How a thread asks for the layers of add-ons.
     #[cfg(test)]
     pub(super) fn layers(&self) -> layers::Layers {

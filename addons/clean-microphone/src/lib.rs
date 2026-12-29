@@ -30,7 +30,7 @@ impl CleanMicrophone {
     async fn clean(&self, clip: Clip) -> Result {
         let voice = media::sound(&clip, Track::Microphone);
         if voice.is_silent().await? {
-            bail!("{}", t!("silent"));
+            bail!(t!("silent"));
         }
         let job = jobs::start(t!("cleaning"));
         let mut filter = Filter::new(f32::from(settings::<Prefs>().strength) / 100.0);

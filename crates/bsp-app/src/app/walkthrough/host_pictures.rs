@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use backspin_contract::Blob;
 use backspin_contract::link::FromHost;
 use backspin_contract::op::Op;
+use backspin_contract::place::Place;
 use backspin_contract::view::{Align, Kind, Node, Space, TextStyle};
 use bsp_model::clip::Layers;
 use bsp_model::game::GameId;
@@ -106,12 +107,21 @@ fn real(paths: &AppPaths) -> HostParts {
     HostParts::in_folder(paths, programs)
 }
 
-/// [`start`] on the real host in the language `tag`, once the add-ons speak it: their tab `page`.
-fn speaking(name: &str, left: &UiState, tag: &str, page: &str) -> Stage {
+/// The page of every game's matches, in English and in German.
+const MATCHES: &str = "Matches";
+
+/// [`start`] on the real host in the language `tag`, once the add-ons speak it: `by_match` is what
+/// they call that grouping.
+fn speaking(name: &str, left: &UiState, tag: &str, by_match: &str) -> Stage {
     let mut stage = start(name, left, real);
     choose(&mut stage, tag);
-    let is_there = |stage: &Stage| stage.harness.query_by_role_and_label(Role::Tab, page).is_some();
-    stage.until_drawn("the add-ons speak it", is_there);
+    stage.until("the add-ons speak it", |app| {
+        let own = app.host.places.at_every_game(&Place::Wall);
+        own.iter().any(|added| added.contribution.title == by_match)
+    });
+    let is_there =
+        |stage: &Stage| stage.harness.query_by_role_and_label(Role::Tab, MATCHES).is_some();
+    stage.until_drawn("the matches' tab", is_there);
     stage.settle();
     stage
 }
@@ -169,7 +179,7 @@ fn open_with_layers(stage: &mut Stage) {
 fn the_prototype_with_its_library_and_every_add_on() {
     let _gpu = bsp_decode::test_support::hardware();
     let all = UiState { library_rail: true, ..UiState::default() };
-    let mut stage = speaking("pictures", &all, "en", "CS2 matches");
+    let mut stage = speaking("pictures", &all, "en", "By match");
     shoot(&mut stage, "wall");
 
     open_with_layers(&mut stage);
@@ -178,7 +188,7 @@ fn the_prototype_with_its_library_and_every_add_on() {
 
     let mut league = all;
     league.library.pick(Pick::Game(GameId::new("league-of-legends")));
-    let mut stage = speaking("pictures-league", &league, "en", "League matches");
+    let mut stage = speaking("pictures-league", &league, "en", "By match");
     shoot(&mut stage, "league");
     stage.open(Page::Addons);
     shoot(&mut stage, "addons");
@@ -197,23 +207,24 @@ fn the_prototype_in_german() {
     drop(stage);
 
     let mut left = UiState { library_rail: true, ..UiState::default() };
-    let mut stage = speaking("german-wall", &left, "de", "CS2-Matches");
+    let mut stage = speaking("german-wall", &left, "de", "Nach Match");
     shoot(&mut stage, "german-wall");
     let clip = richest(&stage, "league-of-legends");
     let (_, card) = stage.cards().into_iter().find(|(id, _)| *id == clip).expect("its card");
     stage.click_at(card.center(), PointerButton::Secondary);
     save(&mut stage, "german-menu");
     drop(stage);
-    for (game, page) in [("cs2", "CS2-Matches"), ("league-of-legends", "League-Matches")] {
+    // A game without matches stands by evening.
+    left.library.pick(Pick::Game(GameId::new("valorant")));
+    let mut stage = speaking("german-valorant", &left, "de", "Nach Match");
+    shoot(&mut stage, "german-valorant");
+    drop(stage);
+    for (game, name) in GAMES {
         left.library.clear();
         left.library.pick(Pick::Game(GameId::new(game)));
-        let mut stage = speaking(&format!("german-{game}"), &left, "de", page);
+        let mut stage = speaking(&format!("german-{game}"), &left, "de", "Nach Match");
         shoot(&mut stage, &format!("german-{game}"));
-        stage.harness.get_by_role_and_label(Role::Tab, page).click();
-        stage.until_drawn("the matches", |stage| {
-            stage.harness.query_all_by_label_contains(" % gewonnen").next().is_some()
-        });
-        stage.settle();
+        open_matches(&mut stage, name);
         shoot(&mut stage, &format!("german-{game}-page"));
         if game == "cs2" {
             stage.open(Page::Library);
@@ -239,7 +250,7 @@ fn the_prototype_in_german() {
 fn the_menus_in_german() {
     let _gpu = bsp_decode::test_support::hardware();
     let left = UiState { library_rail: true, ..UiState::default() };
-    let mut stage = speaking("german-menus", &left, "de", "CS2-Matches");
+    let mut stage = speaking("german-menus", &left, "de", "Nach Match");
     let clips = ["league-of-legends", "cs2"].map(|game| richest(&stage, game));
     let at = |stage: &Stage, clip: ClipId| {
         let (_, card) = stage.cards().into_iter().find(|(id, _)| *id == clip).expect("its card");
@@ -277,11 +288,45 @@ fn the_menus_in_german() {
     save(&mut stage, "menu-many");
 }
 
+/// The games of the invented library with matches.
+const GAMES: [(&str, &str); 2] =
+    [("cs2", "Counter-Strike 2"), ("league-of-legends", "League of Legends")];
+
+/// The matches of the game `name`, in German.
+fn open_matches(stage: &mut Stage, name: &str) {
+    // In the smallest window the navigation is a list; the page is open by then.
+    if let Some(tab) = stage.harness.query_by_role_and_label(Role::Tab, MATCHES) {
+        tab.click();
+    }
+    stage.settle();
+    stage.harness.get_by_role_and_label(Role::RadioButton, name).click();
+    stage.until_drawn("the matches", |stage| {
+        stage.harness.query_all_by_label_contains(" % gewonnen").next().is_some()
+    });
+    stage.settle();
+}
+
+/// The one page of both games' matches, in German, large and in the smallest window.
+#[test]
+#[ignore = "needs the built host, a filled profile and BSP_SHOTS"]
+fn the_matches_of_both_games_in_german() {
+    let _gpu = bsp_decode::test_support::hardware();
+    let mut stage = speaking("german-matches", &UiState::default(), "de", "Nach Match");
+    for (size, name) in [([1440.0, 900.0], "large"), (MINIMUM_WINDOW, "small")] {
+        stage.harness.set_size(size.into());
+        stage.settle();
+        for (game, title) in GAMES {
+            open_matches(&mut stage, title);
+            shoot(&mut stage, &format!("german-matches-{game}-{name}"));
+        }
+    }
+}
+
 /// What add-ons add to the settings, in German: a game's own values of them, at two sizes.
 #[test]
 #[ignore = "needs the built host, a filled profile and BSP_SHOTS"]
 fn the_settings_of_add_ons_in_german() {
-    let mut stage = speaking("german-settings", &UiState::default(), "de", "CS2-Matches");
+    let mut stage = speaking("german-settings", &UiState::default(), "de", "Nach Match");
     for (wide, name) in [(1440.0, "large"), (1280.0, "narrow")] {
         stage.harness.set_size(vec2(wide, 900.0));
         stage.settle();

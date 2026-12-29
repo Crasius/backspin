@@ -178,9 +178,9 @@ pub(in crate::stage) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     let place = Rect::from_center_size(pos2(rect.left() + size.x / 2.0, rect.center().y), size);
     let mut turned = is_on;
     let switch = ui_widgets::within(ui, place, |ui| {
-        toggles::switch_compact(ui, &mut turned, t!("overlay.switch"))
+        toggles::switch_compact(ui, &mut turned, t!("overlay.name"))
     });
-    if switch.on_hover_text(t!("overlay.switch_key")).changed() {
+    if switch.on_hover_text(t!("layers.show_key")).changed() {
         choice::change(stage.session, stage.layer_defaults, |layers| layers.on = turned);
     }
 }

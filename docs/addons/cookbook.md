@@ -44,7 +44,7 @@ enum Order {
 order: Order,
 ```
 
-And a `Secret` says whether the user has given it, for a handler that runs by itself: `if !prefs.webhook.is_set() { return; }`.
+And a `Secret` says whether the user has given it, for a handler that runs by itself: `if !prefs.webhook.is_set() { return; }`. In a handler the user started, `prefs.webhook.ask_if_missing().await?` has the app ask for it.
 
 ## The internet
 
@@ -243,7 +243,7 @@ fn over(&self, own: MatchOver) {
 
 ## Tests
 
-`use backspin::test::{TestApp, clip};` brings what a test needs; `Op`, `Place` and `Subject` lie beside them.
+`use backspin::test::{TestApp, clip};` brings what a test needs; `Op`, `Place` and `Subject` lie beside them. [A breakpoint works there](for-prism-people.md#debugging).
 
 ```rust
 #[test]
@@ -270,6 +270,8 @@ fn a_clip_goes_to_the_channel_and_says_so() {
 | See a wall, a card, a panel | `app.wall("cs2")[0].heading.title`, `app.card(clip)`, `app.player_panel(clip)`, `app.clip_details(clip)` |
 | See any other place | `app.place(&Place::GameSettings, Subject::Game("cs2".into()))` |
 | Set the settings | `app.settings(&Prefs { longest: 30, ..Prefs::default() })` |
+| See what a request held | `app.requests()[0].url`, `.field("content")` and `.file("file")` of a form |
+| See which jobs still run | `app.jobs()`, their titles |
 | See which clip was opened | `app.opened_clip()` |
 | Let time pass | `app.passes(mins(5))`; nothing in a test waits for a real clock |
 | Say no to a question | `app.says_no()` |
@@ -279,6 +281,7 @@ fn a_clip_goes_to_the_channel_and_says_so() {
 | Read a lane | `app.lane("Song", clip)` |
 | Have a server take its time | `app.holds_up(\|op\| matches!(op, Op::Http(_)))`, then `app.answer_http(200, "..")` and `app.goes_on()` |
 | Switch the other one off, also in the middle of a call | `app.loses(other)` |
+| See that nothing went wrong so far | `app.assert_no_failure()`; at its end every test looks by itself |
 | See what went wrong for the user | `app.failed()`, and `app.details()` with everything that led to it |
 
 A test with two add-ons names the other one under `[dev-dependencies]`, and its struct is `pub`: `TestApp::<spotify::TheAddon>`.

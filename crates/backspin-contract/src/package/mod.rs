@@ -190,7 +190,7 @@ pub struct Setup {
     /// Whether it is on until the user says otherwise: it brings something Backspin did before it
     /// had add-ons. Honoured only for one that ships with Backspin.
     #[serde(skip_serializing_if = "is_default")]
-    pub on_at_first: bool,
+    pub enabled_by_default: bool,
     /// The generation of [`crate::storage`] it was built with; none for one that is no storage.
     #[serde(skip_serializing_if = "is_default")]
     pub storage: u32,

@@ -16,7 +16,7 @@ struct Prefs {
 impl Addon for Moments {
     fn setup(app: &mut Setup<Self>) {
         // The list was a part of Backspin's player.
-        app.on_at_first();
+        app.enabled_by_default();
         app.settings::<Prefs>();
         app.player_panel(t!("addon.name"), Self::panel).icon(Icon::MOMENTS);
     }
@@ -33,9 +33,8 @@ impl Moments {
     }
 
     fn line(&self, clip: ClipId, moment: &Moment) -> View {
-        let own = moment.icon.clone().unwrap_or(Icon::MOMENTS);
         row((
-            icon(own).tone(moment.tone),
+            sign(moment),
             label(name(moment)).one_line().grow(),
             small(moment.at.to_string()).number().muted(),
         ))
@@ -61,6 +60,7 @@ backspin::export!(Moments);
 #[cfg(test)]
 mod tests {
     use backspin::contract::op::Op;
+    use backspin::contract::view::Kind;
     use backspin::test::{TestApp, clip};
 
     use super::*;
@@ -89,6 +89,18 @@ mod tests {
 
         app.settings(&Prefs { deaths: false, ..Prefs::default() });
         assert!(!app.player_panel(own).sees("death"));
+    }
+
+    #[test]
+    fn each_line_has_the_sign_its_moment_has_on_the_timeline() {
+        let mut app = TestApp::<Moments>::new();
+        let mut fight = fight();
+        fight.moments[1].icon = Some(Icon::TROPHY);
+        let own = app.clip(fight);
+        let panel = app.player_panel(own);
+        let signs = panel.tree().children.iter().map(|line| line.children[0].kind.clone());
+        let expected = [Icon::TROPHY, Icon::CIRCLE, Icon::CIRCLE].map(Kind::Icon);
+        assert_eq!(signs.collect::<Vec<_>>(), expected);
     }
 
     #[test]

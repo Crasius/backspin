@@ -439,7 +439,7 @@ Setup
   settings?: Vec<Setting>
   regions?: Vec<String>
   works_in_background?: bool
-  on_at_first?: bool
+  enabled_by_default?: bool
   storage?: u32
   games?: Vec<String>
   theme?: Option<Theme>

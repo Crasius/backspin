@@ -92,7 +92,7 @@ impl<G: MatchGame> Matches<G> {
             .grow(),
             column((
                 label(of.kda.to_string()).number(),
-                small(app::when(of.started)).muted().number(),
+                small(of.started.when()).muted().number(),
             ))
             .gap(Space::None)
             .align(Align::End),
@@ -125,7 +125,7 @@ impl<G: MatchGame> Matches<G> {
                 picture(self.face(&of.who)).size(56.0).round().hint(&of.who.name),
                 column((
                     row((title(&of.who.name).one_line(), result_chip(of))).gap(Space::Small),
-                    text(join([of.about(), app::when(of.started)])).muted(),
+                    text(join([of.about(), of.started.when()])).muted(),
                 ))
                 .gap(Space::None),
                 spacer(),

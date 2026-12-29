@@ -57,6 +57,7 @@ pub fn clip(game: &str) -> Clip {
 #[derive(Default)]
 struct Library {
     now: Cell<Time>,
+    offset: Cell<i32>,
     clips: RefCell<Vec<Clip>>,
     settings: RefCell<BTreeMap<Option<String>, Blob>>,
     saved: RefCell<BTreeMap<String, Blob>>,
@@ -68,6 +69,7 @@ impl Library {
     fn answer(&self, question: Question) -> Answer {
         match question {
             Question::Now => Answer::Now(self.now.get()),
+            Question::Offset(_) => Answer::Offset(self.offset.get()),
             Question::Clip(id) => {
                 let clips = self.clips.borrow();
                 Answer::Clip(clips.iter().find(|clip| clip.id == id).cloned().map(Box::new))
@@ -194,6 +196,11 @@ impl<T: Addon> TestApp<T> {
 
     pub fn now(&mut self, now: Time) {
         self.library.now.set(now);
+    }
+
+    /// How far this PC's clock is ahead of UTC, in minutes. It is not, until a test says so.
+    pub fn ahead_of_utc(&mut self, minutes: i32) {
+        self.library.offset.set(minutes);
     }
 
     pub fn settings<S: Settings>(&mut self, settings: &S) {

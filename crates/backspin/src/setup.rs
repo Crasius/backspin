@@ -19,6 +19,7 @@ use std::rc::Rc;
 use backspin_contract::clip::{Clip, ClipId, Moment, Span};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::message::topic;
+use backspin_contract::op::Track;
 use backspin_contract::package::{Permission, Wish};
 use backspin_contract::place::{Badge, Card, Content, Contribution, Place, Subject};
 use backspin_contract::view::{Icon, Picture, Tone};
@@ -96,6 +97,12 @@ impl<'a> More<'a> {
     /// Only for clips whose video lies on this PC.
     pub fn needs_video(self) -> Self {
         self.0.needs_video = true;
+        self
+    }
+
+    /// Only for clips with this track of sound: `.needs_track(Track::Microphone)`.
+    pub fn needs_track(self, track: Track) -> Self {
+        self.0.needs_track = Some(track);
         self
     }
 
@@ -487,6 +494,7 @@ fn contribution(id: String, place: Place, title: impl Into<String>) -> Contribut
         key: None,
         order: 0,
         needs_video: false,
+        needs_track: None,
         one_clip: false,
         asks: false,
         runs: false,

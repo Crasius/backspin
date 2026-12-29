@@ -19,6 +19,8 @@ use crate::{Blob, is_default};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Question {
     Now,
+    /// How far the PC's clock is ahead of UTC at that time, in minutes; summer time counts.
+    Offset(Time),
     Clip(ClipId),
     Clips(Query),
     /// Its settings; with a game, as they hold for that game.
@@ -39,6 +41,7 @@ pub enum Question {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
     Now(Time),
+    Offset(i32),
     Clip(Option<Box<Clip>>),
     Clips(Vec<Clip>),
     Settings(Option<Blob>),

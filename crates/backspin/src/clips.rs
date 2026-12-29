@@ -10,7 +10,7 @@
 //!
 //! A view that reads clips is drawn again when they change.
 
-use backspin_contract::clip::{Clip, ClipId, Moment, Span, Time};
+use backspin_contract::clip::{Clip, ClipId, Moment, Origin, Span, Time};
 use backspin_contract::op::{Answer, ClipOp, Media, Op, Query, Question};
 use backspin_contract::view::Picture;
 use backspin_contract::{Blob, decode, encode};
@@ -129,7 +129,9 @@ pub trait ClipExt {
     fn picture(&self) -> Picture;
     /// Its picture at a time.
     fn picture_at(&self, at: Span) -> Picture;
-    /// When it ends.
+    /// When its first picture was played; for a video made from other clips, when it was made.
+    fn starts(&self) -> Time;
+    /// When its last picture was played.
     fn ends(&self) -> Time;
     /// Its moments of a kind.
     fn moments_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Moment>;
@@ -191,8 +193,15 @@ impl ClipExt for Clip {
         Picture::ClipAt(self.id, at)
     }
 
+    fn starts(&self) -> Time {
+        match self.origin {
+            Origin::Recording | Origin::Export => self.created,
+            Origin::Hotkey | Origin::Auto => self.created - self.length,
+        }
+    }
+
     fn ends(&self) -> Time {
-        self.created + self.length
+        self.starts() + self.length
     }
 
     fn moments_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Moment> {

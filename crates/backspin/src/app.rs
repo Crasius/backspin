@@ -1,6 +1,6 @@
 //! The app and the user: say something, ask something, open something, wait.
 
-use backspin_contract::clip::{ClipId, Span, Time};
+use backspin_contract::clip::{ClipId, Local, Span, Time};
 use backspin_contract::op::{Answer, Op, Question, Target};
 
 use crate::error::Result;
@@ -86,6 +86,38 @@ pub fn now() -> Time {
     match run::ask(Question::Now) {
         Answer::Now(now) => now,
         _ => Time::default(),
+    }
+}
+
+/// A time as the clock on the user's wall shows it: its day, its hour.
+pub fn local(time: Time) -> Local {
+    match run::ask(Question::ClockAhead(time)) {
+        Answer::ClockAhead(ahead) => Local::of(time, ahead),
+        _ => Local::of(time, Span(0)),
+    }
+}
+
+/// When something was, as people say it: `Today 21:40`, `Yesterday 21:40`, `12 Dec 21:40`, and
+/// with its year when that is another one.
+pub fn when(time: Time) -> String {
+    let then = local(time);
+    format!("{} {:02}:{:02}", day(time), then.hour, then.minute)
+}
+
+/// The day of a time, as people say it: `Today`, `Yesterday`, `12 Dec`, `12 Dec 2025`.
+pub fn day(time: Time) -> String {
+    const MONTHS: [&str; 12] =
+        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let (then, today) = (local(time), local(now()));
+    match today.days() - then.days() {
+        0 => return "Today".to_owned(),
+        1 => return "Yesterday".to_owned(),
+        _ => {}
+    }
+    let month = MONTHS.get(usize::from(then.month).saturating_sub(1)).unwrap_or(&"");
+    match then.year == today.year {
+        true => format!("{} {month}", then.day),
+        false => format!("{} {month} {}", then.day, then.year),
     }
 }
 

@@ -29,6 +29,8 @@ pub enum Question {
     HasSecret(String),
     /// The game that runs, by its id.
     Running,
+    /// How far the user's wall clock is ahead of UTC at a time: summer and winter differ.
+    ClockAhead(Time),
     /// Its own language file's words, in the user's language.
     Words,
 }
@@ -43,6 +45,7 @@ pub enum Answer {
     Saved(Option<Blob>),
     HasSecret(bool),
     Running(Option<String>),
+    ClockAhead(Span),
     Words(Option<Blob>),
 }
 

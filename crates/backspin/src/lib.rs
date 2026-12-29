@@ -193,7 +193,7 @@ pub mod prelude {
     pub use crate::action::{Dropped, With};
     pub use crate::clips::{ClipExt, Fact, fact};
     pub use crate::contract::clip::{
-        Clip, ClipId, Moment, Origin, Span, Time, millis, mins, secs,
+        Clip, ClipId, Local, Moment, Origin, Span, Time, millis, mins, secs,
     };
     pub use crate::contract::drawing::{Anchor, Color, Drawing, Shape};
     pub use crate::contract::message::GameRun;
@@ -209,7 +209,7 @@ pub mod prelude {
     pub use crate::view::{
         Entry, IntoView, Picked, View, asset, button, card, check, chip, clips as clip_grid,
         column, display, divider, drawing, empty, entry, field, grid, heading, icon, item,
-        keyed_list, label, link, list, menu, number, pick_row, picker, picture, player, progress,
+        keyed_list, label, letters, link, list, menu, number, pick_row, picker, picture, player, progress,
         qr, region, row, scroll, section, segments, select, setting, skeleton, slider, small,
         spacer, split, stack, stat, submenu, switch, tabs, text, text_field, title, toggle, wrap,
     };

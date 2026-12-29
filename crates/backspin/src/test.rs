@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use backspin_contract::clip::{Clip, ClipId, Time};
+use backspin_contract::clip::{Clip, ClipId, Span, Time};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::message::{Changed, FromAddon, GameRun, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{
@@ -82,6 +82,7 @@ impl Library {
                 Answer::HasSecret(self.secrets.borrow().contains(&name))
             }
             Question::Running => Answer::Running(self.running.borrow().clone()),
+            Question::ClockAhead(_) => Answer::ClockAhead(Span(0)),
             Question::Words => Answer::Words(None),
         }
     }

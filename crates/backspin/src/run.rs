@@ -359,7 +359,7 @@ pub(crate) fn ask(question: Question) -> Answer {
         Question::Settings { .. } | Question::HasSecret(_) => Some(Outside::Settings),
         Question::Running => Some(Outside::Running),
         Question::Words => Some(Outside::Words),
-        Question::Now | Question::Saved(_) => None,
+        Question::Now | Question::Saved(_) | Question::ClockAhead(_) => None,
     };
     if let (Some(view), Some(outside)) = (drawing(), outside) {
         with(|own| own.readers.borrow_mut().entry(outside).or_default().insert(view));
@@ -381,6 +381,7 @@ pub(crate) fn nothing(question: &Question) -> Answer {
         Question::Saved(_) => Answer::Saved(None),
         Question::HasSecret(_) => Answer::HasSecret(false),
         Question::Running => Answer::Running(None),
+        Question::ClockAhead(_) => Answer::ClockAhead(backspin_contract::clip::Span(0)),
         Question::Words => Answer::Words(None),
     }
 }

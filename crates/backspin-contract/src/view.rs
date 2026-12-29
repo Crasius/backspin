@@ -41,6 +41,8 @@ pub enum Picture {
     ClipAt(ClipId, Span),
     /// The art of a game by its id.
     Game(String),
+    /// The first letter or two of a name on a quiet surface, for a face whose picture is not here.
+    Letters(String),
 }
 
 /// The space between children, or around them. The theme's density decides the points.

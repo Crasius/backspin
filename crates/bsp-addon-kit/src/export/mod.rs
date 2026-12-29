@@ -62,6 +62,15 @@ impl Exporter for Installed {
     }
 }
 
+/// The recorder's program by its path.
+pub struct Program(pub PathBuf);
+
+impl Exporter for Program {
+    fn start(&self, job: &Path) -> io::Result<Worker> {
+        worker::start(&self.0, job)
+    }
+}
+
 /// Why no file was made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotMade {

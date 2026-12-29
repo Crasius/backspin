@@ -6,11 +6,9 @@ pub mod all;
 pub mod module;
 
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, UNIX_EPOCH};
 
 use backspin_contract::link::{About, AddonState, FromHost, ToHost, Who};
 use backspin_contract::message::ViewId;
@@ -74,15 +72,12 @@ impl Place {
         write_package(&folder, id, wasm, setup)
     }
 
-    /// A clip with a video of `bytes` bytes, written long ago: a storage leaves one alone that may
-    /// still be in the making.
+    /// A clip with a video of `bytes` bytes.
     pub fn clip(&self, id: u128, sidecar: &str, bytes: usize) {
         let folder = self.paths.clips_dir().join("cs2");
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join(format!("clip {id}.json")), sidecar).unwrap();
-        let mut video = fs::File::create(folder.join(format!("clip {id}.mp4"))).unwrap();
-        video.write_all(&vec![7; bytes]).unwrap();
-        video.set_modified(UNIX_EPOCH + Duration::from_millis(1_794_000_620_000)).unwrap();
+        fs::write(folder.join(format!("clip {id}.mp4")), vec![7; bytes]).unwrap();
     }
 
     pub fn host(&self, limits: Limits, seams: Seams) -> Host {
@@ -166,12 +161,19 @@ impl App {
         self.client.send(&message).unwrap();
     }
 
-    /// Waits for the next message `pick` takes; what comes before it is passed over.
+    /// Waits for the next message `pick` takes; what comes before it is passed over. What an add-on
+    /// failed at ends the test when `pick` does not want it: what is waited for may never come.
     pub fn until<T>(&self, mut pick: impl FnMut(FromHost) -> Option<T>) -> T {
         loop {
-            if let Some(found) = pick(self.notices.recv().expect("the host is there")) {
+            let notice = self.notices.recv().expect("the host is there");
+            let failed = match &notice {
+                FromHost::Failed { addon, what, text } => Some(format!("{addon}, {what}: {text}")),
+                _ => None,
+            };
+            if let Some(found) = pick(notice) {
                 return found;
             }
+            assert!(failed.is_none(), "it failed: {}", failed.unwrap_or_default());
         }
     }
 

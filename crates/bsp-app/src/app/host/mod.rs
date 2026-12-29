@@ -211,6 +211,9 @@ pub fn follow(app: &mut App, ctx: &Context) {
     if is_new {
         ctx.request_repaint();
     }
+    for (addon, name) in app.host.places.take_changed_pictures() {
+        app.pictures.kept(&addon, &name);
+    }
     pictures::follow(app, ctx, is_new);
     brought::follow(app, ctx, is_new);
     storages::follow(app);
@@ -234,6 +237,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
         app.host.places.send(ToHost::Language(tag.to_owned()));
     }
     if let Some(clips) = app.host.places.take_changed_clips() {
+        app.pictures.clips_changed(&clips);
         let clips: Option<Vec<ClipId>> = clips.into_iter().map(library_id).collect();
         app.library.read_again(&clips.unwrap_or_default(), &app.background);
     }

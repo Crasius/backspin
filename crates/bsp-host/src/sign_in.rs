@@ -207,6 +207,12 @@ impl SignIns {
         Ok(())
     }
 
+    /// Keeps a sign-in that worked before this host: its refresh token, and where it is renewed.
+    pub(crate) fn take_over(&self, service: &SignIn, refresh: &Secret) -> io::Result<()> {
+        self.secrets.store_secret(&file_name(&service.secret), refresh)?;
+        json_file::save_json(&self.file(&service.secret), &Some(service))
+    }
+
     /// Forgets the sign-in `name` here.
     pub(crate) fn forget(&self, name: &str) {
         self.held().remove(name);

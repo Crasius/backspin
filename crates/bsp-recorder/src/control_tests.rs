@@ -894,6 +894,10 @@ fn only_the_users_own_recording_comes_back_after_a_lock() {
         let first = harness.calls.recv().unwrap();
         let is_recording = matches!(first, Call::Command(PipelineCommand::StartRecording { .. }));
         assert_eq!(is_recording, !is_recording_lent, "{name}: {first:?}");
+        if is_recording {
+            let next = harness.calls.recv().unwrap();
+            assert!(matches!(next, Call::Command(PipelineCommand::Bookmark { .. })), "{next:?}");
+        }
         harness.stop(|h| h.push(ControlMsg::Quit));
     }
 }

@@ -132,8 +132,11 @@ pub(crate) enum Event {
         run: u64,
         content: Blob,
     },
-    /// A storage does something else now.
-    Stored(String),
+    /// A storage does something else now, or (not `is_up`) its engine ended.
+    Stored {
+        addon: String,
+        is_up: bool,
+    },
     /// A storage needs an address its add-on signs.
     Sign {
         addon: String,
@@ -421,7 +424,7 @@ impl Core {
                     self.declared(&addon, &content);
                 }
             }
-            Event::Stored(addon) => self.stored(&addon),
+            Event::Stored { addon, is_up } => self.stored(&addon, is_up),
             Event::Sign { addon, method, args, answer } => {
                 self.sign(&addon, method, args, answer);
             }
@@ -445,10 +448,15 @@ impl Core {
             tracing::warn!("The switches of the add-ons start over: {note:?}");
         }
         let mut choices = choices.addons;
+        let mut new = Vec::new();
         for found in packages::find(&self.parts.paths, &self.parts.programs) {
-            let choice = choices.remove(&found.package.id).unwrap_or_default();
-            self.put(found, choice);
+            let choice = choices.remove(&found.package.id);
+            if choice.is_none() {
+                new.push(found.package.id.clone());
+            }
+            self.put(found, choice.unwrap_or_default());
         }
+        self.take_over(&new);
     }
 
     /// Takes a package in, in the place of the one of its id.
@@ -478,16 +486,19 @@ impl Core {
         self.is_told_addons = false;
     }
 
-    fn save_choices(&mut self) {
+    /// Whether they are on the disk now.
+    fn save_choices(&mut self) -> bool {
         // Those of an add-on that is not there now stay: it may be back tomorrow.
         let (mut choices, _) = Choices::load(&self.parts.paths, false);
         for (id, own) in &self.addons {
             choices.addons.insert(id.clone(), own.choice.clone());
         }
-        if let Err(error) = choices.save(&self.parts.paths) {
+        let saved = choices.save(&self.parts.paths);
+        if let Err(error) = &saved {
             tracing::error!("The switches of the add-ons were not saved: {error}");
         }
         self.is_told_addons = false;
+        saved.is_ok()
     }
 
     /// Whether the user wants it and it can run.

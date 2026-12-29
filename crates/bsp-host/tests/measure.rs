@@ -298,7 +298,12 @@ fn a_clip_changes_in_a_large_library() {
             app.send(ToHost::ClipsChanged(vec![clip]));
             let heard = listen(&app, began);
             say(what, &heard);
-            let own = |view: &u64| wall.iter().chain(&others).nth(*view as usize - 1);
+            let own = |view: &u64| {
+                (1..)
+                    .zip(wall.iter().chain(&others))
+                    .find(|(own, _)| own == view)
+                    .map(|(_, own)| own)
+            };
             let names = heard.views.iter().filter_map(|(view, bytes)| Some((own(view)?, bytes)));
             let names = names.map(|(own, bytes)| {
                 format!("{}/{} {} KB", own.addon, own.contribution, bytes / 1024)

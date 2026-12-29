@@ -519,11 +519,7 @@ impl<'a> Drawer<'a> {
     }
 
     /// A line through `path` with round ends.
-    pub(crate) fn line(
-        &mut self,
-        path: Option<&resvg::tiny_skia::Path>,
-        (width, ink): (f32, Ink),
-    ) {
+    pub(crate) fn line(&mut self, path: Option<&resvg::tiny_skia::Path>, (width, ink): (f32, Ink)) {
         self.canvas.stroke(path, (width, LineCap::Round), ink);
     }
 }

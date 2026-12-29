@@ -11,7 +11,12 @@ use std::path::PathBuf;
 
 use backspin_contract::link::{About, AddonState, Condition};
 use backspin_contract::place::Place;
+use bsp_input::synthetic;
+use bsp_media::Mp4File;
+use bsp_model::clip::{VideoCodec, VideoInfo};
 use bsp_model::ids::ClipId;
+use bsp_model::units::{Bitrate, FrameRate};
+use bsp_store::library::input::input_path;
 use bsp_store::{AppPaths, json_file, settings_file};
 use egui::accesskit::Role;
 use egui::vec2;
@@ -158,4 +163,71 @@ fn every_shipped_add_on_starts_and_draws_its_pages() {
         let is_well = matches!(own.condition, Condition::Resting | Condition::Working);
         assert!(is_well, "{}: {:?}", own.package.name, own.condition);
     }
+}
+
+/// What the shipped overlays draw over a clip reaches the video its Export makes, through every
+/// program on the way: the app's menu, the host, the two add-ons, the file of layers and the
+/// recorder as the worker, which lies beside the test's own program. `BSP_SCENE` names a video of
+/// 1280 by 720 at 60 fps to draw over, with its own recorded input if there is any beside it. For
+/// the eye the new file stays in the profile's Exports folder.
+#[test]
+#[ignore = "gpu: the recorder encodes; needs the built programs (BSP_HOST_PROGRAMS, and the \
+            recorder beside the test), a profile (BACKSPIN_PROFILE) and a video (BSP_SCENE)"]
+fn an_export_holds_what_the_shipped_overlays_draw() {
+    let paths = AppPaths::for_user().unwrap();
+    let scene = PathBuf::from(std::env::var_os("BSP_SCENE").expect("a video"));
+    let length = Mp4File::open(&scene).unwrap().duration();
+    let (video, _) = Clip::new(1).real().seed(&paths, Some(&scene), |sidecar| {
+        sidecar.duration = length;
+        sidecar.video = VideoInfo {
+            codec: VideoCodec::H264,
+            width: 1280,
+            height: 720,
+            frame_rate: FrameRate::fps(60),
+            bitrate: Bitrate::from_mbps(10),
+            hdr: false,
+        };
+    });
+    let hands = std::fs::read(input_path(&scene)).unwrap_or_else(|_| synthetic::file(20, 7));
+    std::fs::write(input_path(&video), hands).unwrap();
+
+    let mut stage = start("circle-export", &UiState::default());
+    // No window of Explorer opens over whoever sits at this PC.
+    stage.harness.state_mut().exports.shell.reveal = Box::new(|_, _| Ok(()));
+    stage.open(Page::Addons);
+    stage.until("the host says what there is", |app| app.host.places.is_known());
+    for id in ["keyboard-overlay", "mouse-overlay"] {
+        stage.harness.state().host.places.switch(id, true);
+    }
+    stage.until("both are on", |app| {
+        let layers = app.host.places.at(&Place::Overlay, Some("cs2"));
+        !app.host.places.is_switching() && layers.len() == 2
+    });
+
+    stage.open(Page::Library);
+    stage.settle();
+    stage.harness.get_by_label_contains("Round 1,").click_secondary();
+    stage.settle();
+    stage.harness.get_by_role_and_label(Role::MenuItem, "Export").hover();
+    stage.settle();
+    click(&mut stage, Role::MenuItem, "Compact");
+    let shows = |stage: &Stage, words| stage.harness.query_all_by_label(words).next().is_some();
+    stage
+        .until_drawn("the export ends", |stage| shows(stage, "Exported") || shows(stage, "Failed"));
+    shoot(&mut stage, "circle-exported");
+    assert!(shows(&stage, "Exported"));
+
+    let folder = paths.clips_dir().join("Exports");
+    let made: Vec<PathBuf> =
+        std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().path()).collect();
+    let [made] = made.as_slice() else { panic!("one file: {made:?}") };
+    let made = Mp4File::open(made).unwrap();
+    let frames = |file: &Mp4File| file.samples(file.video_track().unwrap()).len();
+    assert_eq!(frames(&made), frames(&Mp4File::open(&scene).unwrap()));
+    let left: Vec<_> = std::fs::read_dir(paths.local_dir())
+        .unwrap()
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("export-"))
+        .collect();
+    assert!(left.is_empty(), "nothing of the job stays: {left:?}");
 }

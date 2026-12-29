@@ -138,6 +138,7 @@ fn draw(ui: &Ui, page: &mut SettingsPage, now: f64) -> bool {
                 // Space is a bar without a word.
                 name: if cap.label.is_empty() { t!("key.play_cap") } else { &cap.label },
                 is_on: set.contains(cap.key),
+                is_marked: false,
             })
             .collect();
         let grid = (layout.width, layout.height);

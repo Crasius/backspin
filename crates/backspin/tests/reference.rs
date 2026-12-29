@@ -11,7 +11,7 @@ use syn::{Attribute, FnArg, Item, ItemImpl, Signature, TraitItem, Type, Visibili
 
 /// What a beginner meets, in the order they meet it: the heading, the type, and the traits whose
 /// methods it has besides its own.
-const TYPES: [(&str, &str, &[&str]); 25] = [
+const TYPES: [(&str, &str, &[&str]); 26] = [
     ("A place, after the line that adds it", "More", &[]),
     ("A page, after `app.page(..)`", "AddedPage", &[]),
     ("What follows a widget", "View", &[]),
@@ -37,6 +37,7 @@ const TYPES: [(&str, &str, &[&str]); 25] = [
     ("An error", "Error", &[]),
     ("Why something failed", "FaultKind", &[]),
     ("What an add-on asks the user for: `app.may(..)`", "Permission", &[]),
+    ("What a line about it is about: `app.rule(..)`", "Matter", &[]),
 ];
 
 /// The modules whose functions an add-on calls; what each is for.

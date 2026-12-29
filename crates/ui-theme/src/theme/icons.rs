@@ -211,8 +211,6 @@ icon_set! {
     MICROPHONE_SLASH = "microphone_slash", "The microphone off.";
     MINUS = "minus", "Less: a stepper's minus.";
     MINUS_SQUARE = "minus_square", "A box partly ticked.";
-    MUSIC_NOTE = "music_note", "A song.";
-    HEADPHONES = "headphones", "Something to listen to.";
     MOMENTS = "moments", "The clip's moments as a list: two marks beside their lines.";
     MONITOR = "monitor", "A display.";
     MOUSE = "mouse", "Mouse buttons.";
@@ -250,6 +248,9 @@ icon_set! {
     WARNING_CIRCLE = "warning_circle", "An error.";
     X = "x", "Close, dismiss, cancel, clear, remove.";
     X_CIRCLE = "x_circle", "Failed.";
+    // Only add-ons use these.
+    MUSIC_NOTE = "music_note", "A song.";
+    HEADPHONES = "headphones", "Something to listen to.";
 }
 
 /// The app's actions, each with its one icon and its shortcut.

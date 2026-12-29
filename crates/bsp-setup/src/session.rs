@@ -2,6 +2,7 @@
 //! folder, if it still holds Backspin), and the headless run ([`run_quiet`]) that the window's
 //! buttons also end in.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -9,9 +10,10 @@ use bsp_i18n::t;
 
 use crate::cli::Args;
 use crate::host::Host;
-use crate::install::{self, Progress};
+use crate::install::{self, Progress, Request};
 use crate::layout::{self, Places};
 use crate::payload::{Contents, Payload};
+use crate::plan;
 use crate::registry;
 use crate::uninstall;
 
@@ -20,6 +22,7 @@ use crate::uninstall;
 pub struct Existing {
     pub dir: PathBuf,
     pub version: Option<String>,
+    pub addons: BTreeSet<String>,
 }
 
 /// The install the Uninstall entry names, if its folder still holds Backspin.
@@ -29,7 +32,8 @@ pub fn existing(host: &dyn Host, places: &Places) -> io::Result<Option<Existing>
         return Ok(None);
     }
     let version = registry::installed_version(host.registry(), places)?;
-    Ok(Some(Existing { dir, version }))
+    let addons = plan::installed_addons(&dir)?;
+    Ok(Some(Existing { dir, version, addons }))
 }
 
 /// Reads the payload of the setup file `exe`.
@@ -52,10 +56,24 @@ pub fn run_quiet(args: &Args, exe: &Path, host: &dyn Host, places: &Places) -> i
         uninstall::run(&dir, &contents.base, (host, places))?;
         return Ok(format!("uninstalled {}", dir.display()));
     }
-    let dir = args.dir.clone().or_else(|| found.map(|found| found.dir));
-    let dir = dir
-        .or_else(layout::default_install_dir)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no LOCALAPPDATA folder"))?;
-    install::run(&payload, &contents, &dir, (host, places), &mut |_: Progress| {})?;
-    Ok(format!("installed {}", dir.display()))
+    let request = request_for(args, found.as_ref())?;
+    install::run(&payload, &contents, &request, (host, places), &mut |_: Progress| {})?;
+    let addons: Vec<&str> = request.addons.iter().map(String::as_str).collect();
+    Ok(format!("installed {} addons={}", request.dir.display(), addons.join(",")))
+}
+
+/// The folder and the add-ons of a headless install (module `cli`).
+fn request_for(args: &Args, found: Option<&Existing>) -> io::Result<Request> {
+    let dir = match (&args.dir, found) {
+        (Some(dir), _) => dir.clone(),
+        (None, Some(found)) => found.dir.clone(),
+        (None, None) => layout::default_install_dir()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no LOCALAPPDATA folder"))?,
+    };
+    let addons = match (&args.addons, found) {
+        (Some(addons), _) => addons.clone(),
+        (None, Some(found)) if install::same_file(&found.dir, &dir) => found.addons.clone(),
+        (None, _) => plan::installed_addons(&dir)?,
+    };
+    Ok(Request { dir, addons })
 }

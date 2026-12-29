@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use backspin_contract::clip::{Moment, Span};
+use backspin_contract::drawing::{Anchor, Color, Drawing, Shape};
 use backspin_contract::link::{About, AddonState, FromHost, ToHost};
 use backspin_contract::package::Package;
 use backspin_contract::place::{Content, Contribution, Mark, Place};
@@ -27,9 +28,14 @@ use crate::shots::board;
 #[derive(Default)]
 pub struct Told {
     shows: Vec<(String, Content)>,
+    /// How each layer paints a frame at a time.
+    paints: Vec<(String, Paint)>,
     queue: VecDeque<FromHost>,
     sent: Vec<ToHost>,
 }
+
+/// Paints a layer for a picture of a size at a time.
+type Paint = fn([u32; 2], Span) -> Drawing;
 
 /// A host whose one add-on answers a `Show` at once.
 #[derive(Clone, Default)]
@@ -38,9 +44,11 @@ pub struct Host(Rc<RefCell<Told>>);
 impl Link for Host {
     fn send(&self, message: ToHost) {
         let mut told = self.0.borrow_mut();
-        if let ToHost::Show { view, contribution, .. } = &message {
+        if let ToHost::Show { view, contribution, about, .. } = &message {
             let content = told.shows.iter().find(|(id, _)| id == contribution);
-            if let Some((_, content)) = content {
+            let paint = told.paints.iter().find(|(id, _)| id == contribution);
+            let painted = paint.and_then(|(_, paint)| frames(about, *paint));
+            if let Some(content) = painted.as_ref().or(content.map(|(_, content)| content)) {
                 let content = Blob(encode(content));
                 told.queue.push_back(FromHost::Shown { view: *view, revision: 1, content });
             }
@@ -51,6 +59,13 @@ impl Link for Host {
     fn receive(&self) -> Option<FromHost> {
         self.0.borrow_mut().queue.pop_front()
     }
+}
+
+/// The frames `about` asks for.
+fn frames(about: &About, paint: Paint) -> Option<Content> {
+    let About::Frames { size, from, step_us, count, .. } = about else { return None };
+    let at = |own: u32| Span(from.0 + i64::from(own) * i64::from(*step_us) / 1000);
+    Some(Content::Frames((0..*count).map(|own| paint(*size, at(own))).collect()))
 }
 
 struct Nothing;
@@ -331,4 +346,111 @@ fn the_themes_that_come_with_backspin_dress_the_player() {
             shot(&mut rig, &format!("player-{name}-{half}"));
         }
     }
+}
+
+/// A small board in the corner: the seconds of the frame, and a bar that fills over them.
+fn score(_: [u32; 2], at: Span) -> Drawing {
+    let part = ui_theme::narrow(at.secs().fract());
+    let words = |at: [f32; 2], text: &str, size: f32, color: Color, align: Anchor| Shape::Text {
+        at,
+        text: text.to_owned(),
+        size,
+        color,
+        align,
+    };
+    let secs = format!("{:.0} s", at.secs().floor());
+    Drawing::new(420.0, 150.0)
+        .rect([0.0, 0.0], [420.0, 150.0], 22.0, Color::Rgba(12, 14, 18, 190))
+        .shape(words([28.0, 22.0], "Round 12", 28.0, Color::Muted, Anchor::LeftTop))
+        .shape(words([28.0, 62.0], "Ritter", 38.0, Color::Text, Anchor::LeftTop))
+        .shape(words([392.0, 62.0], &secs, 38.0, Color::Text, Anchor::RightTop))
+        .rect([28.0, 124.0], [364.0, 6.0], 3.0, Color::Rgba(255, 255, 255, 40))
+        .rect([28.0, 124.0], [364.0 * part.max(0.02), 6.0], 3.0, Tone::Accent)
+}
+
+/// A layer as large as the picture: the way of the mouse, and where it is now.
+fn way(size: [u32; 2], at: Span) -> Drawing {
+    let [width, height] = size.map(|side| ui_theme::narrow(f64::from(side)));
+    let from = ui_theme::narrow(at.secs());
+    let point = |step: u8| {
+        let turn = from + f32::from(step) / 14.0;
+        [width * (0.5 + 0.2 * turn.cos()), height * (0.45 + 0.22 * (2.0 * turn).sin())]
+    };
+    let points: Vec<[f32; 2]> = (0..28).map(point).collect();
+    let white = Color::Rgba(255, 255, 255, 255);
+    Drawing::new(width, height)
+        .shape(Shape::Trail { points, width: 9.0, color: white, from: 0.0, to: 0.95 })
+        .shape(Shape::Circle { at: point(27), radius: 16.0, fill: None, line: Some((4.0, white)) })
+}
+
+fn with_layers() -> Host {
+    let mut own = contribution("score", Place::Overlay, "Score");
+    own.stands = Some([1.0, 0.0]);
+    let all = [own, contribution("way", Place::Overlay, "Mouse way")];
+    let host = Host::with(all.map(|own| (own, Content::Nothing)).into());
+    host.0.borrow_mut().paints = vec![("score".into(), score), ("way".into(), way)];
+    host
+}
+
+/// The stretches the stage asked the layer "score" for: from when, in milliseconds, and how many.
+fn stretches(host: &Host) -> Vec<(i64, u32)> {
+    let told = host.0.borrow();
+    let asked = told.sent.iter().filter_map(|message| match message {
+        ToHost::Show { contribution, about: About::Frames { from, count, size, .. }, .. }
+            if contribution == "score" =>
+        {
+            assert_eq!(*size, [1920, 1080], "one size, whatever the window");
+            Some((from.0, *count))
+        }
+        _ => None,
+    });
+    asked.collect()
+}
+
+/// Where the layer "Score" stands for the pointer; `None` without it.
+fn score_rect(rig: &Rig) -> Option<Rect> {
+    let mut nodes = rig.harness.query_all_by_role(Role::Button);
+    let named = |label: String| label.starts_with("Score.");
+    nodes.find(|node| node.accesskit_node().label().is_some_and(named)).map(|node| node.rect())
+}
+
+#[test]
+fn a_layer_is_painted_ahead_while_the_clip_plays_and_frame_by_frame_while_it_stands() {
+    let host = with_layers();
+    let (mut rig, _dir) = open("layers", Mode::Viewer, &host);
+    shot(&mut rig, "layers-viewer");
+    let standing = stretches(&host);
+    assert!(standing.iter().all(|(_, count)| *count == 1), "{standing:?}");
+    let before = standing.len();
+    rig.press(Key::Space);
+    rig.harness.run_steps(2);
+    let ahead = stretches(&host).split_off(before);
+    let ahead: Vec<i64> = ahead.iter().filter(|(_, count)| *count == 30).map(|own| own.0).collect();
+    assert_eq!(ahead.len(), 3, "the second that plays and the next two: {ahead:?}");
+    assert!(ahead.is_sorted());
+}
+
+#[test]
+fn the_user_moves_a_layer_and_the_add_on_paints_nothing_again() {
+    let host = with_layers();
+    let (mut rig, _dir) = open("layers-moved", Mode::Viewer, &host);
+    let before = score_rect(&rig).expect("the layer");
+    let picture = rig.places().picture;
+    assert!(before.center().x > picture.center().x && before.center().y < picture.center().y);
+    let asked = stretches(&host).len();
+    let way = vec2(-300.0, 200.0);
+    crate::overlay::drag(&mut rig, before.center(), before.center() + way);
+    let after = score_rect(&rig).expect("the layer");
+    assert!((after.center() - before.center() - way).length() < 12.0, "{after:?}");
+    assert!((after.size() - before.size()).length() < 1.0, "moved, not sized");
+    shot(&mut rig, "layers-moved");
+    assert_eq!(stretches(&host).len(), asked, "the add-on heard nothing of it");
+    let kept = rig.shell().editor().layer_places().clone();
+    assert_eq!(kept.keys().collect::<Vec<_>>(), [&("matches".to_owned(), "score".to_owned())]);
+
+    // The add-on is switched off: its layer is gone, the place stays for the next time.
+    host.say(Vec::new());
+    rig.harness.run_steps(2);
+    assert_eq!(score_rect(&rig), None);
+    assert_eq!(rig.shell().editor().layer_places(), &kept);
 }

@@ -54,6 +54,7 @@ pub(crate) mod jobs;
 mod kept;
 mod lanes;
 mod language;
+mod layers;
 pub mod layout;
 mod mode;
 mod on_copy;
@@ -69,13 +70,13 @@ mod trim;
 mod video;
 mod viewer;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use bsp_i18n::{Language, language};
 use bsp_model::clip::Trim;
-use bsp_model::clip::overlay::KeySet;
+use bsp_model::clip::overlay::{KeySet, Place};
 use bsp_model::clip::tags::TagIndex;
 use bsp_model::collection::Collections;
 use bsp_model::game::GameId;
@@ -174,6 +175,8 @@ pub struct Editor {
     remote: Option<remote::Remote>,
     /// What the stage remembers of add-ons' lanes and panels.
     adds: adds::Adds,
+    /// The layers of add-ons over the picture.
+    layers: layers::Layers,
     /// The app's trim of the open clip's copy, as the app last said (`on_copy`).
     copy_job: Option<CopyJob>,
 }
@@ -216,6 +219,7 @@ impl Editor {
             actions: Vec::new(),
             remote: None,
             adds: adds::Adds::default(),
+            layers: layers::Layers::default(),
             copy_job: None,
         }
     }
@@ -433,6 +437,17 @@ impl Editor {
     /// The panel the app kept.
     pub fn set_panel(&mut self, panel: Option<(String, String)>) {
         self.adds.panel = panel;
+    }
+
+    /// Where the user put the layers of add-ons over the picture, by add-on and contribution, for
+    /// the app to keep.
+    pub fn layer_places(&self) -> &BTreeMap<(String, String), Place> {
+        &self.layers.places
+    }
+
+    /// The places the app kept.
+    pub fn set_layer_places(&mut self, places: BTreeMap<(String, String), Place>) {
+        self.layers.places = places;
     }
 
     /// The start frame's and the end frame's presentation times as Trim holds them.
@@ -683,6 +698,7 @@ impl Editor {
             on_copy: self.remote.is_some(),
             here,
             panel: &mut self.adds.panel,
+            layers: &mut self.layers,
             // Lent anew: the page's borrow is shorter than the app's.
             painter: painter.as_mut().map(|own| Painter {
                 places: own.places,
@@ -747,6 +763,7 @@ struct Stage<'a> {
     here: adds::Here,
     /// The panel beside the player the user chose ([`adds::Adds::panel`]).
     panel: &'a mut Option<adds::Name>,
+    layers: &'a mut layers::Layers,
     /// Draws what add-ons show; `None` where the app has no add-ons.
     painter: Option<Painter<'a>>,
 }

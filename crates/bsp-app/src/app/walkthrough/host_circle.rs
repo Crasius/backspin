@@ -46,13 +46,13 @@ fn shoot(stage: &mut Stage, name: &str) {
 }
 
 /// The app in a new profile's own folders with the programs at `BSP_HOST_PROGRAMS`.
-fn start(name: &str, state: &UiState) -> Stage {
+fn start(name: &str, left: &UiState) -> Stage {
     let programs = PathBuf::from(std::env::var_os("BSP_HOST_PROGRAMS").expect("the programs"));
     bsp_model::profile::profile().expect("a profile, never the user's own Backspin");
     let paths = AppPaths::for_user().unwrap();
     let world = World::new(name);
     world.recorder.serve();
-    json_file::save_json(&paths.ui_state_file(), state).unwrap();
+    json_file::save_json(&paths.ui_state_file(), left).unwrap();
     let mut parts = world.parts();
     parts.settings = settings_file::load(&paths);
     parts.ui_state = json_file::load_json(&paths.ui_state_file());
@@ -78,8 +78,8 @@ fn only_record_lets_go_of_the_real_host_for_good() {
     assert!(addons.iter().all(|own| !own.is_on), "every add-on is off");
     drop(stage);
     let again = start("circle-record", &UiState::default());
-    let state = again.harness.state().host.state();
-    assert!(matches!(state, State::Quiet), "the next start asks for none: {state:?}");
+    let line = again.harness.state().host.state();
+    assert!(matches!(line, State::Quiet), "the next start asks for none: {line:?}");
 }
 
 #[test]

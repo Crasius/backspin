@@ -32,7 +32,7 @@ use egui::{Rect, Vec2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_theme::test_support::shots;
 
-use super::{Stage, World};
+use super::{Stage, World, overlay_addons};
 use crate::app::nav::{Page, Section};
 
 /// The shots' window.
@@ -142,6 +142,7 @@ fn start(name: &str) -> Stage {
     world.recorder.serve();
     let mut parts = world.parts();
     parts.steam = Some(steam_pictures(&world.scratch.root));
+    parts.host = overlay_addons::host(world.scratch.paths());
     let mut stage = world.start_with(parts);
     stage.harness.set_size(SIZE);
     stage.settle();

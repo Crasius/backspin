@@ -4,8 +4,7 @@
 
 use std::cell::Cell;
 
-use backspin_contract::clip::Time;
-use backspin_contract::link::{FromHost, ToHost};
+use backspin_contract::link::ToHost;
 use bsp_draw::reel::Reader;
 use bsp_input::sample::{Buttons, KeySample, KeyState, MouseSample};
 use bsp_input::track::Track;
@@ -13,55 +12,20 @@ use bsp_input::{file, synthetic};
 use bsp_model::clip::InputOverlay;
 use bsp_model::clip::overlay::{KeyPos, LayerLook, Place};
 use bsp_store::library::input::input_path;
-use ui_view::Link;
 
-use super::clips::NOW_MS;
-use super::{Clip, Stage, World};
+use super::{Clip, Stage, World, overlay_addons};
 use crate::app::exports::layers::{ForClip, NoLayers};
-use crate::app::host::HostParts;
-use crate::app::host::line::{Line, State, kept};
 
 /// The layers in the order they lie over each other.
 const LAYERS: [&str; 2] = ["mouse-overlay/pad", "keyboard-overlay/keys"];
-
-/// The add-ons of the test as the app's host.
-struct AddOns(bsp_addon_stage::Stage);
-
-impl Link for AddOns {
-    fn send(&self, message: ToHost) {
-        self.0.send(message);
-    }
-
-    fn receive(&self) -> Option<FromHost> {
-        self.0.receive()
-    }
-}
-
-impl Line for AddOns {
-    fn state(&self) -> State {
-        State::Up
-    }
-
-    fn start(&self) {}
-
-    fn rest(&self) {}
-}
 
 /// The app with the two add-ons and one clip of three seconds.
 fn start(name: &str) -> Stage {
     let world = World::new(name);
     world.recorder.serve();
     world.write_clips(&[Clip::new(1).lasting(3)]);
-    let addons = bsp_addon_stage::Stage::new(world.scratch.paths(), Time(NOW_MS))
-        .with::<mouse_overlay::MouseOverlay>("mouse-overlay", "Mouse", "mouse")
-        .with::<keyboard_overlay::KeyboardOverlay>("keyboard-overlay", "Keys", "keyboard");
     let mut parts = world.parts();
-    parts.host = HostParts {
-        line: Box::new(move |_| Box::new(AddOns(addons))),
-        kept: Box::new(kept::Nothing),
-        starts: true,
-        programs: None,
-    };
+    parts.host = overlay_addons::host(world.scratch.paths());
     let mut stage = world.start_with(parts);
     stage.settle();
     stage
@@ -71,7 +35,7 @@ fn start(name: &str) -> Stage {
 type Drawn = Result<[bool; 2], NoLayers>;
 
 /// Saves the clip's video with those of [`LAYERS`] that are `on`, and holds it against `wanted`.
-fn saves(stage: &mut Stage, on: [bool; 2], wanted: &Drawn, why: &str) {
+fn saves(stage: &mut Stage, on: [bool; 2], wanted: Drawn, why: &str) {
     let mut overlay = InputOverlay { on: true, ..InputOverlay::default() };
     for (at, (name, on)) in (0..).zip(LAYERS.into_iter().zip(on)) {
         let place = Place { x: 2_500 + at * 4_000, y: 5_000, height: 2_000 };
@@ -80,7 +44,7 @@ fn saves(stage: &mut Stage, on: [bool; 2], wanted: &Drawn, why: &str) {
     saves_as(stage, overlay, wanted, why);
 }
 
-fn saves_as(stage: &mut Stage, overlay: InputOverlay, wanted: &Drawn, why: &str) {
+fn saves_as(stage: &mut Stage, overlay: InputOverlay, wanted: Drawn, why: &str) {
     let source = stage.harness.state().library.entries()[0].video_path.clone();
     let folder = stage.world.scratch.paths().local_dir().join("layers");
     let clip = ForClip { source, range: None, overlay };
@@ -109,7 +73,7 @@ fn saves_as(stage: &mut Stage, overlay: InputOverlay, wanted: &Drawn, why: &str)
             [stand.iter().any(|x| *x < 0.5), stand.iter().any(|x| *x > 0.5)]
         })
     });
-    assert_eq!(&drawn, wanted, "{why}");
+    assert_eq!(drawn, wanted, "{why}");
 }
 
 /// Writes `track` as the input of the app's clip; none takes it away.
@@ -148,24 +112,24 @@ fn track(has_mouse: bool, has_keys: bool) -> Track {
 fn only_the_parts_that_are_on_and_have_data_show() {
     let mut stage = start("overlay-export-parts");
     records(&mut stage, Some(&track(true, true)));
-    saves(&mut stage, [true, true], &Ok([true, true]), "both");
-    saves(&mut stage, [false, true], &Ok([false, true]), "the pad is off");
-    saves(&mut stage, [false, false], &Ok([false, false]), "nothing to draw");
-    saves_as(&mut stage, InputOverlay::default(), &Ok([false, false]), "the overlay is off");
+    saves(&mut stage, [true, true], Ok([true, true]), "both");
+    saves(&mut stage, [false, true], Ok([false, true]), "the pad is off");
+    saves(&mut stage, [false, false], Ok([false, false]), "nothing to draw");
+    saves_as(&mut stage, InputOverlay::default(), Ok([false, false]), "the overlay is off");
 
     records(&mut stage, Some(&track(false, true)));
-    saves(&mut stage, [true, true], &Ok([false, true]), "no mouse was recorded");
+    saves(&mut stage, [true, true], Ok([false, true]), "no mouse was recorded");
     records(&mut stage, Some(&track(false, false)));
-    saves(&mut stage, [true, true], &Ok([false, false]), "nothing was");
+    saves(&mut stage, [true, true], Ok([false, false]), "nothing was");
 }
 
 #[test]
 fn a_missing_input_track_is_refused_with_its_reason() {
     let mut stage = start("overlay-export-refused");
-    saves(&mut stage, [true, true], &Err(NoLayers::NoInput), "no track");
+    saves(&mut stage, [true, true], Err(NoLayers::NoInput), "no track");
     records(&mut stage, Some(&track(true, true)));
-    saves(&mut stage, [true, true], &Ok([true, true]), "a track");
+    saves(&mut stage, [true, true], Ok([true, true]), "a track");
     records(&mut stage, None);
-    saves(&mut stage, [true, true], &Err(NoLayers::NoInput), "the track is gone");
-    saves(&mut stage, [false, false], &Ok([false, false]), "nothing is on");
+    saves(&mut stage, [true, true], Err(NoLayers::NoInput), "the track is gone");
+    saves(&mut stage, [false, false], Ok([false, false]), "nothing is on");
 }

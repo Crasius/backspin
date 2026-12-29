@@ -12,15 +12,7 @@ use crate::library::fault;
 
 /// Whether `package` may do `op`.
 pub(crate) fn check(package: &Package, refused: &[Permission], op: &Op) -> Result<(), Fault> {
-    if op.sends_clips() {
-        allow(package, refused, &Permission::SendClips)?;
-    }
-    match op.needs() {
-        // An address with a secret in it is checked when it is whole.
-        Some(Permission::Internet(host)) if host.contains('{') => Ok(()),
-        Some(asked) => allow(package, refused, &asked),
-        None => Ok(()),
-    }
+    op.needs(false).iter().try_for_each(|asked| allow(package, refused, asked))
 }
 
 fn allow(package: &Package, refused: &[Permission], asked: &Permission) -> Result<(), Fault> {

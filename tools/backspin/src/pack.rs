@@ -210,6 +210,7 @@ fn may(own: &Permission) -> String {
         Permission::MakeClips => "make clips".to_owned(),
         Permission::DeleteClips => "delete clips".to_owned(),
         Permission::Record => "record".to_owned(),
+        Permission::Sound => "hear the sound of a clip, the microphone too".to_owned(),
         Permission::Input => "see the keys and the mouse of a clip".to_owned(),
         Permission::Game => "say what happens in the game".to_owned(),
     }

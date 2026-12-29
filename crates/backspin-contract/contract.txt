@@ -415,6 +415,7 @@ Permission
   | Game
   | Storage
   | Input
+  | Sound
 Setting
   key?: String
   label?: String

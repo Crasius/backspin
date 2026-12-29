@@ -141,14 +141,6 @@
       "rail": "Rail"
     }
   },
-  "collection": {
-    "unknown": "This collection no longer exists.",
-    "empty": "A collection needs a name.",
-    "long": "A collection's name has at most {most} characters.",
-    "taken": "\"{name}\" is already here.",
-    "cycle": "A collection cannot go inside itself or one of its own sub-collections.",
-    "nameless": "Collection"
-  },
   "level": {
     "silent": "Speak to see the level.",
     "quiet": "Too quiet",

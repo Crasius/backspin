@@ -246,6 +246,9 @@ fn the_clips_of_a_long_evening_without_a_host_still_belong_to_their_game() {
     for clip in 0..MOST_KEPT {
         stage.link.tell(saved(clip));
     }
+    // Its answer says that the line took what was told before it.
+    let code = stage.link.code(kovaaks());
+    assert!(matches!(code.ask(GameAsk::Silent), GameAnswer::Gone(_)));
     clock.advance(LIVES);
     stage.link.0.does(Do::Look);
     let (_host, heard) = up.recv().unwrap();

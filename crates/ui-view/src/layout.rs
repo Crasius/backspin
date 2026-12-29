@@ -7,6 +7,8 @@
 //! - **Across.** A row gives each child the width it likes. What is left over goes to those that
 //!   grow, by their share; when it is too narrow, each gives way in proportion down to its least
 //!   width. Those that grow start from nothing, so two of them side by side are equally wide.
+//!   A row that is too narrow even for that goes on in the next line, unless it stands in columns
+//!   ([`crate::columns`]).
 //! - **Down.** Children are as high as they are. In a room of a fixed height those that grow take
 //!   what is left, and those that scroll give way ([`gives_way`]).
 //! - In a column, blocks (a text, a card, a list) are as wide as it, and controls as wide as they
@@ -33,10 +35,7 @@ const PARAGRAPHS: f32 = tokens::SPACE_S;
 const LINES: f32 = tokens::SPACE_XS;
 
 /// The children that take room, each with its id.
-pub(crate) fn children<'n>(
-    node: &'n Node,
-    id: Id,
-) -> impl DoubleEndedIterator<Item = (&'n Node, Id)> {
+pub(crate) fn children(node: &Node, id: Id) -> impl DoubleEndedIterator<Item = (&Node, Id)> {
     let all = node.children.iter().enumerate();
     all.filter(|(_, child)| child.kind != Kind::Nothing)
         .map(move |(index, child)| (child, child_id(child, id, index)))
@@ -165,6 +164,9 @@ pub(crate) fn high<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id, 
         | Kind::Empty { .. }
         | Kind::Qr(_)
         | Kind::Drawing(_) => shows::size(d, ui, node, id, inner).y,
+        Kind::Row if goes_on(d, ui, node, id, inner) => {
+            wrapped(d, ui, node, id, Rect::from_min_size(pos2(0.0, 0.0), vec2(inner, 0.0))).1
+        }
         Kind::Row => {
             let widths = row_widths(d, ui, node, id, inner);
             let all = parts_of(d, node, id).into_iter().zip(widths);
@@ -214,6 +216,18 @@ pub(crate) fn gives_way(node: &Node) -> bool {
             Kind::Scroll | Kind::List { .. } | Kind::Player(_) => true,
             _ => node.children.iter().any(gives_way),
         }
+}
+
+/// Whether a row has no room for its parts beside each other: a button past the edge is one that
+/// nobody can press.
+fn goes_on<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, row: &'d Node, id: Id, room: f32) -> bool {
+    if d.lined.contains(&address(row)) {
+        return false;
+    }
+    let all = parts_of(d, row, id);
+    let gaps = gaps(all.len(), look::gap(row));
+    let least: f32 = all.into_iter().map(|(at, id)| least(d, ui, at, id)).sum();
+    least + gaps > room + 0.5
 }
 
 /// The widths of a row's children in `room`.
@@ -309,6 +323,7 @@ fn is_block(node: &Node) -> bool {
         }
         Kind::Picture(picture) => words::is_wide_picture(node, picture),
         Kind::Tabs { .. } => true,
+        Kind::Field { lines, .. } => *lines > 1,
         _ => !controls::is_control(node),
     }
 }
@@ -334,7 +349,7 @@ fn wrapped<'d>(
     let gap = look::gap(node);
     let mut placed: Vec<(&Node, Id, Rect)> = Vec::new();
     let (mut at, mut line_start, mut line) = (room.min, 0, 0.0_f32);
-    for (child, id) in children(node, id) {
+    for (child, id) in children(node, id).filter(|(child, _)| child.kind != Kind::Spacer) {
         let width = wide(d, ui, child, id).min(room.width());
         let height = high(d, ui, child, id, width);
         if at.x > room.left() && at.x + width > room.right() + 0.5 {
@@ -394,8 +409,8 @@ fn between(before: &Part<'_>, after: &Part<'_>, rest: f32) -> f32 {
     match (&before.kind, &after.kind) {
         (Kind::Item { .. }, Kind::Item { .. }) => 0.0,
         (Kind::Section { .. }, _) | (_, Kind::Section { .. }) => SECTIONS,
-        (Kind::Text { .. }, Kind::Text { style: TextStyle::Small, .. }) => LINES,
-        (
+        (Kind::Text { .. }, Kind::Text { style: TextStyle::Small, .. })
+        | (
             Kind::Text { style: TextStyle::Label | TextStyle::Heading, .. },
             Kind::Text { style: TextStyle::Body, .. },
         ) => LINES,
@@ -499,8 +514,8 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         | Kind::Empty { .. }
         | Kind::Qr(_)
         | Kind::Drawing(_) => shows::draw(d, ui, node, id, inner),
-        Kind::Row => row(d, ui, node, id, inner),
-        Kind::Wrap => {
+        Kind::Row if !goes_on(d, ui, node, id, inner.width()) => row(d, ui, node, id, inner),
+        Kind::Row | Kind::Wrap => {
             for (node, id, rect) in wrapped(d, ui, node, id, inner).0 {
                 draw(d, ui, node, id, rect);
             }
@@ -510,7 +525,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         Kind::Split { share } => split::draw(d, ui, node, id, (*share, inner)),
         Kind::Scroll => scroll(d, ui, node, id),
         Kind::Section { title } => {
-            let head = Rect::from_min_max(inner.min, pos2(inner.right(), inner.top() + 26.0));
+            let head = inner.with_max_y(inner.top() + settings::SECTION_HEAD);
             settings::section_head(d, ui, (title, node), id, head);
             let below = inner.with_min_y(inner.top() + settings::SECTION_HEAD);
             column(d, ui, node, id, below);

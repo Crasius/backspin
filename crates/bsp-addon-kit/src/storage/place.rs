@@ -12,11 +12,11 @@ use backspin_contract::storage as said;
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::{Addressing, S3Provider, S3Target as S3Settings};
 use bsp_cloud::target::s3::S3Target;
-use bsp_cloud::target::s3::endpoint::{EndpointRegion, region_of, with_scheme};
+use bsp_cloud::target::s3::endpoint::{region_in_host, with_scheme};
 use bsp_cloud::target::share::{ShareLogin, ShareTarget};
 use bsp_cloud::target::{Problem, Target, TargetError};
 use bsp_cloud::{CloudCopy, TargetId};
-use bsp_i18n::{Kept, kept, t, text};
+use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_model::addon::AddonId;
 use bsp_model::units::ByteSize;
 use bsp_store::library::ClipEntry;
@@ -24,11 +24,38 @@ use ureq::http::Uri;
 
 use super::desk::Mail;
 use super::memory::Standing;
+use super::missing::Known;
 use super::signed::{Shared, SignedTarget};
 use super::{Ground, Secrets};
 use crate::copies::{Files, Place, Words, run};
 use crate::uploads::line::Address;
 use crate::uploads::measure::PlaceWords;
+
+/// The place by its kind, for one job or one stream.
+#[derive(Clone)]
+pub(super) enum Reach {
+    Bucket(Arc<S3Target>),
+    Folder(Arc<ShareTarget>),
+    Signed(Arc<SignedTarget>),
+}
+
+impl Reach {
+    pub(super) fn target(&self) -> &dyn Target {
+        match self {
+            Self::Bucket(own) => own.as_ref(),
+            Self::Folder(own) => own.as_ref(),
+            Self::Signed(own) => own.as_ref(),
+        }
+    }
+
+    fn into_target(self) -> Arc<dyn Target> {
+        match self {
+            Self::Bucket(own) => own,
+            Self::Folder(own) => own,
+            Self::Signed(own) => own,
+        }
+    }
+}
 
 /// The way to the place (module doc); cheap to clone.
 #[derive(Clone)]
@@ -37,6 +64,8 @@ pub(super) struct Way {
     pub(super) standing: Arc<Mutex<Standing>>,
     secret: Secrets,
     signed: Shared,
+    /// The clips of the place this PC has known.
+    pub(super) known: Arc<Known>,
 }
 
 impl Way {
@@ -47,9 +76,10 @@ impl Way {
     ) -> Self {
         let journals = Files::new(&ground.paths, &ground.id).journals_dir();
         let signs = Arc::clone(&ground.signs);
-        let signed = Shared::new(signs, Arc::clone(&own.clock), journals);
-        let way =
-            Self { id: ground.id.clone(), standing, secret: Arc::clone(&ground.secret), signed };
+        let known = Arc::new(Known::load(&ground.paths, &ground.id));
+        let signed = Shared::new(signs, Arc::clone(&own.clock), journals, Arc::clone(&known));
+        let (id, secret) = (ground.id.clone(), Arc::clone(&ground.secret));
+        let way = Self { id, standing, secret, signed, known };
         way.look_for_secrets();
         way
     }
@@ -79,6 +109,11 @@ impl Way {
 
     /// The place as a target (module doc); why there is none, in the user's words.
     pub(super) fn target(&self) -> Result<Arc<dyn Target>, Kept> {
+        self.reach().map(Reach::into_target)
+    }
+
+    /// The same by its kind.
+    pub(super) fn reach(&self) -> Result<Reach, Kept> {
         let (target, check) = {
             let standing = self.standing();
             if let Some(why) = standing.why_not() {
@@ -89,10 +124,12 @@ impl Way {
         Ok(match &target {
             said::Target::S3(own) => {
                 let stores = check.is_some_and(|check| check.stores_crc64nvme);
-                Arc::new(self.bucket(own, stores)?)
+                Reach::Bucket(Arc::new(self.bucket(own, stores)?))
             }
-            said::Target::Folder(own) => Arc::new(self.folder(own)?),
-            said::Target::Signed(_) => Arc::new(SignedTarget::new(self.signed.clone())),
+            said::Target::Folder(own) => Reach::Folder(Arc::new(self.folder(own)?)),
+            said::Target::Signed(_) => {
+                Reach::Signed(Arc::new(SignedTarget::new(self.signed.clone())))
+            }
         })
     }
 
@@ -160,16 +197,12 @@ pub(super) struct Found {
 /// The bucket as the target reads it. The region the user left empty is the one the endpoint names.
 fn bucket_of(own: &said::S3) -> S3Settings {
     let endpoint = with_scheme(&own.endpoint);
-    let region = own.region.trim();
-    let region = if region.is_empty() {
-        let named =
-            S3Provider::ALL.into_iter().find_map(|provider| match region_of(provider, &endpoint) {
-                EndpointRegion::Named(region) if !region.is_empty() => Some(region),
-                _ => None,
-            });
-        named.unwrap_or_else(|| "us-east-1".to_owned())
-    } else {
-        region.to_owned()
+    let host = endpoint.split_once("://").map_or("", |(_, rest)| rest);
+    let host = host.split([':', '/']).next().unwrap_or_default().to_ascii_lowercase();
+    let region = match own.region.trim() {
+        "" if host.ends_with(".r2.cloudflarestorage.com") => "auto".to_owned(),
+        "" => region_in_host(&host).unwrap_or_else(|| "us-east-1".to_owned()),
+        typed => typed.to_owned(),
     };
     S3Settings {
         provider: S3Provider::Other,
@@ -177,10 +210,7 @@ fn bucket_of(own: &said::S3) -> S3Settings {
         region,
         bucket: own.bucket.trim().to_owned(),
         prefix: own.folder.trim().trim_matches('/').to_owned(),
-        addressing: match own.is_bucket_in_host {
-            true => Addressing::VirtualHost,
-            false => Addressing::Path,
-        },
+        addressing: if own.is_bucket_in_host { Addressing::VirtualHost } else { Addressing::Path },
     }
 }
 
@@ -224,6 +254,14 @@ impl Place for Reached {
             return Err(why);
         }
         Ok(self.copy_of(entry))
+    }
+
+    fn keeps(&self, entry: &ClipEntry) -> Option<Text> {
+        let copy = self.copy_of(entry)?;
+        let standing = self.way.standing();
+        let is_kept = |object: &String| standing.said.keeps.contains(object);
+        let plays = std::iter::once(&copy.object).chain(copy.beside.values()).any(is_kept);
+        plays.then_some(text!("links.watched"))
     }
 
     fn reach(&self, _copy: &CloudCopy) -> Result<Arc<dyn Target>, Kept> {
@@ -283,3 +321,21 @@ pub(super) const LINE_TO: PlaceWords = PlaceWords {
     tested: |free| t!("storage.line.tested", free),
     typed: |free| t!("storage.line.typed", free),
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The user copies the endpoint from the provider's page and leaves the region empty.
+    #[test]
+    fn the_region_is_the_one_the_endpoint_names() {
+        let region = |endpoint: &str, region: &str| {
+            let (endpoint, region) = (endpoint.to_owned(), region.to_owned());
+            bucket_of(&said::S3 { endpoint, region, ..said::S3::default() }).region
+        };
+        assert_eq!(region("s3.eu-central-003.backblazeb2.com", ""), "eu-central-003");
+        assert_eq!(region("https://abc.eu.r2.cloudflarestorage.com/", ""), "auto");
+        assert_eq!(region("http://127.0.0.1:9000", ""), "us-east-1");
+        assert_eq!(region("https://fsn1.your-objectstorage.com", " fsn1 "), "fsn1");
+    }
+}

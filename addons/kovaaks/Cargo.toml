@@ -1,0 +1,23 @@
+[package]
+name = "kovaaks"
+description = "Highscore clips of your runs, from the stats files KovaaK's writes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[package.metadata.backspin]
+name = "KovaaK's"
+icon = "target"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin.workspace = true
+game-kovaaks.workspace = true
+kit-runs.workspace = true

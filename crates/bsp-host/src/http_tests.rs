@@ -123,10 +123,8 @@ impl Setting {
                         }
                     }
                     Event::Destination { place, .. } => heard.push(place),
-                    Event::Progress { data, .. } => {
-                        if decode::<f32>(&data.0).unwrap() >= 1.0 {
-                            break;
-                        }
+                    Event::Progress { data, .. } if decode::<f32>(&data.0).unwrap() >= 1.0 => {
+                        break;
                     }
                     _ => {}
                 }
@@ -139,7 +137,7 @@ impl Setting {
 fn send_as(own: &Own, work: &Work, request: HttpRequest) -> Result<HttpReply, Fault> {
     let media = Seams::default().media;
     let reply = send(request, own, &Lines::default(), &*media, work)?;
-    Ok(decode(&reply.0).unwrap())
+    decode(&reply.0).map_err(|error| fault(FaultKind::Failed, error.to_string()))
 }
 
 fn get(url: String) -> HttpRequest {
@@ -153,7 +151,11 @@ fn form(url: String) -> HttpRequest {
         headers: vec![("Authorization".into(), "Bearer {token}".into())],
         body: Body::Form {
             fields: vec![("content".into(), "Ace".into())],
-            files: vec![("file".into(), "clip.mp4".into(), Media::Clip(CLIP))],
+            files: vec![FormFile {
+                field: "file".into(),
+                name: "clip.mp4".into(),
+                file: Media::Clip(CLIP),
+            }],
         },
         secrets: vec!["token".into()],
         ..HttpRequest::default()
@@ -228,9 +230,9 @@ fn what_may_have_arrived_is_called_lost_and_a_question_is_not() {
     let (port, serving) = server(vec![String::new(), String::new()]);
     let url = format!("http://127.0.0.1:{port}/{{token}}");
     let secrets = vec!["token".to_owned()];
-    let post = HttpRequest { method: "POST".into(), secrets: secrets.clone(), ..get(url.clone()) };
+    let order = HttpRequest { method: "POST".into(), secrets: secrets.clone(), ..get(url.clone()) };
 
-    let lost = setting.send(post).unwrap_err();
+    let lost = setting.send(order).unwrap_err();
     let broken = setting.send(HttpRequest { secrets, ..get(url) }).unwrap_err();
     serving.join().unwrap();
     // Bound and not listening: nobody else can take the port, and nobody answers there.

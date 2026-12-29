@@ -370,6 +370,7 @@ fn record(harness: &mut Harness, secs: i64) -> Feeds {
         markers,
         rate_changed: Arc::default(),
         facets: Arc::default(),
+        known: Arc::default(),
         input: None,
     };
     let (recording, feeds) = RecordingRun::start(1 << 16, 1 << 16, build, drop).unwrap();
@@ -465,7 +466,7 @@ fn a_bookmark_makes_no_clip_and_marks_a_recording_and_the_clips_saved_after_it()
     harness.stream();
     harness.run_to(at(20));
     let before = harness.control.holder_run().policy.stats();
-    super::bookmark(&mut harness.control, at(20)).unwrap();
+    super::bookmark(&mut harness.control, at(20), None).unwrap();
     harness.run_to(at(120));
     assert_eq!(harness.control.holder_run().policy.stats(), before, "the policy saw nothing");
     assert!(harness.saved().is_empty(), "a bookmark alone makes no clip");
@@ -473,7 +474,7 @@ fn a_bookmark_makes_no_clip_and_marks_a_recording_and_the_clips_saved_after_it()
     // A fight whose window, 118 s to 135 s, holds a bookmark: the clip shows it, and its window
     // is the fight's alone.
     harness.run_to(at(125));
-    super::bookmark(&mut harness.control, at(125)).unwrap();
+    super::bookmark(&mut harness.control, at(125), None).unwrap();
     fight(&mut harness, 130);
     let clips = harness.auto_clips(1);
     assert_eq!(moments(&clips[0]), ["bookmark", "kill", "kill"]);
@@ -482,7 +483,7 @@ fn a_bookmark_makes_no_clip_and_marks_a_recording_and_the_clips_saved_after_it()
 
     let feeds = record(&mut harness, 150);
     harness.run_to(at(155));
-    super::bookmark(&mut harness.control, at(155)).unwrap();
+    super::bookmark(&mut harness.control, at(155), None).unwrap();
     assert_eq!(recorded(&harness), [("bookmark", at(155))], "the recording's marker");
     let manual = shown(&mut harness, 160);
     let bookmarks = moments(&manual).into_iter().filter(|id| *id == "bookmark").count();

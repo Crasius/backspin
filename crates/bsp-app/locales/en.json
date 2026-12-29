@@ -449,7 +449,7 @@
     "failed": "Retention could not delete clips: {error}.",
     "deleted": "Retention deleted {count, plural, one {1 clip} other {{count} clips}} ({freed}): {why}.",
     "kept": "Retention left {count, plural, one {1 clip} other {{count} clips}} in place: Windows kept the files, another program may have them open.",
-    "old": "{old} older than {days}\u00a0days",
+    "old": "{old} older than {days} days",
     "over": "{over} over their storage budget"
   },
   "split": {
@@ -486,8 +486,6 @@
     "needs_exe": "it names no program but needs one"
   },
   "addon": {
-    "look": "Use the add-on's own colours",
-    "look_where": "On its pages, dialogs and panels",
     "title": "Add-ons",
     "about": "About {name}",
     "start_again": "Start again",
@@ -528,6 +526,8 @@
       "storage": "A place for your clips",
       "region": "Inside another add-on"
     },
+    "look": "Use the add-on's own colours",
+    "look_where": "On its pages, dialogs and panels",
     "may": {
       "title": "What it may do",
       "internet": "Connect to {host}",
@@ -535,13 +535,15 @@
       "storage": "Copy clips to the place you set up",
       "files_of": "Read files of {name}",
       "files": "Read the game's files",
+      "files_earlier": "Read the collections you made before",
       "home_network": "Offer clips to devices at home",
       "change_clips": "Change your clips",
       "make_clips": "Add new clips",
       "delete_clips": "Delete clips",
       "record": "Start and stop recordings",
       "game": "Notice what happens in the game",
-      "input": "See your recorded keys and mouse moves"
+      "input": "See your recorded keys and mouse moves",
+      "sound": "Hear the sound of your clips, your microphone too"
     },
     "stopped": "Stopped. It starts again when you need it.",
     "paused": "Stopped several times and is paused.",
@@ -564,15 +566,28 @@
     "foot": "{needs} · Version {version}",
     "program_ended": "Its program ended.",
     "no_answer": "Its program did not answer.",
-    "jobs": "Add-ons at work"
+    "jobs": "Add-ons at work",
+    "look": "Use the add-on's own colours",
+    "look_where": "On its pages, dialogs and panels",
+    "colours": "Pick it as your colours",
+    "colours_where": "In the settings, under General",
+    "version": "Version {version}"
   },
   "ask": {
+    "from": "From the add-on {name}",
+    "delete": {
+      "one": "Delete “{title}”?",
+      "many": "Delete {count} clips?",
+      "why": "This can't be undone. Copies elsewhere stay.",
+      "yes": "Delete"
+    },
     "failed": "{name} could not do that.",
     "no_picker": "The folder window did not open: {why}",
     "send": {
       "title": "Send to {to}?",
       "clip": "“{clip}”, {size}, leaves this PC.",
       "clips": "{count, plural, one {{count} clip} other {{count} clips}}, {size}, will leave this PC.",
+      "as_set_up": "Clips go there as you set it up.",
       "from_now_on": "After this, {name} sends to {to} without asking.",
       "yes": "Send"
     },

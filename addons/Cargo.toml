@@ -12,12 +12,26 @@ rust-version = "1.99.1"
 license-file = "../LICENSE"
 publish = false
 
+# Who the user reads as the author of these.
+[workspace.metadata.backspin]
+author = "Northbyte"
+
 [workspace.dependencies]
 backspin = { path = "../crates/backspin" }
+# What a game is and its trackers; only `kit-game` and the games need them.
+bsp-integration = { path = "../crates/bsp-integration" }
+bsp-model = { path = "../crates/bsp-model" }
+game-aimlab = { path = "../crates/game-aimlab" }
+game-cs2 = { path = "../crates/game-cs2" }
+game-dota2 = { path = "../crates/game-dota2" }
+game-kovaaks = { path = "../crates/game-kovaaks" }
+game-league = { path = "../crates/game-league" }
+game-valorant = { path = "../crates/game-valorant" }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 # Libraries for add-ons that are no add-on themselves.
 kit-matches = { path = "kit-matches" }
 kit-moments = { path = "kit-moments" }
+kit-runs = { path = "kit-runs" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -32,6 +46,7 @@ missing_panics_doc = "allow"
 # A handler takes what the place hands it.
 needless_pass_by_value = "allow"
 unused_async = "allow"
+unused_async_trait_impl = "allow"
 # A handler and a view are methods, whether or not they look at the add-on.
 unused_self = "allow"
 match_bool = "allow"

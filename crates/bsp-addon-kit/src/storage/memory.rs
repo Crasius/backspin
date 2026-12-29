@@ -5,7 +5,9 @@
 //! A test holds for the place it was made at ([`fingerprint`]): with another bucket, folder or
 //! account the next clip waits for a new one.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::io;
 use std::path::PathBuf;
 
 use backspin_contract::encode;
@@ -32,6 +34,37 @@ struct File {
     check: Option<TargetCheck>,
     measured: Option<LineMeasurement>,
     is_paused: bool,
+    /// Places whose copies are recorded under another id than theirs ([`Before::name`]), by theirs.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    names: BTreeMap<String, TargetId>,
+}
+
+/// What was known of a place before the storages were add-ons of the host.
+#[derive(Default)]
+pub struct Before {
+    /// The id its copies are recorded under.
+    pub name: Option<TargetId>,
+    pub check: Option<TargetCheck>,
+    pub measured: Option<LineMeasurement>,
+}
+
+impl Before {
+    /// Writes it down for `target`, the place of the add-on `addon`.
+    pub fn keep(self, paths: &AppPaths, addon: &AddonId, target: &Target) -> io::Result<()> {
+        let name = self.name.map(|name| (target_id(target).as_str().to_owned(), name));
+        let own = File {
+            place: fingerprint(target),
+            check: self.check,
+            measured: self.measured,
+            is_paused: false,
+            names: name.into_iter().collect(),
+        };
+        save_json(&file_of(paths, addon), &own)
+    }
+}
+
+fn file_of(paths: &AppPaths, addon: &AddonId) -> PathBuf {
+    paths.addon_dir(addon).join("storage.json")
 }
 
 /// The file and what stands in it (module doc).
@@ -42,7 +75,7 @@ pub(super) struct Memory {
 
 impl Memory {
     pub(super) fn load(paths: &AppPaths, addon: &AddonId, target: &Target) -> Self {
-        let path = paths.addon_dir(addon).join("storage.json");
+        let path = file_of(paths, addon);
         let loaded = load_json::<File>(&path);
         if let Some(note) = &loaded.note {
             tracing::warn!("What was known of the storage {addon} starts over: {note:?}");
@@ -139,7 +172,8 @@ impl Standing {
     }
 
     pub(super) fn target_id(&self) -> TargetId {
-        target_id(&self.said.target)
+        let id = target_id(&self.said.target);
+        self.memory.own.names.get(id.as_str()).cloned().unwrap_or(id)
     }
 
     /// Whether the user said where the place is.
@@ -168,7 +202,8 @@ impl Standing {
     pub(super) fn limits(&self) -> NetworkLimits {
         let line = self.said.line.clone().unwrap_or_default();
         let mbit = |most: u32| Bitrate::from_mbps(most.clamp(1, 4000));
-        let hours = line.hours.map(|(start, end)| TimeWindow { days: Weekdays::ALL, start, end });
+        let hours =
+            line.hours.map(|own| TimeWindow { days: Weekdays::ALL, start: own.from, end: own.to });
         let mut limits = NetworkLimits {
             rate_limit: line.most.map(mbit),
             line: line.speed.map(mbit),

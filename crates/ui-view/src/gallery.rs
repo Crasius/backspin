@@ -1,5 +1,11 @@
 //! Every kind of node on the pages of a played add-on, written as one writes an add-on. With
 //! `BSP_SHOTS` set the pages are kept as pictures, to be looked at beside the app's own.
+#![expect(
+    clippy::unused_self,
+    clippy::unused_async,
+    clippy::unused_async_trait_impl,
+    reason = "handlers and painters are methods, as in any add-on; here nothing comes of them"
+)]
 
 use backspin::contract::clip::ClipId;
 use backspin::contract::place::{Place, Subject};
@@ -28,6 +34,9 @@ impl Addon for Gallery {
         app.page("matches", "Matches", Self::matches);
         app.page("sheet", "Sheet", Self::pick_page);
         app.page("layout", "Layout", Self::layout_page);
+        app.page("all", "League companion", Self::all);
+        app.page("beside", "Friends", Self::friends);
+        app.opens("beside");
         app.rail("Collections", Self::rail);
     }
 
@@ -315,7 +324,7 @@ impl Gallery {
                 pick("Cannot be used", "It says why.").disabled("Only with a subscription"),
             )),
             stack((
-                picture(asset("cover")).height(160.0),
+                picture(asset("cover")).height(160.0).grow(),
                 row(chip("0:42")).align(Align::End),
                 button("Play").icon(Icon::PLAY).primary().align(Align::Center),
             )),
@@ -350,6 +359,169 @@ impl Gallery {
                 .icon(Icon::FOLDER_SIMPLE),
         ))
     }
+
+    /// One page with every kind of node: the picture of the documentation.
+    fn all(&self) -> View {
+        let head = row((
+            picture(letters("League Companion")).size(40.0),
+            column((title("League companion"), small("14 matches · 9 won · last played today")))
+                .gap(Space::Tiny),
+            spacer(),
+            segments(["All", "Ranked", "ARAM"], &self.way),
+            menu("More", Self::entries()),
+            button("Make a video").icon(Icon::FILM_STRIP).primary().on_click(Self::nothing),
+        ));
+        column((
+            head,
+            tabs(["Match", "Champions", "Builds", "Season"], &self.tab),
+            split(0.63, self.match_side(), scroll(self.tool_side())).grow(),
+        ))
+        .grow()
+    }
+
+    fn match_side(&self) -> View {
+        let count = |word: &str, count: u32| chip(format!("{count} {word}"));
+        let facts = column((
+            row((
+                picture(asset("Ahri")).size(48.0).round().hint("Ahri"),
+                column((
+                    row((heading("Ahri"), chip("Victory").tone(Tone::Good))).gap(Space::Small),
+                    small("Ranked Solo · 31 min · today 21:40"),
+                ))
+                .gap(Space::Tiny),
+            )),
+            row((
+                stat("12 / 3 / 9", "K / D / A"),
+                stat("214", "CS"),
+                stat("7.0", "KDA").tone(Tone::Good),
+            ))
+            .gap(Space::Large),
+            drawing(Self::gold()).hint("Gold over time"),
+            wrap((count("kills", 12), count("towers", 3), count("dragons", 2), count("wards", 21))),
+            text("You were ahead from the first dragon on and closed it with an ace at the Baron."),
+        ))
+        .grow();
+        let search = field(&self.words).placeholder("Champion").icon(Icon::MAGNIFYING_GLASS);
+        column((
+            row((player(ClipId(7)).width(420.0).height(236.0), facts))
+                .align(Align::Start)
+                .gap(Space::Large),
+            section("Clips of this match", clip_grid([ClipId(1), ClipId(2), ClipId(3), ClipId(9)])),
+            row((
+                section("Blue team", table(Self::players(true))).grow(),
+                section("Red team", table(Self::players(false))).grow(),
+            ))
+            .align(Align::Start)
+            .gap(Space::Large),
+            divider(),
+            row((heading("Match history"), small("210 matches"), spacer(), search.width(220.0))),
+            list(210, 56.0, |at| Self::row_of(at, at == 0)),
+        ))
+        .grow()
+    }
+
+    fn gold() -> Drawing {
+        let own = [58.0, 52.0, 55.0, 40.0, 44.0, 30.0, 24.0, 27.0, 14.0];
+        let points = (0_u8..).zip(own).map(|(at, y)| [8.0 + f32::from(at) * 48.0, y]).collect();
+        let mut chart = Drawing::new(400.0, 84.0);
+        for y in [14.0, 38.0, 62.0] {
+            chart = chart.line(vec![[0.0, y], [400.0, y]], 1.0, Color::Line);
+        }
+        let mut chart =
+            chart.line(points, 2.0, Tone::Accent).circle([392.0, 14.0], 4.0, Tone::Accent);
+        for (at, minute) in (0_u8..).zip(["0", "10", "20", "31 min"]) {
+            let align = if at == 3 { Anchor::RightTop } else { Anchor::LeftTop };
+            let at = [f32::from(at) * 133.3, 70.0];
+            chart = chart.shape(Shape::Text {
+                at,
+                text: minute.into(),
+                size: 11.0,
+                color: Color::Muted,
+                align,
+            });
+        }
+        chart
+    }
+
+    fn players(is_blue: bool) -> Vec<View> {
+        let skip = usize::from(!is_blue);
+        let player = |(at, (name, ..)): (usize, &(&'static str, &str, bool))| {
+            let (kills, deaths) = ((at * 7 + 5 * skip) % 13, (at * 5 + skip) % 8);
+            row((
+                picture(asset(*name)).size(28.0).round().hint(*name),
+                label(*name),
+                text(format!("{kills} / {deaths} / 9")),
+                (at == 0).then(|| icon(Icon::TROPHY).tone(Tone::Accent).hint("Best of the team")),
+                small(format!("{} CS", 9 + at * 47)),
+            ))
+        };
+        NAMES.iter().skip(skip).take(5).enumerate().map(player).collect()
+    }
+
+    fn friends(&self) -> View {
+        card(row((
+            picture(asset("Mara")).size(28.0).round().hint("Mara"),
+            column((label("Mara played this match too"), small("Her clip starts at 28:04")))
+                .gap(Space::None)
+                .grow(),
+            button("Show").on_click(Self::nothing),
+        )))
+    }
+
+    fn tool_side(&self) -> View {
+        let cover = stack((
+            picture(asset("cover")).height(150.0).grow(),
+            row(chip("0:42")).align(Align::End).pad(Space::Small),
+            button("Play").icon(Icon::PLAY).primary().align(Align::Center),
+        ));
+        let waiting = card((
+            skeleton().height(14.0).width(120.0),
+            skeleton().height(10.0),
+            skeleton().height(10.0).width(90.0),
+        ));
+        let rows = [
+            pick_row("aces", "Aces", true).detail("12 clips"),
+            pick_row("clutch", "Clutches", None).detail("1 of 3"),
+            pick_row("fun", "Funny moments", false).detail("4 clips").icon(Icon::STAR),
+        ];
+        let devices = select(["Speakers", "Headset"], 0).on_change(Self::chosen);
+        column((
+            section("Collections", self.rail()),
+            section(
+                "Add to",
+                picker("Search or type a new name", rows).on_create("Create", Self::named),
+            ),
+            section(
+                "Highlights",
+                (
+                    setting("Save a clip for every kill", toggle(&self.is_on)),
+                    setting("Keep for", number(&self.days, 1.0..=365.0).unit("days")),
+                    setting("Volume", slider(&self.volume, 0.0..=100.0).unit("%"))
+                        .hint("How loud the game is under the music."),
+                    setting("Play on", devices),
+                ),
+            ),
+            text_field("The Baron fight at 28:10 belongs into the film.").lines(2).hint("Note"),
+            row((check("With deaths", &self.is_off), check("Only mine", &self.is_on))),
+            cover,
+            grid(
+                2,
+                (card((label("Uploading"), progress(0.42), small("42 % · 18 s left"))), waiting),
+            ),
+            row((
+                qr("https://backspin-clips.com/s/8Jk2").size(124.0),
+                column((
+                    heading("On your phone"),
+                    text("Point its camera at the code."),
+                    link("Open the page", "https://backspin-clips.com"),
+                ))
+                .grow(),
+            )),
+            region("beside"),
+            empty(Icon::USERS, "Nobody to compare with", "Add a friend and see both of you here."),
+        ))
+        .pad(Space::Small)
+    }
 }
 
 /// The tree of a page.
@@ -360,4 +532,9 @@ pub(crate) fn page(id: &str) -> Node {
 /// The tree of the list on the left of the wall.
 pub(crate) fn rail() -> Node {
     TestApp::<Gallery>::new().place(&Place::Rail, Subject::None).tree().clone()
+}
+
+/// What another add-on shows on the page that has everything.
+pub(crate) fn beside() -> Node {
+    TestApp::<Gallery>::new().page("beside").tree().clone()
 }

@@ -145,8 +145,10 @@ impl Keeper {
                         continue;
                     }
                     // After a failure only the user's own start tries again.
-                    let is_down =
-                        matches!(*self.state.lock().unwrap_or_else(PoisonError::into_inner), State::Down(_));
+                    let is_down = matches!(
+                        *self.state.lock().unwrap_or_else(PoisonError::into_inner),
+                        State::Down(_)
+                    );
                     if is_down {
                         continue;
                     }
@@ -206,7 +208,10 @@ impl Keeper {
                 Ok(client) => {
                     self.say(&client, &ToHost::Hello { who: Who::App, contract: CONTRACT });
                     let is_view = |message: &ToHost| {
-                        matches!(message, ToHost::Show { .. } | ToHost::Hide(_) | ToHost::Act { .. })
+                        matches!(
+                            message,
+                            ToHost::Show { .. } | ToHost::Hide(_) | ToHost::Act { .. }
+                        )
                     };
                     waiting.iter().filter(|said| !is_view(said)).for_each(|said| {
                         self.say(&client, said);

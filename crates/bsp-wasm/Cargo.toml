@@ -17,8 +17,13 @@ compile = ["wasmtime/cranelift"]
 
 [dependencies]
 backspin-contract.workspace = true
+# The random bytes an add-on's library asks for.
+ring.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 wasmtime.workspace = true
 # The processor time of the calling thread (src/platform.rs).
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[dev-dependencies]
+wat = "1"

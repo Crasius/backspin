@@ -154,11 +154,8 @@ impl Parts for AppParts<'_> {
         let Some(entry) = self.entry(clip) else { return };
         let room = ui.max_rect();
         let size = vec2(room.width(), room.width() / SHAPE);
-        let size = if size.y > room.height() {
-            vec2(room.height() * SHAPE, room.height())
-        } else {
-            size
-        };
+        let size =
+            if size.y > room.height() { vec2(room.height() * SHAPE, room.height()) } else { size };
         let corner = pos2(room.center().x - size.x / 2.0, room.top());
         self.clip(ui, Rect::from_min_size(corner, size), entry);
     }

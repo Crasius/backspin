@@ -157,6 +157,13 @@ pub fn adds(id: &str, place: Place, title: &str, game: Option<&str>) -> Contribu
 #[derive(Default)]
 pub struct Painted(HashMap<Picture, TextureHandle>);
 
+impl Painted {
+    /// Whether `picture` stood on the screen since the page opened.
+    pub fn has(&self, picture: &Picture) -> bool {
+        self.0.contains_key(picture)
+    }
+}
+
 impl Pictures for Painted {
     fn picture(&mut self, ctx: &Context, _: &str, picture: &Picture, _: Vec2) -> Shown {
         if matches!(picture, Picture::Asset(name) if name == "missing") {

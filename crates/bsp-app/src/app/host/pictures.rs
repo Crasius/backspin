@@ -6,11 +6,17 @@
 //! picture that is missing is looked for again once an add-on shows something new: a kept one
 //! comes a moment after the view that names it.
 //!
+//! **A picture that changed** ([`Shelf::kept`], [`Shelf::clips_changed`]) is read again when it is
+//! drawn next; the old one stands until the new one is there.
+//!
+//! **A picture has measure:** at most [`LARGEST`] pixels a side and [`MOST_BYTES`] of file, checked
+//! before anything is decoded; a larger one is missing. [`AT_ONCE`] of them are read at a time.
+//!
 //! **Bound:** [`BUDGET`] of textures, the ones nobody drew for longest go first
 //! ([`TextureMemory`]). At idle it holds what is on the screen.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -31,6 +37,11 @@ use crate::app::App;
 
 static HOLDER: Holder = Holder::new("add-on pictures");
 const BUDGET: usize = 64 << 20;
+const LARGEST: u32 = 4096;
+const MOST_BYTES: u64 = 16 << 20;
+/// What decoding one picture may take: [`LARGEST`] squared in four bytes a pixel, read and turned.
+const MOST_MEMORY: u64 = 2 * 4 * (LARGEST as u64) * (LARGEST as u64);
+const AT_ONCE: usize = 2;
 /// The widths a picture is decoded at: the next one above what it is drawn in.
 const WIDTHS: [u32; 6] = [64, 128, 256, 512, 1024, 2048];
 
@@ -41,12 +52,18 @@ enum State {
 }
 
 struct Slot {
+    addon: String,
+    picture: Picture,
+    /// What it was asked for at; zero once it changed.
     width: u32,
     state: State,
+    /// Its latest wish: what an earlier one brings is old.
+    wish: u64,
 }
 
 struct Wish {
     id: Id,
+    number: u64,
     addon: String,
     picture: Picture,
     width: u32,
@@ -59,12 +76,15 @@ pub struct Shelf(Rc<RefCell<Inner>>);
 
 struct Inner {
     slots: HashMap<Id, Slot>,
-    wishes: Vec<Wish>,
+    /// What was asked for and is not being read yet, the first first.
+    wishes: VecDeque<Wish>,
+    wished: u64,
+    reading: usize,
     memory: TextureMemory<Id>,
     /// Game art comes from the settings, which hold its texture.
     games: HashMap<String, Option<TextureHandle>>,
-    came: Receiver<(Id, u32, Option<ColorImage>)>,
-    send: Sender<(Id, u32, Option<ColorImage>)>,
+    came: Receiver<(Id, u64, Option<ColorImage>)>,
+    send: Sender<(Id, u64, Option<ColorImage>)>,
 }
 
 impl Default for Inner {
@@ -72,7 +92,9 @@ impl Default for Inner {
         let (send, came) = mpsc::channel();
         Self {
             slots: HashMap::new(),
-            wishes: Vec::new(),
+            wishes: VecDeque::new(),
+            wished: 0,
+            reading: 0,
             memory: TextureMemory::new(&HOLDER, BUDGET),
             games: HashMap::new(),
             came,
@@ -91,7 +113,30 @@ impl Pictures for Shelf {
     }
 }
 
+impl Shelf {
+    /// `addon` kept another picture under `name`, or none any more.
+    pub fn kept(&self, addon: &str, name: &str) {
+        self.0.borrow_mut().changed(|slot| {
+            slot.addon == addon && matches!(&slot.picture, Picture::Kept(own) if own == name)
+        });
+    }
+
+    /// These clips may have other pictures now; an empty list means any clip may.
+    pub fn clips_changed(&self, clips: &[ClipId]) {
+        self.0.borrow_mut().changed(|slot| match &slot.picture {
+            Picture::Clip(clip) | Picture::ClipAt(clip, _) => {
+                clips.is_empty() || clips.contains(clip)
+            }
+            _ => false,
+        });
+    }
+}
+
 impl Inner {
+    fn changed(&mut self, is_it: impl Fn(&Slot) -> bool) {
+        self.slots.values_mut().filter(|slot| is_it(slot)).for_each(|slot| slot.width = 0);
+    }
+
     fn picture(&mut self, ctx: &Context, addon: &str, picture: &Picture, size: Vec2) -> Shown {
         if let Picture::Game(game) = picture {
             return match self.games.get(game) {
@@ -124,12 +169,21 @@ impl Inner {
                 }
             };
         }
-        // A larger one is on its way; the smaller stands meanwhile.
-        let wish = Wish { id, addon: addon.to_owned(), picture: picture.clone(), width };
-        self.wishes.push(wish);
+        // A larger or a newer one is on its way; the one there stands meanwhile.
+        self.wished += 1;
+        let number = self.wished;
+        let wish = Wish { id, number, addon: addon.to_owned(), picture: picture.clone(), width };
+        self.wishes.push_back(wish);
         ctx.request_repaint();
-        let slot = self.slots.entry(id).or_insert(Slot { width, state: State::Loading });
+        let slot = self.slots.entry(id).or_insert_with(|| Slot {
+            addon: addon.to_owned(),
+            picture: picture.clone(),
+            width,
+            state: State::Loading,
+            wish: number,
+        });
         slot.width = width;
+        slot.wish = number;
         match &slot.state {
             State::Ready(texture) => shown(texture),
             _ => {
@@ -154,8 +208,12 @@ pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
     let mut shelf = shelf.0.borrow_mut();
     let shelf = &mut *shelf;
     let (pass, now) = (ctx.cumulative_pass_nr(), ctx.input(|input| input.time));
-    while let Ok((id, width, image)) = shelf.came.try_recv() {
-        let state = match image {
+    while let Ok((id, number, image)) = shelf.came.try_recv() {
+        shelf.reading -= 1;
+        let Some(slot) = shelf.slots.get_mut(&id).filter(|slot| slot.wish == number) else {
+            continue;
+        };
+        slot.state = match image {
             Some(image) => {
                 shelf.memory.add(id, image.size, pass, now);
                 let name = "a picture of an add-on";
@@ -163,7 +221,6 @@ pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
             }
             None => State::Missing,
         };
-        shelf.slots.insert(id, Slot { width, state });
     }
     for gone in shelf.memory.sweep(pass, now) {
         shelf.slots.remove(&gone);
@@ -176,18 +233,24 @@ pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
         let art = ui_settings::quick::game_art(&mut app.settings, ctx, &GameId::new(&game));
         shelf.games.insert(game, art);
     }
-    for wish in std::mem::take(&mut shelf.wishes) {
-        let (id, width) = (wish.id, wish.width);
-        let Some(from) = find(app, &wish) else {
-            shelf.slots.insert(id, Slot { width, state: State::Missing });
+    while shelf.reading < AT_ONCE
+        && let Some(wish) = shelf.wishes.pop_front()
+    {
+        let (id, number, width) = (wish.id, wish.number, wish.width);
+        let Some(slot) = shelf.slots.get_mut(&id).filter(|slot| slot.wish == number) else {
             continue;
         };
+        let Some(from) = find(app, &wish) else {
+            slot.state = State::Missing;
+            continue;
+        };
+        shelf.reading += 1;
         let (send, ctx) = (shelf.send.clone(), ctx.clone());
         let source = Arc::clone(&app.sources.pictures);
         app.background.spawner().spawn(move || {
             let image = read(&from, width, &source);
             // The shelf is gone with the app.
-            if send.send((id, width, image)).is_ok() {
+            if send.send((id, number, image)).is_ok() {
                 ctx.request_repaint();
             }
         });
@@ -239,10 +302,41 @@ fn read(from: &From, width: u32, source: &PictureSource) -> Option<ColorImage> {
 
 /// A PNG or JPEG scaled to at most `width` pixels at its longer side.
 fn file_picture(file: &Path, width: u32) -> Option<ColorImage> {
-    let image = image::ImageReader::open(file).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    if std::fs::metadata(file).ok()?.len() > MOST_BYTES {
+        return None;
+    }
+    let mut reader = image::ImageReader::open(file).ok()?.with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(LARGEST);
+    limits.max_image_height = Some(LARGEST);
+    limits.max_alloc = Some(MOST_MEMORY);
+    reader.limits(limits);
+    let image = reader.decode().ok()?;
     let is_larger = image.width().max(image.height()) > width;
     let image = if is_larger { image.thumbnail(width, width) } else { image };
     let image = image.into_rgba8();
     let size = [image.width() as usize, image.height() as usize];
     Some(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_larger_than_any_screen_is_missing_before_it_is_decoded() {
+        let folder = std::env::temp_dir().join(format!("bsp-app-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let read = |name: &str, width, height| {
+            let file = folder.join(name);
+            image::GrayImage::new(width, height).save(&file).unwrap();
+            file_picture(&file, 64).map(|picture| picture.size)
+        };
+        assert_eq!(read("good.png", 128, 64), Some([64, 32]));
+        assert_eq!(read("high.png", 8, LARGEST + 1), None);
+        assert_eq!(read("wide.png", LARGEST + 1, 8), None);
+        std::fs::write(folder.join("heavy.png"), vec![0; 17 << 20]).unwrap();
+        assert!(file_picture(&folder.join("heavy.png"), 64).is_none());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }

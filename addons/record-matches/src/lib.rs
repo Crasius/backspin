@@ -2,15 +2,16 @@
 
 use std::collections::BTreeMap;
 
+use backspin::contract::message::RunId;
 use backspin::prelude::*;
 use backspin::recorder::Recording;
 use kit_matches::{MatchEnded, MatchStarted};
 
 #[derive(Default)]
 struct RecordMatches {
-    /// The games it shall record now. A recording goes on as long as this holds it; there is none
-    /// before the recorder has begun, or while the user records.
-    wanted: State<BTreeMap<String, Option<Recording>>>,
+    /// The runs of games it shall record now. A recording goes on as long as this holds it; there
+    /// is none before the recorder has begun, or while the user records.
+    wanted: State<BTreeMap<RunId, Option<Recording>>>,
 }
 
 #[derive(Settings)]
@@ -53,7 +54,8 @@ fn wanted(game: &str) -> What {
 impl RecordMatches {
     async fn match_started(&self, own: MatchStarted) -> Result {
         if wanted(&own.game) == What::Matches {
-            self.record(own.game, "Whole match").await?;
+            let Some(run) = app::run_of(&own.game) else { return Ok(()) };
+            self.record(&run, "Whole match").await?;
         }
         Ok(())
     }
@@ -61,28 +63,31 @@ impl RecordMatches {
     fn match_ended(&self, own: MatchEnded) {
         // A recording of the whole game goes on over all its matches.
         if wanted(&own.game) != What::Game {
-            self.stop(&own.game);
+            // Without a run the game has closed, and that has stopped it.
+            if let Some(run) = app::run_of(&own.game) {
+                self.stop(&run);
+            }
         }
     }
 
     async fn game_started(&self, GameStarted(run): GameStarted) -> Result {
         if wanted(&run.game) == What::Game {
-            self.record(run.game, &run.game_name).await?;
+            self.record(&run, &run.game_name).await?;
         }
         Ok(())
     }
 
     /// Also for a match that never said it was over.
     fn game_ended(&self, GameEnded(run): GameEnded) {
-        self.stop(&run.game);
+        self.stop(&run);
     }
 
-    async fn record(&self, game: String, title: &str) -> Result {
-        self.wanted.update(|wanted| drop(wanted.insert(game.clone(), None)));
-        match recorder::record(title).await {
+    async fn record(&self, run: &GameRun, title: &str) -> Result {
+        self.wanted.update(|wanted| drop(wanted.insert(run.id, None)));
+        match recorder::record(run, title).await {
             Ok(recording) => self.wanted.update(|wanted| {
                 // The match can be over before the recorder has begun; then this ends it.
-                if let Some(own) = wanted.get_mut(&game) {
+                if let Some(own) = wanted.get_mut(&run.id) {
                     *own = Some(recording);
                 }
             }),
@@ -93,8 +98,8 @@ impl RecordMatches {
         Ok(())
     }
 
-    fn stop(&self, game: &str) {
-        self.wanted.update(|wanted| drop(wanted.remove(game)));
+    fn stop(&self, run: &GameRun) {
+        self.wanted.update(|wanted| drop(wanted.remove(&run.id)));
     }
 }
 

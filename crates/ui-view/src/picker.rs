@@ -50,8 +50,9 @@ pub(crate) fn height(node: &Node) -> f32 {
     let Kind::Picker { rows, create, .. } = &node.kind else { return 0.0 };
     #[expect(clippy::cast_precision_loss, reason = "a few headings")]
     let all = rows_high(rows.len()) + headings(rows) as f32 * HEADING;
-    let create = if create.is_some() { LINE + ROW } else { 0.0 };
-    tokens::HEAD_CONTROL + FIELD_GAP + all.min(rows_high(MOST)) + create
+    // While a new name is offered it takes its place from the rows, which are fewer by then.
+    let least = if create.is_some() { ROW + LINE + ROW } else { ROW };
+    tokens::HEAD_CONTROL + FIELD_GAP + all.min(rows_high(MOST)).max(least)
 }
 
 /// The places of the names that fit `typed`, best first; all of them while nothing is typed.
@@ -89,7 +90,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
     let is_entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
     let fitting = fitting(&typed, rows.iter().map(|row| row.label.as_str()));
     let offer = create.as_deref().zip(new_name(&typed, rows));
-    let foot = if create.is_some() { LINE + ROW } else { 0.0 };
+    let foot = if offer.is_some() { LINE + ROW } else { 0.0 };
     let list = Rect::from_min_max(
         pos2(rect.left(), field_rect.bottom() + FIELD_GAP),
         pos2(rect.right(), rect.bottom() - foot),
@@ -297,7 +298,7 @@ mod tests {
         let names = ["Best aces", "Aces", "Clutches", "Ace of the day"];
         assert_eq!(fitting("ace", names.into_iter()), [1, 3, 0]);
         assert_eq!(fitting("  ", names.into_iter()), [0, 1, 2, 3], "all while nothing is typed");
-        assert!(fitting("montage", names.into_iter()).is_empty());
+        assert_eq!(fitting("montage", names.into_iter()), [0_usize; 0]);
     }
 
     #[test]

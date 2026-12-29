@@ -96,27 +96,32 @@ fn row(
     let id = &addon.package.id;
     let values = standing(addon);
     let is_set = addon.secrets.contains(&setting.key);
-    let words = (setting.label.as_str(), (!setting.hint.is_empty()).then_some(setting.hint.as_str()));
+    let words =
+        (setting.label.as_str(), (!setting.hint.is_empty()).then_some(setting.hint.as_str()));
     let room = control_size(&setting.kind, ui.available_width());
     let height = panel::setting_height(ui, ui.available_width(), words, room);
-    rows.setting_of(ui, height, words, |ui| {
-        if !matters(setting, &values) {
-            ui.disable();
-        }
-        if let SettingKind::Secret { placeholder } = &setting.kind {
-            let typed = secret(ui, drafts, (id, setting), (placeholder, is_set))?;
-            return Some(Changed::Secret(id.clone(), setting.key.clone(), typed));
-        }
-        if setting.kind == SettingKind::Folder
-            && Button::secondary(t!("addon.change")).named(&setting.label).show(ui).clicked()
-        {
-            return Some(Changed::Folder(id.clone(), setting.key.clone()));
-        }
-        let value = control(ui, drafts, (id, setting), values.get(&setting.key))?;
-        let mut values = values;
-        values.insert(setting.key.clone(), value);
-        Some(Changed::Values(id.clone(), None, values))
-    })
+    // Two settings under different headings may have the same name.
+    let row = |ui: &mut Ui| {
+        rows.setting_of(ui, height, words, |ui| {
+            if !matters(setting, &values) {
+                ui.disable();
+            }
+            if let SettingKind::Secret { placeholder } = &setting.kind {
+                let typed = secret(ui, drafts, (id, setting), (placeholder, is_set))?;
+                return Some(Changed::Secret(id.clone(), setting.key.clone(), typed));
+            }
+            if setting.kind == SettingKind::Folder
+                && Button::secondary(t!("addon.change")).named(&setting.label).show(ui).clicked()
+            {
+                return Some(Changed::Folder(id.clone(), setting.key.clone()));
+            }
+            let value = control(ui, drafts, (id, setting), values.get(&setting.key))?;
+            let mut values = values;
+            values.insert(setting.key.clone(), value);
+            Some(Changed::Values(id.clone(), None, values))
+        })
+    };
+    ui.push_id(&setting.key, row).inner
 }
 
 /// The most room the control of a kind takes in a row `row` wide.
@@ -148,7 +153,8 @@ fn control(
             changed.then_some(SettingValue::Switch(is_on))
         }
         SettingKind::Number { min, max, step, unit } => {
-            let current = if let Some(SettingValue::Number(number)) = value { *number } else { *min };
+            let current =
+                if let Some(SettingValue::Number(number)) = value { *number } else { *min };
             if !unit.is_empty() {
                 let ink = theme::palette(ui.ctx()).text_secondary;
                 let words = egui::RichText::new(unit).font(TypeRole::Small.font()).color(ink);
@@ -165,12 +171,14 @@ fn control(
             };
             number(ui, &shown, tokens::ROW_STEPPER_WIDTH).map(SettingValue::Number)
         }
-        SettingKind::Choice { values, choices } => {
+        SettingKind::Choice { choices } => {
             let labels: Vec<&str> = choices.iter().map(|choice| choice.label.as_str()).collect();
-            let mut at = values.iter().position(|value| value == said).unwrap_or(0);
+            let mut at = choices.iter().position(|choice| choice.value == said).unwrap_or(0);
             let look = Look::Panel(tokens::PANEL_DROPDOWN_WIDTH);
             let changed = dropdown::choose(ui, look, &labels, &mut at, label);
-            changed.then(|| SettingValue::Text(values.get(at).cloned().unwrap_or_default()))
+            changed.then(|| {
+                SettingValue::Text(choices.get(at).map(|own| own.value.clone()).unwrap_or_default())
+            })
         }
         SettingKind::Text { placeholder } => {
             typed(ui, drafts, (addon, setting), (placeholder, said)).map(SettingValue::Text)

@@ -228,6 +228,7 @@ fn record(harness: &mut Harness, secs: i64, number: u64) -> Feeds {
         markers,
         rate_changed: Arc::default(),
         facets: Arc::default(),
+        known: Arc::default(),
         input: None,
     };
     let (recording, feeds) = RecordingRun::start(1 << 16, 1 << 16, build, drop).unwrap();
@@ -253,7 +254,7 @@ fn a_reported_match_gives_one_clip_a_round_in_order_cut_from_the_ring_at_its_win
     assert!(before < at(10), "the status took {before:?}");
     harness.run_to(at(36));
     // A bookmark inside round 1's window: the report does not bring it.
-    control_clips::bookmark(&mut harness.control, at(36)).unwrap();
+    control_clips::bookmark(&mut harness.control, at(36), None).unwrap();
     let ended = play(&mut harness, 4);
     assert_eq!(harness.control.holder_run().policy.stats().requests, 0, "no live source clipped");
     hand_over(&mut harness, Ok(stated(4)), ended + 2);

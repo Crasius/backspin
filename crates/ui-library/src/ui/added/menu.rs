@@ -55,6 +55,7 @@ impl Target<'_> {
             Track::Game => AudioTrackKind::Game,
             Track::Others => AudioTrackKind::System,
             Track::Microphone => AudioTrackKind::Microphone,
+            Track::Newer => return Some(NO_TRACK),
         };
         let has_track = |clip: &ClipId| {
             let entry = self.model.entry(*clip);
@@ -266,9 +267,9 @@ fn shortcut(named: &str) -> Option<KeyboardShortcut> {
     let mut key = None;
     for part in named.split('+').map(str::trim) {
         match part.to_ascii_lowercase().as_str() {
-            "ctrl" => modifiers = modifiers | Modifiers::COMMAND,
-            "shift" => modifiers = modifiers | Modifiers::SHIFT,
-            "alt" => modifiers = modifiers | Modifiers::ALT,
+            "ctrl" => modifiers |= Modifiers::COMMAND,
+            "shift" => modifiers |= Modifiers::SHIFT,
+            "alt" => modifiers |= Modifiers::ALT,
             _ => key = Some(Key::from_name(part)?),
         }
     }

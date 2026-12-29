@@ -19,9 +19,12 @@ mod field;
 mod gallery;
 mod items;
 mod layout;
+mod limits;
 mod list;
 mod look;
 pub mod looks;
+#[cfg(test)]
+mod measure;
 mod menus;
 pub mod painter;
 pub mod parts;

@@ -36,6 +36,7 @@ bsp-decode.workspace = true
 # The digest a storage's place is told apart by (src/storage/kept.rs).
 ring.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 # The store of addresses somebody else signed (src/storage/signed.rs).
 ureq.workspace = true
@@ -63,9 +64,9 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bsp-cloud = { workspace = true, features = ["test-support"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 # The strip tests: a fixture clip, decoded on the pattern backend.
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-decode = { workspace = true, features = ["test-support"] }
-serde_json.workspace = true

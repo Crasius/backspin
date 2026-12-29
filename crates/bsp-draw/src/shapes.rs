@@ -71,16 +71,17 @@ impl Drawer<'_> {
         let scale = place.scale;
         match shape {
             Shape::Line { points, width, color } => {
-                self.line(place.path(points, false).as_ref(), (width * scale, ink(*color)), false);
+                self.line(place.path(points, false).as_ref(), (width * scale, ink(*color)));
             }
             Shape::Trail { points, width, color, from, to } => {
-                let count = points.len().saturating_sub(1);
-                for (at, part) in points.windows(2).enumerate() {
+                let last = points.len().saturating_sub(1).max(1);
+                let point = |(at, point): (usize, &[f32; 2])| {
                     #[expect(clippy::cast_precision_loss, reason = "a share of a line")]
-                    let along = (at as f32 + 0.5) / count as f32;
+                    let along = at as f32 / last as f32;
                     let ink = faded(ink(*color), from + (to - from) * along);
-                    self.line(place.path(part, false).as_ref(), (width * scale, ink), true);
-                }
+                    (place.point(*point), width * scale, ink)
+                };
+                self.canvas.strip(points.iter().enumerate().map(point).collect());
             }
             Shape::Polygon { points, fill } => {
                 self.canvas.fill(place.path(points, true).as_ref(), ink(*fill));
@@ -144,20 +145,18 @@ impl Drawer<'_> {
         self.canvas.fill(path.as_ref(), ink);
     }
 
-    /// A line of changing width and colour, in short pieces; its edge first.
+    /// A line of changing width and colour; its edge first.
     fn ink(&mut self, points: &[Dot], edge: Option<(f32, Color)>, place: Place) {
         let scale = place.scale;
         let drawn = curve(points, 2.0 / scale);
         let edge = edge.map(|(beyond, color)| (2.0 * beyond, Some(ink(color))));
         for (wider, own) in edge.into_iter().chain([(0.0, None)]) {
-            for [from, to] in drawn.array_windows::<2>() {
-                let alpha = f32::midpoint(from.color[3].into(), to.color[3].into()) / 255.0;
-                let [red, green, blue, _] = to.color;
-                let ink = faded(own.unwrap_or([red, green, blue, 255]), alpha);
-                let width = (f32::midpoint(from.width, to.width) + wider) * scale;
-                let path = place.path(&[from.at, to.at], false);
-                self.line(path.as_ref(), (width, ink), true);
-            }
+            let point = |dot: &Dot| {
+                let [red, green, blue, alpha] = dot.color;
+                let ink = faded(own.unwrap_or([red, green, blue, 255]), f32::from(alpha) / 255.0);
+                (place.point(dot.at), (dot.width + wider) * scale, ink)
+            };
+            self.canvas.strip(drawn.iter().map(point).collect());
         }
     }
 
@@ -204,9 +203,9 @@ impl Drawer<'_> {
 const fn file_of(face: Face, is_bold: bool) -> Option<&'static str> {
     match face {
         Face::App => None,
-        Face::Bahnschrift => Some("bahnschrift.ttf"),
-        Face::SegoeUi if is_bold => Some("segoeuib.ttf"),
-        Face::SegoeUi => Some("segoeui.ttf"),
+        Face::Narrow => Some("bahnschrift.ttf"),
+        Face::Plain if is_bold => Some("segoeuib.ttf"),
+        Face::Plain => Some("segoeui.ttf"),
     }
 }
 

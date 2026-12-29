@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use backspin_contract::clip::{ClipId, Span};
-use backspin_contract::op::{Compose, Cover, FaultKind};
+use backspin_contract::op::{Compose, Cover, FaultKind, Track};
 use bsp_ipc::{MEDIA_ARG, MEDIA_WHOLE, MediaNotice};
 use bsp_model::clip::{AudioTrackInfo, ClipKind, ClipMarker, MarkerKind, SIDECAR_VERSION, Sidecar};
 use bsp_model::game::GameId;
@@ -134,6 +134,8 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
         from: time(part.from),
         to: time(part.to),
     };
+    let kind = |track: &Track| crate::sound::kind(*track).ok_or_else(crate::sound::no_track);
+    let tracks = compose.tracks.iter().map(kind).collect::<Result<_>>()?;
     let job = MediaJob::Compose(ComposeJob {
         destination: destination.clone(),
         parts: clips.iter().zip(&compose.parts).map(part).collect(),
@@ -141,7 +143,7 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
             picture: file.0.clone(),
             length: time(cover.length),
         }),
-        tracks: compose.tracks.iter().map(|track| crate::sound::kind(*track)).collect(),
+        tracks,
         fade_out: time(compose.fade_out),
     });
     let made = media(studio, &job, work)?;

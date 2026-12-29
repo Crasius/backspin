@@ -56,7 +56,7 @@ mod stats;
 mod ticks;
 
 pub(crate) use addons::Mailbox;
-pub use addons::{AddonDoor, TellHost};
+pub use addons::{AddonDoor, RunBook, TellHost};
 pub(crate) use run::front::MAX_RUNS;
 pub(crate) use scope::Scope;
 #[cfg(test)]
@@ -82,7 +82,7 @@ mod runs_tests;
 #[cfg(test)]
 mod stats_tests;
 
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -99,7 +99,7 @@ use bsp_model::clip::ClipKind;
 use bsp_model::control::{MicLevel, PipelineCommand, PipelineEvent, PipelineSink, PipelineStatus};
 use bsp_model::event::Event;
 use bsp_model::game::{DetectedGame, GameCatalog, GameId};
-use bsp_model::ids::ClipId;
+use bsp_model::ids::{ClipId, RecordingId};
 use bsp_model::settings::{RateControl, RecordingSettings, Settings};
 use bsp_model::stats::RecorderState;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
@@ -161,7 +161,7 @@ pub(crate) enum ControlMessage {
     },
     /// A level of the microphone meter ([`meter`]).
     MicLevel(MicLevel),
-    /// The add-on host said something, or the games changed; only a wake-up ([`addons`]).
+    /// The add-on host said something; only a wake-up ([`addons`]).
     Addons,
     /// Windows said the colour of the holder's display changed; only a wake-up, the colour
     /// watch holds the news ([`ticks`], Display colour).
@@ -178,8 +178,6 @@ pub(crate) struct Shared {
     pub(crate) input: Mutex<Option<InputHandOver>>,
     /// What the add-on host said and the control thread has not taken yet ([`addons`]).
     pub(crate) addons: Mutex<Mailbox>,
-    /// Whether the games changed since the control thread last looked (`bsp_games::load`).
-    pub(crate) games_changed: Mutex<bool>,
     pub(crate) devices: Devices,
     /// Rung after each write of `status`, for the e2e tests' wait (`Engine::await_status`).
     #[cfg(test)]
@@ -196,7 +194,6 @@ impl Shared {
             settings: Mutex::new(None),
             input: Mutex::new(None),
             addons: Mutex::default(),
-            games_changed: Mutex::default(),
             devices: Devices::default(),
             #[cfg(test)]
             published: std::sync::Condvar::new(),
@@ -252,6 +249,8 @@ struct Control {
     scope: Scope,
     /// The listed and the recorded detected games ([`games::rebuild_catalog`]).
     catalog: GameCatalog,
+    /// Which games it was made of (`bsp_games::generation`).
+    games: u64,
     /// Every detected game the engine and the recorder know, with the user's switches.
     detected: Vec<DetectedGame>,
     /// Made with the first settings, which follow the recorder's detected games, so the first
@@ -309,7 +308,7 @@ impl Control {
         sender: SyncSender<ControlMessage>,
         (disk, host): (DiskThread, HostSide),
     ) -> Self {
-        let HostSide { codes, tell } = host;
+        let HostSide { codes, tell, runs } = host;
         let now = clock.now();
         let wake = sender.clone();
         // A full channel wakes the thread anyway; the watch keeps the news for that wake.
@@ -327,6 +326,7 @@ impl Control {
             sent: None,
             input: None,
             scope: Scope::default(),
+            games: bsp_games::generation(),
             catalog: bsp_games::catalog(),
             detected: Vec::new(),
             watcher: None,
@@ -342,7 +342,7 @@ impl Control {
             disk,
             codes,
             known: Known::default(),
-            addons: addons::Addons::new(tell),
+            addons: addons::Addons::new(tell, runs),
             gsi: Gsi::default(),
             polls: Polls::default(),
             stats: StatsWatch::default(),
@@ -362,22 +362,32 @@ impl Control {
     fn run(mut self, receiver: &Receiver<ControlMessage>) {
         loop {
             let message = match self.wait() {
+                _ if addons::waits(&self) => receiver.try_recv().map_err(|error| match error {
+                    TryRecvError::Empty => RecvTimeoutError::Timeout,
+                    TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+                }),
                 Some(wait) => receiver.recv_timeout(wait),
                 None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
-            // Before the message: what an add-on said in the step that read it (`addons`).
             games::follow_changed(&mut self);
-            addons::take(&mut self);
+            addons::take(&mut self, addons::Until::Piece);
             match message {
                 Ok(ControlMessage::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
-                Ok(message) => self.handle(message),
+                Ok(message) => {
+                    // Whatever else waits: what an add-on said in the step this came in, or before
+                    // the key.
+                    if let Some(until) = addons::before(&message) {
+                        addons::take(&mut self, until);
+                    }
+                    self.handle(message);
+                }
                 Err(RecvTimeoutError::Timeout) => {}
             }
             self.take_input();
             self.take_settings();
             ticks::tick(&mut self);
             effects::follow_device(&mut self);
-            addons::follow_game(&mut self);
+            addons::follow_games(&mut self);
         }
         self.shutdown(receiver);
     }
@@ -397,6 +407,11 @@ impl Control {
     /// The place of the run that holds the capture.
     fn holder(&self) -> Option<usize> {
         self.front.holder().and_then(|game| self.run_of(game))
+    }
+
+    /// The recording that runs, which is the holder's.
+    fn recording_id(&self) -> Option<RecordingId> {
+        self.runs.iter().find_map(|run| run.session.recording_id())
     }
 
     /// The run that holds the capture, as a test reads it.
@@ -444,14 +459,28 @@ impl Control {
         let result = match command {
             PipelineCommand::SaveClip { length, at } => clips::save_manual(self, *length, *at),
             PipelineCommand::ToggleReplayBuffer => self.toggle(Input::ToggleBuffer, what),
-            PipelineCommand::ToggleRecording { at, sees_it } => {
-                if addons::user_records(self, *sees_it) {
+            PipelineCommand::StartRecording { at } => match self.recording_id() {
+                Some(_) => Ok(()),
+                None => self.toggle(Input::ToggleRecording { at: *at }, what),
+            },
+            PipelineCommand::StopRecording { id, at } => {
+                if self.recording_id() == Some(*id) {
+                    addons::user_stops(self, *at);
+                    self.toggle(Input::ToggleRecording { at: *at }, what)
+                } else {
+                    tracing::info!("the recording to stop is over already");
+                    Ok(())
+                }
+            }
+            PipelineCommand::ToggleRecording { at } => {
+                if addons::user_takes_over(self) {
                     Ok(())
                 } else {
+                    addons::freeze(self, *at);
                     self.toggle(Input::ToggleRecording { at: *at }, what)
                 }
             }
-            PipelineCommand::Bookmark { at } => clips::bookmark(self, *at),
+            PipelineCommand::Bookmark { at } => clips::bookmark(self, *at, None),
             PipelineCommand::RememberedGames(remembered) => {
                 games::take_remembered(self, remembered);
                 Ok(())

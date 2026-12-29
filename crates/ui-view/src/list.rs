@@ -86,17 +86,13 @@ fn rows<'d>(
         let top = own.top() + height(at, row_height);
         let rect = Rect::from_min_size(egui::pos2(own.left(), top), vec2(own.width(), row_height));
         let row = at.checked_sub(first).and_then(|at| node.children.get(at as usize));
-        match row {
-            Some(row) => {
-                let id = layout::child_id(row, id, at as usize);
-                layout::draw(d, ui, row, id, rect);
-            }
-            None => {
-                let line = rect.shrink2(vec2(tokens::SPACE_S, rect.height() / 3.0));
-                let line = line.with_max_x(line.left() + line.width() * 0.4);
-                let loading = Loading { id: d.id, generation: 0 };
-                skeleton::paint(ui, line, tokens::RADIUS_SMALL.into(), loading);
-            }
+        if let Some(row) = row {
+            layout::draw(d, ui, row, layout::child_id(row, id, at as usize), rect);
+        } else {
+            let line = rect.shrink2(vec2(tokens::SPACE_S, rect.height() / 3.0));
+            let line = line.with_max_x(line.left() + line.width() * 0.4);
+            let loading = Loading { id: d.id, generation: 0 };
+            skeleton::paint(ui, line, tokens::RADIUS_SMALL.into(), loading);
         }
     }
     ask(d, ui, node, id, wanted(&have, &seen, count));

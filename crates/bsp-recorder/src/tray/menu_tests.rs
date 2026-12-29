@@ -179,7 +179,7 @@ fn the_keys_skip_separators_and_dimmed_rows_and_go_round() {
     key(&mut menu, MenuKey::End);
     key(&mut menu, MenuKey::Up);
     assert_eq!(menu.highlight(), Some(4), "Recording, above the separator");
-    assert_eq!(key(&mut menu, MenuKey::Choose), MenuOutcome::Chosen(MenuCommand::ToggleRecording));
+    assert_eq!(key(&mut menu, MenuKey::Choose), MenuOutcome::Chosen(MenuCommand::StartRecording));
     let mut menu = laid_out(&[], 1.0);
     assert_eq!(key(&mut menu, MenuKey::Down), MenuOutcome::Unchanged, "an empty menu");
 }

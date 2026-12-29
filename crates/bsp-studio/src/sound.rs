@@ -39,24 +39,27 @@ pub(crate) struct Changed {
     written: Vec<(u64, u64)>,
 }
 
-pub(crate) const fn kind(track: Track) -> AudioTrackKind {
-    match track {
+/// Its name in a clip's file, when it is one this version records.
+pub(crate) const fn kind(track: Track) -> Option<AudioTrackKind> {
+    Some(match track {
         Track::Game => AudioTrackKind::Game,
         Track::Others => AudioTrackKind::System,
         Track::Microphone => AudioTrackKind::Microphone,
-    }
+        Track::Newer => return None,
+    })
 }
 
 fn unheard(error: &dyn std::fmt::Display) -> Fault {
     failed("The clip's sound", error)
 }
 
-fn no_track() -> Fault {
+pub(crate) fn no_track() -> Fault {
     fault(FaultKind::Missing, "The clip has no such track")
 }
 
 fn reader(clip: &ClipEntry, track: Track) -> Result<Option<SoundReader>> {
-    SoundReader::open(&clip.video_path, kind(track)).map_err(|error| unheard(&error))
+    let kind = kind(track).ok_or_else(no_track)?;
+    SoundReader::open(&clip.video_path, kind).map_err(|error| unheard(&error))
 }
 
 fn bytes(samples: &[f32]) -> Vec<u8> {
@@ -171,6 +174,7 @@ pub(crate) fn copy(
         .ok_or_else(|| fault(FaultKind::Failed, "Nothing was written for this track"))?;
     let clip = studio.library.clip(clip)?;
     let mut changed = changed.lock().unwrap_or_else(PoisonError::into_inner);
+    let kind = kind(track).ok_or_else(no_track)?;
     let mut own = reader(&clip, track)?.ok_or_else(no_track)?;
     changed.complete(&mut own)?;
     drop(own);
@@ -178,7 +182,7 @@ pub(crate) fn copy(
         MediaJob::Resound(ResoundJob {
             source: clip.video_path.clone(),
             destination: destination.to_path_buf(),
-            track: kind(track),
+            track: kind,
             sound: changed.file.0.clone(),
         })
     };

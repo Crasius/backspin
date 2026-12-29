@@ -10,8 +10,9 @@
 //!   is not there ends the call that needed it.
 //!
 //! # What an instance can cost
-//! - **Memory**: at most [`Limits::memory`]; a module that asks for more gets none and usually
-//!   ends itself.
+//! - **Memory**: at most [`Limits::memory`], and tables of a fixed size beside it; a module that
+//!   asks for more gets none and usually ends itself. A system function works inside that memory:
+//!   no number a module names makes the host set aside memory of its own.
 //! - **Time**: a call that worked for [`Limits::work`] of *processor* time ends. The wall clock
 //!   would end innocent calls on a busy PC \[measured: 50 ms of it passed while a call only waited
 //!   for a core\]. A clock thread counts [`TICK`] while a call runs and sleeps for good while none
@@ -96,6 +97,16 @@ impl Engine {
     #[cfg(feature = "compile")]
     pub fn setup_of(&self, wasm: &[u8]) -> Result<backspin_contract::package::Setup, Unusable> {
         setup::ask(self, &self.module(wasm)?)
+    }
+
+    /// [`Engine::setup_of`] for a package that is being made: shows every place once too, and
+    /// refuses a view that stops, or that writes where it may only read.
+    #[cfg(feature = "compile")]
+    pub fn try_out(&self, wasm: &[u8]) -> Result<backspin_contract::package::Setup, Unusable> {
+        let code = self.module(wasm)?;
+        let setup = setup::ask(self, &code)?;
+        setup::try_places(self, &code, &setup)?;
+        Ok(setup)
     }
 
     /// The compiled module in `file`, mapped into memory. A file of another version of the

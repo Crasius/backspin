@@ -166,13 +166,13 @@ pub(super) struct Front<M> {
 
 impl<M: Send + 'static> Front<M> {
     pub(super) fn new(
-        site: Site,
+        site: Arc<Site>,
         data_pipes: String,
         post: Post<M>,
         shows: Arc<dyn Shows>,
     ) -> Self {
         Self {
-            site: Arc::new(site),
+            site,
             data_pipes,
             post,
             shows,
@@ -377,11 +377,15 @@ impl<M: Send + 'static> Front<M> {
         };
         let answer = match ended {
             Ok((Finished { outcome, sentence, copies }, changed)) => {
-                if let Some(changed) = changed
-                    && let Some(notices) = self.notices.get()
-                    && let Err(error) = notices.broadcast(&changed)
-                {
-                    tracing::warn!("The apps were not told of the change: {error}");
+                if let Some(changed) = changed {
+                    if let FromAddon::ClipChanged { clip } = &changed {
+                        self.shows.clip_changed(clip);
+                    }
+                    if let Some(notices) = self.notices.get()
+                        && let Err(error) = notices.broadcast(&changed)
+                    {
+                        tracing::warn!("The apps were not told of the change: {error}");
+                    }
                 }
                 let sentence = sentence.map(|sentence| sentence.said());
                 FromAddon::Done { job: number, outcome, sentence, copies }

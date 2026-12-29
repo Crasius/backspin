@@ -14,6 +14,10 @@ use crate::{Code, Engine, Unusable, thread_time, wasi};
 
 /// The largest message that crosses in either direction.
 const MOST_BYTES: usize = 64 << 20;
+/// The tables a module may have, and the entries of each (our own): Rust's modules have one with an
+/// entry per function that is called through a pointer.
+const TABLES: usize = 4;
+const TABLE_ENTRIES: usize = 1 << 16;
 /// How much of what an add-on wrote to standard error is kept for the words of its end.
 const KEPT_WORDS: usize = 2048;
 
@@ -77,7 +81,13 @@ impl Instance {
         answers: impl FnMut(Question) -> Answer + Send + 'static,
     ) -> Result<Self, Unusable> {
         let state = State {
-            limits: StoreLimitsBuilder::new().memory_size(limits.memory).build(),
+            limits: StoreLimitsBuilder::new()
+                .instances(1)
+                .memories(1)
+                .memory_size(limits.memory)
+                .tables(TABLES)
+                .table_elements(TABLE_ENTRIES)
+                .build(),
             answers: Box::new(answers),
             words: Vec::new(),
             began: thread_time(),
@@ -135,8 +145,14 @@ impl Instance {
     fn words_of(&mut self, error: &Error) -> Trap {
         let said = std::mem::take(&mut self.store.data_mut().words);
         let said = String::from_utf8_lossy(&said).trim().to_owned();
+        // A panic said where and why, and then ends in an instruction that says neither.
+        let is_panic = matches!(error.downcast_ref(), Some(wasmtime::Trap::UnreachableCodeReached));
         let cause = error.root_cause().to_string();
-        Trap(if said.is_empty() { cause } else { format!("{said} ({cause})") })
+        Trap(match (said.is_empty(), is_panic) {
+            (true, _) => cause,
+            (false, true) => said,
+            (false, false) => format!("{said} ({cause})"),
+        })
     }
 
     /// The memory it holds.

@@ -134,7 +134,7 @@ impl<D: Desk> Control<D> {
             words: setup.words,
             post: setup.post,
             facts: setup.facts,
-            board: Board::new(setup.notices),
+            board: Board::new(setup.notices, Arc::clone(&setup.shows)),
             paused: false,
             entries: Vec::new(),
             scanned: None,
@@ -299,7 +299,7 @@ impl<D: Desk> Control<D> {
         let own = if open && by_hand.is_none() { self.advance_own(game) } else { None };
         self.held = by_hand.or(own);
         let held_by = module.or(by_hand).map(|reason| self.desk.waits_text(reason));
-        self.moves.answer_sends(held_by);
+        self.moves.answer_sends(held_by.as_ref());
         let another_language = self.said.changes();
         let reason = module.or(self.held).or(game);
         let is_new = status::publish(&mut self.desk, &mut self.moves, reason) || another_language;

@@ -16,11 +16,12 @@
 //!   its own, a page to open.
 //! - [`jobs`]: the work of add-ons the user can watch, in the corner where exports are.
 //! - [`commands`]: the command search (Ctrl+K) and the add-ons' keys.
-//! - [`first`]: the first start.
+//! - [`brought`]: the games they bring. [`first`]: the first start.
 //!
 //! The contract-2 add-ons (`super::addons`) run beside this until their storage moved over.
 
 pub mod asks;
+pub mod brought;
 pub mod commands;
 pub mod details;
 #[cfg(test)]
@@ -37,6 +38,7 @@ pub mod parts;
 pub mod pictures;
 pub mod pipe;
 pub mod sentences;
+mod storages;
 pub mod values;
 
 use std::path::{Path, PathBuf};
@@ -54,7 +56,7 @@ use self::line::{Line, State};
 use self::list::Asked;
 use self::values::Changed;
 use super::App;
-use super::nav::{Move, Page};
+use super::nav::{Move, Page, Section};
 
 /// What the app needs from outside for its add-ons (`super::parts`).
 pub struct HostParts {
@@ -63,6 +65,8 @@ pub struct HostParts {
     pub kept: Box<dyn Kept>,
     /// Whether an add-on is on, so the host is needed from the first frame.
     pub starts: bool,
+    /// The folder of the programs, whose packages bring games; none where the games are a test's.
+    pub programs: Option<PathBuf>,
 }
 
 /// Asks for a frame, from any thread.
@@ -80,18 +84,24 @@ impl HostParts {
     pub fn in_folder(paths: &AppPaths, programs: PathBuf) -> Self {
         let starts = packages::switched_on(paths, &programs).iter().any(|own| own.package.has_code);
         let views = paths.addon_views_dir();
+        let folder = programs.clone();
         let line: Box<dyn FnOnce(Wake) -> Box<dyn Line>> = match bsp_ipc::host_pipe_name() {
             Ok(name) => Box::new(move |wake| {
                 Box::new(pipe::Pipe::new(name, programs.join(bsp_model::exe::HOST), wake))
             }),
             Err(_) => Box::new(|_| Box::new(line::NoLine)),
         };
-        Self { line, kept: Box::new(kept::Folder::open(views)), starts }
+        Self { line, kept: Box::new(kept::Folder::open(views)), starts, programs: Some(folder) }
     }
 
     /// No host and no add-on.
     pub fn none() -> Self {
-        Self { line: Box::new(|_| Box::new(line::NoLine)), kept: Box::new(kept::Nothing), starts: false }
+        Self {
+            line: Box::new(|_| Box::new(line::NoLine)),
+            kept: Box::new(kept::Nothing),
+            starts: false,
+            programs: None,
+        }
     }
 }
 
@@ -113,6 +123,10 @@ pub struct Host {
     pub drafts: values::Drafts,
     /// The looks they bring, and the one the app wears.
     pub looks: Looks,
+    /// The games they bring.
+    pub brought: brought::Brought,
+    /// Whether the line stood in the last pass.
+    was_up: bool,
     /// The language the host was told.
     told: Option<&'static str>,
 }
@@ -133,6 +147,8 @@ impl Host {
             first: first::First::new(is_first_start),
             drafts: values::Drafts::default(),
             looks: Looks::default(),
+            brought: brought::Brought::new(parts.programs),
+            was_up: false,
             told: None,
         }
     }
@@ -195,22 +211,35 @@ pub fn follow(app: &mut App, ctx: &Context) {
     if is_new {
         ctx.request_repaint();
     }
+    for (addon, name) in app.host.places.take_changed_pictures() {
+        app.pictures.kept(&addon, &name);
+    }
     pictures::follow(app, ctx, is_new);
+    brought::follow(app, ctx, is_new);
+    storages::follow(app);
     if app.host.looks.follow(&app.host.places) {
         dress(app, ctx);
     }
     rest(app);
+    let is_up = matches!(app.host.state(), State::Up);
+    if std::mem::replace(&mut app.host.was_up, is_up) && !is_up {
+        app.host.places.forget_host();
+    }
+    if app.host.places.take_host_gone() {
+        app.host.asks.forget();
+    }
     let tag = language().tag;
-    if !matches!(app.host.state(), State::Up) {
+    if !is_up {
         // The next host is told again.
         app.host.told = None;
     } else if app.host.places.is_known() && app.host.told != Some(tag) {
         app.host.told = Some(tag);
         app.host.places.send(ToHost::Language(tag.to_owned()));
     }
-    if app.host.places.take_changed_clips().is_some() {
-        // The library reads its folder again and leaves every card that did not change.
-        app.library.refresh(&app.background);
+    if let Some(clips) = app.host.places.take_changed_clips() {
+        app.pictures.clips_changed(&clips);
+        let clips: Option<Vec<ClipId>> = clips.into_iter().map(library_id).collect();
+        app.library.read_again(&clips.unwrap_or_default(), &app.background);
     }
     asks::follow(app, ctx);
     jobs::follow(app);
@@ -282,14 +311,19 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
         Asked::StartHost => app.host.start(),
         Asked::Add => asks::pick_addon(app, ctx),
         Asked::Remove(addon) => app.host.asks.remove(addon),
-        Asked::Piece(addon, piece, shows) => {
-            let key = details::piece_key(&addon, &piece);
+        Asked::Pieces(addon, pieces, shows) => {
             let hidden = &mut app.ui_state.hidden_pieces;
-            hidden.retain(|own| *own != key);
-            if !shows {
-                hidden.push(key);
+            for piece in pieces {
+                let key = details::piece_key(&addon, &piece);
+                hidden.retain(|own| *own != key);
+                if !shows {
+                    hidden.push(key);
+                }
             }
             app.host.places.set_hidden(hidden.clone());
+        }
+        Asked::Colours => {
+            super::actions::navigate(app, ctx, Move::Open(Page::Settings(Section::General)));
         }
         Asked::Allow(id, permission, is_allowed) => {
             app.host.places.allow(&id, &permission, is_allowed);

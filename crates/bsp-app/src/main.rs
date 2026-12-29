@@ -92,6 +92,7 @@ mod platform;
 mod second_start;
 mod shot;
 
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -124,6 +125,15 @@ fn main() -> ExitCode {
     code
 }
 
+/// Reads the games from the packages beside the app and the user's own (`bsp_games`).
+fn load_games(paths: &AppPaths) {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let (_, problems) = bsp_games::load_installed(paths, exe.parent().unwrap_or(Path::new("")));
+    for problem in problems {
+        warn!("a game was not read: {problem}");
+    }
+}
+
 /// Opens the window titled `title` on `parts` and runs it to its close.
 fn run(parts: app::Parts, title: &str) -> ExitCode {
     // Without a log there is nowhere to report why; the app runs on (crate doc, The log).
@@ -135,7 +145,7 @@ fn run(parts: app::Parts, title: &str) -> ExitCode {
     if let Some(note) = &parts.ui_state.note {
         warn!("ui-state.json: {note:?}");
     }
-    bsp_games::name_words();
+    load_games(&parts.paths);
     let options = eframe::NativeOptions { viewport: app::viewport(title), ..Default::default() };
     let run =
         eframe::run_native(title, options, Box::new(|cc| Ok(Box::new(app::App::start(cc, parts)))));

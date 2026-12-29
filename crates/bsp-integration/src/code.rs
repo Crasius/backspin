@@ -2,9 +2,10 @@
 //! ([`GameAnswer`]).
 //!
 //! - **It runs elsewhere.** The parsers and trackers of a game ([`Code`]) run in the game's
-//!   add-on, the threads that read its sources in the add-on host (`bsp_events::sources`), and
-//!   what comes of it in the recorder. So everything that crosses is plain data, and the
-//!   machinery holds a [`GameCode`]: the add-on, or in a test the code itself ([`Native`]).
+//!   add-on (`addons/kit-game`), the threads that hear its sources in the recorder
+//!   (`bsp_events`), which asks over the add-on host's pipe (`bsp_recorder::host`). So everything
+//!   that crosses is plain data, and the machinery holds a [`GameCode`]: the add-on, or in a test
+//!   the code itself ([`Native`]).
 //! - **It never waits.** An answer comes at once. A round or a fetch that needs a body it was not
 //!   given names it ([`GameAnswer::Get`], [`GameAnswer::Reach`]); the machinery gets it and asks
 //!   again with every body so far. The code runs from its start each time, so it holds nothing
@@ -25,7 +26,7 @@ use std::sync::{Mutex, PoisonError};
 use bsp_model::clip::FacetKind;
 use bsp_model::event::{self, Event, EventDef, EventSource, RoundState};
 use bsp_model::game::{GameId, GameSource};
-use bsp_model::time::{TimeSpan, Timestamp};
+use bsp_model::time::{TimeSpan, Timestamp, WallTime};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -80,8 +81,8 @@ pub enum GameAsk {
     /// What the names of files in the stats folder tell of their series
     /// ([`StatsReader::series_prefix`]). [`GameAnswer::Series`].
     Series(Vec<String>),
-    /// A run file. [`GameAnswer::Run`].
-    Run { name: String, text: String },
+    /// A run file, last written at `written`. [`GameAnswer::Run`].
+    Run { name: String, text: String, written: WallTime },
     /// One attempt to read a match's report, with what its steps got so far.
     /// [`GameAnswer::Reach`] or [`GameAnswer::Report`].
     Report { of: LogQuery, got: Vec<Reached> },
@@ -135,6 +136,10 @@ pub struct Said {
     /// What holds from now on for the library to file clips under.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub facets: Vec<(FacetKind, String)>,
+    /// The step of the add-on it came in, as the engine numbers what add-ons say: a clip of these
+    /// events says what was true in it, however late they are taken. `None` without an add-on.
+    #[serde(skip)]
+    pub step: Option<u64>,
 }
 
 impl Said {
@@ -318,7 +323,9 @@ impl Running {
                 code.stats?;
                 GameAnswer::Series(names.iter().map(series).collect())
             }
-            GameAsk::Run { name, text } => GameAnswer::Run((code.stats?.read)(&name, &text)),
+            GameAsk::Run { name, text, written: _ } => {
+                GameAnswer::Run((code.stats?.read)(&name, &text))
+            }
             GameAsk::Report { of, got } => {
                 let mut io = Steps { got: got.into_iter(), wants: None };
                 let report = code.report?.fetch(&mut io, &of);

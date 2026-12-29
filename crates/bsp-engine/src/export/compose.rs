@@ -262,7 +262,11 @@ pub(super) struct NewFile<'a> {
 
 impl NewFile<'_> {
     /// Writes the file: every frame lasts one tick of the rate, every track starts with it.
-    pub(super) fn write(self, destination: &Path, clock: &dyn Clock) -> Result<ClipSummary, ExportError> {
+    pub(super) fn write(
+        self,
+        destination: &Path,
+        clock: &dyn Clock,
+    ) -> Result<ClipSummary, ExportError> {
         let lasts = self.spec.frame_duration();
         let video: Vec<SampleMeta> = (0i64..)
             .zip(self.reader.samples())

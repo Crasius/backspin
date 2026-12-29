@@ -183,17 +183,17 @@ impl Desk {
                 );
             }
         };
-        let mut said = format!(
+        let part = match range {
+            Some(_) => format!("Content-Range: bytes {from}-{}/{}\r\n", to - 1, self.length),
+            None => String::new(),
+        };
+        let said = format!(
             "HTTP/1.1 {status}\r\nContent-Type: video/mp4\r\nContent-Length: {}\r\n\
              Accept-Ranges: bytes\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
-             Content-Disposition: attachment; filename*=UTF-8''{}\r\nConnection: close\r\n",
+             Content-Disposition: attachment; filename*=UTF-8''{}\r\nConnection: close\r\n{part}\r\n",
             to - from,
             self.name,
         );
-        if range.is_some() {
-            said += &format!("Content-Range: bytes {from}-{}/{}\r\n", to - 1, self.length);
-        }
-        said += "\r\n";
         line.write_all(said.as_bytes())?;
         if method == "HEAD" {
             return Ok(());
@@ -227,7 +227,7 @@ impl Desk {
 fn part(range: &str, length: u64) -> Option<(u64, u64)> {
     let (from, to) = range.strip_prefix("bytes=")?.split_once('-')?;
     let (from, to) = match (from.trim(), to.trim()) {
-        ("", last) => (length.checked_sub(last.parse().ok()?).unwrap_or(0), length),
+        ("", last) => (length.saturating_sub(last.parse().ok()?), length),
         (from, "") => (from.parse().ok()?, length),
         (from, to) => (from.parse().ok()?, to.parse::<u64>().ok()?.checked_add(1)?.min(length)),
     };

@@ -324,7 +324,8 @@ fn finish(open: Open, parts: &WriterParts) -> Result<ClipEntry, String> {
             };
             let measured =
                 parts.draft.bitrate.is_none() || parts.rate_changed.load(Ordering::Relaxed);
-            sidecar::mark(&mut sidecar, &parts.draft, &markers(&marks.events, origin, end));
+            let marked = markers(&marks.events, origin, end);
+            sidecar::mark(&mut sidecar, &parts.draft, &marked, &marks.labels);
             keep_course(&mut sidecar, &marks, origin, summary.duration);
             sidecar::complete(&mut sidecar, &tracks, &written, measured);
             library::write_new(&sidecar, &path).map_err(|e| e.to_string())

@@ -5,14 +5,19 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{About, FromHost, ToHost};
+use backspin_contract::link::{About, AddonState, FromHost, ToHost};
+use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::{Kind, Node, On, Picture, Shows, TextStyle, Value};
 use backspin_contract::{Blob, encode};
-use egui::{Color32, ColorImage, Context, TextureHandle, TextureOptions, Ui, Vec2, vec2};
+use egui::epaint::RectShape;
+use egui::{
+    Color32, ColorImage, Context, LayerId, Rect, TextureHandle, TextureOptions, Ui, Vec2, pos2,
+    vec2,
+};
 use egui_kittest::Harness;
 use ui_theme::test_support;
-use ui_theme::theme::{self, tokens};
+use ui_theme::theme::{icons, tokens};
 
 use crate::{Added, Kept, Link, Painter, Parts, Pictures, Places, Shown};
 
@@ -43,61 +48,91 @@ impl Kept for NothingKept {
     fn keep(&self, _: &str, _: &[u8]) {}
 }
 
-/// Pictures painted here: a slope of two colours for every one but those called `missing`.
+/// Pictures painted here: a sky over two rows of hills, another one for every name but those
+/// called `missing` and `loading`.
 #[derive(Default)]
 pub(crate) struct Painted(std::collections::HashMap<Picture, TextureHandle>);
 
-impl Pictures for Painted {
-    fn picture(&mut self, ctx: &Context, _: &str, picture: &Picture, _: Vec2) -> Shown {
-        if matches!(picture, Picture::Asset(name) if name == "missing") {
-            return Shown::Missing;
-        }
-        if matches!(picture, Picture::Asset(name) if name == "loading") {
-            return Shown::Loading;
-        }
-        let seed =
-            format!("{picture:?}").bytes().fold(7_u8, |sum, byte| sum.wrapping_mul(31) ^ byte);
-        let texture = self.0.entry(picture.clone()).or_insert_with(|| {
-            let mut image = ColorImage::filled([64, 36], Color32::BLACK);
-            for (at, pixel) in image.pixels.iter_mut().enumerate() {
-                let part = u8::try_from(at / 64 * 3).unwrap_or(0);
-                *pixel = Color32::from_rgb(
-                    seed / 2 + part / 2,
-                    90 - part / 2,
-                    140 - seed / 3 + part / 3,
-                );
-            }
-            ctx.load_texture("painted", image, TextureOptions::LINEAR)
-        });
-        Shown::Ready(texture.id(), vec2(64.0, 36.0))
+/// The colours of a sky and of the hills below it.
+const SKIES: [[[u8; 3]; 3]; 6] = [
+    [[232, 140, 86], [122, 62, 84], [48, 30, 62]],
+    [[118, 176, 214], [58, 98, 122], [24, 48, 66]],
+    [[214, 122, 160], [96, 56, 128], [38, 28, 74]],
+    [[172, 200, 142], [74, 116, 88], [28, 58, 52]],
+    [[236, 196, 118], [156, 98, 58], [74, 44, 36]],
+    [[128, 134, 206], [70, 66, 138], [30, 30, 72]],
+];
+
+#[expect(clippy::cast_precision_loss, reason = "a small picture")]
+fn scene(seed: usize) -> ColorImage {
+    let [width, height] = [320_usize, 180_usize];
+    let [sky, far, near] = SKIES[seed % SKIES.len()];
+    let shift = (seed % 97) as f32;
+    let hill = |x: usize, steep: f32, wave: f32| {
+        let x = x as f32 / width as f32;
+        steep * ((x * wave + shift).sin() + 0.5 * (x * wave * 2.7 + 2.0 * shift).sin())
+    };
+    let mut image = ColorImage::filled([width, height], Color32::BLACK);
+    for (at, pixel) in image.pixels.iter_mut().enumerate() {
+        let (x, y) = (at % width, (at / width) as f32 / height as f32);
+        let ([red, green, blue], light) = if y > 0.76 + hill(x, 0.07, 5.0) {
+            (near, 1.0)
+        } else if y > 0.55 + hill(x, 0.09, 8.0) {
+            (far, 1.0)
+        } else {
+            (sky, 0.65 + 0.6 * y)
+        };
+        *pixel = Color32::from_rgb(red, green, blue).gamma_multiply(light).to_opaque();
+    }
+    image
+}
+
+impl Painted {
+    fn texture(&mut self, ctx: &Context, picture: &Picture) -> egui::TextureId {
+        let sum = |sum: usize, byte: u8| (sum * 31 + usize::from(byte)) % 9_973;
+        let seed = format!("{picture:?}").bytes().fold(7, sum);
+        let load = || ctx.load_texture("painted", scene(seed), TextureOptions::LINEAR);
+        self.0.entry(picture.clone()).or_insert_with(load).id()
     }
 }
 
-/// The app's parts as plain surfaces, and what was put on the wall.
+impl Pictures for Painted {
+    fn picture(&mut self, ctx: &Context, _: &str, picture: &Picture, _: Vec2) -> Shown {
+        match picture {
+            Picture::Asset(name) if name == "missing" => Shown::Missing,
+            Picture::Asset(name) if name == "loading" => Shown::Loading,
+            _ => Shown::Ready(self.texture(ctx, picture), vec2(320.0, 180.0)),
+        }
+    }
+}
+
+/// The app's parts as pictures, and what was put on the wall.
 #[derive(Default)]
 pub(crate) struct Stage {
     pub wall: Vec<Shows>,
     pub opened: Vec<String>,
     pub is_closed: bool,
+    scenes: Painted,
 }
 
 impl Parts for Stage {
     fn clips(&mut self, ui: &mut Ui, clips: &[ClipId], _: bool) {
-        let palette = theme::palette(ui.ctx());
-        ui.horizontal(|ui| {
-            for _ in clips.iter().take(4) {
-                let (rect, _) = ui.allocate_exact_size(vec2(200.0, 112.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, tokens::RADIUS_TILE, palette.field);
-            }
-        });
+        let left = ui.max_rect().left_top();
+        for (at, clip) in clips.iter().enumerate() {
+            let at = f32::from(u8::try_from(at).unwrap_or(u8::MAX));
+            let rect = Rect::from_min_size(left + vec2(at * 208.0, 0.0), vec2(200.0, 112.0));
+            self.scene(ui, *clip, rect, tokens::RADIUS_TILE);
+        }
     }
 
     fn clips_height(&mut self, _: &Context, _: &[ClipId], _: bool, _: f32) -> f32 {
         112.0
     }
 
-    fn player(&mut self, ui: &mut Ui, _: ClipId) {
-        ui.painter().rect_filled(ui.max_rect(), tokens::RADIUS_MEDIUM, Color32::BLACK);
+    fn player(&mut self, ui: &mut Ui, clip: ClipId) {
+        let rect = ui.max_rect();
+        self.scene(ui, clip, rect, tokens::RADIUS_MEDIUM);
+        icons::paint(ui.painter(), icons::PLAY, rect.center(), 44.0, Color32::WHITE);
     }
 
     fn show_on_wall(&mut self, _: &str, shows: &Shows) {
@@ -117,6 +152,15 @@ impl Parts for Stage {
     }
 }
 
+impl Stage {
+    fn scene(&mut self, ui: &Ui, clip: ClipId, rect: Rect, radius: u8) {
+        let texture = self.scenes.texture(ui.ctx(), &Picture::Clip(clip));
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        let shape = RectShape::filled(rect, radius, Color32::WHITE).with_texture(texture, whole);
+        ui.painter().add(shape);
+    }
+}
+
 /// One view of one add-on in a window.
 pub(crate) struct Bench {
     pub host: Host,
@@ -126,6 +170,7 @@ pub(crate) struct Bench {
     pub pictures: Painted,
     pub stage: Stage,
     revision: u64,
+    other: Option<Node>,
 }
 
 impl Bench {
@@ -137,7 +182,7 @@ impl Bench {
         let about = About::None;
         places.show(&added, about.clone());
         let (pictures, stage) = (Painted::default(), Stage::default());
-        Self { host, places, added, about, pictures, stage, revision: 0 }
+        Self { host, places, added, about, pictures, stage, revision: 0, other: None }
     }
 
     /// The add-on answers with `node`.
@@ -169,7 +214,43 @@ impl Bench {
         own.into_iter().filter_map(acts).collect()
     }
 
+    /// Another add-on shows `node` in this one's region `name`.
+    pub fn beside(&mut self, name: &str, node: Node) {
+        let addon = |id: &str, own: Contribution| {
+            let setup = Setup { contributions: vec![own], ..Setup::default() };
+            let name = if id == "other" { "Other" } else { "Sample" };
+            let package = Package { id: id.into(), name: name.into(), setup, ..Package::default() };
+            AddonState { package, is_on: true, ..AddonState::default() }
+        };
+        let beside = Contribution::new("beside", Place::Region(name.into()), "Beside");
+        let own = self.added.contribution.clone();
+        let addons = vec![addon("sample", own), addon("other", beside)];
+        self.host.to_app.borrow_mut().push_back(FromHost::Addons(addons));
+        self.other = Some(node);
+    }
+
+    /// The other add-on answers as soon as it is asked.
+    fn answer_beside(&mut self, ctx: &Context) {
+        let asked = self.host.said.borrow().iter().find_map(|message| match message {
+            ToHost::Show { view, addon, .. } if addon == "other" => Some(*view),
+            _ => None,
+        });
+        let Some((view, node)) = asked.and_then(|view| Some((view, self.other.take()?))) else {
+            return;
+        };
+        let content = Blob(encode(&Content::View(node)));
+        let message = FromHost::Shown { view, revision: 1, content };
+        self.host.to_app.borrow_mut().push_back(message);
+        ctx.request_repaint();
+    }
+
     fn frame(&mut self, ui: &mut Ui) {
+        let ground = ui.visuals().panel_fill;
+        ui.ctx().layer_painter(LayerId::background()).rect_filled(
+            ui.ctx().content_rect(),
+            0,
+            ground,
+        );
         self.places.begin_frame();
         let mut painter =
             Painter { places: &self.places, pictures: &mut self.pictures, parts: &mut self.stage };
@@ -178,6 +259,7 @@ impl Bench {
         } else {
             painter.view(ui, &self.added, &self.about);
         }
+        self.answer_beside(ui.ctx());
     }
 
     /// The view with `node` in a window of `size`.
@@ -196,6 +278,7 @@ impl Bench {
         let mut harness = Harness::builder()
             .with_size(size)
             .with_theme(egui_theme)
+            .with_max_steps(64)
             .with_context_setup(move |ctx: &Context| {
                 test_support::install_with(ctx, theme);
                 ui_widgets::install(ctx);

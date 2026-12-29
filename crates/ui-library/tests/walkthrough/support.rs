@@ -241,6 +241,8 @@ fn game_name(game: &str) -> &str {
         "cs2" => "Counter-Strike 2",
         "the-finals" => "THE FINALS",
         "kovaaks" => "KovaaK's",
+        "league-of-legends" => "League of Legends",
+        "valorant" => "VALORANT",
         other => other,
     }
 }
@@ -254,6 +256,7 @@ pub fn marker(id: &str, value: u32) -> ClipMarker {
         at: TimeSpan::from_secs(30),
         source: EventSource::GameApi,
         confidence: Confidence::CERTAIN,
+        label: None,
     }
 }
 

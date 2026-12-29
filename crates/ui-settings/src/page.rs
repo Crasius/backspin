@@ -140,6 +140,7 @@ pub struct SettingsPage {
 }
 
 impl SettingsPage {
+    #[expect(clippy::too_many_lines, reason = "one line for each field")]
     pub fn new(setup: Setup) -> Self {
         let Setup {
             paths,
@@ -696,6 +697,12 @@ impl SettingsPage {
 
     pub(crate) fn usage(&self) -> Option<&StorageUse> {
         self.usage.as_ref()
+    }
+
+    /// The games changed: an add-on that brings one was switched on or off (`bsp_games`).
+    pub fn games_changed(&mut self) {
+        self.detected_revision += 1;
+        self.refresh();
     }
 
     pub(crate) fn refresh(&mut self) {

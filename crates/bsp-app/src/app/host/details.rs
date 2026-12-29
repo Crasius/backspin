@@ -101,6 +101,16 @@ pub fn show(
             asked = list::trouble_card(ui, addon);
             ui.add_space(frame::LINE_GAP);
         }
+        if addon.is_on && addon.package.setup.theme.is_some() {
+            card(ui, None, |ui, rows| {
+                let words = (t!("addon.colours"), Some(t!("addon.colours_where")));
+                if rows
+                    .setting(ui, words, |ui| Button::secondary(t!("addon.open")).show(ui).clicked())
+                {
+                    asked = Some(Asked::Colours);
+                }
+            });
+        }
         columns(ui, addon, hidden, drafts, &mut asked);
         ui.add_space(frame::LINE_GAP);
         if let Some(picked) = foot(ui, addon) {
@@ -143,7 +153,17 @@ fn columns(
     asked: &mut Option<Asked>,
 ) {
     let setup = &addon.package.setup;
-    let pieces: Vec<&Contribution> = setup.contributions.iter().filter(|own| is_told(own)).collect();
+    let mut pieces: Vec<Vec<&Contribution>> = Vec::new();
+    for own in setup.contributions.iter().filter(|own| is_told(own)) {
+        // The same thing for two games is one thing to the user.
+        let is_same = |all: &&mut Vec<&Contribution>| {
+            !own.title.is_empty() && (&all[0].title, &all[0].place) == (&own.title, &own.place)
+        };
+        match pieces.iter_mut().find(is_same) {
+            Some(same) => same.push(own),
+            None => pieces.push(vec![own]),
+        }
+    }
     let pages: Vec<&Contribution> =
         setup.contributions.iter().filter(|own| own.place == Place::Settings).collect();
     let has_settings = addon.is_on && !(setup.settings.is_empty() && pages.is_empty());
@@ -183,8 +203,7 @@ fn columns(
         let right = (has_adds || has_may).then_some(right);
         frame::columns(ui, &mut state, frame::CARD_MIN, left, right);
     } else if has_adds {
-        let left =
-            |ui: &mut Ui, state: &mut (&mut Option<Asked>, &mut Drafts)| adds(ui, state.0);
+        let left = |ui: &mut Ui, state: &mut (&mut Option<Asked>, &mut Drafts)| adds(ui, state.0);
         let right = |ui: &mut Ui, state: &mut (&mut Option<Asked>, &mut Drafts)| may(ui, state.0);
         frame::columns(ui, &mut state, frame::CARD_MIN, left, has_may.then_some(right));
     } else {
@@ -241,14 +260,16 @@ fn piece_row(
     ui: &mut Ui,
     rows: &mut Rows,
     addon: &AddonState,
-    piece: &Contribution,
+    same: &[&Contribution],
     hidden: &[String],
     asked: &mut Option<Asked>,
 ) {
-    let (name, at) = sentences::piece(piece);
-    let mut shows = !hidden.contains(&piece_key(&addon.package.id, &piece.id));
+    let (name, at) = sentences::piece(same[0]);
+    let is_hidden = |own: &&Contribution| hidden.contains(&piece_key(&addon.package.id, &own.id));
+    let mut shows = !same.iter().all(is_hidden);
     if told(ui, rows, addon.is_on, (name, at.unwrap_or_default()), &mut shows) {
-        *asked = Some(Asked::Piece(addon.package.id.clone(), piece.id.clone(), shows));
+        let pieces = same.iter().map(|own| own.id.clone()).collect();
+        *asked = Some(Asked::Pieces(addon.package.id.clone(), pieces, shows));
     }
 }
 
@@ -263,7 +284,8 @@ fn look_row(
     let mut wears = !hidden.contains(&piece_key(&addon.package.id, looks::OWN));
     let words = (t!("addon.look"), t!("addon.look_where"));
     if told(ui, rows, addon.is_on, words, &mut wears) {
-        *asked = Some(Asked::Piece(addon.package.id.clone(), looks::OWN.to_owned(), wears));
+        let pieces = vec![looks::OWN.to_owned()];
+        *asked = Some(Asked::Pieces(addon.package.id.clone(), pieces, wears));
     }
 }
 
@@ -310,13 +332,13 @@ fn foot(ui: &mut Ui, addon: &AddonState) -> Option<Asked> {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let layout = Layout::right_to_left(Align::Center);
     let mut end = ui.new_child(UiBuilder::new().max_rect(rect).layout(layout));
-    let removes = !addon.is_ours
-        && Button::secondary(t!("addon.remove")).show(&mut end).clicked();
-    let words = t!(
-        "addon.foot",
-        needs = sentences::needs(addon),
-        version = &addon.package.version
-    );
+    let removes = !addon.is_ours && Button::secondary(t!("addon.remove")).show(&mut end).clicked();
+    let version = &addon.package.version;
+    let words = if addon.package.has_code {
+        t!("addon.foot", needs = sentences::needs(addon), version)
+    } else {
+        t!("addon.version", version)
+    };
     let left = rect.left() + tokens::SPACE_XS;
     let room = (end.min_rect().left() - tokens::SPACE_M - left).max(0.0);
     let ink = palette.text_secondary;

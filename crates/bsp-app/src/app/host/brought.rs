@@ -1,0 +1,65 @@
+//! The games the add-ons bring (`bsp_games`): switched on or off, installed or removed, an add-on
+//! changes what the settings, the words and the recorder know of its game.
+//!
+//! The packages are read on a worker; every surface sees the new games in the frame after
+//! (`bsp_games::generation`). The recorder reads the packages itself when it is told to look at
+//! the settings again.
+
+use std::path::PathBuf;
+
+use bsp_ipc::Command;
+use egui::Context;
+use ui_settings::RecorderLink;
+
+use super::super::App;
+
+/// What the app knows of the games it was made with.
+#[derive(Default)]
+pub struct Brought {
+    /// The folder of the programs, where the shipped packages lie; none in a test, whose games are
+    /// its own.
+    programs: Option<PathBuf>,
+    /// The add-ons with a game that are on, each with its version, as the host said last.
+    on: Option<Vec<(String, String)>>,
+    generation: u64,
+}
+
+impl Brought {
+    pub fn new(programs: Option<PathBuf>) -> Self {
+        Self { programs, on: None, generation: bsp_games::generation() }
+    }
+}
+
+/// Follows the host's list when it `is_new`, and the games when they were read.
+pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
+    if is_new && app.host.places.is_known() {
+        let addons = app.host.places.addons();
+        let brings = addons.iter().filter(|own| own.is_on && !own.package.setup.games.is_empty());
+        let on: Vec<_> =
+            brings.map(|own| (own.package.id.clone(), own.package.version.clone())).collect();
+        if app.host.brought.on.as_ref() != Some(&on) {
+            let has_changed = app.host.brought.on.replace(on).is_some();
+            read(app, ctx);
+            if has_changed && let Err(error) = app.link.send(&Command::ReloadSettings) {
+                tracing::debug!("the recorder reads the games when it starts: {error}");
+            }
+        }
+    }
+    let generation = bsp_games::generation();
+    if app.host.brought.generation != generation {
+        app.host.brought.generation = generation;
+        app.settings.games_changed();
+    }
+}
+
+fn read(app: &App, ctx: &Context) {
+    let Some(programs) = app.host.brought.programs.clone() else { return };
+    let (paths, ctx) = (app.paths.clone(), ctx.clone());
+    app.background.spawner().spawn(move || {
+        let (_, problems) = bsp_games::load_installed(&paths, &programs);
+        for problem in problems {
+            tracing::warn!("a game was not read: {problem}");
+        }
+        ctx.request_repaint();
+    });
+}

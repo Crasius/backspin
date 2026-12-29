@@ -1,13 +1,15 @@
 //! What stands at the right end of the row over the wall: how the picked game's clips are grouped,
 //! by one of its add-ons or by day, and the buttons add-ons put there (`Place::WallTool`), which
-//! run with the clips the wall shows. The row takes no room where there is neither.
+//! run with the clips the wall shows and the filter it shows them by. The search is no part of
+//! that: it is a moment's typing. The row takes no room where there is neither.
 
 use std::rc::Rc;
 
-use backspin_contract::clip::ClipId as Id;
+use backspin_contract::clip::{ClipId as Id, Origin};
 use backspin_contract::link::About;
-use backspin_contract::place::Place;
+use backspin_contract::place::{Kept, MomentFilter, Place, WallFilter};
 use bsp_i18n::t;
+use bsp_model::clip::{ClipKind, FacetKind, kinds};
 use egui::{Align, Layout, Rect, Ui};
 use ui_theme::theme::icons::Icon;
 use ui_theme::theme::tokens;
@@ -16,6 +18,8 @@ use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::dropdown::{self, Look};
 use ui_widgets::controls::tabs::{self, Segments};
 
+use crate::logic::moment::Moment;
+use crate::logic::place::Where;
 use crate::ui::Page;
 
 /// The most groupings that stand beside each other; more go into a list.
@@ -33,7 +37,7 @@ pub(in crate::ui) struct Tools {
 /// What the row holds, if anything (module doc).
 pub(in crate::ui) fn of(page: &Page<'_>) -> Option<Tools> {
     let places = page.places?;
-    let game = page.filter.game.as_ref().map(|game| game.as_str());
+    let game = page.filter.game.as_ref().map(bsp_model::game::GameId::as_str);
     let grouping = game.and_then(|game| {
         let (offered, at) = page.state.added.walls.choices_of(places, game)?;
         Some((game.to_owned(), offered, at))
@@ -42,6 +46,7 @@ pub(in crate::ui) fn of(page: &Page<'_>) -> Option<Tools> {
     if page.derived.order().is_empty() {
         buttons.clear();
     }
+    buttons.retain(|added| !added.contribution.needs_filter || page.filter.is_scoped());
     (grouping.is_some() || !buttons.is_empty()).then_some(Tools { grouping, buttons })
 }
 
@@ -62,6 +67,49 @@ impl Tools {
         });
         let buttons = self.buttons.iter().map(|added| button(added).width(ui));
         own.into_iter().chain(buttons).map(|width| width + GAP).sum::<f32>() - GAP
+    }
+}
+
+/// The page's filter in the add-ons' words.
+fn wall_filter(page: &Page<'_>) -> WallFilter {
+    let (filter, sub) = (&*page.filter, &page.filter.sub);
+    let session = FacetKind::ALL.into_iter().filter_map(|kind| {
+        let name = match kind {
+            FacetKind::Mode => "mode",
+            FacetKind::Map => "map",
+            FacetKind::Scenario => "scenario",
+        };
+        Some((name.to_owned(), sub.facet(kind)?.to_owned()))
+    });
+    WallFilter {
+        game: filter.game.as_ref().map(|game| game.as_str().to_owned()),
+        moment: sub.moment.as_ref().map(|moment| at_least(page, moment)),
+        origin: sub.saved_as.map(|kind| match kind {
+            ClipKind::Manual => Origin::Hotkey,
+            ClipKind::Auto => Origin::Auto,
+            ClipKind::Recording => Origin::Recording,
+            ClipKind::Export => Origin::Export,
+        }),
+        only_favourites: filter.favourites,
+        kept: filter.place.map(|place| match place {
+            Where::ThisPcOnly => Kept { is_here: true, has_copy: false },
+            Where::AlsoCopied => Kept { is_here: true, has_copy: true },
+            Where::OnlyCopy => Kept { is_here: false, has_copy: true },
+        }),
+        session: session.collect(),
+        ..WallFilter::default()
+    }
+}
+
+/// "3K" is at least three of the kind it counts; any other moment is one of its own. What a kind
+/// counts is read from the clips the wall shows, which all have the moment.
+fn at_least(page: &Page<'_>, moment: &Moment) -> MomentFilter {
+    let counted = page.order().into_iter().find_map(|clip| {
+        kinds::find(&page.model.entry(clip)?.sidecar.kinds, &moment.kind)?.streak_of.clone()
+    });
+    match (counted, moment.value) {
+        (Some(kind), Some(at_least)) => MomentFilter { kind, at_least },
+        _ => MomentFilter { kind: moment.kind.clone(), at_least: 1 },
     }
 }
 
@@ -95,7 +143,7 @@ pub(in crate::ui) fn show(ui: &mut Ui, row: Rect, page: &mut Page<'_>, tools: &T
                 if button(added).show(ui).clicked() {
                     let shown = page.order();
                     let clips = shown.iter().map(|clip| Id(clip.as_u128())).collect();
-                    places.run(added, About::Clips(clips));
+                    places.run(added, About::Wall { clips, filter: wall_filter(page) });
                 }
             }
         });

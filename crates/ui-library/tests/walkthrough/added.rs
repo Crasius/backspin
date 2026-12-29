@@ -3,22 +3,28 @@
 //! the user's hand. The host is played (`crate::host`).
 
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use backspin_contract::clip::ClipId as Id;
+use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::About;
-use backspin_contract::place::{Badge, Card, Content, Contribution, Group, Heading, Place};
+use backspin_contract::place::{
+    Badge, Card, Content, Contribution, Group, Heading, Kept, NamedPicture, Place, WallFilter,
+};
 use backspin_contract::view::{
     Icon, Kind, MenuEntry, Node, Picture, Shows, Space, TextStyle, Tone, Value, Weight,
 };
 use bsp_media::RgbaImage;
 use bsp_model::game::GameId;
 use bsp_model::settings::Theme;
+use bsp_store::library::picture;
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, MouseWheelUnit, Vec2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_library::logic::filter::{Filter, Pick};
+use ui_library::logic::place::Where;
 use ui_library::{Choices, PictureSource, Unplayable};
 use ui_theme::test_support::{clip_audit, shots};
 
@@ -77,9 +83,46 @@ fn match_of(champion: &str, line: &str, is_won: bool) -> Heading {
         picture: Some(Picture::Asset(champion.to_owned())),
         line: line.to_owned(),
         chips: vec![chip],
-        pictures: items.map(|item| (Picture::Asset(item.to_owned()), item.to_owned())).into(),
-        alone: None,
+        pictures: items
+            .map(|item| NamedPicture {
+                picture: Picture::Asset(item.to_owned()),
+                name: item.to_owned(),
+            })
+            .into(),
+        single_game_view: None,
+        drawing: None,
     }
+}
+
+/// How the gold of a match went: over the line in the good tone, under it in the bad one.
+fn gold(points: &[f32]) -> Drawing {
+    let mut drawing =
+        Drawing::new(96.0, 24.0).line(vec![[0.0, 12.0], [96.0, 12.0]], 1.0, Color::Line);
+    let step = 96.0 / f32::from(u16::try_from(points.len() - 1).unwrap());
+    let mut x = 0.0;
+    for pair in points.windows(2) {
+        let tone = if pair[0] + pair[1] > 0.0 { Tone::Good } else { Tone::Bad };
+        let own = vec![[x, 12.0 - pair[0]], [x + step, 12.0 - pair[1]]];
+        drawing = drawing.line(own, 1.5, tone);
+        x += step;
+    }
+    drawing
+}
+
+/// The rounds of a match, won ones up and lost ones down.
+fn rounds(won: &str) -> Drawing {
+    let mut drawing = Drawing::new(96.0, 24.0);
+    for (x, round) in (0_u16..).zip(won.chars()) {
+        let (y, tone) = if round == '1' { (2.0, Tone::Good) } else { (13.0, Tone::Bad) };
+        drawing.shapes.push(Shape::Rect {
+            at: [f32::from(x) * 4.3, y],
+            size: [3.0, 9.0],
+            round: 1.0,
+            fill: Some(tone.into()),
+            line: None,
+        });
+    }
+    drawing
 }
 
 fn league() -> Vec<Group> {
@@ -91,9 +134,12 @@ fn league() -> Vec<Group> {
         match_of("Ahri", "Ranked Solo \u{b7} 31 min \u{b7} 12 / 3 / 8", true),
     );
     first.menu = vec![details];
+    first.heading.drawing = Some(gold(&[0.0, -2.0, -4.0, -1.0, 2.0, 3.0, 6.0, 5.0, 9.0, 11.0]));
+    let mut second = match_of("Jinx", "ARAM \u{b7} 18 min", false);
+    second.drawing = Some(gold(&[0.0, 2.0, 1.0, -3.0, -4.0, -8.0, -7.0, -10.0]));
     vec![
         first,
-        group("m2", [5, 6], match_of("Jinx", "ARAM \u{b7} 18 min", false)),
+        group("m2", [5, 6], second),
         group("m3", [17], match_of("Lux", "Ranked Solo \u{b7} 27 min", true)),
         group("m4", [20, 21], match_of("Miss Fortune", "Ranked Flex \u{b7} 34 min", true)),
     ]
@@ -102,14 +148,14 @@ fn league() -> Vec<Group> {
 /// A host and what its add-ons put where.
 type Added = (Host, Vec<(&'static str, Vec<Contribution>)>);
 
-fn host() -> Added {
-    let host = Host::default();
+/// What the add-ons of [`host`] put where.
+fn placed() -> Vec<(&'static str, Vec<Contribution>)> {
     let runs = |own: Contribution| Contribution { runs: true, ..own };
     let send = Contribution {
         needs_video: true,
         ..adds("send", Place::ClipMenu, "Send to Discord", None)
     };
-    let addons = vec![
+    vec![
         (
             "league",
             vec![
@@ -130,7 +176,12 @@ fn host() -> Added {
                 adds("cards", Place::Card, "", None),
             ],
         ),
-    ];
+    ]
+}
+
+fn host() -> Added {
+    let host = Host::default();
+    let addons = placed();
     let library = |game: &str| About::Library(game.to_owned());
     host.show("league", "wall", library(LEAGUE), Content::Groups(league()));
     let jett = Heading {
@@ -138,6 +189,7 @@ fn host() -> Added {
         picture: Some(Picture::Asset("Jett".to_owned())),
         line: "Ascent \u{b7} Competitive \u{b7} 13 : 9".to_owned(),
         chips: vec![badge("Victory", Tone::Good)],
+        drawing: Some(rounds("1101001110010111010111")),
         ..Heading::default()
     };
     host.show(
@@ -247,14 +299,28 @@ fn with_rail((host, mut addons): Added) -> Added {
     (host, addons)
 }
 
-/// Pictures of two colours each, so tiles are told apart.
+/// Pictures of two colours each, so tiles are told apart; with `BSP_STILLS` the drawn scenes that lie
+/// in that folder as `<game>-<number>.jpg` (`tools/sample-clips`), for shots of a real-looking wall.
 fn colours() -> PictureSource {
-    Arc::new(|video, _, width| {
+    let stills = std::env::var_os("BSP_STILLS").map(PathBuf::from);
+    Arc::new(move |video, _, width| {
         fs::metadata(video).map_err(|_| Unplayable::Missing)?;
         let name = video.file_name().unwrap().to_string_lossy().into_owned();
         let seed = name.bytes().fold(3, |sum: u32, byte| sum.wrapping_mul(33) ^ u32::from(byte));
+        if let Some(stills) = &stills {
+            let id = name.trim_end_matches(".mp4").rsplit(' ').next().unwrap();
+            let game = clips().into_iter().find(|clip| clip.id.to_string() == id);
+            let game = game.map_or("cs2", |clip| clip.game);
+            let still = stills.join(format!("{game}-{}.jpg", seed % 6));
+            let still = picture::decode(&fs::read(still).unwrap(), width).unwrap();
+            return Ok(RgbaImage {
+                width: still.width,
+                height: still.height,
+                pixels: still.pixels,
+            });
+        }
         let size = [usize::try_from(width).unwrap(), usize::try_from(width * 9 / 16).unwrap()];
-        let pixels = slope(size, seed).pixels.iter().flat_map(|pixel| pixel.to_array()).collect();
+        let pixels = slope(size, seed).pixels.iter().flat_map(egui::Color32::to_array).collect();
         Ok(RgbaImage { width, height: width * 9 / 16, pixels })
     })
 }
@@ -330,6 +396,33 @@ fn a_picked_game_stands_as_its_add_on_says_until_the_user_wants_days() {
     assert_eq!(headings(&harness)[0], "Today, 7 clips");
     let kept = harness.state().library.grouping().clone();
     assert_eq!(kept, Choices([(LEAGUE.to_owned(), String::new())].into()), "the app keeps it");
+}
+
+#[test]
+fn a_tool_that_works_with_the_filter_is_there_while_one_is_on_and_gets_it() {
+    let with_tool = || {
+        let (host, mut addons) = host();
+        let save = adds("save", Place::WallTool, "Save as collection", None);
+        let save = Contribution { runs: true, needs_filter: true, ..save };
+        addons.push(("organise", vec![save]));
+        (host, addons)
+    };
+    let searched = Filter { search: "round".to_owned(), ..Filter::default() };
+    let (harness, _host, _scratch) = stage_of(with_tool(), searched, Theme::Dark, BOARD);
+    assert!(harness.query_by_label("Save as collection").is_none(), "a search is no filter");
+
+    let filter = Filter { place: Some(Where::ThisPcOnly), ..only(LEAGUE) };
+    let (mut harness, host, _scratch) = stage_of(with_tool(), filter, Theme::Dark, BOARD);
+    let clips = order(&harness).into_iter().map(Id).collect();
+    harness.get_by_label("Save as collection").click();
+    settle(&mut harness);
+    let filter = WallFilter {
+        game: Some(LEAGUE.to_owned()),
+        kept: Some(Kept { is_here: true, has_copy: false }),
+        ..WallFilter::default()
+    };
+    let about = About::Wall { clips, filter };
+    assert_eq!(host.take_done(), [Done::Ran { contribution: "save".to_owned(), about }]);
 }
 
 #[test]
@@ -525,4 +618,26 @@ fn the_wall_with_add_ons_in_both_themes_at_two_windows() {
             }
         }
     }
+}
+
+#[test]
+fn the_drawing_of_a_heading_stands_where_its_row_has_the_room() {
+    let (host, addons) = host();
+    let mark = |name: &str| Picture::Asset(name.to_owned());
+    let drawn = |name: &str| {
+        let (picture, size) = (mark(name), [96.0, 24.0]);
+        let shape = Shape::Picture { at: [0.0, 0.0], size, picture, round: 0.0 };
+        Some(Drawing::new(96.0, 24.0).shape(shape))
+    };
+    let mut groups = league();
+    groups[0].heading.drawing = drawn("beside its words");
+    groups[1].heading.drawing = drawn("no room");
+    groups[1].heading.line = "Ranked Flex with four friends ".repeat(6);
+    groups[2].heading.drawing = drawn("one clip");
+    host.show("league", "wall", About::Library(LEAGUE.to_owned()), Content::Groups(groups));
+    let (harness, ..) = stage_of((host, addons), Filter::default(), Theme::Dark, BOARD);
+    let painted = &harness.state().added.as_ref().unwrap().2;
+    assert!(painted.has(&mark("beside its words")));
+    assert!(!painted.has(&mark("no room")), "the words go first");
+    assert!(!painted.has(&mark("one clip")), "which has no heading");
 }

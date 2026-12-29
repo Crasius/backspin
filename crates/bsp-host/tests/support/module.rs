@@ -10,8 +10,11 @@ use backspin_contract::view::{Kind, Node, TextStyle};
 use backspin_contract::{Blob, encode};
 
 /// Stands in a prepared answer for the number of the view, or of the call, that was asked: the
-/// module puts that one there. An answer names it once.
-pub const ASKED: u64 = 0x7E;
+/// module puts that one there. An answer names it once. It takes two bytes, as every number does
+/// that a test gets to.
+pub const ASKED: u64 = 0x7E7E;
+/// How [`ASKED`] stands in an answer: a sign for two bytes, and they.
+const SPELLED: [u8; 3] = [0xCD, 0x7E, 0x7E];
 /// Where the first answer lies.
 const FIRST: usize = 1024;
 
@@ -52,7 +55,7 @@ impl Module {
             let (place, length) = (at, bytes.len());
             writeln!(data, "(data (i32.const {place}) \"{}\")", spelled(&bytes)).unwrap();
             at += length + 8;
-            let number = bytes.iter().position(|byte| u64::from(*byte) == ASKED);
+            let number = bytes.windows(3).position(|own| own == SPELLED);
             (place, length, number.map(|own| place + own))
         };
         let nothing = put(&Vec::new());
@@ -65,7 +68,7 @@ impl Module {
             let name = u16::from_le_bytes(own.name);
             let fill = number.map_or(String::new(), |number| {
                 let from = room + own.number;
-                format!("(i32.store8 (i32.const {number}) (i32.load8_u (i32.const {from})))")
+                format!("(call $number (i32.const {from}) (i32.const {}))", number + 1)
             });
             writeln!(
                 react,
@@ -83,6 +86,16 @@ impl Module {
               (func $answer (param $at i32) (param $length i32) (result i64)
                 (i64.or (i64.shl (i64.extend_i32_u (local.get $at)) (i64.const 32))
                         (i64.extend_i32_u (local.get $length))))
+              ;; Puts the number at `from`, of one, two or three bytes, into the two at `to`.
+              (func $number (param $from i32) (param $to i32) (local $first i32)
+                (local.set $first (i32.load8_u (local.get $from)))
+                (if (i32.eq (local.get $first) (i32.const 0xCD))
+                  (then (return (i32.store16 (local.get $to)
+                    (i32.load16_u offset=1 (local.get $from))))))
+                (i32.store8 (local.get $to) (i32.const 0))
+                (i32.store8 offset=1 (local.get $to)
+                  (select (i32.load8_u offset=1 (local.get $from)) (local.get $first)
+                    (i32.eq (local.get $first) (i32.const 0xCC)))))
               (func (export "backspin_handle") (param i32) (result i64)
                 (local $name i32)
                 (local.set $name (i32.load16_u (i32.const {name})))

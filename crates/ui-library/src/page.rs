@@ -47,6 +47,8 @@ use crate::ui::{self, Action, DrawnCard, Page, View, ViewState};
 
 /// The Retry of a scan that stopped.
 const SCAN_RETRY: &str = "library scan retry";
+/// The most clips read again one by one ([`Library::read_again`]).
+const MOST_READS: usize = 32;
 
 /// The library page.
 pub struct Library {
@@ -144,6 +146,20 @@ impl Library {
             return;
         }
         self.reads.push(background.spawn(move || library::read_entry(&video_path)));
+    }
+
+    /// These clips changed on the disk: each is read again. The whole library is when one of them is
+    /// new, when there are many, and for none named, which means any may have changed.
+    pub fn read_again(&mut self, clips: &[ClipId], background: &Background) {
+        let known = |id: &ClipId| self.model.entry(*id).map(|entry| entry.video_path.clone());
+        match clips.iter().map(known).collect::<Option<Vec<PathBuf>>>() {
+            Some(videos) if (1..=MOST_READS).contains(&videos.len()) => {
+                for video in videos {
+                    self.reads.push(background.spawn(move || library::read_listed(&video)));
+                }
+            }
+            _ => self.refresh(background),
+        }
     }
 
     /// A clip another part of the app wrote (the editor's trimmed copy, its changes to a clip):
@@ -280,9 +296,11 @@ impl Library {
         self.state.added.shown()
     }
 
-    /// Settles the writes and starts the next one in a frame that does not draw the page.
+    /// Takes what was read, settles the writes and starts the next one in a frame that does not
+    /// draw the page.
     pub fn poll(&mut self, ctx: &Context, view: &mut View<'_>) {
         let now = ctx.input(|input| input.time);
+        self.take_news((view.background, view.toasts), now);
         self.poll_write(view, now);
         let changes = std::mem::take(&mut self.head_changes);
         self.issue(changes, view, now, ctx);

@@ -6,9 +6,11 @@
 use std::path::Path;
 
 use backspin_contract::clip::{ClipId, Span};
+use backspin_contract::layer::Drawn;
 use backspin_contract::link::{About, GAME_INTERFACE};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Does, Place as Where};
+use backspin_contract::{Blob, encode};
 use bsp_store::packages::{self, Choice, Choices};
 use bsp_store::{AppPaths, library};
 
@@ -98,10 +100,15 @@ impl All {
             }
             Where::Overlay => About::Frames {
                 clip: own.next()?,
-                size: [1280, 720],
                 from: Span(0),
                 step_us: 16_667,
                 count: 8,
+                surface: 0,
+                drawn: Blob(encode(&Drawn {
+                    size: [238.0, 238.0],
+                    scale: 1.0,
+                    ..Drawn::default()
+                })),
             },
             // What another add-on, or it itself, opens them with is theirs.
             Where::Sheet | Where::Region(_) => return None,

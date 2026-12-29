@@ -3,123 +3,153 @@
     "name": "Key overlay",
     "description": "Shows the keys you pressed over the clip."
   },
-  "groups": {
-    "keys": "Keys",
-    "at_rest": "Key at rest",
-    "pressed": "Pressed key",
-    "plate": "Plate"
+  "look": "Keys look",
+  "cap": {
+    "sided": "{side, select, left {Left} other {Right}} {key}",
+    "sided_short": "{side, select, left {L} other {R}} {key}",
+    "space": "Space",
+    "shown": "{shown} of {total}",
+    "shown_line": "{shown} of {total}, click a key to show or hide it",
+    "taken": "That room is taken: drop the cap on free room.",
+    "refused": "That room was taken, so the cap stayed where it was.",
+    "unrecorded": "{name}, not recorded",
+    "size_width": "Size the cap's width",
+    "size_height": "Size the cap's height",
+    "label": "Label",
+    "label_name": "Cap label",
+    "wide": "Keys wide",
+    "width_name": "Cap width in keys",
+    "narrower": "Narrower cap",
+    "wider": "Wider cap",
+    "high": "Keys high",
+    "height_name": "Cap height in keys",
+    "lower": "Lower cap",
+    "higher": "Higher cap",
+    "hide": "Hide key",
+    "reset": "Reset key",
+    "reset_all": "Reset all keys"
   },
-  "settings": {
+  "overlay": {
+    "mouse": {
+      "up": "Wheel up",
+      "down": "Wheel down"
+    },
     "keys": {
-      "name": "Keys",
-      "hint": "Pick, move and name your own on the page Key overlay."
-    },
-    "look": "Look",
-    "percent": {
-      "name": "Percent in place of the letter",
-      "hint": "While a key is part of the way down, on a keyboard that measures it."
-    },
-    "is_own": {
-      "name": "Your own look",
-      "hint": "Uses everything below in place of the look above."
-    },
-    "shows": "A pressed key",
-    "gap": "Gap between keys",
-    "corners": "Corners",
-    "font": "Font",
-    "bold": "Bold",
-    "key": "Colour",
-    "key_strength": "Strength",
-    "outline": "Outline",
-    "pressed": "Colour",
-    "pressed_outline": "Outline",
-    "glow": "Glow",
-    "glow_color": "Glow colour",
-    "has_plate": "Plate behind the keys",
-    "plate": "Colour",
-    "plate_strength": "Strength"
-  },
-  "choices": {
-    "keys": {
-      "left_hand": "Left hand",
-      "minimal": {
-        "name": "Minimal",
-        "hint": "W A S D"
-      },
-      "movement": {
-        "name": "Movement",
-        "hint": "W A S D, Shift, Ctrl and Space"
-      },
+      "minimal": "Minimal",
+      "movement": "Movement",
       "shooter": "Shooter",
-      "moba": "MOBA",
-      "mmo": "MMO",
       "racing": "Racing",
-      "own": "Your own"
+      "left_hand": "Left hand"
     },
-    "preset": {
-      "fill": {
-        "name": "Fill",
-        "hint": "A key fills up as far as it is pressed."
-      },
-      "edge": {
-        "name": "Edge",
-        "hint": "Only its outline lights up."
-      },
-      "rail": {
-        "name": "Rail",
-        "hint": "Letters on one plate, each with a bar below it."
-      }
+    "depth": {
+      "fill": "Fill",
+      "edge": "Edge",
+      "bar": "Bar",
+      "rail": "Rail"
     },
-    "shows": {
-      "fill": "Fills up",
-      "edge": "Lights its outline",
-      "bar": "Fills a bar"
-    },
-    "font": {
-      "inter": "Inter",
-      "bahnschrift": "Bahnschrift",
-      "segoe_ui": "Segoe UI"
-    },
-    "plate": {
-      "black": "Black",
-      "graphite": "Graphite",
-      "white": "White",
-      "blue": "Blue"
-    },
-    "ink": {
-      "white": "White",
-      "dark": "Dark",
-      "blue": "Blue",
-      "amber": "Amber"
+    "behind": {
+      "none": "None",
+      "solid": "Solid",
+      "blurred": "Blurred"
     }
   },
-  "page": {
-    "how": "Click a key to show or hide it.",
-    "mouse": "Mouse",
-    "which": "Which keys",
-    "arrange": "Arrange them",
-    "how_to_arrange": "Click a key to move it, to size it or to change what it says.",
-    "words": "Your own words",
-    "put_back": "Put it back"
+  "picker": {
+    "letters": "Letters",
+    "numbers": "Numbers and symbols",
+    "function": "Function keys",
+    "control": "Control keys",
+    "arrows": "Arrows",
+    "mouse": "Mouse"
   },
-  "mouse": {
-    "left": "Left",
-    "middle": "Middle",
-    "right": "Right",
-    "back": "Back",
-    "forward": "Forward",
-    "wheel_up": "Wheel up",
-    "wheel_down": "Wheel down"
+  "search": "look fill edge rail caps keyboard",
+  "customize": "Customize the keys overlay",
+  "part": {
+    "keyboard": "Keyboard overlay. The arrows move it, Shift and the arrows size it.",
+    "size_keyboard": "Size the keyboard overlay",
+    "keys": "Keys"
   },
-  "key": {
-    "shift": "Shift",
-    "ctrl": "Ctrl",
+  "tray": {
+    "keys": "{set}, {count, plural, one {# key} other {# keys}}",
+    "keys_shown": "Keys shown",
+    "keys_spoken": "Keys shown, {line}",
+    "hint": {
+      "hide_key": "hide key"
+    },
+    "sheet": {
+      "select": "Select a part, pick a key",
+      "step": "Move the focused part or key",
+      "size": "Size the focused part or key",
+      "next": "The next part or key",
+      "stages": "Layout, Keys, Background",
+      "keys": "The keys; a double-click does too",
+      "hide": "Hide the picked key"
+    }
+  },
+  "no_keys": "No key data for this clip",
+  "keys": {
+    "layout": "Layout",
+    "preset": "Preset",
+    "preset_name": "Keys layout",
+    "place": "Place",
+    "size": "Size",
+    "size_name": "Keys size",
+    "gap": "Gap",
+    "gap_name": "Gap between keys",
+    "depth": "Depth",
     "caps": "Caps",
-    "menu": "Menu",
-    "space": "Space"
+    "idle": "Idle",
+    "pressed": "Pressed",
+    "glow_and_font": "Glow and font",
+    "glow": "Glow",
+    "backdrop": "Backdrop",
+    "shown_as": "Shown as",
+    "percent": "Percent",
+    "percent_name": "Show the depth in percent",
+    "no_depth": "No press depth for this clip",
+    "key": "Key",
+    "key_name": "Key colour",
+    "strength": "Strength",
+    "strength_name": "Key strength",
+    "outline": "Outline",
+    "outline_name": "Outline colour",
+    "width": "Width",
+    "width_name": "Outline width",
+    "corners": "Corners",
+    "corners_name": "Key corners",
+    "text": "Text",
+    "text_name": "Text colour",
+    "glow_off": "Off",
+    "glow_name": "Glow radius",
+    "glow_colour": "Glow colour",
+    "font": "Font",
+    "font_name": "Keys font",
+    "bold": "Bold",
+    "bold_name": "Bold key labels",
+    "kind": "Kind",
+    "colour": "Colour",
+    "colour_name": "Plate colour",
+    "opacity": "Opacity",
+    "opacity_name": "Plate opacity",
+    "padding": "Padding",
+    "padding_name": "Plate padding",
+    "plate_corners_name": "Plate corners",
+    "places": "Custom places, kept by every preset"
+  },
+  "colour": {
+    "black": "Black",
+    "graphite": "Graphite",
+    "white": "White",
+    "blue": "Blue",
+    "dark": "Dark",
+    "amber": "Amber"
+  },
+  "stage": {
+    "keys": "Keys"
+  },
+  "panel": {
+    "click_a_key": "Click a key to show or hide it."
   },
   "may": {
     "input": "to show the keys you pressed"
-  },
-  "overlay": "Keys"
+  }
 }

@@ -17,7 +17,7 @@
 //! With one (a D3D11 device, its vendor's hardware encoder and decoder), ignored by default;
 //! they open no window, and every frame they read back is decoded by the GPU's own decoder
 //!:
-//! - [`an_exported_clip_holds_the_layers_at_their_places_and_the_clips_own_sound`]: "Save with
+//! - [`an_exported_clip_holds_the_overlay_at_its_places_and_the_clips_own_sound`]: "Save with
 //!   overlay". The exported file is decoded again and three of its frames are held against the
 //!   clip's own frames with the layers painted on them, inside each one and outside both; the
 //!   audio samples are the clip's, byte for byte, at the clip's times.
@@ -64,14 +64,14 @@ const KEY: Area = [204, 70, 244, 110];
 fn layers(dir: &TempDir) -> PathBuf {
     let path = dir.join("layers.bin");
     let file = std::fs::File::create(&path).unwrap();
-    let reel = Reel { size: [320.0, 180.0], step_us: 1_000_000 / test_support::FPS, layers: 2 };
+    let reel = Reel { size: [320.0, 180.0], rate: [test_support::FPS, 1], layers: 2 };
     let mut writer = Writer::new(file, &reel).unwrap();
     let plate = |side, fill| Drawing::new(side, side).rect([0.0; 2], [side; 2], 4.0, fill);
     let pad = (0..120).map(|_| plate(72.0, DARK)).collect();
     let key = |frame: u32| plate(40.0, if (frame / 20).is_multiple_of(2) { WHITE } else { DARK });
     let key = (0..120).map(key).collect();
-    for (layer, middle, frames) in [(0, [0.2, 0.5], pad), (1, [0.7, 0.5], key)] {
-        let stands = Stands { middle, point: 1.0 / 180.0 };
+    for (layer, middle, side, frames) in [(0, [0.2, 0.5], 72.0, pad), (1, [0.7, 0.5], 40.0, key)] {
+        let stands = Stands { middle, size: [side; 2] };
         writer.add(&Stretch { layer, stands, first: 0, frames }).unwrap();
     }
     writer.finish().unwrap();
@@ -515,7 +515,7 @@ fn a_cut_writes_frames_of_one_length_and_a_cancel_leaves_no_file() {
 
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter and its hardware encoder"]
-fn an_exported_clip_holds_the_layers_at_their_places_and_the_clips_own_sound() {
+fn an_exported_clip_holds_the_overlay_at_its_places_and_the_clips_own_sound() {
     let dir = TempDir::new("export-e2e");
     let kinds = [AudioTrackKind::Game, AudioTrackKind::Microphone];
     let source = pattern_clip(&dir, &kinds);
@@ -601,7 +601,7 @@ fn assert_sound(before: &Mp4File, after: &Mp4File, video: &Track) {
 
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter and its hardware encoder"]
-fn a_cancelled_export_leaves_no_file_and_a_paused_one_goes_on() {
+fn a_cancelled_export_and_one_with_nothing_to_draw_leave_no_file() {
     let dir = TempDir::new("export-cancel");
     let source = pattern_clip(&dir, &[AudioTrackKind::Game]);
     let job = overlay_job(&source, dir.join("out.mp4"), layers(&dir));
@@ -639,6 +639,13 @@ fn a_cancelled_export_leaves_no_file_and_a_paused_one_goes_on() {
         report
     });
     assert_eq!(resumed.expect("a resumed export ends").frames, test_support::FRAMES as u64);
+    std::fs::remove_file(&job.destination).unwrap();
+    // The layers are gone: refused before anything is opened. That a clip nothing is drawn over is
+    // not sent here at all is the app's test (`overlay_walkthrough`).
+    std::fs::remove_file(job.layers.as_ref().unwrap()).unwrap();
+    let bare = run(&job, &still(), &Control::new(), &mut |_| {});
+    assert!(matches!(bare, Err(ExportError::Layers(_))), "{bare:?}");
+    assert_eq!(files_in(&dir), ["clip.mp4"]);
 }
 
 /// A moving pattern with fine detail, so the decoder and the encoder have work: a tile of

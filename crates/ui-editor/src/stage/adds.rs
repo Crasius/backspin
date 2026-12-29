@@ -1,6 +1,7 @@
 //! What add-ons add to the open clip: moments on its time ([`crate::logic::moments`], What add-ons
 //! tell), lanes under the filmstrip ([`super::lanes`]), panels beside the player and parts of the
-//! clip's details there ([`super::viewer`]), and layers over the picture ([`super::layers`]).
+//! clip's details there ([`super::viewer`]). Their layers over the picture are the input overlay's
+//! parts ([`super::overlay`]).
 //!
 //! The stage asks for all of it in every frame it draws, which is what keeps it open at the host
 //! (`ui_view::places`, Asking is showing). Nothing here waits, and nothing makes room for a thing

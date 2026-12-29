@@ -9,13 +9,13 @@
 //!   name whose video and sidecar are both free, then its sidecar through
 //!   `bsp_store::library::write_new` (RS-PERF-07) and its picture (`bsp_store::library::picture`).
 //!   A clip with input data gets the cut of its track beside the new video first
-//!   (`crate::input::cut_beside`), and the sidecar carries the layers' switches; a track that cannot
+//!   (`crate::input::cut_beside`), and the sidecar carries the overlay's look; a track that cannot
 //!   be cut fails the save and leaves no file. It is kept: an app that exits right after waits up
 //!   to `EXIT_WAIT` for it; a cut-off trim leaves no file, the writer is atomic.
 //! - **The parts of a split**: each a trimmed save, all from one opening of the recording
 //!   (`bsp_media::Trimmer`), since opening one walks every fragment.
 //! - **Writes to a clip's own files** ([`Writes`]): rename, the favourite, labels, its
-//!   layers' switches, the removal of its input data, the cut of its video and the delete. They
+//!   own input overlay, the removal of its input data, the cut of its video and the delete. They
 //!   run one at a time in the order the user made them, each on the entry the previous one left (a
 //!   rename moves the files the next write touches), so no write undoes another (UW-05).
 //! - **The cut** ("Trim this clip"): `bsp_media::trim` writes the kept part into a temp file beside
@@ -47,8 +47,7 @@ use std::sync::mpsc::Sender;
 
 use bsp_i18n::{Kept, text};
 use bsp_media::MediaError;
-use bsp_model::clip::layers::Own;
-use bsp_model::clip::{Label, Sidecar};
+use bsp_model::clip::{InputOverlay, Label, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_store::library::picture::{self, Moment, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry, DeleteOutcome, Trigger};
@@ -89,6 +88,10 @@ pub trait ClipFiles: Send + Sync {
     /// picture (module doc, The cut); the user's sentence when it fails, the clip then as it was
     /// (UW-03).
     fn cut(&self, entry: &ClipEntry, plan: &CutPlan) -> Result<ClipEntry, Kept>;
+    /// "Remove input data": deletes the companion file of `entry` for good, on the clip's copies
+    /// too, and takes the clip's own overlay out of its sidecar; the clip's video stays
+    /// (`bsp_store::library::input::remove_input`).
+    fn remove_input(&self, entry: &ClipEntry) -> io::Result<ClipEntry>;
     /// "Save with overlay": writes the clip of `plan` from `source` beside it, the overlay burnt
     /// into its picture, with its sidecar and picture (module doc). It returns when the export has
     /// ended; `watch` hears how far it is and carries the user's Cancel.
@@ -145,6 +148,10 @@ impl ClipFiles for DiskFiles {
         run_cut(entry, plan)
     }
 
+    fn remove_input(&self, entry: &ClipEntry) -> io::Result<ClipEntry> {
+        library::input::remove_input(entry)
+    }
+
     fn export_overlay(
         &self,
         plan: OverlayExportPlan,
@@ -152,7 +159,11 @@ impl ClipFiles for DiskFiles {
         watch: &ExportWatch,
     ) -> Result<ClipEntry, ExportFailure> {
         let destination = plan.output_path(Path::exists).ok_or(ExportFailure::NoName)?;
-        let job = OverlayExport { source: source.to_path_buf(), destination: destination.clone() };
+        let job = OverlayExport {
+            source: source.to_path_buf(),
+            destination: destination.clone(),
+            overlay: plan.overlay,
+        };
         let exported = (self.export)(&job, watch);
         watch.ended();
         let mut sidecar = plan.sidecar;
@@ -194,7 +205,7 @@ pub enum Done {
         source: ClipId,
         result: Result<Box<ClipEntry>, ExportFailure>,
     },
-    /// The open clip's input track was read (`crate::input`).
+    /// The open clip's input track was opened (`crate::input`).
     Input {
         id: ClipId,
         arrived: input::Arrived,
@@ -212,8 +223,10 @@ pub enum Op {
     Label(Label),
     /// Deleted for good, after the label, if any.
     Delete(Option<Label>),
-    /// The clip's own switches of the layers over it, or that it follows its game's again.
-    Layers(Own),
+    /// The clip's own input overlay; `None` takes it away, and the clip follows its game's again.
+    Overlay(Option<Box<InputOverlay>>),
+    /// "Remove input data": the clip's companion file goes, and its own overlay with it.
+    RemoveInput,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,7 +236,8 @@ pub enum OpKind {
     Cut,
     Label,
     Delete,
-    Layers,
+    Overlay,
+    RemoveInput,
 }
 
 impl Op {
@@ -234,7 +248,8 @@ impl Op {
             Self::Cut(_) => OpKind::Cut,
             Self::Label(_) => OpKind::Label,
             Self::Delete(_) => OpKind::Delete,
-            Self::Layers(_) => OpKind::Layers,
+            Self::Overlay(_) => OpKind::Overlay,
+            Self::RemoveInput => OpKind::RemoveInput,
         }
     }
 }
@@ -326,11 +341,12 @@ fn write(entry: &ClipEntry, op: Op, files: &dyn ClipFiles) -> Result<Written, Ke
         // The cut words its own failures: they come from the trim, the check or the swap.
         Op::Cut(plan) => return files.cut(entry, &plan).map(written),
         Op::Label(label) => labelled(entry, Some(label)).map(written),
-        Op::Layers(layers) => files
+        Op::Overlay(overlay) => files
             .update_sidecar(entry, &mut |sidecar| {
-                sidecar.layers.clone_from(&layers);
+                sidecar.overlay = overlay.as_deref().cloned();
             })
             .map(written),
+        Op::RemoveInput => files.remove_input(entry).map(written),
         Op::Delete(label) => labelled(entry, label)
             .and_then(|entry| files.delete(std::slice::from_ref(&entry), Trigger::Owner))
             .map(Written::Deleted),

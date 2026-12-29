@@ -1,26 +1,44 @@
-//! A layer of an add-on as pixels over a frame of an export.
+//! A layer of an add-on as pixels over a frame of an export: the drawing the editor showed, in the
+//! frame's own pixels.
 //!
-//! - **What is painted** is the part of the frame the shapes reach, on even pixels and of an even
-//!   size, so that its blocks of two by two are the frame's colour blocks. What lies beyond the
-//!   drawing is cut.
-//! - **A drawing like the one before** is painted no second time: a keyboard nobody types on
-//!   costs nothing.
+//! - **The same picture as the editor.** Where a layer stands is the editor's rule ([`Stands`]);
+//!   here the picture is the frame, so one pixel of the mesh is one pixel of the video. The
+//!   triangles are the ones the app hands to egui ([`crate::mesh`]), rasterised
+//!   ([`crate::raster`]), the words in the face the drawing names.
+//! - **Canvas.** Each layer has one canvas: its rectangle and a margin for what the drawing has past
+//!   it (a fringe, a plate's padding, a glow), cut to the frame, at an even pixel and of an even
+//!   size, so its two by two blocks are the frame's colour blocks. The margin grows with the
+//!   drawings and never shrinks. The mesh stands in it at the fraction of a pixel its place asks
+//!   for.
+//! - **Cost.** A canvas is rasterised again only when its drawing differs from the one it shows (a
+//!   mouse at rest, no key changing).
+//! - **Faces.** Inter is the one the app ships; Windows' own are read from the folder Windows keeps
+//!   its fonts in, and a PC without the file gets Inter, as in the editor.
 //! - A picture inside a layer has no place in an export yet: its letters stand there.
 
-use backspin_contract::drawing::{Drawing, Shape};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
+use backspin_contract::drawing::{Color, Drawing};
 use backspin_contract::view::Picture;
 
-use crate::canvas::{Canvas, Rect};
+use crate::canvas;
 use crate::layout::Drawer;
+use crate::mesh::{Between, Mesh, Word, walk};
+use crate::raster::glyph::Label;
+use crate::raster::{Canvas, GlyphCache};
 use crate::reel::Stands;
-use crate::{Image, Pictures};
+use crate::{Image, Pictures, shapes, text};
 
-/// A painted layer: its pixels are premultiplied, red, green, blue and alpha.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Painted {
+/// A painted layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Painted<'a> {
     /// Its top left corner on the frame, an even pixel.
     pub origin: [u32; 2],
-    pub image: Image,
+    /// Its even width and height.
+    pub size: [u32; 2],
+    /// Premultiplied red, green, blue and alpha, rows from the top.
+    pub pixels: &'a [u8],
 }
 
 struct NoPictures;
@@ -31,39 +49,91 @@ impl Pictures for NoPictures {
     }
 }
 
-/// Paints one layer, frame after frame (module doc).
-pub struct Painter {
-    drawer: Drawer<'static>,
-    shown: Option<(Drawing, Stands)>,
-    painted: Option<Painted>,
-    count: u64,
+/// Where a layer and its canvas stand on the frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Placed {
+    /// The layer's top left corner in pixels of the frame.
+    min: [f32; 2],
+    /// The layer's width and height in pixels.
+    size: [f32; 2],
+    /// The canvas's top left pixel on the frame, even, and its even width and height.
+    origin: [u32; 2],
+    canvas: [u32; 2],
 }
 
-impl Default for Painter {
-    fn default() -> Self {
-        let drawer = Drawer::new(Canvas::empty(), &NoPictures);
-        Self { drawer, shown: None, painted: None, count: 0 }
+impl Placed {
+    /// A layer on a `frame`, painted for a picture of `whole` pixels, with `margin` pixels of canvas
+    /// around it (module doc, Canvas); `None` when none of it lies on the frame.
+    fn new(stands: Stands, whole: [f32; 2], frame: [u32; 2], margin: f32) -> Option<Self> {
+        #[expect(clippy::cast_precision_loss, reason = "a frame's sides, at most a few thousand")]
+        let sides = frame.map(|side| side as f32);
+        let scale = sides[1] / whole[1];
+        let size = stands.size.map(|side| side * scale);
+        let centre = [stands.middle[0] * sides[0], stands.middle[1] * sides[1]];
+        let min = [centre[0] - size[0] / 2.0, centre[1] - size[1] / 2.0];
+        if !min.iter().chain(&size).all(|own| own.is_finite()) {
+            return None;
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "clamped to the frame before the cast"
+        )]
+        let even = |at: f32, side: f32, up: bool| {
+            let at = at.clamp(0.0, side);
+            let pixel = if up { (at / 2.0).ceil() } else { (at / 2.0).floor() } * 2.0;
+            pixel.min(side) as u32
+        };
+        let low: [u32; 2] =
+            std::array::from_fn(|axis| even(min[axis] - margin, sides[axis], false));
+        let high: [u32; 2] =
+            std::array::from_fn(|axis| even(min[axis] + size[axis] + margin, sides[axis], true));
+        let canvas = [high[0].saturating_sub(low[0]), high[1].saturating_sub(low[1])];
+        (canvas[0] > 0 && canvas[1] > 0).then_some(Self { min, size, origin: low, canvas })
+    }
+
+    /// Where the layer's mesh stands in its canvas.
+    fn offset(&self) -> [f32; 2] {
+        #[expect(clippy::cast_precision_loss, reason = "a pixel of the frame")]
+        let origin = self.origin.map(|at| at as f32);
+        [self.min[0] - origin[0], self.min[1] - origin[1]]
     }
 }
 
+/// Paints one layer, frame after frame (module doc).
+#[derive(Default)]
+pub struct Painter {
+    shown: Option<(Drawing, Stands, [u32; 2])>,
+    placed: Option<Placed>,
+    margin: f32,
+    canvas: Canvas,
+    mesh: Mesh,
+    glyphs: HashMap<Option<&'static str>, GlyphCache>,
+    /// What draws an icon or a text; there from the first of them on.
+    drawer: Option<Drawer<'static>>,
+    count: u64,
+}
+
 impl Painter {
-    /// `drawing`, asked for on a picture of `whole` points, on a frame of `frame` pixels; `None`
+    /// `drawing`, asked for on a picture of `whole` pixels, on a frame of `frame` pixels; `None`
     /// when nothing of it shows.
     pub fn paint(
         &mut self,
         (drawing, stands): (&Drawing, Stands),
         whole: [f32; 2],
         frame: [u32; 2],
-    ) -> Option<&Painted> {
-        let is_same =
-            self.shown.as_ref().is_some_and(|shown| shown.0 == *drawing && shown.1 == stands);
+    ) -> Option<Painted<'_>> {
+        let is_same = self
+            .shown
+            .as_ref()
+            .is_some_and(|(shown, stood, on)| shown == drawing && *stood == stands && *on == frame);
         if !is_same {
-            self.shown = Some((drawing.clone(), stands));
-            self.painted = stand((drawing, stands), whole, frame)
-                .and_then(|room| self.fresh(drawing, room, frame));
-            self.count += u64::from(self.painted.is_some());
+            self.placed = self.fresh(drawing, stands, (whole, frame));
+            self.count += u64::from(self.placed.is_some());
+            self.shown = Some((drawing.clone(), stands, frame));
         }
-        self.painted.as_ref()
+        let placed = self.placed?;
+        Some(Painted { origin: placed.origin, size: placed.canvas, pixels: self.canvas.pixels() })
     }
 
     /// How many pictures were painted, those that stayed the same not among them.
@@ -71,146 +141,186 @@ impl Painter {
         self.count
     }
 
-    fn fresh(&mut self, drawing: &Drawing, room: Rect, frame: [u32; 2]) -> Option<Painted> {
-        let scale = room.size[0] / drawing.size[0];
-        let [least, most] = reach(&drawing.shapes)?;
-        // A pixel more at every side: a shape's edge is soft.
-        let low = |axis: usize| {
-            even((room.at[axis] + least[axis].max(0.0) * scale).floor() - 1.0, frame[axis])
-        };
-        let high = |axis: usize| {
-            let end = room.at[axis] + most[axis].min(drawing.size[axis]) * scale;
-            even(end.ceil() + 2.0, frame[axis])
-        };
-        let origin = [low(0), low(1)];
-        let size = [high(0).checked_sub(origin[0])?, high(1).checked_sub(origin[1])?];
-        if size.contains(&0) {
+    fn fresh(
+        &mut self,
+        drawing: &Drawing,
+        stands: Stands,
+        (whole, frame): ([f32; 2], [u32; 2]),
+    ) -> Option<Placed> {
+        let bare = Placed::new(stands, whole, frame, 0.0)
+            .or_else(|| Placed::new(stands, whole, frame, bounds(frame)))?;
+        let [width, height] = drawing.size;
+        let scale = (bare.size[0] / width).min(bare.size[1] / height);
+        if !(scale > 0.0 && scale.is_finite()) || drawing.shapes.is_empty() {
             return None;
         }
-        self.drawer.canvas.restart(size)?;
-        #[expect(clippy::cast_precision_loss, reason = "a frame's sides")]
-        let corner = origin.map(|at| at as f32);
-        let room = Rect::new([room.at[0] - corner[0], room.at[1] - corner[1]], room.size);
-        let is_beyond =
-            [0, 1].iter().any(|&axis| least[axis] < 0.0 || most[axis] > drawing.size[axis]);
-        if is_beyond {
-            let before = self.drawer.canvas.window(room);
-            self.drawer.shapes(drawing, room);
-            self.drawer.canvas.window_ends(before);
-        } else {
-            self.drawer.shapes(drawing, room);
+        // The drawing stands in the middle of its room; the two are the same unless the add-on
+        // draws in units of its own.
+        let beside = [0, 1].map(|axis| (bare.size[axis] - drawing.size[axis] * scale) / 2.0);
+        self.mesh.clear();
+        let mut between = Vec::new();
+        walk(&mut self.mesh, (drawing.size, &drawing.shapes), scale, &color, &mut |mesh, own| {
+            between.push((mesh.indices.len(), own));
+        });
+        let past = past(&self.mesh, &between, bare.size, beside).min(bounds(frame));
+        self.margin = self.margin.max(past.ceil());
+        let placed = Placed::new(stands, whole, frame, self.margin)?;
+        self.canvas.restart(placed.canvas[0], placed.canvas[1]);
+        let offset = placed.offset();
+        let offset = [offset[0] + beside[0], offset[1] + beside[1]];
+        let mut drawn = 0;
+        for (until, between) in between {
+            self.canvas.draw_part(&self.mesh, drawn..until, offset);
+            drawn = until;
+            match between {
+                Between::Word(word) => self.word(&word, offset),
+                Between::Other(shape, cut) => {
+                    let drawer = self
+                        .drawer
+                        .get_or_insert_with(|| Drawer::new(canvas::Canvas::empty(), &NoPictures));
+                    if drawer.canvas.restart(placed.canvas).is_some() {
+                        drawer.other((shape, cut), shapes::Place { at: offset, scale });
+                        self.canvas.lay(drawer.canvas.premultiplied());
+                    }
+                }
+            }
         }
-        Some(Painted { origin, image: self.drawer.canvas.premultiplied() })
+        self.canvas.draw_part(&self.mesh, drawn..self.mesh.indices.len(), offset);
+        Some(placed)
+    }
+
+    fn word(&mut self, word: &Word<'_>, offset: [f32; 2]) {
+        let file = text::file_of(word.face, word.is_bold);
+        let cache = match self.glyphs.entry(file) {
+            Entry::Occupied(own) => own.into_mut(),
+            Entry::Vacant(place) => {
+                let system = file.and_then(text::system_bytes).map(GlyphCache::new);
+                let own = system
+                    .and_then(Result::ok)
+                    .map_or_else(|| GlyphCache::new(text::INTER.to_vec()), Ok);
+                match own {
+                    Ok(cache) => place.insert(cache),
+                    Err(error) => return tracing::error!("draw: {error}"),
+                }
+            }
+        };
+        let moved = |[x, y]: [f32; 2]| [x + offset[0], y + offset[1]];
+        let (min, max) = (moved(word.cut.min), moved(word.cut.max));
+        let label = Label {
+            text: word.text,
+            centre: moved(word.centre),
+            text_px: word.text_px,
+            max_width: word.max_width,
+            weight: if word.is_bold { 700 } else { 500 },
+            colour: word.colour,
+            clip_y: [min[1], max[1]],
+            clip_x: [min[0], max[0]],
+            tabular: word.is_number,
+        };
+        cache.draw(&mut self.canvas, &label);
+    }
+
+    /// How far the last picture's triangles reach past its canvas, in pixels; for the tests.
+    #[cfg(feature = "test-support")]
+    pub fn overdraw(&self) -> f32 {
+        let Some(placed) = &self.placed else { return 0.0 };
+        #[expect(clippy::cast_precision_loss, reason = "a canvas's sides")]
+        let canvas = placed.canvas.map(|side| side as f32);
+        past(&self.mesh, &[], canvas, placed.offset())
     }
 }
 
-/// Where `drawing` stands on a frame of `frame` pixels ([`crate::reel`]).
-fn stand((drawing, stands): (&Drawing, Stands), whole: [f32; 2], frame: [u32; 2]) -> Option<Rect> {
-    let [width, height] = drawing.size;
-    if !(width > 0.0 && height > 0.0) {
-        return None;
-    }
-    #[expect(clippy::cast_precision_loss, reason = "a frame's sides")]
-    let frame = frame.map(|side| side as f32);
-    if width >= whole[0] && height >= whole[1] {
-        return Some(Rect::new([0.0; 2], frame));
-    }
-    let size = drawing.size.map(|side| side * stands.point * frame[1]);
-    let at = [0, 1].map(|axis| stands.middle[axis] * frame[axis] - size[axis] / 2.0);
-    Some(Rect::new(at, size))
+/// A colour of a drawing in an export: the app's dark ones, unless the app settled it before.
+fn color(color: Color) -> [u8; 4] {
+    shapes::ink(color)
 }
 
-/// `at` as an even pixel of a side of `side`, both ends included.
-fn even(at: f32, side: u32) -> u32 {
-    #[expect(clippy::cast_precision_loss, reason = "a frame's side")]
-    let most = side as f32;
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped here")]
-    let at = at.clamp(0.0, most) as u32;
-    at / 2 * 2
+/// The most a drawing is followed past its room: all of the frame, wherever it stands.
+fn bounds(frame: [u32; 2]) -> f32 {
+    #[expect(clippy::cast_precision_loss, reason = "a frame's sides, at most a few thousand")]
+    let most = frame[0].max(frame[1]) as f32;
+    most
 }
 
-/// The box around all of `shapes`, as its two corners; `None` when there is nothing in them.
-fn reach(shapes: &[Shape]) -> Option<[[f32; 2]; 2]> {
-    let mut whole: Option<[[f32; 2]; 2]> = None;
-    let mut add = |points: &mut dyn Iterator<Item = [f32; 2]>, beyond: f32| {
-        for [x, y] in points {
-            let [low, high] = whole.unwrap_or([[x, y]; 2]);
-            whole = Some([
-                [low[0].min(x - beyond), low[1].min(y - beyond)],
-                [high[0].max(x + beyond), high[1].max(y + beyond)],
-            ]);
-        }
+/// How far what is drawn reaches past a rectangle of `size` it stands in at `at`.
+fn past(mesh: &Mesh, between: &[(usize, Between<'_>)], size: [f32; 2], at: [f32; 2]) -> f32 {
+    let beyond = |point: [f32; 2]| {
+        let point = [point[0] + at[0], point[1] + at[1]];
+        let sides = [-point[0], -point[1], point[0] - size[0], point[1] - size[1]];
+        sides.into_iter().fold(0.0, f32::max)
     };
-    let corners = |at: [f32; 2], size: [f32; 2]| [at, [at[0] + size[0], at[1] + size[1]]];
-    // Wider than the words of any face.
-    #[expect(clippy::cast_precision_loss, reason = "a line of words")]
-    let words = |text: &str, size: f32| (text.chars().count() as f32 * size * 1.2).max(size * 1.5);
-    for shape in shapes {
-        match shape {
-            Shape::Line { points, width, .. } | Shape::Trail { points, width, .. } => {
-                add(&mut points.iter().copied(), *width);
-            }
-            Shape::Polygon { points, .. } => add(&mut points.iter().copied(), 0.0),
-            // A line around a shape lies inside it.
-            Shape::Rect { at, size, .. }
-            | Shape::Cut { at, size, .. }
-            | Shape::Picture { at, size, .. } => add(&mut corners(*at, *size).into_iter(), 0.0),
-            Shape::Circle { at, radius, .. } => add(&mut std::iter::once(*at), *radius),
-            Shape::Ink { points, edge } => {
-                let widest = points.iter().map(|dot| dot.width).fold(0.0, f32::max);
-                let around = edge.map_or(0.0, |own| own.width);
-                // The curve swings a little beyond its points.
-                let beyond = 2.0 * widest + around + 8.0;
-                add(&mut points.iter().map(|dot| dot.at), beyond);
-            }
-            Shape::Glow { at, size, reach, .. } => {
-                add(&mut corners(*at, *size).into_iter(), reach + 1.0);
-            }
-            Shape::Word { center: at, text, size, .. } | Shape::Text { at, text, size, .. } => {
-                add(&mut std::iter::once(*at), words(text, *size));
-            }
-            Shape::Icon { at, size, .. } => {
-                add(&mut corners(*at, [*size; 2]).into_iter(), 0.0);
-            }
+    let used = mesh.indices.iter().filter_map(|index| mesh.vertices.get(*index as usize));
+    let drawn = used.map(|vertex| beyond(vertex.pos));
+    let others = between.iter().map(|(_, own)| match own {
+        Between::Word(word) => {
+            let (half, high) = (word.max_width / 2.0, word.text_px);
+            let [x, y] = word.centre;
+            beyond([x - half, y - high]).max(beyond([x + half, y + high]))
         }
-    }
-    whole
+        // How large a text or a picture is only its painting says: it gets all there is.
+        Between::Other(..) => f32::INFINITY,
+    });
+    drawn.chain(others).fold(0.0, f32::max)
 }
 
 #[cfg(test)]
 mod tests {
-    use backspin_contract::drawing::{Color, Dot};
+    use backspin_contract::drawing::{Dot, Face, Shape};
 
     use super::*;
 
     const WHOLE: [f32; 2] = [1920.0, 1080.0];
 
     #[test]
+    fn a_part_stands_where_the_editors_rule_puts_it_on_an_even_canvas() {
+        // The editor's rule on a picture that is the frame: the centre at the place's fractions,
+        // the unit the place's height of the frame's height.
+        let stands = Stands { middle: [0.25, 0.75], size: [216.0; 2] };
+        let placed = Placed::new(stands, WHOLE, [1920, 1080], 8.0).unwrap();
+        assert_eq!((placed.min, placed.size), ([372.0, 702.0], [216.0, 216.0]));
+        assert_eq!((placed.origin, placed.canvas), ([364, 694], [232, 232]));
+        assert_eq!(placed.offset(), [8.0, 8.0]);
+        // A fraction of a pixel stays the mesh's; the canvas is even and holds the margin.
+        let odd = Stands { middle: [0.3333, 0.75], size: [165.3, 90.9] };
+        let placed = Placed::new(odd, WHOLE, [1920, 1080], 3.0).unwrap();
+        assert!(placed.origin.iter().chain(&placed.canvas).all(|side| side.is_multiple_of(2)));
+        assert!(placed.offset().iter().all(|side| (3.0..5.0).contains(side)), "{placed:?}");
+        // At the frame's edge the canvas is cut to the frame; off it there is none.
+        let corner = Stands { middle: [0.0, 1.0], ..stands };
+        let placed = Placed::new(corner, WHOLE, [1920, 1080], 8.0).unwrap();
+        assert_eq!((placed.origin, placed.canvas), ([0, 964], [116, 116]));
+        assert_eq!(placed.offset(), [-108.0, 8.0]);
+        // A frame of another size than the picture: the part keeps its share of it.
+        let half = Placed::new(stands, WHOLE, [960, 540], 4.0).unwrap();
+        assert_eq!((half.min, half.size), ([186.0, 351.0], [108.0, 108.0]));
+    }
+
+    #[test]
     fn a_layer_is_painted_where_it_stands_and_only_as_far_as_it_reaches() {
         let red = Color::Rgba(255, 0, 0, 255);
-        let corner = Stands { middle: [0.75, 0.25], point: 0.001 };
-        let small = Drawing::new(200.0, 100.0).rect([0.0, 0.0], [200.0, 100.0], 0.0, red);
+        let corner = Stands { middle: [0.75, 0.25], size: [200.0, 100.0] };
+        // The add-on's own units: the drawing fills its room.
+        let small = Drawing::new(20.0, 10.0).rect([0.0, 0.0], [20.0, 10.0], 0.0, red);
         let mut painter = Painter::default();
-        let layer = painter.paint((&small, corner), WHOLE, [1000, 500]).unwrap();
-        // 100 pixels wide and 50 high around 750, 125.
-        assert_eq!(layer.origin, [698, 98]);
-        assert_eq!([layer.image.width, layer.image.height], [104, 54]);
-        let pixel = |x: u32, y: u32| {
-            let [x, y] = [x - layer.origin[0], y - layer.origin[1]];
-            let at = usize::try_from((y * layer.image.width + x) * 4).unwrap();
-            layer.image.pixels[at..at + 4].to_vec()
+        let layer = painter.paint((&small, corner), [2000.0, 1000.0], [1000, 500]).unwrap();
+        // 100 pixels wide and 50 high around 750, 125, and a pixel of soft edge.
+        assert_eq!((layer.origin, layer.size), ([698, 98], [104, 54]));
+        let pixel = |x: usize, y: usize| {
+            let at = ((y - 98) * 104 + x - 698) * 4;
+            layer.pixels[at..at + 4].to_vec()
         };
         assert_eq!(pixel(750, 125), [255, 0, 0, 255]);
         assert_eq!(pixel(698, 98), [0, 0, 0, 0], "clear around it");
-        painter.paint((&small, corner), WHOLE, [1000, 500]);
+        painter.paint((&small, corner), [2000.0, 1000.0], [1000, 500]);
         assert_eq!(painter.count(), 1, "the same again");
 
-        // As large as the picture: it covers the frame, but only its shape is painted.
-        let whole = Drawing::new(1920.0, 1080.0).circle([960.0, 540.0], 54.0, red);
-        let layer = painter.paint((&whole, corner), WHOLE, [1920, 1080]).unwrap();
-        assert!(layer.image.width < 120 && layer.image.height < 120);
-        let empty = Drawing::new(1920.0, 1080.0);
-        assert_eq!(painter.paint((&empty, corner), WHOLE, [1920, 1080]), None);
+        // What the drawing has past its room is there too, and an icon with a text over it.
+        let wide = small.clone().circle([0.0, 0.0], 4.0, red).text([2.0, 2.0], "7", 6.0, red);
+        let layer = painter.paint((&wide, corner), [2000.0, 1000.0], [1000, 500]).unwrap();
+        assert!(layer.origin[0] < 682 && layer.origin[1] < 82, "{:?}", layer.origin);
+        let empty = Drawing::new(20.0, 10.0);
+        assert_eq!(painter.paint((&empty, corner), [2000.0, 1000.0], [1000, 500]), None);
+        assert_eq!(painter.count(), 2);
     }
 
     /// A line of many short pieces, half clear: where two of them met there was a stripe.
@@ -222,13 +332,38 @@ mod tests {
             color: [200, 100, 50, 128],
         };
         let points = (0..30).map(dot).collect();
-        let drawing = Drawing::new(100.0, 100.0).shape(Shape::Ink { points, edge: None });
+        let drawing = Drawing::new(100.0, 100.0).shape(Shape::Ink { points });
         let mut painter = Painter::default();
-        let shown = (&drawing, Stands::default());
-        let Painted { origin, image } = painter.paint(shown, [100.0; 2], [100; 2]).unwrap();
-        let row = usize::try_from((50 - origin[1]) * image.width).unwrap() * 4;
-        let from = usize::try_from(20 - origin[0]).unwrap() * 4;
-        let middle = &image.pixels[row + from..row + from + 40 * 4];
+        let whole = Stands { middle: [0.5; 2], size: [100.0; 2] };
+        let layer = painter.paint((&drawing, whole), [100.0; 2], [100; 2]).unwrap();
+        assert_eq!((layer.origin, layer.size), ([0, 0], [100, 100]));
+        let middle = &layer.pixels[(50 * 100 + 20) * 4..(50 * 100 + 60) * 4];
         assert!(middle.chunks(4).all(|pixel| pixel == [100, 50, 25, 128]), "{middle:?}");
+    }
+
+    #[test]
+    fn a_word_is_set_in_its_face_and_shows_only_in_its_cut() {
+        let word = |face| Shape::Word {
+            center: [50.0, 50.0],
+            text: "I".to_owned(),
+            size: 60.0,
+            most: 90.0,
+            color: Color::Rgba(255, 255, 255, 255),
+            face,
+            is_bold: true,
+            is_number: false,
+        };
+        let whole = Stands { middle: [0.5; 2], size: [100.0; 2] };
+        let lit = |shape: Shape, y: usize| {
+            let drawing = Drawing::new(100.0, 100.0).shape(shape);
+            let mut painter = Painter::default();
+            let layer = painter.paint((&drawing, whole), [100.0; 2], [100; 2]).unwrap();
+            layer.pixels[(y * 100 + 50) * 4 + 3]
+        };
+        for face in [Face::App, Face::Narrow, Face::Plain] {
+            assert_eq!(lit(word(face), 50), 255, "{face:?}");
+        }
+        let upper = |shape| Shape::Cut { at: [0.0; 2], size: [100.0, 45.0], shapes: vec![shape] };
+        assert_eq!((lit(upper(word(Face::App)), 40), lit(upper(word(Face::App)), 50)), (255, 0));
     }
 }

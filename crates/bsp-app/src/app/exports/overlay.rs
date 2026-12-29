@@ -21,7 +21,7 @@ use std::sync::Arc;
 use bsp_ipc::{ExportJob, ExportNotice, ExportStep, SoundAsk, VideoAsk};
 use ui_editor::overlay_export::{ExportDone, ExportFailure, ExportWatch, Exporter, OverlayExport};
 
-use super::layers::{Layers, NoLayers};
+use super::layers::{ForClip, Layers, NoLayers};
 use super::queue::Word;
 use super::worker::{self, NotStarted};
 
@@ -33,7 +33,7 @@ pub fn exporter(job_dir: PathBuf, layers: Layers) -> Exporter {
 
 /// The worker's job for the editor's `job`: the clip as its source, under `layers`.
 fn job_of(job: &OverlayExport, layers: PathBuf) -> ExportJob {
-    let OverlayExport { source, destination } = job.clone();
+    let OverlayExport { source, destination, .. } = job.clone();
     ExportJob {
         source,
         destination,
@@ -50,12 +50,14 @@ fn export(
     job: &OverlayExport,
     watch: &ExportWatch,
 ) -> Result<ExportDone, ExportFailure> {
-    let drawn = layers
-        .gather((&job.source, None), job_dir, |stop| watch.on_cancel(move || stop.now()))
-        .map_err(|why| match why {
+    let clip = ForClip { source: job.source.clone(), range: None, overlay: job.overlay.clone() };
+    let drawn = layers.gather(clip, job_dir, |stop| watch.on_cancel(move || stop.now())).map_err(
+        |why| match why {
             NoLayers::Cancelled => ExportFailure::Cancelled,
+            NoLayers::NoInput => ExportFailure::NoInput,
             NoLayers::NoFile => ExportFailure::Other,
-        })?;
+        },
+    )?;
     // Without a layer the new clip would only be the old one encoded again.
     let drawn = drawn.ok_or(ExportFailure::NothingToDraw)?;
     let (job_file, mut worker) = worker::start(job_dir, &job_of(job, drawn.path().to_path_buf()))

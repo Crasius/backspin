@@ -168,7 +168,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 |---|---|
 | `settings() -> S` | The settings as they are now. |
 | `settings_for(game: &str) -> S` | The settings as they hold for a game: its own values where it has some. |
-| `settings_on(clip: &Clip) -> S` | The settings as they hold for a clip: what the user set for it alone, else for its game, else for all. |
 | `change_settings(change: impl FnOnce(&mut S))` | Changes the settings: `change_settings(\|prefs: &mut Prefs\| prefs.longest = 30)`. |
 
 ## A place for clips: with `app.storage(..)`
@@ -203,7 +202,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.group(topic: Topic)` | What an entry of a menu belongs to, so it stands with what is alike, of the app and of other add-ons: `.group(Topic::Share)`; `Topic` says where. |
 | `.submenu(name: &str)` | The submenu it stands in; entries of several add-ons can share one. |
 | `.order(order: i32)` | Before others when lower; zero says nothing. |
-| `.stands(across: f32, down: f32)` | Where a layer smaller than the picture stands until the user moves it: across and down, from 0 (left, top) to 1 (right, bottom). |
+| `.layer(layer: Layer)` | What the app's editor knows of a layer: where it stands until the user moves it, the values of its look and its pieces (`layer`). |
 | `.needs_video()` | Only for clips whose video lies on this PC. |
 | `.needs_track(track: Track)` | Only for clips with this track of sound: `.needs_track(Track::Microphone)`. |
 | `.needs_input()` | A layer that draws from the clip's recorded mouse and keys: only for clips that have them. |
@@ -338,11 +337,12 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `Shape::Trail { points: Vec<[f32 ; 2]>, width: f32, color: Color, from: f32, to: f32 }` | A line whose strength runs from its first point to its last, for a trail that fades. |
 | `Shape::Polygon { points: Vec<[f32 ; 2]>, fill: Color }` | A filled area whose corners are the points. |
 | `Shape::Rect { at: [f32 ; 2], size: [f32 ; 2], round: f32, fill: Option<Color>, line: Option<Stroke> }` | A rectangle, filled, with a line around it, or both. |
-| `Shape::Circle { at: [f32 ; 2], radius: f32, fill: Option<Color>, line: Option<Stroke> }` | The same as a circle. |
-| `Shape::Ink { points: Packed<Dot>, edge: Option<Stroke> }` | A smooth line whose width and colour change from point to point: ink, the trail of a mouse. |
+| `Shape::Circle { at: [f32 ; 2], radius: f32, fill: Option<Color>, line: Option<Stroke>, dashes: u8 }` | The same as a circle. |
+| `Shape::Ink { points: Packed<Dot> }` | A smooth line whose width and colour change from point to point: ink, the trail of a mouse. |
 | `Shape::Glow { at: [f32 ; 2], size: [f32 ; 2], round: f32, reach: f32, color: Color }` | Light around a rectangle: `color` at its edge, gone `reach` points outside it. |
+| `Shape::Blur { at: [f32 ; 2], size: [f32 ; 2], round: f32 }` | What lies under the drawing there, the picture, out of focus: frosted glass. |
 | `Shape::Cut { at: [f32 ; 2], size: [f32 ; 2], shapes: Vec<Shape> }` | Shapes of which only what lies in a rectangle shows: a glass filled half way. |
-| `Shape::Word { center: [f32 ; 2], text: String, size: f32, most: f32, color: Color, face: Face, is_bold: bool }` | What stands on a key or a badge: the middle of its capitals is `center`, and it is drawn smaller when it is wider than `most`. |
+| `Shape::Word { center: [f32 ; 2], text: String, size: f32, most: f32, color: Color, face: Face, is_bold: bool, is_number: bool }` | What stands on a key or a badge: the middle of its capitals is `center`, and it is drawn smaller when it is wider than `most`. |
 | `Shape::Text { at: [f32 ; 2], text: String, size: f32, color: Color, align: Anchor }` | Words; `align` says which point of them stands at `at`. |
 | `Shape::Icon { at: [f32 ; 2], size: f32, icon: Icon, color: Color }` | One of the app's icons. |
 | `Shape::Picture { at: [f32 ; 2], size: [f32 ; 2], picture: Picture, round: f32 }` | A picture that fills the rectangle. |

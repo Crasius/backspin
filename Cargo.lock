@@ -696,6 +696,8 @@ dependencies = [
  "egui",
  "egui_kittest",
  "image",
+ "keyboard-overlay",
+ "mouse-overlay",
  "organise",
  "raw-window-handle",
  "serde",
@@ -704,6 +706,7 @@ dependencies = [
  "ui-base",
  "ui-editor",
  "ui-library",
+ "ui-overlay",
  "ui-player",
  "ui-settings",
  "ui-theme",
@@ -800,11 +803,16 @@ name = "bsp-draw"
 version = "0.7.3"
 dependencies = [
  "backspin-contract",
+ "bsp-input",
+ "bsp-model",
  "harfrust",
  "image",
+ "keyboard-overlay",
+ "mouse-overlay",
  "resvg",
  "serde",
  "skrifa",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -3159,6 +3167,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyboard-overlay"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+]
+
+[[package]]
 name = "khronos-egl"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3402,6 +3417,13 @@ dependencies = [
  "log",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mouse-overlay"
+version = "0.1.0"
+dependencies = [
+ "backspin",
 ]
 
 [[package]]
@@ -5613,6 +5635,8 @@ dependencies = [
  "egui",
  "egui_kittest",
  "image",
+ "keyboard-overlay",
+ "mouse-overlay",
  "organise",
  "serde",
  "serde_json",
@@ -5654,10 +5678,19 @@ dependencies = [
 name = "ui-overlay"
 version = "0.7.3"
 dependencies = [
+ "backspin-contract",
+ "bsp-addon-stage",
+ "bsp-draw",
  "bsp-i18n",
+ "bsp-input",
  "bsp-model",
+ "bsp-store",
  "egui",
+ "keyboard-overlay",
+ "mouse-overlay",
+ "serde_json",
  "ui-theme",
+ "ui-view",
  "ui-widgets",
 ]
 
@@ -5685,6 +5718,8 @@ dependencies = [
 name = "ui-settings"
 version = "0.7.3"
 dependencies = [
+ "backspin-contract",
+ "bsp-addon-stage",
  "bsp-games",
  "bsp-i18n",
  "bsp-input",
@@ -5694,8 +5729,13 @@ dependencies = [
  "bsp-store",
  "egui",
  "egui_kittest",
+ "keyboard-overlay",
+ "mouse-overlay",
+ "serde",
  "ui-base",
+ "ui-overlay",
  "ui-theme",
+ "ui-view",
  "ui-widgets",
 ]
 
@@ -5716,6 +5756,7 @@ version = "0.7.3"
 dependencies = [
  "backspin",
  "backspin-contract",
+ "bsp-draw",
  "bsp-i18n",
  "bsp-model",
  "egui",

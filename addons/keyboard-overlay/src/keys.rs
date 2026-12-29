@@ -1,138 +1,200 @@
-//! How far each key is down at a time: a function of the recorded input and that time alone, so a
-//! jump, a pause and an export show the same picture.
+//! The keyboard's model: what every shown cap looks like at a time.
 //!
-//! A press is what the game got, on or off, and ramps over [`RAMP`]. How far a key is down is what
-//! the keyboard measured, where it does; everywhere else, and for the mouse, it is the press.
+//! [`state`] gives each cap whether it is down and the time since it last went down and up,
+//! from the stretch's start and its samples up to that time. The press ramp is a function
+//! of those times only ([`press`]), so it is as seekable as a trail. The times saturate at
+//! [`SETTLED_MS`], after which every ramp is over: a cap's state does not depend on how far back
+//! the stretch reaches, as long as it reaches that far.
+//!
+//! How far a key is pressed is its last depth sample at or before the time, with no smoothing,
+//! where the clip's depth is live then; where it is not (no keyboard with analog keys, depth off,
+//! the keyboard lost or silent) and for the mouse's caps the depth is the press itself, so such a
+//! cap shows full or empty and ramps between the two.
+//!
+//! Keys come from the key samples; the mouse buttons and the wheel's two caps from the mouse
+//! samples (a wheel cap flashes on a notch: a press of no length, which shows for the least time
+//! a press shows). While the user typed the clip has no key down, so the caps are idle.
 
 use backspin::input::{Buttons, Depth, Input, Key, Moved, Press};
-use backspin::prelude::*;
 
 use crate::board::Cap;
 
-/// How long a press takes to show and to go, in milliseconds.
-const RAMP: i64 = 60;
-/// A press shows for at least this long, so a tap shorter than a picture is seen.
-const LEAST: i64 = 50;
-/// After this long a change is over, in milliseconds.
-pub const SETTLED: Span = millis(1000);
+/// A cap reaches its pressed look this long after the press and leaves it over as long after
+/// the release, in a straight line (60 ms, linear). It moves nothing: it is the ramp of the fill,
+/// the outline and the colours of a key without live depth.
+pub const RAMP_MS: u16 = 60;
+/// A press shows for at least this long, so a tap shorter than a video frame is still seen.
+pub const MIN_PRESS_MS: u16 = 50;
+/// A cap's change older than this is settled: every ramp is long over. Times since a
+/// change saturate here, which is what makes a cap's state independent of how far back the
+/// stretch reaches.
+pub const SETTLED_MS: u16 = 1000;
 
+/// One cap at one time.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct State {
-    /// The press the game got, 0 to 1.
+pub struct CapState {
+    pub down: bool,
+    /// The time since the cap last went down and since it last went up, in milliseconds,
+    /// saturated at [`SETTLED_MS`]; a change the stretch does not hold is settled.
+    pub since_down_ms: u16,
+    pub since_up_ms: u16,
+    /// The press the game got, `0..=1`, ramped ([`press`]).
     pub press: f32,
-    /// How far it is down, 0 to 1.
+    /// How far the key is pressed, `0..=1` (module doc).
     pub depth: f32,
-    /// The keyboard measured it.
-    pub is_measured: bool,
+    /// The depth is the keyboard's own value, not the press.
+    pub live: bool,
 }
 
-/// The last changes of a cap.
-#[derive(Clone, Copy)]
-struct Changes {
-    is_down: bool,
-    /// How long ago it went down and up last, in milliseconds.
-    down: i64,
-    up: i64,
-}
-
-impl Changes {
-    const NONE: Self = Self { is_down: false, down: SETTLED.0, up: SETTLED.0 };
-
-    fn went(&mut self, is_down: bool, since: i64) {
-        self.is_down = is_down;
-        *(if is_down { &mut self.down } else { &mut self.up }) = since.min(SETTLED.0);
-    }
-
-    fn press(self) -> f32 {
-        #[expect(clippy::cast_precision_loss, reason = "at most a second")]
-        let ramp = |since: i64| (since as f32 / RAMP as f32).clamp(0.0, 1.0);
-        let shown = (self.down - self.up).max(LEAST);
-        if self.is_down || self.down < shown {
-            return ramp(self.down);
-        }
-        ramp(shown) * (1.0 - ramp(self.down - shown))
-    }
-}
-
-/// The states of `caps` at `at`, in their order.
-pub fn states(input: &Input, caps: &[Cap], at: Span) -> Vec<State> {
-    let is_past = |own: i32| i64::from(own) <= at.0;
-    let since = |own: i32| at.0 - i64::from(own);
-    let place = |key: Key| caps.iter().position(|cap| *cap == Cap::Key(key));
-    let mut changes = vec![Changes::NONE; caps.len()];
-    for place in input.start.down.iter().filter_map(|key| place(*key)) {
-        changes[place].is_down = true;
-    }
-    for own in input.keys.iter().take_while(|own| is_past(own.at)) {
-        let is_down = match own.press {
-            Press::Down => true,
-            Press::Up => false,
-            Press::Hidden | Press::Shown => continue,
-        };
-        if let Some(place) = place(own.key) {
-            changes[place].went(is_down, since(own.at));
-        }
-    }
-    let rows = &input.mouse[..input.mouse.partition_point(|own| is_past(own.at))];
-    let of_mouse = caps.iter().zip(&mut changes).filter(|(cap, _)| !matches!(cap, Cap::Key(_)));
-    for (cap, own) in of_mouse {
-        follow(*cap, own, (input.start.buttons, rows), since);
-    }
-    let measured = depths(input, at);
-    let with_depth = |(cap, own): (&Cap, Changes)| {
-        let press = own.press();
-        match (cap, &measured) {
-            (Cap::Key(key), Some(depths)) => {
-                let depth = depths.iter().find(|(own, _)| own == key).map_or(0, |own| own.1);
-                State { press, depth: f32::from(depth) / f32::from(u16::MAX), is_measured: true }
-            }
-            _ => State { press, depth: press, is_measured: false },
-        }
+impl CapState {
+    /// A cap at rest whose last change is long over.
+    pub const SETTLED: Self = Self {
+        down: false,
+        since_down_ms: SETTLED_MS,
+        since_up_ms: SETTLED_MS,
+        press: 0.0,
+        depth: 0.0,
+        live: false,
     };
-    caps.iter().zip(changes).map(with_depth).collect()
 }
 
-/// Follows a mouse button or the wheel. A notch is a press of no length.
-fn follow(
-    cap: Cap,
-    own: &mut Changes,
-    (held, rows): (Buttons, &[Moved]),
-    since: impl Fn(i32) -> i64,
-) {
-    if let Cap::Button(button) = cap {
-        own.is_down = held.has(Buttons(button));
+/// How pressed a cap looks, `0..=1`: `since_down_ms` and `since_up_ms` are the times since its
+/// last press and release (saturated at [`SETTLED_MS`]), `ramp_ms` the ramp's length
+/// ([`RAMP_MS`]; 0 under reduced motion, which is a step).
+pub fn press(down: bool, since_down_ms: u16, since_up_ms: u16, ramp_ms: u16) -> f32 {
+    let ramp = f32::from(ramp_ms);
+    let along = |ms: f32| if ramp <= 0.0 { 1.0 } else { (ms / ramp).clamp(0.0, 1.0) };
+    let since_down = f32::from(since_down_ms);
+    if down {
+        return along(since_down);
     }
-    for row in rows {
-        let is_notch = match cap {
-            Cap::WheelUp => row.wheel > 0,
-            Cap::WheelDown => row.wheel < 0,
-            Cap::Button(_) | Cap::Key(_) => false,
-        };
-        if is_notch {
-            own.went(true, since(row.at));
-            own.went(false, since(row.at));
+    // The release shows from the real release, or from the least time a press shows.
+    let shown = f32::from(since_down_ms.saturating_sub(since_up_ms).max(MIN_PRESS_MS));
+    let released = since_down - shown;
+    if released < 0.0 {
+        return along(since_down);
+    }
+    along(shown) * (1.0 - along(released))
+}
+
+/// The states of `caps` at `at_ms` of the clip, in their order (module doc). `ramp_ms` is the
+/// press ramp's length ([`RAMP_MS`]).
+pub fn state(input: &Input, caps: &[Option<Cap>], ramp_ms: u16, at_ms: i64) -> Vec<CapState> {
+    let mut out = vec![CapState::SETTLED; caps.len()];
+    let since = |at: i32| {
+        let ms = (at_ms - i64::from(at)).clamp(0, i64::from(SETTLED_MS));
+        u16::try_from(ms).unwrap_or(SETTLED_MS)
+    };
+    let place = |key: Key| caps.iter().position(|cap| *cap == Some(Cap::Key(key)));
+    for key in &input.start.down {
+        if let Some(cap) = place(*key).and_then(|index| out.get_mut(index)) {
+            cap.down = true;
         }
-        if let Cap::Button(button) = cap {
-            let is_down = row.buttons.has(Buttons(button));
-            if is_down != own.is_down {
-                own.went(is_down, since(row.at));
+    }
+    for sample in input.keys.iter().take_while(|sample| i64::from(sample.at) <= at_ms) {
+        let Some(cap) = place(sample.key).and_then(|index| out.get_mut(index)) else { continue };
+        match sample.press {
+            Press::Down => (cap.down, cap.since_down_ms) = (true, since(sample.at)),
+            Press::Up => (cap.down, cap.since_up_ms) = (false, since(sample.at)),
+            Press::Hidden | Press::Shown => {}
+        }
+    }
+    if caps.iter().flatten().any(|cap| !matches!(cap, Cap::Key(_))) {
+        mouse_state(&mut out, input, caps, at_ms, &since);
+    }
+    let depths = depths(input, at_ms);
+    for (cap, state) in caps.iter().zip(out.iter_mut()) {
+        state.press = press(state.down, state.since_down_ms, state.since_up_ms, ramp_ms);
+        match (cap, &depths) {
+            (Some(Cap::Key(key)), Some(depths)) => {
+                let depth = depths.iter().find(|(own, _)| own == key).map_or(0, |own| own.1);
+                state.live = true;
+                state.depth = f32::from(depth) / f32::from(u16::MAX);
             }
+            _ => state.depth = state.press,
         }
     }
+    out
 }
 
-/// How far the keys that are not at rest are down, where the keyboard measures it then.
-fn depths(input: &Input, at: Span) -> Option<Vec<(Key, u16)>> {
+/// How far the keys that are not at rest are pressed at `at_ms`, where the clip's depth is live then.
+fn depths(input: &Input, at_ms: i64) -> Option<Vec<(Key, u16)>> {
     let mut depths = input.start.depth.clone();
-    let mut is_measured = input.start.is_deep;
-    for own in input.depth.iter().take_while(|own| i64::from(own.at) <= at.0) {
+    let mut is_live = input.start.is_deep;
+    for own in input.depth.iter().take_while(|own| i64::from(own.at) <= at_ms) {
         if own.key == Depth::LIVE {
-            is_measured = own.depth != 0;
+            is_live = own.depth != 0;
         } else if let Some(known) = depths.iter_mut().find(|(key, _)| *key == own.key) {
             known.1 = own.depth;
         } else {
             depths.push((own.key, own.depth));
         }
     }
-    is_measured.then_some(depths)
+    is_live.then_some(depths)
+}
+
+/// The states of the mouse's caps: the buttons held and their last changes, and the wheel's
+/// last notch each way.
+fn mouse_state(
+    out: &mut [CapState],
+    input: &Input,
+    caps: &[Option<Cap>],
+    at_ms: i64,
+    since: &impl Fn(i32) -> u16,
+) {
+    // Changes older than the settled time only matter through the buttons held after them.
+    let index = |ms: i64| input.mouse.partition_point(|sample| i64::from(sample.at) < ms);
+    let (first, last) = (index(at_ms - i64::from(SETTLED_MS)), index(at_ms + 1));
+    let before = first.checked_sub(1).and_then(|index| input.mouse.get(index));
+    let mut held = before.map_or(input.start.buttons, |sample| sample.buttons);
+    for (cap, state) in caps.iter().zip(out.iter_mut()) {
+        if let Some(Cap::Button(button)) = cap {
+            state.down = held.has(*button);
+        }
+    }
+    for sample in input.mouse.get(first..last).unwrap_or(&[]) {
+        for (cap, state) in caps.iter().zip(out.iter_mut()) {
+            take_mouse(state, *cap, held, sample, since(sample.at));
+        }
+        held = sample.buttons;
+    }
+}
+
+fn take_mouse(state: &mut CapState, cap: Option<Cap>, held: Buttons, sample: &Moved, since: u16) {
+    let is_notch = match cap {
+        Some(Cap::WheelUp) => sample.wheel > 0,
+        Some(Cap::WheelDown) => sample.wheel < 0,
+        _ => false,
+    };
+    if is_notch {
+        (state.since_down_ms, state.since_up_ms) = (since, since);
+    }
+    let Some(Cap::Button(button)) = cap else { return };
+    match (held.has(button), sample.buttons.has(button)) {
+        (false, true) => (state.down, state.since_down_ms) = (true, since),
+        (true, false) => (state.down, state.since_up_ms) = (false, since),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_press_ramps_in_a_straight_line_shows_its_shortest_time_and_ramps_back() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
+        assert!(near(press(true, 0, SETTLED_MS, RAMP_MS), 0.0));
+        assert!(near(press(true, 30, SETTLED_MS, RAMP_MS), 0.5), "linear");
+        assert!(near(press(true, 60, SETTLED_MS, RAMP_MS), 1.0));
+        assert!(near(press(true, 0, SETTLED_MS, 0), 1.0), "0 is a step");
+        // A tap of 10 ms still rises for the least time a press shows, 50 ms, then ramps back.
+        assert!(near(press(false, 45, 35, RAMP_MS), 0.75));
+        assert!(near(press(false, 80, 70, RAMP_MS), 50.0 / 60.0 * 0.5));
+        assert!(near(press(false, 110, 100, RAMP_MS), 0.0));
+        // A long hold released 30 ms ago is half way back.
+        assert!(near(press(false, SETTLED_MS, 30, RAMP_MS), 0.5));
+        assert!(near(press(false, SETTLED_MS, SETTLED_MS, RAMP_MS), 0.0), "settled");
+        assert!(near(press(false, 300, 290, 0), 0.0), "a step both ways");
+    }
 }

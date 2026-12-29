@@ -78,7 +78,7 @@ mod tests {
     }
 
     #[test]
-    fn a_typical_fast_move_fills_two_fifths_of_the_pad() {
+    fn the_automatic_sensitivity_lets_a_typical_fast_move_fill_two_fifths_of_the_pad() {
         // Twenty windows that move 100 to 2000 counts: the 95th percentile is the 19th, 1900.
         let samples: Vec<MouseSample> = (0..20u32)
             .map(|w| moved(w * 250 + 10, i16::try_from((w + 1) * 100).unwrap()))

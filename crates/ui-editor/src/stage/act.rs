@@ -17,12 +17,12 @@
 //!   volume, M, Up and Down set it. A volume step or a move of the slider unmutes, as the web's
 //!   video players do: the user who turns the sound up wants to hear it.
 //! - **Escape**, the first that applies: in full screen the keys sheet, then a popup, the menu or
-//!   a preview closes (`full`); a drag of a layer is given up (`layers`), else the looks close; a
-//!   drag is given up (the range goes back, UI-07); a list an add-on has open in the details closes;
-//!   in full screen Trim goes back to the Viewer, staying in full screen, and the Viewer leaves full
-//!   screen; then the page goes back: Trim to the Viewer it came from with its points kept (UW-07).
-//!   The Viewer drops a pending cut before returning to the library. The delete question and the
-//!   trim question take their own keys while they are open.
+//!   a preview closes (`full`); a drag of an overlay's part is given up, else its inspector closes
+//!   (`overlay`); a drag is given up (the range goes back, UI-07); a list an add-on has open in the
+//!   details closes; in full screen Trim goes back to the Viewer, staying in full screen, and the
+//!   Viewer leaves full screen; then the page goes back: Trim to the Viewer it came from with its
+//!   points kept (UW-07). The Viewer drops a pending cut before returning to the library. The
+//!   delete question and the trim question take their own keys while they are open.
 //! - **Keys in full screen** are the Viewer's with I and O, which go to Trim and set their point
 //!   (`keys`, Full screen); "?" opens the keys sheet, F2 leaves full screen for the Name field. A
 //!   key stops the end card's countdown and answers with its pill or the play flash (`full`).
@@ -48,7 +48,7 @@ use ui_theme::toasts::take_retry;
 
 use super::receive::SAVE_RETRY;
 use super::session::{Course, Cut, Delete, Drag, Grab};
-use super::{Editor, EditorAction, Mode, choice, files, full, mode, presets, strip, with_overlay};
+use super::{Editor, EditorAction, Mode, files, full, mode, overlay, presets, strip};
 use crate::logic::keys::{self, Command, Focus};
 use crate::logic::moments;
 use crate::logic::trim::TrimRange;
@@ -94,6 +94,8 @@ pub(super) enum Intent {
     DragFile,
     ConfirmDelete,
     CancelDelete,
+    /// "Remove input data", answered with yes.
+    RemoveInput,
     /// "Save with overlay", and the Cancel of the one that runs.
     ExportOverlay,
     CancelExport,
@@ -113,8 +115,6 @@ pub(super) enum Intent {
     Back,
     /// The header's "Try again" on the clip's failed upload.
     TryUploadAgain,
-    /// A settings page of an add-on ([`EditorAction::OpenPage`]).
-    OpenPage(String, String),
     /// Trim's Cancel: the points the user set are dropped.
     Cancel,
     /// Trim's "Save as new clip".
@@ -189,8 +189,13 @@ pub(super) fn bounds(editor: &mut Editor, now: f64) {
 /// What has the keyboard; `None` while the stage listens to no key of its own.
 pub(super) fn focus(editor: &Editor, ctx: &Context) -> Option<Focus> {
     let session = editor.session.as_ref()?;
+    let is_removing = session
+        .overlay
+        .as_ref()
+        .is_some_and(|overlay| matches!(overlay.removal, overlay::Removal::Asking { .. }));
     let is_asking = matches!(session.delete, Delete::Asking { .. })
-        || matches!(session.cut, Cut::Asking { .. });
+        || matches!(session.cut, Cut::Asking { .. })
+        || is_removing;
     // The Export list has the keyboard while it stands open (`presets`, Keys).
     if is_asking || editor.list.is_open {
         return None;
@@ -198,10 +203,15 @@ pub(super) fn focus(editor: &Editor, ctx: &Context) -> Option<Focus> {
     // egui lets go of a focused field when Escape comes in, before the stage reads the keys: the
     // field that had the keyboard last frame still owns that Escape (it puts the name back).
     let was_typing = session.name.is_editing;
+    // Inside a layer's pieces the picture keeps the arrows and Delete even with no piece focused: an
+    // arrow focuses one there (`ui_overlay::arrange`), never the next clip.
+    let is_arranging =
+        session.overlay.as_ref().is_some_and(|overlay| overlay.edit.inside().is_some());
     if ctx.text_edit_focused() || was_typing {
         return Some(Focus::Text);
     }
     Some(match ctx.memory(egui::Memory::focused) {
+        None if is_arranging => Focus::Slider,
         None => Focus::Nothing,
         Some(id) if editor.sliders.contains(&id) => Focus::Slider,
         Some(id) if id == Id::unique(strip::SURFACE) => Focus::Nothing,
@@ -281,8 +291,9 @@ pub(super) fn apply(editor: &mut Editor, ctx: &Context) {
             Intent::Snap(is_on) => editor.switches.snaps = is_on,
             Intent::Loop(is_on) => editor.switches.loops = is_on,
             Intent::ConfirmDelete => files::delete(editor),
-            Intent::ExportOverlay => with_overlay::start(editor, ctx),
-            Intent::CancelExport => with_overlay::cancel(editor),
+            Intent::RemoveInput => overlay::remove(editor),
+            Intent::ExportOverlay => overlay::export::start(editor, ctx),
+            Intent::CancelExport => overlay::export::cancel(editor),
             Intent::Export(at) => presets::ask(editor, at),
             Intent::EditPresets => editor.actions.push(EditorAction::EditPresets),
             Intent::AskCut => files::ask_cut(editor),
@@ -291,9 +302,6 @@ pub(super) fn apply(editor: &mut Editor, ctx: &Context) {
             Intent::Favourite(is_favourite) => files::favourite(editor, is_favourite),
             Intent::SaveNew => files::save_new(editor),
             Intent::Back => mode::back(editor),
-            Intent::OpenPage(addon, page) => {
-                editor.actions.push(EditorAction::OpenPage(addon, page));
-            }
             Intent::TryUploadAgain => {
                 let clip = editor.session.as_ref().map(|session| session.entry.id);
                 editor.actions.extend(clip.map(EditorAction::TryUploadAgain));
@@ -311,10 +319,7 @@ pub(super) fn apply(editor: &mut Editor, ctx: &Context) {
     }
     // The vector keeps its room for the next frame.
     editor.intents = intents;
-    // A drag of a control writes once, when it ends.
-    if !ctx.input(|input| input.pointer.any_down()) {
-        choice::flush(editor, false);
-    }
+    overlay::tick(editor, ctx);
 }
 
 /// F toggles the clip's star.
@@ -393,7 +398,7 @@ fn run(editor: &mut Editor, command: Command) {
         Command::Keys => editor.full.sheet = editor.fullscreen.is_on && !editor.full.sheet,
         Command::Favourite => turn_favourite(editor),
         Command::Trim => mode::trim(editor),
-        Command::Overlay => choice::toggle(editor),
+        Command::Overlay => overlay::toggle(editor),
         Command::Export => presets::open(editor),
 
         Command::SetIn | Command::SetOut | Command::Delete | Command::Save => {}
@@ -429,17 +434,14 @@ fn listen(player: &mut Player, command: Command) {
     }
 }
 
-/// Escape (module doc): the first of the full-screen sheet and popups, a layer's drag, the
-/// looks, a drag, an add-on's open list, full-screen Trim, full screen and the page.
+/// Escape (module doc): the first of the full-screen sheet and popups, the overlay's drag and
+/// inspector, a drag, an add-on's open list, full-screen Trim, full screen and the page.
 fn escape(editor: &mut Editor) {
     if editor.full.escape() {
         return;
     }
-    if editor.layers.escape() {
-        return;
-    }
     let Some(session) = editor.session.as_mut() else { return };
-    if session.looks.close() {
+    if overlay::escape(session, &mut editor.overlay_defaults) {
         return;
     }
     if let Some(drag) = session.drag.take() {

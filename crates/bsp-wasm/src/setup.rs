@@ -143,8 +143,9 @@ fn subject_for(own: &Contribution) -> Option<Subject> {
         | Place::Moments
         | Place::Lane => Subject::Clip(Box::new(one)),
         Place::Overlay => {
-            let (clip, size) = (Box::new(one), [1920, 1080]);
-            Subject::Frames { clip, size, from: Span(0), step_us: 16_667, count: 2 }
+            let drawn = Box::new(own.layer.clone().unwrap_or_default().at_first(1080.0));
+            let clip = Box::new(one);
+            Subject::Frames { clip, from: Span(0), step_us: 16_667, count: 2, drawn }
         }
         Place::Sheet
         | Place::Command

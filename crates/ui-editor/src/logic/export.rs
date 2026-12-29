@@ -29,7 +29,7 @@
 //! the written file's, and a trim an older version kept in the sidecar goes.
 //!
 //! **Export with overlay** ([`OverlayExportPlan`]; `crate::overlay_export`): the whole clip
-//! written again with the layers of add-ons burnt into its picture. The new sidecar is the
+//! written again with the overlay's parts burnt into its picture. The new sidecar is the
 //! source's, re-made as a trimmed copy's is: a new id, kind [`ClipKind::Export`], `source_clip`
 //! set, created now, no favourite, no labels, no cloud copies; and no `overlay`, since the new
 //! clip has no companion file and its layer is in its pixels. Its name is an edit's.
@@ -47,9 +47,9 @@ pub mod presets;
 
 use std::path::{Path, PathBuf};
 
-use bsp_model::clip::layers::Own;
 use bsp_model::clip::{
-    AudioTrackInfo, ClipKind, ClipMarker, Label, Layers, SIDECAR_VERSION, Sidecar, clip_file_stem,
+    AudioTrackInfo, ClipKind, ClipMarker, InputOverlay, Label, SIDECAR_VERSION, Sidecar,
+    clip_file_stem,
 };
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
@@ -230,11 +230,13 @@ pub struct OverlayExportPlan {
     pub stem: String,
     /// The new clip's sidecar; its duration is the source's until the export reports its own.
     pub sidecar: Sidecar,
+    /// The overlay burnt in: what the clip shows now.
+    pub overlay: InputOverlay,
 }
 
 impl OverlayExportPlan {
-    /// The plan for exporting the clip of `source` (its sidecar and video path).
-    pub fn new((source, video_path): (&Sidecar, &Path), made: Made) -> Self {
+    /// The plan for exporting the clip of `source` (its sidecar and video path) with `overlay`.
+    pub fn new((source, video_path): (&Sidecar, &Path), overlay: InputOverlay, made: Made) -> Self {
         let sidecar = Sidecar {
             version: source.version.max(SIDECAR_VERSION),
             id: made.id,
@@ -249,9 +251,8 @@ impl OverlayExportPlan {
             brought_back: false,
             moved_from: Vec::new(),
             input_removed: false,
-            // Burnt in: the new clip shows no layer twice.
+            // Burnt in: the new clip has no layer to switch.
             overlay: None,
-            layers: Own::These(Layers::default()),
             ..source.clone()
         };
         Self {
@@ -264,6 +265,7 @@ impl OverlayExportPlan {
                 (sidecar.markers.as_slice(), sidecar.kinds.as_slice()),
             ),
             sidecar,
+            overlay,
         }
     }
 
@@ -424,7 +426,6 @@ pub(crate) mod tests {
             brought_back: false,
             moved_from: Vec::new(),
             input_removed: false,
-            layers: bsp_model::clip::layers::Own::Unsaid,
             ext: std::collections::BTreeMap::new(),
             collections: Vec::new(),
             rounds: Vec::new(),
@@ -636,16 +637,16 @@ pub(crate) mod tests {
     fn an_export_with_the_overlay_is_the_whole_source_without_a_layer() {
         let mut source = source(ClipKind::Auto);
         source.labels.push(Label::Kept);
-        source.overlay = Some(bsp_model::clip::InputOverlay { on: true, ..Default::default() });
+        source.overlay = Some(InputOverlay { on: true, ..InputOverlay::default() });
+        let overlay = InputOverlay { on: true, ..InputOverlay::default() };
         let video = Path::new(r"C:\Clips\cs2\clip.mp4");
-        let plan = OverlayExportPlan::new((&source, video), made());
+        let plan = OverlayExportPlan::new((&source, video), overlay, made());
         let new = &plan.sidecar;
         assert_eq!((new.id, new.kind), (made().id, ClipKind::Export));
         assert_eq!(new.source_clip, Some(source.id));
         assert_eq!(new.created, made().created);
         assert!(!new.favourite && new.labels.is_empty() && new.copies.is_empty());
         assert_eq!(new.overlay, None, "burnt in: no layer to switch");
-        assert!(!new.own_layers().unwrap().on, "nor one drawn over itself");
         assert_eq!((&new.markers, &new.audio), (&source.markers, &source.audio), "the whole clip");
         assert_eq!((new.duration, &new.title), (source.duration, &source.title));
         assert_eq!(plan.dir, Path::new(r"C:\Clips\cs2"));

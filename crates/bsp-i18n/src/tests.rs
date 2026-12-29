@@ -5,7 +5,7 @@ use backspin_words::{By, Tongue, rules};
 use crate::check::faults;
 use crate::kept::Kept;
 use crate::language::{LANGUAGES, Language, in_english, inside, language, set_language};
-use crate::message::{Message, Value, forms};
+use crate::message::{Message, Value, forms, said};
 use crate::number;
 
 static WORDS: Catalog = Catalog::new(&[
@@ -91,6 +91,14 @@ fn plain_values_keep_their_digits_and_quotes_hold_signs() {
     assert_eq!(written("It isn't '{'this'}' # {year}", "en", &values), "It isn't {this} # 2026");
     assert_eq!(written("it''s", "en", &[]), "it's");
     assert_eq!(written("'{''s}'", "en", &[]), "{'s}", "two in a quote are one");
+}
+
+#[test]
+fn a_message_from_outside_is_filled_in_the_language_in_use_or_said_as_it_is() {
+    let shown = |message: &str| said(message, &[("shown", 1_200_u32.into()), ("key", "W".into())]);
+    set_language(of("de"));
+    assert_eq!(shown("{shown, plural, one {# Taste} other {# Tasten}}, {key}"), "1.200 Tasten, W");
+    assert_eq!(shown("{shown, date}"), "{shown, date}");
 }
 
 #[test]

@@ -11,7 +11,7 @@ use icu_plurals::{PluralCategory, PluralOperands, PluralRules};
 
 use crate::catalog::Text;
 use crate::kept::Kept;
-use crate::language::Language;
+use crate::language::{Language, language};
 
 pub use backspin_words::SyntaxError;
 
@@ -126,15 +126,32 @@ impl Message {
     /// its name in braces.
     pub fn write(&self, values: &[(&str, Value<'_>)], language: &'static Language) -> String {
         let Some(read) = &self.read else { return self.words.to_owned() };
-        let given = |name: &str| {
-            let (_, value) = values.iter().find(|(has, _)| *has == name)?;
-            Some(match value {
-                Value::Text(text) => Given::Text(Cow::Borrowed(text)),
-                Value::Number(digits) => Given::Number(Cow::Borrowed(digits)),
-                Value::Kept(words) => Given::Said(Cow::Owned(words.said_in(language))),
-            })
-        };
-        read.write(&given, language)
+        write(read, values, language)
+    }
+}
+
+fn write(
+    message: &backspin_words::Message<'_>,
+    values: &[(&str, Value<'_>)],
+    language: &'static Language,
+) -> String {
+    let given = |name: &str| {
+        let (_, value) = values.iter().find(|(has, _)| *has == name)?;
+        Some(match value {
+            Value::Text(text) => Given::Text(Cow::Borrowed(text)),
+            Value::Number(digits) => Given::Number(Cow::Borrowed(digits)),
+            Value::Kept(words) => Given::Said(Cow::Owned(words.said_in(language))),
+        })
+    };
+    message.write(&given, language)
+}
+
+/// A message an add-on handed over with places the app fills, in the language in use; one that does
+/// not read is said as it is.
+pub fn said(message: &str, values: &[(&str, Value<'_>)]) -> String {
+    match backspin_words::Message::parse(message) {
+        Ok(read) => write(&read, values, language()),
+        Err(_) => message.to_owned(),
     }
 }
 

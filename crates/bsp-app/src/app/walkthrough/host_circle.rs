@@ -12,8 +12,7 @@ use backspin_contract::link::{AddonState, Condition};
 use backspin_contract::place::Place;
 use bsp_input::synthetic;
 use bsp_media::Mp4File;
-use bsp_model::clip::layers::{Layers, Own};
-use bsp_model::clip::{VideoCodec, VideoInfo};
+use bsp_model::clip::{InputOverlay, VideoCodec, VideoInfo};
 use bsp_model::units::{Bitrate, FrameRate};
 use bsp_store::library::input::input_path;
 use bsp_store::{AppPaths, json_file, settings_file};
@@ -127,8 +126,8 @@ fn an_export_holds_what_the_shipped_overlays_draw() {
             bitrate: Bitrate::from_mbps(10),
             hdr: false,
         };
-        // Off at first, as every layer.
-        sidecar.layers = Own::These(Layers { on: true, ..Layers::default() });
+        // Off at first, as for every clip.
+        sidecar.overlay = Some(InputOverlay { on: true, ..InputOverlay::default() });
     });
     let hands = std::fs::read(input_path(&scene)).unwrap_or_else(|_| synthetic::file(20, 7));
     std::fs::write(input_path(&video), hands).unwrap();

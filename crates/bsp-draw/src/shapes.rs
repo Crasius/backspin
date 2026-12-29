@@ -1,16 +1,18 @@
-//! An add-on's own drawing: its shapes in the space it gets, as large as fits and in the middle.
+//! An add-on's own drawing on a view's picture: its shapes in the space it gets, as large as fits
+//! and in the middle. Its triangles are the app's ([`crate::mesh`]).
 
-use backspin_contract::drawing::{Anchor, Color, Dot, Drawing, Face, Shape, Stroke, curve};
+use backspin_contract::drawing::{Anchor, Color, Drawing, Shape};
 use resvg::tiny_skia::{Path, PathBuilder};
 
-use crate::canvas::{Ink, Rect, dark, faded, tone};
+use crate::canvas::{Ink, Rect, dark, tone};
 use crate::layout::Drawer;
-use crate::text::{Set, Words};
+use crate::mesh::{Between, Cut, Mesh, Word, walk};
+use crate::text::{self, Set, Words};
 
 /// The height of a drawing's line of words, in shares of its size.
 const LINE: f32 = 1.3;
 
-fn ink(color: Color) -> Ink {
+pub(crate) fn ink(color: Color) -> Ink {
     match color {
         Color::Tone(own) => tone(own).unwrap_or(dark::TEXT),
         Color::Text => dark::TEXT,
@@ -24,9 +26,9 @@ fn ink(color: Color) -> Ink {
 
 /// From a drawing's points to the picture's.
 #[derive(Clone, Copy)]
-struct Place {
-    at: [f32; 2],
-    scale: f32,
+pub(crate) struct Place {
+    pub(crate) at: [f32; 2],
+    pub(crate) scale: f32,
 }
 
 impl Place {
@@ -38,7 +40,7 @@ impl Place {
         Rect::new(self.point(at), size.map(|side| side * self.scale))
     }
 
-    fn path(self, points: &[[f32; 2]], is_closed: bool) -> Option<Path> {
+    fn path(self, points: &[[f32; 2]]) -> Option<Path> {
         let mut path = PathBuilder::new();
         let mut points = points.iter().map(|point| self.point(*point));
         let [x, y] = points.next()?;
@@ -46,9 +48,7 @@ impl Place {
         for [x, y] in points {
             path.line_to(x, y);
         }
-        if is_closed {
-            path.close();
-        }
+        path.close();
         path.finish()
     }
 }
@@ -62,58 +62,47 @@ impl Drawer<'_> {
         }
         let centre = rect.centre();
         let at = [centre[0] - width * scale / 2.0, centre[1] - height * scale / 2.0];
-        for shape in &drawing.shapes {
-            self.shape(shape, Place { at, scale });
-        }
+        let place = Place { at, scale };
+        // The mesh is in pixels, words and the rest in points.
+        let pixels = self.canvas.scale();
+        let mut mesh = Mesh::default();
+        walk(
+            &mut mesh,
+            (drawing.size, &drawing.shapes),
+            scale * pixels,
+            &ink,
+            &mut |mesh, between| {
+                self.canvas.mesh(mesh, at);
+                mesh.clear();
+                match between {
+                    Between::Word(word) => self.word(&word, place, pixels),
+                    Between::Other(shape, cut) => {
+                        let to_points = |at: [f32; 2]| at.map(|at| at / pixels);
+                        let cut = Cut { min: to_points(cut.min), max: to_points(cut.max) };
+                        self.other((shape, cut), place);
+                    }
+                }
+            },
+        );
+        self.canvas.mesh(&mesh, at);
     }
 
-    fn shape(&mut self, shape: &Shape, place: Place) {
+    /// What no triangles draw: a text, an icon, a picture, an outline that bends inwards. `cut` is
+    /// told in the picture's points from the drawing's corner.
+    pub(crate) fn other(&mut self, (shape, cut): (&Shape, Cut), place: Place) {
+        let is_cut = cut != Cut::NONE;
+        let before = is_cut.then(|| {
+            let size = [cut.max[0] - cut.min[0], cut.max[1] - cut.min[1]];
+            let at = [place.at[0] + cut.min[0], place.at[1] + cut.min[1]];
+            self.canvas.window(Rect::new(at, size.map(|side| side.max(0.0))))
+        });
         let scale = place.scale;
         match shape {
-            Shape::Line { points, width, color } => {
-                self.line(place.path(points, false).as_ref(), (width * scale, ink(*color)));
-            }
-            Shape::Trail { points, width, color, from, to } => {
-                let last = points.len().saturating_sub(1).max(1);
-                let point = |(at, point): (usize, &[f32; 2])| {
-                    #[expect(clippy::cast_precision_loss, reason = "a share of a line")]
-                    let along = at as f32 / last as f32;
-                    let ink = faded(ink(*color), from + (to - from) * along);
-                    (place.point(*point), width * scale, ink)
-                };
-                self.canvas.strip(points.iter().enumerate().map(point).collect());
-            }
             Shape::Polygon { points, fill } => {
-                self.canvas.fill(place.path(points, true).as_ref(), ink(*fill));
-            }
-            Shape::Rect { at, size, round, fill, line } => {
-                self.surface(place.rect(*at, *size), round * scale, *fill, line_of(*line, scale));
-            }
-            Shape::Circle { at, radius, fill, line } => {
-                let corner = [at[0] - radius, at[1] - radius];
-                let rect = place.rect(corner, [radius * 2.0; 2]);
-                self.surface(rect, radius * scale, *fill, line_of(*line, scale));
+                self.canvas.fill(place.path(points).as_ref(), ink(*fill));
             }
             Shape::Text { at, text, size, color, align } => {
                 self.label((text, size * scale), place.point(*at), *align, ink(*color));
-            }
-            Shape::Ink { points, edge } => self.ink(points, *edge, place),
-            Shape::Glow { at, size, round, reach, color } => {
-                self.glow(place.rect(*at, *size), round * scale, (reach * scale, ink(*color)));
-            }
-            Shape::Cut { at, size, shapes } => {
-                let before = self.canvas.window(place.rect(*at, *size));
-                for shape in shapes {
-                    self.shape(shape, place);
-                }
-                self.canvas.window_ends(before);
-            }
-            Shape::Word { center, text, size, most, color, face, is_bold } => {
-                let own = (text.as_str(), if *is_bold { 700 } else { 500 });
-                let sizes = (size * scale, most * scale);
-                self.words.begin_with(file_of(*face, *is_bold));
-                self.word(own, sizes, place.point(*center), ink(*color));
-                self.words.begin_with(None);
             }
             Shape::Icon { at, size, icon, color } => {
                 self.canvas.icon(&icon.0, place.rect(*at, [*size; 2]), ink(*color));
@@ -121,6 +110,10 @@ impl Drawer<'_> {
             Shape::Picture { at, size, picture, round } => {
                 self.placed((picture, ""), place.rect(*at, *size), round * scale);
             }
+            _ => {}
+        }
+        if let Some(before) = before {
+            self.canvas.window_ends(before);
         }
     }
 
@@ -145,70 +138,34 @@ impl Drawer<'_> {
         self.canvas.fill(path.as_ref(), ink);
     }
 
-    /// A line of changing width and colour; its edge first.
-    fn ink(&mut self, points: &[Dot], edge: Option<Stroke>, place: Place) {
-        let scale = place.scale;
-        let drawn = curve(points, 2.0 / scale);
-        let edge = edge.map(|own| (2.0 * own.width, Some(ink(own.color))));
-        for (wider, own) in edge.into_iter().chain([(0.0, None)]) {
-            let point = |dot: &Dot| {
-                let [red, green, blue, alpha] = dot.color;
-                let ink = faded(own.unwrap_or([red, green, blue, 255]), f32::from(alpha) / 255.0);
-                (place.point(dot.at), (dot.width + wider) * scale, ink)
-            };
-            self.canvas.strip(drawn.iter().map(point).collect());
-        }
-    }
-
-    /// Light around `rect`, in rings of a point that grow fainter.
-    fn glow(&mut self, rect: Rect, round: f32, (reach, ink): (f32, Ink)) {
-        for ring in (0_u8..64).map(f32::from).take_while(|ring| *ring < reach) {
-            let ink = faded(ink, 1.0 - (ring + 0.5) / reach);
-            self.canvas.edge(rect.shrunk(-ring - 1.0), round + ring + 1.0, (1.0, ink));
-        }
-    }
-
-    /// A word on a key: the middle of its capitals at a point, as wide as `most` at the most.
-    fn word(
-        &mut self,
-        (text, weight): (&str, u16),
-        (size, most): (f32, f32),
-        [x, y]: [f32; 2],
-        ink: Ink,
-    ) {
+    /// A word on a key: the middle of its capitals at a point, as wide as its room at the most.
+    fn word(&mut self, word: &Word<'_>, place: Place, pixels: f32) {
+        let size = word.text_px / pixels;
         if !(size > 0.0 && size <= 2.0 * crate::HIGH) {
             return;
         }
+        let to_points = |[x, y]: [f32; 2]| [place.at[0] + x / pixels, place.at[1] + y / pixels];
+        let is_cut = word.cut != Cut::NONE;
+        let before = is_cut.then(|| {
+            let (min, max) = (to_points(word.cut.min), to_points(word.cut.max));
+            let size = [(max[0] - min[0]).max(0.0), (max[1] - min[1]).max(0.0)];
+            self.canvas.window(Rect::new(min, size))
+        });
+        self.words.begin_with(text::file_of(word.face, word.is_bold));
+        let weight = if word.is_bold { 700 } else { 500 };
         let set = Set { size, line: size * LINE, weight };
-        let lines = self.words.lines(text, set, f32::INFINITY, true);
+        let lines = self.words.lines(word.text, set, f32::INFINITY, true);
+        let most = word.max_width / pixels;
         let part = (most / Words::size(&lines, set)[0].max(f32::EPSILON)).clamp(0.0, 1.0);
         let set = Set { size: size * part, line: set.line * part, weight };
         let [width, height] = Words::size(&lines, set);
+        let [x, y] = to_points(word.centre);
         let corner = [x - width / 2.0, y - height / 2.0];
         let path = self.words.outline(&lines, set, (corner, width, 0.5));
-        self.canvas.fill(path.as_ref(), ink);
-    }
-
-    fn surface(&mut self, rect: Rect, round: f32, fill: Option<Color>, line: Option<(f32, Ink)>) {
-        if let Some(fill) = fill {
-            self.canvas.rect(rect, round, ink(fill));
-        }
-        if let Some(line) = line {
-            self.canvas.edge(rect, round, line);
+        self.canvas.fill(path.as_ref(), word.colour);
+        self.words.begin_with(None);
+        if let Some(before) = before {
+            self.canvas.window_ends(before);
         }
     }
-}
-
-/// The file of a face that is Windows' own, as the player takes it.
-const fn file_of(face: Face, is_bold: bool) -> Option<&'static str> {
-    match face {
-        Face::App => None,
-        Face::Narrow => Some("bahnschrift.ttf"),
-        Face::Plain if is_bold => Some("segoeuib.ttf"),
-        Face::Plain => Some("segoeui.ttf"),
-    }
-}
-
-fn line_of(line: Option<Stroke>, scale: f32) -> Option<(f32, Ink)> {
-    line.map(|own| (own.width * scale, ink(own.color)))
 }

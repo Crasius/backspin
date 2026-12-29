@@ -1,0 +1,1 @@
+One module per piece of the overlay editor that both hosts use, the Settings page and the clip editor's popover: the canvas and its view, snap and arrange, the tray, the inspector panel, the head's whose-look line, the undo list, the parts and their rules; each is called by name from both crates, and a grouping folder would only lengthen their paths.

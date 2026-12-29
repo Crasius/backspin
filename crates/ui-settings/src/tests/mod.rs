@@ -4,6 +4,7 @@
 
 mod about;
 mod audit;
+mod backdrop;
 mod chroma;
 mod codec;
 mod codec_test;
@@ -12,6 +13,7 @@ mod games;
 mod german;
 mod input;
 mod languages;
+mod overlay;
 mod own;
 mod pages;
 mod pictures;
@@ -29,7 +31,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
+use backspin_contract::clip::Time;
+use backspin_contract::link::ToHost;
+use bsp_addon_stage::Stage;
 use bsp_ipc::{Command, IpcError, Notice};
+use bsp_model::clip::{InputOverlay, overlay as overlay_model};
 use bsp_model::control::{CodecSupport, DeviceInfo, EncodeSupport, GpuInfo};
 use bsp_model::game::{
     DetectedGame, Discovery, GameId, GameIntegration, GameSource, GameStore, SourceState,
@@ -48,6 +54,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, HarnessBuilder};
 use ui_base::platform::{PickedExe, PickedFolder, PickedPicture};
 use ui_base::runtime::Background;
+use ui_view::{Painter, Places};
 
 use crate::drive::DriveCheck;
 use crate::{Action, Level, Page, RecorderLink, Section, SettingsPage, Setup};
@@ -139,6 +146,11 @@ pub(crate) struct State {
     /// The player's hardware decoder (`crate::playback`): one that cannot be asked, unless a
     /// test's frame says otherwise before the first one.
     pub playback: crate::PlaybackProbe,
+    /// The frame decoder of the overlay page's backdrop: synthetic frames, never a clip
+    /// (`backdrop::frames`).
+    pub frames: crate::Frames,
+    /// The two overlays the app ships, at work.
+    overlays: Option<Overlays>,
     start: Option<Settings>,
 }
 
@@ -202,6 +214,11 @@ impl State {
     }
 }
 
+/// `overlay` in the shape its file has: the mouse's part and the keys' by name.
+pub(crate) fn filed(overlay: &InputOverlay) -> overlay_model::File {
+    overlay.clone().into()
+}
+
 /// The app shell's part: the workers and the page on the first frame, then `show` every frame.
 pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
     let background = state.background.get_or_insert_with(|| Background::new(ui.ctx().clone()));
@@ -233,6 +250,8 @@ pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
             free_space: |_| Ok(FREE),
             buffer_drive: state.drive,
             playback: state.playback,
+            frames: Arc::clone(&state.frames),
+            backdrops: crate::Backdrops::default(),
         };
         let mut page = SettingsPage::new(setup);
         if !state.drive_on_worker {
@@ -241,9 +260,50 @@ pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
         state.page = Some(page);
     }
     let (which, query) = (state.which, state.query.clone());
+    let overlays = state.overlays.get_or_insert_with(|| Overlays::new(state.paths.clone()));
+    overlays.begin_frame();
+    let mut painter = Painter {
+        places: &overlays.places,
+        pictures: &mut ui_view::NoPictures,
+        parts: &mut ui_view::NoParts,
+    };
     let page = state.page.as_mut();
-    if let Some(action) = page.and_then(|page| page.show(ui, which, &query, &state.link)) {
-        state.actions.push(action);
+    let shown = page.and_then(|page| page.show(ui, which, &query, &state.link, &mut painter));
+    state.actions.extend(shown);
+    if overlays.stage.is_waiting() {
+        // As the app's line does when the host answered.
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The mouse overlay and the keyboard overlay behind the places the app has.
+struct Overlays {
+    stage: Stage,
+    places: Places,
+    /// The language they were told last.
+    language: &'static str,
+}
+
+impl Overlays {
+    fn new(paths: AppPaths) -> Self {
+        let stage = Stage::new(paths, Time(0))
+            .with::<mouse_overlay::MouseOverlay>("mouse-overlay", "Mouse overlay", "mouse")
+            .with::<keyboard_overlay::KeyboardOverlay>(
+                "keyboard-overlay",
+                "Keyboard overlay",
+                "keyboard",
+            );
+        let places = stage.places();
+        Self { stage, places, language: "en" }
+    }
+
+    fn begin_frame(&mut self) {
+        let language = bsp_i18n::language().tag;
+        if self.language != language {
+            self.language = language;
+            self.places.send(ToHost::Language(language.to_owned()));
+        }
+        self.places.begin_frame();
     }
 }
 
@@ -297,6 +357,8 @@ pub(crate) fn build(
         drive: |_| Ok(()),
         drive_on_worker: false,
         playback: || Err("no hardware decoder in this test".to_owned()),
+        frames: backdrop::frames(),
+        overlays: None,
         start: Some(settings),
     };
     builder

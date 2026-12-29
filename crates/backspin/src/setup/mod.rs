@@ -377,24 +377,24 @@ impl<T: 'static> Setup<T> {
 
     /// A layer over the picture, in the player and in an export. The method paints one frame;
     /// it is called ahead of time, never while the app draws. A drawing as large as the frame
-    /// covers the picture; the user moves and sizes a smaller one, which first stands where
-    /// `.stands(1.0, 0.0)` says.
+    /// covers the picture. One with [`More::layer`] is the user's to move, to size and to change in
+    /// the app's editor.
     pub fn overlay(
         &mut self,
         id: &str,
         title: &str,
-        paint: impl Fn(&T, &Clip, Frame) -> Drawing + 'static,
+        paint: impl Fn(&T, &Clip, &Frame) -> Drawing + 'static,
     ) -> More<'_> {
         self.show(given(id, &paint), Place::Overlay, title, move |this, subject, _| {
-            let Subject::Frames { clip, size, from, step_us, count } = subject else {
+            let Subject::Frames { clip, from, step_us, count, drawn } = subject else {
                 return Content::Nothing;
             };
             let step = i64::from(*step_us);
-            #[expect(clippy::cast_precision_loss, reason = "a picture's size in points")]
-            let [width, height] = size.map(|own| own as f32);
+            let drawn = Rc::new(drawn.as_ref().clone());
+            let [width, height] = drawn.size;
             let frames = (0..i64::from(*count)).map(|at| {
                 let at = Span(from.0 + at * step / 1000);
-                paint(this, clip, Frame { at, width, height })
+                paint(this, clip, &Frame { at, width, height, drawn: Rc::clone(&drawn) })
             });
             Content::Frames(frames.collect())
         })

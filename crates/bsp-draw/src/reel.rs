@@ -4,9 +4,9 @@
 //! - **The file** ([`Writer`], [`Reader`]) starts with the [`Reel`] and goes on with [`Stretch`]es
 //!   in the order of their time, each with its length before it. The reader holds one stretch a
 //!   layer, however long the clip is.
-//! - **Where a layer stands** ([`Stands`]) is the player's rule: a drawing as large as the picture
-//!   it was asked for covers the frame; a smaller one keeps its proportions, its middle and the
-//!   length of a point are shares of the picture.
+//! - **Where a layer stands** ([`Stands`]) is the editor's rule: its middle as shares of the
+//!   picture, its size in pixels of the picture it was painted for. A drawing fills it, with its
+//!   own proportions and in its middle.
 
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
@@ -22,20 +22,21 @@ const LAYERS: u32 = 256;
 /// What a file of layers starts with.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Reel {
-    /// The size of the picture the layers were painted for, in their points.
+    /// The size of the picture the layers were painted for, in pixels: the exported frame's.
     pub size: [f32; 2],
-    /// The time from one frame of a layer to the next, in microseconds.
-    pub step_us: u32,
+    /// How many frames of a layer there are, and in how many seconds.
+    pub rate: [u32; 2],
     /// How many layers there are, the lowest first.
     pub layers: u32,
 }
 
-/// Where a layer that is smaller than the picture stands: its middle as shares of the picture's
-/// width and height, and one of its points as a share of the picture's height.
+/// Where a layer stands (module doc).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Stands {
+    /// Its middle as shares of the picture's width and height.
     pub middle: [f32; 2],
-    pub point: f32,
+    /// Its width and height in pixels of [`Reel::size`].
+    pub size: [f32; 2],
 }
 
 /// Frames of one layer.
@@ -106,8 +107,8 @@ pub struct Reader<R> {
 
 impl<R: Read + Seek> Reader<R> {
     pub fn new(mut from: R) -> io::Result<Self> {
-        let reel =
-            take::<Reel>(&mut from)?.filter(|reel| reel.step_us > 0 && reel.layers <= LAYERS);
+        let reel = take::<Reel>(&mut from)?
+            .filter(|reel| !reel.rate.contains(&0) && reel.layers <= LAYERS);
         let missing = || io::Error::new(io::ErrorKind::InvalidData, "no file of layers");
         let reel = reel.ok_or_else(missing)?;
         let start = from.stream_position()?;
@@ -123,9 +124,11 @@ impl<R: Read + Seek> Reader<R> {
     /// The drawings on the screen `at_us` microseconds into the clip, by layer. Asking for an
     /// earlier time than before starts over, as a second pass of an export does.
     pub fn at(&mut self, at_us: u64) -> io::Result<Vec<Option<(&Drawing, Stands)>>> {
-        let step = u64::from(self.reel.step_us);
+        let [num, den] = self.reel.rate.map(u128::from);
+        let whole = den * 1_000_000;
         // As the player counts them: a quarter of a frame early still counts.
-        let frame = (at_us + step / 4) / step;
+        let frame = (4 * u128::from(at_us) * num + whole) / (4 * whole);
+        let frame = u64::try_from(frame).unwrap_or(u64::MAX);
         if self.held.iter().any(|held| held.first > frame) {
             self.from.seek(SeekFrom::Start(self.start))?;
             self.held.fill(Stretch::default());
@@ -152,8 +155,8 @@ mod tests {
 
     #[test]
     fn a_reader_finds_every_frame_of_every_layer_also_in_a_second_pass() {
-        let reel = Reel { size: [1920.0, 1080.0], step_us: 20_000, layers: 2 };
-        let stands = Stands { middle: [0.5; 2], point: 0.001 };
+        let reel = Reel { size: [1920.0, 1080.0], rate: [50, 1], layers: 2 };
+        let stands = Stands { middle: [0.5; 2], size: [200.0, 100.0] };
         let mut writer = Writer::new(Vec::new(), &reel).unwrap();
         for (layer, first, frames) in [(0, 0, 1..4), (1, 0, 11..14), (0, 3, 4..6), (1, 3, 14..15)] {
             let frames = frames.map(|own: u16| Drawing::new(f32::from(own), 1.0)).collect();

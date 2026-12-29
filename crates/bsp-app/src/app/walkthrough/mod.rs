@@ -61,6 +61,7 @@ mod navigation_walkthrough;
 mod notice_walkthrough;
 mod organised;
 mod overlay_circle;
+mod overlay_walkthrough;
 mod places_walkthrough;
 mod preview_walkthrough;
 mod quick_settings_walkthrough;
@@ -333,6 +334,12 @@ impl Stage {
     }
 
     fn run_until(&mut self, done: impl Fn(&Self) -> bool) {
+        self.run_just_until(done);
+        self.harness.step();
+    }
+
+    /// Runs frames until `done` holds, and no frame more: what the last one started still runs.
+    pub fn run_just_until(&mut self, done: impl Fn(&Self) -> bool) {
         if !done(self) {
             loop {
                 self.wakes.drain();
@@ -344,7 +351,6 @@ impl Stage {
                 self.wait();
             }
         }
-        self.harness.step();
     }
 
     /// Counts from now on the repaints the app is asked for within a second, beside the waits'

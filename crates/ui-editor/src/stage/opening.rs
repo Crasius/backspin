@@ -6,7 +6,7 @@ use bsp_store::library::ClipEntry;
 
 use super::remote::{self, RemoteClip};
 use super::session::{Course, Session};
-use super::{Editor, OpenClip, ahead, choice, jobs, recorded};
+use super::{Editor, OpenClip, ahead, jobs, overlay};
 
 /// Opens `clip` in place of the open one, from its file or from the copy.
 pub(super) fn open(editor: &mut Editor, clip: OpenClip, copy: Option<RemoteClip>) {
@@ -30,7 +30,7 @@ pub(super) fn open(editor: &mut Editor, clip: OpenClip, copy: Option<RemoteClip>
         session.restore(*draft);
     }
     editor.session = Some(session);
-    recorded::attach(editor);
+    overlay::attach(editor);
     editor.full.switched();
     ahead::strips(editor);
     ahead::firsts(editor);
@@ -39,7 +39,7 @@ pub(super) fn open(editor: &mut Editor, clip: OpenClip, copy: Option<RemoteClip>
 /// Leaves the open clip: the points the user set and did not save stay with the stage (module
 /// doc, Points not saved yet), the player closes.
 pub(super) fn leave(editor: &mut Editor) {
-    choice::flush(editor, true);
+    overlay::flush(editor, true);
     if let Some(session) = editor.session.take() {
         editor.exports.left(session.entry.id);
         match session.draft().filter(|_| !session.legacy) {
@@ -70,7 +70,7 @@ pub(super) fn again(editor: &mut Editor, entry: ClipEntry) {
     let offset = editor.env.utc_offset_minutes;
     let session = Session::new((entry, old.title, old.place_at), old.neighbours, now, offset);
     editor.session = Some(session);
-    recorded::attach(editor);
+    overlay::attach(editor);
     editor.mode = editor.opened_as;
     editor.full.switched();
     ahead::strips(editor);

@@ -237,7 +237,6 @@ impl Clip {
             brought_back: false,
             moved_from: Vec::new(),
             input_removed: false,
-            layers: bsp_model::clip::layers::Own::Unsaid,
             ext: std::collections::BTreeMap::new(),
             collections: self.collections.clone(),
             rounds: Vec::new(),

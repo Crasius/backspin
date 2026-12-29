@@ -5,8 +5,8 @@
 //!
 //! - **One size of page.** A picture is always [`HIGH`] points high, whatever its pixels: a view
 //!   made for 1280 by 720 looks the same at 2560 by 1440, only sharper.
-//! - **As the app shows it.** Spaces, type and arrangement are those of the app's own views
-//!   (`ui-view`), in the dark colours: a cover stands among videos, whatever theme is picked.
+//! - **As the app shows it.** The core of the app's own views (`bsp_view`) lays it out, and the
+//!   colours are the dark ones: a cover stands among videos, whatever theme is picked.
 //! - **What is left out.** Controls, lists that load and codes to scan have no place in a
 //!   picture and take none. What does not fit is cut at the picture's edge.
 //!
@@ -16,9 +16,8 @@
 
 mod canvas;
 pub mod layer;
-mod layout;
 pub mod mesh;
-mod plain;
+mod painter;
 pub mod raster;
 pub mod reel;
 mod shapes;
@@ -26,7 +25,10 @@ mod text;
 
 use backspin_contract::view::{Node, Picture};
 
-use crate::canvas::{Canvas, Rect};
+use bsp_view::{Id, Stage as _, View};
+
+use crate::canvas::Canvas;
+use crate::painter::Drawer;
 
 /// How high every picture is in points (module doc).
 pub const HIGH: f32 = 360.0;
@@ -58,10 +60,10 @@ pub fn draw(view: &Node, size: [u32; 2], pictures: &dyn Pictures) -> Option<Imag
     }
     let scale = size[1] as f32 / HIGH;
     let canvas = Canvas::new(size, scale)?;
-    let page = Rect::new([0.0; 2], [size[0] as f32 / scale, HIGH]);
-    let mut drawer = layout::Drawer::new(canvas, pictures);
-    if let Some(view) = plain::plain(view) {
-        drawer.draw(&view, page, 0.0);
-    }
-    Some(drawer.finish())
+    let drawer = Drawer::new(canvas, pictures);
+    let Some(plain) = bsp_view::plain(view) else { return Some(drawer.finish()) };
+    let mut view = View::new(drawer, 0);
+    let page = view.stage.seen(&());
+    view.draw(&mut (), &plain, Id::of("page"), page);
+    Some(view.stage.finish())
 }

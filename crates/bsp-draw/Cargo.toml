@@ -16,6 +16,8 @@ test-support = []
 
 [dependencies]
 backspin-contract.workspace = true
+# Where everything in a view stands.
+bsp-view.workspace = true
 # Shaping as egui shapes the app's own words.
 harfrust.workspace = true
 # The painter (its tiny-skia) and the reader of the app's icons, which are SVG.

@@ -245,6 +245,11 @@ impl Words {
         [width, lines.len() as f32 * set.line]
     }
 
+    /// How far below the top of a line its letters stand: with the capitals in its middle.
+    pub(crate) fn baseline(&self, set: Set) -> f32 {
+        f32::midpoint(set.line, set.size * self.first.1)
+    }
+
     /// The outline of `lines` with their top left corner at `at`, each moved right by `beside`
     /// of the room of `width` it leaves (0 for the left edge, a half for the middle).
     #[expect(clippy::cast_precision_loss, reason = "the lines of a picture")]
@@ -258,7 +263,7 @@ impl Words {
         for (number, line) in lines.iter().enumerate() {
             let left = at[0] + (width - line.width * set.size) * beside;
             let top = at[1] + number as f32 * set.line;
-            let base = top + f32::midpoint(set.line, set.size * self.first.1);
+            let base = top + self.baseline(set);
             let mut pen = left;
             for glyph in &line.glyphs {
                 let origin = [pen + glyph.offset[0] * set.size, base - glyph.offset[1] * set.size];

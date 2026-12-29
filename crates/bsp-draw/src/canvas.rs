@@ -35,9 +35,13 @@ pub(crate) mod dark {
 
     pub(crate) const GROUND: Ink = hex(0x0E_0E_10);
     pub(crate) const PANEL: Ink = hex(0x18_18_1B);
-    pub(crate) const CONTROL: Ink = hex(0x23_23_27);
-    pub(crate) const LINE: Ink = hex(0x34_34_3A);
+    pub(crate) const FIELD: Ink = hex(0x23_23_27);
+    pub(crate) const RAISE: Ink = [0x2C, 0x2C, 0x32, 255];
+    pub(crate) const LINE: Ink = hex(0x2A_2A_2F);
+    pub(crate) const LINE_STRONG: Ink = hex(0x34_34_3A);
     pub(crate) const TEXT: Ink = hex(0xF1_F1_F3);
+    pub(crate) const CONTROL: Ink = hex(0xE4_E4_E7);
+    pub(crate) const STRONG: Ink = hex(0xD4_D4_D8);
     pub(crate) const MUTED: Ink = hex(0xA1_A1_A8);
     pub(crate) const FAINT: Ink = hex(0x8B_8B_93);
     pub(crate) const ACCENT: Ink = hex(0x4F_8C_FF);
@@ -203,6 +207,12 @@ impl Canvas {
 
     pub(crate) const fn scale(&self) -> f32 {
         self.scale
+    }
+
+    /// Its sides in points.
+    #[expect(clippy::cast_precision_loss, reason = "a picture's sides")]
+    pub(crate) fn size(&self) -> [f32; 2] {
+        [self.pixels.width(), self.pixels.height()].map(|side| side as f32 / self.scale)
     }
 
     /// `mesh`, in pixels, with its origin at the point `at`.

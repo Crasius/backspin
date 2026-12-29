@@ -9,8 +9,10 @@
 //! **Bound:** [`BUDGET`] of textures, the ones nobody drew for longest go first
 //! ([`TextureMemory`]). At idle it holds what is on the screen.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -50,8 +52,12 @@ struct Wish {
     width: u32,
 }
 
-/// The pictures drawn now and lately.
-pub struct Shelf {
+/// The pictures drawn now and lately; a clone is another handle to the same ones, for the app's own
+/// parts inside a view (`super::parts`).
+#[derive(Clone, Default)]
+pub struct Shelf(Rc<RefCell<Inner>>);
+
+struct Inner {
     slots: HashMap<Id, Slot>,
     wishes: Vec<Wish>,
     memory: TextureMemory<Id>,
@@ -61,7 +67,7 @@ pub struct Shelf {
     send: Sender<(Id, u32, Option<ColorImage>)>,
 }
 
-impl Default for Shelf {
+impl Default for Inner {
     fn default() -> Self {
         let (send, came) = mpsc::channel();
         Self {
@@ -80,6 +86,12 @@ fn shown(texture: &TextureHandle) -> Shown {
 }
 
 impl Pictures for Shelf {
+    fn picture(&mut self, ctx: &Context, addon: &str, picture: &Picture, size: Vec2) -> Shown {
+        self.0.borrow_mut().picture(ctx, addon, picture, size)
+    }
+}
+
+impl Inner {
     fn picture(&mut self, ctx: &Context, addon: &str, picture: &Picture, size: Vec2) -> Shown {
         if let Picture::Game(game) = picture {
             return match self.games.get(game) {
@@ -138,36 +150,39 @@ enum From {
 /// Every pass: finds what was asked for and takes what came. `is_new` says that an add-on showed
 /// something new.
 pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
+    let shelf = app.pictures.clone();
+    let mut shelf = shelf.0.borrow_mut();
+    let shelf = &mut *shelf;
     let (pass, now) = (ctx.cumulative_pass_nr(), ctx.input(|input| input.time));
-    while let Ok((id, width, image)) = app.pictures.came.try_recv() {
+    while let Ok((id, width, image)) = shelf.came.try_recv() {
         let state = match image {
             Some(image) => {
-                app.pictures.memory.add(id, image.size, pass, now);
+                shelf.memory.add(id, image.size, pass, now);
                 let name = "a picture of an add-on";
                 State::Ready(ctx.load_texture(name, image, TextureOptions::LINEAR))
             }
             None => State::Missing,
         };
-        app.pictures.slots.insert(id, Slot { width, state });
+        shelf.slots.insert(id, Slot { width, state });
     }
-    for gone in app.pictures.memory.sweep(pass, now) {
-        app.pictures.slots.remove(&gone);
+    for gone in shelf.memory.sweep(pass, now) {
+        shelf.slots.remove(&gone);
     }
     if is_new {
-        app.pictures.slots.retain(|_, slot| !matches!(slot.state, State::Missing));
+        shelf.slots.retain(|_, slot| !matches!(slot.state, State::Missing));
     }
-    let games: Vec<String> = app.pictures.games.keys().cloned().collect();
+    let games: Vec<String> = shelf.games.keys().cloned().collect();
     for game in games {
         let art = ui_settings::quick::game_art(&mut app.settings, ctx, &GameId::new(&game));
-        app.pictures.games.insert(game, art);
+        shelf.games.insert(game, art);
     }
-    for wish in std::mem::take(&mut app.pictures.wishes) {
+    for wish in std::mem::take(&mut shelf.wishes) {
         let (id, width) = (wish.id, wish.width);
         let Some(from) = find(app, &wish) else {
-            app.pictures.slots.insert(id, Slot { width, state: State::Missing });
+            shelf.slots.insert(id, Slot { width, state: State::Missing });
             continue;
         };
-        let (send, ctx) = (app.pictures.send.clone(), ctx.clone());
+        let (send, ctx) = (shelf.send.clone(), ctx.clone());
         let source = Arc::clone(&app.sources.pictures);
         app.background.spawner().spawn(move || {
             let image = read(&from, width, &source);

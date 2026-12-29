@@ -439,8 +439,10 @@ pub struct MenuEntry {
     pub is_checked: bool,
     #[serde(default, skip_serializing_if = "is_default")]
     pub is_danger: bool,
-    /// Its key, `F2` or `Ctrl+Shift+N`, shown at its end. It works while the node that has the
-    /// menu has the focus, and for a [`Kind::Menu`] as long as that is on the screen.
+    /// Its key, `F2` or `Ctrl+Shift+N`, shown at its end. It works while the menu is open and
+    /// while the node that has it has the focus; for a [`Kind::Menu`] while anything in its view
+    /// has it. In [`crate::place::Place::Status`] it never does: a [`crate::place::Place::Command`]
+    /// has the keys that always work.
     #[serde(default, skip_serializing_if = "is_default")]
     pub key: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -1,5 +1,11 @@
 //! Every kind of node on the pages of a played add-on, written as one writes an add-on. With
 //! `BSP_SHOTS` set the pages are kept as pictures, to be looked at beside the app's own.
+#![expect(
+    clippy::unused_self,
+    clippy::unused_async,
+    clippy::unused_async_trait_impl,
+    reason = "handlers and painters are methods, as in any add-on; here nothing comes of them"
+)]
 
 use backspin::contract::clip::ClipId;
 use backspin::contract::place::{Place, Subject};
@@ -318,7 +324,7 @@ impl Gallery {
                 pick("Cannot be used", "It says why.").disabled("Only with a subscription"),
             )),
             stack((
-                picture(asset("cover")).height(160.0),
+                picture(asset("cover")).height(160.0).grow(),
                 row(chip("0:42")).align(Align::End),
                 button("Play").icon(Icon::PLAY).primary().align(Align::Center),
             )),
@@ -353,10 +359,8 @@ impl Gallery {
                 .icon(Icon::FOLDER_SIMPLE),
         ))
     }
-}
 
-/// One page with every kind of node: the picture of the documentation.
-impl Gallery {
+    /// One page with every kind of node: the picture of the documentation.
     fn all(&self) -> View {
         let head = row((
             picture(letters("League Companion")).size(40.0),
@@ -418,16 +422,16 @@ impl Gallery {
 
     fn gold() -> Drawing {
         let own = [58.0, 52.0, 55.0, 40.0, 44.0, 30.0, 24.0, 27.0, 14.0];
-        let points = own.iter().enumerate().map(|(at, y)| [8.0 + at as f32 * 48.0, *y]).collect();
+        let points = (0_u8..).zip(own).map(|(at, y)| [8.0 + f32::from(at) * 48.0, y]).collect();
         let mut chart = Drawing::new(400.0, 84.0);
         for y in [14.0, 38.0, 62.0] {
             chart = chart.line(vec![[0.0, y], [400.0, y]], 1.0, Color::Line);
         }
         let mut chart =
             chart.line(points, 2.0, Tone::Accent).circle([392.0, 14.0], 4.0, Tone::Accent);
-        for (at, minute) in ["0", "10", "20", "31 min"].into_iter().enumerate() {
+        for (at, minute) in (0_u8..).zip(["0", "10", "20", "31 min"]) {
             let align = if at == 3 { Anchor::RightTop } else { Anchor::LeftTop };
-            let at = [at as f32 * 133.3, 70.0];
+            let at = [f32::from(at) * 133.3, 70.0];
             chart = chart.shape(Shape::Text {
                 at,
                 text: minute.into(),
@@ -440,7 +444,7 @@ impl Gallery {
     }
 
     fn players(is_blue: bool) -> Vec<View> {
-        let skip = if is_blue { 0 } else { 1 };
+        let skip = usize::from(!is_blue);
         let player = |(at, (name, ..)): (usize, &(&'static str, &str, bool))| {
             let (kills, deaths) = ((at * 7 + 5 * skip) % 13, (at * 5 + skip) % 8);
             row((

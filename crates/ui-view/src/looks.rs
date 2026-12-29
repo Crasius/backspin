@@ -67,15 +67,16 @@ impl Looks {
         Self { chosen, worn, ..Self::default() }
     }
 
-    /// Takes the add-ons as they are now; costs nothing while they are the same.
-    pub fn follow(&mut self, places: &Places) {
+    /// Takes the add-ons as they are now; costs nothing while they are the same. Whether they
+    /// changed.
+    pub fn follow(&mut self, places: &Places) -> bool {
         let addons = places.addons();
         if self.seen.as_ref().is_some_and(|seen| Rc::ptr_eq(seen, &addons)) {
-            return;
+            return false;
         }
         // Before the host has said anything there is nothing to follow.
         if self.seen.is_none() && addons.is_empty() {
-            return;
+            return false;
         }
         let before = std::mem::take(&mut self.all);
         for state in addons.iter().filter(|state| state.is_on) {
@@ -92,6 +93,7 @@ impl Looks {
         self.all.sort_by(|a, b| a.name.cmp(&b.name));
         self.seen = Some(addons);
         self.dress();
+        true
     }
 
     fn dress(&mut self) {

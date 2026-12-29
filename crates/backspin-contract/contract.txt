@@ -327,7 +327,7 @@ ToHost
   | Hello who: Who contract: u32
   | Show view: ViewId addon: String contribution: String about: About
   | Hide (ViewId)
-  | Act view: ViewId revision: u64 action: u32 value: Value
+  | Act view: ViewId revision: u64 action: u32 value: Value by_itself: bool
   | Run addon: String contribution: String about: About
   | Answer ask: u64 result: Result<Blob, Fault>
   | Progress ask: u64 data: Blob
@@ -1505,6 +1505,7 @@ Paint
   shift?: Option<[Amount;2]>
   at?: Option<[Amount;2]>
   cuts?: Option<bool>
+  part?: Option<[Amount;4]>
   is_hidden?: Option<bool>
   cursor?: Option<Cursor>
 Room

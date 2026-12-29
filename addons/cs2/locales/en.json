@@ -4,7 +4,6 @@
     "description": "Auto clips of your multi-kills, by match with map and score."
   },
   "page": {
-    "title": "CS2 matches",
     "search": "Map or mode",
     "empty": "Play a match and it stands here with its clips."
   },

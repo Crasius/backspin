@@ -43,7 +43,6 @@ const WORKSHOP: Text = text!("mode.workshop");
 
 impl MatchGame for Cs2 {
     const GAME: &'static str = "cs2";
-    const PAGE: Text = text!("page.title");
     const SEARCH: Text = text!("page.search");
     const EMPTY: Text = text!("page.empty");
     const WORDS: &'static [Text] =

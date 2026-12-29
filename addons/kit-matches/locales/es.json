@@ -21,11 +21,11 @@
     "copied": "El resultado está en el portapapeles"
   },
   "head": {
-    "last": "Última partida",
     "today": "Hoy {won} ganadas, {lost} perdidas",
     "all": "Todas las partidas"
   },
   "page": {
+    "title": "Partidas",
     "none": "Aún no hay partidas",
     "no_such": "Ninguna partida así",
     "less": "Busca menos.",

@@ -21,11 +21,11 @@
     "copied": "Das Ergebnis ist in der Zwischenablage"
   },
   "head": {
-    "last": "Letztes Match",
     "today": "Heute {won} gewonnen, {lost} verloren",
     "all": "Alle Matches"
   },
   "page": {
+    "title": "Matches",
     "none": "Noch keine Matches",
     "no_such": "Kein solches Match",
     "less": "Such nach weniger.",

@@ -14,7 +14,6 @@
     }
   },
   "page": {
-    "title": "League matches",
     "search": "Champion or mode",
     "empty": "Play a match and it stands here with its clips."
   },

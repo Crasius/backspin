@@ -4,7 +4,6 @@
     "description": "Auto-Clips deiner Multi-Kills, nach Match mit Map und Stand."
   },
   "page": {
-    "title": "CS2-Matches",
     "search": "Map oder Modus",
     "empty": "Spiel ein Match, und es steht hier mit seinen Clips."
   },

@@ -21,11 +21,11 @@
     "copied": "The result is on your clipboard"
   },
   "head": {
-    "last": "Last match",
     "today": "Today {won} won, {lost} lost",
     "all": "All matches"
   },
   "page": {
+    "title": "Matches",
     "none": "No matches yet",
     "no_such": "No match like this",
     "less": "Search for less.",

@@ -53,7 +53,6 @@ impl Addon for League {
 
 impl MatchGame for League {
     const GAME: &'static str = "league-of-legends";
-    const PAGE: Text = text!("page.title");
     const SEARCH: Text = text!("page.search");
     const EMPTY: Text = text!("page.empty");
     const WORDS: &'static [Text] = kept::ALL;

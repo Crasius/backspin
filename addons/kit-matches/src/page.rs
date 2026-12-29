@@ -54,7 +54,7 @@ impl<G: MatchGame> Matches<G> {
             scroll(self.match_view(of, clips)).pad(Space::Medium).key(&of.id)
         });
         column((
-            row((title(G::PAGE), spacer(), small(summary(&shown)).muted())),
+            row((title(t!("page.title")), spacer(), small(summary(&shown)).muted())),
             self.filters(&all),
             split(0.42, matches, beside).grow(),
         ))
@@ -79,6 +79,8 @@ impl<G: MatchGame> Matches<G> {
         ))
     }
 
+    /// One of the list. Name and result stay whole however narrow the list is: what gives way is
+    /// the end of the quiet line, first the clips and then the time.
     fn row(&self, of: &Match, clips: usize, is_picked: bool) -> View {
         let count = match clips {
             0 => String::new(),
@@ -87,18 +89,18 @@ impl<G: MatchGame> Matches<G> {
         row((
             picture(self.face(&of.who)).size(36.0).round().hint(&of.who.name),
             column((
+                row((label(&of.who.name).one_line().grow(), label(of.kda.to_string()).number())),
                 row((
-                    label(&of.who.name).one_line(),
-                    of.result().map(|result| small(result).tone(of.outcome.tone())),
+                    of.result().map(|result| small(result).tone(of.outcome.tone()).one_line()),
+                    small(join([self.about(of), of.started.when(), count]))
+                        .muted()
+                        .one_line()
+                        .grow(),
                 ))
                 .gap(Space::Small),
-                small(join([self.about(of), count])).muted().one_line(),
             ))
             .gap(Space::None)
             .grow(),
-            column((label(of.kda.to_string()).number(), small(of.started.when()).muted().number()))
-                .gap(Space::None)
-                .align(Align::End),
         ))
         .key(&of.id)
         .selected(is_picked)

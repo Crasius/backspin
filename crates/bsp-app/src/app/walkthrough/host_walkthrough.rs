@@ -354,6 +354,44 @@ fn a_games_page_has_the_settings_of_add_ons_for_it() {
     assert!(stage.harness.query_by_role_and_label(Role::Tab, "Add-ons").is_none(), "none is on");
 }
 
+/// The settings' search finds an add-on's key, one of its settings and its page in the settings,
+/// also while the Add-ons page stands there, and leads to each.
+#[test]
+fn the_settings_search_finds_the_keys_and_the_settings_of_add_ons() {
+    let mut all = fake::addons();
+    all.iter_mut().filter(|own| own.package.id == "cloud-s3").for_each(|own| own.is_on = true);
+    let host = FakeHost::new(all);
+    let mut stage = start("host-search", &host, &UiState::default());
+    stage.open(Page::Addons);
+    let search = |stage: &mut Stage, words: &str| {
+        stage.harness.state_mut().settings_query = words.to_owned();
+        stage.settle();
+    };
+    let has = |stage: &Stage, role, name: &str| {
+        stage.harness.query_by_role_and_label(role, name).is_some()
+    };
+    search(&mut stage, "highlight film");
+    assert!(has(&stage, Role::Label, "Keys, Add-ons"), "the key stands among the results");
+    assert!(has(&stage, Role::Button, "Keys"), "and its page in the sidebar");
+    assert!(!has(&stage, Role::Button, "Recording"));
+    stage.audit("the search's results of add-ons");
+    search(&mut stage, "webhooks");
+    assert!(has(&stage, Role::Button, "Add-ons"), "the sidebar's item");
+    click(&mut stage, Role::Button, "Open Add-ons for Address of your channel");
+    let Page::OneAddon(slot) = stage.page() else { panic!("the page of the add-on") };
+    assert_eq!(stage.harness.state().host.name_of(slot).0, "discord");
+    assert!(stage.harness.state().settings_query.is_empty(), "the search is over");
+    search(&mut stage, "own storage");
+    let pages = stage.harness.query_all_by_label("Open Add-ons for Your own storage");
+    assert_eq!(pages.count(), 2, "the add-on and its page");
+    stage.harness.get_all_by_label("Open Add-ons for Your own storage").last().unwrap().click();
+    stage.settle();
+    let Page::OwnSettings(slot) = stage.page() else { panic!("its page in the settings") };
+    assert_eq!(stage.harness.state().host.name_of(slot), ("cloud-s3", "settings"));
+    search(&mut stage, "zzz");
+    assert!(stage.harness.query_by_label_contains("No setting matches").is_some());
+}
+
 /// Regression: only games counted, so the first add-on that works in the background left the
 /// recorder without its host until the settings were saved.
 #[test]

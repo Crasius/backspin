@@ -14,7 +14,7 @@
 //!   its own, a page to open.
 //! - [`jobs`]: the work of add-ons the user can watch, in the corner where exports are.
 //! - [`commands`]: the command search (Ctrl+K). [`keys`]: the add-ons' keys.
-//! - [`first`]: the first start.
+//! - [`search`]: what the settings' search finds of them. [`first`]: the first start.
 
 pub mod asks;
 pub mod commands;
@@ -29,6 +29,7 @@ pub mod manage;
 pub mod pages;
 pub mod parts;
 pub mod pictures;
+pub mod search;
 mod storages;
 
 use std::path::{Path, PathBuf};
@@ -123,6 +124,7 @@ pub struct Host {
     /// The language the host was told.
     told: Option<&'static str>,
     keys: keys::Keys,
+    found: search::Found,
 }
 
 impl Host {
@@ -145,6 +147,7 @@ impl Host {
             was_up: false,
             told: None,
             keys: keys::Keys::default(),
+            found: search::Found::default(),
         }
     }
 
@@ -243,6 +246,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
         app.library.read_again(&clips.unwrap_or_default(), &app.background);
     }
     keys::follow(app, is_new);
+    search::follow(app, is_new);
     asks::follow(app, ctx);
     jobs::follow(app);
     first::follow(app);

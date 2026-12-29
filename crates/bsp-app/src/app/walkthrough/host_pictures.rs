@@ -249,6 +249,10 @@ fn the_settings_of_add_ons_in_german() {
         stage.harness.set_size(size.into());
         stage.settle();
         shoot(&mut stage, &format!("german-game-settings-{name}"));
+        stage.harness.state_mut().settings_query = "taste".to_owned();
+        stage.settle();
+        shoot(&mut stage, &format!("german-search-{name}"));
+        stage.harness.state_mut().settings_query.clear();
     }
 }
 

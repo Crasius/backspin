@@ -14,7 +14,7 @@ pub mod quick;
 mod saved;
 mod wire;
 
-pub use self::addons::{AddonKey, GamePart};
+pub use self::addons::{AddonKey, AddonRow, GamePart};
 pub use self::addons::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use self::kinds::{Action, Looks, Page, Section, Setup};
@@ -307,6 +307,16 @@ impl SettingsPage {
     /// it is empty).
     pub fn finds(&self, query: &str) -> Vec<Page> {
         crate::ui::table::search::pages(self, query)
+    }
+
+    /// Whether the search `query` finds something of an add-on's beside its keys.
+    pub fn finds_addons(&self, query: &str) -> bool {
+        crate::ui::table::search::finds_addons(self, query)
+    }
+
+    /// What of add-ons the search finds, as it is now.
+    pub fn set_addon_rows(&mut self, rows: Vec<AddonRow>) {
+        self.addon_keys.rows = rows;
     }
 
     /// The shell opened `page` from the sidebar or the history: Games shows its gallery, and the

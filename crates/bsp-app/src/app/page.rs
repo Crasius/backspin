@@ -186,13 +186,22 @@ fn show_own(app: &mut App, ui: &mut Ui, rect: Rect, slot: host::Slot, out: &mut 
 fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mut PageOut) {
     let (bar, content) = frame::sidebar::split(rect);
     let found = app.settings.finds(&app.settings_query);
+    let finds_addons = app.settings.finds_addons(&app.settings_query);
     let own = host::pages::tabs(&mut app.host, &Place::Settings);
     let items: Vec<(Page, String)> = own.into_iter().map(|tab| (tab.page, tab.title)).collect();
     let query = (&mut app.settings_query, found.as_slice());
     let tips = ui_settings::asks_for_tips(&app.settings);
-    out.nav = frame::sidebar::show(ui, bar, current, query, (&items, tips));
+    let pages = frame::sidebar::Pages { own: &items, finds_addons, asks_for_tips: tips };
+    out.nav = frame::sidebar::show(ui, bar, current, query, &pages);
     let mut page = ui.new_child(UiBuilder::new().id_salt(current).max_rect(content));
     page.set_clip_rect(content.intersect(ui.clip_rect()));
+    // The results stand in the place of whichever page shows.
+    let is_searching = !app.settings_query.trim().is_empty();
+    let current = match current {
+        Page::Settings(_) => current,
+        _ if is_searching => Page::Settings(app.section),
+        _ => current,
+    };
     match current {
         Page::Settings(section) => {
             host::games::follow(app);

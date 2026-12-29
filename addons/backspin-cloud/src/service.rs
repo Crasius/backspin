@@ -140,12 +140,26 @@ fn moment(text: &str) -> Option<Time> {
     Some(Time((((days * 24 + hour) * 60 + minute - ahead) * 60 + second) * 1000))
 }
 
-pub async fn account() -> Result<Account> {
-    ask(t!("call.account"), http::get(at("account"))).await
+pub async fn account() -> Result<Account, Unread> {
+    look_up(t!("call.account"), "account").await
 }
 
-pub async fn room() -> Result<Room> {
-    ask(t!("call.storage"), http::get(at("storage"))).await
+pub async fn room() -> Result<Room, Unread> {
+    look_up(t!("call.storage"), "storage").await
+}
+
+/// Why something was not read, and how long the service asks to wait before the next try.
+pub struct Unread {
+    pub why: Error,
+    pub wait: Option<Span>,
+}
+
+async fn look_up<T: DeserializeOwned>(what: &str, path: &str) -> Result<T, Unread> {
+    let answer = sent(what, http::get(at(path))).await;
+    let answer = answer.map_err(|why| Unread { why, wait: None })?;
+    let named = || answer.header("retry-after")?.trim().parse::<u32>().ok();
+    let wait = || named().map(|seconds| secs(i64::from(seconds)));
+    taken(what, &answer).map_err(|why| Unread { why, wait: wait() })
 }
 
 /// Starts an upload, or says that there is no room for it.

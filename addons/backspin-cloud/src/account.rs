@@ -3,9 +3,9 @@
 //! - **The account is read** (its plan and its space, and the links with it) when Backspin starts,
 //!   when the page opens, when the pointer comes back to the page after a trip to the account's own,
 //!   after what takes or frees space, when a clip's menu opens and the last word is older than
-//!   [`MENU`], every [`ROUND`], and [`SOONEST`] after a read that failed. No read waits for a game:
-//!   only the uploads that start by themselves do. What asks while one is on its way gets one of its
-//!   own after it.
+//!   [`MENU`], every [`ROUND`], and [`SOONEST`] after a read that failed, or as much later as the
+//!   service asks. No read waits for a game: only the uploads that start by themselves do. What
+//!   asks while one is on its way gets one of its own after it.
 //! - **The last word is kept** ([`Seen`]): the page shows the plan at once and a clip can be shared
 //!   before any answer. The service still answers each upload and link by the plan as it is. It
 //!   names the user's address, so it goes with the sign-in; whose the copies are stays
@@ -23,7 +23,7 @@ use backspin::storage;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::service::{self, Account, Room, Status, token};
+use crate::service::{self, Account, Room, Status, Unread, token};
 use crate::{Cloud, links};
 
 /// The normal round of the account (our own).
@@ -75,6 +75,8 @@ pub struct Visit {
     is_read_due: bool,
     /// The reads that failed so far: the next one waits for the last of them.
     failed: u32,
+    /// No round reads before this: the last read failed.
+    rests_until: Option<Time>,
     read_at: Option<Time>,
     /// The plan's end since which the copies were compared with the service's list.
     rechecked: Option<PlanEnd>,
@@ -162,31 +164,35 @@ impl Cloud {
                 break;
             }
             // The end of a sign-in is said by who ends it.
-            let trouble = read.err().map(|error| error.text().to_owned()).unwrap_or_default();
-            let has_failed = !trouble.is_empty();
-            self.visit.update(|visit| visit.trouble = trouble);
-            if has_failed {
-                spawn(self.clone().read_again());
-            }
+            let Err(Unread { why, wait }) = read else {
+                self.visit.update(|visit| {
+                    visit.trouble.clear();
+                    visit.rests_until = None;
+                });
+                continue;
+            };
+            self.visit.update(|visit| visit.trouble = why.text().to_owned());
+            spawn(self.clone().read_again(wait.unwrap_or(SOONEST).max(SOONEST)));
         }
         self.visit.update(|visit| visit.is_reading = false);
         Ok(())
     }
 
     /// Reads once more after a read that failed, unless another one did since.
-    async fn read_again(self) -> Result {
+    async fn read_again(self, wait: Span) -> Result {
         let failed = self.visit(|visit| {
             visit.failed += 1;
+            visit.rests_until = Some(app::now() + wait);
             visit.failed
         });
-        app::sleep(SOONEST).await?;
+        app::sleep(wait).await?;
         if self.visit.read(|visit| visit.failed == failed && !visit.trouble.is_empty()) {
             self.look();
         }
         Ok(())
     }
 
-    async fn read_once(&self) -> Result {
+    async fn read_once(&self) -> Result<(), Unread> {
         let asked_at = app::now();
         let account = service::account().await?;
         if account.can_share() || self.links.read(|own| own.has_any(&name_of(&account.email))) {
@@ -263,7 +269,9 @@ impl Cloud {
     /// Reads in rounds while Backspin runs (module doc).
     pub(crate) async fn rounds(self) -> Result {
         loop {
-            self.look();
+            if self.visit.read(|visit| visit.rests_until.is_none_or(|until| until <= app::now())) {
+                self.look();
+            }
             app::sleep(ROUND).await?;
         }
     }

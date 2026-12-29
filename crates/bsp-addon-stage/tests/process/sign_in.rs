@@ -106,6 +106,28 @@ fn net_the_plan_stands_on_the_page_from_the_start() {
     running.stop();
 }
 
+/// A read that failed is tried again after a minute, or later when the service names a longer wait.
+#[test]
+fn net_the_account_is_read_again_when_the_service_says() {
+    let rig = Rig::signed_in(250 * GB);
+    let running = rig.run(Some(RecorderState::WaitingForGame));
+    ready(&running);
+    running.settle();
+    rig.service.set(|state| {
+        state.once = vec![("GET", "/api/v1/account", 503, problem("unavailable"))];
+        state.retry_after = 120;
+    });
+    running.ask(&Ask::Opened);
+    running.until(|page| page.trouble.is_some());
+    running.settle();
+    running.pass(100);
+    running.settle();
+    assert!(running.page().trouble.is_some(), "a read would have cleared it");
+    running.pass(21);
+    running.until(|page| page.trouble.is_none());
+    running.stop();
+}
+
 /// With a plan the browser says to go back; Cancel and nobody coming back leave the user signed
 /// out with a word on why, and nothing listens after.
 #[test]

@@ -8,8 +8,8 @@
 //!   process of the user. A file that does not exist yet is waited for, quietly: the game makes
 //!   it at its start.
 //! - **The tail** (module `tail`): every [`LOOK_EVERY`] (our own budget, 4 Hz) the thread opens
-//!   the file shared, reads what was appended, closes it, and feeds each whole line to the game's
-//!   tracker. It looks on a timer rather than on Windows' folder change notice (the stats files'
+//!   the file shared, reads what was appended, closes it, and asks the game's code what the whole
+//!   lines say (`bsp_integration::GameAsk::Log`), [`PORTION`] bytes at a time (our own number). It looks on a timer rather than on Windows' folder change notice (the stats files'
 //!   wake, `crate::platform`, module `changes`), because no event tells of an append to a file its
 //!   writer keeps open: Windows detects a change of size or last write only once the cache is
 //!   flushed to the disk (Microsoft's reference of `FindFirstChangeNotificationW`), and a game
@@ -25,7 +25,10 @@
 //!   read from its start as live lines.
 //! - **Updates** ([`LogUpdate`]) go to the sink: the file reads, the facts of each look in one
 //!   batch, each report query, and a failure once per new reason. Lines never leave the thread
-//!   (`bsp_integration::log`, No line leaves the tracker).
+//!   for anything but the game's code (`bsp_integration::log`, No line leaves the tracker).
+//! - **Code that is gone.** When the game's add-on ended, its tracker's memory of the file went
+//!   with it: the thread says so once if it stays away, and reads the file again from its start as
+//!   at the session's start, so no match is made up and the current one is known again.
 //! - **Stop.** [`LogTailThread::join`] ends the wait at once; a look in progress is one read of
 //!   at most `tail::MAX_READ`.
 //! - **Counters** of looks, bytes, lines, facts, new files and failures are in [`LogCounts`], for
@@ -35,18 +38,23 @@ mod tail;
 
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvError, RecvTimeoutError, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use bsp_i18n::t;
-use bsp_integration::{LogDef, LogFact, LogQuery, LogRoot};
-use bsp_model::game::GameId;
+use bsp_integration::{
+    GameAnswer, GameAsk, GameCode, LogDef, LogFact, LogLine, LogQuery, LogRoot, LogSaid,
+};
+use bsp_model::game::{GameId, GameSource};
 
 use self::tail::{Seen, Tail};
 
 /// The wait between two looks at the file (module doc, The tail; our own budget).
 pub const LOOK_EVERY: Duration = Duration::from_millis(250);
+/// About how many bytes of lines one question to the game's code holds (module doc, The tail).
+const PORTION: usize = 256 * 1024;
 
 /// What a tail thread tells the engine (module doc, Updates).
 #[derive(Debug)]
@@ -104,14 +112,14 @@ pub struct LogTailThread {
 }
 
 impl LogTailThread {
-    /// Reads `game`'s log at `path` with the game's `def` and hands every update to `sink`.
+    /// Reads `game`'s log at `path` with the game's `code` and hands every update to `sink`.
     pub fn start(
         game: GameId,
-        def: &'static LogDef,
+        code: Arc<dyn GameCode>,
         path: PathBuf,
         sink: impl FnMut(LogUpdate) + Send + 'static,
     ) -> io::Result<Self> {
-        Self::spawn(game, def, path, sink, Some(LOOK_EVERY))
+        Self::spawn(game, code, path, sink, Some(LOOK_EVERY))
     }
 
     /// [`LogTailThread::start`] without the timer: after its first look the thread looks only
@@ -119,23 +127,30 @@ impl LogTailThread {
     #[cfg(test)]
     fn start_stepped(
         game: GameId,
-        def: &'static LogDef,
+        code: Arc<dyn GameCode>,
         path: PathBuf,
         sink: impl FnMut(LogUpdate) + Send + 'static,
     ) -> io::Result<Self> {
-        Self::spawn(game, def, path, sink, None)
+        Self::spawn(game, code, path, sink, None)
     }
 
     /// Starts the thread; it looks every `look_every`, or on a wake alone without one.
     fn spawn(
         game: GameId,
-        def: &'static LogDef,
+        code: Arc<dyn GameCode>,
         path: PathBuf,
         sink: impl FnMut(LogUpdate) + Send + 'static,
         look_every: Option<Duration>,
     ) -> io::Result<Self> {
         let (wake, wakes) = mpsc::channel();
-        let follow = Follow { game: game.clone(), def, tail: Tail::new(path), sink, look_every };
+        let follow = Follow {
+            game: game.clone(),
+            code,
+            tail: Tail::new(path.clone()),
+            path,
+            sink,
+            look_every,
+        };
         let thread = thread::Builder::new()
             .name(format!("log {}", game.as_str()))
             .spawn(move || follow.run(&wakes))?;
@@ -171,7 +186,8 @@ impl Drop for LogTailThread {
 /// The tail thread's state (module doc).
 struct Follow<S> {
     game: GameId,
-    def: &'static LogDef,
+    code: Arc<dyn GameCode>,
+    path: PathBuf,
     tail: Tail,
     sink: S,
     /// The longest wait for a wake between two looks; without one only a wake or the stop ends it.
@@ -181,35 +197,36 @@ struct Follow<S> {
 impl<S: FnMut(LogUpdate)> Follow<S> {
     fn run(mut self, wakes: &Receiver<()>) -> LogCounts {
         let mut counts = LogCounts::default();
-        let mut tracker = self.def.tracker.tracker();
+        self.code.ask(GameAsk::Start(GameSource::LogFile));
         let (mut baseline, mut reading, mut failure) = (true, false, None::<String>);
         loop {
             counts.looks += 1;
-            let (mut facts, mut reports) = (Vec::new(), Vec::new());
-            let looked = self.tail.look(|seen| match seen {
-                Seen::NewFile => {
-                    tracker = self.def.tracker.tracker();
-                    baseline = false;
-                    counts.files += 1;
-                }
-                Seen::Line(line) => {
-                    counts.lines += 1;
-                    tracker.feed(line, &mut |fact| {
-                        // A match left in the baseline leaves only that it was left.
-                        if baseline && matches!(fact, LogFact::Match { current: None, .. }) {
-                            facts.clear();
-                        }
-                        facts.push(fact);
-                    });
-                    if let Some(query) = tracker.report_query().filter(|_| !baseline) {
-                        reports.push(query);
-                    }
-                }
+            let mut lines = Vec::new();
+            let looked = self.tail.look(|seen| {
+                lines.push(match seen {
+                    Seen::NewFile => LogLine::NewFile,
+                    Seen::Line(line) => LogLine::Line(line.to_owned()),
+                });
             });
-            let more = match looked {
-                Ok(look) if look.missing => false,
-                Ok(look) => {
+            let read = looked.map_err(|error| t!("log.unread", error = error.to_string()));
+            let read = read.and_then(|look| {
+                Ok((look, self.said(&lines)?.map(|said| merged(&lines, said, &mut baseline))))
+            });
+            let more = match read {
+                Ok((look, _)) if look.missing => false,
+                Ok((_, None)) => {
+                    // Its memory of the file is gone (module doc, Code that is gone).
+                    self.tail = Tail::new(self.path.clone());
+                    self.code.ask(GameAsk::Start(GameSource::LogFile));
+                    baseline = true;
+                    true
+                }
+                Ok((look, Some((facts, reports)))) => {
                     counts.bytes += look.bytes;
+                    let is_new = |line: &&LogLine| matches!(line, LogLine::NewFile);
+                    let files = lines.iter().filter(is_new).count() as u64;
+                    counts.files += files;
+                    counts.lines += lines.len() as u64 - files;
                     if !reading {
                         reading = true;
                         failure = None;
@@ -225,10 +242,9 @@ impl<S: FnMut(LogUpdate)> Follow<S> {
                     baseline &= look.more;
                     look.more
                 }
-                Err(error) => {
+                Err(reason) => {
                     counts.failures += 1;
                     reading = false;
-                    let reason = t!("log.unread", error = error.to_string());
                     if failure.as_ref() != Some(&reason) {
                         failure = Some(reason.clone());
                         (self.sink)(LogUpdate::Failed(self.game.clone(), reason));
@@ -247,6 +263,35 @@ impl<S: FnMut(LogUpdate)> Follow<S> {
         }
     }
 
+    /// What the game's code says of `lines`, each by its place among them; `None` when it was not
+    /// there from the file's start. An error is that it is gone, in the user's words; what those
+    /// lines said is read again with it.
+    fn said(&mut self, lines: &[LogLine]) -> Result<Option<Vec<LogSaid>>, String> {
+        let (mut said, mut asked) = (Vec::new(), 0);
+        while asked < lines.len() {
+            let mut bytes = 0;
+            let portion = lines[asked..].iter().take_while(|line| {
+                let fits = bytes < PORTION;
+                bytes += if let LogLine::Line(line) = line { line.len() } else { 0 };
+                fits
+            });
+            let portion: Vec<LogLine> = portion.cloned().collect();
+            let count = portion.len();
+            match self.code.ask(GameAsk::Log(portion)) {
+                GameAnswer::Log(some) => said.extend(
+                    some.into_iter().map(|said| LogSaid { line: said.line + asked, ..said }),
+                ),
+                GameAnswer::Gone(why) => {
+                    self.tail = Tail::new(self.path.clone());
+                    return Err(why);
+                }
+                _ => return Ok(None),
+            }
+            asked += count;
+        }
+        Ok(Some(said))
+    }
+
     /// Waits for the next look; an error is the stop.
     fn wait(&self, wakes: &Receiver<()>) -> Result<(), RecvError> {
         let Some(every) = self.look_every else { return wakes.recv() };
@@ -255,6 +300,30 @@ impl<S: FnMut(LogUpdate)> Follow<S> {
             Err(RecvTimeoutError::Disconnected) => Err(RecvError),
         }
     }
+}
+
+/// The facts and the report queries of what was `said` of `lines` (module doc, The session's
+/// start): while `baseline` holds, a match that was left leaves only that it was left, and no
+/// query is handed over; a new file ends it.
+fn merged(
+    lines: &[LogLine],
+    said: Vec<LogSaid>,
+    baseline: &mut bool,
+) -> (Vec<LogFact>, Vec<LogQuery>) {
+    let new_file = lines.iter().position(|line| *line == LogLine::NewFile);
+    let (mut facts, mut reports) = (Vec::new(), Vec::new());
+    for LogSaid { line, facts: some, query } in said {
+        let is_baseline = *baseline && new_file.is_none_or(|new| line < new);
+        for fact in some {
+            if is_baseline && matches!(fact, LogFact::Match { current: None, .. }) {
+                facts.clear();
+            }
+            facts.push(fact);
+        }
+        reports.extend(query.filter(|_| !is_baseline));
+    }
+    *baseline &= new_file.is_none();
+    (facts, reports)
 }
 
 #[cfg(test)]

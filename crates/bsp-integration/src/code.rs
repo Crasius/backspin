@@ -16,7 +16,8 @@
 //!   clock every process of this PC shares (`bsp_model::time`, QPC), and an event's time comes
 //!   back on the same one.
 //! - **A baseline first.** [`GameAsk::Start`] makes a source's tracker anew. What happened while
-//!   nobody looked becomes no event.
+//!   nobody looked becomes no event. A tracker of a push or a poll source that was not started
+//!   starts by itself with what it is given; a log's cannot (`GameAnswer::NotStarted`).
 
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
@@ -73,7 +74,8 @@ pub enum GameAsk {
     Round { got: Vec<(String, Result<String, RoundError>)>, at: Timestamp },
     /// The local API answers no more: the next round is a baseline. [`GameAnswer::Nothing`].
     Silent,
-    /// Whole lines of the game's log, in the file's order. [`GameAnswer::Log`].
+    /// Whole lines of the game's log, in the file's order. [`GameAnswer::Log`] or
+    /// [`GameAnswer::NotStarted`].
     Log(Vec<LogLine>),
     /// What the names of files in the stats folder tell of their series
     /// ([`StatsReader::series_prefix`]). [`GameAnswer::Series`].
@@ -105,6 +107,9 @@ pub enum GameAnswer {
     NoRound(RoundError),
     /// What the lines said, in their order; a line that said nothing is not there.
     Log(Vec<LogSaid>),
+    /// The code runs anew since the log was started ([`GameAsk::Start`]): what it knew of the file
+    /// is gone, so the file is read again from its start.
+    NotStarted,
     /// One per name asked about.
     Series(Vec<Option<String>>),
     Run(Result<StatsRun, StatsError>),
@@ -219,7 +224,7 @@ macro_rules! prints_its_name_only {
 
 prints_its_name_only! {
     GameAsk: Start Push Round Silent Log Series Run Report;
-    GameAnswer: Nothing Said Malformed Get NoRound Log Series Run Reach Report Gone;
+    GameAnswer: Nothing Said Malformed Get NoRound Log NotStarted Series Run Reach Report Gone;
     Reach: File Loopback Https;
     Reached: File Loopback Https;
 }
@@ -260,7 +265,7 @@ impl Running {
                 match source {
                     GameSource::LocalApiPush => self.push = None,
                     GameSource::LocalApiPoll => (self.round, self.poll) = (None, None),
-                    GameSource::LogFile => self.log = None,
+                    GameSource::LogFile => self.log = code.log.map(|def| def.tracker()),
                     _ => {}
                 }
                 GameAnswer::Nothing
@@ -306,7 +311,7 @@ impl Running {
             }
             GameAsk::Log(lines) => {
                 let def = code.log?;
-                GameAnswer::Log(self.log_said(def, &lines))
+                self.log_said(def, &lines).map_or(GameAnswer::NotStarted, GameAnswer::Log)
             }
             GameAsk::Series(names) => {
                 let series = |name: &String| (code.stats?.series_prefix)(name).map(str::to_owned);
@@ -325,23 +330,23 @@ impl Running {
         })
     }
 
-    fn log_said(&mut self, def: LogTrackerDef, lines: &[LogLine]) -> Vec<LogSaid> {
+    /// What `lines` say; `None` when this code was not asked to start on the log.
+    fn log_said(&mut self, def: LogTrackerDef, lines: &[LogLine]) -> Option<Vec<LogSaid>> {
+        let tracker = self.log.as_mut()?;
         let mut said = Vec::new();
         for (at, line) in lines.iter().enumerate() {
-            match line {
-                LogLine::NewFile => self.log = None,
-                LogLine::Line(line) => {
-                    let tracker = self.log.get_or_insert_with(|| def.tracker());
-                    let mut facts = Vec::new();
-                    tracker.feed(line, &mut |fact| facts.push(fact));
-                    let query = tracker.report_query();
-                    if !facts.is_empty() || query.is_some() {
-                        said.push(LogSaid { line: at, facts, query });
-                    }
-                }
+            let LogLine::Line(line) = line else {
+                *tracker = def.tracker();
+                continue;
+            };
+            let mut facts = Vec::new();
+            tracker.feed(line, &mut |fact| facts.push(fact));
+            let query = tracker.report_query();
+            if !facts.is_empty() || query.is_some() {
+                said.push(LogSaid { line: at, facts, query });
             }
         }
-        said
+        Some(said)
     }
 }
 

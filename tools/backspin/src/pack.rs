@@ -11,7 +11,7 @@ use bsp_wasm::Engine;
 
 use crate::build::{self, Speed};
 use crate::project::Project;
-use crate::{Result, say, setup};
+use crate::{Result, complain, say};
 
 /// What a package takes along as it lies in the add-on's folder.
 const FOLDERS: &[&str] = &["pictures", "words", "game"];
@@ -19,19 +19,35 @@ const FOLDERS: &[&str] = &["pictures", "words", "game"];
 /// Builds `projects` and writes a package for each: into `to`, or beside what cargo builds.
 pub(crate) fn pack(projects: &[Project], to: Option<&Path>) -> Result {
     let all: Vec<_> = projects.iter().collect();
-    let built = build::modules(&all, Speed::Small)?;
     let engine = Engine::new().map_err(|error| error.to_string())?;
-    for own in projects {
-        let id = &own.package.id;
-        let named = |error: String| format!("{id}: {error}");
-        let module = built.iter().find(|(built, _)| built.package.id == *id).map(|(_, file)| file);
-        let made = make(&engine, own, module.map(PathBuf::as_path)).map_err(named)?;
-        let to = to.map_or_else(|| beside(own), Path::to_owned).join(id);
-        let compiled = made.module.as_ref().map(|wasm| engine.compile(wasm)).transpose();
-        let compiled = compiled.map_err(|error| named(error.to_string()))?;
-        made.write_whole(&to, compiled.as_deref()).map_err(named)?;
-        say(made.told(&to));
+    let mut left = Vec::new();
+    // Together, what they share is built once. When one does not build, the others still can.
+    let together = build::modules(&all, Speed::Small);
+    if together.is_err() && projects.len() == 1 {
+        return together.map(|_| ());
     }
+    for own in projects {
+        let alone = if together.is_ok() {
+            Ok(())
+        } else {
+            build::modules(&[own], Speed::Small).map(|_| ())
+        };
+        if let Err(error) = alone.and_then(|()| pack_one(&engine, own, to)) {
+            complain(format!("{}: {error}", own.package.id));
+            left.push(own.package.id.as_str());
+        }
+    }
+    if left.is_empty() { Ok(()) } else { Err(format!("no package of {}", left.join(", "))) }
+}
+
+/// The package of one add-on whose module is built.
+fn pack_one(engine: &Engine, own: &Project, to: Option<&Path>) -> Result {
+    let made = make(engine, own, build::module_of(own, Speed::Small)?.as_deref())?;
+    let to = to.map_or_else(|| beside(own), Path::to_owned).join(&own.package.id);
+    let compiled = made.module.as_ref().map(|wasm| engine.compile(wasm)).transpose();
+    let compiled = compiled.map_err(|error| error.to_string())?;
+    made.write_whole(&to, compiled.as_deref())?;
+    say(made.told(&to));
     Ok(())
 }
 
@@ -54,8 +70,7 @@ pub(crate) fn make(engine: &Engine, own: &Project, module: Option<&Path>) -> Res
     let mut wasm = None;
     if let Some(file) = module {
         let read = fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
-        let code = engine.module(&read).map_err(|error| error.to_string())?;
-        package.setup = setup::setup_of(engine, &code)?;
+        package.setup = engine.setup_of(&read).map_err(|error| error.to_string())?;
         wasm = Some(read);
     } else {
         let problems = package.setup.problems();

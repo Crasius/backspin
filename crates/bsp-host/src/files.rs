@@ -237,7 +237,8 @@ fn read(root: &Path, path: &str) -> Result<Blob, Fault> {
     if fs::metadata(&file).map_err(failed)?.len() > MOST_BYTES {
         return Err(fault(FaultKind::Failed, format!("`{path}` is larger than 32 MB")));
     }
-    fs::read(&file).map(Blob).map_err(failed)
+    // An answer is always encoded, also one that is bytes.
+    fs::read(&file).map(|bytes| Blob(encode(&Blob(bytes)))).map_err(failed)
 }
 
 fn list(root: &Path, path: &str) -> Result<Blob, Fault> {
@@ -342,7 +343,7 @@ mod tests {
         fs::write(config.join("settings.json"), "{}").unwrap();
         let own = |path: &str| read_in("backspin:earlier", &scratch.paths, path);
 
-        assert_eq!(own(EARLIER).unwrap(), Blob(b"[]".to_vec()));
+        assert_eq!(own(EARLIER).unwrap(), Blob(encode(&Blob(b"[]".to_vec()))));
         assert_eq!(own("settings.json").unwrap_err().kind, FaultKind::NotAllowed);
         let names = list_in("backspin:earlier", &scratch.paths, "").unwrap();
         assert_eq!(names, Blob(encode(&[EARLIER])));
@@ -368,7 +369,7 @@ mod tests {
         fs::write(root.join("cfg").join("own.cfg"), "bind").unwrap();
         fs::write(scratch.paths.local_dir().join("other"), "secret").unwrap();
 
-        assert_eq!(read(&root, "cfg/own.cfg").unwrap(), Blob(b"bind".to_vec()));
+        assert_eq!(read(&root, "cfg/own.cfg").unwrap(), Blob(encode(&Blob(b"bind".to_vec()))));
         assert_eq!(list(&root, "cfg").unwrap(), Blob(encode(&["own.cfg"])));
         assert_eq!(read(&root, "../other").unwrap_err().kind, FaultKind::NotAllowed);
         assert_eq!(read(&root, r"C:\Windows\win.ini").unwrap_err().kind, FaultKind::NotAllowed);

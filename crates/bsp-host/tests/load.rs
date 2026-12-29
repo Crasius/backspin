@@ -125,7 +125,7 @@ fn every_shipped_add_on_goes_on_answering_beside_bad_ones() {
         let mut asked: BTreeSet<u64> = (first..).zip(&read).map(|(ask, _)| ask).collect();
         while !asked.is_empty() {
             let (ask, result) = recorder.until(|notice| match notice {
-                FromHost::Read { ask, result } => Some((ask, result)),
+                FromHost::Step { answer, .. } => answer.map(|own| (own.ask, own.result)),
                 _ => None,
             });
             assert!(result.is_ok(), "{ask} of {read:?}: {result:?}");
@@ -139,7 +139,7 @@ fn every_shipped_add_on_goes_on_answering_beside_bad_ones() {
     }
 
     let tool = place.app(Who::Tool);
-    for (id, ..) in &BAD[..FLOOD as usize] {
+    for (id, ..) in BAD.iter().zip(0..FLOOD).map(|(own, _)| own) {
         tool.state(id, |own| matches!(own.condition, Condition::Paused(_)));
     }
     let now = place.app(Who::Tool).until(|notice| match notice {

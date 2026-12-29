@@ -147,7 +147,7 @@ impl MediaWork for Copied {
 fn send_as(own: &Own, work: &Work, request: HttpRequest) -> Result<HttpReply, Fault> {
     let copied = Copied(work.library.get(CLIP).unwrap().video.clone());
     let reply = send(request, own, &Lines::default(), &copied, work)?;
-    Ok(decode(&reply.0).unwrap())
+    decode(&reply.0).map_err(|error| fault(FaultKind::Failed, error.to_string()))
 }
 
 fn get(url: String) -> HttpRequest {

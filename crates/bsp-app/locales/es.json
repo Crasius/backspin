@@ -341,7 +341,7 @@
     "unplayable": "No se pudo reproducir la copia.",
     "connecting": "Conectando…",
     "buffering": "Cargando…",
-    "buffering_part": "Cargando {percent}\u00a0%"
+    "buffering_part": "Cargando {percent} %"
   },
   "exports": {
     "several_presets": "Varios presets",
@@ -449,7 +449,7 @@
     "failed": "La eliminación automática no pudo eliminar clips: {error}.",
     "deleted": "La eliminación automática eliminó {count, plural, one {1 clip} many {{count} clips} other {{count} clips}} ({freed}): {why}.",
     "kept": "La eliminación automática dejó {count, plural, one {1 clip} many {{count} clips} other {{count} clips}} en su lugar: Windows conservó los archivos, quizá otro programa los tiene abiertos.",
-    "old": "{old} con más de {days}\u00a0días",
+    "old": "{old} con más de {days} días",
     "over": "{over} por encima de su límite de almacenamiento"
   },
   "split": {
@@ -566,7 +566,12 @@
     "foot": "{needs} · Versión {version}",
     "program_ended": "Su programa se cerró.",
     "no_answer": "Su programa no respondió.",
-    "jobs": "Add-ons trabajando"
+    "jobs": "Add-ons trabajando",
+    "look": "Usar los colores propios del complemento",
+    "look_where": "En sus páginas, diálogos y paneles",
+    "colours": "Elegirlo como tus colores",
+    "colours_where": "En los ajustes, en General",
+    "version": "Versión {version}"
   },
   "ask": {
     "from": "Del add-on {name}",

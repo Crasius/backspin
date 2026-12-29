@@ -72,7 +72,12 @@ impl FakeHost {
     pub fn parts(&self) -> HostParts {
         let host = self.clone();
         let starts = self.0.addons.borrow().iter().any(|addon| addon.is_on);
-        HostParts { line: Box::new(move |_| Box::new(host)), kept: Box::new(kept::Nothing), starts }
+        HostParts {
+            line: Box::new(move |_| Box::new(host)),
+            kept: Box::new(kept::Nothing),
+            starts,
+            programs: None,
+        }
     }
 
     /// Whether the host runs.
@@ -227,6 +232,14 @@ pub fn settings() -> Vec<Setting> {
             kind: SettingKind::Number { min: 15.0, max: 300.0, step: 5.0, unit: "s".to_owned() },
             default: SettingValue::Number(60.0),
             needs: Some("by_itself".to_owned()),
+            ..Setting::default()
+        },
+        Setting {
+            key: "longest_clip".to_owned(),
+            label: "At most".to_owned(),
+            group: "Each clip".to_owned(),
+            kind: SettingKind::Number { min: 1.0, max: 30.0, step: 1.0, unit: "s".to_owned() },
+            default: SettingValue::Number(8.0),
             ..Setting::default()
         },
         Setting {

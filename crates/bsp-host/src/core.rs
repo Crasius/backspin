@@ -29,9 +29,10 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
-use backspin_contract::clip::ClipId;
+use backspin_contract::clip::{ClipId, Time};
 use backspin_contract::link::{
-    About, AddonState, Condition, FromHost, GAME_ASK, GAME_INTERFACE, JobState, ToHost, Who,
+    About, AddonState, Answered, Condition, FromHost, GAME_ASK, GAME_INTERFACE, JobState, ToHost,
+    Who,
 };
 use backspin_contract::message::{Changed, FromAddon, GameRun, ToAddon, ViewId, topic};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, Target};
@@ -132,8 +133,11 @@ pub(crate) enum Event {
         run: u64,
         content: Blob,
     },
-    /// A storage does something else now.
-    Stored(String),
+    /// A storage does something else now, or (not `is_up`) its engine ended.
+    Stored {
+        addon: String,
+        is_up: bool,
+    },
     /// A storage needs an address its add-on signs.
     Sign {
         addon: String,
@@ -152,6 +156,8 @@ pub(crate) enum Event {
         client: ClientId,
         result: Result<Found, String>,
     },
+    /// A run of a game is over, and its clips are in the library.
+    Over(GameRun),
     /// The host shall end.
     Stop,
 }
@@ -303,7 +309,10 @@ pub(crate) struct Core {
     times: Times<Then>,
     /// When the host ends, while nobody is there.
     leaves: Option<Due>,
-    game: Option<GameRun>,
+    /// Every game that runs, the one in front first.
+    games: Vec<GameRun>,
+    /// Runs that are over, until their last clips are in the library.
+    ending: Vec<GameRun>,
     /// The click behind what an add-on says, while it is read ([`Core::said`]).
     behind: Option<Click>,
     /// The last number given: a start, a view, a question, a job, a call.
@@ -314,7 +323,7 @@ pub(crate) struct Core {
 }
 
 #[expect(clippy::disallowed_methods, reason = "the core waits for its own times on the real clock")]
-fn clock() -> Instant {
+pub(crate) fn clock() -> Instant {
     Instant::now()
 }
 
@@ -337,7 +346,8 @@ impl Core {
             is_ending: Arc::default(),
             times: Times::default(),
             leaves: None,
-            game: None,
+            games: Vec::new(),
+            ending: Vec::new(),
             behind: None,
             number: 0,
             is_told_addons: true,
@@ -432,7 +442,7 @@ impl Core {
                     self.declared(&addon, &content);
                 }
             }
-            Event::Stored(addon) => self.stored(&addon),
+            Event::Stored { addon, is_up } => self.stored(&addon, is_up),
             Event::Sign { addon, method, args, answer } => {
                 self.sign(&addon, method, args, answer);
             }
@@ -444,6 +454,7 @@ impl Core {
             }
             Event::Clips(changed) => self.clips_changed(changed),
             Event::Installed { client, result } => self.installed(client, result),
+            Event::Over(run) => self.over(&run),
             Event::Stop => self.is_over = true,
         }
     }
@@ -456,10 +467,15 @@ impl Core {
             tracing::warn!("The switches of the add-ons start over: {note:?}");
         }
         let mut choices = choices.addons;
+        let mut new = Vec::new();
         for found in packages::find(&self.parts.paths, &self.parts.programs) {
-            let choice = choices.remove(&found.package.id).unwrap_or_default();
-            self.put(found, choice);
+            let choice = choices.remove(&found.package.id);
+            if choice.is_none() {
+                new.push(found.package.id.clone());
+            }
+            self.put(found, choice.unwrap_or_default());
         }
+        self.take_over(&new);
     }
 
     /// Takes a package in, in the place of the one of its id.
@@ -490,16 +506,19 @@ impl Core {
         self.is_told_addons = false;
     }
 
-    fn save_choices(&mut self) {
+    /// Whether they are on the disk now.
+    fn save_choices(&mut self) -> bool {
         // Those of an add-on that is not there now stay: it may be back tomorrow.
         let (mut choices, _) = Choices::load(&self.parts.paths, false);
         for (id, own) in &self.addons {
             choices.addons.insert(id.clone(), own.choice.clone());
         }
-        if let Err(error) = choices.save(&self.parts.paths) {
+        let saved = choices.save(&self.parts.paths);
+        if let Err(error) = &saved {
             tracing::error!("The switches of the add-ons were not saved: {error}");
         }
         self.is_told_addons = false;
+        saved.is_ok()
     }
 
     /// Whether the user wants it and it can run.
@@ -582,7 +601,7 @@ impl Core {
         let Some(own) = self.addons.get(id) else { return false };
         let is_done =
             own.up.as_ref().is_some_and(|up| up.run == run && up.mail.is_quiet_since(until));
-        let runs = self.game.as_ref().is_some_and(|game| own.games.contains(&game.game));
+        let runs = self.games.iter().chain(&self.ending).any(|run| own.games.contains(&run.game));
         is_done
             && !runs
             && !own.package.setup.works_in_background
@@ -709,6 +728,7 @@ impl Core {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm for each message")]
     fn told(&mut self, client: ClientId, message: ToHost) {
         // A program says first who it is; one of another contract never gets that far.
         if !self.clients.contains_key(&client) && !matches!(message, ToHost::Hello { .. }) {
@@ -779,7 +799,7 @@ impl Core {
             ToHost::Install { path } => self.install(client, Path::new(&path)),
             ToHost::Remove { addon } => self.remove(&addon),
             ToHost::Reload { addon } => self.reload(&addon),
-            ToHost::Running(run) => self.game_changed(run),
+            ToHost::Running(runs) => self.games_changed(runs),
             ToHost::Heard { ask, game, data } => self.heard(client, ask, &game, data),
             ToHost::Saved(video) => self.parts.librarian.saved(video.into()),
             ToHost::Began(order) => {
@@ -925,7 +945,7 @@ impl Core {
         for key in keys {
             self.finish(&key, Err(fault(FaultKind::Unreachable, "The recorder ended")));
         }
-        self.game_changed(None);
+        self.games_changed(Vec::new());
     }
 
     fn leave_later(&mut self) {
@@ -1106,9 +1126,15 @@ impl Core {
                 FromAddon::Returned { call, result } => {
                     let is_its = self.calls.get(&call).is_some_and(|own| own.provider == id);
                     if let Some(own) = is_its.then(|| self.calls.remove(&call)).flatten() {
-                        // What it said in this step the recorder has before the answer.
-                        self.step(id, &mut recorder);
-                        self.returned(own.caller, result);
+                        if let Caller::Recorder(client, ask) = own.caller {
+                            // What it said in this step and the answer are one.
+                            let (addon, ops) = (id.to_owned(), std::mem::take(&mut recorder));
+                            let answer = Some(Answered { ask, result });
+                            self.send(client, &FromHost::Step { addon, ops, answer });
+                        } else {
+                            self.step(id, &mut recorder);
+                            self.returned(own.caller, result);
+                        }
                     }
                 }
                 FromAddon::Failed { what, text, detail } => {
@@ -1134,7 +1160,7 @@ impl Core {
     fn step(&self, id: &str, ops: &mut Vec<RecorderOp>) {
         if !ops.is_empty() {
             let (addon, ops) = (id.to_owned(), std::mem::take(ops));
-            self.to_recorder(&FromHost::Step { addon, ops });
+            self.to_recorder(&FromHost::Step { addon, ops, answer: None });
         }
     }
 
@@ -1142,7 +1168,10 @@ impl Core {
     fn returned(&mut self, caller: Caller, result: Result<Blob, Fault>) {
         match caller {
             Caller::Addon(key) => self.finish(&key, result),
-            Caller::Recorder(client, ask) => self.send(client, &FromHost::Read { ask, result }),
+            Caller::Recorder(client, ask) => {
+                let (addon, answer) = (String::new(), Some(Answered { ask, result }));
+                self.send(client, &FromHost::Step { addon, ops: Vec::new(), answer });
+            }
             Caller::Storage(answer) => {
                 // It does not wait any more when it was stopped meanwhile.
                 let _hung_up = answer.try_send(result);
@@ -1163,6 +1192,7 @@ impl Core {
 
     /// Starts an operation, or answers it at once. What the recorder is told of a running game
     /// goes to `recorder`, so one step stays together.
+    #[expect(clippy::too_many_lines, reason = "one arm for each operation")]
     fn start_op(&mut self, key: Key, op: Op, recorder: &mut Vec<RecorderOp>) {
         let is_opening = matches!(
             op,
@@ -1187,7 +1217,7 @@ impl Core {
                 match self.times.add(clock(), after, Then::Wake(key.clone())) {
                     Some(due) => self.doing(&key, Doing::Sleep(due)),
                     None => {
-                        self.answer(&key, Err(fault(FaultKind::Failed, "Nobody waits so long")))
+                        self.answer(&key, Err(fault(FaultKind::Failed, "Nobody waits so long")));
                     }
                 }
             }
@@ -1223,13 +1253,13 @@ impl Core {
                     offer::serve(&http::path_of(&file, &*media, work)?, &title, work)
                 });
             }
-            Op::Job { .. } | Op::JobProgress { .. } => self.start_job(key, op),
+            Op::Job { .. } | Op::JobProgress { .. } => self.start_job(&key, op),
             Op::Media(op) if self.behind.is_none() => self.hold(key, op),
             Op::Media(op) => {
                 let media = Arc::clone(&self.parts.media);
                 self.work(key, move |work| media.run(op, work));
             }
-            Op::Recorder(op) => self.start_order(key, op, recorder),
+            Op::Recorder(op) => self.start_order(&key, op, recorder),
             Op::Storage(op) => self.storage_op(key, op),
             Op::SignIn(service) => {
                 let own = own.for_requests();
@@ -1288,13 +1318,13 @@ impl Core {
         }
     }
 
-    fn start_job(&mut self, key: Key, op: Op) {
+    fn start_job(&mut self, key: &Key, op: Op) {
         match op {
             Op::Job { title } => {
                 let id = self.next_number();
                 let state = JobState { id, addon: key.addon.clone(), title, ..JobState::default() };
                 self.jobs.insert(id, (key.clone(), state));
-                self.doing(&key, Doing::Job(id));
+                self.doing(key, Doing::Job(id));
                 self.is_told_jobs = false;
             }
             Op::JobProgress { job, part, text } => {
@@ -1308,31 +1338,31 @@ impl Core {
                     }
                     self.is_told_jobs = false;
                 }
-                self.answer(&key, Ok(Blob::default()));
+                self.answer(key, Ok(Blob::default()));
             }
             _ => {}
         }
     }
 
     /// What is told of a running game goes to `step`, the rest is an order of its own.
-    fn start_order(&mut self, key: Key, op: RecorderOp, step: &mut Vec<RecorderOp>) {
+    fn start_order(&mut self, key: &Key, op: RecorderOp, step: &mut Vec<RecorderOp>) {
         if matches!(
             op,
             RecorderOp::Now { .. } | RecorderOp::Moments(_) | RecorderOp::Bookmark { .. }
         ) {
             step.push(op);
-            return self.answer(&key, Ok(Blob::default()));
+            return self.answer(key, Ok(Blob::default()));
         }
         let Some(recorder) = self.newest(Who::Recorder) else {
             let text = "The recorder does not run";
-            return self.answer(&key, Err(fault(FaultKind::Unreachable, text)));
+            return self.answer(key, Err(fault(FaultKind::Unreachable, text)));
         };
         // It never passes what was said before it.
         self.step(&key.addon, step);
         let order = format!("{}-{}-{}", key.addon, key.run, key.ticket.0);
         let addon = key.addon.clone();
         self.orders.insert(order.clone(), key.clone());
-        self.doing(&key, Doing::Order(order.clone()));
+        self.doing(key, Doing::Order(order.clone()));
         self.send(recorder, &FromHost::Order { order, addon, op });
     }
 
@@ -1365,9 +1395,14 @@ impl Core {
         });
     }
 
+    /// Whether a game runs; one that closed only has its last clips written.
+    fn is_playing(&self) -> bool {
+        self.games.iter().any(|run| run.ended == Time::default())
+    }
+
     /// Makes a video nobody clicked for, once no game runs.
     fn hold(&mut self, key: Key, op: MediaOp) {
-        if self.game.is_some() {
+        if self.is_playing() {
             return self.doing(&key, Doing::Held(op));
         }
         let cancel = Arc::new(Cancel::default());
@@ -1378,7 +1413,7 @@ impl Core {
 
     /// A game began: videos nobody clicked for stop, and begin again after it; or it ended.
     fn hold_all(&mut self) {
-        let is_held = self.game.is_some();
+        let is_held = self.is_playing();
         let mut goes_on = Vec::new();
         for (key, own) in &mut self.open {
             match &own.doing {
@@ -1597,27 +1632,40 @@ impl Core {
         }
     }
 
-    fn game_changed(&mut self, run: Option<GameRun>) {
-        let is_same = match (&self.game, &run) {
-            (Some(own), Some(new)) => own.game == new.game,
-            (None, None) => true,
-            _ => false,
-        };
-        if is_same {
+    /// A run is over when it leaves the list; what the recorder tells of one that goes on changes
+    /// nothing but who is in front. Its end is told once the library has the clips it was told of
+    /// before.
+    fn games_changed(&mut self, runs: Vec<GameRun>) {
+        let is_in = |runs: &[GameRun], own: &GameRun| runs.iter().any(|run| run.id == own.id);
+        let before = std::mem::replace(&mut self.games, runs);
+        if before == self.games {
             return;
         }
-        let running = run.as_ref().map(|run| run.game.clone());
         let shared = &self.parts.shared.running;
-        *shared.write().unwrap_or_else(PoisonError::into_inner) = running;
-        if let Some(mut over) = std::mem::replace(&mut self.game, run) {
-            over.ended = crate::runner::now();
-            self.publish(topic::GAME_ENDED, &Blob(encode(&over)));
+        shared.write().unwrap_or_else(PoisonError::into_inner).clone_from(&self.games);
+        for mut run in before.iter().filter(|run| !is_in(&self.games, run)).cloned() {
+            if run.ended == Time::default() {
+                run.ended = crate::runner::now();
+            }
+            self.ending.push(run.clone());
+            let events = self.parts.events.clone();
+            self.parts.librarian.after(move || {
+                let _ending = events.send(Event::Over(run));
+            });
         }
-        if let Some(run) = self.game.clone() {
+        let new = self.games.iter().filter(|run| !is_in(&before, run));
+        let started: Vec<GameRun> = new.cloned().collect();
+        for run in started {
             self.publish(topic::GAME_STARTED, &Blob(encode(&run)));
         }
         self.hold_all();
         self.everybody_hears(&ToAddon::Changed(Changed::Running));
+    }
+
+    /// The clips of a run are in the library.
+    fn over(&mut self, run: &GameRun) {
+        self.publish(topic::GAME_ENDED, &Blob(encode(run)));
+        self.ending.retain(|own| own.id != run.id);
     }
 
     // How things stand.

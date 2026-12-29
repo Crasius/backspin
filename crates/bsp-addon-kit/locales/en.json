@@ -43,6 +43,20 @@
     "gone": "The clip is no longer in the library.",
     "no_clip": "{clip} is not a clip."
   },
+  "links": {
+    "stopped": "No link was made.",
+    "not_begun": "The link's file could not be begun: {error}.",
+    "not_uploaded": "The clip was not uploaded, so no link was made.",
+    "not_read": "The link's file could not be read: {error}.",
+    "unknown": "This clip's video cannot be played in a browser.",
+    "full": "Your storage is full, so no link was made. Make room or get more space.",
+    "not_sent": "The link's file was not uploaded: {error}.",
+    "disk_full": "The disk is full, so the link's file could not be made.",
+    "no_encoder": "Your graphics card cannot make this copy now.",
+    "failed": "The link's file could not be made.",
+    "original_instead": "{why} Share the clip in original quality instead.",
+    "watched": "people with its link still watch it there"
+  },
   "program": {
     "other_contract": "{addon} speaks contract {contract}; the app offered {offered}."
   },
@@ -201,7 +215,8 @@
       "place": "the network share",
       "place_first": "The network share",
       "at": "on the network share",
-      "no_delete": "Files on this network share cannot be deleted."
+      "no_delete": "Files on this network share cannot be deleted.",
+      "no_list": "A folder does not say which clips lie there."
     },
     "bucket": {
       "addon": "The storage add-on",
@@ -233,7 +248,8 @@
       "give_up": "Giving up an upload",
       "unfinished": "Asking for unfinished uploads",
       "read": "Reading the clip",
-      "delete": "Deleting the file"
+      "delete": "Deleting the file",
+      "list": "Listing the clips"
     },
     "signed": {
       "no_answer": "the add-on gave no usable answer",
@@ -254,6 +270,8 @@
       "busy": "the store is busy",
       "refused": "the store refused",
       "whole_file": "the store sent the whole file"
-    }
+    },
+    "not_written": "The clips folder could not be written ({error}).",
+    "not_looked": "The look for clips did not start: {error}."
   }
 }

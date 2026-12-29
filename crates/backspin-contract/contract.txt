@@ -140,7 +140,7 @@ ToHost
   | Remove addon: String
   | Reload addon: String
   | Language (String)
-  | Running (Option<GameRun>)
+  | Running (Vec<GameRun>)
   | Heard ask: u64 game: String data: Blob
   | Saved (String)
   | Began (String)
@@ -154,14 +154,17 @@ FromHost
   | AskToSend ask: u64 addon: String clips: Vec<ClipId> bytes: u64 to: String
   | CancelAsk (u64)
   | ClipsChanged (Vec<ClipId>)
+  | PictureKept addon: String name: String
   | Jobs (Vec<JobState>)
   | Failed addon: String what: String text: String
   | Log addon: String level: crate::message::Level text: String
-  | Read ask: u64 result: Result<Blob, Fault>
-  | Step addon: String ops: Vec<RecorderOp>
+  | Step addon: String ops: Vec<RecorderOp> answer: Option<Answered>
   | Order order: String addon: String op: RecorderOp
   | Release (String)
   | Silent (String)
+Answered
+  ask: u64
+  result: Result<Blob, Fault>
 AddonState
   package?: Package
   folder?: String
@@ -228,7 +231,10 @@ Level
   | Info
   | Warning
   | Error
+RunId
+  (u64)
 GameRun
+  id: RunId
   game: String
   game_name: String
   started: crate::clip::Time
@@ -256,7 +262,7 @@ Answer
   | Settings (Option<Blob>)
   | Saved (Option<Blob>)
   | HasSecret (bool)
-  | Running (Option<String>)
+  | Running (Vec<GameRun>)
   | Words (Option<Blob>)
   | Storage (Option<Box<StorageState>>)
   | AboutInput (Option<Box<input::About>>)
@@ -369,7 +375,7 @@ Cover
 RecorderOp
   | SaveClip length: Option<Span>
   | Bookmark label: String
-  | Record title: String
+  | Record run: RunId title: String
   | Now name: String value: Blob
   | Moments (Vec<Happened>)
 Happened
@@ -579,6 +585,7 @@ Storage
   line?: Option<Line>
   closed?: Option<String>
   space?: Option<Space>
+  keeps?: Vec<String>
 Target
   | S3 (S3)
   | Folder (Folder)
@@ -625,6 +632,11 @@ StorageState
   run?: Option<Upload>
   failed?: Option<Failed>
   speed?: Option<u32>
+  missing?: u32
+  bringing?: Option<Bringing>
+Bringing
+  done?: u32
+  total?: u32
 Failed
   clips?: u32
   because?: String
@@ -653,6 +665,26 @@ StorageOp
   | TryAgain
   | Measure
   | Send (Vec<ClipId>)
+  | BringBack
+  | Publish clip: ClipId quality: Quality
+  | Discard (Vec<String>)
+  | ClipsOf (Vec<String>)
+Quality
+  | Original
+  | High
+  | Balanced
+  | Small
+Published
+  video?: String
+  picture?: Option<String>
+  preview?: Option<String>
+  previews?: u32
+  is_encoded?: bool
+  length?: Span
+  width?: u32
+  height?: u32
+  fps?: f64
+  codecs?: String
 Begin
   name: String
   bytes: u64
@@ -683,6 +715,9 @@ ReadAddress
   bytes: u64
   etag: String
   holds: Span
+ObjectAddress
+  object: String
+  address: ReadAddress
 SignIn
   secret: String
   page: String

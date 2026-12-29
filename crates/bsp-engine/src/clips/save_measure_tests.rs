@@ -221,6 +221,7 @@ fn draft(n: i64) -> Draft {
         bitrate: None,
         title: None,
         facets: Vec::new(),
+        known: crate::clips::known::Ext::new(),
         events: &[],
     }
 }
@@ -233,6 +234,7 @@ fn job(ring: &mut ReplayRing, stream: &Stream1440, paths: &AppPaths, n: i64) -> 
         tracks: stream.tracks.clone(),
         draft: draft(n),
         events: Vec::new(),
+        labels: Vec::new(),
         input: None,
         paths: paths.clone(),
         utc_offset_minutes: 0,
@@ -546,6 +548,7 @@ fn record_in_real_time(stream: &Stream1440, paths: &AppPaths, mode: Mode) -> Str
         markers: Arc::default(),
         rate_changed: Arc::default(),
         facets: Arc::default(),
+        known: Arc::default(),
         input: None,
     };
     let writer = thread::spawn(move || {

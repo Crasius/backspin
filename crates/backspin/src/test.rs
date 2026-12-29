@@ -33,7 +33,9 @@ use std::sync::LazyLock;
 
 use backspin_contract::clip::{Clip, ClipId, Origin, Span, Time};
 use backspin_contract::drawing::Drawing;
-use backspin_contract::message::{Changed, FromAddon, GameRun, Level, Ticket, ToAddon, ViewId};
+use backspin_contract::message::{
+    Changed, FromAddon, GameRun, Level, RunId, Ticket, ToAddon, ViewId,
+};
 use backspin_contract::op::{
     Answer, ClipOp, Compose, Fault, FaultKind, HttpReply, HttpRequest, Media, MediaOp, Offer, Op,
     Query, Question, RecorderOp, Samples, Target, Track,
@@ -42,8 +44,8 @@ use backspin_contract::package::{Permission, Setup};
 use backspin_contract::place::{
     Card, Content, Contribution, Group, Mark, Place, Subject, WallFilter,
 };
-use backspin_contract::storage::{SignIn, Storage, StorageState};
-use backspin_contract::view::{self, Kind, Node, On, PickRow, Spot, Value};
+use backspin_contract::storage::{Published, SignIn, Storage, StorageOp, StorageState};
+use backspin_contract::view::{self, Kind, MenuEntry, Node, On, PickRow, Spot, Value};
 use backspin_contract::{Blob, decode, encode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -77,7 +79,7 @@ struct World {
     changes: Cell<u64>,
     /// How many videos were made.
     made: Cell<u128>,
-    running: RefCell<Option<String>>,
+    running: RefCell<Vec<GameRun>>,
     /// The interfaces the add-ons in it provide.
     provided: RefCell<BTreeSet<String>>,
 }
@@ -281,8 +283,8 @@ pub struct TestApp<T> {
     replies: VecDeque<HttpReply>,
     says_no: bool,
     refused: Vec<(Fits, Fault)>,
-    /// When the game that runs was started.
-    started: Time,
+    /// How many runs of games there were; each has its number.
+    runs: u64,
     open: Vec<(Ticket, Op)>,
     asleep: Vec<(Time, Ticket)>,
     picked_folder: Option<String>,
@@ -432,7 +434,7 @@ impl<T: Addon> TestApp<T> {
             replies: VecDeque::new(),
             says_no: false,
             refused: Vec::new(),
-            started: Time::default(),
+            runs: 0,
             open: Vec::new(),
             asleep: Vec::new(),
             picked_folder: None,
@@ -692,10 +694,12 @@ impl<T: Addon> TestApp<T> {
     }
 
     pub fn game_ends(&mut self, game: &str) {
-        *self.library.world.running.borrow_mut() = None;
-        let ended = self.library.world.now.get();
-        let (game, game_name) = (game.to_owned(), game.to_owned());
-        let run = GameRun { game, game_name, started: self.started, ended };
+        let own = {
+            let mut running = self.library.world.running.borrow_mut();
+            let at = running.iter().position(|run| run.game == game);
+            running.remove(at.unwrap_or_else(|| panic!("`{game}` does not run")))
+        };
+        let run = GameRun { ended: self.library.world.now.get(), ..own };
         self.event(&crate::event::GameEnded(run));
         self.tell(ToAddon::Changed(Changed::Running));
     }
@@ -723,10 +727,11 @@ impl<T: Addon> TestApp<T> {
     }
 
     pub fn game_starts(&mut self, game: &str) {
-        *self.library.world.running.borrow_mut() = Some(game.to_owned());
-        self.started = self.library.world.now.get();
+        self.runs += 1;
         let (game, game_name) = (game.to_owned(), game.to_owned());
-        let run = GameRun { game, game_name, started: self.started, ..GameRun::default() };
+        let started = self.library.world.now.get();
+        let run = GameRun { id: RunId(self.runs), game, game_name, started, ..GameRun::default() };
+        self.library.world.running.borrow_mut().insert(0, run.clone());
         self.event(&crate::event::GameStarted(run));
         self.tell(ToAddon::Changed(Changed::Running));
     }
@@ -749,13 +754,23 @@ impl<T: Addon> TestApp<T> {
     /// # Panics
     /// When it shows none of that name.
     pub fn pick_entry(&mut self, label: &str, clips: impl IntoIterator<Item = ClipId>) {
+        let (view, menu) = self.clip_menu(clips);
+        self.choose(view, &menu, label);
+    }
+
+    /// The words of the menu the add-on makes for these clips; a submenu says its own.
+    pub fn entries(&mut self, clips: impl IntoIterator<Item = ClipId>) -> Vec<String> {
+        self.clip_menu(clips).1.into_iter().map(|entry| entry.label).collect()
+    }
+
+    fn clip_menu(&mut self, clips: impl IntoIterator<Item = ClipId>) -> (ViewId, Vec<MenuEntry>) {
         let clips = clips.into_iter().map(|id| self.clip_now(id)).collect();
         let view = self.show(&Place::ClipMenu, None, Subject::Clips(clips));
         let menu = match self.shown.get(&view) {
             Some((_, Content::Menu(entries))) => entries.clone(),
             _ => Vec::new(),
         };
-        self.choose(view, &menu, label);
+        (view, menu)
     }
 
     /// Picks an entry from the menu of a group on the wall.
@@ -773,7 +788,7 @@ impl<T: Addon> TestApp<T> {
         self.choose(view, &menu.unwrap_or_else(|| panic!("no group `{key}`")), label);
     }
 
-    fn choose(&mut self, view: ViewId, menu: &[backspin_contract::view::MenuEntry], label: &str) {
+    fn choose(&mut self, view: ViewId, menu: &[MenuEntry], label: &str) {
         let action = entry(menu, label);
         let action = action.unwrap_or_else(|| panic!("no entry `{label}` to pick"));
         let revision = self.shown.get(&view).map_or(0, |(revision, _)| *revision);
@@ -1133,6 +1148,14 @@ impl<T: Addon> TestApp<T> {
                 Ok(encode(&self.picked_folder.clone().filter(|_| !self.says_no)))
             }
             Op::Media(op) => Ok(self.media(op)),
+            // What lies there has the clip's own number; no clip here is one of another PC.
+            Op::Storage(StorageOp::Publish { clip, .. }) => Ok(encode(&Published {
+                video: format!("video-{}", clip.0),
+                length: self.clip_now(*clip).length,
+                ..Published::default()
+            })),
+            Op::Storage(StorageOp::ClipsOf(_)) => Ok(encode(&Vec::<(String, ClipId)>::new())),
+            Op::Storage(StorageOp::BringBack) => Ok(encode(&0_u32)),
             Op::ReadFile { root, path } => {
                 let files = self.library.files.borrow();
                 let file = files.get(&(root.clone(), path.clone()));
@@ -1553,8 +1576,8 @@ fn put(all: &mut BTreeMap<String, Blob>, name: &str, value: &Blob) {
     }
 }
 
-fn entry(entries: &[backspin_contract::view::MenuEntry], name: &str) -> Option<u32> {
-    let of = |own: &backspin_contract::view::MenuEntry| {
+fn entry(entries: &[MenuEntry], name: &str) -> Option<u32> {
+    let of = |own: &MenuEntry| {
         if own.label == name { own.action } else { entry(&own.entries, name) }
     };
     entries.iter().find_map(of)

@@ -16,7 +16,7 @@ use bsp_cloud::target::s3::endpoint::{region_in_host, with_scheme};
 use bsp_cloud::target::share::{ShareLogin, ShareTarget};
 use bsp_cloud::target::{Problem, Target, TargetError};
 use bsp_cloud::{CloudCopy, TargetId};
-use bsp_i18n::{Kept, kept, t, text};
+use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_model::addon::AddonId;
 use bsp_model::units::ByteSize;
 use bsp_store::library::ClipEntry;
@@ -24,11 +24,38 @@ use ureq::http::Uri;
 
 use super::desk::Mail;
 use super::memory::Standing;
+use super::missing::Known;
 use super::signed::{Shared, SignedTarget};
 use super::{Ground, Secrets};
 use crate::copies::{Files, Place, Words, run};
 use crate::uploads::line::Address;
 use crate::uploads::measure::PlaceWords;
+
+/// The place by its kind, for one job or one stream.
+#[derive(Clone)]
+pub(super) enum Reach {
+    Bucket(Arc<S3Target>),
+    Folder(Arc<ShareTarget>),
+    Signed(Arc<SignedTarget>),
+}
+
+impl Reach {
+    pub(super) fn target(&self) -> &dyn Target {
+        match self {
+            Self::Bucket(own) => own.as_ref(),
+            Self::Folder(own) => own.as_ref(),
+            Self::Signed(own) => own.as_ref(),
+        }
+    }
+
+    fn into_target(self) -> Arc<dyn Target> {
+        match self {
+            Self::Bucket(own) => own,
+            Self::Folder(own) => own,
+            Self::Signed(own) => own,
+        }
+    }
+}
 
 /// The way to the place (module doc); cheap to clone.
 #[derive(Clone)]
@@ -37,6 +64,8 @@ pub(super) struct Way {
     pub(super) standing: Arc<Mutex<Standing>>,
     secret: Secrets,
     signed: Shared,
+    /// The clips of the place this PC has known.
+    pub(super) known: Arc<Known>,
 }
 
 impl Way {
@@ -47,9 +76,10 @@ impl Way {
     ) -> Self {
         let journals = Files::new(&ground.paths, &ground.id).journals_dir();
         let signs = Arc::clone(&ground.signs);
-        let signed = Shared::new(signs, Arc::clone(&own.clock), journals);
-        let way =
-            Self { id: ground.id.clone(), standing, secret: Arc::clone(&ground.secret), signed };
+        let known = Arc::new(Known::load(&ground.paths, &ground.id));
+        let signed = Shared::new(signs, Arc::clone(&own.clock), journals, Arc::clone(&known));
+        let (id, secret) = (ground.id.clone(), Arc::clone(&ground.secret));
+        let way = Self { id, standing, secret, signed, known };
         way.look_for_secrets();
         way
     }
@@ -79,6 +109,11 @@ impl Way {
 
     /// The place as a target (module doc); why there is none, in the user's words.
     pub(super) fn target(&self) -> Result<Arc<dyn Target>, Kept> {
+        self.reach().map(Reach::into_target)
+    }
+
+    /// The same by its kind.
+    pub(super) fn reach(&self) -> Result<Reach, Kept> {
         let (target, check) = {
             let standing = self.standing();
             if let Some(why) = standing.why_not() {
@@ -89,10 +124,12 @@ impl Way {
         Ok(match &target {
             said::Target::S3(own) => {
                 let stores = check.is_some_and(|check| check.stores_crc64nvme);
-                Arc::new(self.bucket(own, stores)?)
+                Reach::Bucket(Arc::new(self.bucket(own, stores)?))
             }
-            said::Target::Folder(own) => Arc::new(self.folder(own)?),
-            said::Target::Signed(_) => Arc::new(SignedTarget::new(self.signed.clone())),
+            said::Target::Folder(own) => Reach::Folder(Arc::new(self.folder(own)?)),
+            said::Target::Signed(_) => {
+                Reach::Signed(Arc::new(SignedTarget::new(self.signed.clone())))
+            }
         })
     }
 
@@ -173,10 +210,7 @@ fn bucket_of(own: &said::S3) -> S3Settings {
         region,
         bucket: own.bucket.trim().to_owned(),
         prefix: own.folder.trim().trim_matches('/').to_owned(),
-        addressing: match own.is_bucket_in_host {
-            true => Addressing::VirtualHost,
-            false => Addressing::Path,
-        },
+        addressing: if own.is_bucket_in_host { Addressing::VirtualHost } else { Addressing::Path },
     }
 }
 
@@ -220,6 +254,14 @@ impl Place for Reached {
             return Err(why);
         }
         Ok(self.copy_of(entry))
+    }
+
+    fn keeps(&self, entry: &ClipEntry) -> Option<Text> {
+        let copy = self.copy_of(entry)?;
+        let standing = self.way.standing();
+        let is_kept = |object: &String| standing.said.keeps.contains(object);
+        let plays = std::iter::once(&copy.object).chain(copy.beside.values()).any(is_kept);
+        plays.then_some(text!("links.watched"))
     }
 
     fn reach(&self, _copy: &CloudCopy) -> Result<Arc<dyn Target>, Kept> {

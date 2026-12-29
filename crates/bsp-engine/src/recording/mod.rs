@@ -31,9 +31,11 @@ use std::thread::{self, JoinHandle};
 use bsp_i18n::t;
 use bsp_model::clip::Facet;
 use bsp_model::event::{Event, RoundState};
+use bsp_model::game::GameId;
 use bsp_model::time::Timestamp;
 
 use crate::clips::known::Ext;
+use crate::clips::window::Label;
 use crate::recording::feed::FeedProducer;
 use crate::recording::writer::{RecordingOutcome, WriterParts};
 
@@ -44,6 +46,7 @@ pub(crate) const MAX_MARKERS: usize = 4096;
 #[derive(Debug, Default)]
 pub(crate) struct Marks {
     pub(crate) events: Vec<Event>,
+    pub(crate) labels: Vec<Label>,
     pub(crate) rounds: Vec<(Timestamp, RoundState)>,
     pub(crate) matches: Vec<(Timestamp, Vec<Facet>)>,
 }
@@ -59,6 +62,7 @@ fn bounded<T>(list: &mut Vec<T>, item: T, what: &str) {
 
 /// A running recording (module doc).
 pub(crate) struct RecordingRun {
+    game: GameId,
     markers: Arc<Mutex<Marks>>,
     rate_changed: Arc<AtomicBool>,
     facets: Arc<Mutex<Vec<Facet>>>,
@@ -85,6 +89,7 @@ impl RecordingRun {
         let (mut audio, audio_out) = feed::feed(audio_feed_bytes);
         let markers = Arc::new(Mutex::new(Marks::default()));
         let parts = build(video_out, audio_out, Arc::clone(&markers));
+        let game = parts.draft.game.clone();
         let facets = Arc::clone(&parts.facets);
         let known = Arc::clone(&parts.known);
         let rate_changed = Arc::clone(&parts.rate_changed);
@@ -101,8 +106,13 @@ impl RecordingRun {
             .map_err(|e| t!("recording.writer_thread", error = e.to_string()))?;
         video.wakes(thread.thread().clone());
         audio.wakes(thread.thread().clone());
-        let run = Self { markers, facets, known, rate_changed, thread: Some(thread) };
+        let run = Self { game, markers, facets, known, rate_changed, thread: Some(thread) };
         Ok((run, Feeds { video, audio }))
+    }
+
+    /// The game it records.
+    pub(crate) const fn game(&self) -> &GameId {
+        &self.game
     }
 
     /// The encoder's rate control changed while the recording runs (module doc).
@@ -121,6 +131,12 @@ impl RecordingRun {
     /// (`crate::clips::known`).
     pub(crate) fn set_known(&self, known: Ext) {
         *self.known.lock().unwrap_or_else(PoisonError::into_inner) = known;
+    }
+
+    /// What add-ons know of it now.
+    #[cfg(test)]
+    pub(crate) fn known(&self) -> Ext {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// The facets the recording is filed under now.
@@ -154,6 +170,11 @@ impl RecordingRun {
     /// Logs an event for the recording's markers.
     pub(crate) fn mark(&self, event: Event) {
         bounded(&mut self.marks().events, event, "markers");
+    }
+
+    /// Logs the words of the bookmark at `at`.
+    pub(crate) fn label(&self, at: Timestamp, label: String) {
+        bounded(&mut self.marks().labels, (at, label), "labels");
     }
 
     /// Logs the game's round state at `at` when it changed (module doc).

@@ -6,7 +6,9 @@
 
 use backspin::http::Request;
 use backspin::prelude::*;
-use backspin::storage::{Begin, Begun, HeldPart, PartAddress, ReadAddress, SignIn, Stored};
+use backspin::storage::{
+    Begin, Begun, HeldPart, ObjectAddress, PartAddress, ReadAddress, SignIn, Stored,
+};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -54,7 +56,8 @@ pub fn sign_in() -> SignIn {
 pub struct Account {
     pub email: String,
     pub plan: Option<Plan>,
-    pub account_page: String,
+    #[serde(rename = "accountPage")]
+    pub page: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -63,6 +66,9 @@ pub struct Plan {
     pub gigabytes: u64,
     /// `Active`, `PaymentFailed` (it still runs) or `Ended`.
     pub status: String,
+    /// Whether it includes public links.
+    #[serde(default)]
+    pub can_share: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -99,9 +105,9 @@ pub async fn begin(file: &Begin) -> Result<Begun> {
 
 pub async fn held(upload: &str) -> Result<Vec<HeldPart>> {
     #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
     struct Part {
-        part_number: u32,
+        #[serde(rename = "partNumber")]
+        number: u32,
         size: u64,
         etag: String,
     }
@@ -110,15 +116,15 @@ pub async fn held(upload: &str) -> Result<Vec<HeldPart>> {
         parts: Vec<Part>,
     }
     let list: Parts = ask(http::get(of_upload(upload, "/parts")?)).await?;
-    let part = |own: Part| HeldPart { number: own.part_number, bytes: own.size, etag: own.etag };
+    let part = |own: Part| HeldPart { number: own.number, bytes: own.size, etag: own.etag };
     Ok(list.parts.into_iter().map(part).collect())
 }
 
 pub async fn parts(upload: &str, numbers: &[u32]) -> Result<Vec<PartAddress>> {
     #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
     struct Part {
-        part_number: u32,
+        #[serde(rename = "partNumber")]
+        number: u32,
         length: u64,
         url: String,
     }
@@ -129,7 +135,7 @@ pub async fn parts(upload: &str, numbers: &[u32]) -> Result<Vec<PartAddress>> {
     let asked = json!({ "partNumbers": numbers });
     let list: Parts = ask(http::post(of_upload(upload, "/part-urls")?).json(&asked)).await?;
     let part = |own: Part| PartAddress {
-        number: own.part_number,
+        number: own.number,
         bytes: own.length,
         url: own.url,
         holds: PART_HOLDS,
@@ -187,6 +193,32 @@ pub async fn read(object: &str) -> Result<ReadAddress> {
     Ok(ReadAddress { url: own.url, bytes: own.size, etag: own.etag, holds: READ_HOLDS })
 }
 
+/// Where many small files are read from; the service leaves the larger ones out.
+pub async fn reads(objects: &[String]) -> Result<Vec<ObjectAddress>> {
+    #[derive(Deserialize)]
+    struct Address {
+        id: String,
+        url: String,
+        size: u64,
+    }
+    #[derive(Deserialize)]
+    struct Addresses {
+        objects: Vec<Address>,
+    }
+    let asked = json!({ "ids": objects });
+    let list: Addresses = ask(http::post(at("storage/read-urls")).json(&asked)).await?;
+    let address = |own: Address| ObjectAddress {
+        object: own.id,
+        address: ReadAddress {
+            url: own.url,
+            bytes: own.size,
+            holds: READ_HOLDS,
+            ..ReadAddress::default()
+        },
+    };
+    Ok(list.objects.into_iter().map(address).collect())
+}
+
 pub async fn list() -> Result<Vec<Stored>> {
     #[derive(Deserialize)]
     struct Page {
@@ -205,6 +237,58 @@ pub async fn list() -> Result<Vec<Stored>> {
 
 pub async fn delete(object: &str) -> Result {
     ask(http::delete(of_object(object, "")?)).await
+}
+
+/// A link of the account, as the list of them names it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Share {
+    pub id: String,
+    /// The file it plays.
+    #[serde(rename = "objectId")]
+    pub video: String,
+    pub url: String,
+    #[serde(default, rename = "blocked")]
+    pub is_blocked: bool,
+}
+
+/// A link the service just made or changed.
+#[derive(Deserialize)]
+pub struct Shared {
+    pub id: String,
+    pub url: String,
+}
+
+pub async fn shares() -> Result<Vec<Share>> {
+    #[derive(Deserialize)]
+    struct Shares {
+        shares: Vec<Share>,
+    }
+    let list: Shares = ask(http::get(at("shares"))).await?;
+    Ok(list.shares)
+}
+
+/// Makes the link that `page` describes, or gives the one of the same file its words.
+pub async fn share(page: Value) -> Result<Shared> {
+    let shared: Shared = ask(http::post(at("shares")).json(&page)).await?;
+    // The clipboard gets a page of the service and nothing else.
+    if !is_own_page(&shared.url) {
+        return Err(Error::new("Backspin Cloud answered with a link that is not its own"));
+    }
+    Ok(shared)
+}
+
+/// Ends the link; what it played stays.
+pub async fn unshare(share: &str) -> Result {
+    ask(http::delete(at(&format!("shares/{}", id(share)?)))).await
+}
+
+/// Whether `address` is a page of the service itself.
+pub fn is_own_page(address: &str) -> bool {
+    address
+        .strip_prefix("https://")
+        .and_then(|own| own.strip_prefix(HOST)?.strip_prefix('/'))
+        .is_some()
 }
 
 fn at(path: &str) -> String {
@@ -247,12 +331,18 @@ fn refusal(status: u16, body: &str) -> Error {
     let (kind, why) = match (name, status) {
         ("not-enough-space", _) => (FaultKind::Full, "Your storage is full"),
         ("no-plan", _) => (FaultKind::NotAllowed, "No plan runs"),
+        ("sharing-not-allowed", _) => {
+            (FaultKind::NotAllowed, "Your plan does not include sharing links")
+        }
         ("upload-expired" | "parts-missing" | "parts-mismatch" | "upload-discarded", _) => {
             (FaultKind::Missing, "The upload is not there any more")
         }
         ("store-refused", _) => (FaultKind::Failed, "The storage refused it"),
-        ("too-many-requests" | "too-many-uploads" | "store-busy" | "store-unavailable", _)
-        | ("unavailable", _)
+        (
+            "too-many-requests" | "too-many-uploads" | "store-busy" | "store-unavailable"
+            | "unavailable",
+            _,
+        )
         | (_, 408 | 429 | 500..) => (FaultKind::Busy, "Backspin Cloud is busy"),
         (_, 401) => (FaultKind::NotAllowed, "Sign in to Backspin Cloud again"),
         (_, 404) => (FaultKind::Missing, "It is not in Backspin Cloud"),

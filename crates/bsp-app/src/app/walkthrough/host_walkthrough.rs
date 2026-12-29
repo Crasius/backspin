@@ -8,7 +8,7 @@ use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
 use backspin_contract::op::{ClipOp, Op};
 use backspin_contract::package::{self, Package, Permission};
 use backspin_contract::place::{Contribution, Place};
-use backspin_contract::view::{Kind, Node, TextStyle, Weight};
+use backspin_contract::view::{Kind, Node, Picture, TextStyle, Weight};
 use bsp_draw::reel::Reader;
 use bsp_model::clip::overlay;
 use bsp_model::ids::ClipId;
@@ -17,13 +17,14 @@ use egui::accesskit::Role;
 use egui::{Key, Modifiers, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::shots;
+use ui_view::{Pictures, Shown};
 
 use super::{Clip, Stage, World, shots_on};
 use crate::app::exports::layers::NoLayers;
 use crate::app::host::fake::{self, FakeHost};
 use crate::app::nav::{Page, Section};
 use crate::app::ui_state::UiState;
-use crate::app::{MINIMUM_WINDOW, host};
+use crate::app::{App, MINIMUM_WINDOW, host};
 
 const LARGE: Vec2 = vec2(1440.0, 900.0);
 const SMALL: Vec2 = vec2(MINIMUM_WINDOW[0], MINIMUM_WINDOW[1]);
@@ -99,6 +100,8 @@ fn an_add_ons_own_page_says_and_changes_what_it_adds_and_may_do() {
     assert!(host.take_told().contains(&again));
 
     click(&mut stage, Role::Button, "About Highlights");
+    let more = stage.harness.query_all_by_label("More: At most").count();
+    assert_eq!(more, 2, "two settings of one name under two headings stay two");
     switch(&mut stage, "Add new clips");
     let taken = ToHost::Allow {
         addon: "highlights".to_owned(),
@@ -114,6 +117,21 @@ fn an_add_ons_own_page_says_and_changes_what_it_adds_and_may_do() {
     assert_eq!(*hidden, ["matches/matches"], "its page alone is hidden");
     stage.open(Page::Library);
     assert!(stage.harness.query_by_role_and_label(Role::Tab, "Match history").is_none());
+}
+
+#[test]
+fn what_the_host_refuses_is_said_with_the_add_ons_name() {
+    let host = host();
+    let mut stage = start("host-refusal", &host, &UiState::default());
+    let refused = |addon: &str, text: &str| FromHost::Failed {
+        addon: addon.to_owned(),
+        what: "open".to_owned(),
+        text: text.to_owned(),
+    };
+    host.say(refused("matches", "Too many of its pages are open"));
+    stage.settle();
+    let said = stage.harness.query_by_label_contains("Matches: Too many of its pages are open");
+    assert!(said.is_some());
 }
 
 #[test]
@@ -225,16 +243,39 @@ fn a_clip_an_add_on_changed_is_read_again_and_not_the_library() {
     let mut stage = start("host-changed", &host, &UiState::default());
     let clip = ClipId::from_u128(2);
     let entry = stage.harness.state().library.entry(clip).unwrap().clone();
-    bsp_store::library::rename(&entry, "Ace on Mirage").unwrap();
+    bsp_store::library::set_tags(&entry, &["ace".to_owned()]).unwrap();
     // Nobody named this one: only a look at the whole folder would find it.
     Clip::new(9).seed(&stage.harness.state().sources.paths, None, |_| {});
     host.say(FromHost::ClipsChanged(vec![host::contract_id(clip)]));
-    stage.until("the new title", |app| {
-        let entry = app.library.entry(clip).unwrap();
-        ui_library::logic::words::title(&entry.sidecar) == "Ace on Mirage"
-    });
+    stage.until("the new tag", |app| app.library.entry(clip).unwrap().sidecar.tags == ["ace"]);
     stage.settle();
     assert_eq!(stage.harness.state().library.entries().len(), 3, "the folder was left alone");
+}
+
+#[test]
+fn a_picture_an_add_on_keeps_anew_is_drawn_anew_under_its_old_name() {
+    let host = host();
+    let mut stage = start("host-picture", &host, &UiState::default());
+    let file = stage.world.scratch.paths().kept_picture_file("matches", "map");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let keep = |width, height| {
+        let picture = image::RgbImage::new(width, height);
+        picture.save_with_format(&file, image::ImageFormat::Png).unwrap();
+    };
+    let ctx = stage.harness.ctx.clone();
+    let size = move |app: &App| {
+        let picture = Picture::Kept("map".to_owned());
+        match app.pictures.clone().picture(&ctx, "matches", &picture, vec2(40.0, 40.0)) {
+            Shown::Ready(_, size) => Some(size),
+            _ => None,
+        }
+    };
+    keep(40, 40);
+    stage.until("the first one", |app| size(app) == Some(vec2(40.0, 40.0)));
+    keep(40, 20);
+    host.say(FromHost::PictureKept { addon: "matches".to_owned(), name: "map".to_owned() });
+    stage.settle();
+    stage.until("the new one", |app| size(app) == Some(vec2(40.0, 20.0)));
 }
 
 #[test]
@@ -247,7 +288,8 @@ fn ctrl_k_finds_an_action_and_a_page_and_enter_takes_the_first() {
     press(&mut stage, Modifiers::NONE, Key::Enter);
     let ran = |host: &FakeHost| {
         let told = host.take_told();
-        told.iter().any(|said| matches!(said, ToHost::Run { contribution, .. } if contribution == "new"))
+        told.iter()
+            .any(|said| matches!(said, ToHost::Run { contribution, .. } if contribution == "new"))
     };
     assert!(ran(&host));
 
@@ -268,7 +310,8 @@ fn the_first_start_asks_once_and_sets_only_switches() {
     let state = UiState { setup_seen: false, ..UiState::default() };
     let mut stage = start("host-first", &host, &state);
     click(&mut stage, Role::RadioButton, "Only record");
-    for page in ["One key saves the clip", "Record your voice too?", "Where should your clips go?"] {
+    for page in ["One key saves the clip", "Record your voice too?", "Where should your clips go?"]
+    {
         click(&mut stage, Role::Button, "Continue");
         assert!(stage.harness.query_by_label(page).is_some(), "{page}");
         stage.check_frame();
@@ -499,7 +542,10 @@ fn the_add_ons_render() {
             stage.harness.get_by_role_and_label(Role::Button, &about).scroll_to_me();
             stage.settle();
             click(&mut stage, Role::Button, &about);
-            shoot(&mut stage, &format!("host-about-{}-{name}", addon.to_lowercase().replace(' ', "-")));
+            shoot(
+                &mut stage,
+                &format!("host-about-{}-{name}", addon.to_lowercase().replace(' ', "-")),
+            );
         }
     }
     stage.harness.set_size(LARGE);
@@ -512,7 +558,13 @@ fn the_add_ons_render() {
             part: Some(0.42),
             text: "12 moments".to_owned(),
         },
-        JobState { id: 2, addon: "discord".to_owned(), title: "Triple on Nuke".to_owned(), part: Some(0.1), text: String::new() },
+        JobState {
+            id: 2,
+            addon: "discord".to_owned(),
+            title: "Triple on Nuke".to_owned(),
+            part: Some(0.1),
+            text: String::new(),
+        },
     ]);
     host.say(FromHost::AskToSend {
         ask: 7,

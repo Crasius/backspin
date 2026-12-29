@@ -333,6 +333,8 @@ fn to_send(
     let title = t!("ask.send.title", to);
     let size = ByteSize::from_bytes(bytes).to_string();
     let what = match clip {
+        // A storage asks before the first clip is picked.
+        _ if count == 0 => t!("ask.send.as_set_up").to_owned(),
         Some(clip) if count == 1 => t!("ask.send.clip", clip, size),
         _ => t!("ask.send.clips", count, size),
     };

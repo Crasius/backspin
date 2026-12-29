@@ -357,7 +357,7 @@ impl App {
     }
 
     /// The add-ons follow their switches when the settings changed (`addons`).
-    fn follow_addons(&mut self) {
+    pub(in crate::app) fn follow_addons(&mut self) {
         let revision = self.settings.revision();
         if self.addons_kept.follow != Some(revision) {
             self.addons_kept.follow = Some(revision);

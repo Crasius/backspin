@@ -184,7 +184,7 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
     match message {
         ToAddon::Setup => say(FromAddon::Setup(Box::new(program.setup()))),
         ToAddon::Show { view, contribution, subject } => {
-            show(&program, view, contribution, subject)
+            show(&program, view, contribution, subject);
         }
         ToAddon::Hide(view) => with(|own| {
             own.views.borrow_mut().remove(&view);
@@ -412,7 +412,7 @@ pub(crate) fn drawing() -> Option<ViewId> {
 pub(crate) fn redraw(views: impl IntoIterator<Item = ViewId>) {
     let drawing = drawing();
     with(|own| {
-        own.stale.borrow_mut().extend(views.into_iter().filter(|view| Some(*view) != drawing))
+        own.stale.borrow_mut().extend(views.into_iter().filter(|view| Some(*view) != drawing));
     });
 }
 

@@ -5,9 +5,11 @@
 //! with [`Content`], and answers again by itself whenever what it read has changed, until
 //! `Hide`. The app never waits for the answer inside a frame.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
-use crate::clip::{Clip, ClipId, Moment, Span};
+use crate::clip::{Clip, ClipId, Moment, Origin, Span};
 use crate::drawing::Drawing;
 use crate::op::Track;
 use crate::view::{Icon, MenuEntry, Node, Picture, Tone};
@@ -43,7 +45,7 @@ pub enum Place {
     /// A section of the list on the left of the wall, under its title; the first line, `All
     /// clips`, is the app's. Content: a view, whose [`Node::tools`] stand at the end of the title.
     Rail,
-    /// A button above the wall. It runs with the clips that are shown.
+    /// A button above the wall. It runs with what is shown ([`Subject::Wall`]).
     WallTool,
     /// An entry in a clip's menu, also for a selection. Subject: the clips. Content: entries.
     ClipMenu,
@@ -157,6 +159,11 @@ pub enum Subject {
     Clips(Vec<Clip>),
     /// What the wall shows, by the add-on's own key ([`crate::view::Shows::key`]).
     Shown(String),
+    /// What the wall shows, and how the user narrowed it.
+    Wall {
+        clips: Vec<Clip>,
+        filter: WallFilter,
+    },
     /// A game with all its clips, the newest first.
     Library {
         game: String,
@@ -172,6 +179,29 @@ pub enum Subject {
     },
     /// What a sheet or a region was opened with; the add-on's own data.
     Own(Blob),
+}
+
+/// How the user narrowed the wall with the app's own filter; nothing set is the whole library.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WallFilter {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game: Option<String>,
+    /// The kind of a moment, and how many of it at least.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moment: Option<(String, u32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub only_favourites: bool,
+    /// [`Clip::is_here`] and [`Clip::has_copy`], when the user asked where a clip is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept: Option<(bool, bool)>,
+    /// [`Clip::session`]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub session: BTreeMap<String, String>,
 }
 
 /// What an add-on answers for a place.

@@ -4,7 +4,8 @@
 //! No add-on code runs here, and nothing here waits: a page asks a place in the frame it draws
 //! ([`ui_view::places`]) and gets what the add-on showed last.
 //!
-//! - [`line`]: the way to `Backspin Host.exe`, started when the first message goes to it.
+//! - [`line`]: the way to `Backspin Host.exe`, started when the first message goes to it; [`pipe`]
+//!   is the real one.
 //! - [`kept`]: what pages showed last, on the disk, so the first frame is whole.
 //! - [`list`] and [`details`]: the Add-ons page. [`sentences`] has its words, [`values`] draws
 //!   an add-on's settings with the settings pages' own rows.
@@ -33,14 +34,17 @@ pub mod line;
 pub mod list;
 pub mod pages;
 pub mod pictures;
+pub mod pipe;
 pub mod sentences;
 pub mod values;
 
+use std::path::Path;
 use std::sync::Arc;
 
 use backspin_contract::link::ToHost;
 use bsp_i18n::language;
 use bsp_model::ids::ClipId;
+use bsp_store::{AppPaths, packages};
 use egui::Context;
 use ui_theme::theme::{icons, look};
 use ui_view::{Added, Kept, Looks, Places};
@@ -64,6 +68,22 @@ pub struct HostParts {
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 impl HostParts {
+    /// The host beside the app, over the user's pipe, needed at once when an add-on is on. What
+    /// the views showed last lies in the cache under `paths`.
+    pub fn beside_app(paths: &AppPaths) -> Self {
+        let exe = std::env::current_exe().unwrap_or_default();
+        let programs = exe.parent().unwrap_or(Path::new("")).to_path_buf();
+        let starts = packages::switched_on(paths, &programs).iter().any(|own| own.package.has_code);
+        let views = paths.addon_views_dir();
+        let line: Box<dyn FnOnce(Wake) -> Box<dyn Line>> = match bsp_ipc::host_pipe_name() {
+            Ok(name) => Box::new(move |wake| {
+                Box::new(pipe::Pipe::new(name, programs.join(bsp_model::exe::HOST), wake))
+            }),
+            Err(_) => Box::new(|_| Box::new(line::NoLine)),
+        };
+        Self { line, kept: Box::new(kept::Folder::open(views)), starts }
+    }
+
     /// No host and no add-on.
     pub fn none() -> Self {
         Self { line: Box::new(|_| Box::new(line::NoLine)), kept: Box::new(kept::Nothing), starts: false }

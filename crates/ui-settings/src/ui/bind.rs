@@ -7,7 +7,7 @@
 //! - **Sliders** (Bitrate, Quality level): every step shows, the file is written when the drag
 //!   ends or [`crate::SAVE_DELAY`] after the last arrow key.
 //! - **Keys**: a key the page refuses (another action holds it, a typing key alone) shows its
-//!   message with the way to take it or choose another (`logic::hotkeys`); Backspace and Delete remove a key, Esc cancels.
+//!   message with the way to take it or choose another (`logic::hotkeys`); Esc removes a key.
 //! - **The clips folder**: Change opens the shell's picker in the folder in use; a folder goes
 //!   through `limits::parse_folder` (a full path outside `OneDrive`), Cancel keeps the folder, and
 //!   a picker that did not open turns the row into a field for the full path (checked when the user
@@ -95,17 +95,6 @@ pub(crate) fn group(ui: &mut Ui, page: &mut SettingsPage, group: &GroupDef, now:
     if !is_own_page {
         super::anchor(ui, page, group.section, title);
     }
-}
-
-/// `rows` in a card without a title.
-pub(crate) fn rows(ui: &mut Ui, page: &mut SettingsPage, rows: &[RowDef], now: f64) {
-    card::card(ui, None, |ui, card| {
-        for def in rows {
-            if table::shows(page, def) {
-                row(ui, page, card, def, now);
-            }
-        }
-    });
 }
 
 /// One row (module doc): its words, its control and its message.

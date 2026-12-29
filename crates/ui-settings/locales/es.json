@@ -10,7 +10,7 @@
     "tracks_head": "Cada una es una pista aparte, para que puedas silenciarla después.",
     "audio_quality_head": "Se aplica a todas las pistas.",
     "clips": "Clips",
-    "clips_head": "Haz clic en una tecla y presiona la nueva. Retroceso la quita.",
+    "clips_head": "Haz clic en una tecla y presiona la nueva. Esc la quita.",
     "recording_head": "Funcionan mientras el juego está abierto.",
     "in_app": "En la app",
     "in_app_head": "Teclas fijas del visor de clips y del recorte.",

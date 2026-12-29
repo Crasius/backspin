@@ -2,9 +2,9 @@
 //! app shell calls (crate doc).
 
 mod addons;
-mod change;
 pub(crate) mod encoder;
 mod fixes;
+mod held;
 mod input;
 mod kinds;
 mod library;
@@ -20,7 +20,6 @@ pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Stand
 pub use self::kinds::{Action, Looks, Page, Section, Setup};
 use self::wire::Wire;
 use bsp_i18n::Kept;
-
 use bsp_ipc::{Command, IpcError, Notice};
 use bsp_model::control::{DeviceInfo, GpuInfo, MicLevel};
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
@@ -33,12 +32,13 @@ use egui::{Context, Ui};
 use ui_base::platform::{PickExe, PickFolder, PickPicture};
 
 use crate::activity::{ActivityLog, Level};
-use crate::disk::drive::SsdCheck;
-use crate::disk::free::{FreeSpaceReader, StorageUse};
+use crate::drive::SsdCheck;
+use crate::free::{FreeSpaceReader, StorageUse};
 use crate::game_settings::GameSettings;
 use crate::link::RecorderLink;
 use crate::logic::clips::LibraryClip;
 use crate::logic::fields::{Field, FieldMessage, Messages};
+use crate::logic::games::is_offered;
 use crate::logic::integrations::ModeOffNews;
 use crate::logic::lists::Choices;
 use crate::logic::live::Live;
@@ -118,7 +118,7 @@ pub struct SettingsPage {
     pub(crate) game_settings: GameSettings,
     /// The clips folder's drive's free space, for Storage.
     pub(crate) free: FreeSpaceReader,
-    /// Whether the replay buffer's drive is an SSD, for its "Keep it in" row (`crate::disk::drive`).
+    /// Whether the replay buffer's drive is an SSD, for its "Keep it in" row (`crate::drive`).
     pub(crate) ssd: SsdCheck,
     /// What the player's hardware decoder plays in 4:4:4, for the 4:4:4 row
     /// (`crate::playback`).
@@ -523,12 +523,12 @@ impl SettingsPage {
 
     /// Apply: the restart that waited is saved (`logic::live`).
     pub(crate) fn apply_held(&mut self, now: f64) {
-        change::apply(self, now);
+        held::apply(self, now);
     }
 
     /// Undo: the page shows the saved values again (`logic::live`).
     pub(crate) fn undo_held(&mut self) {
-        change::undo(self);
+        held::undo(self);
     }
 
     /// The Viewer changed which layers stand over the clips of a game or of all games.
@@ -629,7 +629,27 @@ impl SettingsPage {
     /// [`Self::commit`] without the save; true when there is something new to save (a change
     /// that waits for Apply is not, `logic::live`).
     fn change(&mut self, field: Field) -> bool {
-        change::take(self, field)
+        let game = self.scope().cloned();
+        if let (Some(game), Some(sheet)) = (&game, &self.sheet) {
+            // Each field the row's control changed in the sheet becomes the game's own value.
+            let before = self.draft.for_game(game);
+            for &own in GameField::ALL {
+                if is_offered(own) && own.differs(&before, &sheet.settings) {
+                    self.draft.per_game.set(game, own, &sheet.settings);
+                }
+            }
+        }
+        self.draft = std::mem::take(&mut self.draft).normalized();
+        self.revision += 1;
+        self.last_field = Some(field);
+        self.last_game = game;
+        self.messages.changed(field);
+        if field == Field::ClipsFolder {
+            self.paths = self.paths.clone().with_storage(&self.draft.storage);
+        }
+        let is_new = self.live.changed(&self.draft);
+        self.refresh();
+        is_new
     }
 
     /// Applies the fix of the message beside `field` (`fixes`).
@@ -689,7 +709,20 @@ impl SettingsPage {
     }
 
     pub(crate) fn refresh(&mut self) {
-        change::follow(self);
+        let inputs = Inputs {
+            settings: &self.draft,
+            devices: self.devices.as_deref(),
+            gpus: self.gpus.as_deref(),
+            screen: self.screen,
+            integrations: self.integrations.as_deref(),
+            paths: &self.paths,
+            running: self.live.running(),
+            detected: &self.detected_games,
+        };
+        self.texts = Texts::build(&inputs);
+        self.messages.derive(&self.draft, self.devices.as_deref(), self.gpus.as_deref());
+        // The open game page's sheet follows the draft; a page that closed lets it go.
+        self.sheet = self.view.game.as_ref().map(|game| self.sheet_of(game));
     }
 }
 

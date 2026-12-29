@@ -12,8 +12,8 @@ use ui_base::platform::{PickExe, PickFolder, PickPicture};
 use ui_base::runtime::Spawner;
 
 use super::addons::{MoveAsked, PlaceAsked};
-use crate::disk::drive::DriveCheck;
-use crate::disk::free::FreeSpace;
+use crate::drive::DriveCheck;
+use crate::free::FreeSpace;
 use crate::playback::PlaybackProbe;
 
 /// What the page starts from.

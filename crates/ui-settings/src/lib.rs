@@ -2,7 +2,7 @@
 //!
 //! - **Recording**: Video (codec, frame rate, resolution, quality by bitrate or constant
 //!   quality), Replay buffer (keep the last, start with the game, the clip lengths, and on
-//!   an SSD whether it keeps its blocks in RAM or on the SSD, module `disk::drive`) and Capture (what
+//!   an SSD whether it keeps its blocks in RAM or on the SSD, module `drive`) and Capture (what
 //!   is recorded, the cursor, the graphics card).
 //! - **Audio**: the tracks (game sound, other apps, microphone and its device, the microphone's
 //!   level from the recorder's meter) and the audio bitrate.
@@ -10,12 +10,12 @@
 //! - **Games**: the gallery of the games with auto clips, the game that runs and the games the user
 //!   added, and each game's page: its auto clips (its targets with their seconds, its match modes,
 //!   how one fight becomes one clip, detection) and its own Recording and Audio values.
-//! - **Storage**: the clips folder with its drive's free space (module `disk::free`), the space auto
+//! - **Storage**: the clips folder with its drive's free space (module `free`), the space auto
 //!   clips and long recordings may take, the clean-up of old auto clips, and, while a place off
 //!   this PC that keeps clips is installed, which one gets copies ([`Place`]).
 //! - **Export**: the export presets the Export menus offer, in their order, each with its limit,
 //!   picture, frame rate and the rest under More, the table of what four clip lengths become, and
-//!   the Exports folder with "Open the folder" (`ui::export`, module `disk::export_folder`).
+//!   the Exports folder with "Open the folder" (`ui::export`, module `export_folder`).
 //! - **General**: the app (start with Windows, theme, the sound on save), the library (the best
 //!   clip big, the preview on hover, the order, the tile size).
 //! - **About**, the last page: the app's mark, name and version, the build line and the publisher
@@ -139,8 +139,9 @@ bsp_i18n::catalog!("en", "de", "es");
 
 mod about;
 mod activity;
-mod disk;
-pub mod first;
+mod drive;
+mod export_folder;
+mod free;
 mod game_settings;
 mod language;
 mod link;
@@ -155,8 +156,8 @@ mod ui;
 
 pub use about::{About, Build, Channel, asks_for_tips};
 pub use activity::{ACTIVITY_BOUND, ActivityLog, Entry as ActivityEntry, Level};
-pub use disk::drive::DriveCheck;
-pub use disk::free::{FreeSpace, REREAD};
+pub use drive::DriveCheck;
+pub use free::{FreeSpace, REREAD};
 pub use link::RecorderLink;
 pub use logic::clips::LibraryClip;
 pub use logic::fields::{Field, FieldMessage, Fix, Remedy, Tone};

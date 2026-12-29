@@ -1325,25 +1325,32 @@ impl<T: Addon> TestApp<T> {
     /// it changes.
     fn ask_user(&mut self, op: &Op) -> Result<(), Fault> {
         let is_told = op.needs(self.library.knows_user.get()).contains(&Permission::SendClips);
-        let (place, to) = match op {
-            Op::Http(request) if is_told => (self.library.destination(request), &request.url),
-            Op::Open(Target::Url(page)) | Op::SignIn(SignIn { page, .. }) if is_told => {
-                let place = page.split(['?', '#']).next().unwrap_or_default().to_owned();
-                (place, page)
+        let bare = |page: &str| page.split(['?', '#']).next().unwrap_or_default().to_owned();
+        let goes = match op {
+            Op::Http(request) => Some((self.library.destination(request), request.url.as_str())),
+            Op::SignIn(own) => Some((bare(&own.page), own.page.as_str())),
+            _ => op.opens_address().map(|page| (bare(page), page)),
+        };
+        if let Some((place, to)) = goes.filter(|_| is_told) {
+            if !self.destinations.contains(&place) {
+                self.questions.push(format!("May clips go to {to}?"));
+                match self.users_word() {
+                    Ok(()) => _ = self.destinations.insert(place),
+                    // The app says its words, without the button.
+                    Err(_) if matches!(op, Op::Tell { .. }) => {}
+                    Err(no) => return Err(no),
+                }
             }
+            return Ok(());
+        }
+        match op {
             Op::Confirm { title, .. } => {
                 self.questions.push(title.clone());
-                return self.users_word();
+                self.users_word()
             }
-            Op::SignIn(_) | Op::AskSecret { .. } => return self.users_word(),
-            _ => return Ok(()),
-        };
-        if !self.destinations.contains(&place) {
-            self.questions.push(format!("May clips go to {to}?"));
-            self.users_word()?;
-            self.destinations.insert(place);
+            Op::SignIn(_) | Op::AskSecret { .. } => self.users_word(),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     fn users_word(&self) -> Result<(), Fault> {

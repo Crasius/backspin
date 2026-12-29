@@ -10,7 +10,7 @@
 //!   server refuses with 401 is renewed and the request sent once more.
 //! - **`https` only**, but for this PC itself (`127.0.0.1`, `localhost`) and for an address at home
 //!   the user entered (`Permission::Entered`): that its name leads home is checked when it is dialled
-//!   ([`Line::for_add_ons`]), and no server there sends the request on to another. A program on this PC that
+//!   (`bsp_cloud::http`), and no server there sends the request on to another. A program on this PC that
 //!   signs its own certificate is reached through the root the add-on names, for that alone.
 //! - **Where clips go.** A clip leaves this PC only for a place the user said yes to, once per
 //!   add-on and place ([`Places`]). A place is the origin with a fingerprint of the path and of the
@@ -46,7 +46,7 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Body, Fault, FaultKind, FormFile, HttpReply, HttpRequest, Media};
 use backspin_contract::package::is_this_pc;
 use backspin_contract::{Blob, answer};
-use bsp_cloud::http::{Line, PER_IO, Shut};
+use bsp_cloud::http::{Line, PER_IO, Shut, Timeouts};
 use bsp_cloud::secret::Secret;
 use bsp_events::poll::GetError;
 use bsp_i18n::t;
@@ -130,7 +130,7 @@ impl Lines {
     /// again; what changes something goes out on a new one.
     fn take(&self, may_be_used: bool) -> Arc<Line> {
         let kept = may_be_used.then(|| self.0.lock().unwrap_or_else(PoisonError::into_inner).pop());
-        kept.flatten().unwrap_or_else(|| Arc::new(Line::for_add_ons()))
+        kept.flatten().unwrap_or_else(|| Arc::new(Line::new(false, Timeouts::PRODUCT)))
     }
 
     fn give_back(&self, line: Arc<Line>) {

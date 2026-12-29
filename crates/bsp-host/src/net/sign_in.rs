@@ -465,7 +465,20 @@ fn write(browser: &mut TcpStream, status: &str, body: &str) {
 
 #[cfg(test)]
 mod tests {
+    use ureq::http::Request;
+
     use super::*;
+
+    /// Regression: a sign-in dialled whatever its service's name led to. Nothing goes out here: no
+    /// computer has this address.
+    #[test]
+    fn a_sign_in_dials_only_where_an_add_on_may() {
+        let scratch = crate::scratch::Scratch::new("sign-in-shut");
+        let sign_ins = SignIns::new(scratch.paths.local_dir(), KeyStore::in_memory());
+        let request = Request::post("http://0.0.0.0:9/token").body(Vec::new()).unwrap();
+        let error = sign_ins.send(request).unwrap_err().to_string();
+        assert!(error.contains("no address an add-on may reach"), "{error}");
+    }
 
     #[test]
     fn only_the_callback_with_the_attempts_own_state_counts() {

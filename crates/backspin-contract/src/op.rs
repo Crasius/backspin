@@ -586,11 +586,21 @@ impl Op {
             }
             _ => self.needs_one().into_iter().collect(),
         };
-        let goes_out = matches!(self, Self::Http(_) | Self::SignIn(_) | Self::Open(Target::Url(_)));
+        let goes_out = matches!(self, Self::Http(_) | Self::SignIn(_));
+        let goes_out = goes_out || self.opens_address().is_some();
         if self.sends_clips() || goes_out && knows_user {
             needs.push(Permission::SendClips);
         }
         needs
+    }
+
+    /// The address it opens in the browser, at once or with the button of a notice.
+    pub fn opens_address(&self) -> Option<&str> {
+        match self {
+            Self::Open(Target::Url(address))
+            | Self::Tell { opens: Some(Target::Url(address)), .. } => Some(address),
+            _ => None,
+        }
     }
 
     fn needs_one(&self) -> Option<Permission> {

@@ -28,16 +28,20 @@ pub(super) struct Ask {
     pub(super) client: ClientId,
 }
 
+/// What comes of `op` while no window is open: nobody is there to read a line; what needs an answer
+/// has none.
+fn without_a_window(op: &Op) -> Result<Blob, Fault> {
+    match op {
+        Op::Tell { .. } | Op::CloseSheet { .. } => Ok(Blob::default()),
+        _ => Err(fault(FaultKind::Unreachable, "Backspin's window is not open")),
+    }
+}
+
 impl Core {
     /// The app does something for an add-on, in the window of the click behind it.
     pub(super) fn ask_app(&mut self, key: Key, op: Op) {
         let Some(client) = self.window(self.behind) else {
-            // Nobody is there to read a line; what needs an answer has none.
-            let result = match op {
-                Op::Tell { .. } | Op::CloseSheet { .. } => Ok(Blob::default()),
-                _ => Err(fault(FaultKind::Unreachable, "Backspin's window is not open")),
-            };
-            return self.answer(&key, result);
+            return self.answer(&key, without_a_window(&op));
         };
         let ask = self.next_number();
         let addon = key.addon.clone();
@@ -84,8 +88,7 @@ impl Core {
     /// Has the app do something for work that goes on after it.
     pub(super) fn ask_for_work(&mut self, key: Key, op: Op, answer: Sender<Result<Blob, Fault>>) {
         let Some(client) = self.window_of(&key) else {
-            let text = "Backspin's window is not open";
-            let _gone = answer.send(Err(fault(FaultKind::Unreachable, text)));
+            let _gone = answer.send(without_a_window(&op));
             return;
         };
         let (ask, addon) = (self.next_number(), key.addon.clone());

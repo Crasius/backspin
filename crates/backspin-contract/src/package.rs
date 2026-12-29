@@ -16,9 +16,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::op::{Op, host_of, origin_of};
+use crate::op::{Op, SignIn, host_of, origin_of};
 use crate::place::{Contribution, Place};
-use crate::storage::SignIn;
 use crate::view::Icon;
 use crate::{Blob, decode, icons, is_default, keys, name_of};
 
@@ -200,6 +199,9 @@ pub struct Setup {
     /// had add-ons. Honoured only for one that ships with Backspin.
     #[serde(skip_serializing_if = "is_default")]
     pub on_at_first: bool,
+    /// The generation of [`crate::storage`] it was built with; none for one that is no storage.
+    #[serde(skip_serializing_if = "is_default")]
+    pub storage: u32,
     /// The games it brings, each as the JSON `bsp-integration` reads.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub games: Vec<String>,
@@ -222,6 +224,11 @@ impl Setup {
         for own in &self.contributions {
             problems.extend(no_id(&own.id));
             problems.extend(own.action.as_deref().and_then(no_id));
+            if !own.place.takes(own.does) {
+                let (place, does) = (name_of(&own.place), name_of(&own.does));
+                problems
+                    .push(format!("`{}`: the place `{place}` takes none that `{does}`", own.id));
+            }
             if !ids.insert(&own.id) {
                 problems.push(format!(
                     "two things are called `{}`: give one of them another name with `.id(\"..\")`",
@@ -435,9 +442,8 @@ pub enum Permission {
     /// The user is asked once for every place it sends to.
     SendClips,
     /// Read a folder: `steam:730/game/csgo` for a game's install, `riot:league_of_legends` for
-    /// one of Riot's by its product name, `appdata:Name` for another program's data, `backspin:earlier`
-    /// for what Backspin kept itself before an add-on did (`collections.json`), and nothing else
-    /// of it. Never written.
+    /// one of Riot's by its product name, `appdata:Name` for another program's data. Never
+    /// written.
     Files(String),
     /// Offer a clip to other devices at home.
     HomeNetwork,
@@ -501,7 +507,7 @@ impl Permission {
                     app.parse::<u32>().is_ok() && is_folder(path)
                 }
                 Some(("riot", product)) => is_host(product) && !product.contains('.'),
-                _ => root == "backspin:earlier",
+                _ => false,
             },
             _ => true,
         };
@@ -864,6 +870,20 @@ mod tests {
     }
 
     #[test]
+    fn a_place_refuses_what_it_has_no_use_for() {
+        use crate::place::Does;
+        let problems = |place: Place, does: Does| {
+            let own = Contribution { does, ..Contribution::new("own", place, "Own") };
+            Setup { contributions: vec![own], ..Setup::default() }.problems()
+        };
+        assert_eq!(problems(Place::Page, Does::Asks), [""; 0]);
+        assert_eq!(problems(Place::ClipMenu, Does::Runs), [""; 0]);
+        let told = ["`own`: the place `Command` takes none that `Shows`"];
+        assert_eq!(problems(Place::Command, Does::Shows), told);
+        assert_eq!(problems(Place::Page, Does::Runs).len(), 1);
+    }
+
+    #[test]
     fn a_problem_says_what_to_write_instead() {
         let contributions = vec![Contribution::new("light now", Place::Command, "Light")];
         let own = Setup { contributions, ..Setup::default() }.problems();
@@ -893,7 +913,6 @@ mod tests {
             "steam:730",
             "steam:730/game/csgo",
             "riot:league_of_legends",
-            "backspin:earlier",
         ] {
             assert_eq!(files(root), 0, "{root}");
         }

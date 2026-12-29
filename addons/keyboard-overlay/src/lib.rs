@@ -265,7 +265,7 @@ fn on_board(own: &Own) -> Drawing {
             size: inner,
             round: 7.0,
             fill: Some(Color::Surface),
-            line: Some((1.0, Color::Muted)),
+            line: Some(Stroke { width: 1.0, color: Color::Muted }),
         })
         .shape(Shape::Word {
             center: [wide / 2.0, high / 2.0],
@@ -450,7 +450,7 @@ impl Pen<'_> {
             size: self.size.map(|own| own - line),
             round: (self.look.corners * self.scale - line / 2.0).max(0.0),
             fill: None,
-            line: Some((line, color(own))),
+            line: Some(Stroke { width: line, color: color(own) }),
         };
         (width > 0.0 && own[3] > 0).then_some(shape)
     }

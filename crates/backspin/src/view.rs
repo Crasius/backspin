@@ -20,7 +20,7 @@ use backspin_contract::drawing::Drawing;
 use backspin_contract::place::Subject;
 use backspin_contract::view::{
     Align, BoardPart, Choice, Drop as Dropped, Icon, Kind, Look, MenuEntry, Node, On, PickRow,
-    Picture, Shows, Sizing, Space, Takes, TextStyle, Tone, Value, Weight,
+    Picture, Reaction, Shows, Sizing, Space, Takes, TextStyle, Tone, Value, Weight,
 };
 
 use crate::action::{Action, Carried, FromValue, Handler, Moved, both, erase, erase_drop};
@@ -85,7 +85,11 @@ impl<V> View<V> {
         if let Kind::Menu { entries: own, .. } = &mut kind {
             *own = std::mem::take(&mut look.menu);
         }
-        let on = self.on.into_iter().map(|(on, handler)| (on, keep(handlers, handler))).collect();
+        let on = self
+            .on
+            .into_iter()
+            .map(|(on, handler)| Reaction { on, action: keep(handlers, handler) })
+            .collect();
         let children = self.children.into_iter().map(|child| child.into_node(handlers)).collect();
         let tools = self.tools.into_iter().map(|tool| tool.into_node(handlers)).collect();
         Node { kind, look, children, tools, key: self.key, on }
@@ -512,7 +516,7 @@ pub struct Picked {
 impl FromValue for Picked {
     fn from_value(value: Value) -> Option<Self> {
         match value {
-            Value::Picked(key, is_on) => Some(Self { key, is_on }),
+            Value::Picked { key, is_on } => Some(Self { key, is_on }),
             _ => None,
         }
     }

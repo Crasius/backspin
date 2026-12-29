@@ -23,7 +23,7 @@ use backspin_contract::drawing::Drawing;
 use backspin_contract::op::Track;
 use backspin_contract::package::{Permission, Theme, Wish};
 use backspin_contract::place::{
-    Badge, Card, Content, Contribution, NamedPicture, Place, Subject, WallFilter,
+    Badge, Card, Content, Contribution, Does, NamedPicture, Place, Subject, WallFilter,
 };
 use backspin_contract::view::{Icon, Kind, Node, Picture, Tone};
 use backspin_contract::{Blob, name_of, package};
@@ -34,7 +34,7 @@ use crate::interface::{Asked, Provide};
 use crate::region::{self, Fills};
 use crate::run::Calling;
 use crate::settings::Settings;
-use crate::storage::Storage;
+use crate::storage::{STORAGE, Storage};
 use crate::view::{Entry, IntoView, View, clip_of, entries};
 
 type Drawn<T> = Rc<dyn Fn(&Rc<T>, &Subject, &mut Vec<Handler>) -> Content>;
@@ -187,7 +187,7 @@ impl<T> AddedPage<'_, T> {
     /// app.page("matches", "Matches", Self::page).when(Self::has_matches);
     /// ```
     pub fn when(self, stands: impl Fn(&T) -> bool + 'static) -> Self {
-        self.0.contribution.asks = true;
+        self.0.contribution.does = Does::Asks;
         self.0.stands = Some(Rc::new(stands));
         self
     }
@@ -269,7 +269,6 @@ impl<T: 'static> Setup<T> {
         runs: impl Fn(Rc<T>, Subject) -> Option<Task> + 'static,
     ) -> More<'_> {
         let mut added = Added::new(name, place, title);
-        added.contribution.runs = true;
         added.runs = Some(Rc::new(runs));
         More::of(&mut self.added, added)
     }
@@ -437,7 +436,7 @@ impl<T: 'static> Setup<T> {
                     _ => Content::Nothing,
                 }
             });
-        more.0.asks = true;
+        more.0.does = Does::Asks;
         more
     }
 
@@ -606,6 +605,7 @@ impl<T: 'static> Setup<T> {
         place: impl Fn(&T) -> Option<Storage> + 'static,
     ) -> More<'_> {
         self.works_in_background();
+        self.says.storage = STORAGE;
         self.show(given("storage", &place), Place::Storage, title, move |this, _, _| {
             place(this).map_or(Content::Nothing, |own| Content::Storage(Box::new(own)))
         })

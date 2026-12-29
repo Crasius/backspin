@@ -10,7 +10,7 @@ use backspin_contract::clip::ClipId as Id;
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::About;
 use backspin_contract::place::{
-    Badge, Card, Content, Contribution, Group, Heading, Kept, NamedPicture, Place, WallFilter,
+    Badge, Card, Content, Contribution, Does, Group, Heading, Kept, NamedPicture, Place, WallFilter,
 };
 use backspin_contract::view::{
     Icon, Kind, MenuEntry, Node, Picture, Shows, Space, TextStyle, Tone, Value, Weight,
@@ -150,7 +150,6 @@ type Added = (Host, Vec<(&'static str, Vec<Contribution>)>);
 
 /// What the add-ons of [`host`] put where.
 fn placed() -> Vec<(&'static str, Vec<Contribution>)> {
-    let runs = |own: Contribution| Contribution { runs: true, ..own };
     let send = Contribution {
         needs_video: true,
         ..adds("send", Place::ClipMenu, "Send to Discord", None)
@@ -162,7 +161,7 @@ fn placed() -> Vec<(&'static str, Vec<Contribution>)> {
                 adds("wall", Place::Wall, "By match", Some(LEAGUE)),
                 adds("cards", Place::Card, "", Some(LEAGUE)),
                 Contribution {
-                    asks: true,
+                    does: Does::Asks,
                     ..adds("match", Place::ClipMenu, "Match", Some(LEAGUE))
                 },
             ],
@@ -172,7 +171,7 @@ fn placed() -> Vec<(&'static str, Vec<Contribution>)> {
         (
             "discord",
             vec![
-                Contribution { key: Some("Ctrl+D".to_owned()), ..runs(send) },
+                Contribution { key: Some("Ctrl+D".to_owned()), ..send },
                 adds("cards", Place::Card, "", None),
             ],
         ),
@@ -428,7 +427,7 @@ fn a_tool_that_works_with_the_filter_is_there_while_one_is_on_and_gets_it() {
     let with_tool = || {
         let (host, mut addons) = host();
         let save = adds("save", Place::WallTool, "Save as collection", None);
-        let save = Contribution { runs: true, needs_filter: true, ..save };
+        let save = Contribution { needs_filter: true, ..save };
         addons.push(("organise", vec![save]));
         (host, addons)
     };

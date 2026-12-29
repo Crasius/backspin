@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use backspin_contract::clip::{Moment, Span};
-use backspin_contract::drawing::{Anchor, Color, Drawing, Shape};
+use backspin_contract::drawing::{Anchor, Color, Drawing, Shape, Stroke};
 use backspin_contract::link::{About, AddonState, FromHost, ToHost};
 use backspin_contract::package::{Package, Setting, SettingChoice, SettingKind, SettingValue};
 use backspin_contract::place::{Content, Contribution, Mark, Place};
@@ -411,7 +411,12 @@ fn way(size: [u32; 2], at: Span) -> Drawing {
     let white = Color::Rgba(255, 255, 255, 255);
     Drawing::new(width, height)
         .shape(Shape::Trail { points, width: 9.0, color: white, from: 0.0, to: 0.95 })
-        .shape(Shape::Circle { at: point(27), radius: 16.0, fill: None, line: Some((4.0, white)) })
+        .shape(Shape::Circle {
+            at: point(27),
+            radius: 16.0,
+            fill: None,
+            line: Some(Stroke { width: 4.0, color: white }),
+        })
 }
 
 fn with_layers() -> Host {

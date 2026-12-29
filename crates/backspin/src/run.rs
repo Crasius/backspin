@@ -100,7 +100,7 @@ pub(crate) struct Runtime {
     reads_words: Cell<Option<ViewId>>,
     instances: RefCell<BTreeMap<TypeId, Rc<dyn Any>>>,
     sheets: RefCell<BTreeMap<String, Rc<OpenSheet>>>,
-    /// What was warned of, so a wall of clips says it once.
+    /// What was warned of, so a wall of clips says it once; at most [`MOST_WARNED`].
     warned: RefCell<BTreeSet<String>>,
 }
 
@@ -681,7 +681,7 @@ pub(crate) fn rows_of(key: &str) -> (u32, u32) {
 pub(crate) fn rows_handler(key: String) -> Handler {
     let view = drawing();
     Rc::new(move |_, value| {
-        if let (Some(view), Value::Range(first, count)) = (view, value) {
+        if let (Some(view), Value::Range { first, count }) = (view, value) {
             with(|own| {
                 if let Some(live) = own.views.borrow_mut().get_mut(&view) {
                     live.rows.insert(key.clone(), (first, count));
@@ -812,13 +812,23 @@ fn start<R>(op: Op, read: Read<R>) -> Ask<R> {
     Ask { ticket, runtime, waiting, read }
 }
 
+/// So many warnings are remembered; with one more it forgets them and says each once again.
+const MOST_WARNED: usize = 256;
+
 /// A warning about `what`, the first time only.
 pub(crate) fn warn_once(what: &str, text: &str) {
     say_once(Level::Warning, what, text);
 }
 
 pub(crate) fn say_once(level: Level, what: &str, text: &str) {
-    if with(|own| own.warned.borrow_mut().insert(what.to_owned())) {
+    let is_new = with(|own| {
+        let mut warned = own.warned.borrow_mut();
+        if warned.len() >= MOST_WARNED && !warned.contains(what) {
+            warned.clear();
+        }
+        warned.insert(what.to_owned())
+    });
+    if is_new {
         log(level, format!("`{what}` {text}"));
     }
 }

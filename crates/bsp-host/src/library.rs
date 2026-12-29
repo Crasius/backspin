@@ -28,7 +28,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 
-use backspin_contract::clip::{Clip, ClipId, EARLIER_COLLECTIONS, Moment, Origin, Span, Time};
+use backspin_contract::clip::{Clip, ClipId, Moment, Origin, Span, Time};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, Query, Track};
 use backspin_contract::package::CLIP_SETTINGS;
 use backspin_contract::{Blob, encode};
@@ -40,6 +40,8 @@ use bsp_model::clip::overlay::of_addon;
 use bsp_model::clip::{AudioTrackKind, ClipKind, FacetKind, Sidecar, kinds};
 use bsp_store::library::{self, ClipEntry};
 use bsp_store::{AppPaths, settings_file};
+
+use crate::takeover;
 
 /// A clip and where its video lies.
 #[derive(Debug, PartialEq)]
@@ -507,10 +509,6 @@ fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
         let bytes = BASE64.decode(fact).ok()?;
         Some((name.clone(), Blob(bytes)))
     });
-    let earlier: Vec<String> =
-        own.collections.iter().map(|id| format!("{:032x}", id.as_u128())).collect();
-    let earlier =
-        (!earlier.is_empty()).then(|| (EARLIER_COLLECTIONS.to_owned(), Blob(encode(&earlier))));
     let length = own.duration.as_millis();
     // The recorder writes down when it saved such a clip, which is its end.
     let is_dated_at_its_end = matches!(own.kind, ClipKind::Manual | ClipKind::Auto);
@@ -549,7 +547,12 @@ fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
         session: session.collect(),
         tags: own.tags.clone(),
         moments: moments.collect(),
-        facts: facts.chain(earlier).chain(old_looks(own)).collect(),
+        // What the add-on wrote itself takes the place of what was there before it.
+        facts: takeover::filed(&own.collections)
+            .into_iter()
+            .chain(facts)
+            .chain(old_looks(own))
+            .collect(),
     }
 }
 

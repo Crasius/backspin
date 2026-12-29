@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::clip::{Clip, ClipId, Span, Time, secs};
 use crate::message::{GameRun, RunId, Ticket};
 use crate::package::{Permission, is_host};
-use crate::storage::{SignIn, StorageOp, StorageState};
+use crate::storage::{StorageOp, StorageState};
 use crate::view::{Node, Picture, Shows};
 use crate::{Blob, input, is_default};
 
@@ -96,6 +96,9 @@ pub enum Answer {
     /// Nothing for a clip without recorded input.
     AboutInput(Option<Box<input::About>>),
     Input(Option<Box<input::Input>>),
+    /// What this version does not know yet; nobody here asked for it.
+    #[serde(other)]
+    Newer,
 }
 
 /// The words of an add-on in another language than English.
@@ -362,6 +365,7 @@ pub struct FormFile {
 
 /// Answers at any status; an error is only a request that got no answer.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct HttpReply {
     pub status: u16,
     pub headers: Vec<(String, String)>,
@@ -382,6 +386,7 @@ pub enum Media {
 
 /// A clip on offer in the home network.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Offer {
     pub url: String,
 }
@@ -423,6 +428,7 @@ pub enum Track {
 
 /// Samples from -1 to 1, as little-endian 32-bit floats.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Samples {
     pub data: Blob,
     /// How many samples the whole track has.
@@ -450,6 +456,7 @@ pub struct Compose {
 
 /// A stretch of a clip.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Part {
     pub clip: ClipId,
     pub from: Span,
@@ -495,16 +502,18 @@ pub enum RecorderOp {
 
 /// A moment of a running game.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Happened {
     /// One of the kinds the game declared.
     pub kind: String,
     pub at: Time,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub value: f64,
 }
 
 /// Why an operation failed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Fault {
     pub kind: FaultKind,
     /// What happened, for the log and the developer.
@@ -635,6 +644,23 @@ pub fn origin_of(url: &str) -> Option<String> {
     let port = place.split_once(':').map_or(Ok(usual), |(_, port)| port.parse::<u16>()).ok()?;
     let port = if port == usual { String::new() } else { format!(":{port}") };
     Some(format!("{scheme}://{host}{port}"))
+}
+
+/// How the user signs in to a service: in the browser, with OAuth 2 and PKCE. Backspin keeps the
+/// tokens, renews them, and puts the one of the hour into a request that names the secret.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SignIn {
+    /// The secret the sign-in is kept as.
+    pub secret: String,
+    /// The page the browser opens.
+    pub page: String,
+    /// Where the tokens come from, and where they end.
+    pub tokens: String,
+    pub ends: String,
+    /// The app's id at the service.
+    pub client: String,
+    pub scope: String,
 }
 
 #[cfg(test)]

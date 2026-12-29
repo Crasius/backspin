@@ -21,6 +21,10 @@ use serde::{Deserialize, Serialize};
 use crate::clip::{ClipId, Span};
 use crate::is_default;
 
+/// The generation of this module alone. A storage says in its package which one it was built with
+/// ([`crate::package::Setup::storage`]), so a change here leaves every other add-on as it is.
+pub const STORAGE: u32 = 1;
+
 /// Where the clips go, which ones, and when.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Storage {
@@ -183,6 +187,7 @@ pub struct Hours {
 
 /// How much is used, in bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Space {
     pub used: u64,
     pub limit: u64,
@@ -260,6 +265,9 @@ pub enum Doing {
     Waiting,
     /// The place refused; it goes on when the user checks it or tries again.
     Stopped,
+    /// Something this version does not know yet.
+    #[serde(other)]
+    Newer,
 }
 
 /// What a look at the place found.
@@ -276,6 +284,9 @@ pub enum Check {
     },
     /// Why not, in the user's words.
     Failed(String),
+    /// Something this version does not know yet.
+    #[serde(other)]
+    Newer,
 }
 
 /// A stretch of uploads, from its first clip to its last.
@@ -389,6 +400,7 @@ pub const SIGNS: &str = "backspin.signs/1";
 
 /// A file that is to go.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Begin {
     /// `Counter-Strike 2/Ace.mp4`.
     pub name: String,
@@ -398,6 +410,7 @@ pub struct Begin {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Begun {
     /// The upload's name; the object's too once it is finished.
     pub upload: String,
@@ -406,6 +419,7 @@ pub struct Begun {
 
 /// A part that arrived before the upload was interrupted.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct HeldPart {
     pub number: u32,
     pub bytes: u64,
@@ -413,6 +427,7 @@ pub struct HeldPart {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct WhichParts {
     pub upload: String,
     /// From 1.
@@ -421,6 +436,7 @@ pub struct WhichParts {
 
 /// Where a part goes with `PUT`. It must lead to a host the add-on may reach.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PartAddress {
     pub number: u32,
     pub bytes: u64,
@@ -431,20 +447,20 @@ pub struct PartAddress {
 
 /// A file that lies there.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Stored {
     pub object: String,
     /// What it was sent as.
-    #[serde(default)]
     pub name: String,
     pub bytes: u64,
     pub etag: String,
     /// When, in milliseconds since 1970; zero when nobody knows.
-    #[serde(default)]
     pub at: i64,
 }
 
 /// Where a file is read from, in ranges.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ReadAddress {
     pub url: String,
     pub bytes: u64,
@@ -454,6 +470,7 @@ pub struct ReadAddress {
 
 /// Where one of many small files is read from, whole.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ObjectAddress {
     pub object: String,
     pub address: ReadAddress,
@@ -471,22 +488,6 @@ impl std::fmt::Debug for ReadAddress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ReadAddress").field("bytes", &self.bytes).finish_non_exhaustive()
     }
-}
-
-/// How the user signs in to a service: in the browser, with OAuth 2 and PKCE. Backspin keeps the
-/// tokens, renews them, and puts the one of the hour into a request that names the secret.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SignIn {
-    /// The secret the sign-in is kept as.
-    pub secret: String,
-    /// The page the browser opens.
-    pub page: String,
-    /// Where the tokens come from, and where they end.
-    pub tokens: String,
-    pub ends: String,
-    /// The app's id at the service.
-    pub client: String,
-    pub scope: String,
 }
 
 #[cfg(test)]
@@ -507,6 +508,7 @@ mod tests {
     fn a_storage_is_refused_until_the_user_is_told_what_it_does() {
         let mut setup = Setup {
             contributions: vec![Contribution::new("nas", Place::Storage, "NAS")],
+            storage: STORAGE,
             ..Default::default()
         };
         assert_eq!(setup.problems().len(), 1);

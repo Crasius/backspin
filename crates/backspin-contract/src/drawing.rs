@@ -32,6 +32,14 @@ impl From<Tone> for Color {
     }
 }
 
+/// The line around a shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stroke {
+    pub width: f32,
+    pub color: Color,
+}
+
 /// One shape. Points are logical points from the drawing's top left.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Shape {
@@ -42,18 +50,12 @@ pub enum Shape {
     /// A filled area whose corners are the points.
     Polygon { points: Vec<[f32; 2]>, fill: Color },
     /// A rectangle, filled, with a line around it, or both.
-    Rect {
-        at: [f32; 2],
-        size: [f32; 2],
-        round: f32,
-        fill: Option<Color>,
-        line: Option<(f32, Color)>,
-    },
+    Rect { at: [f32; 2], size: [f32; 2], round: f32, fill: Option<Color>, line: Option<Stroke> },
     /// The same as a circle.
-    Circle { at: [f32; 2], radius: f32, fill: Option<Color>, line: Option<(f32, Color)> },
+    Circle { at: [f32; 2], radius: f32, fill: Option<Color>, line: Option<Stroke> },
     /// A smooth line whose width and colour change from point to point: ink, the trail of a mouse.
-    /// The edge reaches so far beyond it on both sides and fades with it.
-    Ink { points: Packed<Dot>, edge: Option<(f32, Color)> },
+    /// The edge reaches its width beyond it on both sides and fades with it.
+    Ink { points: Packed<Dot>, edge: Option<Stroke> },
     /// Light around a rectangle: `color` at its edge, gone `reach` points outside it.
     Glow { at: [f32; 2], size: [f32; 2], round: f32, reach: f32, color: Color },
     /// Shapes of which only what lies in a rectangle shows: a glass filled half way.
@@ -113,13 +115,14 @@ impl Row for Dot {
         bytes
     }
 
-    fn from_bytes(bytes: [u8; 16]) -> Self {
+    fn from_bytes(bytes: [u8; 16]) -> Option<Self> {
         let mut parts = [[0; 4]; 4];
         for (own, part) in parts.iter_mut().zip(bytes.as_chunks::<4>().0) {
             *own = *part;
         }
         let [x, y, width, color] = parts;
-        Self { at: [x, y].map(f32::from_le_bytes), width: f32::from_le_bytes(width), color }
+        let (at, width) = ([x, y].map(f32::from_le_bytes), f32::from_le_bytes(width));
+        Some(Self { at, width, color })
     }
 }
 
@@ -184,9 +187,10 @@ pub enum Anchor {
 /// Shapes in the order they are drawn, with the size they were made for; the app scales them
 /// to the space they get.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Drawing {
     pub size: [f32; 2],
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shapes: Vec<Shape>,
 }
 

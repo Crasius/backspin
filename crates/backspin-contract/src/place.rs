@@ -84,6 +84,31 @@ pub enum Place {
     Region(String),
 }
 
+impl Place {
+    /// Whether what stands there can do this.
+    pub const fn takes(&self, does: Does) -> bool {
+        match self {
+            Self::Command | Self::WallTool | Self::Tray => matches!(does, Does::Runs),
+            Self::ClipMenu | Self::GroupMenu => matches!(does, Does::Runs | Does::Asks),
+            Self::Page => matches!(does, Does::Shows | Does::Asks),
+            _ => matches!(does, Does::Shows),
+        }
+    }
+}
+
+/// What a [`Contribution`] does, one of three; which ones a place takes says [`Place::takes`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Does {
+    /// It shows something, whenever its place appears.
+    #[default]
+    Shows,
+    /// It runs when the user picks it.
+    Runs,
+    /// It decides itself whether it is there: a page is asked with [`Subject::Whether`] before it
+    /// stands in the navigation, an entry of a menu for its [`Content::Menu`] once that opens.
+    Asks,
+}
+
 /// One thing an add-on adds to one place.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[expect(clippy::struct_excessive_bools, reason = "each is one independent word of the SDK")]
@@ -129,13 +154,9 @@ pub struct Contribution {
     /// Only for one clip, not for a selection of several.
     #[serde(default, skip_serializing_if = "is_default")]
     pub one_clip: bool,
-    /// Whether the add-on decides per subject, so the app asks before it shows the entry. A page
-    /// is asked with [`Subject::Whether`] before it stands in the navigation.
+    /// What becomes of it when its place appears or the user picks it.
     #[serde(default, skip_serializing_if = "is_default")]
-    pub asks: bool,
-    /// Whether it runs when picked, or only shows something.
-    #[serde(default, skip_serializing_if = "is_default")]
-    pub runs: bool,
+    pub does: Does,
     /// Where an overlay smaller than the picture stands until the user moves it: across and down,
     /// from 0 (left, top) to 1 (right, bottom). In the middle without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -148,8 +169,9 @@ impl Contribution {
         self.action.as_ref().unwrap_or(&self.id)
     }
 
-    /// One that shows something; what else it says is set after.
+    /// One that does what its place is for; what else it says is set after.
     pub fn new(id: impl Into<String>, place: Place, title: impl Into<String>) -> Self {
+        let does = if place.takes(Does::Runs) { Does::Runs } else { Does::Shows };
         Self {
             id: id.into(),
             place,
@@ -165,8 +187,7 @@ impl Contribution {
             needs_input: false,
             needs_filter: false,
             one_clip: false,
-            asks: false,
-            runs: false,
+            does,
             stands: None,
         }
     }
@@ -272,10 +293,11 @@ pub enum Content {
 /// What an add-on puts on the timeline: a moment of its own, or more about one that is there
 /// (the same kind at the same time).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Mark {
     pub moment: Moment,
     /// Below the preview while the pointer rests on it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<Node>,
 }
 
@@ -283,17 +305,17 @@ pub struct Mark {
 /// the order the add-on gives them. Among other games' clips a group stands where its newest clip
 /// does, and one that goes on over days (a scenario, a map) once for each time it was played.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Group {
     /// The add-on's own name for it, unique in its game.
     pub key: String,
     pub clips: Vec<ClipId>,
-    #[serde(default)]
     pub heading: Heading,
     /// Its clips in one line that scrolls sideways, in place of rows.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub in_one_line: bool,
     /// The heading's menu.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub menu: Vec<MenuEntry>,
 }
 
@@ -333,35 +355,37 @@ pub struct NamedPicture {
 
 /// What an add-on says on a clip's card. The picture, the length and the moments stay the app's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Card {
     pub clip: ClipId,
     /// In the picture's corner.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub badges: Vec<Badge>,
     /// Stands in the place of the clip's title when the user gave it none.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub title: String,
     /// The second line.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub line: String,
     /// A small round picture before the words.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<Picture>,
 }
 
 /// A small mark on a card.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Badge {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<Icon>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub text: String,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub tone: Tone,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub hint: String,
     /// How far something is, 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<f32>,
 }
 

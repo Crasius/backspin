@@ -30,7 +30,7 @@ pub(crate) fn bytes(
     // A clip whose picture nobody made yet gets the frame its picture would show.
     let (clip, at) = match picture {
         Picture::Clip(clip) => (studio.library.clip(*clip)?, None),
-        Picture::ClipAt(clip, at) => (studio.library.clip(*clip)?, Some(time(*at))),
+        Picture::ClipAt { clip, at } => (studio.library.clip(*clip)?, Some(time(*at))),
         _ => return Ok(None),
     };
     let at = at.unwrap_or_else(|| picture::moment(&clip.sidecar).at);

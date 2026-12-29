@@ -7,9 +7,8 @@ use std::thread::{self, JoinHandle};
 
 use backspin_contract::clip::Span;
 use backspin_contract::message::Ticket;
-use backspin_contract::op::MediaOp;
+use backspin_contract::op::{MediaOp, SignIn};
 use backspin_contract::package::{Package, Permission, Setup, Wish};
-use backspin_contract::storage::SignIn;
 use backspin_contract::{decode, encode};
 use bsp_cloud::KeyStore;
 

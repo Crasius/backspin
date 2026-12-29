@@ -9,8 +9,8 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
 use backspin_contract::place::Place;
 use backspin_contract::view::{
-    BoardPart, Drop, Icon, Kind, MenuEntry, Node, On, PickRow, Picture, Shows, Sizing, Spot, Takes,
-    TextStyle, Tone, Value, Weight,
+    BoardPart, Drop, Icon, Kind, MenuEntry, Node, On, PickRow, Picture, Reaction, Shows, Sizing,
+    Spot, Takes, TextStyle, Tone, Value, Weight,
 };
 use bsp_model::settings::Theme;
 use egui::accesskit::{Role, Toggled};
@@ -390,7 +390,8 @@ fn line(name: &str, action: u32, children: Vec<Node>) -> Node {
         because: "It cannot go into itself".into(),
         ..Takes::default()
     });
-    line.on = vec![(On::Click, action), (On::Rename, action + 1), (On::Drop, action + 2)];
+    let on = [On::Click, On::Rename, On::Drop].into_iter().zip(action..);
+    line.on = on.map(|(on, action)| Reaction { on, action }).collect();
     line
 }
 
@@ -514,7 +515,7 @@ fn a_list_asks_for_rows_once_before_the_user_reaches_them() {
     });
     harness.run();
     let asked = done(&harness);
-    let Some((9_000, Value::Range(first, count))) = asked.last().cloned() else {
+    let Some((9_000, Value::Range { first, count })) = asked.last().cloned() else {
         panic!("it asks for rows: {asked:?}")
     };
     assert!(first <= 90 && first + count >= 110, "{first} and {count}");
@@ -542,7 +543,7 @@ fn a_picker_switches_the_best_row_makes_a_new_one_and_never_moves_what_is_below(
     let below = harness.get_by_label("Done").rect();
     harness.get_by_label("Aces").click();
     harness.run();
-    assert_eq!(done(&harness), [(1, Value::Picked("aces".into(), false))]);
+    assert_eq!(done(&harness), [(1, Value::Picked { key: "aces".into(), is_on: false })]);
     harness.get_by_role(Role::TextInput).focus();
     harness.run();
     write(&mut harness, "clu");
@@ -558,7 +559,7 @@ fn a_picker_switches_the_best_row_makes_a_new_one_and_never_moves_what_is_below(
     harness.run();
     write(&mut harness, "clutches");
     press(&mut harness, Key::Enter);
-    assert_eq!(done(&harness), [(1, Value::Picked("clutches".into(), true))]);
+    assert_eq!(done(&harness), [(1, Value::Picked { key: "clutches".into(), is_on: true })]);
 }
 
 #[test]
@@ -658,7 +659,7 @@ fn a_part_of_a_board_is_dragged_to_a_free_place_and_goes_back_from_a_taken_one()
 
     harness.get_by_label("book").click();
     harness.run();
-    assert_eq!(done(&harness), [(1, Value::Picked("book".into(), true))]);
+    assert_eq!(done(&harness), [(1, Value::Picked { key: "book".into(), is_on: true })]);
     let book = harness.get_by_label("book");
     assert!(book.accesskit_node().is_focused(), "the arrows move the one clicked");
 }

@@ -57,6 +57,7 @@ use crate::places::Places;
 use crate::runner::{Life, Run, Shared, Usage};
 use crate::seams::MediaWork;
 use crate::sign_in;
+use crate::takeover;
 use crate::times::{Due, Times};
 use crate::work::{Cancel, Key, Lanes, Pool, Work};
 
@@ -519,6 +520,11 @@ impl Core {
             self.put(found, choice.unwrap_or_default());
         }
         self.take_over(&new);
+        for (id, own) in &self.addons {
+            if let Err(error) = takeover::collections(&self.parts.paths, id, &own.keep) {
+                tracing::error!("The collections from before {id} were not read: {error}");
+            }
+        }
     }
 
     /// Takes a package in, in the place of the one of its id.
@@ -1327,12 +1333,10 @@ impl Core {
                 self.work(key, move |work| http::send(request, &own, &shared.lines, &*media, work));
             }
             Op::ReadFile { root, path } => {
-                let paths = self.parts.paths.clone();
-                self.work(key, move |_| files::read_in(&root, &paths, &path));
+                self.work(key, move |_| files::read_in(&root, &path));
             }
             Op::ListFiles { root, path } => {
-                let paths = self.parts.paths.clone();
-                self.work(key, move |_| files::list_in(&root, &paths, &path));
+                self.work(key, move |_| files::list_in(&root, &path));
             }
             Op::Offer { file, title } => {
                 let media = Arc::clone(&self.parts.media);

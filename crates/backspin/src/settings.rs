@@ -43,11 +43,11 @@
 
 use backspin_contract::clip::Clip;
 use backspin_contract::message::Level;
+pub use backspin_contract::op::SignIn;
 use backspin_contract::op::{Answer, Op, Question};
 use backspin_contract::package::{
     CLIP_SETTINGS, Setting, SettingChoice, SettingKind, SettingValue, SettingValues,
 };
-use backspin_contract::storage::SignIn;
 use backspin_contract::{Blob, decode, encode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};

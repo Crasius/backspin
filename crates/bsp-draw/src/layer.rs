@@ -158,7 +158,7 @@ fn reach(shapes: &[Shape]) -> Option<[[f32; 2]; 2]> {
             Shape::Circle { at, radius, .. } => add(&mut std::iter::once(*at), *radius),
             Shape::Ink { points, edge } => {
                 let widest = points.iter().map(|dot| dot.width).fold(0.0, f32::max);
-                let around = edge.map_or(0.0, |(width, _)| width);
+                let around = edge.map_or(0.0, |own| own.width);
                 // The curve swings a little beyond its points.
                 let beyond = 2.0 * widest + around + 8.0;
                 add(&mut points.iter().map(|dot| dot.at), beyond);

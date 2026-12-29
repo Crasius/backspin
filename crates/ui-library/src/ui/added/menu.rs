@@ -16,7 +16,7 @@ use std::rc::Rc;
 use backspin_contract::clip::ClipId as Id;
 use backspin_contract::link::About;
 use backspin_contract::op::Track;
-use backspin_contract::place::{Content, Contribution, Place};
+use backspin_contract::place::{Content, Contribution, Does as Becomes, Place};
 use backspin_contract::view::{MenuEntry, Value};
 use bsp_i18n::{Text, text};
 use bsp_model::clip::AudioTrackKind;
@@ -168,7 +168,7 @@ pub(in crate::ui) fn lines(target: &Target<'_>, is_open: bool) -> Vec<Line> {
         }
         let made = if let Some(why) = target.why(own) {
             vec![Line { why: Some(why.get().to_owned()), ..Line::of(own) }]
-        } else if own.asks {
+        } else if own.does == Becomes::Asks {
             let content = is_open.then(|| target.places.show(&added, about(target.clips)));
             match content.flatten().as_deref() {
                 Some(Content::Menu(entries)) => lines_of(&added, entries),

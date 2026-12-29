@@ -17,12 +17,16 @@
 //!   Windows for good. The old settings files stay.
 //! - **The public links** of Backspin Cloud lay in `shares.json` beside its settings. The add-on gets
 //!   them as its own list, and the engine the files that exist for them alone.
+//! - **The collections** lay in `collections.json` beside the settings, and which of them a clip is in
+//!   in the clip's own file. The add-on `organise` finds the first as its own list
+//!   ([`collections`]), the second as its own fact ([`filed`]). Neither file is written.
 //! - **The hours** were up to eight windows with days of the week; the first one counts, every day.
 
 use std::io;
 
 use backspin_contract::clip::{self as contract, Span};
-use backspin_contract::storage::{Folder, Published, S3, SignIn, Signed, Target};
+use backspin_contract::op::SignIn;
+use backspin_contract::storage::{Folder, Published, S3, Signed, Target};
 use backspin_contract::{Blob, encode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::files::load_settings;
@@ -31,6 +35,7 @@ use bsp_cloud::settings::{
     UploadKinds,
 };
 use bsp_model::addon::AddonId;
+use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
 use bsp_storage::storage::{Before, keep_link_files};
 use bsp_store::packages::name_in_sidecars;
@@ -213,6 +218,30 @@ pub(crate) fn take_over(
     keep.change_settings(None, &Blob(encode(&values)), By::User)?;
     let is_on = settings_file::load(paths).settings.addons.enabled(name_in_sidecars(id));
     Ok(Some(Taken { is_on, target, old }))
+}
+
+/// The add-on that keeps the collections, and what it saves them as.
+const ORGANISE: &str = "organise";
+const SHELF: &str = "Shelf";
+
+/// Gives [`ORGANISE`] the collections the user had before it, unless it has some of its own. A
+/// file that cannot be read stays as it is and is tried again at the next start.
+pub(crate) fn collections(paths: &AppPaths, id: &str, keep: &Keep) -> io::Result<()> {
+    let file = paths.config_dir().join("collections.json");
+    if id != ORGANISE || !file.exists() || keep.saved(SHELF).is_some() {
+        return Ok(());
+    }
+    let tree: Value = serde_json::from_slice(&std::fs::read(file)?)?;
+    keep.save(SHELF, &Blob(encode(&json!({ "tree": tree }))))
+}
+
+/// The collections a clip was put into before [`ORGANISE`] kept them, as that writes them. They are
+/// read from the clip's own file each time, so one that comes back from a storage years later is
+/// still in its place.
+pub(crate) fn filed(own: &[CollectionId]) -> Option<(String, Blob)> {
+    let own: Vec<String> = own.iter().map(ToString::to_string).collect();
+    let fact = || Blob(encode(&json!({ "collections": own })));
+    (!own.is_empty()).then(|| (format!("{ORGANISE}/filed"), fact()))
 }
 
 /// The new settings, where the clips go, and the old entry of the secrets.
@@ -474,6 +503,30 @@ mod tests {
         assert_eq!((&*place.path, &*place.user), (r"\\nas\clips", r"NAS\ada"));
         assert_eq!(values(&own)["user"], json!(r"NAS\ada"));
         assert_eq!(own.secret("password").unwrap().unwrap().expose(), "test-word");
+    }
+
+    #[test]
+    fn the_collections_are_taken_over_once_and_a_damaged_file_later() {
+        let scratch = Scratch::new("takeover-collections");
+        let own = keep(&scratch, ORGANISE, &[]);
+        let take = || collections(&scratch.paths, ORGANISE, &own);
+        let shelf = || own.saved(SHELF).map(|own| decode::<Value>(&own.0).unwrap());
+        take().unwrap();
+        assert_eq!(shelf(), None, "there was nothing");
+
+        let file = scratch.paths.config_dir().join("collections.json");
+        atomic::write(&file, b"{ damaged").unwrap();
+        assert!(take().is_err());
+        assert_eq!((shelf(), std::fs::read(&file).unwrap()), (None, b"{ damaged".to_vec()));
+
+        let before = r#"{"version":1,"collections":[{"id":"0a","name":"Best"}]}"#;
+        atomic::write(&file, before.as_bytes()).unwrap();
+        take().unwrap();
+        assert_eq!(shelf().unwrap()["tree"]["collections"][0]["name"], "Best");
+
+        own.save(SHELF, &Blob(encode(&json!({ "tree": {} })))).unwrap();
+        take().unwrap();
+        assert_eq!(shelf(), Some(json!({ "tree": {} })), "what the user did since stays");
     }
 
     /// A link as the add-on reads it.

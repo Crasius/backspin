@@ -27,8 +27,7 @@
     "delete": "Eliminar…",
     "actions": "Acciones de la colección",
     "nameless": "Colección",
-    "save_filter": "Guardar como colección",
-    "earlier": "No se pudieron leer tus colecciones anteriores"
+    "save_filter": "Guardar como colección"
   },
   "delete": {
     "title": "¿Eliminar “{name}”?",
@@ -142,7 +141,6 @@
     "full": "{count, plural, one {# clip ya tiene {most} etiquetas, no caben más} many {# clips ya tienen {most} etiquetas, no caben más} other {# clips ya tienen {most} etiquetas, no caben más}}"
   },
   "may": {
-    "change_clips": "para poner tus etiquetas en los clips",
-    "files": "para traer las colecciones que ya tienes"
+    "change_clips": "para poner tus etiquetas en los clips"
   }
 }

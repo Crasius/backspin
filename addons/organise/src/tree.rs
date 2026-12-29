@@ -3,7 +3,7 @@
 //! - **A name** is trimmed, has 1 to [`MOST_CHARS`] characters, and no sibling has it in any case.
 //! - **Every change is checked** and refused with its reason ([`Refusal`]); a refused change
 //!   leaves the tree as it was.
-//! - **What was read** from an earlier Backspin may hold anything: [`Tree::join`] gives a lost
+//! - **What was read** may hold anything, an earlier Backspin wrote it: [`Tree::join`] gives a lost
 //!   or circular parent's children to the top and a taken name a number.
 
 use std::collections::HashSet;
@@ -113,8 +113,25 @@ pub enum Wanted {
 /// All collections. See the module.
 #[data]
 #[derive(Default)]
+#[serde(from = "Read")]
 pub struct Tree {
     pub collections: Vec<Collection>,
+}
+
+/// As it lies on the disk.
+#[data]
+#[derive(Default)]
+#[serde(default)]
+struct Read {
+    collections: Vec<Collection>,
+}
+
+impl From<Read> for Tree {
+    fn from(read: Read) -> Self {
+        let mut tree = Self::default();
+        tree.join(read.collections);
+        tree
+    }
 }
 
 impl Tree {
@@ -268,8 +285,8 @@ impl Tree {
         Wanted::New { parent: None, name: typed.to_owned() }
     }
 
-    /// Takes over collections from elsewhere, in their order, behind the ones that are here.
-    pub fn join(&mut self, others: Vec<Collection>) {
+    /// Takes in collections from elsewhere, in their order, behind the ones that are here.
+    fn join(&mut self, others: Vec<Collection>) {
         let mut waiting = others;
         loop {
             let before = waiting.len();

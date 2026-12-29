@@ -23,6 +23,7 @@ pub use panel::CopyLine;
 use super::act::Intent;
 use super::layout::Places;
 use super::parts::{self, SIDE_PAD};
+use super::session::Aside;
 use super::{Stage, lanes, overlay, strip, trim, video};
 use crate::logic::keys::Command;
 use crate::logic::moments;
@@ -73,7 +74,8 @@ pub(super) fn detail_scroll(
 
 fn aside(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     ui_widgets::within(ui, rect, |ui| {
-        let is_new = !std::mem::replace(&mut stage.session.has_aside_shown, true);
+        let before = std::mem::replace(&mut stage.session.aside, Aside::Shown);
+        let is_new = before == Aside::New;
         detail_scroll(ui, rect, "viewer aside", is_new).show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ui.set_width(rect.width());

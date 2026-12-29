@@ -61,7 +61,7 @@ struct Placed<'m> {
     room_ends: f32,
 }
 
-fn place<'m>(marks: &'m [Mark], fraction: impl Fn(TimeSpan) -> f32, lane: Rect) -> Vec<Placed<'m>> {
+fn place(marks: &[Mark], fraction: impl Fn(TimeSpan) -> f32, lane: Rect) -> Vec<Placed<'_>> {
     let x_of = |millis: i64| filmstrip::x_at(lane, fraction(TimeSpan::from_millis(millis)));
     let mut placed: Vec<Placed<'_>> = marks
         .iter()
@@ -101,15 +101,15 @@ fn one(ui: &mut Ui, stage: &mut Stage<'_>, index: usize, lane: Rect) {
     let session = &*stage.session;
     let kinds = &session.entry.sidecar.kinds;
     let placed = place(marks, |at| session.fraction(at), lane);
-    let pointer = response.hover_pos();
+    let over = response.hover_pos();
     let is_at = |placed: &&Placed<'_>| {
-        pointer.is_some_and(|at| {
+        over.is_some_and(|at| {
             let near = if placed.mark.moment.length.0 > 0 { 0.0 } else { NEAR - SIGN / 2.0 };
             placed.time.expand2(vec2(near, 0.0)).x_range().contains(at.x)
         })
     };
     // The last one that covers the pointer is the one drawn on top.
-    let under = placed.iter().filter(is_at).next_back();
+    let under = placed.iter().rfind(is_at);
     for own in &placed {
         let is_under = under.is_some_and(|under| std::ptr::eq(under.mark, own.mark));
         paint(ui, &painter, own, (kinds, &palette), is_under);
@@ -128,7 +128,7 @@ fn one(ui: &mut Ui, stage: &mut Stage<'_>, index: usize, lane: Rect) {
     }
     let mark = under.map(|under| under.mark);
     let about = adds::about(session.entry.id);
-    let mut stands = stage.painter.as_mut();
+    let stands = stage.painter.as_mut();
     response.on_hover_ui_at_pointer(|ui| {
         ui.set_max_width(TIP);
         let small = |words: String| {
@@ -143,7 +143,7 @@ fn one(ui: &mut Ui, stage: &mut Stage<'_>, index: usize, lane: Rect) {
             ui.label(RichText::new(&mark.moment.label).font(TypeRole::Control.font()));
         }
         ui.label(small(time_of(mark)));
-        if let (Some(node), Some(painter)) = (&mark.detail, stands.as_deref_mut()) {
+        if let (Some(node), Some(painter)) = (&mark.detail, stands) {
             ui.add_space(tokens::SPACE_XS);
             Painter::node(painter, ui, added, &about, node);
         }

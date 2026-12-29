@@ -406,7 +406,7 @@ pub fn show(app: &mut App, ctx: &Context) {
             &Question {
                 id: id(&question),
                 title,
-                lines: &[text],
+                lines: &text.lines().collect::<Vec<_>>(),
                 yes,
                 is_destructive: *is_danger,
                 focus: Focus::No,

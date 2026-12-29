@@ -1,21 +1,42 @@
 //! What a card, a group and the timeline show.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use backspin_contract::clip::{Clip, ClipId, Moment, Span};
 use backspin_contract::drawing::Drawing;
+use backspin_contract::layer::Drawn;
+use backspin_contract::message::Level;
 use backspin_contract::place::{Badge, Card, NamedPicture};
 use backspin_contract::view::{Icon, Picture, Tone};
+use backspin_contract::{decode, encode};
+use serde::de::DeserializeOwned;
 
 use crate::action::Handler;
+use crate::run;
 use crate::view::{Entry, IntoView, View, entries};
 
-/// The frame an overlay paints, in the size of the picture it lies on.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The frame an overlay paints, in the pixels it has on the screen or in the video.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     pub at: Span,
     pub width: f32,
     pub height: f32,
+    /// The rest of how it is to be drawn: the size of a point, the values of its look, its pieces.
+    pub drawn: Rc<Drawn>,
+}
+
+impl Frame {
+    /// The values of the look the user chose ([`Layer::looks`]) as a struct of the add-on's own:
+    /// its fields are their keys.
+    ///
+    /// [`Layer::looks`]: backspin_contract::layer::Layer::looks
+    pub fn look<T: DeserializeOwned + Default>(&self) -> T {
+        decode(&encode(&self.drawn.values)).unwrap_or_else(|error| {
+            run::say_once(Level::Warning, "look", &format!("The look does not read: {error}"));
+            T::default()
+        })
+    }
 }
 
 /// The clips of each key, in the order of its first clip.

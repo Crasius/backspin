@@ -97,7 +97,7 @@ fn package() -> Package {
         changes_clip: true,
         on_selection: Some(SelectionButton { label: "Send".into(), ..SelectionButton::default() }),
         does: Does::Shows,
-        stands: Some([1.0, 0.25]),
+        layer: Some(Box::default()),
     };
     let kind = SettingKind::Number { min: -0.5, max: 1e300, step: 0.1, unit: "s".into() };
     let setup = Setup {

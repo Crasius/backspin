@@ -120,7 +120,7 @@ What an entry opens with `sheet::popup` stands at the clip it was picked on, and
 | `app.player_details("Tags", Self::tags)` | A part of the clip's details beside the player, under a heading of its own | `fn tags(&self, clip: &Clip) -> View` |
 | `app.moments(Self::moments)` | More on the timeline, or more words about what is there | `fn moments(&self, clip: &Clip) -> Vec<Mark>` |
 | `app.lane("Economy", Self::lane)` | A lane of its own under the timeline | `fn lane(&self, clip: &Clip) -> Vec<Mark>` |
-| `app.overlay("id", "Title", Self::paint)` | A layer over the picture, in the player and in an export | `fn paint(&self, clip: &Clip, frame: Frame) -> Drawing` |
+| `app.overlay("id", "Title", Self::paint)` | A layer over the picture, in the player and in an export | `fn paint(&self, clip: &Clip, frame: &Frame) -> Drawing` |
 
 A panel that has nothing to say about a clip returns `None`, and the whole panel is not there:
 
@@ -134,6 +134,62 @@ fn panel(&self, clip: &Clip) -> Option<View> {
 ```
 
 Every place takes `Option<View>` in the same way.
+
+### A layer the user can change
+
+`app.overlay(..).layer(Layer { .. })` puts a layer into the app's own editor: the user moves it and sizes it on the picture, picks a look and changes its values, for one clip, for a game or for all games. You say what there is, once, in `setup`; the app draws the editor, keeps what was chosen, takes it back and forth, and hands it to you with every frame:
+
+```rust
+app.overlay("trail", "Trail", Self::paint).layer(layer());
+```
+
+```rust
+/// What the user chose: the keys of the values are its fields.
+#[data]
+#[derive(Default)]
+#[serde(default)]
+struct Line {
+    width: u8,
+    colour: String,
+}
+
+fn layer() -> Layer {
+    let look = |id: &str, width: f64, colour: &str| Look {
+        id: id.to_owned(),
+        label: id.to_owned(),
+        values: [
+            ("width".to_owned(), SettingValue::Number(width)),
+            ("colour".to_owned(), SettingValue::Text(colour.to_owned())),
+        ]
+        .into(),
+    };
+    let width = Slider::new("width", (1.0, 8.0), 0.5).keeps(10.0).shows(1.0, "px");
+    let rows = vec![Row::new("Width", width)];
+    Layer {
+        spot: Spot { x: 9_000, y: 8_100, height: 2_000 },
+        looks: vec![look("Thin", 20.0, "#ffffff"), look("Bold", 60.0, "#4f8cff")],
+        sections: vec![Section { label: "Line".to_owned(), rows, ..Section::default() }],
+        ..Layer::default()
+    }
+}
+```
+
+```rust
+fn paint(&self, _: &Clip, frame: &Frame) -> Drawing {
+    let line = frame.look::<Line>();
+    let [red, green, blue] = from_hex(&line.colour).unwrap_or_default();
+    let width = f32::from(line.width) / 10.0 * frame.drawn.scale;
+    let ends = vec![[0.0, 0.0], [frame.width, frame.height]];
+    let colour = Color::Rgba(red, green, blue, 255);
+    Drawing::new(frame.width, frame.height).line(ends, width, colour)
+}
+```
+
+`frame.width` and `frame.height` are the pixels the layer has there, on the screen or in the video, and `frame.drawn.scale` of them are one point of the look: on a picture 1,080 high exactly one. The names come from `backspin::layer`.
+
+- A **section** holds rows, a **row** a slider, a switch, a choice or colours, each for one value by its key.
+- **Pieces** are for a layer that is a group, such as keys or counters: the user shows, hides, moves, sizes and names each. `frame.drawn.pieces` has the ones that are shown and where.
+- Shapes are drawn the same on the screen and in a video. What reaches past the layer's own size is drawn too: a glow, the edge of a plate.
 
 ## Settings
 

@@ -9,14 +9,14 @@ use bsp_store::library::input::input_path;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 
+use super::Clip;
 use super::host_circle::{shoot, start};
 use super::viewer_walkthrough::viewer_shown;
-use super::{Clip, Stage};
 use crate::app::ui_state::UiState;
 
 const ADDONS: [&str; 2] = ["mouse-overlay", "keyboard-overlay"];
 /// What a screen reader calls the two layers on the picture, before how they are moved.
-const LAYERS: [&str; 2] = ["Mouse trail", "Keys"];
+const LAYERS: [&str; 2] = ["Mouse overlay", "Keyboard overlay"];
 
 #[test]
 #[ignore = "needs the built host (BSP_HOST_PROGRAMS) and a profile (BACKSPIN_PROFILE)"]
@@ -40,7 +40,7 @@ fn the_mouse_and_the_keys_of_a_clip_stand_over_its_picture() {
     stage.settle();
     stage.harness.get_by_label_contains("With input,").click();
     viewer_shown(&mut stage);
-    // Off at first, as every layer.
+    // Off at first, as for every clip.
     stage.harness.key_press(egui::Key::T);
     stage.settle();
     stage.until_drawn("the layers stand on the picture", |stage| {
@@ -50,44 +50,4 @@ fn the_mouse_and_the_keys_of_a_clip_stand_over_its_picture() {
     });
     stage.settle();
     shoot(&mut stage, "overlay-viewer");
-}
-
-/// The keyboard's page in the settings: which keys, and where each stands with what it says.
-#[test]
-#[ignore = "needs the built host (BSP_HOST_PROGRAMS) and a profile (BACKSPIN_PROFILE)"]
-fn the_keys_are_chosen_and_arranged_on_a_page_of_their_own() {
-    let mut stage = start("circle-keys", &UiState::default());
-    // No add-on is on yet, so the app has no need of the host.
-    stage.harness.state().host.start();
-    stage.until("the host says what there is", |app| app.host.places.is_known());
-    stage.harness.state().host.places.switch("keyboard-overlay", true);
-    stage.until("its page is there", |app| {
-        app.host.places.at(&Place::Settings, None).iter().any(|own| own.addon == "keyboard-overlay")
-    });
-    stage.harness.get_by_role_and_label(Role::Button, "Settings").click();
-    stage.settle();
-    stage.harness.get_by_role_and_label(Role::Button, "Key overlay").click();
-    stage.until_drawn("the keys to choose", |stage| {
-        stage.harness.query_by_label("Which keys").is_some()
-    });
-    stage.settle();
-    shoot(&mut stage, "keys-choose");
-    stage.harness.get_by_label("Arrange them").click();
-    let one = |stage: &Stage| {
-        stage.harness.query_by_role_and_label(Role::Button, "1").map(|own| own.rect())
-    };
-    stage.until_drawn("the keys on their board", |stage| {
-        stage.harness.query_by_label_contains("Click a key to move it").is_some()
-    });
-    stage.settle();
-    let before = one(&stage).unwrap();
-    stage.harness.get_by_role_and_label(Role::Button, "1").click();
-    stage.until_drawn("what can be done with it", |stage| {
-        stage.harness.query_by_label("Put it back").is_some()
-    });
-    // The row of the F keys above it is free.
-    stage.harness.key_press(egui::Key::ArrowUp);
-    stage.until_drawn("it moved", |stage| one(stage).is_some_and(|own| own.top() < before.top()));
-    stage.settle();
-    shoot(&mut stage, "keys-arrange");
 }

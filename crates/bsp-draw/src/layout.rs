@@ -6,7 +6,6 @@
 //! before it, and the ones that grow share the height that is left.
 
 use backspin_contract::view::{Align, Icon, Kind, Look, Node, Picture, Space, TextStyle};
-use resvg::tiny_skia::LineCap;
 
 use crate::canvas::{Canvas, Ink, Rect, dark, faded, tone};
 use crate::text::{Line, Set, Words};
@@ -516,10 +515,5 @@ impl<'a> Drawer<'a> {
         let at = [rect.at[0], rect.centre()[1] - set.line / 2.0];
         let path = self.words.outline(&lines, set, (at, rect.size[0], 0.5));
         self.canvas.fill(path.as_ref(), dark::MUTED);
-    }
-
-    /// A line through `path` with round ends.
-    pub(crate) fn line(&mut self, path: Option<&resvg::tiny_skia::Path>, (width, ink): (f32, Ink)) {
-        self.canvas.stroke(path, (width, LineCap::Round), ink);
     }
 }

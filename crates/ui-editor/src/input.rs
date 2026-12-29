@@ -2,12 +2,13 @@
 //! `<stem>.bspinput` and the work on it off the UI thread.
 //!
 //! - **Whether a clip has one** is one look at the folder when the clip opens ([`has_track`]),
-//!   so the page stands in its final layout from its first frame (the lane is there only for a
-//!   clip with input data). Nothing is read on the UI thread.
+//!   so the page stands in its final layout from its first frame (the lane and the Overlay
+//!   section are there only for a clip with input data). Nothing is read on the UI thread.
 //! - **Opening** ([`open`]) runs on a worker: one pass over the track for the lane (the mouse's
-//!   speed in [`LANE_STEPS`] steps over the video's length, the clicks and key presses). What
-//!   stands over the picture is drawn by add-ons, which ask the host for the track. A file this
-//!   build cannot read is a state ([`Unreadable`]), not an error: the lane says why.
+//!   speed in [`LANE_STEPS`] steps over the video's length, the clicks and key presses) and for
+//!   what the overlay's inspector says of the track. The overlay's parts are drawn by add-ons,
+//!   which ask the host for the track. A file this build cannot read is a state ([`Unreadable`]),
+//!   not an error: the clip plays without its layer and the section says why.
 //! - **The saves** carry the track ([`cut_beside`]): the lossless cut of the companion beside
 //!   the new video, where `bsp_store::library` finds it.
 
@@ -16,8 +17,10 @@ use std::io::{self, BufReader, BufWriter, Write};
 use std::path::Path;
 use std::sync::mpsc::Sender;
 
+use backspin_contract::input::About;
 use bsp_i18n::{Kept, t, text};
 use bsp_input::file::{self, ChunkIndex, Overview, ReadError};
+use bsp_input::shared;
 use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
 use bsp_store::library::input::input_path;
@@ -27,6 +30,7 @@ use crate::stage::jobs::Done;
 
 /// The lane's steps of time: about one per two points of the strip at 1440 by 900 (ours).
 pub const LANE_STEPS: usize = 600;
+
 /// Why a clip's input track does not show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unreadable {
@@ -53,8 +57,15 @@ impl Unreadable {
     }
 }
 
-/// What a job read of a track: what its lane is drawn from, or why there is nothing.
-pub type Arrived = Result<Box<Overview>, Unreadable>;
+/// A readable track as the stage holds it.
+pub struct Ready {
+    pub overview: Overview,
+    /// What the overlay's parts are told of the track.
+    pub about: About,
+}
+
+/// What a job read of a track, or why there is nothing.
+pub type Arrived = Result<Box<Ready>, Unreadable>;
 
 /// Whether the clip whose video is `video` has an input track beside it.
 pub fn has_track(video: &Path) -> bool {
@@ -79,7 +90,7 @@ pub fn open(
 ) {
     let (video, done) = (video.to_path_buf(), done.clone());
     spawner.spawn(move || {
-        let arrived = read_overview(&video, duration).map(Box::new).map_err(|error| {
+        let arrived = read_open(&video, duration).map(Box::new).map_err(|error| {
             tracing::warn!(%error, "editor: the clip's input track was not opened");
             Unreadable::of(&error)
         });
@@ -88,24 +99,62 @@ pub fn open(
     });
 }
 
-fn read_overview(video: &Path, duration: TimeSpan) -> Result<Overview, ReadError> {
+fn read_open(video: &Path, duration: TimeSpan) -> Result<Ready, ReadError> {
     let mut src = reader(video)?;
     let index = ChunkIndex::scan(&mut src)?;
     let lead_ms = index.header().lead_ms;
     let span_ms = (lead_ms, track_ms(duration, lead_ms));
-    Overview::scan(&index, &mut src, span_ms, LANE_STEPS)
+    let overview = Overview::scan(&index, &mut src, span_ms, LANE_STEPS)?;
+    let about = shared::about(&overview);
+    Ok(Ready { overview, about })
 }
 
 /// Where the open clip's track stands.
 pub enum State {
+    /// The clip has none: only what an add-on draws without one can stand over it.
+    Missing(Box<Ready>),
     Loading,
-    Ready(Box<Overview>),
+    Ready(Box<Ready>),
     Unreadable(Unreadable),
 }
 
-impl From<Arrived> for State {
-    fn from(arrived: Arrived) -> Self {
-        arrived.map_or_else(Self::Unreadable, Self::Ready)
+/// The open clip's input track (module doc).
+pub struct Layer {
+    pub state: State,
+}
+
+impl Layer {
+    /// For a clip without a track.
+    pub fn missing() -> Self {
+        let nothing = Ready { overview: Overview::default(), about: About::default() };
+        Self { state: State::Missing(Box::new(nothing)) }
+    }
+
+    pub const fn has_track(&self) -> bool {
+        !matches!(self.state, State::Missing(_))
+    }
+
+    /// The track of clip `id` beside `video`, being opened.
+    pub fn open(
+        id: ClipId,
+        video: &Path,
+        duration: TimeSpan,
+        jobs: (&Spawner, &Sender<Done>),
+    ) -> Self {
+        open(id, video, duration, jobs);
+        Self { state: State::Loading }
+    }
+
+    pub fn ready(&self) -> Option<&Ready> {
+        match &self.state {
+            State::Ready(ready) | State::Missing(ready) => Some(ready),
+            State::Loading | State::Unreadable(_) => None,
+        }
+    }
+
+    /// Takes what a job sent.
+    pub fn arrived(&mut self, arrived: Arrived) {
+        self.state = arrived.map_or_else(State::Unreadable, State::Ready);
     }
 }
 

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{Clip, ClipId, Moment, Origin, Span};
 use crate::drawing::Drawing;
+use crate::layer::{Drawn, Layer};
 use crate::op::Track;
 use crate::storage::Storage;
 use crate::view::{Icon, MenuEntry, Node, Picture, Tone};
@@ -216,10 +217,9 @@ pub struct Contribution {
     /// What becomes of it when its place appears or the user picks it.
     #[serde(default, skip_serializing_if = "is_default")]
     pub does: Does,
-    /// Where an overlay smaller than the picture stands until the user moves it: across and down,
-    /// from 0 (left, top) to 1 (right, bottom). In the middle without it.
+    /// What the app's editor knows of an overlay. One without it covers the picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stands: Option<[f32; 2]>,
+    pub layer: Option<Box<Layer>>,
 }
 
 impl Contribution {
@@ -251,7 +251,7 @@ impl Contribution {
             changes_clip: false,
             on_selection: None,
             does,
-            stands: None,
+            layer: None,
         }
     }
 }
@@ -308,11 +308,10 @@ pub enum Subject {
     /// Frames to paint ahead: `count` of them, from `from`, `step_us` apart.
     Frames {
         clip: Box<Clip>,
-        /// The picture's size in points.
-        size: [u32; 2],
         from: Span,
         step_us: u32,
         count: u32,
+        drawn: Box<Drawn>,
     },
     /// What a sheet or a region was opened with; the add-on's own data.
     Own(Blob),

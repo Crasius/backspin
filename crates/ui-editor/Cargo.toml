@@ -40,9 +40,6 @@ tracing.workspace = true
 test-support = []
 
 [dev-dependencies]
-# The add-on for collections and tags at work beside the player (`tests/editor/organise.rs`).
-bsp-addon-stage.workspace = true
-organise.workspace = true
 # The check of the locale files.
 bsp-i18n = { workspace = true, features = ["test-support"] }
 # The real-MP4 fixture clips of the walkthroughs.
@@ -57,5 +54,10 @@ ui-editor = { workspace = true, features = ["test-support"] }
 ui-theme = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true
 serde_json.workspace = true
+# The add-ons of the viewer as the app ships them: the two overlays, the collections and the tags.
+bsp-addon-stage.workspace = true
+keyboard-overlay.workspace = true
+mouse-overlay.workspace = true
+organise.workspace = true
 # The stand-in frames of the shots (the fixture stills, `test_support`).
 image.workspace = true

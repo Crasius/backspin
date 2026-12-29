@@ -10,8 +10,8 @@
 //!   it sees what the new start shows ([`Core::start`]).
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
 use backspin_contract::link::{Condition, FromHost};
 use backspin_contract::op::FaultKind;
@@ -21,6 +21,7 @@ use super::clients::show;
 use super::interfaces::Call;
 use super::{Core, Own, Up, clock};
 use crate::library::fault;
+use crate::runner::input::Inputs;
 use crate::runner::mail::{Letter, Mail};
 use crate::runner::{Life, Run};
 use crate::work::Key;
@@ -79,7 +80,7 @@ impl Core {
             keep: Arc::clone(&own.keep),
             refused: Arc::clone(&own.refused),
             stored: Arc::clone(&own.stored),
-            inputs: Mutex::default(),
+            inputs: Inputs::default(),
             usage: Arc::clone(&own.usage),
             mail: Arc::clone(&mail),
             life: Arc::clone(&life),

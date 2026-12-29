@@ -14,13 +14,14 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use backspin_contract::drawing::Face as FaceName;
 use harfrust::{Feature, ShapeOptions, ShaperData, ShaperInstance, UnicodeBuffer};
 use resvg::tiny_skia::{Path, PathBuilder};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
-const INTER: &[u8] = include_bytes!("../../ui-theme/assets/fonts/Inter-Variable.ttf");
+pub(crate) const INTER: &[u8] = include_bytes!("../../ui-theme/assets/fonts/Inter-Variable.ttf");
 
 /// Windows' faces for what Inter lacks, in the order they are asked: other alphabets, Chinese,
 /// Korean, Japanese, signs.
@@ -97,11 +98,25 @@ fn clings(letter: char) -> bool {
         || matches!(letter, '\u{300}'..='\u{36f}' | '\u{200b}'..='\u{200f}' | '\u{fe00}'..='\u{fe0f}')
 }
 
-/// The file `file` of Windows' font folder.
-fn system_face(file: &str) -> Option<Face> {
+/// The file of a face that is Windows' own, as the app takes it: `None` for Inter. Bahnschrift is
+/// one variable file; Segoe UI has no weight of 500, so its regular file stands for it.
+pub(crate) const fn file_of(face: FaceName, is_bold: bool) -> Option<&'static str> {
+    match face {
+        FaceName::App => None,
+        FaceName::Narrow => Some("bahnschrift.ttf"),
+        FaceName::Plain if is_bold => Some("segoeuib.ttf"),
+        FaceName::Plain => Some("segoeui.ttf"),
+    }
+}
+
+/// What is in the file `file` of Windows' font folder.
+pub(crate) fn system_bytes(file: &str) -> Option<Vec<u8>> {
     let folder = std::env::var_os("WINDIR").map(std::path::PathBuf::from)?;
-    let bytes = std::fs::read(folder.join("Fonts").join(file)).ok()?;
-    Some(Face { bytes: Cow::Owned(bytes) })
+    std::fs::read(folder.join("Fonts").join(file)).ok()
+}
+
+fn system_face(file: &str) -> Option<Face> {
+    Some(Face { bytes: Cow::Owned(system_bytes(file)?) })
 }
 
 impl Words {

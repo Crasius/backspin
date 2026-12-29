@@ -322,10 +322,16 @@ impl Stage {
             });
             own.collect()
         };
+        self.everybody_hears(&ToAddon::Changed(Changed::Clips(clips.to_vec())));
         for (view, addon, contribution, about) in views {
+            // The input drawn on a frame is no part of what is said of the clip.
+            if matches!(about, About::Frames { clip, .. } if clips.contains(&clip))
+                && let Some(open) = self.0.views.borrow_mut().get_mut(&view)
+            {
+                open.subject = None;
+            }
             self.show(view, addon, contribution, about);
         }
-        self.everybody_hears(&ToAddon::Changed(Changed::Clips(clips.to_vec())));
     }
 
     fn everybody_hears(&self, message: &ToAddon) {
@@ -364,6 +370,7 @@ impl Link for Stage {
             ToHost::Answer { ask, result } => self.answered(ask, result),
             ToHost::ClipsChanged(clips) => {
                 self.0.clips.borrow_mut().look(&clips);
+                self.0.addons.borrow().iter().for_each(|own| own.kept.clips_changed());
                 self.clips_changed(&clips);
             }
             ToHost::Switch { addon, is_on } => {

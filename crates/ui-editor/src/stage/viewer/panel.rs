@@ -30,7 +30,7 @@ use ui_widgets::controls::{dropdown, tabs};
 use super::super::act::Intent;
 use super::super::adds::{self, Stands};
 use super::super::parts::{self, SIDE_PAD};
-use super::super::{Stage, layer_look, presets};
+use super::super::{Stage, overlay, presets};
 use crate::logic::keys::Command;
 
 /// The room between the head's and the foot's buttons.
@@ -68,7 +68,7 @@ pub(in super::super) fn show(
     let compact = rect.width() < viewer::PANEL;
     let inset = if compact { tokens::SPACE_S } else { 0.0 };
     let head = Rect::from_min_size(inner.min, vec2(inner.width(), viewer::PANEL_HEAD - inset));
-    if let Some(title) = stage.session.looks.title(&stage.layers.over) {
+    if let Some(part) = overlay::selected(stage) {
         let back = ui_widgets::layout::panel::page_head_in(ui, head, |ui| {
             let back = Button::secondary(t!("hint.back"))
                 .with_icon(icons::CARET_LEFT)
@@ -76,7 +76,7 @@ pub(in super::super) fn show(
                 .named(t!("viewer.back_to_details"))
                 .tooltip(t!("viewer.back_to_details"))
                 .show(ui);
-            ui_widgets::layout::panel::head_title(ui, &title);
+            ui_widgets::layout::panel::head_title(ui, t!("overlay.name"));
             back.clicked()
         });
         if back {
@@ -88,8 +88,7 @@ pub(in super::super) fn show(
         );
         facts(ui, stage, info);
         let start = pos2(rect.left(), info.bottom() + tokens::SPACE_S);
-        let room = Rect::from_min_max(start, rect.max);
-        layer_look::show(ui, stage, room);
+        overlay::inspector::show(ui, stage, Rect::from_min_max(start, rect.max), part);
         return;
     }
     let foot_top = (inner.bottom() - (viewer::PANEL_FOOT - inset)).max(head.bottom());

@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use bsp_ipc::{EXPORT_CANCEL, EXPORT_PAUSE, EXPORT_RESUME, ExportJob, ExportNotice};
 use bsp_model::settings::export_file_name;
 
-use super::layers::{Layers, NoLayers, Stop};
+use super::layers::{ForClip, Layers, NoLayers, Stop};
 use super::queue::{Order, Told, Word};
 use crate::platform;
 
@@ -234,10 +234,12 @@ fn supervise(order: &Order, (job_dir, layers): (&Path, &Layers), tell: &Tell, in
     let destination = order.folder.join(name);
     tell(Told::Named(destination.clone()));
     let mut drawn = None;
-    if make.has_layers {
-        let clip = (order.source.as_path(), order.range);
+    if let Some(overlay) = make.overlay.clone() {
+        let clip = ForClip { source: order.source.clone(), range: order.range, overlay };
         match layers.gather(clip, job_dir, |stop| input.waits(stop)) {
             Ok(file) => drawn = file,
+            // A copy of a clip whose track does not read is the clip without it.
+            Err(NoLayers::NoInput) => {}
             // As for the job file below; a cancelled export tells its end alone.
             Err(NoLayers::Cancelled | NoLayers::NoFile) => return,
         }

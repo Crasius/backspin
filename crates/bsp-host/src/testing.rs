@@ -16,6 +16,7 @@ use bsp_store::AppPaths;
 use crate::keep::{By, Keep};
 use crate::library::{Desk, Library};
 use crate::runner;
+use crate::runner::input::Inputs;
 
 /// The clips of a library, read and changed as the host does it, each time at once.
 pub struct Clips {
@@ -51,11 +52,13 @@ impl Clips {
 pub struct Kept {
     id: String,
     keep: Keep,
+    inputs: Inputs,
 }
 
 impl Kept {
     pub fn open(paths: &AppPaths, package: &Package) -> Self {
-        Self { id: package.id.clone(), keep: Keep::open(paths, package, KeyStore::in_memory()) }
+        let keep = Keep::open(paths, package, KeyStore::in_memory());
+        Self { id: package.id.clone(), keep, inputs: Inputs::default() }
     }
 
     pub fn save(&self, name: &str, value: &Blob) -> io::Result<()> {
@@ -66,7 +69,13 @@ impl Kept {
         self.keep.change_settings(game, values, By::AddOn)
     }
 
-    /// Answers what an add-on asks of its clips and of what it kept; `None` for anything else.
+    /// Clips changed: the files that were recorded beside them may be others.
+    pub fn clips_changed(&self) {
+        self.inputs.forget();
+    }
+
+    /// Answers what an add-on asks of its clips, of what was recorded beside them and of what it kept;
+    /// `None` for anything else.
     pub fn answer(&self, question: &Question, clips: &Clips) -> Option<Answer> {
         let library = clips.library.clips();
         Some(match question {
@@ -78,6 +87,13 @@ impl Kept {
             Question::Settings { game } => Answer::Settings(self.keep.settings(game.as_deref())),
             Question::Saved(name) => Answer::Saved(self.keep.saved(name)),
             Question::HasSecret(name) => Answer::HasSecret(self.keep.has_secret(name)),
+            Question::AboutInput(clip) => {
+                Answer::AboutInput(self.inputs.about(&clips.library, *clip).map(Box::new))
+            }
+            Question::Input { clip, from, to } => {
+                let input = self.inputs.between(&clips.library, *clip, (*from, *to));
+                Answer::Input(input.map(Box::new))
+            }
             _ => return None,
         })
     }

@@ -21,7 +21,7 @@ impl Layer {
     /// As wide as the mouse has moved, as high as `W` is down.
     #[expect(clippy::unused_self, reason = "a painter is a method, as in any add-on")]
     #[expect(clippy::cast_precision_loss, reason = "a few steps")]
-    fn paint(&self, clip: &Clip, frame: Frame) -> Drawing {
+    fn paint(&self, clip: &Clip, frame: &Frame) -> Drawing {
         let Some(own) = input::between(clip, frame.at, frame.at) else { return Drawing::default() };
         let is_now = |at: i32| i64::from(at) <= frame.at.0;
         let moved = own.mouse.iter().filter(|own| is_now(own.at)).map(|own| i64::from(own.x));
@@ -47,10 +47,10 @@ fn whole() -> Input {
 fn frames(clip: Clip, from: i64) -> Subject {
     Subject::Frames {
         clip: Box::new(clip),
-        size: [1920, 1080],
         from: Span(from),
         step_us: 500_000,
         count: 3,
+        drawn: Box::default(),
     }
 }
 

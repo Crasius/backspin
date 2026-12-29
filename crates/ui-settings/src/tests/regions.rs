@@ -234,8 +234,17 @@ fn the_keys_alone_make_move_size_and_remove_a_region() {
 }
 
 /// A clip of CS2 made at `made` whose picture is `picture` (its video beside it, never read).
-fn clip_of(made: WallTime, picture: &std::path::Path) -> crate::LibraryClip {
-    crate::LibraryClip { game: cs2(), created: made, video: picture.with_extension("mp4") }
+fn clip_of(id: u128, made: WallTime, picture: &std::path::Path) -> crate::LibraryClip {
+    crate::LibraryClip {
+        id: bsp_model::ids::ClipId::from_u128(id),
+        game: cs2(),
+        game_name: "Counter-Strike 2".to_owned(),
+        title: format!("Clip {id}"),
+        created: made,
+        duration: TimeSpan::from_secs(30),
+        video: picture.with_extension("mp4"),
+        is_here: true,
+    }
 }
 
 /// A picture of 816 by 459 for the board's still: a dark ground with a bright cross in its
@@ -282,7 +291,7 @@ fn a_game_has_its_own_regions_on_the_still_of_its_newest_clip_and_at_most_four()
     harness
         .state_mut()
         .page_mut()
-        .set_clips(&[clip_of(at_ms(1_000), &older), clip_of(at_ms(2_000), &newest)]);
+        .set_clips(vec![clip_of(1, at_ms(1_000), &older), clip_of(2, at_ms(2_000), &newest)]);
 
     open_tab(&mut harness, "Counter-Strike 2", "Recording");
     assert!(shows(&harness, "1 region"), "the game follows the regions of all games");
@@ -370,8 +379,8 @@ fn a_still_of_another_shape_is_letterboxed_and_the_regions_lie_on_the_picture() 
     harness.run_settled();
     // 21:9, as an ultrawide game's clip.
     let wide = still_of(&scratch, (816, 350), "wide.jpg");
-    let clip = clip_of(WallTime::from_unix_millis(1), &wide);
-    harness.state_mut().page_mut().set_clips(&[clip]);
+    let clip = clip_of(1, WallTime::from_unix_millis(1), &wide);
+    harness.state_mut().page_mut().set_clips(vec![clip]);
     open_tab(&mut harness, "Counter-Strike 2", "Recording");
     let board = open_board(&mut harness);
     writes_end(&harness);

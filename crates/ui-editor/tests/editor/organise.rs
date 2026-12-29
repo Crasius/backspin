@@ -2,11 +2,8 @@
 //! in the rig's folder: what it writes into the open clip's file comes back to the stage as the
 //! library reads it.
 
-use backspin_contract::clip::Time;
-use bsp_addon_stage::Stage;
 use bsp_model::clip::Sidecar;
 use bsp_model::collection::CollectionId;
-use bsp_store::AppPaths;
 use bsp_store::library;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -14,20 +11,15 @@ use ui_editor::Editor;
 
 use crate::file::{ClipFilter, Collections};
 use crate::fixture;
+use crate::overlays::Overlays;
 use crate::rig::Rig;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the add-on's part of the rig stands beside it")]
 impl Rig {
     /// Brings the add-on, with the collections `held` in the user's file.
     pub fn organise(&mut self, held: &Collections) {
-        let root = self.dir.path();
-        let paths = AppPaths::new(root.join("config"), root.join("local"), root.to_path_buf());
-        held.save(&paths);
-        let stage = Stage::new(paths, Time(fixture::NOW.as_unix_millis()));
-        let stage = stage.with::<organise::TheAddon>("organise", "Collections and tags", "stack");
-        let shell = self.harness.state_mut();
-        shell.added = Some(stage.places());
-        shell.stage = Some(stage);
+        let overlays = Overlays::organised(&self.name, self.dir.path(), held);
+        self.harness.state_mut().overlays = Some(overlays);
         self.settle_tree("what the add-on shows", |tree| {
             tree.query_by_label("Collections").is_some()
         });

@@ -3,84 +3,79 @@
     "name": "Rastro del mouse",
     "description": "Dibuja sobre el clip cómo se movió tu mouse."
   },
-  "groups": {
-    "movement": "Movimiento",
-    "line": "Línea",
-    "pad": "Pad"
-  },
-  "settings": {
-    "look": "Estilo",
-    "is_own": {
-      "name": "Tu propio estilo",
-      "hint": "Usa todo lo de abajo en lugar del estilo de arriba."
-    },
-    "mode": "Cuando el mouse sale del pad",
-    "fits": {
-      "name": "Ajustar el pad a cada clip",
-      "hint": "Un movimiento rápido ocupa dos quintos del pad."
-    },
-    "counts": {
-      "name": "Counts del mouse a lo ancho del pad",
-      "hint": "Vale cuando el pad no se ajusta al clip."
-    },
-    "trail": "Duración del rastro",
-    "width": "Ancho de la línea",
-    "color": "Color",
-    "speed": "La velocidad se ve como",
-    "clicks": "Mostrar clics",
-    "behind": "Detrás de la línea",
-    "plate": "Color de la placa",
-    "strength": "Intensidad de la placa",
-    "corners": "Esquinas",
-    "padding": "Margen",
-    "opacity": "Opacidad"
-  },
-  "choices": {
-    "preset": {
-      "plate": {
-        "name": "Placa",
-        "hint": "Una línea blanca sobre una placa oscura, legible en cualquier escena."
-      },
-      "ink": {
-        "name": "Tinta",
-        "hint": "Solo la línea, más fina donde el mouse va rápido."
-      },
-      "heat": {
-        "name": "Calor",
-        "hint": "Vuelve al centro como un resorte y brilla con la velocidad."
-      }
-    },
-    "mode": {
-      "wrap": "Vuelve a entrar por el otro lado",
-      "pan": "El pad se mueve con él",
-      "spring": "La línea vuelve al centro como un resorte"
-    },
-    "speed": {
-      "nothing": "Nada",
-      "width": "Grosor",
-      "color": "Color"
-    },
-    "behind": {
-      "nothing": "Nada",
-      "plate": "Placa",
-      "dots": "Placa con puntos"
-    },
-    "line": {
-      "white": "Blanco",
-      "blue": "Azul",
-      "amber": "Ámbar",
-      "green": "Verde",
-      "red": "Rojo",
-      "violet": "Violeta"
-    },
-    "plate": {
-      "black": "Negro",
-      "graphite": "Grafito",
-      "white": "Blanco",
-      "blue": "Azul"
-    }
+  "look": "Estilo del mouse",
+  "part": {
+    "mouse": "Mouse",
+    "pad": "Overlay del mouse. Las flechas lo mueven; Mayús y las flechas cambian su tamaño.",
+    "size_pad": "Cambiar el tamaño del overlay del mouse"
   },
   "may": {
     "input": "para dibujar cómo se movió tu mouse"
+  },
+  "overlay": {
+    "pad": {
+      "plate": "Placa",
+      "ink": "Tinta",
+      "heat": "Calor"
+    },
+    "trail": {
+      "wrap": "Continuo",
+      "pan": "Paneo",
+      "spring": "Resorte"
+    },
+    "speed": {
+      "off": "No",
+      "width": "Grosor",
+      "colour": "Color"
+    },
+    "behind": {
+      "none": "Ninguno",
+      "plate": "Placa",
+      "grid": "Rejilla"
+    }
+  },
+  "search": "aspecto placa tinta calor rastro",
+  "customize": "Personalizar el overlay del mouse",
+  "tray": {
+    "trail": "{mode}, rastro {trail_ms} s"
+  },
+  "mouse": {
+    "place": "Posición",
+    "size": "Tamaño",
+    "movement": "Movimiento",
+    "trail": "Rastro",
+    "backdrop": "Fondo",
+    "sensitivity": "Sensibilidad",
+    "sensitivity_name": "Sensibilidad automática",
+    "auto": "Auto",
+    "mode": "Modo",
+    "counts": "Counts a lo ancho del pad",
+    "padding": "Margen",
+    "length": "Duración",
+    "length_name": "Duración del rastro",
+    "line": "Línea",
+    "line_name": "Ancho de la línea",
+    "speed": "Velocidad",
+    "clicks": "Clics",
+    "clicks_name": "Mostrar clics",
+    "colour": "Color",
+    "line_colour_name": "Color de la línea",
+    "opacity": "Opacidad",
+    "kind": "Tipo",
+    "plate_colour_name": "Color de la placa",
+    "strength": "Intensidad",
+    "strength_name": "Intensidad de la placa",
+    "corners": "Esquinas",
+    "corners_name": "Esquinas de la placa"
+  },
+  "colour": {
+    "white": "Blanco",
+    "blue": "Azul",
+    "amber": "Ámbar",
+    "green": "Verde",
+    "red": "Rojo",
+    "violet": "Violeta",
+    "black": "Negro",
+    "graphite": "Grafito"
   }
 }

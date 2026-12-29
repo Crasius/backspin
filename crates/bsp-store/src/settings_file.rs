@@ -106,7 +106,6 @@ fn from_sections(mut sections: Map<String, Value>) -> (Settings, Vec<String>) {
         playback: section(take("playback"), &mut lost),
         addons: section(take("addons"), &mut lost),
         overlay: section(take("overlay"), &mut lost),
-        layers: section(take("layers"), &mut lost),
         export: section(take("export"), &mut lost),
     };
     (settings, lost)

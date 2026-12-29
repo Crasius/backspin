@@ -57,7 +57,6 @@ pub(crate) fn sidecar(id: u128, game: &str, kind: ClipKind, created_ms: i64) -> 
         brought_back: false,
         moved_from: Vec::new(),
         input_removed: false,
-        layers: bsp_model::clip::layers::Own::Unsaid,
         ext: std::collections::BTreeMap::new(),
         collections: Vec::new(),
         rounds: Vec::new(),

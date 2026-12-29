@@ -30,8 +30,9 @@ use bsp_ipc::storage::message::Outcome;
 use bsp_ipc::storage::message::action::BRING_BACK;
 use bsp_ipc::{ExportFailure, VideoAsk};
 use bsp_media::test_support::{write_clip, write_full_chroma_clip};
-use bsp_model::clip::{AudioTrackKind, Layers, VideoCodec};
-use bsp_model::settings::{LayerSettings, Limit, Picture, Settings};
+use bsp_model::clip::overlay::InputOverlay;
+use bsp_model::clip::{AudioTrackKind, VideoCodec};
+use bsp_model::settings::{Limit, OverlaySettings, Picture, Settings};
 use bsp_model::stats::RecorderState;
 use bsp_store::{AppPaths, settings_file};
 
@@ -226,10 +227,10 @@ fn net_a_picture_no_browser_shows_is_encoded_again() {
     let (rig, _service) = sharing(|video| {
         write_clip(video, &[AudioTrackKind::Game], None);
     });
-    let all = Some(Layers { on: true, ..Layers::default() });
-    let layers = LayerSettings { all, ..LayerSettings::default() };
+    let defaults = InputOverlay { on: true, ..InputOverlay::default() };
+    let overlay = OverlaySettings { defaults, ..OverlaySettings::default() };
     let folder = |name: &str| rig.dir.join(name);
     let paths = AppPaths::new(folder("config"), folder("local"), folder("clips"));
-    settings_file::save(&paths, &Settings { layers, ..Settings::default() }).unwrap();
+    settings_file::save(&paths, &Settings { overlay, ..Settings::default() }).unwrap();
     assert!(encoded(&rig));
 }

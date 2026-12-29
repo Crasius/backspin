@@ -118,6 +118,10 @@ impl ClipFiles for NoWrites {
         Err(REFUSED.into())
     }
 
+    fn remove_input(&self, _entry: &ClipEntry) -> io::Result<ClipEntry> {
+        Err(refused())
+    }
+
     fn export_overlay(
         &self,
         _plan: OverlayExportPlan,

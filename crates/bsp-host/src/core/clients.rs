@@ -12,14 +12,13 @@ use std::time::Duration;
 
 use backspin_contract::link::{About, AddonState, Condition, FromHost, JobState, ToHost, Who};
 use backspin_contract::message::{Changed, ToAddon, ViewId};
-use backspin_contract::op::{ClipOp, Fault, FaultKind};
-use backspin_contract::package::CLIP_SETTINGS;
+use backspin_contract::op::FaultKind;
 use backspin_contract::{CONTRACT, answer};
 use bsp_i18n::t;
 use bsp_ipc::ClientId;
 
 use super::asks::{Ask, Asker};
-use super::{Core, Event, Own, Then, clock};
+use super::{Core, Own, Then, clock};
 use crate::keep::By;
 use crate::library::fault;
 use crate::runner::clicks::Click;
@@ -130,19 +129,7 @@ impl Core {
                     self.storage_changed(&addon);
                 }
             }
-            ToHost::SaveSettings { addon, clip: Some(clip), values, .. } => {
-                let op = ClipOp::SetFacts {
-                    name: CLIP_SETTINGS.to_owned(),
-                    values: vec![(clip, values)],
-                };
-                let (events, own) = (self.parts.events.clone(), addon.clone());
-                self.parts.librarian.change(&addon, op, move |result| {
-                    if let Err(Fault { text, .. }) = result {
-                        let _ending = events.send(Event::NotKept { addon: own, text });
-                    }
-                });
-            }
-            ToHost::SaveSettings { addon, game, clip: None, values } => {
+            ToHost::SaveSettings { addon, game, values } => {
                 let Some(own) = self.addons.get(&addon) else { return };
                 if let Err(error) = own.keep.change_settings(game.as_deref(), &values, By::User) {
                     self.not_kept(&addon, &error);

@@ -275,6 +275,14 @@ impl CapCell {
         self.y + u16::from(self.h)
     }
 
+    /// Whether the two cells share any room; touching edges do not.
+    pub fn overlaps(self, other: Self) -> bool {
+        self.x < other.right()
+            && other.x < self.right()
+            && self.y < other.bottom()
+            && other.y < self.bottom()
+    }
+
     /// The cell with its sides in their bounds and the whole cell in [`CapCell::ROOM`].
     #[must_use]
     pub fn normalized(self) -> Self {
@@ -448,6 +456,9 @@ mod tests {
     fn a_cell_keeps_its_sides_and_the_room() {
         let wild = CapCell { x: 500, y: 500, w: 200, h: 0 }.normalized();
         assert_eq!(wild, CapCell { x: 32, y: 38, w: 64, h: 2 });
+        let a = CapCell { x: 0, y: 0, w: 4, h: 4 };
+        assert!(!a.overlaps(CapCell { x: 4, ..a }), "touching edges");
+        assert!(a.overlaps(CapCell { x: 3, y: 3, ..a }));
     }
 
     #[test]

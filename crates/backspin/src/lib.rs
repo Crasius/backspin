@@ -69,7 +69,7 @@
 //! | save clips, record | [`recorder`] |
 //! | keep clips elsewhere | [`storage`] |
 //! | read a game's files | [`files`] |
-//! | draw over the picture | [`Setup::overlay`], [`input`]: the mouse and the keys of a clip |
+//! | draw over the picture | [`Setup::overlay`], [`input`]: the mouse and the keys of a clip, [`layer`]: what the user changes of it |
 //! | hear what happens | [`event`] |
 //! | work with another add-on | [`mod@interface`] |
 //! | test it | [`test`]: `cargo test`, without the app |
@@ -112,6 +112,7 @@ use std::rc::Rc;
 use backspin_contract::message::Level;
 
 pub use backspin_contract as contract;
+pub use backspin_contract::layer;
 pub use backspin_macros::data;
 pub use error::{Context, Error, Result};
 pub use memo::Memo;
@@ -192,9 +193,7 @@ pub mod prelude {
     };
     pub use crate::interface::interface;
     pub use crate::region::region;
-    pub use crate::settings::{
-        Choices, Secret, Settings, change_settings, settings, settings_for, settings_on,
-    };
+    pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};
     pub use crate::setup::{CardFace, Frame, Heading, Mark, OnWall, Setup, badge};
     pub use crate::sheet::Sheet;
     pub use crate::time::{Day, TimeExt};
@@ -207,7 +206,7 @@ pub mod prelude {
         shelf, shown_count, sign, skeleton, slider, small, spacer, split, stack, stat, submenu,
         switch, table, tabs, text, text_field, tick, title, toggle, tokens, wrap,
     };
-    pub use crate::words::{Text, t, text};
+    pub use crate::words::{Text, message, t, text};
     pub use crate::{
         Addon, Context, Error, Memo, Result, Saved, SavedMap, State, app, bail, clips, data, files,
         http, info, inject, input, jobs, media, recorder, sheet, spawn, warn,

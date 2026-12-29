@@ -90,6 +90,16 @@ const fn hinted(id: RowId, label: Text, hint: fn(&SettingsPage) -> String) -> Ro
     RowDef { id, label: Words::Fixed(label), hint: Some(Words::Of(hint)), also: None }
 }
 
+/// The row of the input overlay's layer at `PLACE`, one for each that can have one.
+const fn layer<const PLACE: usize>() -> RowDef {
+    RowDef {
+        id: RowId::OverlayLayer(PLACE),
+        label: Words::Of(super::bind::input::layer_name::<PLACE>),
+        hint: None,
+        also: None,
+    }
+}
+
 /// The credit of the language at `PLACE` in `LANGUAGES`, one row for each with a translator.
 const fn translation<const PLACE: usize>() -> RowDef {
     RowDef {
@@ -250,6 +260,34 @@ pub(crate) const GROUPS: &[GroupDef] = &[
             found(
                 hinted(RowId::InputDepth, text!("row.input_depth"), |page| page.keyboards.line()),
                 text!("row.input_depth_also"),
+            ),
+        ],
+        section: None,
+        per_game: false,
+    },
+    GroupDef {
+        page: Page::Recording,
+        line: 2,
+        right: false,
+        title: text!("group.overlay"),
+        head: Some(Words::Fixed(text!("group.overlay_head"))),
+        rows: &[
+            row(RowId::OverlayOwn, text!("row.overlay_own"), None),
+            found(
+                row(RowId::OverlayOn, text!("row.overlay_on"), Some(text!("row.overlay_on_hint"))),
+                text!("row.overlay_on_also"),
+            ),
+            layer::<0>(),
+            layer::<1>(),
+            layer::<2>(),
+            layer::<3>(),
+            layer::<4>(),
+            layer::<5>(),
+            layer::<6>(),
+            layer::<7>(),
+            found(
+                row(RowId::OverlayEdit, text!("row.overlay_edit"), None),
+                text!("row.overlay_edit_also"),
             ),
         ],
         section: None,

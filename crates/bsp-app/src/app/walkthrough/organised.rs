@@ -1,5 +1,6 @@
-//! The app with the add-on for collections and tags at work (`bsp_addon_stage`): the add-on itself,
-//! at the other end of the app's line to the host.
+//! The app with the add-ons it ships for a clip at work (`bsp_addon_stage`): the one for collections
+//! and tags and the two that draw the mouse and the keys over it, themselves, at the other end of
+//! the app's line to the host.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -11,6 +12,7 @@ use std::sync::Arc;
 use backspin_contract::clip::Time;
 use backspin_contract::link::{AddonState, FromHost, ToHost};
 use backspin_contract::message::ViewId;
+use bsp_addon_stage::Stage;
 use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
@@ -33,7 +35,7 @@ pub type Beside = Rc<RefCell<Vec<AddonState>>>;
 
 /// The stage as the app's line: its answers wait for a frame, so each asks for one.
 struct Staged {
-    stage: bsp_addon_stage::Stage,
+    stage: Stage,
     beside: Beside,
     wake: Wake,
 }
@@ -65,22 +67,30 @@ impl Line for Staged {
     fn rest(&self) {}
 }
 
-/// The host of an app on `paths` at `now`, with the add-on on and those `beside` it. It reads the
+/// The host of an app on `paths` at `now`, with the add-ons on and those `beside` them. It reads the
 /// clips when the app starts, so what a test wrote until then is there.
 pub fn host(paths: AppPaths, now: WallTime, beside: Beside) -> HostParts {
     let line = move |wake| -> Box<dyn Line> {
-        let stage = bsp_addon_stage::Stage::new(paths, Time(now.as_unix_millis()));
-        let stage = stage.with::<organise::TheAddon>(ORGANISE, "Collections and tags", "stack");
+        let stage = filed(paths, now)
+            .with::<mouse_overlay::MouseOverlay>("mouse-overlay", "Mouse", "mouse")
+            .with::<keyboard_overlay::KeyboardOverlay>("keyboard-overlay", "Keys", "keyboard");
         Box::new(Staged { stage, beside, wake })
     };
     HostParts { line: Box::new(line), kept: Box::new(kept::Nothing), starts: true, programs: None }
 }
 
-/// The add-on at work beside a made-up host, whose own add-ons stay as the test made them.
+/// The add-on for collections and tags alone.
+fn filed(paths: AppPaths, now: WallTime) -> Stage {
+    let stage = Stage::new(paths, Time(now.as_unix_millis()));
+    stage.with::<organise::TheAddon>(ORGANISE, "Collections and tags", "stack")
+}
+
+/// The add-on for collections and tags at work beside a made-up host, whose own add-ons stay as the test made them.
 pub fn beside(theirs: HostParts, paths: AppPaths, now: WallTime) -> HostParts {
     let HostParts { line: other, kept, starts, programs } = theirs;
     let line = move |wake: Wake| -> Box<dyn Line> {
-        let own = (host(paths, now, Beside::default()).line)(Arc::clone(&wake));
+        let (stage, beside) = (filed(paths, now), Beside::default());
+        let own = Box::new(Staged { stage, beside, wake: Arc::clone(&wake) });
         let theirs = other(wake);
         let (own_ids, lists) = (RefCell::default(), RefCell::default());
         Box::new(Both { own, theirs, own_ids, lists, has_heard_them: Cell::new(false) })

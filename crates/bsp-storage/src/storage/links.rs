@@ -410,7 +410,7 @@ impl Maker<'_> {
     /// nothing is drawn.
     fn layers(&self, entry: &ClipEntry, work: &WorkFolder) -> Result<Option<PathBuf>, Kept> {
         let settings = settings_file::load(self.paths).settings;
-        if !settings.layers.of_clip(&entry.sidecar).on {
+        if !settings.overlay.of_clip(&entry.sidecar).on {
             return Ok(None);
         }
         let file = work.0.join("layers.bin");

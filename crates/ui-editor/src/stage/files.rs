@@ -6,8 +6,8 @@
 //! Trim saves in two ways and no third: a start and an end are in a file or nowhere.
 //! - **Save as new clip** (Enter) is the lossless export of the kept part to a new file beside the
 //!   source with the audio tracks whose keep switch is on. The source stays as it is.
-//! - **Both carry the input layer**: the cut of the clip's input track and what the add-ons keep of
-//!   its look go with the kept part, so the new clip's layer still switches on and off.
+//! - **Both carry the input layer**: the cut of the clip's input track and the overlay's look go
+//!   with the kept part, so the new clip's layer still switches on and off.
 //! - **Trim this clip** replaces the clip's own video with the same lossless cut ([`Op::Cut`]):
 //!   what lies outside the kept part, and a track whose keep switch is off, is gone for good. It
 //!   asks once ([`super::dialog`]), and the player lets go of the file while it is written. The
@@ -30,7 +30,7 @@ use super::jobs::{self, Op};
 use super::on_copy::{self, CopySave};
 use super::receive::Saving;
 use super::session::{Cut, Delete};
-use super::{Editor, EditorAction, TrackLevel, choice};
+use super::{Editor, EditorAction, TrackLevel, overlay};
 use crate::logic::export::{CutPlan, ExportPlan, Made, verdict};
 
 /// Why neither of Trim's saves can run now; `None` when they can.
@@ -100,8 +100,8 @@ pub(super) fn cut(editor: &mut Editor) {
     let sidecar = &session.entry.sidecar;
     let plan = CutPlan::new(sidecar, (session.range, &session.grid), keep_audio, editor.env.labels);
     editor.drafts.remove(&session.entry.id);
-    // What the user switched goes into the sidecar before the cut rewrites it.
-    choice::flush(editor, true);
+    // The look the user set goes into the sidecar before the cut rewrites it.
+    overlay::flush(editor, true);
     let Some(session) = editor.session.as_mut() else { return };
     if editor.remote.is_some() {
         // The app cuts it (module doc); the copy plays on until then.
@@ -136,7 +136,10 @@ pub(super) fn save_new(editor: &mut Editor) {
         made,
         editor.env.labels,
     );
-    plan.sidecar.layers = session.choice.to_save(sidecar);
+    if let Some(overlay) = &session.overlay {
+        // The look as the user has it now, also while its write is on its way.
+        plan.sidecar.overlay.clone_from(&overlay.own);
+    }
     if editor.remote.is_some() {
         let save = CopySave::New(Box::new(plan));
         editor.actions.push(EditorAction::TrimCopy { clip: session.entry.id, save });

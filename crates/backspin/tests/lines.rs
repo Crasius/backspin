@@ -26,6 +26,7 @@ impl Addon for Shelves {
         app.rail("Shelves", Self::rail);
         app.shown_head(Self::head);
         app.command("Tag it", Self::tag_it);
+        app.command("Work", Self::work);
         app.clip_details("Tags", Self::details);
         app.provide::<Words>();
     }
@@ -77,6 +78,11 @@ impl Shelves {
 
     fn typed(&self, text: String) {
         self.hear(format!("typed {text}, holds {}", self.search.get()));
+    }
+
+    async fn work(&self) -> Result {
+        let _job = jobs::start("Working");
+        std::future::pending().await
     }
 
     fn tag_it(&self) {
@@ -157,4 +163,14 @@ fn another_add_on_calls_what_this_one_provides() {
     let mut app = TestApp::<Shelves>::new();
     let words = vec!["ace".to_owned(), "one".to_owned()];
     assert_eq!(app.other(Words.letters(words)).unwrap(), 6);
+}
+
+#[test]
+fn a_test_may_end_while_the_add_on_still_works() {
+    let test = std::thread::spawn(|| {
+        let mut app = TestApp::<Shelves>::new();
+        app.pick("Work", []);
+        assert!(app.holds(|op| matches!(op, Op::Job { .. })));
+    });
+    test.join().unwrap();
 }

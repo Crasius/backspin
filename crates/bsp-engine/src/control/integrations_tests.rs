@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use bsp_events::poll::PollUpdate;
+use bsp_integration::GameAsk;
 use bsp_model::event::{Confidence, Event, EventSource};
 use bsp_model::game::GameCatalog;
 use bsp_model::time::Clock;
@@ -15,7 +16,7 @@ use super::super::ControlMessage;
 use super::super::detect_tests::{Harness, at, settings};
 use super::*;
 use crate::detect::{DetectorReport, DetectorWatch};
-use crate::test_kinds::declared;
+use crate::test_kinds::{declared, said};
 
 /// The harness clock's wall time at QPC time 0.
 const WALL_AT_ZERO: i64 = 1_762_500_000_000;
@@ -145,10 +146,10 @@ fn a_push_source_waits_receives_and_waits_again_after_its_bound() {
     let mut harness = Harness::new("status-push", "dota-2", installed);
     harness.run_to(at(1));
     assert_eq!(last(&mut harness, "dota-2").state, SourceState::Waiting);
-    let game = bsp_games::by_id(&GameId::new("dota-2")).expect("Dota 2 is registered");
-    let gsi = game.gsi.as_ref().expect("Dota 2 pushes");
-    let dashboard = gsi.tracker.parse(game.game_id(), b"{}").expect("an empty payload");
-    harness.control.handle(ControlMessage::Gsi(Box::new(dashboard), at(1)));
+    let dashboard = GameAsk::Push { body: "{}".to_owned(), at: at(1) };
+    let dashboard = said(&*harness.code("dota-2"), dashboard);
+    let game = GameId::new("dota-2");
+    harness.control.handle(ControlMessage::Gsi(game, Box::new(dashboard), at(1)));
     harness.run_to(at(2));
     assert_eq!(last(&mut harness, "dota-2").state, SourceState::Receiving);
     // The last payload at 1 s: receiving until 36 s, waiting at the publish after.

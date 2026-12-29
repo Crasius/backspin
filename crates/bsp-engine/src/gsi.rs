@@ -51,10 +51,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::PathBuf;
 
-use bsp_events::gsi::{GsiError, GsiListener, GsiTrackers, MatchGate};
+use bsp_events::gsi::{GsiError, GsiListener};
 use bsp_events::gsi_config;
 use bsp_i18n::{Text, t, text};
-use bsp_integration::{Game, GsiPayload};
+use bsp_integration::{Game, Said, SaidMatch};
 use bsp_model::clip::FacetKind;
 use bsp_model::event::Event;
 use bsp_model::game::{GameId, GameProfile, GameSource, ModeDef};
@@ -100,7 +100,8 @@ struct MatchLog {
 
 /// The integrations' state on the control thread.
 pub(crate) struct Gsi {
-    /// The push games (module doc).
+    /// The push games this run knew, also those whose add-on the user has switched off since
+    /// (module doc).
     games: Vec<&'static Game>,
     listener: Option<GsiListener>,
     /// Each installed game's file (module doc, Silent).
@@ -116,16 +117,27 @@ pub(crate) struct Gsi {
     heard: BTreeMap<GameId, Timestamp>,
     /// Each game's current match as logged (module doc, Matches and modes).
     matches: BTreeMap<GameId, MatchLog>,
-    trackers: GsiTrackers,
+    /// What each game's code said of its last payload, without the events.
+    said: BTreeMap<GameId, Said>,
+}
+
+/// What the match gate lets through (module doc, Matches and modes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MatchGate {
+    /// The events may become auto clips.
+    Open,
+    /// No match is known yet: no auto clip.
+    NoMatch,
+    /// The match runs in a mode the user keeps off.
+    ModeOff(&'static ModeDef),
 }
 
 impl Default for Gsi {
     /// The registry's push games, nothing installed yet.
     fn default() -> Self {
-        let games: Vec<&'static Game> = bsp_games::gsi_games().collect();
         Self {
-            trackers: GsiTrackers::new(games.iter().copied()),
-            games,
+            games: bsp_games::gsi_games().collect(),
+            said: BTreeMap::new(),
             listener: None,
             installed: BTreeMap::new(),
             removed: BTreeSet::new(),
@@ -148,9 +160,19 @@ impl Gsi {
         sink: impl FnOnce() -> S,
         mut fail: impl FnMut(&str, String),
     ) where
-        S: FnMut(GsiPayload) + Send + 'static,
+        S: FnMut(&'static Game, &str) -> bool + Send + 'static,
     {
-        let listed = |game: &&'static Game| settings.installed.contains(&game.game_id());
+        let now_pushing: Vec<&'static Game> = bsp_games::gsi_games().collect();
+        let serves = |game: &Game| now_pushing.iter().any(|own| own.id == game.id);
+        let listed =
+            |game: &&'static Game| settings.installed.contains(&game.game_id()) && serves(game);
+        let new = now_pushing.iter().filter(|game| self.game(&game.game_id()).is_none());
+        let new: Vec<&'static Game> = new.copied().collect();
+        if !new.is_empty() {
+            // The listener serves the games it was started with.
+            self.games.extend(new);
+            self.stop();
+        }
         self.install_failures.retain(|id, _| settings.installed.contains(id));
         let gone: Vec<&'static Game> = self
             .games
@@ -217,7 +239,7 @@ impl Gsi {
         sink: impl FnOnce() -> S,
         fail: &mut impl FnMut(&str, String),
     ) where
-        S: FnMut(GsiPayload) + Send + 'static,
+        S: FnMut(&'static Game, &str) -> bool + Send + 'static,
     {
         self.stop();
         self.port_in_use = None;
@@ -237,22 +259,46 @@ impl Gsi {
         self.port_in_use.is_some()
     }
 
-    /// The events `payload`, received at `at`, adds.
-    pub(crate) fn feed(&mut self, payload: &GsiPayload, at: Timestamp, mut out: impl FnMut(Event)) {
-        let Some(game) = self.game(payload.game()) else { return };
+    /// Takes what the code of `game` said of a payload received at `at`; its events go to `out`.
+    pub(crate) fn feed(
+        &mut self,
+        game: &GameId,
+        said: Said,
+        at: Timestamp,
+        out: impl FnMut(Event),
+    ) {
+        let Some(game) = self.game(game) else { return };
         if self.heard.insert(game.game_id(), at).is_none() {
             tracing::info!("{}: the first payload of this run arrived", label(game));
         }
-        for event in self.trackers.feed(payload, at) {
-            out(event);
-        }
+        said.events.iter().filter_map(|event| event.received(game.events)).for_each(out);
+        self.said.insert(game.game_id(), Said { events: Vec::new(), ..said });
         self.log_match(game);
     }
 
-    /// The fact of `kind` that `game`'s tracker states of the match it follows
+    /// The fact of `kind` that `game`'s code states of the match it follows
     /// (`bsp_integration::GsiTracker::facet`), for the clips' facets (`crate::clips::facets`).
     pub(crate) fn facet(&self, game: &GameId, kind: FacetKind) -> Option<&str> {
-        self.trackers.facet_of(game, kind)
+        self.said.get(game)?.facet(kind)
+    }
+
+    /// The match `game`'s code follows, with its mode as the game declares it.
+    fn match_of(&self, game: &GameId) -> Option<(&'static ModeDef, &SaidMatch)> {
+        let seen = self.said.get(game)?.current.as_ref()?;
+        Some((self.game(game)?.mode(&seen.mode)?, seen))
+    }
+
+    /// Whether the match of `game` lets its events become auto clips with `settings` (module doc,
+    /// Matches and modes).
+    fn gate(&self, game: &GameId, settings: &IntegrationSettings) -> MatchGate {
+        if self.game(game).is_none_or(|game| game.modes.is_empty()) {
+            return MatchGate::Open;
+        }
+        match self.match_of(game) {
+            None => MatchGate::NoMatch,
+            Some((mode, _)) if settings.auto_clips_in(game, mode) => MatchGate::Open,
+            Some((mode, _)) => MatchGate::ModeOff(mode),
+        }
     }
 
     /// The push game of `id`.
@@ -263,7 +309,7 @@ impl Gsi {
     /// Logs a new match of `game`'s tracker (module doc, Matches and modes).
     fn log_match(&mut self, game: &Game) {
         let id = game.game_id();
-        let Some(seen) = self.trackers.match_of(&id) else {
+        let Some((_, seen)) = self.match_of(&id) else {
             self.matches.remove(&id);
             return;
         };
@@ -272,14 +318,14 @@ impl Gsi {
             return;
         }
         tracing::info!("{}: match mode {}, map {}", label(game), seen.mode_value, seen.map);
-        let (mode_value, map) = (seen.mode_value.to_owned(), seen.map.to_owned());
+        let (mode_value, map) = (seen.mode_value.clone(), seen.map.clone());
         self.matches.insert(id, MatchLog { mode_value, map, off_said: false });
     }
 
     /// Whether the events of `game`'s current match may become auto clips with `settings`
     /// (module doc, Matches and modes).
     pub(crate) fn admits(&mut self, game: &GameId, settings: &IntegrationSettings) -> bool {
-        match self.trackers.gate(game, settings) {
+        match self.gate(game, settings) {
             MatchGate::Open => true,
             MatchGate::NoMatch => false,
             MatchGate::ModeOff(mode) => {
@@ -302,8 +348,10 @@ impl Gsi {
         game: &GameId,
         settings: &IntegrationSettings,
     ) -> Option<(&'static ModeDef, &str)> {
-        match self.trackers.gate(game, settings) {
-            MatchGate::ModeOff(mode) => self.trackers.match_of(game).map(|seen| (mode, seen.map)),
+        match self.gate(game, settings) {
+            MatchGate::ModeOff(mode) => {
+                self.match_of(game).map(|(_, seen)| (mode, seen.map.as_str()))
+            }
             MatchGate::Open | MatchGate::NoMatch => None,
         }
     }
@@ -400,9 +448,11 @@ fn read_token(paths: &AppPaths) -> io::Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
+    use bsp_integration::{GameAsk, SaidEvent};
     use bsp_model::time::TimeSpan;
 
     use super::*;
+    use crate::test_kinds::{native_codes, said};
 
     fn at(secs: i64) -> Timestamp {
         Timestamp::default() + TimeSpan::from_secs(secs)
@@ -412,11 +462,12 @@ mod tests {
         GameId::new("cs2")
     }
 
-    /// A payload of the registry's push game `id` from its JSON `body`, as the listener parses it.
-    fn payload(id: &str, body: &str) -> GsiPayload {
-        let game = bsp_games::by_id(&GameId::new(id)).expect("a registered game");
-        let gsi = game.gsi.as_ref().expect("a push game");
-        gsi.tracker.parse(game.game_id(), body.as_bytes()).expect("the game's payload")
+    /// `gsi` hears the payload `body` of the registry's push game `id` at `at`.
+    fn hear(gsi: &mut Gsi, id: &str, body: &str, at: Timestamp) {
+        let id = GameId::new(id);
+        let code = native_codes()(bsp_games::by_id(&id).expect("a registered game"));
+        let said = said(&*code, GameAsk::Push { body: body.to_owned(), at });
+        gsi.feed(&id, said, at, |_| {});
     }
 
     /// The silence on a fake clock (module doc, Silent): CS2 seen at 100 s unless the row says
@@ -453,7 +504,6 @@ mod tests {
         ];
         let catalog = bsp_games::catalog();
         let game = catalog.by_id(&cs2()).expect("CS2 is in the catalog");
-        let dashboard = payload("cs2", "{}");
         for row in rows {
             let mut gsi = Gsi::default();
             if let Some(secs) = row.written {
@@ -461,7 +511,7 @@ mod tests {
                 gsi.installed.insert(cs2(), file);
             }
             if let Some(secs) = row.payload {
-                gsi.feed(&dashboard, at(secs), |_| {});
+                hear(&mut gsi, "cs2", "{}", at(secs));
             }
             let running = row.runs.then_some((game, at(100)));
             let expected = row.silent.then(cs2);
@@ -494,7 +544,7 @@ mod tests {
         let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
         let removed = IntegrationSettings::default();
         let fail = |what: &str, reason: String| panic!("{what}: {reason}");
-        gsi.apply((&removed, at(200)), &paths, || |_: GsiPayload| {}, fail);
+        gsi.apply((&removed, at(200)), &paths, || |_: &'static Game, _: &str| true, fail);
         assert_eq!(gsi.silent(running, at(200)), None);
         assert!(!root.exists());
     }
@@ -520,9 +570,8 @@ mod tests {
         assert_eq!(gsi.problem(&cs2()), Some("the GSI token file: denied"));
         assert_eq!(gsi.problem(&dota), Some(missing.as_str()));
 
-        let dashboard = payload("dota-2", "{}");
         for secs in [3, 7] {
-            gsi.feed(&dashboard, Timestamp::from_hns(secs), |_| {});
+            hear(&mut gsi, "dota-2", "{}", Timestamp::from_hns(secs));
         }
         assert_eq!(gsi.last_payload(&dota), Some(Timestamp::from_hns(7)));
         assert_eq!(gsi.last_payload(&cs2()), None);
@@ -536,11 +585,34 @@ mod tests {
         assert!(!gsi.admits(&cs2(), &settings), "no match yet");
         let deathmatch = r#"{"provider":{"steamid":"76561198000000001"},
             "map":{"mode":"deathmatch","name":"de_mirage","phase":"live"}}"#;
-        gsi.feed(&payload("cs2", deathmatch), at(1), |_| {});
+        hear(&mut gsi, "cs2", deathmatch, at(1));
         assert!(!gsi.admits(&cs2(), &settings));
         let off = gsi.mode_off(&cs2(), &settings).map(|(mode, map)| (mode.key, map.to_owned()));
         assert_eq!(off, Some(("deathmatch", "de_mirage".to_owned())));
         assert!(gsi.matches.get(&cs2()).is_some_and(|log| log.off_said), "said once");
         assert!(gsi.admits(&GameId::new("dota-2"), &settings), "Dota 2 has no modes");
+
+        let mut on = settings.clone();
+        let mode = bsp_games::by_id(&cs2()).and_then(|game| game.mode("deathmatch"));
+        on.set_auto_clips_in(&cs2(), mode.expect("a mode of CS2"), true);
+        assert!(gsi.admits(&cs2(), &on), "the user allows it");
+        hear(&mut gsi, "cs2", "{}", at(2));
+        assert!(!gsi.admits(&cs2(), &on), "back in the menu");
+    }
+
+    /// A match in a mode the game does not declare, as another version of its add-on may say, is
+    /// no match, and an event of a kind it does not declare is none.
+    #[test]
+    fn what_the_game_does_not_declare_counts_for_nothing() {
+        let mut gsi = Gsi::default();
+        let current = Some(SaidMatch { mode: "moon".to_owned(), ..SaidMatch::default() });
+        let (lead, time) = (TimeSpan::ZERO, at(1));
+        let event = |kind: &str| SaidEvent { kind: kind.to_owned(), value: 0, lead, time };
+        let said =
+            Said { events: vec![event("landing"), event("kill")], current, ..Said::default() };
+        let mut heard = Vec::new();
+        gsi.feed(&cs2(), said, at(1), |event| heard.push(event.kind.id()));
+        assert_eq!(heard, ["kill"]);
+        assert!(!gsi.admits(&cs2(), &IntegrationSettings::default()));
     }
 }

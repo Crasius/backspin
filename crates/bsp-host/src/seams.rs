@@ -10,9 +10,11 @@ use backspin_contract::Blob;
 use backspin_contract::message::{Fed, GameRun};
 use backspin_contract::op::{Fault, FaultKind, MediaOp, RecorderOp};
 use backspin_contract::package::Package;
+use bsp_store::AppPaths;
 
 use crate::core::Event;
-use crate::library::{Librarian, fault};
+use crate::library::{Librarian, Library, fault};
+use crate::pictures::Pictures;
 use crate::work::Work;
 
 /// What the host is put together from; the default has none of the parts.
@@ -36,7 +38,7 @@ impl Default for Seams {
 pub trait MediaWork: Send + Sync {
     /// Called once, before anything else. A clip that was made comes into the library with
     /// [`Librarian::made`].
-    fn begin(&mut self, _librarian: Librarian) {}
+    fn begin(&mut self, _: AppPaths, _: Library, _: Librarian, _: Pictures) {}
 
     /// Does `op` and answers with what is written at it, encoded ([`answer`]). It runs on a thread
     /// of its own and may take as long as it needs, as long as it looks at
@@ -88,6 +90,11 @@ impl Feed {
     /// The game that runs, or that none does any more.
     pub fn game(&self, run: Option<GameRun>) {
         self.send(Event::Game(run));
+    }
+
+    /// The recorder wrote a clip; its sidecar stands beside `video`.
+    pub fn clip_saved(&self, video: PathBuf) {
+        self.send(Event::Saved(video));
     }
 
     fn send(&self, event: Event) {

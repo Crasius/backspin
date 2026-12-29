@@ -892,6 +892,8 @@ dependencies = [
 name = "bsp-engine"
 version = "0.7.3"
 dependencies = [
+ "backspin-contract",
+ "base64 0.23.1",
  "bsp-audio",
  "bsp-capture",
  "bsp-decode",
@@ -942,6 +944,7 @@ name = "bsp-games"
 version = "0.7.3"
 dependencies = [
  "bsp-detect",
+ "bsp-games",
  "bsp-i18n",
  "bsp-integration",
  "bsp-model",
@@ -956,6 +959,8 @@ dependencies = [
  "game-overwatch",
  "game-the-finals",
  "game-valorant",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -976,9 +981,11 @@ dependencies = [
  "backspin-contract",
  "base64 0.23.1",
  "bsp-cloud",
+ "bsp-events",
  "bsp-ipc",
  "bsp-model",
  "bsp-store",
+ "bsp-studio",
  "bsp-wasm",
  "ring",
  "serde",
@@ -1004,6 +1011,7 @@ dependencies = [
 name = "bsp-input"
 version = "0.7.3"
 dependencies = [
+ "backspin-contract",
  "bsp-i18n",
  "bsp-model",
  "bsp-testkit",

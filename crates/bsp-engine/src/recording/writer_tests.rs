@@ -38,6 +38,7 @@ fn parts(paths: AppPaths, video: FeedConsumer, audio: FeedConsumer) -> WriterPar
         bitrate: None,
         title: None,
         facets: Vec::new(),
+        known: Ext::new(),
         events: &[],
     };
     WriterParts {
@@ -50,6 +51,7 @@ fn parts(paths: AppPaths, video: FeedConsumer, audio: FeedConsumer) -> WriterPar
         markers: Arc::default(),
         rate_changed: Arc::default(),
         facets: Arc::default(),
+        known: Arc::default(),
         input: None,
     }
 }

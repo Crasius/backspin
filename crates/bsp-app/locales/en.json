@@ -537,7 +537,8 @@
       "make_clips": "Add new clips",
       "delete_clips": "Delete clips",
       "record": "Start and stop recordings",
-      "game": "Notice what happens in the game"
+      "game": "Notice what happens in the game",
+      "input": "See your recorded keys and mouse moves"
     },
     "stopped": "Stopped. It starts again when you need it.",
     "paused": "Stopped several times and is paused.",

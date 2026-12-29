@@ -9,7 +9,6 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-use bsp_integration::{MatchReport, ReportFetch, ReportFetchDef};
 use bsp_model::time::TimeSpan;
 
 use super::*;
@@ -20,17 +19,7 @@ use crate::poll::{ca, recording_server};
 const MARKER: &str = "s3cr3t-Marker-7781";
 const HOST: &str = "data.acme.example";
 
-struct NoFetch;
-
-impl ReportFetch for NoFetch {
-    type Query = ();
-
-    fn fetch(_io: &mut dyn ReportIo, _of: &()) -> Result<MatchReport, ReportError> {
-        Err(ReportError::NotYet)
-    }
-}
-
-fn def(loopback_root: Option<&'static [u8]>) -> &'static ReportDef {
+fn def(loopback_root: Option<&'static str>) -> &'static ReportDef {
     Box::leak(Box::new(ReportDef {
         provider: "Acme",
         hosts: &[HOST],
@@ -38,7 +27,6 @@ fn def(loopback_root: Option<&'static [u8]>) -> &'static ReportDef {
         on_by_default: true,
         holds: TimeSpan::from_secs(3600),
         anchor_lag: TimeSpan::ZERO,
-        fetch: ReportFetchDef::of::<NoFetch>(),
     }))
 }
 
@@ -141,7 +129,7 @@ fn failed(result: Result<impl Sized, ReportError>) -> String {
 }
 
 /// The PEM of a certificate's DER.
-fn pem(der: &[u8]) -> &'static [u8] {
+fn pem(der: &[u8]) -> &'static str {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut base64 = String::new();
     for chunk in der.chunks(3) {
@@ -157,7 +145,7 @@ fn pem(der: &[u8]) -> &'static [u8] {
         base64.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).unwrap()).collect();
     let text =
         format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", lines.join("\n"));
-    text.into_bytes().leak()
+    text.leak()
 }
 
 #[test]

@@ -252,6 +252,15 @@ fn a_sheet_ends_everything_it_holds_when_it_closes() {
 }
 
 #[test]
+fn a_job_the_user_stops_takes_the_work_behind_it_along() {
+    let mut app = TestApp::<Keeper>::new();
+    app.pick("Phone", []);
+    app.stops_job("Offering");
+    assert!(!app.holds(|op| matches!(op, Op::Job { .. } | Op::Sleep(_))));
+    assert!(app.failed().is_empty(), "{:?}", app.failed());
+}
+
+#[test]
 fn what_sleeps_wakes_when_the_test_lets_time_pass() {
     let mut app = TestApp::<Keeper>::new();
     app.pick("Remind", []);

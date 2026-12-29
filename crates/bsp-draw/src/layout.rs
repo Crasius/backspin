@@ -417,18 +417,28 @@ impl<'a> Drawer<'a> {
         }
     }
 
-    /// The parts over each other: each fills the place, or stands in it when it names a size.
+    /// The parts over each other. A picture and a drawing fill the place, and so does every other
+    /// part unless it names a size, or it or the stack an alignment: then it is as large as it
+    /// likes and stands there.
     fn draw_stack(&mut self, node: &Node, inner: Rect) {
         let ([left, top], [width, height]) = (inner.at, inner.size);
-        let share = if node.look.align == Align::Auto { 0.5 } else { before(node.look.align) };
         for child in &node.children {
-            let is_free = child.look.width.is_some() || child.look.height.is_some();
-            let (wide, high) = if is_free {
+            let is_sized = child.look.width.is_some() || child.look.height.is_some();
+            let align = match child.look.align {
+                Align::Center | Align::End => child.look.align,
+                _ => node.look.align,
+            };
+            let is_filling = match child.kind {
+                Kind::Picture(_) | Kind::Drawing(_) => true,
+                _ => matches!(align, Align::Auto | Align::Stretch),
+            };
+            let (wide, high) = if is_sized || !is_filling {
                 let wide = self.wide(child).min(width);
                 (wide, self.high(child, wide).min(height))
             } else {
                 (width, height)
             };
+            let share = if align == Align::Auto { 0.5 } else { before(align) };
             let at = [left + (width - wide) * share, top + (height - high) * share];
             self.draw(child, Rect::new(at, [wide, high]), 0.0);
         }

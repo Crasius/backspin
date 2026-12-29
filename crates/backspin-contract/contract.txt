@@ -595,6 +595,11 @@ StorageState
   run?: Option<Upload>
   failed?: Option<(u32, String)>
   speed?: Option<u32>
+  missing?: u32
+  bringing?: Option<Bringing>
+Bringing
+  done?: u32
+  total?: u32
 Doing
   | NotReady
   | Looking
@@ -620,6 +625,7 @@ StorageOp
   | TryAgain
   | Measure
   | Send (Vec<ClipId>)
+  | BringBack
 Begin
   name: String
   bytes: u64
@@ -650,6 +656,9 @@ ReadAddress
   bytes: u64
   etag: String
   holds: Span
+ObjectAddress
+  object: String
+  address: ReadAddress
 SignIn
   secret: String
   page: String

@@ -24,14 +24,21 @@ struct Stage {
 }
 
 impl Stage {
+    /// No host can be started.
     fn new() -> Self {
+        Self::starting(|_| Err(io::ErrorKind::NotFound.into()))
+    }
+
+    /// `start` starts a host at the pipe it is given.
+    fn starting(start: impl Fn(&str) -> io::Result<()> + Send + 'static) -> Self {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!(r"\\.\pipe\bsp-app-host-test.{}.{number}", std::process::id());
         let (wakes, woken) = mpsc::channel();
         let wake = Arc::new(move || {
             let _over = wakes.send(());
         });
-        let pipe = Rc::new(Pipe::new(name.clone(), PathBuf::from("no such program"), wake));
+        let its = name.clone();
+        let pipe = Rc::new(Pipe::new(name.clone(), Box::new(move || start(&its)), wake));
         Self { name, pipe, woken }
     }
 
@@ -44,11 +51,7 @@ impl Stage {
 
     /// The line is up to a host that heard Hello.
     fn up(&self) -> Host {
-        let (heard, commands) = mpsc::channel();
-        let serve = move |client, command| {
-            let _over = heard.send((client, command));
-        };
-        let server = HostServer::start(&self.name, serve).unwrap();
+        let (server, commands) = serve(&self.name);
         self.pipe.start();
         let (client, hello) = commands.recv().unwrap();
         assert!(matches!(hello, ToHost::Hello { who: Who::App, .. }));
@@ -72,6 +75,15 @@ impl Stage {
         drop(host);
         self.until(|state| matches!(state, State::Down(_)));
     }
+}
+
+/// A host at the pipe `name`, and what it hears.
+fn serve(name: &str) -> (HostServer, Receiver<(ClientId, ToHost)>) {
+    let (heard, commands) = mpsc::channel();
+    let takes = move |client, command| {
+        let _over = heard.send((client, command));
+    };
+    (HostServer::start(name, takes).unwrap(), commands)
 }
 
 struct Host {
@@ -161,6 +173,27 @@ fn an_answer_reaches_only_the_host_that_asked() {
     stage.takes(&question(1));
     stage.pipe.send(answer("to the second"));
     assert_eq!(second.commands.recv().unwrap().1, answer("to the second"));
+}
+
+/// Regression: whoever closed the app and opened it again at once could meet the old host on its
+/// way out, and every add-on stood there as ended until the user started it again. The next host is
+/// started at once; one that was started for this line and dies young is not followed by another.
+#[test]
+fn a_host_on_its_way_out_is_followed_by_the_next_one_at_once() {
+    let (starts, started) = mpsc::channel();
+    let stage = Stage::starting(move |name| {
+        let _over = starts.send(serve(name));
+        Ok(())
+    });
+    drop(stage.up());
+
+    let (next, commands) = started.recv().unwrap();
+    assert!(matches!(commands.recv().unwrap().1, ToHost::Hello { who: Who::App, .. }));
+    stage.until(|state| matches!(state, State::Up));
+
+    drop(next);
+    stage.until(|state| matches!(state, State::Down(_)));
+    assert!(started.try_recv().is_err(), "a second one was started");
 }
 
 /// The line for the places and the test.

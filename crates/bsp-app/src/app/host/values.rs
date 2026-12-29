@@ -167,12 +167,14 @@ fn control(
             };
             number(ui, &shown, tokens::ROW_STEPPER_WIDTH).map(SettingValue::Number)
         }
-        SettingKind::Choice { values, choices } => {
+        SettingKind::Choice { choices } => {
             let labels: Vec<&str> = choices.iter().map(|choice| choice.label.as_str()).collect();
-            let mut at = values.iter().position(|value| value == said).unwrap_or(0);
+            let mut at = choices.iter().position(|choice| choice.value == said).unwrap_or(0);
             let look = Look::Panel(tokens::PANEL_DROPDOWN_WIDTH);
             let changed = dropdown::choose(ui, look, &labels, &mut at, label);
-            changed.then(|| SettingValue::Text(values.get(at).cloned().unwrap_or_default()))
+            changed.then(|| {
+                SettingValue::Text(choices.get(at).map(|own| own.value.clone()).unwrap_or_default())
+            })
         }
         SettingKind::Text { placeholder } => {
             typed(ui, drafts, (addon, setting), (placeholder, said)).map(SettingValue::Text)

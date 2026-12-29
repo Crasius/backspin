@@ -10,15 +10,18 @@ use std::time::{Duration, Instant};
 
 use backspin_contract::clip::ClipId as Id;
 use backspin_contract::link::About;
-use backspin_contract::place::{Badge, Card, Content, Group, Heading, Place};
+use backspin_contract::place::{Badge, Card, Content, Group, Heading, NamedPicture, Place};
 use backspin_contract::view::{Picture, Tone};
 use bsp_model::settings::Theme;
-use egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, pos2, vec2};
+use egui::{
+    Event, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, Rect, TouchPhase, Vec2, pos2, vec2,
+};
 use egui_kittest::Harness;
 
 use crate::host::{Host, Painted, adds};
 use crate::support::{self, App, HeldWrites, Scratch, cards, settle};
 
+const WINDOW: Vec2 = vec2(1440.0, 900.0);
 const CLIPS: u128 = 3000;
 const GROUPS: u128 = 400;
 /// Frames in one turn, down and then up, and turns of each wall.
@@ -43,9 +46,13 @@ fn groups() -> Vec<Group> {
             line: format!("Ranked Solo \u{b7} {} min", 20 + at % 25),
             chips: vec![chip],
             pictures: (0..6)
-                .map(|item| (Picture::Asset(format!("item {item}")), format!("Item {item}")))
+                .map(|item| NamedPicture {
+                    picture: Picture::Asset(format!("item {item}")),
+                    name: format!("Item {item}"),
+                })
                 .collect(),
-            alone: None,
+            single_game_view: None,
+            drawing: None,
         };
         let clips = (from..from + 7).map(Id).collect();
         Group { key: at.to_string(), clips, heading, ..Group::default() }
@@ -75,7 +82,7 @@ fn stage(is_grouped: bool, scratch: &Scratch) -> Harness<'static, App> {
         host.cards("matches", "cards", (1..=CLIPS).map(card).collect());
         app.added = Some((host.clone(), host.places(&addons), Painted::default()));
     }
-    let mut harness = support::harness_in(app, vec2(1440.0, 1120.0), Theme::Dark);
+    let mut harness = support::harness_in(app, WINDOW, Theme::Dark);
     settle(&mut harness);
     // On the scroll area, on no tile.
     harness.hover_at(pos2(6.0, 500.0));
@@ -134,6 +141,9 @@ fn a_frame_of_the_scrolling_wall_by_day_and_in_groups() {
         assert!(moved * 10 > count * 8, "the wall did not scroll: this measures nothing");
     }
     for (name, wall) in ["by day", "in groups"].into_iter().zip(&walls) {
-        println!("{name}: {} cards in view", cards(wall).len());
+        let window = Rect::from_min_size(Pos2::ZERO, WINDOW);
+        let whole = cards(wall).iter().filter(|(_, rect)| window.contains_rect(*rect)).count();
+        let seen = cards(wall).iter().filter(|(_, rect)| window.intersects(*rect)).count();
+        println!("{name}: {seen} cards in view, {whole} of them whole");
     }
 }

@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use backspin_contract::message::{FromAddon, Ticket, ToAddon, ViewId};
+use backspin_contract::message::{Changed, FromAddon, Ticket, ToAddon, ViewId};
 use backspin_contract::op::Op;
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::view::Value;
@@ -174,7 +174,7 @@ fn what_one_app_drops_while_another_is_at_work_is_its_own() {
 
     other.addon(|own| {
         let kept = run::work_only(Op::Sleep(secs(1)));
-        assert_eq!(kept.number(), dropped.number(), "both count from the start");
+        assert_eq!(kept.ticket(), dropped.ticket(), "both count from the start");
         drop(dropped);
         let count = own.count.clone();
         spawn(async move {
@@ -187,4 +187,19 @@ fn what_one_app_drops_while_another_is_at_work_is_its_own() {
 
     other.addon(|own| assert_eq!(own.count.get(), 7));
     assert_eq!(one.failed(), [""; 0]);
+}
+
+#[test]
+fn what_a_newer_backspin_says_is_passed_over_with_a_line_and_the_work_goes_on() {
+    begin();
+    let logged = |answers: &[FromAddon]| {
+        answers.iter().filter(|own| matches!(own, FromAddon::Log { .. })).count()
+    };
+    assert_eq!(logged(&run::handle(ToAddon::Newer)), 1);
+    assert_eq!(logged(&run::handle(ToAddon::Newer)), 0, "it is said once");
+    assert_eq!(logged(&run::handle(ToAddon::Changed(Changed::Newer))), 1);
+    let (view, contribution) = (ViewId(7), "count".to_owned());
+    let newer = run::handle(ToAddon::Show { view, contribution, subject: Subject::Newer });
+    assert_eq!(logged(&newer), 1);
+    assert_eq!(shown(&show(VIEW)).len(), 1);
 }

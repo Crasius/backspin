@@ -12,6 +12,7 @@ mod board;
 mod keys;
 mod look;
 
+use backspin::input::{Buttons, Key};
 use backspin::prelude::*;
 
 use board::{Cap, Cell, SPACE};
@@ -36,8 +37,20 @@ const BAR_HIGH: f32 = 2.4;
 const BAR_REST: Rgba = [0xf1, 0xf1, 0xf3, 51];
 /// The sign on the space bar: its width, where it stands, its height.
 const SIGN: (f32, f32, f32) = (0.3, 0.6, 1.6);
-/// The width of a key on the page, in points.
+/// The page, in points: from one key to the next, the gap in it, and the width of a mouse button.
 const ON_PAGE: f32 = 36.0;
+const GAP: f32 = 4.0;
+const BUTTON: f32 = 88.0;
+/// The mouse on the page.
+const MOUSE: [(Cap, &str); 7] = [
+    (Cap::Button(Buttons::LEFT.0), "Left"),
+    (Cap::Button(Buttons::MIDDLE.0), "Middle"),
+    (Cap::Button(Buttons::RIGHT.0), "Right"),
+    (Cap::Button(Buttons::BACK.0), "Back"),
+    (Cap::Button(Buttons::FORWARD.0), "Forward"),
+    (Cap::WheelUp, "Wheel up"),
+    (Cap::WheelDown, "Wheel down"),
+];
 
 #[derive(Default)]
 struct KeyboardOverlay {
@@ -98,7 +111,6 @@ impl KeyboardOverlay {
         let is_shown = |cap: Cap| shown.iter().any(|(own, _)| *own == cap);
         let all = board::all();
         let rows = (0..6).map(|line_of| {
-            // The arrow up is the only key of its row beyond a gap; the mouse has rows of its own.
             let own = all
                 .iter()
                 .filter(|(cap, cell)| cell.y == line_of * 4 && matches!(cap, Cap::Key(_)));
@@ -108,26 +120,29 @@ impl KeyboardOverlay {
                 if cell.x > end {
                     line.push(column(()).width(wide(cell.x - end)));
                 }
-                line.push(Self::key(*cap, *cell, is_shown(*cap)));
+                if let Cap::Key(key) = cap {
+                    let own = Self::key(*cap, &page_name(*key), is_shown(*cap));
+                    line.push(own.width(wide(cell.wide)));
+                }
                 end = cell.x + cell.wide;
             }
-            row(line).gap(Space::None)
+            row(line).gap(Space::Tiny)
         });
-        let mouse = all.iter().filter(|(cap, _)| !matches!(cap, Cap::Key(_)));
-        let mouse = mouse.map(|(cap, cell)| Self::key(*cap, *cell, is_shown(*cap)).width(64.0));
+        let mouse = MOUSE.map(|(cap, name)| Self::key(cap, name, is_shown(cap)).width(BUTTON));
         column((
             small("Click a key to show or hide it.").muted(),
-            column(rows.collect::<Vec<_>>()).gap(Space::None),
-            row(mouse.collect::<Vec<_>>()).gap(Space::None),
+            column(rows.collect::<Vec<_>>()).gap(Space::Tiny),
+            small("Mouse").muted(),
+            row(Vec::from(mouse)).gap(Space::Tiny),
         ))
     }
 
-    fn key(cap: Cap, cell: Cell, is_shown: bool) -> View {
-        let name = page_name(cap);
-        card(small(name.clone()).one_line())
-            .pad(Space::Tiny)
-            .width(wide(cell.wide))
-            .height(ON_PAGE)
+    fn key(cap: Cap, name: &str, is_shown: bool) -> View {
+        card((spacer(), small(name).one_line(), spacer()))
+            .align(Align::Center)
+            .gap(Space::None)
+            .pad(Space::None)
+            .height(ON_PAGE - GAP)
             .selected(is_shown)
             .hint(name)
             .on_click(Self::toggle.with(cap))
@@ -149,25 +164,20 @@ impl KeyboardOverlay {
     }
 }
 
-/// So many quarters of a key on the page.
+/// So many quarters of a key on the page, without the gap after them.
 fn wide(quarters: u8) -> f32 {
-    f32::from(quarters) * ON_PAGE / 4.0
+    f32::from(quarters) * ON_PAGE / 4.0 - GAP
 }
 
 /// What a key is called on the page, where no clip says what stands on it: as on a US board.
-fn page_name(cap: Cap) -> String {
+fn page_name(key: Key) -> String {
     const LETTERS: [(u16, &str); 4] = [
         (0x02, "1234567890-="),
         (0x10, "QWERTYUIOP[]"),
         (0x1E, "ASDFGHJKL;'"),
         (0x2C, "ZXCVBNM,./"),
     ];
-    let code = match cap {
-        Cap::Key(key) => key.0,
-        Cap::Button(button) => return board::button_name(button).to_owned(),
-        Cap::WheelUp => return "Wheel up".to_owned(),
-        Cap::WheelDown => return "Wheel down".to_owned(),
-    };
+    let code = key.0;
     for (first, letters) in LETTERS {
         let at = code.checked_sub(first).map(usize::from);
         if let Some(letter) = at.and_then(|at| letters.chars().nth(at)) {
@@ -394,8 +404,8 @@ impl Pen<'_> {
             color,
             face: match self.look.font {
                 Font::Inter => Face::App,
-                Font::Bahnschrift => Face::Bahnschrift,
-                Font::SegoeUi => Face::SegoeUi,
+                Font::Bahnschrift => Face::Narrow,
+                Font::SegoeUi => Face::Plain,
             },
             is_bold: self.look.is_bold,
         })

@@ -242,12 +242,11 @@ pub(crate) fn derive_choices(input: &DeriveInput) -> syn::Result<TokenStream> {
     }
     Ok(quote! {
         impl ::backspin::settings::Choices for #ident {
-            const NAMES: &'static [&'static str] = &[#(#names),*];
-            fn choices() -> ::std::vec::Vec<::backspin::contract::view::Choice> {
-                ::std::vec![#(::backspin::contract::view::Choice {
+            fn choices() -> ::std::vec::Vec<::backspin::contract::package::SettingChoice> {
+                ::std::vec![#(::backspin::contract::package::SettingChoice {
+                    value: #names.to_owned(),
                     label: #labels.to_owned(),
                     hint: #hints.to_owned(),
-                    ..::core::default::Default::default()
                 }),*]
             }
         }

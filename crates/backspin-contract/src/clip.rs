@@ -179,6 +179,9 @@ pub enum Origin {
     Recording,
     /// Made from other clips: an export, a highlights video.
     Export,
+    /// In a way this version does not know yet.
+    #[serde(other)]
+    Newer,
 }
 
 /// One clip of the library. It is a copy of what was true when the add-on was told; what

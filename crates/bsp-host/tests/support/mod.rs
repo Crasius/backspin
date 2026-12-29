@@ -8,7 +8,7 @@ pub mod module;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use backspin_contract::link::{About, AddonState, FromHost, ToHost, Who};
 use backspin_contract::message::ViewId;
@@ -98,6 +98,15 @@ impl Place {
     pub fn app(&self, who: Who) -> App {
         App::connect(&self.pipe, who).expect("the host is there")
     }
+
+    /// An app that reads nothing until the sender is dropped.
+    pub fn stalling_app(&self) -> (App, Sender<()>) {
+        let (reads_on, stalls) = channel();
+        let app = App::connect_with(&self.pipe, Who::App, move || {
+            let _reads_on = stalls.recv();
+        });
+        (app.expect("the host is there"), reads_on)
+    }
 }
 
 /// Writes a package into its folder.
@@ -131,8 +140,14 @@ pub struct App {
 impl App {
     /// Joins the host at `pipe`; `None` while there is none.
     pub fn connect(pipe: &str, who: Who) -> Option<Self> {
+        Self::connect_with(pipe, who, || {})
+    }
+
+    /// `before` runs before each message is read.
+    fn connect_with(pipe: &str, who: Who, before: impl Fn() + Send + 'static) -> Option<Self> {
         let (seen, notices) = channel();
         let client = HostClient::connect(pipe, move |event| {
+            before();
             if let PipeEvent::Notice(notice) = event {
                 let _over = seen.send(notice);
             }
@@ -183,6 +198,12 @@ impl App {
             }
             _ => None,
         })
+    }
+
+    /// Waits for the next content of a view, whatever it is.
+    pub fn shown_raw(&self, view: u64) {
+        let is_it = |notice| matches!(notice, FromHost::Shown { view: own, .. } if own.0 == view);
+        self.until(|notice| is_it(notice).then_some(()));
     }
 
     /// Waits for the next content of any view.

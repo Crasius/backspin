@@ -1,0 +1,66 @@
+{
+  "addon": {
+    "name": "Eigener Cloud-Speicher",
+    "description": "Lädt deine Clips in deinen eigenen S3-kompatiblen Bucket hoch und spielt sie von dort ab."
+  },
+  "groups": {
+    "place": "Wohin Clips kommen",
+    "clips": "Welche Clips",
+    "line": "Deine Leitung"
+  },
+  "settings": {
+    "endpoint": {
+      "name": "Endpunkt",
+      "hint": "Die Seite deines Anbieters zeigt ihn. Die Region wird daraus gelesen, wenn er eine nennt."
+    },
+    "bucket": {
+      "name": "Bucket",
+      "placeholder": "meine-clips"
+    },
+    "key_id": "Zugriffsschlüssel-ID",
+    "key": "Geheimer Schlüssel",
+    "folder": {
+      "name": "Ordner im Bucket",
+      "hint": "Leer: direkt im Bucket."
+    },
+    "region": {
+      "name": "Region",
+      "hint": "Nur wenn dein Anbieter eine verlangt, die der Endpunkt nicht nennt."
+    },
+    "frees_space": {
+      "hint": "Das Video eines Clips verlässt diesen PC, sobald seine Kopie geprüft ist. Es spielt aus dem Bucket, und du kannst es zurückholen.",
+      "name": "Platz auf diesem PC frei machen"
+    },
+    "after_days": {
+      "name": "Clips gehen nach",
+      "unit": "Tagen"
+    },
+    "auto_clips": "Clips, die Backspin gemacht hat",
+    "own_clips": "Deine eigenen Clips",
+    "recordings": "Lange Aufnahmen",
+    "is_limited": "Upload begrenzen",
+    "most": "Höchstens",
+    "has_hours": "Nur zu bestimmten Zeiten",
+    "from": {
+      "name": "Von",
+      "unit": "Uhr"
+    },
+    "until": {
+      "name": "Bis",
+      "unit": "Uhr"
+    },
+    "metered": "Auch über eine getaktete Verbindung"
+  },
+  "page": {
+    "title": "Uploads",
+    "way": "Der Weg zum Bucket"
+  },
+  "empty": {
+    "title": "Noch kein Bucket",
+    "how": "Trag auf der Seite des Add-ons den Endpunkt, den Bucket und seine Schlüssel ein."
+  },
+  "may": {
+    "storage": "Lädt deine Clips in den Bucket hoch, den du nennst",
+    "send_clips": "um sie hochzuladen"
+  }
+}

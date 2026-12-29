@@ -1,0 +1,45 @@
+{
+  "addon": {
+    "name": "Netzwerkfreigabe",
+    "description": "Verschiebt deine Clips in einen Ordner auf deinem NAS oder einem anderen PC und spielt sie von dort ab."
+  },
+  "groups": {
+    "place": "Wohin Clips kommen",
+    "clips": "Welche Clips"
+  },
+  "settings": {
+    "folder": {
+      "name": "Ordner",
+      "hint": "Auf deinem NAS oder einem anderen PC, so wie Windows ihn in der Adresszeile zeigt."
+    },
+    "signs_in": {
+      "name": "Er fragt nach Name und Passwort",
+      "hint": "Aus: Windows meldet dich an."
+    },
+    "user": "Benutzername",
+    "password": "Passwort",
+    "frees_space": {
+      "hint": "Das Video eines Clips verlässt diesen PC, sobald seine Kopie zurückgelesen und gleich ist. Es spielt aus dem Ordner, und du kannst es zurückholen.",
+      "name": "Platz auf diesem PC frei machen"
+    },
+    "after_days": {
+      "name": "Clips gehen nach",
+      "unit": "Tagen"
+    },
+    "auto_clips": "Clips, die Backspin gemacht hat",
+    "own_clips": "Deine eigenen Clips",
+    "recordings": "Lange Aufnahmen"
+  },
+  "page": {
+    "title": "Kopien",
+    "way": "Der Weg zum Ordner"
+  },
+  "empty": {
+    "title": "Noch kein Ordner",
+    "how": "Wähle einen auf der Seite des Add-ons."
+  },
+  "may": {
+    "storage": "Kopiert deine Clips in den Ordner, den du wählst",
+    "send_clips": "um sie zu kopieren"
+  }
+}

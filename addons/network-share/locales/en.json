@@ -1,0 +1,45 @@
+{
+  "addon": {
+    "name": "Network share",
+    "description": "Moves your clips to a folder on your NAS or another PC and plays them from there."
+  },
+  "groups": {
+    "place": "Where clips go",
+    "clips": "Which clips"
+  },
+  "settings": {
+    "folder": {
+      "name": "Folder",
+      "hint": "On your NAS or another PC, as Windows shows it in the address line."
+    },
+    "signs_in": {
+      "name": "It asks for a name and a password",
+      "hint": "Off: Windows signs in as you."
+    },
+    "user": "Name",
+    "password": "Password",
+    "frees_space": {
+      "hint": "A clip's video leaves this PC once its copy was read back and is the same. It plays from the folder, and you can bring it back.",
+      "name": "Free the space on this PC"
+    },
+    "after_days": {
+      "name": "Clips go after",
+      "unit": "days"
+    },
+    "auto_clips": "Clips Backspin made",
+    "own_clips": "Your own clips",
+    "recordings": "Long recordings"
+  },
+  "page": {
+    "title": "Copies",
+    "way": "The way to the folder"
+  },
+  "empty": {
+    "title": "No folder yet",
+    "how": "Pick one on the add-on's page."
+  },
+  "may": {
+    "storage": "Copies your clips to the folder you pick",
+    "send_clips": "to copy them"
+  }
+}

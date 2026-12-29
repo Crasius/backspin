@@ -1,0 +1,79 @@
+{
+  "addon": {
+    "name": "Backspin Cloud",
+    "description": "Keeps your clips in Backspin Cloud and plays them from there."
+  },
+  "settings": {
+    "frees_space": {
+      "hint": "A clip's video leaves this PC once its copy is checked. It plays from Backspin Cloud while your plan runs, and you can bring it back.",
+      "name": "Free the space on this PC"
+    },
+    "after_days": {
+      "name": "Clips go after",
+      "unit": "days"
+    },
+    "auto_clips": "Clips Backspin made",
+    "own_clips": "Your own clips",
+    "recordings": "Long recordings",
+    "is_limited": "Limit the upload",
+    "most": "At most",
+    "has_hours": "Only at certain hours",
+    "from": {
+      "name": "From",
+      "unit": "o'clock"
+    },
+    "until": {
+      "name": "Until",
+      "unit": "o'clock"
+    },
+    "metered": "Also over a metered connection"
+  },
+  "page": {
+    "title": "Your account",
+    "way": "The way to Backspin Cloud",
+    "account": "Your account",
+    "sign_out": "Sign out",
+    "used": "{used} of {limit} used"
+  },
+  "welcome": {
+    "title": "Sign in to keep your clips in Backspin Cloud",
+    "how": "Your clips move there by themselves and play from there.",
+    "sign_in": "Sign in"
+  },
+  "leave": {
+    "title": "Sign out of Backspin Cloud?",
+    "detail": "Your clips stay there. They play again once you sign in."
+  },
+  "plan": {
+    "size": "{gigabytes} GB in Backspin Cloud",
+    "unpaid": "{gigabytes} GB. The last payment failed.",
+    "none": "No plan yet",
+    "ended": "Your plan ended. Your clips play until {until}, then they are deleted."
+  },
+  "closed": {
+    "sign_in": "Sign in to Backspin Cloud first",
+    "plan": "Choose a plan first"
+  },
+  "refused": {
+    "full": "Your storage is full",
+    "no_plan": "No plan runs",
+    "upload_gone": "The upload is not there any more",
+    "store": "The storage refused it",
+    "busy": "Backspin Cloud is busy",
+    "sign_in": "Sign in to Backspin Cloud again",
+    "missing": "It is not in Backspin Cloud",
+    "other": "Backspin Cloud refused it",
+    "no_clip": "There is no such clip",
+    "unread": "Backspin Cloud answered something else than expected"
+  },
+  "may": {
+    "storage": "Uploads your clips to your account",
+    "send_clips": "to upload them",
+    "service": "to sign you in and to keep your clips",
+    "stores": "where your clips lie, in the EU"
+  },
+  "groups": {
+    "clips": "Which clips",
+    "line": "Your line"
+  }
+}

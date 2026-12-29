@@ -1,0 +1,79 @@
+{
+  "addon": {
+    "name": "Backspin Cloud",
+    "description": "Guarda tus clips en Backspin Cloud y los reproduce desde ahí."
+  },
+  "settings": {
+    "frees_space": {
+      "hint": "El video de un clip sale de esta PC cuando su copia está verificada. Se reproduce desde Backspin Cloud mientras tu plan esté activo y puedes traerlo de vuelta.",
+      "name": "Liberar espacio en esta PC"
+    },
+    "after_days": {
+      "name": "Los clips van después de",
+      "unit": "días"
+    },
+    "auto_clips": "Clips que hizo Backspin",
+    "own_clips": "Tus propios clips",
+    "recordings": "Grabaciones largas",
+    "is_limited": "Limitar la subida",
+    "most": "Como máximo",
+    "has_hours": "Solo a ciertas horas",
+    "from": {
+      "name": "Desde las",
+      "unit": "h"
+    },
+    "until": {
+      "name": "Hasta las",
+      "unit": "h"
+    },
+    "metered": "También con una conexión de uso medido"
+  },
+  "page": {
+    "title": "Tu cuenta",
+    "way": "El camino a Backspin Cloud",
+    "account": "Tu cuenta",
+    "sign_out": "Cerrar sesión",
+    "used": "{used} de {limit} en uso"
+  },
+  "welcome": {
+    "title": "Inicia sesión para guardar tus clips en Backspin Cloud",
+    "how": "Tus clips van ahí solos y se reproducen desde ahí.",
+    "sign_in": "Iniciar sesión"
+  },
+  "leave": {
+    "title": "¿Cerrar sesión en Backspin Cloud?",
+    "detail": "Tus clips se quedan ahí. Se reproducen de nuevo cuando inicies sesión."
+  },
+  "plan": {
+    "size": "{gigabytes} GB en Backspin Cloud",
+    "unpaid": "{gigabytes} GB. El último pago falló.",
+    "none": "Aún sin plan",
+    "ended": "Tu plan terminó. Tus clips se reproducen hasta el {until} y después se eliminan."
+  },
+  "closed": {
+    "sign_in": "Primero inicia sesión en Backspin Cloud",
+    "plan": "Primero elige un plan"
+  },
+  "refused": {
+    "full": "Tu almacenamiento está lleno",
+    "no_plan": "No hay ningún plan activo",
+    "upload_gone": "La subida ya no existe",
+    "store": "El almacenamiento lo rechazó",
+    "busy": "Backspin Cloud está ocupado",
+    "sign_in": "Vuelve a iniciar sesión en Backspin Cloud",
+    "missing": "No está en Backspin Cloud",
+    "other": "Backspin Cloud lo rechazó",
+    "no_clip": "No existe ese clip",
+    "unread": "Backspin Cloud respondió algo distinto de lo esperado"
+  },
+  "may": {
+    "storage": "Sube tus clips a tu cuenta",
+    "send_clips": "para subirlos",
+    "service": "para iniciar tu sesión y guardar tus clips",
+    "stores": "donde están tus clips, en la UE"
+  },
+  "groups": {
+    "clips": "Qué clips",
+    "line": "Tu conexión"
+  }
+}

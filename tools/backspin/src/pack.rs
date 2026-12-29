@@ -3,6 +3,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use backspin_contract::name_of;
 use backspin_contract::op::Words;
@@ -161,7 +162,7 @@ impl Made {
                 fs::write(new.join(COMPILED_FILE), compiled)?;
             }
             remove(to)?;
-            fs::rename(&new, to)
+            place(&new, to)
         };
         write().map_err(|error| match error.kind() {
             io::ErrorKind::PermissionDenied => {
@@ -274,6 +275,22 @@ fn words(name: &str) -> String {
         words.push(letter.to_ascii_lowercase());
     }
     words
+}
+
+/// Gives the folder `new` the name `to`. Windows refuses it while a virus scanner or the search index
+/// still reads one of the files just written, which it does for some milliseconds.
+#[expect(clippy::disallowed_methods, reason = "nothing tells when another program lets a file go")]
+fn place(new: &Path, to: &Path) -> io::Result<()> {
+    const TRIES: u32 = 20;
+    for _ in 1..TRIES {
+        match fs::rename(new, to) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            done => return done,
+        }
+    }
+    fs::rename(new, to)
 }
 
 /// Removes a folder of ours; one that is not there is fine.

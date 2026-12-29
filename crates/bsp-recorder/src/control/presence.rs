@@ -18,9 +18,8 @@
 //!   [`RETRY_EVERY`], [`RETRIES`] times (the GPU may need a moment after a resume); then it stays
 //!   failed as any start does, until the next settings reload. A recording that ran when the user
 //!   left starts again for the same game once it is back, within [`RECORDING_WAIT`]; later it
-//!   is left off, since an old intent should not start a recording by surprise. The same game means
-//!   the process that ran: one that was started meanwhile is another run. Only a recording of the
-//!   user's own: an add-on's ended with its order, and the add-on orders anew.
+//!   is left off, since an old intent should not start a recording by surprise. Only a
+//!   recording of the user's own: an add-on's ended with its order, and the add-on orders anew.
 
 use bsp_i18n::{Text, text};
 use bsp_model::control::{PipelineCommand, PipelineStatus};
@@ -86,9 +85,8 @@ pub(super) struct Presence {
     asleep: bool,
     locked: bool,
     disconnected: bool,
-    /// The game a recording ran for when the user left, and its process; with the deadline once they
-    /// are back.
-    recording: Option<(GameId, Option<u32>, Option<Timestamp>)>,
+    /// The game a recording ran for when the user left; with the deadline once they are back.
+    recording: Option<(GameId, Option<Timestamp>)>,
     /// The next start after a failed one, and the starts left.
     retry: Option<(Timestamp, u32)>,
 }
@@ -111,13 +109,9 @@ impl Presence {
         }
     }
 
-    /// Takes `event`; `state` is the pipeline's last state with the game's process, which a
-    /// recording to resume is read from when the user leaves.
-    pub(super) fn apply(
-        &mut self,
-        event: PresenceEvent,
-        (state, pid): (&RecorderState, Option<u32>),
-    ) -> Option<Turn> {
+    /// Takes `event`; `state` is the pipeline's last state, which a recording to resume is read
+    /// from when the user leaves.
+    pub(super) fn apply(&mut self, event: PresenceEvent, state: &RecorderState) -> Option<Turn> {
         let was_away = self.away();
         let unseen_sleep = event == PresenceEvent::Resume && !self.asleep;
         match event {
@@ -137,7 +131,7 @@ impl Presence {
         if matches!(turn, Turn::Away | Turn::Restart)
             && let RecorderState::Recording { game, .. } = state
         {
-            self.recording = Some((game.clone(), pid, None));
+            self.recording = Some((game.clone(), None));
         }
         if turn == Turn::Away {
             self.retry = None;
@@ -151,7 +145,7 @@ impl Presence {
     pub(super) fn after_start(&mut self, started: bool, now: Timestamp) -> bool {
         if started {
             self.retry = None;
-            if let Some((_, _, deadline)) = self.recording.as_mut() {
+            if let Some((_, deadline)) = self.recording.as_mut() {
                 *deadline = Some(now + RECORDING_WAIT);
             }
             return true;
@@ -166,19 +160,15 @@ impl Presence {
         self.retry.filter(|_| !self.away()).map(|(at, _)| at)
     }
 
-    /// Whether to start the recording again now that the pipeline reports `state` of the process
-    /// `pid` at `now` (module doc, Bounds). Once decided either way, the recording is forgotten: started, found
+    /// Whether to start the recording again now that the pipeline reports `state` at `now`
+    /// (module doc, Bounds). Once decided either way, the recording is forgotten: started, found
     /// running, or past its wait.
-    pub(super) fn recording_due(
-        &mut self,
-        (state, pid): (&RecorderState, Option<u32>),
-        now: Timestamp,
-    ) -> bool {
-        let Some((game, process, Some(deadline))) = &self.recording else { return false };
+    pub(super) fn recording_due(&mut self, state: &RecorderState, now: Timestamp) -> bool {
+        let Some((game, Some(deadline))) = &self.recording else { return false };
         let (due, settled) = match state {
             _ if now > *deadline => (false, true),
             RecorderState::Idle { game: running } | RecorderState::Buffering { game: running } => {
-                (running == game && pid == *process, running == game)
+                (running == game, running == game)
             }
             RecorderState::Recording { .. } => (false, true),
             RecorderState::WaitingForGame => (false, false),
@@ -192,11 +182,9 @@ impl Presence {
 
 /// The control thread takes `event` (module doc, Away): the pipeline stops, starts or both.
 pub(super) fn on_event(control: &mut ControlLoop, event: PresenceEvent) {
-    // As it is now: whose recording runs may have changed since the last report.
     let status = control.pipeline.as_ref().map(|pipeline| pipeline.status());
-    let pid = status.as_ref().and_then(|status| status.game_pid);
     let state = status.map_or_else(|| control.report.state().clone(), users_state);
-    let Some(turn) = control.presence.apply(event, (&state, pid)) else {
+    let Some(turn) = control.presence.apply(event, &state) else {
         debug!("{}: the pipeline stays as it is", event.label());
         return;
     };
@@ -237,9 +225,9 @@ pub(super) fn retry_start(control: &mut ControlLoop) {
 }
 
 /// Starts the recording again once the pipeline reports its game (module doc, Bounds).
-pub(super) fn resume_recording(control: &mut ControlLoop, status: &PipelineStatus) {
+pub(super) fn resume_recording(control: &mut ControlLoop, state: &RecorderState) {
     let now = control.clock.now();
-    if control.presence.recording_due((&status.state, status.game_pid), now) {
+    if control.presence.recording_due(state, now) {
         info!("the recording starts again: the user and the game are back");
         control.run_command(PipelineCommand::StartRecording { at: now }, None);
     }

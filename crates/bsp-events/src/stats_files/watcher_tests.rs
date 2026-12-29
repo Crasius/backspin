@@ -306,7 +306,7 @@ fn a_run_ends_when_its_file_says_and_an_unfinished_run_is_dropped() {
     assert_eq!(folder.asked, ["flick"], "the history was not asked for track");
 }
 
-/// While the game's add-on is gone nothing is taken as seen, which is said once: the run written
+/// While the game's add-on is gone nothing is taken as seen, and nobody is told: the run written
 /// meanwhile is judged when it is back, against its earlier runs.
 #[test]
 fn a_run_written_while_the_games_code_was_gone_is_judged_later() {
@@ -328,8 +328,7 @@ fn a_run_written_while_the_games_code_was_gone_is_judged_later() {
     assert_eq!(folder.scan(&mut watcher), []);
     code.0.store(true, Ordering::Relaxed);
     folder.write("a#2.run", "7\n", 20);
-    assert_eq!(folder.scan(&mut watcher), [Found::Failed("it ended".to_owned())]);
-    assert_eq!(folder.scan(&mut watcher), [], "said once");
+    assert_eq!(folder.scan(&mut watcher), []);
     assert!(watcher.has_pending(), "it is looked at again");
     code.0.store(false, Ordering::Relaxed);
     assert_eq!(folder.scan(&mut watcher), [highscore("a#2 7", 20)]);

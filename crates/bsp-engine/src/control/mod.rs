@@ -41,6 +41,7 @@ mod addons;
 mod clips;
 mod effects;
 mod games;
+mod late;
 mod live;
 mod meter;
 mod run;
@@ -107,6 +108,7 @@ use crate::devices::Devices;
 use crate::engine::{GameCodes, HostSide};
 use crate::gsi::Gsi;
 use crate::health::HealthMonitor;
+use crate::holds::Hold;
 use crate::platform;
 use crate::poll::Polls;
 use crate::recording::RecordingRun;
@@ -118,6 +120,7 @@ use self::run::Run;
 use self::run::front::Front;
 use self::session::Input;
 use self::sources::integrations::{self, Integrations};
+use self::sources::push::Payloads;
 use self::sources::{log_tail, polls, report, stats};
 
 /// The control channel's bound (crate doc, Queues).
@@ -146,6 +149,8 @@ pub(crate) enum ControlMessage {
     /// An event of the HUD detector of a run of the game, stamped with its frame's time
     /// (`crate::detect`).
     Detected(GameId, Event),
+    /// What a source heard, with its hold until it is taken (`crate::holds`).
+    Late(Box<ControlMessage>, Hold),
     Disk(DiskReport),
     Recording {
         run: u64,
@@ -269,6 +274,10 @@ struct Control {
     disk: DiskThread,
     /// The games' code, wherever it runs.
     codes: GameCodes,
+    /// The payloads of the push games on their way through their code ([`sources::push`]).
+    payloads: Payloads,
+    /// What waits for something a game said before it ([`late`]).
+    late: late::Late,
     /// What add-ons say is true of the running games ([`crate::clips::known`]).
     known: Known,
     /// What the add-ons want of the recorder ([`addons`]).
@@ -302,6 +311,9 @@ impl Control {
     ) -> Self {
         let HostSide { codes, tell, runs } = host;
         let now = clock.now();
+        let late = late::Late::default();
+        let payloads =
+            Payloads::new(sender.clone(), clock.clone(), Arc::clone(&codes), late.holds.clone());
         let wake = sender.clone();
         // A full channel wakes the thread anyway; the watch keeps the news for that wake.
         let colour = ColourWatch::new(move || {
@@ -333,6 +345,8 @@ impl Control {
             budget: DailyBudget::default(),
             disk,
             codes,
+            payloads,
+            late,
             known: Known::default(),
             addons: addons::Addons::new(tell, runs),
             gsi: Gsi::default(),
@@ -354,6 +368,7 @@ impl Control {
     fn run(mut self, receiver: &Receiver<ControlMessage>) {
         loop {
             let message = self.receive(receiver);
+            late::release(&mut self);
             games::follow_changed(&mut self);
             addons::take(&mut self, addons::Until::Piece);
             match message {
@@ -364,12 +379,13 @@ impl Control {
                     if let Some(until) = addons::before(&message) {
                         addons::take(&mut self, until);
                     }
-                    self.handle(message);
+                    self.arrive(message);
                 }
                 Err(RecvTimeoutError::Timeout) => {}
             }
             self.take_input();
             self.take_settings();
+            late::release(&mut self);
             ticks::tick(&mut self);
             effects::follow_device(&mut self);
             addons::follow_games(&mut self);
@@ -431,8 +447,16 @@ impl Control {
         &mut self.runs[at]
     }
 
+    /// Takes `message`, now or when it need not wait any more ([`late`]).
+    fn arrive(&mut self, message: ControlMessage) {
+        if let Some(message) = late::must_wait(self, message) {
+            self.handle(message);
+        }
+    }
+
     fn handle(&mut self, message: ControlMessage) {
         match message {
+            ControlMessage::Late(message, hold) => late::take(self, *message, hold.at()),
             ControlMessage::Settings
             | ControlMessage::Addons
             | ControlMessage::Colour
@@ -576,6 +600,7 @@ impl Control {
         for run in &self.runs {
             tracing::info!("stopping the session of {}", run.game().as_str());
         }
+        late::end(&mut self);
         effects::end_runs(&mut self);
         self.polls.stop();
         self.stats.stop();
@@ -592,6 +617,7 @@ impl Control {
             }
         }
         self.gsi.stop();
+        self.payloads.stop();
         let now = self.clock.now();
         ticks::publish_status(&mut self, now, false);
         let Self { disk, .. } = self;

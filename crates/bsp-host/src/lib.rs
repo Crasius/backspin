@@ -52,6 +52,7 @@ use std::thread::{self, JoinHandle};
 use bsp_cloud::KeyStore;
 use bsp_i18n::Language;
 use bsp_ipc::{HostServer, IpcError, host_pipe_name};
+use bsp_storage::threads::NetworkThreads;
 use bsp_store::{AppPaths, settings_file};
 use bsp_wasm::{Engine, Limits};
 
@@ -155,6 +156,7 @@ impl Made {
             library,
             windows: Arc::new(Windows::new(server.notices().clone())),
             running: RwLock::default(),
+            threads: NetworkThreads::new(),
             language: RwLock::new(language.tag.to_owned()),
             limits,
             lines: Lines::default(),

@@ -71,6 +71,8 @@ pub struct StatsCounts {
 pub struct StatsThread {
     game: GameId,
     stop: Arc<StopSignal>,
+    /// Stopped too, so a scan waits for no answer any more.
+    code: Arc<dyn GameCode>,
     /// `None` once joined.
     thread: Option<JoinHandle<StatsCounts>>,
 }
@@ -100,7 +102,7 @@ impl StatsThread {
         let watch = Watch {
             game: game.clone(),
             disk: Disk { folder, history: def.history.zip(history), stop: Arc::clone(&stop) },
-            watcher: Watcher::new(code, def.history.is_some()),
+            watcher: Watcher::new(Arc::clone(&code), def.history.is_some()),
             stop: Arc::clone(&stop),
             folder_written: None,
             folder_failure: None,
@@ -112,7 +114,7 @@ impl StatsThread {
         let thread = thread::Builder::new()
             .name(format!("stats {}", game.as_str()))
             .spawn(move || watch.run(retry))?;
-        Ok(Self { game, stop, thread: Some(thread) })
+        Ok(Self { game, stop, code, thread: Some(thread) })
     }
 
     /// The game whose folder it watches.
@@ -122,16 +124,21 @@ impl StatsThread {
 
     /// Stops the thread, waits until it ended and returns its counters (module doc, Stop).
     pub fn join(mut self) -> StatsCounts {
-        self.stop.set();
+        self.end();
         // An error is a panic of the sink on the stats thread, already reported there.
         self.thread.take().map_or_else(StatsCounts::default, |t| t.join().unwrap_or_default())
+    }
+
+    fn end(&self) {
+        self.stop.set();
+        self.code.stop();
     }
 }
 
 impl Drop for StatsThread {
     /// Stops the thread without waiting for it (module doc, Stop).
     fn drop(&mut self) {
-        self.stop.set();
+        self.end();
     }
 }
 

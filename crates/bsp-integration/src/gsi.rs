@@ -6,9 +6,9 @@
 //!   envelope, finds the game by its `provider.appid` (`Game::steam_app_id`) and hands the body
 //!   to that game's code, which parses it ([`GsiTrackerDef::parse`]) and feeds its tracker; a
 //!   body of the wrong shape is refused.
-//! - **A tracker lives as long as the listener.** It is made when the listener starts
-//!   ([`GsiTrackerDef::make`]), so its first payload is the baseline: what happened before it is
-//!   no moment.
+//! - **A tracker lives as long as the recorder.** Its first payload is the baseline: what happened
+//!   before it is no moment. Between two payloads the recorder keeps what it saw
+//!   ([`crate::Memory`]), so it is plain data.
 //! - **Rounds and matches.** A payload may report the state of its round
 //!   ([`GsiTracker::round_state`], read from the payload itself, not from the tracker: a round's
 //!   end is no event the library shows); a tracker may report the match it follows and its mode
@@ -28,6 +28,8 @@ use bsp_model::kept::{self, Str};
 use bsp_model::time::Timestamp;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+use crate::Memory;
 
 /// Where a game's GSI config file goes and what it asks for (module doc).
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -62,7 +64,7 @@ pub struct MatchInfo<'a> {
 }
 
 /// What a game crate implements for its push integration, over its own payload type.
-pub trait GsiTracker: Default + fmt::Debug + Send + 'static {
+pub trait GsiTracker: Default + fmt::Debug + Serialize + DeserializeOwned + Send + 'static {
     type Payload: DeserializeOwned + Send + 'static;
 
     /// The events `payload`, received at `at`, adds to what it has seen.
@@ -128,6 +130,7 @@ pub trait DynGsiTracker: fmt::Debug + Send {
     fn feed(&mut self, payload: &GsiPayload, at: Timestamp, out: &mut dyn FnMut(Event));
     fn current_match(&self) -> Option<MatchInfo<'_>>;
     fn facet(&self, kind: FacetKind) -> Option<&str>;
+    fn memory(&self) -> Memory;
 }
 
 impl<T: GsiTracker> DynGsiTracker for T {
@@ -144,18 +147,22 @@ impl<T: GsiTracker> DynGsiTracker for T {
     fn facet(&self, kind: FacetKind) -> Option<&str> {
         GsiTracker::facet(self, kind)
     }
+
+    fn memory(&self) -> Memory {
+        Memory::keep(self)
+    }
 }
 
 /// A tracker type, erased (module doc, Typed inside, erased outside in the crate doc).
 #[derive(Clone, Copy, Debug)]
 pub struct GsiTrackerDef {
     parse: fn(GameId, &[u8]) -> serde_json::Result<GsiPayload>,
-    make: fn() -> Box<dyn DynGsiTracker>,
+    recall: fn(&Memory) -> Box<dyn DynGsiTracker>,
 }
 
 impl GsiTrackerDef {
     pub const fn of<T: GsiTracker>() -> Self {
-        Self { parse: parse::<T>, make: make::<T> }
+        Self { parse: parse::<T>, recall: recall::<T> }
     }
 
     /// `body` as a payload of `game` (module doc, One listener for all).
@@ -165,7 +172,12 @@ impl GsiTrackerDef {
 
     /// A new tracker with no baseline.
     pub fn make(&self) -> Box<dyn DynGsiTracker> {
-        (self.make)()
+        self.recall(&Memory::default())
+    }
+
+    /// The tracker that kept `memory`.
+    pub fn recall(&self, memory: &Memory) -> Box<dyn DynGsiTracker> {
+        (self.recall)(memory)
     }
 }
 
@@ -173,8 +185,8 @@ fn parse<T: GsiTracker>(game: GameId, body: &[u8]) -> serde_json::Result<GsiPayl
     serde_json::from_slice::<T::Payload>(body).map(|payload| GsiPayload::new::<T>(game, payload))
 }
 
-fn make<T: GsiTracker>() -> Box<dyn DynGsiTracker> {
-    Box::<T>::default()
+fn recall<T: GsiTracker>(memory: &Memory) -> Box<dyn DynGsiTracker> {
+    Box::new(memory.recall::<T>())
 }
 
 #[cfg(test)]
@@ -193,9 +205,10 @@ mod tests {
     }
 
     /// Emits a kill per rise of `kills`.
-    #[derive(Debug, Default)]
+    #[derive(Debug, Default, Serialize, Deserialize)]
     struct Kills {
         seen: Option<u32>,
+        #[serde(skip)]
         out: Vec<Event>,
     }
 

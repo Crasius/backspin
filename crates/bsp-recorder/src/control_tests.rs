@@ -129,7 +129,6 @@ enum DesktopCall {
     Sound,
     /// The games were read anew.
     Games,
-    /// The add-ons switched on when the desktop was asked to start the background ones.
     /// The desktop was dropped; whether the pipeline had shut down by then.
     Gone {
         pipeline_down: bool,

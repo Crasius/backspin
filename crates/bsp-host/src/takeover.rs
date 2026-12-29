@@ -459,6 +459,9 @@ fn line(own: &NetworkLimits) -> Line {
 }
 
 #[cfg(test)]
+mod from_main;
+
+#[cfg(test)]
 mod tests {
     use backspin_contract::decode;
     use backspin_contract::package::{Package, Setting, SettingKind, Setup};
@@ -470,6 +473,11 @@ mod tests {
     use crate::scratch::Scratch;
 
     fn keep(scratch: &Scratch, id: &str, secrets: &[&str]) -> Keep {
+        keep_in(KeyStore::in_memory(), scratch, id, secrets)
+    }
+
+    /// The same over the user's `store`.
+    pub(super) fn keep_in(store: KeyStore, scratch: &Scratch, id: &str, secrets: &[&str]) -> Keep {
         let secret = |key: &&str| Setting {
             key: (*key).to_owned(),
             kind: SettingKind::Secret { placeholder: String::new() },
@@ -477,7 +485,7 @@ mod tests {
         };
         let setup = Setup { settings: secrets.iter().map(secret).collect(), ..Setup::default() };
         let package = Package { id: id.to_owned(), setup, ..Package::default() };
-        Keep::open(&scratch.paths, &package, KeyStore::in_memory())
+        Keep::open(&scratch.paths, &package, store)
     }
 
     fn wrote(scratch: &Scratch, name: &str, settings: &str) {

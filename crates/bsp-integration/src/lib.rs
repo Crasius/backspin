@@ -66,9 +66,10 @@ use bsp_model::kept::{self, Str};
 use serde::{Deserialize, Serialize};
 
 pub use about::{ElementRole, HudElement, HudPart, SourceAbout};
+pub use code::memory::Memory;
 pub use code::{
-    Code, GameAnswer, GameAsk, GameCode, LogLine, LogSaid, Native, Reach, Reached, Running, Said,
-    SaidEvent, SaidMatch,
+    Code, GameAnswer, GameAsk, GameCode, LogLine, LogSaid, Native, Reach, Reached, Said, SaidEvent,
+    SaidMatch, answer,
 };
 pub use description::{Description, FORMAT};
 pub use facts::{Fact, FactKind};
@@ -79,8 +80,8 @@ pub use log::{
 };
 pub use needs::{ColourMode, ColourNeed, HudNeeds, Setting, SettingFile, SettingRead};
 pub use poll::{
-    DynPollRound, DynPollTracker, LoopbackGet, PollDef, PollRound, PollSnapshot, PollTracker,
-    PollTrackerDef, RoundError,
+    DynPollRound, DynPollTracker, LoopbackGet, PollDef, PollMemory, PollRound, PollSnapshot,
+    PollTracker, PollTrackerDef, RoundError,
 };
 pub use report::{
     Answer, HeaderValue, MatchMoment, MatchReport, ReportAnchor, ReportDef, ReportError,
@@ -299,7 +300,7 @@ mod tests {
 
     const GAME: Game = Game {
         words: &WORDS,
-        art_credit: Some(text!("code.none")),
+        art_credit: Some(text!("poll.silent")),
         events: &[&WIN],
         round_ends: &["win"],
         hud: Some(HudDef {

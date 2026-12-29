@@ -30,6 +30,7 @@ use std::vec::Drain;
 use bsp_integration::GsiTracker;
 use bsp_model::event::{Event, EventDef, EventSource};
 use bsp_model::time::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use crate::events::{ASSIST, DEATH, KILL, MATCH_WIN};
 use crate::payload::{Dota2Payload, Dota2Player, MatchId, Side};
@@ -38,16 +39,17 @@ use crate::payload::{Dota2Payload, Dota2Player, MatchId, Side};
 const MAX_PER_PAYLOAD: i64 = 10;
 
 /// Turns a stream of Dota 2 payloads into events.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Dota2Tracker {
     /// The match the payloads belong to.
     game: Option<MatchState>,
     /// The player's totals from their last own payload in this match.
     owner: Option<Totals>,
+    #[serde(skip)]
     events: Vec<Event>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 struct MatchState {
     account: String,
     id: Option<MatchId>,
@@ -57,7 +59,7 @@ struct MatchState {
     settled: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 struct Totals {
     kills: Option<i64>,
     deaths: Option<i64>,

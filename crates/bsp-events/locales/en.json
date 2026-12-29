@@ -9,7 +9,6 @@
     "unread": "the game's log did not read: {error}"
   },
   "poll": {
-    "round": "The game's add-on did not finish reading the game's API",
     "silent": "the API does not answer",
     "status": "the API answered with status {status}",
     "tls": "the TLS connection failed: {error}",
@@ -18,7 +17,6 @@
     "thread": "cannot start the poll thread: {error}"
   },
   "report": {
-    "steps": "The game's add-on did not finish reading the match data",
     "not_asked": "{provider}'s match data could not be asked for",
     "file_unread": "A file of {provider} did not read",
     "no_connection": "No connection to {provider}",
@@ -30,7 +28,6 @@
     "local_certificate": "The local API's certificate is not the pinned one"
   },
   "stats": {
-    "no_series": "The game's add-on did not say which of its files are runs",
     "none": "{game} writes no stats files",
     "no_steam": "Steam was not found",
     "no_app": "{game} has no Steam app",

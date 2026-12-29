@@ -16,16 +16,9 @@ fn buffering(game: &str) -> RecorderState {
     RecorderState::Buffering { game: GameId::new(game) }
 }
 
-/// The process of the game.
-const PID: u32 = 40;
-
 fn recording(game: &str) -> RecorderState {
-    RecorderState::Recording {
-        game: GameId::new(game),
-        id: RecordingId(1),
-        buffering: true,
-        elapsed: TimeSpan::ZERO,
-    }
+    let (game, id) = (GameId::new(game), RecordingId(1));
+    RecorderState::Recording { game, id, buffering: true, elapsed: TimeSpan::ZERO }
 }
 
 /// Regression: nothing handled sleep, resume or a lock.
@@ -33,7 +26,7 @@ fn recording(game: &str) -> RecorderState {
 fn lock_sleep_and_disconnect_take_the_owner_away_until_none_of_them_holds() {
     let mut presence = Presence::default();
     let idle = RecorderState::WaitingForGame;
-    let mut apply = |event| presence.apply(event, (&idle, None));
+    let mut apply = |event| presence.apply(event, &idle);
     assert_eq!(apply(PresenceEvent::Lock), Some(Turn::Away));
     assert_eq!(apply(PresenceEvent::Suspend), None, "already away");
     assert_eq!(apply(PresenceEvent::Resume), None, "still locked: the lock screen shows");
@@ -56,16 +49,12 @@ fn reason(presence: &Presence) -> Option<&'static str> {
 fn a_resume_without_a_suspend_restarts_a_running_pipeline() {
     let mut presence = Presence::default();
     let idle = RecorderState::WaitingForGame;
-    assert_eq!(presence.apply(PresenceEvent::Resume, (&idle, Some(PID))), Some(Turn::Restart));
+    assert_eq!(presence.apply(PresenceEvent::Resume, &idle), Some(Turn::Restart));
     assert!(!presence.away());
-    presence.apply(PresenceEvent::Lock, (&idle, Some(PID)));
-    assert_eq!(
-        presence.apply(PresenceEvent::Resume, (&idle, Some(PID))),
-        None,
-        "it does not run while away"
-    );
+    presence.apply(PresenceEvent::Lock, &idle);
+    assert_eq!(presence.apply(PresenceEvent::Resume, &idle), None, "it does not run while away");
     assert_eq!(reason(&presence), Some("Recording is paused while Windows is locked"));
-    presence.apply(PresenceEvent::Suspend, (&idle, Some(PID)));
+    presence.apply(PresenceEvent::Suspend, &idle);
     let asleep = Some("Recording is paused while the computer sleeps");
     assert_eq!(reason(&presence), asleep, "sleep is named first");
 }
@@ -74,8 +63,8 @@ fn a_resume_without_a_suspend_restarts_a_running_pipeline() {
 fn a_failed_start_after_the_return_is_tried_five_more_times_two_seconds_apart() {
     let mut presence = Presence::default();
     let idle = RecorderState::WaitingForGame;
-    presence.apply(PresenceEvent::Lock, (&idle, Some(PID)));
-    presence.apply(PresenceEvent::Unlock, (&idle, Some(PID)));
+    presence.apply(PresenceEvent::Lock, &idle);
+    presence.apply(PresenceEvent::Unlock, &idle);
     let mut now = t(100);
     let mut tries = Vec::new();
     while presence.after_start(false, now) {
@@ -88,12 +77,12 @@ fn a_failed_start_after_the_return_is_tried_five_more_times_two_seconds_apart() 
     assert_eq!(presence.next_retry(), None, "then it stays failed");
 
     // A try pending while the user leaves again is dropped; a start that works ends the tries.
-    presence.apply(PresenceEvent::Lock, (&idle, Some(PID)));
-    presence.apply(PresenceEvent::Unlock, (&idle, Some(PID)));
+    presence.apply(PresenceEvent::Lock, &idle);
+    presence.apply(PresenceEvent::Unlock, &idle);
     assert!(presence.after_start(false, t(200)));
-    presence.apply(PresenceEvent::Lock, (&idle, Some(PID)));
+    presence.apply(PresenceEvent::Lock, &idle);
     assert_eq!(presence.next_retry(), None);
-    presence.apply(PresenceEvent::Unlock, (&idle, Some(PID)));
+    presence.apply(PresenceEvent::Unlock, &idle);
     assert!(presence.after_start(true, t(300)));
     assert_eq!(presence.next_retry(), None);
 }
@@ -101,35 +90,25 @@ fn a_failed_start_after_the_return_is_tried_five_more_times_two_seconds_apart() 
 #[test]
 fn a_recording_starts_again_for_its_game_within_thirty_seconds_of_the_return() {
     let mut presence = Presence::default();
-    presence.apply(PresenceEvent::Lock, (&recording("cs2"), Some(PID)));
-    assert!(!presence.recording_due((&buffering("cs2"), Some(PID)), t(1)), "not while away");
-    presence.apply(PresenceEvent::Unlock, (&RecorderState::WaitingForGame, Some(PID)));
+    presence.apply(PresenceEvent::Lock, &recording("cs2"));
+    assert!(!presence.recording_due(&buffering("cs2"), t(1)), "not while away");
+    presence.apply(PresenceEvent::Unlock, &RecorderState::WaitingForGame);
     presence.after_start(true, t(10));
-    assert!(
-        !presence.recording_due((&RecorderState::WaitingForGame, Some(PID)), t(11)),
-        "the game is not back"
-    );
-    assert!(!presence.recording_due((&buffering("dota2"), Some(PID)), t(12)), "another game");
-    assert!(presence.recording_due((&buffering("cs2"), Some(PID)), t(13)), "its game is back");
-    assert!(!presence.recording_due((&buffering("cs2"), Some(PID)), t(14)), "once");
+    assert!(!presence.recording_due(&RecorderState::WaitingForGame, t(11)), "the game is not back");
+    assert!(!presence.recording_due(&buffering("dota2"), t(12)), "another game");
+    assert!(presence.recording_due(&buffering("cs2"), t(13)), "its game is back");
+    assert!(!presence.recording_due(&buffering("cs2"), t(14)), "once");
 
     // Past the wait, an old intent starts nothing.
-    presence.apply(PresenceEvent::Suspend, (&recording("cs2"), Some(PID)));
-    presence.apply(PresenceEvent::Resume, (&RecorderState::WaitingForGame, Some(PID)));
+    presence.apply(PresenceEvent::Suspend, &recording("cs2"));
+    presence.apply(PresenceEvent::Resume, &RecorderState::WaitingForGame);
     presence.after_start(true, t(100));
-    assert!(!presence.recording_due((&buffering("cs2"), Some(PID)), t(131)));
-    assert!(!presence.recording_due((&buffering("cs2"), Some(PID)), t(132)), "and it is forgotten");
-
-    // The game was started again meanwhile: another run, which nobody asked to record.
-    presence.apply(PresenceEvent::Lock, (&recording("cs2"), Some(PID)));
-    presence.apply(PresenceEvent::Unlock, (&RecorderState::WaitingForGame, None));
-    presence.after_start(true, t(150));
-    assert!(!presence.recording_due((&buffering("cs2"), Some(PID + 1)), t(151)));
-    assert!(!presence.recording_due((&buffering("cs2"), Some(PID)), t(152)), "and it is forgotten");
+    assert!(!presence.recording_due(&buffering("cs2"), t(131)));
+    assert!(!presence.recording_due(&buffering("cs2"), t(132)), "and it is forgotten");
 
     // A buffer without a recording resumes as a buffer only.
-    presence.apply(PresenceEvent::Lock, (&buffering("cs2"), Some(PID)));
-    presence.apply(PresenceEvent::Unlock, (&RecorderState::WaitingForGame, Some(PID)));
+    presence.apply(PresenceEvent::Lock, &buffering("cs2"));
+    presence.apply(PresenceEvent::Unlock, &RecorderState::WaitingForGame);
     presence.after_start(true, t(200));
-    assert!(!presence.recording_due((&buffering("cs2"), Some(PID)), t(201)));
+    assert!(!presence.recording_due(&buffering("cs2"), t(201)));
 }

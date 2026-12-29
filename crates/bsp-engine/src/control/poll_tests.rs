@@ -6,13 +6,11 @@
 //! test's own; no poll thread runs and nothing dials the game's port.
 
 use bsp_events::poll::PollUpdate;
-use bsp_integration::GameAsk;
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::EventSource;
 
 use super::detect_tests::{Harness, KILL, at, markers, near, settings};
 use super::*;
-use crate::test_kinds::said;
 
 const LEAGUE: &str = "league-of-legends";
 
@@ -33,19 +31,18 @@ fn round(harness: &mut Harness, game_time: f64, events: &[(i64, f64)], secs: i64
     let events: Vec<String> = events.iter().map(event).collect();
     let answers = [
         ("/liveclientdata/activeplayername", r#""Riot Tuxedo#TXC1""#.to_owned()),
-        ("/liveclientdata/playerlist", "[]".to_owned()),
         ("/liveclientdata/eventdata", format!(r#"{{"Events":[{}]}}"#, events.join(","))),
         ("/liveclientdata/gamestats", format!(r#"{{"gameMode":"ARAM","gameTime":{game_time}}}"#)),
     ];
     let got = answers.map(|(path, body)| (path.to_owned(), Ok(body))).to_vec();
-    let said = said(&*harness.code(LEAGUE), GameAsk::Round { got, at: at(secs) });
-    post(harness, PollUpdate::Said(league(), said), secs);
+    let said = harness.games.round(LEAGUE, got, at(secs));
+    post(harness, PollUpdate::Said(league(), said, at(secs)), secs);
 }
 
 /// The poll thread's sink delivered `update` at `secs`.
 fn post(harness: &mut Harness, update: PollUpdate, secs: i64) {
     if matches!(update, PollUpdate::Silent(_)) {
-        harness.code(LEAGUE).ask(GameAsk::Silent);
+        harness.games.silent(LEAGUE);
     }
     harness.run_to(at(secs));
     harness.control.handle(ControlMessage::Poll(Box::new(update), at(secs)));

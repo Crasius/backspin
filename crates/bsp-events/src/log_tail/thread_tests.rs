@@ -5,18 +5,20 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::vec::Drain;
 
 use bsp_integration::{Code, Game, LogMatch, LogTracker, LogTrackerDef, Native};
 use bsp_model::time::WallTime;
+use serde::{Deserialize, Serialize};
 
 use super::*;
 
 /// `<millis> in`, `<millis> out`, `<millis> end`: a match entered, left, ended.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 struct Lines {
+    #[serde(skip)]
     out: Vec<LogFact>,
     ended: Option<i64>,
 }
@@ -119,17 +121,19 @@ fn the_tail_keeps_the_baseline_reads_appends_and_follows_a_new_file() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// Its add-on ends and comes back: what the lines before said is not said as new, the match that
-/// runs is known again, and what follows counts.
+/// Its add-on ends and comes back in the middle of a match: what was written meanwhile is said then,
+/// once, as live lines of the match the code still knows, its report's query too.
 #[test]
-fn code_that_ended_reads_the_file_again_as_a_baseline() {
-    /// The code of the game, which can be taken away and put back anew.
-    struct Shaky(Mutex<Option<Native>>);
+fn lines_wait_for_code_that_ended() {
+    /// The code of the game, which can be taken away and put back.
+    struct Shaky(AtomicBool);
 
     impl GameCode for Shaky {
         fn ask(&self, ask: GameAsk) -> GameAnswer {
-            let code = self.0.lock().unwrap();
-            code.as_ref().map_or(GameAnswer::Gone("it ended".to_owned()), |code| code.ask(ask))
+            if self.0.load(Ordering::SeqCst) {
+                return GameAnswer::Gone("it ended".to_owned());
+            }
+            Native::new(&GAME).ask(ask)
         }
     }
 
@@ -138,31 +142,30 @@ fn code_that_ended_reads_the_file_again_as_a_baseline() {
     append(&path, "10 in\n20 end\n30 out\n40 in\n");
     let (sender, updates) = mpsc::channel();
     let send = move |update| sender.send(update).unwrap();
-    let code = Arc::new(Shaky(Mutex::new(Some(Native::new(&GAME)))));
+    let code = Arc::new(Shaky(AtomicBool::new(false)));
     let game = GameId::new("test");
     let asked: Arc<dyn GameCode> = Arc::clone(&code) as _;
     let thread = LogTailThread::start_stepped(game, asked, path.clone(), send).unwrap();
     assert!(matches!(next(&updates), LogUpdate::Reading(_)));
     assert!(matches!(next(&updates), LogUpdate::Facts(..)));
 
-    *code.0.lock().unwrap() = None;
+    code.0.store(true, Ordering::SeqCst);
     append(&path, "50 end\n");
     thread.look();
-    let LogUpdate::Failed(_, why) = next(&updates) else { panic!("it is gone") };
-    assert_eq!(why, "it ended");
-    *code.0.lock().unwrap() = Some(Native::new(&GAME));
     append(&path, "60 out\n70 in\n");
     thread.look();
-    assert!(matches!(next(&updates), LogUpdate::Reading(_)));
-    let LogUpdate::Facts(_, again) = next(&updates) else { panic!("the file's facts") };
-    assert_eq!(again.iter().map(at).collect::<Vec<_>>(), [60, 70]);
-
-    // Put back between two looks: nobody saw it gone, and nothing is said twice.
-    *code.0.lock().unwrap() = Some(Native::new(&GAME));
-    append(&path, "80 end\n");
+    code.0.store(false, Ordering::SeqCst);
     thread.look();
-    let LogUpdate::Facts(_, again) = next(&updates) else { panic!("the match that runs") };
-    assert_eq!(again.iter().map(at).collect::<Vec<_>>(), [60, 70, 80]);
-    thread.join();
+    thread.look();
+    let (mut times, mut query) = (Vec::new(), None);
+    while times.len() < 3 || query.is_none() {
+        match next(&updates) {
+            LogUpdate::Facts(_, facts) => times.extend(facts.iter().map(at)),
+            LogUpdate::Report(_, own) => query = own.get::<i64>(),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!((times, query), (vec![50, 60, 70], Some(50)));
+    assert_eq!(thread.join().failures, 0);
     fs::remove_dir_all(dir).unwrap();
 }

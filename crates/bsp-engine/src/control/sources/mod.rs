@@ -2,6 +2,7 @@
 //! has a thread per game that asks or reads; here is what starts and ends those threads with the
 //! runs ([`follow`]) and what their updates do to the run of their game.
 //!
+//! - [`push`]: what the games post to the recorder.
 //! - [`polls`]: the local interfaces a game answers on.
 //! - [`stats`]: the files a game writes after each run.
 //! - [`log_tail`]: the log a game writes for itself, whose facts are the runs' match facts.
@@ -13,6 +14,7 @@
 pub(super) mod integrations;
 pub(super) mod log_tail;
 pub(super) mod polls;
+pub(super) mod push;
 pub(super) mod report;
 pub(super) mod stats;
 

@@ -163,6 +163,12 @@ impl RecordingRun {
         self.marks().matches.clone()
     }
 
+    /// What is marked, also after its end.
+    #[cfg(test)]
+    pub(crate) fn marks_of(&self) -> Arc<Mutex<Marks>> {
+        Arc::clone(&self.markers)
+    }
+
     fn marks(&self) -> std::sync::MutexGuard<'_, Marks> {
         self.markers.lock().unwrap_or_else(PoisonError::into_inner)
     }

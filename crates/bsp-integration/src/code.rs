@@ -8,32 +8,33 @@
 //!   the code itself ([`Native`]).
 //! - **It never waits.** An answer comes at once. A round or a fetch that needs a body it was not
 //!   given names it ([`GameAnswer::Get`], [`GameAnswer::Reach`]); the machinery gets it and asks
-//!   again with every body so far. The code runs from its start each time, so it holds nothing
-//!   between two of these asks.
+//!   again with every body so far. The code runs from its start each time.
+//! - **It holds nothing between two asks.** What a tracker has to know the next time goes back to
+//!   the machinery with the answer ([`Memory`]) and comes again with the next ask. So a question
+//!   that was lost with a host that died is asked again and means the same, and no moment of a match
+//!   hangs on the add-on staying alive through it. A new memory is a baseline: what happened while
+//!   nobody looked becomes no event.
 //! - **One step, one answer.** What a payload, a round or a line of a log means comes back as one
 //!   [`Said`] or [`LogSaid`]: its events, its round, the match and its facts, which the recorder
 //!   takes as one.
 //! - **Times are the recorder's.** The machinery stamps what it hands over on arrival, on the
 //!   clock every process of this PC shares (`bsp_model::time`, QPC), and an event's time comes
 //!   back on the same one.
-//! - **A baseline first.** [`GameAsk::Start`] makes a source's tracker anew. What happened while
-//!   nobody looked becomes no event. A tracker of a push or a poll source that was not started
-//!   starts by itself with what it is given; a log's cannot (`GameAnswer::NotStarted`).
+
+pub(crate) mod memory;
 
 use std::fmt;
-use std::sync::{Mutex, PoisonError};
 
 use bsp_model::clip::FacetKind;
 use bsp_model::event::{self, Event, EventDef, EventSource, RoundState};
-use bsp_model::game::{GameId, GameSource};
+use bsp_model::game::GameId;
 use bsp_model::time::{TimeSpan, Timestamp, WallTime};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Answer, DynGsiTracker, DynLogTracker, DynPollRound, DynPollTracker, Game, GsiTrackerDef,
-    HeaderValue, LogFact, LogQuery, LogTrackerDef, LoopbackGet, MatchReport, PollTrackerDef,
-    ReportError, ReportFetchDef, ReportIo, ReportRoot, RoundError, Secret, StatsError, StatsReader,
-    StatsRun,
+    Answer, Game, GsiTrackerDef, HeaderValue, LogFact, LogQuery, LogTrackerDef, LoopbackGet,
+    MatchReport, Memory, PollMemory, PollTrackerDef, ReportError, ReportFetchDef, ReportIo,
+    ReportRoot, RoundError, Secret, StatsError, StatsReader, StatsRun,
 };
 
 /// What only a game's crate has: one part per source that needs code (module doc). A game read
@@ -64,20 +65,15 @@ impl Code {
 /// of a report's fetch among it, so it prints nothing but its name.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub enum GameAsk {
-    /// A source starts: whatever comes first is the baseline. No answer but
-    /// [`GameAnswer::Nothing`].
-    Start(GameSource),
-    /// A payload the game pushed, received at `at`. [`GameAnswer::Said`] or
-    /// [`GameAnswer::Malformed`].
-    Push { body: String, at: Timestamp },
+    /// Payloads the game pushed, each with its arrival, in their order. [`GameAnswer::Pushed`].
+    Push { bodies: Vec<(String, Timestamp)>, memory: Memory },
     /// A round over the game's local API with the bodies it has so far, by their path; the last
     /// one came at `at`. [`GameAnswer::Get`], [`GameAnswer::Said`] or [`GameAnswer::NoRound`].
-    Round { got: Vec<(String, Result<String, RoundError>)>, at: Timestamp },
-    /// The local API answers no more: the next round is a baseline. [`GameAnswer::Nothing`].
-    Silent,
-    /// Whole lines of the game's log, in the file's order. [`GameAnswer::Log`] or
-    /// [`GameAnswer::NotStarted`].
-    Log(Vec<LogLine>),
+    Round { got: Vec<(String, Result<String, RoundError>)>, at: Timestamp, memory: PollMemory },
+    /// The local API answers no more: the next round is a baseline. [`GameAnswer::Silent`].
+    Silent(PollMemory),
+    /// Whole lines of the game's log, in the file's order. [`GameAnswer::Log`].
+    Log { lines: Vec<LogLine>, memory: Memory },
     /// What the names of files in the stats folder tell of their series
     /// ([`StatsReader::series_prefix`]). [`GameAnswer::Series`].
     Series(Vec<String>),
@@ -98,27 +94,26 @@ pub enum LogLine {
 /// What a game's code answers ([`GameAsk`]).
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub enum GameAnswer {
-    Nothing,
-    Said(Said),
-    /// The body is not of the game's shape.
-    Malformed,
+    /// One per payload; `None` for a body that is not of the game's shape, which the tracker does
+    /// not see.
+    Pushed(Vec<Option<Said>>, Memory),
+    Said(Said, PollMemory),
     /// The round needs the body of a GET of this path.
     Get(String),
     /// The round gave nothing, and why.
-    NoRound(RoundError),
+    NoRound(RoundError, PollMemory),
+    Silent(PollMemory),
     /// What the lines said, in their order; a line that said nothing is not there.
-    Log(Vec<LogSaid>),
-    /// The code runs anew since the log was started ([`GameAsk::Start`]): what it knew of the file
-    /// is gone, so the file is read again from its start.
-    NotStarted,
+    Log(Vec<LogSaid>, Memory),
     /// One per name asked about.
     Series(Vec<Option<String>>),
     Run(Result<StatsRun, StatsError>),
     /// The fetch needs this step.
     Reach(Reach),
     Report(Result<MatchReport<String>, ReportError>),
-    /// The game's code is not there: it ended in the middle of its work, or the game has none
-    /// for what was asked. In the user's words.
+    /// There is no answer: the game's code ended on this question, no host came back in time, or
+    /// the game has no code for what was asked. Why, for the log alone: the user hears nothing of
+    /// it.
     Gone(String),
 }
 
@@ -228,8 +223,8 @@ macro_rules! prints_its_name_only {
 }
 
 prints_its_name_only! {
-    GameAsk: Start Push Round Silent Log Series Run Report;
-    GameAnswer: Nothing Said Malformed Get NoRound Log NotStarted Series Run Reach Report Gone;
+    GameAsk: Push Round Silent Log Series Run Report;
+    GameAnswer: Pushed Said Get NoRound Silent Log Series Run Reach Report Gone;
     Reach: File Loopback Https;
     Reached: File Loopback Https;
 }
@@ -237,124 +232,115 @@ prints_its_name_only! {
 /// A game's code as the machinery holds it, wherever it runs (module doc). Threads of several
 /// sources share it.
 pub trait GameCode: Send + Sync {
+    /// The answer; it may wait for a host that is on its way.
     fn ask(&self, ask: GameAsk) -> GameAnswer;
+
+    /// Whoever asks through this ends: a wait for an answer is over, now and from now on.
+    fn stop(&self) {}
 }
 
-/// A game's code at work: its trackers and what they have seen. The add-on of a game holds one.
-#[derive(Default)]
-pub struct Running {
-    push: Option<Box<dyn DynGsiTracker>>,
-    round: Option<Box<dyn DynPollRound>>,
-    poll: Option<Box<dyn DynPollTracker>>,
-    log: Option<Box<dyn DynLogTracker>>,
+/// The answer of `game`'s code (module doc).
+pub fn answer(game: &'static Game, ask: GameAsk) -> GameAnswer {
+    let said = answered(&game.code, &GameId::new(game.id), ask);
+    said.unwrap_or_else(|| GameAnswer::Gone(format!("{} has no code for this", game.name)))
 }
 
-impl fmt::Debug for Running {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Running").finish_non_exhaustive()
-    }
-}
-
-impl Running {
-    /// The answer of `game`'s code.
-    pub fn answer(&mut self, game: &'static Game, ask: GameAsk) -> GameAnswer {
-        self.answered(game, ask)
-            .unwrap_or_else(|| GameAnswer::Gone(bsp_i18n::t!("code.none", game = game.name)))
-    }
-
-    /// `None` for a source the game has no code for.
-    fn answered(&mut self, game: &'static Game, ask: GameAsk) -> Option<GameAnswer> {
-        let code = &game.code;
-        Some(match ask {
-            GameAsk::Start(source) => {
-                match source {
-                    GameSource::LocalApiPush => self.push = None,
-                    GameSource::LocalApiPoll => (self.round, self.poll) = (None, None),
-                    GameSource::LogFile => self.log = code.log.map(LogTrackerDef::tracker),
-                    _ => {}
-                }
-                GameAnswer::Nothing
-            }
-            GameAsk::Push { body, at } => {
-                let def = code.push?;
-                let tracker = self.push.get_or_insert_with(|| def.make());
-                let Ok(payload) = def.parse(GameId::new(game.id), body.as_bytes()) else {
-                    return Some(GameAnswer::Malformed);
-                };
-                let mut said = Said { round: payload.round_state(), ..Said::default() };
-                tracker.feed(&payload, at, &mut |event| said.events.push(event.into()));
-                said.current = tracker.current_match().map(|seen| SaidMatch {
-                    mode: seen.mode.key.to_owned(),
-                    mode_value: seen.mode_value.to_owned(),
-                    map: seen.map.to_owned(),
-                });
-                said.facets = facets(|kind| tracker.facet(kind));
-                GameAnswer::Said(said)
-            }
-            GameAsk::Round { got, at } => {
-                let def = code.poll?;
-                let round = self.round.get_or_insert_with(|| def.round());
-                let mut api = Bodies { got: &got, wants: None };
-                let snapshot = round.read(&mut api);
-                match (api.wants, snapshot) {
-                    (Some(path), _) => GameAnswer::Get(path),
-                    (None, Err(error)) => GameAnswer::NoRound(error),
-                    (None, Ok(snapshot)) => {
-                        let tracker = self.poll.get_or_insert_with(|| def.tracker());
-                        let mut said = Said::default();
-                        tracker.feed(&snapshot, at, &mut |event| said.events.push(event.into()));
-                        said.facets = facets(|kind| tracker.facet(kind));
-                        GameAnswer::Said(said)
-                    }
-                }
-            }
-            GameAsk::Silent => {
-                if let Some(tracker) = &mut self.poll {
-                    tracker.reset();
-                }
-                GameAnswer::Nothing
-            }
-            GameAsk::Log(lines) => {
-                let def = code.log?;
-                self.log_said(def, &lines).map_or(GameAnswer::NotStarted, GameAnswer::Log)
-            }
-            GameAsk::Series(names) => {
-                let series = |name: &String| (code.stats?.series_prefix)(name).map(str::to_owned);
-                code.stats?;
-                GameAnswer::Series(names.iter().map(series).collect())
-            }
-            GameAsk::Run { name, text, written: _ } => {
-                GameAnswer::Run((code.stats?.read)(&name, &text))
-            }
-            GameAsk::Report { of, got } => {
-                let mut io = Steps { got: got.into_iter(), wants: None };
-                let report = code.report?.fetch(&mut io, &of);
-                match io.wants {
-                    Some(step) => GameAnswer::Reach(step),
-                    None => GameAnswer::Report(report.map(MatchReport::sent)),
-                }
-            }
-        })
-    }
-
-    /// What `lines` say; `None` when this code was not asked to start on the log.
-    fn log_said(&mut self, def: LogTrackerDef, lines: &[LogLine]) -> Option<Vec<LogSaid>> {
-        let tracker = self.log.as_mut()?;
-        let mut said = Vec::new();
-        for (at, line) in lines.iter().enumerate() {
-            let LogLine::Line(line) = line else {
-                *tracker = def.tracker();
-                continue;
-            };
-            let mut facts = Vec::new();
-            tracker.feed(line, &mut |fact| facts.push(fact));
-            let query = tracker.report_query();
-            if !facts.is_empty() || query.is_some() {
-                said.push(LogSaid { line: at, facts, query });
+/// `None` for a source the game has no code for.
+fn answered(code: &Code, game: &GameId, ask: GameAsk) -> Option<GameAnswer> {
+    Some(match ask {
+        GameAsk::Push { bodies, memory } => pushed(code.push?, game, &bodies, &memory),
+        GameAsk::Round { got, at, memory } => round(code.poll?, &got, at, memory),
+        GameAsk::Silent(memory) => {
+            let (_, mut tracker) = code.poll?.recall(&memory);
+            tracker.reset();
+            GameAnswer::Silent(PollMemory { tracker: tracker.memory(), ..memory })
+        }
+        GameAsk::Log { lines, memory } => log_said(code.log?, &lines, &memory),
+        GameAsk::Series(names) => {
+            let read = code.stats?;
+            let series = |name: &String| (read.series_prefix)(name).map(str::to_owned);
+            GameAnswer::Series(names.iter().map(series).collect())
+        }
+        GameAsk::Run { name, text, written: _ } => {
+            GameAnswer::Run((code.stats?.read)(&name, &text))
+        }
+        GameAsk::Report { of, got } => {
+            let mut io = Steps { got: got.into_iter(), wants: None };
+            let report = code.report?.fetch(&mut io, &of);
+            match io.wants {
+                Some(step) => GameAnswer::Reach(step),
+                None => GameAnswer::Report(report.map(MatchReport::sent)),
             }
         }
-        Some(said)
+    })
+}
+
+fn pushed(
+    def: GsiTrackerDef,
+    game: &GameId,
+    bodies: &[(String, Timestamp)],
+    memory: &Memory,
+) -> GameAnswer {
+    let mut tracker = def.recall(memory);
+    let mut said = Vec::new();
+    for (body, at) in bodies {
+        let Ok(payload) = def.parse(game.clone(), body.as_bytes()) else {
+            said.push(None);
+            continue;
+        };
+        let mut one = Said { round: payload.round_state(), ..Said::default() };
+        tracker.feed(&payload, *at, &mut |event| one.events.push(event.into()));
+        one.current = tracker.current_match().map(|seen| SaidMatch {
+            mode: seen.mode.key.to_owned(),
+            mode_value: seen.mode_value.to_owned(),
+            map: seen.map.to_owned(),
+        });
+        one.facets = facets(|kind| tracker.facet(kind));
+        said.push(Some(one));
     }
+    GameAnswer::Pushed(said, tracker.memory())
+}
+
+fn round(
+    def: PollTrackerDef,
+    got: &[(String, Result<String, RoundError>)],
+    at: Timestamp,
+    memory: PollMemory,
+) -> GameAnswer {
+    let (mut round, mut tracker) = def.recall(&memory);
+    let mut api = Bodies { got, wants: None };
+    let snapshot = round.read(&mut api);
+    if let Some(path) = api.wants {
+        return GameAnswer::Get(path);
+    }
+    match snapshot {
+        Err(error) => GameAnswer::NoRound(error, PollMemory { round: round.memory(), ..memory }),
+        Ok(snapshot) => {
+            let mut said = Said::default();
+            tracker.feed(&snapshot, at, &mut |event| said.events.push(event.into()));
+            said.facets = facets(|kind| tracker.facet(kind));
+            let memory = PollMemory { round: round.memory(), tracker: tracker.memory() };
+            GameAnswer::Said(said, memory)
+        }
+    }
+}
+
+fn log_said(def: LogTrackerDef, lines: &[LogLine], memory: &Memory) -> GameAnswer {
+    let mut tracker = def.recall(memory);
+    let mut said = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        let LogLine::Line(line) = line else {
+            tracker = def.tracker();
+            continue;
+        };
+        let mut facts = Vec::new();
+        tracker.feed(line, &mut |fact| facts.push(fact));
+        let query = tracker.report_query();
+        if !facts.is_empty() || query.is_some() {
+            said.push(LogSaid { line: at, facts, query });
+        }
+    }
+    GameAnswer::Log(said, tracker.memory())
 }
 
 /// What `facet` states of each kind.
@@ -450,21 +436,18 @@ impl ReportIo for Steps {
 }
 
 /// A game's code in this process: how the tests run it, through the same door as the add-on.
-#[derive(Debug)]
-pub struct Native {
-    game: &'static Game,
-    running: Mutex<Running>,
-}
+#[derive(Clone, Copy, Debug)]
+pub struct Native(pub &'static Game);
 
 impl Native {
-    pub fn new(game: &'static Game) -> Self {
-        Self { game, running: Mutex::new(Running::default()) }
+    pub const fn new(game: &'static Game) -> Self {
+        Self(game)
     }
 }
 
 impl GameCode for Native {
     fn ask(&self, ask: GameAsk) -> GameAnswer {
-        self.running.lock().unwrap_or_else(PoisonError::into_inner).answer(self.game, ask)
+        answer(self.0, ask)
     }
 }
 
@@ -480,7 +463,7 @@ mod tests {
     static KILL: EventDef = EventDef { id: "kill", ..BOOKMARK };
 
     /// Keeps the player until a round fails, as League's does.
-    #[derive(Default)]
+    #[derive(Default, Serialize, Deserialize)]
     struct Named {
         player: Option<String>,
     }
@@ -498,9 +481,10 @@ mod tests {
     }
 
     /// A kill per rise.
-    #[derive(Debug, Default)]
+    #[derive(Debug, Default, Serialize, Deserialize)]
     struct Rises {
         seen: Option<u32>,
+        #[serde(skip)]
         out: Vec<Event>,
     }
 
@@ -550,19 +534,28 @@ mod tests {
         ..Game::listed("test", "Test", &[], None)
     };
 
-    /// The paths a round asked for until it answered, and its answer.
-    fn round(code: &Native, kills: &str, at: i64) -> (Vec<String>, GameAnswer) {
+    /// The paths a round asked for until it answered, and its answer; `memory` follows it.
+    fn round(memory: &mut PollMemory, kills: &str, at: i64) -> (Vec<String>, GameAnswer) {
         let (mut got, mut asked) = (Vec::new(), Vec::new());
         loop {
-            let ask = GameAsk::Round { got: got.clone(), at: Timestamp::from_hns(at) };
-            match code.ask(ask) {
+            let at = Timestamp::from_hns(at);
+            let ask = GameAsk::Round { got: got.clone(), at, memory: memory.clone() };
+            // Asked twice, as after a host that died on its way: it means the same.
+            let answer = Native::new(&GAME).ask(ask.clone());
+            assert_eq!(Native::new(&GAME).ask(ask), answer);
+            match &answer {
                 GameAnswer::Get(path) => {
                     let body = if path == "/player" { "\"me\"" } else { kills };
                     got.push((path.clone(), Ok(body.to_owned())));
-                    asked.push(path);
+                    asked.push(path.clone());
+                    continue;
                 }
-                answer => return (asked, answer),
+                GameAnswer::Said(_, kept) | GameAnswer::NoRound(_, kept) => {
+                    memory.clone_from(kept);
+                }
+                _ => {}
             }
+            return (asked, answer);
         }
     }
 
@@ -570,13 +563,14 @@ mod tests {
     /// tracker is fed once per round.
     #[test]
     fn a_round_runs_again_for_each_body_and_feeds_its_tracker_once() {
-        let code = Native::new(&GAME);
-        let (asked, answer) = round(&code, "3", 1);
+        let mut memory = PollMemory::default();
+        let (asked, answer) = round(&mut memory, "3", 1);
         assert_eq!(asked, ["/player", "/kills"]);
-        assert!(answer == GameAnswer::Said(Said::default()), "the baseline");
-        let (asked, answer) = round(&code, "5", 2);
+        let GameAnswer::Said(said, _) = answer else { panic!("{answer:?}") };
+        assert_eq!(said, Said::default(), "the baseline");
+        let (asked, answer) = round(&mut memory, "5", 2);
         assert_eq!(asked, ["/kills"], "the player is kept");
-        let GameAnswer::Said(said) = answer else { panic!("{answer:?}") };
+        let GameAnswer::Said(said, _) = answer else { panic!("{answer:?}") };
         let time = Timestamp::from_hns(2);
         let kill = SaidEvent { kind: "kill".into(), value: 0, lead: TimeSpan::ZERO, time };
         assert_eq!(said.events, [kill.clone(), kill.clone()]);
@@ -584,10 +578,15 @@ mod tests {
         assert_eq!(event, Event::new(&KILL, time, EventSource::GameApi));
         assert_eq!(SaidEvent { kind: "other".into(), ..kill }.received(GAME.events), None);
 
-        assert_eq!(code.ask(GameAsk::Silent), GameAnswer::Nothing);
-        assert_eq!(round(&code, "9", 3).1, GameAnswer::Said(Said::default()), "a new baseline");
-        let failed = round(&code, "nine", 4).1;
-        assert!(matches!(failed, GameAnswer::NoRound(RoundError::Failed(_))), "{failed:?}");
+        let silent = Native::new(&GAME).ask(GameAsk::Silent(memory));
+        let GameAnswer::Silent(mut memory) = silent else { panic!("{silent:?}") };
+        let (_, answer) = round(&mut memory, "9", 3);
+        assert!(matches!(answer, GameAnswer::Said(said, _) if said == Said::default()), "anew");
+        let failed = round(&mut memory, "nine", 4).1;
+        assert!(matches!(failed, GameAnswer::NoRound(RoundError::Failed(_), _)), "{failed:?}");
+        let (_, answer) = round(&mut memory, "10", 5);
+        let GameAnswer::Said(said, _) = answer else { panic!("{answer:?}") };
+        assert_eq!(said.events.len(), 1, "a round that failed is no new baseline");
     }
 
     #[test]
@@ -618,7 +617,7 @@ mod tests {
     fn what_a_game_has_no_code_for_says_so() {
         let code = Native::new(&GAME);
         for ask in [
-            GameAsk::Push { body: "{}".into(), at: Timestamp::default() },
+            GameAsk::Push { bodies: Vec::new(), memory: Memory::default() },
             GameAsk::Series(vec!["a".into()]),
         ] {
             assert!(matches!(code.ask(ask), GameAnswer::Gone(_)));

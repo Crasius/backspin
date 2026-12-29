@@ -59,6 +59,12 @@ impl Core {
         if is_ours {
             self.everyone(&FromHost::ClipsChanged(clips.clone()));
         }
+        // Before the views: what was read of a clip, its input too, is forgotten with it.
+        for up in self.addons.values().filter_map(|own| own.up.as_ref()) {
+            if up.has_clips.load(Ordering::SeqCst) {
+                up.mail.send(Letter::Message(ToAddon::Changed(Changed::Clips(clips.clone()))));
+            }
+        }
         // A view about one of them is asked again with the clips as they are now.
         let library = self.parts.shared.library.clips();
         let ids: HashSet<&ClipId> = clips.iter().collect();
@@ -80,11 +86,6 @@ impl Core {
             // One that does not run is asked when it starts.
             if let Some(up) = self.addons.get(&open.addon).and_then(|own| own.up.as_ref()) {
                 up.mail.send(show(*view, open, true));
-            }
-        }
-        for up in self.addons.values().filter_map(|own| own.up.as_ref()) {
-            if up.has_clips.load(Ordering::SeqCst) {
-                up.mail.send(Letter::Message(ToAddon::Changed(Changed::Clips(clips.clone()))));
             }
         }
         if let Some(id) = saved {

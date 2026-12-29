@@ -44,7 +44,6 @@ bsp-integration.workspace = true
 bsp-model.workspace = true
 # The packages of this PC and which of them are on.
 bsp-store.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

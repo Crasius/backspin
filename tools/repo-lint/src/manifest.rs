@@ -25,7 +25,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // Layer 1.
     ("bsp-testkit", &["bsp-model"], &[]),
     ("bsp-ring", &["bsp-model"], &["bsp-testkit"]),
-    ("bsp-store", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
+    ("bsp-store", &["backspin-contract", "bsp-model", "bsp-integration"], &["bsp-testkit"]),
     ("bsp-input", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-ipc", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-integration", &["bsp-model"], &[]),
@@ -253,6 +253,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "backspin",
             "backspin-contract",
             "backspin-words",
+            "bsp-integration",
             "bsp-ipc",
             "bsp-model",
             "bsp-store",

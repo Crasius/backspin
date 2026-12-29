@@ -22,10 +22,10 @@ The layer table. A crate depends only on the crates its row allows (normal, opti
 | 0 | `bsp-model` | Time base (QPC ticks, the injectable clock), ids, clip, bookmark and event types (the event definitions games declare), the game catalog's types and match modes (`ModeDef`), settings schema, the add-on ids and switches, a clip's copies | none |
 | 1 | `bsp-testkit` | Test support: `assert_hermetic`, the counting allocator, the pattern-window source, synthetic media fixtures | model |
 | 1 | `bsp-ring` | The replay buffer: GOP-aligned packet ring with a byte budget | model |
-| 1 | `bsp-store` | Data folders (`AppPaths`), settings, the clip library index, the clip's lock, the packages of add-ons, retention | model, backspin-contract |
+| 1 | `bsp-store` | Data folders (`AppPaths`), settings, the clip library index, the clip's lock, the packages of add-ons, retention | model, integration, backspin-contract |
 | 1 | `bsp-input` | Mouse and key input samples: the log, the typing guard, the companion file, the trail and key models, their mesh and its rasteriser | model, backspin-contract |
 | 1 | `bsp-ipc` | Recorder and UI protocol over a named pipe; the host's pipe, the storages' pipes and messages and the data pipe's framing | model, backspin-contract |
-| 1 | `bsp-integration` | The contract of a game integration: `Game` as data with its declared event kinds and its sources' definitions, the tracker traits and their erased forms, and the questions the recorder asks a game's code (`GameAsk`, `GameAnswer`) | model |
+| 1 | `bsp-integration` | The contract of a game integration: `Game` as data with its declared event kinds and its sources' definitions, the tracker traits and their erased forms, the check of a game's description, and the questions the recorder asks a game's code (`GameAsk`, `GameAnswer`) | model |
 | 1 | `backspin-macros` | The SDK's macros: settings, facts, events, interfaces and words from plain Rust types, with their faults at the line | backspin-words |
 | 2 | `backspin` | The SDK: one struct, plain methods, every place of the app, and the test host (`TestApp`). An add-on knows this crate and nothing else of the repository, so it may use no crate of the app | backspin-contract, backspin-macros, backspin-words |
 | 2 | `bsp-draw` | An add-on's view as a picture without a window: covers, title cards, the layers in an export | backspin-contract, input |

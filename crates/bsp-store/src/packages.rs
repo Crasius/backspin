@@ -7,8 +7,8 @@
 //!   over its settings and permissions. A folder without `addon.json` is no package (the data
 //!   folders of the add-ons before this contract lie there too).
 //! - **A package that cannot be used** ([`Found::problem`]) is still listed: the user sees what
-//!   is wrong with it and can remove it. Every read judges it (`Setup::problems`, its size), so
-//!   nothing rests on how it was made or came here.
+//!   is wrong with it and can remove it. Every read judges it (`Setup::problems`,
+//!   `bsp_integration::Description`, its size), so nothing rests on how it was made or came here.
 //! - **The choices** ([`Choices`], [`AppPaths::addon_choices_file`]): which add-ons are on, which
 //!   permissions the user took back, and where clips may be sent. The host is the only writer;
 //!   the app and the recorder read them, also while no host runs. An add-on nobody switched is
@@ -26,6 +26,7 @@ pub use backspin_contract::package::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE};
 use backspin_contract::package::{Package, Permission, is_id};
 use backspin_contract::place::Place;
 use bsp_i18n::t;
+use bsp_integration::Description;
 use bsp_model::addon::{AddonId, AddonSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -127,7 +128,7 @@ pub fn read(folder: &Path, is_ours: bool) -> Option<Found> {
     let name = folder.file_name()?.to_string_lossy().into_owned();
     let (package, problem) = match described(folder)? {
         Ok(package) => {
-            let problem = problem_of(&package, folder, &name);
+            let problem = problem_of(&package, folder, &name, is_ours);
             (package, problem)
         }
         Err(problem) => (Package::default(), Some(problem)),
@@ -140,7 +141,7 @@ pub fn read(folder: &Path, is_ours: bool) -> Option<Found> {
     Some(Found { package, folder: folder.to_owned(), is_ours, problem, was_on: false })
 }
 
-fn problem_of(package: &Package, folder: &Path, name: &str) -> Option<String> {
+fn problem_of(package: &Package, folder: &Path, name: &str, is_ours: bool) -> Option<String> {
     if !is_id(&package.id) || package.id != name {
         return Some(t!("package.folder", name = package.id.as_str()));
     }
@@ -152,7 +153,11 @@ fn problem_of(package: &Package, folder: &Path, name: &str) -> Option<String> {
     if fs::metadata(folder.join(CODE_FILE)).is_ok_and(|own| own.len() > MOST_CODE) {
         return Some(t!("package.too_large").to_owned());
     }
-    let problem = package.setup.problems().into_iter().next()?;
+    let games = package.setup.games.iter().flat_map(|game| match Description::read(game) {
+        Ok(game) => game.problems(is_ours),
+        Err(problem) => vec![problem],
+    });
+    let problem = package.setup.problems().into_iter().chain(games).next()?;
     Some(t!("package.wrong", problem))
 }
 
@@ -296,6 +301,15 @@ mod tests {
         let wide = r#"{"permission":{"Internet":"*.com"},"reason":"to work"}"#;
         let by_hand = own("by-hand", "By hand", CONTRACT);
         put(&user, "by-hand", &by_hand.replace('}', &format!(r#","permissions":[{wide}]}}"#)));
+        let game = |code: &str| {
+            let game = format!(
+                r#"{{"id":"a","hud":{{"languages":[{{"code":"{code}"}}],"needs":{{"colours":"any"}}}}}}"#
+            );
+            let games = serde_json::to_string(&[game]).unwrap();
+            own("a-game", "Game", CONTRACT).replace('}', &format!(r#","games":{games}}}"#))
+        };
+        put(&user, "a-game", &game("en"));
+        put(&user, "a-way-out", &game("../../..").replace("a-game", "a-way-out"));
         put(&user, "endless", &format!("{}{}", own("endless", "E", CONTRACT), " ".repeat(1 << 20)));
         put(&user, "large", &own("large", "Large", CONTRACT));
         let code = fs::File::create(user.join("large").join(CODE_FILE)).unwrap();
@@ -316,6 +330,8 @@ mod tests {
                 ("discord", true, false),
                 ("elsewhere", false, true),
                 ("endless", false, true),
+                ("a-game", false, false),
+                ("a-way-out", false, true),
                 ("large", false, true),
                 ("tomorrow", false, true),
             ]

@@ -48,8 +48,6 @@ pub(super) struct Run {
     /// When the game was seen in its current process: the start of its push integrations'
     /// silence (`crate::gsi`, Silent; `super::ticks`, Watcher).
     pub(super) game_since: Timestamp,
-    /// When the run began.
-    pub(super) began: Timestamp,
     pub(super) session: Session,
     /// The settings it runs on (module doc).
     pub(super) settings: Settings,
@@ -78,7 +76,6 @@ impl Run {
             told,
             sighting,
             game_since: now,
-            began: now,
             session: Session::default(),
             settings,
             policy,

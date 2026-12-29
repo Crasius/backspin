@@ -33,7 +33,9 @@ use std::sync::LazyLock;
 
 use backspin_contract::clip::{Clip, ClipId, Origin, Span, Time};
 use backspin_contract::drawing::Drawing;
-use backspin_contract::message::{Changed, FromAddon, GameRun, Level, RunId, Ticket, ToAddon, ViewId};
+use backspin_contract::message::{
+    Changed, FromAddon, GameRun, Level, RunId, Ticket, ToAddon, ViewId,
+};
 use backspin_contract::op::{
     Answer, ClipOp, Compose, Fault, FaultKind, HttpReply, HttpRequest, Media, MediaOp, Offer, Op,
     Query, Question, RecorderOp, Samples, Target, Track,

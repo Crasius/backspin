@@ -85,7 +85,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::beside;
 use crate::host::HostLink;
-use crate::queue::{ActionSource, ControlMsg, ControlQueue};
+use crate::queue::{ControlMsg, ControlQueue};
 use crate::tray::TrayView;
 
 pub mod codecs;

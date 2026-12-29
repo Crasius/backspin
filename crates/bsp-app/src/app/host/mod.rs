@@ -123,10 +123,10 @@ pub struct Host {
     pub drafts: values::Drafts,
     /// The looks they bring, and the one the app wears.
     pub looks: Looks,
-    /// Whether the line stood in the last pass.
-    was_up: bool,
     /// The games they bring.
     pub brought: brought::Brought,
+    /// Whether the line stood in the last pass.
+    was_up: bool,
     /// The language the host was told.
     told: Option<&'static str>,
 }
@@ -147,8 +147,8 @@ impl Host {
             first: first::First::new(is_first_start),
             drafts: values::Drafts::default(),
             looks: Looks::default(),
-            was_up: false,
             brought: brought::Brought::new(parts.programs),
+            was_up: false,
             told: None,
         }
     }
@@ -212,8 +212,8 @@ pub fn follow(app: &mut App, ctx: &Context) {
         ctx.request_repaint();
     }
     pictures::follow(app, ctx, is_new);
-    storages::follow(app);
     brought::follow(app, ctx, is_new);
+    storages::follow(app);
     if app.host.looks.follow(&app.host.places) {
         dress(app, ctx);
     }

@@ -86,7 +86,8 @@ fn asked(app: &App) -> (u64, Op) {
 #[test]
 fn a_ticket_used_twice_ends_the_add_on_and_what_it_had_open() {
     let place = Place::new("ticket");
-    let record = |title: &str| Op::Recorder(RecorderOp::Record { title: title.to_owned() });
+    let record =
+        |title: &str| Op::Recorder(RecorderOp::Record { run: RunId(1), title: title.to_owned() });
     let twice = vec![does(9, record("one")), does(9, record("two"))];
     let module = Module::new(setup()).on("Show", "", vec![shown()]).on("Act", "", twice);
     place.package("own", &module.made(), Some(setup()));
@@ -150,7 +151,7 @@ fn a_question_comes_up_where_the_click_was() {
 fn an_order_never_passes_what_was_said_before_it() {
     let place = Place::new("facts-first");
     let now = |value| RecorderOp::Now { name: "score".to_owned(), value: Blob(vec![value]) };
-    let said = [now(1), RecorderOp::Record { title: "Match".to_owned() }, now(2)];
+    let said = [now(1), RecorderOp::Record { run: RunId(1), title: "Match".to_owned() }, now(2)];
     let said = (1..).zip(said).map(|(ticket, op)| does(ticket, Op::Recorder(op))).collect();
     let module = Module::new(setup()).on("Show", "", vec![shown()]).on("Act", "", said);
     place.package("own", &module.made(), Some(setup()));

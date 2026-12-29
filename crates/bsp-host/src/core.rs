@@ -1362,9 +1362,14 @@ impl Core {
         });
     }
 
+    /// Whether a game runs; one that closed only has its last clips written.
+    fn is_playing(&self) -> bool {
+        self.games.iter().any(|run| run.ended == Time::default())
+    }
+
     /// Makes a video nobody clicked for, once no game runs.
     fn hold(&mut self, key: Key, op: MediaOp) {
-        if self.plays() {
+        if self.is_playing() {
             return self.doing(&key, Doing::Held(op));
         }
         let cancel = Arc::new(Cancel::default());
@@ -1375,7 +1380,7 @@ impl Core {
 
     /// A game began: videos nobody clicked for stop, and begin again after it; or it ended.
     fn hold_all(&mut self) {
-        let is_held = self.plays();
+        let is_held = self.is_playing();
         let mut goes_on = Vec::new();
         for (key, own) in &mut self.open {
             match &own.doing {
@@ -1592,11 +1597,6 @@ impl Core {
         if let Some(id) = saved {
             self.publish(topic::CLIP_SAVED, &Blob(encode(&id)));
         }
-    }
-
-    /// Whether the user plays: a game that was closed is still there until its clips are written.
-    fn plays(&self) -> bool {
-        self.games.iter().any(|run| run.ended == Time::default())
     }
 
     /// A run is over when it leaves the list; what the recorder tells of one that goes on changes

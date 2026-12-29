@@ -260,8 +260,7 @@ pub(super) struct Addons {
 
 impl Addons {
     pub(super) const fn new(tell: TellHost, runs: RunBook) -> Self {
-        let (refused, closed) = (Vec::new(), Vec::new());
-        Self { tell, lease: None, refused, runs, closed, told: None }
+        Self { tell, lease: None, refused: Vec::new(), runs, closed: Vec::new(), told: None }
     }
 
     /// Whether the recording that runs is an add-on's.

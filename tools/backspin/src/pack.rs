@@ -203,17 +203,8 @@ fn added(own: &Contribution) -> String {
 fn may(own: &Permission) -> String {
     match own {
         Permission::Internet(host) => format!("reach {host}"),
-        Permission::SendClips => "send clips".to_owned(),
         Permission::Files(root) => format!("read {root}"),
-        Permission::HomeNetwork => "offer a clip in the home network".to_owned(),
-        Permission::ChangeClips => "change clips".to_owned(),
-        Permission::MakeClips => "make clips".to_owned(),
-        Permission::DeleteClips => "delete clips".to_owned(),
-        Permission::Record => "record".to_owned(),
-        Permission::Sound => "hear the sound of a clip, the microphone too".to_owned(),
-        Permission::Input => "see the keys and the mouse of a clip".to_owned(),
-        Permission::Game => "say what happens in the game".to_owned(),
-        Permission::Storage => "keep clips elsewhere".to_owned(),
+        other => words(&name_of(other)),
     }
 }
 

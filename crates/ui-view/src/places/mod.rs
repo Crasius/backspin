@@ -40,6 +40,7 @@
 
 mod edge;
 mod open;
+mod shows;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -48,20 +49,19 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{About, AddonState, FromHost, JobState, ToHost};
+use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::op::Fault;
 use backspin_contract::package::{Permission, SettingValue, SettingValues};
-use backspin_contract::place::{Content, Does, Place};
-use backspin_contract::view::Value;
+use backspin_contract::place::Place;
 use backspin_contract::{Blob, decode, encode};
 use egui::{Id, Rect};
 use ui_theme::theme::look::Look;
 
 pub use edge::{Added, Asked, For, Kept, Link, Picked, Wanted};
-use open::{Key, Open, kept_name, subject};
+use open::{Key, Open};
 
-use crate::{limits, looks};
+use crate::looks;
 
 /// How many frames a view stays open that nobody asks for: scrolling back and forth over an edge
 /// must not close and open it.
@@ -177,13 +177,6 @@ impl Places {
             self.close(&key);
         }
         changed
-    }
-
-    fn close(&self, key: &Key) {
-        if let Some(open) = self.open.borrow_mut().remove(key) {
-            self.keys.borrow_mut().remove(&open.view);
-            self.link.send(ToHost::Hide(open.view));
-        }
     }
 
     fn take(&self, message: FromHost) -> bool {
@@ -376,93 +369,11 @@ impl Places {
         *self.addons.borrow_mut() = Rc::new(addons);
     }
 
-    fn show_again(&self) {
-        for (key, open) in self.open.borrow_mut().iter_mut() {
-            open.revision = 0;
-            open.is_asked_again = false;
-            self.ask_for(key, open);
-        }
-    }
-
-    fn ask_for(&self, (addon, contribution, _): &Key, open: &Open) {
-        let (addon, contribution) = (addon.clone(), contribution.clone());
-        let (view, about) = (open.view, open.about.clone());
-        self.link.send(ToHost::Show { view, addon, contribution, about });
-    }
-
-    /// Asks for the whole content of a view, once until it comes (module doc, Revisions).
-    fn ask_again(&self, key: &Key, open: &mut Open) {
-        open.revision = 0;
-        if !std::mem::replace(&mut open.is_asked_again, true) {
-            self.link.send(ToHost::Hide(open.view));
-            self.ask_for(key, open);
-        }
-    }
-
-    fn shown(&self, view: ViewId, revision: u64, bytes: &[u8]) -> bool {
-        let keys = self.keys.borrow();
-        let Some(key) = keys.get(&view) else { return false };
-        let mut open = self.open.borrow_mut();
-        let Some(open) = open.get_mut(key) else { return false };
-        open.answers += 1;
-        let has_acted = std::mem::take(&mut open.has_acted);
-        // As before, with newer actions. After something the user did that is an answer too: what
-        // they changed was not taken over.
-        if bytes.is_empty() {
-            if open.revision > 0 && open.revision + 1 == revision {
-                open.revision = revision;
-            } else {
-                self.ask_again(key, open);
-            }
-            return has_acted;
-        }
-        let content = match decode::<Content>(bytes) {
-            Ok(content) => content,
-            Err(error) => {
-                tracing::warn!(addon = key.0, contribution = key.1, %error, "a view does not read");
-                self.ask_again(key, open);
-                return false;
-            }
-        };
-        open.revision = revision;
-        open.is_asked_again = false;
-        open.is_old = false;
-        let is_refused = limits::content(&content).err();
-        if let Some(name) = kept_name(key) {
-            self.kept.keep(&name, if is_refused.is_some() { &[] } else { bytes });
-        }
-        let content = match (is_refused, content) {
-            (None, content) => content,
-            (Some(why), Content::View(_)) => {
-                tracing::warn!(addon = key.0, contribution = key.1, ?why, "a view is not shown");
-                limits::refused(why, &self.name_of(&key.0))
-            }
-            (Some(why), _) => {
-                tracing::warn!(addon = key.0, contribution = key.1, ?why, "it is not shown");
-                Content::Nothing
-            }
-        };
-        open.content = Some(Rc::new(content));
-        true
-    }
-
     /// The name the user knows an add-on by.
     fn name_of(&self, id: &str) -> String {
         let addons = self.addons();
         let own = addons.iter().find(|addon| addon.package.id == id);
         own.map_or(id, |addon| &addon.package.name).to_owned()
-    }
-
-    /// What a view showed when the app ran last. One that does not read or is too large is thrown
-    /// away: it would do the same at every start.
-    fn kept(&self, key: &Key) -> Option<Rc<Content>> {
-        let name = kept_name(key)?;
-        let content = decode::<Content>(&self.kept.load(&name)?).ok();
-        let content = content.filter(|content| limits::content(content).is_ok());
-        if content.is_none() {
-            self.kept.keep(&name, &[]);
-        }
-        content.map(Rc::new)
     }
 
     /// Who adds something to a place, in order; with a game, those for that game or for all.
@@ -483,95 +394,6 @@ impl Places {
             own.place == *place && !hidden.contains(&format!("{}/{}", added.addon, own.id))
         };
         self.added.borrow().iter().filter(fits).cloned().collect()
-    }
-
-    /// What a contribution shows for a subject: its last content, or nothing yet.
-    pub fn show(&self, added: &Added, about: About) -> Option<Rc<Content>> {
-        let key = (added.addon.clone(), added.contribution.id.clone(), about);
-        self.open_again(added, &key);
-        self.show_key(key)
-    }
-
-    /// Asks once more for a menu's entries when the menu opens again while its view still stands:
-    /// the add-on hears of every opening.
-    fn open_again(&self, added: &Added, key: &Key) {
-        let open = self.open.borrow();
-        let Some(open) = open.get(key).filter(|_| added.contribution.place == Place::ClipMenu)
-        else {
-            return;
-        };
-        if open.asked_in + 1 < self.frame.get() {
-            self.ask_for(key, open);
-        }
-    }
-
-    /// Whether a contribution is there now: one that decides it itself is asked, and is not there
-    /// until it has said so.
-    pub fn stands(&self, added: &Added) -> bool {
-        added.contribution.does != Does::Asks
-            || self.show(added, About::Whether).is_some_and(|said| *said != Content::Nothing)
-    }
-
-    /// What an open sheet shows.
-    pub fn show_sheet(&self, addon: &str, id: &str) -> Option<Rc<Content>> {
-        self.show_key((addon.to_owned(), id.to_owned(), About::None))
-    }
-
-    fn show_key(&self, (addon, contribution, about): Key) -> Option<Rc<Content>> {
-        let key = (addon, contribution, subject(&about));
-        let mut all = self.open.borrow_mut();
-        if let Some(open) = all.get_mut(&key) {
-            let before = std::mem::replace(&mut open.asked_in, self.frame.get());
-            if open.about != about {
-                open.about = about;
-                open.is_old |= before + 1 < open.asked_in;
-                self.ask_for(&key, open);
-            }
-            return open.content.clone().filter(|_| !open.is_old);
-        }
-        self.views.set(self.views.get() + 1);
-        let view = ViewId(self.views.get());
-        let content = self.kept(&key);
-        self.keys.borrow_mut().insert(view, key.clone());
-        let open = Open {
-            view,
-            about,
-            is_old: false,
-            asked_in: self.frame.get(),
-            revision: 0,
-            content: content.clone(),
-            is_asked_again: false,
-            answers: 0,
-            has_acted: false,
-        };
-        self.ask_for(&key, &open);
-        all.insert(key, open);
-        content
-    }
-
-    /// The user did something in a view that [`Places::show`] gave.
-    pub fn act(&self, added: &Added, about: &About, action: u32, value: Value) {
-        let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
-        self.act_key(&key, action, value);
-    }
-
-    /// [`Self::act`] for what the user decides nothing by: where their pointer is, the middle of a
-    /// drag. What was picked before still counts.
-    pub fn goes_on(&self, added: &Added, about: &About, action: u32, value: Value) {
-        let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
-        let picked = self.picked.get();
-        self.act_key(&key, action, value);
-        self.picked.set(picked);
-    }
-
-    pub fn act_in_sheet(&self, addon: &str, id: &str, action: u32, value: Value) {
-        self.act_key(&(addon.to_owned(), id.to_owned(), About::None), action, value);
-    }
-
-    /// Whether the add-on hears what the user does in a view now: it has answered in this run.
-    pub fn hears(&self, added: &Added, about: &About) -> bool {
-        let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
-        self.open.borrow().get(&key).is_some_and(|open| open.revision > 0)
     }
 
     /// Has the host keep the secrets the user typed for `addon`, by their names.
@@ -597,32 +419,6 @@ impl Places {
     /// Where the last pick was, if whoever picked said so.
     pub fn picked(&self) -> Option<Picked> {
         self.picked.get()
-    }
-
-    fn act_key(&self, key: &Key, action: u32, value: Value) {
-        self.picked.set(None);
-        let mut open = self.open.borrow_mut();
-        let Some(open) = open.get_mut(key) else { return };
-        // What was kept from an earlier run has no actions until the add-on has answered.
-        if open.revision > 0 {
-            open.has_acted = true;
-            self.link.send(ToHost::Act { view: open.view, revision: open.revision, action, value });
-        }
-    }
-
-    /// A number that rises with every answer of the add-on in a view, and with every failure it
-    /// reports: until then a control shows what the user made of it.
-    pub fn answers(&self, added: &Added, about: &About) -> u64 {
-        let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
-        let answers = self.open.borrow().get(&key).map_or(0, |open| open.answers);
-        answers + self.failures.borrow().get(&added.addon).copied().unwrap_or(0)
-    }
-
-    /// Picks a contribution that runs: a menu entry, a command, a tool.
-    pub fn run(&self, added: &Added, about: About) {
-        self.picked.set(None);
-        let (addon, contribution) = (added.addon.clone(), added.contribution.id.clone());
-        self.link.send(ToHost::Run { addon, contribution, about });
     }
 
     /// Any other message to the host: a switch, a setting, an answer.
@@ -727,12 +523,14 @@ mod tests {
     use std::collections::VecDeque;
 
     use backspin_contract::clip::Span;
+    use backspin_contract::link::About;
     use backspin_contract::op::Op;
     use backspin_contract::package::{Package, Setup};
-    use backspin_contract::place::Contribution;
-    use backspin_contract::view::{Kind, Node};
+    use backspin_contract::place::{Content, Contribution, Does};
+    use backspin_contract::view::{Kind, Node, Value};
 
     use super::*;
+    use crate::limits;
 
     /// A host the test plays by hand.
     #[derive(Clone, Default)]

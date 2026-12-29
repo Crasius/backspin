@@ -1,13 +1,16 @@
 //! A paint of the contract as it is seen in this frame, and what lies between two of them.
 
+pub(crate) mod outline;
+pub(crate) mod surface;
+
 use backspin_contract::drawing::Color;
 use backspin_contract::view::{
     Around, Corners, Cursor, Edge, Fill, Paint, Shade, Sides, State, Stop,
 };
 
 use crate::geometry::{Pos, Rect};
+use crate::paint::surface::{Along, Filled, Form, Group, Rgba, Surface, inked};
 use crate::stage::{Round, Stage};
-use crate::surface::{Along, Filled, Form, Group, Rgba, Surface, inked};
 use crate::view::View;
 
 /// What a node's paint comes to.
@@ -241,7 +244,7 @@ impl Seen {
             .or(own.edge)
             .filter(|(width, color)| !color.is_clear() && width.iter().any(|width| *width > 0.0));
         Surface {
-            form: Form::Rect { rect, corners: crate::outline::fitting(corners, rect) },
+            form: Form::Rect { rect, corners: crate::paint::outline::fitting(corners, rect) },
             around: rect,
             fills: self.fills.unwrap_or_else(|| own.fill.map(Filled::Color).into_iter().collect()),
             line: line.map(|(width, color)| Along::Sides { width, color }),

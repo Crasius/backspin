@@ -1,0 +1,221 @@
+//! A node in its rect: what the hand on it changes, its surface, itself, and what lies over it.
+
+use backspin_contract::view::{Node, On, State, Value};
+
+use super::{View, takes_click};
+use crate::geometry::{Inset, Rect};
+use crate::id::Id;
+use crate::kind::{Here, Owner, Stands, Widget as _, nature, table, widget};
+use crate::look;
+use crate::paint::surface::Group;
+use crate::paint::{Ground, Seen};
+use crate::stage::{Color, Dropping, Paint, Reach, Round, Stage};
+
+#[expect(clippy::multiple_inherent_impl, reason = "sizes and drawing are two topics")]
+impl<'d, S: Stage<'d>> View<'d, S> {
+    /// Draws `node` in `rect`, which [`Self::wide`] and [`Self::high`] gave it.
+    pub fn draw(&mut self, on: &mut S::Floor, node: &'d Node, id: Id, rect: Rect) {
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return;
+        }
+        if node.action(On::Arrive).is_some()
+            && let Some(is_new) = self.stage.came(on, id)
+        {
+            self.act(node, On::Arrive, Value::Bool(is_new));
+        }
+        table::line_up(self, on, node, id);
+        let own = self.own(node);
+        let before = self.give(&own, Some(rect.width()));
+        if let Some(at) = self.alive.find(node) {
+            self.lively(on, (node, id, at), rect, own.pad);
+        } else {
+            S::inside(self, on, node, id, rect, |view, on| {
+                let here = view.stand(on, (node, id), (rect, own.pad), None);
+                widget!(node, widget => widget.draw(view, on, here));
+            });
+        }
+        self.given = before;
+    }
+
+    /// Draws a node that has an entry of its own: what it does with the hand on it comes first, for
+    /// that decides how it looks.
+    fn lively(
+        &mut self,
+        on: &mut S::Floor,
+        (node, id, at): (&'d Node, Id, usize),
+        rect: Rect,
+        pad: Inset,
+    ) {
+        let is_over = self.reached(on, at, (rect, None), |_| true);
+        let surface = (!is_answering(node)).then(|| id.with("surface"));
+        self.feel(on, at, surface, is_over);
+        if let Some(now) = self.turned_to(on, at) {
+            self.alive.note(at, |own| own.turned = Some(now));
+        }
+        let (seen, rests) = self.paint_of(at);
+        if is_over && let Some(cursor) = seen.cursor {
+            self.stage.cursor(on, cursor);
+        }
+        let mut group = seen.group(rect);
+        if seen.is_hidden {
+            // The keyboard reaches one that it would show, so that one is there without being seen.
+            if !node.look.can_be_revealed() {
+                return;
+            }
+            group.opacity = 0.0;
+            if self.is(at, State::FocusWithin) {
+                group.opacity = 1.0;
+            }
+        }
+        self.given.ink = seen.ink.or(self.given.ink);
+        let look = (has_look(&seen)).then_some(seen);
+        let draw = |view: &mut Self, on: &mut S::Floor| {
+            S::inside(view, on, node, id, rect, |view, on| {
+                let here = view.stand(on, (node, id), (rect, pad), look);
+                widget!(node, widget => widget.draw(view, on, here));
+            });
+        };
+        if group.is_none() {
+            draw(self, on);
+        } else {
+            let still = rests.map_or(group, |own| Group { opacity: 1.0, ..own.group(rect) });
+            self.groups.push(still);
+            S::group(self, on, &group, draw);
+            self.groups.pop();
+        }
+        self.comes(on, at, rect);
+        self.above(on, at, rect);
+    }
+
+    /// Scrolls to a node that has just begun to ask for it.
+    fn comes(&mut self, on: &mut S::Floor, at: usize, rect: Rect) {
+        let asks = self.alive.entry(at).is_some_and(|own| own.what.look().comes_into_view);
+        let mut has_come = false;
+        self.alive.note(at, |own| has_come = std::mem::replace(&mut own.has_come, asks));
+        if asks && !has_come {
+            self.stage.scroll_to(on, self.seen_at(rect));
+        }
+    }
+
+    /// Where the parts of a node stand, once what lies under it is drawn.
+    fn stand(
+        &mut self,
+        on: &mut S::Floor,
+        (node, id): (&'d Node, Id),
+        (rect, pad): (Rect, Inset),
+        seen: Option<Seen>,
+    ) -> Here<'d> {
+        let stands = nature(node).stands;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a byte of them"
+        )]
+        let corners = seen.as_ref().and_then(|own| own.corners).map(|own| {
+            let rect = rect.inset(pad);
+            crate::paint::outline::fitting(own, rect).map(|own| own.min(255.0) as u8)
+        });
+        match stands {
+            Stands::Control | Stands::Line => Here { node, id, rect, owner: None, corners },
+            Stands::Plate | Stands::Bare | Stands::Card => {
+                let owner = self.surface(on, (node, id), rect, stands, seen);
+                Here { node, id, rect: rect.inset(pad), owner, corners }
+            }
+        }
+    }
+
+    /// What lies under a node that is no control: a card's surface, and the plate of what can be
+    /// clicked; who it is when the user can click it.
+    fn surface(
+        &mut self,
+        on: &mut S::Floor,
+        (node, id): (&'d Node, Id),
+        rect: Rect,
+        stands: Stands,
+        seen: Option<Seen>,
+    ) -> Option<Owner> {
+        let is_selected = node.look.is_selected || self.is_on_wall(node);
+        let own_id = id.with("surface");
+        let at = self.alive.find(node);
+        let reach = Reach::of(node, own_id, self.seen_at(rect), is_selected);
+        let reach = reach.map(|reach| match at {
+            Some(at) if self.alive.has_hands => self.reach(on, at, reach),
+            _ => reach,
+        });
+        let is_clickable = reach.as_ref().is_some_and(|own| own.is_clickable);
+        let owner = reach.map(|reach| {
+            let touch = self.stage.touch(on, &reach);
+            for (state, is_so) in [
+                (State::Dragged, touch.is_carried),
+                (State::CanDrop, touch.dropping != Dropping::None),
+                (State::DropOver, touch.dropping == Dropping::Over),
+                (State::DropRefused, touch.dropping == Dropping::Refused),
+            ] {
+                // A drag of its own hands is noted before it is drawn.
+                if state != State::Dragged || node.look.drags.is_some() {
+                    self.is_in(node, state, is_so);
+                }
+            }
+            match at {
+                // Who a pointer is for is found when all of the view is drawn.
+                Some(at) if self.alive.has_hands => {
+                    if let Some(keys) = touch.by_key {
+                        self.click_on(on, at, keys);
+                    }
+                }
+                _ if touch.is_double_clicked && node.action(On::Open).is_some() => {
+                    self.act(node, On::Open, Value::None);
+                }
+                _ => {
+                    if touch.is_clicked && takes_click(node) && self.clicked(on, node) {
+                        self.stage.opens_under(own_id, rect);
+                    }
+                }
+            }
+            Owner { id: own_id, is_hovered: touch.is_hovered }
+        });
+        let owner = owner.filter(|_| is_clickable);
+        let is_card = matches!(stands, Stands::Card);
+        let is_bare = matches!(stands, Stands::Bare);
+        let round = if is_card { Round::Medium } else { Round::Control };
+        let fill = match (is_card, is_selected && !is_bare) {
+            (true, _) => Color::Panel,
+            (false, true) => Color::Raise,
+            (false, false) => Color::Clear,
+        };
+        let edge = if is_selected { (look::RING, Color::Inverse) } else { (1.0, Color::Line) };
+        let edge = is_card.then_some(edge);
+        let of = owner.filter(|_| !is_bare).map(|owner| owner.id);
+        let Some(seen) = seen else {
+            if of.is_some() || fill != Color::Clear || edge.is_some() {
+                self.stage.paint(on, Paint::Plate { rect, round, fill, of, edge });
+            }
+            return owner;
+        };
+        let ground = Ground {
+            fill: (fill != Color::Clear).then(|| self.stage.tint(fill)),
+            edge: edge.map(|(width, own)| ([width; 4], self.stage.tint(own))),
+            corners: [round.radius(); 4],
+        };
+        let corners = seen.corners(ground.corners);
+        let surface = seen.surface(rect, &ground);
+        self.stage.paint(on, Paint::Surface(&surface));
+        // A node that says itself how it looks under the hand is left at that.
+        let says = node.look.when.iter().any(|own| own.on.is_of_the_hand());
+        let is_felt = of.is_some() && !says;
+        if let Some(id) = owner.filter(|_| !is_bare).map(|owner| owner.id) {
+            self.stage.paint(on, Paint::Felt { rect, corners, of: id, is_felt });
+        }
+        owner
+    }
+}
+
+/// Whether the app does what the hand does to it, and knows whether it has the keyboard.
+fn is_answering(node: &Node) -> bool {
+    matches!(nature(node).stands, Stands::Control | Stands::Line)
+}
+
+/// Whether a paint says anything about the surface under a node.
+const fn has_look(seen: &Seen) -> bool {
+    seen.has_surface() || seen.corners.is_some()
+}

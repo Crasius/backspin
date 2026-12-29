@@ -9,13 +9,13 @@ use backspin_contract::view::{
     Tone, Value, WordLine,
 };
 
-use crate::above::Floating;
 use crate::alive::World;
 use crate::geometry::{Pos, Rect, Size};
 use crate::hands::Event;
+use crate::hands::above::Floating;
 use crate::id::Id;
 use crate::look;
-use crate::surface::{Frame, Group, Rgba, Surface};
+use crate::paint::surface::{Frame, Group, Rgba, Surface};
 use crate::view::{View, is_clickable};
 
 /// A painter (crate doc). `'d` is the tree's: a painter may keep its nodes until the frame ends.

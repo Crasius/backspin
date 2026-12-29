@@ -6,6 +6,12 @@
 //! - **The memory is egui's**, under the ids of the core turned into egui's ([`eid`]).
 //! - **The numbers of the core are the theme's**: this file does not compile when they part.
 
+pub(crate) mod floating;
+pub(crate) mod group;
+pub(crate) mod hands;
+pub(crate) mod scrolling;
+pub(crate) mod surface;
+
 use std::any::Any;
 
 use backspin_contract::drawing;
@@ -30,7 +36,6 @@ use crate::look;
 use crate::nodes::{board, card, found, items, sentence, settings, shelf, shows, words};
 use crate::painter::{self, Hand};
 use crate::places::Around;
-use crate::{floating, group, hands, scrolling, surface};
 
 const fn is(own: f32, theirs: f32) -> bool {
     own.to_bits() == theirs.to_bits()

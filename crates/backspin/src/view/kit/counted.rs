@@ -9,7 +9,8 @@ use crate::view::{Alive, IntoView, Painted, Roomed, View, button, row, stack, te
 #[track_caller]
 pub fn counted(own: impl IntoView, count: usize) -> View {
     let words = if count > 99 { "99+".to_owned() } else { count.to_string() };
-    let beyond = if words.len() > 1 { 12.0 } else { 7.0 };
+    // A longer number grows away from the thing, so that it is still seen.
+    let beyond = [7.0, 12.0, 18.0][words.len().clamp(1, 3) - 1];
     let letters = Letters::default().size(11.0).weight(600);
     let number = text(words).number().letters(letters).ink(Color::ON_ACCENT);
     let dot = stack(number.align(Align::Center))

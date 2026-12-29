@@ -4,7 +4,7 @@
 use backspin_contract::drawing::{Outline, Step};
 
 use crate::geometry::{Pos, Rect, Size};
-use crate::surface::{Form, Frame};
+use crate::paint::surface::{Form, Frame};
 
 /// How far a short line may lie beside the curve it stands for, in points: a third of a pixel in a
 /// picture of four pixels a point, where twice as much shows as corners.

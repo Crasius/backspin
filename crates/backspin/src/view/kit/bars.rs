@@ -14,8 +14,7 @@ pub fn bars<N: Into<String>>(own: impl IntoIterator<Item = (N, f32)>) -> View {
     let one = |(name, own): (String, f32)| {
         let group = format!("bar {name}");
         let number = crate::words::decimal(own.into(), usize::from(own.fract().abs() > 0.05));
-        let number =
-            small(number.clone()).number().hidden().when(within(&group, Hover), Painted::shown);
+        let number = small(number).number().hidden().when(within(&group, Hover), Painted::shown);
         let bar = column(())
             .height((own / most).clamp(0.0, 1.0) * HIGH)
             .corners(Corners::Points([4.0, 4.0, 0.0, 0.0]))
@@ -23,7 +22,9 @@ pub fn bars<N: Into<String>>(own: impl IntoIterator<Item = (N, f32)>) -> View {
             .opacity(0.75)
             .when(within(&group, Hover), |own| own.opacity(1.0))
             .eases(120);
-        let bar = column((number.stands(Align::Center).ink(Color::Text), bar)).gap(4.0).spread(Spread::End);
+        let bar = column((number.stands(Align::Center).ink(Color::Text), bar))
+            .gap(4.0)
+            .spread(Spread::End);
         let bar = bar.height(HIGH + 24.0).width(share(1.0)).max_width(36.0);
         column((bar, small(name).ink(Color::Muted).one_line()))
             .gap(Space::Tiny)

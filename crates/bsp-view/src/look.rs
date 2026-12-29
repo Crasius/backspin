@@ -8,8 +8,8 @@ use std::borrow::Cow;
 use backspin_contract::view::{Align, Dist, Letters as Set, Look, Node, Space, TextStyle};
 
 use crate::geometry::{Pos, Rect, Size};
+use crate::paint::surface::Rgba;
 use crate::stage::{Color, Letters, Words};
-use crate::surface::Rgba;
 
 pub const TINY: f32 = 4.0;
 pub const SMALL: f32 = 8.0;

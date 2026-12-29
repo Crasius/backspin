@@ -24,9 +24,9 @@ use backspin_contract::view::{
     State, eased,
 };
 
-use crate::acts::Flow;
 use crate::geometry::Size;
 use crate::hands::Hands;
+use crate::hands::acts::Flow;
 use crate::id::Id;
 use crate::paint::Seen;
 use crate::stage::Stage;

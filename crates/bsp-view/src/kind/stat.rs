@@ -5,9 +5,9 @@ use backspin_contract::view::{Kind, Letters as Set, Look, Node, TextStyle};
 use super::{Here, Nature, Widget};
 use crate::geometry::{Rect, Size};
 use crate::id::Id;
+use crate::paint::surface::Rgba;
 use crate::plain::Parts;
 use crate::stage::{Color, Letters, Paint, Role, Said, Stage, Words};
-use crate::surface::Rgba;
 use crate::view::View;
 
 /// Between the number and its words.

@@ -11,10 +11,10 @@ use super::{Here, Nature, Widget};
 use crate::geometry::{Rect, Size};
 use crate::id::Id;
 use crate::look::LEAST_WORDS;
-use crate::outline::{self, Traced};
+use crate::paint::outline::{self, Traced};
+use crate::paint::surface::{Along, Form, Frame, Group, Surface};
 use crate::plain::Parts;
 use crate::stage::{Is, Paint, Reach, Role, Stage};
-use crate::surface::{Along, Form, Frame, Group, Surface};
 use crate::view::View;
 
 pub(crate) struct Drawing<'a>(pub &'a Shapes);

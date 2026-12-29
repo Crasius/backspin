@@ -160,8 +160,8 @@ impl IntoView for Chart {
     #[track_caller]
     fn into_view(self) -> View {
         let (ends, group) = (self.ends(), format!("chart {}", self.name));
-        let steps = self.steps();
-        let stops = (0..steps).map(|at| share_of(at, steps));
+        let count = self.steps();
+        let stops = (0..count).map(|at| share_of(at, count));
         let over = pointer(&group).stops(stops);
         let seen = |own: View| {
             own.hidden().when(within(&group, Hover | FocusWithin), Painted::shown).eases(90)

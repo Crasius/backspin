@@ -82,9 +82,10 @@ fn wide(letters: &[Letter]) -> f32 {
     letters.iter().map(|own| own.lead + own.wide).sum()
 }
 
-/// All letters in their order, and the room after the last of them.
-fn letters(words: &mut Words, pieces: &[Own<'_>]) -> (Vec<Letter>, f32) {
-    let (mut all, mut lead) = (Vec::new(), 0.0);
+/// All letters in their order, and what stands after the last of them: its ground, and the room it
+/// keeps for longer words.
+fn letters(words: &mut Words, pieces: &[Own<'_>]) -> (Vec<Letter>, [f32; 2]) {
+    let (mut all, mut lead, mut last) = (Vec::new(), 0.0, [0.0; 2]);
     for (at, own) in pieces.iter().enumerate() {
         let (piece, set, file) = own;
         words.begin_with(*file);
@@ -111,10 +112,11 @@ fn letters(words: &mut Words, pieces: &[Own<'_>]) -> (Vec<Letter>, f32) {
             first.lead = lead;
         }
         let most: f32 = words.spaced(&piece.widest, *set).iter().map(|own| own.advance).sum();
-        lead = after + (most * set.size - own).max(0.0);
+        last = [after, (most * set.size - own).max(0.0)];
+        lead = last[0] + last[1];
     }
     words.begin_with(None);
-    (all, lead)
+    (all, last)
 }
 
 /// Where the lines of `all` begin and end in a room, those of a word that is too wide anywhere.
@@ -179,8 +181,8 @@ pub(crate) fn lay(
     room: f32,
     (is_one_line, most): (bool, usize),
 ) -> Laid {
-    let (all, after) = letters(words, pieces);
-    let room = room - after;
+    let (all, [after, kept]) = letters(words, pieces);
+    let room = room - after - kept;
     let mut heights = Vec::with_capacity(pieces.len());
     for (_, set, file) in pieces {
         words.begin_with(*file);
@@ -214,11 +216,14 @@ pub(crate) fn lay(
             .fold(letters.first().map_or_else(|| of(0), |own| of(own.piece)), |own, next| {
                 (own.0.max(next.0), own.1.max(next.1))
             });
-        let row = Row { wide: wide(&letters), letters, top: size[1], high: base + below, base };
+        // In the middle and at the end stands what is read, not the room it keeps.
+        let ground = if number + 1 == count { after } else { 0.0 };
+        let row =
+            Row { wide: wide(&letters) + ground, letters, top: size[1], high: base + below, base };
         size = [size[0].max(row.wide), size[1] + row.high];
         rows.push(row);
     }
-    size[0] += after;
+    size[0] += kept;
     Laid { rows, size }
 }
 
@@ -341,6 +346,13 @@ mod tests {
         let after = piece("left");
         let (_, parts) = laid(&[(&runs, SET), (&after, SET)], 500.0, (true, 1));
         assert!((parts[1].at[0] - wide(&runs)).abs() < 0.01, "what follows does not move");
+        // In the middle stands what is read with its ground, not the room it keeps.
+        let on_a_ground = Piece { fill: Some(Rgba([1; 4])), ..runs };
+        let mut words = Words::new();
+        let own = [(&on_a_ground, SET, None)];
+        let laid = lay(&mut words, &own, 500.0, (true, 1));
+        let part = &laid.parts(&words, &own, ([0.0; 2], 200.0, 0.5))[0];
+        assert!((part.at[0] + part.size[0] / 2.0 - 100.0).abs() < 0.01, "{:?}", part.at);
     }
 
     #[test]

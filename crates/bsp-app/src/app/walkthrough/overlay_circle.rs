@@ -28,6 +28,8 @@ fn the_mouse_and_the_keys_of_a_clip_stand_over_its_picture() {
     Clip::new(41).real().titled("Without input").seed(&paths, None, |_| {});
 
     let mut stage = start("circle-overlay", &UiState::default());
+    // No add-on is on yet, so the app has no need of the host.
+    stage.harness.state().host.start();
     stage.until("the host says what there is", |app| app.host.places.is_known());
     for id in ADDONS {
         stage.harness.state().host.places.switch(id, true);
@@ -55,6 +57,8 @@ fn the_mouse_and_the_keys_of_a_clip_stand_over_its_picture() {
 #[ignore = "needs the built host (BSP_HOST_PROGRAMS) and a profile (BACKSPIN_PROFILE)"]
 fn the_keys_are_chosen_and_arranged_on_a_page_of_their_own() {
     let mut stage = start("circle-keys", &UiState::default());
+    // No add-on is on yet, so the app has no need of the host.
+    stage.harness.state().host.start();
     stage.until("the host says what there is", |app| app.host.places.is_known());
     stage.harness.state().host.places.switch("keyboard-overlay", true);
     stage.until("its page is there", |app| {
@@ -69,20 +73,21 @@ fn the_keys_are_chosen_and_arranged_on_a_page_of_their_own() {
     stage.settle();
     shoot(&mut stage, "keys-choose");
     stage.harness.get_by_label("Arrange them").click();
-    let q = |stage: &Stage| {
-        stage.harness.query_by_role_and_label(Role::Button, "Q").map(|own| own.rect())
+    let one = |stage: &Stage| {
+        stage.harness.query_by_role_and_label(Role::Button, "1").map(|own| own.rect())
     };
     stage.until_drawn("the keys on their board", |stage| {
         stage.harness.query_by_label_contains("Click a key to move it").is_some()
     });
     stage.settle();
-    let before = q(&stage).unwrap();
-    stage.harness.get_by_role_and_label(Role::Button, "Q").click();
+    let before = one(&stage).unwrap();
+    stage.harness.get_by_role_and_label(Role::Button, "1").click();
     stage.until_drawn("what can be done with it", |stage| {
         stage.harness.query_by_label("Put it back").is_some()
     });
+    // The row of the F keys above it is free.
     stage.harness.key_press(egui::Key::ArrowUp);
-    stage.until_drawn("it moved", |stage| q(stage).is_some_and(|own| own.top() < before.top()));
+    stage.until_drawn("it moved", |stage| one(stage).is_some_and(|own| own.top() < before.top()));
     stage.settle();
     shoot(&mut stage, "keys-arrange");
 }

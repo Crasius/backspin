@@ -233,9 +233,6 @@ pub(super) struct Out {
     pub is_menu_open: bool,
     /// It opened this frame.
     pub has_opened: bool,
-    /// The menu opened this frame while an add-on host runs: the app asks the add-ons for
-    /// their entries.
-    pub wants_offers: bool,
     /// A drag of the tile started: its clips go onto the page's drag (`super::drag_out`).
     pub is_dragged: bool,
     pub ask: Option<Ask>,
@@ -338,7 +335,6 @@ pub(super) fn show(
         }
         let is_open_now = menu::is_open(ui, &response);
         let has_opened = is_open_now && !is_menu_open;
-        let wants_offers = has_opened && tile.copies.is_some();
         let is_menu_open = is_menu_open || is_open_now;
         let is_dragged = response.drag_started();
         if let Some(reason) = broken {
@@ -355,7 +351,6 @@ pub(super) fn show(
             is_hovered: is_pointed && broken.is_none() && !on_button && tile.mark.plays(),
             is_menu_open,
             has_opened,
-            wants_offers,
             is_dragged,
             ask: ask.or(chosen).or(keyed),
         }
@@ -469,17 +464,19 @@ fn on_buttons(ui: &Ui, frame: Rect, has_plates: bool, has_check: bool) -> bool {
 
 /// What the hover overlay grown from the tile of `clip` asks: the overlay is the tile grown, so
 /// a click on it asks what a click on the tile asks, and a secondary click opens the tile's menu
-/// at the pointer (`response` is the overlay's).
+/// at the pointer (`response` is the overlay's); and whether the menu opened this frame.
 pub(super) fn on_overlay(
     ui: &Ui,
     response: &Response,
     facts: &menu::Facts<'_>,
     (chosen, has_panel): (Chosen, bool),
-) -> Option<Ask> {
+) -> (Option<Ask>, bool) {
     let mut owner = response.clone();
     owner.id = tile_id(facts.clip);
+    let was_open = menu::is_open(ui, &owner);
     let chosen_item = menu::show(ui, &owner, facts);
-    click(ui, (chosen, has_panel), response, false).or(chosen_item)
+    let has_opened = !was_open && menu::is_open(ui, &owner);
+    (click(ui, (chosen, has_panel), response, false).or(chosen_item), has_opened)
 }
 
 /// What the menu of `tile` depends on.

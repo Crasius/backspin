@@ -716,7 +716,12 @@ fn show_overlay(
         card::answer::drag(ui.ctx(), page, clip);
     }
     let has_panel = page.state.details.is_open();
-    if let Some(ask) = tile::on_overlay(ui, &response, &about, (chosen(page, clip), has_panel)) {
+    let (ask, has_opened) =
+        tile::on_overlay(ui, &response, &about, (chosen(page, clip), has_panel));
+    if has_opened {
+        card::answer::opened(ui.ctx(), page, view, clip);
+    }
+    if let Some(ask) = ask {
         answer(ui.ctx(), page, view, (clip, place), ask, layout);
     }
 }

@@ -40,19 +40,25 @@ pub(in crate::ui) fn respond(
         drag(ctx, page, clip);
     }
     if out.has_opened {
-        page.state.input.asked = Some(clip);
-        // The page asks the disk as its next frame starts.
-        ctx.request_repaint();
+        opened(ctx, page, view, clip);
     }
-    if out.wants_offers {
+    if let Some(ask) = out.ask {
+        answer(ctx, page, view, (clip, place), ask, layout);
+    }
+}
+
+/// What the menu of `clip` needs to know as it opens, on its tile or on the hover overlay: whether
+/// there is recorded input, and the add-ons' entries while their host runs.
+pub(in crate::ui) fn opened(ctx: &Context, page: &mut Page<'_>, view: &mut View<'_>, clip: ClipId) {
+    page.state.input.asked = Some(clip);
+    // The page asks the disk as its next frame starts.
+    ctx.request_repaint();
+    if view.copies.is_some() {
         // The clicked clip first, wherever it stands in the selection (`AskOffers`).
         let mut asked = joined_of(page, clip);
         asked.retain(|joined| *joined != clip);
         asked.insert(0, clip);
         view.actions.push(Action::AskOffers(asked));
-    }
-    if let Some(ask) = out.ask {
-        answer(ctx, page, view, (clip, place), ask, layout);
     }
 }
 

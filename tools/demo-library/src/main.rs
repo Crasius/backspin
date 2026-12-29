@@ -8,7 +8,7 @@
 //! - **The data** comes from the add-ons themselves ([`cs2::sample`], [`league_of_legends::sample`]):
 //!   they play invented matches through and give the clips with what they wrote on them. [`more`]
 //!   adds clips of games without such an add-on.
-//! - **A library that is there stays**: only an empty clips folder is filled. An add-on nobody
+//! - **A library that is there stays**: only a folder without clips is filled. An add-on nobody
 //!   chose about yet is switched on every time, so a new one is there after the next build.
 
 mod more;
@@ -34,6 +34,9 @@ use bsp_store::{AppPaths, library};
 use serde::Deserialize;
 use serde_json::{Value, json, to_value};
 
+/// How many programs draw at once; each keeps six threads busy.
+const AT_ONCE: usize = 3;
+
 type Done<T = ()> = Result<T, Box<dyn Error>>;
 
 fn main() -> ExitCode {
@@ -54,8 +57,7 @@ fn fill(videos: &Path, programs: &Path) -> Done {
     }
     let paths = AppPaths::for_user()?;
     switch_on(&paths, programs)?;
-    let is_empty = fs::read_dir(paths.clips_dir()).map_or(true, |mut own| own.next().is_none());
-    if !is_empty {
+    if has_clips(paths.clips_dir()) {
         say(&format!("The library in {} stays as it is.", paths.clips_dir().display()));
         return Ok(());
     }
@@ -78,6 +80,14 @@ fn fill(videos: &Path, programs: &Path) -> Done {
     }
     say(&format!("The library in {} is ready.", paths.clips_dir().display()));
     Ok(())
+}
+
+/// Whether a clip is there: a video with its data. Videos alone are left from a start that was
+/// interrupted, and the next one goes on with them.
+fn has_clips(folder: &Path) -> bool {
+    let inside = |folder: &Path| fs::read_dir(folder).into_iter().flatten().flatten();
+    let files = inside(folder).flat_map(|game| inside(&game.path()));
+    files.map(|file| file.path()).any(|file| file.extension().is_some_and(|own| own == "json"))
 }
 
 /// What each add-on would have made of two weeks of evenings, and the clips of other games.
@@ -129,7 +139,7 @@ struct Drawn {
     bitrate: u32,
 }
 
-#[expect(clippy::disallowed_methods, reason = "there is nothing to do before the videos are there")]
+/// Has the videos drawn, [`AT_ONCE`] programs at a time.
 fn draw(
     videos: &Path,
     paths: &AppPaths,
@@ -147,18 +157,37 @@ fn draw(
             "moments": moments,
         })
     });
-    let asks: Vec<Value> = asks.collect();
-    let plan = paths.local_dir().join("demo-library.json");
-    fs::create_dir_all(paths.local_dir())?;
-    fs::write(&plan, serde_json::to_vec(&asks)?)?;
-    let done = Command::new(videos).arg(&plan).stderr(Stdio::inherit()).output();
-    let done = done.map_err(|error| format!("{}: {error}", videos.display()))?;
-    if !done.status.success() {
-        return Err("not every video was drawn; start again, those that are there stay".into());
+    let mut plans = vec![Vec::new(); AT_ONCE];
+    for (at, ask) in asks.enumerate() {
+        if let Some(plan) = plans.get_mut(at % AT_ONCE) {
+            plan.push(ask);
+        }
     }
-    let lines = String::from_utf8(done.stdout)?;
-    let lines = lines.lines().filter(|line| line.starts_with('{'));
-    Ok(lines.map(serde_json::from_str).collect::<Result<_, _>>()?)
+    fs::create_dir_all(paths.local_dir())?;
+    let mut running = Vec::new();
+    for (at, plan) in plans.iter().enumerate() {
+        let file = paths.local_dir().join(format!("demo-library-{at}.json"));
+        fs::write(&file, serde_json::to_vec(plan)?)?;
+        let mut program = Command::new(videos);
+        program.arg(&file).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        let program = program.spawn().map_err(|error| format!("{}: {error}", videos.display()))?;
+        running.push((program, file));
+    }
+    let mut drawn = Vec::new();
+    let mut is_whole = true;
+    // The pipe of the others holds what they say until it is their turn: a line for each file.
+    for (program, plan) in running {
+        let done = program.wait_with_output()?;
+        is_whole &= done.status.success();
+        for line in String::from_utf8(done.stdout)?.lines().filter(|line| line.starts_with('{')) {
+            drawn.push(serde_json::from_str(line)?);
+        }
+        fs::remove_file(plan)?;
+    }
+    if is_whole {
+        return Ok(drawn);
+    }
+    Err("not every video was drawn; start again, those that are there stay".into())
 }
 
 /// The clip as the recorder would have written it. It is put together as the JSON a file holds,

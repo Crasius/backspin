@@ -49,6 +49,10 @@ pub struct Recorder {
     /// Starts it without waiting (`platform::start_recorder` in the app); `NotFound` when the
     /// file is not there.
     pub start: Box<dyn FnMut() -> io::Result<()> + Send>,
+    /// Whether the first look starts it. Not under a profile (`bsp_model::profile`): the
+    /// installed recorder may run, and two would record and listen to the same game. The user
+    /// can still start it.
+    pub starts_with_app: bool,
     pub pause: Pause,
 }
 
@@ -150,7 +154,8 @@ pub struct Link {
 }
 
 impl Link {
-    /// Starts looking for `recorder`; the first look that finds no pipe starts it.
+    /// Starts looking for `recorder`; the first look that finds no pipe starts it
+    /// ([`Recorder::starts_with_app`]).
     pub fn start(recorder: Recorder, ctx: &egui::Context) -> Self {
         let (report, reports) = mpsc::channel();
         let (control, controls) = mpsc::channel();

@@ -306,10 +306,11 @@ pub enum StorageOp {
     /// Sends clips now, however old they are.
     Send(Vec<ClipId>),
     /// Puts every clip that lies there and is missing in this library into it: after a new Windows,
-    /// or on a second PC. Its video stays there. How many, as a `u32`; a folder has no such list.
+    /// or on a second PC. Its video stays there. How many
+    /// ([`crate::answer::COUNT`]); a folder has no such list.
     BringBack,
-    /// Brings what a public link to the clip plays to a [`Signed`] place, and answers with it, a
-    /// [`Published`]. It plays in every browser: a clip that does lies there as it is, for another
+    /// Brings what a public link to the clip plays to a [`Signed`] place, and answers with it
+    /// ([`crate::answer::PUBLISHED`]). It plays in every browser: a clip that does lies there as it is, for another
     /// one a file is made. The progress is a part from 0 to 1. Name its files in
     /// [`Storage::keeps`] as long as the link lives.
     Publish {
@@ -319,7 +320,7 @@ pub enum StorageOp {
     /// Gives up what [`StorageOp::Publish`] made for a link that did not come to be. A file that is
     /// not of its making stays.
     Discard(Vec<String>),
-    /// The clips of this library whose copies these files are, as `Vec<(String, `[`ClipId`]`)>`.
+    /// The clips of this library whose copies these files are ([`crate::answer::CLIPS_OF`]).
     ClipsOf(Vec<String>),
 }
 

@@ -1,4 +1,4 @@
-//! `demo-library <sample-clips.exe> <programs folder>`: an invented library for the prototype
+//! `demo-library <sample-clips.exe>`: an invented library for the prototype
 //! (`scripts/v2.ps1`), so there is something to look at and nothing of anybody's in it.
 //!
 //! - **Only another profile.** Without `BACKSPIN_PROFILE` it ends at once: the user's own clips,
@@ -8,8 +8,9 @@
 //! - **The data** comes from the add-ons themselves ([`cs2::sample`], [`league_of_legends::sample`]):
 //!   they play invented matches through and give the clips with what they wrote on them. [`more`]
 //!   adds clips of games without such an add-on, and [`input`] what mouse and keyboard did.
-//! - **A library that is there stays**: only a folder without clips is filled. An add-on nobody
-//!   chose about yet is switched on every time, so a new one is there after the next build.
+//! - **A library that is there stays**: only a folder without clips is filled.
+//! - **Which add-ons are on is not said here**: Backspin's first start asks, and what the matches
+//!   left waits in the add-ons' folders until theirs is on.
 
 mod input;
 mod more;
@@ -30,8 +31,7 @@ use bsp_model::clip::{SIDECAR_VERSION, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, FrameRate};
-use bsp_store::packages::{self, Choices};
-use bsp_store::{AppPaths, library};
+use bsp_store::{AppPaths, library, packages};
 use serde::Deserialize;
 use serde_json::{Value, json, to_value};
 
@@ -43,8 +43,8 @@ type Done<T = ()> = Result<T, Box<dyn Error>>;
 fn main() -> ExitCode {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let done = match args.as_slice() {
-        [videos, programs] => fill(videos, programs),
-        _ => Err("usage: demo-library <sample-clips.exe> <programs folder>".into()),
+        [videos] => fill(videos),
+        _ => Err("usage: demo-library <sample-clips.exe>".into()),
     };
     let Err(error) = done else { return ExitCode::SUCCESS };
     // Without a console there is nobody to read it; the exit code says enough then.
@@ -52,12 +52,11 @@ fn main() -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn fill(videos: &Path, programs: &Path) -> Done {
+fn fill(videos: &Path) -> Done {
     if bsp_model::profile::profile().is_none() {
         return Err("set BACKSPIN_PROFILE: this never touches the Backspin you use".into());
     }
     let paths = AppPaths::for_user()?;
-    switch_on(&paths, programs)?;
     if has_clips(paths.clips_dir()) {
         say(&format!("The library in {} stays as it is.", paths.clips_dir().display()));
         return Ok(());
@@ -115,17 +114,6 @@ fn save(paths: &AppPaths, addon: &str, name: &str, value: &Blob) -> Done {
     fs::create_dir_all(&folder)?;
     fs::write(folder.join(packages::file_name(name)), &value.0)?;
     Ok(())
-}
-
-/// Every add-on the user has not chosen about is on: the prototype is there to be looked at.
-fn switch_on(paths: &AppPaths, programs: &Path) -> Done {
-    let (mut choices, _) = Choices::load(paths, false);
-    for found in packages::find(paths, programs) {
-        if found.is_ours {
-            choices.addons.entry(found.package.id).or_default().is_on.get_or_insert(true);
-        }
-    }
-    Ok(choices.save(paths)?)
 }
 
 fn file_of(paths: &AppPaths, id: u128, clip: &Clip) -> PathBuf {

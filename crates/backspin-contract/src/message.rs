@@ -6,12 +6,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Blob;
 use crate::clip::{Clip, ClipId};
 use crate::op::{Fault, Op};
 use crate::package::Setup;
 use crate::place::Subject;
 use crate::view::Value;
+use crate::{Blob, is_default};
 
 /// A view that is being shown; the app's number for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -54,8 +54,15 @@ pub enum ToAddon {
     Progress { ticket: Ticket, data: Blob },
     /// Something happened that the add-on listens to.
     Event { topic: String, data: Blob },
-    /// Another add-on calls an interface of this one.
-    Call { call: u64, interface: String, method: String, args: Blob },
+    /// Another add-on calls an interface of this one. `shape` is the one of [`Op::Call`].
+    Call {
+        call: u64,
+        interface: String,
+        method: String,
+        args: Blob,
+        #[serde(default, skip_serializing_if = "is_default")]
+        shape: u64,
+    },
     /// What the add-on may have read has changed.
     Changed(Changed),
     /// A message this version does not know yet; it is passed over.

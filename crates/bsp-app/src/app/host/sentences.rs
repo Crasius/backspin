@@ -45,6 +45,7 @@ pub fn piece(piece: &Contribution) -> (&str, Option<&'static str>) {
 /// What a permission lets an add-on do.
 pub fn permission(permission: &Permission) -> String {
     match permission {
+        Permission::Internet(host) if is_this_pc(host) => t!("addon.may.this_pc").to_owned(),
         Permission::Internet(host) => {
             t!("addon.may.internet", host = host.trim_start_matches("*."))
         }
@@ -67,6 +68,11 @@ pub fn permission(permission: &Permission) -> String {
         Permission::Input => t!("addon.may.input").to_owned(),
         Permission::Sound => t!("addon.may.sound").to_owned(),
     }
+}
+
+/// Whether an address is this PC itself, where a game or another program answers.
+fn is_this_pc(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "localhost")
 }
 
 /// An add-on's own reason as a line: its first letter large, as every line here begins.
@@ -124,6 +130,10 @@ mod tests {
         assert_eq!(files("backspin:earlier"), "Read the collections you made before");
         let host = Permission::Internet("*.leagueoflegends.com".to_owned());
         assert_eq!(permission(&host), "Connect to leagueoflegends.com");
+        for own in ["127.0.0.1", "localhost"] {
+            let own = Permission::Internet(own.to_owned());
+            assert_eq!(permission(&own), "Talk to a program on this PC");
+        }
     }
 
     #[test]

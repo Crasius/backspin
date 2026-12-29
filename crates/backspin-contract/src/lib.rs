@@ -7,10 +7,12 @@
 //! - [`view`]: what an add-on shows: a tree of the app's own widgets ([`view::Node`]).
 //! - [`drawing`]: free drawing, for a chart or a layer over the picture.
 //! - [`icons`]: the app's icons, a constant each.
+//! - [`keys`]: the keys a command can have.
 //! - [`input`]: what the mouse and the keys did in a clip.
 //! - [`place`]: where an add-on can add something, and what it answers there.
 //! - [`storage`]: a place that keeps clips elsewhere.
 //! - [`op`]: what an add-on can ask for: the services.
+//! - [`answer`]: what each of them answers with.
 //! - [`message`]: the messages themselves.
 //! - [`link`]: what the app and the host say to each other.
 //! - [`package`]: `addon.json`, what is known of an add-on before any of its code runs.
@@ -36,11 +38,13 @@
 
 #![forbid(unsafe_code)]
 
+pub mod answer;
 mod bytes;
 pub mod clip;
 pub mod drawing;
 pub mod icons;
 pub mod input;
+pub mod keys;
 pub mod limits;
 pub mod link;
 pub mod message;
@@ -108,7 +112,7 @@ pub struct Malformed(String);
 
 impl std::fmt::Display for Malformed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "not a message of contract {CONTRACT}: {}", self.0)
+        write!(f, "it has another form: {}", self.0)
     }
 }
 

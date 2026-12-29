@@ -260,6 +260,7 @@ fn open_matches(stage: &mut Stage, name: &str) {
 #[test]
 #[ignore = "needs the built host, a filled profile and BSP_SHOTS"]
 fn the_matches_of_both_games_in_german() {
+    let _gpu = bsp_decode::test_support::hardware();
     let mut stage = speaking("german-matches", &UiState::default(), "de", "Nach Match");
     for (size, name) in [([1440.0, 900.0], "large"), (MINIMUM_WINDOW, "small")] {
         stage.harness.set_size(size.into());

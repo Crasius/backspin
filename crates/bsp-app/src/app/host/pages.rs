@@ -35,7 +35,7 @@ use crate::app::nav::Page;
 const STATUS_WIDTH: f32 = 160.0;
 /// The room above the switch between games; a page's own padding is below it.
 const SWITCH_TOP: f32 = tokens::SPACE_L;
-const SWITCH: tabs::Segments = tabs::Segments::Toolbar;
+const SWITCH: tabs::Segments = tabs::Segments::Row;
 
 /// A page of the navigation, or several that are one to the user (module doc).
 #[derive(Clone, Debug)]

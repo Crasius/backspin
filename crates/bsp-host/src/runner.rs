@@ -41,7 +41,7 @@ use bsp_store::library::input::input_path;
 use bsp_wasm::{Instance, Limits, thread_time};
 
 use crate::code::Codes;
-use crate::core::Event;
+use crate::core::{Event, STORAGE, Stored};
 use crate::http::Lines;
 use crate::keep::Keep;
 use crate::library::{Clips, Library, fault};
@@ -102,6 +102,7 @@ pub(crate) struct Run {
     pub(crate) is_ours: bool,
     pub(crate) keep: Arc<Keep>,
     pub(crate) refused: Arc<RwLock<Vec<Permission>>>,
+    pub(crate) stored: Stored,
     /// The input it asked for last.
     pub(crate) inputs: Mutex<VecDeque<(ClipId, Input)>>,
     pub(crate) usage: Arc<Usage>,
@@ -170,7 +171,10 @@ impl Run {
                 Answer::Running(running.clone())
             }
             Question::Words => Answer::Words(self.words()),
-            Question::Storage => Answer::Storage(None),
+            Question::Storage => {
+                let stored = self.stored.read().unwrap_or_else(PoisonError::into_inner);
+                Answer::Storage(stored.clone().map(Box::new))
+            }
             // Lane host answers these from the clip's companion file.
             Question::AboutInput(clip) => {
                 Answer::AboutInput(self.input(clip, |own| Some(own.about().clone())).map(Box::new))
@@ -206,9 +210,8 @@ impl Run {
 
     /// Whether the package asked for what a question needs and the user lets it.
     fn may_ask(&self, question: &Question) -> bool {
-        let Some(asked) = question.needs() else { return true };
         let refused = self.refused.read().unwrap_or_else(PoisonError::into_inner);
-        permission::is_allowed(&self.package, &refused, &asked)
+        permission::may_ask(&self.package, &refused, &self.keep, question)
     }
 
     /// Its own words in the user's language (`words/de.json`), else the English ones.
@@ -280,7 +283,7 @@ impl Runner {
                     }
                 }
                 // With a view open it stays, so nobody has to think about it.
-                Taken::Quiet(until) if self.asked.is_empty() => {
+                Taken::Quiet(until) if self.asked.keys().all(|view| *view == STORAGE) => {
                     let (addon, run) = (self.run.package.id.clone(), self.run.run);
                     self.run.send(Event::Quiet { addon, run, until });
                 }
@@ -432,6 +435,10 @@ impl Runner {
 
     /// `revision` is the add-on's own.
     fn show(&self, view: ViewId, revision: u64, content: Blob) {
+        if view == STORAGE {
+            let (addon, run) = (self.run.package.id.clone(), self.run.run);
+            return self.run.send(Event::Declared { addon, run, content });
+        }
         let told = self.run.told(revision);
         self.run.life.while_living(|| self.run.shared.windows.show(view, told, content));
     }

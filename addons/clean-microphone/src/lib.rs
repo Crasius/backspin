@@ -23,6 +23,7 @@ impl Addon for CleanMicrophone {
             .needs_video()
             .needs_track(Track::Microphone);
         app.works_in_background();
+        app.may(Permission::Sound, "to take the noise out of your voice, on this PC");
         app.may(Permission::MakeClips, "to put the copy beside the clip");
     }
 }

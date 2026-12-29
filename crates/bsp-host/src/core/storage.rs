@@ -1,0 +1,405 @@
+//! The storages of add-ons in the host: who says where clips go, whether the user lets them go
+//! there, and the engine that moves them (`bsp_addon_kit::storage`), one for each add-on that is
+//! a storage.
+//!
+//! - **The place is a view the host itself keeps open** ([`STORAGE`]): it is asked at every start
+//!   of the add-on, and again whenever it answers something else. The last answer stays when the
+//!   add-on ends by itself, so clips go on; it goes when the user switches the add-on off.
+//! - **Clips go only where the user said yes to**, once per add-on and place. A place is what the
+//!   add-on named and a fingerprint of the secrets it needs: another bucket or other keys are
+//!   another place. Until the yes the place is closed, and those clips that lie there still play.
+//!   A no holds until the user checks the place or tries again on the add-on's page.
+//! - **An add-on that signs addresses** is asked through its interface like by any other add-on,
+//!   and an address counts only when its host is one the add-on may reach ([`Signer`]).
+//! - **An engine ends with the host.** While the add-on is off it holds nothing but a thread that
+//!   sleeps.
+
+use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Sender, SyncSender};
+use std::sync::{Arc, PoisonError, RwLock};
+
+use backspin_contract::link::About;
+use backspin_contract::message::{Changed, ToAddon, ViewId};
+use backspin_contract::op::{Fault, FaultKind, host_of};
+use backspin_contract::package::{Package, Permission};
+use backspin_contract::place::{Content, Place};
+use backspin_contract::storage::{SIGNS, Storage as Said, StorageOp, StorageState, Target};
+use backspin_contract::{Blob, decode};
+use bsp_addon_kit::pacing::Pacing;
+use bsp_addon_kit::storage::{Ground, Signs, Storage, name_in_sidecars};
+use bsp_ipc::{addon_instance, addon_pipe_name, default_pipe_name};
+use bsp_model::addon::AddonId;
+use bsp_model::time::{Clock, QpcClock};
+
+use super::{Ask, Asker, Caller, Core, Doing, Event};
+use crate::http::print_of;
+use crate::keep::Keep;
+use crate::library::fault;
+use crate::mail::Letter;
+use crate::permission::{self, Hosts};
+use crate::work::Key;
+
+/// The view a storage's place is asked with. The app's views count from one.
+pub(crate) const STORAGE: ViewId = ViewId(0);
+
+/// What an add-on's storage does at the moment, for its questions.
+pub(crate) type Stored = Arc<RwLock<Option<StorageState>>>;
+
+/// What the storages of add-ons run on; a test has a clock and pipes of its own.
+#[derive(Clone)]
+pub struct Storages {
+    pub clock: Arc<dyn Clock>,
+    pub pacing: Pacing,
+    /// The recorder's pipe, for its word on games.
+    pub recorder_pipe: String,
+    /// Stands behind an add-on's id in the names of its pipes; empty for the user's.
+    pub named: String,
+}
+
+impl Storages {
+    /// Those of this user and profile.
+    pub fn of_user() -> io::Result<Self> {
+        Ok(Self {
+            clock: Arc::new(QpcClock),
+            pacing: Pacing::real(),
+            recorder_pipe: default_pipe_name()?,
+            named: String::new(),
+        })
+    }
+}
+
+/// The storage of one add-on.
+pub(super) struct Kept {
+    storage: Storage,
+    said: Option<Said>,
+    /// The place the user is asked about, with the question's number.
+    asked: Option<(u64, String)>,
+    /// The place the user said no to.
+    refused: Option<String>,
+}
+
+/// The place clips would go to: what it is known by, and how the user reads it.
+struct Where {
+    key: String,
+    to: String,
+}
+
+/// Where `said` leads; `None` while something of it is still missing, which the engine says.
+fn place_of(said: &Said, keep: &Keep) -> Option<Where> {
+    let print = |names: &[&String]| {
+        let secrets = names.iter().map(|name| keep.secret(name).ok().flatten());
+        let secrets: Option<Vec<_>> = secrets.collect();
+        Some(print_of(secrets?.iter().map(|secret| secret.expose())))
+    };
+    match &said.target {
+        Target::S3(own) => {
+            let (endpoint, bucket) = (own.endpoint.trim(), own.bucket.trim());
+            if endpoint.is_empty() || bucket.is_empty() {
+                return None;
+            }
+            let print = print(&[&own.key_id, &own.key])?;
+            let host = host_of(endpoint).trim_end_matches('/');
+            Some(Where {
+                key: format!("s3 {endpoint} {bucket}#{print}"),
+                to: format!("{bucket}, {host}"),
+            })
+        }
+        Target::Folder(own) => {
+            let path = own.path.trim();
+            let print = match own.user.is_empty() {
+                true => String::new(),
+                false => print(&[&own.password])?,
+            };
+            let place = Where { key: format!("folder {path}#{print}"), to: path.to_owned() };
+            (!path.is_empty()).then_some(place)
+        }
+        Target::Signed(own) => {
+            let place = Where { key: format!("signed {}", own.account), to: said.name.clone() };
+            (!own.account.is_empty()).then_some(place)
+        }
+    }
+}
+
+/// An add-on that signs addresses, as the engine reaches it.
+struct Signer {
+    addon: String,
+    package: Arc<Package>,
+    refused: Arc<RwLock<Vec<Permission>>>,
+    events: Sender<Event>,
+    /// The host ends: nobody answers any more.
+    is_over: Arc<AtomicBool>,
+}
+
+impl Signs for Signer {
+    fn call(&self, method: &str, args: Blob, answer: SyncSender<Result<Blob, Fault>>) {
+        let (addon, method, own) = (self.addon.clone(), method.to_owned(), answer.clone());
+        let is_sent = self.events.send(Event::Sign { addon, method, args, answer }).is_ok();
+        if !is_sent || self.is_over.load(Ordering::SeqCst) {
+            nobody(&own);
+        }
+    }
+
+    fn may_reach(&self, host: &str) -> bool {
+        let refused = self.refused.read().unwrap_or_else(PoisonError::into_inner);
+        Hosts::of(&self.package, &refused).check(host).is_ok()
+    }
+
+    fn home(&self) -> String {
+        let hosts = self.package.setup.permissions.iter().filter_map(|wish| {
+            let Permission::Internet(host) = &wish.permission else { return None };
+            (!host.starts_with('*')).then(|| format!("https://{host}"))
+        });
+        hosts.into_iter().next().unwrap_or_default()
+    }
+}
+
+fn nobody(answer: &SyncSender<Result<Blob, Fault>>) {
+    // It has room for the add-on's answer and for this one; the first counts.
+    let _hung_up = answer.try_send(Err(fault(FaultKind::Unreachable, "Backspin ends")));
+}
+
+impl Core {
+    /// The question every start of a storage begins with.
+    pub(super) fn storage_letter(&self, package: &Package) -> Option<Letter> {
+        self.parts.storages.as_ref()?;
+        let own = package.setup.contributions.iter().find(|own| own.place == Place::Storage)?;
+        let (view, contribution) = (STORAGE, own.id.clone());
+        Some(Letter::Show { view, contribution, about: About::None, is_again: false })
+    }
+
+    /// An add-on said where its clips go.
+    pub(super) fn declared(&mut self, id: &str, content: &Blob) {
+        let said = match decode::<Content>(&content.0) {
+            Ok(Content::Storage(own)) => Some(*own),
+            _ => None,
+        };
+        if said.is_none() && !self.storages.contains_key(id) {
+            return;
+        }
+        let Some(kept) = self.kept(id) else { return };
+        if kept.said != said {
+            kept.said = said;
+            self.settle(id);
+            self.is_told_addons = false;
+        }
+    }
+
+    /// The name clips know the copies in the storage of `id` by, while it has a place.
+    pub(super) fn stores_as(&self, id: &str) -> Option<String> {
+        self.storages.get(id)?.said.as_ref()?;
+        Some(name_in_sidecars(id).to_owned())
+    }
+
+    /// The storage of the add-on `id`, which is made for the first thing it is needed for.
+    fn kept(&mut self, id: &str) -> Option<&mut Kept> {
+        if !self.storages.contains_key(id) {
+            let storage = match self.new_storage(id)? {
+                Ok(storage) => storage,
+                Err(error) => {
+                    tracing::error!("The storage of {id} did not start: {error}");
+                    return None;
+                }
+            };
+            let kept = Kept { storage, said: None, asked: None, refused: None };
+            self.storages.insert(id.to_owned(), kept);
+        }
+        self.storages.get_mut(id)
+    }
+
+    fn new_storage(&self, id: &str) -> Option<io::Result<Storage>> {
+        let storages = self.parts.storages.clone()?;
+        let own = self.addons.get(id)?;
+        let events = self.parts.events.clone();
+        let (stored, keep) = (Arc::clone(&own.stored), Arc::clone(&own.keep));
+        let signer = Signer {
+            addon: id.to_owned(),
+            package: Arc::clone(&own.package),
+            refused: Arc::clone(&own.refused),
+            events: events.clone(),
+            is_over: Arc::clone(&self.is_ending),
+        };
+        let librarian = self.parts.librarian.clone();
+        let in_sidecars = name_in_sidecars(id);
+        let named = format!("{in_sidecars}{}", storages.named);
+        let addon = id.to_owned();
+        let ground = || -> io::Result<Ground> {
+            let none = || io::Error::new(io::ErrorKind::InvalidInput, "its id is none for clips");
+            Ok(Ground {
+                id: AddonId::new(in_sidecars).ok_or_else(none)?,
+                version: own.package.version.clone(),
+                paths: self.parts.paths.clone(),
+                clock: storages.clock,
+                pacing: storages.pacing,
+                recorder_pipe: storages.recorder_pipe,
+                app_pipe: addon_pipe_name(&named)?,
+                data_pipes: named.clone(),
+                instance: addon_instance(&named)?,
+                secret: Arc::new(move |name| keep.secret(name)),
+                signs: Arc::new(signer),
+                tell: Arc::new(move |state| {
+                    *stored.write().unwrap_or_else(PoisonError::into_inner) = Some(state);
+                    let _ending = events.send(Event::Stored(addon.clone()));
+                }),
+                changed: Arc::new(move |clip| {
+                    librarian.look(vec![backspin_contract::clip::ClipId(clip.as_u128())]);
+                }),
+            })
+        };
+        Some(ground().and_then(Storage::new))
+    }
+
+    /// Hands the engine what the add-on said last, with the user's word on it (module doc).
+    fn settle(&mut self, id: &str) {
+        let Some(own) = self.addons.get(id) else { return };
+        let Some(kept) = self.storages.get(id) else { return };
+        let Some(mut said) = kept.said.clone() else {
+            kept.storage.declare(None);
+            return self.ask_about(id, None);
+        };
+        let may = |asked| permission::is_allowed(&own.package, &own.choice.refused, &asked);
+        let is_allowed = may(Permission::Storage) && may(Permission::SendClips);
+        let place = place_of(&said, &own.keep).filter(|_| is_allowed);
+        let unasked = place.filter(|place| !own.choice.destinations.contains(&place.key));
+        let is_refused = kept.refused.is_some()
+            && kept.refused.as_ref() == unasked.as_ref().map(|place| &place.key);
+        let closed = match &unasked {
+            _ if !is_allowed => Some("You do not let this add-on keep your clips"),
+            Some(_) if is_refused => Some("You did not let clips go there"),
+            Some(_) => Some("Backspin asks you first whether clips may go there"),
+            None => None,
+        };
+        if let Some(why) = closed {
+            said.closed = Some(why.to_owned());
+        }
+        kept.storage.declare(Some(said));
+        self.ask_about(id, unasked.filter(|_| !is_refused));
+    }
+
+    /// Asks the user about `place`, unless that is asked already; a question about another one
+    /// closes. Without a window the question waits for one.
+    fn ask_about(&mut self, id: &str, place: Option<Where>) {
+        let key = place.as_ref().map(|place| &place.key);
+        let Some(kept) = self.storages.get_mut(id) else { return };
+        if key.is_some() && kept.asked.as_ref().map(|(_, own)| own) == key {
+            return;
+        }
+        if let Some((ask, _)) = kept.asked.take() {
+            self.close_ask(ask);
+        }
+        let (Some(Where { key, to }), Some(client)) = (place, self.window(None)) else { return };
+        let ask = self.next_number();
+        if let Some(kept) = self.storages.get_mut(id) {
+            kept.asked = Some((ask, key));
+        }
+        self.asks.insert(ask, Ask { asker: Asker::Place(id.to_owned()), client });
+        let (addon, clips) = (id.to_owned(), Vec::new());
+        self.send(
+            client,
+            &backspin_contract::link::FromHost::AskToSend { ask, addon, clips, bytes: 0, to },
+        );
+    }
+
+    /// The user's word on the place of the storage `id`.
+    pub(super) fn may_store(&mut self, id: &str, is_yes: bool) {
+        let kept = self.storages.get_mut(id);
+        let Some((_, key)) = kept.and_then(|kept| kept.asked.take()) else { return };
+        if is_yes {
+            if let Some(own) = self.addons.get_mut(id) {
+                own.choice.destinations.insert(key);
+                self.save_choices();
+            }
+        } else if let Some(kept) = self.storages.get_mut(id) {
+            kept.refused = Some(key);
+        }
+        self.settle(id);
+    }
+
+    /// The window that was asked is gone: the next one is asked again.
+    pub(super) fn unasked(&mut self, id: &str) {
+        if let Some(kept) = self.storages.get_mut(id) {
+            kept.asked = None;
+        }
+    }
+
+    /// A window is there: it is asked what waited for one.
+    pub(super) fn ask_what_waits(&mut self) {
+        let ids: Vec<String> = self.storages.keys().cloned().collect();
+        for id in ids {
+            self.settle(&id);
+        }
+    }
+
+    /// The user gave or removed a secret of the add-on, or a permission.
+    pub(super) fn storage_changed(&mut self, id: &str) {
+        self.settle(id);
+        if let Some(kept) = self.storages.get(id) {
+            kept.storage.secrets_changed();
+        }
+    }
+
+    /// The user switched the add-on off, or it is gone.
+    pub(super) fn no_storage(&mut self, id: &str) {
+        if let Some(kept) = self.storages.get_mut(id) {
+            (kept.said, kept.refused) = (None, None);
+            self.settle(id);
+            self.is_told_addons = false;
+        }
+    }
+
+    /// Does what an add-on asks of its storage.
+    pub(super) fn storage_op(&mut self, key: Key, op: StorageOp) {
+        if matches!(op, StorageOp::Check | StorageOp::TryAgain)
+            && let Some(kept) = self.storages.get_mut(&key.addon)
+            && kept.refused.take().is_some()
+        {
+            self.settle(&key.addon);
+        }
+        let events = self.parts.events.clone();
+        let Some(kept) = self.storages.get(&key.addon) else {
+            let text = "No place is set up yet";
+            return self.answer(&key, Err(fault(FaultKind::Failed, text)));
+        };
+        self.doing(&key, Doing::Work(Arc::default()));
+        let answer = move |result| {
+            let _ending = events.send(Event::Finished { key, result });
+        };
+        kept.storage.ask(op, Box::new(answer));
+    }
+
+    /// The engine has another state to tell.
+    pub(super) fn stored(&self, id: &str) {
+        if let Some(up) = self.addons.get(id).and_then(|own| own.up.as_ref()) {
+            up.mail.send(Letter::Message(ToAddon::Changed(Changed::Storage)));
+        }
+    }
+
+    /// The engine wants an address or something else the add-on's service does.
+    pub(super) fn sign(
+        &mut self,
+        id: &str,
+        method: String,
+        args: Blob,
+        answer: SyncSender<Result<Blob, Fault>>,
+    ) {
+        let caller = Caller::Storage(answer);
+        let provides = |own: &super::Own| own.package.setup.provides.iter().any(|own| own == SIGNS);
+        if self.addons.get(id).is_some_and(provides) {
+            return self.ask_addon(caller, id, SIGNS.to_owned(), method, args);
+        }
+        let text = "This add-on signs no addresses";
+        self.returned(caller, Err(fault(FaultKind::Failed, text)));
+    }
+
+    /// Ends every storage; `events` is what may still wait for an answer.
+    pub(super) fn end_storages(&mut self, events: &std::sync::mpsc::Receiver<Event>) {
+        // From here on every call hears that nobody answers, those that wait too.
+        self.is_ending.store(true, Ordering::SeqCst);
+        while let Ok(event) = events.try_recv() {
+            if let Event::Sign { answer, .. } = event {
+                nobody(&answer);
+            }
+        }
+        self.storages.clear();
+    }
+}

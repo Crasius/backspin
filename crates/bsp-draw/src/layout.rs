@@ -518,15 +518,12 @@ impl<'a> Drawer<'a> {
         self.canvas.fill(path.as_ref(), dark::MUTED);
     }
 
-    /// A line through `path` with round ends, or, when `is_part`, with none: round ends would
-    /// show as dots where two clear parts of one line meet.
+    /// A line through `path` with round ends.
     pub(crate) fn line(
         &mut self,
         path: Option<&resvg::tiny_skia::Path>,
         (width, ink): (f32, Ink),
-        is_part: bool,
     ) {
-        let cap = if is_part { LineCap::Butt } else { LineCap::Round };
-        self.canvas.stroke(path, (width, cap), ink);
+        self.canvas.stroke(path, (width, LineCap::Round), ink);
     }
 }

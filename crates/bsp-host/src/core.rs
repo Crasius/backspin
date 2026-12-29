@@ -20,10 +20,12 @@
 //! - **The host ends** [`LINGER`] after its last client left, unless an add-on that is on works in
 //!   the background.
 
+mod storage;
+
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
@@ -49,8 +51,12 @@ use crate::offer;
 use crate::permission::{self, Hosts};
 use crate::runner::{Life, Run, Shared, Usage};
 use crate::seams::MediaWork;
+use crate::sign_in;
 use crate::times::{Due, Times};
 use crate::work::{Cancel, Key, Pool, Work};
+
+pub use storage::Storages;
+pub(crate) use storage::{STORAGE, Stored};
 
 /// So many ends by itself within [`FAULTS_IN`] pause an add-on.
 const FAULTS: usize = 3;
@@ -111,6 +117,29 @@ pub(crate) enum Event {
         to: String,
         answer: Sender<Result<Blob, Fault>>,
     },
+    /// Work needs the app.
+    AskApp {
+        key: Key,
+        op: Op,
+        answer: Sender<Result<Blob, Fault>>,
+    },
+    /// A sign-in of the add-on began or ended.
+    SecretChanged(String),
+    /// A storage said where its clips go (`storage`).
+    Declared {
+        addon: String,
+        run: u64,
+        content: Blob,
+    },
+    /// A storage does something else now.
+    Stored(String),
+    /// A storage needs an address its add-on signs.
+    Sign {
+        addon: String,
+        method: String,
+        args: Blob,
+        answer: SyncSender<Result<Blob, Fault>>,
+    },
     /// The user let the add-on send clips there (`http`, Where clips go).
     Destination {
         addon: String,
@@ -132,6 +161,8 @@ struct Own {
     refused: Arc<RwLock<Vec<Permission>>>,
     keep: Arc<Keep>,
     usage: Arc<Usage>,
+    /// What its storage does.
+    stored: Stored,
     /// Its start, while it runs.
     up: Option<Up>,
     condition: Condition,
@@ -186,6 +217,8 @@ enum Asker {
     Addon(Key),
     Confirm(Key),
     Work(Key, Sender<Result<Blob, Fault>>),
+    /// Whether clips may go to the place of this add-on's storage.
+    Place(String),
 }
 
 struct Ask {
@@ -198,6 +231,8 @@ enum Caller {
     Addon(Key),
     /// The recorder, with its number for the question.
     Recorder(ClientId, u64),
+    /// The add-on's own storage.
+    Storage(SyncSender<Result<Blob, Fault>>),
 }
 
 /// A call of an add-on's interface.
@@ -221,6 +256,7 @@ pub(crate) struct Parts {
     pub(crate) events: Sender<Event>,
     pub(crate) secrets: Secrets,
     pub(crate) media: Arc<dyn MediaWork>,
+    pub(crate) storages: Option<Storages>,
     /// Whether the host stays although nobody is there.
     pub(crate) stays: bool,
 }
@@ -240,6 +276,12 @@ pub(crate) struct Core {
     calls: HashMap<u64, Call>,
     /// What the recorder does right now, by the orders' names.
     orders: HashMap<String, Key>,
+    /// The storages of add-ons, by the add-on.
+    storages: HashMap<String, storage::Kept>,
+    /// The sign-in each add-on waits for.
+    signing: HashMap<String, Key>,
+    /// The host ends: a storage gets no more addresses.
+    is_ending: Arc<AtomicBool>,
     times: Times<Then>,
     /// When the host ends, while nobody is there.
     leaves: Option<Due>,
@@ -272,6 +314,9 @@ impl Core {
             jobs: BTreeMap::new(),
             calls: HashMap::new(),
             orders: HashMap::new(),
+            storages: HashMap::new(),
+            signing: HashMap::new(),
+            is_ending: Arc::default(),
             times: Times::default(),
             leaves: None,
             game: None,
@@ -301,6 +346,7 @@ impl Core {
         for id in ids {
             self.close(&id);
         }
+        self.end_storages(events);
     }
 
     /// The next event; `None` when a time came first, whose work is done then.
@@ -354,6 +400,24 @@ impl Core {
                     self.ask_to_send(key, clips, bytes, to, answer);
                 }
             }
+            Event::AskApp { key, op, answer } => {
+                if self.open.contains_key(&key) {
+                    self.ask_for_work(key, op, answer);
+                }
+            }
+            Event::SecretChanged(addon) => {
+                self.changed(&addon, Changed::Settings);
+                self.storage_changed(&addon);
+            }
+            Event::Declared { addon, run, content } => {
+                if self.current(&addon, run).is_some() {
+                    self.declared(&addon, &content);
+                }
+            }
+            Event::Stored(addon) => self.stored(&addon),
+            Event::Sign { addon, method, args, answer } => {
+                self.sign(&addon, method, args, answer);
+            }
             Event::Destination { addon, place } => {
                 if let Some(own) = self.addons.get_mut(&addon) {
                     own.choice.destinations.insert(place);
@@ -397,6 +461,7 @@ impl Core {
             choice,
             keep: Arc::new(keep),
             usage: Arc::default(),
+            stored: Arc::default(),
             up: None,
             condition,
             faults: VecDeque::new(),
@@ -461,12 +526,14 @@ impl Core {
         let run = self.number;
         let mail = Arc::new(Mail::default());
         let (life, has_clips) = (Arc::<Life>::default(), Arc::<AtomicBool>::default());
+        let storage = Arc::clone(&own.package);
         let start = Run {
             package: Arc::clone(&own.package),
             folder: own.found.folder.clone(),
             is_ours: own.found.is_ours,
             keep: Arc::clone(&own.keep),
             refused: Arc::clone(&own.refused),
+            stored: Arc::clone(&own.stored),
             inputs: Mutex::default(),
             usage: Arc::clone(&own.usage),
             mail: Arc::clone(&mail),
@@ -482,6 +549,9 @@ impl Core {
         }
         let openings = VecDeque::new();
         own.up = Some(Up { run, mail: Arc::clone(&mail), life, has_clips, openings });
+        if let Some(letter) = self.storage_letter(&storage) {
+            mail.send(letter);
+        }
         Some(mail)
     }
 
@@ -662,6 +732,7 @@ impl Core {
                     *own.refused.write().unwrap_or_else(PoisonError::into_inner) = refused;
                     self.save_choices();
                     self.show_again(&addon);
+                    self.storage_changed(&addon);
                 }
             }
             ToHost::SaveSettings { addon, game, values } => {
@@ -677,6 +748,7 @@ impl Core {
                     self.not_kept(&addon, &error);
                 }
                 self.changed(&addon, Changed::Settings);
+                self.storage_changed(&addon);
             }
             ToHost::CancelJob(job) => self.cancel_job(job),
             ToHost::Install { path } => self.install(client, Path::new(&path)),
@@ -782,6 +854,7 @@ impl Core {
             self.is_over |= contract > CONTRACT;
             return;
         }
+        let is_app = who == Who::App;
         self.clients.insert(client, Some(who));
         if let Some(due) = self.leaves.take() {
             self.times.cancel(due);
@@ -790,6 +863,9 @@ impl Core {
         self.send(client, &FromHost::Welcome { contract: CONTRACT, addons });
         // Also when there are none: a window may still show those of the host before.
         self.send(client, &FromHost::Jobs(self.job_list()));
+        if is_app {
+            self.ask_what_waits();
+        }
     }
 
     fn gone(&mut self, client: ClientId) {
@@ -806,6 +882,12 @@ impl Core {
         let asks: Vec<u64> =
             self.asks.iter().filter(|(_, ask)| ask.client == client).map(|(id, _)| *id).collect();
         for ask in asks {
+            if let Some(Ask { asker: Asker::Place(id), .. }) = self.asks.get(&ask) {
+                let id = id.clone();
+                self.asks.remove(&ask);
+                self.unasked(&id);
+                continue;
+            }
             let text = "Backspin was closed before it was answered";
             self.answered(client, ask, Err(fault(FaultKind::Declined, text)));
         }
@@ -883,6 +965,7 @@ impl Core {
             self.start_needed(id);
         } else {
             self.close(id);
+            self.no_storage(id);
         }
     }
 
@@ -1027,6 +1110,10 @@ impl Core {
         match caller {
             Caller::Addon(key) => self.finish(&key, result),
             Caller::Recorder(client, ask) => self.send(client, &FromHost::Read { ask, result }),
+            Caller::Storage(answer) => {
+                // It does not wait any more when it was stopped meanwhile.
+                let _hung_up = answer.try_send(result);
+            }
         }
     }
 
@@ -1045,7 +1132,7 @@ impl Core {
     /// goes to `recorder`, so one step stays together.
     fn start_op(&mut self, key: Key, op: Op, recorder: &mut Vec<RecorderOp>) {
         let Some(own) = self.addons.get(&key.addon) else { return };
-        if let Err(refused) = permission::check(&own.package, &own.choice.refused, &op) {
+        if let Err(refused) = permission::check(&own.package, &own.choice.refused, &own.keep, &op) {
             tracing::warn!("{}: {refused}", key.addon);
             return self.answer(&key, Err(refused));
         }
@@ -1072,6 +1159,7 @@ impl Core {
                 let written = own.keep.set_secret(&name, value);
                 self.answer(&key, done(written));
                 self.changed(&key.addon, Changed::Settings);
+                self.storage_changed(&key.addon);
             }
             Op::Clips(op) => self.start_change(key, op),
             Op::Http(request) => {
@@ -1111,9 +1199,28 @@ impl Core {
                 self.answer(&key, Err(fault(FaultKind::NotAllowed, text)));
             }
             Op::Recorder(op) => self.start_order(key, op, recorder),
-            Op::Storage(_) | Op::SignIn(_) | Op::SignOut { .. } => {
-                let text = "This Backspin keeps no clips elsewhere for add-ons";
-                self.answer(&key, Err(fault(FaultKind::Failed, text)));
+            Op::Storage(op) => self.storage_op(key, op),
+            Op::SignIn(service) => {
+                let own = http::Own {
+                    keep: Arc::clone(&own.keep),
+                    hosts: Hosts::of(&own.package, &own.choice.refused),
+                    destinations: own.choice.destinations.clone(),
+                };
+                // The user began anew: the page of the last one leads nowhere.
+                if let Some(last) = self.signing.insert(key.addon.clone(), key.clone())
+                    && let Some(Opened { doing: Doing::Work(cancel), .. }) = self.open.get(&last)
+                {
+                    cancel.set();
+                }
+                self.work(key, move |work| sign_in::sign_in(service, &own, work));
+            }
+            Op::SignOut { secret } => {
+                let keep = Arc::clone(&own.keep);
+                self.work(key, move |work| {
+                    keep.sign_out(&secret);
+                    work.send(Event::SecretChanged(work.addon().to_owned()));
+                    Ok(Blob::default())
+                });
             }
             Op::Call { interface, method, args } => self.call(key, interface, method, args),
             // Its thread kept them already.
@@ -1317,6 +1424,18 @@ impl Core {
         self.send(client, &FromHost::AskToSend { ask, addon, clips, bytes, to });
     }
 
+    /// Has the app do something for work that goes on after it.
+    fn ask_for_work(&mut self, key: Key, op: Op, answer: Sender<Result<Blob, Fault>>) {
+        let Some(client) = self.app() else {
+            let text = "Backspin's window is not open";
+            let _gone = answer.send(Err(fault(FaultKind::Unreachable, text)));
+            return;
+        };
+        let (ask, addon) = (self.next_number(), key.addon.clone());
+        self.asks.insert(ask, Ask { asker: Asker::Work(key, answer), client });
+        self.send(client, &FromHost::Ask { ask, addon, op });
+    }
+
     fn answered(&mut self, client: ClientId, ask: u64, result: Result<Blob, Fault>) {
         if self.asks.get(&ask).is_none_or(|own| own.client != client) {
             return;
@@ -1334,6 +1453,7 @@ impl Core {
             Some(Asker::Work(_, answer)) => {
                 let _gone = answer.send(result);
             }
+            Some(Asker::Place(id)) => self.may_store(&id, result.is_ok()),
             None => {}
         }
     }
@@ -1501,6 +1621,7 @@ impl Core {
             memory: own.usage.memory.load(Ordering::Relaxed),
             cpu_ms: own.usage.cpu_ms.load(Ordering::Relaxed),
             is_ours: own.found.is_ours,
+            storage: self.stores_as(&own.package.id),
         };
         let mut states: Vec<AddonState> = self.addons.values().map(state).collect();
         states.sort_by_key(|state| state.package.name.to_lowercase());

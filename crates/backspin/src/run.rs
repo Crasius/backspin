@@ -657,7 +657,6 @@ pub(crate) fn work_only(op: Op) -> Ask<()> {
 fn start<R>(op: Op, read: fn(Blob) -> Result<R>) -> Ask<R> {
     let runtime = CURRENT.with_borrow(Rc::downgrade);
     let ticket = Ticket(next());
-    let runtime = CURRENT.with_borrow(Rc::downgrade);
     let waiting = Rc::new(RefCell::new(Waiting::default()));
     if is_refused(&op) {
         let text = "A view cannot start work".to_owned();

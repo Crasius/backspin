@@ -109,7 +109,7 @@ fn tell(out: &mut impl Write, notice: &ExportNotice) {
 
 /// The engine's job of the app's `job`, on the settings' `adapter`.
 fn engine_job(job: ExportJob, adapter: Option<GpuChoice>) -> Job {
-    let ExportJob { source, destination, range, video, sound, overlay } = job;
+    let ExportJob { source, destination, range, video, sound, overlay, layers } = job;
     let video = match video {
         VideoAsk::AsSource => Video::AsSource,
         VideoAsk::Preset { codec, limit, picture, frame_rate } => {
@@ -122,7 +122,7 @@ fn engine_job(job: ExportJob, adapter: Option<GpuChoice>) -> Job {
         SoundAsk::Copy { keep } => Sound::Copy { keep },
         SoundAsk::Mix { bitrate, gains } => Sound::Mix { bitrate, gains },
     };
-    Job { source, destination, range, video, sound, overlay, adapter }
+    Job { source, destination, range, video, sound, overlay, layers, adapter }
 }
 
 /// The notice of what the engine tells while it works.
@@ -225,6 +225,7 @@ mod tests {
             video: VideoAsk::AsSource,
             sound: SoundAsk::copy_all(),
             overlay: Some(InputOverlay { on: true, ..InputOverlay::default() }),
+            layers: None,
         }
     }
 
@@ -240,6 +241,7 @@ mod tests {
             },
             sound: SoundAsk::Mix { bitrate: Bitrate::from_kbps(128), gains: vec![100, 0] },
             overlay: None,
+            layers: None,
             ..overlay_job()
         }
     }

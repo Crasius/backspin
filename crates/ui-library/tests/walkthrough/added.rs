@@ -3,6 +3,7 @@
 //! the user's hand. The host is played (`crate::host`).
 
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use backspin_contract::clip::ClipId as Id;
@@ -16,6 +17,7 @@ use backspin_contract::view::{
 use bsp_media::RgbaImage;
 use bsp_model::game::GameId;
 use bsp_model::settings::Theme;
+use bsp_store::library::picture;
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, MouseWheelUnit, Vec2, pos2, vec2};
 use egui_kittest::Harness;
@@ -250,12 +252,26 @@ fn with_rail((host, mut addons): Added) -> Added {
     (host, addons)
 }
 
-/// Pictures of two colours each, so tiles are told apart.
+/// Pictures of two colours each, so tiles are told apart; with `BSP_STILLS` the drawn scenes that lie
+/// in that folder as `<game>-<number>.jpg` (`tools/sample-clips`), for shots of a real-looking wall.
 fn colours() -> PictureSource {
-    Arc::new(|video, _, width| {
+    let stills = std::env::var_os("BSP_STILLS").map(PathBuf::from);
+    Arc::new(move |video, _, width| {
         fs::metadata(video).map_err(|_| Unplayable::Missing)?;
         let name = video.file_name().unwrap().to_string_lossy().into_owned();
         let seed = name.bytes().fold(3, |sum: u32, byte| sum.wrapping_mul(33) ^ u32::from(byte));
+        if let Some(stills) = &stills {
+            let id = name.trim_end_matches(".mp4").rsplit(' ').next().unwrap();
+            let game = clips().into_iter().find(|clip| clip.id.to_string() == id);
+            let game = game.map_or("cs2", |clip| clip.game);
+            let still = stills.join(format!("{game}-{}.jpg", seed % 6));
+            let still = picture::decode(&fs::read(still).unwrap(), width).unwrap();
+            return Ok(RgbaImage {
+                width: still.width,
+                height: still.height,
+                pixels: still.pixels,
+            });
+        }
         let size = [usize::try_from(width).unwrap(), usize::try_from(width * 9 / 16).unwrap()];
         let pixels = slope(size, seed).pixels.iter().flat_map(|pixel| pixel.to_array()).collect();
         Ok(RgbaImage { width, height: width * 9 / 16, pixels })

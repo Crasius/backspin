@@ -1,6 +1,6 @@
 //! Cargo's part: a module from the code, and the tests.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::project::{Code, Project};
@@ -89,6 +89,18 @@ pub(crate) fn test(projects: &[Project]) -> Result {
     for own in projects.iter().filter(|own| own.code.is_some()) {
         cargo.args(["-p", &own.package.id]);
     }
+    if succeeds(&mut cargo)? {
+        Ok(())
+    } else {
+        Err("a test failed; it says above which".to_owned())
+    }
+}
+
+/// Runs the tests of `own`, which leave the views they show in `folder`.
+pub(crate) fn test_with_shots(own: &Project, folder: &Path) -> Result {
+    let Some(code) = &own.code else { return Ok(()) };
+    let mut cargo = cargo(code, "test");
+    cargo.args(["-p", &own.package.id]).env(backspin::test::SHOTS, folder);
     if succeeds(&mut cargo)? {
         Ok(())
     } else {

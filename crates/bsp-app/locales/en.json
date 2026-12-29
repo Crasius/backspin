@@ -526,6 +526,8 @@
       "storage": "A place for your clips",
       "region": "Inside another add-on"
     },
+    "look": "Use the add-on's own colours",
+    "look_where": "On its pages, dialogs and panels",
     "may": {
       "title": "What it may do",
       "internet": "Connect to {host}",

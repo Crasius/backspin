@@ -64,6 +64,8 @@ mod tests {
         app.clip(clip("cs2"));
         app.clip(clip("valorant"));
         assert!(app.page("week").sees("2 of 10 clips this week"));
+        // `backspin shot` makes a picture of it.
+        app.page("week").shot("two clips");
 
         app.page("week").click("One more");
 

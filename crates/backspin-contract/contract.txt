@@ -193,7 +193,9 @@ Ticket
   (u64)
 ToAddon
   | Setup
+  | Ahead view: ViewId clips: Vec<Clip>
   | Show view: ViewId contribution: String subject: Subject
+  | Update view: ViewId clips: Vec<Clip> gone: Vec<ClipId>
   | Hide (ViewId)
   | Act view: ViewId revision: u64 action: u32 value: Value
   | Run contribution: String subject: Subject
@@ -484,6 +486,7 @@ Contribution
   order?: i32
   needs_video?: bool
   needs_track?: Option<Track>
+  needs_filter?: bool
   one_clip?: bool
   asks?: bool
   runs?: bool

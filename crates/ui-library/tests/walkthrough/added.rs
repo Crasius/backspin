@@ -3,22 +3,27 @@
 //! the user's hand. The host is played (`crate::host`).
 
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use backspin_contract::clip::ClipId as Id;
 use backspin_contract::link::About;
-use backspin_contract::place::{Badge, Card, Content, Contribution, Group, Heading, Place};
+use backspin_contract::place::{
+    Badge, Card, Content, Contribution, Group, Heading, Place, WallFilter,
+};
 use backspin_contract::view::{
     Icon, Kind, MenuEntry, Node, Picture, Shows, Space, TextStyle, Tone, Value, Weight,
 };
 use bsp_media::RgbaImage;
 use bsp_model::game::GameId;
 use bsp_model::settings::Theme;
+use bsp_store::library::picture;
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, MouseWheelUnit, Vec2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_library::logic::filter::{Filter, Pick};
+use ui_library::logic::place::Where;
 use ui_library::{Choices, PictureSource, Unplayable};
 use ui_theme::test_support::{clip_audit, shots};
 
@@ -247,12 +252,26 @@ fn with_rail((host, mut addons): Added) -> Added {
     (host, addons)
 }
 
-/// Pictures of two colours each, so tiles are told apart.
+/// Pictures of two colours each, so tiles are told apart; with `BSP_STILLS` the drawn scenes that lie
+/// in that folder as `<game>-<number>.jpg` (`tools/sample-clips`), for shots of a real-looking wall.
 fn colours() -> PictureSource {
-    Arc::new(|video, _, width| {
+    let stills = std::env::var_os("BSP_STILLS").map(PathBuf::from);
+    Arc::new(move |video, _, width| {
         fs::metadata(video).map_err(|_| Unplayable::Missing)?;
         let name = video.file_name().unwrap().to_string_lossy().into_owned();
         let seed = name.bytes().fold(3, |sum: u32, byte| sum.wrapping_mul(33) ^ u32::from(byte));
+        if let Some(stills) = &stills {
+            let id = name.trim_end_matches(".mp4").rsplit(' ').next().unwrap();
+            let game = clips().into_iter().find(|clip| clip.id.to_string() == id);
+            let game = game.map_or("cs2", |clip| clip.game);
+            let still = stills.join(format!("{game}-{}.jpg", seed % 6));
+            let still = picture::decode(&fs::read(still).unwrap(), width).unwrap();
+            return Ok(RgbaImage {
+                width: still.width,
+                height: still.height,
+                pixels: still.pixels,
+            });
+        }
         let size = [usize::try_from(width).unwrap(), usize::try_from(width * 9 / 16).unwrap()];
         let pixels = slope(size, seed).pixels.iter().flat_map(|pixel| pixel.to_array()).collect();
         Ok(RgbaImage { width, height: width * 9 / 16, pixels })
@@ -330,6 +349,33 @@ fn a_picked_game_stands_as_its_add_on_says_until_the_user_wants_days() {
     assert_eq!(headings(&harness)[0], "Today, 7 clips");
     let kept = harness.state().library.grouping().clone();
     assert_eq!(kept, Choices([(LEAGUE.to_owned(), String::new())].into()), "the app keeps it");
+}
+
+#[test]
+fn a_tool_that_works_with_the_filter_is_there_while_one_is_on_and_gets_it() {
+    let with_tool = || {
+        let (host, mut addons) = host();
+        let save = adds("save", Place::WallTool, "Save as collection", None);
+        let save = Contribution { runs: true, needs_filter: true, ..save };
+        addons.push(("organise", vec![save]));
+        (host, addons)
+    };
+    let searched = Filter { search: "round".to_owned(), ..Filter::default() };
+    let (harness, _host, _scratch) = stage_of(with_tool(), searched, Theme::Dark, BOARD);
+    assert!(harness.query_by_label("Save as collection").is_none(), "a search is no filter");
+
+    let filter = Filter { place: Some(Where::ThisPcOnly), ..only(LEAGUE) };
+    let (mut harness, host, _scratch) = stage_of(with_tool(), filter, Theme::Dark, BOARD);
+    let clips = order(&harness).into_iter().map(Id).collect();
+    harness.get_by_label("Save as collection").click();
+    settle(&mut harness);
+    let filter = WallFilter {
+        game: Some(LEAGUE.to_owned()),
+        kept: Some((true, false)),
+        ..WallFilter::default()
+    };
+    let about = About::Wall { clips, filter };
+    assert_eq!(host.take_done(), [Done::Ran { contribution: "save".to_owned(), about }]);
 }
 
 #[test]

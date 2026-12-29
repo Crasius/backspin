@@ -63,12 +63,23 @@ pub(crate) fn create(words: &[String]) -> Result {
     for (file, content) in files(name, kind, &here) {
         write(&folder.join(file), &content)?;
     }
-    say(format!("{name} is there. Next:\n\n  cd {name}"));
-    if kind.name != THEME {
-        say("  backspin test   its test, without Backspin");
-    }
-    say("  backspin dev    it is in your Backspin, and changes on every save");
+    // `addons/backspin.cmd` works from the folder above; the installed tool from any.
+    let called = std::env::var("BACKSPIN_CALLED").ok();
+    say(next_steps(name, kind.name != THEME, called.as_deref()));
     Ok(())
+}
+
+fn next_steps(name: &str, has_code: bool, called: Option<&str>) -> String {
+    let (first, tool, behind) = match called {
+        Some(own) => (String::new(), own, format!(" {name}")),
+        None => (format!("  cd {name}\n"), "cargo backspin", String::new()),
+    };
+    let test = format!("  {tool} test{behind}   its test, without Backspin\n");
+    let test = if has_code { test } else { String::new() };
+    format!(
+        "{name} is there. Next:\n\n{first}{test}  \
+         {tool} dev{behind}    it is in your Backspin, and changes on every save"
+    )
 }
 
 fn named(word: &str) -> Result<&'static Kind> {
@@ -168,6 +179,16 @@ mod tests {
         }
         assert_eq!(type_name("clip-of-the-day"), "ClipOfTheDay");
         assert_eq!(type_name("2d-clips"), "A2dClips");
+    }
+
+    #[test]
+    fn what_it_says_to_do_next_works_where_the_author_stands() {
+        let here = next_steps("clip-goal", true, Some(r".\backspin.cmd"));
+        assert!(here.contains("\n  .\\backspin.cmd test clip-goal "), "{here}");
+        assert!(!here.contains("cd "), "{here}");
+        let installed = next_steps("clip-goal", true, None);
+        assert!(installed.contains("\n  cd clip-goal\n  cargo backspin test "), "{installed}");
+        assert!(!next_steps("my-colors", false, None).contains("test"));
     }
 
     #[test]

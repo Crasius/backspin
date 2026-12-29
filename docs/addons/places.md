@@ -6,7 +6,6 @@ Everything an add-on adds is one line in `setup`. Type `app.` and the editor lis
 fn setup(app: &mut Setup<Self>) {
     app.page("matches", "Matches", Self::matches).icon(Icon::TROPHY);
     app.clip_menu("Send to Discord", Self::send).needs_video();
-}
 ```
 
 ## The window
@@ -29,6 +28,19 @@ fn setup(app: &mut Setup<Self>) {
 | `app.shown_head(Self::shown)` | A head above the clips your own list line shows | `fn shown(&self, key: &str) -> View` |
 | `app.wall_tool("Save as collection", Self::save)` | A button above the wall | `fn save(&self, clips: Vec<Clip>)` |
 
+What stands over a group has one form for every game: a title, a line behind it, chips, small pictures and a small drawing.
+
+```rust
+fn heading(&self, runs: &[&Clip]) -> Heading {
+    let line = Drawing::new(96.0, 24.0).line(vec![[2.0, 21.0], [94.0, 3.0]], 2.0, Tone::Accent);
+    Heading::new(runs[0].session("scenario").unwrap_or_default())
+        .line(format!("{} runs", runs.len()))
+        .drawing(line)
+}
+```
+
+The points of a drawing begin at its top left, and the clips come newest first. `.single_game_view(..)` puts a view of your own in place of the whole heading while only this game is on the wall.
+
 ## One clip or several
 
 | Line | What the user sees | Your method |
@@ -49,6 +61,19 @@ fn setup(app: &mut Setup<Self>) {
 | `app.lane("Economy", Self::lane)` | A lane of its own under the timeline | `fn lane(&self, clip: &Clip) -> Vec<Mark>` |
 | `app.overlay("id", "Title", Self::paint)` | A layer over the picture, in the player and in an export | `fn paint(&self, clip: &Clip, frame: Frame) -> Drawing` |
 
+A panel that has nothing to say about a clip returns `None`, and the whole panel is not there:
+
+```rust
+fn panel(&self, clip: &Clip) -> Option<View> {
+    let scenario = clip.session("scenario")?;
+    let runs = clips::find().game(&clip.game).all();
+    let runs = runs.iter().filter(|own| own.session("scenario") == Some(scenario));
+    Some(column((heading(scenario), clip_grid(runs.map(|own| own.id)))))
+}
+```
+
+Every place takes `Option<View>` in the same way.
+
 ## Settings
 
 | Line | What the user sees | Your method |
@@ -64,13 +89,23 @@ fn setup(app: &mut Setup<Self>) {
 An add-on can open places in its own views:
 
 ```rust
-// league-of-legends opens one and says what it is about
+// league-of-legends opens one ..
 app.opens("match");
-region("match").about(&own.id)
+```
 
-// yours fills it, without either of you knowing the other
+```rust
+// .. and says in its view what it is about
+region("match").about(&own.id)
+```
+
+Yours fills it, and neither of you knows the other:
+
+```rust
 app.region("league-of-legends/match", Self::tips);
-fn tips(&self, id: MatchId) -> View { .. }
+```
+
+```rust
+fn tips(&self, id: MatchId) -> View {
 ```
 
 ## Without a place
@@ -82,4 +117,4 @@ fn tips(&self, id: MatchId) -> View { .. }
 
 ## Names that stay
 
-What the user moves, hides or gives a key is kept under the id of the place and your method, `clip-menu-send`. The words can change at any time. Before you rename the method, keep the old id: `app.clip_menu("Send", Self::post).id("clip-menu-send")`.
+What the user moves, hides or gives a key is kept under the id of the place, your method and the game if you named one: `clip-menu-send`, `wall-key-cs2`. The words can change at any time. Before you rename the method, keep the old id: `app.clip_menu("Send", Self::post).id("clip-menu-send")`.

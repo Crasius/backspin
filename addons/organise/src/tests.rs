@@ -93,6 +93,7 @@ fn a_file_that_cannot_be_read_loses_nothing() {
     rail(&mut app).click("New collection").drop_clips("New collection", [one]);
 
     let mut app = app.started_again();
+    assert_eq!(app.failed(), ["Your earlier collections could not be read"], "it tried again");
     app.file(EARLIER_FOLDER, EARLIER_FILE, EARLIER);
     let mut app = app.started_again();
     assert_eq!(count(&mut app, "Funny"), "1", "it was kept although nobody knew it yet");

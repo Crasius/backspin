@@ -3,27 +3,38 @@
 //! What it says is written into the package and holds for everybody, so it may not hang on the
 //! time, the clips or anything else of one PC. It is asked twice, on two PCs that have nothing in
 //! common, and refused when it does not say the same.
+//!
+//! Then every place is shown once ([`crate::Engine::try_out`]), so a view that stops, or that
+//! writes where it may only read, is found before anybody has the package.
 
-use backspin_contract::clip::{Clip, ClipId, Time};
-use backspin_contract::message::{FromAddon, Level, ToAddon};
+use backspin_contract::clip::{Clip, ClipId, Span, Time};
+use backspin_contract::message::{FromAddon, GameRun, Level, RunId, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Question};
 use backspin_contract::package::Setup;
+use backspin_contract::place::{Contribution, Place, Subject};
 
 use crate::{Code, Engine, Instance, Limits, Unusable};
 
 type Result<T> = std::result::Result<T, String>;
 
+/// What is played where an add-on is for every game.
+const GAME: &str = "cs2";
+
+fn clip(id: ClipId, game: &str) -> Clip {
+    let length = Span(30_000);
+    Clip { id, game: game.to_owned(), title: "Ace".to_owned(), length, ..Clip::default() }
+}
+
 /// A PC in use: another day, another time zone, a game that runs, a clip, every secret set.
 fn in_use(question: Question) -> Answer {
-    let clip = |id| Clip { id, game: "cs2".to_owned(), title: "Ace".to_owned(), ..Clip::default() };
     match question {
         Question::Now => Answer::Now(Time(1_790_000_000_000)),
         Question::Offset(_) => Answer::Offset(120),
-        Question::Clip(id) => Answer::Clip(Some(Box::new(clip(id)))),
-        Question::Clips(_) => Answer::Clips(vec![clip(ClipId(1))]),
+        Question::Clip(id) => Answer::Clip(Some(Box::new(clip(id, GAME)))),
+        Question::Clips(_) => Answer::Clips(vec![clip(ClipId(1), GAME)]),
         Question::HasSecret(_) => Answer::HasSecret(true),
         Question::Running => {
-            let (id, game, game_name) = (RunId(1), "cs2".to_owned(), "Counter-Strike 2".to_owned());
+            let (id, game, game_name) = (RunId(1), GAME.to_owned(), "Counter-Strike 2".to_owned());
             Answer::Running(vec![GameRun { id, game, game_name, ..GameRun::default() }])
         }
         other => other.unanswered(),
@@ -63,6 +74,61 @@ fn said(engine: &Engine, code: &Code, pc: fn(Question) -> Answer) -> Result<Setu
     }
     setup.ok_or_else(|| {
         "it does not say what it adds; is `backspin::export!(..)` at the end of lib.rs?".to_owned()
+    })
+}
+
+pub(crate) fn try_places(
+    engine: &Engine,
+    code: &Code,
+    setup: &Setup,
+) -> std::result::Result<(), Unusable> {
+    let mut addon = Instance::new(engine, code, Limits::default(), in_use)?;
+    for (own, view) in setup.contributions.iter().zip(1..) {
+        let Some(subject) = subject_for(own) else { continue };
+        let show = ToAddon::Show { view: ViewId(view), contribution: own.id.clone(), subject };
+        let refused = |text: String| Unusable(format!("`{}`: {text}", own.id));
+        let answers = addon.handle(&show).map_err(|trap| refused(format!("it stopped: {trap}")))?;
+        for answer in answers {
+            if let FromAddon::Log { level: Level::Error, text } = answer {
+                return Err(refused(text));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What a place is about when it is tried; nothing for one that only runs, or whose subject only
+/// another add-on knows.
+fn subject_for(own: &Contribution) -> Option<Subject> {
+    if own.runs && !own.asks {
+        return None;
+    }
+    let game = own.game.clone().unwrap_or_else(|| GAME.to_owned());
+    let one = clip(ClipId(1), &game);
+    Some(match own.place {
+        Place::Page
+        | Place::Status
+        | Place::FirstStart
+        | Place::Rail
+        | Place::Settings
+        | Place::Quick
+        | Place::Storage => Subject::None,
+        Place::WallHead | Place::GameSettings => Subject::Game(game),
+        Place::Wall => Subject::Library { game, clips: vec![one] },
+        Place::Card | Place::ClipMenu | Place::GroupMenu => Subject::Clips(vec![one]),
+        Place::Details | Place::PlayerPanel | Place::Moments | Place::Lane => {
+            Subject::Clip(Box::new(one))
+        }
+        Place::Overlay => {
+            let (clip, size) = (Box::new(one), [1920, 1080]);
+            Subject::Frames { clip, size, from: Span(0), step_us: 16_667, count: 2 }
+        }
+        Place::Sheet
+        | Place::Command
+        | Place::ShownHead
+        | Place::WallTool
+        | Place::Tray
+        | Place::Region(_) => return None,
     })
 }
 

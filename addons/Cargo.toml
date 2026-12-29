@@ -12,6 +12,10 @@ rust-version = "1.99.1"
 license-file = "../LICENSE"
 publish = false
 
+# Who the user reads as the author of these.
+[workspace.metadata.backspin]
+author = "Northbyte"
+
 [workspace.dependencies]
 backspin = { path = "../crates/backspin" }
 # What a game is and its trackers; only `kit-game` and the games need them.

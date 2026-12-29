@@ -44,7 +44,7 @@ impl Pads {
 
     fn frames(&mut self, from: i64, count: u32) -> Vec<Drawing> {
         let clip = Box::new(self.clip.clone());
-        let (size, step_us) = ([1920.0, 1080.0], 20_000);
+        let (size, step_us) = ([1920, 1080], 20_000);
         self.app.frames(Subject::Frames { clip, size, from: Span(from), step_us, count })
     }
 

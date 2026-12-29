@@ -67,14 +67,11 @@ pub(crate) fn walk(steps: &Steps, recorder: &Recorder, seconds: u32) {
 }
 
 /// Lets the gates of the storage's own uploads open, once the recorder said that no game runs: the
-/// minute without a game; the target's route, which a thread of the storage's own finds in real
-/// time, the clock standing until its answer, the storage's first, was taken in; then the line's
-/// 30 quiet seconds.
+/// minute without a game, at whose end the target's route is asked for, then the line's 30 quiet
+/// seconds.
 pub(crate) fn open_the_gates(steps: &Steps, recorder: &Recorder) {
     steps.wait_rest(recorder.reports());
-    walk(steps, recorder, 60);
-    steps.wait_answers(1);
-    walk(steps, recorder, 30);
+    walk(steps, recorder, 90);
 }
 
 /// The storage at work, and what it told.

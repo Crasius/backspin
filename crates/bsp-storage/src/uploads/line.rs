@@ -24,7 +24,10 @@ pub type Resolve = Arc<dyn Fn() -> Result<IpAddr, TargetError> + Send + Sync>;
 
 /// Takes the resolver's answer to a request, by its number, to the control thread's mailbox, whose
 /// thread hands it to [`LineWatch::resolved`].
-pub type Told = Arc<dyn Fn(u64, Option<IpAddr>) + Send + Sync>;
+pub type Tell = Box<dyn FnOnce(u64, Option<IpAddr>) + Send>;
+
+/// Called when the resolver is asked: the mailbox expects the answer from then on.
+pub type Asks = Arc<dyn Fn() -> Tell + Send + Sync>;
 
 /// Where the place is.
 #[derive(Clone)]
@@ -66,18 +69,18 @@ pub struct LineWatch {
     own_seen: u64,
     /// The interface the last sample was read on.
     interface: Option<u64>,
-    told: Told,
+    asks: Asks,
 }
 
 impl LineWatch {
-    pub(super) fn new(threshold: Bitrate, told: Told) -> Self {
+    pub(super) fn new(threshold: Bitrate, asks: Asks) -> Self {
         Self {
             rule: QuietLine::new(threshold),
             route: Route::Unknown,
             round: 0,
             own_seen: 0,
             interface: None,
-            told,
+            asks,
         }
     }
 
@@ -135,9 +138,9 @@ impl LineWatch {
             Address::Named(resolve) => Arc::clone(resolve),
         };
         self.round += 1;
-        let (round, told) = (self.round, Arc::clone(&self.told));
+        let (round, tell) = (self.round, (self.asks)());
         let asking = std::thread::Builder::new().name("bsp-resolve".to_owned()).spawn(move || {
-            told(round, resolve().ok());
+            tell(round, resolve().ok());
         });
         self.route = Route::Asking;
         if let Err(error) = asking {

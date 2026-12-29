@@ -27,13 +27,15 @@
 //!
 //! What is on its way to the storage counts as well, from the moment it is sent: mail for the
 //! mailbox ([`Steps::posted`]) and a word for the storage's keeper ([`Steps::told`]). So a setting
-//! that changed is in force before the next second passes, whatever the machine's load.
+//! that changed is in force before the next second passes, whatever the machine's load. The
+//! resolver's answer counts from the moment it is asked: the quiet line is watched from its address
+//! on, and a clock that ran ahead of it left a test waiting for an upload that no second starts.
 //!
 //! # Answers of the storage's own threads
-//! Some of a storage's work runs in real time on threads it starts (a resolver, a job that talks
-//! to a server), and their answers arrive as mail the clock knows nothing of. A test that steps
-//! the clock while such an answer is on its way can step past every round that needed it, as
-//! fast as the machine steps. So the mailbox counts those answers too ([`Steps::answered`]), and
+//! Some of a storage's work runs in real time on threads it starts (a job that talks to a server),
+//! and their answers arrive as mail the clock knows nothing of. A test that steps the clock while
+//! such an answer is on its way can step past every round that needed it, as fast as the machine
+//! steps. So the mailbox counts those answers too ([`Steps::answered`]), and
 //! a test that needs one waits for the rest after it ([`Steps::wait_answers`]) instead of
 //! stepping.
 
@@ -209,6 +211,7 @@ impl Steps {
     /// The storage's mailbox: it handed that mail out, or it is gone and nobody will.
     pub fn taken(&self) {
         self.state().taken += 1;
+        self.changed.notify_all();
     }
 
     /// A word is on its way to the storage's keeper.
@@ -245,6 +248,12 @@ impl Steps {
     /// The answers of the storage's own threads it took in so far.
     pub fn answers(&self) -> u64 {
         self.state().answers
+    }
+
+    /// Whether a [`Steps::wait_rest`] would return at once.
+    #[cfg(test)]
+    pub(crate) fn rests(&self) -> bool {
+        self.state().is_at_rest(|_| true)
     }
 
     /// Whether the storage's control thread ended.

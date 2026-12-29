@@ -45,7 +45,7 @@ use bsp_cloud::settings::{HandSet, NetworkLimits};
 use bsp_model::time::{Clock, TimeSpan, Timestamp, utc_offset_minutes};
 use bsp_model::units::Bitrate;
 
-use super::line::{Address, LineWatch, Told};
+use super::line::{Address, Asks, LineWatch};
 use super::recorder::GameLink;
 use crate::recorder::RECONNECT;
 
@@ -148,14 +148,14 @@ pub struct Gates {
 
 impl Gates {
     /// The gates over `recorder` and `connection`, Windows' word on it
-    /// (`bsp_cloud::connection`); `told` gets the resolver's answers for [`LineWatch::resolved`].
+    /// (`bsp_cloud::connection`); `asks` takes the resolver's answers to [`LineWatch::resolved`].
     pub fn new(
         clock: Arc<dyn Clock>,
         recorder: GameLink,
         connection: fn() -> io::Result<Connection>,
-        told: Told,
+        asks: Asks,
     ) -> Self {
-        let line = LineWatch::new(ALWAYS.quiet_line, told);
+        let line = LineWatch::new(ALWAYS.quiet_line, asks);
         Self { clock, recorder, line, ask_connection: connection, connection: None }
     }
 

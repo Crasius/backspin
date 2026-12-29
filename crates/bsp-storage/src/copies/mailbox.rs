@@ -82,11 +82,42 @@ impl<M: Send + 'static> Post<M> {
     /// Queues `mail`, waiting while the mailbox is full. Mail for a control thread that has
     /// ended goes nowhere: the process is on its way out.
     pub(super) fn send(&self, mail: Mail<M>) {
+        self.promise().keep(mail);
+    }
+
+    /// Mail that will come: it is on its way from now on, so a test's clock stands until it is
+    /// there or nobody can send it any more.
+    pub(super) fn promise(&self) -> Promised<M> {
         if let Some(steps) = &self.steps {
             steps.posted();
         }
+        Promised(Some(self.clone()))
+    }
+
+    /// Queues what was counted as on its way before.
+    fn hand_over(&self, mail: Mail<M>) {
         let sent = self.mail.send(mail);
         if let Some(steps) = self.steps.as_ref().filter(|_| sent.is_err()) {
+            steps.taken();
+        }
+    }
+}
+
+/// One piece of mail somebody waits for ([`Post::promise`]).
+pub(super) struct Promised<M: Send + 'static>(Option<Post<M>>);
+
+impl<M: Send + 'static> Promised<M> {
+    pub(super) fn keep(mut self, mail: Mail<M>) {
+        if let Some(post) = self.0.take() {
+            post.hand_over(mail);
+        }
+    }
+}
+
+impl<M: Send + 'static> Drop for Promised<M> {
+    /// It does not come any more.
+    fn drop(&mut self) {
+        if let Some(steps) = self.0.take().and_then(|post| post.steps) {
             steps.taken();
         }
     }
@@ -168,5 +199,32 @@ impl<M> Drop for Mailbox<M> {
         if let Some(steps) = self.pacing.steps() {
             steps.ended();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_model::time::{Timestamp, WallTime};
+
+    use super::*;
+
+    /// Regression: the clock of a test ran past the resolver's answer, and the upload it stepped
+    /// towards never began.
+    #[test]
+    fn the_clock_stands_until_mail_that_was_promised_is_there() {
+        let steps = Steps::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0));
+        let (post, mailbox) = Mailbox::<()>::new(Pacing::Stepped(Arc::clone(&steps)));
+        let rests = || {
+            while mailbox.try_recv().is_some() {}
+            steps.resting(0, 0, None);
+            steps.rests()
+        };
+        assert!(rests());
+        let (answer, none) = (post.promise(), post.promise());
+        assert!(!rests());
+        answer.keep(Mail::Resolved { round: 1, address: None });
+        assert!(!rests(), "one is still to come");
+        drop(none);
+        assert!(rests(), "nobody can send it any more");
     }
 }

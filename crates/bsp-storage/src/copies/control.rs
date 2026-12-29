@@ -68,6 +68,7 @@ use crate::language::Said;
 use crate::recorder::RECONNECT;
 use crate::uploads::gates::{self, Gates, TICK, look_again};
 use crate::uploads::jobs::{Places, Row, Running, What, Which};
+use crate::uploads::line::Tell;
 use crate::uploads::measure::{self, Measuring};
 use crate::uploads::overview::{Counting, Drawn};
 use crate::uploads::rates::Rates;
@@ -119,8 +120,11 @@ impl<D: Desk> Control<D> {
         let places = if network.is_some() { Places::Several } else { Places::One };
         let connection = network.map_or(bsp_cloud::connection as _, |network| network.connection);
         let resolved = setup.post.clone();
-        let told = Arc::new(move |round, address| resolved.send(Mail::Resolved { round, address }));
-        let gates = Gates::new(Arc::clone(&setup.clock), setup.recorder, connection, told);
+        let asks = Arc::new(move || {
+            let answer = resolved.promise();
+            Box::new(move |round, address| answer.keep(Mail::Resolved { round, address })) as Tell
+        });
+        let gates = Gates::new(Arc::clone(&setup.clock), setup.recorder, connection, asks);
         let reads_again = setup.words.kind().reads_again();
         let moves = Moves {
             due: Due::new(setup.paths.clone(), setup.addon.clone(), reads_again),

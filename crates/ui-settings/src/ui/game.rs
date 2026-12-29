@@ -9,7 +9,8 @@
 //!   again", which takes the game's entry with all its own values away, or "Remove from Games" for
 //!   a game that only its entry keeps on the gallery.
 //! - **An add-on's part** is a tab of its own after them ([`Tab::Own`]): the head stays, and the
-//!   shell draws the part under it (`SettingsPage::shown_part`).
+//!   shell draws the part under it (`SettingsPage::shown_part`), at its start what every tab has on
+//!   top ([`part_head`]), so the page says whose it is and nothing jumps between two tabs.
 //! - **Recording and Audio**: the rows of the Recording and Audio pages, bound to this game
 //!   (`super::bind`, `SettingsPage::in_game`). The banner's state then says whether the game runs
 //!   and has values of its own.
@@ -62,7 +63,6 @@ use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons, style};
 use ui_widgets::controls::toggles;
 use ui_widgets::focus;
-use ui_widgets::layout::page as layout;
 
 use super::art::{self, Kind};
 use super::card::{self, Words};
@@ -127,21 +127,40 @@ pub(crate) fn head(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, now: f64
     head::show(ui, page, &tile, (&tabs, tab), now);
 }
 
-/// While the page shows an add-on's part: the tabs where they stand under the head, and the part
-/// with the room left for it.
-pub(crate) fn part(ui: &mut Ui, page: &mut SettingsPage) -> Option<(GameId, usize, Rect)> {
+/// While the page shows an add-on's part: which, and the room for it.
+pub(crate) fn part(ui: &Ui, page: &mut SettingsPage) -> Option<(GameId, usize, Rect)> {
     let game = page.view.game.clone()?;
     page.texts.tile(&game)?;
-    let (tabs, tab) = Tab::of(page, &game);
-    let Tab::Own(at) = tab else { return None };
+    let (_, Tab::Own(at)) = Tab::of(page, &game) else { return None };
     page.show_game(&game);
-    let mut rest = ui.max_rect();
-    if page.view.tabs_below {
-        let row = rest.shrink2(vec2(f32::from(layout::PAD_SIDE), tokens::SPACE_S));
-        ui_widgets::within(ui, row, |ui| head::tabs_below(ui, page, (&tabs, tab)));
-        rest.min.y = row.top() + ui_widgets::controls::tabs::TAB_HEIGHT;
+    Some((game, at, ui.max_rect()))
+}
+
+/// What a game's page has on top while it shows an add-on's part: the shell draws it at the start
+/// of what scrolls there, without space between items, and the part right after it.
+pub fn part_head(ui: &mut Ui, page: &mut SettingsPage) {
+    let Some(game) = page.view.game.clone() else { return };
+    let Some(tile) = page.texts.tile(&game).cloned() else { return };
+    let now = ui.input(|input| input.time);
+    let text = page.texts.game(&game).cloned();
+    top(ui, page, (&tile, text.as_ref()), now);
+    ui.add_space(super::LINE_GAP);
+}
+
+/// The top of every tab: the tabs where the head has no room for them, and the banner. The tab
+/// that shows.
+fn top(
+    ui: &mut Ui,
+    page: &mut SettingsPage,
+    (tile, text): (&Tile, Option<&GameText>),
+    now: f64,
+) -> Tab {
+    let (tabs, tab) = Tab::of(page, &tile.game.id);
+    if head::tabs_below(ui, page, (&tabs, tab)) {
+        ui.add_space(super::LINE_GAP);
     }
-    Some((game, at, rest))
+    banner(ui, page, tile, text.map(|text| (text, tab)), now);
+    tab
 }
 
 pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, now: f64) {
@@ -151,12 +170,8 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, now: f64
         return;
     };
     let text = page.texts.game(game).cloned();
-    let (tabs, tab) = Tab::of(page, game);
     page.show_game(game);
-    if head::tabs_below(ui, page, (&tabs, tab)) {
-        ui.add_space(super::LINE_GAP);
-    }
-    banner(ui, page, &tile, text.as_ref().map(|text| (text, tab)), now);
+    let tab = top(ui, page, (&tile, text.as_ref()), now);
     match (tab, &text) {
         (Tab::AutoClips, Some(text)) => {
             let hud = bsp_games::by_id(game).and_then(|game| game.hud.as_ref());
@@ -268,7 +283,7 @@ fn banner(
     }
 }
 
-/// The banner's state on the Recording and Audio tabs: its dot and words, cut with an ellipsis
+/// The banner's state on every tab but Auto clips: its dot and words, cut with an ellipsis
 /// before `end` (a narrow window: the pill stands at the right); where they end.
 fn state_words(
     ui: &Ui,

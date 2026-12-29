@@ -262,7 +262,7 @@ impl SettingsPage {
     }
 
     /// The part whose tab [`Self::show`] left empty for the shell this frame: the game, the place
-    /// in the list the shell gave, and where the part goes.
+    /// in the list the shell gave, and where the part goes, under [`crate::part_head`].
     pub fn shown_part(&mut self) -> Option<(GameId, usize, egui::Rect)> {
         self.part_at.take()
     }

@@ -20,6 +20,7 @@ use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place, Topic};
 use bsp_i18n::t;
 use egui::{Id, Rect, Sense, Ui, UiBuilder, vec2};
+use ui_settings::SettingsPage;
 use ui_theme::theme::{self, tokens};
 use ui_view::looks;
 use ui_view::{Added, NoParts, Painter, Pictures};
@@ -222,7 +223,7 @@ pub fn body(
 ) -> Option<Page> {
     let added = added(&app.host, slot)?;
     let mut picked = None;
-    draw(app, ui, rect, (&added, &About::None), |ui| {
+    draw(app, ui, rect, (&added, &About::None), |ui, _| {
         if games.len() > 1 {
             picked = switch(ui, games, Page::Own(slot));
         }
@@ -249,13 +250,14 @@ fn switch(ui: &mut Ui, games: &[(Page, String)], current: Page) -> Option<Page> 
     (at != was).then(|| games[at].0)
 }
 
-/// What `added` shows about `about` as a page in `rect`, under what `head` puts on its top.
+/// What `added` shows about `about` as a page in `rect`, under what `head` puts on its top. On a page
+/// of the navigation that stands still, in the settings it scrolls away with the page.
 pub fn draw(
     app: &mut App,
     ui: &mut Ui,
     rect: Rect,
     (added, about): (&Added, &About),
-    head: impl FnOnce(&mut Ui),
+    head: impl FnOnce(&mut Ui, &mut SettingsPage),
 ) {
     let salt = (&added.addon, &added.contribution.id);
     let mut page = ui.new_child(UiBuilder::new().id_salt(salt).max_rect(rect));
@@ -269,12 +271,11 @@ pub fn draw(
             if has_ground {
                 page.painter().rect_filled(rect, 0, theme::palette(page.ctx()).frame);
             }
-            head(page);
+            head(page, &mut app.settings);
             painter.page(page, added, about);
         });
     } else {
-        head(&mut page);
-        painter.page(&mut page, added, about);
+        painter.page_under(&mut page, (added, about), |ui| head(ui, &mut app.settings));
     }
     let done = parts.done();
     super::parts::run(app, ui.ctx(), done);

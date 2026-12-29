@@ -761,6 +761,7 @@ dependencies = [
  "backspin-contract",
  "bsp-addon",
  "bsp-decode",
+ "bsp-draw",
  "bsp-games",
  "bsp-i18n",
  "bsp-ipc",
@@ -878,6 +879,7 @@ dependencies = [
  "harfrust",
  "image",
  "resvg",
+ "serde",
  "skrifa",
  "tracing",
 ]
@@ -910,6 +912,7 @@ dependencies = [
  "bsp-capture",
  "bsp-decode",
  "bsp-detect",
+ "bsp-draw",
  "bsp-encode",
  "bsp-events",
  "bsp-games",
@@ -4874,6 +4877,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "sample-clips"
+version = "0.7.3"
+dependencies = [
+ "bsp-engine",
+ "bsp-model",
+ "resvg",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

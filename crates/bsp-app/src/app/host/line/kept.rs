@@ -40,12 +40,12 @@ impl Folder {
     /// Reads `folder` and starts its writer.
     pub fn open(folder: PathBuf) -> Self {
         let views = read(&folder);
-        let (writes, written) = mpsc::channel::<(String, Vec<u8>)>();
+        let (sender, incoming) = mpsc::channel::<(String, Vec<u8>)>();
         let thread = std::thread::Builder::new().name("kept-views".to_owned()).spawn(move || {
             // Of what waits, the newest of each view is enough.
-            while let Ok(first) = written.recv() {
+            while let Ok(first) = incoming.recv() {
                 let mut waiting = HashMap::from([first]);
-                waiting.extend(written.try_iter());
+                waiting.extend(incoming.try_iter());
                 for (name, content) in waiting {
                     let file = folder.join(name);
                     let _not_kept = if content.is_empty() {
@@ -57,7 +57,7 @@ impl Folder {
             }
         });
         let thread = thread.ok();
-        let writes = thread.is_some().then_some(writes);
+        let writes = thread.is_some().then_some(sender);
         Self { views: RefCell::new(views), writes, writer: thread }
     }
 }

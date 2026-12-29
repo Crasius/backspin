@@ -61,7 +61,7 @@ impl FakeHost {
 
     pub fn parts(&self) -> HostParts {
         let host = self.clone();
-        HostParts { line: Box::new(move |_| Box::new(host)), kept: Box::new(kept::Nothing), starts: true }
+        HostParts { line: Box::new(move |_| Box::new(host)), kept: Box::new(kept::Nothing), starts: true, programs: None }
     }
 
     pub fn say(&self, message: FromHost) {

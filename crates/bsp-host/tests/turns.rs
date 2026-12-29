@@ -23,7 +23,7 @@ use support::module::{ASKED, Module};
 use support::{App, Place, write_package};
 
 fn setup() -> Setup {
-    let wish = |permission| Wish { permission, reason: String::new() };
+    let wish = |permission| Wish { permission, reason: "for the test".to_owned() };
     Setup {
         contributions: vec![Contribution::new("page", Where::Page, "Page")],
         permissions: vec![
@@ -52,7 +52,7 @@ fn shown() -> FromAddon {
 
 fn confirm(ticket: u64) -> FromAddon {
     let (title, text, yes) = ("Sure?".to_owned(), String::new(), "Yes".to_owned());
-    does(ticket, Op::Confirm { title, text, yes })
+    does(ticket, Op::Confirm { title, text, yes, is_danger: false })
 }
 
 fn open(ticket: u64, address: &str) -> FromAddon {
@@ -310,7 +310,7 @@ impl MediaWork for Copies {
         Ok(Blob::default())
     }
 
-    fn temp_file(&self, _: &str, _: &str) -> Option<PathBuf> {
+    fn temp_file(&self, _: &str, _: &str) -> Option<(PathBuf, Vec<ClipId>)> {
         None
     }
 
@@ -321,7 +321,7 @@ impl MediaWork for Copies {
 fn a_video_nobody_clicked_for_waits_for_the_end_of_the_game() {
     let place = Place::new("held");
     let copy = |ticket, clip| {
-        let op = MediaOp::Portable { clip: ClipId(clip), max_height: 720, max_bytes: 1 };
+        let op = MediaOp::Portable { clip: ClipId(clip), max_height: 720, max_bytes: Some(1) };
         does(ticket, Op::Media(op))
     };
     let module = Module::new(setup()).on("Show", "", vec![copy(1, 1), shown()]).on(
@@ -332,7 +332,7 @@ fn a_video_nobody_clicked_for_waits_for_the_end_of_the_game() {
     place.package("own", &module.made(), Some(setup()));
     let ((began, begins), (ends, is_over)) = (channel(), channel());
     let media = Copies { began, ends: Arc::new(Mutex::new(is_over)) };
-    let _host = place.host(Limits::default(), Seams { media: Box::new(media) });
+    let _host = place.host(Limits::default(), Seams { media: Box::new(media), ..Seams::default() });
     let (app, recorder) = (place.app(Who::App), place.app(Who::Recorder));
     app.switch("own", true);
     app.show(1, "own", "page", About::None);

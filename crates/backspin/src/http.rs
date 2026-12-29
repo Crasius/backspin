@@ -15,7 +15,7 @@ use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 
 use backspin_contract::Blob;
-use backspin_contract::op::{Body, HttpReply, HttpRequest, Media, Op, host_of};
+use backspin_contract::op::{Body, FormFile, HttpReply, HttpRequest, Op, host_of};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -70,7 +70,7 @@ pub fn delete(address: impl Address) -> Request {
 pub struct Request {
     asked: HttpRequest,
     fields: Vec<(String, String)>,
-    files: Vec<(String, String, Media)>,
+    files: Vec<FormFile>,
     /// What is sent stays until it was.
     held: Vec<File>,
     takes_any_status: bool,
@@ -144,9 +144,10 @@ impl Request {
 
     /// A file of a form.
     pub fn file(mut self, name: &str, file_name: &str, file: impl Into<File>) -> Self {
-        let file = file.into();
-        self.files.push((name.to_owned(), file_name.to_owned(), file.media.clone()));
-        self.held.push(file);
+        let held = file.into();
+        let (field, name, file) = (name.to_owned(), file_name.to_owned(), held.media.clone());
+        self.files.push(FormFile { field, name, file });
+        self.held.push(held);
         self
     }
 

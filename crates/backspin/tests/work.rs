@@ -1,4 +1,8 @@
 //! Long work: where its progress goes, how a sheet ends, and what is done to a clip's sound.
+#![expect(
+    clippy::unused_self,
+    reason = "a method of an add-on takes `&self`, whether it needs it or not"
+)]
 
 use backspin::contract::op::{MediaOp, Op};
 use backspin::prelude::*;
@@ -51,7 +55,9 @@ impl Works {
         let mut before = vec![0.0; 480];
         let twice = move |block: &mut [f32]| {
             before.swap_with_slice(block);
-            block.iter_mut().for_each(|sample| *sample *= 2.0);
+            for sample in block {
+                *sample *= 2.0;
+            }
         };
         voice.blocks_of(480).comes_late(480).through(twice).into_copy("Louder").await?;
         Ok(())

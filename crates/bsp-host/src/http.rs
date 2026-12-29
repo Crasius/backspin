@@ -36,7 +36,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::op::{Body, Fault, FaultKind, HttpReply, HttpRequest, Media};
+use backspin_contract::op::{Body, Fault, FaultKind, FormFile, HttpReply, HttpRequest, Media};
 use backspin_contract::{Blob, encode};
 use bsp_cloud::http::{Line, Timeouts};
 use bsp_cloud::secret::Secret;
@@ -240,7 +240,7 @@ impl Content {
     fn form(
         &mut self,
         fields: Vec<(String, String)>,
-        files: Vec<(String, String, Media)>,
+        files: Vec<FormFile>,
         media: &dyn MediaWork,
         work: &Work,
     ) -> Result<(), Fault> {
@@ -255,12 +255,12 @@ impl Content {
                 .into_bytes(),
             );
         }
-        for (name, file_name, file) in files {
-            let (name, file_name, kind) = (quoted(&name), quoted(&file_name), kind_of(&file_name));
+        for FormFile { field, name, file } in files {
+            let (field, name, kind) = (quoted(&field), quoted(&name), kind_of(&name));
             self.bytes(
                 format!(
-                    "--{border}\r\nContent-Disposition: form-data; name=\"{name}\"; \
-                     filename=\"{file_name}\"\r\nContent-Type: {kind}\r\n\r\n"
+                    "--{border}\r\nContent-Disposition: form-data; name=\"{field}\"; \
+                     filename=\"{name}\"\r\nContent-Type: {kind}\r\n\r\n"
                 )
                 .into_bytes(),
             );

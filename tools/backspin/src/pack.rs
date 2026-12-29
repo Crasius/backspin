@@ -25,14 +25,10 @@ pub(crate) fn pack(projects: &[Project], to: Option<&Path>) -> Result {
     // Together, what they share is built once. When one does not build, the others still can.
     let together = build::modules(&all, Speed::Small);
     if together.is_err() && projects.len() == 1 {
-        return together.map(|_| ());
+        return together;
     }
     for own in projects {
-        let alone = if together.is_ok() {
-            Ok(())
-        } else {
-            build::modules(&[own], Speed::Small).map(|_| ())
-        };
+        let alone = if together.is_ok() { Ok(()) } else { build::modules(&[own], Speed::Small) };
         if let Err(error) = alone.and_then(|()| pack_one(&engine, own, to)) {
             complain(format!("{}: {error}", own.package.id));
             left.push(own.package.id.as_str());
@@ -65,13 +61,13 @@ pub(crate) struct Made {
     folder: PathBuf,
 }
 
-/// Asks the module what it adds and puts the package together.
+/// Asks the module what it adds, tries its views and puts the package together.
 pub(crate) fn make(engine: &Engine, own: &Project, module: Option<&Path>) -> Result<Made> {
     let mut package = own.package.clone();
     let mut wasm = None;
     if let Some(file) = module {
         let read = fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
-        package.setup = engine.setup_of(&read).map_err(|error| error.to_string())?;
+        package.setup = engine.try_out(&read).map_err(|error| error.to_string())?;
         wasm = Some(read);
     } else {
         let problems = package.setup.problems();
@@ -132,7 +128,7 @@ impl Made {
                 match item.metadata() {
                     Ok(about) if about.is_dir() => folders.push(item.path()),
                     about => {
-                        print.extend(format!("{about:?}{}", item.path().display()).into_bytes())
+                        print.extend(format!("{about:?}{}", item.path().display()).into_bytes());
                     }
                 }
             }

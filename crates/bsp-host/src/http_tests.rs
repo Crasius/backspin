@@ -161,7 +161,11 @@ fn form(url: String) -> HttpRequest {
         headers: vec![("Authorization".into(), "Bearer {token}".into())],
         body: Body::Form {
             fields: vec![("content".into(), "Ace".into())],
-            files: vec![("file".into(), "clip.mp4".into(), Media::Clip(CLIP))],
+            files: vec![FormFile {
+                field: "file".into(),
+                name: "clip.mp4".into(),
+                file: Media::Clip(CLIP),
+            }],
         },
         secrets: vec!["token".into()],
         ..HttpRequest::default()

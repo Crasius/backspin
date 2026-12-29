@@ -131,7 +131,7 @@ mod tests {
     use backspin::contract::op::Op;
     use backspin::contract::place::{Place, Subject};
     use backspin::contract::storage::{StorageOp, Target};
-    use backspin::storage::{Check, Doing, StorageState};
+    use backspin::storage::{Check, Doing, Hours, StorageState};
     use backspin::test::TestApp;
 
     use super::*;
@@ -151,7 +151,8 @@ mod tests {
 
         app.settings(&Prefs { is_limited: true, has_hours: true, ..filled() });
         let own = app.storage().unwrap();
-        let line = Line { most: Some(20), hours: Some((60, 480)), ..Line::default() };
+        let line =
+            Line { most: Some(20), hours: Some(Hours { from: 60, to: 480 }), ..Line::default() };
         assert_eq!(own.line, Some(line));
         let Target::S3(bucket) = own.target else { panic!() };
         // The keys' names, never the keys.

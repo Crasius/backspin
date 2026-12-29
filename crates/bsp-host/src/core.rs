@@ -33,7 +33,7 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::link::{
     About, AddonState, Condition, FromHost, GAME_ASK, GAME_INTERFACE, JobState, ToHost, Who,
 };
-use backspin_contract::message::{Changed, FromAddon, GameRun, Ticket, ToAddon, ViewId, topic};
+use backspin_contract::message::{Changed, FromAddon, GameRun, ToAddon, ViewId, topic};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, Target};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::{Blob, CONTRACT, decode, encode};
@@ -1298,7 +1298,7 @@ impl Core {
                 self.is_told_jobs = false;
             }
             Op::JobProgress { job, part, text } => {
-                let of = Key { ticket: Ticket(job), ..key.clone() };
+                let of = Key { ticket: job, ..key.clone() };
                 if let Some(Opened { doing: Doing::Job(job), .. }) = self.open.get(&of)
                     && let Some((_, state)) = self.jobs.get_mut(job)
                 {

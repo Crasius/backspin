@@ -28,10 +28,9 @@ fn page(&self) -> View {
 Children are a tuple, an array, a `Vec` or an `Option`. An `Option` that is `None` is simply not there:
 
 ```rust
-column((
-    title(&own.champion),
-    own.note.as_ref().map(|note| text(note)),
-))
+fn line(&self, own: &Match) -> View {
+    column((title(&own.champion), own.note.as_ref().map(|note| text(note))))
+}
 ```
 
 What follows a dot changes one thing about it: `.muted()`, `.strong()`, `.tone(Tone::Good)`, `.gap(Space::Small)`, `.grow()`, `.hint("..")`, `.disabled("why")`, `.menu([..])`. The editor lists them.
@@ -40,20 +39,25 @@ What follows a dot changes one thing about it: `.muted()`, `.strong()`, `.tone(T
 
 | Type | Lives | For |
 |---|---|---|
-| `State<T>` | while the add-on runs | what is typed, picked, just loaded |
+| `State<T>` | while the user looks at the add-on, or it works | what is typed, picked, just loaded |
 | `Saved<T>` | for good | one value of the add-on |
 | `SavedMap<T>` | for good | values by a key; a change draws only the views that read that key |
 | A `#[fact]` struct | with the clip | what the add-on knows about a clip; it moves with the clip |
 
 All of them change through `&self`: `self.goal.set(..)`, `self.goal.update(|goal| goal.clips += 1)`.
 
+When no view of it is open and nothing it started goes on, an add-on rests: it takes no memory until it is needed again, and begins with a fresh `State`. Whatever should be there tomorrow is a `Saved`.
+
+A view only reads. What it finds missing it does not fetch itself: a handler, an event or `Sheet::run` does. `backspin pack` and `backspin dev` show every place once and name the view that breaks this.
+
+`app::now()` is a snapshot: time alone draws nothing again. A view that says "three minutes ago" says it until something else it read changes.
+
 Three changes in one handler are one drawing. A view that comes out as before costs a few bytes.
 
 ## Input that belongs to a value
 
 ```rust
-field(&self.search).placeholder("Search")
-toggle(&self.only_wins)
+row((field(&self.search).placeholder("Search"), toggle(&self.only_wins)))
 ```
 
 A field writes into its `State` by itself, and every view that reads it follows. Take `.on_change(Self::typed)` when there is more to do.
@@ -61,10 +65,12 @@ A field writes into its `State` by itself, and every view that reads it follows.
 ## Handlers
 
 ```rust
-button("Reload").on_click(Self::reload)            // fn reload(&self)
-button("Open").on_click(Self::open.with(own.id))   // fn open(&self, id: MatchId)
-item(name).renamed(Self::rename.with(id))          // fn rename(&self, id: Id, name: String)
+button("Reload").on_click(Self::reload),
+button("Open").on_click(Self::open.with(own.id)),
+item(&own.champion, ()).renamed(Self::rename.with(own.id)),
 ```
+
+The methods get what stands in the brackets, and behind it what the user did: `fn reload(&self)`, `fn open(&self, id: Id)`, `fn rename(&self, id: Id, name: String)`.
 
 A handler may be `async`, may return `Result`, and may leave out what it does not need. While an `async` one waits, everything else goes on.
 

@@ -230,6 +230,31 @@ fn a_version_5_file_written_through_the_lock_describes_itself_and_shows_the_same
     assert_eq!(before.0.as_deref(), Some("2 kills, 1 one-tap"));
 }
 
+/// The app's writes of a real old file keep what this build does not know, at the top and inside
+/// the old overlay, and what it cannot read; what the user changes is written.
+#[test]
+fn a_write_keeps_the_old_overlay_and_every_word_it_does_not_know() {
+    let scratch = Scratch::new("lock-unknown");
+    let paths = scratch.paths();
+    let path = place_fixture(&paths, "sidecar_v4_depth.json");
+    let entry = scan(&paths).entries.into_iter().next().unwrap();
+    let mut old = raw(&path);
+    old["a_newer_field"] = serde_json::json!({"kept": true});
+    old["overlay"]["mouse"]["a_newer_look"] = serde_json::json!(7);
+    old["layers"] = serde_json::json!("a shape of tomorrow");
+    fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+
+    update_sidecar(&entry, |sidecar| sidecar.tags.push("again".to_owned())).unwrap();
+    let file = raw(&path);
+    for key in ["a_newer_field", "overlay", "layers", "facets", "trim"] {
+        assert_eq!(file[key], old[key], "{key}");
+    }
+    assert_eq!(file["tags"], serde_json::json!(["clutch", "again"]));
+    update_sidecar(&entry, |sidecar| (sidecar.trim, sidecar.overlay) = (None, None)).unwrap();
+    let file = raw(&path);
+    assert_eq!((file["trim"].is_null(), file.get("overlay")), (true, None), "taken away");
+}
+
 /// The mark of a clip the user brought back is set and cleared in the file as it is
 /// now. A field this build does not know, the copies and the version stay; setting what is set
 /// and clearing what is clear write nothing; a cleared mark leaves the file without the field;

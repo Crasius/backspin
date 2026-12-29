@@ -45,13 +45,13 @@ use std::io;
 use std::path::Path;
 
 use bsp_i18n::t;
-use bsp_model::clip::{SIDECAR_VERSION, Sidecar};
+use bsp_model::clip::Sidecar;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::ClipEntry;
 use super::input::{InputSwap, input_path};
-use super::lock::{self, ClipLock};
+use super::lock::{ClipLock, Held};
 use super::ops::file_name;
 use super::scan::wall_time;
 use crate::{at_path, atomic, platform};
@@ -67,17 +67,13 @@ pub fn replace_video(
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
     let _lock = ClipLock::take(entry.id)?;
-    let mut sidecar = lock::read_now(&entry.sidecar_path, entry.id)?;
+    let mut held = Held::read(&entry.sidecar_path, entry.id)?;
     let now = fs::metadata(&entry.video_path).map_err(|e| at_path(e, &entry.video_path))?;
     let modified = now.modified().map_or(WallTime::default(), wall_time);
     if now.len() != entry.size.as_bytes() || modified != entry.modified {
         return Err(io::Error::other(VideoChanged));
     }
-    change(&mut sidecar);
-    if sidecar.id != entry.id {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a clip's id never changes"));
-    }
-    sidecar.version = sidecar.version.max(SIDECAR_VERSION);
+    held.change(change)?;
     let video_path = &entry.video_path;
     let old = atomic::temp_path(video_path)?;
     if let Err(error) = platform::replace_file(video_path, replacement, &old) {
@@ -96,7 +92,7 @@ pub fn replace_video(
         put_back(&old, video_path);
     };
     // What a removal that died left here is no track of the clip, and neither is a part of it.
-    if sidecar.input_removed
+    if held.sidecar.input_removed
         && let Err(error) = fs::remove_file(input_path(replacement))
         && error.kind() != io::ErrorKind::NotFound
     {
@@ -111,9 +107,9 @@ pub fn replace_video(
             return Err(error);
         }
     };
-    let may_come_back = input.had_track() || !sidecar.copies.is_empty();
-    sidecar.input_removed |= !input.has_track() && may_come_back;
-    if let Err(error) = atomic::write_json(&entry.sidecar_path, &sidecar) {
+    let may_come_back = input.had_track() || !held.sidecar.copies.is_empty();
+    held.sidecar.input_removed |= !input.has_track() && may_come_back;
+    if let Err(error) = held.write(&entry.sidecar_path) {
         input.undo();
         undo_video();
         return Err(error);
@@ -126,7 +122,7 @@ pub fn replace_video(
     tracing::info!("Trimmed clip {} in place.", file_name(video_path));
     Ok(ClipEntry {
         id: entry.id,
-        sidecar,
+        sidecar: held.sidecar,
         video_path: video_path.clone(),
         sidecar_path: entry.sidecar_path.clone(),
         size: ByteSize::from_bytes(video.len()),

@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::ClipEntry;
-use super::lock::{self, ClipLock};
+use super::lock::{self, ClipLock, Held};
 use crate::{at_path, atomic};
 
 /// The companion's file extension, without the dot (module doc).
@@ -45,13 +45,13 @@ pub fn input_path(video_path: &Path) -> PathBuf {
 /// deleted, because a program holds it, leaves the clip as it was.
 pub fn remove_input(entry: &ClipEntry) -> io::Result<ClipEntry> {
     let _lock = ClipLock::take(entry.id)?;
-    let before = lock::read_now(&entry.sidecar_path, entry.id)?;
+    let before = Held::read(&entry.sidecar_path, entry.id)?;
     let sidecar = lock::change_file(&entry.sidecar_path, entry.id, |sidecar| {
         sidecar.overlay = None;
         sidecar.input_removed = true;
     })?;
     if let Err(error) = delete(&input_path(&entry.video_path)) {
-        if let Err(kept) = atomic::write_json(&entry.sidecar_path, &before) {
+        if let Err(kept) = before.write(&entry.sidecar_path) {
             tracing::warn!("The clip stays marked as one without input: {kept}");
         }
         return Err(error);

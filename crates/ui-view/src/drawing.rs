@@ -220,9 +220,9 @@ impl Hand {
         // Segoe UI has no weight between its two files.
         let file = match face {
             Face::App => None,
-            Face::Bahnschrift => Some("bahnschrift.ttf"),
-            Face::SegoeUi if is_bold => Some("segoeuib.ttf"),
-            Face::SegoeUi => Some("segoeui.ttf"),
+            Face::Narrow => Some("bahnschrift.ttf"),
+            Face::Plain if is_bold => Some("segoeuib.ttf"),
+            Face::Plain => Some("segoeui.ttf"),
         };
         let own = file.and_then(|file| fonts::system_face(self.painter.ctx(), file, axis));
         own.unwrap_or_else(|| fonts::family(weight))

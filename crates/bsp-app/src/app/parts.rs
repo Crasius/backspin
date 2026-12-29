@@ -128,7 +128,8 @@ impl Parts {
             platform::recorder_path().unwrap_or_else(|_| PathBuf::from(bsp_model::exe::RECORDER));
         // Without the user's name a name nobody serves: a recorder that cannot get it either
         // opens no pipe, so the link reports the recorder as not running.
-        let pipe = bsp_ipc::default_pipe_name().unwrap_or_else(|_| format!(r"\\.\pipe\{}", named()));
+        let pipe =
+            bsp_ipc::default_pipe_name().unwrap_or_else(|_| format!(r"\\.\pipe\{}", named()));
         let start = exe.clone();
         let recorder = Recorder {
             pipe,

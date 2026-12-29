@@ -51,7 +51,7 @@ pub(super) fn tell_recording(
     began: Option<&[Facet]>,
 ) {
     if began.is_some() {
-        addons.opened();
+        addons.opened(game);
     }
     if let (Some((_, recording)), Some(facets)) = (recording, began)
         && holder == Some(game)

@@ -1,0 +1,23 @@
+[package]
+name = "valorant"
+description = "Auto clips of your kills, grouped by round, with the modes you choose."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[package.metadata.backspin]
+name = "VALORANT"
+icon = "crosshair"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin.workspace = true
+game-valorant.workspace = true
+kit-game = { path = "../kit-game" }

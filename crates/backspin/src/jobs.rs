@@ -24,7 +24,7 @@ pub struct Job(Rc<Ask<()>>);
 /// ends where it waits, and what it holds ends with it.
 pub fn start(title: impl Into<String>) -> Job {
     let job = run::work_only(Op::Job { title: title.into() });
-    run::watch(job.number());
+    run::watch(job.ticket());
     Job(Rc::new(job))
 }
 
@@ -40,7 +40,7 @@ impl Job {
     }
 
     pub(crate) fn say(&self, part: Option<f32>, text: &str) {
-        let job = self.0.number();
+        let job = self.0.ticket();
         run::order(Op::JobProgress { job, part, text: text.to_owned() });
     }
 }

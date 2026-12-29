@@ -43,13 +43,13 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ExitCode};
 use std::sync::Arc;
 
 use bsp_i18n::Language;
 use bsp_input::{Capture, InputLog};
-use bsp_ipc::{IpcServer, RECORDER, SingleInstance, default_pipe_name};
+use bsp_ipc::{IpcServer, RECORDER, SingleInstance, default_pipe_name, host_pipe_name};
 use bsp_model::addon::AddonSettings;
 use bsp_model::control::Pipeline;
 use bsp_model::settings::{HotkeyAction, HotkeySettings};
@@ -68,6 +68,7 @@ use crate::control::{
     ControlLoop, ControlSetup, Desktop, ListPrograms, PipelineStart, StartPipeline, VERSION,
     longest_replay_buffer,
 };
+use crate::host::HostLink;
 use crate::input::InputCapture;
 use crate::platform;
 use crate::process::{self, CpuSetChoice};
@@ -122,7 +123,10 @@ pub fn run(
     }
     beside::keep_apart(&mut loaded.settings);
     bsp_i18n::set_language(loaded.settings.general.language.over(system));
-    bsp_games::name_words();
+    let programs_dir = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned()));
+    let programs_dir = programs_dir.unwrap_or_default();
+    let host = start_host_link(programs_dir.clone(), &clock);
+    load_games(&paths, &programs_dir, host.as_ref());
     let detected = games_file::load(&paths);
     if let Some(note) = &detected.note {
         warn!("games.json: {note:?}");
@@ -161,6 +165,9 @@ pub fn run(
         sound: ClipSound::new(),
         queue: queue.clone(),
         addons: HashMap::new(),
+        paths: paths.clone(),
+        programs_dir,
+        host: host.clone(),
     };
     let start: StartPipeline = Box::new(start);
     ControlLoop::new(ControlSetup {
@@ -175,10 +182,14 @@ pub fn run(
         start,
         input,
         programs,
+        host: host.clone(),
         codecs: Arc::new(CheckProcess),
         tested,
     })
     .run();
+    if let Some(host) = host {
+        host.close();
+    }
     drop(server);
     info!("Backspin Recorder stopped");
     drop(log);
@@ -196,6 +207,26 @@ fn start_server(queue: &ControlQueue, clock: &Arc<dyn Clock>) -> Option<IpcServe
             error!("the app cannot reach the recorder: the IPC server did not start: {reason}");
             None
         }
+    }
+}
+
+/// The line to the add-on host; without it add-ons say nothing, and everything else goes on.
+fn start_host_link(programs: PathBuf, clock: &Arc<dyn Clock>) -> Option<HostLink> {
+    let start = Box::new(move || platform::start_host(&programs));
+    let name = host_pipe_name();
+    name.and_then(|name| HostLink::new(name, start, Arc::clone(clock)))
+        .inspect_err(|e| error!("add-ons say nothing: the line to their host did not start: {e}"))
+        .ok()
+}
+
+/// Reads the games from the packages that are on (`bsp_games`).
+fn load_games(paths: &AppPaths, programs: &Path, host: Option<&HostLink>) {
+    let (on, problems) = bsp_games::load_installed(paths, programs);
+    for problem in problems {
+        warn!("a game was not read: {problem}");
+    }
+    if let Some(host) = host {
+        host.needs(on.iter().any(|own| own.package.has_code));
     }
 }
 
@@ -221,6 +252,9 @@ struct WindowsDesktop {
     queue: ControlQueue,
     /// The add-on programs this recorder started, by id, to tell whether they still run.
     addons: HashMap<String, Child>,
+    paths: AppPaths,
+    programs_dir: PathBuf,
+    host: Option<HostLink>,
 }
 
 impl Desktop for WindowsDesktop {
@@ -293,6 +327,10 @@ impl Desktop for WindowsDesktop {
 
     fn play_clip_sound(&mut self) {
         self.sound.play();
+    }
+
+    fn load_games(&mut self) {
+        load_games(&self.paths, &self.programs_dir, self.host.as_ref());
     }
 
     /// Starts the background add-ons discovery finds beside the recorder and `switches` has

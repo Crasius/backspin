@@ -39,11 +39,7 @@ pub fn added(host: &Host, slot: Slot) -> Option<Rc<Added>> {
     let (addon, contribution) = host.name_of(slot);
     let is_it = |added: &Rc<Added>| added.addon == addon && added.contribution.id == contribution;
     let places = &host.places;
-    places
-        .at(&Place::Page, None)
-        .into_iter()
-        .chain(places.at(&Place::Settings, None))
-        .find(is_it)
+    places.at(&Place::Page, None).into_iter().chain(places.at(&Place::Settings, None)).find(is_it)
 }
 
 /// Whether the page of `slot` is there no more. Before the host has said what there is, a page

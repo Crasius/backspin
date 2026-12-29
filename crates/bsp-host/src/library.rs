@@ -541,7 +541,7 @@ mod tests {
         desk.look(&[ClipId(1)]);
         assert_eq!(versions(&desk), before);
 
-        desk.change("tags", &tag(&[2]));
+        desk.change("tags", &tag(&[2])).1.unwrap();
 
         let after = versions(&desk);
         let is_same: Vec<bool> = before.iter().zip(&after).map(|(a, b)| a == b).collect();

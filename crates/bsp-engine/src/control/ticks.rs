@@ -418,6 +418,7 @@ pub(super) fn publish_status(control: &mut Control, now: Timestamp, changed: boo
         switched_off: control.switched_off.clone(),
         game_pid,
         running,
+        is_recording_lent: control.addons.is_recording(),
     };
     drop(shared);
     #[cfg(test)]
@@ -433,8 +434,9 @@ pub(super) fn publish_status(control: &mut Control, now: Timestamp, changed: boo
 /// The state with a recording's elapsed time zeroed, so its passing is no change.
 fn without_elapsed(state: &RecorderState) -> RecorderState {
     match state {
-        RecorderState::Recording { game, buffering, .. } => RecorderState::Recording {
+        RecorderState::Recording { game, id, buffering, .. } => RecorderState::Recording {
             game: game.clone(),
+            id: *id,
             buffering: *buffering,
             elapsed: TimeSpan::ZERO,
         },
@@ -445,6 +447,7 @@ fn without_elapsed(state: &RecorderState) -> RecorderState {
 #[cfg(test)]
 mod tests {
     use bsp_model::game::GameId;
+    use bsp_model::ids::RecordingId;
 
     use super::*;
 
@@ -453,12 +456,14 @@ mod tests {
         let game = GameId::new("cs2");
         let at = |secs| RecorderState::Recording {
             game: game.clone(),
+            id: RecordingId(1),
             buffering: true,
             elapsed: TimeSpan::from_secs(secs),
         };
         assert_eq!(without_elapsed(&at(1)), without_elapsed(&at(9)));
         let other = RecorderState::Recording {
             game: game.clone(),
+            id: RecordingId(1),
             buffering: false,
             elapsed: TimeSpan::ZERO,
         };

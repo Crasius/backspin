@@ -1,4 +1,9 @@
 //! An add-on that keeps clips elsewhere, without the app.
+#![expect(
+    clippy::unused_self,
+    clippy::unused_async_trait_impl,
+    reason = "a method of an add-on takes `&self`, whether it needs it or not"
+)]
 
 use backspin::contract::op::Op;
 use backspin::contract::storage::{StorageOp, Target};

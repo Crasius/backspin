@@ -10,7 +10,7 @@
 //! ```
 
 use backspin::prelude::*;
-use backspin::storage::{self, Check, Doing, StorageState, Upload};
+use backspin::storage::{self, Check, Doing, Hours, StorageState, Upload};
 
 /// How it goes with the clips on their way to `place`, and what the user can do about it: hold
 /// them, look at the place again, try again what failed, test the line of a place beyond it.
@@ -28,11 +28,11 @@ pub fn status<T: 'static>(place: &str, has_line: bool) -> View {
                 own.waiting.map(|clips| stat(clips, "waiting")),
                 own.speed.filter(|_| has_line).map(|most| stat(most, "Mbit/s upload")),
             )),
-            own.failed.as_ref().map(|(clips, why)| {
+            own.failed.as_ref().map(|own| {
                 row((
                     column((
-                        text(format!("{} did not go", count(*clips))).tone(Tone::Bad),
-                        small(why),
+                        text(format!("{} did not go", count(own.clips))).tone(Tone::Bad),
+                        small(&own.because),
                     )),
                     spacer(),
                     button("Try again").on_click(go_on::<T>),
@@ -152,9 +152,9 @@ pub fn size(bytes: u64) -> String {
 /// The hours of a day clips may go in, as `backspin::storage::Line::hours` takes them; the same
 /// hour twice is the whole day.
 #[must_use]
-pub fn between(from: u32, to: u32) -> Option<(u16, u16)> {
+pub fn between(from: u32, to: u32) -> Option<Hours> {
     let minute = |hour: u32| u16::try_from(hour.min(23) * 60).unwrap_or_default();
-    (from != to).then(|| (minute(from), minute(to)))
+    (from != to).then(|| Hours { from: minute(from), to: minute(to) })
 }
 
 #[cfg(test)]

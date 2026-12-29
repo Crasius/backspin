@@ -30,8 +30,8 @@ use bsp_store::AppPaths;
 
 use crate::clock::SharedClock;
 use crate::control::{
-    self, AddonDoor, CONTROL_MESSAGES, ControlMessage, ControlStart, InputHandOver, Scope, Shared,
-    TellHost,
+    self, AddonDoor, CONTROL_MESSAGES, ControlMessage, ControlStart, InputHandOver, RunBook, Scope,
+    Shared, TellHost,
 };
 
 /// Why the engine did not start.
@@ -51,6 +51,9 @@ pub type GameCodes = Arc<dyn Fn(&'static Game) -> Arc<dyn GameCode> + Send + Syn
 pub struct HostSide {
     pub codes: GameCodes,
     pub tell: TellHost,
+    /// Kept by whoever starts engines, so a game that runs on keeps its run through a new engine
+    /// (after a lock).
+    pub runs: RunBook,
 }
 
 /// The recording pipeline (crate doc).

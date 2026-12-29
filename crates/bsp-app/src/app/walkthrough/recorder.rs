@@ -2,7 +2,7 @@
 //! answers `QueryStatus` with the status a walkthrough set, `ListAudioDevices` and `ListGpus` with
 //! the microphones and the GPUs a walkthrough set (none until it sets them; a GPU names the encoder
 //! backend that records on it), `ToggleReplayBuffer` by flipping the buffer of the game in front
-//! and `ToggleRecording` by starting or ending a long recording of it (or either with the refusal a
+//! and `StartRecording` and `StopRecording` by starting or ending a long recording of it (or either with the refusal a
 //! walkthrough set), `ListDetectedGames` with the games a walkthrough set, `AddGame` with the game
 //! or the refusal a walkthrough set, `SetGameRecording` for the switched-off game a walkthrough set
 //! by buffering for it, `ListRunningPrograms` with the programs a walkthrough set (none until it
@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use bsp_ipc::{ClientId, Command, IpcServer, Notice, NoticeSender, RunningProgram};
 use bsp_model::control::{DeviceInfo, GpuInfo, RunningGame};
 use bsp_model::game::{DetectedGame, GameId};
-use bsp_model::ids::ClipId;
+use bsp_model::ids::{ClipId, RecordingId};
 use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
 use bsp_model::time::TimeSpan;
 
@@ -76,7 +76,7 @@ struct Inner {
     devices: Mutex<Vec<DeviceInfo>>,
     /// The GPUs `ListGpus` answers with.
     gpus: Mutex<Vec<GpuInfo>>,
-    /// Why `ToggleReplayBuffer` and `ToggleRecording` fail, when they do; otherwise they flip
+    /// Why `ToggleReplayBuffer`, `StartRecording` and `StopRecording` fail, when they do; otherwise they flip
     /// the buffer or the recording of the game in front and send the new status.
     toggle_refusal: Mutex<Option<String>>,
     /// What the recorder makes of a program file (`AddGame`): its game, or why it is none.
@@ -204,7 +204,9 @@ impl Inner {
             Command::ListRunningPrograms => {
                 lock(&self.running_programs).clone().map(Notice::RunningPrograms)
             }
-            Command::ToggleReplayBuffer | Command::ToggleRecording => {
+            Command::ToggleReplayBuffer
+            | Command::StartRecording
+            | Command::StopRecording { .. } => {
                 self.toggle(client, command);
                 None
             }
@@ -256,7 +258,7 @@ impl Inner {
         }
     }
 
-    /// Answers `ToggleReplayBuffer` and `ToggleRecording` as the walkthrough set it: the
+    /// Answers `ToggleReplayBuffer`, `StartRecording` and `StopRecording` as the walkthrough set it: the
     /// refusal, or the game in front's buffer or long recording flipped and the new status
     /// sent.
     fn toggle(&self, client: ClientId, command: &Command) {
@@ -272,26 +274,31 @@ impl Inner {
             if let Notice::Status { state, running, .. } = &mut *status {
                 let start = |game, buffering| RecorderState::Recording {
                     game,
+                    id: RecordingId(1),
                     buffering,
                     elapsed: TimeSpan::from_secs(0),
                 };
                 *state = match (command, state.clone()) {
-                    (Command::ToggleRecording, RecorderState::Idle { game }) => start(game, false),
-                    (Command::ToggleRecording, RecorderState::Buffering { game }) => {
+                    (Command::StartRecording, RecorderState::Idle { game }) => start(game, false),
+                    (Command::StartRecording, RecorderState::Buffering { game }) => {
                         start(game, true)
                     }
                     (
-                        Command::ToggleRecording,
-                        RecorderState::Recording { game, buffering, .. },
-                    ) => {
+                        Command::StopRecording { id },
+                        RecorderState::Recording { game, id: own, buffering, .. },
+                    ) if *id == own => {
                         if buffering {
                             RecorderState::Buffering { game }
                         } else {
                             RecorderState::Idle { game }
                         }
                     }
-                    (_, RecorderState::Idle { game }) => RecorderState::Buffering { game },
-                    (_, RecorderState::Buffering { game }) => RecorderState::Idle { game },
+                    (Command::ToggleReplayBuffer, RecorderState::Idle { game }) => {
+                        RecorderState::Buffering { game }
+                    }
+                    (Command::ToggleReplayBuffer, RecorderState::Buffering { game }) => {
+                        RecorderState::Idle { game }
+                    }
                     (_, other) => other,
                 };
                 let is_on = matches!(

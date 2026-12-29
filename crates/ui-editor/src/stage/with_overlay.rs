@@ -1,7 +1,7 @@
 //! "Save with overlay" on the stage (`crate::overlay_export`): its action in the head of the
 //! Viewer's Overlay section, the rows of a running export below the parts, and the one export the
 //! stage runs at a time. It makes a library clip, as Trim's saves do, so it is worded a save and
-//! "Export" means only the presets' copies for sharing (`super::super::presets`).
+//! "Export" means only the presets' copies for sharing (`super::presets`).
 //!
 //! ```text
 //! Overlay  Save with overlay  Reset  [switch]
@@ -12,13 +12,12 @@
 //!
 //! - **"Save with overlay"** is always there (UL-08) and adds no row: the section at rest is as high as
 //!   without it, so the side panel still shows the Details. It is greyed while there is nothing
-//!   to export or the export cannot start, and its tooltip says why: the layer is off, no part
-//!   is on, the track is still read, a clip is being exported, the clip is being cut or deleted.
-//!   Where add-ons draw over the clip, theirs are burnt in and the app draws nothing itself.
+//!   to export or the export cannot start, and its tooltip says why: no layer is on, a clip is
+//!   being exported, the clip is being cut or deleted.
 //! - **It says that it re-encodes** before it runs (rule `ui`, Player and editor): its tooltip,
 //!   and the line under the bar while it runs.
-//! - **What is exported** is the overlay the clip shows by itself (its own, else its game's,
-//!   else the default), also while the inspector aims at the game's or at the one for all games.
+//! - **What is exported** are the layers of add-ons that stand over the clip; the app's exporter
+//!   asks them.
 //! - **While it runs** the section grows by a bar with the percent and Cancel and the line under
 //!   them. The export belongs to the stage, not to the open clip: it runs on while the user opens
 //!   other clips, whose "Save with overlay" then says that another clip is being saved.
@@ -33,13 +32,10 @@
 use std::sync::Arc;
 
 use bsp_i18n::{Value, t};
-use bsp_model::clip::InputOverlay;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::OverlaySettings;
 use bsp_store::library::ClipEntry;
 use egui::{Context, Rect, Sense, Ui, pos2, vec2};
 use ui_base::platform::open_folder_action;
-use ui_overlay::rules::Whose;
 use ui_theme::text;
 use ui_theme::theme;
 use ui_theme::theme::tokens::{self, TypeRole};
@@ -47,16 +43,14 @@ use ui_theme::toasts::{Toasts, WaysOut};
 use ui_widgets::controls::buttons::{self, Button};
 use ui_widgets::controls::slider;
 
-use super::Overlay;
-use super::section::{self, GAP};
-use crate::input::State;
+use super::act::Intent;
+use super::parts::SIDE_PAD;
+use super::session::{Cut, Delete, Session};
+use super::{Editor, EditorAction, Stage, jobs};
 use crate::logic::export::{Made, OverlayExportPlan};
 use crate::overlay_export::{ExportFailure, ExportWatch};
-use crate::stage::act::Intent;
-use crate::stage::parts::SIDE_PAD;
-use crate::stage::session::{Cut, Delete, Session};
-use crate::stage::{Editor, EditorAction, Stage, jobs};
 
+const GAP: f32 = tokens::GAP_10;
 /// The progress bar and Cancel share one row.
 const ROW: f32 = tokens::HEAD_CONTROL;
 /// The line under the bar, and the line of a fresh result.
@@ -66,7 +60,7 @@ const FRESH: f64 = 8.0;
 
 /// The stage's export and how the last one ended (module doc).
 #[derive(Default)]
-pub(in crate::stage) struct Exports {
+pub(super) struct Exports {
     running: Option<Running>,
     /// How the last export ended and until when its clip's line says so (input time).
     told: Option<(ClipId, Told, f64)>,
@@ -79,7 +73,7 @@ struct Running {
 
 /// How an export ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::stage) enum Told {
+pub(super) enum Told {
     Done,
     Cancelled,
     Failed,
@@ -97,7 +91,7 @@ impl Told {
 
 /// What the section shows of the export this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(in crate::stage) struct Row {
+pub(super) struct Row {
     /// Why "Save with overlay" is greyed, as its tooltip.
     blocker: Option<&'static str>,
     below: Below,
@@ -138,39 +132,30 @@ impl Row {
 
 impl Exports {
     /// Whether an export runs, of any clip.
-    pub(in crate::stage) const fn is_running(&self) -> bool {
+    pub(super) const fn is_running(&self) -> bool {
         self.running.is_some()
     }
 
     /// How far the running export is, 0 to 1.
-    pub(in crate::stage) fn fraction(&self) -> Option<f32> {
+    pub(super) fn fraction(&self) -> Option<f32> {
         self.running.as_ref().and_then(|running| running.watch.fraction())
     }
 
     /// Whether the clip `id` is being exported: its file is read until the export ends.
-    pub(in crate::stage) fn is_exporting(&self, id: ClipId) -> bool {
+    pub(super) fn is_exporting(&self, id: ClipId) -> bool {
         self.running.as_ref().is_some_and(|running| running.source.id == id)
     }
 
     /// The user left the clip `id`: its line starts over the next time.
-    pub(in crate::stage) fn left(&mut self, id: ClipId) {
+    pub(super) fn left(&mut self, id: ClipId) {
         self.told.take_if(|(told, ..)| *told == id);
     }
 
     /// What the section of `session` shows at the input time `now` (module doc); `None` for a
     /// clip nothing can stand over. `is_over` says whether layers of add-ons stand over it, `None`
     /// where there are none.
-    pub(in crate::stage) fn row(
-        &self,
-        session: &Session,
-        defaults: &OverlaySettings,
-        is_over: Option<bool>,
-        now: f64,
-    ) -> Option<Row> {
-        let overlay = session.overlay.as_ref();
-        if overlay.is_none() && is_over.is_none() {
-            return None;
-        }
+    pub(super) fn row(&self, session: &Session, is_over: Option<bool>, now: f64) -> Option<Row> {
+        let is_over = is_over?;
         let id = session.entry.id;
         if let Some(running) = self.running.as_ref().filter(|running| running.source.id == id) {
             let (fraction, is_cancelling) =
@@ -182,10 +167,8 @@ impl Exports {
             Some(t!("overlay.save.other_busy"))
         } else if session.delete == Delete::Writing || session.cut == Cut::Writing {
             Some(t!("overlay.save.changing"))
-        } else if let Some(is_over) = is_over {
-            (!is_over).then(|| t!("overlay.save.is_off"))
         } else {
-            overlay.and_then(|overlay| own_blocker(overlay, session, defaults))
+            (!is_over).then(|| t!("overlay.save.is_off"))
         };
         let told = self.told.filter(|(told, _, until)| *told == id && now < *until);
         let below = told.map_or(Below::Nothing, |(_, told, until)| Below::Told(told, until - now));
@@ -193,50 +176,23 @@ impl Exports {
     }
 }
 
-/// Why the overlay the app draws itself cannot be saved now.
-fn own_blocker(
-    overlay: &Overlay,
-    session: &Session,
-    defaults: &OverlaySettings,
-) -> Option<&'static str> {
-    let game = &session.entry.sidecar.game;
-    let shown = super::home(overlay.own.as_ref(), Whose::Clip, game, defaults);
-    if !shown.on {
-        return Some(t!("overlay.save.is_off"));
-    }
-    if !shown.mouse.on && !shown.keys.on {
-        return Some(t!("overlay.save.no_part"));
-    }
-    match overlay.layer.state {
-        State::Loading => Some(t!("overlay.save.loading")),
-        State::Unreadable(_) => Some(t!("overlay.save.unreadable")),
-        State::Ready(_) => None,
-    }
-}
-
-/// The user pressed "Save with overlay": the open clip is written again with the overlay it shows
-/// by itself (module doc). `ctx` wakes the page for the export's steps and its end.
-pub(in crate::stage) fn start(editor: &mut Editor, ctx: &Context) {
+/// The user pressed "Save with overlay": the open clip is written again with the layers over it
+/// (module doc). `ctx` wakes the page for the export's steps and its end.
+pub(super) fn start(editor: &mut Editor, ctx: &Context) {
     let Some(session) = editor.session.as_ref() else { return };
     let now = ctx.input(|input| input.time);
     let is_over = editor.layers.is_over(session, &editor.layer_defaults);
-    let row = editor.exports.row(session, &editor.overlay_defaults, is_over, now);
+    let row = editor.exports.row(session, is_over, now);
     if row.is_none_or(|row| row.blocker.is_some()) {
         return;
     }
     let sidecar = &session.entry.sidecar;
-    // Where add-ons draw, the exporter asks them; the app draws nothing itself.
-    let own = session.overlay.as_ref().filter(|_| is_over.is_none());
-    let shown = own.map_or_else(InputOverlay::default, |overlay| {
-        super::home(overlay.own.as_ref(), Whose::Clip, &sidecar.game, &editor.overlay_defaults)
-            .clone()
-    });
     let clock = editor.env.clock.as_ref();
     let created = clock.wall_now();
     let local = created.with_offset_minutes(editor.env.utc_offset_minutes);
     let made = Made { id: ClipId::new(clock), created, local };
     let video = session.entry.video_path.as_path();
-    let plan = OverlayExportPlan::new((sidecar, video), shown, made);
+    let plan = OverlayExportPlan::new((sidecar, video), made);
     let wake = ctx.clone();
     let watch = Arc::new(ExportWatch::new(move || wake.request_repaint()));
     let running = Running { source: session.entry.clone(), watch: Arc::clone(&watch) };
@@ -247,7 +203,7 @@ pub(in crate::stage) fn start(editor: &mut Editor, ctx: &Context) {
 }
 
 /// The user pressed Cancel: the export of the open clip ends and leaves no file.
-pub(in crate::stage) fn cancel(editor: &Editor) {
+pub(super) fn cancel(editor: &Editor) {
     let open = editor.session.as_ref().map(|session| session.entry.id);
     if let Some(running) = editor.exports.running.as_ref().filter(|r| Some(r.source.id) == open) {
         running.watch.cancel();
@@ -255,7 +211,7 @@ pub(in crate::stage) fn cancel(editor: &Editor) {
 }
 
 /// The export of the clip `source` ended (module doc, When it ends).
-pub(in crate::stage) fn ended(
+pub(super) fn ended(
     editor: &mut Editor,
     source: ClipId,
     result: Result<Box<ClipEntry>, ExportFailure>,
@@ -293,17 +249,13 @@ fn head_words(ui: &Ui) -> &'static str {
     if is_narrow { t!("overlay.save.short") } else { t!("overlay.save.name") }
 }
 
-/// The width [`head`] takes; none where the clip has no such export.
-pub(super) fn head_width(ui: &Ui, stage: &Stage<'_>) -> f32 {
-    stage.overlay_export.map_or(0.0, |_| buttons::inline_action_width(ui, head_words(ui)))
-}
-
 /// "Save with overlay" at the right end of the head's `room` (module doc).
-pub(in crate::stage) fn head(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect) {
+pub(super) fn head(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect) {
     let Some(row) = stage.overlay_export else { return };
     let is_free = row.blocker.is_none();
     let (name, words) = (t!("overlay.save.name"), head_words(ui));
-    let (_, shown) = section::action(ui, room, (words, name), is_free);
+    let right = pos2(room.right(), room.center().y);
+    let shown = buttons::inline_action(ui, right, (words, name), is_free);
     // A greyed action tells its reason on hover too, as a disabled widget's own tip.
     let tip = row.blocker.unwrap_or_else(|| t!("overlay.save.tip"));
     if shown.on_hover_text(tip).on_disabled_hover_text(tip).clicked() && is_free {
@@ -313,7 +265,7 @@ pub(in crate::stage) fn head(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect) {
 
 /// The rows below the parts: the progress and the line under it while the clip is exported, the
 /// result's line while it is fresh, nothing at rest (module doc).
-pub(in crate::stage) fn show(ui: &mut Ui, stage: &mut Stage<'_>) {
+pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>) {
     let Some(row) = stage.overlay_export else { return };
     if row.below == Below::Nothing {
         return;

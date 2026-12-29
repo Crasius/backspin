@@ -71,6 +71,6 @@ pub use logic::export::Labels;
 pub use stage::layout::{self, Places};
 pub use stage::{
     Buffered, ClipFiles, CopyJob, CopyLine, CopySave, DiskFiles, Editor, EditorAction, EditorEnv,
-    Fare, JobState, Mode, Neighbour, OpenClip, Opened, Opener, OverlayShown, Playback, RemoteClip,
-    RemoteStream, Shown, Shows, TrackLevel, TrackShown, open_on_thread, play_disc_id,
+    Fare, InputShown, JobState, Mode, Neighbour, OpenClip, Opened, Opener, Playback, RemoteClip,
+    RemoteStream, Shown, Shows, TrackLevel, open_on_thread, play_disc_id,
 };

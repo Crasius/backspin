@@ -116,10 +116,6 @@ impl ClipFiles for Guarded<dyn ClipFiles> {
         self.writes.cut(entry, plan)
     }
 
-    fn remove_input(&self, entry: &ClipEntry) -> io::Result<ClipEntry> {
-        self.writes.remove_input(entry)
-    }
-
     fn export_overlay(
         &self,
         plan: OverlayExportPlan,

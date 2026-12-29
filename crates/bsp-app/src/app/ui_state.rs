@@ -3,7 +3,7 @@
 //! search does not persist; a kept moment of a shape this build cannot read is no moment and never
 //! fails the file, `ui_library::logic::moment`), the editor's volume and mute per kind of track,
 //! the library's rail and how each game's clips are grouped,
-//! the player's listening volume, mute and speed, and the overlay page's backdrop per scope (never
+//! the player's listening volume, mute and speed (never
 //! the recorder's `settings.json`). One JSON file, `AppPaths::ui_state_file`, read once at start
 //! through `bsp_store::json_file` (a damaged file gives the defaults and a line in the activity
 //! log) and written on a worker whenever a kept value changed. Each write carries its number and
@@ -24,7 +24,6 @@ use ui_base::runtime::Spawner;
 use ui_editor::{Editor, Playback, TrackLevel};
 use ui_library::logic::filter::Filter;
 use ui_library::{Choices, Library, Sources};
-use ui_settings::Backdrops;
 use ui_theme::zoom::DEFAULT_UI_SCALE;
 use ui_view::looks::Chosen;
 
@@ -46,9 +45,6 @@ pub struct UiState {
     pub library_rail: bool,
     /// How the user wants each game's clips grouped, where they chose.
     pub grouping: Choices,
-    /// The overlay page's backdrop per scope (`ui_settings::Backdrops`): a view preference of the
-    /// overlay editor, so it lives here and not in the settings.
-    pub overlay_backdrops: Backdrops,
     /// The pieces of add-ons the user hid, by `<add-on>/<contribution>` (`super::host::details`).
     pub hidden_pieces: Vec<String>,
     /// The keys the user gave what add-ons do, the latest first (`super::host::keys`): the piece,
@@ -77,7 +73,6 @@ impl Default for UiState {
             details_open: false,
             library_rail: true,
             grouping: Choices::default(),
-            overlay_backdrops: Backdrops::default(),
             hidden_pieces: Vec::new(),
             addon_keys: Vec::new(),
             look: None,
@@ -101,7 +96,6 @@ impl UiState {
             || self.grouping != other.grouping
             || !same_levels(&self.levels, &other.levels)
             || !self.playback.same(other.playback)
-            || self.overlay_backdrops != other.overlay_backdrops
             || self.hidden_pieces != other.hidden_pieces
             || self.addon_keys != other.addon_keys
             || self.look != other.look

@@ -64,8 +64,8 @@ pub enum Field {
     Input,
     InputKeys,
     InputDepth,
-    /// The input overlay of a game or of all games (`OverlaySettings`).
-    Overlay,
+    /// The switches of the layers over the clips, for all games and per game (`LayerSettings`).
+    Layers,
     /// An add-on switched on or off (the app's Add-ons page).
     Addons,
     SystemAudio,

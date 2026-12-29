@@ -77,6 +77,16 @@ impl Layers {
         !self.off.contains(&name(addon, contribution))
     }
 
+    /// `old`, the overlay the app drew itself, switched as the layers that draw it now are: what the
+    /// video of a link still has in its picture.
+    #[must_use]
+    pub fn switch(&self, mut old: InputOverlay) -> InputOverlay {
+        old.on = self.on;
+        old.mouse.on = !self.off.contains(MOUSE);
+        old.keys.on = !self.off.contains(KEYS);
+        old
+    }
+
     /// Takes that layer in or leaves it out.
     pub fn put(&mut self, (addon, contribution): (&str, &str), is_in: bool) {
         let name = name(addon, contribution);

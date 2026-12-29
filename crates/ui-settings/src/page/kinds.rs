@@ -14,9 +14,7 @@ use ui_base::runtime::Spawner;
 use super::addons::{MoveAsked, PlaceAsked};
 use crate::drive::DriveCheck;
 use crate::free::FreeSpace;
-use crate::logic::backdrop::Backdrops;
 use crate::playback::PlaybackProbe;
-use crate::ui::bind::backdrop::Frames;
 
 /// What the page starts from.
 pub struct Setup {
@@ -51,11 +49,6 @@ pub struct Setup {
     /// Asks the player's hardware decoder what it plays in 4:4:4
     /// (`ui_player::hardware::full_chroma` in the app, a fake in tests; `crate::playback`).
     pub playback: PlaybackProbe,
-    /// The library's frame decoder, for the overlay page's backdrop (`crate::ui::bind::backdrop`):
-    /// the library's picture source in the app, synthetic frames in tests.
-    pub frames: Frames,
-    /// The overlay page's backdrop of each scope as the app kept it (`crate::logic::backdrop`).
-    pub backdrops: Backdrops,
 }
 
 /// The settings' eight pages, in the sidebar's order (About last).

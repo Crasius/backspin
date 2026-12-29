@@ -1,6 +1,6 @@
 [package]
 name = "valorant"
-description = "Auto clips of your kills, grouped by round, with the modes you choose."
+description = "Auto clips of your kills, clutches and knife kills."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "cs2"
-description = "Your clips by match, with map, score and result, and a match history."
+description = "Auto clips of your multi-kills, by match with map and score."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -30,7 +30,7 @@ use ui_view::looks::Chosen;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-#[expect(clippy::struct_excessive_bools, reason = "each is a switch of its own")]
+#[expect(clippy::struct_excessive_bools, reason = "each is one thing the user left as it is")]
 pub struct UiState {
     pub window: Option<WindowPlacement>,
     pub ui_scale: f32,

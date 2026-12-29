@@ -386,7 +386,7 @@ impl Core {
         let caller = Caller::Storage(answer);
         let provides = |own: &super::Own| own.package.setup.provides.iter().any(|own| own == SIGNS);
         if self.addons.get(id).is_some_and(provides) {
-            return self.ask_addon(caller, id, SIGNS.to_owned(), method, args);
+            return self.ask_addon(caller, id, SIGNS.to_owned(), method, args, 0);
         }
         let text = "This add-on signs no addresses";
         self.returned(caller, Err(fault(FaultKind::Failed, text)));

@@ -6,8 +6,8 @@
 //! let bytes = files::read("steam:730/game/csgo", "maps/de_mirage.png").await?;
 //! ```
 
-use backspin_contract::Blob;
-use backspin_contract::op::{Media, Offer, Op};
+use backspin_contract::answer;
+use backspin_contract::op::{Media, Op};
 use serde::de::DeserializeOwned;
 
 use crate::error::{Context, Error, Result};
@@ -16,7 +16,7 @@ use crate::run::{self, Ask};
 /// A file below a folder.
 pub async fn read(root: &str, path: &str) -> Result<Vec<u8>> {
     let (root, path) = (root.to_owned(), path.to_owned());
-    run::work::<Blob>(Op::ReadFile { root, path }).await.map(|blob| blob.0)
+    run::work(Op::ReadFile { root, path }, answer::FILE).await.map(|blob| blob.0)
 }
 
 /// A file below a folder that holds JSON, as your own type.
@@ -28,7 +28,7 @@ pub async fn read_json<T: DeserializeOwned>(root: &str, path: &str) -> Result<T>
 /// The names in a folder.
 pub async fn list(root: &str, path: &str) -> Result<Vec<String>> {
     let (root, path) = (root.to_owned(), path.to_owned());
-    run::work(Op::ListFiles { root, path }).await
+    run::work(Op::ListFiles { root, path }, answer::NAMES).await
 }
 
 /// A file on offer in the home network, until it is dropped.
@@ -41,7 +41,7 @@ pub struct Offered {
 /// Offers a file to other devices at home.
 pub async fn offer(file: Media, title: impl Into<String>) -> Result<Offered> {
     let mut ask = run::work_only(Op::Offer { file, title: title.into() });
-    if let Some(offer) = ask.progress::<Offer>().await {
+    if let Some(offer) = ask.progress(answer::OFFER).await {
         return Ok(Offered { ask, url: offer.url });
     }
     ask.await?;

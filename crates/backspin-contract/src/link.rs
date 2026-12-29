@@ -207,6 +207,9 @@ pub enum FromHost {
         addon: String,
         what: String,
         text: String,
+        /// Everything that led to it, for `backspin dev`; empty when there is no more to say.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        detail: String,
     },
     /// A line an add-on wrote, for `backspin dev`.
     Log {

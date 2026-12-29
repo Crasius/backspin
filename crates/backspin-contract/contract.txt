@@ -155,7 +155,7 @@ FromHost
   | CancelAsk (u64)
   | ClipsChanged (Vec<ClipId>)
   | Jobs (Vec<JobState>)
-  | Failed addon: String what: String text: String
+  | Failed addon: String what: String text: String detail?: String
   | Log addon: String level: crate::message::Level text: String
   | Step addon: String ops: Vec<RecorderOp> answer: Option<Answered>
   | Order order: String addon: String op: RecorderOp
@@ -205,7 +205,7 @@ ToAddon
   | Done ticket: Ticket result: Result<Blob, Fault>
   | Progress ticket: Ticket data: Blob
   | Event topic: String data: Blob
-  | Call call: u64 interface: String method: String args: Blob
+  | Call call: u64 interface: String method: String args: Blob shape?: u64
   | Changed (Changed)
   | Newer (and whatever is newer)
 Changed
@@ -299,7 +299,7 @@ Op
   | Media (MediaOp)
   | Recorder (RecorderOp)
   | Storage (StorageOp)
-  | Call interface: String method: String args: Blob
+  | Call interface: String method: String args: Blob shape?: u64
 ClipOp
   | Tag clips: Vec<ClipId> add: Vec<String> remove: Vec<String>
   | SetTitle clip: ClipId title: String
@@ -321,6 +321,7 @@ HttpRequest
   body?: Body
   secrets?: Vec<String>
   root?: Option<String>
+  timeout?: Option<Span>
 Body
   | None
   | Bytes (Blob)

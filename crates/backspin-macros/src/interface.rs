@@ -46,8 +46,7 @@ pub(crate) fn write(name: &LitStr, input: &ItemTrait) -> syn::Result<TokenStream
         impl<T: #provide> ::backspin::interface::Provide<T> for #ident {
             fn serve(
                 this: ::std::rc::Rc<T>,
-                method: &str,
-                args: ::backspin::contract::Blob,
+                asked: ::backspin::interface::Asked,
             ) -> ::core::option::Option<
                 ::core::pin::Pin<::std::boxed::Box<
                     dyn ::core::future::Future<
@@ -55,7 +54,7 @@ pub(crate) fn write(name: &LitStr, input: &ItemTrait) -> syn::Result<TokenStream
                     >,
                 >>,
             > {
-                match method {
+                match asked.method.as_str() {
                     #(#serves)*
                     _ => ::core::option::Option::None,
                 }
@@ -93,17 +92,28 @@ fn one(
         }
         ReturnType::Type(_, output) => output,
     };
+    let shape = shape(&types, output);
     let call = quote! {
         #(#docs)*
         pub async fn #ident(&self, #(#names: #types),*) -> #output {
-            ::backspin::interface::call(#name, #called, (#(#names,)*)).await
+            ::backspin::interface::call(#name, #called, #shape, (#(#names,)*)).await
         }
     };
     let serve = quote! {
         #called => ::core::option::Option::Some(::std::boxed::Box::pin(async move {
-            let (#(#names,)*): (#(#types,)*) = ::backspin::setup::arguments(&args)?;
+            let (#(#names,)*): (#(#types,)*) = asked.read(#shape)?;
             ::backspin::interface::returned(#provide::#ident(&*this, #(#names),*).await)
         })),
     };
     Ok((call, serve))
+}
+
+/// The types of a method as one number, never 0: FNV-1a over how they are written.
+fn shape(types: &[&Box<syn::Type>], output: &syn::Type) -> u64 {
+    let words = quote!(#(#types,)* -> #output).to_string();
+    let bytes = words.bytes().filter(|byte| !byte.is_ascii_whitespace());
+    let hash = bytes.fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    hash.max(1)
 }

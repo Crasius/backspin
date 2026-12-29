@@ -183,8 +183,10 @@ fn hear(
         FromHost::Log { addon, level, text } if addon == id => {
             return say(format!("  {}{text}", mark(level)));
         }
-        FromHost::Failed { addon, what, text } if addon == id || addon.is_empty() => {
-            return complain(format!("{what}: {text}"));
+        FromHost::Failed { addon, what, text, detail } if addon == id || addon.is_empty() => {
+            // The whole of it begins with the words the user read.
+            let all = if detail.is_empty() { text } else { detail };
+            return complain(format!("{what}: {all}"));
         }
         _ => return,
     };

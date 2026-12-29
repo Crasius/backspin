@@ -10,6 +10,7 @@ use backspin_contract::view::Node;
 
 use crate::Addon;
 use crate::action::Task;
+use crate::interface::Asked;
 use crate::run::{self, Calling, Draw, Host, Program};
 use crate::setup::Setup;
 
@@ -77,8 +78,8 @@ impl<T: Addon> Program for Runs<T> {
         heard.filter_map(|(_, heard)| heard(Rc::clone(&self.this), data)).collect()
     }
 
-    fn call(&self, interface: &str, method: &str, args: Blob) -> Option<Calling> {
-        let (_, served) = self.setup.served.iter().find(|(own, _)| *own == interface)?;
-        served(Rc::clone(&self.this), method, args)
+    fn call(&self, asked: Asked) -> Option<Calling> {
+        let (_, served) = self.setup.served.iter().find(|(own, _)| *own == asked.interface)?;
+        served(Rc::clone(&self.this), asked)
     }
 }

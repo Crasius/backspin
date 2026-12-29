@@ -15,11 +15,12 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use backspin_contract::answer::Kind;
 use backspin_contract::clip::ClipId;
 use backspin_contract::message::Ticket;
 use backspin_contract::op::{Fault, FaultKind, Op};
-use backspin_contract::{Blob, encode};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use crate::core::Event;
 use crate::library::{Library, fault};
@@ -120,10 +121,9 @@ impl Work {
         Ok(())
     }
 
-    /// Tells the add-on how it goes; what an operation gives is written at it in
-    /// `backspin_contract::op` (a part from 0 to 1 for most).
-    pub fn progress<T: Serialize>(&self, data: &T) {
-        self.send(Event::Progress { key: self.key.clone(), data: Blob(encode(data)) });
+    /// Tells the add-on how it goes: [`backspin_contract::answer::PART`] for most.
+    pub fn progress<T: Serialize + DeserializeOwned>(&self, kind: Kind<T>, data: &T) {
+        self.send(Event::Progress { key: self.key.clone(), data: kind.write(data) });
     }
 
     /// Asks the user whether these clips may go there, and waits for the answer; no is a fault.

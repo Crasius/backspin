@@ -13,9 +13,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::is_default;
 use crate::place::{Contribution, Place};
 use crate::view::Icon;
+use crate::{is_default, keys, name_of};
 
 /// Whether `id` can name an add-on: words of small letters and digits with `-` between them, at
 /// most 48 characters, and no name Windows keeps for a device. It is then safe as a folder, a
@@ -133,6 +133,18 @@ impl Setup {
                 ));
             }
         }
+        let mut taken = std::collections::BTreeMap::new();
+        for (own, text) in
+            self.contributions.iter().filter_map(|own| Some((own, own.key.as_ref()?)))
+        {
+            let Some(key) = keys::normal(text) else {
+                problems.push(format!("`{text}` is no key: write it like `Ctrl+Shift+D` or `F9`"));
+                continue;
+            };
+            if let Some(other) = taken.insert((name_of(&own.place), &own.game, key), &own.id) {
+                problems.push(format!("`{other}` and `{}` have the same key, `{text}`", own.id));
+            }
+        }
         let keys: std::collections::BTreeSet<_> =
             self.settings.iter().map(|own| &own.key).collect();
         for own in &self.settings {
@@ -247,8 +259,8 @@ impl Permission {
         };
         (!is_right).then(|| {
             format!(
-                "{self:?} says more, or less, than it means: a host is `example.com` or \
-                 `*.example.com`, a folder `appdata:Name`, `steam:730/game` or `riot:valorant`"
+                "{self:?} says more, or less, than it means: a host is `example.com`, \
+                 `*.example.com` or, without a port, `127.0.0.1`, a folder `appdata:Name`, `steam:730/game` or `riot:valorant`"
             )
         })
     }

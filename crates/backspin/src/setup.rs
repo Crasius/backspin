@@ -26,12 +26,11 @@ use backspin_contract::place::{
     Badge, Card, Content, Contribution, NamedPicture, Place, Subject, WallFilter,
 };
 use backspin_contract::view::{Icon, Kind, Node, Picture, Tone};
-use backspin_contract::{Blob, decode, name_of, package};
+use backspin_contract::{Blob, name_of, package};
 
 use crate::action::{Action, Handler, Task};
-use crate::error::{Error, Result};
 use crate::event::Event;
-use crate::interface::Provide;
+use crate::interface::{Asked, Provide};
 use crate::region::{self, Fills};
 use crate::run::Calling;
 use crate::settings::Settings;
@@ -42,7 +41,7 @@ type Drawn<T> = Rc<dyn Fn(&Rc<T>, &Subject, &mut Vec<Handler>) -> Content>;
 type Stands<T> = Rc<dyn Fn(&T) -> bool>;
 type Runs<T> = Rc<dyn Fn(Rc<T>, Subject) -> Option<Task>>;
 type Heard<T> = Rc<dyn Fn(Rc<T>, &Blob) -> Option<Task>>;
-type Served<T> = Rc<dyn Fn(Rc<T>, &str, Blob) -> Option<Calling>>;
+type Served<T> = Rc<dyn Fn(Rc<T>, Asked) -> Option<Calling>>;
 
 /// One thing that was added.
 pub(crate) struct Added<T> {
@@ -608,7 +607,7 @@ impl<T: 'static> Setup<T> {
     /// Provides an interface to other add-ons ([`crate::interface`]).
     pub fn provide<I: Provide<T>>(&mut self) {
         self.says.provides.push(I::NAME.to_owned());
-        self.served.push((I::NAME, Rc::new(|this, method, args| I::serve(this, method, args))));
+        self.served.push((I::NAME, Rc::new(I::serve)));
     }
 
     /// Cannot work without an interface: without it the app says which add-on is missing.
@@ -952,56 +951,43 @@ impl Mark {
     }
 }
 
-/// What an add-on says on a clip's card ([`Setup::card`]).
+/// What an add-on says on a clip's card ([`Setup::card`]):
+/// `CardFace::new().title("Ace").badge(badge(Icon::TROPHY))`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CardFace(pub(crate) Card);
 
 impl CardFace {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     /// Stands in the place of the title when the user gave the clip none.
-    pub fn title(title: impl Into<String>) -> Self {
-        Self::default().with_title(title)
-    }
-
-    /// The second line.
-    pub fn line(line: impl Into<String>) -> Self {
-        Self::default().with_line(line)
-    }
-
-    /// A mark in the picture's corner.
-    pub fn badge(badge: Badge) -> Self {
-        Self::default().with_badge(badge)
-    }
-
     #[must_use]
-    pub fn with_title(mut self, title: impl Into<String>) -> Self {
+    pub fn title(mut self, title: impl Into<String>) -> Self {
         self.0.title = title.into();
         self
     }
 
+    /// The second line.
     #[must_use]
-    pub fn with_line(mut self, line: impl Into<String>) -> Self {
+    pub fn line(mut self, line: impl Into<String>) -> Self {
         self.0.line = line.into();
         self
     }
 
+    /// A mark in the picture's corner.
     #[must_use]
-    pub fn with_badge(mut self, badge: Badge) -> Self {
+    pub fn badge(mut self, badge: Badge) -> Self {
         self.0.badges.push(badge);
         self
     }
 
     /// A small round picture before the words.
     #[must_use]
-    pub fn with_picture(mut self, picture: Picture) -> Self {
+    pub fn picture(mut self, picture: Picture) -> Self {
         self.0.picture = Some(picture);
         self
     }
-}
-
-/// The arguments of a call, for the code `#[interface]` writes.
-#[doc(hidden)]
-pub fn arguments<A: serde::de::DeserializeOwned>(args: &Blob) -> Result<A> {
-    decode(&args.0).map_err(Error::from)
 }
 
 #[cfg(test)]

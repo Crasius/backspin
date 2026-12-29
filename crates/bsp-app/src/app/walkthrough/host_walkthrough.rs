@@ -126,6 +126,7 @@ fn what_the_host_refuses_is_said_with_the_add_ons_name() {
         addon: addon.to_owned(),
         what: "open".to_owned(),
         text: text.to_owned(),
+        detail: String::new(),
     };
     host.say(refused("matches", "Too many of its pages are open"));
     stage.settle();

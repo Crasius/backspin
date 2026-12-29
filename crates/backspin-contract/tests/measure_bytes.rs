@@ -5,7 +5,7 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use backspin_contract::clip::{Clip, ClipId, Moment, Span, Time};
-use backspin_contract::view::{Icon, Kind, Look, Node, On, TextStyle};
+use backspin_contract::view::{Icon, Kind, Look, Node, On, Reaction, TextStyle};
 use backspin_contract::{Blob, decode, encode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -26,7 +26,7 @@ fn tree() -> Node {
             is_busy: false,
         };
         let mut open = node(button, Vec::new());
-        open.on.push((On::Click, at));
+        open.on.push(Reaction { on: On::Click, action: at });
         let look = Look { grow: 1.0, hint: "Victory".into(), ..Look::default() };
         let name = Node { look, ..word(format!("Match {at}")) };
         node(Kind::Row, vec![node(icon, Vec::new()), name, word("12/3/7".into()), open])

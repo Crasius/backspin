@@ -10,6 +10,7 @@ use backspin_contract::package::{
     CODE_FILE, COMPILED_FILE, PACKAGE_FILE, Package, Permission, SettingKind, Setup,
 };
 use backspin_contract::place::{Contribution, Place};
+use bsp_integration::Description;
 use bsp_wasm::Engine;
 
 use crate::build::{self, Speed};
@@ -119,6 +120,14 @@ pub(crate) fn make(engine: &Engine, own: &Project, module: Option<&Path>) -> Res
         wasm = Some(read);
     } else {
         let problems = package.setup.problems();
+        if !problems.is_empty() {
+            return Err(problems.join("\n       "));
+        }
+    }
+    // What holds for every game. That some of it is for the games of Backspin alone says the
+    // running Backspin, which knows whose the package is.
+    for game in &package.setup.games {
+        let problems = Description::read(game)?.problems(true);
         if !problems.is_empty() {
             return Err(problems.join("\n       "));
         }

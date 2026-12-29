@@ -136,14 +136,14 @@ impl Row for Moved {
         [a, b, c, d, e, f, g, h, self.buttons.0, self.wheel.cast_unsigned()]
     }
 
-    fn from_bytes([a, b, c, d, e, f, g, h, buttons, wheel]: [u8; 10]) -> Self {
-        Self {
+    fn from_bytes([a, b, c, d, e, f, g, h, buttons, wheel]: [u8; 10]) -> Option<Self> {
+        Some(Self {
             at: i32::from_le_bytes([a, b, c, d]),
             x: i16::from_le_bytes([e, f]),
             y: i16::from_le_bytes([g, h]),
             buttons: Buttons(buttons),
             wheel: wheel.cast_signed(),
-        }
+        })
     }
 }
 
@@ -183,14 +183,16 @@ impl Row for Pressed {
         [a, b, c, d, e, f, press]
     }
 
-    fn from_bytes([a, b, c, d, e, f, press]: [u8; 7]) -> Self {
+    fn from_bytes([a, b, c, d, e, f, press]: [u8; 7]) -> Option<Self> {
         let press = match press {
+            0 => Press::Up,
             1 => Press::Down,
             2 => Press::Hidden,
             3 => Press::Shown,
-            _ => Press::Up,
+            _ => return None,
         };
-        Self { at: i32::from_le_bytes([a, b, c, d]), key: Key(u16::from_le_bytes([e, f])), press }
+        let (at, key) = (i32::from_le_bytes([a, b, c, d]), Key(u16::from_le_bytes([e, f])));
+        Some(Self { at, key, press })
     }
 }
 
@@ -221,11 +223,11 @@ impl Row for Depth {
         [a, b, c, d, e, f, g, h]
     }
 
-    fn from_bytes([a, b, c, d, e, f, g, h]: [u8; 8]) -> Self {
-        Self {
+    fn from_bytes([a, b, c, d, e, f, g, h]: [u8; 8]) -> Option<Self> {
+        Some(Self {
             at: i32::from_le_bytes([a, b, c, d]),
             key: Key(u16::from_le_bytes([e, f])),
             depth: u16::from_le_bytes([g, h]),
-        }
+        })
     }
 }

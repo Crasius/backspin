@@ -19,6 +19,7 @@ test-support = ["bsp-model/test-support"]
 # The packages of the add-on platform (src/packages.rs).
 backspin-contract.workspace = true
 bsp-i18n.workspace = true
+bsp-integration.workspace = true
 bsp-model.workspace = true
 serde.workspace = true
 serde_json.workspace = true

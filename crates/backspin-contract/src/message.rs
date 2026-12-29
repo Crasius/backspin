@@ -150,6 +150,7 @@ pub struct RunId(pub u64);
 
 /// A run of a game, from its start to its end.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GameRun {
     /// This run and no other; the same game started again has another one.
     pub id: RunId,

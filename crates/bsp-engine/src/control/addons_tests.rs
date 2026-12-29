@@ -7,6 +7,7 @@ use backspin_contract::clip::Span;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use bsp_integration::{Said, SaidEvent};
+use bsp_model::clip::facets::FacetKind;
 use bsp_model::clip::{ClipKind, Sidecar};
 use bsp_model::settings::Settings;
 
@@ -32,7 +33,10 @@ fn harness(name: &str, game: &str, settings: Settings) -> (Harness, Told) {
     let told = Told::default();
     let to = told.clone();
     let tell = move |said| to.0.lock().unwrap().push(said);
-    harness.control.addons = Addons::new(Arc::new(tell), RunBook::default());
+    let control = &mut harness.control;
+    control.addons = Addons::new(Arc::new(tell), RunBook::default());
+    let own = began(control, &control.runs[0].sighting, at(0));
+    control.runs[0].told = own;
     (harness, told)
 }
 
@@ -221,14 +225,60 @@ fn a_recording_the_user_stopped_does_not_come_back_before_the_next_match() {
         [ended("one began", None), ended("one", None), ended("two", Some(FaultKind::Declined))];
     assert_eq!(ends(&told), refused);
 
-    harness.control.addons.opened(&GameId::new("cs2"));
+    plays(&mut harness, "cs2", 11, Some("de_dust2"));
     record(&mut harness, "two again");
     assert_eq!(ends(&told), [ended("two again", Some(FaultKind::Declined))], "another game's");
-    harness.control.addons.opened(&GameId::new(ADDON));
+    plays(&mut harness, ADDON, 12, Some("Monaco"));
     record(&mut harness, "three");
     assert_eq!(ends(&told), [ended("three began", None)]);
     assert!(is_recording(&harness));
     harness.end();
+}
+
+/// The game's source states that it is in a match on `map` since `second`, or in none.
+fn plays(harness: &mut Harness, game: &str, second: i64, map: Option<&str>) {
+    let facet = |map: &str| Facet { kind: FacetKind::Map, value: map.to_owned() };
+    let stated: Vec<Facet> = map.map(facet).into_iter().collect();
+    clips::match_stated(&mut harness.control, &GameId::new(game), at(second), &stated);
+}
+
+/// An engine that is built anew after a lock hears of the same match again, and of the ones before
+/// it: the user's word holds until another one begins.
+#[test]
+fn what_the_user_stopped_stays_stopped_through_a_new_engine() {
+    let (book, game) = (RunBook::default(), GameId::new(ADDON));
+    let engine = |name| {
+        let mut harness = Harness::with_runs(name, Scope::default(), settings());
+        let told = Told::default();
+        let to = told.clone();
+        let tell = Arc::new(move |said| to.0.lock().unwrap().push(said));
+        harness.control.addons = Addons::new(tell, book.clone());
+        harness.focus(Some(&game));
+        harness.see(&game, 1);
+        harness.run_to(at(10));
+        (harness, told)
+    };
+    let (mut before, told) = engine("addon-before-lock");
+    plays(&mut before, ADDON, 3, Some("Monaco"));
+    let run = run_of(&before, ADDON);
+    record(&mut before, "one");
+    switches_off(&mut before);
+    assert!(ends(&told).contains(&ended("one began", None)));
+    before.end();
+
+    let (mut after, told) = engine("addon-after-lock");
+    assert_eq!(run_of(&after, ADDON), run, "the same process");
+    record(&mut after, "two");
+    plays(&mut after, ADDON, 2, None);
+    plays(&mut after, ADDON, 3, Some("Monaco"));
+    record(&mut after, "three");
+    let declined = |name| ended(name, Some(FaultKind::Declined));
+    assert_eq!(ends(&told), [declined("two"), declined("three")]);
+    plays(&mut after, ADDON, 8, None);
+    plays(&mut after, ADDON, 9, Some("Monaco"));
+    record(&mut after, "four");
+    assert_eq!(ends(&told), [ended("four began", None)], "the next match, on the same map");
+    after.end();
 }
 
 /// An add-on that stops, or the host with all of them, ends its recording and what it said.
@@ -349,13 +399,14 @@ fn the_end_of_a_game_is_told_after_its_last_clip() {
 #[test]
 fn a_run_keeps_its_name_through_a_new_engine() {
     let (book, cs2) = (RunBook::default(), GameId::new("cs2"));
-    let first = book.open((&cs2, 7), "Counter-Strike 2", Time(1_000));
-    let again = book.open((&cs2, 7), "Counter-Strike 2", Time(9_000));
+    let first = book.open((&cs2, 7), "Counter-Strike 2", (at(1), Time(1_000)));
+    let again = book.open((&cs2, 7), "Counter-Strike 2", (at(9), Time(9_000)));
     assert_eq!(first, again);
-    let other = book.open((&cs2, 8), "Counter-Strike 2", Time(1_000));
+    let other = book.open((&cs2, 8), "Counter-Strike 2", (at(1), Time(1_000)));
     assert_ne!(first.id, other.id, "also when the clock says the same");
     book.keep(std::slice::from_ref(&other));
-    assert_ne!(book.open((&cs2, 7), "Counter-Strike 2", Time(9_000)).id, first.id, "it was over");
+    let anew = book.open((&cs2, 7), "Counter-Strike 2", (at(9), Time(9_000)));
+    assert_ne!(anew.id, first.id, "it was over");
 }
 
 /// A bookmark keeps the words of the add-on that set it, in a clip of the key and in an auto clip;
@@ -461,6 +512,70 @@ fn many_steps_wake_the_control_thread_once() {
     take(&mut harness.control, Until::Piece);
     steps(3);
     assert_eq!(harness.wakes(), 1, "a turn took some, so the next word wakes again");
+    harness.end();
+}
+
+/// A host that says one more thing for each the control thread takes: one wake lies in the channel
+/// at most, so the user's order still fits, and nothing is left without one.
+#[test]
+fn an_add_on_that_never_stops_leaves_room_for_the_user() {
+    let (mut harness, _) = harness("addon-never-stops", ADDON, settings());
+    let door = door(&harness);
+    let step = |number: usize| step_of(ADDON, vec![score(&number.to_string())]);
+    let room = crate::control::CONTROL_MESSAGES;
+    let numbers: Vec<u64> = (0..room).map(|number| door.say(step(number))).collect();
+    assert!(matches!(harness.receive(), Some(ControlMessage::Addons)));
+    for (at, number) in numbers.into_iter().enumerate() {
+        take(&mut harness.control, Until::Step(number));
+        door.say(step(room + at));
+    }
+    let pressed = harness.control.clock.now();
+    let order = ControlMessage::Command(PipelineCommand::Bookmark { at: pressed });
+    assert!(harness.control.sender.try_send(order).is_ok(), "the user's order fits");
+    assert_eq!(harness.wakes(), 1);
+    assert!(waits(&harness.control));
+    harness.end();
+}
+
+/// A step that does not fit is lost with its facts. The kill that came with it says nothing of the
+/// score, and so does the next one of a step without a word; the score is there again once the
+/// add-on said it.
+#[test]
+fn a_kill_after_a_lost_step_says_no_score_rather_than_the_old_one() {
+    const LEAGUE: &str = "league-of-legends";
+    let (mut harness, _) = harness("addon-lost-step", LEAGUE, settings());
+    let game = GameId::new(LEAGUE);
+    let door = door(&harness);
+    harness.run_to(at(20));
+    let answer = |second, step| {
+        let event =
+            SaidEvent { kind: KILL.to_owned(), value: 0, lead: TimeSpan::ZERO, time: at(second) };
+        let said = Said { events: vec![event], step: Some(step), ..Said::default() };
+        ControlMessage::Poll(Box::new(PollUpdate::Said(game.clone(), said)), at(20))
+    };
+    for _ in 1..MOST_WAITING {
+        door.say(step_of("heart-rate", vec![score("140")]));
+    }
+    let known = door.say(step_of(LEAGUE, vec![score("4/2/3")]));
+    let lost = door.say(step_of(LEAGUE, vec![score("5/2/3")]));
+    let silent = door.say(step_of(LEAGUE, Vec::new()));
+    let mut answers = vec![answer(16, known), answer(17, lost), answer(18, silent)];
+    take(&mut harness.control, Until::Step(known));
+    let again = door.say(step_of(LEAGUE, vec![score("6/2/3")]));
+    answers.push(answer(19, again));
+    for answer in answers {
+        let until = before(&answer).expect("its step goes first");
+        take(&mut harness.control, until);
+        harness.control.handle(answer);
+    }
+    let events: Vec<_> = harness.run(&game).events.within(at(0), at(60)).collect();
+    let says = events.iter().map(|event| {
+        let known = harness.control.known.of_event(&game, event);
+        assert!(known.contains_key("heart-rate/score"), "another add-on's stays");
+        known.get("league-of-legends/score").cloned()
+    });
+    let said = |value: &str| Some(STANDARD.encode(value));
+    assert_eq!(says.collect::<Vec<_>>(), [said("4/2/3"), None, None, said("6/2/3")]);
     harness.end();
 }
 

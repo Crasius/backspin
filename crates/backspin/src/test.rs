@@ -39,14 +39,14 @@ use backspin_contract::message::{
 pub use backspin_contract::op::Op;
 use backspin_contract::op::{
     Answer, ClipOp, Compose, Fault, FaultKind, HttpReply, HttpRequest, Media, MediaOp, Offer,
-    Query, Question, RecorderOp, Samples, Target, Track, Words, origin_of,
+    Query, Question, RecorderOp, Samples, SignIn, Target, Track, Words, origin_of,
 };
 use backspin_contract::package::{
     Entered, Permission, SettingValue, SettingValues, Setup, missing_for, reaches,
 };
-use backspin_contract::place::{Card, Content, Contribution, Group, Mark, WallFilter};
+use backspin_contract::place::{Card, Content, Contribution, Does, Group, Mark, WallFilter};
 pub use backspin_contract::place::{Place, Subject};
-use backspin_contract::storage::{Published, SignIn, Storage, StorageOp, StorageState};
+use backspin_contract::storage::{Published, Storage, StorageOp, StorageState};
 use backspin_contract::view::{self, BoardPart, Kind, MenuEntry, Node, On, PickRow, Spot, Value};
 use backspin_contract::{Blob, answer, decode, encode};
 use serde::Serialize;
@@ -408,7 +408,7 @@ impl<T: Addon> TestApp<T> {
     /// An app in which something was there before the add-on ran for the first time.
     ///
     /// ```ignore
-    /// let mut app = TestApp::<Organise>::before(|app| app.file("backspin:earlier", "collections.json", OLD));
+    /// let mut app = TestApp::<Organise>::before(|app| app.saved_before("Shelf", &old));
     /// ```
     pub fn before(prepare: impl FnOnce(&mut Self)) -> Self {
         Self::with("test", Library::in_a_new_world(), prepare)
@@ -912,7 +912,11 @@ impl<T: Addon> TestApp<T> {
     /// # Panics
     /// When the add-on has none of that title.
     pub fn pick(&mut self, title: &str, clips: impl IntoIterator<Item = ClipId>) {
-        let own = self.setup.contributions.iter().find(|own| own.runs && own.title == title);
+        let own = self
+            .setup
+            .contributions
+            .iter()
+            .find(|own| own.does == Does::Runs && own.title == title);
         let own = own.unwrap_or_else(|| panic!("`setup` adds nothing called `{title}` to pick"));
         let clips: Vec<Clip> = clips.into_iter().map(|id| self.clip_now(id)).collect();
         let subject = if clips.is_empty() { Subject::None } else { Subject::Clips(clips) };
@@ -1761,7 +1765,7 @@ impl<T: Addon> Shown<'_, T> {
     pub fn picks(&mut self, row: &str, is_on: bool) -> &mut Self {
         let row = rows(self.tree()).into_iter().find(|own| own.label == row);
         let key = row.unwrap_or_else(|| panic!("there is no such row to pick")).key.clone();
-        self.change(On::Pick, Value::Picked(key, is_on))
+        self.change(On::Pick, Value::Picked { key, is_on })
     }
 
     /// Moves or sizes a part of a board, by what it is called, to `at` and `size`.

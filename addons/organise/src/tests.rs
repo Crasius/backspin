@@ -8,7 +8,7 @@ use backspin::test::{Shown, TestApp, clip};
 use super::*;
 use crate::rail::Key;
 
-/// As an earlier Backspin wrote it: Highlights [Aces, by a rule], Funny.
+/// As an earlier Backspin wrote it and the host hands it over: Highlights [Aces, by a rule], Funny.
 const EARLIER: &str = r#"{"version":1,"collections":[
     {"id":"0000000000000000000000000000000a","name":"Highlights"},
     {"id":"0000000000000000000000000000000b","name":"Aces",
@@ -22,7 +22,8 @@ const FUNNY: Id = Id(0xc);
 type App = TestApp<Organise>;
 
 fn app() -> App {
-    App::before(|app| app.file(EARLIER_FOLDER, EARLIER_FILE, EARLIER))
+    let tree: serde_json::Value = serde_json::from_str(EARLIER).unwrap();
+    App::before(|app| app.saved_before("Shelf", &serde_json::json!({ "tree": tree })))
 }
 
 fn rail(app: &mut App) -> Shown<'_, Organise> {
@@ -62,11 +63,11 @@ fn ace(tags: &[&str]) -> Clip {
 }
 
 #[test]
-fn what_the_user_had_is_there_at_the_first_start_and_once() {
+fn what_the_user_had_is_there_from_the_first_start_on() {
     let mut app = app();
     let by_rule = app.clip(ace(&["best"]));
     let by_hand = app.clip(clip("cs2"));
-    app.fact(by_hand, "backspin", &Earlier(vec![HIGHLIGHTS, FUNNY]));
+    app.fact(by_hand, "test", &Filed { collections: vec![HIGHLIGHTS, FUNNY] });
 
     for _ in 0..2 {
         assert_eq!(count(&mut app, "Highlights"), "2", "its own and those of Aces");
@@ -81,23 +82,7 @@ fn what_the_user_had_is_there_at_the_first_start_and_once() {
         app = app.started_again();
     }
     let lines = rail(&mut app).tree().words().iter().filter(|word| **word == "Funny").count();
-    assert_eq!(lines, 1, "the second start takes nothing over again");
-}
-
-#[test]
-fn a_file_that_cannot_be_read_loses_nothing() {
-    let mut app = App::before(|app| app.file(EARLIER_FOLDER, EARLIER_FILE, "{ damaged"));
-    assert_eq!(app.failed(), ["Your earlier collections could not be read"]);
-    let one = app.clip(clip("cs2"));
-    app.fact(one, "backspin", &Earlier(vec![FUNNY]));
-    rail(&mut app).click("New collection").drop_clips("New collection", [one]);
-
-    let mut app = app.started_again();
-    assert_eq!(app.failed(), ["Your earlier collections could not be read"], "it tried again");
-    app.file(EARLIER_FOLDER, EARLIER_FILE, EARLIER);
-    let mut app = app.started_again();
-    assert_eq!(count(&mut app, "Funny"), "1", "it was kept although nobody knew it yet");
-    assert_eq!(count(&mut app, "New collection"), "1");
+    assert_eq!(lines, 1);
 }
 
 #[test]
@@ -181,7 +166,7 @@ fn a_collection_goes_only_when_the_user_says_so_and_its_clips_stay() {
 fn a_selection_is_added_while_typing() {
     let mut app = app();
     let (one, two) = (app.clip(ace(&["best"])), app.clip(clip("cs2")));
-    app.fact(two, "backspin", &Earlier(vec![FUNNY]));
+    app.fact(two, "test", &Filed { collections: vec![FUNNY] });
     app.pick("Add to collection…", [one, two]);
     let mut sheet = app.sheet();
     let rows: Vec<_> = sheet

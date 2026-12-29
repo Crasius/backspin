@@ -15,7 +15,7 @@ struct Clips;
 
 impl Pictures for Clips {
     fn picture(&self, picture: &Picture) -> Option<Image> {
-        let (Picture::Clip(_) | Picture::ClipAt(..)) = picture else { return None };
+        let (Picture::Clip(_) | Picture::ClipAt { .. }) = picture else { return None };
         let row: Vec<u8> = (0..=255).flat_map(|x| [x, 60, 255 - x, 255]).collect();
         Some(Image { width: 256, height: 144, pixels: row.repeat(144) })
     }

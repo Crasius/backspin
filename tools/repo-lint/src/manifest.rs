@@ -25,7 +25,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // Layer 1.
     ("bsp-testkit", &["bsp-model"], &[]),
     ("bsp-ring", &["bsp-model"], &["bsp-testkit"]),
-    ("bsp-store", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
+    ("bsp-store", &["backspin-contract", "bsp-model", "bsp-integration"], &["bsp-testkit"]),
     ("bsp-input", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-ipc", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-integration", &["bsp-model"], &[]),
@@ -37,8 +37,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ("game-*", &["bsp-model", "bsp-integration"], &[]),
     (
         "bsp-games",
-        &["bsp-model", "bsp-integration", "bsp-store", "game-*"],
-        &["backspin-contract", "bsp-detect"],
+        &["bsp-model", "bsp-integration", "bsp-store", "backspin-contract", "game-*"],
+        &["bsp-detect"],
     ),
     // The clip trigger policy, pure: the engine's runs, the match report's replay and the app's
     // split of a long recording decide by it.
@@ -251,6 +251,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "backspin",
             "backspin-contract",
             "backspin-words",
+            "bsp-integration",
             "bsp-ipc",
             "bsp-model",
             "bsp-store",

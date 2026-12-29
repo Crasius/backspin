@@ -11,7 +11,7 @@ use backspin_contract::clip::{Clip, ClipId, Span, Time};
 use backspin_contract::message::{FromAddon, GameRun, Level, RunId, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Question, Words};
 use backspin_contract::package::Setup;
-use backspin_contract::place::{Contribution, Place, Subject};
+use backspin_contract::place::{Contribution, Does, Place, Subject};
 
 use crate::{Code, Engine, Instance, Limits, Unusable};
 
@@ -121,7 +121,7 @@ pub(crate) fn try_places(
 /// What a place is about when it is tried; nothing for one that only runs, or whose subject only
 /// another add-on knows.
 fn subject_for(own: &Contribution) -> Option<Subject> {
-    if own.runs && !own.asks {
+    if own.does == Does::Runs {
         return None;
     }
     let game = own.game.clone().unwrap_or_else(|| GAME.to_owned());

@@ -6,9 +6,8 @@
 
 use backspin::http::Request;
 use backspin::prelude::*;
-use backspin::storage::{
-    Begin, Begun, HeldPart, ObjectAddress, PartAddress, ReadAddress, SignIn, Stored,
-};
+use backspin::settings::SignIn;
+use backspin::storage::{Begin, Begun, HeldPart, ObjectAddress, PartAddress, ReadAddress, Stored};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};

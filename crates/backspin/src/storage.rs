@@ -28,12 +28,13 @@ use std::pin::Pin;
 use backspin_contract::answer;
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Answer, Op, Question};
+pub(crate) use backspin_contract::storage::STORAGE;
 use backspin_contract::storage::StorageOp;
 
 pub use backspin_contract::storage::{
     Begin, Begun, Bringing, Check, Doing, Failed, Folder, HeldPart, Hours, Line, ObjectAddress,
-    PartAddress, Published, Quality, ReadAddress, Rules, S3, SignIn, Signed, Space, Storage,
-    StorageState, Stored, Upload, WhichParts,
+    PartAddress, Published, Quality, ReadAddress, Rules, S3, Signed, Space, Storage, StorageState,
+    Stored, Upload, WhichParts,
 };
 
 use crate::error::Result;

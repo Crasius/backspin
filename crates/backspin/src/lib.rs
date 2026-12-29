@@ -214,7 +214,7 @@ pub mod prelude {
     pub use crate::contract::clip::{
         Clip, ClipId, Moment, Origin, Span, Time, hours, millis, mins, secs,
     };
-    pub use crate::contract::drawing::{Anchor, Color, Dot, Drawing, Face, Shape};
+    pub use crate::contract::drawing::{Anchor, Color, Dot, Drawing, Face, Shape, Stroke};
     pub use crate::contract::message::GameRun;
     pub use crate::contract::op::{FaultKind, Media, Target, Track};
     pub use crate::contract::package::{Permission, Theme};

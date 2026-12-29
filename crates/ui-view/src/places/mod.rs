@@ -48,7 +48,7 @@ use backspin_contract::link::{About, AddonState, FromHost, JobState, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::op::Fault;
 use backspin_contract::package::{Permission, SettingValue, SettingValues};
-use backspin_contract::place::{Content, Place};
+use backspin_contract::place::{Content, Does, Place};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, decode, encode};
 use ui_theme::theme::look::Look;
@@ -470,7 +470,7 @@ impl Places {
     /// Whether a contribution is there now: one that decides it itself is asked, and is not there
     /// until it has said so.
     pub fn stands(&self, added: &Added) -> bool {
-        !added.contribution.asks
+        added.contribution.does != Does::Asks
             || self.show(added, About::Whether).is_some_and(|said| *said != Content::Nothing)
     }
 
@@ -829,7 +829,7 @@ mod tests {
         let (host, places, added, _) = page();
         assert!(places.stands(&added), "one that never said it would decide");
         let mut contribution = added.contribution.clone();
-        contribution.asks = true;
+        contribution.does = Does::Asks;
         let added = Added { contribution, ..added.as_ref().clone() };
         assert!(!places.stands(&added));
         let asked = host.said.borrow().last().cloned();

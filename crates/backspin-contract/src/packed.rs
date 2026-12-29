@@ -1,5 +1,6 @@
 //! Long lists of small rows, written as one block of bytes: a thousand moves of a mouse in ten
-//! thousand bytes, read without looking at each one's field names.
+//! thousand bytes, read without looking at each one's field names. The first byte says which form
+//! the rows have ([`Row::FORM`]); no byte at all is no row.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -15,9 +16,13 @@ pub trait Row: Copy {
     type Bytes: AsRef<[u8]> + for<'a> TryFrom<&'a [u8]>;
     /// How many those are.
     const LEN: usize;
+    /// Which form the bytes have. A row that changes takes the next one, and who knows only
+    /// another refuses it instead of reading nonsense.
+    const FORM: u8 = 1;
 
     fn to_bytes(self) -> Self::Bytes;
-    fn from_bytes(bytes: Self::Bytes) -> Self;
+    /// Nothing for bytes that are no row.
+    fn from_bytes(bytes: Self::Bytes) -> Option<Self>;
 }
 
 /// A list of [`Row`]s; used like the `Vec` it is.
@@ -57,7 +62,11 @@ impl<T> FromIterator<T> for Packed<T> {
 
 impl<T: Row> Serialize for Packed<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut bytes = Vec::with_capacity(self.0.len() * T::LEN);
+        if self.0.is_empty() {
+            return serializer.serialize_bytes(&[]);
+        }
+        let mut bytes = Vec::with_capacity(1 + self.0.len() * T::LEN);
+        bytes.push(T::FORM);
         for row in &self.0 {
             bytes.extend_from_slice(row.to_bytes().as_ref());
         }
@@ -66,11 +75,16 @@ impl<T: Row> Serialize for Packed<T> {
 }
 
 fn rows<T: Row, E: serde::de::Error>(bytes: &[u8]) -> Result<Packed<T>, E> {
+    let Some((form, bytes)) = bytes.split_first() else { return Ok(Packed::default()) };
+    if *form != T::FORM {
+        return Err(E::custom(format_args!("rows of form {form}, and this one is {}", T::FORM)));
+    }
     if !bytes.len().is_multiple_of(T::LEN) {
         return Err(E::custom(format_args!("{} bytes are no rows of {}", bytes.len(), T::LEN)));
     }
-    let rows = bytes.chunks_exact(T::LEN).filter_map(|row| T::Bytes::try_from(row).ok());
-    Ok(rows.map(T::from_bytes).collect())
+    let row = |row| T::from_bytes(T::Bytes::try_from(row).ok()?);
+    let rows: Option<Vec<T>> = bytes.chunks_exact(T::LEN).map(row).collect();
+    rows.map(Packed).ok_or_else(|| E::custom("a row holds what no row can"))
 }
 
 impl<'de, T: Row> Deserialize<'de> for Packed<T> {
@@ -100,7 +114,7 @@ impl<'de, T: Row> Deserialize<'de> for Packed<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::{Buttons, Moved};
+    use crate::input::{Buttons, Moved, Press, Pressed};
     use crate::{decode, encode};
 
     #[test]
@@ -108,10 +122,29 @@ mod tests {
         let moved = Moved { at: -5000, x: -300, y: 7, buttons: Buttons::RIGHT, wheel: -1 };
         let rows: Packed<Moved> = vec![moved, Moved { at: 12, ..moved }].into();
         let bytes = encode(&rows);
-        assert_eq!(bytes.len(), 2 + 2 * Moved::LEN, "a mark, a length and the rows");
+        assert_eq!(bytes.len(), 3 + 2 * Moved::LEN, "a mark, a length, the form and the rows");
         assert_eq!(decode::<Packed<Moved>>(&bytes).unwrap(), rows);
         let json = serde_json::to_string(&rows).unwrap();
         assert_eq!(serde_json::from_str::<Packed<Moved>>(&json).unwrap(), rows);
-        assert!(decode::<Packed<Moved>>(&encode(&Blob(vec![0; Moved::LEN + 1]))).is_err());
+        let read = |form: u8, len: usize| {
+            let mut own = vec![0; len];
+            own.insert(0, form);
+            decode::<Packed<Moved>>(&encode(&Blob(own)))
+        };
+        assert_eq!(read(1, Moved::LEN).unwrap().len(), 1);
+        assert!(read(1, Moved::LEN + 1).is_err());
+        assert!(read(2, Moved::LEN).is_err(), "a form of a later version");
+        let none = encode(&Packed::<Moved>::default());
+        assert_eq!(decode::<Packed<Moved>>(&none).unwrap(), Packed::default());
+    }
+
+    #[test]
+    fn a_key_that_did_what_no_key_can_is_an_error_and_not_a_key_let_go() {
+        let pressed = |press: u8| {
+            let row = vec![1, 0, 0, 0, 0, 30, 0, press];
+            decode::<Packed<Pressed>>(&encode(&Blob(row)))
+        };
+        assert_eq!(pressed(1).unwrap()[0].press, Press::Down);
+        assert!(pressed(4).is_err());
     }
 }

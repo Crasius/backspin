@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use bsp_integration::Game;
 use bsp_model::game::GameId;
 
-use crate::{Known, Package, taken};
+use crate::{Package, Shelf, taken};
 
 /// Every game crate's game, with its code.
 static GAMES: &[&Game] = &[
@@ -37,8 +37,8 @@ pub fn folder(id: &str) -> PathBuf {
     here.unwrap_or_default().join("addons").join(id).join("game")
 }
 
-/// `known` and every crate's game, switched on.
-pub(crate) fn with_shipped(known: Vec<Known>) -> Vec<Known> {
+/// `shelf` and every crate's game, switched on.
+pub(crate) fn with_shipped(shelf: Shelf) -> Shelf {
     let written: Vec<_> = GAMES
         .iter()
         .map(|game| (game.to_json().expect("a game writes itself"), folder(game.id)))
@@ -47,9 +47,9 @@ pub(crate) fn with_shipped(known: Vec<Known>) -> Vec<Known> {
         .iter()
         .map(|(json, folder)| Package { json, folder, is_ours: true, is_on: true })
         .collect();
-    let (known, problems) = taken(known, &packages);
+    let (shelf, problems) = taken(shelf, &packages);
     assert!(problems.is_empty(), "{problems:?}");
-    known
+    shelf
 }
 
 #[cfg(test)]

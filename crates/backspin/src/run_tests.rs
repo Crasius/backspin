@@ -191,7 +191,7 @@ fn a_list_asks_for_the_rows_in_view() {
     program::begin::<Rows>("rows", std::rc::Rc::new(|question| question.unanswered()));
     let first = shown(&show(VIEW));
     assert_eq!((first[0].1[0].as_str(), first[0].1.len()), ("0", 40));
-    let value = Value::Range(2990, 40);
+    let value = Value::Range { first: 2990, count: 40 };
     let further = run::handle(ToAddon::Act { view: VIEW, revision: 1, action: 0, value });
     assert_eq!((shown(&further)[0].1[0].as_str(), shown(&further)[0].1.len()), ("2990", 10));
 }

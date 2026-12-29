@@ -298,15 +298,24 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `Shape::Line { points: Vec<[f32 ; 2]>, width: f32, color: Color }` | A line through points. |
 | `Shape::Trail { points: Vec<[f32 ; 2]>, width: f32, color: Color, from: f32, to: f32 }` | A line whose strength runs from its first point to its last, for a trail that fades. |
 | `Shape::Polygon { points: Vec<[f32 ; 2]>, fill: Color }` | A filled area whose corners are the points. |
-| `Shape::Rect { at: [f32 ; 2], size: [f32 ; 2], round: f32, fill: Option<Color>, line: Option<(f32, Color)> }` | A rectangle, filled, with a line around it, or both. |
-| `Shape::Circle { at: [f32 ; 2], radius: f32, fill: Option<Color>, line: Option<(f32, Color)> }` | The same as a circle. |
-| `Shape::Ink { points: Packed<Dot>, edge: Option<(f32, Color)> }` | A smooth line whose width and colour change from point to point: ink, the trail of a mouse. |
+| `Shape::Rect { at: [f32 ; 2], size: [f32 ; 2], round: f32, fill: Option<Color>, line: Option<Stroke> }` | A rectangle, filled, with a line around it, or both. |
+| `Shape::Circle { at: [f32 ; 2], radius: f32, fill: Option<Color>, line: Option<Stroke> }` | The same as a circle. |
+| `Shape::Ink { points: Packed<Dot>, edge: Option<Stroke> }` | A smooth line whose width and colour change from point to point: ink, the trail of a mouse. |
 | `Shape::Glow { at: [f32 ; 2], size: [f32 ; 2], round: f32, reach: f32, color: Color }` | Light around a rectangle: `color` at its edge, gone `reach` points outside it. |
 | `Shape::Cut { at: [f32 ; 2], size: [f32 ; 2], shapes: Vec<Shape> }` | Shapes of which only what lies in a rectangle shows: a glass filled half way. |
 | `Shape::Word { center: [f32 ; 2], text: String, size: f32, most: f32, color: Color, face: Face, is_bold: bool }` | What stands on a key or a badge: the middle of its capitals is `center`, and it is drawn smaller when it is wider than `most`. |
 | `Shape::Text { at: [f32 ; 2], text: String, size: f32, color: Color, align: Anchor }` | Words; `align` says which point of them stands at `at`. |
 | `Shape::Icon { at: [f32 ; 2], size: f32, icon: Icon, color: Color }` | One of the app's icons. |
 | `Shape::Picture { at: [f32 ; 2], size: [f32 ; 2], picture: Picture, round: f32 }` | A picture that fills the rectangle. |
+
+## The line around a shape
+
+`Stroke`: The line around a shape.
+
+| | |
+|---|---|
+| `width: f32` |  |
+| `color: Color` |  |
 
 ## A clip
 
@@ -496,7 +505,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `Picture::Asset(String)` | A file of the add-on's package, `pictures/ahri.png`. |
 | `Picture::Kept(String)` | A picture the add-on stored (`pictures::keep`). |
 | `Picture::Clip(ClipId)` | The clip's own picture. |
-| `Picture::ClipAt(ClipId, Span)` | The clip's picture at a time. |
+| `Picture::ClipAt { clip: ClipId, at: Span }` | The clip's picture at a time. |
 | `Picture::Game(String)` | The art of a game by its id. |
 | `Picture::Letters(String)` | The first letter or two of a name on a quiet surface, for a face whose picture is not here. |
 
@@ -580,7 +589,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `Permission::Internet(String)` | A host by its name, `discord.com`; `*.example.com` for all below it, with at least two words behind the `*.`. |
 | `Permission::Entered(String)` | The address the user entered into this setting of the add-on, a text or a secret, by its key: that scheme, host and port and no other, as it stands there at the moment of the request. |
 | `Permission::SendClips` | Send a clip's video or picture to the hosts it may reach. |
-| `Permission::Files(String)` | Read a folder: `steam:730/game/csgo` for a game's install, `riot:league_of_legends` for one of Riot's by its product name, `appdata:Name` for another program's data, `backspin:earlier` for what Backspin kept itself before an add-on did (`collections.json`), and nothing else of it. |
+| `Permission::Files(String)` | Read a folder: `steam:730/game/csgo` for a game's install, `riot:league_of_legends` for one of Riot's by its product name, `appdata:Name` for another program's data. |
 | `Permission::HomeNetwork` | Offer a clip to other devices at home. |
 | `Permission::ChangeClips` | Titles, tags, favourites, pictures. |
 | `Permission::MakeClips` | Put new clips into the library. |

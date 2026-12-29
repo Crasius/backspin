@@ -325,6 +325,7 @@ pub enum Condition {
 
 /// Work of an add-on the user can watch.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct JobState {
     pub id: u64,
     pub addon: String,

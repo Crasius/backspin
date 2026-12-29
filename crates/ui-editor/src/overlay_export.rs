@@ -42,7 +42,6 @@ pub enum ExportFailure {
     FullChroma,
     TenBit,
     NoDecoder,
-    NoInput,
     NothingToDraw,
     NoEncoder,
     DiskFull,
@@ -67,7 +66,6 @@ impl ExportFailure {
             Self::FullChroma => t!("overlay_export.full_chroma"),
             Self::TenBit => t!("overlay_export.ten_bit"),
             Self::NoDecoder => t!("overlay_export.no_decoder"),
-            Self::NoInput => t!("overlay_export.no_input"),
             Self::NothingToDraw => {
                 t!("overlay_export.nothing")
             }

@@ -1,34 +1,39 @@
-//! The export's rasteriser: the triangles of a [`Mesh`] into an RGBA [`Canvas`] of a part's
-//! size, which the export then blends into the frame.
+//! Triangles onto pixels, for a line that changes its width and colour along its way
+//! (`Canvas::strip` in `canvas`).
 //!
-//! It draws the same triangles the editor hands to egui, so the burned-in overlay is the one the
-//! user saw in the preview: each triangle's colour is interpolated between its corners, the
-//! mesh's transparent fringe is what smooths the edges, and a pixel is covered when its centre
-//! lies in the triangle. An edge shared by two triangles belongs to exactly one of them (the
-//! top-left rule on an edge function that is exact in both directions), so a translucent shape
-//! shows no seam and no gap.
+//! Each triangle's colour runs between its corners, its transparent fringe is what smooths the
+//! edges, and a pixel is covered when its centre lies in the triangle. An edge shared by two
+//! triangles belongs to exactly one of them (the top-left rule on an edge function that is exact in
+//! both directions), so a translucent line shows no seam and no gap.
 //!
-//! The canvas holds premultiplied RGBA: what "over" blending onto video needs. A part is at
-//! most a few hundred pixels a side and is drawn once per exported frame; nothing here runs
-//! while a game is recorded.
-//!
-//! - [`glyph`]: the cap labels' text, from the Inter face.
+//! The pixels are premultiplied RGBA, rows from the top.
 
-pub mod glyph;
-
-pub use glyph::{GlyphCache, GlyphError};
-
-use crate::mesh::{Mesh, Vertex};
-
-/// An RGBA picture of one overlay part, premultiplied, rows from the top.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Canvas {
-    width: u32,
-    height: u32,
-    pixels: Vec<u8>,
+/// One corner of a triangle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Vertex {
+    /// In pixels.
+    pub pos: [f32; 2],
+    /// Straight RGBA.
+    pub colour: [u8; 4],
 }
 
-/// One corner of a triangle on its way to the canvas: its place and its straight colour.
+/// Triangles with a colour per vertex.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Mesh {
+    pub vertices: Vec<Vertex>,
+    /// Three indices into `vertices` per triangle.
+    pub indices: Vec<u32>,
+}
+
+/// A picture that triangles are drawn on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Pixels {
+    width: u32,
+    height: u32,
+    bytes: Vec<u8>,
+}
+
+/// One corner of a triangle on its way to the pixels: its place and its straight colour.
 #[derive(Clone, Copy)]
 struct Corner {
     pos: [f32; 2],
@@ -52,41 +57,22 @@ fn owns(a: [f32; 2], b: [f32; 2]) -> bool {
     (dy == 0.0 && dx > 0.0) || dy < 0.0
 }
 
-impl Canvas {
-    /// A canvas of ready `pixels`, premultiplied RGBA; `None` when they are not its size.
-    pub fn of_pixels(width: u32, height: u32, pixels: Vec<u8>) -> Option<Self> {
-        let is_whole = pixels.len() == width as usize * height as usize * 4;
-        is_whole.then_some(Self { width, height, pixels })
+impl Pixels {
+    /// `width` by `height` clear pixels.
+    pub(crate) fn new(width: u32, height: u32) -> Self {
+        Self { width, height, bytes: vec![0; width as usize * height as usize * 4] }
     }
 
-    /// A clear canvas of `width` by `height` pixels.
-    pub fn new(width: u32, height: u32) -> Self {
-        Self { width, height, pixels: vec![0; width as usize * height as usize * 4] }
+    pub(crate) fn into_bytes(self) -> Vec<u8> {
+        self.bytes
     }
 
-    pub const fn width(&self) -> u32 {
-        self.width
-    }
-
-    pub const fn height(&self) -> u32 {
-        self.height
-    }
-
-    /// The pixels as premultiplied RGBA, four bytes each, rows from the top.
-    pub fn pixels(&self) -> &[u8] {
-        &self.pixels
-    }
-
-    /// Makes every pixel clear again.
-    pub fn clear(&mut self) {
-        self.pixels.fill(0);
-    }
-
-    /// The pixel at `x`, `y` as premultiplied RGBA; clear outside the canvas.
-    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+    /// The pixel at `x`, `y`; clear outside.
+    #[cfg(test)]
+    fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
         let at = (y as usize * self.width as usize + x as usize) * 4;
         let inside = x < self.width && y < self.height;
-        let bytes = self.pixels.get(at..at + 4).filter(|_| inside);
+        let bytes = self.bytes.get(at..at + 4).filter(|_| inside);
         bytes.and_then(|bytes| <[u8; 4]>::try_from(bytes).ok()).unwrap_or([0; 4])
     }
 
@@ -97,7 +83,7 @@ impl Canvas {
             return;
         }
         let at = (y as usize * self.width as usize + x as usize) * 4;
-        let Some(pixel) = self.pixels.get_mut(at..at + 4) else { return };
+        let Some(pixel) = self.bytes.get_mut(at..at + 4) else { return };
         let over = [colour[0] * alpha, colour[1] * alpha, colour[2] * alpha, colour[3]];
         for (under, over) in pixel.iter_mut().zip(over) {
             let blended = over + f32::from(*under) * (1.0 - alpha);
@@ -111,8 +97,8 @@ impl Canvas {
         }
     }
 
-    /// Draws `mesh` with its origin at `offset` pixels from the canvas's top left corner.
-    pub fn draw(&mut self, mesh: &Mesh, offset: [f32; 2]) {
+    /// Draws `mesh` with its origin at `offset` pixels from the top left corner.
+    pub(crate) fn draw(&mut self, mesh: &Mesh, offset: [f32; 2]) {
         let corner = |index: &u32| {
             let Vertex { pos, colour } = *mesh.vertices.get(*index as usize)?;
             Some(Corner {
@@ -145,7 +131,7 @@ impl Canvas {
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
                 clippy::cast_precision_loss,
-                reason = "clamped to the canvas, which is at most u32 wide"
+                reason = "clamped to the sides, which are at most u32 wide"
             )]
             let range = (low as u32).min(limit)..(high.clamp(0.0, limit as f32) as u32).min(limit);
             range
@@ -156,7 +142,7 @@ impl Canvas {
             for x in columns.clone() {
                 #[expect(
                     clippy::cast_precision_loss,
-                    reason = "pixel coordinates of a small canvas"
+                    reason = "the coordinates of a small picture"
                 )]
                 let centre = [x as f32 + 0.5, y as f32 + 0.5];
                 let weights = sides.map(|(from, to)| {

@@ -18,8 +18,9 @@
 //!   - The recording key means "record this": pressed meanwhile it makes the recording the user's,
 //!     which goes on without a gap. The order ends, and its release does nothing any more.
 //!   - The switch in the app and the tray's entry name the recording they showed. They end it, and
-//!     the add-on is refused until the next match or run of that game ([`Addons::opened`]); what
-//!     another game does changes nothing. When it is over by then, they do nothing.
+//!     the add-on is refused until the next match or run of that game ([`Addons::stated`]); what
+//!     another game does changes nothing, nor does a new engine that hears of the same match again:
+//!     the refusal stands in the [`RunBook`]. When it is over by then, they do nothing.
 //!   - The user goes away (sleep, lock): the engine stops, which ends the order. Only a recording
 //!     of the user's starts again when they are back (`PipelineStatus::is_recording_lent`); the
 //!     add-on orders anew if it still wants one.
@@ -28,13 +29,15 @@
 //! - **Runs** ([`follow_games`]). The host hears of every running game. A game that was closed stays
 //!   in the list until its last clips are written or have failed. A run keeps its name
 //!   (`GameRun::id`) while the game's process lives, also through a new engine ([`RunBook`]).
-//! - **Turns.** One wake is on its way at most, so add-ons never fill the control channel, and one
-//!   turn of the control thread takes [`PIECE`] messages: the user's commands go in between. A
-//!   command first takes what came before the key.
+//! - **Turns.** One wake is on its way at most, until the control thread took it from its channel
+//!   ([`woken`]), so add-ons never fill that, and one turn of the control thread takes [`PIECE`]
+//!   messages: the user's commands go in between. A command first takes what came before the key.
 //! - **Bound** (our own): [`MOST_WAITING`] messages wait at most; one more is dropped and logged, an
-//!   order among them is refused. What ends something always gets through: the end of a recording's
-//!   order has a place of its own ([`Mailbox::open`]), and the silence of an add-on waits beyond the
-//!   bound, once behind its last step.
+//!   order among them is refused. After a dropped step nobody knows what is true for its add-on any
+//!   more, so that waits in its place ([`Said::Unknown`]): a moment after it says nothing of it
+//!   rather than what was true before, until the add-on speaks again. What ends something always
+//!   gets through: the end of a recording's order has a place of its own ([`Mailbox::open`]), and
+//!   the silence of an add-on waits beyond the bound, once behind its last step.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -49,6 +52,7 @@ use backspin_contract::op::{Fault, FaultKind, Happened, RecorderOp};
 use bsp_capture::GameSighting;
 use bsp_events::poll::PollUpdate;
 use bsp_i18n::t;
+use bsp_model::clip::Facet;
 use bsp_model::control::PipelineCommand;
 use bsp_model::event::{Event, EventSource};
 use bsp_model::game::{GameId, GameSource};
@@ -68,11 +72,18 @@ const PIECE: usize = 64;
 /// Tells the host something; it never waits.
 pub type TellHost = Arc<dyn Fn(ToHost) + Send + Sync>;
 
-/// A message of the host, its number and its arrival.
+/// A message, its number and its arrival.
 struct Letter {
     number: u64,
-    said: FromHost,
+    said: Said,
     came: Arrival,
+}
+
+/// What waits for the control thread.
+enum Said {
+    Host(FromHost),
+    /// A step of this add-on was dropped (module doc, Bound).
+    Unknown(String),
 }
 
 /// What waits for the control thread (module doc, Bound).
@@ -84,7 +95,7 @@ pub(crate) struct Mailbox {
     /// The orders for a recording the control thread took: the one that records and one it starts
     /// or refuses just now. Their end is written here at once.
     open: Vec<Open>,
-    /// A wake is on its way to the control thread.
+    /// A wake lies in the control thread's channel (module doc, Turns).
     is_awake: bool,
 }
 
@@ -96,7 +107,7 @@ struct Open {
 }
 
 impl Mailbox {
-    fn put(&mut self, said: FromHost, came: Arrival) {
+    fn put(&mut self, said: Said, came: Arrival) {
         self.last += 1;
         self.letters.push_back(Letter { number: self.last, said, came });
     }
@@ -104,7 +115,9 @@ impl Mailbox {
     /// Nobody wants the recordings that are `over` any more: one that waits never starts.
     fn end(&mut self, came: Arrival, over: impl Fn(&str, &str) -> bool) {
         self.letters.retain(|letter| match &letter.said {
-            FromHost::Order { order, addon, op: RecorderOp::Record { .. } } => !over(order, addon),
+            Said::Host(FromHost::Order { order, addon, op: RecorderOp::Record { .. } }) => {
+                !over(order, addon)
+            }
             _ => true,
         });
         for open in self.open.iter_mut().filter(|open| over(&open.order, &open.addon)) {
@@ -115,8 +128,22 @@ impl Mailbox {
     /// Whether `addon` said nothing since it fell silent.
     fn is_silent(&self, addon: &str) -> bool {
         let about = self.letters.iter().rev().find_map(|letter| match &letter.said {
-            FromHost::Silent(own) if own.is_empty() || own == addon => Some(true),
-            FromHost::Step { addon: own, .. } if addon.is_empty() || own == addon => Some(false),
+            Said::Host(FromHost::Silent(own)) if own.is_empty() || own == addon => Some(true),
+            Said::Host(FromHost::Step { addon: own, .. }) | Said::Unknown(own)
+                if addon.is_empty() || own == addon =>
+            {
+                Some(false)
+            }
+            _ => None,
+        });
+        about.unwrap_or(false)
+    }
+
+    /// Whether the last that waits of `addon` is that its step was dropped.
+    fn is_unknown(&self, addon: &str) -> bool {
+        let about = self.letters.iter().rev().find_map(|letter| match &letter.said {
+            Said::Unknown(own) if own == addon => Some(true),
+            Said::Host(FromHost::Step { addon: own, .. }) if own == addon => Some(false),
             _ => None,
         });
         about.unwrap_or(false)
@@ -132,7 +159,9 @@ impl Mailbox {
         };
         *left = left.saturating_sub(1);
         let letter = is_due.then(|| self.letters.pop_front()).flatten()?;
-        if let FromHost::Order { order, addon, op: RecorderOp::Record { .. } } = &letter.said {
+        if let Said::Host(FromHost::Order { order, addon, op: RecorderOp::Record { .. } }) =
+            &letter.said
+        {
             let (order, addon) = (order.clone(), addon.clone());
             self.open.push(Open { order, addon, over: None });
         }
@@ -158,31 +187,53 @@ pub struct RunBook(Arc<Mutex<Book>>);
 
 #[derive(Default)]
 struct Book {
-    /// With the process of the game.
-    runs: Vec<(u32, GameRun)>,
+    runs: Vec<Known>,
     last: u64,
+}
+
+/// A run and what has to outlive the engine that knows it.
+struct Known {
+    /// The process of the game.
+    pid: u32,
+    run: GameRun,
+    /// The match its sources stated last, empty for none, and since when.
+    opening: (Timestamp, Vec<Facet>),
+    /// The add-ons whose recording of it the user stopped in this opening.
+    refused: Vec<String>,
 }
 
 impl RunBook {
     /// The run of a `game` in process `pid`: the one it had, or a new one from `started` on.
-    fn open(&self, (game, pid): (&GameId, u32), name: &str, started: Time) -> GameRun {
+    fn open(
+        &self,
+        (game, pid): (&GameId, u32),
+        name: &str,
+        (started_at, started): (Timestamp, Time),
+    ) -> GameRun {
         let mut book = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let is_it = |(own, run): &&(u32, GameRun)| *own == pid && run.game == game.as_str();
-        if let Some((_, run)) = book.runs.iter().find(is_it) {
-            return run.clone();
+        let is_it = |own: &&Known| own.pid == pid && own.run.game == game.as_str();
+        if let Some(own) = book.runs.iter().find(is_it) {
+            return own.run.clone();
         }
         // Its start names it, so the runs of two recorders differ as well.
         book.last = started.0.cast_unsigned().max(book.last + 1);
         let (game, game_name) = (game.as_str().to_owned(), name.to_owned());
         let id = RunId(book.last);
         let run = GameRun { id, game, game_name, started, ended: Time::default() };
-        book.runs.push((pid, run.clone()));
+        let opening = (started_at, Vec::new());
+        book.runs.push(Known { pid, run: run.clone(), opening, refused: Vec::new() });
         run
+    }
+
+    /// What `with` does with the run `id`; the default without it.
+    fn of<T: Default>(&self, id: RunId, with: impl FnOnce(&mut Known) -> T) -> T {
+        let mut book = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        book.runs.iter_mut().find(|own| own.run.id == id).map(with).unwrap_or_default()
     }
 
     fn keep(&self, runs: &[GameRun]) {
         let mut book = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        book.runs.retain(|(_, own)| runs.iter().any(|run| run.id == own.id));
+        book.runs.retain(|own| runs.iter().any(|run| run.id == own.run.id));
     }
 }
 
@@ -197,7 +248,8 @@ pub struct AddonDoor {
 
 impl AddonDoor {
     /// Hands the engine what the host says to a recorder; anything else is ignored. The number is
-    /// that of the newest message then, this one or the last before it when it says nothing.
+    /// that of the newest message then: this one, the last before it when it says nothing, or that
+    /// what it said is unknown when it does not fit.
     pub fn say(&self, said: FromHost) -> u64 {
         let came = Arrival { at: self.clock.now(), wall: self.clock.wall_now() };
         let mut mail = self.shared.addons.lock().unwrap_or_else(PoisonError::into_inner);
@@ -207,7 +259,7 @@ impl AddonDoor {
             FromHost::Silent(addon) => {
                 mail.end(came, |_, own| addon.is_empty() || own == addon);
                 if !mail.is_silent(&addon) {
-                    mail.put(FromHost::Silent(addon), came);
+                    mail.put(Said::Host(FromHost::Silent(addon)), came);
                 }
             }
             FromHost::Order { order, .. } if is_full => {
@@ -215,19 +267,21 @@ impl AddonDoor {
                 (self.tell)(ToHost::Ended { order, result });
             }
             FromHost::Step { ops, .. } if ops.is_empty() => {}
+            FromHost::Step { addon, .. } if is_full && mail.is_unknown(&addon) => {}
             FromHost::Step { addon, .. } if is_full => {
                 tracing::error!("the control thread is behind; what {addon} said was dropped");
+                mail.put(Said::Unknown(addon), came);
             }
-            said @ (FromHost::Step { .. } | FromHost::Order { .. }) => mail.put(said, came),
+            said @ (FromHost::Step { .. } | FromHost::Order { .. }) => {
+                mail.put(Said::Host(said), came);
+            }
             _ => {}
         }
-        let (number, was_awake) = (mail.last, std::mem::replace(&mut mail.is_awake, true));
-        drop(mail);
-        if !was_awake {
+        if !mail.is_awake {
             // A full channel wakes the control thread soon anyway, and it looks at each wake.
-            let _woken = self.sender.try_send(ControlMessage::Addons);
+            mail.is_awake = self.sender.try_send(ControlMessage::Addons).is_ok();
         }
-        number
+        mail.last
     }
 
     /// The host is gone, and with it every add-on.
@@ -248,9 +302,6 @@ struct Lease {
 pub(super) struct Addons {
     tell: TellHost,
     lease: Option<Lease>,
-    /// The add-ons whose recording of a game the user stopped (module doc), until its next match or
-    /// run.
-    refused: Vec<(String, GameId)>,
     runs: RunBook,
     /// The closed games whose last clips are not written yet.
     closed: Vec<GameRun>,
@@ -261,7 +312,7 @@ pub(super) struct Addons {
 
 impl Addons {
     pub(super) const fn new(tell: TellHost, runs: RunBook) -> Self {
-        Self { tell, lease: None, refused: Vec::new(), runs, closed: Vec::new(), told: None }
+        Self { tell, lease: None, runs, closed: Vec::new(), told: None }
     }
 
     /// Whether the recording that runs is an add-on's.
@@ -275,9 +326,24 @@ impl Addons {
         (!title.is_empty()).then(|| title.to_owned())
     }
 
-    /// A match or a run of `game` began: whoever was refused may record it again.
-    pub(super) fn opened(&mut self, game: &GameId) {
-        self.refused.retain(|(_, own)| own != game);
+    /// The sources of `run` stated `stated` at `at`, the match it is in or none. Another match than
+    /// the last one opened: whoever was refused may record again. A source that starts anew reads of
+    /// earlier matches too; what lies before the last statement changes nothing.
+    pub(super) fn stated(&self, run: RunId, at: Timestamp, stated: &[Facet]) {
+        self.runs.of(run, |own| {
+            if at < own.opening.0 || own.opening.1 == stated {
+                return;
+            }
+            own.opening = (at, stated.to_vec());
+            if !stated.is_empty() {
+                own.refused.clear();
+            }
+        });
+    }
+
+    /// A game of short runs finished one in `run`: each is an opening of its own.
+    pub(super) fn played(&self, run: RunId) {
+        self.runs.of(run, |own| own.refused.clear());
     }
 
     /// A clip was written: the add-ons that wait for new clips hear of it.
@@ -294,6 +360,13 @@ impl Addons {
     fn answer(&self, order: String, result: Result<(), Fault>) {
         (self.tell)(ToHost::Ended { order, result: result.map(|()| Blob::default()) });
     }
+}
+
+/// The control thread took the wake from its channel: the next word may send another. It looks at
+/// what waits after this, so nothing that came before stays there.
+pub(super) fn woken(control: &Control) {
+    let mut mail = control.shared.addons.lock().unwrap_or_else(PoisonError::into_inner);
+    mail.is_awake = false;
 }
 
 /// Whether messages wait that the last turn left.
@@ -329,7 +402,6 @@ pub(super) fn take(control: &mut Control, until: Until) {
         end_released(control);
         let next = {
             let mut mail = control.shared.addons.lock().unwrap_or_else(PoisonError::into_inner);
-            mail.is_awake = false;
             mail.next(until, &mut left)
         };
         let Some(letter) = next else { break };
@@ -357,6 +429,14 @@ fn end_released(control: &mut Control) {
 
 /// One message of the host.
 fn heard(control: &mut Control, Letter { number, said, came }: Letter) {
+    let said = match said {
+        Said::Host(said) => said,
+        Said::Unknown(addon) => {
+            control.known.silent((number, came.at), |own| own == addon);
+            follow_recording(control);
+            return;
+        }
+    };
     match said {
         FromHost::Step { addon, ops, .. } => step(control, &addon, ops, (number, came)),
         FromHost::Order { order, addon, op } => {
@@ -479,8 +559,7 @@ fn record(control: &mut Control, lease: Lease, (run, at): (RunId, Timestamp)) ->
     if control.holder() != Some(own) {
         return Err(fault(FaultKind::Busy, "Another game is in front"));
     }
-    let game = control.runs[own].game();
-    if control.addons.refused.iter().any(|(addon, of)| *addon == lease.addon && of == game) {
+    if control.addons.runs.of(run, |own| own.refused.contains(&lease.addon)) {
         let text = "The user stopped its recording; it may record again in the next match";
         return Err(fault(FaultKind::Declined, text));
     }
@@ -524,8 +603,9 @@ pub(super) fn user_stops(control: &mut Control, at: Timestamp) {
     freeze(control, at);
     let Some(lease) = control.addons.end(Ok(())) else { return };
     tracing::info!("the user stopped the recording of {}", lease.addon);
-    if let Some((_, recording)) = &control.recording {
-        control.addons.refused.push((lease.addon, recording.game().clone()));
+    let run = control.runs.iter().find(|run| run.session.recording()).map(|run| run.told.id);
+    if let Some(run) = run {
+        control.addons.runs.of(run, |own| own.refused.push(lease.addon));
     }
 }
 
@@ -551,7 +631,7 @@ pub(super) fn follow_lease(control: &mut Control) {
 pub(super) fn began(control: &Control, sighting: &GameSighting, now: Timestamp) -> GameRun {
     let name = control.catalog.name_of(&sighting.game);
     let started = time(control.wall_at(now));
-    control.addons.runs.open((&sighting.game, sighting.pid), name, started)
+    control.addons.runs.open((&sighting.game, sighting.pid), name, (now, started))
 }
 
 /// The game of `run` was closed.

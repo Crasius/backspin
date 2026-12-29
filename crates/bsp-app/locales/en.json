@@ -450,7 +450,6 @@
       "storage": "Copy clips to the place you set up",
       "files_of": "Read files of {name}",
       "files": "Read the game's files",
-      "files_earlier": "Read the collections you made before",
       "home_network": "Offer clips to devices at home",
       "change_clips": "Change your clips",
       "make_clips": "Add new clips",
@@ -494,6 +493,7 @@
     },
     "failed": "{name} could not do that.",
     "no_picker": "The folder window did not open: {why}",
+    "not_drawn": "The overlay could not be drawn",
     "send": {
       "title": "Send to {to}?",
       "clip": "“{clip}”, {size}, leaves this PC.",

@@ -5,12 +5,14 @@
 //! Breaks nobody: a new field that may be left out; a new variant of what an add-on says, because
 //! Backspin takes no package of a contract newer than its own; a new variant of what an add-on is
 //! told, where the page says `(and whatever is newer)`: an add-on from before passes it over.
-//! Whatever else changes a line needs a new [`backspin_contract::CONTRACT`].
+//! Whatever else changes a line needs a new [`backspin_contract::CONTRACT`]; in the part `storage` a
+//! new [`backspin_contract::storage::STORAGE`], which touches no add-on that is none.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use quote::ToTokens;
-use syn::{Attribute, Fields, Item};
+use syn::{Attribute, Fields, Item, Type};
 
 #[test]
 fn the_contract_is_what_the_page_says() {
@@ -31,26 +33,96 @@ fn the_contract_is_what_the_page_says() {
 }
 
 fn lines_only_in(page: &str, other: &str, mark: char) -> String {
-    let known: std::collections::BTreeSet<_> = other.lines().collect();
+    let known: BTreeSet<_> = other.lines().collect();
     let only = page.lines().filter(|line| !known.contains(line));
     only.map(|line| format!("{mark} {line}")).collect::<Vec<_>>().join("\n")
 }
 
-fn contract(src: &Path) -> String {
+/// Each file of the contract by its name, in order.
+fn sources(src: &Path) -> Vec<(String, syn::File)> {
     let files = std::fs::read_dir(src).expect("the source is there");
     let mut files: Vec<_> = files.map(|own| own.expect("it can be read").path()).collect();
     files.retain(|file| file.extension().is_some_and(|ending| ending == "rs"));
     files.sort();
+    let read = |file: std::path::PathBuf| {
+        let source = std::fs::read_to_string(&file).expect("it is text");
+        let name = file.file_stem().unwrap_or_default().display().to_string();
+        (name, syn::parse_file(&source).expect("it compiles"))
+    };
+    files.into_iter().map(read).collect()
+}
+
+/// What an add-on is told grows while add-ons from before are still out there: every enum in it has
+/// a case for what it does not know yet.
+#[test]
+fn whatever_an_add_on_is_told_can_grow() {
+    let sources = sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+    let mut types = BTreeMap::new();
+    for (module, file) in &sources {
+        for item in &file.items {
+            if let Item::Struct(syn::ItemStruct { ident, .. })
+            | Item::Enum(syn::ItemEnum { ident, .. }) = item
+            {
+                types.insert((module.as_str(), ident.to_string()), item);
+            }
+        }
+    }
+    let mut open = vec![("message", "ToAddon".to_owned()), ("op", "Answer".to_owned())];
+    let mut seen = BTreeSet::new();
+    let mut stuck = Vec::new();
+    while let Some(own) = open.pop() {
+        if !seen.insert(own.clone()) {
+            continue;
+        }
+        let inside: Vec<&Type> = match types[&own] {
+            Item::Struct(item) => item.fields.iter().map(|field| &field.ty).collect(),
+            Item::Enum(item) => {
+                // One that lies in packed rows has its own way to refuse.
+                if crosses(&item.attrs)
+                    && !item.variants.iter().any(|own| says(&own.attrs, "other"))
+                {
+                    stuck.push(own.1.clone());
+                }
+                item.variants.iter().flat_map(|own| &own.fields).map(|field| &field.ty).collect()
+            }
+            _ => Vec::new(),
+        };
+        for name in inside.into_iter().flat_map(names) {
+            // The type of the module that is named, else of the same one, else the only one there is.
+            let (module, name) = name;
+            let of = |module: &str| types.keys().find(|own| own.0 == module && own.1 == name);
+            let found = module.map_or_else(|| of(own.0), |module| of(&module));
+            let found = found.or_else(|| types.keys().find(|own| own.1 == name));
+            open.extend(found.cloned());
+        }
+    }
+    assert!(seen.len() > 30, "it walks through what is told: {seen:?}");
+    assert_eq!(stuck, [""; 0], "give each a last case `#[serde(other)] Newer`");
+}
+
+/// The types `ty` names, each with the module before it.
+fn names(ty: &Type) -> Vec<(Option<String>, String)> {
+    let text = ty.to_token_stream().to_string().replace(" :: ", "::");
+    let paths = text.split(|c: char| !c.is_alphanumeric() && c != '_' && c != ':');
+    let split = |path: &str| {
+        let mut parts = path.rsplit("::");
+        let name = parts.next()?.to_owned();
+        Some((parts.next().map(str::to_owned), name)).filter(|own| !own.1.is_empty())
+    };
+    paths.filter_map(split).collect()
+}
+
+fn contract(src: &Path) -> String {
     let version = backspin_contract::CONTRACT;
     let head = format!("Contract {version}. Written by tests/schema.rs; `?` may be left out.\n");
-    let parts = files.iter().map(|file| {
-        let source = std::fs::read_to_string(file).expect("it is text");
-        let source = syn::parse_file(&source).expect("it compiles");
+    let parts = sources(src).into_iter().map(|(name, source)| {
         let types: String = source.items.iter().filter_map(described).collect();
         if types.is_empty() {
             return types;
         }
-        format!("\n== {}\n{types}", file.file_stem().unwrap_or_default().display())
+        let own = backspin_contract::storage::STORAGE;
+        let own = if name == "storage" { &format!(", generation {own} of its own") } else { "" };
+        format!("\n== {name}{own}\n{types}")
     });
     std::iter::once(head).chain(parts).collect()
 }
@@ -83,9 +155,12 @@ fn described(item: &Item) -> Option<String> {
 
 fn fields(fields: &Fields, has_default: bool, before: &str) -> String {
     let each = fields.iter().map(|field| {
-        let may_miss = if has_default || says(&field.attrs, "default") { "?" } else { "" };
-        let inside = if says(&field.attrs, "flatten") { " (its fields stand here)" } else { "" };
         let ty = plain(&field.ty);
+        // Serde reads an `Option` that is not there as `None`.
+        let is_option = field.ident.is_some() && ty.starts_with("Option<");
+        let may_miss =
+            if has_default || is_option || says(&field.attrs, "default") { "?" } else { "" };
+        let inside = if says(&field.attrs, "flatten") { " (its fields stand here)" } else { "" };
         match &field.ident {
             Some(name) => format!("{before}{name}{may_miss}: {ty}{inside}"),
             None => format!("{before}({ty})"),

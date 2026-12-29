@@ -43,7 +43,6 @@ fn job() -> ExportJob {
         range: None,
         video: VideoAsk::Keep,
         sound: SoundAsk::copy_all(),
-        overlay: None,
         layers: None,
     }
 }

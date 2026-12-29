@@ -319,7 +319,6 @@ pub fn addons() -> Vec<AddonState> {
             Contribution::new("film", Place::ClipMenu, "Make a highlight film"),
             Contribution {
                 key: Some("Ctrl+H".to_owned()),
-                runs: true,
                 ..Contribution::new("new", Place::Command, "Make a highlight film")
             },
         ],

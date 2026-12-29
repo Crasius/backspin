@@ -1,0 +1,1 @@
+One module per part of a clip's sidecar (its copies, course, facets, kinds, layers, markers, old overlay, tags) and per rule that reads it (title, tally, words, preview, the shapes of older files): all belong to the one Sidecar of clip.rs.

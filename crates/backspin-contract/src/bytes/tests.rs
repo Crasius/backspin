@@ -8,8 +8,8 @@ use crate::drawing::{Anchor, Color, Drawing, Shape};
 use crate::message::{Changed, FromAddon, Ticket, ToAddon, ViewId};
 use crate::op::{Fault, FaultKind, Track};
 use crate::package::{Package, Permission, Setting, SettingKind, Setup, Wish};
-use crate::place::{Content, Contribution, Place, Subject};
-use crate::view::{Choice, Icon, Kind, Look, Node, On, Tone, Value};
+use crate::place::{Content, Contribution, Does, Place, Subject};
+use crate::view::{Choice, Icon, Kind, Look, Node, On, Reaction, Tone, Value};
 use crate::{Blob, decode, encode};
 
 fn text(text: &str) -> Node {
@@ -57,7 +57,8 @@ fn tree() -> Node {
         is_busy: false,
     };
     let look = Look { grow: 1.0, takes: Some(crate::view::Takes::default()), ..Look::default() };
-    let on = vec![(On::Click, 70_000), (On::Drop, 1)];
+    let on = [(On::Click, 70_000), (On::Drop, 1)];
+    let on = on.map(|(on, action)| Reaction { on, action }).to_vec();
     let choices = vec![Choice::from("a"); 20];
     let rows = (0..70_000).map(|_| Node::default()).collect();
     Node {
@@ -91,8 +92,7 @@ fn package() -> Package {
         needs_input: true,
         needs_filter: false,
         one_clip: false,
-        asks: false,
-        runs: true,
+        does: Does::Shows,
         stands: Some([1.0, 0.25]),
     };
     let kind = SettingKind::Number { min: -0.5, max: 1e300, step: 0.1, unit: "s".into() };

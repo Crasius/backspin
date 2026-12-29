@@ -8,6 +8,8 @@
 //! - **The roots.** `AppData\Local` is the parent of the app's local folder, which comes from the
 //!   shell's known folder (`bsp_store::paths`); the Steam folder is the one the games' pictures
 //!   use (`Setup::steam`). A test gives both as its own temp folders.
+//! - **Below the roots.** What lies below them stands in a game's description, which only a game of
+//!   Backspin's own may say, in plain names (`bsp_integration::Description`): no path leads elsewhere.
 //! - **One read per file.** A job reads each file once, and both settings that live in one file
 //!   come from that one text.
 //! - **The badges** are made once per read (UR-02), not per frame ([`GameSettings::badges`]).

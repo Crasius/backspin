@@ -128,7 +128,7 @@ impl Pad {
                     color,
                 }));
             } else {
-                let line = Some((width, color));
+                let line = Some(Stroke { width, color });
                 drawing.shapes.push(Shape::Circle { at, radius, fill: None, line });
             }
         }
@@ -177,7 +177,8 @@ impl Pad {
             last = Some(point);
             kept.push(dot);
         }
-        let edge = self.has_edge().then(|| (EDGE * self.scale, rgba([0; 3], EDGE_ALPHA)));
+        let edge = Stroke { width: EDGE * self.scale, color: rgba([0; 3], EDGE_ALPHA) };
+        let edge = self.has_edge().then_some(edge);
         Shape::Ink { points: kept.into(), edge }
     }
 

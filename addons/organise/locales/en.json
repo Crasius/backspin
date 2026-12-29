@@ -27,8 +27,7 @@
     "delete": "Delete…",
     "actions": "Collection actions",
     "nameless": "Collection",
-    "save_filter": "Save as collection",
-    "earlier": "Your earlier collections could not be read"
+    "save_filter": "Save as collection"
   },
   "delete": {
     "title": "Delete “{name}”?",
@@ -142,7 +141,6 @@
     "full": "{count, plural, one {# clip has {most} tags already, the most there can be} other {# clips have {most} tags already, the most there can be}}"
   },
   "may": {
-    "change_clips": "to put your tags on clips",
-    "files": "to take over the collections you already have"
+    "change_clips": "to put your tags on clips"
   }
 }

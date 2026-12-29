@@ -8,7 +8,7 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, AddonState, FromHost, ToHost};
 use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::{Content, Contribution, Place};
-use backspin_contract::view::{Kind, Node, On, Picture, Shows, TextStyle, Value};
+use backspin_contract::view::{Kind, Node, On, Picture, Reaction, Shows, TextStyle, Value};
 use backspin_contract::{Blob, encode};
 use egui::epaint::RectShape;
 use egui::{
@@ -293,6 +293,6 @@ pub(crate) fn text(style: TextStyle, words: &str) -> Node {
 }
 
 pub(crate) fn on(mut node: Node, on: On, action: u32) -> Node {
-    node.on.push((on, action));
+    node.on.push(Reaction { on, action });
     node
 }

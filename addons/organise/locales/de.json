@@ -27,8 +27,7 @@
     "delete": "Löschen…",
     "actions": "Aktionen für die Sammlung",
     "nameless": "Sammlung",
-    "save_filter": "Als Sammlung speichern",
-    "earlier": "Deine früheren Sammlungen ließen sich nicht lesen"
+    "save_filter": "Als Sammlung speichern"
   },
   "delete": {
     "title": "„{name}“ löschen?",
@@ -142,7 +141,6 @@
     "full": "{count, plural, one {# Clip hat schon {most} Tags, mehr gehen nicht} other {# Clips haben schon {most} Tags, mehr gehen nicht}}"
   },
   "may": {
-    "change_clips": "um deine Tags an Clips zu hängen",
-    "files": "um deine bisherigen Sammlungen zu übernehmen"
+    "change_clips": "um deine Tags an Clips zu hängen"
   }
 }

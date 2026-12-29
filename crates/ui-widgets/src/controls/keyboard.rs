@@ -12,8 +12,8 @@ use bsp_model::clip::overlay::KeyPos;
 use egui::accesskit::Role;
 use egui::{FontId, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
-use ui_theme::theme::fonts::{self, TextWeight};
 use ui_theme::theme;
+use ui_theme::theme::fonts::{self, TextWeight};
 
 use crate::layout::row;
 

@@ -17,8 +17,7 @@
 //!   volume, M, Up and Down set it. A volume step or a move of the slider unmutes, as the web's
 //!   video players do: the user who turns the sound up wants to hear it.
 //! - **Escape**, the first that applies: in full screen the keys sheet, then a popup, the menu or
-//!   a preview closes (`full`); a drag of the overlay's pad is given up, else its inspector closes
-//!   (`overlay`); a drag is given up (the range goes back, UI-07); a tag or collection search
+//!   a preview closes (`full`); a drag of a layer is given up (`layers`), else the looks close; a drag is given up (the range goes back, UI-07); a tag or collection search
 //!   closes; in full screen Trim goes back to the Viewer, staying in full screen, and the Viewer
 //!   leaves full screen; then the page goes back: Trim to the Viewer it came from with its points
 //!   kept (UW-07). The Viewer drops a pending cut before returning to the library. The delete question and the trim question take
@@ -425,8 +424,8 @@ fn listen(player: &mut Player, command: Command) {
     }
 }
 
-/// Escape (module doc): the first of the full-screen sheet and popups, the overlay's drag and
-/// inspector, a drag, full-screen Trim, full screen and the page.
+/// Escape (module doc): the first of the full-screen sheet and popups, a layer's drag, the
+/// looks, a drag, full-screen Trim, full screen and the page.
 fn escape(editor: &mut Editor) {
     if editor.full.escape() {
         return;

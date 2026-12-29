@@ -167,7 +167,6 @@ fn run(
             fps: recode.fps,
         },
         sound: SoundAsk::copy_all(),
-        overlay: None,
         layers: None,
     };
     let told = match encode(job_dir, &job, input, tell) {
@@ -307,8 +306,6 @@ fn sentence(reason: ExportFailure) -> Kept {
         ExportFailure::Destination
         | ExportFailure::Job
         | ExportFailure::Cancelled
-        | ExportFailure::NoInput
-        | ExportFailure::NothingToDraw
         | ExportFailure::TooLong
         | ExportFailure::Other => text!("recode.failed"),
     };

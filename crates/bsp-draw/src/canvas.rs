@@ -3,8 +3,6 @@
 use std::collections::HashMap;
 
 use backspin_contract::view::Tone;
-use bsp_input::mesh::{Mesh, Vertex};
-use bsp_input::raster;
 use resvg::tiny_skia::{
     Color, FillRule, FilterQuality, IntSize, LineCap, LineJoin, Mask, Paint, Path, PathBuilder,
     Pattern, Pixmap, Rect as SkRect, Shader, SpreadMode, Stroke, Transform,
@@ -12,6 +10,7 @@ use resvg::tiny_skia::{
 use resvg::usvg;
 
 use crate::Image;
+use crate::raster::{Mesh, Pixels, Vertex};
 
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 
@@ -222,10 +221,10 @@ impl Canvas {
         let low = low.map(|at| at.max(0.0).floor());
         let size = [0, 1].map(|axis| whole(high[axis].min(sides[axis]).ceil() - low[axis]));
         let [Some(width), Some(height)] = size else { return };
-        let mut drawn = raster::Canvas::new(width, height);
+        let mut drawn = Pixels::new(width, height);
         drawn.draw(&mesh, low.map(|at| -at));
         let size = IntSize::from_wh(width, height);
-        let pixels = size.and_then(|size| Pixmap::from_vec(drawn.pixels().to_vec(), size));
+        let pixels = size.and_then(|size| Pixmap::from_vec(drawn.into_bytes(), size));
         let Some(drawn) = pixels else { return };
         let place = Transform::from_translate(low[0], low[1]);
         let plain = resvg::tiny_skia::PixmapPaint::default();

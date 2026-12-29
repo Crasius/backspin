@@ -138,6 +138,14 @@ pub(crate) enum Event {
         args: Blob,
         answer: SyncSender<Result<Blob, Fault>>,
     },
+    /// A storage needs what add-ons draw over a clip, in this file.
+    Draw {
+        clip: ClipId,
+        file: PathBuf,
+        answer: SyncSender<Result<Blob, Fault>>,
+    },
+    /// It waits for that file no longer.
+    DrawNoMore(PathBuf),
     /// The user let the add-on send clips there (`http`, Where clips go).
     Destination {
         addon: String,
@@ -273,6 +281,10 @@ pub(crate) fn clock() -> Timestamp {
     QpcClock.now()
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "the core's own; the others stand by topic beside it"
+)]
 impl Core {
     pub(crate) fn new(parts: Parts) -> Self {
         Self {
@@ -413,6 +425,8 @@ impl Core {
             Event::Sign { addon, method, args, answer } => {
                 self.sign(&addon, method, args, answer);
             }
+            Event::Draw { clip, file, answer } => self.draw(clip, file, answer),
+            Event::DrawNoMore(file) => self.draw_no_more(&file),
             Event::Destination { addon, place } => {
                 if let Some(own) = self.addons.get_mut(&addon) {
                     own.choice.destinations.insert(place);

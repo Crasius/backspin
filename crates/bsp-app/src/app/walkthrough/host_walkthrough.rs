@@ -3,6 +3,8 @@
 //! the first start. With `BSP_SHOTS` set it writes each of them in the dark and the light look, at a
 //! large and the smallest window.
 
+use std::cell::Cell;
+
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
 use backspin_contract::op::{ClipOp, Op, Target};
@@ -765,6 +767,27 @@ fn an_export_gets_the_layers_the_player_shows() {
     drop(file);
     assert!(!path.exists(), "it goes with the export");
 
+    // The same into the file the host names, for a video it has made: a public link's.
+    let named = stage.world.scratch.paths().local_dir().join("reel.bin");
+    let clip = backspin_contract::clip::ClipId(entry.id.as_u128());
+    let yes = || backspin_contract::Blob(backspin_contract::encode(&true));
+    let says = |ask| FromHost::Draw { ask, clip, file: named.display().to_string() };
+    host.say(says(77));
+    let answered = |stage: &mut Stage| {
+        let answer = Cell::new(None);
+        stage.until_outside("the answer to the host", || {
+            answer.set(host.take_told().into_iter().find_map(|told| match told {
+                ToHost::Answer { ask, result } => Some((ask, result.is_ok_and(|is| is == yes()))),
+                _ => None,
+            }));
+            answer.get().is_some()
+        });
+        answer.get()
+    };
+    assert_eq!(answered(&mut stage), Some((77, true)));
+    assert!(Reader::new(std::fs::File::open(&named).unwrap()).is_ok());
+    std::fs::remove_file(&named).unwrap();
+
     let (stop, asked) = layers.ask(&entry.video_path, None).unwrap();
     stop.now();
     assert_eq!(asked.write(&folder).err(), Some(NoLayers::Cancelled));
@@ -772,6 +795,9 @@ fn an_export_gets_the_layers_the_player_shows() {
     stage.harness.state().host.places.switch(&id, false);
     stage.settle();
     assert!(gathered(&mut stage).is_none(), "nothing of an add-on that is off");
+    host.say(says(78));
+    assert_eq!(answered(&mut stage), Some((78, false)));
+    assert!(!named.exists());
 }
 
 /// A page with a title, a card and a few lines of matches.

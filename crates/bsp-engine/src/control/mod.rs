@@ -361,14 +361,7 @@ impl Control {
 
     fn run(mut self, receiver: &Receiver<ControlMessage>) {
         loop {
-            let message = match self.wait() {
-                _ if addons::waits(&self) => receiver.try_recv().map_err(|error| match error {
-                    TryRecvError::Empty => RecvTimeoutError::Timeout,
-                    TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
-                }),
-                Some(wait) => receiver.recv_timeout(wait),
-                None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            };
+            let message = self.receive(receiver);
             games::follow_changed(&mut self);
             addons::take(&mut self, addons::Until::Piece);
             match message {
@@ -390,6 +383,25 @@ impl Control {
             addons::follow_games(&mut self);
         }
         self.shutdown(receiver);
+    }
+
+    /// The next message, at once or a timeout while something of the add-ons waits.
+    fn receive(
+        &self,
+        receiver: &Receiver<ControlMessage>,
+    ) -> Result<ControlMessage, RecvTimeoutError> {
+        let message = match self.wait() {
+            _ if addons::waits(self) => receiver.try_recv().map_err(|error| match error {
+                TryRecvError::Empty => RecvTimeoutError::Timeout,
+                TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+            }),
+            Some(wait) => receiver.recv_timeout(wait),
+            None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        if matches!(message, Ok(ControlMessage::Addons)) {
+            addons::woken(self);
+        }
+        message
     }
 
     /// How long to wait for a message: no limit before the first settings, a quarter second

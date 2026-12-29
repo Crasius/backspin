@@ -33,7 +33,8 @@
 //! # Growing
 //!
 //! A new field has a default, a new variant is only sent to a side that knows it, a removed one
-//! raises [`CONTRACT`]. Every reader treats its bytes as untrusted: what does not decode is an
+//! raises [`CONTRACT`]. What only a storage says has a generation of its own
+//! ([`storage::STORAGE`]). Every reader treats its bytes as untrusted: what does not decode is an
 //! error, never a panic.
 
 #![forbid(unsafe_code)]

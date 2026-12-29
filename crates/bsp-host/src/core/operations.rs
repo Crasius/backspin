@@ -55,6 +55,7 @@ pub(super) enum Doing {
     Order(String),
 }
 
+#[expect(clippy::multiple_inherent_impl, reason = "the core's part for operations")]
 impl Core {
     pub(super) fn said(&mut self, id: &str, run: u64, by: Option<Click>, said: Vec<FromAddon>) {
         let Some(up) = self.current(id, run).and_then(|own| own.up.as_ref()) else { return };
@@ -177,12 +178,10 @@ impl Core {
                 self.work(key, move |work| http::send(request, &own, &shared.lines, &*media, work));
             }
             Op::ReadFile { root, path } => {
-                let paths = self.parts.paths.clone();
-                self.work(key, move |_| files::read_in(&root, &paths, &path));
+                self.work(key, move |_| files::read_in(&root, &path));
             }
             Op::ListFiles { root, path } => {
-                let paths = self.parts.paths.clone();
-                self.work(key, move |_| files::list_in(&root, &paths, &path));
+                self.work(key, move |_| files::list_in(&root, &path));
             }
             Op::Offer { file, title } => {
                 let media = Arc::clone(&self.parts.media);

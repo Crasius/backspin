@@ -2,7 +2,7 @@
 //! from memory into an encoder input texture.
 //!
 //! The recorder's frames never leave the GPU (PL-06), so `bsp-gpu` has no upload. An export's
-//! frames are read back from the GPU's decoder and blended in memory (`crate::export::blend`), so
+//! frames are read back from the GPU's decoder and blended in memory (`crate::export::picture::blend`), so
 //! each one is written into one staging texture (`Map` for writing, the rows copied at the pitch the map
 //! names, `Unmap`) and copied on the GPU into the pool texture the encoder reads
 //! (`CopyResource`). The map waits for the copy of the frame before; nothing else waits. An
@@ -17,7 +17,7 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
 
 use crate::export::ExportError;
-use crate::export::blend::Nv12;
+use crate::export::picture::blend::Nv12;
 
 /// The staging texture an export's frames pass through (module doc).
 pub(crate) struct Upload {

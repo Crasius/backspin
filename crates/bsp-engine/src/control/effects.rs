@@ -141,7 +141,6 @@ pub(super) fn begin_run(
     let told = addons::began(control, &sighting, now);
     let run = Run::new(sighting, control.sent.as_ref()?, (told, now));
     control.runs.push(run);
-    control.addons.opened(&game);
     let at = control.runs.len() - 1;
     clips::name_game(control, at);
     if let Err(reason) =

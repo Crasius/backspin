@@ -235,8 +235,6 @@ impl Parts for Stand {
         None
     }
 
-    fn open_url(&mut self, _: &str) {}
-
     fn close(&mut self) {}
 }
 

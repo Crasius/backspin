@@ -2,6 +2,9 @@
 //! picture, where each one sits and how it looks. The movement and the keys themselves are in the
 //! clip's companion file `<stem>.bspinput` (`bsp-input`); this is only what the user chose.
 //!
+//! Nothing draws it any more: it is read from files of older versions, so the add-ons that draw the
+//! mouse and the keys now start with the user's look ([`of_addon`]), and it stays in those files.
+//!
 //! - **One overlay, two parts.** [`InputOverlay`] has one switch for the clip and two parts,
 //!   [`MousePart`] and [`KeysPart`], each with its own switch, place and style.
 //! - **Place.** A part's centre and a height as fractions of the picture in [`PLACE_UNIT`]ths
@@ -17,8 +20,6 @@
 //!   preset never moves a cap. A file of the first builds loads: its `layout` is read as the
 //!   preset (Compact as Movement) and its own caps keep their keys and labels, their cells are
 //!   dropped; a file without `places` has every cap at home.
-//! - **Whose value.** A sidecar's `overlay` is the clip's own; a clip without one follows its
-//!   game's, else the all-games one (`crate::settings::OverlaySettings::of_clip`).
 //! - **A file this build cannot read.** An `overlay` in a shape this build does not know loads as
 //!   none (`read`): the clip still opens and shows the defaults. That holds for a newer
 //!   version's shape and for the first version's (the presets Drift, Movement, Shooter,

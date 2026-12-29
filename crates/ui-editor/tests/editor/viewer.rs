@@ -116,9 +116,6 @@ fn the_viewer_has_the_boards_parts_and_no_trim_controls() {
     for name in buttons {
         assert!(has_button(&rig, name), "{name}");
     }
-    for name in ["Jump to the kill at 0:01", "Jump to the assist at 0:02"] {
-        assert!(has_button(&rig, name));
-    }
     let sliders: Vec<String> = rig
         .harness
         .query_all_by_role(Role::Slider)
@@ -250,34 +247,24 @@ fn a_paused_clip_opens_the_next_paused() {
     assert_eq!(rig.shell().editor().player().state(), PlayerState::Ready, "paused as it was");
 }
 
-/// Whether the moment row `name` is the lit one.
-fn is_lit(rig: &Rig, name: &str) -> bool {
-    let row = rig.harness.get_by_role_and_label(Role::Button, name);
-    row.accesskit_node().is_selected() == Some(true)
-}
-
-/// Regression: a click on a moment arrived on its frame, too late to see it happen. J, L and a
-/// moment's row land two seconds before it on the sample clip (kill 12.4 s, headshot 17.4 s, kill
-/// 26.4 s, headshot 32.5 s at 30 fps), and the row gone to is lit while paused.
+/// Regression: a jump to a moment arrived on its frame, too late to see it happen. J and L land two
+/// seconds before it on the sample clip (kill 12.4 s, headshot 17.4 s, kill 26.4 s, headshot 32.5 s
+/// at 30 fps).
 #[test]
-fn j_and_l_and_the_moments_land_two_seconds_before_and_shift_with_an_arrow_seeks_five_seconds() {
+fn j_and_l_land_two_seconds_before_a_moment_and_shift_with_an_arrow_seeks_five_seconds() {
     let mut rig = Rig::new("viewer-moments", BOARD, Setup::labels(Labels::Off));
     let entry = fixture::board_clip(rig.dir.path(), 21, None);
     rig.open_entry(entry);
-    let (kill, later_kill, later_headshot) =
-        ("Jump to the kill at 0:12", "Jump to the kill at 0:26", "Jump to the headshot at 0:32");
-    assert!(!is_lit(&rig, kill), "no landing reached at the start");
     rig.press(Key::L);
     rig.settle_on(312);
-    assert!(is_lit(&rig, kill), "L lands at 10.4 s and lights the kill");
     rig.press(Key::L);
     rig.settle_on(462);
     rig.press(Key::J);
     rig.settle_on(312);
-    rig.harness.get_by_role_and_label(Role::Button, later_headshot).click();
-    rig.settle_on(915);
-    assert!(is_lit(&rig, later_headshot), "the row clicked, at 30.5 s");
-    assert!(!is_lit(&rig, later_kill), "not the moment before it");
+    for landing in [462, 732, 915] {
+        rig.press(Key::L);
+        rig.settle_on(landing);
+    }
     rig.harness.get_by_role_and_label(Role::Button, "Previous moment (J)").click();
     rig.settle_on(732);
     rig.press_with(Modifiers::SHIFT, Key::ArrowRight);

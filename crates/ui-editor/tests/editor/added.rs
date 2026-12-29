@@ -194,10 +194,26 @@ fn open(name: &str, mode: Mode, host: &Host) -> (Rig, impl Sized + use<>) {
     (rig, dir)
 }
 
-fn jumps(rig: &Rig) -> Vec<String> {
+/// The clip's moments as full screen lists them.
+fn jumps(rig: &mut Rig) -> Vec<String> {
+    for button in ["Full screen", "Moments"] {
+        rig.harness.get_by_role_and_label(Role::Button, button).click();
+        rig.harness.run_steps(2);
+    }
     let buttons = rig.harness.query_all_by_role(Role::Button);
     let names = buttons.filter_map(|node| node.accesskit_node().label());
-    names.filter(|name| name.starts_with("Jump to the ")).collect()
+    let jumps = names.filter(|name| name.starts_with("Jump to the ")).collect();
+    for _ in 0..2 {
+        rig.press(Key::Escape);
+        rig.harness.run_steps(2);
+    }
+    assert!(!rig.shell().editor().is_fullscreen());
+    jumps
+}
+
+/// Whether the clip's details show beside it.
+fn has_details(rig: &Rig) -> bool {
+    rig.harness.query_by_role_and_label(Role::Heading, "Listening mix").is_some()
 }
 
 fn rest_on(rig: &mut Rig, at: egui::Pos2) {
@@ -216,7 +232,7 @@ fn an_add_on_names_a_moment_and_brings_its_own_with_lanes_and_a_panel() {
     let (mut rig, _dir) = open("added-viewer", Mode::Viewer, &host);
     shot(&mut rig, "added-viewer");
     assert_eq!(
-        jumps(&rig),
+        jumps(&mut rig),
         [
             "Jump to the kill at 0:12",
             "Jump to the headshot at 0:17",
@@ -253,13 +269,13 @@ fn an_add_on_names_a_moment_and_brings_its_own_with_lanes_and_a_panel() {
     rig.harness.get_by_role_and_label(Role::Tab, "Match").click();
     rig.harness.run_steps(3);
     assert!(rig.harness.query_by_label("Mirage, 13 to 9").is_some());
-    assert!(jumps(&rig).is_empty(), "the details made room");
+    assert!(!has_details(&rig), "the details made room");
     shot(&mut rig, "added-panel");
     let kept = rig.shell().editor().panel().cloned();
     assert_eq!(kept, Some(("matches".into(), "match".into())));
     rig.harness.get_by_role_and_label(Role::Tab, "Details").click();
     rig.harness.run_steps(3);
-    assert_eq!(jumps(&rig).len(), 6);
+    assert!(has_details(&rig));
 }
 
 #[test]
@@ -271,10 +287,10 @@ fn without_an_answer_and_with_an_empty_one_the_player_is_as_without_add_ons() {
         (own, if is_lane { Content::Marks(Vec::new()) } else { Content::Nothing }, content)
     });
     let host = Host::with(nothing.map(|(own, content, _)| (own, content)).collect());
-    let (rig, _dir) = open("added-empty", Mode::Viewer, &host);
+    let (mut rig, _dir) = open("added-empty", Mode::Viewer, &host);
     assert_eq!(rig.places(), expected);
     assert!(rig.harness.query_all_by_role(Role::Tab).next().is_none(), "no tabs");
-    assert_eq!(jumps(&rig).len(), 5);
+    assert_eq!(jumps(&mut rig).len(), 5);
 }
 
 #[test]
@@ -285,7 +301,7 @@ fn switching_the_add_on_off_takes_everything_of_it_away() {
     host.say(Vec::new());
     rig.harness.run_steps(3);
     assert_eq!(rig.places().added, Rect::NOTHING);
-    assert_eq!(jumps(&rig).len(), 5, "the clip's own moments");
+    assert_eq!(jumps(&mut rig).len(), 5, "the clip's own moments");
     assert!(rig.harness.query_all_by_role(Role::Tab).next().is_none());
 }
 

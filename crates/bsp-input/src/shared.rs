@@ -69,7 +69,10 @@ impl<R: Read + Seek> Recorded<R> {
             start: start_of(&track),
             mouse: track.mouse.iter().map(|own| moved(own, at(own.t_ms))).collect(),
             keys: track.keys.iter().map(|own| pressed(*own, at(own.t_ms))).collect(),
-            depth: track.depth.iter().map(|own| depth(*own, at(own.t_ms))).collect(),
+            // A clip whose press depth was not recorded has none, whatever its file holds.
+            depth: (track.depth.iter().filter(|_| track.depth_recorded))
+                .map(|own| depth(*own, at(own.t_ms)))
+                .collect(),
         })
     }
 

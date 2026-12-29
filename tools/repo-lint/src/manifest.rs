@@ -49,7 +49,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // split of a long recording decide by it.
     ("bsp-policy", &["bsp-model"], &[]),
     // An add-on's view as a picture, without a window: for an export and for what add-ons make.
-    ("bsp-draw", &["backspin-contract"], &[]),
+    ("bsp-draw", &["backspin-contract"], &["bsp-input", "bsp-model"]),
     // The sandbox around an add-on's module, and the program that compiles a module and ends: the
     // compiler is in no program that stays.
     ("bsp-wasm", &["backspin-contract"], &[]),
@@ -159,7 +159,11 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         &["bsp-media", "bsp-testkit"],
     ),
     // What an add-on shows, drawn with the app's own widgets.
-    ("ui-view", &["backspin-contract", "ui-theme", "ui-widgets"], &["backspin", "bsp-model"]),
+    (
+        "ui-view",
+        &["backspin-contract", "bsp-draw", "ui-theme", "ui-widgets"],
+        &["backspin", "bsp-model"],
+    ),
     // An add-on at work inside a test of the app, with the host's own hand on clips and files. No
     // program links it.
     (

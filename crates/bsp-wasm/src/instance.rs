@@ -145,8 +145,14 @@ impl Instance {
     fn words_of(&mut self, error: &Error) -> Trap {
         let said = std::mem::take(&mut self.store.data_mut().words);
         let said = String::from_utf8_lossy(&said).trim().to_owned();
+        // A panic said where and why, and then ends in an instruction that says neither.
+        let is_panic = matches!(error.downcast_ref(), Some(wasmtime::Trap::UnreachableCodeReached));
         let cause = error.root_cause().to_string();
-        Trap(if said.is_empty() { cause } else { format!("{said} ({cause})") })
+        Trap(match (said.is_empty(), is_panic) {
+            (true, _) => cause,
+            (false, true) => said,
+            (false, false) => format!("{said} ({cause})"),
+        })
     }
 
     /// The memory it holds.

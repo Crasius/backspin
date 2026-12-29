@@ -88,7 +88,7 @@ fn is_same_order(one: &Content, other: &Content) -> bool {
         a.key == b.key
             && a.clips == b.clips
             && a.in_one_line == b.in_one_line
-            && a.heading.alone.is_some() == b.heading.alone.is_some()
+            && a.heading.single_game_view.is_some() == b.heading.single_game_view.is_some()
     };
     one.len() == other.len() && one.iter().zip(other).all(|(a, b)| is_same(a, b))
 }

@@ -331,8 +331,9 @@ fn part(page: &Page<'_>, section: &Section) -> layout::Part {
                 let slid = page.state.grid.slid.get(&added::walls::name_of(group));
                 slid.copied().unwrap_or_default()
             });
-            let own = group
-                .filter(|group| page.filter.game.is_some() && group.own().heading.alone.is_some());
+            let own = group.filter(|group| {
+                page.filter.game.is_some() && group.own().heading.single_game_view.is_some()
+            });
             let own = own.map(|group| page.state.added.walls.height_of(group, OWN_HEIGHT));
             layout::Kind::Group { own, slid }
         }
@@ -729,7 +730,7 @@ fn headings_of(
     };
     let count = section.range.len();
     let said = Said::over(page.places, group, || newest_first(page, section.range.clone()), count);
-    if page.filter.game.is_some() && said.heading().alone.is_some() {
+    if page.filter.game.is_some() && said.heading().single_game_view.is_some() {
         return is_open;
     }
     let game = Some(group.game());
@@ -766,7 +767,7 @@ fn own_heading(
     let Some((group, said)) = own_said(page, index) else { return };
     let Some(rect) = layout.group_rect(index, origin) else { return };
     let heading = said.heading();
-    let Some(alone) = heading.alone.as_deref() else { return };
+    let Some(alone) = heading.single_game_view.as_deref() else { return };
     let height = added::views::alone(ui, rect, (page, view), (&said.added, &said.about), alone);
     if page.state.added.walls.note_height(&group, height) {
         ui.ctx().request_repaint();
@@ -778,7 +779,7 @@ fn own_said(page: &Page<'_>, index: usize) -> Option<(Group, Said)> {
     let section = page.derived.sections().get(index)?;
     let Over::Group { group, .. } = &section.over else { return None };
     let group = page.derived.group_at(*group)?;
-    if page.filter.game.is_none() || group.own().heading.alone.is_none() {
+    if page.filter.game.is_none() || group.own().heading.single_game_view.is_none() {
         return None;
     }
     let clips = || newest_first(page, section.range.clone());

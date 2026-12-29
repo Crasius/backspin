@@ -36,7 +36,7 @@ use backspin_contract::drawing::Drawing;
 use backspin_contract::message::{Changed, FromAddon, GameRun, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{
     Answer, ClipOp, Compose, Fault, FaultKind, HttpReply, HttpRequest, Media, MediaOp, Offer, Op,
-    Query, Question, RecorderOp, Samples, Track,
+    Query, Question, RecorderOp, Samples, Target, Track,
 };
 use backspin_contract::package::{Permission, Setup};
 use backspin_contract::place::{
@@ -115,8 +115,8 @@ impl Library {
 
     fn answer(&self, question: Question) -> Answer {
         if let Some(lacks) = question.needs().filter(|own| !self.may.borrow().contains(own)) {
-            let asks = format!("needs `app.may(Permission::{lacks:?}, \"..\")` in `setup`");
-            run::warn_once(&backspin_contract::name_of(&question), &asks);
+            let text = format!("was not answered: {}", lacks.missing());
+            run::warn_once(&backspin_contract::name_of(&question), &text);
             return question.unanswered();
         }
         if question.needs().is_some_and(|own| own.tells_of_user()) {
@@ -275,6 +275,8 @@ pub struct TestApp<T> {
     did: Vec<Op>,
     failed: Vec<String>,
     logged: Vec<(Level, String)>,
+    /// How many of `failed` and of `logged` the test has looked at.
+    looked_at: [Cell<usize>; 2],
     published: Vec<(String, Blob)>,
     replies: VecDeque<HttpReply>,
     says_no: bool,
@@ -425,6 +427,7 @@ impl<T: Addon> TestApp<T> {
             did: Vec::new(),
             failed: Vec::new(),
             logged: Vec::new(),
+            looked_at: Default::default(),
             published: Vec::new(),
             replies: VecDeque::new(),
             says_no: false,
@@ -984,6 +987,14 @@ impl<T: Addon> TestApp<T> {
         &self.did
     }
 
+    /// The clip the add-on opened last.
+    pub fn opened_clip(&self) -> Option<ClipId> {
+        self.did.iter().rev().find_map(|op| match op {
+            Op::Open(Target::Clip { clip, .. }) => Some(*clip),
+            _ => None,
+        })
+    }
+
     pub fn requests(&self) -> Vec<&HttpRequest> {
         let requests = self.did.iter().filter_map(|op| match op {
             Op::Http(own) => Some(own),
@@ -1003,11 +1014,13 @@ impl<T: Addon> TestApp<T> {
 
     /// What the user was told went wrong.
     pub fn failed(&self) -> &[String] {
+        self.looked_at[0].set(self.failed.len());
         &self.failed
     }
 
     /// The log: warnings of the SDK stand here too.
     pub fn logged(&self) -> &[(Level, String)] {
+        self.looked_at[1].set(self.logged.len());
         &self.logged
     }
 
@@ -1195,8 +1208,7 @@ impl<T: Addon> TestApp<T> {
             knows_user.set(knows_user.get() || needs.iter().any(Permission::tells_of_user));
             return None;
         };
-        let text = format!("`setup` does not ask for it: app.may(Permission::{lacks:?}, \"..\")");
-        Some(Fault { kind: FaultKind::NotAllowed, text })
+        Some(Fault { kind: FaultKind::NotAllowed, text: lacks.missing() })
     }
 
     /// Does what only changes the test's own library.
@@ -1263,11 +1275,31 @@ impl<T: Addon> TestApp<T> {
     }
 }
 
-/// What the add-on still holds is dropped where it belongs.
+impl<T> TestApp<T> {
+    /// The errors the test has not looked at.
+    fn unseen(&self) -> Vec<String> {
+        let [failed, logged] = &self.looked_at;
+        let told = self.failed.iter().skip(failed.get());
+        let told = told.map(|text| format!("the user was told (`app.failed()`): {text}"));
+        let logged = self.logged.iter().skip(logged.get()).filter(|own| own.0 == Level::Error);
+        let logged = logged.map(|(_, text)| format!("the log says (`app.logged()`): {text}"));
+        told.chain(logged).collect()
+    }
+}
+
+/// What the add-on still holds is dropped where it belongs, and a test that ends with an error
+/// nobody looked at is red.
 impl<T> Drop for TestApp<T> {
     fn drop(&mut self) {
-        let _entered = run::enter(&self.runtime);
+        let entered = run::enter(&self.runtime);
         run::end();
+        drop(entered);
+        let unseen = self.unseen();
+        assert!(
+            unseen.is_empty() || std::thread::panicking(),
+            "the test ended without a look at what went wrong:\n  {}",
+            unseen.join("\n  ")
+        );
     }
 }
 

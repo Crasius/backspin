@@ -11,7 +11,8 @@ use syn::{Attribute, FnArg, Item, ItemImpl, Signature, TraitItem, Type, Visibili
 
 /// What a beginner meets, in the order they meet it: the heading, the type, and the traits whose
 /// methods it has besides its own.
-const TYPES: [(&str, &str, &[&str]); 18] = [
+const TYPES: [(&str, &str, &[&str]); 19] = [
+    ("A place, after the line that adds it", "More", &[]),
     ("A clip", "Clip", &["ClipExt"]),
     ("Finding clips: `clips::find()`", "Find", &[]),
     ("A point in time", "Time", &["TimeExt"]),
@@ -32,11 +33,25 @@ const TYPES: [(&str, &str, &[&str]); 18] = [
     ("What an add-on asks the user for: `app.may(..)`", "Permission", &[]),
 ];
 
+/// The modules whose functions an add-on calls; what each is for.
+const MODULES: [(&str, &str); 9] = [
+    ("app", "The app and the PC"),
+    ("clips", "Clips"),
+    ("recorder", "The recorder"),
+    ("media", "Pictures, sound and new videos"),
+    ("files", "Files, and other devices at home"),
+    ("jobs", "Work that takes long"),
+    ("sheet", "Dialogs"),
+    ("settings", "Settings"),
+    ("storage", "A place for clips: with `app.storage(..)`"),
+];
+
 const HEAD: &str = "\
 # Reference
 
-The types you meet first, written from the code by a test. The editor shows the same words, and \
-more: every place is a method of `Setup` (type `app.`), every widget a function of the prelude.
+What you can call and the types you meet first, written from the code by a test. The editor shows \
+the same words, and more: every place is a method of `Setup` (type `app.`), every widget a \
+function of the prelude.
 
 Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 ";
@@ -70,14 +85,15 @@ fn written(root: &Path) -> String {
         }
     }
     let mut page = HEAD.to_owned();
+    for (module, heading) in MODULES {
+        writeln!(page, "\n## {heading}").unwrap();
+        table(&mut page, functions(root, module));
+    }
     for (heading, name, traits) in TYPES {
         let (about, rows) = described(&items, name, traits);
         assert!(!rows.is_empty(), "`{name}` is not there any more");
-        writeln!(page, "\n## {heading}\n\n`{name}`: {about}\n\n| | |\n|---|---|").unwrap();
-        for (code, words) in rows {
-            writeln!(page, "| `{}` | {} |", code.replace('|', "\\|"), words.replace('|', "\\|"))
-                .unwrap();
-        }
+        writeln!(page, "\n## {heading}\n\n`{name}`: {about}").unwrap();
+        table(&mut page, rows);
     }
     let icons = backspin::contract::icons::ALL.iter();
     let icons = icons.map(|icon| format!("`{}`", icon.0.to_uppercase())).collect::<Vec<_>>();
@@ -88,6 +104,29 @@ fn written(root: &Path) -> String {
     )
     .unwrap();
     page
+}
+
+fn table(page: &mut String, rows: Vec<(String, String)>) {
+    page.push_str("\n| | |\n|---|---|\n");
+    for (code, words) in rows {
+        writeln!(page, "| `{}` | {} |", code.replace('|', "\\|"), words.replace('|', "\\|"))
+            .unwrap();
+    }
+}
+
+/// A row for each function of a module.
+fn functions(root: &Path, module: &str) -> Vec<(String, String)> {
+    let source = std::fs::read_to_string(root.join(format!("src/{module}.rs"))).unwrap();
+    let items = syn::parse_file(&source).expect("it compiles").items;
+    let rows = items.iter().filter_map(|item| match item {
+        Item::Fn(own) if is_open(&own.vis) && !is_hidden(&own.attrs) => {
+            // The prelude has these by their own names.
+            let code = called(&own.sig, module).replace("settings::", "");
+            Some((code, first(&own.attrs)))
+        }
+        _ => None,
+    });
+    rows.collect()
 }
 
 /// What is said about a type, and a row for each of its parts and methods.

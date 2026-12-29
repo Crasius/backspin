@@ -1,8 +1,128 @@
 # Reference
 
-The types you meet first, written from the code by a test. The editor shows the same words, and more: every place is a method of `Setup` (type `app.`), every widget a function of the prelude.
+What you can call and the types you meet first, written from the code by a test. The editor shows the same words, and more: every place is a method of `Setup` (type `app.`), every widget a function of the prelude.
 
 Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
+
+## The app and the PC
+
+| | |
+|---|---|
+| `app::tell(text: impl Into<String>)` | A quiet line at the edge of the window. |
+| `app::tell_and_open(text: impl Into<String>, opens: Target)` | A quiet line that opens something when it is clicked: a clip that was just made, a page. |
+| `app::confirm(title: impl Into<String>, text: impl Into<String>, yes: impl Into<String>).await -> Result` | Asks before something happens; the handler goes on only when the user says yes. |
+| `app::confirm_danger(title: impl Into<String>, text: impl Into<String>, yes: impl Into<String>).await -> Result` | `confirm` for something that cannot be taken back. |
+| `app::open(target: Target)` | Opens anything the app or Windows can open. |
+| `app::open_page(id: &str)` | Opens a page of this add-on. |
+| `app::open_clip(clip: ClipId)` | Opens a clip in the player. |
+| `app::open_clip_at(clip: ClipId, at: Span)` | Opens a clip in the player at a time. |
+| `app::open_wall(title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>)` | Shows these clips on the wall under a title. |
+| `app::open_url(url: impl Into<String>)` | Opens an address in the browser. |
+| `app::copy(text: impl Into<String>)` | Puts words on the clipboard. |
+| `app::pick_folder(title: impl Into<String>).await -> Result<Option<String>>` | Lets the user pick a folder; `None` when they close the dialog. |
+| `app::sleep(span: Span).await -> Result` | Goes on after a while. |
+| `app::now() -> Time` | What time it is. |
+| `app::running_game() -> Option<String>` | The game that runs, by its id; the one in front when several do. |
+| `app::running_games() -> Vec<GameRun>` | Every game that runs, the one in front first. |
+| `app::run_of(game: &str) -> Option<GameRun>` | The run of `game`, while it runs. |
+
+## Clips
+
+| | |
+|---|---|
+| `clips::get(id: ClipId) -> Option<Clip>` | The clip of an id, if it is still there. |
+| `clips::find() -> Find` | Looks for clips: `clips::find().game("cs2").favourites().all()`. |
+| `clips::tag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])` | Puts words on clips: `clips::tag([clip.id], &["ace", "clutch"])`. |
+| `clips::untag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])` | Takes words off clips. |
+| `clips::set_facts(facts: impl IntoIterator<Item =(ClipId, F)>)` | Keeps something about several clips at once, each with its own: one change of the library, not one for every clip. |
+| `clips::delete(clips: Vec<ClipId>).await -> crate::Result` | Moves clips to the bin, after the app asked the user. |
+
+## The recorder
+
+| | |
+|---|---|
+| `recorder::save_clip().await -> Result` | Saves what just happened as a clip, as the key does. |
+| `recorder::save_last(length: Span).await -> Result` | Saves the last `length`. |
+| `recorder::bookmark(label: impl Into<String>)` | A mark at this point of whatever is being recorded. |
+| `recorder::record(run: &GameRun, title: impl Into<String>).await -> Result<Recording>` | Records this run of a game from now on (`crate::app::run_of`), and never another one: when it is over by then, this is an error. |
+| `recorder::now(fact: &F)` | What the game says now. |
+| `recorder::no_longer()` | The game no longer says anything of this: the match is over. |
+| `recorder::happened(kind: &str, at: Time)` | Something happened in the game: one of the kinds it declared, at a time. |
+
+## Pictures, sound and new videos
+
+| | |
+|---|---|
+| `media::kept(name: impl Into<String>) -> Picture` | A picture this add-on keeps, by its name. |
+| `media::keep_picture(name: impl Into<String>, data: Vec<u8>).await -> Result` | Keeps a picture (PNG or JPEG) under a name, for `kept`. |
+| `media::draw(name: impl Into<String>, size: (u32, u32), view: impl IntoView).await -> Result` | Draws a view as a picture and keeps it under a name. |
+| `media::compose(title: impl Into<String>) -> Video` | A new video from parts of clips; it lands in the library. |
+| `media::portable(clip: &Clip) -> Portable` | A copy any phone and any site can play: H.264 with one stereo track, at most 1080 lines high. |
+| `media::sound(clip: &Clip, track: Track) -> Sound` | A track of a clip's sound, to change it. |
+
+## Files, and other devices at home
+
+| | |
+|---|---|
+| `files::read(root: &str, path: &str).await -> Result<Vec<u8>>` | A file below a folder. |
+| `files::read_json(root: &str, path: &str).await -> Result<T>` | A file below a folder that holds JSON, as your own type. |
+| `files::list(root: &str, path: &str).await -> Result<Vec<String>>` | The names in a folder. |
+| `files::offer(file: impl Into<File>, title: impl Into<String>).await -> Result<Offered>` | Offers a file to other devices at home. |
+
+## Work that takes long
+
+| | |
+|---|---|
+| `jobs::start(title: impl Into<String>) -> Job` | Starts a line in the activity list. |
+
+## Dialogs
+
+| | |
+|---|---|
+| `sheet::open(title: impl Into<String>, sheet: S)` | Opens a sheet. |
+| `sheet::popup(title: impl Into<String>, sheet: S)` | Opens a small one at what the user just clicked: a list to pick from, one setting. |
+| `sheet::close()` | Closes the sheet this is called in: from a handler of its view or from its `run`. |
+
+## Settings
+
+| | |
+|---|---|
+| `settings() -> S` | The settings as they are now. |
+| `settings_for(game: &str) -> S` | The settings as they hold for a game: its own values where it has some. |
+| `change_settings(change: impl FnOnce(&mut S))` | Changes the settings: `change_settings(\|prefs: &mut Prefs\| prefs.longest = 30)`. |
+
+## A place for clips: with `app.storage(..)`
+
+| | |
+|---|---|
+| `storage::state() -> StorageState` | How it goes. |
+| `storage::check().await -> Result` | Looks whether the place can be used: writes a small file, reads it back, removes it. |
+| `storage::pause(is_paused: bool)` | Holds the clips that go by themselves, or lets them go on. |
+| `storage::try_again()` | Goes on after the place refused, and with the clips that did not go. |
+| `storage::measure()` | Tests how fast the line is; `StorageState::speed` has the result. |
+| `storage::send(clips: impl IntoIterator<Item = ClipId>)` | Sends clips now, however old they are. |
+| `storage::bring_back().await -> Result<u32>` | Puts the clips that lie there and are missing in this library into it; how many. |
+| `storage::publish(clip: ClipId, quality: Quality) -> Publish` | Brings what a public link to the clip plays to a `Signed` place: the clip itself when browsers play it, else a copy made for them. |
+| `storage::discard(published: &Published)` | Gives up the files of a link that did not come to be. |
+| `storage::clips_of(files: Vec<String>).await -> Result<Vec<(String, ClipId)>>` | The clips of this library whose copies these files at the place are. |
+
+## A place, after the line that adds it
+
+`More`: What was just added, to say more about it.
+
+| | |
+|---|---|
+| `.icon(icon: Icon)` | One of the app's icons. |
+| `.game(game: &str)` | Only for this game: its clips, its page in the settings. |
+| `.key(key: &str)` | Its key, `Ctrl+Shift+M`. |
+| `.submenu(name: &str)` | The submenu it stands in; entries of several add-ons can share one. |
+| `.order(order: i32)` | Before others when lower; zero says nothing. |
+| `.stands(across: f32, down: f32)` | Where a layer smaller than the picture stands until the user moves it: across and down, from 0 (left, top) to 1 (right, bottom). |
+| `.needs_video()` | Only for clips whose video lies on this PC. |
+| `.needs_track(track: Track)` | Only for clips with this track of sound: `.needs_track(Track::Microphone)`. |
+| `.needs_input()` | A layer that draws from the clip's recorded mouse and keys: only for clips that have them. |
+| `.needs_filter()` | A wall tool that is only there while the user narrows the wall with the filter, for one that works with `OnWall::filter`. |
+| `.id(id: &str)` | The name the app keeps the user's choices about it under. |
 
 ## A clip
 

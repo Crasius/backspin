@@ -6,7 +6,7 @@
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
 use backspin_contract::op::{ClipOp, Op};
-use backspin_contract::package::{self, Package, Permission};
+use backspin_contract::package::{self, Package, Permission, Wish};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, Picture, TextStyle, Weight};
 use bsp_draw::reel::Reader;
@@ -137,7 +137,13 @@ fn what_the_host_refuses_is_said_with_the_add_ons_name() {
 
 #[test]
 fn a_question_names_who_asks_and_the_answer_goes_back() {
-    let host = host();
+    let mut addons = fake::addons();
+    let mut hears = addons.iter().find(|addon| addon.package.id == "cloud-s3").unwrap().clone();
+    hears.package.id = "hears".to_owned();
+    let reason = "keep the loud ones".to_owned();
+    hears.package.setup.permissions.push(Wish { permission: Permission::Sound, reason });
+    addons.push(hears);
+    let host = FakeHost::new(addons);
     let mut stage = start("host-asks", &host, &UiState::default());
     host.say(FromHost::AskToSend {
         ask: 7,
@@ -152,11 +158,12 @@ fn a_question_names_who_asks_and_the_answer_goes_back() {
     click(&mut stage, Role::Button, "Send");
     assert_eq!(answers(&host, 7), Some(true));
 
-    // Without a clip: a storage before its first one, and an add-on that knows too much.
-    for (ask, addon, why) in [
-        (10, "cloud-s3", "Clips go there as you set it up."),
-        (11, "discord", "It has heard your clips or seen your keys, and may send some of that."),
-    ] {
+    // Without a clip: a storage before its first one, and who knows too much, a storage or not.
+    let knows = "It has heard your clips or seen your keys, and may send some of that.";
+    let set_up = "Clips go there as you set it up.";
+    for (ask, addon, why) in
+        [(10, "cloud-s3", set_up), (11, "discord", knows), (12, "hears", knows)]
+    {
         let (addon, to) = (addon.to_owned(), "example.org".to_owned());
         host.say(FromHost::AskToSend { ask, addon, clips: Vec::new(), bytes: 0, to });
         stage.settle();

@@ -171,7 +171,9 @@ impl<T: 'static> Provide<T> for Asked {
             return None;
         }
         Some(Box::pin(async move {
-            let ask: GameAsk = decode(&args.0).map_err(|error| Error::new(error.to_string()))?;
+            // Without the reader's own words: a question may hold a credential.
+            let ask: GameAsk =
+                decode(&args.0).map_err(|_| Error::new("the question did not read"))?;
             Ok(Blob(encode(&inject::<Reader>().answer(&*this, ask))))
         }))
     }

@@ -7,9 +7,16 @@
 //!   where two of them are more than [`SMOOTH_FROM_PX`] apart; the curve stays in the drawing.
 //! - **A cut** ([`Shape::Cut`]) goes on into what is in it: triangles are cut
 //!   ([`Mesh::keep`]), a word and the rest are told ([`Cut`]).
+//! - **A drawing that is spread** over its room ([`Drawing::is_spread`]) has its points further apart
+//!   than its lines are thicker: [`Scales`].
+//! - **A part** ([`Shape::Part`]) is only the shapes in it. What makes it one, a look with states, is
+//!   the core's to find, and it does for a drawing in a view: there no part comes here. A layer over
+//!   the picture has no hands and no core.
 //! - **Frosted glass** ([`Shape::Blur`]) is not drawn: smoothing the picture under it needs the
 //!   frame's texture inside the app's paint, which the player does not hand out. What the add-on
 //!   lays over it is there.
+//!
+//! [`Drawing::is_spread`]: backspin_contract::drawing::Drawing::is_spread
 
 use backspin_contract::drawing::{Color, Dot, Face, Shape, Stroke};
 
@@ -19,6 +26,21 @@ use super::{Line, Mesh, faded, sub, unit_to_byte};
 const SMOOTH_FROM_PX: f32 = 2.0;
 /// The pieces a curve between two points has at most.
 const MAX_PIECES: u16 = 8;
+
+/// How many pixels a unit of a drawing is: from one point to another, across and down, and as the
+/// size of something, a line, a letter, a corner. One number is all three.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scales {
+    pub across: f32,
+    pub down: f32,
+    pub size: f32,
+}
+
+impl From<f32> for Scales {
+    fn from(own: f32) -> Self {
+        Self { across: own, down: own, size: own }
+    }
+}
 
 /// What shows of a shape: its left and top end and its right and bottom end, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,18 +86,19 @@ pub enum Between<'a> {
     Other(&'a Shape, Cut),
 }
 
-/// Adds the `shapes` of a drawing of `size` to `mesh`, each of its units `scale` pixels long; `colour` turns a
-/// colour of the drawing into straight RGBA. `each` gets what is no triangle, with the triangles
-/// before it.
+/// Adds the `shapes` of a drawing of `size` to `mesh`, each of its units `scale` pixels long;
+/// `colour` turns a colour of the drawing into straight RGBA. `each` gets what is no triangle, with
+/// the triangles before it.
 pub fn walk<'a>(
     mesh: &mut Mesh,
     (size, shapes): ([f32; 2], &'a [Shape]),
-    scale: f32,
+    scale: impl Into<Scales>,
     colour: &dyn Fn(Color) -> [u8; 4],
     each: &mut dyn FnMut(&mut Mesh, Between<'a>),
 ) {
-    let room = size.map(|side| side * scale);
-    let mut way = Way { mesh, scale, room, colour, each };
+    let scales = scale.into();
+    let room = [size[0] * scales.across, size[1] * scales.down];
+    let mut way = Way { mesh, scales, scale: scales.size, room, colour, each };
     for shape in shapes {
         way.shape(shape, Cut::NONE);
     }
@@ -83,6 +106,8 @@ pub fn walk<'a>(
 
 struct Way<'a, 'w> {
     mesh: &'w mut Mesh,
+    scales: Scales,
+    /// That of a size.
     scale: f32,
     /// The drawing's size in pixels.
     room: [f32; 2],
@@ -92,7 +117,7 @@ struct Way<'a, 'w> {
 
 impl<'a> Way<'a, '_> {
     fn px(&self, at: [f32; 2]) -> [f32; 2] {
-        at.map(|at| at * self.scale)
+        [at[0] * self.scales.across, at[1] * self.scales.down]
     }
 
     /// The two corners of a rectangle.
@@ -107,6 +132,11 @@ impl<'a> Way<'a, '_> {
                 let (min, max) = self.corners(*at, *size);
                 let cut = cut.and(Cut { min, max });
                 for shape in shapes {
+                    self.shape(shape, cut);
+                }
+            }
+            Shape::Part(own) => {
+                for shape in &own.shapes {
                     self.shape(shape, cut);
                 }
             }
@@ -274,7 +304,7 @@ fn curve([lead_in, from, to, lead_out]: [[f32; 2]; 4], t: f32) -> [f32; 2] {
 }
 
 /// Whether the outline through `points` turns one way only.
-fn is_convex(points: &[[f32; 2]]) -> bool {
+pub(super) fn is_convex(points: &[[f32; 2]]) -> bool {
     let after = |by: usize| points.iter().copied().cycle().skip(by);
     let (mut left, mut right) = (false, false);
     for ((a, b), c) in points.iter().copied().zip(after(1)).zip(after(2)) {

@@ -16,10 +16,17 @@
 //!   vertex list, unused.
 //! - [`walk`] (module `walk`): the shapes of a [`backspin_contract::drawing::Drawing`] as
 //!   triangles, with the words between them.
+//! - [`surface`] (module `surface`): a form with grounds, a line and a shade.
 
+mod body;
+mod ground;
+mod shade;
+mod stroke;
+mod surface;
 mod walk;
 
-pub use walk::{Between, Cut, Word, walk};
+pub use surface::{Pictured, surface};
+pub use walk::{Between, Cut, Scales, Word, walk};
 
 /// Half the width of the anti-aliasing fringe, in pixels.
 const FEATHER: f32 = 0.5;
@@ -65,6 +72,8 @@ pub struct Mesh {
     nodes: Vec<Node>,
     /// The triangles a cut takes apart, while it does.
     cut: Vec<u32>,
+    /// What a surface is laid out with.
+    works: surface::Works,
 }
 
 /// The corners of a triangle cut by level lines: at most three, plus one per cut.

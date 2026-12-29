@@ -55,6 +55,7 @@ mod menu_walkthrough;
 mod moving_walkthrough;
 mod navigation_walkthrough;
 mod notice_walkthrough;
+mod overlay_circle;
 mod places_walkthrough;
 mod preview_walkthrough;
 mod quick_settings_walkthrough;
@@ -80,6 +81,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use bsp_i18n::t;
 use bsp_model::settings::Settings;
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_store::{AppPaths, json_file, settings_file};
@@ -491,7 +493,7 @@ impl Stage {
             }
             page => {
                 if matches!(self.page(), Page::Library | Page::Own(_)) {
-                    self.harness.get_by_role_and_label(Role::Button, "Settings").click();
+                    self.harness.get_by_role_and_label(Role::Button, t!("settings.name")).click();
                     self.settle();
                 }
                 if self.page() != page {

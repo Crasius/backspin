@@ -1,20 +1,18 @@
-//! The export worker as the studio uses it: a process per job, started one after another
-//! ([`Line`]).
+//! The export worker as the studio uses it: a process per job ([`run`]).
 //!
 //! - **The job file** lies in the add-on's folder and goes with the job.
-//! - **The words** ([`bsp_ipc::protocol::export`]): a cancel is said on the thread that cancels,
-//!   and so is a hold. The worker's input stays open until the worker has ended: its end means
-//!   cancel, so a worker never outlives the host.
-//! - **A job that waits for its turn** ends at once when it is cancelled.
+//! - **The words** ([`bsp_ipc::protocol::export`]): a cancel is said on the thread that cancels.
+//!   The worker's input stays open until the worker has ended: its end means cancel, so a worker
+//!   never outlives the host.
 
 use std::io::{self, BufRead as _, BufReader, Read, Write};
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use backspin_contract::op::{Fault, FaultKind};
-use bsp_ipc::{EXPORT_CANCEL, EXPORT_PAUSE, EXPORT_RESUME, ExportFailure};
+use bsp_ipc::{EXPORT_CANCEL, ExportFailure};
 
 use crate::{Cancel, Result, Scratch, failed, fault};
 
@@ -76,135 +74,48 @@ impl Words {
     }
 }
 
-#[derive(Default)]
-struct State {
-    is_busy: bool,
-    is_held: bool,
-    /// The worker that runs, once it does.
-    words: Weak<Words>,
-}
-
-#[derive(Default)]
-struct Shared {
-    state: Mutex<State>,
-    /// Told when a job ends or one that waits is cancelled.
-    changed: Condvar,
-}
-
-impl Shared {
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// The jobs one after another (module doc).
-pub(crate) struct Line {
-    program: Box<dyn Program>,
-    shared: Arc<Shared>,
-}
-
-/// The right to run a worker, given back when it is dropped.
-struct Turn<'a>(&'a Shared);
-
-impl Drop for Turn<'_> {
-    fn drop(&mut self) {
-        let mut state = self.0.lock();
-        state.is_busy = false;
-        state.words = Weak::new();
-        drop(state);
-        self.0.changed.notify_all();
-    }
-}
-
 pub(crate) fn cancelled() -> Fault {
     fault(FaultKind::Failed, "It was cancelled")
 }
 
-impl Line {
-    pub(crate) fn new(program: Box<dyn Program>) -> Self {
-        Self { program, shared: Arc::default() }
+/// Runs the job `text` with the worker's argument `arg` and blocks until it has ended. `file` takes
+/// the job; `heard` reads each line of the worker and gives the outcome when the line holds it.
+pub(crate) fn run<T>(
+    program: &dyn Program,
+    (arg, text, file): (&str, &str, &Scratch),
+    cancel: &Cancel,
+    heard: &mut dyn FnMut(&str) -> Option<Outcome<T>>,
+) -> Result<T> {
+    if cancel.is_cancelled() {
+        return Err(cancelled());
     }
-
-    /// Says pause or resume to the worker that runs, and to each that starts while it is held.
-    pub(crate) fn hold(&self, is_held: bool) {
-        let mut state = self.shared.lock();
-        if state.is_held == is_held {
-            return;
+    let Worker { input, output, ended } = std::fs::write(&file.0, text)
+        .and_then(|()| program.start(arg, &file.0))
+        .map_err(|error| failed("The export worker did not start", &error))?;
+    let words = Arc::new(Words(Mutex::new(input)));
+    let running = Arc::downgrade(&words);
+    cancel.on_cancel(move || {
+        if let Some(words) = running.upgrade() {
+            words.say(EXPORT_CANCEL);
         }
-        state.is_held = is_held;
-        let words = state.words.upgrade();
-        drop(state);
-        if let Some(words) = words {
-            words.say(if is_held { EXPORT_PAUSE } else { EXPORT_RESUME });
-        }
+    });
+    let mut outcome = None;
+    for line in BufReader::new(output).lines() {
+        let Ok(line) = line else { break };
+        outcome = heard(&line).or(outcome);
     }
-
-    fn turn(&self, cancel: &Cancel) -> Result<Turn<'_>> {
-        let shared = Arc::downgrade(&self.shared);
-        cancel.on_cancel(move || {
-            if let Some(shared) = shared.upgrade() {
-                // Under the lock, so it is not said between a waiter's look and its wait.
-                let _state = shared.lock();
-                shared.changed.notify_all();
-            }
-        });
-        let mut state = self.shared.lock();
-        while state.is_busy && !cancel.is_cancelled() {
-            state = self.shared.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
-        }
-        if cancel.is_cancelled() {
-            return Err(cancelled());
-        }
-        state.is_busy = true;
-        Ok(Turn(&self.shared))
+    if let Err(error) = ended() {
+        tracing::warn!("studio: the export worker's end was not seen: {error}");
     }
-
-    /// Runs the job `text` with the worker's argument `arg` when its turn comes, and blocks until
-    /// it has ended. `file` takes the job; `heard` reads each line of the worker and gives the
-    /// outcome when the line holds it.
-    pub(crate) fn run<T>(
-        &self,
-        (arg, text, file): (&str, &str, &Scratch),
-        cancel: &Cancel,
-        heard: &mut dyn FnMut(&str) -> Option<Outcome<T>>,
-    ) -> Result<T> {
-        let _turn = self.turn(cancel)?;
-        let Worker { input, output, ended } = std::fs::write(&file.0, text)
-            .and_then(|()| self.program.start(arg, &file.0))
-            .map_err(|error| failed("The export worker did not start", &error))?;
-        let words = Arc::new(Words(Mutex::new(input)));
-        let is_held = {
-            let mut state = self.shared.lock();
-            state.words = Arc::downgrade(&words);
-            state.is_held
-        };
-        if is_held {
-            words.say(EXPORT_PAUSE);
+    drop(words);
+    match outcome {
+        Some(Ok(made)) => Ok(made),
+        _ if cancel.is_cancelled() => Err(cancelled()),
+        Some(Err((reason, detail))) => {
+            tracing::warn!("studio: a job failed ({reason:?}): {detail}");
+            Err(fault(kind_of(reason), format!("{}: {detail}", sentence(reason))))
         }
-        let running = Arc::downgrade(&words);
-        cancel.on_cancel(move || {
-            if let Some(words) = running.upgrade() {
-                words.say(EXPORT_CANCEL);
-            }
-        });
-        let mut outcome = None;
-        for line in BufReader::new(output).lines() {
-            let Ok(line) = line else { break };
-            outcome = heard(&line).or(outcome);
-        }
-        if let Err(error) = ended() {
-            tracing::warn!("studio: the export worker's end was not seen: {error}");
-        }
-        drop(words);
-        match outcome {
-            Some(Ok(made)) => Ok(made),
-            _ if cancel.is_cancelled() => Err(cancelled()),
-            Some(Err((reason, detail))) => {
-                tracing::warn!("studio: a job failed ({reason:?}): {detail}");
-                Err(fault(kind_of(reason), format!("{}: {detail}", sentence(reason))))
-            }
-            None => Err(fault(FaultKind::Failed, "The export worker ended without a word")),
-        }
+        None => Err(fault(FaultKind::Failed, "The export worker ended without a word")),
     }
 }
 

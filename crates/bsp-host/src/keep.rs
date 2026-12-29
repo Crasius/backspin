@@ -6,17 +6,19 @@
 //!   default reaches everyone who did not care. A secret is never in it.
 //! - **A saved value** is one file, read when the add-on asks (the SDK asks once and keeps it) and
 //!   written whole or not at all. An empty one is no value.
+//! - **There is an end to it** ([`write`]): saved values and pictures take [`MOST_KEPT`] together,
+//!   settings [`MOST_SETTINGS`]. More is `ErrorKind::StorageFull`, as a full drive is, and what is
+//!   there stays.
 //! - **A secret** lies in Windows' Credential Manager under the add-on's own name. The add-on
 //!   learns whether it is set; the value goes into a request at the moment it is sent (`http`).
 //!   What a sign-in left is a secret too, but nothing here gives it out ([`crate::sign_in`]).
 //! - **That it knows something of the user** ([`Keep::knows_user`]) is an empty file beside its
 //!   data: what it saved of it is there after the next start, and goes when the data goes.
 
-use bsp_i18n::t;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -26,6 +28,7 @@ use backspin_contract::storage::SignIn;
 use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
+use bsp_i18n::t;
 use bsp_store::packages::file_name;
 use bsp_store::{AppPaths, atomic, json_file};
 use oauth2::basic::BasicTokenResponse;
@@ -58,6 +61,14 @@ pub(crate) struct Keep {
     sign_ins: SignIns,
     knows_user: AtomicBool,
 }
+
+/// The most an add-on keeps, values and pictures together, and its settings (ours).
+const MOST_KEPT: u64 = 64 << 20;
+const MOST_SETTINGS: usize = 1 << 20;
+/// What a file takes of a drive at least (NTFS' own cluster).
+const CLUSTER: u64 = 4_096;
+/// Answers about secrets that are remembered (ours); an add-on has a few.
+const MOST_KNOWN: usize = 64;
 
 /// The file that says so ([`Keep::knows_user`]).
 const KNOWS_USER: &str = "knows-user";
@@ -118,6 +129,9 @@ impl Keep {
             }
         }
         next.games.retain(|_, values| !values.is_empty());
+        if serde_json::to_vec(&next)?.len() > MOST_SETTINGS {
+            return Err(full("The settings of an add-on take at most 1 MB"));
+        }
         json_file::save_json(&self.file, &next)?;
         *settings = next;
         Ok(())
@@ -132,13 +146,13 @@ impl Keep {
     }
 
     pub(crate) fn save(&self, name: &str, value: &Blob) -> io::Result<()> {
-        write_or_remove(&self.saved_file(name), &value.0)
+        write(&self.data, &self.saved_file(name), &value.0)
     }
 
     /// Keeps a picture for `Picture::Kept`; the app reads it at the same place
     /// ([`AppPaths::kept_picture_file`]).
     pub(crate) fn keep_picture(&self, name: &str, picture: &Blob) -> io::Result<()> {
-        write_or_remove(&self.data.join("pictures").join(file_name(name)), &picture.0)
+        write(&self.data, &self.data.join("pictures").join(file_name(name)), &picture.0)
     }
 
     /// Whether the add-on ever heard the user's sound or saw what they typed
@@ -158,7 +172,11 @@ impl Keep {
     }
 
     pub(crate) fn has_secret(&self, name: &str) -> bool {
-        *held(&self.known).entry(name.to_owned()).or_insert_with(|| {
+        let mut known = held(&self.known);
+        if known.len() >= MOST_KNOWN && !known.contains_key(name) {
+            known.clear();
+        }
+        *known.entry(name.to_owned()).or_insert_with(|| {
             let read = self.secrets.load_secret(&file_name(name));
             matches!(read, Ok(Some(_)))
         })
@@ -235,14 +253,39 @@ impl Keep {
     }
 }
 
-fn write_or_remove(file: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+fn full(text: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::StorageFull, text)
+}
+
+/// What the add-on hears of a write that failed.
+pub(crate) fn fault_of(what: &str, error: &io::Error) -> Fault {
+    let is_full = error.kind() == io::ErrorKind::StorageFull;
+    let kind = if is_full { FaultKind::Full } else { FaultKind::Failed };
+    fault(kind, format!("{what} was not kept: {error}"))
+}
+
+/// Writes one of the files an add-on keeps below its folder `data`, or removes it when it is empty
+/// (module doc). What lies there is added up each time: the bound keeps it to a few files.
+pub(crate) fn write(data: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
     if !bytes.is_empty() {
+        let folders = ["saved", "pictures"].map(|own| fs::read_dir(data.join(own)));
+        let files = folders.into_iter().flatten().flatten().flatten();
+        let others = files.filter(|own| own.path() != file);
+        let kept: u64 = others.map(|own| takes(own.metadata().map_or(0, |own| own.len()))).sum();
+        if kept + takes(bytes.len() as u64) > MOST_KEPT {
+            return Err(full("An add-on keeps at most 64 MB"));
+        }
         return atomic::write(file, bytes);
     }
     match fs::remove_file(file) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
+}
+
+/// The room a file of so many bytes takes on the drive.
+const fn takes(bytes: u64) -> u64 {
+    bytes.next_multiple_of(CLUSTER)
 }
 
 #[cfg(test)]
@@ -287,6 +330,29 @@ mod tests {
         let back = Blob(encode(&json!({"longest": null})));
         keep(&scratch).change_settings(Some("cs2"), &back).unwrap();
         assert_eq!(read(keep(&scratch).settings(Some("cs2")))["longest"], json!(60));
+    }
+
+    #[test]
+    fn an_add_on_that_keeps_too_much_hears_so_and_what_is_there_stays() {
+        let scratch = Scratch::new("full");
+        let own = keep(&scratch);
+        let half = Blob(vec![1; 32 << 20]);
+        own.save("a", &half).unwrap();
+        own.keep_picture("b", &half).unwrap();
+        for full in [own.save("c", &Blob(vec![1])), own.keep_picture("c", &Blob(vec![1]))] {
+            let full = full.unwrap_err();
+            assert_eq!(fault_of("`c`", &full).kind, FaultKind::Full);
+        }
+        // Another value in the place of the old one, and one less.
+        own.save("a", &half).unwrap();
+        own.keep_picture("b", &Blob::default()).unwrap();
+        own.save("c", &Blob(vec![1])).unwrap();
+        assert_eq!(own.saved("a"), Some(half));
+
+        let long = Blob(encode(&json!({"on": "x".repeat(1 << 20)})));
+        let full = own.change_settings(None, &long).unwrap_err();
+        assert_eq!(full.kind(), io::ErrorKind::StorageFull);
+        assert_eq!(own.settings(None), None);
     }
 
     #[test]

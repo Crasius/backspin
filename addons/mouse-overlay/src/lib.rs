@@ -40,7 +40,10 @@ struct MouseOverlay;
 impl Addon for MouseOverlay {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.overlay("pad", t!("addon.name"), Self::paint).icon(Icon::MOUSE).stands(1.0, 0.86);
+        app.overlay("pad", t!("addon.name"), Self::paint)
+            .icon(Icon::MOUSE)
+            .stands(1.0, 0.86)
+            .needs_input();
         app.may(Permission::Input, t!("may.input"));
     }
 }

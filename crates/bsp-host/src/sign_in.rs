@@ -25,7 +25,6 @@
 //!
 //! The requests are `oauth2`'s, a maintained client that hands each one to the workspace's `ureq`.
 
-use bsp_i18n::t;
 use std::collections::HashMap;
 use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -39,6 +38,7 @@ use backspin_contract::storage::SignIn;
 use bsp_cloud::KeyStore;
 use bsp_cloud::http::{Line, Timeouts};
 use bsp_cloud::secret::Secret;
+use bsp_i18n::t;
 use bsp_store::json_file;
 use bsp_store::packages::file_name;
 use oauth2::basic::{BasicClient, BasicErrorResponse, BasicErrorResponseType, BasicTokenResponse};
@@ -146,6 +146,11 @@ impl SignIns {
             }
             Err(Asked::Failed(fault)) => Err(fault),
         }
+    }
+
+    /// Where the tokens of the sign-in `name` come from, once one was asked for here.
+    pub(crate) fn service(&self, name: &str) -> Option<String> {
+        self.held().get(name).map(|own| own.service.tokens.clone())
     }
 
     /// The service did not take the access token of `name`; whether that was one, so a new one may

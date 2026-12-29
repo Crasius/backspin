@@ -14,7 +14,7 @@ use ui_theme::toasts::{ToastAction, Toasts, WaysOut};
 
 use super::jobs::{Done, Op, OpKind, Written};
 use super::session::{Cut, Delete};
-use super::{Editor, EditorAction, Tick, overlay};
+use super::{Editor, EditorAction, Tick, choice, overlay};
 
 /// The Retry of a "Save as new clip" that failed.
 pub(super) const SAVE_RETRY: &str = "editor save retry";
@@ -110,6 +110,7 @@ fn wrote(
                 session.updated(ClipEntry::clone(&entry));
                 match op {
                     OpKind::Overlay => overlay::settled(session, true),
+                    OpKind::Layers => choice::settled(session, true),
                     OpKind::RemoveInput => {
                         overlay::removed(session, true);
                         toasts.success(
@@ -145,6 +146,7 @@ fn wrote(
                 session.settled(op);
                 match op {
                     OpKind::Overlay => overlay::settled(session, false),
+                    OpKind::Layers => choice::settled(session, false),
                     OpKind::RemoveInput => overlay::removed(session, false),
                     _ => {}
                 }
@@ -174,7 +176,7 @@ fn not_changed(op: OpKind, (is_open, title): (bool, &str), reason: &Kept) -> Str
         OpKind::Delete => {
             t!("not_changed.delete", open = is_open, title = title, reason = reason)
         }
-        OpKind::Overlay => {
+        OpKind::Overlay | OpKind::Layers => {
             t!("not_changed.overlay", open = is_open, title = title, reason = reason)
         }
         OpKind::RemoveInput => {

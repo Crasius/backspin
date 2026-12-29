@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use backspin_contract::drawing::Drawing;
 use backspin_contract::view::{Align, Kind, Node};
 use bsp_i18n::t;
 use egui::accesskit::Role;
@@ -57,8 +58,8 @@ pub(crate) fn size<'d>(
             own
         }
         Kind::Qr(_) => Vec2::splat(node.look.width.or(node.look.height).unwrap_or(QR).min(width)),
-        Kind::Drawing(drawing) => {
-            let [own, high] = drawing.size;
+        Kind::Drawing(Drawing { size, .. }) | Kind::Board { size, .. } => {
+            let [own, high] = *size;
             let own = if own > 0.0 { vec2(own, high) } else { vec2(1.0, 1.0) };
             match (node.look.width, node.look.height) {
                 (Some(width), None) => own * (width / own.x),

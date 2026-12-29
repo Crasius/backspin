@@ -273,6 +273,17 @@ fn the_history_is_searched_narrowed_and_opened() {
 }
 
 #[test]
+fn a_match_reads_in_the_users_language_down_to_its_numbers() {
+    let mut app = with_sample();
+    assert!(app.page("matches").sees("7.7"));
+    app.speaks("de");
+    let page = app.page("matches");
+    for words in ["7,7", "CS pro Minute", "Blaues Team", "14 Matches"] {
+        assert!(page.sees(words), "{words}");
+    }
+}
+
+#[test]
 fn a_clip_and_a_heading_lead_to_their_match() {
     let mut app = with_sample();
     let wall = app.wall(GAME);

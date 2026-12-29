@@ -7,7 +7,8 @@
 //!   over its settings and permissions. A folder without `addon.json` is no package (the data
 //!   folders of the add-ons before this contract lie there too).
 //! - **A package that cannot be used** ([`Found::problem`]) is still listed: the user sees what
-//!   is wrong with it and can remove it.
+//!   is wrong with it and can remove it. Every read judges it (`Setup::problems`, its size), so
+//!   nothing rests on how it was made or came here.
 //! - **The choices** ([`Choices`], [`AppPaths::addon_choices_file`]): which add-ons are on, which
 //!   permissions the user took back, and where clips may be sent. The host is the only writer;
 //!   the app and the recorder read them, also while no host runs. An add-on nobody switched is
@@ -21,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use backspin_contract::CONTRACT;
 use backspin_contract::package::{Package, Permission, is_id};
+use bsp_i18n::t;
 use serde::{Deserialize, Serialize};
 
 use crate::AppPaths;
@@ -33,6 +35,10 @@ pub const PACKAGE_FILE: &str = "addon.json";
 /// Its code, and the same compiled for this kind of PC.
 pub const CODE_FILE: &str = "addon.wasm";
 pub const COMPILED_FILE: &str = "addon.cwasm";
+
+/// The largest description and the largest code of a package (ours).
+const MOST_DESCRIPTION: u64 = 1 << 20;
+const MOST_CODE: u64 = 16 << 20;
 
 /// A package on this PC.
 #[derive(Clone, Debug, PartialEq)]
@@ -65,26 +71,34 @@ fn in_folder(folder: &Path, is_ours: bool) -> Vec<Found> {
     folders.filter_map(|folder| read(&folder, is_ours)).collect()
 }
 
-/// The package in `folder`; `None` for a folder that is none.
-pub fn read(folder: &Path, is_ours: bool) -> Option<Found> {
-    let bytes = match fs::read(folder.join(PACKAGE_FILE)) {
-        Ok(bytes) => Ok(bytes),
+/// What the package in `folder` says of itself, or why nobody can read it, for the user; `None`
+/// for a folder that is no package.
+pub fn described(folder: &Path) -> Option<Result<Package, String>> {
+    let file = folder.join(PACKAGE_FILE);
+    let read = fs::metadata(&file).and_then(|own| {
+        let is_small = own.len() <= MOST_DESCRIPTION;
+        is_small.then(|| fs::read(&file)).ok_or(io::ErrorKind::FileTooLarge)?
+    });
+    let read = match read {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
         Err(error) => Err(error.to_string()),
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string()),
     };
+    Some(read.map_err(|error| {
+        tracing::warn!("{} does not read: {error}", file.display());
+        t!("package.damaged").to_owned()
+    }))
+}
+
+/// The package in `folder`; `None` for a folder that is none.
+pub fn read(folder: &Path, is_ours: bool) -> Option<Found> {
     let name = folder.file_name()?.to_string_lossy().into_owned();
-    let read = bytes.and_then(|bytes| {
-        serde_json::from_slice::<Package>(&bytes).map_err(|error| error.to_string())
-    });
-    let (package, problem) = match read {
+    let (package, problem) = match described(folder)? {
         Ok(package) => {
-            let problem = problem_of(&package, &name);
+            let problem = problem_of(&package, folder, &name);
             (package, problem)
         }
-        Err(error) => {
-            tracing::warn!("{name}: addon.json does not read: {error}");
-            (Package::default(), Some("Its description is damaged".to_owned()))
-        }
+        Err(problem) => (Package::default(), Some(problem)),
     };
     // A package that cannot be used is known by its folder: its own words may be anybody's.
     let package = match &problem {
@@ -94,15 +108,20 @@ pub fn read(folder: &Path, is_ours: bool) -> Option<Found> {
     Some(Found { package, folder: folder.to_owned(), is_ours, problem })
 }
 
-fn problem_of(package: &Package, folder: &str) -> Option<String> {
-    if !is_id(&package.id) || package.id != folder {
-        return Some(format!("Its folder is not named like it (`{}`)", package.id));
+fn problem_of(package: &Package, folder: &Path, name: &str) -> Option<String> {
+    if !is_id(&package.id) || package.id != name {
+        return Some(t!("package.folder", name = package.id.as_str()));
     }
-    match package.contract {
-        CONTRACT => None,
-        newer if newer > CONTRACT => Some("It needs a newer Backspin".to_owned()),
-        _ => Some("It was made for an older Backspin".to_owned()),
+    if package.contract != CONTRACT {
+        let is_newer = package.contract > CONTRACT;
+        let text = if is_newer { t!("package.newer") } else { t!("package.older") };
+        return Some(text.to_owned());
     }
+    if fs::metadata(folder.join(CODE_FILE)).is_ok_and(|own| own.len() > MOST_CODE) {
+        return Some(t!("package.too_large").to_owned());
+    }
+    let problem = package.setup.problems().into_iter().next()?;
+    Some(t!("package.wrong", problem))
 }
 
 /// The file name for something an add-on named: small letters, digits, `-`, `_` and `.` stay, every
@@ -233,6 +252,14 @@ mod tests {
         put(&user, "tomorrow", &own("tomorrow", "Tomorrow", CONTRACT + 1));
         put(&user, "elsewhere", &own("discord", "Discord", CONTRACT));
         put(&user, "damaged", "{");
+        // Nobody has to have made it with `backspin pack`.
+        let wide = r#"{"permission":{"Internet":"*.com"},"reason":"to work"}"#;
+        let by_hand = own("by-hand", "By hand", CONTRACT);
+        put(&user, "by-hand", &by_hand.replace('}', &format!(r#","permissions":[{wide}]}}"#)));
+        put(&user, "endless", &format!("{}{}", own("endless", "E", CONTRACT), " ".repeat(1 << 20)));
+        put(&user, "large", &own("large", "Large", CONTRACT));
+        let code = fs::File::create(user.join("large").join(CODE_FILE)).unwrap();
+        code.set_len(MOST_CODE + 1).unwrap();
         fs::create_dir_all(user.join("cloud-s3")).unwrap();
 
         let found = find(&paths, &programs);
@@ -244,9 +271,12 @@ mod tests {
         assert_eq!(
             said,
             [
+                ("by-hand", false, true),
                 ("damaged", false, true),
                 ("discord", true, false),
                 ("elsewhere", false, true),
+                ("endless", false, true),
+                ("large", false, true),
                 ("tomorrow", false, true),
             ]
         );

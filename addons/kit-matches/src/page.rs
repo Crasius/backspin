@@ -109,7 +109,7 @@ impl<G: MatchGame> Matches<G> {
         let detail = self.detail(&of.id);
         let everybody = || detail.teams.iter().flat_map(|team| &team.players);
         let most_items = everybody().map(|one| self.items_of(one).count()).max().unwrap_or(0);
-        let numbers = of.stats.iter().map(|own| stat(&own.value, self.said(&own.label)));
+        let numbers = of.stats.iter().map(|own| stat(own.shown(), self.said(&own.label)));
         let numbers: Vec<View> =
             std::iter::once(stat(of.kda, "K / D / A")).chain(numbers).collect();
         let teams: Vec<View> = detail

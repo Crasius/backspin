@@ -44,9 +44,9 @@
   },
   "install": {
     "none": "Das ist kein Add-on",
-    "damaged": "Die Beschreibung des Add-ons ist beschädigt",
     "no_id": "Das Add-on hat keine brauchbare ID",
     "shipped": "{name} ist in Backspin schon dabei",
-    "not_copied": "{name} ließ sich nicht kopieren"
+    "not_copied": "{name} ließ sich nicht kopieren",
+    "too_large": "{name} ist zu groß für ein Add-on"
   }
 }

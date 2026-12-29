@@ -110,6 +110,17 @@ impl Stat {
     pub fn new(value: impl ToString, label: Text) -> Self {
         Self { value: value.to_string(), label: label.in_english().to_owned() }
     }
+
+    /// Its value with the decimal sign of the user: `7.7` is `7,7` in German.
+    pub(crate) fn shown(&self) -> String {
+        let digits = self.value.trim_end_matches(|own: char| !own.is_ascii_digit());
+        let unit = self.value.get(digits.len()..).unwrap_or_default();
+        let places = digits.split_once('.').map(|(_, own)| own.len());
+        match (places, digits.parse()) {
+            (Some(places), Ok(value)) => backspin::words::decimal(value, places) + unit,
+            _ => self.value.clone(),
+        }
+    }
 }
 
 /// A match in short: what its heading, its row and a card say. It stands on every clip of it

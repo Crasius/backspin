@@ -1,5 +1,6 @@
 //! Bytes into a value. The bytes are untrusted: every length is checked against what is there, and
-//! what lies too deep in itself is refused before it can use up the stack.
+//! what lies too deep in itself is refused before it can use up the stack, and so is what has too
+//! many parts before it can use up the memory: a byte can stand for a view of some hundred.
 
 use serde::de::{
     Deserialize, DeserializeSeed, Deserializer, EnumAccess, MapAccess, SeqAccess, VariantAccess,
@@ -12,8 +13,12 @@ use super::Fail;
 /// To read them takes 600 KB of stack in a release build, so a thread with 1 MB never runs out.
 const DEEPEST: u32 = 410;
 
+/// The most parts all lists and maps of a message have together (ours): ten thousand clips with
+/// four hundred each.
+const MOST_PARTS: u32 = 1 << 22;
+
 pub(crate) fn read<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, Fail> {
-    let mut reader = Reader { rest: bytes, depth: 0 };
+    let mut reader = Reader { rest: bytes, depth: 0, parts: MOST_PARTS };
     let value = T::deserialize(&mut reader)?;
     if reader.rest.is_empty() { Ok(value) } else { Err(fail("more behind the end")) }
 }
@@ -32,6 +37,8 @@ fn wanted(what: &str) -> Fail {
 pub(crate) struct Reader<'de> {
     rest: &'de [u8],
     depth: u32,
+    /// How many parts may still come.
+    parts: u32,
 }
 
 /// The next thing in the bytes; of a list or a map its length, the parts follow.
@@ -234,6 +241,7 @@ struct Parts<'a, 'de> {
 impl<'a, 'de> Parts<'a, 'de> {
     fn new(reader: &'a mut Reader<'de>, left: u32) -> Result<Self, Fail> {
         reader.deeper()?;
+        reader.parts = reader.parts.checked_sub(left).ok_or_else(|| fail("too many parts"))?;
         Ok(Self { reader, left })
     }
 

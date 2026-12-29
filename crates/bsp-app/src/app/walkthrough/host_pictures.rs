@@ -13,9 +13,10 @@ use backspin_contract::Blob;
 use backspin_contract::link::FromHost;
 use backspin_contract::op::Op;
 use backspin_contract::view::{Align, Kind, Node, Space, TextStyle};
+use bsp_model::clip::Layers;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::Theme;
+use bsp_model::settings::{LayerSettings, Theme};
 use bsp_store::library::input::input_path;
 use bsp_store::{AppPaths, json_file};
 use egui::accesskit::Role;
@@ -86,6 +87,18 @@ fn open(stage: &mut Stage, clip: ClipId) {
     viewer_shown(stage);
 }
 
+/// Opens a clip of Counter-Strike with keys and mouse moves as a recording holds them.
+fn open_with_layers(stage: &mut Stage) {
+    let (clip, video) = richest(stage, "cs2");
+    let seconds = 40 + bsp_input::file::LEAD_MS.div_ceil(1000);
+    fs::write(input_path(&video), bsp_input::synthetic::file(seconds, 7)).unwrap();
+    // Off at first, as every layer.
+    let all_on = Some(Layers { on: true, ..Layers::default() });
+    let app = stage.harness.state_mut();
+    app.settings.set_layers(LayerSettings { all: all_on, ..LayerSettings::default() }, 0.0);
+    open(stage, clip);
+}
+
 #[test]
 #[ignore = "needs the built host, a filled profile and BSP_SHOTS"]
 fn the_prototype_with_its_library_and_every_add_on() {
@@ -96,15 +109,11 @@ fn the_prototype_with_its_library_and_every_add_on() {
     stage.settle();
     shoot(&mut stage, "wall");
 
-    // Keys and mouse moves as a recording holds them, for the overlays.
-    let (clip, video) = richest(&stage, "cs2");
-    let seconds = 40 + bsp_input::file::LEAD_MS.div_ceil(1000);
-    fs::write(input_path(&video), bsp_input::synthetic::file(seconds, 7)).unwrap();
-    open(&mut stage, clip);
+    open_with_layers(&mut stage);
     shoot(&mut stage, "player");
     drop(stage);
 
-    let mut league = all.clone();
+    let mut league = all;
     league.library.pick(Pick::Game(GameId::new("league-of-legends")));
     let mut stage = start("pictures-league", &league, real);
     stage.until("the host says what there is", |app| app.host.places.is_known());
@@ -131,14 +140,14 @@ fn the_prototype_in_german() {
         stage.settle();
         shoot(&mut stage, &format!("german-{game}"));
         stage.harness.get_by_role_and_label(Role::Tab, page).click();
+        stage.until_drawn("the matches", |stage| {
+            stage.harness.query_by_label_contains(" gewonnen").is_some()
+        });
         stage.settle();
         shoot(&mut stage, &format!("german-{game}-page"));
         if game == "cs2" {
             stage.open(Page::Library);
-            let (clip, video) = richest(&stage, game);
-            let seconds = 40 + bsp_input::file::LEAD_MS.div_ceil(1000);
-            fs::write(input_path(&video), bsp_input::synthetic::file(seconds, 7)).unwrap();
-            open(&mut stage, clip);
+            open_with_layers(&mut stage);
             shoot(&mut stage, "german-player");
         } else {
             stage.open(Page::Addons);

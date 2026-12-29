@@ -15,12 +15,13 @@ use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 
 use backspin_contract::Blob;
-use backspin_contract::op::{Body, FormFile, HttpReply, HttpRequest, Media, Op, host_of};
+use backspin_contract::op::{Body, FormFile, HttpReply, HttpRequest, Op, host_of};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::error::{Error, Result};
 use crate::jobs::Progress;
+use crate::media::File;
 use crate::run;
 use crate::settings::Secret;
 use crate::words::t;
@@ -71,6 +72,8 @@ pub struct Request {
     asked: HttpRequest,
     fields: Vec<(String, String)>,
     files: Vec<FormFile>,
+    /// What is sent stays until it was.
+    held: Vec<File>,
     takes_any_status: bool,
     shown: Option<Progress>,
     error: Option<Error>,
@@ -82,8 +85,15 @@ impl Request {
         let secrets = secret.into_iter().map(|secret| secret.0).collect();
         let method = method.to_owned();
         let request = HttpRequest { method, url, secrets, ..HttpRequest::default() };
-        let (fields, files) = (Vec::new(), Vec::new());
-        Self { asked: request, fields, files, takes_any_status: false, shown: None, error: None }
+        Self {
+            asked: request,
+            fields: Vec::new(),
+            files: Vec::new(),
+            held: Vec::new(),
+            takes_any_status: false,
+            shown: None,
+            error: None,
+        }
     }
 
     pub fn header(mut self, name: &str, value: impl Into<String>) -> Self {
@@ -120,8 +130,10 @@ impl Request {
     }
 
     /// Sends one file as the whole body.
-    pub fn body(mut self, file: Media) -> Self {
-        self.asked.body = Body::File(file);
+    pub fn body(mut self, file: impl Into<File>) -> Self {
+        let file = file.into();
+        self.asked.body = Body::File(file.media.clone());
+        self.held.push(file);
         self
     }
 
@@ -132,8 +144,11 @@ impl Request {
     }
 
     /// A file of a form.
-    pub fn file(mut self, name: &str, file_name: &str, file: Media) -> Self {
-        self.files.push(FormFile { field: name.to_owned(), name: file_name.to_owned(), file });
+    pub fn file(mut self, name: &str, file_name: &str, file: impl Into<File>) -> Self {
+        let held = file.into();
+        let (field, name, file) = (name.to_owned(), file_name.to_owned(), held.media.clone());
+        self.files.push(FormFile { field, name, file });
+        self.held.push(held);
         self
     }
 

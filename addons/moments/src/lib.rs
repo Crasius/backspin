@@ -15,6 +15,8 @@ struct Prefs {
 
 impl Addon for Moments {
     fn setup(app: &mut Setup<Self>) {
+        // The list was a part of Backspin's player.
+        app.on_at_first();
         app.settings::<Prefs>();
         app.player_panel(t!("addon.name"), Self::panel).icon(Icon::MOMENTS);
     }

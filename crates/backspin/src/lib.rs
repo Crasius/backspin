@@ -219,7 +219,9 @@ pub mod prelude {
     pub use crate::contract::op::{FaultKind, Media, Target, Track};
     pub use crate::contract::package::{Permission, Theme};
     pub use crate::contract::place::Badge;
-    pub use crate::contract::view::{Align, Choice, Icon, PickRow, Picture, Space, Spot, Tone};
+    pub use crate::contract::view::{
+        Align, BoardPart, Choice, Icon, PickRow, Picture, Sizing, Space, Spot, Tone,
+    };
     pub use crate::event::{
         ClipSaved, Event, GameEnded, GameStarted, SettingsChanged, Started, event, publish,
     };
@@ -230,12 +232,12 @@ pub mod prelude {
     pub use crate::sheet::Sheet;
     pub use crate::time::{Day, TimeExt};
     pub use crate::view::{
-        Children, Entry, IntoView, Picked, View, asset, button, card, check, chip,
-        clips as clip_grid, column, display, divider, drawing, empty, entry, field, grid, heading,
-        icon, item, keyed_list, label, letters, link, list, menu, number, pick_row, picker,
-        picture, player, progress, qr, row, scroll, section, segments, select, separator, setting,
-        skeleton, slider, small, spacer, split, stack, stat, submenu, switch, table, tabs, text,
-        text_field, title, toggle, wrap,
+        Children, Entry, IntoView, Picked, Placed, View, asset, board, board_part, button, card,
+        check, chip, clips as clip_grid, column, display, divider, drawing, empty, entry, field,
+        grid, heading, icon, item, keyed_list, label, letters, link, list, menu, number, pick_row,
+        picker, picture, player, progress, qr, row, scroll, section, segments, select, separator,
+        setting, skeleton, slider, small, spacer, split, stack, stat, submenu, switch, table, tabs,
+        text, text_field, title, toggle, wrap,
     };
     pub use crate::words::{Text, t, text};
     pub use crate::{

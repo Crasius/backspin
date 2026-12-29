@@ -10,5 +10,13 @@
   },
   "picture": {
     "no_picture": "die Datei ist weder JPEG noch PNG"
+  },
+  "package": {
+    "damaged": "Seine Beschreibung ist beschädigt",
+    "folder": "Sein Ordner heißt nicht wie es selbst (`{name}`)",
+    "newer": "Es braucht ein neueres Backspin",
+    "older": "Es wurde für ein älteres Backspin gemacht",
+    "too_large": "Sein Code ist größer als 16 MB",
+    "wrong": "Seine Beschreibung ist falsch: {problem}"
   }
 }

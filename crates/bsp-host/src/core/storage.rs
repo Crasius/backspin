@@ -14,7 +14,6 @@
 //! - **An engine ends with the host.** While the add-on is off it holds nothing but a thread that
 //!   sleeps.
 
-use bsp_i18n::t;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,6 +34,7 @@ use bsp_addon_kit::storage::{Asked, Ground, Signs, Storage, name_in_sidecars};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
 use bsp_cloud::wait::StopSignal;
+use bsp_i18n::t;
 use bsp_ipc::{addon_instance, addon_pipe_name, default_pipe_name};
 use bsp_model::addon::AddonId;
 use bsp_model::time::{Clock, QpcClock};

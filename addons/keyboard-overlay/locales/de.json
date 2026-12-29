@@ -1,6 +1,6 @@
 {
   "addon": {
-    "name": "Tasten",
+    "name": "Tasten-Overlay",
     "description": "Zeigt über dem Clip die Tasten, die du gedrückt hast."
   },
   "groups": {
@@ -12,7 +12,7 @@
   "settings": {
     "keys": {
       "name": "Tasten",
-      "hint": "Eigene wählst du auf der Seite „Welche Tasten“."
+      "hint": "Eigene wählst du auf der Seite „Tasten-Overlay“."
     },
     "look": "Aussehen",
     "percent": {
@@ -94,7 +94,6 @@
     }
   },
   "page": {
-    "title": "Welche Tasten",
     "how": "Klick auf eine Taste blendet sie ein oder aus.",
     "mouse": "Maus"
   },
@@ -116,5 +115,6 @@
   },
   "may": {
     "input": "um die Tasten zu zeigen, die du gedrückt hast"
-  }
+  },
+  "overlay": "Tasten"
 }

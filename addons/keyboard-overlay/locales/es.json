@@ -1,6 +1,6 @@
 {
   "addon": {
-    "name": "Teclas",
+    "name": "Overlay de teclas",
     "description": "Muestra sobre el clip las teclas que presionaste."
   },
   "groups": {
@@ -12,7 +12,7 @@
   "settings": {
     "keys": {
       "name": "Teclas",
-      "hint": "Elige las tuyas en la página Qué teclas."
+      "hint": "Elige las tuyas en la página Overlay de teclas."
     },
     "look": "Estilo",
     "percent": {
@@ -94,7 +94,6 @@
     }
   },
   "page": {
-    "title": "Qué teclas",
     "how": "Haz clic en una tecla para mostrarla u ocultarla.",
     "mouse": "Mouse"
   },
@@ -116,5 +115,6 @@
   },
   "may": {
     "input": "para mostrar las teclas que presionaste"
-  }
+  },
+  "overlay": "Teclas"
 }

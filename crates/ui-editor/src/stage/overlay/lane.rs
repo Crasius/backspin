@@ -24,7 +24,7 @@ use egui::{Color32, Mesh, Pos2, Rect, Shape, Ui, pos2, vec2};
 use ui_theme::theme::{self, tokens};
 use ui_widgets::controls::{filmstrip, toggles};
 
-use crate::stage::Stage;
+use crate::stage::{Stage, choice};
 
 /// A dimmed lane's strength: the layer is off.
 const DIM: f32 = 0.45;
@@ -131,10 +131,13 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
+    let is_over = !stage.layers.over.is_empty();
+    let is_shown =
+        if is_over { choice::shown(stage.session, stage.layer_defaults).on } else { look.is_on };
     let palette = theme::palette(ui.ctx());
     let painter = ui.painter_at(rect.expand(1.0));
     painter.rect_filled(rect, tokens::INPUT_LANE_RADIUS, palette.field);
-    let strength = if look.is_on { 1.0 } else { DIM };
+    let strength = if is_shown { 1.0 } else { DIM };
     let inks =
         [palette.text_secondary, palette.text_primary].map(|ink| ink.gamma_multiply(strength));
     let playhead = stage.session.fraction(stage.player.position());
@@ -166,11 +169,15 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     let patch = Rect::from_min_size(rect.min, vec2(size.x + tokens::SPACE_S, rect.height()));
     ui.painter().rect_filled(patch.expand2(vec2(0.0, 1.0)), 0, palette.panel);
     let place = Rect::from_center_size(pos2(rect.left() + size.x / 2.0, rect.center().y), size);
-    let mut is_on = look.is_on;
+    let mut is_on = is_shown;
     let switch = ui_widgets::within(ui, place, |ui| {
         toggles::switch_compact(ui, &mut is_on, t!("overlay.switch"))
     });
     if switch.on_hover_text(t!("overlay.switch_key")).changed() {
-        super::change(stage, |overlay| overlay.on = is_on);
+        if is_over {
+            choice::change(stage.session, stage.layer_defaults, |layers| layers.on = is_on);
+        } else {
+            super::change(stage, |overlay| overlay.on = is_on);
+        }
     }
 }

@@ -315,6 +315,59 @@ pub enum Kind {
         #[serde(default)]
         subject: crate::Blob,
     },
+
+    /// Parts the user moves and sizes: the app does the dragging, the lines they land on and the
+    /// keys, and says where a part ends ([`On::Change`] with [`Value::Placed`]).
+    Board {
+        /// In units of the add-on's own; the app fits the board into its room.
+        size: [f32; 2],
+        /// Parts land on multiples of it; zero for anywhere.
+        #[serde(default, skip_serializing_if = "is_default")]
+        step: f32,
+        /// At most [`BoardPart::MOST`]; the app draws no more.
+        parts: Vec<BoardPart>,
+        /// The key of the part that has its handles; empty for none. A click on another one is
+        /// [`On::Pick`] with [`Value::Picked`].
+        #[serde(default, skip_serializing_if = "is_default")]
+        picked: String,
+        /// Else a part goes back when it is dropped on another one.
+        #[serde(default, skip_serializing_if = "is_default")]
+        may_overlap: bool,
+    },
+}
+
+/// A part of a [`Kind::Board`], in the board's units.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BoardPart {
+    pub key: String,
+    /// What a screen reader calls it.
+    pub label: String,
+    /// Its top left corner. A part outside the board stands at its edge.
+    pub at: [f32; 2],
+    pub size: [f32; 2],
+    /// The smallest it can be made.
+    pub least: [f32; 2],
+    pub sizing: Sizing,
+    /// What it looks like, fitted into its size.
+    pub drawing: Drawing,
+}
+
+impl BoardPart {
+    /// The most parts of a board.
+    pub const MOST: usize = 512;
+}
+
+/// How a part of a board is sized.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Sizing {
+    /// It keeps its size.
+    #[default]
+    No,
+    /// Its width and its height, each by itself.
+    Free,
+    /// As a whole: it keeps its shape.
+    Shape,
 }
 
 /// A row of a [`Kind::Picker`].
@@ -490,6 +543,12 @@ pub enum Value {
     Range(u32, u32),
     /// A row of a picker by its key, and whether it is on now.
     Picked(String, bool),
+    /// Where a part of a board ended: its key, its corner and its size.
+    Placed {
+        key: String,
+        at: [f32; 2],
+        size: [f32; 2],
+    },
 }
 
 /// How a node stands in its place, beyond what it is.
@@ -617,6 +676,7 @@ impl Node {
                 }
             }
             Kind::Picker { rows, .. } => words.extend(rows.iter().map(|row| row.label.as_str())),
+            Kind::Board { parts, .. } => words.extend(parts.iter().map(|part| part.label.as_str())),
             Kind::Stat { value, label } => words.extend([value.as_str(), label.as_str()]),
             Kind::Empty { title, text, .. } => words.extend([title.as_str(), text.as_str()]),
             Kind::Select { choices, .. }

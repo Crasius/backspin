@@ -1,6 +1,6 @@
 {
   "addon": {
-    "name": "Keys",
+    "name": "Key overlay",
     "description": "Shows the keys you pressed over the clip."
   },
   "groups": {
@@ -12,7 +12,7 @@
   "settings": {
     "keys": {
       "name": "Keys",
-      "hint": "Pick your own on the page Which keys."
+      "hint": "Pick your own on the page Key overlay."
     },
     "look": "Look",
     "percent": {
@@ -94,7 +94,6 @@
     }
   },
   "page": {
-    "title": "Which keys",
     "how": "Click a key to show or hide it.",
     "mouse": "Mouse"
   },
@@ -116,5 +115,6 @@
   },
   "may": {
     "input": "to show the keys you pressed"
-  }
+  },
+  "overlay": "Keys"
 }

@@ -22,7 +22,6 @@
 //! in the app; the file keeps them in English. So another language reads all clips again. The
 //! words of the games are read from their packages for the first language that is not English.
 
-use bsp_i18n::t;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -34,6 +33,7 @@ use backspin_contract::op::{ClipOp, Fault, FaultKind, Query, Track};
 use backspin_contract::{Blob, encode};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use bsp_i18n::t;
 use bsp_i18n::{Language, set_language};
 use bsp_model::clip::{AudioTrackKind, ClipKind, FacetKind, Sidecar, kinds};
 use bsp_store::library::{self, ClipEntry};

@@ -11,8 +11,11 @@
 //! - **`https` only**, but for this PC itself (`127.0.0.1`, `localhost`). A program on this PC that
 //!   signs its own certificate is reached through the root the add-on names, for that alone.
 //! - **Where clips go.** A clip leaves this PC only for a place the user said yes to, once per
-//!   add-on and place. A place is the origin and a fingerprint of the secrets in the request: the
-//!   webhook of another channel is another place, and the user is asked again.
+//!   add-on and place ([`Places`]). A place is the origin with a fingerprint of the path and of the
+//!   secrets that were really put into the request: the webhook of another channel is another
+//!   place, and the user is asked again. A sign-in counts as its service. A copy an add-on had made is the clip it was made of.
+//! - **An add-on that knows something of the user** (`Keep::knows_user`) asks for every request the
+//!   same way, since nobody can say what is in it.
 //!
 //! # What an add-on hears
 //! - Every status is an answer. A fault is a request without one, in words without the address,
@@ -26,8 +29,7 @@
 //! `bsp_cloud::http`'s. A [`Line`] serves one request at a time, so a cancelled request is hung up
 //! alone; at most [`KEPT_LINES`] wait with their open connections for the next one.
 
-use bsp_i18n::t;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Cursor, ErrorKind, Read};
 use std::path::PathBuf;
@@ -39,6 +41,7 @@ use backspin_contract::{Blob, encode};
 use bsp_cloud::http::{Line, Timeouts};
 use bsp_cloud::secret::Secret;
 use bsp_events::poll::GetError;
+use bsp_i18n::t;
 use ring::digest;
 use ureq::http::Uri;
 use ureq::{SendBody, Timeout};
@@ -48,6 +51,7 @@ use crate::core::Event;
 use crate::keep::Keep;
 use crate::library::fault;
 use crate::permission::Hosts;
+use crate::places::Places;
 use crate::seams::MediaWork;
 use crate::work::Work;
 
@@ -61,8 +65,8 @@ const KEPT_LINES: usize = 4;
 pub(crate) struct Own {
     pub(crate) keep: Arc<Keep>,
     pub(crate) hosts: Hosts,
-    /// The places it may send clips to (module doc).
-    pub(crate) destinations: BTreeSet<String>,
+    /// Where it may send clips (module doc).
+    pub(crate) places: Arc<Places>,
 }
 
 /// The lines nobody uses at the moment (module doc).
@@ -91,7 +95,7 @@ struct Filled {
     url: String,
     /// Name, value, and whether it holds a secret.
     headers: Vec<(String, String, bool)>,
-    /// The fingerprint of its secrets; empty without one.
+    /// The fingerprint of the secrets that are in it.
     print: String,
 }
 
@@ -102,32 +106,34 @@ pub(crate) fn print_of<'a>(secrets: impl Iterator<Item = &'a str>) -> String {
         sum.update(value.trim().as_bytes());
         sum.update(&[0]);
     }
-    hex(sum.finish().as_ref().get(..8).unwrap_or_default())
+    hex(sum.finish().as_ref().get(..16).unwrap_or_default())
 }
 
 fn filled(request: &HttpRequest, keep: &Keep, work: &Work) -> Result<Filled, Fault> {
     let mut url = request.url.clone();
     let own = request.headers.iter().map(|(name, value)| (name.clone(), value.clone(), false));
     let mut headers: Vec<_> = own.collect();
-    let mut secrets = Vec::new();
+    let mut put_in = Vec::new();
     for name in &request.secrets {
         let ended = || work.send(Event::SecretChanged(work.addon().to_owned()));
         let secret = keep.for_request(name, ended)?;
         let secret =
             secret.ok_or_else(|| fault(FaultKind::Missing, format!("`{name}` is not set yet")))?;
         let (hole, value) = (format!("{{{name}}}"), secret.expose().trim());
+        let is_in = url.contains(&hole) || headers.iter().any(|(_, own, _)| own.contains(&hole));
         url = url.replace(&hole, value);
         for (_, own, is_secret) in headers.iter_mut().filter(|(_, own, _)| own.contains(&hole)) {
             *own = own.replace(&hole, value);
             *is_secret = true;
         }
-        secrets.push(secret);
+        if is_in {
+            // The token of a sign-in is another one every hour: it is known by its service.
+            let service =
+                keep.sign_ins().service(name).map(|own| Secret::new(format!("{name} {own}")));
+            put_in.push(service.unwrap_or(secret));
+        }
     }
-    let print = if secrets.is_empty() {
-        String::new()
-    } else {
-        print_of(secrets.iter().map(Secret::expose))
-    };
+    let print = print_of(put_in.iter().map(Secret::expose));
     Ok(Filled { method: request.method.to_ascii_uppercase(), url, headers, print })
 }
 
@@ -218,13 +224,13 @@ impl Content {
     }
 
     fn file(&mut self, file: &Media, media: &dyn MediaWork, work: &Work) -> Result<(), Fault> {
-        let path = path_of(file, media, work)?;
+        let (path, clips) = source_of(file, media, work)?;
         let gone = |_| fault(FaultKind::Missing, t!("clip.not_here"));
         let length = std::fs::metadata(&path).map_err(gone)?.len();
-        if let Media::Clip(clip) | Media::Picture(clip) = file
-            && !self.clips.contains(clip)
-        {
-            self.clips.push(*clip);
+        for clip in clips {
+            if !self.clips.contains(&clip) {
+                self.clips.push(clip);
+            }
         }
         self.length += length;
         self.of_clips += length;
@@ -297,13 +303,25 @@ fn kind_of(file_name: &str) -> &'static str {
 
 /// The file on this PC.
 pub(crate) fn path_of(file: &Media, media: &dyn MediaWork, work: &Work) -> Result<PathBuf, Fault> {
+    source_of(file, media, work).map(|(path, _)| path)
+}
+
+/// The file on this PC, and the clips it shows.
+fn source_of(
+    file: &Media,
+    media: &dyn MediaWork,
+    work: &Work,
+) -> Result<(PathBuf, Vec<ClipId>), Fault> {
     let held = |clip: ClipId| {
         let gone = || fault(FaultKind::Missing, t!("clip.gone"));
         work.library.get(clip).ok_or_else(gone)
     };
     match file {
-        Media::Clip(clip) => Ok(held(*clip)?.video.clone()),
-        Media::Picture(clip) => Ok(bsp_store::library::picture::picture_path(&held(*clip)?.video)),
+        Media::Clip(clip) => Ok((held(*clip)?.video.clone(), vec![*clip])),
+        Media::Picture(clip) => {
+            let video = &held(*clip)?.video;
+            Ok((bsp_store::library::picture::picture_path(video), vec![*clip]))
+        }
         Media::Temp(name) => media
             .temp_file(work.addon(), name)
             .ok_or_else(|| fault(FaultKind::Missing, "The file is gone")),
@@ -371,7 +389,7 @@ pub(crate) fn send(
 ) -> Result<Blob, Fault> {
     let mut filled = filled(&request, &own.keep, work)?;
     if let Some(root) = &request.root {
-        return on_this_pc(&filled, root, own);
+        return on_this_pc(&filled, root, own, work);
     }
     let mut content = Content::of(std::mem::take(&mut request.body), media, work)?;
     // The token of a sign-in may end before its time: a new one, once, where it was refused.
@@ -379,9 +397,7 @@ pub(crate) fn send(
     for _ in 0..=MOST_REDIRECTS {
         let address = Address::read(&filled.url)?;
         own.hosts.check(&address.host)?;
-        if content.of_clips > 0 {
-            may_go(&address, &filled, &content, own, work)?;
-        }
+        may_go(&address, &filled, (&content.clips, content.of_clips), own, work)?;
         let reply = once(&filled, &address, &content, lines, work)?;
         let refused = |name: &String| own.keep.sign_ins().refused(name);
         if reply.status == 401
@@ -401,6 +417,7 @@ pub(crate) fn send(
         let next = Address::read(&address.on(location))?;
         if next.origin() != address.origin() {
             filled.headers.retain(|(_, _, is_secret)| !is_secret);
+            filled.print.clear();
         }
         if reply.status <= 303 && filled.method != "HEAD" {
             "GET".clone_into(&mut filled.method);
@@ -412,21 +429,26 @@ pub(crate) fn send(
     Err(fault(FaultKind::Failed, "The server sends the request on and on"))
 }
 
-/// Has the user say yes to a place clips have not gone to yet (module doc, Where clips go).
+/// Has the user say yes to a place nothing of theirs has gone to yet (module doc, Where clips go).
+/// `clips` are those in the request, with their bytes; without one it is the add-on itself that may
+/// know too much.
 fn may_go(
     address: &Address,
     filled: &Filled,
-    content: &Content,
+    (clips, bytes): (&[ClipId], u64),
     own: &Own,
     work: &Work,
 ) -> Result<(), Fault> {
-    let place = format!("{}#{}", address.origin(), filled.print);
-    if own.destinations.contains(&place) {
+    if bytes == 0 && !own.keep.knows_user() {
         return Ok(());
     }
-    work.ask_to_send(content.clips.clone(), content.of_clips, address.host.clone())?;
-    work.send(Event::Destination { addon: work.addon().to_owned(), place });
-    Ok(())
+    let print = print_of([address.uri.path(), &filled.print].into_iter());
+    let place = format!("{}#{print}", address.origin());
+    own.places.may_go(&place, work, || {
+        work.ask_to_send(clips.to_vec(), bytes, address.host.clone())?;
+        work.send(Event::Destination { addon: work.addon().to_owned(), place: place.clone() });
+        Ok(())
+    })
 }
 
 fn once(
@@ -513,9 +535,10 @@ fn broken(error: &ureq::Error, host: &str, changes: bool) -> Fault {
 }
 
 /// A question to a program on this PC whose certificate comes from its own root.
-fn on_this_pc(filled: &Filled, root: &str, own: &Own) -> Result<Blob, Fault> {
+fn on_this_pc(filled: &Filled, root: &str, own: &Own, work: &Work) -> Result<Blob, Fault> {
     let address = Address::read(&filled.url)?;
     own.hosts.check(&address.host)?;
+    may_go(&address, filled, (&[], 0), own, work)?;
     let port = address.uri.port_u16();
     let (true, true, Some(port)) = (address.is_here, filled.method == "GET", port) else {
         let text = "A root of its own is for a GET of https://127.0.0.1 with a port";

@@ -11,9 +11,9 @@
 //!   connecting); [`Dot::Warning`] and [`Dot::Error`] are rings in the warning and error colour,
 //!   and their words take the primary text colour, so a problem never rests on the colour alone.
 //! - **Elision.** The line is a lead (the game's name) and the rest ("keeping the last 2:00"). When
-//!   it does not fit, the lead elides first, so the state stays readable; only when the lead has
-//!   no room left does the whole line elide from its end. The whole line is the tooltip of a cut
-//!   line.
+//!   it does not fit, its short form stands there ("THE FINALS, 2:00"), if it has one that does.
+//!   Else the lead elides first, so the state stays readable; only when the lead has no room left
+//!   does the whole line elide from its end. The whole line is the tooltip of a cut line.
 
 use egui::accesskit::Role;
 use egui::{Pos2, Rect, Response, Sense, Stroke, Ui, WidgetInfo, pos2};
@@ -53,13 +53,15 @@ pub enum Dot {
 pub struct StatusLine {
     pub lead: String,
     pub rest: String,
+    /// What stands there when the whole line has no room.
+    pub short: Option<String>,
     pub dot: Dot,
 }
 
 impl StatusLine {
     /// A line without a lead ("Recorder not running").
     pub fn plain(text: impl Into<String>, dot: Dot) -> Self {
-        Self { lead: String::new(), rest: text.into(), dot }
+        Self { lead: String::new(), rest: text.into(), short: None, dot }
     }
 
     /// The whole line, as read and as its tooltip.
@@ -70,6 +72,24 @@ impl StatusLine {
     /// The width the whole line takes.
     pub fn width(&self, ui: &Ui) -> f32 {
         RING + GAP + crate::elide::width(ui, &self.text(), TypeRole::Body.font())
+    }
+
+    /// The width it takes where at most `room` is free: the whole line's, its short form's, or all
+    /// of the room.
+    pub fn width_in(&self, ui: &Ui, room: f32) -> f32 {
+        let whole = self.width(ui);
+        if whole <= room {
+            return whole;
+        }
+        self.short_in(ui, room - RING - GAP).map_or(room, |(_, width)| RING + GAP + width)
+    }
+
+    /// The short form and its width, where the words have `room` for it.
+    fn short_in(&self, ui: &Ui, room: f32) -> Option<(&str, f32)> {
+        let short = self.short.as_deref()?;
+        let width = crate::elide::width(ui, short, TypeRole::Body.font());
+        // The room may be this very width, less a rounding.
+        (width <= room + 0.5).then_some((short, width))
     }
 
     /// Paints the line into `rect`, right-aligned in it and centred on its height; the words
@@ -87,7 +107,11 @@ impl StatusLine {
         let font = TypeRole::Body.font();
         let state = text::line(ui, &self.rest, font.clone(), color, f32::INFINITY);
         let has_lead = !self.lead.is_empty();
-        let (lead, tail, is_cut) = if let Some(left) = lead_room(room, state.size().x, has_lead) {
+        let has_room = self.width(ui) <= rect.width() + 0.5;
+        let short = if has_room { None } else { self.short_in(ui, room) };
+        let (lead, tail, is_cut) = if let Some((short, _)) = short {
+            (None, text::line(ui, short, font, color, f32::INFINITY), true)
+        } else if let Some(left) = lead_room(room, state.size().x, has_lead) {
             let game = text::line(ui, &self.lead, font, color, left);
             let is_cut = game.elided;
             (Some(game), state, is_cut)
@@ -174,6 +198,7 @@ mod tests {
                 let line = StatusLine {
                     lead: "THE FINALS".to_owned(),
                     rest: ", keeping the last 2:00".to_owned(),
+                    short: None,
                     dot: Dot::Live,
                 };
                 line.show(ui, Rect::from_min_size(pos2(0.0, 0.0), vec2(480.0, 40.0)));

@@ -219,6 +219,7 @@ fn frame_parts(ui: &mut egui::Ui) {
         StatusLine {
             lead: "THE FINALS".to_owned(),
             rest: ", keeping the last 2:00".to_owned(),
+            short: None,
             dot: Dot::Live,
         },
         StatusLine::plain("Waiting for a game", Dot::Quiet),

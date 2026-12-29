@@ -130,7 +130,7 @@ fn row(
     let is_set = addon.secrets.contains(&setting.key);
     let words =
         (setting.label.as_str(), (!setting.hint.is_empty()).then_some(setting.hint.as_str()));
-    let mut room = control_size(&setting.kind, ui.available_width());
+    let mut room = control_size(&setting.kind, ui.available_width() - 2.0 * panel::ROW_PAD_X);
     if is_own {
         room.x += width_of(ui, t!("addon.reset"), false) + tokens::SPACE_M;
     }
@@ -162,7 +162,7 @@ fn row(
     ui.push_id(&setting.key, row).inner
 }
 
-/// The most room the control of a kind takes in a row `row` wide.
+/// The most room the control of a kind takes in a row with `row` between its paddings.
 fn control_size(kind: &SettingKind, row: f32) -> egui::Vec2 {
     let width = match kind {
         SettingKind::Switch => tokens::ROW_CONTROL,

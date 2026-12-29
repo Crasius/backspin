@@ -253,6 +253,12 @@ fn masked_copy(ui: &Ui, id: Id, text: &str) -> Option<String> {
     (!range.is_empty()).then(|| range.slice_str(text).to_owned())
 }
 
+/// The narrowest [`search_field`] that shows its `hint` whole.
+pub fn search_width(ui: &Ui, hint: &str) -> f32 {
+    let words = crate::elide::width(ui, hint, TypeRole::Body.font()).ceil();
+    2.0 * PAD + tokens::ICON_INLINE + ICON_GAP + words
+}
+
 /// A search field `width` wide in `look` editing `query`, showing `hint` while empty.
 pub fn search_field(
     ui: &mut Ui,

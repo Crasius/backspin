@@ -318,9 +318,9 @@ impl Library {
 
     /// Draws the head's controls (the search and the filter, or the selection bar) into `ui`
     /// from its cursor: the app's head calls it between its name and its status.
-    pub fn show_head(&mut self, ui: &mut Ui) {
+    pub fn show_head(&mut self, ui: &mut Ui, after: f32) {
         let mut page = self.page();
-        ui::show_head(ui, &mut page);
+        ui::show_head(ui, &mut page, after);
         let mut changes = std::mem::take(&mut page.changes);
         self.head_changes.append(&mut changes);
     }

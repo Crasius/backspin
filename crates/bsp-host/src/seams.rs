@@ -34,8 +34,8 @@ pub trait MediaWork: Send + Sync {
     fn begin(&mut self, _: AppPaths, _: Library, _: Librarian, _: Pictures) {}
 
     /// Does `op` and answers with what is written at it, encoded ([`answer`]). It runs on a thread
-    /// of its own and may take as long as it needs, as long as it looks at
-    /// [`Work::is_cancelled`] or tears itself down in [`Work::on_cancel`].
+    /// for work, no two that write a video at once, and may take as long as it needs, as long as it
+    /// looks at [`Work::is_cancelled`] or tears itself down in [`Work::on_cancel`].
     fn run(&self, op: MediaOp, work: &Work) -> Result<Blob, Fault>;
 
     /// The file behind the `Media::Temp(name)` that [`MediaWork::run`] gave the add-on `addon`, to

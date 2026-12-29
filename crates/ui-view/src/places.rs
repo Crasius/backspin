@@ -243,7 +243,7 @@ impl Places {
                 self.waiting.borrow_mut().insert(ask);
                 self.asked.borrow_mut().push(Asked { ask, addon, what: Wanted::Op(op) });
             }
-            FromHost::AskToSend { ask, addon, clips, bytes, to } => {
+            FromHost::AskToSend { ask, addon, clips, bytes, to, .. } => {
                 self.waiting.borrow_mut().insert(ask);
                 let what = Wanted::ToSend { clips, bytes, to };
                 self.asked.borrow_mut().push(Asked { ask, addon, what });
@@ -957,7 +957,8 @@ mod tests {
 
         places.switch("matches", false);
         let (addon, text) = ("matches".to_owned(), "It would not stop".to_owned());
-        let failed = FromHost::Failed { addon, what: "switch".to_owned(), text, detail: String::new() };
+        let failed =
+            FromHost::Failed { addon, what: "switch".to_owned(), text, detail: String::new() };
         host.next.borrow_mut().push_back(failed);
         assert!(says(true));
     }

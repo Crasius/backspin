@@ -154,6 +154,7 @@ FromHost
   | AskToSend ask: u64 addon: String clips: Vec<ClipId> bytes: u64 to: String
   | CancelAsk (u64)
   | ClipsChanged (Vec<ClipId>)
+  | PictureKept addon: String name: String
   | Jobs (Vec<JobState>)
   | Failed addon: String what: String text: String
   | Log addon: String level: crate::message::Level text: String

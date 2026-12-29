@@ -42,6 +42,18 @@ Moment
   weight?: u8
   icon?: Option<Icon>
   tone?: Tone
+Described
+  kinds?: Vec<MomentKind>
+  session?: Vec<SessionWords>
+MomentKind
+  id?: String
+  one?: String
+  many?: String
+  is_sum?: bool
+SessionWords
+  name?: String
+  value?: String
+  words?: String
 
 == drawing
 Color
@@ -263,6 +275,7 @@ Question
   | Storage
   | AboutInput (ClipId)
   | Input clip: ClipId from: Span to: Span
+  | Described
 Answer
   | Now (Time)
   | Offset (i32)
@@ -276,6 +289,7 @@ Answer
   | Storage (Option<Box<StorageState>>)
   | AboutInput (Option<Box<input::About>>)
   | Input (Option<Box<input::Input>>)
+  | Described (Box<Described>)
   | Newer (and whatever is newer)
 Words
   language?: String

@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use backspin_contract::clip::{Clip, ClipId, Span, Time};
+use backspin_contract::clip::{Clip, ClipId, Described, Span, Time};
 use backspin_contract::message::{Changed, Ticket, ToAddon};
 use backspin_contract::op::{Fault, FaultKind, HttpReply, Query, Track};
 use backspin_contract::place::Content;
@@ -44,6 +44,13 @@ impl<T: Addon> TestApp<T> {
         let id = self.clip(clip);
         self.event(&crate::event::ClipSaved(self.clip_now(id)));
         id
+    }
+
+    /// The words of the clips' moments and sessions ([`crate::clips::described`]); a kind that is
+    /// not among them reads as its moments do.
+    pub fn described(&mut self, own: Described) {
+        self.library.world.described.replace(own);
+        self.tell(ToAddon::Changed(Changed::Clips(Vec::new())));
     }
 
     /// Something else changes a clip: the user, the app, another add-on.

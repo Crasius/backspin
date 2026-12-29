@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use backspin_contract::clip::{Clip, ClipId, Origin, Span, Time};
+use backspin_contract::clip::{Clip, ClipId, Described, MomentKind, Origin, Span, Time};
 use backspin_contract::message::GameRun;
 use backspin_contract::op::{
     Answer, Fault, FaultKind, HttpRequest, Query, Question, Samples, Track, Words, origin_of,
@@ -25,6 +25,8 @@ pub(super) struct World {
     pub(super) now: Cell<Time>,
     pub(super) offset: Cell<i32>,
     pub(super) clips: RefCell<Vec<Clip>>,
+    /// What the test said the clips are described by.
+    pub(super) described: RefCell<Described>,
     /// How often clips changed.
     pub(super) changes: Cell<u64>,
     /// How many videos were made.
@@ -157,6 +159,7 @@ impl Library {
                 Answer::Words((!words.language.is_empty()).then(|| Box::new(words)))
             }
             Question::Storage => Answer::Storage(self.storage.borrow().clone()),
+            Question::Described => Answer::Described(Box::new(self.described())),
             Question::AboutInput(clip) => {
                 let inputs = self.inputs.borrow();
                 Answer::AboutInput(inputs.get(&clip).map(|(about, _)| Box::new(about.clone())))
@@ -166,6 +169,20 @@ impl Library {
                 Answer::Input(inputs.get(&clip).map(|(_, all)| Box::new(part_of(all, from, to))))
             }
         }
+    }
+
+    /// What the test said the clips are described by, then the kinds of their moments under the
+    /// words those have themselves.
+    fn described(&self) -> Described {
+        let mut own = self.world.described.borrow().clone();
+        for moment in self.find(&Query::default()).into_iter().flat_map(|clip| clip.moments) {
+            if own.kinds.iter().any(|kind| kind.id == moment.kind) {
+                continue;
+            }
+            let (one, many) = (moment.label.clone(), moment.label);
+            own.kinds.push(MomentKind { id: moment.kind, one, many, is_sum: moment.count > 0 });
+        }
+        own
     }
 
     pub(super) fn find(&self, query: &Query) -> Vec<Clip> {

@@ -27,10 +27,12 @@ pub(crate) mod pictures;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
 
-use backspin_contract::clip::{Clip, ClipId, Moment, Origin, Span, Time};
+use backspin_contract::clip::{
+    Clip, ClipId, Described, Moment, MomentKind, Origin, SessionWords, Span, Time,
+};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, Query, Track};
 use backspin_contract::package::CLIP_SETTINGS;
 use backspin_contract::view::Icon;
@@ -40,6 +42,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use bsp_i18n::t;
 use bsp_i18n::{Language, set_language};
 use bsp_model::clip::overlay::of_addon;
+use bsp_model::clip::words::facet as said;
 use bsp_model::clip::{AudioTrackKind, ClipKind, FacetKind, Sidecar, kinds};
 use bsp_store::library::{self, ClipEntry};
 use bsp_store::{AppPaths, settings_file};
@@ -54,6 +57,8 @@ pub struct Held {
     /// Whether what was recorded of the mouse and the keys may be shown: not once the user took it
     /// out of the clip, even while the file still lies there.
     pub has_input: bool,
+    /// What its own file describes its moments and its session by; clips that say the same share it.
+    pub described: Arc<Described>,
     /// Another one each time any of this changed (module doc).
     pub version: u64,
 }
@@ -63,13 +68,38 @@ pub struct Held {
 pub struct Clips {
     list: Vec<Arc<Held>>,
     at: HashMap<ClipId, usize>,
+    /// What they are described by together, put together when somebody asks first.
+    described: OnceLock<Described>,
 }
 
 impl Clips {
     fn new(mut list: Vec<Arc<Held>>) -> Self {
         list.sort_by_key(|held| std::cmp::Reverse((held.clip.created, held.clip.id)));
         let at = list.iter().enumerate().map(|(at, held)| (held.clip.id, at)).collect();
-        Self { list, at }
+        Self { list, at, described: OnceLock::new() }
+    }
+
+    pub fn described(&self) -> &Described {
+        self.described.get_or_init(|| {
+            let mut all = Described::default();
+            let mut seen: HashSet<*const Described> = HashSet::new();
+            for own in self.list.iter().map(|held| &held.described) {
+                if !seen.insert(Arc::as_ptr(own)) {
+                    continue;
+                }
+                for kind in &own.kinds {
+                    if all.kinds.iter().all(|known| known.id != kind.id) {
+                        all.kinds.push(kind.clone());
+                    }
+                }
+                for words in &own.session {
+                    if !all.session.contains(words) {
+                        all.session.push(words.clone());
+                    }
+                }
+            }
+            all
+        })
     }
 
     pub fn get(&self, id: ClipId) -> Option<&Arc<Held>> {
@@ -134,6 +164,7 @@ impl Library {
             clip: Clip { id, ..Clip::default() },
             video,
             has_input: true,
+            described: Arc::default(),
             version: 0,
         })]));
         own
@@ -261,6 +292,8 @@ pub(crate) struct Desk {
     heard: Box<dyn Fn(ClipsChanged) + Send>,
     /// The last one given.
     version: u64,
+    /// What the clips of the last scan and those since say of their moments, each once.
+    described: HashSet<Arc<Described>>,
 }
 
 impl Desk {
@@ -270,7 +303,7 @@ impl Desk {
         library: Library,
         heard: Box<dyn Fn(ClipsChanged) + Send>,
     ) -> Self {
-        Self { paths, programs, library, heard, version: 0 }
+        Self { paths, programs, library, heard, version: 0, described: HashSet::new() }
     }
 
     fn run(&mut self, work: &Receiver<Work>) {
@@ -348,6 +381,7 @@ impl Desk {
         let storage = settings_file::load(&self.paths).settings.storage;
         let found = library::scan(&self.paths.clone().with_storage(&storage));
         let known = self.library.known().unwrap_or_default();
+        self.described.clear();
         let here = found.entries.iter().map(|entry| (entry, true));
         let there = found.remote_only.iter().map(|entry| (entry, false));
         let list: Vec<_> =
@@ -358,7 +392,8 @@ impl Desk {
 
     /// The clip as it is now; the very same one when nothing of it changed.
     fn held(&mut self, known: &Clips, entry: &ClipEntry, is_here: bool) -> Arc<Held> {
-        let mut new = held(entry, is_here);
+        let described = self.described(&entry.sidecar);
+        let mut new = held(entry, is_here, described);
         if let Some(own) = known.get(new.clip.id) {
             new.version = own.version;
             if **own == new {
@@ -368,6 +403,17 @@ impl Desk {
         self.version += 1;
         new.version = self.version;
         Arc::new(new)
+    }
+
+    /// What the clip's file describes it by, the one everybody has who says the same.
+    fn described(&mut self, own: &Sidecar) -> Arc<Described> {
+        let own = described(own);
+        if let Some(known) = self.described.get(&own) {
+            return Arc::clone(known);
+        }
+        let own = Arc::new(own);
+        self.described.insert(Arc::clone(&own));
+        own
     }
 
     /// Reads the clips again where they were; one that is not there any more, or was never known,
@@ -495,11 +541,39 @@ pub(crate) fn fault(kind: FaultKind, text: impl Into<String>) -> Fault {
     Fault { kind, text: text.into() }
 }
 
-fn held(entry: &ClipEntry, is_here: bool) -> Held {
+/// The names of what a game says of a session ([`Clip::session`]).
+const fn session_name(kind: FacetKind) -> &'static str {
+    match kind {
+        FacetKind::Mode => "mode",
+        FacetKind::Map => "map",
+        FacetKind::Scenario => "scenario",
+    }
+}
+
+fn described(own: &Sidecar) -> Described {
+    let kinds = own.kinds.iter().map(|kind| MomentKind {
+        id: kind.id.clone(),
+        one: kind.one().to_owned(),
+        many: kind.many().to_owned(),
+        is_sum: kind.is_streak(),
+    });
+    let session = own.facets.iter().filter_map(|facet| {
+        let words = said(facet.kind, &facet.value);
+        (words != facet.value).then(|| SessionWords {
+            name: session_name(facet.kind).to_owned(),
+            value: facet.value.clone(),
+            words: words.to_owned(),
+        })
+    });
+    Described { kinds: kinds.collect(), session: session.collect() }
+}
+
+fn held(entry: &ClipEntry, is_here: bool, described: Arc<Described>) -> Held {
     Held {
         clip: clip_of(entry, is_here),
         video: entry.video_path.clone(),
         has_input: !entry.sidecar.input_removed,
+        described,
         version: 0,
     }
 }
@@ -530,13 +604,10 @@ fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
     // The recorder writes down when it saved such a clip, which is its end.
     let is_dated_at_its_end = matches!(own.kind, ClipKind::Manual | ClipKind::Auto);
     let created = own.created.as_unix_millis() - if is_dated_at_its_end { length } else { 0 };
-    let session = own.facets.iter().map(|facet| {
-        let name = match facet.kind {
-            FacetKind::Mode => "mode",
-            FacetKind::Map => "map",
-            FacetKind::Scenario => "scenario",
-        };
-        (name.to_owned(), facet.value.clone())
+    // An older clip says it in its moments and its file's name.
+    let session = FacetKind::ALL.into_iter().filter_map(|kind| {
+        let value = own.facet(kind, &entry.video_path)?;
+        Some((session_name(kind).to_owned(), value.to_owned()))
     });
     let tracks = own.audio.iter().map(|track| match track.kind {
         AudioTrackKind::Game => Track::Game,
@@ -609,7 +680,7 @@ mod tests {
         }
         let (paths, library) = (scratch.paths.clone(), Library::default());
         let programs = PathBuf::new();
-        let mut desk = Desk { paths, programs, library, heard: Box::new(|_| {}), version: 0 };
+        let mut desk = Desk::new(paths, programs, library, Box::new(|_| {}));
         desk.scan();
         desk
     }
@@ -663,6 +734,34 @@ mod tests {
         let signs = clip.moments.iter().map(|own| Mark::of_icon(&own.icon.as_ref().unwrap().0));
         let expected = [Mark::RingWithDot, Mark::Plain].map(Some);
         assert_eq!(signs.collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn the_clips_say_what_their_moments_are_called_each_kind_once() {
+        let scratch = Scratch::new("described");
+        let mut desk = desk(&scratch, &[1, 2]);
+        let file = scratch.paths.clips_dir().join("cs2/1.json");
+        let mut own: Sidecar = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        own.markers = vec![ClipMarker {
+            kind: "headshot".to_owned(),
+            value: 0,
+            lead: TimeSpan::ZERO,
+            at: TimeSpan::from_millis(900),
+            source: EventSource::Detector,
+            confidence: Confidence::CERTAIN,
+            label: None,
+        }];
+        own.kinds = kinds::describe(&own.markers, &[]);
+        std::fs::write(&file, serde_json::to_vec(&own).unwrap()).unwrap();
+        desk.scan();
+        let clips = desk.library.clips();
+        let kinds = &clips.described().kinds;
+        let read = |id: &str| {
+            let all = kinds.iter().filter(|kind| kind.id == id);
+            all.map(|kind| (kind.one.as_str(), kind.many.as_str())).collect::<Vec<_>>()
+        };
+        assert_eq!(read("headshot"), [("Headshot", "Headshots")]);
+        assert_eq!(read("kill"), [("Kill", "Kills")], "what it counts as is described too");
     }
 
     /// A clip from when the app drew the overlay looks as it did, until the user gives it a look of

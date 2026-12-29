@@ -161,7 +161,7 @@ impl Run {
 
     fn answer(&self, question: Question) -> Answer {
         let clips = || self.shared.library.clips();
-        if matches!(question, Question::Clip(_) | Question::Clips(_)) {
+        if matches!(question, Question::Clip(_) | Question::Clips(_) | Question::Described) {
             self.has_clips.store(true, Ordering::SeqCst);
         }
         if !self.may_ask(&question) {
@@ -176,6 +176,7 @@ impl Run {
                 Answer::Clip(clips().get(id).map(|held| Box::new(held.clip.clone())))
             }
             Question::Clips(query) => Answer::Clips(clips().find(&query, &self.package.id)),
+            Question::Described => Answer::Described(Box::new(clips().described().clone())),
             Question::Settings { game } => Answer::Settings(self.keep.settings(game.as_deref())),
             Question::Saved(name) => Answer::Saved(self.keep.saved(&name)),
             Question::HasSecret(name) => Answer::HasSecret(self.keep.has_secret(&name)),

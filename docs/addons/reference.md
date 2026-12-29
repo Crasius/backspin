@@ -103,6 +103,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `clips::get(id: ClipId) -> Option<Clip>` | The clip of an id, if it is still there. |
+| `clips::described() -> Described` | What the clips are described by, in the user's language: the kinds of their moments, and what a game said of their sessions. |
 | `clips::find() -> Find` | Looks for clips: `clips::find().game("cs2").favourites().all()`. |
 | `clips::tag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])` | Puts words on clips: `clips::tag([clip.id], &["ace", "clutch"])`. |
 | `clips::untag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])` | Takes words off clips. |

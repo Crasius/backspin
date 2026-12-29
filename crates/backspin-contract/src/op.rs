@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::clip::{Clip, ClipId, Span, Time, secs};
+use crate::clip::{Clip, ClipId, Described, Span, Time, secs};
 use crate::message::{GameRun, RunId, Ticket};
 use crate::package::{Permission, is_host};
 use crate::storage::{StorageOp, StorageState};
@@ -47,6 +47,8 @@ pub enum Question {
         from: Span,
         to: Span,
     },
+    /// What the clips are described by.
+    Described,
 }
 
 impl Question {
@@ -73,6 +75,7 @@ impl Question {
             Self::Storage => Answer::Storage(None),
             Self::AboutInput(_) => Answer::AboutInput(None),
             Self::Input { .. } => Answer::Input(None),
+            Self::Described => Answer::Described(Box::default()),
         }
     }
 }
@@ -96,6 +99,7 @@ pub enum Answer {
     /// Nothing for a clip without recorded input.
     AboutInput(Option<Box<input::About>>),
     Input(Option<Box<input::Input>>),
+    Described(Box<Described>),
     /// What this version does not know yet; nobody here asked for it.
     #[serde(other)]
     Newer,

@@ -76,6 +76,7 @@ impl Kept {
                 Answer::Clip(library.get(*id).map(|held| Box::new(held.clip.clone())))
             }
             Question::Clips(query) => Answer::Clips(library.find(query, &self.id)),
+            Question::Described => Answer::Described(Box::new(library.described().clone())),
             Question::Settings { game } => Answer::Settings(self.keep.settings(game.as_deref())),
             Question::Saved(name) => Answer::Saved(self.keep.saved(name)),
             Question::HasSecret(name) => Answer::HasSecret(self.keep.has_secret(name)),

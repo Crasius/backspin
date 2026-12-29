@@ -10,7 +10,7 @@
 //!
 //! A view that reads clips is drawn again when they change.
 
-use backspin_contract::clip::{Clip, ClipId, Moment, Span, Time};
+use backspin_contract::clip::{Clip, ClipId, Described, Moment, Span, Time};
 use backspin_contract::op::{Answer, ClipOp, Media, Op, Query, Question};
 use backspin_contract::view::Picture;
 use backspin_contract::{Blob, decode};
@@ -34,6 +34,15 @@ pub fn get(id: ClipId) -> Option<Clip> {
     match run::ask(Question::Clip(id)) {
         Answer::Clip(clip) => clip.map(|clip| *clip),
         _ => None,
+    }
+}
+
+/// What the clips are described by, in the user's language: the kinds of their moments, and what a
+/// game said of their sessions.
+pub fn described() -> Described {
+    match run::ask(Question::Described) {
+        Answer::Described(own) => *own,
+        _ => Described::default(),
     }
 }
 

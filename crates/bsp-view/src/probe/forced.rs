@@ -6,16 +6,49 @@
 //! (`alive`), and shown on what says nothing itself ([`super`]).
 
 use backspin_contract::drawing::{Drawing, Part, Shape};
-use backspin_contract::view::{Behaviour, Cond, Kind, Look, Node, On, State};
+use backspin_contract::view::{Behaviour, Button, Cond, Gesture, Kind, Look, Node, On, State};
 
-use crate::alive::{States, World};
+use crate::alive::{States, What, World};
 use crate::view::{is_control, takes_click};
 
-/// The states a tool puts on a view, or on one line of its source.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Forced {
+/// The states a tool puts on a view, or on some of its nodes.
+#[derive(Clone, Debug, Default)]
+pub struct Forced(Vec<Ask>);
+
+#[derive(Clone, Debug)]
+struct Ask {
     states: States,
-    source: Option<String>,
+    whom: Whom,
+}
+
+#[derive(Clone, Debug)]
+enum Whom {
+    All,
+    /// What is made in this line ([`Node::source`]).
+    Line(String),
+    /// What has this name, by whoever knows how nodes are called.
+    Called(String, fn(&Node, &str) -> bool),
+}
+
+impl Ask {
+    /// Whether `what`, made in the line `source`, is to be in `state`.
+    fn means(&self, state: State, what: What<'_>, source: &str) -> bool {
+        self.states.has(state)
+            && match (&self.whom, what) {
+                (Whom::All, _) => true,
+                (Whom::Line(own), _) => own == source,
+                // The pointer on something is on all it stands in, and so is the keyboard within.
+                (Whom::Called(name, is_it), What::Node(node))
+                    if matches!(state, State::Hover | State::FocusWithin) =>
+                {
+                    let mut holds = false;
+                    node.each(&mut |own| holds = holds || is_it(own, name));
+                    holds
+                }
+                (Whom::Called(name, is_it), What::Node(node)) => is_it(node, name),
+                (Whom::Called(..), What::Part(_)) => false,
+            }
+    }
 }
 
 /// What stands where a node says why, for a state that needs a reason.
@@ -38,31 +71,53 @@ impl Forced {
                 own.put(*state, true);
             }
         }
-        Self { states: own, source: None }
+        Self(vec![Ask { states: own, whom: Whom::All }])
     }
 
     /// Only on what is made in this line ([`Node::source`]).
     #[must_use]
-    pub fn only(mut self, source: &str) -> Self {
-        self.source = Some(source.to_owned());
+    pub fn only(self, source: &str) -> Self {
+        self.on(&Whom::Line(source.to_owned()))
+    }
+
+    /// Only on what has this name, which `is_it` finds out. The pointer is then on what it stands in
+    /// as well, and what opens because of it opens.
+    #[must_use]
+    pub fn called(self, name: &str, is_it: fn(&Node, &str) -> bool) -> Self {
+        self.on(&Whom::Called(name.to_owned(), is_it))
+    }
+
+    fn on(mut self, whom: &Whom) -> Self {
+        for own in &mut self.0 {
+            own.whom.clone_from(whom);
+        }
+        self
+    }
+
+    /// These and `other`.
+    #[must_use]
+    pub fn and(mut self, other: Self) -> Self {
+        self.0.extend(other.0);
         self
     }
 
     pub(crate) fn is_none(&self) -> bool {
-        self.states == States::default()
+        self.0.iter().all(|own| own.states == States::default())
     }
 
-    pub(crate) fn has(&self, state: State, source: &str) -> bool {
-        self.states.has(state) && self.means(source)
+    pub(crate) fn has(&self, state: State, what: What<'_>, source: &str) -> bool {
+        self.0.iter().any(|own| own.means(state, what, source))
     }
 
-    fn means(&self, source: &str) -> bool {
-        self.source.as_deref().is_none_or(|own| own == source)
+    /// Whether it is one node that is in it, as by a hand, and not all of a view.
+    pub(crate) fn has_by_name(&self, state: State, what: What<'_>) -> bool {
+        let mut named = self.0.iter().filter(|own| matches!(own.whom, Whom::Called(..)));
+        named.any(|own| own.means(state, what, ""))
     }
 
     /// What is around the view, where that is what is forced.
     pub(crate) fn around(&self, own: World) -> World {
-        let is = |state, own| own || self.states.has(state);
+        let is = |state, own| own || self.0.iter().any(|ask| ask.states.has(state));
         World {
             is_still: is(State::LessMotion, own.is_still),
             is_behind: is(State::WindowBehind, own.is_behind),
@@ -78,32 +133,31 @@ impl Forced {
             return;
         }
         let asked = Asked::by(root);
-        let says = State::ALL.into_iter().filter(|own| self.states.has(*own));
-        let says: Vec<State> = says.collect();
-        self.say_to(root, &asked, &says);
+        self.say_to(root, &asked);
     }
 
-    fn say_to(&self, node: &mut Node, asked: &Asked, says: &[State]) {
-        if self.means(&node.source) {
-            for state in says {
-                if asked.can_be(node, *state) {
-                    of_kind(&mut node.kind, *state);
-                    of_look(&mut node.look, *state);
-                }
+    fn say_to(&self, node: &mut Node, asked: &Asked) {
+        for state in State::ALL {
+            let is_so = self.has(state, What::Node(node), &node.source);
+            if is_so && asked.can_be(node, state) {
+                of_kind(&mut node.kind, state);
+                of_look(&mut node.look, state);
             }
-            if let Kind::Drawing(Drawing { shapes, .. }) = &mut node.kind {
-                change_parts(shapes, &mut |part| {
-                    let can_be = |own: &&State| asked.part_can_be(part, **own);
-                    let states: Vec<_> = says.iter().filter(can_be).copied().collect();
-                    for own in states {
-                        of_look(&mut part.look, own);
+        }
+        if let Kind::Drawing(Drawing { shapes, .. }) = &mut node.kind {
+            let source = &node.source;
+            change_parts(shapes, &mut |part| {
+                for state in State::ALL {
+                    let is_so = self.has(state, What::Part(part), source);
+                    if is_so && asked.part_can_be(part, state) {
+                        of_look(&mut part.look, state);
                     }
-                });
-            }
+                }
+            });
         }
         let above = node.look.above.as_deref_mut().map(|own| &mut own.node);
         for own in node.children.iter_mut().chain(&mut node.tools).chain(above) {
-            self.say_to(own, asked, says);
+            self.say_to(own, asked);
         }
     }
 }
@@ -229,13 +283,17 @@ impl Asked {
     fn can_be(&self, node: &Node, state: State) -> bool {
         let look = &node.look;
         let is_line = matches!(node.kind, Kind::Item { .. });
-        let is_used = is_control(node)
+        // What is only turned or dragged has no answer of the app's: it shows what it says itself.
+        let is_clicked = is_control(node)
             || is_line
             || takes_click(node)
-            || !look.hands.is_empty()
-            || look.does.is_some();
+            || look.hands.iter().any(|own| own.what == Gesture::Click(Button::Left))
+            || matches!(
+                look.does.as_deref(),
+                Some(Behaviour::Press | Behaviour::Toggle { .. } | Behaviour::Pick { .. })
+            );
         let by_itself = match state {
-            State::Hover | State::Pressed | State::FocusSeen | State::Disabled => is_used,
+            State::Hover | State::Pressed | State::FocusSeen | State::Disabled => is_clicked,
             State::Selected => is_line,
             State::Checked => {
                 matches!(node.kind, Kind::Toggle { .. } | Kind::Check { .. } | Kind::Tick { .. })
@@ -249,10 +307,7 @@ impl Asked {
     }
 
     fn part_can_be(&self, part: &Part, state: State) -> bool {
-        let is_used =
-            !part.on.is_empty() || !part.look.hands.is_empty() || part.look.does.is_some();
-        let is_of_use = matches!(state, State::FocusSeen | State::Disabled) && is_used;
-        is_of_use || of_every(&part.look, state) || self.asks(&part.look, state)
+        of_every(&part.look, state) || self.asks(&part.look, state)
     }
 }
 
@@ -358,10 +413,30 @@ mod tests {
     #[test]
     fn a_state_brings_those_it_never_comes_without() {
         let own = Forced::all([State::Pressed, State::FocusSeen]);
+        let node = button();
+        let has = |own: &Forced, state, source| own.has(state, What::Node(&node), source);
         for state in [State::Hover, State::Pressed, State::Focus, State::FocusWithin] {
-            assert!(own.has(state, "anywhere"), "{state:?}");
+            assert!(has(&own, state, "anywhere"), "{state:?}");
         }
-        assert!(!own.has(State::Dragged, "anywhere"));
-        assert!(!own.only("a").has(State::Hover, "b"));
+        assert!(!has(&own, State::Dragged, "anywhere"));
+        assert!(!has(&own.only("a"), State::Hover, "b"));
+    }
+
+    #[test]
+    fn what_has_a_name_is_under_the_hand_with_all_it_stands_in() {
+        let is_it = |node: &Node, name: &str| {
+            let mut words = Vec::new();
+            node.own_words(&mut words);
+            words.contains(&name)
+        };
+        let hover = Forced::all([State::Hover]).called("Save", is_it);
+        let own = Forced::all([State::FocusSeen]).called("Zed", is_it).and(hover);
+        let (save, other) = (button(), Node::from(Kind::Row));
+        let card = Node { children: vec![save.clone()], ..Kind::Card.into() };
+        let has = |state, node: &Node| own.has(state, What::Node(node), "");
+        assert_eq!([&save, &card, &other].map(|own| has(State::Hover, own)), [true, true, false]);
+        assert!(!has(State::FocusSeen, &save), "the keyboard is on another");
+        assert!(own.has_by_name(State::Hover, What::Node(&save)));
+        assert!(!Forced::all([State::Hover]).has_by_name(State::Hover, What::Node(&save)));
     }
 }

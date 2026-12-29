@@ -326,7 +326,7 @@ impl<'d> Alive<'d> {
     /// Whether a tool put the entry `at` in `state`. What cannot be used is never under a hand.
     pub fn is_forced(&self, at: usize, state: State) -> bool {
         let Some(forced) = self.probe.as_deref().map(Probe::forced) else { return false };
-        let is_so = self.entry(at).is_some_and(|own| forced.has(state, own.source));
+        let is_so = self.entry(at).is_some_and(|own| forced.has(state, own.what, own.source));
         let needs_use = matches!(state, State::Hover | State::Pressed | State::Dragged);
         is_so && !(needs_use && self.is_disabled(at))
     }
@@ -336,9 +336,14 @@ impl<'d> Alive<'d> {
         self.chain(Some(at)).any(|(_, own)| own.what.look().disabled_because.is_some())
     }
 
-    /// Whether the hand itself has put the entry `at` in `state`: for what opens because of it.
+    /// Whether the hand itself has put the entry `at` in `state`, or a tool that stands for one: for
+    /// what opens because of it.
     pub fn is_by_hand(&self, at: usize, state: State) -> bool {
         let Some(entry) = self.entry(at) else { return false };
+        let forced = self.probe.as_deref().map(Probe::forced);
+        if forced.is_some_and(|own| own.has_by_name(state, entry.what)) {
+            return true;
+        }
         self.kept().nodes.get(&entry.id).is_some_and(|own| own.states.has(state))
     }
 

@@ -4842,9 +4842,9 @@ dependencies = [
  "bsp-engine",
  "bsp-model",
  "image",
- "resvg",
  "serde",
  "serde_json",
+ "tiny-skia",
 ]
 
 [[package]]

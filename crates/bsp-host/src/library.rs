@@ -557,15 +557,14 @@ fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
 /// add-ons that draw it now, until the user gives the clip another there. The sidecar keeps it as
 /// it is.
 fn old_looks(own: &Sidecar) -> impl Iterator<Item = (String, Blob)> {
-    let looks = of_addon::ALL.iter().filter_map(|addon| {
+    of_addon::ALL.iter().filter_map(|addon| {
         let name = format!("{addon}/{CLIP_SETTINGS}");
         if own.ext.contains_key(&name) {
             return None;
         }
         let values = of_addon::values(addon, own.overlay.as_ref()?)?;
         Some((name, Blob(encode(&values))))
-    });
-    looks
+    })
 }
 
 #[cfg(test)]

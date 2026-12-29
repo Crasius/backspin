@@ -22,7 +22,8 @@ pub struct When {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Cond {
     Is(State),
-    /// The value [`super::Live::key`] is between these two, both included.
+    /// The value [`super::Live::key`] is between these two, both included. Without a name it is what
+    /// the nearest range is, as for [`super::Follows::key`].
     Live {
         key: String,
         from: f32,
@@ -40,7 +41,7 @@ pub enum Cond {
         from: f32,
         below: f32,
     },
-    /// For the nearest node around it with this name ([`super::Look::scope`]).
+    /// For the nearest node around it with this name ([`super::Look::group`]).
     Within(String, Box<Cond>),
     All(Vec<Cond>),
     Any(Vec<Cond>),

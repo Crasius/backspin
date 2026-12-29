@@ -19,6 +19,7 @@ mod when;
 use serde::{Deserialize, Serialize};
 
 use crate::clip::{ClipId, Span};
+use crate::drawing::Shape;
 use crate::is_default;
 pub use action::{
     Counted, Drop, EmptyWall, MenuEntry, On, Reaction, Refuses, Shows, Spot, Takes, Value,
@@ -32,8 +33,8 @@ pub use kind::{
 };
 pub use live::{Amount, Curve, Ease, Follows, Live, LiveValue, Motion};
 pub use style::{
-    Axis, Corners, Cursor, Edge, Fill, Fit, Length, Letters, Paint, Room, Scrolls, Shade, Sides,
-    Spread, Stop, Track,
+    Axis, Corners, Cursor, Dist, Edge, Fill, Fit, Length, Letters, Pads, Paint, Room, Scrolls,
+    Shade, Sides, Spread, Stop, Track,
 };
 pub use when::{Cond, State, When};
 
@@ -216,10 +217,10 @@ pub struct Look {
     pub ease: Option<Ease>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub appears: Option<Box<Motion>>,
-    /// Its name for what stands in it ([`Cond::Within`]) and for a pointer
+    /// Its name for what stands in it ([`Cond::Within`]) and for a pointer over it
     /// ([`LiveValue::Pointer`]).
     #[serde(skip_serializing_if = "is_default")]
-    pub scope: String,
+    pub group: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hands: Vec<Hand>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -244,6 +245,16 @@ pub struct Look {
 }
 
 impl Look {
+    fn each_action(&mut self, change: &mut impl FnMut(&mut u32)) {
+        entries(&mut self.menu, change);
+        let hands = self.hands.iter_mut().filter_map(|own| own.action.as_mut());
+        let lives = self.lives.iter_mut().filter_map(|own| own.action.as_mut());
+        hands.chain(lives).for_each(&mut *change);
+        if let Some(own) = &mut self.above {
+            own.node.each_action(change);
+        }
+    }
+
     /// The name a screen reader says for it where it has no words of its own.
     pub fn said(&self) -> &str {
         if self.name.is_empty() { &self.hint } else { &self.name }
@@ -269,6 +280,37 @@ pub struct Node {
     /// The actions, by what the user does.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub on: Vec<Reaction>,
+    /// Where its author made it, `src/lib.rs:42`, while the add-on is being worked on; empty in a
+    /// package.
+    #[serde(skip_serializing_if = "is_default")]
+    pub source: String,
+}
+
+fn reactions(all: &mut [Reaction], change: &mut impl FnMut(&mut u32)) {
+    for own in all {
+        change(&mut own.action);
+    }
+}
+
+fn entries(all: &mut [MenuEntry], change: &mut impl FnMut(&mut u32)) {
+    for own in all {
+        own.action.iter_mut().for_each(&mut *change);
+        entries(&mut own.entries, change);
+    }
+}
+
+fn shapes(all: &mut [Shape], change: &mut impl FnMut(&mut u32)) {
+    for own in all {
+        match own {
+            Shape::Cut { shapes: inside, .. } => shapes(inside, change),
+            Shape::Part(own) => {
+                reactions(&mut own.on, change);
+                own.look.each_action(change);
+                shapes(&mut own.shapes, change);
+            }
+            _ => {}
+        }
+    }
 }
 
 impl From<Kind> for Node {
@@ -295,6 +337,27 @@ impl Node {
         for own in self.children.iter().chain(&self.tools).chain(above) {
             own.each(look);
         }
+    }
+
+    /// Every number of an action in the tree ([`Reaction::action`] and wherever else one stands),
+    /// for whoever puts a tree with numbers of its own into another.
+    pub fn each_action(&mut self, change: &mut impl FnMut(&mut u32)) {
+        reactions(&mut self.on, change);
+        self.look.each_action(change);
+        match &mut self.kind {
+            Kind::Menu { entries: own, .. } => entries(own, change),
+            Kind::Text { runs, .. } => {
+                runs.iter_mut().filter_map(|own| own.action.as_mut()).for_each(&mut *change);
+            }
+            Kind::Drawing(own) => shapes(&mut own.shapes, change),
+            Kind::Board { parts, .. } => {
+                for own in parts {
+                    shapes(&mut own.drawing.shapes, change);
+                }
+            }
+            _ => {}
+        }
+        self.children.iter_mut().chain(&mut self.tools).for_each(|own| own.each_action(change));
     }
 
     /// Every word of the tree in reading order, for a test and a screen reader.
@@ -348,5 +411,64 @@ impl Node {
         for child in &self.children {
             child.collect_words(words);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drawing::{Drawing, Part};
+
+    /// Whatever can hold the number of an action holds one here. What a new place for one forgets
+    /// is missing in the list.
+    #[test]
+    fn every_number_of_an_action_is_found_wherever_it_stands() {
+        let hand = |action| Hand { action: Some(action), ..Hand::default() };
+        let on = |action| vec![Reaction { on: On::Click, action }];
+        let entry = |action, entries| MenuEntry { entries, action, ..MenuEntry::default() };
+        let tip = Node { on: on(1), ..Node::default() };
+        let look = Look {
+            hands: vec![hand(2), Hand::default()],
+            lives: vec![Live { action: Some(3), ..Live::default() }],
+            menu: vec![entry(Some(4), vec![entry(Some(5), Vec::new())])],
+            above: Some(Box::new(Above { node: tip, ..Above::default() })),
+            ..Look::default()
+        };
+        let inside = Part { on: on(6), ..Part::default() };
+        let part = Part {
+            look: Look { hands: vec![hand(7)], ..Look::default() },
+            shapes: vec![Shape::Cut {
+                at: [0.0; 2],
+                size: [1.0; 2],
+                shapes: vec![Shape::Part(Box::new(inside))],
+            }],
+            ..Part::default()
+        };
+        let drawn = Drawing::new(1.0, 1.0).shape(Shape::Part(Box::new(part)));
+        let run = Run { action: Some(8), ..Run::default() };
+        let words = Kind::Text { text: String::new(), style: TextStyle::Body, runs: vec![run] };
+        let menu = Kind::Menu {
+            label: String::new(),
+            icon: None,
+            entries: vec![entry(Some(9), Vec::new())],
+        };
+        let board = Kind::Board {
+            size: [1.0; 2],
+            step: 0.0,
+            parts: vec![BoardPart { drawing: drawn.clone(), ..BoardPart::default() }],
+            picked: String::new(),
+            may_overlap: false,
+        };
+        let mut tree = Node {
+            on: on(0),
+            look,
+            children: vec![Kind::Drawing(drawn).into(), words.into(), board.into()],
+            tools: vec![menu.into()],
+            ..Node::default()
+        };
+        let mut found = Vec::new();
+        tree.each_action(&mut |own| found.push(*own));
+        found.sort_unstable();
+        assert_eq!(found, [0, 1, 2, 3, 4, 5, 6, 6, 7, 7, 8, 9]);
     }
 }

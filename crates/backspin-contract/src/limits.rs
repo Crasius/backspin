@@ -7,8 +7,8 @@
 use crate::drawing::{Drawing, Outline, Part, Shape, Step};
 use crate::place::Content;
 use crate::view::{
-    Amount, Behaviour, Cond, Fill, Follows, Gesture, Hand, Kind, Length, Live, LiveValue, Look,
-    MenuEntry, Node, Paint, Room, Run, Track, When,
+    Amount, Behaviour, Cond, Dist, Fill, Follows, Gesture, Hand, Kind, Length, Live, LiveValue,
+    Look, MenuEntry, Node, Paint, Room, Run, Track, When,
 };
 
 /// The most nodes of a view, with its menus' entries, its choices and the shapes it draws. A long
@@ -149,11 +149,14 @@ fn paint(own: &Paint, size: &mut Size) -> bool {
 }
 
 fn room(own: &Room, size: &mut Size) -> bool {
-    let gaps = own.gap.into_iter().flatten();
     let pads = own.pad.into_iter().flat_map(|own| [own.top, own.right, own.bottom, own.left]);
+    let spaces = own.gap.into_iter().flatten().chain(pads).filter_map(|own| match own {
+        Dist::Points(own) => Some(own),
+        Dist::Named(_) => None,
+    });
     let bounds = [own.least_width, own.least_height, own.most_width, own.most_height];
     let others = [own.ratio, own.grow, own.least_cell];
-    let sides = bounds.into_iter().chain(others).flatten().chain(gaps).chain(pads);
+    let sides = bounds.into_iter().chain(others).flatten().chain(spaces);
     let tracks = own.tracks.iter().flatten().all(|own| match *own {
         Track::Points(own) | Track::Share(own) => is_side(own),
         Track::Between(least, most) => is_side(least) && is_side(most),

@@ -12,7 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Align, Amount, Picture};
+use super::{Align, Amount, Picture, Space};
 use crate::drawing::Color;
 use crate::is_default;
 
@@ -60,16 +60,50 @@ pub struct Paint {
     pub cursor: Option<Cursor>,
 }
 
+impl Paint {
+    /// Lays `later` over it: what that says counts, the rest stays.
+    pub fn lay(&mut self, later: Self) {
+        let Self {
+            fill,
+            ink,
+            edge,
+            corners,
+            shade,
+            opacity,
+            turn,
+            scale,
+            shift,
+            at,
+            cuts,
+            is_hidden,
+            cursor,
+        } = later;
+        put(&mut self.fill, fill);
+        put(&mut self.ink, ink);
+        put(&mut self.edge, edge);
+        put(&mut self.corners, corners);
+        put(&mut self.shade, shade);
+        put(&mut self.opacity, opacity);
+        put(&mut self.turn, turn);
+        put(&mut self.scale, scale);
+        put(&mut self.shift, shift);
+        put(&mut self.at, at);
+        put(&mut self.cuts, cuts);
+        put(&mut self.is_hidden, is_hidden);
+        put(&mut self.cursor, cursor);
+    }
+}
+
 /// What changes where things stand. What is not said stays as it is; a length is in points.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Room {
     /// Around its children.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub pad: Option<Sides>,
+    pub pad: Option<Pads>,
     /// Between its children: beside each other, and below each other.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub gap: Option<[f32; 2]>,
+    pub gap: Option<[Dist; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<Length>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -124,6 +158,64 @@ pub struct Room {
     /// The letters of its words, and of all below it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub letters: Option<Letters>,
+}
+
+impl Room {
+    /// Lays `later` over it: what that says counts, the rest stays.
+    pub fn lay(&mut self, later: Self) {
+        let Self {
+            pad,
+            gap,
+            width,
+            height,
+            least_width,
+            least_height,
+            most_width,
+            most_height,
+            ratio,
+            grow,
+            runs,
+            spread,
+            stands,
+            tracks,
+            least_cell,
+            span,
+            scrolls,
+            is_gone,
+            sticks,
+            rank,
+            letters,
+        } = later;
+        put(&mut self.pad, pad);
+        put(&mut self.gap, gap);
+        put(&mut self.width, width);
+        put(&mut self.height, height);
+        put(&mut self.least_width, least_width);
+        put(&mut self.least_height, least_height);
+        put(&mut self.most_width, most_width);
+        put(&mut self.most_height, most_height);
+        put(&mut self.ratio, ratio);
+        put(&mut self.grow, grow);
+        put(&mut self.runs, runs);
+        put(&mut self.spread, spread);
+        put(&mut self.stands, stands);
+        put(&mut self.tracks, tracks);
+        put(&mut self.least_cell, least_cell);
+        put(&mut self.span, span);
+        put(&mut self.scrolls, scrolls);
+        put(&mut self.is_gone, is_gone);
+        put(&mut self.sticks, sticks);
+        put(&mut self.rank, rank);
+        if let Some(letters) = letters {
+            self.letters.get_or_insert_default().lay(letters);
+        }
+    }
+}
+
+fn put<T>(own: &mut Option<T>, later: Option<T>) {
+    if later.is_some() {
+        *own = later;
+    }
 }
 
 /// A width or a height.
@@ -202,6 +294,131 @@ pub struct Letters {
     pub can_be_marked: Option<bool>,
 }
 
+impl Letters {
+    /// Lays `later` over it: what that says counts, the rest stays.
+    pub fn lay(&mut self, later: Self) {
+        let Self { size, weight, spacing, is_slanted, face, most_lines, stands, can_be_marked } =
+            later;
+        put(&mut self.size, size);
+        put(&mut self.weight, weight);
+        put(&mut self.spacing, spacing);
+        put(&mut self.is_slanted, is_slanted);
+        put(&mut self.face, face);
+        put(&mut self.most_lines, most_lines);
+        put(&mut self.stands, stands);
+        put(&mut self.can_be_marked, can_be_marked);
+    }
+
+    /// So large, in points.
+    #[must_use]
+    pub const fn size(mut self, points: f32) -> Self {
+        self.size = Some(points);
+        self
+    }
+
+    /// 400 is plain, 700 bold.
+    #[must_use]
+    pub const fn weight(mut self, own: u16) -> Self {
+        self.weight = Some(own);
+        self
+    }
+
+    /// Between two letters, in shares of their size.
+    #[must_use]
+    pub const fn spacing(mut self, own: f32) -> Self {
+        self.spacing = Some(own);
+        self
+    }
+
+    #[must_use]
+    pub const fn slanted(mut self) -> Self {
+        self.is_slanted = Some(true);
+        self
+    }
+
+    #[must_use]
+    pub const fn face(mut self, own: crate::drawing::Face) -> Self {
+        self.face = Some(own);
+        self
+    }
+
+    /// The last of so many lines ends in an ellipsis.
+    #[must_use]
+    pub const fn most_lines(mut self, own: u16) -> Self {
+        self.most_lines = Some(own);
+        self
+    }
+
+    /// Where a line stands in its room.
+    #[must_use]
+    pub const fn stands(mut self, own: Align) -> Self {
+        self.stands = Some(own);
+        self
+    }
+
+    /// The user can mark and copy them.
+    #[must_use]
+    pub const fn markable(mut self) -> Self {
+        self.can_be_marked = Some(true);
+        self
+    }
+}
+
+/// A distance: one the theme has a name for, or points.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Dist {
+    Named(Space),
+    Points(f32),
+}
+
+impl Default for Dist {
+    fn default() -> Self {
+        Self::Points(0.0)
+    }
+}
+
+impl From<Space> for Dist {
+    fn from(own: Space) -> Self {
+        Self::Named(own)
+    }
+}
+
+impl From<f32> for Dist {
+    fn from(points: f32) -> Self {
+        Self::Points(points)
+    }
+}
+
+/// The space inside each of the four sides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pads {
+    #[serde(skip_serializing_if = "is_default")]
+    pub top: Dist,
+    #[serde(skip_serializing_if = "is_default")]
+    pub right: Dist,
+    #[serde(skip_serializing_if = "is_default")]
+    pub bottom: Dist,
+    #[serde(skip_serializing_if = "is_default")]
+    pub left: Dist,
+}
+
+impl<D: Into<Dist>> From<D> for Pads {
+    /// The same on all sides.
+    fn from(own: D) -> Self {
+        let own = own.into();
+        Self { top: own, right: own, bottom: own, left: own }
+    }
+}
+
+impl Pads {
+    /// `across` at the left and the right, `down` at the top and the foot.
+    pub fn of(across: impl Into<Dist>, down: impl Into<Dist>) -> Self {
+        let (across, down) = (across.into(), down.into());
+        Self { top: down, right: across, bottom: down, left: across }
+    }
+}
+
 /// Four sides, in points.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -216,13 +433,28 @@ pub struct Sides {
     pub left: f32,
 }
 
-impl Sides {
-    pub const fn all(own: f32) -> Self {
+impl From<f32> for Sides {
+    /// The same on all of them.
+    fn from(own: f32) -> Self {
         Self { top: own, right: own, bottom: own, left: own }
     }
+}
 
-    pub const fn of(across: f32, down: f32) -> Self {
-        Self { top: down, right: across, bottom: down, left: across }
+impl Sides {
+    pub const fn top(top: f32) -> Self {
+        Self { top, right: 0.0, bottom: 0.0, left: 0.0 }
+    }
+
+    pub const fn right(right: f32) -> Self {
+        Self { top: 0.0, right, bottom: 0.0, left: 0.0 }
+    }
+
+    pub const fn bottom(bottom: f32) -> Self {
+        Self { top: 0.0, right: 0.0, bottom, left: 0.0 }
+    }
+
+    pub const fn left(left: f32) -> Self {
+        Self { top: 0.0, right: 0.0, bottom: 0.0, left }
     }
 }
 
@@ -267,6 +499,47 @@ impl From<super::Tone> for Fill {
     fn from(own: super::Tone) -> Self {
         Self::Color(own.into())
     }
+}
+
+impl From<Picture> for Fill {
+    /// It fills the surface, and what does not fit is cut.
+    fn from(picture: Picture) -> Self {
+        Self::Picture { picture, fit: Fit::Cover, focus: None }
+    }
+}
+
+impl Fill {
+    /// From one side to the other: 0 degrees to the right, 90 down. Each colour stands at a share
+    /// of the way: `Fill::along(90.0, [(0.0, Color::SCRIM.faded(0.0)), (1.0, Color::SCRIM)])`.
+    pub fn along<C: Into<Color>>(angle: f32, stops: impl IntoIterator<Item = (f32, C)>) -> Self {
+        Self::Along { angle, stops: run(stops) }
+    }
+
+    /// From a point outwards: `at` in shares of the surface, `reach` in shares of its larger side.
+    pub fn around<C: Into<Color>>(
+        at: [f32; 2],
+        reach: f32,
+        stops: impl IntoIterator<Item = (f32, C)>,
+    ) -> Self {
+        Self::Around { at, reach, stops: run(stops) }
+    }
+
+    /// The way a clock runs around a point, from the top.
+    pub fn turning<C: Into<Color>>(
+        at: [f32; 2],
+        stops: impl IntoIterator<Item = (f32, C)>,
+    ) -> Self {
+        Self::Turning { at, stops: run(stops) }
+    }
+
+    /// A picture whose point `focus`, in shares of it, stays in view when it is cut.
+    pub const fn picture(picture: Picture, focus: [f32; 2]) -> Self {
+        Self::Picture { picture, fit: Fit::Cover, focus: Some(focus) }
+    }
+}
+
+fn run<C: Into<Color>>(stops: impl IntoIterator<Item = (f32, C)>) -> Vec<Stop> {
+    stops.into_iter().map(|(at, color)| Stop { at, color: color.into() }).collect()
 }
 
 /// A colour of a fill that runs, at a share of its way.

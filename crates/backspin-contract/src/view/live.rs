@@ -44,7 +44,7 @@ pub enum LiveValue {
         #[serde(default, skip_serializing_if = "is_default")]
         at: f32,
     },
-    /// Where the pointer is over the node or the area with this name ([`super::Look::scope`]), in
+    /// Where the pointer is over the node or the area with this name ([`super::Look::group`]), in
     /// shares of it: from 0 at its left to 1 at its right, and from its top down. It stays where it
     /// left.
     Pointer {

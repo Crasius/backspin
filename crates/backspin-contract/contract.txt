@@ -1056,7 +1056,7 @@ Look
   when?: Vec<When>
   ease?: Option<Ease>
   appears?: Option<Box<Motion>>
-  scope?: String
+  group?: String
   hands?: Vec<Hand>
   does?: Option<Box<Behaviour>>
   above?: Option<Box<Above>>
@@ -1072,6 +1072,7 @@ Node
   tools?: Vec<Node>
   key?: String
   on?: Vec<Reaction>
+  source?: String
 Shows
   title?: String
   clips?: Vec<ClipId>
@@ -1407,8 +1408,8 @@ Paint
   is_hidden?: Option<bool>
   cursor?: Option<Cursor>
 Room
-  pad?: Option<Sides>
-  gap?: Option<[f32;2]>
+  pad?: Option<Pads>
+  gap?: Option<[Dist;2]>
   width?: Option<Length>
   height?: Option<Length>
   least_width?: Option<f32>
@@ -1452,6 +1453,14 @@ Letters
   most_lines?: Option<u16>
   stands?: Option<Align>
   can_be_marked?: Option<bool>
+Dist
+  | Named (Space)
+  | Points (f32)
+Pads
+  top?: Dist
+  right?: Dist
+  bottom?: Dist
+  left?: Dist
 Sides
   top?: f32
   right?: f32

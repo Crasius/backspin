@@ -137,6 +137,15 @@ fn name_of(app: &App, id: &str) -> String {
     addon.map_or_else(|| id.to_owned(), |addon| addon.package.name.clone())
 }
 
+/// Whether an add-on brings a place for clips, which is what it asks about then.
+fn is_storage(app: &App, id: &str) -> bool {
+    let addons = app.host.places.addons();
+    let own = addons.iter().find(|addon| addon.package.id == id);
+    own.is_some_and(|own| {
+        own.package.setup.contributions.iter().any(|piece| matches!(piece.place, Place::Storage))
+    })
+}
+
 fn done(app: &App, ask: u64) {
     app.host.places.answer(ask, Ok(Vec::new()));
 }
@@ -317,7 +326,17 @@ pub fn show(app: &mut App, ctx: &Context) {
             let entry = first.and_then(|clip| app.library.entry(clip));
             let clip = entry.map(|entry| ui_library::logic::words::title(&entry.sidecar));
             let name = name_of(app, &question.addon);
-            to_send(ctx, (&question, &name, is_new), clip.as_deref(), (clips.len(), *bytes, to))
+            let size = ByteSize::from_bytes(*bytes).to_string();
+            let what = match clip.as_deref() {
+                _ if clips.is_empty() && is_storage(app, &question.addon) => {
+                    // Before the first clip is picked.
+                    t!("ask.send.as_set_up").to_owned()
+                }
+                _ if clips.is_empty() => t!("ask.send.knows").to_owned(),
+                Some(clip) if clips.len() == 1 => t!("ask.send.clip", clip, size),
+                _ => t!("ask.send.clips", count = clips.len(), size),
+            };
+            to_send(ctx, (&question, &name, is_new), &what, to)
         }
         Wanted::Op(Op::Clips(ClipOp::Delete(clips))) => {
             let from = from(app, &question.addon);
@@ -398,29 +417,21 @@ fn delete(
     answer
 }
 
-/// "Send to discord.com?": which clip, how large, and that the yes holds for this address.
+/// "Send to discord.com?": `what` goes there, and that the yes holds for this address.
 fn to_send(
     ctx: &Context,
     (question, name, is_new): (&Asked, &str, bool),
-    clip: Option<&str>,
-    (count, bytes, to): (usize, u64, &str),
+    what: &str,
+    to: &str,
 ) -> Answer {
     let title = t!("ask.send.title", to);
-    let size = ByteSize::from_bytes(bytes).to_string();
-    let what = match clip {
-        // A storage asks before the first clip is picked.
-        _ if count == 0 => t!("ask.send.as_set_up").to_owned(),
-        Some(clip) if count == 1 => t!("ask.send.clip", clip, size),
-        _ if count == 0 => t!("ask.send.knows").to_owned(),
-        _ => t!("ask.send.clips", count, size),
-    };
     let from_now_on = t!("ask.send.from_now_on", name, to);
     dialog::ask(
         ctx,
         &Question {
             id: id(question),
             title: &title,
-            lines: &[&what, &from_now_on],
+            lines: &[what, &from_now_on],
             yes: t!("ask.send.yes"),
             is_destructive: false,
             focus: Focus::No,

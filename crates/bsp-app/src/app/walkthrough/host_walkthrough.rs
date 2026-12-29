@@ -151,6 +151,19 @@ fn a_question_names_who_asks_and_the_answer_goes_back() {
     click(&mut stage, Role::Button, "Send");
     assert_eq!(answers(&host, 7), Some(true));
 
+    // Without a clip: a storage before its first one, and an add-on that knows too much.
+    for (ask, addon, why) in [
+        (10, "cloud-s3", "Clips go there as you set it up."),
+        (11, "discord", "It has heard your clips or seen your keys, and may send some of that."),
+    ] {
+        let (addon, to) = (addon.to_owned(), "example.org".to_owned());
+        host.say(FromHost::AskToSend { ask, addon, clips: Vec::new(), bytes: 0, to });
+        stage.settle();
+        assert!(stage.harness.query_by_label_contains(why).is_some(), "{why}");
+        press(&mut stage, Modifiers::NONE, Key::Escape);
+        assert_eq!(answers(&host, ask), Some(false));
+    }
+
     let op = Op::Confirm {
         title: "Delete the film?".to_owned(),
         text: "Your clips stay.".to_owned(),
@@ -323,7 +336,8 @@ fn two_add_ons_that_want_one_key_are_told_apart_on_the_page_keys() {
         });
         ran.collect::<Vec<_>>()
     };
-    let both = Modifiers::COMMAND.plus(Modifiers::SHIFT);
+    // As Windows says it: Ctrl is both.
+    let both = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::SHIFT;
     press(&mut stage, both, Key::M);
     assert_eq!(ran(&host), ["first"]);
 

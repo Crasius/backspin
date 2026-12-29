@@ -314,14 +314,18 @@ mod tests {
         ];
         assert_eq!(said(&addons, &[]), ["Go: Ctrl+M", "Run:  used by Go"]);
         assert_eq!(said(&addons, &[("b/run", "Ctrl+M")]), ["Go:  used by Run", "Run: Ctrl+M"]);
-        assert_eq!(said(&addons, &[("b/run", "F8")]), ["Go: Ctrl+M", "Run: F8"]);
+        assert_eq!(said(&addons, &[("b/run", "Ctrl+J")]), ["Go: Ctrl+M", "Run: Ctrl+J"]);
         assert_eq!(
             said(&addons, &[("a/go", "")]),
             ["Go: ", "Run: Ctrl+M"],
             "a key given up is free"
         );
-        let both = [("a/go", "F8"), ("b/run", "F8")];
-        assert_eq!(said(&addons, &both), ["Go: F8", "Run:  used by Go"], "the latest stands first");
+        let both = [("a/go", "Ctrl+J"), ("b/run", "Ctrl+J")];
+        assert_eq!(
+            said(&addons, &both),
+            ["Go: Ctrl+J", "Run:  used by Go"],
+            "the latest stands first"
+        );
     }
 
     #[test]

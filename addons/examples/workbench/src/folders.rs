@@ -1,3 +1,6 @@
+//! Folders in folders, to pick, rename, delete and move.
+//! Shows `item` with its `menu`, `walk`, `renaming`, and `drags` that `refuses` a bad place.
+
 use backspin::prelude::*;
 
 use crate::Workbench;
@@ -97,7 +100,7 @@ impl Workbench {
         let roots: Vec<View> = all
             .iter()
             .filter(|f| f.parent.is_none())
-            .map(|f| self.folder_node(f, &all, &picked, renaming.as_deref()))
+            .map(|f| Self::folder_node(f, &all, &picked, renaming.as_deref()))
             .collect();
 
         let tree = walk(Walk::Down, column(roots).gap(2.0))
@@ -138,7 +141,6 @@ impl Workbench {
     }
 
     fn folder_node(
-        &self,
         folder: &Folder,
         all: &[Folder],
         picked: &[String],
@@ -147,7 +149,7 @@ impl Workbench {
         let children: Vec<View> = all
             .iter()
             .filter(|f| f.parent.as_deref() == Some(folder.id.as_str()))
-            .map(|child| self.folder_node(child, all, picked, renaming))
+            .map(|child| Self::folder_node(child, all, picked, renaming))
             .collect();
 
         let is_picked = picked.contains(&folder.id);
@@ -228,7 +230,7 @@ impl Workbench {
         if !clean.is_empty() {
             self.folders.update(|all| {
                 if let Some(f) = all.iter_mut().find(|own| own.id == id) {
-                    f.name = clean.clone();
+                    f.name.clone_from(&clean);
                 }
             });
             self.folders_status.set(Some(format!("Renamed folder to \"{clean}\"")));
@@ -297,7 +299,7 @@ impl Workbench {
                     all.retain(|f| {
                         if moving.contains(&f.id) {
                             let mut moved = f.clone();
-                            moved.parent = target_parent.clone();
+                            moved.parent.clone_from(&target_parent);
                             pulled.push(moved);
                             false
                         } else {

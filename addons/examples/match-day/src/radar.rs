@@ -1,4 +1,10 @@
-use super::*;
+//! A round played back from above. A `clock` moves the players `along` their ways, `trim`
+//! draws the trails behind them, and a `range` over the clock winds it.
+#![expect(clippy::cast_precision_loss, reason = "ten players in five lanes")]
+
+use backspin::prelude::*;
+
+use crate::{BLUE, GOLD, MatchDay, heat, page};
 
 fn trail(mut v: View, i: usize, beat: &Clock, trails: bool) -> View {
     let team = if i < 5 { BLUE } else { GOLD };
@@ -77,20 +83,28 @@ impl MatchDay {
     }
 }
 
-#[test]
-fn pause_scrub_and_remove_trails() {
-    let mut app = TestApp::<MatchDay>::new();
-    let mut p = app.page("radar");
-    p.click("Play").passes(secs(12)).shot("running");
-    assert!(p.sees("Pause"));
-    p.click("Pause").passes(secs(5)).shot("paused");
-    assert!(p.sees("Play"));
-    p.turns("Replay position", 0.67);
-    shots(&mut p, "radar");
-    p.click("Hide trails");
-    assert!(p.sees("Show trails"));
-    p.shot("no-trails");
-    p.click("Play").passes(secs(3)).shot("resumed");
-    p.click("Pause").turns("Replay position", 0.67).shot("revisited");
-    assert!(p.sees("Play") && p.sees("Show trails"));
+#[cfg(test)]
+mod tests {
+    use backspin::prelude::*;
+    use backspin::test::TestApp;
+
+    use crate::{MatchDay, shots};
+
+    #[test]
+    fn pause_scrub_and_remove_trails() {
+        let mut app = TestApp::<MatchDay>::new();
+        let mut p = app.page("radar");
+        p.click("Play").passes(secs(12)).shot("running");
+        assert!(p.sees("Pause"));
+        p.click("Pause").passes(secs(5)).shot("paused");
+        assert!(p.sees("Play"));
+        p.turns("Replay position", 0.67);
+        shots(&mut p, "radar");
+        p.click("Hide trails");
+        assert!(p.sees("Show trails"));
+        p.shot("no-trails");
+        p.click("Play").passes(secs(3)).shot("resumed");
+        p.click("Pause").turns("Replay position", 0.67).shot("revisited");
+        assert!(p.sees("Play") && p.sees("Show trails"));
+    }
 }

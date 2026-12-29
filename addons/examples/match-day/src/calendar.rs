@@ -1,4 +1,9 @@
-use super::*;
+//! A month of clips: a `grid` of days that are `pickable`, with dots for what a day has.
+//! A `walk` with its own keys lets the arrows go by day and by week.
+
+use backspin::prelude::*;
+
+use crate::{BLUE, GOLD, MatchDay, page};
 
 // June 2026 starts on a Monday. The marks follow the order of the day's clips.
 const CLIPS: [(&str, &str); 3] =
@@ -61,7 +66,7 @@ impl MatchDay {
             clips,
         ))
         .when(wide(760.0), |v| v.stands(Align::Start));
-        let area = column((calendar.grow(), detail)).gap(16.0).when(wide(760.0), |v| v.across());
+        let area = column((calendar.grow(), detail)).gap(16.0).when(wide(760.0), Roomed::across);
         page("June 2026", "Clip calendar   ·   Use the arrow keys to move between days", area)
     }
 
@@ -73,17 +78,25 @@ impl MatchDay {
     }
 }
 
-#[test]
-fn open_a_day_then_walk_by_week_and_day() {
-    let mut app = TestApp::<MatchDay>::new();
-    let mut p = app.page("calendar");
-    p.click("June 9").focuses("June 9");
-    assert!(p.sees("No clips saved"));
-    p.by_hand("June calendar", Key::DOWN).by_hand("June calendar", Key::LEFT);
-    assert!(p.sees("June 15") && p.sees("Bridge defence"));
-    p.by_hand("June calendar", Key::RIGHT).by_hand("June calendar", Key::UP);
-    assert!(p.sees("June 9"));
-    p.click("June 18").focuses("June 18");
-    assert!(p.sees("Final push"));
-    shots(&mut p, "calendar");
+#[cfg(test)]
+mod tests {
+    use backspin::prelude::*;
+    use backspin::test::TestApp;
+
+    use crate::{MatchDay, shots};
+
+    #[test]
+    fn open_a_day_then_walk_by_week_and_day() {
+        let mut app = TestApp::<MatchDay>::new();
+        let mut p = app.page("calendar");
+        p.click("June 9").focuses("June 9");
+        assert!(p.sees("No clips saved"));
+        p.by_hand("June calendar", Key::DOWN).by_hand("June calendar", Key::LEFT);
+        assert!(p.sees("June 15") && p.sees("Bridge defence"));
+        p.by_hand("June calendar", Key::RIGHT).by_hand("June calendar", Key::UP);
+        assert!(p.sees("June 9"));
+        p.click("June 18").focuses("June 18");
+        assert!(p.sees("Final push"));
+        shots(&mut p, "calendar");
+    }
 }

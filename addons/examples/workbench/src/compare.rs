@@ -1,3 +1,6 @@
+//! Two frames of one scene, under a divider to drag or side by side.
+//! Shows the kit's `compare`, `segments`, and `Wheel.ctrl()` to zoom both.
+
 use backspin::prelude::*;
 
 use crate::Workbench;
@@ -10,7 +13,7 @@ fn scene_drawing(is_encoded: bool) -> View {
     let grid_color =
         if is_encoded { Color::Rgba(255, 255, 255, 24) } else { Color::Rgba(255, 255, 255, 52) };
 
-    let mut d = Drawing::new(480.0, 270.0)
+    let mut scene = Drawing::new(480.0, 270.0)
         .rect([0.0, 0.0], [480.0, 270.0], 0.0, sky)
         .shape(Shape::Polygon {
             points: vec![
@@ -29,20 +32,20 @@ fn scene_drawing(is_encoded: bool) -> View {
         .rect([54.0, 206.0], [96.0, 6.0], 3.0, Color::Rgba(255, 255, 255, 160))
         .rect([340.0, 196.0], [108.0, 36.0], 6.0, Color::Rgba(12, 16, 24, 190));
 
-    for i in 1..6 {
-        let x = i as f32 * 80.0;
-        d = d.line(vec![[x, 0.0], [x, 270.0]], 1.0, grid_color);
+    for column in 1..6_u8 {
+        let x = f32::from(column) * 80.0;
+        scene = scene.line(vec![[x, 0.0], [x, 270.0]], 1.0, grid_color);
     }
     if is_encoded {
         // Subtle macroblock bands to visually distinguish the compressed frame.
-        d = d.rect([180.0, 72.0], [48.0, 32.0], 0.0, Color::Rgba(255, 255, 255, 14)).rect(
+        scene = scene.rect([180.0, 72.0], [48.0, 32.0], 0.0, Color::Rgba(255, 255, 255, 14)).rect(
             [228.0, 104.0],
             [48.0, 32.0],
             0.0,
             Color::Rgba(0, 0, 0, 22),
         );
     }
-    drawing(d).spread_out().width(share(1.0)).height(share(1.0))
+    drawing(scene).spread_out().width(share(1.0)).height(share(1.0))
 }
 
 fn corner_badge(name: &str, right: bool) -> View {
@@ -57,7 +60,7 @@ fn corner_badge(name: &str, right: bool) -> View {
 impl Workbench {
     pub fn compare_page(&self) -> View {
         let mode = self.compare_mode.get();
-        let zoom = self.compare_zoom.get() as f32;
+        let zoom = self.compare_zoom.get();
 
         let framed = |is_encoded: bool| {
             stack(scene_drawing(is_encoded).scale(zoom)).width(share(1.0)).height(share(1.0)).cuts()

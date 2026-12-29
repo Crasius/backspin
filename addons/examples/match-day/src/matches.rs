@@ -1,4 +1,10 @@
-use super::*;
+//! The wall of matches: rows that are picked with Ctrl+click and opened with a click or Enter.
+//! A button shows `within` its row. An opened match is two `table`s with a bar per player.
+#![expect(clippy::cast_precision_loss, reason = "damage is a few thousand")]
+
+use backspin::prelude::*;
+
+use crate::{BLUE, GOLD, MatchDay, page};
 
 const GAMES: [(&str, &str, u8, u8); 5] = [
     ("Kite", "Harbour", 13, 9),
@@ -119,19 +125,27 @@ impl MatchDay {
     }
 }
 
-#[test]
-fn choose_two_then_open_one() {
-    let mut app = TestApp::<MatchDay>::new();
-    let mut p = app.page("matches");
-    assert!(!p.sees("Play"));
-    p.hovers("Kite").by_hand("Kite", Click.ctrl()).by_hand("Finch", Click.ctrl());
-    assert!(p.sees("Play") && p.sees("2 selected"));
-    shots(&mut p, "matches");
-    p.hovers("Finch").click_in("Finch", "Play");
-    p.focuses("Finch").by_hand("Finch", Key::ENTER);
-    assert!(p.sees("Reservoir") && p.sees("Damage") && p.sees("Iris"));
-    shots(&mut p, "teams");
-    p.click("Matches").click("Kite");
-    assert!(p.sees("Harbour") && p.sees("Damage"));
-    assert!(app.page("radar").sees("Reservoir"));
+#[cfg(test)]
+mod tests {
+    use backspin::prelude::*;
+    use backspin::test::TestApp;
+
+    use crate::{MatchDay, shots};
+
+    #[test]
+    fn choose_two_then_open_one() {
+        let mut app = TestApp::<MatchDay>::new();
+        let mut p = app.page("matches");
+        assert!(!p.sees("Play"));
+        p.hovers("Kite").by_hand("Kite", Click.ctrl()).by_hand("Finch", Click.ctrl());
+        assert!(p.sees("Play") && p.sees("2 selected"));
+        shots(&mut p, "matches");
+        p.hovers("Finch").click_in("Finch", "Play");
+        p.focuses("Finch").by_hand("Finch", Key::ENTER);
+        assert!(p.sees("Reservoir") && p.sees("Damage") && p.sees("Iris"));
+        shots(&mut p, "teams");
+        p.click("Matches").click("Kite");
+        assert!(p.sees("Harbour") && p.sees("Damage"));
+        assert!(app.page("radar").sees("Reservoir"));
+    }
 }

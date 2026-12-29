@@ -1,4 +1,10 @@
-use super::*;
+//! A piano roll: notes to move and to stretch on a grid, and Delete removes one.
+//! Shows `HandAt::total` for a drag that snaps to steps, and `cursor` on the edge of a note.
+#![expect(clippy::cast_precision_loss, reason = "a score has a few dozen steps")]
+
+use backspin::prelude::*;
+
+use crate::{BLUE, GOLD, MatchDay, page};
 
 const KEYS: [&str; 8] = ["C5", "B4", "A4", "G4", "F4", "E4", "D4", "C4"];
 
@@ -22,6 +28,17 @@ impl Default for Music {
         }
         Self { notes, picked: None, origin: None }
     }
+}
+
+fn key_name(row: i32) -> &'static str {
+    KEYS[row.unsigned_abs() as usize]
+}
+
+/// The whole steps in so much way over the grid.
+fn whole_steps(way: f32, step: f32) -> i32 {
+    #[expect(clippy::cast_possible_truncation, reason = "a drag spans a few steps")]
+    let steps = (way / step).round() as i32;
+    steps
 }
 
 fn roll() -> Drawing {
@@ -54,14 +71,14 @@ impl MatchDay {
             let active = music.picked == Some(id);
             if active {
                 selection =
-                    format!("{}   ·   Step {}   ·   Length {length}", KEYS[key as usize], beat + 1);
+                    format!("{}   ·   Step {}   ·   Length {length}", key_name(key), beat + 1);
             }
             let tone = if active { GOLD } else { BLUE };
             grid = grid.area(format!("note{id}"), |a| {
                 a.rect([x, y], [w, 28.])
                     .corners(Corners::Control)
                     .fill(tone)
-                    .named(format!("{} at step {}", KEYS[key as usize], beat + 1))
+                    .named(format!("{} at step {}", key_name(key), beat + 1))
                     .when(Hover, |v| v.edge(2., Color::Text))
                     .on_click(Self::pick_note.with(id))
                     .on(Drag, Self::edit_note.with((id, false)))
@@ -94,12 +111,12 @@ impl MatchDay {
             let Some(note) = &mut m.notes[id] else { return };
             let [beat, key, length] = *m.origin.get_or_insert(*note);
             let [x, y] = hand.total();
-            let step = (x / 35.).round() as i32;
+            let step = whole_steps(x, 35.);
             if resize {
                 note[2] = (length + step).clamp(1, 16 - beat);
             } else {
                 note[0] = (beat + step).clamp(0, 16 - length);
-                note[1] = (key + (y / 34.).round() as i32).clamp(0, 7);
+                note[1] = (key + whole_steps(y, 34.)).clamp(0, 7);
             }
             m.picked = Some(id);
             if hand.phase == Phase::End {
@@ -116,16 +133,24 @@ impl MatchDay {
     }
 }
 
-#[test]
-fn snap_move_stretch_and_delete_a_note() {
-    let mut app = TestApp::<MatchDay>::new();
-    let mut p = app.page("score");
-    let drag = |at| HandAt { from: [60., 280.], at, phase: Phase::End, ..Default::default() };
-    p.by_hand("note0", Click).by_hand_at("note0", Drag, drag([98., 250.]));
-    assert!(p.sees("D4   ·   Step 2"));
-    p.by_hand_at("edge0", Drag, drag([131., 280.]));
-    assert!(p.sees("Length 5"));
-    shots(&mut p, "score");
-    p.focuses("Piano roll").by_hand("Piano roll", Key::DELETE);
-    assert!(p.sees("10 notes"));
+#[cfg(test)]
+mod tests {
+    use backspin::prelude::*;
+    use backspin::test::TestApp;
+
+    use crate::{MatchDay, shots};
+
+    #[test]
+    fn snap_move_stretch_and_delete_a_note() {
+        let mut app = TestApp::<MatchDay>::new();
+        let mut p = app.page("score");
+        let drag = |at| HandAt { from: [60., 280.], at, phase: Phase::End, ..Default::default() };
+        p.by_hand("note0", Click).by_hand_at("note0", Drag, drag([98., 250.]));
+        assert!(p.sees("D4   ·   Step 2"));
+        p.by_hand_at("edge0", Drag, drag([131., 280.]));
+        assert!(p.sees("Length 5"));
+        shots(&mut p, "score");
+        p.focuses("Piano roll").by_hand("Piano roll", Key::DELETE);
+        assert!(p.sees("10 notes"));
+    }
 }

@@ -1,4 +1,5 @@
-//! Workbench: ten UI features exercising the Backspin declarative kit.
+//! Workbench: ten pages, each an example for some words of the kit, a module each.
+//! What they remember stands together in `Workbench`.
 
 mod board;
 mod chat;
@@ -33,7 +34,7 @@ pub struct Workbench {
 
     // 4. Compare
     compare_mode: State<usize>,
-    compare_zoom: State<f64>,
+    compare_zoom: State<f32>,
 
     // 5. Command palette
     palette_query: State<String>,
@@ -53,10 +54,10 @@ pub struct Workbench {
     board_paused: State<bool>,
 
     // 8. Trim plan
-    trim_start: State<f64>,
-    trim_end: State<f64>,
-    trim_playhead: State<f64>,
-    trim_zoom: State<f64>,
+    trim_start: State<f32>,
+    trim_end: State<f32>,
+    trim_playhead: State<f32>,
+    trim_zoom: State<f32>,
     trim_snap: State<bool>,
 
     // 9. Controller

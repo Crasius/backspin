@@ -1,3 +1,6 @@
+//! Commands to find by typing, in groups, with the letters that matched lit up.
+//! Shows `finder`, `piece` for marked letters and the kit's `keycaps`.
+
 use backspin::prelude::*;
 
 use crate::Workbench;

@@ -1,4 +1,9 @@
-use super::*;
+//! Both teams' gold over the match, as the kit's `chart`.
+//! `on_pick` brings the step that was clicked.
+
+use backspin::prelude::*;
+
+use crate::{BLUE, GOLD, MatchDay, page};
 
 pub const TIDE: [u16; 13] = [2, 6, 9, 12, 19, 21, 24, 34, 39, 43, 46, 56, 61];
 const KILN: [u16; 13] = [2, 4, 8, 15, 17, 24, 30, 31, 33, 37, 45, 47, 51];
@@ -24,14 +29,22 @@ impl MatchDay {
     }
 }
 
-#[test]
-fn inspect_the_plot_and_seek_to_the_nearest_sample() {
-    let mut app = TestApp::<MatchDay>::new();
-    let mut p = app.page("gold");
-    let plot = "Team gold in thousands";
-    p.hovers_at(plot, [0.74, 0.5]).by_hand(plot, Click);
-    assert!(p.sees("Jump to minute 18"));
-    shots(&mut p, "gold");
-    p.hovers_at(plot, [0.03, 0.5]).by_hand(plot, Click);
-    assert!(p.sees("Jump to minute 0"));
+#[cfg(test)]
+mod tests {
+    use backspin::prelude::*;
+    use backspin::test::TestApp;
+
+    use crate::{MatchDay, shots};
+
+    #[test]
+    fn inspect_the_plot_and_seek_to_the_nearest_sample() {
+        let mut app = TestApp::<MatchDay>::new();
+        let mut p = app.page("gold");
+        let plot = "Team gold in thousands";
+        p.hovers_at(plot, [0.74, 0.5]).by_hand(plot, Click);
+        assert!(p.sees("Jump to minute 18"));
+        shots(&mut p, "gold");
+        p.hovers_at(plot, [0.03, 0.5]).by_hand(plot, Click);
+        assert!(p.sees("Jump to minute 0"));
+    }
 }

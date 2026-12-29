@@ -1,3 +1,6 @@
+//! A game pad drawn by hand, to say what each button does.
+//! Shows `area`s of a `drawing` that are picked, `point` for the sticks and a `walk` of buttons.
+
 use backspin::prelude::*;
 
 use crate::Workbench;
@@ -29,93 +32,47 @@ const BUTTONS: &[PadButton] = &[
 const ACTIONS: &[&str] =
     &["Unassigned", "Save clip", "Drop bookmark", "Toggle mic", "Push to talk"];
 
+/// The outline of the pad itself.
+fn shell(pad: View) -> View {
+    let outline = path([105.0, 56.0])
+        .line([415.0, 56.0])
+        .curve([476.0, 56.0], [496.0, 150.0], [472.0, 250.0])
+        .curve([458.0, 290.0], [412.0, 290.0], [386.0, 240.0])
+        .line([354.0, 198.0])
+        .line([166.0, 198.0])
+        .line([134.0, 240.0])
+        .curve([108.0, 290.0], [62.0, 290.0], [48.0, 250.0])
+        .curve([24.0, 150.0], [44.0, 56.0], [105.0, 56.0])
+        .close();
+    pad.area("body", |own| own.path(outline).fill(Color::Surface).edge(2.0, Color::EDGE))
+}
+
+/// A stick of the pad: a ring with a thumb, moved by hand or arrow keys.
+fn stick(name: &'static str, state: &State<[f64; 2]>) -> View<[f64; 2]> {
+    point(name, state, [-1.0..=1.0, -1.0..=1.0]).step([0.1, 0.1]).face(|x, y| {
+        let ring = column(())
+            .size(56.0)
+            .corners(Corners::Round)
+            .fill(Color::GROUND)
+            .edge(1.5, Color::EDGE);
+        let thumb = column(())
+            .size(20.0)
+            .corners(Corners::Round)
+            .fill(Tone::Accent)
+            .edge(2.0, Color::ON_ACCENT)
+            .raised()
+            .at(x.over(0.0, 1.0), y.over(0.0, 1.0));
+        stack((ring, thumb)).size(56.0)
+    })
+}
+
 impl Workbench {
     pub fn controller_page(&self) -> View {
         let picked = self.ctrl_picked.get();
         let mappings = self.ctrl_map.get();
-        let left = self.ctrl_left.get();
-        let right = self.ctrl_right.get();
 
-        let body_path = path([105.0, 56.0])
-            .line([415.0, 56.0])
-            .curve([476.0, 56.0], [496.0, 150.0], [472.0, 250.0])
-            .curve([458.0, 290.0], [412.0, 290.0], [386.0, 240.0])
-            .line([354.0, 198.0])
-            .line([166.0, 198.0])
-            .line([134.0, 240.0])
-            .curve([108.0, 290.0], [62.0, 290.0], [48.0, 250.0])
-            .curve([24.0, 150.0], [44.0, 56.0], [105.0, 56.0])
-            .close();
-
-        let mut pad = drawing(Drawing::new(520.0, 300.0))
-            .area("body", |own| own.path(body_path).fill(Color::Surface).edge(2.0, Color::EDGE));
-
-        for btn in BUTTONS {
-            let is_picked = picked == btn.id;
-            let mapped = mappings.iter().find(|(k, _)| k == btn.id).map(|(_, v)| v.as_str());
-            let has_binding = mapped.is_some_and(|v| v != "Unassigned");
-            let base_fill =
-                if has_binding { Color::Tone(Tone::Good).faded(0.28) } else { Color::CONTROL };
-            let cx = btn.pos[0] + btn.size[0] * 0.5;
-            let cy = btn.pos[1] + btn.size[1] * 0.5;
-            pad = pad.area(btn.id, |own| {
-                let shaped = if btn.round {
-                    own.circle([cx, cy], btn.size[0] * 0.5)
-                } else {
-                    own.rect(btn.pos, btn.size).corners(6.0)
-                };
-                shaped
-                    .fill(base_fill)
-                    .edge(1.5, Color::EDGE)
-                    .when(Hover, |s| s.fill(Tone::Accent).edge(2.0, Color::ON_ACCENT))
-                    .when(Selected, |s| {
-                        s.fill(Color::Tone(Tone::Accent).faded(0.45)).edge(2.5, Tone::Accent)
-                    })
-                    .selected(is_picked)
-                    .named(btn.label)
-                    .draws(Drawing::new(520.0, 300.0).shape(Shape::Word {
-                        center: [cx, cy],
-                        text: btn.label.into(),
-                        size: 11.0,
-                        most: btn.size[0] - 4.0,
-                        color: Color::Text,
-                        face: Face::default(),
-                        is_bold: true,
-                        is_number: false,
-                    }))
-                    .on_click(Self::ctrl_pick.with(btn.id))
-            });
-        }
-
-        let pad_view = pad
-            .named("Controller pad")
-            .width(share(1.0))
-            .height(share(1.0))
-            .on(Key::RIGHT, Self::ctrl_walk.with(1))
-            .on(Key::DOWN, Self::ctrl_walk.with(1))
-            .on(Key::LEFT, Self::ctrl_walk.with(-1))
-            .on(Key::UP, Self::ctrl_walk.with(-1));
-
-        let stick = |name: &'static str, state: &State<[f64; 2]>| {
-            point(name, state, [-1.0..=1.0, -1.0..=1.0]).step([0.1, 0.1]).face(|x, y| {
-                let ring = column(())
-                    .size(56.0)
-                    .corners(Corners::Round)
-                    .fill(Color::GROUND)
-                    .edge(1.5, Color::EDGE);
-                let thumb = column(())
-                    .size(20.0)
-                    .corners(Corners::Round)
-                    .fill(Tone::Accent)
-                    .edge(2.0, Color::ON_ACCENT)
-                    .raised()
-                    .at(x.over(0.0, 1.0), y.over(0.0, 1.0));
-                stack((ring, thumb)).size(56.0)
-            })
-        };
-
-        let controller_canvas = stack((
-            pad_view,
+        let canvas = stack((
+            Self::pad_view(&picked, &mappings),
             stick("Left stick", &self.ctrl_left).at(0.17, 0.34),
             stick("Right stick", &self.ctrl_right).at(0.65, 0.62),
         ))
@@ -123,84 +80,120 @@ impl Workbench {
         .max_width(520.0)
         .ratio(520.0 / 300.0);
 
-        // Keyboard-walkable button strip mirroring the shapes for Tab + arrow accessibility.
-        let button_walk = walk(
-            Walk::Both,
-            wrap(
-                BUTTONS
-                    .iter()
-                    .map(|b| {
-                        let is_picked = picked == b.id;
-                        pickable(
-                            format!("Select {}", b.label),
-                            is_picked,
-                            small(b.label)
-                                .pad(Pads::of(8.0, 4.0))
-                                .corners(Corners::Control)
-                                .fill(Color::CONTROL)
-                                .edge(1.0, Color::Line)
-                                .when(Hover, |s| s.fill(Color::HOVER))
-                                .when(Checked, |s| {
-                                    s.edge(2.0, Tone::Accent)
-                                        .fill(Color::Tone(Tone::Accent).faded(0.16))
-                                }),
-                        )
-                        .on_click(Self::ctrl_pick.with(b.id))
-                        .key(b.id)
-                    })
-                    .collect::<Vec<_>>(),
-            )
-            .gap(6.0),
-        );
+        let intro = column((
+            title("Controller Mapper"),
+            small("Hover or click any shape, walk buttons with arrow keys, drag the two analog sticks.")
+                .muted(),
+        ))
+        .gap(2.0);
+        let pad_and_strip = column((canvas, Self::button_strip(&picked))).gap(Space::Medium).grow();
+        scroll(
+            column((
+                intro,
+                column((pad_and_strip, self.map_panel(&picked, &mappings)))
+                    .gap(Space::Large)
+                    .when(wide(840.0), Roomed::across),
+            ))
+            .gap(Space::Medium)
+            .pad(Space::Large),
+        )
+    }
 
-        let picked_btn = BUTTONS.iter().find(|b| b.id == picked).unwrap_or(&BUTTONS[0]);
-        let current_action = mappings
+    /// The pad as a drawing whose buttons are clicked.
+    fn pad_view(picked: &str, mappings: &[(String, String)]) -> View {
+        let mut pad = shell(drawing(Drawing::new(520.0, 300.0)));
+        for button in BUTTONS {
+            let is_bound = mappings.iter().any(|(k, v)| k == button.id && v != "Unassigned");
+            pad = Self::button_area(pad, button, picked == button.id, is_bound);
+        }
+        pad.named("Controller pad")
+            .width(share(1.0))
+            .height(share(1.0))
+            .on(Key::RIGHT, Self::ctrl_walk.with(1))
+            .on(Key::DOWN, Self::ctrl_walk.with(1))
+            .on(Key::LEFT, Self::ctrl_walk.with(-1))
+            .on(Key::UP, Self::ctrl_walk.with(-1))
+    }
+
+    fn button_area(pad: View, button: &'static PadButton, is_picked: bool, is_bound: bool) -> View {
+        let base_fill = if is_bound { Color::Tone(Tone::Good).faded(0.28) } else { Color::CONTROL };
+        let centre_x = button.pos[0] + button.size[0] * 0.5;
+        let centre_y = button.pos[1] + button.size[1] * 0.5;
+        pad.area(button.id, |own| {
+            let shaped = if button.round {
+                own.circle([centre_x, centre_y], button.size[0] * 0.5)
+            } else {
+                own.rect(button.pos, button.size).corners(6.0)
+            };
+            shaped
+                .fill(base_fill)
+                .edge(1.5, Color::EDGE)
+                .when(Hover, |s| s.fill(Tone::Accent).edge(2.0, Color::ON_ACCENT))
+                .when(Selected, |s| {
+                    s.fill(Color::Tone(Tone::Accent).faded(0.45)).edge(2.5, Tone::Accent)
+                })
+                .selected(is_picked)
+                .named(button.label)
+                .draws(Drawing::new(520.0, 300.0).shape(Shape::Word {
+                    center: [centre_x, centre_y],
+                    text: button.label.into(),
+                    size: 11.0,
+                    most: button.size[0] - 4.0,
+                    color: Color::Text,
+                    face: Face::default(),
+                    is_bold: true,
+                    is_number: false,
+                }))
+                .on_click(Self::ctrl_pick.with(button.id))
+        })
+    }
+
+    /// The same buttons as a row, so that Tab and the arrows reach every one.
+    fn button_strip(picked: &str) -> View {
+        let buttons = BUTTONS
             .iter()
-            .find(|(k, _)| k == picked_btn.id)
-            .map(|(_, v)| v.as_str())
-            .unwrap_or("Unassigned");
+            .map(|button| Self::strip_button(button, picked == button.id))
+            .collect::<Vec<_>>();
+        walk(Walk::Both, wrap(buttons).gap(6.0))
+    }
 
-        let map_panel = card((
+    fn strip_button(button: &'static PadButton, is_picked: bool) -> View {
+        let face = small(button.label)
+            .pad(Pads::of(8.0, 4.0))
+            .corners(Corners::Control)
+            .fill(Color::CONTROL)
+            .edge(1.0, Color::Line)
+            .when(Hover, |s| s.fill(Color::HOVER))
+            .when(Checked, |s| {
+                s.edge(2.0, Tone::Accent).fill(Color::Tone(Tone::Accent).faded(0.16))
+            });
+        pickable(format!("Select {}", button.label), is_picked, face)
+            .on_click(Self::ctrl_pick.with(button.id))
+            .key(button.id)
+    }
+
+    /// What the picked button does, and what else it could do.
+    fn map_panel(&self, picked: &str, mappings: &[(String, String)]) -> View {
+        let button = BUTTONS.iter().find(|own| own.id == picked).unwrap_or(&BUTTONS[0]);
+        let current =
+            mappings.iter().find(|(k, _)| k == button.id).map_or("Unassigned", |(_, v)| v.as_str());
+        let tone = if current == "Unassigned" { Tone::Neutral } else { Tone::Good };
+        let actions = ACTIONS
+            .iter()
+            .map(|&action| Self::action_line(button.id, action, action == current))
+            .collect::<Vec<_>>();
+        let [left, right] = [self.ctrl_left.get(), self.ctrl_right.get()];
+
+        card((
             row((
                 icon(Icon::GAME_CONTROLLER).size(18.0).ink(Tone::Accent),
-                heading(format!("Map button {}", picked_btn.label)).grow(),
-                chip(current_action).tone(if current_action == "Unassigned" {
-                    Tone::Neutral
-                } else {
-                    Tone::Good
-                }),
+                heading(format!("Map button {}", button.label)).grow(),
+                chip(current).tone(tone),
             ))
             .gap(Space::Small)
             .align(Align::Center),
             small("Choose what Backspin does when this button is pressed:").muted(),
-            column(
-                ACTIONS
-                    .iter()
-                    .map(|&act| {
-                        let is_cur = act == current_action;
-                        pressable(
-                            act,
-                            row((
-                                icon(if is_cur { Icon::CHECK_CIRCLE } else { Icon::CIRCLE })
-                                    .size(15.0)
-                                    .ink(if is_cur {
-                                        Color::Tone(Tone::Accent)
-                                    } else {
-                                        Color::Faint
-                                    }),
-                                label(act).grow(),
-                            ))
-                            .gap(Space::Small)
-                            .pad(Pads::of(10.0, 6.0))
-                            .corners(Corners::Control)
-                            .when(is_cur, |s| s.fill(Color::Tone(Tone::Accent).faded(0.14)))
-                            .when(Hover, |s| s.fill(Color::HOVER)),
-                        )
-                        .on_click(Self::ctrl_assign.with((picked_btn.id, act)))
-                    })
-                    .collect::<Vec<_>>(),
-            )
-            .gap(4.0),
+            column(actions).gap(4.0),
             divider(),
             row((
                 small(format!("L-Stick ({:.2}, {:.2})", left[0], left[1])).muted().number().grow(),
@@ -209,43 +202,37 @@ impl Workbench {
         ))
         .gap(Space::Small)
         .min_width(260.0)
-        .grow();
+        .grow()
+    }
 
-        scroll(
-            column((
-                column((
-                    title("Controller Mapper"),
-                    small("Hover or click any shape, walk buttons with arrow keys, drag the two analog sticks.")
-                        .muted(),
-                ))
-                .gap(2.0),
-                column((
-                    column((controller_canvas, button_walk)).gap(Space::Medium).grow(),
-                    map_panel,
-                ))
-                .gap(Space::Large)
-                .when(wide(840.0), Roomed::across),
-            ))
-            .gap(Space::Medium)
-            .pad(Space::Large),
-        )
+    fn action_line(button: &'static str, action: &'static str, is_current: bool) -> View {
+        let mark = icon(if is_current { Icon::CHECK_CIRCLE } else { Icon::CIRCLE })
+            .size(15.0)
+            .ink(if is_current { Color::Tone(Tone::Accent) } else { Color::Faint });
+        let face = row((mark, label(action).grow()))
+            .gap(Space::Small)
+            .pad(Pads::of(10.0, 6.0))
+            .corners(Corners::Control)
+            .when(is_current, |s| s.fill(Color::Tone(Tone::Accent).faded(0.14)))
+            .when(Hover, |s| s.fill(Color::HOVER));
+        pressable(action, face).on_click(Self::ctrl_assign.with((button, action)))
     }
 
     fn ctrl_pick(&self, id: &'static str) {
         self.ctrl_picked.set(id.to_owned());
     }
 
-    fn ctrl_walk(&self, delta: i32) {
+    fn ctrl_walk(&self, by: isize) {
         let cur = self.ctrl_picked.get();
-        let idx = BUTTONS.iter().position(|b| b.id == cur).unwrap_or(0) as i32;
-        let next = (idx + delta).rem_euclid(BUTTONS.len() as i32) as usize;
+        let at = BUTTONS.iter().position(|b| b.id == cur).unwrap_or(0);
+        let next = (at + BUTTONS.len()).saturating_add_signed(by) % BUTTONS.len();
         self.ctrl_picked.set(BUTTONS[next].id.to_owned());
     }
 
     fn ctrl_assign(&self, (id, action): (&'static str, &'static str)) {
         self.ctrl_map.update(|all| {
             if let Some(entry) = all.iter_mut().find(|(k, _)| k == id) {
-                entry.1 = action.to_owned();
+                action.clone_into(&mut entry.1);
             } else {
                 all.push((id.to_owned(), action.to_owned()));
             }

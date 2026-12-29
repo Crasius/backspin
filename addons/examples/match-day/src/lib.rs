@@ -1,4 +1,5 @@
 //! A fictional cup with a playable round, its statistics and tools for making highlights.
+//! Ten pages and a panel beside the player, a module each. All pages stand in `page`.
 use backspin::prelude::*;
 
 mod bracket;
@@ -53,9 +54,6 @@ fn page(name: &str, detail: impl Into<String>, content: impl Children) -> View {
 
 const BLUE: Color = Color::Tone(Tone::Accent);
 const GOLD: Color = Color::Tone(Tone::Warning);
-
-#[cfg(test)]
-use backspin::test::TestApp;
 
 #[cfg(test)]
 fn shots(view: &mut backspin::test::Shown<'_, MatchDay>, name: &str) {

@@ -1,7 +1,8 @@
 //! The way to the add-on host.
 //!
-//! A [`Line`] is a [`ui_view::Link`] that also knows how it stands. It connects by itself when the
-//! first message goes out, so a Backspin whose add-ons are all off never starts a host.
+//! A [`Line`] is a [`ui_view::Link`] that also knows how it stands. It connects by itself when a
+//! message goes out that the user or a view waits for ([`needs_host`]), and lets go of the host when
+//! nothing needs it any more ([`Line::rest`]): a Backspin whose add-ons are all off runs none.
 
 use std::rc::Rc;
 
@@ -26,6 +27,21 @@ pub trait Line: Link {
     fn state(&self) -> State;
     /// Connects, and starts the host when none runs.
     fn start(&self);
+    /// Lets go of the host, which ends once nobody else needs it either.
+    fn rest(&self);
+}
+
+/// Whether a message is worth starting the host for: news and farewells are not.
+pub fn needs_host(message: &ToHost) -> bool {
+    !matches!(
+        message,
+        ToHost::ClipsChanged(_)
+            | ToHost::Language(_)
+            | ToHost::Hide(_)
+            | ToHost::CancelJob(_)
+            | ToHost::Answer { .. }
+            | ToHost::Progress { .. }
+    )
 }
 
 /// One line for the places and the shell.
@@ -43,6 +59,10 @@ impl Shared {
 
     pub fn start(&self) {
         self.0.start();
+    }
+
+    pub fn rest(&self) {
+        self.0.rest();
     }
 }
 
@@ -73,4 +93,6 @@ impl Line for NoLine {
     }
 
     fn start(&self) {}
+
+    fn rest(&self) {}
 }

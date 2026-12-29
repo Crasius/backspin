@@ -481,6 +481,13 @@ impl Stage {
             Page::Library => {
                 self.harness.get_by_role_and_label(Role::Button, "Back to clips").click();
             }
+            Page::Own(_) => {
+                if !matches!(self.page(), Page::Library | Page::Own(_)) {
+                    self.open(Page::Library);
+                }
+                let title = self.sidebar_label(page);
+                self.harness.get_by_role_and_label(Role::Tab, &title).click();
+            }
             page => {
                 if matches!(self.page(), Page::Library | Page::Own(_)) {
                     self.harness.get_by_role_and_label(Role::Button, "Settings").click();

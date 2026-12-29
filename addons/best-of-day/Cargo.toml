@@ -1,0 +1,22 @@
+[package]
+name = "best-of-day"
+description = "Marks the best clip of each day and makes a play of the day from it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[package.metadata.backspin]
+name = "Best of the day"
+icon = "trophy"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin.workspace = true
+kit-moments.workspace = true

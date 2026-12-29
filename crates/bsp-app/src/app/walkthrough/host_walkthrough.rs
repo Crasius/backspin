@@ -192,10 +192,33 @@ fn the_first_start_asks_once_and_sets_only_switches() {
     assert_eq!(stage.page(), Page::Library);
     let addons = stage.harness.state().host.places.addons();
     assert!(addons.iter().all(|addon| !addon.is_on), "every add-on is off");
+    assert_only_records(&stage, &host);
+
     let world = stage.into_world();
     let mut parts = world.parts();
     assert!(parts.ui_state.value.setup_seen, "it is through for good");
     parts.host = host.parts();
+    host.take_told();
+    let mut stage = world.start_with(parts);
+    stage.settle();
+    assert_only_records(&stage, &host);
+    assert_eq!(host.take_told(), [], "nobody asked for the host");
+    stage.open(Page::Addons);
+    assert!(host.is_up(), "the list of add-ons is the host's");
+    assert!(stage.harness.query_by_role_and_label(Role::Switch, "Discord").is_some());
+    stage.open(Page::Library);
+    assert_only_records(&stage, &host);
+}
+
+/// The smallest Backspin: no host runs, and nothing of an add-on stands anywhere.
+fn assert_only_records(stage: &Stage, host: &FakeHost) {
+    assert!(!host.is_up(), "no host runs");
+    let places = &stage.harness.state().host.places;
+    for piece in fake::addons().iter().flat_map(|addon| &addon.package.setup.contributions) {
+        let there = places.at_every_game(&piece.place);
+        assert!(there.is_empty(), "{:?} shows {:?}", piece.place, there[0].contribution.title);
+    }
+    assert!(stage.harness.query_by_role(Role::Tab).is_none(), "the library has no navigation");
 }
 
 /// The two themes that come with Backspin, as their packages say them, beside the other add-ons.

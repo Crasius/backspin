@@ -259,6 +259,11 @@ impl Places {
         self.link.send(ToHost::Switch { addon: id.to_owned(), is_on });
     }
 
+    /// Whether the host has not confirmed a switch yet.
+    pub fn is_switching(&self) -> bool {
+        !self.switched.borrow().is_empty()
+    }
+
     /// Takes a permission back from an add-on, or gives it again.
     pub fn allow(&self, id: &str, permission: &Permission, is_allowed: bool) {
         self.change(id, |addon| {

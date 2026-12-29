@@ -88,8 +88,10 @@ fn the_line_follows_the_mouse_and_fades_to_its_tail() {
     let line = line(&drawing);
     assert!((20..=70).contains(&line.len()), "no point one could not see: {}", line.len());
     assert!(line.is_sorted_by_key(|dot| dot.color[3]));
-    // After 900 ms the line of a mouse that rests is gone.
-    assert!(self::line(&pads.at(2_000)).iter().all(|dot| dot.color[3] == 0 || dot.at == head(&drawing)));
+    // After 900 ms the line of a mouse that rests has no length.
+    let rested = pads.at(2_000);
+    let [x, y] = head(&rested);
+    assert!(self::line(&rested).iter().all(|dot| (dot.at[0] - x).hypot(dot.at[1] - y) < 0.01));
 }
 
 #[test]
@@ -131,7 +133,8 @@ fn what_leaves_the_pad_comes_back_wrapped_stays_in_the_middle_or_springs_back() 
         drawing.shapes.iter().filter(|own| matches!(own, Shape::Ink { .. })).count()
     };
     let (wrap, pan, spring) = (at(Mode::Wrap), at(Mode::Pan), at(Mode::Spring));
-    assert_eq!(lines(&wrap), 2, "it went over the edge once in 900 ms");
+    // The last 900 ms go from 0.83 to 2.17 pads.
+    assert_eq!(lines(&wrap), 3, "over the edge twice");
     assert_eq!(head(&pan), [middle, middle]);
     assert!(line(&pan)[0].at[0] < 1.0, "the way is cut at the edge: {:?}", line(&pan)[0]);
     assert!(head(&spring)[0] > middle && head(&spring)[0] < 238.0);

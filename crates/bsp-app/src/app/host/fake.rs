@@ -21,7 +21,7 @@ use backspin_contract::view::{Choice, Icon, Node};
 use backspin_contract::{Blob, encode};
 use ui_view::Link;
 
-use super::line::{Line, State};
+use super::line::{Line, State, needs_host};
 use super::{HostParts, kept};
 
 /// The host a test plays; clones are the same one.
@@ -70,7 +70,13 @@ impl FakeHost {
 
     pub fn parts(&self) -> HostParts {
         let host = self.clone();
-        HostParts { line: Box::new(move |_| Box::new(host)), kept: Box::new(kept::Nothing), starts: true }
+        let starts = self.0.addons.borrow().iter().any(|addon| addon.is_on);
+        HostParts { line: Box::new(move |_| Box::new(host)), kept: Box::new(kept::Nothing), starts }
+    }
+
+    /// Whether the host runs.
+    pub fn is_up(&self) -> bool {
+        self.0.is_up.get()
     }
 
     pub fn say(&self, message: FromHost) {
@@ -111,6 +117,9 @@ impl FakeHost {
 
 impl Link for FakeHost {
     fn send(&self, message: ToHost) {
+        if !self.is_up() && !needs_host(&message) {
+            return;
+        }
         self.start();
         match &message {
             ToHost::Show { view, addon, contribution, .. } => {
@@ -162,6 +171,10 @@ impl Line for FakeHost {
             let addons = self.0.addons.borrow().clone();
             self.say(FromHost::Welcome { contract: backspin_contract::CONTRACT, addons });
         }
+    }
+
+    fn rest(&self) {
+        self.0.is_up.set(false);
     }
 }
 

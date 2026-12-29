@@ -477,6 +477,7 @@ Matter
   | Background
   | Browser
   | GraphicsCard
+  | Newer (and whatever is newer)
 Rule
   about: Matter
   rule: String

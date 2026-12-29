@@ -34,6 +34,15 @@ pub fn popup_frame(palette: &Palette) -> egui::Frame {
         .shadow(popup_shadow(palette))
 }
 
+/// [`popup_frame`] around a few words: what a drop does, how large the app is shown. The popup frame
+/// itself has no room around what is in it, for menus whose rows reach its edge.
+pub fn words_frame(palette: &Palette) -> egui::Frame {
+    popup_frame(palette).inner_margin(WORDS_MARGIN)
+}
+
+/// Around the words in a floating frame.
+const WORDS_MARGIN: Margin = Margin::symmetric(10, 6);
+
 /// The popup frame as one shape whose outer edge is `rect`, for floating layers that place
 /// themselves (the context menu, toasts). `Frame::paint` lays the outline around the rect it
 /// gets, so the rect shrinks by the outline first.

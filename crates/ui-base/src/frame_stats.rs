@@ -171,7 +171,7 @@ impl FrameStats {
             .anchor(Align2::RIGHT_TOP, vec2(-tokens::SPACE_M, 52.0))
             .interactable(false)
             .show(ctx, |ui| {
-                theme::style::popup_frame(&palette).show(ui, |ui| {
+                theme::style::words_frame(&palette).show(ui, |ui| {
                     let font = tokens::TypeRole::Small.font();
                     for line in &lines {
                         ui.label(

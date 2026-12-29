@@ -65,7 +65,7 @@ pub(super) fn badge(ui: &Ui) {
         .fixed_pos(pointer + egui::vec2(12.0, -28.0))
         .interactable(false)
         .show(ui.ctx(), |ui| {
-            style::popup_frame(&palette).show(ui, |ui| {
+            style::words_frame(&palette).show(ui, |ui| {
                 let words = words::clips(clips.len());
                 let ink = palette.text_strong;
                 let galley = text::line(ui, &words, TypeRole::Control.font(), ink, 200.0);

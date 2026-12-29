@@ -83,7 +83,7 @@ impl Zoom {
             .interactable(true)
             .show(ctx, |ui| {
                 ui.multiply_opacity(opacity(remaining, fade));
-                style::popup_frame(&palette).show(ui, |ui| {
+                style::words_frame(&palette).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(label(level)).color(palette.text_primary));
                         ui.add_space(tokens::SPACE_S);

@@ -150,7 +150,8 @@ mod tests {
             let keys = Question::Input { clip: ClipId(1), from: Span(0), to: Span(1) };
             may_ask(own, &[], keep, &keys)
         };
-        let ways: [(&str, Permission, &dyn Fn(&Package, &Keep) -> bool); 2] =
+        type Learns<'a> = &'a dyn Fn(&Package, &Keep) -> bool;
+        let ways: [(&str, Permission, Learns<'_>); 2] =
             [("hears", Permission::Sound, &hear), ("sees", Permission::Input, &see)];
         for (id, permission, learn) in ways {
             let internet = || Permission::Internet("a.net".into());

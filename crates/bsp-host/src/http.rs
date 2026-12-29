@@ -188,7 +188,8 @@ impl Address {
 struct Content {
     pieces: Vec<Piece>,
     length: u64,
-    content_type: Option<String>,
+    /// Its `Content-Type`, when the request itself does not say one.
+    kind: Option<String>,
     /// The clips in it, and how many bytes of them.
     clips: Vec<ClipId>,
     of_clips: u64,
@@ -201,13 +202,8 @@ enum Piece {
 
 impl Content {
     fn of(body: Body, media: &dyn MediaWork, work: &Work) -> Result<Self, Fault> {
-        let mut own = Self {
-            pieces: Vec::new(),
-            length: 0,
-            content_type: None,
-            clips: Vec::new(),
-            of_clips: 0,
-        };
+        let mut own =
+            Self { pieces: Vec::new(), length: 0, kind: None, clips: Vec::new(), of_clips: 0 };
         match body {
             Body::None => {}
             Body::Bytes(Blob(bytes)) => own.bytes(bytes),
@@ -268,7 +264,7 @@ impl Content {
             self.bytes(b"\r\n".to_vec());
         }
         self.bytes(format!("--{border}--\r\n").into_bytes());
-        self.content_type = Some(format!("multipart/form-data; boundary={border}"));
+        self.kind = Some(format!("multipart/form-data; boundary={border}"));
         Ok(())
     }
 }
@@ -466,7 +462,7 @@ fn once(
     for (name, value, _) in &filled.headers {
         head = head.header(name.as_str(), value.as_str());
     }
-    if let Some(kind) = &content.content_type {
+    if let Some(kind) = &content.kind {
         head = head.header("content-type", kind.as_str());
     }
     let bad = |_| fault(FaultKind::Failed, "The request has a header that is none");

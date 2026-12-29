@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 
+use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
 use backspin_contract::place::{Content, Subject};
@@ -401,6 +402,45 @@ fn outside_changed(changed: &Changed) {
     };
     let readers = with(|own| own.readers.borrow_mut().remove(&outside)).unwrap_or_default();
     redraw(readers);
+    if let Changed::Clips(clips) = changed {
+        renew_subjects(clips);
+    }
+}
+
+/// Gives the views that are about a clip that changed the clip as it is now, and draws those
+/// again that got another one.
+fn renew_subjects(changed: &[ClipId]) {
+    let views = with(|own| own.views.borrow().keys().copied().collect::<Vec<_>>());
+    for view in views {
+        let Some(old) = with(|own| own.views.borrow().get(&view).map(|live| live.subject.clone())) else {
+            continue;
+        };
+        let new = renewed(&old, changed);
+        if new != old {
+            with(|own| {
+                if let Some(live) = own.views.borrow_mut().get_mut(&view) {
+                    live.subject = new;
+                }
+            });
+            redraw([view]);
+        }
+    }
+}
+
+fn renewed(subject: &Subject, changed: &[ClipId]) -> Subject {
+    let now = |clip: &Clip| {
+        let is_it = changed.is_empty() || changed.contains(&clip.id);
+        is_it.then(|| crate::clips::get(clip.id)).flatten().unwrap_or_else(|| clip.clone())
+    };
+    match subject {
+        Subject::Clip(clip) => Subject::Clip(Box::new(now(clip))),
+        Subject::Clips(clips) => Subject::Clips(clips.iter().map(now).collect()),
+        Subject::Library { game, .. } => {
+            let clips = crate::clips::find().game(game).all();
+            Subject::Library { game: game.clone(), clips }
+        }
+        other => other.clone(),
+    }
 }
 
 /// The view that is being drawn right now.
@@ -601,10 +641,14 @@ impl<R> Future for Ask<R> {
 impl<R> Drop for Ask<R> {
     fn drop(&mut self) {
         let is_open = self.waiting.borrow().result.is_none();
-        with(|own| own.waiting.borrow_mut().remove(&self.ticket));
-        if is_open {
-            say(FromAddon::Cancel(self.ticket));
-        }
+        let end = |own: &Runtime| {
+            own.waiting.borrow_mut().remove(&self.ticket);
+            if is_open {
+                own.out.borrow_mut().push(FromAddon::Cancel(self.ticket));
+            }
+        };
+        // The runtime itself may be what is being dropped, at the end of its thread.
+        RUNTIME.try_with(end).unwrap_or_default();
     }
 }
 

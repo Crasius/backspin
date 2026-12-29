@@ -38,7 +38,9 @@ use backspin_contract::op::{
     Query, Question, RecorderOp, Samples, Track,
 };
 use backspin_contract::package::{Permission, Setup};
-use backspin_contract::place::{Card, Content, Group, Mark, Place, Subject};
+use backspin_contract::place::{
+    Card, Content, Contribution, Group, Mark, Place, Subject, WallFilter,
+};
 use backspin_contract::view::{self, Kind, Node, On, PickRow, Spot, Value};
 use backspin_contract::{Blob, decode, encode};
 use serde::Serialize;
@@ -396,6 +398,12 @@ impl<T: Addon> TestApp<T> {
         id
     }
 
+    /// Something else changes a clip: the user, the app, another add-on.
+    pub fn edit(&mut self, id: ClipId, change: impl Fn(&mut Clip)) {
+        self.library.change(&[id], change);
+        self.tell(ToAddon::Changed(Changed::Clips(vec![id])));
+    }
+
     /// The clip as it is now.
     pub fn clip_now(&self, id: ClipId) -> Clip {
         let clips = self.library.world.clips.borrow();
@@ -627,6 +635,25 @@ impl<T: Addon> TestApp<T> {
         let action = action.unwrap_or_else(|| panic!("no entry `{label}` to pick"));
         let revision = self.shown.get(&view).map_or(0, |(revision, _)| *revision);
         self.tell(ToAddon::Act { view, revision, action, value: Value::None });
+    }
+
+    /// Uses a button above the wall while it shows these clips, narrowed so.
+    ///
+    /// # Panics
+    /// When the add-on has none of that title.
+    pub fn use_tool(
+        &mut self,
+        title: &str,
+        filter: WallFilter,
+        clips: impl IntoIterator<Item = ClipId>,
+    ) {
+        let setup = self.setup();
+        let is_it = |own: &&Contribution| own.place == Place::WallTool && own.title == title;
+        let own = setup.contributions.iter().find(is_it);
+        let own = own.unwrap_or_else(|| panic!("`setup` adds no tool called `{title}`"));
+        let clips = clips.into_iter().map(|id| self.clip_now(id)).collect();
+        let subject = Subject::Wall { clips, filter };
+        self.tell(ToAddon::Run { contribution: own.id.clone(), subject });
     }
 
     fn show(&mut self, place: &Place, title: Option<&str>, subject: Subject) -> ViewId {
@@ -1063,6 +1090,12 @@ impl<T: Addon> Shown<'_, T> {
             Some((_, Content::View(node))) => node,
             other => panic!("no view is shown here: {other:?}"),
         }
+    }
+
+    /// Something happens elsewhere while the view stays open.
+    pub fn outside(&mut self, happens: impl FnOnce(&mut TestApp<T>)) -> &mut Self {
+        happens(self.app);
+        self
     }
 
     /// Whether these words stand in it.

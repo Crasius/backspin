@@ -192,12 +192,12 @@ pub(super) fn section(ui: &mut Ui, stage: &mut Stage<'_>) {
         let session = &mut *stage.session;
         session.choice.set(&session.entry.sidecar, stage.layer_defaults, None);
     }
-    let addons = stage.painter.as_ref().map(|painter| painter.places.addons());
+    let installed = stage.painter.as_ref().map(|painter| painter.places.addons());
     for added in stage.layers.over.clone() {
         let name = (added.addon.as_str(), added.contribution.id.as_str());
         let mut is_in = layers.has(name.0, name.1);
-        let mut addons = addons.iter().flat_map(|all| all.iter());
-        let has_look = layer_look::has_look(addons.find(|own| own.package.id == added.addon));
+        let mut all = installed.iter().flat_map(|all| all.iter());
+        let has_look = layer_look::has_look(all.find(|own| own.package.id == added.addon));
         let (turned, opens) = row(ui, title_of(&added), &mut is_in, has_look);
         if opens {
             stage.session.looks.show(&added);

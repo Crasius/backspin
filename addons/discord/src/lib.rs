@@ -14,6 +14,10 @@ struct Prefs {
     /// Write the clip's title into the message
     #[setting(default = true)]
     with_title: bool,
+    /// Write how the match went into the message
+    /// Such as Ahri 5/1/7 · Victory.
+    #[setting(default = true)]
+    with_match: bool,
     /// Largest file
     /// A larger clip is sent as a smaller copy.
     #[setting(default = Largest::Any)]
@@ -69,8 +73,9 @@ impl Discord {
             false => clip.video(),
         };
         let mut post = http::post(&prefs.webhook).file("file", "clip.mp4", video).progress(&job);
-        if prefs.with_title && !clip.title.is_empty() {
-            post = post.field("content", &clip.title);
+        let words = message(&clip, &prefs);
+        if !words.is_empty() {
+            post = post.field("content", &words);
         }
         match post.any_status().await?.status() {
             200..=299 => {}
@@ -95,12 +100,22 @@ impl Discord {
     }
 }
 
+/// What stands above the video.
+fn message(clip: &Clip, prefs: &Prefs) -> String {
+    let title = prefs.with_title.then(|| clip.title.clone());
+    let of = kit_matches::match_of(clip).filter(|_| prefs.with_match).map(kit_matches::told);
+    let lines = title.into_iter().chain(of).filter(|line| !line.is_empty());
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 backspin::export!(Discord);
 
 #[cfg(test)]
 mod tests {
     use backspin::contract::op::{Body, Op};
     use backspin::test::{TestApp, clip};
+    use kit_matches::sample::in_match;
+    use kit_matches::{Kda, Match, Outcome, Thing};
 
     use super::*;
 
@@ -118,6 +133,33 @@ mod tests {
         assert_eq!(app.requests()[0].url, "{webhook}");
         let hint = &app.card(ace).unwrap().badges[0].hint;
         assert_eq!(hint, "Sent to Discord on Tuesday, 14 November");
+    }
+
+    #[test]
+    fn the_message_says_how_the_match_went() {
+        let of = Match {
+            who: Thing::new("champion-Ahri", "Ahri"),
+            kda: Kda::new(5, 1, 7),
+            outcome: Outcome::Won,
+            ..Match::default()
+        };
+        let says = |with_title, with_match| {
+            let mut app = TestApp::<Discord>::new();
+            app.settings(&Prefs { with_title, with_match, ..Prefs::default() });
+            app.secret("webhook");
+            app.answer_http(200, "");
+            let ace = Clip { title: "Ace".into(), ..clip("league-of-legends") };
+            let ace = app.clip(in_match(ace, &of));
+            app.pick("Send to Discord", [ace]);
+            assert_eq!(app.failed(), [""; 0]);
+            match &app.requests()[0].body {
+                Body::Form { fields, .. } => fields.clone(),
+                other => panic!("no form: {other:?}"),
+            }
+        };
+        assert_eq!(says(true, true)[0].1, "Ace\nAhri 5/1/7 · Victory");
+        assert_eq!(says(true, false)[0].1, "Ace");
+        assert!(says(false, false).is_empty());
     }
 
     #[test]

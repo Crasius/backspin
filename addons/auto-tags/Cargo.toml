@@ -19,4 +19,5 @@ workspace = true
 
 [dependencies]
 backspin.workspace = true
+kit-matches.workspace = true
 kit-moments.workspace = true

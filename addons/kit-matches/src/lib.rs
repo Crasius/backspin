@@ -23,11 +23,12 @@
 //! Backspin itself knows nothing of matches; what stands here is a library like any other, and
 //! an add-on of yours can use it too.
 //!
-//! Other add-ons: a clip's match is `clip.fact_from::<InMatch>("league-of-legends")`, and
-//! [`MatchStarted`] and [`MatchEnded`] are events to listen to.
+//! Other add-ons: a clip's match is [`match_of`]`(&clip)`, whatever its game, and [`MatchStarted`]
+//! and [`MatchEnded`] are events to listen to.
 
 mod known;
 mod matches;
+mod others;
 mod page;
 pub mod sample;
 mod timeline;
@@ -40,6 +41,7 @@ pub use known::{
     Stat, Team, Thing,
 };
 pub use matches::Matches;
+pub use others::{clips_of, match_of, match_of_all, told, with_its_match};
 
 /// The page of the match history.
 pub(crate) const PAGE_ID: &str = "matches";

@@ -6,9 +6,11 @@
 //! `AfterUpload::Remove`, since the user asked). It checks again, at this moment, everything
 //! [`crate::verify::removal`] asks: the local file still has the length and time the copy
 //! records, and the target still reports the copy's size and `ETag`. Then the video, and only the
-//! video, is deleted through `bsp_store::library::delete_clips` with `Trigger::CopyStays`, whose
-//! rule (`Removes::of`: a copy stands for this very video) must hold on the entry as it is now;
-//! the sidecar, the picture and the input track stay.
+//! video, is deleted through `bsp_store::library::delete_clips_if` with `Trigger::CopyStays`: the
+//! clip is read from the disk once more, and its rule (`Removes::of`: a copy stands for this very
+//! video) and the caller's own ([`Still`]) must hold for it then. The target's answer can take
+//! minutes, and the user may bring the clip back or move it meanwhile. The sidecar, the picture and
+//! the input track stay.
 //!
 //! **Deleted for good**, as every delete of the app. The point of removing is the disk space: a
 //! video in the Recycle Bin would still take it until the bin is emptied. The bucket's verified
@@ -23,7 +25,7 @@ use std::{fmt, io};
 
 use crate::CloudCopy;
 use crate::settings::AfterUpload;
-use bsp_store::library::{ClipEntry, KeptReason, Trigger, delete_clips};
+use bsp_store::library::{ClipEntry, KeptReason, Trigger, delete_clips_if};
 
 use super::file_stamp;
 use crate::target::{Problem, RemoteRef, Target, TargetError};
@@ -57,12 +59,15 @@ impl fmt::Display for Kept {
     }
 }
 
+/// Whether the video may still go, asked of the clip as its files are directly before the delete.
+pub type Still<'a> = &'a dyn Fn(&ClipEntry) -> bool;
+
 /// Deletes the video of `entry` for good when `copy`, its copy on `target`, allows it (module
 /// doc). `why` goes into the log.
 pub fn release_copy(
     target: &dyn Target,
     copy: &CloudCopy,
-    after: AfterUpload,
+    (after, still): (AfterUpload, Still<'_>),
     entry: &ClipEntry,
     why: &str,
 ) -> Result<(), Kept> {
@@ -72,13 +77,17 @@ pub fn release_copy(
     unasked.map_err(Kept::Rule)?;
     let stat = target.stat(&RemoteRef::of_copy(copy))?;
     removal(target.traits(), after, copy, now, &stat).map_err(Kept::Rule)?;
-    let current = ClipEntry { size: now.size, modified: now.modified, ..entry.clone() };
-    let outcome = delete_clips(std::slice::from_ref(&current), Trigger::CopyStays { why });
+    let is_it = |seen: &ClipEntry| (seen.size, seen.modified) == (now.size, now.modified);
+    let trigger = Trigger::CopyStays { why };
+    let outcome = delete_clips_if(std::slice::from_ref(entry), trigger, &|_, seen| {
+        is_it(seen) && still(seen)
+    });
     match outcome.kept.into_iter().next().map(|kept| kept.reason) {
         None => Ok(()),
         // `removal` held the file's length and time; what is left is a copy that does not stand
         // for the video.
         Some(KeptReason::NoStandingCopy) => Err(Kept::Rule(Keep::NotVerified)),
+        Some(KeptReason::Changed) => Err(Kept::Rule(Keep::FileChanged)),
         Some(KeptReason::Failed(message)) => Err(Kept::File(io::Error::other(message))),
     }
 }
@@ -114,6 +123,8 @@ mod tests {
         let stamp = file_stamp(video).unwrap();
         let mut sidecar: Sidecar = serde_json::from_str(Bench::SIDECAR).unwrap();
         sidecar.copies.push(copy.into_copy("Bench"));
+        let text = serde_json::to_vec(&sidecar).unwrap();
+        std::fs::write(video.with_extension("json"), text).unwrap();
         ClipEntry {
             id: sidecar.id,
             sidecar,
@@ -130,9 +141,11 @@ mod tests {
         let target = FakeTarget::new();
         let release = |entry: &ClipEntry, after| {
             let copy = CloudCopy::on(&entry.sidecar, &Bench::target_id()).unwrap();
-            release_copy(&target, &copy, after, entry, "test").map_err(|kept| match kept {
-                Kept::Rule(keep) => keep,
-                other => panic!("expected a rule, got {other}"),
+            release_copy(&target, &copy, (after, &|_| true), entry, "test").map_err(|kept| {
+                match kept {
+                    Kept::Rule(keep) => keep,
+                    other => panic!("expected a rule, got {other}"),
+                }
             })
         };
 
@@ -184,7 +197,10 @@ mod tests {
         let beside = video.with_extension("jpg");
         std::fs::write(&beside, b"jpeg").unwrap();
         let entry = entry_of(&video, copy.clone());
-        release_copy(&target, &copy, AfterUpload::Remove, &entry, "test").unwrap();
+        let release =
+            |still| release_copy(&target, &copy, (AfterUpload::Remove, still), &entry, "test");
+        assert!(release(&|_| false).is_err() && video.exists(), "not wanted any more");
+        release(&|now| now.sidecar.copies.len() == 1).unwrap();
         assert!(!video.exists(), "the video is gone from its folder");
         assert!(beside.exists(), "the picture stays");
         assert_eq!(target.deleted(), 0, "nothing was deleted on the target");

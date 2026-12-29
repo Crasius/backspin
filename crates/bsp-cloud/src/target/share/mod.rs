@@ -18,6 +18,13 @@
 //! [`Target::abort`]). A piece is held by its offset, which the part size of the upload's cut
 //! gives; the target keeps the cut of each upload it began or resumed.
 //!
+//! # Another clip's files
+//! The folder is the user's, and more than this add-on writes clips there: the app's move of clips
+//! may have put one under the very name an upload wants. A rename would replace it without a word,
+//! and it may be the only copy. So the sidecar beside the place is read before the first byte and
+//! again before the rename: one that names another clip refuses the upload ([`Problem::Rejected`]),
+//! for the video and for everything beside it. The clip's own files are replaced.
+//!
 //! # Proof
 //! [`Target::stat`] reads the whole file back past Windows' cache (`FILE_FLAG_NO_BUFFERING`),
 //! so what it hashes is what the share holds and not this PC's cached pages, and answers its
@@ -63,7 +70,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bsp_i18n::{Kept, kept, text};
+use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
+use serde::Deserialize;
 
 use super::{
     ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat,
@@ -175,6 +184,28 @@ impl ShareTarget {
             return Err(TargetError::new(Problem::Rejected, why));
         }
         Ok(parts.iter().fold(self.root.clone(), |path, part| path.join(part)))
+    }
+
+    /// Refuses the file `place` for an object of `clip` when it belongs to another one (module doc,
+    /// Another clip's files).
+    fn is_ours(&self, place: &Path, clip: Option<ClipId>) -> Result<(), TargetError> {
+        #[derive(Deserialize)]
+        struct Named {
+            id: ClipId,
+        }
+        let Some(clip) = clip else { return Ok(()) };
+        let bytes = match std::fs::read(place.with_extension("json")) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(self.failed(&error, text!("share.read"))),
+        };
+        match serde_json::from_slice::<Named>(&bytes) {
+            Ok(named) if named.id != clip => {
+                let name = place.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                Err(TargetError::new(Problem::Rejected, kept!("share.other_clip", name)))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// What a call that started after `hung_ups` hang-ups checks before each step.
@@ -320,11 +351,13 @@ impl Target for ShareTarget {
             let folder = self.root.display().to_string();
             return Err(TargetError::new(Problem::Unreachable, kept!("share.gone", folder)));
         }
+        self.is_ours(&place, object.clip)?;
         let session = |upload_id: Option<String>, held| Session {
             object: object.name.clone(),
             upload_id,
             held,
             checksum: object.checksum,
+            clip: object.clip,
         };
         if let Some(resume) = resume {
             let temp = files::temp_of(&place, Some(&resume.upload_id));
@@ -392,6 +425,7 @@ impl Target for ShareTarget {
             let why = kept!("share.other_size", held, sent);
             return Err(TargetError::of_call(Problem::Damaged, text!("share.finish"), why));
         }
+        self.is_ours(&place, session.clip)?;
         std::fs::rename(&temp, &place).map_err(|error| self.failed(&error, text!("share.name")))?;
         if let Some(id) = &session.upload_id {
             self.cuts().remove(id);
@@ -446,6 +480,7 @@ impl Target for ShareTarget {
                     upload_id: Some(id),
                     held: Vec::new(),
                     checksum: false,
+                    clip: None,
                 });
             }
         }

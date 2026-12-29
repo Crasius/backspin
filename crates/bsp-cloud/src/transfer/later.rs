@@ -14,6 +14,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use bsp_i18n::text;
+use bsp_model::ids::ClipId;
 
 use super::clip::object_name;
 use super::small::{Name, Small};
@@ -25,6 +26,7 @@ use crate::target::{Problem, TargetError};
 /// The changed files of a clip whose video is on a target (module doc).
 #[derive(Clone, Copy, Debug)]
 pub struct BesideUpload<'a> {
+    pub clip: ClipId,
     pub copy: &'a CloudCopy,
     /// Where the clip's video is or was.
     pub video: &'a Path,
@@ -44,7 +46,8 @@ pub(super) fn upload_beside(
     for (extension, path) in upload.files {
         let sent = name_of(upload, extension).and_then(|(name, is_label)| {
             let name = if is_label { Name::New(&name) } else { Name::Full(&name) };
-            let sent = Small(transfer).file((extension, path), name, upload.checksum)?;
+            let sent =
+                Small(transfer, upload.clip).file((extension, path), name, upload.checksum)?;
             Ok((sent, is_label))
         });
         match sent {

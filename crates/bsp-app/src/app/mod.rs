@@ -281,10 +281,11 @@ impl App {
             let now = self.clock.wall_now();
             let settings = self.settings.settings();
             let addons = self.addons.usable();
-            let (entries, link) = (self.library.entries_here(), &self.link);
-            let storage = &settings.storage;
+            let (entries, link) = (self.moves.others(self.library.entries_here()), &self.link);
+            let storage = (&settings.storage, self.paths.clip_move_file());
             self.retention.start((&entries, &addons), storage, now, link, ctx, &self.background);
         }
+        self.addons_kept.storage.follow(&self.library);
         let count = self.library.entries().len();
         if self.usage_of != Some(count) {
             // Clips came or went in a way that names none.
@@ -354,6 +355,7 @@ impl eframe::App for App {
         if let Some(asked) = out.host {
             host::run(self, &ctx, asked);
         }
+        addons::ui::move_window::show(self, &ctx, out.moves);
         if let Some(asked) = quick {
             quick::run(self, &ctx, asked);
         }

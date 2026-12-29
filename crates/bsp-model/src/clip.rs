@@ -310,8 +310,8 @@ pub struct Sidecar {
     pub layers: layers::Own,
     /// The user brought the clip back to this PC from a copy (a clip brought back is
     /// pinned): retention and an add-on's automatic upload leave it alone until the user
-    /// uploads it or removes it from this PC by hand. Only an add-on writes it
-    /// (`bsp_store::library::patch_brought_back`).
+    /// uploads it or removes it from this PC by hand. An add-on writes it, and the app's move of
+    /// clips for a video that stays here (`bsp_store::library::patch_brought_back`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub brought_back: bool,
     /// The add-ons whose copy of the clip the user moved to another place: their automatic

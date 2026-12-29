@@ -205,6 +205,7 @@ pub(super) fn unfinished_page(xml: &str) -> Option<UnfinishedPage> {
                 upload_id: Some(field(upload, "UploadId")?),
                 held: Vec::new(),
                 checksum: false,
+                clip: None,
             })
         })
         .collect();

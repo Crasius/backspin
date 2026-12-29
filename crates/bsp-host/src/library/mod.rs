@@ -193,7 +193,7 @@ impl Librarian {
         heard: impl Fn(ClipsChanged) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (send, work) = channel();
-        let desk = Desk { paths, programs, library, heard: Box::new(heard), version: 0 };
+        let desk = Desk::new(paths, programs, library, Box::new(heard));
         thread::Builder::new().name("bsp-host-library".into()).spawn(move || {
             let mut desk = desk;
             desk.run(&work);
@@ -251,7 +251,7 @@ impl Librarian {
     }
 }
 
-struct Desk {
+pub(crate) struct Desk {
     paths: AppPaths,
     /// Where the shipped packages lie.
     programs: PathBuf,
@@ -262,6 +262,15 @@ struct Desk {
 }
 
 impl Desk {
+    pub(crate) fn new(
+        paths: AppPaths,
+        programs: PathBuf,
+        library: Library,
+        heard: Box<dyn Fn(ClipsChanged) + Send>,
+    ) -> Self {
+        Self { paths, programs, library, heard, version: 0 }
+    }
+
     fn run(&mut self, work: &Receiver<Work>) {
         self.learn_games();
         self.scan();
@@ -333,7 +342,7 @@ impl Desk {
         (self.heard)(ClipsChanged { clips, is_ours, saved: None });
     }
 
-    fn scan(&mut self) {
+    pub(crate) fn scan(&mut self) {
         let storage = settings_file::load(&self.paths).settings.storage;
         let found = library::scan(&self.paths.clone().with_storage(&storage));
         let known = self.library.known().unwrap_or_default();
@@ -361,7 +370,7 @@ impl Desk {
 
     /// Reads the clips again where they were; one that is not there any more, or was never known,
     /// needs a scan.
-    fn look(&mut self, clips: &[ClipId]) {
+    pub(crate) fn look(&mut self, clips: &[ClipId]) {
         let known = self.library.known().unwrap_or_default();
         let read = |id: &ClipId| {
             let video = &known.get(*id)?.video;
@@ -400,7 +409,11 @@ impl Desk {
 
     /// Does what an add-on asked: the clips it changed, and how it went. The first clip that does
     /// not take it ends it, and those before it keep their change.
-    fn change(&mut self, addon: &str, op: &ClipOp) -> (Vec<ClipId>, Result<(), Fault>) {
+    pub(crate) fn change(
+        &mut self,
+        addon: &str,
+        op: &ClipOp,
+    ) -> (Vec<ClipId>, Result<(), Fault>) {
         let clips = match op {
             ClipOp::Tag { clips, .. } | ClipOp::SetFavourite { clips, .. } => clips.clone(),
             ClipOp::SetTitle { clip, .. } => vec![*clip],

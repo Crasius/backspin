@@ -18,20 +18,66 @@ pub struct Shows {
     /// node has this key any more. [`crate::place::Place::ShownHead`] is asked with it.
     #[serde(skip_serializing_if = "is_default")]
     pub key: String,
+    /// What stands on the wall while there is no clip in it and the user narrowed nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub empty: Option<Box<EmptyWall>>,
+}
+
+/// The words of a wall without clips, with one way out: back to all clips.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EmptyWall {
+    pub icon: Option<Icon>,
+    pub title: String,
+    pub text: String,
+    /// The button that leads back.
+    pub way: String,
+}
+
+/// Words with an amount in them, where the app knows the amount and the add-on the words:
+/// `{count}` stands for the number in `many`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Counted {
+    pub one: String,
+    pub many: String,
+}
+
+impl Counted {
+    pub fn of(&self, count: usize) -> String {
+        if count == 1 { self.one.clone() } else { self.many.replace("{count}", &count.to_string()) }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.one.is_empty() && self.many.is_empty()
+    }
+}
+
+/// Things a node does not take, and why. A drop of one comes all the same: the handler refuses it
+/// with the same words, and the user reads them after the drop too.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Refuses {
+    pub items: Vec<String>,
+    pub because: String,
+    /// Only before and after it, or only on it; anywhere without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beside: Option<bool>,
 }
 
 /// What a node takes when something is dropped on it, known before anything is dragged.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Takes {
-    /// Said under the pointer while clips are over it: `Add to Aces`. Empty when it takes none.
-    #[serde(skip_serializing_if = "is_default")]
-    pub clips: String,
+    /// Said under the pointer while clips are over it: `Add 3 clips to Aces`. Empty when it takes
+    /// none.
+    #[serde(skip_serializing_if = "Counted::is_empty")]
+    pub clips: Counted,
     /// Said while Shift is held over it and the wall shows something of this add-on
     /// ([`Shows::key`]): the drop then takes the clips out of that ([`Drop::from`]). Empty when
     /// Shift means nothing here.
-    #[serde(skip_serializing_if = "is_default")]
-    pub moves: String,
+    #[serde(skip_serializing_if = "Counted::is_empty")]
+    pub moves: Counted,
     /// Said under the pointer while something another node carries is over it: `Move into Aces`.
     /// Empty when it takes nothing of that kind.
     #[serde(skip_serializing_if = "is_default")]
@@ -42,11 +88,20 @@ pub struct Takes {
     /// left behind the line it is in.
     #[serde(skip_serializing_if = "is_default")]
     pub beside: String,
-    /// The items it does not take, and why.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub refuses: Vec<String>,
-    #[serde(skip_serializing_if = "is_default")]
-    pub because: String,
+    pub refuses: Vec<Refuses>,
+}
+
+impl Takes {
+    /// Why `item` is not taken at `spot`, where it is not.
+    pub fn refusal(&self, item: &str, spot: Spot) -> Option<&str> {
+        let is_beside = spot != Spot::On;
+        let holds = |own: &&Refuses| {
+            own.beside.is_none_or(|beside| beside == is_beside)
+                && own.items.iter().any(|own| own == item)
+        };
+        self.refuses.iter().find(holds).map(|own| own.because.as_str())
+    }
 }
 
 /// What was dropped, and where: the value of [`On::Drop`].
@@ -78,10 +133,16 @@ pub enum Spot {
 }
 
 /// An entry of a menu. One without a label is a line between two groups.
+///
+/// One with entries of its own opens them beside it. With an action as well it runs by itself, and
+/// they are the other ways to do the same: the one it runs as has the check mark.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MenuEntry {
     pub label: String,
+    /// A quiet word at its end: what it comes to, `1080p60 · 12 MB`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub detail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<Icon>,
     /// Said beside a disabled entry.
@@ -99,6 +160,9 @@ pub struct MenuEntry {
     pub key: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<MenuEntry>,
+    /// A quiet line below `entries`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub note: String,
     /// The action it runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<u32>,
@@ -124,6 +188,12 @@ pub enum On {
     Create,
     /// A double click.
     Open,
+    /// The `×` of a chip, or of a word in [`Kind::Tokens`]; there with [`Value::Text`].
+    Remove,
+    /// The number or the choice of a picker's row. [`Value::Set`].
+    Set,
+    /// The user is done with a [`Kind::Finder`], or its place closed.
+    Leave,
 }
 
 /// What a node does when the user does something to it.
@@ -155,6 +225,11 @@ pub enum Value {
     Picked {
         key: String,
         is_on: bool,
+    },
+    /// The number of a picker's row, or the place of its choice.
+    Set {
+        key: String,
+        value: u32,
     },
     /// Where a part of a board ended: its key, its corner and its size.
     Placed {

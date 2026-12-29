@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use backspin_contract::layer::Layer;
 use backspin_contract::op::Track;
-use backspin_contract::place::{Contribution, Does, Topic};
+use backspin_contract::place::{COUNT, Contribution, Does, SelectionButton, Topic};
 use backspin_contract::view::Icon;
 
 use super::Added;
@@ -25,6 +25,39 @@ impl<'a> More<'a> {
     /// One of the app's icons. The menus of clips and groups show words alone.
     pub fn icon(self, icon: Icon) -> Self {
         self.0.icon = Some(icon);
+        self
+    }
+
+    /// Its words on a selection of several, from their number:
+    /// `.for_many(|count| t!("tag_many", count))`.
+    pub fn for_many(self, words: impl Fn(u32) -> String) -> Self {
+        self.0.title_of_many = of_many(&words);
+        self
+    }
+
+    /// A button too in the bar that shows while clips are selected, with the icon of
+    /// [`More::icon`]. The key then also works on the selection. `name` is what a screen reader
+    /// says, from the number of clips.
+    pub fn on_selection(self, label: &str, hint: &str, name: impl Fn(u32) -> String) -> Self {
+        self.0.on_selection = Some(SelectionButton {
+            label: label.to_owned(),
+            hint: hint.to_owned(),
+            name_of_one: name(1),
+            name_of_many: of_many(&name),
+        });
+        self
+    }
+
+    /// It changes the clips, so it rests while another change of them is being saved.
+    pub fn changes_clip(self) -> Self {
+        self.0.changes_clip = true;
+        self
+    }
+
+    /// Entries about one clip alone: in the menu of a selection they are asked for with the clip
+    /// the menu was opened on.
+    pub fn one_clip(self) -> Self {
+        self.0.one_clip = true;
         self
     }
 
@@ -49,7 +82,8 @@ impl<'a> More<'a> {
     }
 
     /// What an entry of a menu belongs to, so it stands with what is alike, of the app and of
-    /// other add-ons: `.group(Topic::Share)`. Without one it stands below them.
+    /// other add-ons: `.group(Topic::Share)`; [`Topic`] says where. Without one it stands last
+    /// before Delete.
     pub fn group(self, topic: Topic) -> Self {
         self.0.group = Some(topic);
         self
@@ -107,6 +141,13 @@ impl<'a> More<'a> {
         *self.1 = true;
         self
     }
+}
+
+/// `words` for several clips, with [`COUNT`] where their number stands. Every language of the app
+/// has one form for them all, so any number shows it.
+fn of_many(words: &impl Fn(u32) -> String) -> String {
+    const ANY: u32 = 90_909;
+    words(ANY).replace(&ANY.to_string(), COUNT)
 }
 
 /// A page that was just added, to say more about it.

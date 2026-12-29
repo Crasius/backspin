@@ -60,8 +60,6 @@ pub struct Epoch(u64);
 pub enum Change {
     Favourite(bool),
     Title(String),
-    /// The mouse and the keys recorded with the clip go for good; the clip stays.
-    RemoveInput,
     Delete,
 }
 
@@ -117,7 +115,7 @@ impl Failure {
             Self::Denied => t!("why.denied").to_owned(),
             Self::BadTitle => t!("why.bad_title").to_owned(),
             Self::Kept(KeptReason::NoStandingCopy) => t!("why.no_copy").to_owned(),
-            Self::Kept(KeptReason::Failed(_)) => t!("why.kept").to_owned(),
+            Self::Kept(KeptReason::Failed(_) | KeptReason::Changed) => t!("why.kept").to_owned(),
             Self::Busy(why) => why.clone(),
             Self::Lost => t!("why.lost").to_owned(),
             Self::Other(detail) => t!("why.other", detail),
@@ -128,7 +126,10 @@ impl Failure {
     pub fn can_retry(&self) -> bool {
         matches!(
             self,
-            Self::Denied | Self::Kept(KeptReason::Failed(_)) | Self::Lost | Self::Other(_)
+            Self::Denied
+                | Self::Kept(KeptReason::Failed(_) | KeptReason::Changed)
+                | Self::Lost
+                | Self::Other(_)
         )
     }
 }
@@ -343,7 +344,6 @@ impl Model {
             match &edit.change {
                 Change::Favourite(is_favourite) => entry.sidecar.favourite = *is_favourite,
                 Change::Title(title) => entry.sidecar.title = Some(title.trim().to_owned()),
-                Change::RemoveInput => entry.sidecar.input_removed = true,
                 Change::Delete => {}
             }
             pending.insert(edit.id);
@@ -378,7 +378,6 @@ fn failed(change: &Change, title: Option<String>, reason: &str) -> String {
         Change::Favourite(true) => t!("fail.star", named, title, reason),
         Change::Favourite(false) => t!("fail.unstar", named, title, reason),
         Change::Title(_) => t!("fail.rename", named, title, reason),
-        Change::RemoveInput => t!("fail.input", named, title, reason),
         Change::Delete => t!("fail.delete", named, title, reason),
     }
 }

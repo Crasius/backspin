@@ -598,7 +598,7 @@ fn sample() -> Clip {
 }
 
 /// What a letter is about, with the clips filled in; `None` when its one clip is gone.
-fn subject(about: About, clips: &Clips) -> Option<Subject> {
+pub(crate) fn subject(about: About, clips: &Clips) -> Option<Subject> {
     let clip = |id: ClipId| clips.get(id).map(|held| Box::new(held.clip.clone()));
     let held = |ids: &[ClipId]| -> Vec<Clip> {
         ids.iter().filter_map(|id| clips.get(*id)).map(|held| held.clip.clone()).collect()

@@ -20,7 +20,8 @@
 //!   player's byte source over the storage's data pipes.
 //! - **A trim of a clip only on its copy** (`trim`): the app's own job over a storage's fetch, the
 //!   editor's save on this PC, the storage's upload and its removal.
-//! - **Moving clips from one place to another** (`moving`): the app's own job over two storages.
+//! - **Moving clips away** (`moving`): from a storage to another one, to this PC or into a folder:
+//!   the app's own job.
 //!
 //! **A clip whose storage is missing** keeps its card and everything on the disk; what needs the
 //! storage answers with [`needs_addon`]'s sentence, and nothing is ever deleted remotely.
@@ -69,6 +70,7 @@ use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
 use bsp_store::packages;
 use bsp_store::retention::UsableAddons;
+use ui_theme::theme::icons::Icon;
 
 use self::link::{Dial, Link, LinkState, Note};
 use self::stream::open::{self, Prepared};
@@ -81,6 +83,9 @@ pub struct Storage {
     /// The id of its package.
     pub addon: String,
     pub name: String,
+    /// The title of its page in the settings, which is short, and its icon.
+    pub title: String,
+    pub icon: Option<Icon>,
     pub standing: Standing,
 }
 
@@ -99,9 +104,22 @@ pub enum Standing {
 impl Storage {
     /// The storage of `package`, when it is one.
     pub fn of(package: &Package, standing: Standing) -> Option<Self> {
-        let is_storage = package.setup.contributions.iter().any(|own| own.place == Place::Storage);
-        let id = AddonId::new(packages::name_in_sidecars(&package.id)).filter(|_| is_storage)?;
-        Some(Self { id, addon: package.id.clone(), name: package.name.clone(), standing })
+        let at = |place| package.setup.contributions.iter().find(|own| own.place == place);
+        at(Place::Storage)?;
+        let id = AddonId::new(packages::name_in_sidecars(&package.id))?;
+        let page = at(Place::Settings);
+        let title = page.map(|page| page.title.as_str()).filter(|title| !title.is_empty());
+        Some(Self {
+            id,
+            addon: package.id.clone(),
+            name: package.name.clone(),
+            title: title.unwrap_or(&package.name).to_owned(),
+            icon: page
+                .and_then(|page| page.icon.as_ref())
+                .or(package.icon.as_ref())
+                .and_then(|icon| Icon::named(&icon.0)),
+            standing,
+        })
     }
 }
 

@@ -61,7 +61,7 @@ pub(crate) fn offer<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, rect: R
         Carried::Clips(_) => !takes.clips.is_empty() || !takes.moves.is_empty(),
         Carried::Item { addon, item } => {
             *addon == d.added.addon
-                && node.look.drags.as_ref() != Some(item)
+                && !item.is_empty()
                 && !(takes.items.is_empty() && takes.beside.is_empty())
         }
     };
@@ -82,8 +82,7 @@ pub(crate) fn land(d: &mut Drawer<'_, '_>, ui: &Ui) {
         Carried::Item { item, .. } => item_on(takes, item, (rect, pointer)),
     };
     let palette = &d.palette;
-    let ink = if said.is_ok() { palette.accent } else { palette.error };
-    let line = Stroke::new(tokens::RING_WIDTH, ink);
+    let line = Stroke::new(tokens::RING_WIDTH, palette.accent);
     match drop.spot {
         Spot::On => {
             let radius = tokens::RADIUS_SMALL;
@@ -96,33 +95,28 @@ pub(crate) fn land(d: &mut Drawer<'_, '_>, ui: &Ui) {
             ui.painter().hline(rect.x_range(), rect.bottom(), line);
         }
     }
-    hint(ui, pointer, said, palette);
+    hint(ui, pointer, &said, palette);
     if ui.input(|input| input.pointer.any_released()) {
         let _: Option<Arc<Carried>> = DragAndDrop::take_payload(ui.ctx());
-        if said.is_ok() {
-            d.act(node, On::Drop, Value::Drop(drop));
-        }
+        // One that is refused is told as well: what refused it says so aloud.
+        d.act(node, On::Drop, Value::Drop(drop));
     }
 }
 
-type Said<'n> = Result<&'n str, &'n str>;
+/// What a drop does, or why it does not.
+type Said = Result<String, String>;
 
 /// Clips on a node; with Shift they leave what the wall shows, where that means something.
-fn clips_on<'n>(
-    d: &Drawer<'_, '_>,
-    ui: &Ui,
-    takes: &'n Takes,
-    clips: &[ClipId],
-) -> (Said<'n>, Drop) {
+fn clips_on(d: &Drawer<'_, '_>, ui: &Ui, takes: &Takes, clips: &[ClipId]) -> (Said, Drop) {
     let from = (!takes.moves.is_empty() && ui.input(|input| input.modifiers.shift))
         .then(|| d.painter.parts.on_wall(&d.added.addon))
         .flatten();
     let said = if from.is_some() || takes.clips.is_empty() { &takes.moves } else { &takes.clips };
-    (Ok(said.as_str()), Drop { clips: clips.to_vec(), from, ..Drop::default() })
+    (Ok(said.of(clips.len())), Drop { clips: clips.to_vec(), from, ..Drop::default() })
 }
 
 /// An item on a node, or before or after it at its edges, where the node has an order.
-fn item_on<'n>(takes: &'n Takes, item: &str, (rect, at): (Rect, Pos2)) -> (Said<'n>, Drop) {
+fn item_on(takes: &Takes, item: &str, (rect, at): (Rect, Pos2)) -> (Said, Drop) {
     let edge = match (takes.beside.is_empty(), takes.items.is_empty()) {
         (true, _) => 0.0,
         (false, true) => rect.height() / 2.0,
@@ -130,21 +124,21 @@ fn item_on<'n>(takes: &'n Takes, item: &str, (rect, at): (Rect, Pos2)) -> (Said<
     };
     let spot = if at.y < rect.top() + edge {
         Spot::Before
-    } else if at.y >= rect.bottom() - edge && edge > 0.0 {
+    } else if at.y > rect.bottom() - edge && edge > 0.0 {
         Spot::After
     } else {
         Spot::On
     };
     let drop = Drop { item: Some(item.to_owned()), spot, ..Drop::default() };
-    if takes.refuses.iter().any(|refused| refused == item) {
-        return (Err(takes.because.as_str()), Drop { spot: Spot::On, ..drop });
+    if let Some(because) = takes.refusal(item, spot) {
+        return (Err(because.to_owned()), drop);
     }
     let said = if spot == Spot::On { &takes.items } else { &takes.beside };
-    (Ok(said.as_str()), drop)
+    (Ok(said.clone()), drop)
 }
 
 /// The line under the pointer that says what a drop does, or why not.
-fn hint(ui: &Ui, pointer: Pos2, said: Said<'_>, palette: &Palette) {
+fn hint(ui: &Ui, pointer: Pos2, said: &Said, palette: &Palette) {
     let (words, ink) = match said {
         Ok(words) => (words, palette.text_primary),
         Err(words) => (words, palette.error),
@@ -158,17 +152,17 @@ fn hint(ui: &Ui, pointer: Pos2, said: Said<'_>, palette: &Palette) {
         .pivot(Align2::LEFT_TOP)
         .interactable(false)
         .show(ui.ctx(), |ui| {
-            let pad = vec2(tokens::GAP_10, tokens::GAP_6);
-            let galley = text::line(ui, words, TypeRole::Body.font(), ink, 320.0);
-            let (rect, _) = ui.allocate_exact_size(galley.size() + 2.0 * pad, Sense::hover());
-            ui.painter().add(style::popup_shape(palette, rect));
-            ui.painter().galley(rect.min + pad, galley, ink);
+            style::popup_frame(palette).show(ui, |ui| {
+                let galley = text::line(ui, words, TypeRole::Body.font(), ink, 320.0);
+                let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
+                ui.painter().galley(rect.min, galley, ink);
+            });
         });
 }
 
 #[cfg(test)]
 mod tests {
-    use backspin_contract::view::{Spot, Takes};
+    use backspin_contract::view::{Refuses, Spot, Takes};
     use egui::{Rect, pos2};
 
     use super::item_on;
@@ -179,17 +173,32 @@ mod tests {
         let takes = Takes {
             items: "Move into Aces".into(),
             beside: "Move here".into(),
-            refuses: vec!["aces".into()],
-            because: "A collection cannot go inside itself".into(),
+            refuses: vec![
+                Refuses {
+                    items: vec!["aces".into()],
+                    because: "A collection cannot go inside itself".into(),
+                    beside: None,
+                },
+                Refuses {
+                    items: vec!["twin".into()],
+                    because: "There is one of that name already".into(),
+                    beside: Some(true),
+                },
+            ],
             ..Takes::default()
         };
         let at = |item: &str, y: f32| {
             let (said, drop) = item_on(&takes, item, (rect, pos2(50.0, y)));
             (said, drop.spot)
         };
-        assert_eq!(at("clutch", 104.0), (Ok("Move here"), Spot::Before));
-        assert_eq!(at("clutch", 120.0), (Ok("Move into Aces"), Spot::On));
-        assert_eq!(at("clutch", 138.0), (Ok("Move here"), Spot::After));
-        assert_eq!(at("aces", 104.0), (Err("A collection cannot go inside itself"), Spot::On));
+        assert_eq!(at("clutch", 104.0), (Ok("Move here".into()), Spot::Before));
+        assert_eq!(at("clutch", 120.0), (Ok("Move into Aces".into()), Spot::On));
+        assert_eq!(at("clutch", 138.0), (Ok("Move here".into()), Spot::After));
+        let itself = || Err("A collection cannot go inside itself".to_owned());
+        assert_eq!(at("aces", 104.0), (itself(), Spot::Before));
+        assert_eq!(at("aces", 120.0), (itself(), Spot::On));
+        let twin = Err("There is one of that name already".to_owned());
+        assert_eq!(at("twin", 104.0), (twin, Spot::Before));
+        assert_eq!(at("twin", 120.0), (Ok("Move into Aces".into()), Spot::On));
     }
 }

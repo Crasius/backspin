@@ -666,6 +666,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsp-addon-stage"
+version = "0.7.3"
+dependencies = [
+ "backspin",
+ "backspin-contract",
+ "bsp-host",
+ "bsp-store",
+ "ui-view",
+]
+
+[[package]]
 name = "bsp-app"
 version = "0.7.3"
 dependencies = [

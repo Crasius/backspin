@@ -1,5 +1,6 @@
 {
   "refusal": {
+    "unknown_addon": "este instalador no contiene el add-on \"{id}\"",
     "foreign_folder": "{folder} ya contiene otros archivos; elige una carpeta vacía o la carpeta de Backspin"
   },
   "setup": {
@@ -19,7 +20,11 @@
     "other_files": "solo puede contener archivos base y archivos de addons2/<id>/",
     "trailer_length": "la longitud del bloque final",
     "trailer_too_long": "el bloque final indica más bytes que los del archivo",
-    "no_manifest": "addons2/{id}/ no tiene {file}"
+    "no_manifest": "addons2/{id}/ no tiene {file}",
+    "manifest": "addons2/{id}/{file}: {why}",
+    "and": "{first} y {second}",
+    "adds": "Agrega {name} a Backspin.",
+    "keeps": "Guarda copias de tus clips en {places}."
   },
   "archive": {
     "ends": "el archivo comprimido termina a mitad de un archivo",
@@ -44,13 +49,15 @@
     "version": "Versión {version}, solo para tu cuenta de Windows.",
     "installed_title": "Backspin está instalado",
     "unknown": "desconocida",
-    "update": "Versión {installed}. Este instalador tiene la {version}.",
+    "same": "Versión {version}. Activa o desactiva add-ons y aplica.",
+    "update": "Versión {installed}. Aplicar la actualiza a {version}.",
     "folder": "Carpeta",
     "install_folder": "Carpeta de instalación",
+    "apply": "Aplicar",
     "install": "Instalar",
     "uninstall": "Desinstalar",
-    "update_now": "Actualizar",
-    "repair": "Reparar"
+    "what": "Qué instalar",
+    "base": "El grabador y la app. Siempre se instalan."
   },
   "uninstall": {
     "title": "¿Desinstalar Backspin?",
@@ -62,13 +69,13 @@
     "removed": "Backspin se quitó",
     "still_there": "Tus clips, tu biblioteca y tus ajustes siguen ahí.",
     "installed": "Backspin está instalado",
-    "updated": "Backspin está al día",
+    "changed": "Cambios aplicados",
     "find": "Encuentra Backspin en el menú Inicio.",
     "start": "Iniciar Backspin"
   },
   "working": {
     "install": "Instalando Backspin",
-    "update": "Actualizando Backspin",
+    "change": "Aplicando cambios",
     "uninstall": "Quitando Backspin",
     "closing": "Cerrando Backspin…",
     "copying": "Copiando archivos…",

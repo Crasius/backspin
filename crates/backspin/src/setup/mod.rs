@@ -24,7 +24,7 @@ use std::rc::Rc;
 
 use backspin_contract::clip::{Clip, Span};
 use backspin_contract::drawing::Drawing;
-use backspin_contract::package::{Permission, Theme, Wish};
+use backspin_contract::package::{Matter, Permission, Rule, Theme, Wish};
 use backspin_contract::place::{Card, Content, Contribution, Does, Place, Subject, WallFilter};
 use backspin_contract::view::{Kind, Node};
 use backspin_contract::{Blob, package};
@@ -552,6 +552,13 @@ impl<T: 'static> Setup<T> {
     /// [`Secret`]: crate::settings::Secret
     pub fn may_reach_entered(&mut self, setting: &str, reason: &str) {
         self.may(Permission::Entered(setting.to_owned()), reason);
+    }
+
+    /// Says in a sentence what this add-on does and does not do about a `matter`, a line on the
+    /// Add-ons page: `app.rule(Matter::Network, "Connects only to the server you enter.")`. Without
+    /// one the page says what its permissions allow.
+    pub fn rule(&mut self, matter: Matter, rule: &str) {
+        self.says.rules.push(Rule { about: matter, rule: rule.to_owned() });
     }
 
     /// Brings a game: what `bsp-integration` knows of it. Backspin's own games are on until the

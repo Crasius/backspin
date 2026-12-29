@@ -1,4 +1,5 @@
-//! The clips the app's move takes from one storage place to another now, for the storage add-ons.
+//! The app's move of clips: the clips it has on their way now, for the storage add-ons
+//! ([`on_the_way`]), and the copy of a clip into a folder outside the library ([`folder`]).
 //!
 //! The move is the app's (`bsp_app`, the add-on host's `moving`), and it writes down which clip is
 //! on its way and whose videos it fetched before anything happens to them
@@ -6,6 +7,8 @@
 //! video that is on this PC only for the move is no clip that got old here, and one the move still
 //! needs is not to be removed after an upload. So the add-ons read that file ([`on_the_way`]);
 //! only the app writes it.
+
+pub mod folder;
 
 use std::path::Path;
 

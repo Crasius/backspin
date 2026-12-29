@@ -4,13 +4,14 @@
 mod bench;
 mod gallery;
 mod measure;
+mod sorting;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
 use backspin_contract::place::Place;
 use backspin_contract::view::{
-    BoardPart, Drop, Icon, Kind, MenuEntry, Node, On, PickRow, Picture, Reaction, Shows, Sizing,
-    Spot, Takes, TextStyle, Tone, Value, Weight,
+    BoardPart, Counted, Drop, Icon, Kind, MenuEntry, Node, On, Picture, Reaction, Refuses, Shows,
+    Sizing, Spot, Takes, TextStyle, Tone, Value, Weight,
 };
 use bsp_model::settings::Theme;
 use egui::accesskit::{Role, Toggled};
@@ -385,9 +386,15 @@ fn line(name: &str, action: u32, children: Vec<Node>) -> Node {
     line.look.takes = Some(Takes {
         items: format!("Move into {name}"),
         beside: "Move here".into(),
-        clips: format!("Add to {name}"),
-        refuses: vec!["aces".into()],
-        because: "It cannot go into itself".into(),
+        clips: Counted {
+            one: format!("Add 1 clip to {name}"),
+            many: format!("Add {{count}} clips to {name}"),
+        },
+        refuses: vec![Refuses {
+            items: vec!["aces".into()],
+            because: "It cannot go into itself".into(),
+            beside: None,
+        }],
         ..Takes::default()
     });
     let on = [On::Click, On::Rename, On::Drop].into_iter().zip(action..);
@@ -477,7 +484,8 @@ fn a_dragged_line_says_what_a_drop_does_and_does_it() {
     drag(&mut harness, "Aces", mirage.center());
     harness.drop_at(mirage.center());
     harness.run();
-    assert!(done(&harness).is_empty(), "a refused one is not dropped");
+    let refused = Drop { item: Some("aces".into()), ..Drop::default() };
+    assert_eq!(done(&harness), [(22, Value::Drop(refused))], "a refused one is told as well");
 }
 
 #[test]
@@ -524,50 +532,16 @@ fn a_list_asks_for_rows_once_before_the_user_reaches_them() {
     assert!(done(&harness).is_empty(), "nothing more to ask for");
 }
 
-fn picker() -> Node {
-    let row = |name: &str, is_on| PickRow {
-        key: name.to_lowercase(),
-        label: name.into(),
-        is_on,
-        ..PickRow::default()
-    };
-    let rows = vec![row("Aces", Some(true)), row("Best of", None), row("Clutches", Some(false))];
-    let kind = Kind::Picker { rows, placeholder: "Search".into(), create: Some("Create".into()) };
-    on(on(node(kind, Vec::new()), On::Pick, 1), On::Create, 2)
-}
-
-#[test]
-fn a_picker_switches_the_best_row_makes_a_new_one_and_never_moves_what_is_below() {
-    let column = || node(Kind::Column, vec![picker(), button("Done", Weight::Primary)]);
-    let mut harness = bench(column());
-    let below = harness.get_by_label("Done").rect();
-    harness.get_by_label("Aces").click();
-    harness.run();
-    assert_eq!(done(&harness), [(1, Value::Picked { key: "aces".into(), is_on: false })]);
-    harness.get_by_role(Role::TextInput).focus();
-    harness.run();
-    write(&mut harness, "clu");
-    assert!(harness.query_by_label("Aces").is_none(), "narrowed");
-    shots::save(&mut harness, "picker-dark").expect("the shot is written");
-    assert_eq!(harness.get_by_label("Done").rect(), below);
-    press(&mut harness, Key::Enter);
-    assert_eq!(done(&harness), [(2, Value::Text("clu".into()))], "a name no row has is made");
-    assert!(harness.state().stage.is_closed, "and the sheet closes");
-
-    let mut harness = bench(column());
-    harness.get_by_role(Role::TextInput).focus();
-    harness.run();
-    write(&mut harness, "clutches");
-    press(&mut harness, Key::Enter);
-    assert_eq!(done(&harness), [(1, Value::Picked { key: "clutches".into(), is_on: true })]);
-}
-
 #[test]
 fn a_click_that_shows_clips_needs_no_answer_and_stays_lit() {
     let mut line = line("Aces", 1, Vec::new());
     line.on.clear();
-    line.look.shows =
-        Some(Shows { title: "Aces".into(), clips: vec![ClipId(1)], key: "aces".into() });
+    line.look.shows = Some(Shows {
+        title: "Aces".into(),
+        clips: vec![ClipId(1)],
+        key: "aces".into(),
+        empty: None,
+    });
     let mut harness = bench(node(Kind::Column, vec![line]));
     harness.get_by_label("Aces").click();
     harness.run();

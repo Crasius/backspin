@@ -136,7 +136,9 @@ fn collections_are_put_in_order_and_into_each_other() {
     assert_eq!(rail.drag("Highlights", Spot::On, "Funny"), Ok(()));
     assert_eq!(rail.node("Funny").children.len(), 1);
     let refused = rail.drag("Funny", Spot::On, "Aces");
-    assert_eq!(refused, Err("A collection cannot go inside itself".to_owned()));
+    let why = "A collection cannot go inside itself".to_owned();
+    assert_eq!(refused, Err(why.clone()));
+    assert_eq!(app.failed(), [why], "dropped all the same, the user reads why");
 }
 
 #[test]

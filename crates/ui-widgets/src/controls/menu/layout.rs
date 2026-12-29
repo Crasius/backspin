@@ -104,10 +104,8 @@ pub(super) fn slots(rows: &[Row], has_icons: bool) -> Slots {
     for row in rows {
         let Row::Item(needs) = row else { continue };
         if let Some([first, second]) = needs.columns {
-            // A second column no item fills takes no room.
-            let least = if second > 0.0 { COLUMN_MIN[1] } else { 0.0 };
-            let [widest_first, widest_second] = slots.columns.unwrap_or([COLUMN_MIN[0], 0.0]);
-            slots.columns = Some([first.max(widest_first), second.max(widest_second).max(least)]);
+            let [least_first, least_second] = slots.columns.unwrap_or(COLUMN_MIN);
+            slots.columns = Some([first.max(least_first), second.max(least_second)]);
         }
         if let Some(digit) = needs.digit {
             slots.digit = Some(slots.digit.map_or(digit, |widest| widest.max(digit)));

@@ -29,8 +29,8 @@ use ui_settings::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 use super::super::link::LinkState;
 use super::super::{Standing as Stands, Storage};
 use crate::app::App;
-use crate::app::host;
-use crate::app::nav::Page;
+use crate::app::actions::navigate;
+use crate::app::nav::{Move, Page};
 
 const NEW_STAY: Text = text!("places.new_stay");
 
@@ -51,8 +51,6 @@ pub fn follow(app: &mut App, ctx: &Context) {
         app.library.take_news((&app.background, &mut app.toasts), now);
         let places = places(app);
         app.settings.set_places(places);
-        let moving = super::super::moving::view::of(app);
-        app.settings.set_moving(moving);
     }
 }
 
@@ -151,7 +149,9 @@ pub fn size(bytes: u64) -> String {
 pub fn run(app: &mut App, ctx: &Context, asked: PlaceAsked) {
     match asked {
         PlaceAsked::Pick(place) => pick(app, ctx, place),
-        PlaceAsked::Open(id) => open(app, ctx, id.as_str()),
+        PlaceAsked::Open(id) => {
+            open(app, ctx, id.as_str());
+        }
         PlaceAsked::StartAgain(id) => start_again(app, id.as_str()),
     }
 }
@@ -164,17 +164,39 @@ pub fn start_again(app: &App, id: &str) {
     }
 }
 
-/// Opens the page the storage `id` brings into the settings, or its own on the Add-ons page.
-pub fn open(app: &mut App, ctx: &Context, id: &str) {
-    let Some(addon) = app.addons.storage(id).map(|own| own.addon.clone()) else { return };
-    let pages = app.host.places.at(&Contributes::Settings, None);
-    let page = pages.iter().find(|page| page.addon == addon);
-    let asked = match page {
-        Some(page) => host::manage::list::Asked::Settings(addon, page.contribution.id.clone()),
-        None => host::manage::list::Asked::Open(addon),
-    };
+/// Opens the page the storage `id` brings into the settings; whether it brings one.
+pub fn open(app: &mut App, ctx: &Context, id: &str) -> bool {
+    let Some(page) = page_of(app, id) else { return false };
     app.settings_query.clear();
-    host::run(app, ctx, asked);
+    navigate(app, ctx, Move::Open(page));
+    true
+}
+
+/// The page the storage `id` brings into the settings.
+fn page_of(app: &mut App, id: &str) -> Option<Page> {
+    let addon = app.addons.storage(id)?.addon.clone();
+    let pages = app.host.places.at(&Contributes::Settings, None);
+    let page = pages.iter().find(|page| page.addon == addon)?;
+    Some(Page::OwnSettings(app.host.slot(&addon, &page.contribution.id)))
+}
+
+/// The storage whose page in the settings `page` is.
+pub fn storage_on(app: &App, page: Page) -> Option<&Storage> {
+    let Page::OwnSettings(slot) = page else { return None };
+    let (addon, _) = app.host.name_of(slot);
+    app.addons.storages().iter().find(|own| own.addon == addon)
+}
+
+/// The page with "Move clips" while the settings' search finds it.
+pub fn found_move(app: &mut App) -> Option<Page> {
+    app.settings.finds_move(&app.settings_query).then(|| page_with_clips(app))
+}
+
+/// The page with "Move clips": that of the storage that holds the most clips, else the Add-ons
+/// page.
+pub fn page_with_clips(app: &mut App) -> Page {
+    let id = app.addons_kept.storage.fullest().cloned();
+    id.and_then(|id| page_of(app, id.as_str())).unwrap_or(Page::Addons)
 }
 
 /// Switches the storage `id` on or off.

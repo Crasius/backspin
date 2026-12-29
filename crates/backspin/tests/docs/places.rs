@@ -12,6 +12,16 @@ impl Addon for Matches {
         app.page("matches", "Matches", Self::matches).icon(Icon::TROPHY);
         app.clip_menu("Send to Discord", Self::send).needs_video();
         app.clip_menu("Send to Discord", Self::send).group(Topic::Share);
+        app.clip_menu("Add to collection", Self::collect)
+            .key("C")
+            .icon(Icon::STACK)
+            .group(Topic::Organise)
+            .changes_clip()
+            .for_many(|count| format!("Add {count} clips to collection"))
+            .on_selection("Collect", "Add to a collection (C)", |count| {
+                format!("Add the {count} clips selected to a collection")
+            });
+        app.clip_entries("Share link", Self::links).group(Topic::Share).one_clip();
         app.opens("match");
         app.player_panel("Runs of this scenario", Self::panel);
         app.wall("kovaaks", "By scenario", Self::scenario, Self::heading);
@@ -27,6 +37,20 @@ impl Matches {
     fn send(&self, clip: Clip) {
         app::open_clip(clip.id);
     }
+
+    fn collect(&self, _: Vec<Clip>) {}
+
+    fn links(&self, _: &[Clip]) -> Vec<Entry> {
+        let link = entry("Share link", Self::share.with(Quality::Best))
+            .variants([
+                entry("Original", Self::share.with(Quality::Best)).detail("1080p60").checked(true),
+                entry("Small", Self::share.with(Quality::Small)).detail("720p60"),
+            ])
+            .note("Clips over 10 minutes are cut");
+        vec![link]
+    }
+
+    fn share(&self, _: Quality) {}
 
     fn panel(&self, clip: &Clip) -> Option<View> {
         let scenario = clip.session("scenario")?;
@@ -45,6 +69,12 @@ impl Matches {
             .line(format!("{} runs", runs.len()))
             .drawing(line)
     }
+}
+
+#[derive(Clone, Copy)]
+enum Quality {
+    Best,
+    Small,
 }
 
 struct Match {

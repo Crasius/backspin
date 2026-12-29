@@ -122,7 +122,10 @@ impl Sheet for PickTags {
             crate::share_row(&tag, &tag, held, own.len())
         });
         let picker = picker(t!("tags.find"), rows);
-        picker.on_pick(Self::switch).on_create(t!("tags.add"), Self::create).into_view()
+        picker
+            .on_pick(Self::switch)
+            .on_create(|name| format!("{} “{name}”", t!("tags.add")), Self::create)
+            .into_view()
     }
 }
 

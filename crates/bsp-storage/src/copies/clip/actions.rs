@@ -198,7 +198,7 @@ fn remove_from_pc(site: &Site, (entry, copy): (&ClipEntry, &CloudCopy), line: &d
     // The timeline strip stays on this PC, as after a copy set to remove.
     work::keep_strip(&site.paths, entry);
     let why = "the user removed it from this PC";
-    release_copy(line, copy, AfterUpload::Remove, entry, why)
+    release_copy(line, copy, (AfterUpload::Remove, &|_| true), entry, why)
         .map_err(|stays| kept!("clip.video_stays", why = stays.words()))?;
     // The video is gone either way; a mark that stays holds nothing of a clip only on its copy.
     if let Err(error) = mark_brought_back(&entry.sidecar_path, entry.id, false) {

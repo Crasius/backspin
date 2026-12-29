@@ -12,7 +12,7 @@ use std::rc::Rc;
 use backspin_contract::clip::ClipId as Id;
 use backspin_contract::link::About;
 use backspin_contract::place::{Badge, Card, Content, Place};
-use backspin_contract::view::Picture;
+use backspin_contract::view::{Picture, Tone};
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
 use egui::{Color32, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
@@ -23,6 +23,7 @@ use ui_view::{Added, Places};
 
 use super::heading::tone;
 use crate::logic::Model;
+use crate::ui::card;
 
 /// The clips asked for at once: about two screens of the usual wall.
 const PORTION: usize = 64;
@@ -187,10 +188,12 @@ impl Cards {
     }
 }
 
-/// Paints `badges` on a picture from `at` on, as far as they fit before `right`.
+/// Paints `badges` on the picture `frame` from `at` on, as far as they fit before `right`: an icon
+/// alone as a disc, words in a pill. A job says its step in a pill that ends its words where the
+/// picture ends, and how far it is along the picture's foot, as the app's own uploads do.
 pub(in crate::ui) fn paint(
     ui: &Ui,
-    id: egui::Id,
+    (id, frame): (egui::Id, Rect),
     (at, right): (egui::Pos2, f32),
     badges: &[&Badge],
 ) {
@@ -199,43 +202,76 @@ pub(in crate::ui) fn paint(
     for (index, badge) in badges.iter().enumerate() {
         let icon =
             badge.icon.as_ref().map(|icon| icons::Icon::named(&icon.0).unwrap_or(icons::CIRCLE));
-        let words = (!badge.text.is_empty()).then(|| {
-            let font = TypeRole::Small.font();
-            text::line(ui, &badge.text, font, dark.text_primary, f32::INFINITY)
-        });
-        let lead = if icon.is_some() { icons::SIZE_SMALL } else { 0.0 };
-        let width = match &words {
-            Some(words) => {
-                let gap = if icon.is_some() { MARK_ICON_GAP } else { 0.0 };
-                2.0 * MARK_PAD + lead + gap + words.size().x
+        let at = pos2(left, at.y);
+        let rect = match (icon, badge.progress) {
+            (Some(icon), Some(part)) if !badge.text.is_empty() => {
+                let ink = tone(badge.tone, &dark).unwrap_or(dark.text_primary);
+                let rect = card::pill(ui, (frame, at), (icon, &badge.text), (ink, 1.0));
+                let [step, of] = badge.step.unwrap_or([1, 1]);
+                card::bar(ui, frame, part, (step, of));
+                rect
             }
-            None => MARK,
+            _ => match mark(ui, (at, right), icon, badge) {
+                Some(rect) => rect,
+                None => return,
+            },
         };
-        let rect = Rect::from_min_size(pos2(left, at.y), vec2(width, MARK));
-        if rect.right() > right {
-            return;
-        }
-        ui.painter().rect_filled(rect, tokens::RADIUS_PILL, MARK_GROUND);
-        let ink = tone(badge.tone, &dark).unwrap_or(dark.text_primary);
-        let mut x =
-            if words.is_some() { rect.left() + MARK_PAD } else { rect.center().x - lead / 2.0 };
-        if let Some(icon) = icon {
-            let center = pos2(x + lead / 2.0, rect.center().y);
-            icons::paint(ui.painter(), icon, center, icons::SIZE_SMALL, ink);
-            x += lead + MARK_ICON_GAP;
-        }
-        if let Some(words) = words {
-            let at = pos2(x, rect.center().y - words.size().y / 2.0);
-            ui.painter().galley(at, words, dark.text_primary);
-        } else if let Some(part) = badge.progress {
-            ring(ui, rect.center(), part, dark.accent);
-        }
         let hint = if badge.hint.is_empty() { &badge.text } else { &badge.hint };
         if !hint.is_empty() {
             ui.interact(rect, id.with(("added mark", index)), Sense::hover()).on_hover_text(hint);
         }
         left = rect.right() + MARKS_GAP;
     }
+}
+
+/// Paints one mark at `at`; none where it does not fit before `right`.
+fn mark(
+    ui: &Ui,
+    (at, right): (egui::Pos2, f32),
+    icon: Option<icons::Icon>,
+    badge: &Badge,
+) -> Option<Rect> {
+    let dark = theme::DARK;
+    let words = (!badge.text.is_empty()).then(|| {
+        let font = TypeRole::Small.font();
+        text::line(ui, &badge.text, font, dark.text_primary, f32::INFINITY)
+    });
+    let lead = if icon.is_some() { icons::SIZE_SMALL } else { 0.0 };
+    let width = match &words {
+        Some(words) => {
+            let gap = if icon.is_some() { MARK_ICON_GAP } else { 0.0 };
+            2.0 * MARK_PAD + lead + gap + words.size().x
+        }
+        None => MARK,
+    };
+    let rect = Rect::from_min_size(at, vec2(width, MARK));
+    if rect.right() > right {
+        return None;
+    }
+    let is_accent = words.is_none() && badge.progress.is_none() && badge.tone == Tone::Accent;
+    let ink = if is_accent { None } else { tone(badge.tone, &dark) };
+    let ink = ink.unwrap_or(dark.text_primary);
+    let ground = if is_accent { dark.accent } else { MARK_GROUND };
+    let Some(words) = words else {
+        ui.painter().circle_filled(rect.center(), MARK / 2.0, ground);
+        if let Some(icon) = icon {
+            icons::paint(ui.painter(), icon, rect.center(), icons::SIZE_SMALL, ink);
+        }
+        if let Some(part) = badge.progress {
+            ring(ui, rect.center(), part, dark.accent);
+        }
+        return Some(rect);
+    };
+    ui.painter().rect_filled(rect, tokens::RADIUS_PILL, ground);
+    let mut x = rect.left() + MARK_PAD;
+    if let Some(icon) = icon {
+        let center = pos2(x + lead / 2.0, rect.center().y);
+        icons::paint(ui.painter(), icon, center, icons::SIZE_SMALL, ink);
+        x += lead + MARK_ICON_GAP;
+    }
+    let at = pos2(x, rect.center().y - words.size().y / 2.0);
+    ui.painter().galley(at, words, dark.text_primary);
+    Some(rect)
 }
 
 /// `part` of a circle inside a mark, from the top on.

@@ -206,7 +206,9 @@ impl Target for FakeTarget {
         };
         let mut state = self.state();
         let checksum = object.checksum && !state.no_checksums;
-        let session = |upload_id, held| Session { object: name.clone(), upload_id, held, checksum };
+        let clip = object.clip;
+        let session =
+            |upload_id, held| Session { object: name.clone(), upload_id, held, checksum, clip };
         if let Some(resume) = resume {
             let upload = state.uploads.get(&resume.upload_id).ok_or_else(|| missing("upload"))?;
             let held = upload
@@ -313,6 +315,7 @@ impl Target for FakeTarget {
                 upload_id: Some(upload_id.clone()),
                 held: Vec::new(),
                 checksum: false,
+                clip: None,
             })
             .collect())
     }

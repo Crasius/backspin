@@ -97,7 +97,7 @@ Ids are stable: a rule keeps its id, a retired id is never reused, and a retired
 - Enforced by: repo-lint.
 
 ### RL015 test-support-feature
-- Rule: a member manifest turns on a dependency's `test-support` feature only under `[dev-dependencies]` (any target), or forwards it from its own `[features]` list (`test-support = ["bsp-model/test-support"]`). Never in a normal or build dependency (rule `testing`).
+- Rule: a member manifest turns on a dependency's `test-support` feature only under `[dev-dependencies]` (any target), or forwards it from its own `[features]` list (`test-support = ["bsp-model/test-support"]`). Never in a normal or build dependency (rule `testing`), except of a crate that is the tests' own and that other crates name only under `[dev-dependencies]` (`TESTS_OWN` in `src/manifest.rs`: `bsp-addon-stage`).
 - Why: the feature exports fakes and probes to the tests of the crates above. In a normal dependency it would link them into `Backspin.exe` or `Backspin Recorder.exe`.
 - Enforced by: repo-lint on member manifests.
 

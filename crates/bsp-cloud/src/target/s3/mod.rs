@@ -316,8 +316,9 @@ impl Target for S3Target {
         const WHAT: Text = text!("call.begin");
         let prefix = if object.is_full_name { "" } else { &self.prefix };
         let name = place::full_name(prefix, &object.name)?;
-        let checksum = object.checksum && self.sends_checksums();
-        let session = |upload_id, held| Session { object: name.clone(), upload_id, held, checksum };
+        let (checksum, clip) = (object.checksum && self.sends_checksums(), object.clip);
+        let session =
+            |upload_id, held| Session { object: name.clone(), upload_id, held, checksum, clip };
         if let Some(resume) = resume {
             let held = self.held(&name, &resume.upload_id)?;
             return Ok(session(Some(resume.upload_id.clone()), held));
@@ -336,7 +337,8 @@ impl Target for S3Target {
             }
             other => (other?, checksum),
         };
-        let session = |upload_id, held| Session { object: name.clone(), upload_id, held, checksum };
+        let session =
+            |upload_id, held| Session { object: name.clone(), upload_id, held, checksum, clip };
         let upload_id = answer::field(&text, "UploadId").filter(|id| !id.is_empty());
         let upload_id = upload_id.ok_or_else(|| odd(WHAT, text!("odd.no_upload_id")))?;
         Ok(session(Some(upload_id), Vec::new()))

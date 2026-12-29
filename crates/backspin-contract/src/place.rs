@@ -99,7 +99,8 @@ impl Place {
     /// Whether what stands there can belong to this.
     pub const fn takes_topic(&self, topic: &Topic) -> bool {
         match topic {
-            Topic::About | Topic::Organise | Topic::Make | Topic::Share => {
+            Topic::Organise => matches!(self, Self::ClipMenu | Self::GroupMenu | Self::Details),
+            Topic::About | Topic::Make | Topic::Share => {
                 matches!(self, Self::ClipMenu | Self::GroupMenu)
             }
             Topic::Named(_) => matches!(self, Self::Page),
@@ -110,16 +111,21 @@ impl Place {
 
 /// What a [`Contribution`] belongs to in its place, so what is alike stands together whoever adds
 /// it. Which place takes which says [`Place::takes_topic`].
+///
+/// In a clip's menu each has a spot among the app's own entries. The entries of one add-on stand
+/// there below each other, in the order it adds them; those of several fold into one line.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Topic {
-    // Entries of a menu. One of a topic stands there by itself, more fold into one line.
-    /// What the clip belongs to: its match, its run.
+    // Entries of a menu.
+    /// What the clip belongs to: its match, its run. Above Delete, between two lines.
     About,
-    /// Sorts the clip: into a collection, under a tag.
+    /// Sorts the clip: into a collection, under a tag. After Rename; in a clip's details between
+    /// its name and its facts.
     Organise,
-    /// Makes something new from it: a video of the best moments, a copy with clean sound.
+    /// Makes something new from it: a video of the best moments, a copy with clean sound. After
+    /// Export and Re-encode.
     Make,
-    /// Gives it to somebody or to another device.
+    /// Gives it to somebody or to another device. Right under Play, with a line below.
     Share,
     // Pages.
     /// Pages that are one to the user, by a name they share: `matches`, one per game.
@@ -157,6 +163,10 @@ pub struct Contribution {
     /// The game it is for; without one it is for all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game: Option<String>,
+    /// What it is called on a selection of several, with [`COUNT`] where their number stands: `Add
+    /// tag to {count} clips`. Its title without one.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub title_of_many: String,
     /// What it belongs to in its place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<Topic>,
@@ -187,9 +197,17 @@ pub struct Contribution {
     /// ([`WallFilter`]). The app checks it too; the search is no filter.
     #[serde(default, skip_serializing_if = "is_default")]
     pub needs_filter: bool,
-    /// Only for one clip, not for a selection of several.
+    /// Only for one clip. On a selection of several it is not there; one that is asked for its
+    /// entries ([`Does::Asks`]) is asked about the clip whose menu it is.
     #[serde(default, skip_serializing_if = "is_default")]
     pub one_clip: bool,
+    /// It changes the clip: it rests while another change of the clip is being saved, as the app's
+    /// own entries that write do.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub changes_clip: bool,
+    /// It stands as a button too in the bar that shows while clips are selected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_selection: Option<SelectionButton>,
     /// What becomes of it when its place appears or the user picks it.
     #[serde(default, skip_serializing_if = "is_default")]
     pub does: Does,
@@ -213,6 +231,7 @@ impl Contribution {
             title: title.into(),
             icon: None,
             game: None,
+            title_of_many: String::new(),
             group: None,
             submenu: None,
             action: None,
@@ -223,10 +242,38 @@ impl Contribution {
             needs_input: false,
             needs_filter: false,
             one_clip: false,
+            changes_clip: false,
+            on_selection: None,
             does,
             layer: None,
         }
     }
+}
+
+/// A button in the bar of a selection. It runs what the entry in the menu runs, with the
+/// contribution's icon before its words, and the entry's key works on the selection too.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SelectionButton {
+    pub label: String,
+    /// Its tooltip.
+    #[serde(skip_serializing_if = "is_default")]
+    pub hint: String,
+    /// What a screen reader says for it with one clip selected: `Add the 1 clip selected to a
+    /// collection`. The label without one.
+    #[serde(skip_serializing_if = "is_default")]
+    pub name_of_one: String,
+    /// The same for several, with [`COUNT`] where their number stands.
+    #[serde(skip_serializing_if = "is_default")]
+    pub name_of_many: String,
+}
+
+/// What stands for the number of clips in the words of a [`Contribution`].
+pub const COUNT: &str = "{count}";
+
+/// `words` with `count` where [`COUNT`] stands.
+pub fn counted(words: &str, count: usize) -> String {
+    words.replace(COUNT, &count.to_string())
 }
 
 /// What a place is about at the moment.
@@ -407,7 +454,8 @@ pub struct Card {
     pub picture: Option<Picture>,
 }
 
-/// A small mark on a card.
+/// A small mark on a card, in white on a dark ground. An icon alone in [`Tone::Accent`] stands on
+/// that colour; in another tone it has the tone's colour itself.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Badge {
@@ -415,13 +463,21 @@ pub struct Badge {
     pub icon: Option<Icon>,
     #[serde(skip_serializing_if = "is_default")]
     pub text: String,
+    /// Words for an icon alone where there is more room than on a card: beside the player.
+    #[serde(skip_serializing_if = "is_default")]
+    pub long_text: String,
     #[serde(skip_serializing_if = "is_default")]
     pub tone: Tone,
     #[serde(skip_serializing_if = "is_default")]
     pub hint: String,
-    /// How far something is, 0 to 1.
+    /// How far something is, 0 to 1: a ring around an icon alone, with words a bar along the
+    /// picture's foot.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<f32>,
+    /// For a job in steps, which one `progress` is of, and of how many: `[2, 3]`. The bar has a
+    /// piece for each, the last one a short one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<[u8; 2]>,
 }
 
 impl Badge {
@@ -438,9 +494,30 @@ impl Badge {
         self
     }
 
+    /// Words for an icon alone where there is more room than on a card: beside the player.
+    #[must_use]
+    pub fn long_text(mut self, text: impl Into<String>) -> Self {
+        self.long_text = text.into();
+        self
+    }
+
     #[must_use]
     pub fn tone(mut self, tone: Tone) -> Self {
         self.tone = tone;
+        self
+    }
+
+    /// How far it is, 0 to 1.
+    #[must_use]
+    pub fn progress(mut self, part: f32) -> Self {
+        self.progress = Some(part);
+        self
+    }
+
+    /// The step of a job that [`Self::progress`] is of, and how many it has.
+    #[must_use]
+    pub fn step(mut self, at: u8, of: u8) -> Self {
+        self.step = Some([at, of]);
         self
     }
 }

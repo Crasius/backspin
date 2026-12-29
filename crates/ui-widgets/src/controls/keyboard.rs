@@ -1,5 +1,5 @@
-//! A drawing of a keyboard whose keys switch on and off: the keys the recorder stores ("Keys to
-//! record").
+//! A drawing of a keyboard, and of the mouse beside it, whose keys switch on and off: the caps
+//! an overlay shows ("Edit layout") and the keys the recorder stores ("Keys to record").
 //!
 //! - **Keys** stand on a grid of quarter key units, as the caller placed them; the drawing
 //!   takes the width it is given and scales with it. A key that is on is filled in the
@@ -7,13 +7,14 @@
 //!   field with its edge. A key's label shows where the cap is wide enough for it; its name is
 //!   in the tooltip and for screen readers either way.
 //! - **Each key is a tab stop** and a toggled button: Space and Enter switch it as a click does.
+//! - **The marked key** (the one the caller works on) has a ring in the accent colour.
 
 use bsp_model::clip::overlay::KeyPos;
 use egui::accesskit::Role;
 use egui::{FontId, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
-use ui_theme::theme;
 use ui_theme::theme::fonts::{self, TextWeight};
+use ui_theme::theme::{self, tokens};
 
 use crate::layout::row;
 
@@ -34,6 +35,7 @@ pub struct BoardKey<'a> {
     /// What the tooltip and screen readers call it.
     pub name: &'a str,
     pub is_on: bool,
+    pub is_marked: bool,
 }
 
 /// The keys a drawing offers, by position: the keyboard's main block with its function row and the
@@ -98,6 +100,10 @@ pub fn board(ui: &mut Ui, keys: &[BoardKey<'_>], grid: (u16, u16), name: &str) -
             let fill = row::state_fill(ui, &response, ground);
             let edge = Stroke::new(1.0, palette.line_strong);
             ui.painter().rect(rect, RADIUS, fill, edge, StrokeKind::Inside);
+            if key.is_marked {
+                let ring = Stroke::new(tokens::RING_WIDTH, palette.accent);
+                ui.painter().rect_stroke(rect, RADIUS, ring, StrokeKind::Outside);
+            }
             let galley = text::line(ui, key.label, font.clone(), ink, f32::INFINITY);
             if galley.size().x <= rect.width() - 2.0 * GAP {
                 let middle = fonts::optical_center(ui.painter(), &font);

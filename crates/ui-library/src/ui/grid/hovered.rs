@@ -85,7 +85,6 @@ pub(super) fn show(
         is_here: true,
         is_blocked: false,
         is_recording: entry.sidecar.kind == ClipKind::Recording,
-        has_input: page.state.input.found == Some(clip) && !entry.sidecar.input_removed,
         is_selected: page.state.selection.contains(clip),
         many,
         copies: view.copies,
@@ -100,7 +99,7 @@ pub(super) fn show(
     let (ask, has_opened) =
         tile::on_overlay(ui, &response, &about, (chosen(page, clip), has_panel));
     if has_opened {
-        card::answer::opened(ui.ctx(), page, view, clip);
+        card::answer::opened(page, view, clip);
     }
     if let Some(ask) = ask {
         answer(ui.ctx(), page, view, (clip, place), ask, layout);

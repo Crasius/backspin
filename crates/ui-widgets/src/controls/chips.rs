@@ -146,6 +146,18 @@ pub fn tag_chip(ui: &mut Ui, tag: &str, ground: TagGround) -> TagChip {
     TagChip { chip, remove: remove.on_hover_text(name) }
 }
 
+/// The width of a [`tag_chip`] of `tag` where there is room, for rows that plan theirs.
+pub fn tag_width(ui: &Ui, tag: &str) -> f32 {
+    let words = crate::elide::width(ui, tag, TypeRole::Chip.font());
+    TAG_LEFT + words + TAG_GAP + REMOVE + TAG_RIGHT
+}
+
+/// The width of a [`suggestion_chip`] of `label` where there is room.
+pub fn suggestion_width(ui: &Ui, label: &str) -> f32 {
+    let words = crate::elide::width(ui, label, TypeRole::Chip.font());
+    PLUS + PLUS_GAP + words + 2.0 * CHIP_PADDING
+}
+
 /// A suggestion (`.sug`): the plus and `label` on an outline, in the tint colour, named
 /// "+ {label}"; a click adds it.
 pub fn suggestion_chip(ui: &mut Ui, label: &str) -> Response {

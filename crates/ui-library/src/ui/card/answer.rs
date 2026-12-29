@@ -18,8 +18,8 @@ use bsp_model::settings::{ExportPreset, Taken, Template, clip_facts};
 use bsp_store::library::ClipEntry;
 use egui::{Context, Pos2, Rect};
 
-use crate::ui::added::menu::Target;
-use crate::ui::dialog::{Confirming, Removing};
+use crate::ui::added::menu::{self, Target};
+use crate::ui::dialog::Confirming;
 use crate::ui::grid::{clip_at, reading_order};
 use crate::ui::layout::Layout;
 use crate::ui::menu::{Export, Many, Recordings, in_menu, takes};
@@ -39,20 +39,23 @@ pub(in crate::ui) fn respond(
     if out.is_dragged {
         drag(ctx, page, clip);
     }
+    if out.may_open {
+        let clips = chosen_with(page, clip);
+        if let Some(target) = target(page, clip, &clips) {
+            menu::ask(&target);
+        }
+    }
     if out.has_opened {
-        opened(ctx, page, view, clip);
+        opened(page, view, clip);
     }
     if let Some(ask) = out.ask {
         answer(ctx, page, view, (clip, place), ask, layout);
     }
 }
 
-/// What the menu of `clip` needs to know as it opens, on its tile or on the hover overlay: whether
-/// there is recorded input, and the add-ons' entries while their host runs.
-pub(in crate::ui) fn opened(ctx: &Context, page: &mut Page<'_>, view: &mut View<'_>, clip: ClipId) {
-    page.state.input.asked = Some(clip);
-    // The page asks the disk as its next frame starts.
-    ctx.request_repaint();
+/// What the menu of `clip` needs to know as it opens, on its tile or on the hover overlay: the
+/// storages' entries.
+pub(in crate::ui) fn opened(page: &Page<'_>, view: &mut View<'_>, clip: ClipId) {
     if view.copies.is_some() {
         // The clicked clip first, wherever it stands in the selection (`AskOffers`).
         let mut asked = joined_of(page, clip);
@@ -189,7 +192,6 @@ pub(in crate::ui) fn answer(
             let clips = chosen_with(page, clip);
             crate::ui::select::favourite(page, &clips, is_favourite);
         }
-        Ask::RemoveInput => page.state.removing = Some(Removing::new(clip)),
         Ask::Delete => {
             let clips = chosen_with(page, clip);
             page.state.confirming = Some(Confirming::new(clips));
@@ -197,7 +199,7 @@ pub(in crate::ui) fn answer(
         Ask::Blocked => view.actions.push(Action::OpenSettings(SettingsSection::Addons)),
         Ask::Retry => retry(view, clip),
         Ask::Addon(index) => addon(page, view, clip, index),
-        Ask::Added(index, sub) => added(page, clip, (index, sub)),
+        Ask::Added(index, sub) => added(ctx, page, clip, (index, sub)),
     }
     ctx.request_repaint();
 }
@@ -247,11 +249,18 @@ fn addon(page: &mut Page<'_>, view: &mut View<'_>, clip: ClipId, index: usize) {
 
 /// The entry at `at` of those add-ons put into the menu of `clip` (`crate::ui::added::menu`), for
 /// the clip or the selection it is in.
-fn added(page: &Page<'_>, clip: ClipId, at: (usize, Option<usize>)) {
-    let Some(places) = page.places else { return };
+fn added(ctx: &Context, page: &Page<'_>, clip: ClipId, at: (usize, Option<usize>)) {
     let clips = chosen_with(page, clip);
-    let target = Target { places, place: Place::ClipMenu, model: page.model, clips: &clips };
-    crate::ui::added::menu::pick(&target, at);
+    if let Some(target) = target(page, clip, &clips) {
+        menu::pick(&target, menu::tile_of(ctx, clip), at);
+    }
+}
+
+/// What the add-ons' part of the menu of `clip` is about, on `clips`.
+fn target<'a>(page: &'a Page<'_>, clip: ClipId, clips: &'a [ClipId]) -> Option<Target<'a>> {
+    let (place, model) = (Place::ClipMenu, page.model);
+    let is_saving = clips.iter().any(|clip| model.is_pending(*clip));
+    Some(Target { places: page.places?, place, model, clips, at: Some(clip), is_saving })
 }
 
 /// "Try again" on `clip`'s failed upload: its add-on's upload again (`super::UPLOAD_NOW`).

@@ -130,7 +130,7 @@ pub fn library_head(
         let natural = state.width(&ends) + 2.0 * STATE_PAD;
         let page = pages::navigation(&mut controls, addons.pages, addons.current, NAVIGATION_KEEP);
         if let Some(library) = &mut library {
-            library.show_head(&mut controls, natural + tokens::HEAD_GAP);
+            library.show_head(&mut controls, Some(&addons.host.places));
         }
         let used = controls.min_rect().right();
         let status = Rect::from_min_max(
@@ -139,8 +139,7 @@ pub fn library_head(
         );
         let room = (free_right - used - tokens::HEAD_GAP).max(0.0);
         // A hole in the caption, the state leaves the drag room free (module doc).
-        let words = room - HEAD_DRAG_ROOM - 2.0 * STATE_PAD;
-        let width = state.width_in(&ends, words) + 2.0 * STATE_PAD;
+        let width = natural.min(room - HEAD_DRAG_ROOM);
         let button = (width >= STATE_MIN).then(|| {
             let (rect, response) =
                 ends.allocate_exact_size(vec2(width, tokens::HEAD_CONTROL), Sense::click());

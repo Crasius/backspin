@@ -13,6 +13,7 @@
 //! the user can read what it may do, all without starting it.
 
 mod permission;
+mod rule;
 mod setting;
 
 use std::collections::BTreeMap;
@@ -20,11 +21,12 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::op::{Op, SignIn};
-use crate::place::{Contribution, Place, Topic};
+use crate::place::{Contribution, Does, Place, Topic};
 use crate::view::Icon;
 use crate::{Blob, decode, icons, is_default, keys, name_of};
 pub(crate) use permission::is_host;
 pub use permission::{Entered, Permission, Wish, is_this_pc, missing_for, reaches};
+pub use rule::{Matter, Rule};
 pub use setting::{Setting, SettingChoice, SettingKind, SettingValue, SettingValues};
 
 /// What makes a folder a package.
@@ -127,6 +129,14 @@ impl Package {
         for own in &mut self.setup.contributions {
             let place = format!("contributions.{}", own.id);
             each(&format!("{place}.title"), &mut own.title);
+            each(&format!("{place}.title_of_many"), &mut own.title_of_many);
+            if let Some(button) = &mut own.on_selection {
+                let place = format!("{place}.on_selection");
+                each(&format!("{place}.label"), &mut button.label);
+                each(&format!("{place}.hint"), &mut button.hint);
+                each(&format!("{place}.name_of_one"), &mut button.name_of_one);
+                each(&format!("{place}.name_of_many"), &mut button.name_of_many);
+            }
             if let Some(submenu) = &mut own.submenu {
                 each(&format!("{place}.submenu"), submenu);
             }
@@ -136,6 +146,9 @@ impl Package {
         }
         for (at, wish) in self.setup.permissions.iter_mut().enumerate() {
             each(&format!("permissions.{at}.reason"), &mut wish.reason);
+        }
+        for own in &mut self.setup.rules {
+            each(&format!("rules.{}", name_of(&own.about)), &mut own.rule);
         }
         for own in &mut self.setup.settings {
             let place = format!("settings.{}", own.key);
@@ -161,6 +174,18 @@ impl Package {
             each("theme.name", &mut theme.name);
         }
     }
+
+    /// The hosts it may reach: one and everything below it (`*.example.com`) is one.
+    pub fn servers(&self) -> impl Iterator<Item = &str> {
+        let hosts = || {
+            self.setup.permissions.iter().filter_map(|wish| match &wish.permission {
+                Permission::Internet(host) => Some(host.as_str()),
+                _ => None,
+            })
+        };
+        let is_named = move |host: &str| hosts().any(|other| other == host);
+        hosts().filter(move |host| !host.strip_prefix("*.").is_some_and(is_named))
+    }
 }
 
 /// What an add-on says about itself when it is set up.
@@ -170,6 +195,10 @@ pub struct Setup {
     pub contributions: Vec<Contribution>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub permissions: Vec<Wish>,
+    /// What it says of itself on the Add-ons page, a line for each thing at most. What it may do and
+    /// says no rule for stands there in Backspin's words and with the reason of the permission.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rule>,
     /// The topics it listens to.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub listens: Vec<String>,
@@ -209,6 +238,11 @@ pub struct Setup {
 }
 
 impl Setup {
+    /// Whether it keeps clips elsewhere.
+    pub fn is_storage(&self) -> bool {
+        self.contributions.iter().any(|own| own.place == Place::Storage)
+    }
+
     /// What is wrong with it, a sentence for each. `pack` and a test refuse it with these, and so
     /// does whoever reads a package: nobody has to have made it with `pack`.
     pub fn problems(&self) -> Vec<String> {
@@ -223,6 +257,7 @@ impl Setup {
                     .push(format!("`{}`: the place `{place}` takes none that `{does}`", own.id));
             }
             problems.extend(no_group(own));
+            problems.extend(no_button(own));
             if !ids.insert(&own.id) {
                 problems.push(format!(
                     "two things are called `{}`: give one of them another name with `.id(\"..\")`",
@@ -262,8 +297,8 @@ impl Setup {
             }
         }
         problems.extend(self.unreachable());
-        let has_storage = self.contributions.iter().any(|own| own.place == Place::Storage);
-        if has_storage && !self.permissions.iter().any(|own| own.permission == Permission::Storage)
+        if self.is_storage()
+            && !self.permissions.iter().any(|own| own.permission == Permission::Storage)
         {
             problems.push("a storage needs `app.may(Permission::Storage, \"..\")`".to_owned());
         }
@@ -286,6 +321,7 @@ impl Setup {
                 .push(format!("the user is not told why; write it into the last \"\" of {call}"));
         }
         problems.extend(self.permissions.iter().filter_map(|wish| wish.permission.problem()));
+        problems.extend(rule::problems(&self.rules));
         problems
     }
 
@@ -367,6 +403,15 @@ fn no_group(own: &Contribution) -> Option<String> {
     }
 }
 
+/// Why `own` cannot have a button for a selection.
+fn no_button(own: &Contribution) -> Option<String> {
+    let has_place = own.place == Place::ClipMenu && !own.one_clip && own.does == Does::Runs;
+    (own.on_selection.is_some() && !has_place).then(|| {
+        let who = &own.id;
+        format!("`{who}`: only an entry of a clip's menu that runs on several clips has a button")
+    })
+}
+
 /// Why `id` cannot be one, and what could.
 fn no_id(id: &str) -> Option<String> {
     let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
@@ -427,6 +472,40 @@ mod tests {
         let reason = "to notice kills".to_owned();
         own.permissions.push(Wish { permission: Permission::Game, reason });
         assert_eq!(own.problems(), [""; 0]);
+    }
+
+    #[test]
+    fn a_rule_says_something_and_stands_once() {
+        let rule = |about, rule: &str| Rule { about, rule: rule.to_owned() };
+        let problems = |rules: Vec<Rule>| Setup { rules, ..Setup::default() }.problems().len();
+        let says = "Connects only to the server you enter.";
+        assert_eq!(problems(vec![rule(Matter::Network, says), rule(Matter::Clips, "Reads.")]), 0);
+        assert_eq!(problems(vec![rule(Matter::Network, " ")]), 1);
+        assert_eq!(problems(vec![rule(Matter::Network, says), rule(Matter::Network, says)]), 1);
+    }
+
+    /// A package from tomorrow is read today: what it says about a new matter stays a rule.
+    #[test]
+    fn a_rule_about_something_newer_is_still_read() {
+        let json = r#"{"id":"a","rules":[{"about":"Hologram","rule":"Draws in the air."}]}"#;
+        let own: Package = serde_json::from_str(json).unwrap();
+        assert_eq!(own.setup.rules[0].about, Matter::Newer);
+        assert_eq!(own.setup.rules[0].rule, "Draws in the air.");
+        assert_eq!(own.setup.problems(), [""; 0]);
+    }
+
+    #[test]
+    fn a_host_and_what_is_below_it_are_one_server() {
+        let hosts = ["cloud.example.com", "s3.example.com", "*.s3.example.com", "*.other.com"];
+        let wish = |host: &&str| {
+            let permission = Permission::Internet((*host).to_owned());
+            Wish { permission, reason: "to keep clips".to_owned() }
+        };
+        let permissions = hosts.iter().map(wish).collect();
+        let own =
+            Package { setup: Setup { permissions, ..Setup::default() }, ..Package::default() };
+        let servers: Vec<&str> = own.servers().collect();
+        assert_eq!(servers, ["cloud.example.com", "s3.example.com", "*.other.com"]);
     }
 
     fn setting(key: &str, kind: SettingKind) -> Setting {
@@ -559,7 +638,6 @@ mod tests {
 
     #[test]
     fn a_place_refuses_what_it_has_no_use_for() {
-        use crate::place::Does;
         let problems = |place: Place, does: Does| {
             let own = Contribution { does, ..Contribution::new("own", place, "Own") };
             Setup { contributions: vec![own], ..Setup::default() }.problems()
@@ -569,6 +647,18 @@ mod tests {
         let told = ["`own`: the place `Command` takes none that `Shows`"];
         assert_eq!(problems(Place::Command, Does::Shows), told);
         assert_eq!(problems(Place::Page, Does::Runs).len(), 1);
+    }
+
+    #[test]
+    fn only_an_entry_that_runs_on_several_clips_has_a_button_for_a_selection() {
+        let problems = |place: Place, one_clip: bool| {
+            let on_selection = Some(crate::place::SelectionButton::default());
+            let own = Contribution::new("own", place, "Own");
+            let own = Contribution { one_clip, on_selection, ..own };
+            Setup { contributions: vec![own], ..Setup::default() }.problems().len()
+        };
+        assert_eq!(problems(Place::ClipMenu, false), 0);
+        assert_eq!((problems(Place::ClipMenu, true), problems(Place::GroupMenu, false)), (1, 1));
     }
 
     #[test]

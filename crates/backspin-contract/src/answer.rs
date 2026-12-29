@@ -11,8 +11,6 @@
 //! assert_eq!(answer::FILE.read(&sent).unwrap().0, b"[]");
 //! ```
 
-use std::marker::PhantomData;
-
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -22,7 +20,10 @@ use crate::storage::Published;
 use crate::{Blob, Malformed, decode, encode};
 
 /// One kind of answer.
-pub struct Kind<T>(PhantomData<fn() -> T>);
+pub struct Kind<T> {
+    write: fn(&T) -> Vec<u8>,
+    read: fn(&[u8]) -> Result<T, Malformed>,
+}
 
 impl<T> Clone for Kind<T> {
     fn clone(&self) -> Self {
@@ -32,18 +33,18 @@ impl<T> Clone for Kind<T> {
 
 impl<T> Copy for Kind<T> {}
 
-impl<T: Serialize + DeserializeOwned> Kind<T> {
+impl<T> Kind<T> {
     pub fn write(self, value: &T) -> Blob {
-        Blob(encode(value))
+        Blob((self.write)(value))
     }
 
     pub fn read(self, sent: &Blob) -> Result<T, Malformed> {
-        decode(&sent.0)
+        (self.read)(&sent.0)
     }
 }
 
-const fn kind<T>() -> Kind<T> {
-    Kind(PhantomData)
+const fn kind<T: Serialize + DeserializeOwned>() -> Kind<T> {
+    Kind { write: encode::<T>, read: decode::<T> }
 }
 
 /// `Op::ReadFile`: what is in the file.

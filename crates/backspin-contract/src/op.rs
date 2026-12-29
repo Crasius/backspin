@@ -492,6 +492,7 @@ pub struct Fault {
     pub text: String,
 }
 
+/// Why an operation did not work, for code that goes on another way then.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FaultKind {
     /// The add-on has no permission for it.

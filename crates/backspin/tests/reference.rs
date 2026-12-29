@@ -1,6 +1,8 @@
 //! `docs/addons/reference.md` is written from the code by this test, so it says what is there. After
 //! a change run it once with `BACKSPIN_WRITE_REFERENCE=1` and commit the page.
 
+#![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -120,7 +122,8 @@ fn described(items: &[Item], name: &str, traits: &[&str]) -> (String, Vec<(Strin
     }
     for item in items {
         match item {
-            Item::Impl(own) if own.trait_.is_none() && is_of(own, name) => {
+            // What a permission does is the host's business.
+            Item::Impl(own) if own.trait_.is_none() && is_of(own, name) && name != "Permission" => {
                 for item in &own.items {
                     if let syn::ImplItem::Fn(own) = item
                         && is_open(&own.vis)

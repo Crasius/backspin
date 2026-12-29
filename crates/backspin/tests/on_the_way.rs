@@ -1,6 +1,11 @@
 //! A request to a program on this PC: while it is on its way, when it is answered, when nobody
 //! answers, and what a lane shows of it.
 
+#![expect(
+    clippy::unused_self,
+    reason = "a place is a method, whether it looks at the add-on or not"
+)]
+
 use backspin::contract::op::Op;
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip};

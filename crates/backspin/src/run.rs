@@ -22,7 +22,6 @@ use backspin_contract::place::{Content, Subject};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, encode, name_of, try_encode};
 use serde::Serialize;
-use serde::de::DeserializeOwned;
 
 use crate::action::{Handler, Task};
 use crate::error::{Error, Result};
@@ -657,10 +656,7 @@ type Read<R> = Box<dyn Fn(Blob) -> Result<R>>;
 
 impl<R> Ask<R> {
     /// The next word on how it goes, before its result.
-    pub(crate) async fn progress<P: Serialize + DeserializeOwned>(
-        &mut self,
-        kind: Kind<P>,
-    ) -> Option<P> {
+    pub(crate) async fn progress<P>(&mut self, kind: Kind<P>) -> Option<P> {
         let blob = std::future::poll_fn(|cx| {
             let mut waiting = self.waiting.borrow_mut();
             if let Some(data) = waiting.progress.pop_front() {
@@ -717,7 +713,7 @@ impl<R> Drop for Ask<R> {
 }
 
 /// Has the app do something and waits for what it answers.
-pub(crate) fn work<R: Serialize + DeserializeOwned + 'static>(op: Op, kind: Kind<R>) -> Ask<R> {
+pub(crate) fn work<R: 'static>(op: Op, kind: Kind<R>) -> Ask<R> {
     start(op, Box::new(move |blob| Ok(kind.read(&blob)?)))
 }
 

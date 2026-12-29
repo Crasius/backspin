@@ -81,7 +81,7 @@ fn one(
                     return Err(syn::Error::new_spanned(&own.pat, "give the argument a name"));
                 };
                 names.push(&name.ident);
-                types.push(&own.ty);
+                types.push(&*own.ty);
             }
         }
     }
@@ -109,7 +109,7 @@ fn one(
 }
 
 /// The types of a method as one number, never 0: FNV-1a over how they are written.
-fn shape(types: &[&Box<syn::Type>], output: &syn::Type) -> u64 {
+fn shape(types: &[&syn::Type], output: &syn::Type) -> u64 {
     let words = quote!(#(#types,)* -> #output).to_string();
     let bytes = words.bytes().filter(|byte| !byte.is_ascii_whitespace());
     let hash = bytes.fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {

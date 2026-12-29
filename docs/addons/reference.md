@@ -254,7 +254,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 ## Why something failed
 
-`FaultKind`: 
+`FaultKind`: Why an operation did not work, for code that goes on another way then.
 
 | | |
 |---|---|
@@ -285,9 +285,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `Permission::Storage` | Keep copies of clips in the place the user sets up, and take a video off this PC once its copy is checked and the user wants that. |
 | `Permission::Input` | See which keys were pressed and how the mouse moved while a clip was recorded. |
 | `Permission::Sound` | Hear the sound of clips, the user's own voice too, and put another in its place in a copy. |
-| `.missing() -> String` | What an operation that needs it says while `setup` does not ask for it: the line to add. |
-| `.tells_of_user() -> bool` | Whether it gives an add-on something of the user themselves: what they said, what they typed. |
-| `.covers(asked: &Self) -> bool` | Whether this one, granted, covers `asked`. |
 
 ## Icons
 

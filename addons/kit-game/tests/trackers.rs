@@ -269,6 +269,7 @@ thread_local! {
 
 impl Addon for Listener {
     fn setup(app: &mut Setup<Self>) {
+        app.may(Permission::Game, "to hear what the game says");
         kit_game::install(app, &game_league::GAME).seen(|_, seen| {
             let heard = (seen.source, seen.path.to_owned(), seen.body.len());
             HEARD.with_borrow_mut(|own| own.push(heard));

@@ -19,8 +19,6 @@ use backspin_contract::answer::Kind;
 use backspin_contract::clip::ClipId;
 use backspin_contract::message::Ticket;
 use backspin_contract::op::{Fault, FaultKind, Op};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 
 use crate::core::Event;
 use crate::library::{Library, fault};
@@ -122,7 +120,7 @@ impl Work {
     }
 
     /// Tells the add-on how it goes: [`backspin_contract::answer::PART`] for most.
-    pub fn progress<T: Serialize + DeserializeOwned>(&self, kind: Kind<T>, data: &T) {
+    pub fn progress<T>(&self, kind: Kind<T>, data: &T) {
         self.send(Event::Progress { key: self.key.clone(), data: kind.write(data) });
     }
 

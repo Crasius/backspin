@@ -29,9 +29,11 @@
 //!
 //! - [`look`]: the look values and the presets.
 //! - [`keys`]: key positions, key sets and the caps.
+//! - [`of_addon`]: an overlay as the settings of the add-ons that draw it now.
 
 pub mod keys;
 pub mod look;
+pub mod of_addon;
 
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize};

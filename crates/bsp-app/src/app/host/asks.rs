@@ -290,12 +290,8 @@ fn take_folder(app: &mut App, now: f64) {
     match (whom, picked) {
         (Folder::Ask(ask), picked) => app.host.places.answer(ask, Ok(encode(&picked))),
         (Folder::Setting(id, key), Some(folder)) => {
-            let addons = app.host.places.addons();
-            if let Some(addon) = addons.iter().find(|addon| addon.package.id == id) {
-                let mut values = super::values::standing(addon);
-                values.insert(key, backspin_contract::package::SettingValue::Text(folder));
-                app.host.places.save_settings(&id, None, &values);
-            }
+            let folder = backspin_contract::package::SettingValue::Text(folder);
+            app.host.places.save_settings(&id, ui_view::For::All, &[(key, Some(folder))].into());
         }
         (Folder::Install, Some(path)) => app.host.places.send(ToHost::Install { path }),
         (Folder::Setting(..) | Folder::Install, None) => {}

@@ -47,6 +47,10 @@
 //! fetches, re-encodes and sends up again. The app asks once before it starts (`bsp-app`,
 //! `recodes`).
 //!
+//! **Remove input data** closes the entries about the clip's files, on a clip with recorded input
+//! and on one clip alone: the mouse and the keys recorded with it go for good, the video stays. The
+//! page asks the disk when the menu opens ([`super::Input`]), so the entry is there a frame later.
+//!
 //! **What other add-ons put here** (`super::added::menu`) stands last before Delete, under a
 //! separator of its own.
 //!
@@ -82,6 +86,8 @@ pub(super) struct Facts<'a> {
     pub is_blocked: bool,
     /// The clip is a long recording: Split into clips stands after Export (module doc).
     pub is_recording: bool,
+    /// There is input recorded with the clip (module doc, Remove input data).
+    pub has_input: bool,
     /// The clip is in the multi-selection: Select reads Deselect.
     pub is_selected: bool,
     /// The selection of two clips or more the clip is in, which the menu acts on (module doc);
@@ -223,7 +229,14 @@ impl Rest {
 fn rest(ask: Option<Ask>, facts: &Facts<'_>) -> Rest {
     let writes = matches!(
         ask,
-        Some(Ask::Favourite(_) | Ask::Rename | Ask::Delete | Ask::Details | Ask::Recode(_))
+        Some(
+            Ask::Favourite(_)
+                | Ask::Rename
+                | Ask::Delete
+                | Ask::Details
+                | Ask::Recode(_)
+                | Ask::RemoveInput
+        )
     );
     let file = matches!(ask, Some(Ask::Reveal | Ask::CopyFile | Ask::Export(_) | Ask::Split));
     let Some(many) = facts.many else {
@@ -326,6 +339,11 @@ pub(super) fn show(ui: &Ui, owner: &Response, facts: &Facts<'_>) -> Option<Ask> 
     let recode_sub = Menu::new(&recode_items);
     if recodes.is_some() {
         rows.insert(EXPORT_AT + 1, (recode_row(&words, facts, &recode_sub), None));
+    }
+    if facts.has_input && facts.many.is_none() {
+        // The last of the app's own, before the separator that stands over Delete.
+        let remove = rest(Some(Ask::RemoveInput), facts).on(Entry::item(t!("menu.remove_input")));
+        rows.insert(rows.len() - 2, (remove, Some(Ask::RemoveInput)));
     }
     let lines = lines(facts);
     let line_entries = added::beside(&lines);
@@ -508,6 +526,7 @@ mod tests {
             is_here: true,
             is_blocked: false,
             is_recording: false,
+            has_input: false,
             is_selected: false,
             many: None,
             copies: None,

@@ -18,6 +18,11 @@
 //! writer waits for it at most [`WAIT`] and then fails with a sentence. It is held for one small
 //! read and one write; no writer runs on a pipeline thread.
 //!
+//! **What a write leaves alone.** The app writes a sidecar whole, but a field the change did not
+//! touch goes back in the file's own words ([`Held`]), and so does one this build does not know or
+//! cannot read: a newer Backspin's, an add-on's, an old overlay's. Only the lists whose shape
+//! changed with a version are told anew in a file from before it.
+//!
 //! **This crate's tests** name their locks apart (`Local\Backspin-Sidecar.test-<scope>.<clip
 //! id>`, the scope the test process's id): their clips have small ids such as 1, which the
 //! tests of other crates and checkouts use too, and the session's names are shared by every
@@ -36,6 +41,7 @@ use std::time::Duration;
 
 use bsp_model::clip::{SIDECAR_VERSION, Sidecar};
 use bsp_model::ids::ClipId;
+use serde_json::{Map, Value};
 
 use crate::platform::HeldMutex;
 use crate::{at_path, atomic};
@@ -75,10 +81,62 @@ fn name(clip: ClipId) -> String {
     format!(r"Local\Backspin-Sidecar.test-{}.{clip}", tests::scope())
 }
 
-/// Reads the sidecar at `path` as it is now, refusing a file of another clip.
-pub(crate) fn read_now(path: &Path, clip: ClipId) -> io::Result<Sidecar> {
-    let bytes = fs::read(path).map_err(|e| at_path(e, path))?;
-    let sidecar: Sidecar = serde_json::from_slice(&bytes)
+/// A sidecar read to be changed (module doc, What a write leaves alone).
+pub(crate) struct Held {
+    pub sidecar: Sidecar,
+    /// The file's own words, and those this build has for the sidecar it read from them.
+    file: Map<String, Value>,
+    was: Map<String, Value>,
+}
+
+impl Held {
+    /// Reads the sidecar at `path` as it is now, refusing a file of another clip.
+    pub fn read(path: &Path, clip: ClipId) -> io::Result<Self> {
+        let bytes = fs::read(path).map_err(|e| at_path(e, path))?;
+        let sidecar = parsed(&bytes, path, clip)?;
+        let file = serde_json::from_slice(&bytes)
+            .map_err(|e| at_path(io::Error::new(io::ErrorKind::InvalidData, e), path))?;
+        Ok(Self { was: words(&sidecar)?, sidecar, file })
+    }
+
+    /// Applies `change` and takes today's version. The id stays: a change of it is refused.
+    pub fn change(&mut self, change: impl FnOnce(&mut Sidecar)) -> io::Result<()> {
+        let id = self.sidecar.id;
+        change(&mut self.sidecar);
+        if self.sidecar.id != id {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "a clip's id never changes"));
+        }
+        self.sidecar.version = self.sidecar.version.max(SIDECAR_VERSION);
+        Ok(())
+    }
+
+    /// Writes the sidecar to `path`, atomically; the caller holds the clip's lock.
+    pub fn write(&self, path: &Path) -> io::Result<()> {
+        let mut now = words(&self.sidecar)?;
+        let version = self.file.get("version").and_then(Value::as_u64).unwrap_or(0);
+        let is_older = version < u64::from(SIDECAR_VERSION);
+        for (key, own) in &self.file {
+            let is_told_anew = key == "cloud" || (is_older && RESHAPED.contains(&key.as_str()));
+            if !is_told_anew && self.was.get(key) == now.get(key) {
+                now.insert(key.clone(), own.clone());
+            }
+        }
+        atomic::write_json(path, &Value::Object(now))
+    }
+}
+
+/// The fields whose shape changed with a version: a write tells them in today's.
+const RESHAPED: [&str; 4] = ["markers", "kinds", "labels", "copies"];
+
+fn words(sidecar: &Sidecar) -> io::Result<Map<String, Value>> {
+    match serde_json::to_value(sidecar)? {
+        Value::Object(own) => Ok(own),
+        _ => Err(io::Error::new(io::ErrorKind::InvalidData, "a sidecar is an object")),
+    }
+}
+
+fn parsed(bytes: &[u8], path: &Path, clip: ClipId) -> io::Result<Sidecar> {
+    let sidecar: Sidecar = serde_json::from_slice(bytes)
         .map_err(|e| at_path(io::Error::new(io::ErrorKind::InvalidData, e), path))?;
     if sidecar.id != clip {
         let other = io::Error::new(io::ErrorKind::InvalidData, "the file holds another clip");
@@ -87,23 +145,25 @@ pub(crate) fn read_now(path: &Path, clip: ClipId) -> io::Result<Sidecar> {
     Ok(sidecar)
 }
 
+/// The sidecar at `path` as it is now, for a caller that only reads; a file of another clip is
+/// refused.
+pub(crate) fn read_now(path: &Path, clip: ClipId) -> io::Result<Sidecar> {
+    parsed(&fs::read(path).map_err(|e| at_path(e, path))?, path, clip)
+}
+
 /// Applies `change` to the sidecar of `clip` as the file at `path` holds it now and writes it
-/// atomically in today's version; the caller holds the clip's lock. The id stays: a change of
-/// it is refused, and nothing is written. A file of an older version is written with its markers
-/// in today's shape and the kinds reading it filled in (`bsp_model::clip`, module `kinds`).
+/// atomically in today's version; the caller holds the clip's lock. A file of an older version is
+/// written with its markers in today's shape and the kinds reading it filled in
+/// (`bsp_model::clip`, module `kinds`).
 pub(crate) fn change_file(
     path: &Path,
     clip: ClipId,
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<Sidecar> {
-    let mut sidecar = read_now(path, clip)?;
-    change(&mut sidecar);
-    if sidecar.id != clip {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a clip's id never changes"));
-    }
-    sidecar.version = sidecar.version.max(SIDECAR_VERSION);
-    atomic::write_json(path, &sidecar)?;
-    Ok(sidecar)
+    let mut held = Held::read(path, clip)?;
+    held.change(change)?;
+    held.write(path)?;
+    Ok(held.sidecar)
 }
 
 #[cfg(test)]

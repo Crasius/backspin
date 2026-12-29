@@ -32,8 +32,9 @@ use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
 use bsp_i18n::t;
+use bsp_model::clip::overlay::of_addon;
 use bsp_store::packages::file_name;
-use bsp_store::{AppPaths, atomic, json_file};
+use bsp_store::{AppPaths, atomic, json_file, settings_file};
 use oauth2::basic::BasicTokenResponse;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -71,6 +72,21 @@ pub(crate) enum By {
     AddOn,
 }
 
+/// The first settings of one of the two add-ons that draw what was the app's own input overlay:
+/// the look the user gave it, for all games and per game (`bsp_model::clip::overlay::of_addon`).
+fn of_old_overlay(paths: &AppPaths, addon: &str) -> Option<Settings> {
+    if !of_addon::ALL.contains(&addon) {
+        return None;
+    }
+    let old = settings_file::load(paths).settings.overlay;
+    let own = |overlay| of_addon::values(addon, overlay);
+    let games = old
+        .games
+        .iter()
+        .filter_map(|(game, overlay)| Some((game.as_str().to_owned(), own(overlay)?)));
+    Some(Settings { values: own(&old.defaults)?, games: games.collect() })
+}
+
 pub(crate) struct Keep {
     file: PathBuf,
     data: PathBuf,
@@ -102,9 +118,17 @@ fn held<T>(own: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Keep {
     pub(crate) fn open(paths: &AppPaths, package: &Package, secrets: KeyStore) -> Self {
         let file = paths.addon_settings_file(&package.id);
-        let loaded = json_file::load_json(&file);
+        let mut loaded = json_file::load_json(&file);
         if let Some(note) = &loaded.note {
             tracing::warn!("The settings of {} start over: {note:?}", package.id);
+        }
+        if !file.exists()
+            && let Some(old) = of_old_overlay(paths, &package.id)
+        {
+            if let Err(error) = json_file::save_json(&file, &old) {
+                tracing::warn!("The old look of {} was not kept: {error}", package.id);
+            }
+            loaded.value = old;
         }
         let settings = package.setup.settings.iter();
         let secret = settings.filter(|own| matches!(own.kind, SettingKind::Secret { .. }));
@@ -130,6 +154,13 @@ impl Keep {
             values.extend(own.clone());
         }
         (!values.is_empty()).then(|| Blob(encode(&values)))
+    }
+
+    /// What the user set for a game alone, by game, each an encoded map.
+    pub(crate) fn games(&self) -> BTreeMap<String, Blob> {
+        let settings = held(&self.settings);
+        let games = settings.games.iter();
+        games.map(|(game, own)| (game.clone(), Blob(encode(own)))).collect()
     }
 
     /// Takes changed values, an encoded map from key to value; a null takes a value back to the
@@ -340,6 +371,8 @@ const fn takes(bytes: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use backspin_contract::package::{Setting, Setup};
+    use bsp_model::clip::overlay::{MousePreset, MouseStyle};
+    use bsp_model::game::GameId;
     use serde_json::json;
 
     use super::*;
@@ -380,6 +413,28 @@ mod tests {
         let back = Blob(encode(&json!({"longest": null})));
         keep(&scratch).change_settings(Some("cs2"), &back, By::User).unwrap();
         assert_eq!(read(keep(&scratch).settings(Some("cs2")))["longest"], json!(60));
+    }
+
+    /// The look the user gave the overlay the app drew itself is the first one of its add-on, once:
+    /// what they change there afterwards stays, whatever the old settings say.
+    #[test]
+    fn the_old_look_is_read_at_the_first_start_and_never_again() {
+        let scratch = Scratch::new("old-look");
+        let mut settings = settings_file::load(&scratch.paths).settings;
+        settings.overlay.defaults.mouse.style = MouseStyle::Preset(MousePreset::Heat);
+        let mut own = settings.overlay.defaults.clone();
+        own.mouse.style = MouseStyle::Preset(MousePreset::Ink);
+        settings.overlay.set_for_game(&GameId::new("cs2"), own);
+        settings_file::save(&scratch.paths, &settings).unwrap();
+        let open = || {
+            let package = Package { id: "mouse-overlay".into(), ..Package::default() };
+            Keep::open(&scratch.paths, &package, KeyStore::in_memory())
+        };
+        assert_eq!(read(open().settings(None)), json!({"look": "Heat"}));
+        assert_eq!(read(open().settings(Some("cs2"))), json!({"look": "Ink"}));
+        let back = Blob(encode(&json!({"look": null})));
+        open().change_settings(None, &back).unwrap();
+        assert_eq!(open().settings(None), None, "taken back, and it stays so");
     }
 
     #[test]

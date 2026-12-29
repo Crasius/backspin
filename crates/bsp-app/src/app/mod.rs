@@ -194,6 +194,7 @@ impl App {
         set_language(parts.settings.settings.general.language.over(parts.language));
         let moves = addons::moving::Moves::new(&mut parts);
         let host = host_of(&mut parts, ctx);
+        parts.ui_state.value.take_old_places(&parts.settings.settings.overlay.defaults);
         let Parts {
             paths, settings, ui_state, clock, utc_offset_minutes, pictures, recorder, ..
         } = parts;

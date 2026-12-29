@@ -23,6 +23,7 @@
 mod storage;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
@@ -36,7 +37,7 @@ use backspin_contract::link::{
 };
 use backspin_contract::message::{Changed, FromAddon, GameRun, ToAddon, ViewId, topic};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, Target};
-use backspin_contract::package::{Package, Permission};
+use backspin_contract::package::{CLIP_SETTINGS, Package, Permission};
 use backspin_contract::{Blob, CONTRACT, answer, decode, encode};
 use bsp_i18n::t;
 use bsp_ipc::{ClientId, FromClient};
@@ -157,6 +158,11 @@ pub(crate) enum Event {
         place: String,
     },
     Clips(ClipsChanged),
+    /// What the user set for a clip did not get into its file.
+    NotKept {
+        addon: String,
+        text: String,
+    },
     /// A package the client asked for lies in its place, or why it does not.
     Installed {
         client: ClientId,
@@ -450,6 +456,7 @@ impl Core {
                 }
             }
             Event::Finished { key, result } => self.finish(&key, result),
+            Event::NotKept { addon, text } => self.not_kept(&addon, &io::Error::other(text)),
             Event::Progress { key, data } => {
                 if self.open.contains_key(&key) {
                     self.mail(&key, ToAddon::Progress { ticket: key.ticket, data });
@@ -823,7 +830,19 @@ impl Core {
                     self.storage_changed(&addon);
                 }
             }
-            ToHost::SaveSettings { addon, game, values } => {
+            ToHost::SaveSettings { addon, clip: Some(clip), values, .. } => {
+                let op = ClipOp::SetFacts {
+                    name: CLIP_SETTINGS.to_owned(),
+                    values: vec![(clip, values)],
+                };
+                let (events, own) = (self.parts.events.clone(), addon.clone());
+                self.parts.librarian.change(&addon, op, move |result| {
+                    if let Err(Fault { text, .. }) = result {
+                        let _ending = events.send(Event::NotKept { addon: own, text });
+                    }
+                });
+            }
+            ToHost::SaveSettings { addon, game, clip: None, values } => {
                 let Some(own) = self.addons.get(&addon) else { return };
                 if let Err(error) = own.keep.change_settings(game.as_deref(), &values, By::User) {
                     self.not_kept(&addon, &error);
@@ -1787,6 +1806,7 @@ impl Core {
             condition: self.condition(own),
             refused: own.choice.refused.clone(),
             settings: own.keep.settings(None).unwrap_or_default(),
+            games: own.keep.games(),
             secrets: own.keep.secrets_set(),
             entered: own.keep.entered(),
             memory: own.usage.memory.load(Ordering::Relaxed),

@@ -118,6 +118,7 @@
     "needs_addon": "Braucht sein Add-on"
   },
   "fail": {
+    "input": "Die Eingabedaten {named, select, true {von „{title}“} other {des Clips}} ließen sich nicht entfernen: {reason}",
     "star": "{named, select, true {„{title}“} other {Der Clip}} ließ sich nicht zu den Favoriten hinzufügen: {reason}",
     "unstar": "{named, select, true {„{title}“} other {Der Clip}} ließ sich nicht aus den Favoriten entfernen: {reason}",
     "rename": "{named, select, true {„{title}“} other {Der Clip}} ließ sich nicht umbenennen: {reason}",
@@ -135,6 +136,12 @@
   },
   "scan": {
     "lost": "Der Clip-Ordner ließ sich nicht lesen. {why}"
+  },
+  "remove_input": {
+    "title": "Eingabedaten von „{title}“ entfernen?",
+    "body": "Die mit diesem Clip aufgenommenen Mausbewegungen und Tastendrücke werden gelöscht. Das Video bleibt. Das lässt sich nicht rückgängig machen.",
+    "yes": "Daten entfernen",
+    "done": "Eingabedaten {named, select, true {von „{title}“} other {des Clips}} entfernt."
   },
   "deleted": {
     "one": "{named, select, true {„{title}“} other {Der Clip}} wurde endgültig gelöscht.",
@@ -283,6 +290,7 @@
     "trim": "Zuschneiden",
     "reveal": "Im Ordner anzeigen",
     "split": "In Clips aufteilen",
+    "remove_input": "Eingabedaten entfernen",
     "edit_presets": "Vorlagen bearbeiten…",
     "own_settings": "Die des jeweiligen Spiels",
     "many": {

@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Highlights",
-    "description": "Macht aus den besten Momenten eines Matches oder Abends ein Video."
+    "description": "Macht aus den besten Momenten eines Abends ein Video."
   },
   "settings": {
     "after_match": {

@@ -23,7 +23,7 @@ use bsp_model::units::ByteSize;
 use bsp_store::library::ClipEntry;
 use egui::{Id, Ui};
 use ui_widgets::controls::buttons::Button;
-use ui_widgets::layout::dialog;
+use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
 
 use self::copies::{Place, Ticks};
 use super::{Action, AddonAsk, Page, View};
@@ -40,6 +40,19 @@ pub(crate) struct Confirming {
 impl Confirming {
     pub fn new(ids: Vec<ClipId>) -> Self {
         Self { ids, is_new: true, ticks: Ticks::new() }
+    }
+}
+
+/// "Remove input data" of a clip waits on the user's answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Removing {
+    clip: ClipId,
+    is_new: bool,
+}
+
+impl Removing {
+    pub const fn new(clip: ClipId) -> Self {
+        Self { clip, is_new: true }
     }
 }
 
@@ -83,6 +96,7 @@ fn said(page: &Page<'_>, entries: &[&ClipEntry], places: &[Place]) -> Option<Sai
 }
 
 pub(super) fn show(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
+    remove_input(ui, page);
     let Some(mut confirming) = page.state.confirming.take() else {
         return;
     };
@@ -125,5 +139,26 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
         }
     } else if !is_cancelled && !modal.should_close() {
         page.state.confirming = Some(Confirming { is_new: false, ..confirming });
+    }
+}
+
+/// The question before the input recorded with a clip goes for good.
+fn remove_input(ui: &Ui, page: &mut Page<'_>) {
+    let Some(Removing { clip, is_new }) = page.state.removing.take() else { return };
+    let Some(entry) = page.model.entry(clip) else { return };
+    let title = t!("remove_input.title", title = words::title(&entry.sidecar));
+    let question = Question {
+        id: Id::unique("library remove input"),
+        title: &title,
+        lines: &[t!("remove_input.body")],
+        yes: t!("remove_input.yes"),
+        is_destructive: true,
+        focus: Focus::Yes,
+        is_new,
+    };
+    match dialog::ask(ui.ctx(), &question) {
+        Answer::Yes => page.changes.push((clip, Change::RemoveInput)),
+        Answer::No => {}
+        Answer::Open => page.state.removing = Some(Removing { clip, is_new: false }),
     }
 }

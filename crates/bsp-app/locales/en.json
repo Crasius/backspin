@@ -465,8 +465,6 @@
     "uses_cpu": "Uses {memory} of memory, {seconds} s of processor time since the start",
     "settings": "Settings",
     "change": "Change",
-    "less": "Less: {name}",
-    "more": "More: {name}",
     "no_folder": "No folder",
     "remove": "Remove",
     "remove_secret": "Remove: {name}",

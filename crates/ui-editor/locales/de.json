@@ -1,5 +1,7 @@
 {
   "layers": {
+    "look_of": "Aussehen: {name}",
+    "open_page": "Diese Seite in den Einstellungen öffnen",
     "show": "Overlay auf diesem Clip zeigen",
     "show_key": "Overlay (T)",
     "whose": "Wessen Overlay",

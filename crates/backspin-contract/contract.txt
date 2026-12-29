@@ -285,7 +285,8 @@ Op
   | Sleep (Span)
   | Save name: String value: Blob
   | SaveSettings game: Option<String> value: Blob
-  | SetSecret name: String value: Option<String>
+  | AskSecret name: String
+  | ForgetSecret name: String
   | SignIn (SignIn)
   | SignOut secret: String
   | KeepPicture name: String data: Blob

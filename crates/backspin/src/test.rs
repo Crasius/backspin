@@ -116,9 +116,9 @@ struct Library {
 }
 
 impl Library {
-    /// The user, or with `is_user` false the add-on, has given a secret this value.
-    fn give_secret(&self, name: &str, value: Option<&str>, is_user: bool) {
-        let origin = value.and_then(|own| origin_of(own.trim())).filter(|_| is_user);
+    /// The user, or a service they signed in to, has given a secret this value.
+    fn give_secret(&self, name: &str, value: Option<&str>) {
+        let origin = value.and_then(|own| origin_of(own.trim()));
         note(&mut self.entered.borrow_mut(), name, origin);
         self.secrets.borrow_mut().insert(name.to_owned(), value.map(str::to_owned));
     }
@@ -657,7 +657,7 @@ impl<T: Addon> TestApp<T> {
     /// The user has entered this secret: `app.secret("webhook", "https://discord.com/api/x")`. An
     /// address in it has to be one the add-on may reach, as in the app.
     pub fn secret(&mut self, name: &str, value: &str) {
-        self.library.give_secret(name, Some(value), true);
+        self.library.give_secret(name, Some(value));
     }
 
     /// The next request is answered with this.
@@ -1316,30 +1316,37 @@ impl<T: Addon> TestApp<T> {
         }
     }
 
-    /// Asks what the app asks before it does this. Clips go to a new place only after a yes, which
-    /// holds until the address or a secret in it changes.
+    /// Asks what the app asks before it does this. Clips, and whatever an add-on says that heard or
+    /// saw the user, go to a new place only after a yes, which holds until the address or a secret in
+    /// it changes.
     fn ask_user(&mut self, op: &Op) -> Result<(), Fault> {
-        let place = match op {
+        let is_told = op.needs(self.library.knows_user.get()).contains(&Permission::SendClips);
+        let (place, to) = match op {
+            Op::Http(request) if is_told => (self.library.destination(request), &request.url),
+            Op::Open(Target::Url(page)) | Op::SignIn(SignIn { page, .. }) if is_told => {
+                let place = page.split(['?', '#']).next().unwrap_or_default().to_owned();
+                (place, page)
+            }
             Op::Confirm { title, .. } => {
                 self.questions.push(title.clone());
-                None
+                return self.users_word();
             }
-            Op::SignIn(_) | Op::SetSecret { value: None, .. } => None,
-            Op::Http(request) if op.needs(false).contains(&Permission::SendClips) => {
-                let place = self.library.destination(request);
-                if self.destinations.contains(&place) {
-                    return Ok(());
-                }
-                self.questions.push(format!("May clips go to {}?", request.url));
-                Some(place)
-            }
+            Op::SignIn(_) | Op::AskSecret { .. } => return self.users_word(),
             _ => return Ok(()),
         };
+        if !self.destinations.contains(&place) {
+            self.questions.push(format!("May clips go to {to}?"));
+            self.users_word()?;
+            self.destinations.insert(place);
+        }
+        Ok(())
+    }
+
+    fn users_word(&self) -> Result<(), Fault> {
         if self.says_no {
             let text = "The user said no".to_owned();
             return Err(Fault { kind: FaultKind::Declined, text });
         }
-        self.destinations.extend(place);
         Ok(())
     }
 
@@ -1516,19 +1523,17 @@ impl<T: Addon> TestApp<T> {
                 library.settings.borrow_mut().insert(game.clone(), value.clone());
                 next.push_back(ToAddon::Changed(Changed::Settings));
             }
-            Op::SetSecret { name, value } => {
-                match value.as_deref() {
-                    Some("") => drop(library.secrets.borrow_mut().remove(name)),
-                    value => library.give_secret(name, value, false),
-                }
+            Op::AskSecret { name } => {
+                library.give_secret(name, None);
                 next.push_back(ToAddon::Changed(Changed::Settings));
             }
             Op::SignIn(SignIn { secret, .. }) => {
-                library.give_secret(secret, Some("the token of the hour"), false);
+                library.give_secret(secret, Some("the token of the hour"));
                 next.push_back(ToAddon::Changed(Changed::Settings));
             }
-            Op::SignOut { secret } => {
-                library.secrets.borrow_mut().remove(secret);
+            Op::SignOut { secret: name } | Op::ForgetSecret { name } => {
+                library.secrets.borrow_mut().remove(name);
+                library.entered.borrow_mut().remove(name);
                 next.push_back(ToAddon::Changed(Changed::Settings));
             }
             Op::Clips(op) => {

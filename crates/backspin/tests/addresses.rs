@@ -27,6 +27,7 @@ impl Addon for Lamps {
         app.command("Dim", Self::dim);
         app.command("Move", Self::moves);
         app.clip_menu("Flash", Self::flash);
+        app.command("Forget", Self::forget);
     }
 }
 
@@ -44,6 +45,10 @@ impl Lamps {
     async fn tell(&self) -> Result {
         http::post(&settings::<Home>().channel).await?;
         Ok(())
+    }
+
+    fn forget(&self) {
+        settings::<Home>().channel.forget();
     }
 
     fn dim(&self) {
@@ -105,4 +110,13 @@ fn an_add_on_changes_its_settings_but_not_where_the_user_sends_it() {
     app.answer_http(200, "[]");
     app.pick("States", []);
     assert!(app.requests().last().unwrap().url.starts_with("http://homeassistant.local:8123/"));
+}
+
+#[test]
+fn a_secret_that_is_forgotten_is_not_set_and_goes_nowhere() {
+    let mut app = at_home();
+    app.secret("channel", "https://discord.com/api/webhooks/1/x");
+    app.pick("Forget", []);
+    app.pick("Tell", []);
+    assert_eq!(app.failed(), ["`channel` is not set yet"]);
 }

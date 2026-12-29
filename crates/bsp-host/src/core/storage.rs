@@ -43,7 +43,10 @@ use bsp_storage::pacing::Pacing;
 use bsp_storage::storage::{Asked, Ground, Signs, Storage};
 use bsp_store::packages::name_in_sidecars;
 
-use super::{Ask, Asker, Caller, Core, Doing, Event};
+use super::asks::{Ask, Asker};
+use super::interfaces::Caller;
+use super::operations::Doing;
+use super::{Core, Event};
 use crate::keep::Keep;
 use crate::library::fault;
 use crate::net::http::print_of;
@@ -128,8 +131,26 @@ struct Where {
     to: String,
 }
 
-/// Where `target` leads, which the user knows as `name`; `None` while something of it is still missing, which the engine says.
-fn place_of(target: &Target, name: &str, keep: &Keep) -> Option<Where> {
+/// What the user reads of the place of a storage that signs its addresses: the hosts it may send to.
+/// Only one of ours goes by its name there; anybody can call itself so.
+fn signed_to(own: &super::Own, name: &str) -> String {
+    if own.found.is_ours {
+        return name.to_owned();
+    }
+    let mut hosts: Vec<&str> = Vec::new();
+    for wish in &own.package.setup.permissions {
+        if let Permission::Internet(host) = &wish.permission
+            && !own.choice.refused.contains(&wish.permission)
+            && !hosts.contains(&host.as_str())
+        {
+            hosts.push(host);
+        }
+    }
+    hosts.join(", ")
+}
+
+/// Where `target` leads, which the user reads as `signed` where the add-on signs addresses; `None` while something of it is still missing, which the engine says.
+fn place_of(target: &Target, signed: &str, keep: &Keep) -> Option<Where> {
     let print = |names: &[&String]| {
         let secrets = names.iter().map(|name| keep.secret(name).ok().flatten());
         let secrets: Option<Vec<_>> = secrets.collect();
@@ -155,7 +176,7 @@ fn place_of(target: &Target, name: &str, keep: &Keep) -> Option<Where> {
             (!path.is_empty()).then_some(place)
         }
         Target::Signed(own) => {
-            let place = Where { key: format!("signed {}", own.account), to: name.to_owned() };
+            let place = Where { key: format!("signed {}", own.account), to: signed.to_owned() };
             (!own.account.is_empty()).then_some(place)
         }
     }
@@ -375,7 +396,8 @@ impl Core {
         };
         let may = |asked| permission::allow(&own.package, &own.choice.refused, &asked).is_ok();
         let is_allowed = may(Permission::Storage) && may(Permission::SendClips);
-        let place = place_of(&said.target, &said.name, &own.keep).filter(|_| is_allowed);
+        let place =
+            place_of(&said.target, &signed_to(own, &said.name), &own.keep).filter(|_| is_allowed);
         let unasked = place.filter(|place| !own.choice.destinations.contains(&place.key));
         let is_refused = kept.refused.is_some()
             && kept.refused.as_ref() == unasked.as_ref().map(|place| &place.key);
@@ -484,7 +506,9 @@ impl Core {
 
     /// Does what an add-on asks of its storage.
     pub(super) fn storage_op(&mut self, key: Key, op: StorageOp) {
-        if matches!(op, StorageOp::Check | StorageOp::TryAgain)
+        // A no is taken back by the user alone: by a click that looks or tries again.
+        if self.is_waited_for()
+            && matches!(op, StorageOp::Check | StorageOp::TryAgain)
             && let Some(kept) = self.storages.get_mut(&key.addon)
             && kept.refused.take().is_some()
         {

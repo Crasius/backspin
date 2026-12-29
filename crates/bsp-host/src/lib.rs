@@ -16,8 +16,7 @@
 //!   ([`runner::mail`]) to what waits for a window that reads slowly ([`runner::window`]).
 //! - [`library`]: the clips in memory and every change of a sidecar; [`keep`]: settings, saved
 //!   values, pictures, secrets.
-//! - [`net`] and [`files`]: the world outside; [`sign_in`]: the user's sign-in at an add-on's
-//!   service.
+//! - [`net`] and [`files`]: the world outside, with the user's sign-in at an add-on's service.
 //! - [`work`]: what takes a while; [`seams`]: where the making of videos is put in, and
 //!   [`work::studio`], which makes them.
 //! - `core::storage`: where an add-on's clips go besides this PC; the engine behind it is
@@ -39,7 +38,6 @@ mod runner;
 #[cfg(test)]
 mod scratch;
 mod seams;
-mod sign_in;
 mod takeover;
 mod work;
 

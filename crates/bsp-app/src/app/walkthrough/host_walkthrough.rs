@@ -196,6 +196,21 @@ fn a_question_names_who_asks_and_the_answer_goes_back() {
         press(&mut stage, Modifiers::NONE, Key::Escape);
         assert_eq!(answers(&host, ask), Some(false));
     }
+    // With a clip in it the question says both.
+    host.say(FromHost::AskToSend {
+        ask: 13,
+        addon: "discord".to_owned(),
+        clips: vec![host::contract_id(ClipId::from_u128(1))],
+        bytes: 48 << 20,
+        to: "discord.com".to_owned(),
+        knows_user: true,
+    });
+    stage.settle();
+    for line in ["leaves this PC", knows] {
+        assert!(stage.harness.query_by_label_contains(line).is_some(), "{line}");
+    }
+    press(&mut stage, Modifiers::NONE, Key::Escape);
+    assert_eq!(answers(&host, 13), Some(false));
 
     let op = Op::Confirm {
         title: "Delete the film?".to_owned(),

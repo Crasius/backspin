@@ -7,6 +7,7 @@
 //! - [`view`]: what an add-on shows: a tree of the app's own widgets ([`view::Node`]).
 //! - [`drawing`]: free drawing, for a chart or a layer over the picture.
 //! - [`icons`]: the app's icons, a constant each.
+//! - [`input`]: what the mouse and the keys did in a clip.
 //! - [`place`]: where an add-on can add something, and what it answers there.
 //! - [`op`]: what an add-on can ask for: the services.
 //! - [`message`]: the messages themselves.
@@ -38,10 +39,12 @@ mod bytes;
 pub mod clip;
 pub mod drawing;
 pub mod icons;
+pub mod input;
 pub mod link;
 pub mod message;
 pub mod op;
 pub mod package;
+pub mod packed;
 pub mod place;
 pub mod view;
 

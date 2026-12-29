@@ -140,6 +140,8 @@ pub enum Permission {
     Record,
     /// Say what happens in the game it brings.
     Game,
+    /// See which keys were pressed and how the mouse moved while a clip was recorded.
+    Input,
 }
 
 impl Permission {

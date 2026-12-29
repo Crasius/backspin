@@ -24,10 +24,10 @@ use bsp_model::time::Clock;
 use crate::clock::SharedClock;
 use crate::stats_files::{self, Arrival};
 
-use super::{Control, ControlMessage, clips};
+use crate::control::{Control, ControlMessage, clips};
 
 /// Starts and stops the stats threads for the runs' games (`crate::stats_files`, When).
-pub(super) fn follow(control: &mut Control) {
+pub(in crate::control) fn follow(control: &mut Control) {
     let wanted: Vec<&'static Game> = control
         .runs
         .iter()
@@ -58,7 +58,7 @@ pub(super) fn follow(control: &mut Control) {
 }
 
 /// An update of a stats thread, received at `arrival` (module doc, Routing).
-pub(super) fn update(control: &mut Control, update: StatsUpdate, arrival: Arrival) {
+pub(in crate::control) fn update(control: &mut Control, update: StatsUpdate, arrival: Arrival) {
     let game = update.game().clone();
     let mut run = None;
     let mut highscore = None;

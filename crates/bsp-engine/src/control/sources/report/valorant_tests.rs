@@ -22,9 +22,9 @@ use bsp_integration::{
 use bsp_model::clip::{ClipKind, Facet, FacetKind};
 use bsp_model::time::WallTime;
 
-use super::super::detect_tests::{Harness, at, edit_rules, markers, settings};
-use super::super::{Scope, clips as control_clips};
 use super::*;
+use crate::control::detect_tests::{Harness, at, edit_rules, markers, settings};
+use crate::control::{Scope, clips as control_clips};
 use crate::test_kinds::whole;
 
 const VALORANT: &str = "valorant";

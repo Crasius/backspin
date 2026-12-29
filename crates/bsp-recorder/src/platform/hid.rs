@@ -1,5 +1,5 @@
 //! Windows' HID calls for the press depth of a keyboard with analog keys
-//! ([`crate::analog`]): the present HID collections with their ids (submodule `list`), and one
+//! ([`crate::input::analog`]): the present HID collections with their ids (submodule `list`), and one
 //! of them opened for reading its input reports.
 //!
 //! Read-only (rule `anticheat`, AC-03): the collection is opened with [`READ_ONLY`]
@@ -33,7 +33,7 @@
 //!   handle, not a report to the keyboard): an 8 kHz board fills 16 of them in one period, so
 //!   the thread may be held off for 60 ms before one is lost.
 //! - **Nothing here was run against a keyboard**: no test opens a device (the tests drive
-//!   [`crate::analog`] through a fake). That a handle with `GENERIC_READ` gets the reports,
+//!   [`crate::input::analog`] through a fake). That a handle with `GENERIC_READ` gets the reports,
 //!   that every sharing handle gets each report, the ring's length, and that a read completes
 //!   at once while the ring holds a report are \[untested\].
 
@@ -56,8 +56,8 @@ use windows::core::PCWSTR;
 
 use super::timer::PeriodTimer;
 use super::{OwnedHandle, to_io, wide};
-use crate::analog::{Collection, HidApi, OpenError, Reports, Wait};
 use crate::input::DRAIN_PERIOD;
+use crate::input::analog::{Collection, HidApi, OpenError, Reports, Wait};
 
 mod list;
 

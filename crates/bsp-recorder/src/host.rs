@@ -16,6 +16,11 @@
 //! - **A host that ends** takes along what its add-ons said ([`FromHost::Silent`] of all of them).
 //!   While a line is wanted it is started again at once, unless it did not live [`LIVES`]: then
 //!   the next thing to say tries again, at most every [`LIVES`].
+//! - **What waits for a host.** A clip that was saved and the end of a game are said once and an
+//!   add-on may live on them, so they are kept while there is no line ([`Keeper::kept`]) and go out
+//!   in their order when there is one. The first of them that comes sets a deadline for the end of
+//!   that pause; nothing looks at a clock otherwise. When no host is there then either, they wait for
+//!   the next thing to say. Bound (our own): [`MOST_KEPT`], the oldest goes first.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
@@ -40,6 +45,8 @@ const ANSWER_WAIT: Duration = Duration::from_secs(20);
 const IDLE: Duration = Duration::from_secs(60);
 /// How long a host lives at least that is started again at once.
 const LIVES: TimeSpan = TimeSpan::from_secs(20);
+/// What waits for a host at most: an evening's clips.
+const MOST_KEPT: usize = 128;
 /// Windows announces no pipe that opens, so the line looks again with a growing pause, about 10 s
 /// in all.
 const TRIES: u32 = 14;
@@ -69,6 +76,9 @@ enum Do {
     /// The connection ended; why, for the log.
     Ended(String),
     Close,
+    /// Looks at the deadline as its end does, for a clock that a test steps.
+    #[cfg(test)]
+    Look,
 }
 
 impl HostLink {
@@ -94,6 +104,8 @@ impl HostLink {
             tried: None,
             does,
             later: VecDeque::new(),
+            kept: VecDeque::new(),
+            is_due: false,
         };
         thread::Builder::new().name("bsp-host-link".into()).spawn(move || keeper.run())?;
         Ok(Self(line))
@@ -209,21 +221,27 @@ struct Keeper {
     does: Receiver<Do>,
     /// What came while the host was looked for.
     later: VecDeque<Do>,
+    /// What waits for a host, after the games that ran before it (module doc).
+    kept: VecDeque<ToHost>,
+    /// The end of the pause is a deadline: something was kept since the last try.
+    is_due: bool,
 }
 
 impl Keeper {
     fn run(mut self) {
         loop {
-            let is_idle = self.client.is_some() && !self.is_wanted();
-            let next = match self.later.pop_front() {
-                Some(next) => Ok(next),
-                None if is_idle => self.does.recv_timeout(IDLE),
-                None => self.does.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            let next = match (self.later.pop_front(), self.deadline()) {
+                (Some(next), _) => Ok(next),
+                (None, Some(wait)) => self.does.recv_timeout(wait),
+                (None, None) => self.does.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match next {
                 Ok(Do::Say(message)) => self.say(&message),
                 Ok(Do::Needs(needs)) => self.needs(needs),
                 Ok(Do::Ended(why)) => self.ended(&why),
+                #[cfg(test)]
+                Ok(Do::Look) => self.look(),
+                Err(RecvTimeoutError::Timeout) if self.client.is_none() => self.look(),
                 Err(RecvTimeoutError::Timeout) => {
                     self.client = None;
                     self.sent.clear();
@@ -234,6 +252,56 @@ impl Keeper {
                 }
             }
         }
+    }
+
+    /// How long to wait for the next thing to do: to the end of the pause while something waits for
+    /// a host, for [`IDLE`] with a line nobody needs, and without end otherwise.
+    fn deadline(&self) -> Option<Duration> {
+        if self.client.is_some() {
+            return (!self.is_wanted()).then_some(IDLE);
+        }
+        self.is_due.then(|| {
+            let left = self.left().as_millis().max(0).cast_unsigned();
+            // The part of a millisecond that was cut off.
+            Duration::from_millis(left + 1)
+        })
+    }
+
+    /// What is left of the pause after a host that was not there or did not live long.
+    fn left(&self) -> TimeSpan {
+        self.tried.map_or(TimeSpan::ZERO, |tried| LIVES - self.clock.now().since(tried))
+    }
+
+    /// Goes back to the host for what waits, when the pause is over.
+    fn look(&mut self) {
+        if self.is_due && self.left() <= TimeSpan::ZERO {
+            self.is_due = false;
+            self.back();
+        }
+    }
+
+    /// The line again, where there is none.
+    fn back(&mut self) {
+        if let Err(why) = self.reach() {
+            tracing::debug!("there is no line to the add-on host: {why}");
+        }
+    }
+
+    /// Keeps `message` for the next line; `before` are the games that ran then.
+    fn keep(&mut self, message: &ToHost, before: Vec<GameRun>) {
+        if self.needs == Needs::Nothing {
+            return;
+        }
+        let is_first_game = before.is_empty() && matches!(message, ToHost::Running(_));
+        if self.kept.is_empty() && !is_first_game {
+            self.kept.push_back(ToHost::Running(before));
+        }
+        self.kept.push_back(message.clone());
+        if self.kept.len() > MOST_KEPT {
+            tracing::warn!("no add-on host for long: the oldest of what it should hear is dropped");
+            self.kept.pop_front();
+        }
+        self.is_due = true;
     }
 
     /// Whether there has to be a line without anything to say.
@@ -247,30 +315,38 @@ impl Keeper {
 
     fn needs(&mut self, needs: Needs) {
         self.needs = needs;
-        if self.client.is_none() && self.is_wanted() {
+        if needs == Needs::Nothing {
+            self.kept.clear();
+            self.is_due = false;
+        } else if self.is_wanted() {
             // One is on since this moment: its game runs already, or it works without one.
-            self.say(&ToHost::Running(self.running.clone()));
+            self.back();
         }
     }
 
     fn say(&mut self, message: &ToHost) {
-        if let ToHost::Running(runs) = message {
-            self.running.clone_from(runs);
-        }
-        // That no game runs is no reason to start a host.
-        let is_silence = matches!(message, ToHost::Running(runs) if runs.is_empty());
-        if self.client.is_none() && is_silence && !self.is_wanted() {
+        let before = match message {
+            ToHost::Running(runs) => std::mem::replace(&mut self.running, runs.clone()),
+            _ => self.running.clone(),
+        };
+        let is_lasting = matches!(message, ToHost::Running(_) | ToHost::Saved(_));
+        if self.client.is_none() && is_lasting {
+            // That no game runs is no reason to start a host, but for the end of one.
+            let is_silence = before.is_empty() && self.running.is_empty();
+            if is_silence && matches!(message, ToHost::Running(_)) && !self.is_wanted() {
+                return;
+            }
+            self.keep(message, before);
+            self.back();
             return;
         }
         let ask = if let ToHost::Heard { ask, .. } = message { Some(*ask) } else { None };
-        let is_new = self.client.is_none();
-        let sent = self.reach().and_then(|client| {
-            // A new line said which game runs.
-            if is_new && matches!(message, ToHost::Running(_)) {
-                return Ok(());
-            }
-            client.send(message).map_err(|error| error.to_string())
-        });
+        let sent =
+            self.reach().and_then(|client| client.send(message).map_err(|error| error.to_string()));
+        if sent.is_err() && is_lasting {
+            // It is about to be told that this one ended.
+            self.keep(message, before);
+        }
         match (sent, ask) {
             (Ok(()), Some(ask)) => {
                 self.sent.retain(|own| {
@@ -291,7 +367,7 @@ impl Keeper {
             if self.needs == Needs::Nothing {
                 return Err("no add-on is on".to_owned());
             }
-            if self.tried.is_some_and(|tried| self.clock.now().since(tried) < LIVES) {
+            if self.left() > TimeSpan::ZERO {
                 return Err("the add-on host does not run".to_owned());
             }
             match self.find() {
@@ -330,7 +406,14 @@ impl Keeper {
             tries += 1;
         };
         client.send(&ToHost::Hello { who: Who::Recorder, contract: CONTRACT })?;
-        client.send(&ToHost::Running(self.running.clone()))?;
+        if !self.kept.iter().any(|own| matches!(own, ToHost::Running(_))) {
+            client.send(&ToHost::Running(self.running.clone()))?;
+        }
+        while let Some(message) = self.kept.front() {
+            client.send(message)?;
+            self.kept.pop_front();
+        }
+        self.is_due = false;
         tracing::info!("the add-on host is there");
         Ok(client)
     }
@@ -366,8 +449,8 @@ impl Keeper {
         self.line.hear(FromHost::Silent(String::new()));
         let now = self.clock.now();
         self.tried = (now.since(self.since) < LIVES).then_some(now);
-        if self.is_wanted() {
-            self.say(&ToHost::Running(self.running.clone()));
+        if self.is_wanted() || self.is_due {
+            self.back();
         }
     }
 

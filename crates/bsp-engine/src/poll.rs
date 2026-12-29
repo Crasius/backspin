@@ -29,7 +29,7 @@
 //!   (a certificate that is not the pinned root's, a malformed response) and a thread that cannot
 //!   start are a `CommandFailed` under the label, as a push integration's failures are; no
 //!   health issue.
-//! - **Seen** ([`Polls::seen`], for `control::integrations`): per game the arrival of its last
+//! - **Seen** ([`Polls::seen`], for `control::sources::integrations`): per game the arrival of its last
 //!   answer while it answers, cleared when it goes silent, and its failure (a thread that cannot
 //!   start, a round that failed) until the next answer. A follow drops the games no longer
 //!   wanted, and a thread's start begins its game afresh.

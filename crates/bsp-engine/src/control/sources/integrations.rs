@@ -17,7 +17,7 @@
 //!   - a log: on while `log_tail::runs_for`; while a run of the game exists, `LogWatch::seen`:
 //!     its failure, and receiving while its file reads, waiting before (the game has not made
 //!     it yet); mode off while the run's match facts name a mode the user keeps off
-//!     (`super::run::facts`);
+//!     (`crate::control::run::facts`);
 //!   - a match report: on while `report::runs_for`; while a run of the game exists, waiting
 //!     from the game's start and through every match and fetch, then until the next match
 //!     starts receiving after a report that read, or the reason a match has none
@@ -59,24 +59,25 @@ use crate::stats_files::StatsWatch;
 use crate::{detect, poll, stats_files};
 
 use super::log_tail::{self, LogWatch};
-use super::run::Run;
-use super::{Control, Scope, report};
+use super::report;
+use crate::control::run::Run;
+use crate::control::{Control, Scope};
 
 /// A push source receives while its last payload is at most this old (module doc, Bounds).
-pub(super) const PUSH_FRESH: TimeSpan = TimeSpan::from_secs(35);
+pub(in crate::control) const PUSH_FRESH: TimeSpan = TimeSpan::from_secs(35);
 /// A poll source receives while its last answer is at most this old.
-pub(super) const POLL_FRESH: TimeSpan = TimeSpan::from_secs(5);
+pub(in crate::control) const POLL_FRESH: TimeSpan = TimeSpan::from_secs(5);
 /// Screen rules receive while the detector ticked at most this long ago.
-pub(super) const DETECT_FRESH: TimeSpan = TimeSpan::from_secs(5);
+pub(in crate::control) const DETECT_FRESH: TimeSpan = TimeSpan::from_secs(5);
 /// The shortest gap between two lists sent (module doc, Sending).
-pub(super) const NOTICE_GAP: TimeSpan = TimeSpan::from_secs(1);
+pub(in crate::control) const NOTICE_GAP: TimeSpan = TimeSpan::from_secs(1);
 
 /// Per screen-rules game and HUD language, whether its shipped profile loads, or why not.
 type ProfileLoads = BTreeMap<(GameId, Option<String>), Result<(), String>>;
 
 /// What the status remembers between publishes (module doc).
 #[derive(Default)]
-pub(super) struct Integrations {
+pub(in crate::control) struct Integrations {
     /// The wall time of each source's last event (module doc, Last event).
     last_events: BTreeMap<(GameId, GameSource), WallTime>,
     profiles: ProfileLoads,
@@ -85,14 +86,19 @@ pub(super) struct Integrations {
 }
 
 /// The run of `game` took an event of `source` at `at` (module doc, Last event).
-pub(super) fn saw(control: &mut Control, game: &GameId, source: GameSource, at: Timestamp) {
+pub(in crate::control) fn saw(
+    control: &mut Control,
+    game: &GameId,
+    source: GameSource,
+    at: Timestamp,
+) {
     let wall = control.wall_at(at);
     let last = control.integrations.last_events.entry((game.clone(), source)).or_insert(wall);
     *last = (*last).max(wall);
 }
 
 /// Sends the list when it changed (module doc, Sending).
-pub(super) fn publish(control: &mut Control, now: Timestamp) {
+pub(in crate::control) fn publish(control: &mut Control, now: Timestamp) {
     let sent = control.integrations.sent.as_ref();
     if sent.is_some_and(|(_, at)| now.since(*at) < NOTICE_GAP) {
         return;
@@ -297,7 +303,7 @@ fn log_seen<'a>(parts: &'a Parts<'_>, game: &GameProfile, runs: bool, now: Times
 }
 
 /// Whether `game`'s shipped profile loads, from the game `hud` whose HUD it reads
-/// (`super::Scope::integration`) in the HUD language `language`, or why it did not.
+/// (`crate::control::Scope::integration`) in the HUD language `language`, or why it did not.
 fn profile_loads(
     game: &GameProfile,
     hud: Option<&Game>,

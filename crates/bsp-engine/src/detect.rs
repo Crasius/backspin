@@ -48,7 +48,7 @@
 //! - **Failures.** A GPU error on submit or poll stops the detector for the session, logged once;
 //!   the conversion goes on. No health issue names it: PL-09 asks for none and `HealthIssue` has
 //!   no variant for it.
-//! - **Report** ([`DetectorReport`], for the integration status, `control::integrations`): the
+//! - **Report** ([`DetectorReport`], for the integration status, `control::sources::integrations`): the
 //!   conversion thread counts the passes the detector ticked on (one relaxed atomic add) and keeps
 //!   why it stopped (set once, at the stop); the control thread reads both once a second through
 //!   a [`DetectorWatch`], which also holds why a session's detector did not set up.
@@ -100,7 +100,7 @@ impl<'a> Hud<'a> {
 }
 
 /// Whether the detector of `game`, whose integration is `integration`, runs (module doc, When):
-/// not while its match report runs (`crate::control::report`'s `runs_for`, whose other terms
+/// not while its match report runs (`crate::control::sources::report`'s `runs_for`, whose other terms
 /// this one holds already).
 pub(crate) fn runs_for(
     game: &GameProfile,

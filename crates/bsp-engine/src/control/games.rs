@@ -24,7 +24,7 @@ use bsp_model::control::PipelineEvent;
 use bsp_model::game::{DetectedGame, GameId, merge_remembered, remember_sighting};
 use bsp_model::time::{Clock, Timestamp};
 
-use super::{Control, clips, effects, log_tail, settings, stats, ticks};
+use super::{Control, clips, effects, settings, sources, ticks};
 
 /// The catalog from the listed and the remembered detected games (module doc, Catalog).
 pub(super) fn rebuild_catalog(control: &mut Control) {
@@ -49,9 +49,7 @@ pub(super) fn rebuild_catalog(control: &mut Control) {
     }
     let now = control.clock.now();
     effects::follow_front(control, now);
-    clips::follow_polls(control);
-    stats::follow(control);
-    log_tail::follow(control);
+    sources::follow(control);
 }
 
 /// Takes the games as they are now when an add-on was switched on or off (`bsp_games::load`, which
@@ -71,9 +69,7 @@ pub(super) fn follow_changed(control: &mut Control) {
     if let Some(sent) = control.sent.clone() {
         settings::apply_gsi(control, &sent);
         clips::follow_detector(control);
-        clips::follow_polls(control);
-        stats::follow(control);
-        log_tail::follow(control);
+        sources::follow(control);
     }
 }
 

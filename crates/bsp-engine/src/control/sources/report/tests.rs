@@ -1,5 +1,5 @@
 //! A match report on the control thread (rule `testing`, engine level): a synthetic match of a
-//! test game, stated as the facts a log source states (`super::super::run::facts`), and a fetch
+//! test game, stated as the facts a log source states (`crate::control::run::facts`), and a fetch
 //! of the test's own whose query is its script, run by the real fetch thread, through the real
 //! control and disk paths (the harness of `detect_tests`). The ring is the harness's stream: 60
 //! fps from time zero, the last two minutes kept. No file of a provider is read and nothing is
@@ -22,11 +22,11 @@ use bsp_model::event::{BOOKMARK, ClipDefault, EventDef, Mark, Role, Words};
 use bsp_model::game::{GameIntegration, ModeDef, SourceState};
 use bsp_model::time::WallTime;
 
-use super::super::detect_tests::{Harness, at, markers, settings};
-use super::super::session::Input;
-use super::super::{Scope, clips as control_clips};
 use super::cut::CUT_AT_ONCE;
 use super::*;
+use crate::control::detect_tests::{Harness, at, markers, settings};
+use crate::control::session::Input;
+use crate::control::{Scope, clips as control_clips};
 use crate::recording::writer::WriterParts;
 use crate::recording::{Feeds, RecordingRun};
 
@@ -108,7 +108,7 @@ fn harness(name: &str, settings: Settings) -> Harness {
     harness
 }
 
-fn facts(harness: &mut Harness) -> &mut super::super::run::facts::MatchFacts {
+fn facts(harness: &mut Harness) -> &mut crate::control::run::facts::MatchFacts {
     &mut harness.control.runs[0].facts
 }
 

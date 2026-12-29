@@ -38,6 +38,8 @@ pub(crate) enum Tracks {
     Copied(Vec<AudioPlan>),
     /// One mixed track; `None` when no track was left to hear.
     Mixed(Option<Mixed>),
+    /// The clip's tracks as bytes, but for the one at `at`, which is new.
+    Replaced { plans: Vec<AudioPlan>, at: usize, new: Mixed },
 }
 
 impl Tracks {
@@ -69,6 +71,10 @@ impl Tracks {
         match self {
             Self::Copied(plans) => plans.iter().map(AudioPlan::bytes).sum(),
             Self::Mixed(mixed) => mixed.as_ref().map_or(0, Mixed::bytes),
+            Self::Replaced { plans, at, new } => {
+                let kept = plans.iter().enumerate().filter(|(index, _)| index != at);
+                new.bytes() + kept.map(|(_, plan)| plan.bytes()).sum::<u64>()
+            }
         }
     }
 
@@ -82,7 +88,20 @@ impl Tracks {
             Self::Mixed(mixed) => {
                 mixed.iter().map(|mixed| sourced(&mixed.spec, &mixed.samples)).collect()
             }
+            Self::Replaced { plans, at, new } => {
+                let mut tracks: Vec<_> =
+                    plans.iter().map(|plan| sourced(&plan.spec, &plan.samples)).collect();
+                if let Some(track) = tracks.get_mut(*at) {
+                    *track = sourced(&new.spec, &new.samples);
+                }
+                tracks
+            }
         }
+    }
+
+    /// Each track's spec, in the new file's order.
+    pub(crate) fn specs(&self) -> impl Iterator<Item = &TrackSpec> {
+        self.sourced().into_iter().map(|track| track.spec)
     }
 
     pub(crate) fn sample_counts(&self) -> Vec<usize> {
@@ -240,7 +259,10 @@ impl SampleSource for Samples<'_> {
             };
         };
         match self.tracks {
-            Tracks::Copied(plans) => {
+            Tracks::Replaced { at, new, .. } if *at == audio => {
+                new.packet(sample).ok_or(MediaError::InvalidInput("a packet of the new track"))
+            }
+            Tracks::Copied(plans) | Tracks::Replaced { plans, .. } => {
                 let plan = plans.get(audio).ok_or(MediaError::InvalidInput("track"))?;
                 self.clip.file.read_sample(plan.track, plan.first + sample, &mut self.buf)?;
                 Ok(&self.buf)

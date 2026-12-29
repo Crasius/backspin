@@ -204,6 +204,25 @@ impl Drawing {
         self.shape(Shape::Circle { at, radius, fill: Some(fill.into()), line: None })
     }
 
+    /// Goes dark towards its foot, to `strength` from 0 to 1, so that words stand out on a
+    /// picture.
+    #[must_use]
+    pub fn shade(self, at: [f32; 2], size: [f32; 2], strength: f32) -> Self {
+        // Each surface reaches to the foot and lies over the ones before: no seams between them.
+        const STEPS: u8 = 48;
+        let clear = (1.0 - strength.clamp(0.0, 1.0)).powf(1.0 / f32::from(STEPS));
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a byte's share"
+        )]
+        let dark = Color::Rgba(0, 0, 0, ((1.0 - clear) * 255.0).round() as u8);
+        (0..STEPS).fold(self, |drawing, step| {
+            let down = size[1] * f32::from(step) / f32::from(STEPS);
+            drawing.rect([at[0], at[1] + down], [size[0], size[1] - down], 0.0, dark)
+        })
+    }
+
     #[must_use]
     pub fn text(
         self,

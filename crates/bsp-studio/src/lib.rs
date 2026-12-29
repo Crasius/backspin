@@ -1,0 +1,203 @@
+//! What an add-on makes from clips ([`MediaOp`]): a video from parts of clips, a copy to share, a
+//! clip with other sound, a drawn picture.
+//!
+//! - **Who does the work.** Everything that writes a video is a job of the export worker
+//!   ([`worker`]), a process of its own, so a fault in an encoder never ends the host. Reading
+//!   sound and drawing a picture need no graphics card and happen here; only a frame of a clip
+//!   in a picture is the worker's.
+//! - **One video at a time**, in the order they were asked for, whoever asks: the graphics card
+//!   has few encoder sessions, and the recorder needs one.
+//! - **What comes out.** A new clip lies in the library with its sidecar and its picture before the
+//!   add-on hears its id ([`made`]). A copy to share is a file of the add-on
+//!   ([`Studio::temp`]) until the add-on ends ([`Studio::forget`]).
+//! - **Nothing stays behind.** A job that was cancelled or failed leaves no file; what a crashed
+//!   host left goes with the next start ([`Studio::new`]).
+//! - **What the host brings** ([`Library`]): where clips and pictures are.
+//!
+//! [`Studio::run`] blocks until the work is done; the host calls it on a thread for work.
+
+#![forbid(unsafe_code)]
+
+mod cancel;
+mod made;
+mod pictures;
+mod portable;
+mod sound;
+pub mod worker;
+
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use backspin_contract::clip::ClipId;
+use backspin_contract::op::{Fault, FaultKind, Media, MediaOp, Samples};
+use backspin_contract::view::Picture;
+use bsp_model::clip::Sidecar;
+use bsp_model::time::Clock;
+use bsp_store::library::ClipEntry;
+
+pub use cancel::Cancel;
+
+use crate::worker::{Line, Program};
+
+pub type Result<T = (), E = Fault> = std::result::Result<T, E>;
+
+/// Where clips and pictures are: the host's library (module doc).
+pub trait Library: Send + Sync {
+    /// The clip, with its video on this PC.
+    fn clip(&self, clip: ClipId) -> Result<ClipEntry>;
+    /// A free path for the video of a new clip (`bsp_store::library::new_clip_path`).
+    fn place(&self, sidecar: &Sidecar) -> io::Result<PathBuf>;
+    /// A new clip lies complete in its folder.
+    fn added(&self, entry: ClipEntry);
+    /// A picture as `addon` may see it, as the bytes of its JPEG or PNG file. For a clip's
+    /// picture that is not there, and its frame at a time, the studio has one made from the video.
+    fn picture(&self, addon: &str, picture: &Picture) -> Option<Vec<u8>>;
+    /// Keeps a picture (a JPEG) as `addon`'s own under `name`.
+    fn keep_picture(&self, addon: &str, name: &str, picture: Vec<u8>) -> Result;
+}
+
+/// What an operation answers with, as the contract says beside each [`MediaOp`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Made {
+    Nothing,
+    Clip(ClipId),
+    File(Media),
+    Samples(Samples),
+}
+
+/// One piece of work: who asked for it, how it is stopped, and who hears how far it is, 0 to 1.
+#[derive(Clone, Copy)]
+pub struct Work<'a> {
+    pub addon: &'a str,
+    pub cancel: &'a Cancel,
+    pub told: &'a dyn Fn(f32),
+}
+
+/// Does the work (module doc).
+pub struct Studio {
+    library: Arc<dyn Library>,
+    clock: Arc<dyn Clock>,
+    /// Holds a folder per add-on.
+    folder: PathBuf,
+    line: Line,
+    sounds: Mutex<HashMap<sound::Key, Arc<Mutex<sound::Changed>>>>,
+    /// Names the files in the folders.
+    next: AtomicU64,
+}
+
+fn fault(kind: FaultKind, text: impl Into<String>) -> Fault {
+    Fault { kind, text: text.into() }
+}
+
+fn failed(text: &str, error: &dyn std::fmt::Display) -> Fault {
+    fault(FaultKind::Failed, format!("{text}: {error}"))
+}
+
+/// A file that goes when this does; none, once it is kept.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    /// The file stays.
+    fn keep(mut self) {
+        self.0 = PathBuf::new();
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if self.0.as_os_str().is_empty() {
+            return;
+        }
+        match std::fs::remove_file(&self.0) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                tracing::warn!("studio: {} stays: {error}", self.0.display());
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Studio {
+    /// `folder` is for files on their way and belongs to the studio alone: what lies in it goes.
+    pub fn new(
+        library: Arc<dyn Library>,
+        program: Box<dyn Program>,
+        clock: Arc<dyn Clock>,
+        folder: PathBuf,
+    ) -> io::Result<Self> {
+        match std::fs::remove_dir_all(&folder) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        std::fs::create_dir_all(&folder)?;
+        Ok(Self {
+            library,
+            clock,
+            folder,
+            line: Line::new(program),
+            sounds: Mutex::default(),
+            next: AtomicU64::new(1),
+        })
+    }
+
+    /// Does `op` and blocks until it is done.
+    pub fn run(&self, op: MediaOp, work: Work<'_>) -> Result<Made> {
+        match op {
+            MediaOp::Compose(compose) => made::compose(self, &compose, work).map(Made::Clip),
+            MediaOp::Portable { clip, max_height, max_bytes } => {
+                portable::portable(self, clip, (max_height, max_bytes), work).map(Made::File)
+            }
+            MediaOp::Draw { name, view, size } => {
+                pictures::draw(self, &name, (&view, size), work).map(|()| Made::Nothing)
+            }
+            MediaOp::ReadSound { clip, track, from, count } => {
+                sound::read(self, (clip, track), from, count).map(Made::Samples)
+            }
+            MediaOp::WriteSound { clip, track, from, samples } => {
+                let key = (work.addon.to_owned(), clip, track);
+                sound::write(self, key, from, &samples).map(|()| Made::Nothing)
+            }
+            MediaOp::CopyWithSound { clip, track, title } => {
+                sound::copy(self, (clip, track), &title, work).map(Made::Clip)
+            }
+        }
+    }
+
+    /// The file `name` that `addon` got as [`Media::Temp`], while it is there.
+    pub fn temp(&self, addon: &str, name: &str) -> Option<PathBuf> {
+        let is_name = Path::new(name).file_name().is_some_and(|own| own == name);
+        let path = self.folder.join(addon).join(name);
+        (is_name && path.is_file()).then_some(path)
+    }
+
+    /// Holds the work while a game is in front, or lets it go on. It holds for work that comes
+    /// later too.
+    pub fn hold(&self, is_held: bool) {
+        self.line.hold(is_held);
+    }
+
+    /// `addon` has ended, its work before it: its files go.
+    pub fn forget(&self, addon: &str) {
+        let mut sounds = self.sounds.lock().unwrap_or_else(PoisonError::into_inner);
+        sounds.retain(|(own, _, _), _| own != addon);
+        drop(sounds);
+        match std::fs::remove_dir_all(self.folder.join(addon)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                tracing::warn!("studio: the files of {addon} stay: {error}");
+            }
+            _ => {}
+        }
+    }
+
+    /// A new file in `addon`'s folder, not yet made.
+    fn scratch(&self, addon: &str, ending: &str) -> Result<Scratch> {
+        let folder = self.folder.join(addon);
+        std::fs::create_dir_all(&folder)
+            .map_err(|error| failed("The folder for files on their way", &error))?;
+        let number = self.next.fetch_add(1, Ordering::Relaxed);
+        Ok(Scratch(folder.join(format!("{number}.{ending}"))))
+    }
+}

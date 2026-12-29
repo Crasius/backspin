@@ -118,48 +118,15 @@ impl Pass<'_> {
     ) -> Result<SpoolReader, ExportError> {
         let (clock, control, clip, pick) = (self.clock, self.control, self.clip, self.pick);
         let part = Part { source: self.source, range: self.range, again: self.number > 1 };
-        let size = clip.size();
-        let full_range = clip.spec.config.info().full_range;
-        let blank = Nv12::new(size.width as usize, size.height as usize, full_range);
-        let (filled, pictures) = mpsc::sync_channel::<(usize, Nv12)>(PICTURES);
-        let (back, free) = mpsc::channel::<Nv12>();
-        for _ in 0..PICTURES {
-            // The receiver is alive: it is moved into the decoder's thread below.
-            let _receiver_alive = back.send(blank.clone());
-        }
         let last_told = clock.now();
         let mut frames =
             Frames { pass: self, stage: &mut stage, spool: &mut spool, done: 0, last_told };
-        let (spent, taken) = std::thread::scope(|scope| {
-            let decode = move || decode(part, pick, decoder, (clock, control), (&free, &filled));
-            let worker = std::thread::Builder::new()
-                .name("bsp-export-decode".to_owned())
-                .spawn_scoped(scope, decode)
-                .map_err(|error| ExportError::Thread(error.to_string()));
-            let mut taken = Ok(());
-            for (presented, mut picture) in pictures {
-                taken =
-                    control.checkpoint().and_then(|()| frames.take(presented, &mut picture, told));
-                if taken.is_err() {
-                    break;
-                }
-                // A decoder that has sent its last frame takes no picture back; the frames it
-                // sent before are still on their way here.
-                let _decoder_done = back.send(picture);
-            }
-            // The decoder ends at a closed channel when this side stopped early.
-            drop(back);
-            let spent = worker.and_then(|worker| {
-                let ended_early = || ExportError::Thread("it ended without its result".to_owned());
-                worker.join().unwrap_or_else(|_| Err(ended_early()))
-            });
-            (spent, taken)
-        });
-        // This side's failure is the cause when both ended; the decoder's then only says that
-        // its channel closed.
-        taken?;
+        let spent =
+            each_frame((part, clip), pick, decoder, (clock, control), |presented, picture| {
+                frames.take(presented, picture, told)
+            })?;
         let Frames { pass, done, .. } = frames;
-        pass.timings.decode = pass.timings.decode + spent?;
+        pass.timings.decode = pass.timings.decode + spent;
         let wanted = pick.frames() as u64;
         if done != wanted {
             return Err(ExportError::Frames { decoded: done, wanted });
@@ -219,6 +186,55 @@ impl Frames<'_, '_> {
         }
         Ok(())
     }
+}
+
+/// Decodes `part` of `clip` on a thread of its own ([`decode`]) and hands each frame `pick` shows
+/// to `take` on this one, in order (module doc, Two threads); the time the decoder's thread worked
+/// comes back.
+pub(crate) fn each_frame(
+    (part, clip): (Part<'_>, &Clip),
+    pick: &Pick,
+    decoder: &mut Decoder,
+    (clock, control): (&dyn Clock, &Control),
+    mut take: impl FnMut(usize, &mut Nv12) -> Result<(), ExportError>,
+) -> Result<TimeSpan, ExportError> {
+    let size = clip.size();
+    let full_range = clip.spec.config.info().full_range;
+    let blank = Nv12::new(size.width as usize, size.height as usize, full_range);
+    let (filled, pictures) = mpsc::sync_channel::<(usize, Nv12)>(PICTURES);
+    let (back, free) = mpsc::channel::<Nv12>();
+    for _ in 0..PICTURES {
+        // The receiver is alive: it is moved into the decoder's thread below.
+        let _receiver_alive = back.send(blank.clone());
+    }
+    let (spent, taken) = std::thread::scope(|scope| {
+        let decode = move || decode(part, pick, decoder, (clock, control), (&free, &filled));
+        let worker = std::thread::Builder::new()
+            .name("bsp-export-decode".to_owned())
+            .spawn_scoped(scope, decode)
+            .map_err(|error| ExportError::Thread(error.to_string()));
+        let mut taken = Ok(());
+        for (presented, mut picture) in pictures {
+            taken = control.checkpoint().and_then(|()| take(presented, &mut picture));
+            if taken.is_err() {
+                break;
+            }
+            // A decoder that has sent its last frame takes no picture back; the frames it
+            // sent before are still on their way here.
+            let _decoder_done = back.send(picture);
+        }
+        // The decoder ends at a closed channel when this side stopped early.
+        drop(back);
+        let spent = worker.and_then(|worker| {
+            let ended_early = || ExportError::Thread("it ended without its result".to_owned());
+            worker.join().unwrap_or_else(|_| Err(ended_early()))
+        });
+        (spent, taken)
+    });
+    // This side's failure is the cause when both ended; the decoder's then only says that
+    // its channel closed.
+    taken?;
+    spent
 }
 
 /// The part of a clip the decoder's thread reads: the clip's file, the part `range` names, and

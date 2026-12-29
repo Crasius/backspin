@@ -23,6 +23,8 @@
 //! - **Nothing is sent twice.** A request that changes something and broke off after it was on its
 //!   way may have arrived: that fault is [`FaultKind::Lost`], and whether to try again is the
 //!   user's to say.
+//! - **A request has a time of its own** (`HttpRequest::timeout`): so long the server may take to
+//!   begin its answer once it has everything. The request ends with its add-on before that.
 //! - A body tells how far it is, from 0 to 1.
 //!
 //! The rules of the connection (timeouts, certificates, no proxy, IPv4 first) are
@@ -32,13 +34,15 @@
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Cursor, ErrorKind, Read};
+use std::net::Shutdown;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Body, Fault, FaultKind, FormFile, HttpReply, HttpRequest, Media};
 use backspin_contract::{Blob, encode};
-use bsp_cloud::http::{Line, Timeouts};
+use bsp_cloud::http::{Line, PER_IO, Timeouts};
 use bsp_cloud::secret::Secret;
 use bsp_events::poll::GetError;
 use ring::digest;
@@ -383,8 +387,10 @@ pub(crate) fn send(
     work: &Work,
 ) -> Result<Blob, Fault> {
     let mut filled = filled(&request, &own.keep, work)?;
+    let wait = u64::try_from(request.timeout.unwrap_or(HttpRequest::WAIT).millis());
+    let wait = Duration::from_millis(wait.unwrap_or_default().max(1));
     if let Some(root) = &request.root {
-        return on_this_pc(&filled, root, own, work);
+        return on_this_pc(&filled, (root, wait), own, work);
     }
     let mut content = Content::of(std::mem::take(&mut request.body), media, work)?;
     // The token of a sign-in may end before its time: a new one, once, where it was refused.
@@ -393,7 +399,7 @@ pub(crate) fn send(
         let address = Address::read(&filled.url)?;
         own.hosts.check(&address.host)?;
         may_go(&address, &filled, (&content.clips, content.of_clips), own, work)?;
-        let reply = once(&filled, &address, &content, lines, work)?;
+        let reply = once(&filled, &address, &content, (lines, wait), work)?;
         let refused = |name: &String| own.keep.sign_ins().refused(name);
         if reply.status == 401
             && std::mem::take(&mut may_renew)
@@ -450,7 +456,7 @@ fn once(
     filled: &Filled,
     address: &Address,
     content: &Content,
-    lines: &Lines,
+    (lines, wait): (&Lines, Duration),
     work: &Work,
 ) -> Result<HttpReply, Fault> {
     let changes = !matches!(filled.method.as_str(), "GET" | "HEAD" | "OPTIONS");
@@ -467,13 +473,18 @@ fn once(
     }
     let bad = |_| fault(FaultKind::Failed, "The request has a header that is none");
     let agent = line.agent();
-    let run = if content.pieces.is_empty() {
-        agent.run(head.body(SendBody::none()).map_err(bad)?)
+    let mut reader = Reader::new(content, work);
+    let body = if content.pieces.is_empty() {
+        SendBody::none()
     } else {
         head = head.header("content-length", content.length);
-        let mut reader = Reader::new(content, work);
-        agent.run(head.body(SendBody::from_reader(&mut reader)).map_err(bad)?)
+        SendBody::from_reader(&mut reader)
     };
+    let request = agent.configure_request(head.body(body).map_err(bad)?);
+    // The wait for the answer is one read, which may take as long.
+    let request =
+        request.timeout_recv_response(Some(wait)).timeout_per_read(Some(wait.max(PER_IO)));
+    let run = agent.run(request.build());
     let failed = |error: ureq::Error| {
         work.check()?;
         Err(broken(&error, &address.host, changes))
@@ -528,12 +539,18 @@ fn broken(error: &ureq::Error, host: &str, changes: bool) -> Fault {
             FaultKind::Lost,
             format!("{host} did not say whether it arrived; look there before you send it again"),
         ),
+        ureq::Error::Timeout(_) => never_left("did not answer in time"),
         _ => never_left("broke off its answer"),
     }
 }
 
 /// A question to a program on this PC whose certificate comes from its own root.
-fn on_this_pc(filled: &Filled, root: &str, own: &Own, work: &Work) -> Result<Blob, Fault> {
+fn on_this_pc(
+    filled: &Filled,
+    (root, wait): (&str, Duration),
+    own: &Own,
+    work: &Work,
+) -> Result<Blob, Fault> {
     let address = Address::read(&filled.url)?;
     own.hosts.check(&address.host)?;
     may_go(&address, filled, (&[], 0), own, work)?;
@@ -545,12 +562,22 @@ fn on_this_pc(filled: &Filled, root: &str, own: &Own, work: &Work) -> Result<Blo
     let path = address.uri.path_and_query().map_or("/", |own| own.as_str());
     let headers: Vec<(&str, &str)> =
         filled.headers.iter().map(|(name, value, _)| (name.as_str(), value.as_str())).collect();
-    let got = bsp_events::poll::get_pinned((port, root), path, &headers);
+    let got = bsp_events::poll::get_pinned((port, root), path, &headers, wait, |socket| {
+        work.on_cancel(move || {
+            // It fails only for one that is closed.
+            let _closed = socket.shutdown(Shutdown::Both);
+        });
+    });
+    work.check()?;
     let (status, body) = match got {
         Ok(body) => (200, body),
         Err(GetError::Status(status)) => (status, Vec::new()),
         Err(GetError::Unreachable) => {
             return Err(fault(FaultKind::Unreachable, "The program on this PC does not answer"));
+        }
+        Err(GetError::Late) => {
+            let text = "The program on this PC did not answer in time";
+            return Err(fault(FaultKind::Unreachable, text));
         }
         Err(error) => return Err(fault(FaultKind::Failed, error.to_string())),
     };

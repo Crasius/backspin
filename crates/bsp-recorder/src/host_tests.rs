@@ -73,12 +73,12 @@ fn runs() -> ToHost {
 /// and what the add-on said in that step reached the engine before the answer.
 #[test]
 fn what_an_add_on_said_in_a_step_is_there_before_its_answer() {
-    let (serves, served) = mpsc::channel();
+    let (serves, up) = mpsc::channel();
     let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
     stage.link.needs(true);
     stage.link.tell(runs());
     stage.starts.recv().unwrap();
-    let (host, heard) = served.recv().unwrap();
+    let (host, heard) = up.recv().unwrap();
     let (client, hello) = next(&heard);
     assert!(matches!(hello, ToHost::Hello { who: Who::Recorder, contract: CONTRACT }));
     assert_eq!(next(&heard).1, runs(), "said once, although it was the first word too");
@@ -104,11 +104,11 @@ fn what_an_add_on_said_in_a_step_is_there_before_its_answer() {
 /// silent, and since it did not live long it is not started again at once.
 #[test]
 fn a_host_that_dies_leaves_nobody_waiting() {
-    let (serves, served) = mpsc::channel();
+    let (serves, up) = mpsc::channel();
     let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
     stage.link.needs(true);
     stage.link.tell(runs());
-    let (host, heard) = served.recv().unwrap();
+    let (host, heard) = up.recv().unwrap();
     let code = stage.link.code(kovaaks());
     let asked = thread::spawn(move || code.ask(GameAsk::Silent));
     while !matches!(next(&heard).1, ToHost::Heard { .. }) {}
@@ -124,12 +124,12 @@ fn a_host_that_dies_leaves_nobody_waiting() {
 /// An add-on that did not answer is a fault, which reaches the source as such.
 #[test]
 fn a_fault_of_the_add_on_is_no_answer() {
-    let (serves, served) = mpsc::channel();
+    let (serves, up) = mpsc::channel();
     let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
     stage.link.needs(true);
     let code = stage.link.code(kovaaks());
     let asked = thread::spawn(move || code.ask(GameAsk::Silent));
-    let (host, heard) = served.recv().unwrap();
+    let (host, heard) = up.recv().unwrap();
     let (client, ask) = loop {
         if let (client, ToHost::Heard { ask, .. }) = next(&heard) {
             break (client, ask);

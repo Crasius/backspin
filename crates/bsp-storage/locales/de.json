@@ -155,36 +155,37 @@
       "went": "In {place} hochgeladen"
     },
     "call": {
-      "begin": "Beginn des Uploads",
-      "resume": "Fortsetzen des Uploads",
-      "where": "Frage nach dem Ziel eines Teils",
-      "part": "Senden eines Teils",
-      "finish": "Abschluss des Uploads",
-      "give_up": "Aufgeben eines Uploads",
-      "unfinished": "Frage nach offenen Uploads",
-      "read": "Lesen des Clips",
-      "delete": "Löschen der Datei",
-      "list": "Auflisten der Clips"
+      "begin": "Upload beginnen",
+      "resume": "Upload fortsetzen",
+      "where": "Ziel der Teile abfragen",
+      "part": "Teil senden",
+      "finish": "Upload abschließen",
+      "give_up": "Unfertigen Upload entfernen",
+      "unfinished": "Unfertige Uploads auflisten",
+      "read": "Clip lesen",
+      "delete": "Clip löschen",
+      "list": "Clips auflisten",
+      "ask": "Clip anfordern"
     },
     "signed": {
       "no_answer": "das Add-on gab keine brauchbare Antwort",
       "foreign": "der Dienst nannte eine Adresse, die nicht zu {name} gehört",
-      "finished_before": "Der Upload war schon abgeschlossen.",
-      "not_open": "Der Upload ist nicht mehr offen.",
-      "no_address": "Das Add-on nannte keine Adresse für diesen Teil.",
-      "other_length": "die Adresse gilt für einen Teil anderer Länge",
-      "not_by_name": "Uploads lassen sich dort nicht nach dem Namen eines Clips finden."
+      "finished_before": "der Upload wurde schon abgeschlossen",
+      "not_open": "der Upload ist nicht mehr offen",
+      "no_address": "der Dienst nannte die Adresse eines Teils nicht",
+      "other_length": "der Dienst erwartet eine andere Länge",
+      "not_by_name": "Uploads lassen sich nicht nach dem Namen eines Clips auflisten"
     },
     "store": {
-      "answered": "{why} ({status})",
-      "not_taken": "die Daten wurden nicht angenommen",
-      "address_over": "die Adresse gilt nicht mehr",
-      "missing": "es ist nicht da",
-      "replaced": "es wurde ersetzt",
-      "ends_before": "es endet vorher",
-      "busy": "der Speicher ist überlastet",
-      "refused": "der Speicher hat abgelehnt",
-      "whole_file": "der Speicher schickte die ganze Datei"
+      "answered": "{why} (HTTP {status})",
+      "not_taken": "der Speicher hat die Daten nicht angenommen",
+      "address_over": "der Speicher hat die Adresse nicht angenommen",
+      "missing": "in {name} nicht vorhanden",
+      "replaced": "wurde ersetzt",
+      "ends_before": "endet vor dieser Stelle",
+      "busy": "der Speicher kann das gerade nicht",
+      "refused": "der Speicher hat es abgelehnt",
+      "whole_file": "der Speicher hat statt eines Teils den ganzen Clip gesendet"
     },
     "not_written": "Der Clips-Ordner ließ sich nicht beschreiben ({error}).",
     "not_looked": "Die Suche nach Clips ließ sich nicht starten: {error}."

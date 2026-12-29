@@ -264,7 +264,7 @@ impl SignedTarget {
         &self,
         objects: Vec<String>,
     ) -> Result<HashMap<String, ReadAddress>, TargetError> {
-        let what = text!("storage.call.read");
+        let what = text!("storage.call.ask");
         let given: Vec<ObjectAddress> = self.call(what, "reads", (objects,))?;
         for own in &given {
             self.checked(&own.address.url)?;
@@ -355,7 +355,7 @@ impl SignedTarget {
         {
             return Ok(address.clone());
         }
-        let address: ReadAddress = self.call(text!("storage.call.read"), "read", (object,))?;
+        let address: ReadAddress = self.call(text!("storage.call.ask"), "read", (object,))?;
         self.checked(&address.url)?;
         *held = Some((address.clone(), self.shared.until(address.holds)));
         Ok(address)
@@ -376,15 +376,15 @@ impl SignedTarget {
         if status.is_success() {
             return Ok(answer);
         }
-        let (problem, words) = match status.as_u16() {
-            400 => (Problem::Damaged, text!("storage.store.not_taken")),
+        let (problem, words): (_, Kept) = match status.as_u16() {
+            400 => (Problem::Damaged, text!("storage.store.not_taken").into()),
             // The address ran out, 401 or 403 by the store; the caller asks for a new one.
-            401 | 403 => (Problem::Busy, text!("storage.store.address_over")),
-            404 => (Problem::Missing, text!("storage.store.missing")),
-            412 => (Problem::Replaced, text!("storage.store.replaced")),
-            416 => (Problem::PastEnd, text!("storage.store.ends_before")),
-            408 | 429 | 500.. => (Problem::Busy, text!("storage.store.busy")),
-            _ => (Problem::Rejected, text!("storage.store.refused")),
+            401 | 403 => (Problem::Busy, text!("storage.store.address_over").into()),
+            404 => (Problem::Missing, kept!("storage.store.missing", name = &self.name)),
+            412 => (Problem::Replaced, text!("storage.store.replaced").into()),
+            416 => (Problem::PastEnd, text!("storage.store.ends_before").into()),
+            408 | 429 | 500.. => (Problem::Busy, text!("storage.store.busy").into()),
+            _ => (Problem::Rejected, text!("storage.store.refused").into()),
         };
         let words = kept!("storage.store.answered", why = words, status = status.as_u16());
         let mut error = TargetError::of_call(problem, what, words);

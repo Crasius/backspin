@@ -156,35 +156,36 @@
     },
     "call": {
       "begin": "Starting the upload",
-      "resume": "Going on with the upload",
-      "where": "Asking where a part goes",
+      "resume": "Resuming the upload",
+      "where": "Asking where the parts go",
       "part": "Sending a part",
       "finish": "Finishing the upload",
-      "give_up": "Giving up an upload",
-      "unfinished": "Asking for unfinished uploads",
+      "give_up": "Clearing an unfinished upload",
+      "unfinished": "Listing the unfinished uploads",
       "read": "Reading the clip",
-      "delete": "Deleting the file",
-      "list": "Listing the clips"
+      "delete": "Deleting the clip",
+      "list": "Listing the clips",
+      "ask": "Asking for the clip"
     },
     "signed": {
       "no_answer": "the add-on gave no usable answer",
       "foreign": "the service named an address that is not {name}'s",
-      "finished_before": "The upload was finished before.",
-      "not_open": "The upload is not open any more.",
-      "no_address": "The add-on gave no address for this part.",
-      "other_length": "the address is for a part of another length",
-      "not_by_name": "Uploads cannot be found by a clip's name there."
+      "finished_before": "the upload was finished before",
+      "not_open": "the upload is not open any more",
+      "no_address": "the service left out the address of a part",
+      "other_length": "the service expects another length",
+      "not_by_name": "uploads are not listed by a clip's name"
     },
     "store": {
-      "answered": "{why} ({status})",
-      "not_taken": "the bytes were not taken",
-      "address_over": "the address does not hold any more",
-      "missing": "it is not there",
+      "answered": "{why} (HTTP {status})",
+      "not_taken": "the storage did not take the bytes",
+      "address_over": "the storage did not take the address",
+      "missing": "it is not in {name}",
       "replaced": "it was replaced",
-      "ends_before": "it ends before",
-      "busy": "the store is busy",
-      "refused": "the store refused",
-      "whole_file": "the store sent the whole file"
+      "ends_before": "it ends before that",
+      "busy": "the storage cannot do it now",
+      "refused": "the storage refused it",
+      "whole_file": "the storage sent the whole clip for a part of it"
     },
     "not_written": "The clips folder could not be written ({error}).",
     "not_looked": "The look for clips did not start: {error}."

@@ -813,7 +813,7 @@ impl Core {
         self.first(|own| {
             own.games.iter().any(|own| own == game)
                 && own.package.setup.provides.iter().any(|own| own == GAME_INTERFACE)
-                && permission::is_allowed(&own.package, &own.choice.refused, &Permission::Game)
+                && permission::allow(&own.package, &own.choice.refused, &Permission::Game).is_ok()
         })
     }
 
@@ -1136,8 +1136,14 @@ impl Core {
     /// Starts an operation, or answers it at once. What the recorder is told of a running game
     /// goes to `recorder`, so one step stays together.
     fn start_op(&mut self, key: Key, op: Op, recorder: &mut Vec<RecorderOp>) {
-        let is_opening =
-            matches!(op, Op::Open(Target::Url(_) | Target::Folder(_)) | Op::Copy(_) | Op::SignIn(_));
+        let is_opening = matches!(
+            op,
+            Op::Open(Target::Url(_) | Target::Folder(_)) | Op::Copy(_) | Op::SignIn(_)
+        );
+        if is_opening && !self.opens(&key.addon) {
+            let text = "It may open or copy one thing for each click of the user";
+            return self.answer(&key, Err(fault(FaultKind::NotAllowed, text)));
+        }
         let Some(own) = self.addons.get(&key.addon) else { return };
         if let Err(refused) = permission::check(&own.package, &own.choice.refused, &own.keep, &op) {
             tracing::warn!("{}: {refused}", key.addon);
@@ -1198,12 +1204,6 @@ impl Core {
             Op::Media(op) => {
                 let media = Arc::clone(&self.parts.media);
                 self.work(key, move |work| media.run(op, work));
-            }
-            Op::Open(Target::Url(_) | Target::Folder(_)) | Op::Copy(_) | Op::SignIn(_)
-                if !self.opens(&key.addon) =>
-            {
-                let text = "It may open or copy one thing for each click of the user";
-                self.answer(&key, Err(fault(FaultKind::NotAllowed, text)));
             }
             Op::Recorder(op) => self.start_order(key, op, recorder),
             Op::Storage(op) => self.storage_op(key, op),

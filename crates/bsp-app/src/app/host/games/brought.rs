@@ -2,7 +2,8 @@
 //! changes what the settings, the words and the recorder know of its game.
 //!
 //! It is the same for the recorder's line to the host: an add-on that works in the background needs
-//! it without any game ([`Needs`]).
+//! it without any game ([`Needs`]). Both count from the host's confirmation of a switch on, when the
+//! choice is on the disk ([`ui_view::Places::is_confirmed_on`]).
 //!
 //! The packages are read on a worker; every surface sees the new games in the frame after
 //! (`bsp_games::generation`). The recorder reads the packages itself when it is told to look at
@@ -58,22 +59,18 @@ impl Brought {
 /// Follows the host's list when it `is_new`, and the games when they were read.
 pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
     if is_new && app.host.places.is_known() {
-        let addons = app.host.places.addons();
-        let brings = addons.iter().filter(|own| own.is_on && !own.package.setup.games.is_empty());
-        let games = brings.map(|own| (own.package.id.clone(), own.package.version.clone()));
-        let is_on = addons.iter().filter(|own| own.is_on);
-        let settings = is_on.clone().filter(|own| values::has_per_game(own));
+        let places = &app.host.places;
+        let addons = places.addons();
+        let settings = addons.iter().filter(|own| own.is_on && values::has_per_game(own));
         let settings = settings.map(|own| OfGames {
             addon: own.package.id.clone(),
-            games: own
-                .package
-                .setup
-                .games
-                .iter()
-                .filter_map(|game| bsp_games::id_of(game))
-                .collect(),
+            games: own.package.setup.games.iter().filter_map(|own| bsp_games::id_of(own)).collect(),
         });
         app.host.brought.settings = settings.collect();
+        // The recorder reads what the host kept, so a switch counts from there on.
+        let is_on = addons.iter().filter(|own| places.is_confirmed_on(&own.package.id));
+        let brings = is_on.clone().filter(|own| !own.package.setup.games.is_empty());
+        let games = brings.map(|own| (own.package.id.clone(), own.package.version.clone()));
         let on = (games.collect(), Needs::of(is_on.map(|own| &own.package)));
         if app.host.brought.on.as_ref() != Some(&on) {
             app.host.brought.is_untold |= app.host.brought.on.replace(on).is_some();

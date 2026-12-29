@@ -409,6 +409,25 @@ fn the_recorder_looks_again_when_an_add_on_without_a_game_needs_its_host() {
     }
 }
 
+/// Regression: the switch counted as soon as the user pressed it, so with another notice in between
+/// the recorder read the old choices, and nothing followed once the host had kept the new one.
+#[test]
+fn the_recorder_looks_again_once_the_host_confirmed_the_switch() {
+    let host = FakeHost::new(vec![working_alone()]);
+    let mut stage = start("host-needs-confirmed", &host, &UiState::default());
+    stage.until("the recorder", |app| app.link.status().is_some());
+    stage.open(Page::Addons);
+    host.hold();
+    switch(&mut stage, "Matches");
+    host.jobs(Vec::new());
+    stage.settle();
+    assert!(stage.harness.state().host.places.addons()[0].is_on, "the user sees it at once");
+    assert_eq!(looks(&stage.world.recorder), 0, "the host has not kept it yet");
+    host.confirm();
+    stage.harness.ctx.request_repaint();
+    stage.until_recorder("the recorder looks again", |recorder| looks(recorder) == 1);
+}
+
 /// Regression: the word went out once, so a recorder that was away in that moment never heard it.
 #[test]
 fn a_recorder_that_was_away_looks_again_once_it_is_back() {
@@ -562,6 +581,34 @@ fn two_add_ons_that_want_one_key_are_told_apart_on_the_page_keys() {
     stage.open(Page::Library);
     press(&mut stage, both, Key::M);
     assert_eq!(ran(&host), ["second"]);
+}
+
+/// Regression: only the piece that wishes a key got the one the user gave the action, so the command
+/// that does the same outside the library did nothing.
+#[test]
+fn a_key_of_an_action_works_for_the_piece_that_wishes_none() {
+    let mut addons = fake::addons();
+    let does = |id: &str, place, key: Option<&str>| {
+        let mut act = Contribution::new(id, place, "Send it");
+        act.action = Some("send".to_owned());
+        act.key = key.map(str::to_owned);
+        act
+    };
+    let pieces = [
+        does("send", Place::ClipMenu, Some("Ctrl+Shift+D")),
+        does("send-now", Place::Command, None),
+    ];
+    addons[0].package.setup.contributions.extend(pieces);
+    let host = FakeHost::new(addons);
+    let left = [("matches/send".to_owned(), "Ctrl+Shift+J".to_owned())];
+    let left = UiState { addon_keys: left.into(), ..UiState::default() };
+    let mut stage = start("host-shared-key", &host, &left);
+    stage.open(Page::Settings(Section::General));
+    host.take_told();
+    let both = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::SHIFT;
+    press(&mut stage, both, Key::J);
+    let ran = |told: &ToHost| matches!(told, ToHost::Run { contribution, .. } if contribution == "send-now");
+    assert_eq!(host.take_told().iter().filter(|told| ran(told)).count(), 1);
 }
 
 #[test]

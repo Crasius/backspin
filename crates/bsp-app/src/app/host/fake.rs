@@ -40,6 +40,8 @@ struct Inner {
     revision: Cell<u64>,
     is_up: Cell<bool>,
     down: RefCell<Option<String>>,
+    /// It keeps its word on what changed to itself ([`FakeHost::hold`]).
+    is_held: Cell<bool>,
 }
 
 impl FakeHost {
@@ -105,7 +107,20 @@ impl FakeHost {
         self.0.told.take()
     }
 
+    /// From here on a change is confirmed by [`Self::confirm`] alone.
+    pub fn hold(&self) {
+        self.0.is_held.set(true);
+    }
+
+    pub fn confirm(&self) {
+        self.0.is_held.set(false);
+        self.list();
+    }
+
     fn list(&self) {
+        if self.0.is_held.get() {
+            return;
+        }
         let addons = self.0.addons.borrow().clone();
         self.say(FromHost::Addons(addons));
     }

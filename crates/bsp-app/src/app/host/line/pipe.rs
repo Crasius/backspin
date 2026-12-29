@@ -85,6 +85,15 @@ fn outlives_its_line(message: &FromHost) -> bool {
     matches!(message, FromHost::ClipsChanged(_) | FromHost::PictureKept { .. })
 }
 
+/// The next of `said` that counts: of the line there is by `line` once it was taken, for a new one may
+/// come while the old notices are passed over.
+fn next(mut said: impl Iterator<Item = Said<FromHost>>, line: &AtomicU64) -> Option<FromHost> {
+    let is_ours = |said: &Said<FromHost>| {
+        said.line == line.load(Ordering::Acquire) || outlives_its_line(&said.message)
+    };
+    said.find(is_ours).map(|said| said.message)
+}
+
 /// What the user does while the host starts. Clips that changed are told as one message, and of the
 /// rest at most [`MOST_WAITING`] wait.
 #[derive(Default)]
@@ -155,9 +164,7 @@ impl Link for Pipe {
     }
 
     fn receive(&self) -> Option<FromHost> {
-        let line = self.line.load(Ordering::Acquire);
-        let is_ours = |said: &Said<FromHost>| said.line == line || outlives_its_line(&said.message);
-        self.from.try_iter().find(is_ours).map(|said| said.message)
+        next(self.from.try_iter(), &self.line)
     }
 }
 

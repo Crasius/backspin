@@ -140,6 +140,8 @@ mod tests {
 
     #[test]
     fn who_heard_the_sound_or_saw_the_keys_sends_nothing_without_leave_to_send_clips() {
+        type Learn<'a> = &'a dyn Fn(&Package, &Keep) -> bool;
+
         let scratch = Scratch::new("knows");
         let sound = || {
             let (clip, track) = (ClipId(1), Track::Microphone);
@@ -150,7 +152,6 @@ mod tests {
             let keys = Question::Input { clip: ClipId(1), from: Span(0), to: Span(1) };
             may_ask(own, &[], keep, &keys)
         };
-        type Learn<'a> = &'a dyn Fn(&Package, &Keep) -> bool;
         let ways: [(&str, Permission, Learn<'_>); 2] =
             [("hears", Permission::Sound, &hear), ("sees", Permission::Input, &see)];
         for (id, permission, learn) in ways {

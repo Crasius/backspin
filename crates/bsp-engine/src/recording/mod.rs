@@ -35,6 +35,7 @@ use bsp_model::game::GameId;
 use bsp_model::time::Timestamp;
 
 use crate::clips::known::Ext;
+use crate::clips::window::Label;
 use crate::recording::feed::FeedProducer;
 use crate::recording::writer::{RecordingOutcome, WriterParts};
 
@@ -45,6 +46,7 @@ pub(crate) const MAX_MARKERS: usize = 4096;
 #[derive(Debug, Default)]
 pub(crate) struct Marks {
     pub(crate) events: Vec<Event>,
+    pub(crate) labels: Vec<Label>,
     pub(crate) rounds: Vec<(Timestamp, RoundState)>,
     pub(crate) matches: Vec<(Timestamp, Vec<Facet>)>,
 }
@@ -168,6 +170,11 @@ impl RecordingRun {
     /// Logs an event for the recording's markers.
     pub(crate) fn mark(&self, event: Event) {
         bounded(&mut self.marks().events, event, "markers");
+    }
+
+    /// Logs the words of the bookmark at `at`.
+    pub(crate) fn label(&self, at: Timestamp, label: String) {
+        bounded(&mut self.marks().labels, (at, label), "labels");
     }
 
     /// Logs the game's round state at `at` when it changed (module doc).

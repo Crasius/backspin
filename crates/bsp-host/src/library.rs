@@ -154,6 +154,8 @@ enum Work {
     /// Somebody made a clip for an add-on: it is new for the app too. The answer is that the
     /// library has it.
     Made(PathBuf, Sender<()>),
+    /// Runs when everything before it is done.
+    After(Box<dyn FnOnce() + Send>),
     /// The host itself changed this one.
     Touched(ClipId),
     Change {
@@ -185,6 +187,11 @@ impl Librarian {
 
     pub(crate) fn look(&self, clips: Vec<ClipId>) {
         self.send(Work::Look(clips));
+    }
+
+    /// Runs `it` on the library's thread when all work that came before is done.
+    pub(crate) fn after(&self, it: impl FnOnce() + Send + 'static) {
+        self.send(Work::After(Box::new(it)));
     }
 
     pub(crate) fn saved(&self, video: PathBuf) {
@@ -239,6 +246,7 @@ impl Desk {
                     self.tell(clips, false);
                 }
                 Work::Saved(video) => self.add(&video, false),
+                Work::After(it) => it(),
                 Work::Made(video, done) => {
                     self.add(&video, true);
                     let _nobody_waits = done.send(());
@@ -429,7 +437,7 @@ fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
             kind: marker.kind.clone(),
             counts_as: counts_as.cloned().collect(),
             count: if is_streak { marker.value } else { 0 },
-            label: kind.map_or_else(|| marker.kind.clone(), |kind| kind.label(marker.value)),
+            label: kinds::label_of(&own.kinds, marker),
             at: Span(marker.at.as_millis()),
             weight: kind.map_or(0, |kind| kind.weight),
             ..Moment::default()

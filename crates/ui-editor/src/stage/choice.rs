@@ -180,12 +180,10 @@ pub(super) fn section(ui: &mut Ui, stage: &mut Stage<'_>) {
     }
     whose(ui, stage);
     for added in stage.layers.over.clone() {
-        let (addon, contribution) = (added.addon.as_str(), added.contribution.id.as_str());
-        let mut is_in = layers.has(addon, contribution);
+        let name = (added.addon.as_str(), added.contribution.id.as_str());
+        let mut is_in = layers.has(name.0, name.1);
         if row(ui, title_of(&added), &mut is_in) {
-            change(stage.session, stage.layer_defaults, |layers| {
-                layers.put((addon, contribution), is_in);
-            });
+            change(stage.session, stage.layer_defaults, |layers| layers.put(name, is_in));
         }
     }
     export::show(ui, stage);

@@ -106,8 +106,8 @@ fn all_clips(ui: &mut Ui, page: &mut Page<'_>) {
         let name = format!("{}, {count}", t!("wall.all_clips"));
         WidgetInfo::selected(Role::Button, true, is_on, name)
     });
-    let rest = if is_on { palette.raise } else { Color32::TRANSPARENT };
-    let fill = row::state_fill(ui, &response, rest);
+    let plain = if is_on { palette.raise } else { Color32::TRANSPARENT };
+    let fill = row::state_fill(ui, &response, plain);
     ui.painter().rect_filled(rect, tokens::RADIUS_SMALL, fill);
     let mark = pos2(rect.left() + MARK_X, rect.center().y);
     glyph::paint(ui, icons::FILM_STRIP, mark, tokens::ICON_SMALL, palette.text_secondary);

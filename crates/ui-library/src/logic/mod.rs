@@ -486,6 +486,7 @@ pub(crate) mod tests {
             at: TimeSpan::from_secs(30),
             source: EventSource::GameApi,
             confidence: Confidence::CERTAIN,
+            label: None,
         }
     }
 

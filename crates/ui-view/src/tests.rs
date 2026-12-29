@@ -115,6 +115,9 @@ fn every_kind_is_drawn() {
     for id in ["controls", "words", "settings", "states", "matches", "sheet", "layout"] {
         shoot(id, || gallery::page(id), vec2(900.0, 640.0));
     }
+    for id in ["controls", "settings", "matches", "states", "layout"] {
+        shoot(&format!("{id}-narrow"), || gallery::page(id), vec2(480.0, 560.0));
+    }
     shoot("rail", gallery::rail, vec2(320.0, 420.0));
     for (theme, name) in [(Theme::Dark, "gallery-dark"), (Theme::Light, "gallery-light")] {
         let size = vec2(1440.0, 1640.0);
@@ -219,6 +222,7 @@ fn a_suggestion_is_taken_with_the_arrows_and_enter() {
     write(&mut harness, "mi");
     harness.key_press(Key::ArrowDown);
     harness.run();
+    shots::save(&mut harness, "suggestions-dark").expect("the shot is written");
     harness.key_press(Key::ArrowDown);
     harness.run();
     harness.key_press(Key::Enter);
@@ -242,6 +246,7 @@ fn a_select_tells_the_place_of_the_choice_and_a_long_one_is_searched() {
         harness.run();
         if count == 40 {
             write(&mut harness, "ap 3");
+            shots::save(&mut harness, "select-dark").expect("the shot is written");
         }
         harness.get_by_label("Map 3").click();
         harness.run();
@@ -274,18 +279,86 @@ fn menu() -> Node {
     node(Kind::Menu { label: "More".into(), icon: None, entries }, Vec::new())
 }
 
-#[test]
-fn a_menu_runs_what_is_picked_and_its_keys_work_without_it() {
-    let mut harness = bench(menu());
-    harness.get_by_label("More").click();
-    harness.run();
-    harness.get_by_label_contains("Copy").click();
-    harness.run();
-    assert_eq!(done(&harness), [(5, Value::None)]);
+/// Presses the keys of two entries, one of them disabled.
+fn press_its_keys(harness: &mut Harness<'_, Bench>) {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
     harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
     harness.run();
+}
+
+#[test]
+fn a_menu_runs_what_is_picked_and_its_keys_work_while_its_view_has_the_focus() {
+    let beside = on(button("Beside", Weight::Normal), On::Click, 7);
+    let mut harness = bench(node(Kind::Row, vec![menu(), beside]));
+    press_its_keys(&mut harness);
+    assert!(done(&harness).is_empty(), "nobody is in this view: the keys are the app's");
+    harness.get_by_label("Beside").focus();
+    harness.run();
+    press_its_keys(&mut harness);
     assert_eq!(done(&harness), [(1, Value::None)], "a disabled entry's key does nothing");
+    harness.get_by_label("More").click();
+    harness.run();
+    shots::save(&mut harness, "menu-dark").expect("the shot is written");
+    harness.get_by_label_contains("Copy").click();
+    harness.run();
+    assert_eq!(done(&harness), [(5, Value::None)]);
+}
+
+#[test]
+fn a_menu_in_the_head_of_the_window_takes_no_key() {
+    let mut harness = Bench::harness(menu(), Place::Status, Theme::Dark, SMALL);
+    harness.get_by_label("More").focus();
+    harness.run();
+    press_its_keys(&mut harness);
+    assert_eq!(done(&harness), []);
+}
+
+fn region(name: &str) -> Node {
+    node(
+        Kind::Region { name: name.into(), subject: backspin_contract::Blob::default() },
+        Vec::new(),
+    )
+}
+
+#[test]
+fn a_region_in_itself_ends_with_a_line_that_names_the_add_on() {
+    let mut harness =
+        bench(node(Kind::Column, vec![button("Above", Weight::Normal), region("loop")]));
+    let inside = vec![text(TextStyle::Label, "Once"), region("loop")];
+    harness.state_mut().beside("loop", node(Kind::Column, inside));
+    harness.run();
+    assert!(harness.query_by_label("Once").is_some(), "the first one is shown, and only that");
+    assert!(harness.query_by_label("Other: this view is too large to show").is_some());
+    assert!(harness.query_by_label("Above").is_some());
+}
+
+/// The deepest page there may be, with the deepest region in it, on a stack as small as the app's.
+#[test]
+fn a_view_as_deep_as_may_be_is_drawn_on_the_apps_stack() {
+    let deep = |levels: usize, last: Node| {
+        let wrap = |inside: Node, at: usize| {
+            let kind = [Kind::Card, Kind::Row, Kind::Table, Kind::Column][at % 4].clone();
+            node(kind, vec![grow(inside)])
+        };
+        (1..levels).fold(last, wrap)
+    };
+    let draws = move || {
+        let mut harness = bench(deep(30, region("deep")));
+        let bottom = text(TextStyle::Label, "The bottom");
+        harness.state_mut().beside("deep", deep(34, bottom));
+        harness.run();
+        harness.query_by_label("The bottom").is_some()
+    };
+    let thread = std::thread::Builder::new().stack_size(1 << 20).spawn(draws);
+    assert!(thread.expect("a thread").join().expect("it does not take the app down"));
+}
+
+#[test]
+fn a_view_that_is_too_large_is_one_line_and_the_next_one_is_shown() {
+    let mut harness = bench(node(Kind::Column, vec![Node::default(); 20_000]));
+    assert!(harness.query_by_label("sample: this view is too large to show").is_some());
+    answers(&mut harness, text(TextStyle::Label, "Smaller"));
+    assert!(harness.query_by_label("Smaller").is_some());
 }
 
 #[test]
@@ -298,7 +371,7 @@ fn what_is_disabled_takes_no_click() {
     harness.get_by_label("Send").click();
     harness.get_by_label("Ranked").click();
     harness.run();
-    assert!(done(&harness).is_empty());
+    assert_eq!(done(&harness), []);
 }
 
 fn line(name: &str, action: u32, children: Vec<Node>) -> Node {
@@ -345,6 +418,7 @@ fn a_tree_is_walked_folded_named_and_ordered_with_the_keys() {
     assert!(harness.get_by_label("Best").is_focused(), "past what is folded");
 
     press(&mut harness, Key::F2);
+    shots::save(&mut harness, "rename-dark").expect("the shot is written");
     write(&mut harness, "Finest");
     press(&mut harness, Key::Enter);
     assert_eq!(done(&harness), [(31, Value::Text("Finest".into()))], "typed over the whole name");
@@ -364,7 +438,7 @@ fn a_name_given_up_stays_as_it_was() {
     press(&mut harness, Key::F2);
     write(&mut harness, "Worst");
     press(&mut harness, Key::Escape);
-    assert!(done(&harness).is_empty());
+    assert_eq!(done(&harness), []);
     assert!(harness.query_by_label("Best").is_some());
 }
 
@@ -470,6 +544,7 @@ fn a_picker_switches_the_best_row_makes_a_new_one_and_never_moves_what_is_below(
     harness.run();
     write(&mut harness, "clu");
     assert!(harness.query_by_label("Aces").is_none(), "narrowed");
+    shots::save(&mut harness, "picker-dark").expect("the shot is written");
     assert_eq!(harness.get_by_label("Done").rect(), below);
     press(&mut harness, Key::Enter);
     assert_eq!(done(&harness), [(2, Value::Text("clu".into()))], "a name no row has is made");
@@ -495,6 +570,21 @@ fn a_click_that_shows_clips_needs_no_answer_and_stays_lit() {
     assert_eq!(harness.state().stage.wall.len(), 1);
     let is_lit = harness.get_by_label("Aces").accesskit_node().is_selected();
     assert_eq!(is_lit, Some(true));
+}
+
+#[test]
+fn a_row_without_room_goes_on_in_the_next_line_and_every_button_can_be_pressed() {
+    let names = ["Export the whole film", "Send it to a friend", "Put it on the wall"];
+    let press = |(at, name): (u32, &&str)| on(button(name, Weight::Normal), On::Click, at);
+    let row = node(Kind::Row, (0..).zip(&names).map(press).collect());
+    let mut harness = Bench::harness(row, Place::Page, Theme::Dark, vec2(380.0, 300.0));
+    for (at, name) in (0..).zip(names) {
+        let rect = harness.get_by_label(name).rect();
+        assert!(rect.right() <= 380.0, "{name}: {rect:?}");
+        harness.get_by_label(name).click();
+        harness.run();
+        assert_eq!(done(&harness), [(at, Value::None)]);
+    }
 }
 
 /// The parts of table rows stand in columns, also where a row leaves one out.

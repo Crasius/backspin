@@ -60,6 +60,7 @@ fn valued(kind: &str, value: u32, millis: i64) -> ClipMarker {
         at: TimeSpan::from_millis(millis),
         source: EventSource::GameApi,
         confidence: Confidence::CERTAIN,
+        label: None,
     }
 }
 

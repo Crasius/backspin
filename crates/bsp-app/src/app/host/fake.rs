@@ -235,6 +235,14 @@ pub fn settings() -> Vec<Setting> {
             ..Setting::default()
         },
         Setting {
+            key: "longest_clip".to_owned(),
+            label: "At most".to_owned(),
+            group: "Each clip".to_owned(),
+            kind: SettingKind::Number { min: 1.0, max: 30.0, step: 1.0, unit: "s".to_owned() },
+            default: SettingValue::Number(8.0),
+            ..Setting::default()
+        },
+        Setting {
             key: "order".to_owned(),
             label: "Order".to_owned(),
             kind: SettingKind::Choice {

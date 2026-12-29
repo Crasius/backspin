@@ -210,6 +210,7 @@ impl Clip {
                 at: TimeSpan::from_secs(at),
                 source: EventSource::GameApi,
                 confidence: Confidence::CERTAIN,
+                label: None,
             })
             .collect();
         let mut sidecar = Sidecar {

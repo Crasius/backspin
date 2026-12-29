@@ -358,6 +358,32 @@ fn a_run_keeps_its_name_through_a_new_engine() {
     assert_ne!(book.open((&cs2, 7), "Counter-Strike 2", Time(9_000)).id, first.id, "it was over");
 }
 
+/// A bookmark keeps the words of the add-on that set it, in a clip of the key and in an auto clip;
+/// the key's own bookmark reads as its kind.
+#[test]
+fn a_bookmark_of_an_add_on_keeps_its_label() {
+    let (mut harness, _) = harness("addon-bookmark", ADDON, settings());
+    harness.run_to(at(20));
+    says(&mut harness, ADDON, vec![RecorderOp::Bookmark { label: " Ward down ".to_owned() }]);
+    harness.run_to(at(22));
+    let pressed = harness.control.clock.now();
+    clips::bookmark(&mut harness.control, pressed, None).unwrap();
+    for second in [22, 24] {
+        harness.run_to(at(second));
+        harness.control.handle(detected(&GameId::new(ADDON), declared(ADDON, KILL), second));
+    }
+    let pressed = harness.control.clock.now();
+    clips::save_manual(&mut harness.control, None, pressed).unwrap();
+    harness.run_to(at(120));
+    let clips = [harness.clips(ClipKind::Manual, 1).remove(0), harness.auto_clips(1).remove(0)];
+    for clip in clips {
+        let bookmarks = clip.markers.iter().filter(|marker| marker.kind == "bookmark");
+        let labels: Vec<Option<&str>> = bookmarks.map(|own| own.label.as_deref()).collect();
+        assert_eq!(labels, [Some("Ward down"), None], "{:?}", clip.kind);
+    }
+    harness.end();
+}
+
 /// An add-on saves the clip of the key, as long as it asked for.
 #[test]
 fn an_add_on_saves_a_clip_of_its_length() {

@@ -43,6 +43,20 @@
     "gone": "El clip ya no está en la biblioteca.",
     "no_clip": "{clip} no es un clip."
   },
+  "links": {
+    "stopped": "No se creó ningún enlace.",
+    "not_begun": "No se pudo iniciar el archivo del enlace: {error}.",
+    "not_uploaded": "El clip no se subió, así que no se creó ningún enlace.",
+    "not_read": "No se pudo leer el archivo del enlace: {error}.",
+    "unknown": "El video de este clip no se puede reproducir en un navegador.",
+    "full": "Tu almacenamiento está lleno, así que no se creó ningún enlace. Libera espacio u obtén más.",
+    "not_sent": "El archivo del enlace no se subió: {error}.",
+    "disk_full": "El disco está lleno, así que no se pudo crear el archivo del enlace.",
+    "no_encoder": "Tu tarjeta gráfica no puede crear esta copia ahora.",
+    "failed": "No se pudo crear el archivo del enlace.",
+    "original_instead": "{why} Comparte el clip en calidad original.",
+    "watched": "quienes tienen su enlace aún lo ven ahí"
+  },
   "program": {
     "other_contract": "{addon} usa el contrato {contract}; la app ofreció {offered}."
   },
@@ -201,7 +215,8 @@
       "place": "la carpeta de red",
       "place_first": "La carpeta de red",
       "at": "en la carpeta de red",
-      "no_delete": "En esta carpeta de red no se pueden eliminar archivos."
+      "no_delete": "En esta carpeta de red no se pueden eliminar archivos.",
+      "no_list": "Una carpeta no indica qué clips contiene."
     },
     "bucket": {
       "addon": "El complemento de almacenamiento",
@@ -233,7 +248,8 @@
       "give_up": "Abandono de una subida",
       "unfinished": "Consulta de subidas sin terminar",
       "read": "Lectura del clip",
-      "delete": "Eliminación del archivo"
+      "delete": "Eliminación del archivo",
+      "list": "Listar los clips"
     },
     "signed": {
       "no_answer": "el complemento no dio una respuesta válida",
@@ -254,6 +270,8 @@
       "busy": "el almacenamiento está ocupado",
       "refused": "el almacenamiento lo rechazó",
       "whole_file": "el almacenamiento envió el archivo entero"
-    }
+    },
+    "not_written": "No se pudo escribir en la carpeta de los clips ({error}).",
+    "not_looked": "No se pudo iniciar la búsqueda de clips: {error}."
   }
 }

@@ -21,5 +21,9 @@
     "search": "Suchen"
   },
   "progress": "Fortschritt",
-  "qr": "QR-Code"
+  "qr": "QR-Code",
+  "refused": {
+    "large": "{name}: Diese Ansicht ist zu groß",
+    "broken": "{name}: Diese Ansicht lässt sich nicht zeigen"
+  }
 }

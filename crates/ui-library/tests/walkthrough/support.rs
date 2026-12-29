@@ -257,6 +257,7 @@ pub fn marker(id: &str, value: u32) -> ClipMarker {
         at: TimeSpan::from_secs(30),
         source: EventSource::GameApi,
         confidence: Confidence::CERTAIN,
+        label: None,
     }
 }
 

@@ -59,11 +59,17 @@ mod tests {
 
     /// What a player reads of each game that is read from the screen alone.
     const SCREEN_ONLY: [(&str, &str); 5] = [
-        ("apex-legends", "Auto clips of your knocks and eliminations, read from the kill feed."),
-        ("battlefield-6", "Auto clips of your kills, read from the points on the screen."),
-        ("deadlock", "Auto clips of your kills, read from the notices on the screen."),
-        ("overwatch", "Auto clips of your eliminations, read from the kill feed."),
-        ("the-finals", "Auto clips of your eliminations, read from the notices on the screen."),
+        (
+            "apex-legends",
+            "Auto clips of your knocks and eliminations, read from the notice below the crosshair.",
+        ),
+        (
+            "battlefield-6",
+            "Auto clips of your multi-kills, read from the score tags beside the crosshair.",
+        ),
+        ("deadlock", "Auto clips of your kills, read from the badges at the top of the screen."),
+        ("overwatch", "Auto clips of your eliminations, read from the notice below the crosshair."),
+        ("the-finals", "Auto clips of your multi-kills, read from the banner below the crosshair."),
     ];
 
     /// The package of a game without code is data, so it is checked in; this holds it to its

@@ -176,7 +176,7 @@ pub const PREVIEW: Vec2 = vec2(256.0, 144.0);
 pub const PREVIEW_PAD: f32 = 4.0;
 pub const PREVIEW_GAP: f32 = 10.0;
 
-// The recorded input and the layers of the viewer and trim.
+// The input overlay of the viewer and trim.
 
 /// The input lane under the filmstrip: its height, the part of it the mouse's speed takes (the
 /// rest is the keys' row), the gap above it and its corner radius.
@@ -184,11 +184,25 @@ pub const INPUT_LANE: f32 = 18.0;
 pub const INPUT_LANE_SPEED: f32 = 12.0;
 pub const INPUT_LANE_GAP: f32 = GAP_6;
 pub const INPUT_LANE_RADIUS: u8 = 4;
-/// The width of a popover with rows of settings, and of the card of a job.
+/// The overlay's inspector (the Customize popover in the editor, the card beside the picture in
+/// Settings): its width, its padding inside the card or popover, the preview's height and a colour
+/// swatch's side (360 and 20 give the rows room).
 pub const POPOVER_WIDTH: f32 = 360.0;
-/// Such a row's height.
+pub const INSPECTOR_PAD: f32 = 20.0;
+pub const POPOVER_PREVIEW: f32 = 124.0;
+pub const SWATCH: f32 = 20.0;
+/// The inspector's row grid: a row's height, the label column (14/500) and the value column, a
+/// right-aligned field; the control takes what is left between them. The value column holds the
+/// widest value of every row whole with [`INSPECTOR_VALUE_PAD`] on both sides of its words, and
+/// a segmented control's part keeps the same room beside its label.
 pub const INSPECTOR_ROW: f32 = 40.0;
-/// A layer on the picture: its corner handle's side and the outline's width.
+pub const INSPECTOR_LABEL: f32 = 96.0;
+pub const INSPECTOR_VALUE: f32 = 60.0;
+pub const INSPECTOR_VALUE_PAD: f32 = SPACE_S;
+/// The tray under the overlay page's picture: its least and its largest height.
+pub const TRAY_MIN: f32 = 180.0;
+pub const TRAY_MAX: f32 = 240.0;
+/// A part of the overlay on the picture: its corner handle's side and the outline's width.
 pub const PART_HANDLE: f32 = 10.0;
 pub const PART_OUTLINE: f32 = 1.0;
 

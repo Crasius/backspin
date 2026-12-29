@@ -58,6 +58,10 @@ pub struct Captured {
     pub texts: Vec<PaintedText>,
     /// Filled rects on layers above the panels (popup and tooltip frames): layer, rect and clip.
     pub popups: Vec<(LayerId, Rect, Rect)>,
+    /// The icons (`crate::theme::icons::paint`), each with its layer and clip.
+    pub icons: Vec<(LayerId, Rect, Rect)>,
+    /// Every other rect that shows, a frame or a fill: layer, rect and clip.
+    pub boxes: Vec<(LayerId, Rect, Rect)>,
     /// Widgets that asked for more width than their parent had left: the widget's rect and clip.
     pub widening: Vec<(Rect, Rect)>,
     /// Where the room of a widening widget ended: x and the widget's vertical span.
@@ -72,6 +76,8 @@ impl Default for Captured {
         Self {
             texts: Vec::new(),
             popups: Vec::new(),
+            icons: Vec::new(),
+            boxes: Vec::new(),
             widening: Vec::new(),
             room_ends: Vec::new(),
             exempt: Vec::new(),
@@ -168,8 +174,16 @@ fn collect(layer: LayerId, clip: Rect, shape: &Shape, captured: &mut Captured) {
         {
             captured.widening.push((rect.rect, clip));
         }
-        Shape::Rect(rect) if is_popup(layer) && rect.blur_width == 0.0 && rect.fill.a() > 0 => {
-            captured.popups.push((layer, rect.rect, clip));
+        Shape::Rect(rect) if rect.brush.is_some() => {
+            captured.icons.push((layer, rect.rect, clip));
+        }
+        Shape::Rect(rect) if rect.blur_width == 0.0 => {
+            if is_popup(layer) && rect.fill.a() > 0 {
+                captured.popups.push((layer, rect.rect, clip));
+            }
+            if rect.fill.a() > 0 || !rect.stroke.is_empty() {
+                captured.boxes.push((layer, rect.rect, clip));
+            }
         }
         Shape::LineSegment { points: [a, b], stroke }
             if stroke.color == EXPAND_LINE && a.x == b.x =>

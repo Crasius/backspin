@@ -25,7 +25,6 @@ use std::path::{Path, PathBuf};
 use backspin_contract::CONTRACT;
 pub use backspin_contract::package::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE};
 use backspin_contract::package::{Package, Permission, is_id};
-use backspin_contract::place::Place;
 use backspin_contract::storage::STORAGE;
 use bsp_i18n::t;
 use bsp_integration::Description;
@@ -40,7 +39,7 @@ use crate::json_file::{self, LoadNote};
 pub const SHIPPED_FOLDER: &str = "addons2";
 
 /// The largest description and the largest code of a package (ours).
-const MOST_DESCRIPTION: u64 = 1 << 20;
+pub const MOST_DESCRIPTION: u64 = 1 << 20;
 const MOST_CODE: u64 = 16 << 20;
 
 /// A package on this PC.
@@ -66,10 +65,18 @@ pub fn name_in_sidecars(addon: &str) -> &str {
     }
 }
 
+/// The storages that have another name in sidecars.
+const RENAMED: [&str; 2] = ["network-share", "s3-storage"];
+
+/// The add-on that is called `name` in the user's files ([`name_in_sidecars`]).
+pub fn with_name_in_sidecars(name: &str) -> &str {
+    RENAMED.into_iter().find(|own| name_in_sidecars(own) == name).unwrap_or(name)
+}
+
 /// Whether `id` is another add-on's name in the user's files ([`name_in_sidecars`]): a package of
 /// that id would get its clips, its folder and its pipes.
 pub fn is_reserved(id: &str) -> bool {
-    ["network-share", "s3-storage"].into_iter().any(|own| name_in_sidecars(own) == id)
+    with_name_in_sidecars(id) != id
 }
 
 /// The packages of this PC, by their names (module doc). `programs` is the folder of the
@@ -160,8 +167,7 @@ fn problem_of(package: &Package, folder: &Path, name: &str, is_ours: bool) -> Op
         return Some(text.to_owned());
     }
     let (own, setup) = (package.setup.storage, &package.setup);
-    let is_storage = setup.contributions.iter().any(|own| own.place == Place::Storage);
-    if is_storage && own != STORAGE {
+    if setup.is_storage() && own != STORAGE {
         let text = if own > STORAGE { t!("package.newer") } else { t!("package.older") };
         return Some(text.to_owned());
     }
@@ -276,7 +282,7 @@ impl Found {
 
     /// Whether it keeps clips elsewhere.
     pub fn is_storage(&self) -> bool {
-        self.package.setup.contributions.iter().any(|own| own.place == Place::Storage)
+        self.package.setup.is_storage()
     }
 }
 
@@ -291,7 +297,7 @@ pub fn switched_on(paths: &AppPaths, programs: &Path) -> Vec<Found> {
 #[cfg(test)]
 mod tests {
     use backspin_contract::package::{Setup, Wish};
-    use backspin_contract::place::Contribution;
+    use backspin_contract::place::{Contribution, Place};
 
     use super::*;
     use crate::scratch::Scratch;

@@ -148,7 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn the_recorder_closes_gracefully_a_stuck_app_is_ended_and_the_host_is_ended_at_once() {
+    fn the_recorder_closes_gracefully_a_stuck_app_is_ended_and_add_ons_are_ended_at_once() {
         let dir = Path::new(r"C:\bsp");
         let host = dir.join(bsp_model::exe::HOST);
         let addon = dir.join(r"addons\x\Backspin X.exe");

@@ -140,7 +140,7 @@ ToHost
   | Remove addon: String
   | Reload addon: String
   | Language (String)
-  | Running (Option<GameRun>)
+  | Running (Vec<GameRun>)
   | Heard ask: u64 game: String data: Blob
   | Saved (String)
   | Began (String)
@@ -157,11 +157,13 @@ FromHost
   | Jobs (Vec<JobState>)
   | Failed addon: String what: String text: String
   | Log addon: String level: crate::message::Level text: String
-  | Read ask: u64 result: Result<Blob, Fault>
-  | Step addon: String ops: Vec<RecorderOp>
+  | Step addon: String ops: Vec<RecorderOp> answer: Option<Answered>
   | Order order: String addon: String op: RecorderOp
   | Release (String)
   | Silent (String)
+Answered
+  ask: u64
+  result: Result<Blob, Fault>
 AddonState
   package?: Package
   folder?: String
@@ -228,7 +230,10 @@ Level
   | Info
   | Warning
   | Error
+RunId
+  (u64)
 GameRun
+  id: RunId
   game: String
   game_name: String
   started: crate::clip::Time
@@ -256,7 +261,7 @@ Answer
   | Settings (Option<Blob>)
   | Saved (Option<Blob>)
   | HasSecret (bool)
-  | Running (Option<String>)
+  | Running (Vec<GameRun>)
   | Words (Option<Blob>)
   | Storage (Option<Box<StorageState>>)
   | AboutInput (Option<Box<input::About>>)
@@ -368,7 +373,7 @@ Cover
 RecorderOp
   | SaveClip length: Option<Span>
   | Bookmark label: String
-  | Record title: String
+  | Record run: RunId title: String
   | Now name: String value: Blob
   | Moments (Vec<Happened>)
 Happened

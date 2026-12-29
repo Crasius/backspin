@@ -38,6 +38,8 @@ struct Line {
 
 /// What the lines have that say no colour.
 const COLORS: [Tone; 4] = [Tone::Accent, Tone::Good, Tone::Warning, Tone::Bad];
+/// The most places the pointer goes to.
+const STEPS: usize = 1_000;
 /// The dot on a line.
 const DOT: f32 = 9.0;
 
@@ -71,7 +73,17 @@ impl Chart {
         self
     }
 
-    fn steps(&self) -> usize {
+    /// The numbers the pointer goes to: all of them, or of more than a chart has pixels some that
+    /// stand as far apart as each other.
+    fn steps(&self) -> Vec<usize> {
+        let count = self.count();
+        if count <= STEPS {
+            return (0..count).collect();
+        }
+        (0..STEPS).map(|at| at * (count - 1) / (STEPS - 1)).collect()
+    }
+
+    fn count(&self) -> usize {
         self.lines.iter().map(|own| own.points.len()).max().unwrap_or_default()
     }
 
@@ -98,13 +110,14 @@ impl Chart {
     }
 
     /// The line under the pointer, a dot on each line, and the tip.
-    fn at_the_pointer(&self, ends: [f32; 2], over: &Pointer) -> Vec<View> {
+    fn at_the_pointer(&self, ends: [f32; 2], over: &Pointer, steps: &[usize]) -> Vec<View> {
         let across = over.x().over(0.0, 1.0);
         let rule = column(()).fill(Color::EDGE).width(1.0).height(share(1.0));
         let mut all = vec![rule.at(across.clone(), 0.0)];
         for one in &self.lines {
             let down = |own: fn(f32) -> f32| {
-                let places = (0..one.points.len()).map(|at| place(at, &one.points, ends));
+                let steps = steps.iter().filter(|at| **at < one.points.len());
+                let places = steps.map(|at| place(*at, &one.points, ends));
                 over.x().along(places.map(|[x, y]| (x, own(y))).collect::<Vec<_>>())
             };
             // It stands on its point with its middle.
@@ -117,10 +130,14 @@ impl Chart {
         }
         let mut tip = Vec::new();
         if !self.names.is_empty() {
-            tip.push(small(over.names(self.names.iter().cloned())).muted());
+            tip.push(
+                small(over.names(steps.iter().filter_map(|at| self.names.get(*at)).cloned()))
+                    .muted(),
+            );
         }
         for one in &self.lines {
-            let numbers = over.names(one.points.iter().map(|own| number(*own)));
+            let numbers = steps.iter().filter_map(|at| one.points.get(*at));
+            let numbers = over.names(numbers.map(|own| number(*own)));
             tip.push(
                 row((dot(one.color), small(one.name.clone()), text(numbers).strong())).gap(6.0),
             );
@@ -131,8 +148,8 @@ impl Chart {
         let highest = |at: usize| {
             self.lines.iter().map(|own| place(at, &own.points, ends)[1]).fold(1.0, f32::min)
         };
-        let steps = self.steps();
-        let foot = (0..steps).map(|at| (share_of(at, steps), f32::from(highest(at) < 0.5)));
+        let count = self.count();
+        let foot = steps.iter().map(|at| (share_of(*at, count), f32::from(highest(*at) < 0.5)));
         let foot = over.x().along(foot.collect::<Vec<_>>());
         all.push(tip.corners(Corners::Control).floating().at(across, foot));
         all
@@ -160,11 +177,12 @@ impl IntoView for Chart {
     #[track_caller]
     fn into_view(self) -> View {
         let (ends, group) = (self.ends(), format!("chart {}", self.name));
-        let over = pointer(&group).steps(self.steps());
+        let (steps, count) = (self.steps(), self.count());
+        let over = pointer(&group).stops(steps.iter().map(|at| share_of(*at, count)));
         let seen = |own: View| {
             own.hidden().when(within(&group, Hover | FocusWithin), Painted::shown).eases(90)
         };
-        let follows = self.at_the_pointer(ends, &over).into_iter().map(seen);
+        let follows = self.at_the_pointer(ends, &over, &steps).into_iter().map(seen);
         let plot = stack(std::iter::once(self.drawn(ends)).chain(follows).collect::<Vec<_>>());
         let plot = plot.group(&group).named(self.name.clone()).height(self.high).grow();
         let words = |own: String| small(own).muted().one_line();

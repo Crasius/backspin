@@ -34,9 +34,36 @@ pub(super) fn place(at: usize, points: &[f32], [least, most]: [f32; 2]) -> [f32;
     [across, if long > 0.0 { 1.0 - (own - least) / long } else { 0.5 }]
 }
 
+/// The most places a line goes through. More stand closer to each other than an eye tells apart,
+/// and the room under it is an area, which has at most [`OUTLINE`] points with its two corners.
+///
+/// [`OUTLINE`]: backspin_contract::limits::OUTLINE
+const MOST: usize = 480;
+
+/// The places a line goes through: those of all numbers, or where there are too many the lowest and
+/// the highest of every few, so no peak is lost.
+fn through(points: &[f32], ends: [f32; 2]) -> Vec<[f32; 2]> {
+    let all: Vec<_> = (0..points.len().max(1)).map(|at| place(at, points, ends)).collect();
+    if all.len() <= MOST {
+        return all;
+    }
+    let few = all.len().div_ceil(MOST / 2 - 1);
+    let by_height = |one: &&[f32; 2], other: &&[f32; 2]| one[1].total_cmp(&other[1]);
+    let mut own: Vec<_> = all.first().copied().into_iter().collect();
+    for some in all.chunks(few) {
+        let mut both: Vec<_> = some.iter().min_by(by_height).into_iter().copied().collect();
+        both.extend(some.iter().max_by(by_height));
+        both.sort_by(|one, other| one[0].total_cmp(&other[0]));
+        own.extend(both);
+    }
+    own.extend(all.last());
+    own.dedup();
+    own
+}
+
 pub(super) fn line(points: &[f32], ends: [f32; 2]) -> Path {
-    let all = (1..points.len()).map(|at| place(at, points, ends));
-    path(place(0, points, ends)).lines(all)
+    let mut all = through(points, ends).into_iter();
+    path(all.next().unwrap_or_default()).lines(all)
 }
 
 /// The room between the line and the foot.
@@ -53,4 +80,26 @@ pub(super) fn examples() -> Vec<Example> {
         example("a week", spark([3.0, 8.0, 5.0, 9.0, 12.0, 7.0, 14.0])),
         example("always the same", spark([4.0, 4.0, 4.0]).ink(Tone::Neutral)),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MOST, ends, place, through};
+
+    #[test]
+    fn a_line_through_many_numbers_keeps_its_ends_and_its_peaks() {
+        let few = [3.0, 8.0, 5.0];
+        assert_eq!(through(&few, ends(few.into_iter())).len(), 3);
+        for count in [MOST, MOST + 1, 2_000, 100_000] {
+            let mut many = vec![1.0_f32; count];
+            (many[count / 3], many[count / 2]) = (9.0, -4.0);
+            let ends = ends(many.iter().copied());
+            let own = through(&many, ends);
+            assert!(own.len() <= MOST, "{count}: {}", own.len());
+            for at in [0, count / 3, count / 2, count - 1] {
+                assert!(own.contains(&place(at, &many, ends)), "{count}: the one at {at}");
+            }
+            assert!(own.is_sorted_by(|one, next| one[0] < next[0]), "{count}: from left to right");
+        }
+    }
 }

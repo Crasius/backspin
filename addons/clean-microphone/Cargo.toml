@@ -1,0 +1,22 @@
+[package]
+name = "clean-microphone"
+description = "Takes fans, keys and hum out of your voice, in a copy of the clip."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[package.metadata.backspin]
+name = "Clean microphone"
+icon = "microphone"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin.workspace = true
+nnnoiseless = { version = "0.5.2", default-features = false }

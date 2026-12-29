@@ -83,24 +83,12 @@ fn words_of(
 pub(crate) mod test_game {
     use std::cell::Cell;
 
-    use bsp_integration::{
-        MatchReport, ReportDef, ReportError, ReportFetch, ReportFetchDef, ReportIo,
-    };
+    use bsp_integration::ReportDef;
     use bsp_model::game::GameId;
     use bsp_model::time::TimeSpan;
 
     thread_local! {
         static GAME: Cell<Option<&'static str>> = const { Cell::new(None) };
-    }
-
-    struct Nothing;
-
-    impl ReportFetch for Nothing {
-        type Query = ();
-
-        fn fetch(_io: &mut dyn ReportIo, (): &()) -> Result<MatchReport, ReportError> {
-            Err(ReportError::NotYet)
-        }
     }
 
     /// The report of the provider "Acme", whose matches last up to 75 min.
@@ -111,7 +99,6 @@ pub(crate) mod test_game {
         on_by_default: true,
         holds: TimeSpan::from_secs(75 * 60),
         anchor_lag: TimeSpan::ZERO,
-        fetch: ReportFetchDef::of::<Nothing>(),
     };
 
     /// Gives the registered game `id` the report [`ACME`] on this thread until the guard goes.

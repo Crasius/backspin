@@ -405,9 +405,8 @@ pub fn show(app: &mut App, ctx: &Context, owner: Option<&Response>) -> Option<As
     }
     let by_keyboard = app.quick.open?;
     let facts = facts(app, ctx);
-    let about = facts.game.as_ref().map_or(About::None, |(game, _)| {
-        About::Game(game.as_str().to_owned())
-    });
+    let about =
+        facts.game.as_ref().map_or(About::None, |(game, _)| About::Game(game.as_str().to_owned()));
     let places = &app.host.places;
     let mut parts = AppParts::new(&app.library, &app.pictures);
     let pictures = &mut app.pictures;

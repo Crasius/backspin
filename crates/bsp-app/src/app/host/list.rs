@@ -170,9 +170,8 @@ fn shelves(
     below: Option<&mut dyn FnMut(&mut Ui)>,
     asked: &mut Option<Asked>,
 ) {
-    let [clips, games, storage, looks] =
-        [Shelf::Clips, Shelf::Games, Shelf::Storage, Shelf::Looks]
-            .map(|shelf| (shelf, on(addons, shelf)));
+    let [clips, games, storage, looks] = [Shelf::Clips, Shelf::Games, Shelf::Storage, Shelf::Looks]
+        .map(|shelf| (shelf, on(addons, shelf)));
     let mut state = (asked, below);
     let right = |ui: &mut Ui, state: &mut (&mut Option<Asked>, Option<&mut dyn FnMut(&mut Ui)>)| {
         group(ui, &games, state.0);
@@ -197,8 +196,8 @@ fn shelves(
         }
     };
     let left = |ui: &mut Ui, state: &mut (&mut Option<Asked>, _)| group(ui, &clips, state.0);
-    let has_right = !(games.1.is_empty() && storage.1.is_empty() && looks.1.is_empty())
-        || state.1.is_some();
+    let has_right =
+        !(games.1.is_empty() && storage.1.is_empty() && looks.1.is_empty()) || state.1.is_some();
     if clips.1.is_empty() {
         right(ui, &mut state);
     } else {
@@ -305,7 +304,6 @@ pub fn two_lines(ui: &Ui, room: Rect, name: &str, (words, ink): (&str, Color32))
 pub fn trouble_card(ui: &mut Ui, addon: &AddonState) -> Option<Asked> {
     let trouble = sentences::trouble(addon)?;
     let fix = trouble.can_start.then(|| t!("addon.start_again"));
-    let pressed =
-        card(ui, None, |ui, _| panel::message(ui, &trouble.words, Tone::Warning, fix));
+    let pressed = card(ui, None, |ui, _| panel::message(ui, &trouble.words, Tone::Warning, fix));
     pressed.then(|| Asked::StartAgain(addon.package.id.clone()))
 }

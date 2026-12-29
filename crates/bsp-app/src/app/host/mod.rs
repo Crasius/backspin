@@ -92,7 +92,11 @@ impl HostParts {
 
     /// No host and no add-on.
     pub fn none() -> Self {
-        Self { line: Box::new(|_| Box::new(line::NoLine)), kept: Box::new(kept::Nothing), starts: false }
+        Self {
+            line: Box::new(|_| Box::new(line::NoLine)),
+            kept: Box::new(kept::Nothing),
+            starts: false,
+        }
     }
 }
 

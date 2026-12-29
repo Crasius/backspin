@@ -104,7 +104,8 @@ pub fn show(
         if addon.is_on && addon.package.setup.theme.is_some() {
             card(ui, None, |ui, rows| {
                 let words = (t!("addon.colours"), Some(t!("addon.colours_where")));
-                if rows.setting(ui, words, |ui| Button::secondary(t!("addon.open")).show(ui).clicked())
+                if rows
+                    .setting(ui, words, |ui| Button::secondary(t!("addon.open")).show(ui).clicked())
                 {
                     asked = Some(Asked::Colours);
                 }
@@ -202,8 +203,7 @@ fn columns(
         let right = (has_adds || has_may).then_some(right);
         frame::columns(ui, &mut state, frame::CARD_MIN, left, right);
     } else if has_adds {
-        let left =
-            |ui: &mut Ui, state: &mut (&mut Option<Asked>, &mut Drafts)| adds(ui, state.0);
+        let left = |ui: &mut Ui, state: &mut (&mut Option<Asked>, &mut Drafts)| adds(ui, state.0);
         let right = |ui: &mut Ui, state: &mut (&mut Option<Asked>, &mut Drafts)| may(ui, state.0);
         frame::columns(ui, &mut state, frame::CARD_MIN, left, has_may.then_some(right));
     } else {
@@ -332,8 +332,7 @@ fn foot(ui: &mut Ui, addon: &AddonState) -> Option<Asked> {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let layout = Layout::right_to_left(Align::Center);
     let mut end = ui.new_child(UiBuilder::new().max_rect(rect).layout(layout));
-    let removes = !addon.is_ours
-        && Button::secondary(t!("addon.remove")).show(&mut end).clicked();
+    let removes = !addon.is_ours && Button::secondary(t!("addon.remove")).show(&mut end).clicked();
     let version = &addon.package.version;
     let words = if addon.package.has_code {
         t!("addon.foot", needs = sentences::needs(addon), version)

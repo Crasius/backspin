@@ -261,7 +261,8 @@ fn ctrl_k_finds_an_action_and_a_page_and_enter_takes_the_first() {
     press(&mut stage, Modifiers::NONE, Key::Enter);
     let ran = |host: &FakeHost| {
         let told = host.take_told();
-        told.iter().any(|said| matches!(said, ToHost::Run { contribution, .. } if contribution == "new"))
+        told.iter()
+            .any(|said| matches!(said, ToHost::Run { contribution, .. } if contribution == "new"))
     };
     assert!(ran(&host));
 
@@ -282,7 +283,8 @@ fn the_first_start_asks_once_and_sets_only_switches() {
     let state = UiState { setup_seen: false, ..UiState::default() };
     let mut stage = start("host-first", &host, &state);
     click(&mut stage, Role::RadioButton, "Only record");
-    for page in ["One key saves the clip", "Record your voice too?", "Where should your clips go?"] {
+    for page in ["One key saves the clip", "Record your voice too?", "Where should your clips go?"]
+    {
         click(&mut stage, Role::Button, "Continue");
         assert!(stage.harness.query_by_label(page).is_some(), "{page}");
         stage.check_frame();
@@ -513,7 +515,10 @@ fn the_add_ons_render() {
             stage.harness.get_by_role_and_label(Role::Button, &about).scroll_to_me();
             stage.settle();
             click(&mut stage, Role::Button, &about);
-            shoot(&mut stage, &format!("host-about-{}-{name}", addon.to_lowercase().replace(' ', "-")));
+            shoot(
+                &mut stage,
+                &format!("host-about-{}-{name}", addon.to_lowercase().replace(' ', "-")),
+            );
         }
     }
     stage.harness.set_size(LARGE);
@@ -526,7 +531,13 @@ fn the_add_ons_render() {
             part: Some(0.42),
             text: "12 moments".to_owned(),
         },
-        JobState { id: 2, addon: "discord".to_owned(), title: "Triple on Nuke".to_owned(), part: Some(0.1), text: String::new() },
+        JobState {
+            id: 2,
+            addon: "discord".to_owned(),
+            title: "Triple on Nuke".to_owned(),
+            part: Some(0.1),
+            text: String::new(),
+        },
     ]);
     host.say(FromHost::AskToSend {
         ask: 7,

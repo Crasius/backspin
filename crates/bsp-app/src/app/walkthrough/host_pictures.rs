@@ -9,10 +9,10 @@
 use std::fs;
 use std::path::PathBuf;
 
+use backspin_contract::Blob;
 use backspin_contract::link::FromHost;
 use backspin_contract::op::Op;
 use backspin_contract::view::{Align, Kind, Node, Space, TextStyle};
-use backspin_contract::Blob;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;

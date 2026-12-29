@@ -1,0 +1,160 @@
+//! An add-on as a package, before any of its code runs.
+//!
+//! ```text
+//! addons/<id>/
+//!   addon.json      this module: written by `backspin pack`, never by hand
+//!   addon.wasm      the code; absent for a theme or a game the screen rules alone read
+//!   pictures/ words/ game/ theme.json
+//! ```
+//!
+//! `pack` builds the add-on, sends it [`crate::message::ToAddon::Setup`] and writes down what
+//! it answered ([`Setup`]). So the app can draw its entries, the recorder can know its game and
+//! the user can read what it may do, all without starting it.
+
+use serde::{Deserialize, Serialize};
+
+use crate::is_default;
+use crate::place::Contribution;
+use crate::view::{Choice, Icon};
+
+/// `addon.json`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Package {
+    /// The folder's name too: small letters, digits and `-`.
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    /// The generation of the contract it was built with ([`crate::CONTRACT`]).
+    pub contract: u32,
+    /// What it is good for, in one sentence.
+    pub description: String,
+    pub author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Icon>,
+    /// Whether it has code.
+    pub has_code: bool,
+    #[serde(flatten)]
+    pub setup: Setup,
+}
+
+/// What an add-on says about itself when it is set up.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Setup {
+    pub contributions: Vec<Contribution>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<Wish>,
+    /// The topics it listens to.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub listens: Vec<String>,
+    /// The interfaces it provides, `backspin.tags/1`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub provides: Vec<String>,
+    /// The interfaces it cannot work without.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
+    /// The settings the app draws for it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<Setting>,
+    /// The regions it opens to others.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<String>,
+    /// Whether it works while no window is open and no game of it runs.
+    #[serde(skip_serializing_if = "is_default")]
+    pub works_in_background: bool,
+    /// The games it brings, each as the JSON `bsp-integration` reads.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub games: Vec<String>,
+}
+
+/// A permission with the reason the user reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wish {
+    pub permission: Permission,
+    pub reason: String,
+}
+
+/// What an add-on may do beyond showing things and keeping its own data.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Permission {
+    /// A host by its name, `discord.com`; `*.example.com` for all below it.
+    Internet(String),
+    /// Send a clip's video or picture to the hosts it may reach.
+    SendClips,
+    /// Read a folder: `steam:730/game/csgo` for a game's install, `appdata:Name` for a
+    /// program's data. Never written.
+    Files(String),
+    /// Offer a clip to other devices at home.
+    HomeNetwork,
+    /// Titles, tags, favourites, pictures, sound.
+    ChangeClips,
+    /// Put new clips into the library.
+    MakeClips,
+    DeleteClips,
+    /// Start and stop recordings of its own.
+    Record,
+    /// Say what happens in the game it brings.
+    Game,
+}
+
+impl Permission {
+    /// Whether this one, granted, covers `asked`.
+    pub fn covers(&self, asked: &Self) -> bool {
+        match (self, asked) {
+            (Self::Internet(own), Self::Internet(host)) => match own.strip_prefix("*.") {
+                Some(domain) => host.strip_suffix(domain).is_some_and(|rest| rest.ends_with('.')),
+                None => own == host,
+            },
+            _ => self == asked,
+        }
+    }
+}
+
+/// One setting; the app draws it and keeps its value.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Setting {
+    /// The field's name.
+    pub key: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "is_default")]
+    pub hint: String,
+    /// The heading it stands under.
+    #[serde(skip_serializing_if = "is_default")]
+    pub group: String,
+    pub kind: SettingKind,
+    /// Whether a game can have a value of its own.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_per_game: bool,
+    /// The key of a switch that must be on for this one to matter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs: Option<String>,
+}
+
+/// What a setting holds.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum SettingKind {
+    #[default]
+    Switch,
+    Number { min: f64, max: f64, step: f64, unit: String },
+    Text { placeholder: String },
+    /// Kept by Windows; the add-on never sees the value.
+    Secret { placeholder: String },
+    /// One of the variants of an enum: its names, and what the user reads.
+    Choice { values: Vec<String>, choices: Vec<Choice> },
+    Folder,
+    Key,
+}
+
+/// Names and colours that replace the theme's own, by role, as `#rrggbb` or `#rrggbbaa`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Theme {
+    pub name: String,
+    pub dark: std::collections::BTreeMap<String, String>,
+    pub light: std::collections::BTreeMap<String, String>,
+    /// The corner of a card in points; the others follow it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<u8>,
+}

@@ -1,0 +1,19 @@
+[package]
+name = "backspin-macros"
+description = "The macros of the SDK `backspin`: settings, facts, events and interfaces from plain Rust types."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lib]
+proc-macro = true
+
+[lints]
+workspace = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }

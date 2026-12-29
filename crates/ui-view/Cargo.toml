@@ -1,0 +1,15 @@
+[package]
+name = "ui-view"
+description = "What add-ons show, drawn by the app: the places of the app and the widgets behind a view."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin-contract.workspace = true
+tracing.workspace = true

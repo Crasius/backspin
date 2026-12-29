@@ -1,0 +1,98 @@
+//! The app and the user: say something, ask something, open something, wait.
+
+use backspin_contract::clip::{ClipId, Span, Time};
+use backspin_contract::op::{Answer, Op, Question, Target};
+
+use crate::error::Result;
+use crate::run;
+
+/// A quiet line at the edge of the window.
+pub fn tell(text: impl Into<String>) {
+    run::order(Op::Tell { text: text.into(), is_error: false, opens: None });
+}
+
+/// A quiet line that opens something when it is clicked: a clip that was just made, a page.
+pub fn tell_and_open(text: impl Into<String>, opens: Target) {
+    run::order(Op::Tell { text: text.into(), is_error: false, opens: Some(opens) });
+}
+
+/// Asks before something happens; the handler goes on only when the user says yes.
+///
+/// ```ignore
+/// app::confirm("Send this clip to Discord?", "Everyone in the channel can see it.", "Send").await?;
+/// ```
+pub async fn confirm(
+    title: impl Into<String>,
+    text: impl Into<String>,
+    yes: impl Into<String>,
+) -> Result {
+    let (title, text, yes) = (title.into(), text.into(), yes.into());
+    run::work_only(Op::Confirm { title, text, yes, is_danger: false }).await
+}
+
+/// [`confirm`] for something that cannot be taken back.
+pub async fn confirm_danger(
+    title: impl Into<String>,
+    text: impl Into<String>,
+    yes: impl Into<String>,
+) -> Result {
+    let (title, text, yes) = (title.into(), text.into(), yes.into());
+    run::work_only(Op::Confirm { title, text, yes, is_danger: true }).await
+}
+
+/// Opens a page of this add-on.
+pub fn open_page(id: &str) {
+    run::order(Op::Open(Target::Page(id.to_owned())));
+}
+
+/// Opens a clip in the player.
+pub fn open_clip(clip: ClipId) {
+    run::order(Op::Open(Target::Clip { clip, at: None }));
+}
+
+/// Opens a clip in the player at a time.
+pub fn open_clip_at(clip: ClipId, at: Span) {
+    run::order(Op::Open(Target::Clip { clip, at: Some(at) }));
+}
+
+/// Shows these clips on the wall under a title.
+pub fn open_wall(title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>) {
+    let clips = clips.into_iter().collect();
+    run::order(Op::Open(Target::Wall { title: title.into(), clips }));
+}
+
+/// Opens an address in the browser.
+pub fn open_url(url: impl Into<String>) {
+    run::order(Op::Open(Target::Url(url.into())));
+}
+
+/// Puts words on the clipboard.
+pub fn copy(text: impl Into<String>) {
+    run::order(Op::Copy(text.into()));
+}
+
+/// Lets the user pick a folder; `None` when they close the dialog.
+pub async fn pick_folder(title: impl Into<String>) -> Result<Option<String>> {
+    run::work(Op::PickFolder { title: title.into() }).await
+}
+
+/// Goes on after a while.
+pub async fn sleep(span: Span) -> Result {
+    run::work_only(Op::Sleep(span)).await
+}
+
+/// What time it is.
+pub fn now() -> Time {
+    match run::ask(Question::Now) {
+        Answer::Now(now) => now,
+        _ => Time::default(),
+    }
+}
+
+/// The game that runs, by its id.
+pub fn running_game() -> Option<String> {
+    match run::ask(Question::Running) {
+        Answer::Running(game) => game,
+        _ => None,
+    }
+}

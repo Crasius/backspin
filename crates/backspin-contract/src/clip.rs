@@ -1,0 +1,221 @@
+//! A clip as an add-on sees it.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::view::{Icon, Tone};
+use crate::{Blob, is_default};
+
+/// A clip's id: its 128 bits; 32 hex digits where people read it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct ClipId(pub u128);
+
+impl fmt::Display for ClipId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:032x}", self.0)
+    }
+}
+
+impl fmt::Debug for ClipId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ClipId({self})")
+    }
+}
+
+impl std::str::FromStr for ClipId {
+    type Err = std::num::ParseIntError;
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        u128::from_str_radix(text, 16).map(Self)
+    }
+}
+
+impl Serialize for ClipId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            serializer.collect_str(self)
+        } else {
+            serializer.serialize_bytes(&self.0.to_be_bytes())
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ClipId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if deserializer.is_human_readable() {
+            let text = String::deserialize(deserializer)?;
+            return text.parse().map_err(serde::de::Error::custom);
+        }
+        let Blob(bytes) = Blob::deserialize(deserializer)?;
+        let bytes = bytes.try_into().map_err(|_| serde::de::Error::custom("not a clip's id"))?;
+        Ok(Self(u128::from_be_bytes(bytes)))
+    }
+}
+
+/// A point in time: milliseconds since the Unix epoch.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct Time(pub i64);
+
+/// A length of time, or a place in a clip: milliseconds.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct Span(pub i64);
+
+impl Span {
+    pub const fn millis(self) -> i64 {
+        self.0
+    }
+
+    #[expect(clippy::cast_precision_loss, reason = "a clip is far shorter than 2^52 ms")]
+    pub fn secs(self) -> f64 {
+        self.0 as f64 / 1000.0
+    }
+}
+
+/// `count` seconds.
+pub const fn secs(count: i64) -> Span {
+    Span(count * 1000)
+}
+
+/// `count` minutes.
+pub const fn mins(count: i64) -> Span {
+    secs(count * 60)
+}
+
+/// `count` milliseconds.
+pub const fn millis(count: i64) -> Span {
+    Span(count)
+}
+
+impl std::ops::Add for Span {
+    type Output = Self;
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+}
+
+impl std::ops::Sub for Span {
+    type Output = Self;
+    fn sub(self, other: Self) -> Self {
+        Self(self.0 - other.0)
+    }
+}
+
+impl std::ops::Add<Span> for Time {
+    type Output = Self;
+    fn add(self, span: Span) -> Self {
+        Self(self.0 + span.0)
+    }
+}
+
+impl std::ops::Sub<Span> for Time {
+    type Output = Self;
+    fn sub(self, span: Span) -> Self {
+        Self(self.0 - span.0)
+    }
+}
+
+impl std::ops::Sub for Time {
+    type Output = Span;
+    fn sub(self, other: Self) -> Span {
+        Span(self.0 - other.0)
+    }
+}
+
+impl std::iter::Sum for Span {
+    fn sum<I: Iterator<Item = Self>>(spans: I) -> Self {
+        Self(spans.map(|span| span.0).sum())
+    }
+}
+
+/// `1:05`, `1:02:03`.
+impl fmt::Display for Span {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let secs = self.0.max(0) / 1000;
+        let (hours, minutes, seconds) = (secs / 3600, secs / 60 % 60, secs % 60);
+        if hours > 0 {
+            write!(f, "{hours}:{minutes:02}:{seconds:02}")
+        } else {
+            write!(f, "{minutes}:{seconds:02}")
+        }
+    }
+}
+
+/// How a clip came to be.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Origin {
+    /// The user pressed the key.
+    #[default]
+    Hotkey,
+    /// A game's moments made it.
+    Auto,
+    /// A long recording.
+    Recording,
+    /// Made from other clips: an export, a highlights video.
+    Export,
+}
+
+/// One clip of the library. It is a copy of what was true when the add-on was told; what
+/// changes it goes through the methods the SDK adds.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Clip {
+    pub id: ClipId,
+    /// The game's id (`league-of-legends`); empty for a clip of no game.
+    #[serde(default)]
+    pub game: String,
+    #[serde(default)]
+    pub game_name: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub created: Time,
+    #[serde(default)]
+    pub length: Span,
+    #[serde(default)]
+    pub origin: Origin,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub favourite: bool,
+    /// The size of its file.
+    #[serde(default)]
+    pub bytes: u64,
+    /// Whether its video lies on this PC; a clip moved to a storage does not.
+    #[serde(default)]
+    pub is_here: bool,
+    /// The words the user or an add-on put on it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// What happens in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moments: Vec<Moment>,
+    /// What add-ons know about it, by `<add-on>/<name>`. Backspin keeps these and never reads
+    /// them; the SDK reads one as its type (`clip.fact::<T>()`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub facts: BTreeMap<String, Blob>,
+}
+
+/// Something that happens at a time in a clip.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Moment {
+    /// The kind, in the words of whoever found it (`kill`, `highscore`).
+    pub kind: String,
+    /// What the user reads: `Triple kill`.
+    #[serde(default)]
+    pub label: String,
+    pub at: Span,
+    /// How long it goes on; zero for a point.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub length: Span,
+    /// How much it matters against the others, 0 to 100: where little fits, the heavier ones stay.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub weight: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Icon>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub tone: Tone,
+}

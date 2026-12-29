@@ -1,0 +1,151 @@
+//! What the app and the host say to each other over their pipe.
+//!
+//! The app never touches an add-on: it names a view it wants shown and gets its content, now and
+//! whenever it changes. Clips go by their id; the host has the library and fills them in.
+
+use serde::{Deserialize, Serialize};
+
+use crate::clip::{ClipId, Span};
+use crate::message::ViewId;
+use crate::op::{Fault, Op};
+use crate::package::Package;
+use crate::place::Subject;
+use crate::view::Value;
+use crate::{Blob, is_default};
+
+/// What a view is about, with clips as ids ([`Subject`] is the same with the clips themselves).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum About {
+    #[default]
+    None,
+    Game(String),
+    Clip(ClipId),
+    Clips(Vec<ClipId>),
+    /// A game with all its clips.
+    Library(String),
+    Frames {
+        clip: ClipId,
+        /// The picture's size in points.
+        size: [u32; 2],
+        from: Span,
+        step_us: u32,
+        count: u32,
+    },
+    Own(Blob),
+}
+
+/// Who opened the pipe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Who {
+    App,
+    Recorder,
+    /// `backspin dev` and tests.
+    Tool,
+}
+
+/// From the app (or a tool) to the host.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ToHost {
+    /// First, once.
+    Hello { who: Who, contract: u32 },
+    Show { view: ViewId, addon: String, contribution: String, about: About },
+    Hide(ViewId),
+    Act { view: ViewId, revision: u64, action: u32, value: Value },
+    Run { addon: String, contribution: String, about: About },
+    /// The answer to a [`FromHost::Ask`].
+    Answer { ask: u64, result: Result<Blob, Fault> },
+    /// How far the work of a [`FromHost::Ask`] is.
+    Progress { ask: u64, data: Blob },
+    /// These clips changed; an empty list means anything may have.
+    ClipsChanged(Vec<ClipId>),
+    Switch { addon: String, is_on: bool },
+    /// The user takes a permission back, or gives it again.
+    Allow { addon: String, permission: crate::package::Permission, is_allowed: bool },
+    /// The values of the add-on's settings, as an encoded map from key to value.
+    SaveSettings { addon: String, game: Option<String>, values: Blob },
+    /// A secret the user typed; an empty one removes it.
+    SetSecret { addon: String, name: String, value: String },
+    CancelJob(u64),
+    /// Puts a package (a folder or a file) into the user's add-ons.
+    Install { path: String },
+    /// Takes an add-on out; what it knows about clips stays.
+    Remove { addon: String },
+    /// Loads an add-on again from its folder: `backspin dev` built it anew.
+    Reload { addon: String },
+    /// The user's language, `en`.
+    Language(String),
+}
+
+/// From the host to the app.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum FromHost {
+    Welcome { contract: u32, addons: Vec<AddonState> },
+    /// The add-ons as they are now, the whole list.
+    Addons(Vec<AddonState>),
+    /// What a view shows: an encoded [`crate::place::Content`], in order and never put together.
+    /// An empty one means: as before, with this revision for its actions.
+    Shown { view: ViewId, revision: u64, content: Blob },
+    /// The add-on behind a view stopped; its last content may stay until it is back.
+    Resting(ViewId),
+    /// Something only the app can do for an add-on: ask the user, open a page or a sheet, tell.
+    Ask { ask: u64, addon: String, op: Op },
+    CancelAsk(u64),
+    Jobs(Vec<JobState>),
+    /// Something the user started in an add-on did not work.
+    Failed { addon: String, what: String, text: String },
+    /// A line an add-on wrote, for `backspin dev`.
+    Log { addon: String, level: crate::message::Level, text: String },
+}
+
+/// An add-on as the user knows it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AddonState {
+    pub package: Package,
+    /// Its folder.
+    pub folder: String,
+    pub is_on: bool,
+    pub condition: Condition,
+    /// The permissions the user took back.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<crate::package::Permission>,
+    /// Its settings now, an encoded map from key to value.
+    pub settings: Blob,
+    /// The secrets that are set, by name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<String>,
+    /// The memory it holds right now; zero while it rests.
+    #[serde(skip_serializing_if = "is_default")]
+    pub memory: u64,
+    /// The processor time it used since the host started.
+    #[serde(skip_serializing_if = "is_default")]
+    pub cpu_ms: u64,
+    /// Whether it came with Backspin.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_ours: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Condition {
+    /// Nobody needs it at the moment.
+    #[default]
+    Resting,
+    Working,
+    /// It stopped by itself, and why; it is started again when it is needed.
+    Stopped(String),
+    /// It stopped too often and waits for the user.
+    Paused(String),
+    /// It cannot run: another add-on is missing, or it was built for another Backspin.
+    Cannot(String),
+}
+
+/// Work of an add-on the user can watch.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct JobState {
+    pub id: u64,
+    pub addon: String,
+    pub title: String,
+    /// How far, 0 to 1.
+    pub part: Option<f32>,
+    pub text: String,
+}

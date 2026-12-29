@@ -1,0 +1,255 @@
+//! Where an add-on can add something, and what it answers there.
+//!
+//! Every place works the same way. The add-on names a [`Contribution`] once, when it is set up.
+//! When the app wants to show the place it sends `Show` with a [`Subject`], the add-on answers
+//! with [`Content`], and answers again by itself whenever what it read has changed, until
+//! `Hide`. The app never waits for the answer inside a frame.
+
+use serde::{Deserialize, Serialize};
+
+use crate::clip::{Clip, ClipId, Moment, Span};
+use crate::drawing::Drawing;
+use crate::view::{Icon, MenuEntry, Node, Picture, Tone};
+use crate::{Blob, is_default};
+
+/// A place in Backspin.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Place {
+    // The window.
+    /// A page with an entry in the navigation. Subject: none. Content: a view.
+    Page,
+    /// A dialog over the app, opened by the add-on. Subject: what it was opened with.
+    Sheet,
+    /// A small word or icon in the window's head. Content: a view of one line.
+    Status,
+    /// Something to do, found in the command search and by its key. It runs.
+    Command,
+    /// One step of the first start. Content: a view.
+    FirstStart,
+
+    // The wall.
+    /// How a game's clips are grouped. Subject: the game with all its clips. Content: groups.
+    Wall,
+    /// Above the wall while its game is picked. Subject: the game. Content: a view.
+    WallHead,
+    /// What a clip's card says. Subject: the clips in view. Content: cards.
+    Card,
+    /// A section of the list on the left of the wall. Content: a view.
+    Rail,
+    /// A button above the wall. It runs with the clips that are shown.
+    WallTool,
+    /// An entry in a clip's menu, also for a selection. Subject: the clips. Content: entries.
+    ClipMenu,
+    /// An entry in the menu of a day or a group. Subject: its clips. Content: entries.
+    GroupMenu,
+
+    // The player.
+    /// A panel beside the player. Subject: the clip. Content: a view.
+    PlayerPanel,
+    /// More moments on the timeline, or more about those there. Subject: the clip. Content: marks.
+    Moments,
+    /// A lane of its own under the timeline. Subject: the clip. Content: marks.
+    Lane,
+    /// Drawn over the picture, in the player and in an export. Subject: a stretch of frames.
+    Overlay,
+
+    // Settings.
+    /// A page of the settings. Content: a view.
+    Settings,
+    /// A part of a game's page in the settings. Subject: the game. Content: a view.
+    GameSettings,
+    /// A row of the quick settings. Content: a view.
+    Quick,
+    /// An entry in the recorder's tray menu. It runs.
+    Tray,
+
+    // Behind the scenes.
+    /// A storage that keeps clips elsewhere.
+    Storage,
+    /// A place another add-on opened, by its name (`league/match-heading`).
+    Region(String),
+}
+
+/// One thing an add-on adds to one place.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Contribution {
+    /// Unique in its add-on and stable over versions: the user's choices hang on it.
+    pub id: String,
+    pub place: Place,
+    /// What the user reads: the entry, the page's name, the name of the grouping.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Icon>,
+    /// The game it is for; without one it is for all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<String>,
+    /// The submenu it stands in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submenu: Option<String>,
+    /// Its key, `Ctrl+D`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// Before the others when lower.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub order: i32,
+    /// Only for clips whose video lies on this PC. The app checks it without asking.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub needs_video: bool,
+    /// Only for one clip, not for a selection of several.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub one_clip: bool,
+    /// Whether the add-on decides per subject, so the app asks before it shows the entry.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub asks: bool,
+    /// Whether it runs when picked, or only shows something.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub runs: bool,
+}
+
+/// What a place is about at the moment.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Subject {
+    #[default]
+    None,
+    Game(String),
+    Clip(Box<Clip>),
+    Clips(Vec<Clip>),
+    /// A game with all its clips, the newest first.
+    Library {
+        game: String,
+        clips: Vec<Clip>,
+    },
+    /// Frames to paint ahead: `count` of them, from `from`, `step` apart.
+    Frames {
+        clip: Box<Clip>,
+        size: [f32; 2],
+        from: Span,
+        step_us: u32,
+        count: u32,
+    },
+    /// What a sheet or a region was opened with; the add-on's own data.
+    Own(Blob),
+}
+
+/// What an add-on answers for a place.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Content {
+    /// Nothing to show here; the place stays as if the add-on were not there.
+    #[default]
+    Nothing,
+    View(Node),
+    Groups(Vec<Group>),
+    /// One per clip that has something to say.
+    Cards(Vec<Card>),
+    Menu(Vec<MenuEntry>),
+    Marks(Vec<Mark>),
+    /// One per frame asked for.
+    Frames(Vec<Drawing>),
+}
+
+/// What an add-on puts on the timeline: a moment of its own, or more about one that is there
+/// (the same kind at the same time).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Mark {
+    pub moment: Moment,
+    /// Below the preview while the pointer rests on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Node>,
+}
+
+/// Clips that belong together on the wall. While only its game is shown the groups stand in the
+/// order the add-on gives them; among other games' clips a group stands where its newest clip
+/// does.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Group {
+    /// The add-on's own name for it, unique in its game.
+    pub key: String,
+    pub clips: Vec<ClipId>,
+    #[serde(default)]
+    pub heading: Heading,
+    /// Its clips in one line that scrolls sideways, in place of rows.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub in_one_line: bool,
+    /// The heading's menu.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menu: Vec<MenuEntry>,
+}
+
+/// Over the clips of a group. Every game's heading has this one form where games stand side by
+/// side; over a single clip it is no heading at all, and its title and line stand on the card.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Heading {
+    pub title: String,
+    /// Before the title: a champion, a map.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Picture>,
+    /// Quieter words behind the title: `Ranked · 31 min`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub line: String,
+    /// Short words with a tone: `Victory`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub chips: Vec<Badge>,
+    /// Small pictures at the end with their names: the items of a build.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<(Picture, String)>,
+    /// A view of its own in place of all that, on a wall of this game alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alone: Option<Box<Node>>,
+}
+
+/// What an add-on says on a clip's card. The picture, the length and the moments stay the app's.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Card {
+    pub clip: ClipId,
+    /// In the picture's corner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub badges: Vec<Badge>,
+    /// Stands in the place of the clip's title when the user gave it none.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub title: String,
+    /// The second line.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub line: String,
+    /// A small round picture before the words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Picture>,
+}
+
+/// A small mark on a card.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Badge {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Icon>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub tone: Tone,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub hint: String,
+    /// How far something is, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<f32>,
+}
+
+impl Badge {
+    /// The words of its tooltip.
+    #[must_use]
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = hint.into();
+        self
+    }
+
+    #[must_use]
+    pub fn text(mut self, text: impl Into<String>) -> Self {
+        self.text = text.into();
+        self
+    }
+
+    #[must_use]
+    pub fn tone(mut self, tone: Tone) -> Self {
+        self.tone = tone;
+        self
+    }
+}

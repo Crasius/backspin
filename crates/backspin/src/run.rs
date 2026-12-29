@@ -1,0 +1,547 @@
+//! What turns under every add-on: takes a message, runs what it means, draws again what read a
+//! changed value, and hands back everything that came of it.
+//!
+//! An add-on is one thread, so there is one [`Runtime`] per thread, and a test has its own.
+
+use std::any::{Any, TypeId};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll, Wake, Waker};
+
+use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
+use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
+use backspin_contract::place::{Content, Subject};
+use backspin_contract::view::Value;
+use backspin_contract::{Blob, decode, encode};
+use serde::de::DeserializeOwned;
+
+use crate::action::{Handler, Task};
+use crate::error::{Error, Result};
+use crate::sheet::OpenSheet;
+
+/// Draws a place for its subject; the handlers of what it drew go into the list.
+pub(crate) type Draw = Rc<dyn Fn(&Subject, &mut Vec<Handler>) -> Content>;
+
+/// The add-on with its type put away.
+pub(crate) trait Program {
+    fn setup(&self) -> backspin_contract::package::Setup;
+    fn owner(&self) -> Rc<dyn Any>;
+    fn draw(&self, contribution: &str) -> Option<Draw>;
+    fn run(&self, contribution: &str, subject: Subject) -> Option<Task>;
+    fn event(&self, topic: &str, data: &Blob) -> Vec<Task>;
+    fn call(&self, interface: &str, method: &str, args: Blob) -> Option<Calling>;
+}
+
+/// A call of another add-on that is being answered.
+pub(crate) type Calling = Pin<Box<dyn Future<Output = Result<Blob>>>>;
+
+/// Where an answer to a [`Question`] comes from: the host, or a test.
+pub(crate) type Host = Rc<dyn Fn(Question) -> Answer>;
+
+thread_local! {
+    static RUNTIME: Runtime = Runtime::default();
+}
+
+#[derive(Default)]
+pub(crate) struct Runtime {
+    host: RefCell<Option<Host>>,
+    program: RefCell<Option<Rc<dyn Program>>>,
+    out: RefCell<Vec<FromAddon>>,
+    tickets: Cell<u64>,
+    waiting: RefCell<HashMap<Ticket, Rc<RefCell<Waiting>>>>,
+    tasks: RefCell<HashMap<u64, Job>>,
+    awake: Arc<Awake>,
+    views: RefCell<HashMap<ViewId, Live>>,
+    drawing: Cell<Option<ViewId>>,
+    stale: RefCell<BTreeSet<ViewId>>,
+    readers: RefCell<HashMap<Outside, HashSet<ViewId>>>,
+    instances: RefCell<HashMap<TypeId, Rc<dyn Any>>>,
+    sheets: RefCell<HashMap<String, Rc<OpenSheet>>>,
+}
+
+/// Something outside the add-on that a view can read.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Outside {
+    Clips,
+    Settings,
+    Running,
+    Words,
+}
+
+/// A view on the screen.
+struct Live {
+    /// Which contribution, for a message to the developer.
+    name: String,
+    draw: Draw,
+    owner: Rc<dyn Any>,
+    subject: Subject,
+    revision: u64,
+    /// The handlers of the last two answers: a click may still be about the one before.
+    handlers: [(u64, Vec<Handler>); 2],
+    /// What was sent last, so an unchanged view is not sent again.
+    last: Vec<u8>,
+    /// The rows a list was asked for, by its key.
+    rows: HashMap<String, (u32, u32)>,
+}
+
+/// A task with what the user started it by, for the words of its error.
+struct Job {
+    what: String,
+    work: Pin<Box<dyn Future<Output = Result>>>,
+}
+
+#[derive(Default)]
+struct Waiting {
+    result: Option<std::result::Result<Blob, Fault>>,
+    progress: VecDeque<Blob>,
+    waker: Option<Waker>,
+}
+
+/// The tasks that can go on. A waker must be `Send`, although nothing here leaves the thread.
+#[derive(Default)]
+struct Awake(Mutex<BTreeSet<u64>>);
+
+struct Wakes(u64, Arc<Awake>);
+
+impl Wake for Wakes {
+    fn wake(self: Arc<Self>) {
+        self.1.0.lock().unwrap_or_else(PoisonError::into_inner).insert(self.0);
+    }
+}
+
+fn with<R>(use_it: impl FnOnce(&Runtime) -> R) -> R {
+    RUNTIME.with(use_it)
+}
+
+/// Starts a runtime over: a test calls it with its host.
+pub(crate) fn begin(program: Rc<dyn Program>, host: Host) {
+    with(|own| {
+        own.host.replace(Some(host));
+        own.program.replace(Some(program));
+        own.out.take();
+        own.waiting.take();
+        own.tasks.take();
+        own.views.take();
+        own.stale.take();
+        own.readers.take();
+        own.sheets.take();
+    });
+}
+
+/// Forgets what earlier add-ons of this thread made.
+pub(crate) fn forget_instances() {
+    with(|own| own.instances.take());
+}
+
+/// Takes a message and everything it leads to.
+pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
+    let Some(program) = with(|own| own.program.borrow().clone()) else { return Vec::new() };
+    match message {
+        ToAddon::Setup => say(FromAddon::Setup(Box::new(program.setup()))),
+        ToAddon::Show { view, contribution, subject } => show(&program, view, contribution, subject),
+        ToAddon::Hide(view) => with(|own| {
+            own.views.borrow_mut().remove(&view);
+        }),
+        ToAddon::Act { view, revision, action, value } => act(view, revision, action, value),
+        ToAddon::Run { contribution, subject } => {
+            let task = program.run(&contribution, subject);
+            spawn(contribution, task);
+        }
+        ToAddon::Done { ticket, result } => done(ticket, result),
+        ToAddon::Progress { ticket, data } => progress(ticket, data),
+        ToAddon::Event { topic, data } => {
+            for task in program.event(&topic, &data) {
+                spawn(topic.clone(), Some(task));
+            }
+        }
+        ToAddon::Call { call, interface, method, args } => {
+            answer(&program, call, &interface, &method, args);
+        }
+        ToAddon::Changed(changed) => outside_changed(&changed),
+    }
+    settle();
+    with(|own| own.out.take())
+}
+
+fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: Subject) {
+    let sheet = with(|own| own.sheets.borrow().get(&contribution).cloned());
+    let (draw, owner) = match sheet {
+        Some(sheet) => (Rc::clone(&sheet.draw), Rc::clone(&sheet.owner)),
+        None => match program.draw(&contribution) {
+            Some(draw) => (draw, program.owner()),
+            None => return crate::warn(format!("The app asked for `{contribution}`, which is not in `setup`")),
+        },
+    };
+    let live = Live {
+        name: contribution,
+        draw,
+        owner,
+        subject,
+        revision: 0,
+        handlers: Default::default(),
+        last: Vec::new(),
+        rows: HashMap::new(),
+    };
+    with(|own| {
+        // The same view with another subject goes on counting, so an old click cannot hit it.
+        let mut views = own.views.borrow_mut();
+        let revision = views.get(&view).map_or(0, |live| live.revision);
+        let rows = views.remove(&view).map(|live| live.rows).unwrap_or_default();
+        views.insert(view, Live { revision, rows, ..live });
+        own.stale.borrow_mut().insert(view);
+    });
+}
+
+fn act(view: ViewId, revision: u64, action: u32, value: Value) {
+    let found = with(|own| {
+        let views = own.views.borrow();
+        let live = views.get(&view)?;
+        let (_, handlers) = live.handlers.iter().find(|(own, _)| *own == revision)?;
+        let handler = Rc::clone(handlers.get(action as usize)?);
+        Some((handler, Rc::clone(&live.owner), live.name.clone()))
+    });
+    // A click on something that was drawn over twice since: what it meant is gone.
+    let Some((handler, owner, name)) = found else { return };
+    let task = handler(&owner, value);
+    spawn(name, task);
+}
+
+/// Draws what is stale and runs what is awake until nothing is left to do.
+fn settle() {
+    loop {
+        let task = with(|own| {
+            own.awake.0.lock().unwrap_or_else(PoisonError::into_inner).pop_first()
+        });
+        if let Some(task) = task {
+            poll(task);
+            continue;
+        }
+        let Some(view) = with(|own| own.stale.borrow_mut().pop_first()) else { break };
+        draw(view);
+    }
+}
+
+fn poll(id: u64) {
+    let Some(mut job) = with(|own| own.tasks.borrow_mut().remove(&id)) else { return };
+    let waker = Waker::from(Arc::new(Wakes(id, with(|own| Arc::clone(&own.awake)))));
+    match job.work.as_mut().poll(&mut Context::from_waker(&waker)) {
+        Poll::Pending => with(|own| {
+            own.tasks.borrow_mut().insert(id, job);
+        }),
+        Poll::Ready(Ok(())) => {}
+        // What the user declined is no failure.
+        Poll::Ready(Err(error)) if error.kind() == Some(FaultKind::Declined) => {}
+        Poll::Ready(Err(error)) => say(FromAddon::Failed {
+            what: job.what,
+            text: error.text().to_owned(),
+            detail: error.detail(),
+        }),
+    }
+}
+
+/// Runs a task to its first wait, and on from there when it is woken.
+pub(crate) fn spawn(what: impl Into<String>, task: Option<Task>) -> Option<u64> {
+    let work = task?;
+    let id = next();
+    with(|own| {
+        own.tasks.borrow_mut().insert(id, Job { what: what.into(), work });
+        own.awake.0.lock().unwrap_or_else(PoisonError::into_inner).insert(id);
+    });
+    Some(id)
+}
+
+/// Ends a task where it waits; what it holds is dropped.
+pub(crate) fn cancel(id: u64) {
+    let job = with(|own| own.tasks.borrow_mut().remove(&id));
+    drop(job);
+}
+
+fn draw(view: ViewId) {
+    let found = with(|own| {
+        let views = own.views.borrow();
+        let live = views.get(&view)?;
+        Some((Rc::clone(&live.draw), live.subject.clone()))
+    });
+    let Some((draw, subject)) = found else { return };
+    let mut handlers = Vec::new();
+    with(|own| own.drawing.set(Some(view)));
+    let content = draw(&subject, &mut handlers);
+    with(|own| {
+        own.drawing.set(None);
+        let mut views = own.views.borrow_mut();
+        let Some(live) = views.get_mut(&view) else { return };
+        let bytes = encode(&content);
+        let content = if live.revision > 0 && bytes == live.last {
+            // The same picture whose handlers may mean something newer: a click from before still
+            // finds the old ones.
+            Blob::default()
+        } else {
+            live.last.clone_from(&bytes);
+            Blob(bytes)
+        };
+        live.revision += 1;
+        live.handlers.swap(0, 1);
+        live.handlers[0] = (live.revision, handlers);
+        let revision = live.revision;
+        own.out.borrow_mut().push(FromAddon::Shown { view, revision, content });
+    });
+}
+
+fn done(ticket: Ticket, result: std::result::Result<Blob, Fault>) {
+    let Some(waiting) = with(|own| own.waiting.borrow().get(&ticket).cloned()) else { return };
+    let mut waiting = waiting.borrow_mut();
+    waiting.result = Some(result);
+    if let Some(waker) = waiting.waker.take() {
+        waker.wake();
+    }
+}
+
+fn progress(ticket: Ticket, data: Blob) {
+    let Some(waiting) = with(|own| own.waiting.borrow().get(&ticket).cloned()) else { return };
+    let mut waiting = waiting.borrow_mut();
+    waiting.progress.push_back(data);
+    if let Some(waker) = waiting.waker.take() {
+        waker.wake();
+    }
+}
+
+fn answer(program: &Rc<dyn Program>, call: u64, interface: &str, method: &str, args: Blob) {
+    let Some(calling) = program.call(interface, method, args) else {
+        let text = format!("`{interface}` has no `{method}` here");
+        let fault = Fault { kind: FaultKind::Missing, text };
+        return say(FromAddon::Returned { call, result: Err(fault) });
+    };
+    let work = Box::pin(async move {
+        let result = calling.await.map_err(Error::fault);
+        say(FromAddon::Returned { call, result });
+        Ok(())
+    });
+    spawn(format!("{interface}.{method}"), Some(work));
+}
+
+fn outside_changed(changed: &Changed) {
+    let outside = match changed {
+        Changed::Clips(_) => Outside::Clips,
+        Changed::Settings => Outside::Settings,
+        Changed::Running => Outside::Running,
+        Changed::Language => Outside::Words,
+        // Only this add-on writes what it saved, and it tells its readers itself.
+        Changed::Saved(_) => return,
+    };
+    let readers = with(|own| own.readers.borrow_mut().remove(&outside)).unwrap_or_default();
+    redraw(readers);
+}
+
+/// The view that is being drawn right now.
+pub(crate) fn drawing() -> Option<ViewId> {
+    with(|own| own.drawing.get())
+}
+
+/// Has these views drawn again.
+pub(crate) fn redraw(views: impl IntoIterator<Item = ViewId>) {
+    let drawing = drawing();
+    with(|own| own.stale.borrow_mut().extend(views.into_iter().filter(|view| Some(*view) != drawing)));
+}
+
+/// Adds a message to what comes back from this turn.
+pub(crate) fn say(message: FromAddon) {
+    with(|own| own.out.borrow_mut().push(message));
+}
+
+/// Asks for a fact; a view that asks is drawn again when the fact changes.
+pub(crate) fn ask(question: Question) -> Answer {
+    let outside = match &question {
+        Question::Clip(_) | Question::Clips(_) => Some(Outside::Clips),
+        Question::Settings { .. } | Question::HasSecret(_) => Some(Outside::Settings),
+        Question::Running => Some(Outside::Running),
+        Question::Words => Some(Outside::Words),
+        Question::Now | Question::Saved(_) => None,
+    };
+    if let (Some(view), Some(outside)) = (drawing(), outside) {
+        with(|own| own.readers.borrow_mut().entry(outside).or_default().insert(view));
+    }
+    let host = with(|own| own.host.borrow().clone());
+    match host {
+        Some(host) => host(question),
+        None => nothing(&question),
+    }
+}
+
+/// The answer when nobody is there to ask.
+pub(crate) fn nothing(question: &Question) -> Answer {
+    match question {
+        Question::Now => Answer::Now(backspin_contract::clip::Time(0)),
+        Question::Clip(_) => Answer::Clip(None),
+        Question::Clips(_) => Answer::Clips(Vec::new()),
+        Question::Settings { .. } => Answer::Settings(None),
+        Question::Saved(_) => Answer::Saved(None),
+        Question::HasSecret(_) => Answer::HasSecret(false),
+        Question::Running => Answer::Running(None),
+        Question::Words => Answer::Words(None),
+    }
+}
+
+fn next() -> u64 {
+    with(|own| {
+        own.tickets.set(own.tickets.get() + 1);
+        own.tickets.get()
+    })
+}
+
+/// Has the app do something nobody waits for.
+pub(crate) fn order(op: Op) {
+    if is_refused(&op) {
+        return;
+    }
+    say(FromAddon::Do { ticket: Ticket(next()), op });
+}
+
+fn is_refused(op: &Op) -> bool {
+    let words = format!("{op:?}");
+    let words = words.split([' ', '(', '{']).next().unwrap_or_default();
+    only_reads(&format!("asked for `{words}`"))
+}
+
+/// Whether a view is being drawn, which may only read; then `what` it did instead is said to the
+/// developer and must not happen.
+pub(crate) fn only_reads(what: &str) -> bool {
+    let Some(view) = drawing() else { return false };
+    let name = with(|own| own.views.borrow().get(&view).map(|live| live.name.clone()));
+    let name = name.unwrap_or_default();
+    log(
+        Level::Error,
+        format!("`{name}` {what} while it was being drawn. A view only reads: do it in a handler."),
+    );
+    true
+}
+
+/// The rows a list is asked for; the first ones until the app said.
+pub(crate) fn rows_of(key: &str) -> (u32, u32) {
+    const FIRST: (u32, u32) = (0, 40);
+    let Some(view) = drawing() else { return FIRST };
+    with(|own| own.views.borrow().get(&view)?.rows.get(key).copied()).unwrap_or(FIRST)
+}
+
+/// A handler that takes the rows the app wants of the list `key`.
+pub(crate) fn rows_handler(key: String) -> Handler {
+    let view = drawing();
+    Rc::new(move |_, value| {
+        if let (Some(view), Value::Range(first, count)) = (view, value) {
+            with(|own| {
+                if let Some(live) = own.views.borrow_mut().get_mut(&view) {
+                    live.rows.insert(key.clone(), (first, count));
+                }
+            });
+            redraw([view]);
+        }
+        None
+    })
+}
+
+/// The add-on's one instance of `T`, if it was made.
+pub(crate) fn injected<T: 'static>() -> Option<Rc<T>> {
+    let own = with(|own| own.instances.borrow().get(&TypeId::of::<T>()).cloned())?;
+    own.downcast().ok()
+}
+
+pub(crate) fn keep_instance<T: 'static>(instance: Rc<T>) {
+    with(|own| own.instances.borrow_mut().insert(TypeId::of::<T>(), instance));
+}
+
+pub(crate) fn open_sheet(id: String, sheet: Rc<OpenSheet>) {
+    with(|own| own.sheets.borrow_mut().insert(id, sheet));
+}
+
+pub(crate) fn close_sheet(id: &str) {
+    let sheet = with(|own| own.sheets.borrow_mut().remove(id));
+    drop(sheet);
+}
+
+/// An operation the app works on. Awaiting it gives its result, dropping it cancels it.
+pub struct Ask<R> {
+    ticket: Ticket,
+    waiting: Rc<RefCell<Waiting>>,
+    read: fn(Blob) -> Result<R>,
+}
+
+impl<R> Ask<R> {
+    /// The next word on how it goes, before its result.
+    pub(crate) async fn progress<P: DeserializeOwned>(&mut self) -> Option<P> {
+        let blob = std::future::poll_fn(|cx| {
+            let mut waiting = self.waiting.borrow_mut();
+            if let Some(data) = waiting.progress.pop_front() {
+                return Poll::Ready(Some(data));
+            }
+            if waiting.result.is_some() {
+                return Poll::Ready(None);
+            }
+            waiting.waker = Some(cx.waker().clone());
+            Poll::Pending
+        });
+        decode(&blob.await?.0).ok()
+    }
+
+    pub(crate) fn number(&self) -> u64 {
+        self.ticket.0
+    }
+}
+
+impl<R> Future for Ask<R> {
+    type Output = Result<R>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut waiting = self.waiting.borrow_mut();
+        match waiting.result.take() {
+            Some(result) => {
+                // Dropping it now cancels nothing.
+                waiting.result = Some(Ok(Blob::default()));
+                Poll::Ready(result.map_err(Error::from).and_then(self.read))
+            }
+            None => {
+                waiting.waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+}
+
+impl<R> Drop for Ask<R> {
+    fn drop(&mut self) {
+        let is_open = self.waiting.borrow().result.is_none();
+        with(|own| own.waiting.borrow_mut().remove(&self.ticket));
+        if is_open {
+            say(FromAddon::Cancel(self.ticket));
+        }
+    }
+}
+
+/// Has the app do something and waits for what it answers.
+pub(crate) fn work<R: DeserializeOwned + 'static>(op: Op) -> Ask<R> {
+    start(op, |blob| Ok(decode(&blob.0)?))
+}
+
+/// [`work`] whose end says nothing.
+pub(crate) fn work_only(op: Op) -> Ask<()> {
+    start(op, |_| Ok(()))
+}
+
+fn start<R>(op: Op, read: fn(Blob) -> Result<R>) -> Ask<R> {
+    let ticket = Ticket(next());
+    let waiting = Rc::new(RefCell::new(Waiting::default()));
+    if is_refused(&op) {
+        let text = "A view cannot start work".to_owned();
+        waiting.borrow_mut().result = Some(Err(Fault { kind: FaultKind::NotAllowed, text }));
+        return Ask { ticket, waiting, read };
+    }
+    with(|own| own.waiting.borrow_mut().insert(ticket, Rc::clone(&waiting)));
+    say(FromAddon::Do { ticket, op });
+    Ask { ticket, waiting, read }
+}
+
+pub(crate) fn log(level: Level, text: impl Into<String>) {
+    say(FromAddon::Log { level, text: text.into() });
+}

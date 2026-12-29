@@ -1,0 +1,221 @@
+//! The SDK for Backspin add-ons.
+//!
+//! An add-on is one struct. `setup` says what it adds, plain methods do it, and the app draws it
+//! with its own widgets.
+//!
+//! ```ignore
+//! use backspin::prelude::*;
+//!
+//! /// Sends clips to a Discord channel.
+//! #[derive(Default)]
+//! struct Discord;
+//!
+//! /// What it knows about a clip; it stays with the clip.
+//! #[fact]
+//! struct Sent { at: Time }
+//!
+//! #[derive(Settings, Default)]
+//! struct Prefs {
+//!     /// Webhook address
+//!     /// Discord shows it under Channel settings, Integrations.
+//!     webhook: Secret,
+//! }
+//!
+//! impl Addon for Discord {
+//!     fn setup(app: &mut Setup<Self>) {
+//!         app.settings::<Prefs>();
+//!         app.clip_menu("Send to Discord", Self::send).needs_video();
+//!         app.card(Self::card);
+//!         app.may_reach("discord.com", "to send the clip");
+//!         app.may(Permission::SendClips, "when you pick Send to Discord");
+//!     }
+//! }
+//!
+//! impl Discord {
+//!     async fn send(&self, clip: Clip) -> Result {
+//!         let webhook = settings::<Prefs>().webhook;
+//!         webhook.ask_once().await?;
+//!         let job = jobs::start("Sending to Discord");
+//!         http::post(&webhook).file("file", "clip.mp4", clip.video()).progress(&job).await?;
+//!         clip.set_fact(&Sent { at: app::now() });
+//!         Ok(())
+//!     }
+//!
+//!     fn card(&self, clip: &Clip) -> Option<CardFace> {
+//!         let _sent = clip.fact::<Sent>()?;
+//!         Some(CardFace::badge(badge(Icon::EXPORT).hint("Sent to Discord")))
+//!     }
+//! }
+//!
+//! backspin::export!(Discord);
+//! ```
+//!
+//! # What there is
+//!
+//! | You want to | Look at |
+//! |---|---|
+//! | add something somewhere | [`Setup`]: `app.` lists every place |
+//! | build a view | [`view`]: `row`, `column`, `button`, `field`, `list` … |
+//! | remember something | [`State`] while it runs, [`Saved`] for good, a [`clips::Fact`] with a clip |
+//! | have settings | [`mod@settings`]: `#[derive(Settings)]` |
+//! | find and change clips | [`clips`] |
+//! | use the internet | [`http`] |
+//! | ask, say or open something | [`app`] |
+//! | open a dialog | [`sheet`] |
+//! | show long work | [`jobs`] |
+//! | make a video, change sound | [`media`] |
+//! | save clips, record | [`recorder`] |
+//! | read a game's files | [`files`] |
+//! | hear what happens | [`event`] |
+//! | work with another add-on | [`mod@interface`] |
+//! | test it | [`test`]: `cargo test`, without the app |
+//!
+//! # Three rules
+//!
+//! 1. **A view only reads.** Change things in a handler. The app tells you when a view does more.
+//! 2. **`?` is enough.** An error of a handler becomes one line for the user, the log has the rest.
+//! 3. **What you hold, you hold.** A job, a recording, an offer ends when it is dropped, and
+//!    everything ends with the add-on.
+
+#![forbid(unsafe_op_in_unsafe_fn)]
+
+pub mod action;
+pub mod app;
+pub mod clips;
+mod error;
+pub mod event;
+pub mod files;
+pub mod http;
+pub mod interface;
+pub mod jobs;
+pub mod media;
+mod program;
+pub mod recorder;
+mod run;
+pub mod settings;
+pub mod setup;
+pub mod sheet;
+pub mod state;
+pub mod test;
+pub mod view;
+#[cfg(target_arch = "wasm32")]
+#[doc(hidden)]
+pub mod wasm;
+
+use std::rc::Rc;
+
+use backspin_contract::message::Level;
+
+pub use backspin_contract as contract;
+pub use backspin_macros::data;
+pub use error::{Context, Error, Result};
+pub use setup::Setup;
+#[doc(hidden)]
+pub use serde;
+pub use state::{Saved, State};
+
+/// An add-on: one struct, made once, that lives while the add-on is switched on.
+pub trait Addon: Default + 'static {
+    /// Says what it adds. It runs without an instance, also when the package is made, so it
+    /// cannot depend on what the add-on knows.
+    fn setup(app: &mut Setup<Self>);
+
+    /// Runs once when it starts.
+    fn started(&self) {}
+}
+
+/// The add-on's one instance of another struct, made at its first use: put what several parts
+/// share into one, and its handlers work in every view.
+///
+/// ```ignore
+/// #[derive(Default)]
+/// struct Riot { matches: State<Vec<Match>> }
+///
+/// inject::<Riot>().matches.get()
+/// ```
+pub fn inject<T: Default + 'static>() -> Rc<T> {
+    run::injected().unwrap_or_else(|| {
+        let made = Rc::new(T::default());
+        run::keep_instance(Rc::clone(&made));
+        made
+    })
+}
+
+/// Goes on with something in the background; its error lands in the log and as a line for the
+/// user, like a handler's.
+pub fn spawn(work: impl Future<Output = Result> + 'static) {
+    if run::only_reads("started work") {
+        return;
+    }
+    run::spawn("background", Some(Box::pin(work)));
+}
+
+/// The id of this add-on.
+pub fn id() -> String {
+    program::id()
+}
+
+/// A line in the log.
+pub fn info(text: impl Into<String>) {
+    run::log(Level::Info, text);
+}
+
+/// A line in the log that somebody should look at.
+pub fn warn(text: impl Into<String>) {
+    run::log(Level::Warning, text);
+}
+
+/// Makes the struct the add-on of this package.
+#[macro_export]
+macro_rules! export {
+    ($addon:ty) => {
+        /// For `backspin test` and the tests of this package.
+        #[doc(hidden)]
+        pub type TheAddon = $addon;
+
+        #[cfg(target_arch = "wasm32")]
+        const _: () = {
+            #[unsafe(no_mangle)]
+            extern "C" fn backspin_room(len: usize) -> *mut u8 {
+                $crate::wasm::room(len)
+            }
+
+            #[unsafe(no_mangle)]
+            extern "C" fn backspin_handle(len: usize) -> u64 {
+                $crate::wasm::handle::<$addon>(env!("CARGO_PKG_NAME"), len)
+            }
+        };
+    };
+}
+
+/// Everything an add-on usually needs: `use backspin::prelude::*;`.
+pub mod prelude {
+    pub use crate::action::{Dropped, With};
+    pub use crate::clips::{ClipExt, Fact, fact};
+    pub use crate::contract::clip::{
+        Clip, ClipId, Moment, Origin, Span, Time, millis, mins, secs,
+    };
+    pub use crate::contract::drawing::{Anchor, Color, Drawing, Shape};
+    pub use crate::contract::message::GameRun;
+    pub use crate::contract::op::{Media, Target, Track};
+    pub use crate::contract::package::Permission;
+    pub use crate::contract::place::Badge;
+    pub use crate::contract::view::{Align, Choice, Icon, Picture, Space, Tone};
+    pub use crate::event::{ClipSaved, Event, GameEnded, GameStarted, event, publish};
+    pub use crate::interface::interface;
+    pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};
+    pub use crate::setup::{CardFace, Frame, Heading, Mark, Setup, badge};
+    pub use crate::sheet::Sheet;
+    pub use crate::view::{
+        Entry, IntoView, Picked, View, asset, button, card, check, chip, clips as clip_grid,
+        column, display, divider, drawing, empty, entry, field, grid, heading, icon, item,
+        keyed_list, label, link, list, menu, number, pick_row, picker, picture, player, progress,
+        qr, region, row, scroll, section, segments, select, setting, skeleton, slider, small,
+        spacer, split, stack, stat, submenu, switch, tabs, text, text_field, title, toggle, wrap,
+    };
+    pub use crate::{
+        data,
+        Addon, Context, Error, Result, Saved, State, app, bail, clips, files, http, info, inject,
+        jobs, media, recorder, sheet, spawn, warn,
+    };
+}

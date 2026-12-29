@@ -1,0 +1,206 @@
+//! The internet, for the hosts `setup` asked for.
+//!
+//! ```ignore
+//! let matches: Vec<Match> = http::get("https://example.com/matches").await?.json()?;
+//!
+//! http::post(&prefs.webhook)                    // an address kept as a secret
+//!     .field("content", &clip.title)
+//!     .file("file", "clip.mp4", clip.video())   // read and sent by the app
+//!     .await?;
+//! ```
+//!
+//! An answer of 400 and above is an error. [`Request::any_status`] turns that off.
+
+use std::future::{Future, IntoFuture};
+use std::pin::Pin;
+
+use backspin_contract::Blob;
+use backspin_contract::op::{Body, HttpReply, HttpRequest, Media, Op, host_of};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::error::{Error, Result};
+use crate::jobs::Job;
+use crate::run;
+use crate::settings::Secret;
+
+/// An address: words, or a secret that holds one.
+pub trait Address {
+    #[doc(hidden)]
+    fn into_address(self) -> (String, Option<Secret>);
+}
+
+impl Address for &str {
+    fn into_address(self) -> (String, Option<Secret>) {
+        (self.to_owned(), None)
+    }
+}
+
+impl Address for String {
+    fn into_address(self) -> (String, Option<Secret>) {
+        (self, None)
+    }
+}
+
+impl Address for &Secret {
+    fn into_address(self) -> (String, Option<Secret>) {
+        (self.placeholder(), Some(self.clone()))
+    }
+}
+
+pub fn get(address: impl Address) -> Request {
+    Request::new("GET", address)
+}
+
+pub fn post(address: impl Address) -> Request {
+    Request::new("POST", address)
+}
+
+pub fn put(address: impl Address) -> Request {
+    Request::new("PUT", address)
+}
+
+pub fn delete(address: impl Address) -> Request {
+    Request::new("DELETE", address)
+}
+
+/// A request; `.await` sends it.
+#[must_use = "`.await` sends it"]
+pub struct Request {
+    request: HttpRequest,
+    fields: Vec<(String, String)>,
+    files: Vec<(String, String, Media)>,
+    takes_any_status: bool,
+    job: Option<Job>,
+    error: Option<Error>,
+}
+
+impl Request {
+    fn new(method: &str, address: impl Address) -> Self {
+        let (url, secret) = address.into_address();
+        let secrets = secret.into_iter().map(|secret| secret.0).collect();
+        let method = method.to_owned();
+        let request = HttpRequest { method, url, secrets, ..HttpRequest::default() };
+        let (fields, files) = (Vec::new(), Vec::new());
+        Self { request, fields, files, takes_any_status: false, job: None, error: None }
+    }
+
+    pub fn header(mut self, name: &str, value: impl Into<String>) -> Self {
+        self.request.headers.push((name.to_owned(), value.into()));
+        self
+    }
+
+    /// A header with a secret in it: `.secret_header("Authorization", "Bearer ", &prefs.token)`.
+    pub fn secret_header(mut self, name: &str, before: &str, secret: &Secret) -> Self {
+        self.request.secrets.push(secret.0.clone());
+        self.header(name, format!("{before}{}", secret.placeholder()))
+    }
+
+    /// Sends a value as JSON.
+    pub fn json(mut self, value: &impl Serialize) -> Self {
+        match serde_json::to_vec(value) {
+            Ok(bytes) => self.request.body = Body::Bytes(Blob(bytes)),
+            Err(error) => self.error = Some(error.into()),
+        }
+        self.header("Content-Type", "application/json")
+    }
+
+    /// Sends bytes as they are.
+    pub fn bytes(mut self, bytes: Vec<u8>) -> Self {
+        self.request.body = Body::Bytes(Blob(bytes));
+        self
+    }
+
+    /// Sends one file as the whole body.
+    pub fn body(mut self, file: Media) -> Self {
+        self.request.body = Body::File(file);
+        self
+    }
+
+    /// A field of a form.
+    pub fn field(mut self, name: &str, value: impl Into<String>) -> Self {
+        self.fields.push((name.to_owned(), value.into()));
+        self
+    }
+
+    /// A file of a form.
+    pub fn file(mut self, name: &str, file_name: &str, file: Media) -> Self {
+        self.files.push((name.to_owned(), file_name.to_owned(), file));
+        self
+    }
+
+    /// Shows how far it is in a job.
+    pub fn progress(mut self, job: &Job) -> Self {
+        self.job = Some(job.clone());
+        self
+    }
+
+    /// Takes an answer of 400 and above too.
+    pub fn any_status(mut self) -> Self {
+        self.takes_any_status = true;
+        self
+    }
+
+    async fn send(mut self) -> Result<Reply> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        if !self.fields.is_empty() || !self.files.is_empty() {
+            self.request.body = Body::Form { fields: self.fields, files: self.files };
+        }
+        let host = match self.request.secrets.is_empty() {
+            true => host_of(&self.request.url).to_owned(),
+            false => "The server".to_owned(),
+        };
+        let mut sent = run::work::<HttpReply>(Op::Http(self.request));
+        if let Some(job) = self.job {
+            while let Some(part) = sent.progress::<f32>().await {
+                job.part(part);
+            }
+        }
+        let reply = Reply(sent.await?);
+        if !self.takes_any_status && reply.status() >= 400 {
+            let answer = Error::new(reply.text());
+            return Err(answer.context(format!("{host} answered {}", reply.status())));
+        }
+        Ok(reply)
+    }
+}
+
+impl IntoFuture for Request {
+    type Output = Result<Reply>;
+    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output>>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.send())
+    }
+}
+
+/// What a server answered.
+#[derive(Clone, Debug)]
+pub struct Reply(HttpReply);
+
+impl Reply {
+    pub fn status(&self) -> u16 {
+        self.0.status
+    }
+
+    pub fn header(&self, name: &str) -> Option<&str> {
+        let own = self.0.headers.iter().find(|(own, _)| own.eq_ignore_ascii_case(name));
+        own.map(|(_, value)| value.as_str())
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.0.body.0
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.body.0).into_owned()
+    }
+
+    /// The JSON of the answer as a type.
+    pub fn json<T: DeserializeOwned>(&self) -> Result<T> {
+        let read = serde_json::from_slice(&self.0.body.0);
+        read.map_err(|error| Error::from(error).context("The answer has another form than expected"))
+    }
+}

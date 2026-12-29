@@ -1,0 +1,55 @@
+//! The macros of the SDK `backspin`. Each writes the lines nobody wants to write twice; what
+//! they produce is ordinary Rust against the SDK's public items.
+
+mod event;
+mod interface;
+mod settings;
+
+use proc_macro::TokenStream;
+
+/// A struct of settings the app draws and keeps; see `backspin::settings`.
+#[proc_macro_derive(Settings, attributes(setting))]
+pub fn settings(input: TokenStream) -> TokenStream {
+    done(syn::parse(input).and_then(|input| settings::derive(&input)))
+}
+
+/// An enum the user picks a variant of in the settings.
+#[proc_macro_derive(Choices, attributes(choice))]
+pub fn choices(input: TokenStream) -> TokenStream {
+    done(syn::parse(input).and_then(|input| settings::derive_choices(&input)))
+}
+
+/// A type that can be kept (`Saved`) or sent: `#[data] struct Round { won: bool }`.
+///
+/// It can then be copied, compared, printed, written and read. The attributes of `serde` work in
+/// it; a field added later takes `#[serde(default)]`, so what was kept before still reads.
+#[proc_macro_attribute]
+pub fn data(_: TokenStream, input: TokenStream) -> TokenStream {
+    done(syn::parse(input).and_then(|input| event::data(&input)))
+}
+
+/// Something an add-on knows about a clip, kept with it: `#[fact] struct Sent { at: Time }`. Its
+/// name on the disk is the struct's own in small letters, or `#[fact("name")]`.
+#[proc_macro_attribute]
+pub fn fact(name: TokenStream, input: TokenStream) -> TokenStream {
+    let parsed = syn::parse(name).and_then(|name| Ok((name, syn::parse(input)?)));
+    done(parsed.and_then(|(name, input)| event::fact(name, &input)))
+}
+
+/// An event other add-ons can listen to: `#[event("league/match-ended")] struct MatchEnded { .. }`.
+#[proc_macro_attribute]
+pub fn event(topic: TokenStream, input: TokenStream) -> TokenStream {
+    let parsed = syn::parse(topic).and_then(|topic| Ok((topic, syn::parse(input)?)));
+    done(parsed.and_then(|(topic, input)| event::event(topic, &input)))
+}
+
+/// An interface between add-ons, from a trait; see `backspin::interface`.
+#[proc_macro_attribute]
+pub fn interface(name: TokenStream, input: TokenStream) -> TokenStream {
+    let parsed = syn::parse(name).and_then(|name| Ok((name, syn::parse(input)?)));
+    done(parsed.and_then(|(name, input)| interface::write(&name, &input)))
+}
+
+fn done(result: syn::Result<proc_macro2::TokenStream>) -> TokenStream {
+    result.unwrap_or_else(|error| error.to_compile_error()).into()
+}

@@ -1,0 +1,56 @@
+//! Files of a game or a program, to read; the folders are the ones `setup` asked for. And the
+//! home network, to hand a clip to another device.
+//!
+//! ```ignore
+//! app.may(Permission::Files("steam:730/game/csgo".into()), "to show its map pictures");
+//! let bytes = files::read("steam:730/game/csgo", "maps/de_mirage.png").await?;
+//! ```
+
+use backspin_contract::Blob;
+use backspin_contract::op::{Media, Offer, Op};
+
+use crate::error::{Error, Result};
+use crate::run::{self, Ask};
+
+/// A file below a folder.
+pub async fn read(root: &str, path: &str) -> Result<Vec<u8>> {
+    let (root, path) = (root.to_owned(), path.to_owned());
+    run::work::<Blob>(Op::ReadFile { root, path }).await.map(|blob| blob.0)
+}
+
+/// The names in a folder.
+pub async fn list(root: &str, path: &str) -> Result<Vec<String>> {
+    let (root, path) = (root.to_owned(), path.to_owned());
+    run::work(Op::ListFiles { root, path }).await
+}
+
+/// A file on offer in the home network, until it is dropped.
+#[must_use = "dropping it ends the offer"]
+pub struct Offered {
+    ask: Ask<()>,
+    url: String,
+}
+
+/// Offers a file to other devices at home.
+pub async fn offer(file: Media, title: impl Into<String>) -> Result<Offered> {
+    let mut ask = run::work_only(Op::Offer { file, title: title.into() });
+    match ask.progress::<Offer>().await {
+        Some(offer) => Ok(Offered { ask, url: offer.url }),
+        None => {
+            ask.await?;
+            Err(Error::new("This PC is in no home network"))
+        }
+    }
+}
+
+impl Offered {
+    /// Its address for the other device.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// Waits until somebody fetched it.
+    pub async fn fetched(&mut self) -> Result {
+        (&mut self.ask).await
+    }
+}

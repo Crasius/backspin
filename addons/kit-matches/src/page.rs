@@ -90,12 +90,9 @@ impl<G: MatchGame> Matches<G> {
             ))
             .gap(Space::None)
             .grow(),
-            column((
-                label(of.kda.to_string()).number(),
-                small(of.started.when()).muted().number(),
-            ))
-            .gap(Space::None)
-            .align(Align::End),
+            column((label(of.kda.to_string()).number(), small(of.started.when()).muted().number()))
+                .gap(Space::None)
+                .align(Align::End),
         ))
         .key(&of.id)
         .selected(is_picked)
@@ -105,8 +102,7 @@ impl<G: MatchGame> Matches<G> {
     fn match_view(&self, of: &Match, clips: Vec<ClipId>) -> View {
         let detail = self.detail(&of.id);
         let numbers = std::iter::once(Stat::new(of.kda, "K / D / A")).chain(of.stats.clone());
-        let numbers: Vec<View> =
-            numbers.map(|own| stat(own.value, own.label)).collect();
+        let numbers: Vec<View> = numbers.map(|own| stat(own.value, own.label)).collect();
         let teams: Vec<View> = detail
             .teams
             .iter()
@@ -129,7 +125,10 @@ impl<G: MatchGame> Matches<G> {
                 ))
                 .gap(Space::None),
                 spacer(),
-                button("").icon(Icon::COPY).quiet().hint("Copy the result")
+                button("")
+                    .icon(Icon::COPY)
+                    .quiet()
+                    .hint("Copy the result")
                     .on_click(Self::copy.with(of.id.clone())),
             )),
             row(numbers).gap(Space::Large),

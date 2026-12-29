@@ -273,11 +273,8 @@ impl Listed {
     }
 
     fn build(&self) -> Vec<Thing> {
-        let mut items: Vec<&Item> = self
-            .items
-            .iter()
-            .filter(|item| !item.consumable && item.slot != WARD)
-            .collect();
+        let mut items: Vec<&Item> =
+            self.items.iter().filter(|item| !item.consumable && item.slot != WARD).collect();
         items.sort_by_key(|own| own.slot);
         items.into_iter().map(|own| item(own.id, &own.display_name)).collect()
     }

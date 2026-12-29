@@ -205,7 +205,7 @@ fn a_match_that_was_left_has_no_result() {
     round(&mut app, 100, &players(0, 10), &[]);
     let clip = cut(&mut app, 160, &[]);
     app.game_ends(GAME);
-    assert!(app.wall(GAME)[0].heading.chips.is_empty());
+    assert_eq!(app.wall(GAME)[0].heading.chips, []);
     assert_eq!(app.card(clip).unwrap().line, "Ahri 0/1/4");
 }
 
@@ -284,7 +284,7 @@ fn the_invented_fortnight_has_every_way_a_match_can_end() {
     let wall = app.wall(GAME);
     let results: Vec<String> = wall
         .iter()
-        .flat_map(|group| group.heading.chips.first())
+        .filter_map(|group| group.heading.chips.first())
         .map(|chip| chip.text.clone())
         .collect();
     for result in ["Victory", "Defeat", "2nd place", "7th place"] {
@@ -303,9 +303,13 @@ fn the_invented_fortnight_has_every_way_a_match_can_end() {
     for title in ["Penta kill", "Quadra kill", "Triple kill", "Double kill", "Killed Lux"] {
         assert!(titles.iter().any(|own| own == title), "{title}: {titles:?}");
     }
-    assert!(app.failed().is_empty() && app.logged().iter().all(|(level, _)| {
-        *level < backspin::contract::message::Level::Warning
-    }));
+    assert!(
+        app.failed().is_empty()
+            && app
+                .logged()
+                .iter()
+                .all(|(level, _)| { *level < backspin::contract::message::Level::Warning })
+    );
 }
 
 #[test]
@@ -325,11 +329,19 @@ fn pictures_are_fetched_once_and_a_silent_server_disturbs_nobody() {
     app.addon(|_| Matches::<League>::own().get_pictures());
 
     let asked: Vec<&str> = app.requests().iter().map(|request| request.url.as_str()).collect();
-    assert!(asked.contains(&"https://ddragon.leagueoflegends.com/cdn/16.24.1/img/champion/MonkeyKing.png"));
+    assert!(
+        asked.contains(
+            &"https://ddragon.leagueoflegends.com/cdn/16.24.1/img/champion/MonkeyKing.png"
+        )
+    );
     assert!(asked.contains(&"https://ddragon.leagueoflegends.com/cdn/16.24.1/img/item/3089.png"));
     let before = asked.len();
     assert_eq!(app.card(fight).unwrap().picture, Some(media::kept("champion-ahri")));
-    assert_eq!(app.wall(GAME)[0].heading.pictures.len(), 1, "an item the server has not is left out");
+    assert_eq!(
+        app.wall(GAME)[0].heading.pictures.len(),
+        1,
+        "an item the server has not is left out"
+    );
     app.addon(|_| Matches::<League>::own().get_pictures());
     assert_eq!(app.requests().len(), before, "nothing is asked for twice");
 }
@@ -355,7 +367,10 @@ mod the_client {
         let before = game(6, BEGAN - mins(200), 440, remake);
         app.file("riot:league_of_legends", "lockfile", "LeagueClient:1:1713:hush-hush:https");
         app.answer_http(200, json!({ "puuid": "p-me_1" }).to_string());
-        app.answer_http(200, json!({ "games": { "games": [seen, { "gameId": 5 }, before] } }).to_string());
+        app.answer_http(
+            200,
+            json!({ "games": { "games": [seen, { "gameId": 5 }, before] } }).to_string(),
+        );
         app.answer_http(200, r#"[{"id":103,"name":"Ahri","alias":"Ahri"}]"#);
         app.answer_http(200, r#"[{"id":6655,"name":"Luden's Echo"}]"#);
         let mut whole = game(7, BEGAN - secs(90), 420, won);
@@ -420,7 +435,7 @@ mod the_client {
     fn a_client_that_does_not_run_is_said_once_when_it_is_switched_on() {
         let mut app = app();
         switch_on(&mut app);
-        assert!(app.failed().is_empty());
+        assert_eq!(app.failed(), []);
         let told = app.did().iter().filter(|op| matches!(op, Op::Tell { .. })).count();
         assert_eq!(told, 1);
     }

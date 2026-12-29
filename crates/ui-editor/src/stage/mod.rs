@@ -55,6 +55,7 @@ pub(crate) mod jobs;
 mod kept;
 mod lanes;
 mod language;
+mod layer_look;
 mod layers;
 pub mod layout;
 mod mode;
@@ -282,7 +283,9 @@ impl Editor {
 
     /// Back in the Viewer returns to the clip details before leaving the clip.
     pub fn back_to_details(&mut self) -> bool {
-        self.session.as_mut().is_some_and(overlay::back_to_details)
+        self.session
+            .as_mut()
+            .is_some_and(|session| session.looks.close() || overlay::back_to_details(session))
     }
 
     /// Closes the clip: its unsaved points are kept, the player, the strips and the first frames
@@ -666,6 +669,7 @@ impl Editor {
             || session.name.wants_focus
             || self.list.asked
         {
+            session.looks.close();
             overlay::back_to_details(session);
         }
         let is_over = self.layers.is_over(session, &self.layer_defaults);

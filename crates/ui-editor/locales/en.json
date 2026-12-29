@@ -1,5 +1,7 @@
 {
   "layers": {
+    "look_of": "Look of {name}",
+    "open_page": "Open this page in the settings",
     "show": "Show the overlay on this clip",
     "show_key": "Overlay (T)",
     "whose": "Whose overlay",

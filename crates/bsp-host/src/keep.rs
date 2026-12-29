@@ -54,9 +54,10 @@ fn of_old_overlay(paths: &AppPaths, addon: &str) -> Option<Settings> {
     }
     let old = settings_file::load(paths).settings.overlay;
     let own = |overlay| of_addon::values(addon, overlay);
-    let games = old.games.iter().filter_map(|(game, overlay)| {
-        Some((game.as_str().to_owned(), own(overlay)?))
-    });
+    let games = old
+        .games
+        .iter()
+        .filter_map(|(game, overlay)| Some((game.as_str().to_owned(), own(overlay)?)));
     Some(Settings { values: own(&old.defaults)?, games: games.collect() })
 }
 

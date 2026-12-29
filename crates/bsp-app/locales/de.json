@@ -552,8 +552,6 @@
     "uses_cpu": "Braucht {memory} Arbeitsspeicher, {seconds} s Rechenzeit seit dem Start",
     "settings": "Einstellungen",
     "change": "Ändern",
-    "less": "Weniger: {name}",
-    "more": "Mehr: {name}",
     "no_folder": "Kein Ordner",
     "remove": "Entfernen",
     "remove_secret": "Entfernen: {name}",

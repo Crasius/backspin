@@ -50,7 +50,7 @@ use bsp_model::ids::ClipId;
 use bsp_store::{AppPaths, packages};
 use egui::Context;
 use ui_theme::theme::{icons, look};
-use ui_view::{Added, Kept, Looks, Places};
+use ui_view::{Added, For, Kept, Looks, Places};
 
 use self::line::{Line, State};
 use self::list::Asked;
@@ -120,7 +120,7 @@ pub struct Host {
     pub asks: asks::Asks,
     pub commands: commands::Commands,
     pub first: first::First,
-    pub drafts: values::Drafts,
+    pub drafts: ui_view::form::Drafts,
     /// The looks they bring, and the one the app wears.
     pub looks: Looks,
     /// The games they bring.
@@ -145,7 +145,7 @@ impl Host {
             asks: asks::Asks::default(),
             commands: commands::Commands::default(),
             first: first::First::new(is_first_start),
-            drafts: values::Drafts::default(),
+            drafts: ui_view::form::Drafts::default(),
             looks: Looks::default(),
             brought: brought::Brought::new(parts.programs),
             was_up: false,
@@ -291,6 +291,12 @@ pub fn own_icon(added: &Added) -> Option<icons::Icon> {
     added.contribution.icon.as_ref().and_then(|icon| icons::Icon::named(&icon.0))
 }
 
+/// Opens a page an add-on has for its settings.
+pub fn open_page(app: &mut App, ctx: &egui::Context, (addon, page): (&str, &str)) {
+    let slot = app.host.slot(addon, page);
+    super::actions::navigate(app, ctx, Move::Open(Page::OwnSettings(slot)));
+}
+
 /// Carries out what the user asked on the Add-ons page or an add-on's.
 pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
     match asked {
@@ -298,10 +304,7 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
             let slot = app.host.slot(&id, "");
             super::actions::navigate(app, ctx, Move::Open(Page::OneAddon(slot)));
         }
-        Asked::Settings(id, contribution) => {
-            let slot = app.host.slot(&id, &contribution);
-            super::actions::navigate(app, ctx, Move::Open(Page::OwnSettings(slot)));
-        }
+        Asked::Settings(id, contribution) => open_page(app, ctx, (&id, &contribution)),
         Asked::Switch(id, is_on) => app.host.places.switch(&id, is_on),
         Asked::StartAgain(addon) => app.host.places.send(ToHost::Reload { addon }),
         Asked::StartHost => app.host.start(),
@@ -319,8 +322,8 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
         Asked::Allow(id, permission, is_allowed) => {
             app.host.places.allow(&id, &permission, is_allowed);
         }
-        Asked::Values(Changed::Values(id, game, values)) => {
-            app.host.places.save_settings(&id, game.as_deref(), &values);
+        Asked::Values(Changed::Value(id, key, value)) => {
+            app.host.places.save_settings(&id, For::All, &[(key, Some(value))].into());
         }
         Asked::Values(Changed::Secret(addon, name, value)) => {
             app.host.places.send(ToHost::SetSecret { addon, name, value });

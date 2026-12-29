@@ -552,8 +552,6 @@
     "uses_cpu": "Usa {memory} de memoria, {seconds} s de procesador desde el inicio",
     "settings": "Ajustes",
     "change": "Cambiar",
-    "less": "Menos: {name}",
-    "more": "Más: {name}",
     "no_folder": "Ninguna carpeta",
     "remove": "Quitar",
     "remove_secret": "Quitar: {name}",

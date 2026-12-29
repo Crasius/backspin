@@ -4,8 +4,8 @@
 //! ```text
 //! Overlay            Save with overlay  [switch]
 //! [ This clip              v ]             Reset
-//! Mouse trail                            [switch]
-//! Keys                                   [switch]
+//! Mouse trail                       [=]  [switch]
+//! Keys                              [=]  [switch]
 //! ```
 //!
 //! - **The head's switch** is the one for all layers; T and the input lane's switch set the same.
@@ -14,6 +14,8 @@
 //!   Another clip starts at its own again.
 //! - **Reset** takes the switches of the clip or of its game away, which then follow the next wider
 //!   ones. Its room stays while there is nothing to reset, so the list never moves.
+//! - **A layer's row** has the button that opens its look (`super::layer_look`), where its add-on
+//!   has settings for one.
 //! - **The section is there** while a layer can stand over the clip. One that draws from recorded
 //!   input is not there for a clip without it ([`over`]).
 //! - **Saving** is the overlay's (`super::overlay`, One saving model): the clip's go into its
@@ -27,17 +29,18 @@ use bsp_model::clip::Sidecar;
 use bsp_model::clip::layers::{Layers, Own, Whose};
 use bsp_model::settings::LayerSettings;
 use egui::{Rect, Sense, Ui, pos2, vec2};
-use ui_theme::theme;
 use ui_theme::theme::tokens::{self, TypeRole};
+use ui_theme::theme::{self, icons};
 use ui_view::{Added, Places};
-use ui_widgets::controls::{buttons, dropdown, toggles};
+use ui_widgets::controls::buttons::{self, Button};
+use ui_widgets::controls::{dropdown, toggles};
 
 use super::jobs::Op;
 use super::overlay::{Removal, export};
 use super::parts::{self, SIDE_PAD};
 use super::session::{Cut, Delete, Session};
 use super::viewer::{DETAIL_ROW, detail_heading};
-use super::{Editor, EditorAction, Stage, overlay};
+use super::{Editor, EditorAction, Stage, layer_look, overlay};
 
 const GAP: f32 = tokens::GAP_10;
 
@@ -81,6 +84,11 @@ impl Choice {
             Whose::Game => defaults.games.contains_key(&sidecar.game),
             Whose::All => false,
         }
+    }
+
+    /// Whose switches and looks the panel shows.
+    pub const fn scope(&self) -> Whose {
+        self.scope
     }
 
     fn set(&mut self, sidecar: &Sidecar, defaults: &mut LayerSettings, layers: Option<Layers>) {
@@ -178,11 +186,23 @@ pub(super) fn section(ui: &mut Ui, stage: &mut Stage<'_>) {
     if switch.on_hover_text(t!("layers.show_key")).changed() {
         change(stage.session, stage.layer_defaults, |layers| layers.on = is_on);
     }
-    whose(ui, stage);
+    let session = &*stage.session;
+    let is_own = session.choice.is_own(&session.entry.sidecar, stage.layer_defaults);
+    if whose(ui, stage, is_own) {
+        let session = &mut *stage.session;
+        session.choice.set(&session.entry.sidecar, stage.layer_defaults, None);
+    }
+    let addons = stage.painter.as_ref().map(|painter| painter.places.addons());
     for added in stage.layers.over.clone() {
         let (addon, contribution) = (added.addon.as_str(), added.contribution.id.as_str());
         let mut is_in = layers.has(addon, contribution);
-        if row(ui, title_of(&added), &mut is_in) {
+        let mut addons = addons.iter().flat_map(|all| all.iter());
+        let has_look = layer_look::has_look(addons.find(|own| own.package.id == added.addon));
+        let (turned, opens) = row(ui, title_of(&added), &mut is_in, has_look);
+        if opens {
+            stage.session.looks.show(&added);
+        }
+        if turned {
             change(stage.session, stage.layer_defaults, |layers| {
                 layers.put((addon, contribution), is_in);
             });
@@ -199,8 +219,9 @@ pub(super) fn title_of(added: &Added) -> &str {
     }
 }
 
-/// Whose switches they are, and "Reset".
-fn whose(ui: &mut Ui, stage: &mut Stage<'_>) {
+/// Whose switches or looks they are, and "Reset" while there is something to reset; whether it was
+/// clicked.
+pub(super) fn whose(ui: &mut Ui, stage: &mut Stage<'_>, is_own: bool) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), DETAIL_ROW), Sense::hover());
     let inner = rect.shrink2(vec2(SIDE_PAD, 0.0));
     let reset = buttons::inline_action_width(ui, t!("overlay.reset"));
@@ -217,25 +238,36 @@ fn whose(ui: &mut Ui, stage: &mut Stage<'_>) {
         })
         .inner
     });
-    if session.choice.is_own(sidecar, stage.layer_defaults) {
+    let mut is_reset = false;
+    if is_own {
         let right = pos2(inner.right(), inner.center().y);
         let words = (t!("overlay.reset"), t!("layers.reset"));
         let asked = buttons::inline_action(ui, right, words, true);
-        if asked.on_hover_text(t!("layers.reset")).clicked() {
-            session.choice.set(sidecar, stage.layer_defaults, None);
-        }
+        is_reset = asked.on_hover_text(t!("layers.reset")).clicked();
     }
     if picked && let Some(scope) = scopes.get(chosen) {
         session.choice.scope = *scope;
     }
+    is_reset
 }
 
-/// A layer's name and its switch; whether the user turned it.
-fn row(ui: &mut Ui, title: &str, is_in: &mut bool) -> bool {
+/// A layer's name, the button for its look where it has one, and its switch; whether the user
+/// turned the switch, and whether they opened the look.
+fn row(ui: &mut Ui, title: &str, is_in: &mut bool, has_look: bool) -> (bool, bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), DETAIL_ROW), Sense::hover());
     let inner = rect.shrink2(vec2(SIDE_PAD, 0.0));
     let size = tokens::SWITCH_COMPACT;
-    let words = inner.with_max_x(inner.right() - size.x - GAP);
+    let mut words = inner.with_max_x(inner.right() - size.x - GAP);
+    let mut opens = false;
+    if has_look {
+        let named = t!("layers.look_of", name = title);
+        let button = Button::icon_small(icons::SLIDERS_HORIZONTAL, &named);
+        let room = words.with_min_x(words.right() - button.width(ui));
+        opens = ui_widgets::within(ui, room, |ui| {
+            ui.horizontal_centered(|ui| button.show(ui).clicked()).inner
+        });
+        words.max.x = room.left() - GAP;
+    }
     let ink = theme::palette(ui.ctx()).text_primary;
     ui_widgets::within(ui, words, |ui| {
         ui.horizontal_centered(|ui| {
@@ -244,5 +276,6 @@ fn row(ui: &mut Ui, title: &str, is_in: &mut bool) -> bool {
     });
     let centre = pos2(inner.right() - size.x / 2.0, inner.center().y);
     let place = Rect::from_center_size(centre, size);
-    ui_widgets::within(ui, place, |ui| toggles::switch_compact(ui, is_in, title)).changed()
+    let turned = ui_widgets::within(ui, place, |ui| toggles::switch_compact(ui, is_in, title));
+    (turned.changed(), opens)
 }

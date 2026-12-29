@@ -93,6 +93,8 @@ pub enum EditorAction {
     CopyTrimAgain(ClipId),
     /// The header's "Try again" on the clip's failed upload ([`CopyLine::retry`]).
     TryUploadAgain(ClipId),
+    /// A page an add-on has for its settings: the add-on and the page.
+    OpenPage(String, String),
     /// A preset in the Export list (`logic::export::presets`): `range` is Trim's kept part (`None`
     /// for the whole clip), `gains` one per sound track in percent, 0 for a track left out. The app
     /// asks its export queue for it.

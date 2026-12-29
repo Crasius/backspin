@@ -32,7 +32,8 @@ use std::time::{Duration, Instant};
 
 use backspin_contract::clip::{ClipId, Time};
 use backspin_contract::link::{
-    About, AddonState, Answered, Condition, FromHost, GAME_ASK, GAME_INTERFACE, JobState, ToHost, Who,
+    About, AddonState, Answered, Condition, FromHost, GAME_ASK, GAME_INTERFACE, JobState, ToHost,
+    Who,
 };
 use backspin_contract::message::{Changed, FromAddon, GameRun, ToAddon, ViewId, topic};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, Target};
@@ -749,7 +750,10 @@ impl Core {
                 }
             }
             ToHost::SaveSettings { addon, clip: Some(clip), values, .. } => {
-                let op = ClipOp::SetFacts { name: CLIP_SETTINGS.to_owned(), values: vec![(clip, values)] };
+                let op = ClipOp::SetFacts {
+                    name: CLIP_SETTINGS.to_owned(),
+                    values: vec![(clip, values)],
+                };
                 let (events, own) = (self.parts.events.clone(), addon.clone());
                 self.parts.librarian.change(&addon, op, move |result| {
                     if let Err(Fault { text, .. }) = result {

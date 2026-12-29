@@ -26,9 +26,9 @@
 //! `Prefs::default()` has the shipped values, so a test says only what it changes:
 //! `app.settings(&Prefs { longest: 30, ..Prefs::default() })`.
 
+use backspin_contract::clip::Clip;
 use backspin_contract::message::Level;
 use backspin_contract::op::{Answer, Op, Question};
-use backspin_contract::clip::Clip;
 use backspin_contract::package::{
     CLIP_SETTINGS, Setting, SettingChoice, SettingKind, SettingValue, SettingValues,
 };
@@ -78,9 +78,8 @@ pub fn settings_on<S: Settings>(clip: &Clip) -> S {
     let name = format!("{}/{CLIP_SETTINGS}", crate::id());
     let own = clip.facts.get(&name).and_then(|own| decode::<SettingValues>(&own.0).ok());
     let Some(own) = own.filter(|own| !own.is_empty()) else { return settings_for(&clip.game) };
-    let mut all: SettingValues = asked(Some(clip.game.clone()))
-        .and_then(|bytes| decode(&bytes).ok())
-        .unwrap_or_default();
+    let mut all: SettingValues =
+        asked(Some(clip.game.clone())).and_then(|bytes| decode(&bytes).ok()).unwrap_or_default();
     all.extend(own);
     from_bytes(&encode(&all))
 }

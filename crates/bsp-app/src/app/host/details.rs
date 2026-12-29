@@ -18,6 +18,7 @@ use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
 use ui_view::looks;
+use ui_view::form::Drafts;
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::toggles::{switch, switch_disabled};
 use ui_widgets::layout::page as frame;
@@ -25,7 +26,7 @@ use ui_widgets::layout::panel::{self, Rows, card};
 use ui_widgets::{focus, glyph};
 
 use super::list::{self, Asked};
-use super::values::{self, Drafts};
+use super::values;
 use super::{line::State, sentences};
 
 /// The gap between the back arrow and its word.

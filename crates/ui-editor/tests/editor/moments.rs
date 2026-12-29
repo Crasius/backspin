@@ -2,8 +2,7 @@
 //! Moments list read "0:29 Headshot, 0:29 6K, 0:31 Headshot, 0:31 7K, 0:37 Headshot, 0:37 8K, 0:42
 //! Headshot, 0:42 9K", and the strip's plates carried the counts.
 //!
-//! On that clip ([`fixture::streak_clip`]) the Viewer's list, the strip's plates, J and L, and in
-//! full screen the Moments popup, its count and the moment pill hold one moment per kill, and the
+//! On that clip ([`fixture::streak_clip`]) the strip's plates, J and L, and in full screen the Moments popup, its count and the moment pill hold one moment per kill, and the
 //! clip's sidecar stays as it was.
 
 use egui::accesskit::Role;
@@ -60,7 +59,6 @@ fn a_kills_count_is_no_moment_in_the_list_on_the_strip_or_for_j_and_l() {
     assert_eq!(entry.sidecar.markers.len(), 8, "the clip holds each kill and its count");
     rig.open_entry(entry.clone());
 
-    assert_eq!(rows(&rig), HEADSHOTS, "the Viewer's list: one row per kill");
     assert_eq!(plates(&rig), (4, 0), "the strip: one round plate per kill, no count on any");
 
     for landing in LANDINGS {

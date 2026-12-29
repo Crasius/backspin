@@ -59,7 +59,7 @@ use super::act::Intent;
 use super::jobs::Op;
 use super::session::{Cut, Delete, Session};
 use super::video::Frame;
-use super::{Editor, EditorAction, Shows, Stage};
+use super::{Editor, EditorAction, Shows, Stage, choice};
 use crate::input::{self, Arrived, Layer};
 use crate::logic::keys::Command;
 
@@ -278,7 +278,8 @@ pub(super) fn parts(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect, frame: Frame
         (overlay.edit.pad.rect, overlay.edit.keys.rect) = (None, None);
         is_editing = overlay.edit.selected.is_some();
     }
-    if stage.session.shows == Shows::Nothing {
+    // Where add-ons draw the clip's mouse and keys, the app does not draw them too.
+    if stage.session.shows == Shows::Nothing || !stage.layers.over.is_empty() {
         return;
     }
     let is_live = frame == Frame::Panel;
@@ -428,7 +429,7 @@ pub(super) fn arrived(editor: &mut Editor, id: ClipId, arrived: Arrived) {
     }
 }
 
-/// T and the two switches: the layer on or off.
+/// T and the two switches where no add-on draws: the layer on or off.
 pub(super) fn toggle(editor: &mut Editor) {
     let Some(session) = editor.session.as_mut() else { return };
     if let Some(overlay) = session.overlay.as_mut() {
@@ -482,6 +483,7 @@ pub(super) fn tick(editor: &mut Editor, ctx: &Context) {
     let is_held = ctx.input(|input| input.pointer.any_down());
     if !is_held {
         flush(editor, false);
+        choice::flush(editor, false);
     }
 }
 

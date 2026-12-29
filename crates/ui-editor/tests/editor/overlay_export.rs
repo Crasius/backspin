@@ -101,7 +101,7 @@ fn is_disabled(rig: &Rig, name: &str) -> bool {
 /// The Overlay section's height: from its head to the next heading.
 fn section_height(rig: &Rig) -> f32 {
     let head = rig.harness.get_by_role_and_label(Role::Heading, "Overlay").rect();
-    rig.harness.get_by_role_and_label(Role::Heading, "Moments").rect().top() - head.top()
+    rig.harness.get_by_role_and_label(Role::Heading, "Listening mix").rect().top() - head.top()
 }
 
 /// Whether "Export" shows `reason` as its tooltip.

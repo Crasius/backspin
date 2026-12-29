@@ -1,4 +1,10 @@
 {
+  "layers": {
+    "show": "Mostrar la superposición en este clip",
+    "show_key": "Superposición (T)",
+    "whose": "De quién es la superposición",
+    "reset": "Volver a seguir la elección general"
+  },
   "input": {
     "newer": "Hecho con una versión más nueva de Backspin.",
     "damaged": "No se pudieron leer los datos de inputs.",

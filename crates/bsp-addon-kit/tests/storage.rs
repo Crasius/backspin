@@ -12,13 +12,24 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use backspin_contract::decode;
 use backspin_contract::storage::{
-    Check, Doing, Folder, Rules, Signed, Storage as Said, StorageOp, StorageState,
+    Check, Doing, Folder, Published, Quality, Rules, Signed, Storage as Said, StorageOp,
+    StorageState,
 };
+use bsp_addon::message::Outcome;
 use bsp_addon::message::action::BRING_BACK;
+use bsp_cloud::wait::StopSignal;
+use bsp_ipc::{ExportFailure, VideoAsk};
+use bsp_media::test_support::{write_clip, write_full_chroma_clip};
+use bsp_model::clip::{AudioTrackKind, InputOverlay, VideoCodec};
+use bsp_model::settings::{Limit, OverlaySettings, Picture, Settings};
 use bsp_model::stats::RecorderState;
+use bsp_store::library::input::input_path;
+use bsp_store::{AppPaths, settings_file};
 
 use self::support::service::Service;
+use self::support::worker::{STRIP, Work};
 use self::support::{NoSigns, Rig, in_game, videos_in};
 
 /// The whole way of a folder: it is tested by itself, a clip that is due waits for the game, and
@@ -93,7 +104,129 @@ fn net_a_clip_goes_to_the_address_the_add_on_signs_and_comes_back() {
     rig.app_does(BRING_BACK).unwrap();
     assert_eq!(fs::read(&rig.video).unwrap(), rig.bytes);
 
+    // A new PC has none of the clips: the user has them brought back, and they lie there.
+    let folder = rig.video.parent().unwrap();
+    fs::remove_dir_all(folder).unwrap();
+    let added = rig.ask(StorageOp::BringBack).unwrap();
+    assert_eq!(decode::<u32>(&added.0), Ok(1));
+    let sidecar = rig.video.with_extension("json");
+    assert!(sidecar.exists() && !rig.video.exists(), "its video stays there");
+    rig.app_does(BRING_BACK).unwrap();
+    assert_eq!(fs::read(&rig.video).unwrap(), rig.bytes);
+
     // Another account has nothing of it.
     rig.storage().declare(place("bob"));
     rig.until(|state| state.stored == Some(0));
+}
+
+/// A PC whose clip plays, made by `write`, with a place that signs addresses and is open.
+fn sharing(write: impl FnOnce(&Path)) -> (Rig, Arc<Service>) {
+    let service = Arc::new(Service::start());
+    let rig = Rig::with("backspin-cloud", Arc::clone(&service) as _, |video| {
+        write(video);
+        fs::write(video.with_extension("jpg"), b"a picture").unwrap();
+    });
+    rig.storage().declare(playing(&[]));
+    rig.recorder.heard(&rig.clock);
+    rig.until(|state| matches!(state.check, Check::Passed { .. }));
+    (rig, service)
+}
+
+/// The place while links play these files.
+fn playing(files: &[String]) -> Option<Said> {
+    let signed = Signed { account: "ada".to_owned() };
+    let line = Some(Default::default());
+    Some(Said { line, keeps: files.to_vec(), ..Said::new("Cloud", signed) })
+}
+
+fn publish(rig: &Rig, quality: Quality) -> Result<Published, String> {
+    let made = rig.ask(StorageOp::Publish { clip: rig.clip(), quality });
+    made.map(|made| decode(&made.0).unwrap()).map_err(|fault| fault.text)
+}
+
+/// A clip every browser plays is played as it lies there, with a picture and a strip of the link's
+/// own. As long as the link names the clip's file it stays, also when the video comes back; then
+/// what was made for the link goes, and nothing else.
+#[test]
+fn net_a_link_plays_the_clip_that_lies_there_and_holds_it() {
+    let (rig, service) = sharing(|video| {
+        write_clip(video, &[AudioTrackKind::Game], None);
+    });
+    let link = publish(&rig, Quality::Original).unwrap();
+    let copy = rig.copy().expect("the clip went up");
+    assert_eq!(copy.detail["object"].as_str(), Some(link.video.as_str()));
+    assert_eq!((link.width, link.height, link.fps, link.is_encoded), (320, 180, 30.0, false));
+    assert!(link.codecs.starts_with("av01."), "{}", link.codecs);
+    let held = |object: &Option<String>| service.held(object.as_ref().unwrap()).unwrap();
+    assert_eq!((held(&link.picture), held(&link.preview)), (b"a picture".to_vec(), STRIP.to_vec()));
+    assert_eq!(link.previews, 20);
+    assert!(rig.worker.jobs().is_empty(), "no file is made");
+    let found = rig.ask(StorageOp::ClipsOf(vec!["other".into(), link.video.clone()])).unwrap();
+    assert_eq!(decode(&found.0), Ok(vec![(link.video.clone(), rig.clip())]));
+
+    rig.storage().declare(playing(&link.files()));
+    let files = service.files();
+    fs::remove_file(&rig.video).unwrap();
+    assert_eq!(rig.app_does(BRING_BACK), Ok(Outcome::ChangedInPart), "people still watch it");
+    assert_eq!(service.files(), files);
+
+    rig.storage().declare(playing(&[]));
+    service.until_files(files - 2);
+    assert!(service.held(&link.video).is_some(), "the clip's own file is no link's");
+}
+
+/// A browser plays the first sound track alone, so a clip with two gets a file of its own with the
+/// same picture, and the clip itself stays off the place. A link that comes to nothing leaves
+/// nothing there, whoever ends it.
+#[test]
+fn net_a_file_made_for_a_link_goes_when_there_is_no_link() {
+    let (rig, service) = sharing(|video| {
+        write_clip(video, &[AudioTrackKind::Game, AudioTrackKind::Microphone], None);
+    });
+    let link = publish(&rig, Quality::Original).unwrap();
+    let jobs = rig.worker.jobs();
+    assert_eq!((jobs.len(), &jobs[0].video, &jobs[0].source), (1, &VideoAsk::Keep, &rig.video));
+    assert_eq!((service.files(), rig.copy()), (3, None), "the file, the picture, the strip");
+    // The service refused the link: the add-on gives its files up.
+    rig.ask(StorageOp::Discard(link.files())).unwrap();
+    service.until_files(0);
+
+    rig.worker.does(Work::Fails(ExportFailure::NoEncoder));
+    let why = publish(&rig, Quality::Small).unwrap_err();
+    assert!(why.contains("graphics card") && why.contains("original quality"), "{why}");
+    let stop = Arc::<StopSignal>::default();
+    rig.worker.does(Work::Waits(Arc::clone(&stop)));
+    let op = StorageOp::Publish { clip: rig.clip(), quality: Quality::Original };
+    assert_eq!(rig.ask_until(op, &stop).unwrap_err().text, "No link was made.");
+    assert_eq!(service.files(), 0);
+}
+
+/// Browsers play neither 4:4:4 nor the recorded input: such a clip's picture is encoded again at its
+/// own size, with the overlay the app shows it with.
+#[test]
+fn net_a_picture_no_browser_shows_is_encoded_again() {
+    let encoded = |rig: &Rig| {
+        let link = publish(rig, Quality::Original).unwrap();
+        assert!(link.is_encoded && link.codecs.starts_with("avc1."), "{}", link.codecs);
+        let job = rig.worker.jobs().pop().unwrap();
+        let VideoAsk::Preset { codec, limit, picture, .. } = &job.video else { panic!("{job:?}") };
+        assert_eq!((codec, picture), (&VideoCodec::H264, &Picture::Source));
+        assert!(matches!(limit, Limit::Bitrate(_)));
+        job.overlay
+    };
+    let (rig, _service) = sharing(|video| {
+        write_full_chroma_clip(video);
+    });
+    assert_eq!(encoded(&rig), None);
+
+    let (rig, _service) = sharing(|video| {
+        write_clip(video, &[AudioTrackKind::Game], None);
+    });
+    let on = InputOverlay { on: true, ..InputOverlay::default() };
+    let overlay = OverlaySettings { defaults: on.clone(), ..OverlaySettings::default() };
+    let folder = |name: &str| rig.dir.join(name);
+    let paths = AppPaths::new(folder("config"), folder("local"), folder("clips"));
+    settings_file::save(&paths, &Settings { overlay, ..Settings::default() }).unwrap();
+    fs::write(input_path(&rig.video), b"input").unwrap();
+    assert_eq!(encoded(&rig), Some(on));
 }

@@ -2,6 +2,7 @@
 //! its pipe.
 
 pub(crate) mod service;
+pub(crate) mod worker;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,8 @@ use backspin_contract::op::Fault;
 use backspin_contract::storage::{StorageOp, StorageState};
 use bsp_addon::message::{FromAddon, Outcome, ToAddon};
 use bsp_addon_kit::pacing::{Pacing, Steps};
-use bsp_addon_kit::storage::{Ground, Signs, Storage, name_in_sidecars};
+use bsp_addon_kit::storage::{Asker, Ground, Signs, Storage, name_in_sidecars};
+use bsp_cloud::wait::StopSignal;
 use bsp_ipc::{AddonClient, AddonEvent, Command, IpcServer, Notice, NoticeSender};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::{ClipCopy, Sidecar};
@@ -24,6 +26,8 @@ use bsp_model::ids::ClipId;
 use bsp_model::stats::{PipelineStats, RecorderState};
 use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use bsp_store::{AppPaths, library};
+
+use self::worker::{FakeWorker, STRIP};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 /// Why a helper's `expect` cannot fail in a sound test.
@@ -118,6 +122,8 @@ pub(crate) struct Rig {
     id: ClipId,
     pub(crate) clock: Arc<Steps>,
     pub(crate) recorder: Recorder,
+    /// The recorder's program, as far as a link needs it.
+    pub(crate) worker: Arc<FakeWorker>,
     storage: Option<Storage>,
     states: Receiver<StorageState>,
     pipe: String,
@@ -126,6 +132,12 @@ pub(crate) struct Rig {
 
 impl Rig {
     pub(crate) fn new(addon: &str, signs: Arc<dyn Signs>) -> Self {
+        let bytes: Vec<u8> = (0..300_000_u32).flat_map(u32::to_le_bytes).collect();
+        Self::with(addon, signs, |video| fs::write(video, &bytes).expect(OWN))
+    }
+
+    /// One whose clip's file `write` makes.
+    pub(crate) fn with(addon: &str, signs: Arc<dyn Signs>, write: impl FnOnce(&Path)) -> Self {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let unique = format!("{}-{number}", std::process::id());
         let dir = std::env::temp_dir().join(format!("bsp-storage-{unique}"));
@@ -138,7 +150,9 @@ impl Rig {
             Steps::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1_794_500_000_000));
         // A clip's lock is named by its id and shared by the whole session.
         let id = ClipId::from_u128((u128::from(std::process::id()) << 64) | u128::from(number));
-        let (video, bytes) = clip_in(paths.clips_dir(), id, clock.wall_now().as_unix_millis());
+        let now = clock.wall_now().as_unix_millis();
+        let (video, bytes) = clip_in(paths.clips_dir(), id, now, write);
+        let worker = Arc::<FakeWorker>::default();
         let recorder_pipe = format!(r"\\.\pipe\Backspin.test.storage.recorder.{unique}");
         let recorder = Recorder::start(&recorder_pipe, in_game());
         let pipe = format!(r"\\.\pipe\Backspin.test.storage.{unique}");
@@ -156,13 +170,15 @@ impl Rig {
             instance: format!("test.storage.{unique}"),
             secret: Arc::new(|_name| Ok(None)),
             signs,
+            exporter: Arc::clone(&worker) as _,
+            film_strip: |_file, _size| Some(STRIP.to_vec()),
             tell: Arc::new(move |state| {
                 let _test_gone = tell.send(state);
             }),
             changed: Arc::new(|_clip| {}),
         };
         let storage = Some(Storage::new(ground).expect(OWN));
-        Self { dir, video, bytes, id, clock, recorder, storage, states, pipe, addon }
+        Self { dir, video, bytes, id, clock, recorder, worker, storage, states, pipe, addon }
     }
 
     pub(crate) fn storage(&self) -> &Storage {
@@ -187,8 +203,18 @@ impl Rig {
     }
 
     pub(crate) fn ask(&self, op: StorageOp) -> Result<Blob, Fault> {
+        self.ask_until(op, &Arc::default())
+    }
+
+    /// The same for somebody who may `stop` it.
+    pub(crate) fn ask_until(&self, op: StorageOp, stop: &Arc<StopSignal>) -> Result<Blob, Fault> {
         let (answer, heard) = mpsc::sync_channel(1);
-        self.storage().ask(op, Box::new(move |result| answer.send(result).expect(OWN)));
+        let asker = Asker {
+            told: Arc::new(|part| assert!((0.0..=1.0).contains(&part), "{part}")),
+            stop: Arc::clone(stop),
+            answer: Box::new(move |result| answer.send(result).expect(OWN)),
+        };
+        self.storage().ask(op, asker);
         heard.recv().expect("the storage answers")
     }
 
@@ -225,12 +251,12 @@ impl Drop for Rig {
     }
 }
 
-fn clip_in(clips: &Path, id: ClipId, now: i64) -> (PathBuf, Vec<u8>) {
+fn clip_in(clips: &Path, id: ClipId, now: i64, write: impl FnOnce(&Path)) -> (PathBuf, Vec<u8>) {
     let folder = clips.join("Test Game");
     fs::create_dir_all(&folder).expect(OWN);
     let video = folder.join("clip.mp4");
-    let bytes: Vec<u8> = (0..300_000_u32).flat_map(u32::to_le_bytes).collect();
-    fs::write(&video, &bytes).expect(OWN);
+    write(&video);
+    let bytes = fs::read(&video).expect(OWN);
     let written = u64::try_from(now - DAY).expect(OWN);
     let file = fs::File::options().write(true).open(&video).expect(OWN);
     file.set_modified(UNIX_EPOCH + Duration::from_millis(written)).expect(OWN);

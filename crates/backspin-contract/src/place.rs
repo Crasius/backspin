@@ -94,6 +94,38 @@ impl Place {
             _ => matches!(does, Does::Shows),
         }
     }
+
+    /// Whether what stands there can belong to this.
+    pub const fn takes_topic(&self, topic: &Topic) -> bool {
+        match topic {
+            Topic::About | Topic::Organise | Topic::Make | Topic::Share => {
+                matches!(self, Self::ClipMenu | Self::GroupMenu)
+            }
+            Topic::Named(_) => matches!(self, Self::Page),
+            Topic::Newer => true,
+        }
+    }
+}
+
+/// What a [`Contribution`] belongs to in its place, so what is alike stands together whoever adds
+/// it. Which place takes which says [`Place::takes_topic`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Topic {
+    // Entries of a menu. One of a topic stands there by itself, more fold into one line.
+    /// What the clip belongs to: its match, its run.
+    About,
+    /// Sorts the clip: into a collection, under a tag.
+    Organise,
+    /// Makes something new from it: a video of the best moments, a copy with clean sound.
+    Make,
+    /// Gives it to somebody or to another device.
+    Share,
+    // Pages.
+    /// Pages that are one to the user, by a name they share: `matches`, one per game.
+    Named(String),
+    /// Something this version does not know yet: it stands as if it had said nothing.
+    #[serde(other)]
+    Newer,
 }
 
 /// What a [`Contribution`] does, one of three; which ones a place takes says [`Place::takes`].
@@ -124,6 +156,9 @@ pub struct Contribution {
     /// The game it is for; without one it is for all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game: Option<String>,
+    /// What it belongs to in its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<Topic>,
     /// The submenu it stands in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub submenu: Option<String>,
@@ -178,6 +213,7 @@ impl Contribution {
             title: title.into(),
             icon: None,
             game: None,
+            group: None,
             submenu: None,
             action: None,
             key: None,

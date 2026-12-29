@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use backspin_contract::op::Track;
-use backspin_contract::place::{Contribution, Does};
+use backspin_contract::place::{Contribution, Does, Topic};
 use backspin_contract::view::Icon;
 
 use super::Added;
@@ -44,6 +44,13 @@ impl<'a> More<'a> {
     /// name. Without it that name is the entry's id.
     pub fn action(self, name: &str) -> Self {
         self.0.action = Some(name.to_owned());
+        self
+    }
+
+    /// What an entry of a menu belongs to, so it stands with what is alike, of the app and of
+    /// other add-ons: `.group(Topic::Share)`. Without one it stands below them.
+    pub fn group(self, topic: Topic) -> Self {
+        self.0.group = Some(topic);
         self
     }
 
@@ -109,6 +116,13 @@ impl<T> AddedPage<'_, T> {
     /// One of the app's icons.
     pub fn icon(self, icon: Icon) -> Self {
         self.0.contribution.icon = Some(icon);
+        self
+    }
+
+    /// Which pages are one to the user, by the name they share, also over several add-ons:
+    /// `.group(Topic::Named("matches".into()))`.
+    pub fn group(self, topic: Topic) -> Self {
+        self.0.contribution.group = Some(topic);
         self
     }
 

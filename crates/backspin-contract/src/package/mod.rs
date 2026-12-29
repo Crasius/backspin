@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::op::{Op, SignIn};
-use crate::place::{Contribution, Place};
+use crate::place::{Contribution, Place, Topic};
 use crate::view::Icon;
 use crate::{Blob, decode, icons, is_default, keys, name_of};
 pub(crate) use permission::is_host;
@@ -221,6 +221,7 @@ impl Setup {
                 problems
                     .push(format!("`{}`: the place `{place}` takes none that `{does}`", own.id));
             }
+            problems.extend(no_group(own));
             if !ids.insert(&own.id) {
                 problems.push(format!(
                     "two things are called `{}`: give one of them another name with `.id(\"..\")`",
@@ -350,6 +351,18 @@ impl Setup {
             }
             _ => None,
         }
+    }
+}
+
+/// What is wrong with the group of `own`: its place has none like it, or it has no name.
+fn no_group(own: &Contribution) -> Option<String> {
+    match own.group.as_ref()? {
+        topic if !own.place.takes_topic(topic) => {
+            let (place, topic) = (name_of(&own.place), name_of(topic));
+            Some(format!("`{}`: the place `{place}` has no group `Topic::{topic}`", own.id))
+        }
+        Topic::Named(name) => no_id(name),
+        _ => None,
     }
 }
 
@@ -555,6 +568,24 @@ mod tests {
         let told = ["`own`: the place `Command` takes none that `Shows`"];
         assert_eq!(problems(Place::Command, Does::Shows), told);
         assert_eq!(problems(Place::Page, Does::Runs).len(), 1);
+    }
+
+    #[test]
+    fn a_place_refuses_a_group_it_does_not_have() {
+        let problems = |place: Place, topic: Topic| {
+            let own = Contribution { group: Some(topic), ..Contribution::new("own", place, "Own") };
+            Setup { contributions: vec![own], ..Setup::default() }.problems()
+        };
+        let matches = || Topic::Named("matches".to_owned());
+        assert_eq!(problems(Place::ClipMenu, Topic::Share), [""; 0]);
+        assert_eq!(problems(Place::GroupMenu, Topic::Make), [""; 0]);
+        assert_eq!(problems(Place::Page, matches()), [""; 0]);
+        let told = ["`own`: the place `Page` has no group `Topic::Share`"];
+        assert_eq!(problems(Place::Page, Topic::Share), told);
+        let told = ["`own`: the place `ClipMenu` has no group `Topic::Named`"];
+        assert_eq!(problems(Place::ClipMenu, matches()), told);
+        assert_eq!(problems(Place::Card, Topic::About).len(), 1);
+        assert_eq!(problems(Place::Page, Topic::Named("My matches".to_owned())).len(), 1);
     }
 
     #[test]

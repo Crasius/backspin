@@ -4,6 +4,7 @@
 //! backspin new my-addon        a new add-on; asks what it is for
 //! backspin dev                 builds on every save and gives it to the running Backspin
 //! backspin test                its tests
+//! backspin shot                pictures of the views its tests look at
 //! backspin pack                the package others can install
 //! ```
 //!
@@ -12,7 +13,7 @@
 //! they are, because they are good.
 //!
 //! The parts: [`project`] finds the add-ons, [`build`] has cargo build them, [`pack`] asks a
-//! module what it adds and writes the package, [`dev`] is the loop, [`create`] makes a new
+//! module what it adds and writes the package, [`dev`] is the loop, [`shot`] draws views, [`create`] makes a new
 //! one.
 
 mod build;
@@ -20,6 +21,7 @@ mod create;
 mod dev;
 mod pack;
 mod project;
+mod shot;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -34,6 +36,7 @@ backspin: make add-ons for Backspin
   backspin new <name> [page|wall|command|theme]   a new add-on in a folder of its name
   backspin dev [name]                             build on every save, in the running Backspin at once
   backspin test [name..]                          run its tests, without Backspin
+  backspin shot [name..] [--light]                pictures of the views its tests show
   backspin pack [name..] [--all] [--to <folder>]  make its package
 
 Without a name it is the add-on whose folder you are in.
@@ -63,6 +66,7 @@ fn run(args: &[String]) -> Result {
     match command {
         "dev" => dev::dev(&asked.names),
         "test" => build::test(&project::find(&asked.names, asked.all)?),
+        "shot" => shot::shot(&project::find(&asked.names, asked.all)?, asked.is_light),
         "pack" => pack::pack(&project::find(&asked.names, asked.all)?, asked.to.as_deref()),
         "help" | "--help" | "-h" => {
             say(HELP);
@@ -77,6 +81,7 @@ fn run(args: &[String]) -> Result {
 struct Asked {
     names: Vec<String>,
     all: bool,
+    is_light: bool,
     to: Option<PathBuf>,
 }
 
@@ -87,6 +92,7 @@ impl Asked {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--all" => asked.all = true,
+                "--light" => asked.is_light = true,
                 "--to" => {
                     let folder = args.next().ok_or("`--to` needs a folder behind it")?;
                     asked.to = Some(folder.into());

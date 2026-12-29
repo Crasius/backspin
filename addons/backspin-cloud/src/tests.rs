@@ -1,0 +1,93 @@
+use backspin::contract::op::Op;
+use backspin::contract::place::{Place, Subject};
+use backspin::contract::storage::Target;
+use backspin::test::TestApp;
+
+use super::*;
+
+const ACCOUNT: &str = r#"{"email":"Ada@Example.com ","accountPage":"https://cloud.backspin-clips.com/account",
+    "plan":{"gigabytes":250,"status":"Active","canShare":false}}"#;
+const ROOM: &str = r#"{"usedBytes":5000000000,"limitBytes":250000000000,"deletionAt":null}"#;
+const UPLOAD: &str = "0197f0aa-0000-7000-8000-000000000001";
+
+/// Signed in with a plan that runs.
+fn signed_in() -> TestApp<Cloud> {
+    TestApp::before(|app| {
+        app.secret("account");
+        app.answer_http(200, ACCOUNT);
+        app.answer_http(200, ROOM);
+    })
+}
+
+#[test]
+fn the_sign_in_is_the_apps_and_opens_the_place() {
+    let mut app = TestApp::<Cloud>::new();
+    assert_eq!(app.storage(), None, "nobody is signed in");
+    app.answer_http(200, ACCOUNT);
+    app.answer_http(200, ROOM);
+    let mut page = app.place(&Place::Settings, Subject::None);
+    page.click("Sign in");
+    assert!(app.did().iter().any(|op| matches!(op, Op::SignIn(own) if own.secret == "account")));
+    // The add-on names the token, the app puts it in.
+    let bearer = ("Authorization".to_owned(), "Bearer {account}".to_owned());
+    assert!(app.requests().iter().all(|own| own.headers.contains(&bearer)));
+    assert!(app.storage().is_some());
+}
+
+#[test]
+fn the_place_is_the_account_and_no_address_is_in_its_name() {
+    let mut app = signed_in();
+    let own = app.storage().unwrap();
+    assert_eq!((own.closed, own.space.unwrap().used), (None, 5_000_000_000));
+    let Target::Signed(signed) = own.target else { panic!() };
+    assert_eq!(signed.account, name_of("ada@example.com"), "however it is typed");
+    assert!(!signed.account.contains("ada"));
+    let page = app.place(&Place::Settings, Subject::None);
+    assert!(
+        page.sees("250 GB in Backspin Cloud") && page.sees("5.0\u{a0}GB of 250.0\u{a0}GB used")
+    );
+}
+
+/// What the app asks for one clip, as the service hears it.
+#[test]
+fn a_clip_goes_through_the_service() {
+    let mut app = signed_in();
+    let asked = |app: &TestApp<Cloud>| {
+        let last = app.requests().pop().unwrap().clone();
+        let path = last.url.split("/api/v1/").nth(1).unwrap().to_owned();
+        format!("{} {path}", last.method)
+    };
+    app.answer_http(200, format!(r#"{{"id":"{UPLOAD}","partCount":2}}"#));
+    let file = Begin { name: "CS2/Ace.mp4".into(), bytes: 9_000_000, part_bytes: 1 };
+    let begun = app.other(Signs.begin(file)).unwrap();
+    assert_eq!((begun.upload.as_str(), begun.parts), (UPLOAD, 2));
+    assert_eq!(asked(&app), "POST storage/uploads");
+
+    app.answer_http(200, r#"{"parts":[{"partNumber":2,"length":7,"url":"https://store/2"}]}"#);
+    let which = WhichParts { upload: UPLOAD.into(), numbers: vec![2] };
+    let parts = app.other(Signs.parts(which)).unwrap();
+    assert_eq!((parts[0].number, parts[0].bytes), (2, 7));
+    assert_eq!(asked(&app), format!("POST storage/uploads/{UPLOAD}/part-urls"));
+
+    let object = format!(r#"{{"id":"{UPLOAD}","name":"CS2/Ace.mp4","size":9000000,"etag":"e-2"}}"#);
+    app.answer_http(200, object);
+    assert_eq!(app.other(Signs.finish(UPLOAD.into())).unwrap().etag, "e-2");
+    assert_eq!(app.storage().unwrap().space.unwrap().used, 5_009_000_000);
+
+    app.answer_http(404, "");
+    let gone = app.other(Signs.read(UPLOAD.into())).unwrap_err();
+    assert_eq!(gone.kind(), Some(FaultKind::Missing));
+}
+
+#[test]
+fn without_a_plan_the_place_says_what_to_do() {
+    let mut app = TestApp::<Cloud>::before(|app| {
+        app.secret("account");
+        let ended = ACCOUNT.replace("Active", "Ended");
+        app.answer_http(200, ended);
+        app.answer_http(200, r#"{"usedBytes":5,"deletionAt":"2027-01-18T12:00:00+00:00"}"#);
+    });
+    assert_eq!(app.storage().unwrap().closed.as_deref(), Some("Choose a plan first"));
+    let page = app.place(&Place::Settings, Subject::None);
+    assert!(page.sees("Your clips play until 2027-01-18"));
+}

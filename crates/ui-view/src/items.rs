@@ -28,9 +28,9 @@ use crate::{controls, layout, look, menus, state};
 
 /// A line's height.
 pub(crate) const ROW: f32 = 34.0;
-/// The step of a level, the middles of the caret and the icon, the starts of the name behind an
+/// The step of a level (a caret stands under the icon above it), the middles of the caret and the icon, the starts of the name behind an
 /// icon and without one, and what a tree without anything to fold leaves out before them.
-const INDENT: f32 = tokens::SPACE_L;
+const INDENT: f32 = ICON_X - CARET_X;
 const CARET_X: f32 = 12.0;
 const ICON_X: f32 = 33.0;
 const NAME_X: f32 = 47.0;
@@ -233,6 +233,7 @@ fn describe(
     let level = d.level + 1;
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_level(level);
+        node.set_selected(is_selected);
         if let Some(is_open) = is_open {
             node.set_expanded(is_open);
         }

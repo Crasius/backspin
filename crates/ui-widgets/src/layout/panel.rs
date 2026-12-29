@@ -46,7 +46,7 @@ pub const HINT_GAP: f32 = 3.0;
 const CONTROL_GAP: f32 = tokens::SPACE_M;
 /// A group title's height and inset, and its gap to the card (`.grp`: 8).
 const GROUP_TITLE: f32 = 18.0;
-const GROUP_INSET: f32 = tokens::SPACE_XS;
+pub const GROUP_INSET: f32 = tokens::SPACE_XS;
 const GROUP_GAP: f32 = tokens::SPACE_S;
 
 /// A page's head at `ui`'s cursor (module doc): `add` lays out its row of controls.

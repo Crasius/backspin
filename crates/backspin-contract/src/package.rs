@@ -18,15 +18,38 @@ use serde::{Deserialize, Serialize};
 
 use crate::is_default;
 use crate::place::{Contribution, Place};
-use crate::view::{Choice, Icon};
+use crate::view::Icon;
 
 /// Whether `id` can name an add-on: words of small letters and digits with `-` between them, at
-/// most 48 characters. It is then safe as a folder, a file and a part of a name.
+/// most 48 characters, and no name Windows keeps for a device. It is then safe as a folder, a
+/// file and a part of a name.
 pub fn is_id(id: &str) -> bool {
     let is_word = |word: &str| {
         !word.is_empty() && word.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
     };
-    id.len() <= 48 && id.split('-').all(is_word)
+    let is_device = matches!(id, "con" | "prn" | "aux" | "nul")
+        || id.len() == 4
+            && (id.starts_with("com") || id.starts_with("lpt"))
+            && id.ends_with(|c: char| c.is_ascii_digit());
+    id.len() <= 48 && id.split('-').all(is_word) && !is_device
+}
+
+/// Whether `host` is a host's name, or its address in numbers, in the one way it is written here:
+/// small letters, no dot at its end.
+pub(crate) fn is_host(host: &str) -> bool {
+    let is_letter =
+        |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_');
+    let is_label = |own: &str| (1..=63).contains(&own.len()) && own.bytes().all(is_letter);
+    host.len() <= 253 && host.split('.').all(is_label)
+}
+
+/// Whether `path` is one of plain names, each as the user would read it: no way up, and no second
+/// spelling of another folder (`Name.`, `NAME~1`).
+fn is_folder(path: &str) -> bool {
+    let is_letter = |c: char| c.is_alphanumeric() || " -_.,&'()+".contains(c);
+    let is_name =
+        |own: &str| !own.is_empty() && !own.ends_with(['.', ' ']) && own.chars().all(is_letter);
+    path.split(['/', '\\']).all(is_name)
 }
 
 /// `addon.json`.
@@ -124,10 +147,11 @@ impl Package {
                 SettingKind::Text { placeholder } | SettingKind::Secret { placeholder } => {
                     each(&format!("{place}.placeholder"), placeholder);
                 }
-                SettingKind::Choice { values, choices } => {
-                    for (value, choice) in values.iter().zip(choices) {
-                        each(&format!("{place}.{value}.label"), &mut choice.label);
-                        each(&format!("{place}.{value}.hint"), &mut choice.hint);
+                SettingKind::Choice { choices } => {
+                    for choice in choices {
+                        let place = format!("{place}.{}", choice.value);
+                        each(&format!("{place}.label"), &mut choice.label);
+                        each(&format!("{place}.hint"), &mut choice.hint);
                     }
                 }
                 SettingKind::Switch | SettingKind::Folder | SettingKind::Key => {}
@@ -182,7 +206,8 @@ pub struct Setup {
 }
 
 impl Setup {
-    /// What is wrong with it, a sentence for each; `pack` and a test refuse it with these.
+    /// What is wrong with it, a sentence for each. `pack` and a test refuse it with these, and so
+    /// does whoever reads a package: nobody has to have made it with `pack`.
     pub fn problems(&self) -> Vec<String> {
         let mut problems = Vec::new();
         let mut ids = std::collections::BTreeSet::new();
@@ -225,6 +250,7 @@ impl Setup {
         for wish in self.permissions.iter().filter(|wish| wish.reason.trim().is_empty()) {
             problems.push(format!("the user is not told why it wants {:?}", wish.permission));
         }
+        problems.extend(self.permissions.iter().filter_map(|wish| wish.permission.problem()));
         problems
     }
 }
@@ -239,18 +265,21 @@ pub struct Wish {
 /// What an add-on may do beyond showing things and keeping its own data.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Permission {
-    /// A host by its name, `discord.com`; `*.example.com` for all below it.
+    /// A host by its name, `discord.com`; `*.example.com` for all below it, with at least two words
+    /// behind the `*.`.
     Internet(String),
-    /// Send a clip's video or picture to the hosts it may reach.
+    /// Send a clip's video or picture to the hosts it may reach. An add-on that ever used
+    /// [`Permission::Sound`] or [`Permission::Input`] needs it for each request, whatever is in it.
+    /// The user is asked once for every place it sends to.
     SendClips,
     /// Read a folder: `steam:730/game/csgo` for a game's install, `riot:league_of_legends` for
-    /// one of Riot's by its product name, `appdata:Name` for a program's data, `backspin:earlier`
+    /// one of Riot's by its product name, `appdata:Name` for another program's data, `backspin:earlier`
     /// for what Backspin kept itself before an add-on did (`collections.json`), and nothing else
     /// of it. Never written.
     Files(String),
     /// Offer a clip to other devices at home.
     HomeNetwork,
-    /// Titles, tags, favourites, pictures, sound.
+    /// Titles, tags, favourites, pictures.
     ChangeClips,
     /// Put new clips into the library.
     MakeClips,
@@ -264,9 +293,59 @@ pub enum Permission {
     Storage,
     /// See which keys were pressed and how the mouse moved while a clip was recorded.
     Input,
+    /// Hear the sound of clips, the user's own voice too, and put another in its place in a copy.
+    Sound,
 }
 
 impl Permission {
+    /// What an operation that needs it says while `setup` does not ask for it: the line to add.
+    pub fn missing(&self) -> String {
+        let line = match self {
+            Self::Internet(host) => format!("app.may_reach(\"{host}\", \"to ..\")"),
+            Self::Files(root) => {
+                format!("app.may(Permission::Files(\"{root}\".into()), \"to ..\")")
+            }
+            own => format!("app.may(Permission::{own:?}, \"to ..\")"),
+        };
+        format!("`setup` does not ask for it yet; add {line}")
+    }
+
+    /// Whether it gives an add-on something of the user themselves: what they said, what they
+    /// typed. What follows from it stands at [`Permission::SendClips`].
+    pub fn tells_of_user(&self) -> bool {
+        matches!(self, Self::Sound | Self::Input)
+    }
+
+    /// What is wrong with how it is written: the user reads it as it stands, so it may not mean
+    /// more than it says.
+    fn problem(&self) -> Option<String> {
+        let is_right = match self {
+            Self::Internet(host) => match host.strip_prefix("*.") {
+                Some(domain) => is_host(domain) && domain.contains('.'),
+                None => is_host(host),
+            },
+            Self::Files(root) => match root.split_once(':') {
+                Some(("appdata", path)) => {
+                    let start = path.get(..8).unwrap_or_default();
+                    is_folder(path) && !start.eq_ignore_ascii_case("backspin")
+                }
+                Some(("steam", place)) => {
+                    let (app, path) = place.split_once('/').unwrap_or((place, "game"));
+                    app.parse::<u32>().is_ok() && is_folder(path)
+                }
+                Some(("riot", product)) => is_host(product) && !product.contains('.'),
+                _ => root == "backspin:earlier",
+            },
+            _ => true,
+        };
+        (!is_right).then(|| {
+            format!(
+                "{self:?} says more, or less, than it means: a host is `example.com` or \
+                 `*.example.com`, a folder `appdata:Name`, `steam:730/game` or `riot:valorant`"
+            )
+        })
+    }
+
     /// Whether this one, granted, covers `asked`.
     pub fn covers(&self, asked: &Self) -> bool {
         match (self, asked) {
@@ -320,13 +399,23 @@ pub enum SettingKind {
     Secret {
         placeholder: String,
     },
-    /// One of the variants of an enum: its names, and what the user reads.
+    /// One of these.
     Choice {
-        values: Vec<String>,
-        choices: Vec<Choice>,
+        choices: Vec<SettingChoice>,
     },
     Folder,
     Key,
+}
+
+/// One of the choices of a setting.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SettingChoice {
+    /// What the setting holds then: the variant of an enum by its name.
+    pub value: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "is_default")]
+    pub hint: String,
 }
 
 /// A setting's value as it stands in the add-on's settings: a switch as true or false, a number,
@@ -337,6 +426,17 @@ pub enum SettingValue {
     Switch(bool),
     Number(f64),
     Text(String),
+}
+
+/// As it stands in a log: `"9"`, `4`, `true`.
+impl std::fmt::Display for SettingValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Switch(is_on) => write!(f, "{is_on}"),
+            Self::Number(number) => write!(f, "{number}"),
+            Self::Text(text) => write!(f, "{text:?}"),
+        }
+    }
 }
 
 impl Default for SettingValue {
@@ -434,6 +534,62 @@ impl Theme {
 mod tests {
     use super::*;
     use crate::{decode, encode};
+
+    #[test]
+    fn a_permission_that_means_more_than_it_says_is_a_problem() {
+        let problems = |permission: Permission| {
+            let permissions = vec![Wish { permission, reason: "to work".to_owned() }];
+            Setup { permissions, ..Setup::default() }.problems().len()
+        };
+        let internet = |host: &str| problems(Permission::Internet(host.to_owned()));
+        for host in ["discord.com", "*.leagueoflegends.com", "127.0.0.1", "localhost"] {
+            assert_eq!(internet(host), 0, "{host}");
+        }
+        for host in ["", "*", "*.", "*.com", "*.com.", "*..com", "a.com.", "A.com", "a.com/x"] {
+            assert_eq!(internet(host), 1, "{host}");
+        }
+        let files = |root: &str| problems(Permission::Files(root.to_owned()));
+        for root in [
+            "appdata:FPSAimTrainer/stats",
+            "steam:730",
+            "steam:730/game/csgo",
+            "riot:league_of_legends",
+            "backspin:earlier",
+        ] {
+            assert_eq!(files(root), 0, "{root}");
+        }
+        for root in [
+            "appdata:",
+            "appdata:.",
+            "appdata:./Mozilla",
+            "appdata:../Local/Mozilla",
+            "appdata:a//b",
+            r"appdata:a\..\Mozilla",
+            "appdata:Backspin",
+            "appdata:BACKSPIN/addons",
+            "appdata:Mozilla.",
+            "appdata:MICROS~1",
+            "appdata:C:/Users",
+            "steam:x",
+            "steam:730/..",
+            "riot:../x",
+            "backspin:else",
+            "music:",
+            "",
+        ] {
+            assert_eq!(files(root), 1, "{root}");
+        }
+    }
+
+    #[test]
+    fn an_id_is_never_the_name_of_a_device() {
+        for id in ["con", "nul", "prn", "aux", "com1", "lpt9", "", "a--b", "../x", "Tags"] {
+            assert!(!is_id(id), "{id}");
+        }
+        for id in ["tags", "com", "com12", "console", "con-man", "cs2"] {
+            assert!(is_id(id), "{id}");
+        }
+    }
 
     #[test]
     fn a_settings_value_reads_as_the_type_the_add_on_gave_it() {

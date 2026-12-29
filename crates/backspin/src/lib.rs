@@ -109,6 +109,7 @@ pub mod setup;
 pub mod sheet;
 pub mod state;
 pub mod storage;
+mod subject;
 pub mod test;
 pub mod time;
 pub mod view;

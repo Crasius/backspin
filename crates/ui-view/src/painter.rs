@@ -85,7 +85,9 @@ impl Painter<'_> {
         let fills = fills_its_room(&added.contribution.place) && layout::gives_way(node);
         let height = if fills && room.is_finite() { room } else { natural };
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        layout::draw(&mut d, ui, node, id, rect);
+        let own = width.min(node.look.max_width.or(node.look.width).unwrap_or(f32::INFINITY));
+        let own = Rect::from_min_size(rect.min, vec2(own, height));
+        layout::draw(&mut d, ui, node, id, own);
         items::keys(&mut d, ui);
         drag::land(&mut d, ui);
     }

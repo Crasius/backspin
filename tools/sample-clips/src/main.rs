@@ -5,6 +5,9 @@
 //! line of JSON goes to standard output ([`Said`]), with what a sidecar says about a video; the
 //! data of the library is the caller's.
 //!
+//! A file that ends in `.jpg` gets one frame, that of its first moment: a picture for the shots of a
+//! wall, without the graphics card and without a line of output.
+//!
 //! Nothing here is footage or a picture of a game: every frame is polygons of this program, and a
 //! game's id only picks the kind of scene and its colours ([`brush::Look`]). The same line of a
 //! plan makes the same pictures every time.
@@ -123,6 +126,19 @@ fn make(ask: &Ask) -> Result<(), String> {
     })
 }
 
+/// Whether `ask` wants one frame as a picture.
+fn is_still(ask: &Ask) -> bool {
+    ask.file.extension().is_some_and(|extension| extension == "jpg")
+}
+
+fn make_still(ask: &Ask) -> Result<(), String> {
+    let time = ask.moments.first().copied().unwrap_or(1.0);
+    let pixels = frame(ask, &Look::of(&ask.game), time);
+    let picture = image::RgbaImage::from_raw(WIDE, HIGH, pixels).ok_or("the frame is cut short")?;
+    let picture = image::DynamicImage::ImageRgba8(picture).into_rgb8();
+    picture.save(&ask.file).map_err(|error| error.to_string())
+}
+
 /// Tells of the file of `ask`. Its length is the plan's, which is how it was made.
 fn say(ask: &Ask) -> Result<(), String> {
     let bytes = std::fs::metadata(&ask.file).map_err(|error| error.to_string())?.len();
@@ -158,8 +174,14 @@ fn main() -> ExitCode {
     };
     let mut is_whole = true;
     for ask in &asks {
-        let made = if ask.file.exists() { Ok(()) } else { make(ask) };
-        if let Err(error) = made.and_then(|()| say(ask)) {
+        let is_there = ask.file.exists();
+        let made = match (is_still(ask), is_there) {
+            (true, true) => Ok(()),
+            (true, false) => make_still(ask),
+            (false, true) => say(ask),
+            (false, false) => make(ask).and_then(|()| say(ask)),
+        };
+        if let Err(error) = made {
             eprintln!("{}: {error}", ask.file.display());
             is_whole = false;
         }

@@ -207,19 +207,19 @@ fn figure(
     (look, haze): (&Look, Rgb),
     (seed, ago, at): (u32, f32, Point),
 ) {
-    let seen = eye.seen(at);
-    if seen[2] < 1.0 {
+    let ahead = eye.seen(at);
+    if ahead[2] < 1.0 {
         return;
     }
-    let metre = ZOOM / seen[2];
-    let [x, foot] = eye.on_screen(seen);
+    let metre = ZOOM / ahead[2];
+    let [x, foot] = eye.on_screen(ahead);
     if ago >= 0.0 {
         brush.glow([x, foot - 1.1 * metre], 2.2 * metre, look.foe, 0.7 * (1.0 - ago / 0.9));
         brush.splinters([x, foot - 1.1 * metre], (ago, 0.9 * metre), look.foe, seed);
         return;
     }
-    let paint = mix(look.foe, haze, seen[2] / FAR * 0.7);
-    let dark = mix(paint, [0.0; 3], 0.45);
+    let cloth = mix(look.foe, haze, ahead[2] / FAR * 0.7);
+    let dark = mix(cloth, [0.0; 3], 0.45);
     let step = (ago * 11.0).sin() * 0.16;
     let point = |right: f32, up: f32| [x + right * metre, foot - up * metre];
     for (hip, own) in [(-0.13, step), (0.13, -step)] {
@@ -232,13 +232,13 @@ fn figure(
         brush.shape(&leg, dark, 1.0);
     }
     let body = [point(-0.24, 0.8), point(0.24, 0.8), point(0.31, 1.45), point(-0.31, 1.45)];
-    brush.shape(&body, paint, 1.0);
+    brush.shape(&body, cloth, 1.0);
     brush.shape(
         &[point(-0.1, 1.2), point(0.55, 1.28), point(0.55, 1.18), point(-0.1, 1.05)],
         dark,
         1.0,
     );
-    brush.circle(point(0.0, 1.66), 0.17 * metre, mix(paint, [1.0; 3], 0.15), 1.0);
+    brush.circle(point(0.0, 1.66), 0.17 * metre, mix(cloth, [1.0; 3], 0.15), 1.0);
 }
 
 /// What the runner holds, how it kicks, and its fire at the shots before a moment.

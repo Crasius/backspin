@@ -159,7 +159,8 @@ impl IntoFuture for Portable {
     }
 }
 
-/// A track of a clip's sound, to change it. The clip stays as it is; what comes out is a copy.
+/// A track of a clip's sound, to change it. The clip stays as it is; what comes out is a copy. The
+/// user reads that the add-on hears it: `app.may(Permission::Sound, "to clean your voice")`.
 ///
 /// ```ignore
 /// let mut filter = Denoise::new();                          // it may remember what it heard

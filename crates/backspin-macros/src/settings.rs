@@ -1,7 +1,7 @@
 //! `#[derive(Settings)]` and `#[derive(Choices)]`: the page of the settings from the struct.
 //!
-//! What the user reads stands in `locales/en.json` under the field's name ([`Words`]); in a crate
-//! without languages it is the field's comment, the first line the name and the rest the hint. The
+//! What the user reads stands in `locales/en.json` under the field's name ([`Words`]); where that
+//! file has no settings it is the field's comment, the first line the name and the rest the hint. The
 //! attribute `#[setting(..)]` says more: `default`, `range`, `step`, `unit`, `placeholder`,
 //! `group`, `needs`, `per_game`, `folder`, `key`.
 
@@ -18,7 +18,7 @@ use crate::words::{self, English};
 
 /// Where the words of a field or a variant come from.
 ///
-/// With languages it is `settings.<field>`, `choices.<enum>.<variant>` or `groups.<group>` of the
+/// When the file has settings it is `settings.<field>`, `choices.<enum>.<variant>` or `groups.<group>` of the
 /// file: the name alone, or `{"name": "..", "hint": "..", "unit": "..", "placeholder": ".."}`.
 struct Words {
     english: Option<Rc<English>>,
@@ -27,7 +27,7 @@ struct Words {
 impl Words {
     fn of_this_crate(at: &Ident) -> syn::Result<Self> {
         let english = words::english().map_err(|error| syn::Error::new(at.span(), error))?;
-        Ok(Self { english })
+        Ok(Self { english: english.filter(|english| english.has_settings()) })
     }
 
     /// The name and the hint of `key`, else of the comment on it.
@@ -320,12 +320,11 @@ pub(crate) fn derive_choices(input: &DeriveInput) -> syn::Result<TokenStream> {
     }
     Ok(quote! {
         impl ::backspin::settings::Choices for #ident {
-            const NAMES: &'static [&'static str] = &[#(#names),*];
-            fn choices() -> ::std::vec::Vec<::backspin::contract::view::Choice> {
-                ::std::vec![#(::backspin::contract::view::Choice {
+            fn choices() -> ::std::vec::Vec<::backspin::contract::package::SettingChoice> {
+                ::std::vec![#(::backspin::contract::package::SettingChoice {
+                    value: #names.to_owned(),
                     label: #labels.to_owned(),
                     hint: #hints.to_owned(),
-                    ..::core::default::Default::default()
                 }),*]
             }
         }

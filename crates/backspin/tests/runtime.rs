@@ -227,7 +227,7 @@ fn a_view_that_does_more_than_read_is_refused_with_a_line_that_names_it() {
     let mut app = TestApp::<Keeper>::new();
     let clip = app.clip(clip("cs2"));
     assert!(app.page("naughty").sees("0"));
-    assert!(app.did().is_empty());
+    assert_eq!(app.did(), []);
     assert_eq!(app.clip_now(clip).tags, [] as [std::string::String; 0]);
     let said: Vec<_> = app.logged().iter().map(|(_, text)| text.as_str()).collect();
     assert_eq!(
@@ -288,6 +288,7 @@ impl Addon for Matches {
     fn setup(app: &mut Setup<Self>) {
         app.wall("cs2", "By match", |_, clip| clip.session.get("scenario").cloned(), Self::heading);
         app.command("Double", Self::double);
+        app.may(Permission::Sound, "to make it louder");
         app.may(Permission::MakeClips, "to put the louder copy into the library");
     }
 }

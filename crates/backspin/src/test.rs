@@ -36,7 +36,7 @@ use backspin_contract::drawing::Drawing;
 use backspin_contract::message::{Changed, FromAddon, GameRun, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{
     Answer, ClipOp, Compose, Fault, FaultKind, HttpReply, HttpRequest, Media, MediaOp, Offer, Op,
-    Query, Question, RecorderOp, Samples, Track, Words,
+    Query, Question, RecorderOp, Samples, Target, Track, Words,
 };
 use backspin_contract::package::{Permission, Setup};
 use backspin_contract::place::{
@@ -104,6 +104,8 @@ struct Library {
     storage: RefCell<Option<Box<StorageState>>>,
     /// What `setup` asks for.
     may: RefCell<Vec<Permission>>,
+    /// Whether the add-on heard or saw something of the user ([`Op::needs`]).
+    knows_user: Cell<bool>,
 }
 
 impl Library {
@@ -115,9 +117,12 @@ impl Library {
 
     fn answer(&self, question: Question) -> Answer {
         if let Some(lacks) = question.needs().filter(|own| !self.may.borrow().contains(own)) {
-            let asks = format!("needs `app.may(Permission::{lacks:?}, \"..\")` in `setup`");
-            run::warn_once(&backspin_contract::name_of(&question), &asks);
+            let text = format!("was not answered: {}", lacks.missing());
+            run::warn_once(&backspin_contract::name_of(&question), &text);
             return question.unanswered();
+        }
+        if question.needs().is_some_and(|own| own.tells_of_user()) {
+            self.knows_user.set(true);
         }
         match question {
             Question::Now => Answer::Now(self.world.now.get()),
@@ -277,6 +282,8 @@ pub struct TestApp<T> {
     did: Vec<Op>,
     failed: Vec<String>,
     logged: Vec<(Level, String)>,
+    /// How many of `failed` and of `logged` the test has looked at.
+    looked_at: [Cell<usize>; 2],
     published: Vec<(String, Blob)>,
     replies: VecDeque<HttpReply>,
     says_no: bool,
@@ -302,6 +309,18 @@ pub struct Sample {
     pub clips: Vec<Clip>,
     /// The add-on's saved values, by name.
     pub saved: Vec<(String, Blob)>,
+}
+
+/// The variable that names the folder of [`Shown::shot`].
+#[doc(hidden)]
+pub const SHOTS: &str = "BACKSPIN_SHOTS";
+
+/// A view a test hands over to be drawn.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
+pub struct Shot {
+    pub place: Place,
+    pub content: Content,
 }
 
 impl<T: Addon> TestApp<T> {
@@ -415,6 +434,7 @@ impl<T: Addon> TestApp<T> {
             did: Vec::new(),
             failed: Vec::new(),
             logged: Vec::new(),
+            looked_at: Default::default(),
             published: Vec::new(),
             replies: VecDeque::new(),
             says_no: false,
@@ -778,7 +798,7 @@ impl<T: Addon> TestApp<T> {
     /// Uses a button above the wall while it shows these clips, narrowed so.
     ///
     /// # Panics
-    /// When the add-on has none of that title.
+    /// When the add-on has none of that title, or the app would not show it: it needs a filter.
     pub fn use_tool(
         &mut self,
         title: &str,
@@ -789,6 +809,8 @@ impl<T: Addon> TestApp<T> {
         let is_it = |own: &&Contribution| own.place == Place::WallTool && own.title == title;
         let own = setup.contributions.iter().find(is_it);
         let own = own.unwrap_or_else(|| panic!("`setup` adds no tool called `{title}`"));
+        let is_there = !own.needs_filter || filter != WallFilter::default();
+        assert!(is_there, "`{title}` is not there without a filter");
         let clips = clips.into_iter().map(|id| self.clip_now(id)).collect();
         let subject = Subject::Wall { clips, filter };
         self.tell(ToAddon::Run { contribution: own.id.clone(), subject });
@@ -980,6 +1002,14 @@ impl<T: Addon> TestApp<T> {
         &self.did
     }
 
+    /// The clip the add-on opened last.
+    pub fn opened_clip(&self) -> Option<ClipId> {
+        self.did.iter().rev().find_map(|op| match op {
+            Op::Open(Target::Clip { clip, .. }) => Some(*clip),
+            _ => None,
+        })
+    }
+
     pub fn requests(&self) -> Vec<&HttpRequest> {
         let requests = self.did.iter().filter_map(|op| match op {
             Op::Http(own) => Some(own),
@@ -999,11 +1029,13 @@ impl<T: Addon> TestApp<T> {
 
     /// What the user was told went wrong.
     pub fn failed(&self) -> &[String] {
+        self.looked_at[0].set(self.failed.len());
         &self.failed
     }
 
     /// The log: warnings of the SDK stand here too.
     pub fn logged(&self) -> &[(Level, String)] {
+        self.looked_at[1].set(self.logged.len());
         &self.logged
     }
 
@@ -1185,13 +1217,13 @@ impl<T: Addon> TestApp<T> {
         }
         let wishes = &self.setup.permissions;
         let may = |asked: &Permission| wishes.iter().any(|wish| wish.permission.covers(asked));
-        // An address that is a secret is known only to the app.
-        let is_secret = matches!(op, Op::Http(own) if own.url.starts_with('{'));
-        let sends = op.sends_clips().then_some(Permission::SendClips);
-        let lacks =
-            op.needs().filter(|_| !is_secret).into_iter().chain(sends).find(|own| !may(own))?;
-        let text = format!("`setup` does not ask for it: app.may(Permission::{lacks:?}, \"..\")");
-        Some(Fault { kind: FaultKind::NotAllowed, text })
+        let knows_user = &self.library.knows_user;
+        let needs = op.needs(knows_user.get());
+        let Some(lacks) = needs.iter().find(|own| !may(own)) else {
+            knows_user.set(knows_user.get() || needs.iter().any(Permission::tells_of_user));
+            return None;
+        };
+        Some(Fault { kind: FaultKind::NotAllowed, text: lacks.missing() })
     }
 
     /// Does what only changes the test's own library.
@@ -1258,11 +1290,31 @@ impl<T: Addon> TestApp<T> {
     }
 }
 
-/// What the add-on still holds is dropped where it belongs.
+impl<T> TestApp<T> {
+    /// The errors the test has not looked at.
+    fn unseen(&self) -> Vec<String> {
+        let [failed, logged] = &self.looked_at;
+        let told = self.failed.iter().skip(failed.get());
+        let told = told.map(|text| format!("the user was told (`app.failed()`): {text}"));
+        let logged = self.logged.iter().skip(logged.get()).filter(|own| own.0 == Level::Error);
+        let logged = logged.map(|(_, text)| format!("the log says (`app.logged()`): {text}"));
+        told.chain(logged).collect()
+    }
+}
+
+/// What the add-on still holds is dropped where it belongs, and a test that ends with an error
+/// nobody looked at is red.
 impl<T> Drop for TestApp<T> {
     fn drop(&mut self) {
-        let _entered = run::enter(&self.runtime);
+        let entered = run::enter(&self.runtime);
         run::end();
+        drop(entered);
+        let unseen = self.unseen();
+        assert!(
+            unseen.is_empty() || std::thread::panicking(),
+            "the test ended without a look at what went wrong:\n  {}",
+            unseen.join("\n  ")
+        );
     }
 }
 
@@ -1299,6 +1351,30 @@ impl<T: Addon> Shown<'_, T> {
     /// Whether the add-on shows nothing here.
     pub fn is_empty(&self) -> bool {
         matches!(self.app.shown.get(&self.view), Some((_, Content::Nothing)))
+    }
+
+    /// Hands the view over to `backspin shot`, which makes a picture of it; in any other test run
+    /// this does nothing.
+    ///
+    /// ```ignore
+    /// app.page("week").shot("a full week");
+    /// ```
+    ///
+    /// # Panics
+    /// When the picture's place cannot be written.
+    pub fn shot(&self, name: &str) -> &Self {
+        if let Some(folder) = std::env::var_os(SHOTS) {
+            let folder = std::path::PathBuf::from(folder);
+            let contribution = self.app.subjects.get(&self.view).map(|(own, _)| own);
+            let mut added = self.app.setup.contributions.iter();
+            let own = added.find(|own| Some(&own.id) == contribution);
+            let place = own.map_or(Place::Page, |own| own.place.clone());
+            let shot = Shot { place, content: Content::View(self.tree().clone()) };
+            let written = std::fs::create_dir_all(&folder)
+                .and_then(|()| std::fs::write(folder.join(format!("{name}.view")), encode(&shot)));
+            written.unwrap_or_else(|error| panic!("{}: {error}", folder.display()));
+        }
+        self
     }
 
     /// Something happens elsewhere while the view stays open.

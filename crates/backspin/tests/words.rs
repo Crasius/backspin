@@ -48,7 +48,7 @@ fn what_is_shown_follows_the_language_and_what_is_kept_has_none() {
     assert_eq!((day.as_str(), wall[0].heading.line.as_str()), ("2023-11-14", "1,234.5"));
 
     app.speaks("de");
-    let mut page = app.page("diary");
+    let page = app.page("diary");
     assert!(page.sees("Dezember") && page.sees("example.com hat mit 1234 geantwortet"));
     assert!(page.sees("Heute 22:13"));
     let wall = app.wall("cs2");

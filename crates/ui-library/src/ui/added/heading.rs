@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::About;
-use backspin_contract::place::{self, Badge, Content, Heading};
+use backspin_contract::place::{self, Badge, Content, Heading, NamedPicture};
 use backspin_contract::view::{Picture, Tone};
 use egui::accesskit::Role;
 use egui::load::SizedTexture;
@@ -132,7 +132,7 @@ pub(in crate::ui) fn tone(tone: Tone, palette: &Palette) -> Option<Color32> {
 pub(in crate::ui) fn sentence(heading: &Heading, days: Option<&str>) -> String {
     let mut said = heading.title.clone();
     let chips = heading.chips.iter().map(|chip| chip.text.as_str());
-    let pictures = heading.pictures.iter().map(|(_, name)| name.as_str());
+    let pictures = heading.pictures.iter().map(|own| own.name.as_str());
     let parts = days.into_iter().chain([heading.line.as_str()]).chain(chips).chain(pictures);
     for part in parts.filter(|part| !part.is_empty()) {
         said.push_str(", ");
@@ -295,7 +295,7 @@ fn line(
         left += width + GAP;
     }
     if has_small && let Some(pictures) = pictures {
-        for (picture, _) in &heading.pictures {
+        for NamedPicture { picture, .. } in &heading.pictures {
             let at = Rect::from_min_size(pos2(left, middle - SMALL / 2.0), Vec2::splat(SMALL));
             paint_picture(ui, pictures, (addon, picture), (at, tokens::RADIUS_TILE));
             left += SMALL + SMALL_GAP;

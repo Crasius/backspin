@@ -110,13 +110,17 @@ fn problem_of(package: &Package, folder: &str) -> Option<String> {
 /// which does not tell `A` from `a`. A long name ends in a number made of all of it.
 pub fn file_name(name: &str) -> String {
     const LONGEST: usize = 120;
+    // Writing into a text never fails.
+    let put = |text: &mut String, own: std::fmt::Arguments<'_>| {
+        let _written = std::fmt::Write::write_fmt(text, own);
+    };
     let mut spelled = String::new();
     for (at, byte) in name.bytes().enumerate() {
         match byte {
             b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' => spelled.push(char::from(byte)),
             // A name of dots alone is a folder's.
             b'.' if at > 0 => spelled.push('.'),
-            _ => spelled.push_str(&format!("~{byte:02x}")),
+            _ => put(&mut spelled, format_args!("~{byte:02x}")),
         }
     }
     if spelled.len() > LONGEST {
@@ -124,7 +128,7 @@ pub fn file_name(name: &str) -> String {
         let mix = |sum: u64, byte| (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
         let sum = name.bytes().fold(0xcbf2_9ce4_8422_2325, mix);
         spelled.truncate(LONGEST - 17);
-        spelled.push_str(&format!("~{sum:016x}"));
+        put(&mut spelled, format_args!("~{sum:016x}"));
     }
     // `~` at the end keeps Windows' device names and its trailing dots out of it.
     spelled.push('~');
@@ -145,6 +149,10 @@ pub struct Choice {
     /// `None` while the user never switched it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_on: Option<bool>,
+    /// When the user switched it on last, in milliseconds since 1970: of two strangers with the
+    /// same game the first reads it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
     /// The permissions the user took back.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<Permission>,

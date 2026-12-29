@@ -12,7 +12,7 @@ use backspin_contract::storage as said;
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::{Addressing, S3Provider, S3Target as S3Settings};
 use bsp_cloud::target::s3::S3Target;
-use bsp_cloud::target::s3::endpoint::{EndpointRegion, region_of, with_scheme};
+use bsp_cloud::target::s3::endpoint::{region_in_host, with_scheme};
 use bsp_cloud::target::share::{ShareLogin, ShareTarget};
 use bsp_cloud::target::{Problem, Target, TargetError};
 use bsp_cloud::{CloudCopy, TargetId};
@@ -160,16 +160,12 @@ pub(super) struct Found {
 /// The bucket as the target reads it. The region the user left empty is the one the endpoint names.
 fn bucket_of(own: &said::S3) -> S3Settings {
     let endpoint = with_scheme(&own.endpoint);
-    let region = own.region.trim();
-    let region = if region.is_empty() {
-        let named =
-            S3Provider::ALL.into_iter().find_map(|provider| match region_of(provider, &endpoint) {
-                EndpointRegion::Named(region) if !region.is_empty() => Some(region),
-                _ => None,
-            });
-        named.unwrap_or_else(|| "us-east-1".to_owned())
-    } else {
-        region.to_owned()
+    let host = endpoint.split_once("://").map_or("", |(_, rest)| rest);
+    let host = host.split([':', '/']).next().unwrap_or_default().to_ascii_lowercase();
+    let region = match own.region.trim() {
+        "" if host.ends_with(".r2.cloudflarestorage.com") => "auto".to_owned(),
+        "" => region_in_host(&host).unwrap_or_else(|| "us-east-1".to_owned()),
+        typed => typed.to_owned(),
     };
     S3Settings {
         provider: S3Provider::Other,
@@ -283,3 +279,21 @@ pub(super) const LINE_TO: PlaceWords = PlaceWords {
     tested: |free| t!("storage.line.tested", free),
     typed: |free| t!("storage.line.typed", free),
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The user copies the endpoint from the provider's page and leaves the region empty.
+    #[test]
+    fn the_region_is_the_one_the_endpoint_names() {
+        let region = |endpoint: &str, region: &str| {
+            let (endpoint, region) = (endpoint.to_owned(), region.to_owned());
+            bucket_of(&said::S3 { endpoint, region, ..said::S3::default() }).region
+        };
+        assert_eq!(region("s3.eu-central-003.backblazeb2.com", ""), "eu-central-003");
+        assert_eq!(region("https://abc.eu.r2.cloudflarestorage.com/", ""), "auto");
+        assert_eq!(region("http://127.0.0.1:9000", ""), "us-east-1");
+        assert_eq!(region("https://fsn1.your-objectstorage.com", " fsn1 "), "fsn1");
+    }
+}

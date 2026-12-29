@@ -58,6 +58,13 @@ impl English {
         self.messages.contains_key(key)
     }
 
+    /// Whether it holds the words of settings, or only those the code says itself.
+    pub(crate) fn has_settings(&self) -> bool {
+        let is_of_settings =
+            |key: &String| key.starts_with("settings.") || key.starts_with("choices.");
+        self.messages.keys().any(is_of_settings)
+    }
+
     fn message(&self, key: &str) -> Result<Message<'_>, String> {
         let Some(words) = self.messages.get(key) else { return Err(self.instead_of(key)) };
         Message::parse(words).map_err(|error| format!("`{key}` in locales/en.json: {error}"))

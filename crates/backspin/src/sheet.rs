@@ -38,6 +38,9 @@ pub trait Sheet: 'static {
     }
 }
 
+/// How the names of sheets begin; no contribution is called so.
+const SHEET: &str = "sheet:";
+
 /// A sheet that is open.
 pub(crate) struct OpenSheet {
     pub(crate) draw: Draw,
@@ -60,7 +63,7 @@ fn show<S: Sheet>(title: String, sheet: S, is_popup: bool) {
         return;
     }
     let sheet = Rc::new(sheet);
-    let id = format!("sheet:{}", run::next());
+    let id = format!("{SHEET}{}", run::next());
     let drawn = Rc::clone(&sheet);
     let open = OpenSheet {
         draw: Rc::new(move |_, handlers| Content::View(drawn.view().into_node(handlers))),
@@ -79,7 +82,6 @@ fn show<S: Sheet>(title: String, sheet: S, is_popup: bool) {
     let running = run::spawn(id.clone(), Some(Box::pin(work)));
     let closed =
         run::work_only(Op::Sheet { id: id.clone(), title, subject: Blob::default(), is_popup });
-    run::keep_instance(Rc::new(Newest(id.clone())));
     let wait = async move {
         let result = closed.await;
         if let Some(running) = running {
@@ -91,12 +93,13 @@ fn show<S: Sheet>(title: String, sheet: S, is_popup: bool) {
     run::spawn("sheet", Some(Box::pin(wait)));
 }
 
-/// The sheet opened last.
-struct Newest(String);
-
-/// Closes the sheet that is open.
+/// Closes the sheet this is called in: from a handler of its view or from its `run`. Another one
+/// that is open below it, or was opened from it, stays. Anywhere else it closes nothing.
 pub fn close() {
-    if let Some(newest) = run::injected::<Newest>() {
-        run::order(Op::CloseSheet { id: newest.0.clone() });
+    let id = run::at_work();
+    if id.starts_with(SHEET) {
+        run::order(Op::CloseSheet { id });
+    } else {
+        crate::warn("`sheet::close()` was called outside of a sheet");
     }
 }

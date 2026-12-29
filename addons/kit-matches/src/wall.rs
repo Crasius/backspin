@@ -21,7 +21,7 @@ impl<G: MatchGame> Matches<G> {
         let mut heading = Heading::new(&of.who.name)
             .picture(self.face(&of.who))
             .line(line)
-            .alone(self.wide(&of))
+            .single_game_view(self.wide(&of))
             .menu(self.entries(&of));
         if let Some(result) = of.result() {
             heading = heading.chip(result, of.outcome.tone());

@@ -37,10 +37,12 @@
 //! `Prefs::default()` has the shipped values, so a test says only what it changes:
 //! `app.settings(&Prefs { longest: 30, ..Prefs::default() })`.
 
+use backspin_contract::message::Level;
 use backspin_contract::op::{Answer, Op, Question};
-use backspin_contract::package::{Setting, SettingValue};
+use backspin_contract::package::{
+    Setting, SettingChoice, SettingKind, SettingValue, SettingValues,
+};
 use backspin_contract::storage::SignIn;
-use backspin_contract::view::Choice;
 use backspin_contract::{Blob, decode, encode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -67,9 +69,7 @@ pub fn shipped(value: &impl Serialize) -> SettingValue {
 /// An enum the user picks a variant of. Written by `#[derive(Choices)]`.
 pub trait Choices {
     #[doc(hidden)]
-    const NAMES: &'static [&'static str];
-    #[doc(hidden)]
-    fn choices() -> Vec<Choice>;
+    fn choices() -> Vec<SettingChoice>;
 }
 
 /// The settings as they are now. A view that reads them is drawn again when they change.
@@ -86,10 +86,45 @@ fn read<S: Settings>(game: Option<String>) -> S {
     let Answer::Settings(Some(Blob(bytes))) = run::ask(Question::Settings { game }) else {
         return S::unchanged();
     };
-    decode(&bytes).unwrap_or_else(|error| {
-        crate::warn(format!("The settings could not be read, so the shipped ones hold: {error}"));
-        S::unchanged()
-    })
+    decode(&bytes).unwrap_or_else(|_| read_each(&bytes))
+}
+
+/// The settings when one of them does not fit any more, as after an update that made a number of
+/// a text: that one has its shipped value again, and the others stay as the user set them.
+fn read_each<S: Settings>(bytes: &[u8]) -> S {
+    let mut said: SettingValues = decode(bytes).unwrap_or_default();
+    let fields = S::fields();
+    said.retain(|key, value| {
+        let alone = SettingValues::from([(key.clone(), value.clone())]);
+        let fits = decode::<S>(&encode(&alone)).is_ok();
+        if let (false, Some(own)) = (fits, fields.iter().find(|own| own.key == *key)) {
+            let (wanted, shipped) = (wanted(&own.kind), &own.default);
+            let text = format!(
+                "is a setting that holds {wanted}, but {value} was saved; it is {shipped} again, \
+                 and the others stay as they are"
+            );
+            run::say_once(Level::Warning, key, &text);
+        }
+        fits
+    });
+    decode(&encode(&said)).unwrap_or_else(|_| S::unchanged())
+}
+
+/// What a setting holds, in the words of the log.
+fn wanted(kind: &SettingKind) -> String {
+    match kind {
+        SettingKind::Switch => "yes or no".to_owned(),
+        SettingKind::Number { step, .. } if step.fract() == 0.0 => "a whole number".to_owned(),
+        SettingKind::Number { .. } => "a number".to_owned(),
+        SettingKind::Choice { choices } => {
+            let names: Vec<_> = choices.iter().map(|own| own.value.as_str()).collect();
+            format!("one of {}", names.join(", "))
+        }
+        SettingKind::Text { .. }
+        | SettingKind::Secret { .. }
+        | SettingKind::Folder
+        | SettingKind::Key => "text".to_owned(),
+    }
 }
 
 /// Changes the settings: `change_settings(|prefs: &mut Prefs| prefs.longest = 30)`.
@@ -211,7 +246,6 @@ pub mod draws {
 
     /// An enum with `#[derive(Choices)]`.
     pub fn choice<C: Choices>() -> SettingKind {
-        let values = C::NAMES.iter().map(|&name| name.to_owned()).collect();
-        SettingKind::Choice { values, choices: C::choices() }
+        SettingKind::Choice { choices: C::choices() }
     }
 }

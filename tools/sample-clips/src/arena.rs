@@ -124,7 +124,7 @@ fn fighter(brush: &mut Brush, at: [f32; 2], (rgb, life): ([f32; 3], f32), turn: 
         [at[0] + (turn + angle).cos() * far, at[1] + (turn + angle).sin() * far]
     };
     brush.shape(
-        &[point(0.0, 40.0), point(2.3, 24.0), point(3.14, 10.0), point(-2.3, 24.0)],
+        &[point(0.0, 40.0), point(2.3, 24.0), point(std::f32::consts::PI, 10.0), point(-2.3, 24.0)],
         rgb,
         1.0,
     );

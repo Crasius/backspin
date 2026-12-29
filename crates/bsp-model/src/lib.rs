@@ -13,6 +13,7 @@
 //! - [`control`]: the [`control::Pipeline`] trait between the recorder process and `bsp-engine`,
 //!   its commands and events, and the device lists the settings offer.
 //! - [`exe`]: the file names the base's programs ship under and the prefix of every add-on's.
+//! - [`profile`]: which Backspin on this PC this process belongs to, and its names.
 //! - [`addon`]: an add-on's id and its switch, the only thing the base stores about one.
 //!   A clip's copies on an add-on's targets are in [`clip::copy`].
 //! - `scratch` (feature `test-support`): a test process's word that its files are scratch, which
@@ -31,6 +32,7 @@ pub mod exe;
 pub mod game;
 pub mod ids;
 mod platform;
+pub mod profile;
 #[cfg(any(test, feature = "test-support"))]
 pub mod scratch;
 pub mod settings;

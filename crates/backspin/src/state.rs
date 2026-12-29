@@ -1,10 +1,12 @@
-//! What an add-on remembers: [`State`] while it runs, [`Saved`] for good.
+//! What an add-on remembers: [`State`] while it runs, [`Saved`] for good, [`SavedMap`] for many of
+//! one kind.
 //!
 //! Both are read with `get` and changed with `set`, and every view that read one is drawn again
 //! when it changes. An add-on is one thread, so there is no lock and nothing to wait for.
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::marker::PhantomData;
 use std::rc::Rc;
 
 use backspin_contract::message::{Level, ViewId};
@@ -192,6 +194,92 @@ fn plain_name(name: &str) -> String {
     let words = name.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'));
     let own = words.map(|word| word.rsplit("::").next().unwrap_or(word));
     own.filter(|word| !word.is_empty()).collect::<Vec<_>>().join("-")
+}
+
+/// Many values of one type that are still there tomorrow, each by a key of its own: the details of
+/// every match, the notes of every map. One is read when it is asked for and none is held, so a
+/// thousand of them cost nothing until then. A view that read one is drawn again when it changes.
+///
+/// ```ignore
+/// #[derive(Default)]
+/// struct Matches { details: SavedMap<Detail> }
+///
+/// self.details.set(&id, &detail);
+/// let detail = self.details.get(&id);         // None when nothing was kept under it
+/// ```
+///
+/// Like a [`Saved`] its name on the disk is its type's.
+pub struct SavedMap<T>(Rc<Many<T>>);
+
+struct Many<T> {
+    name: String,
+    readers: RefCell<BTreeMap<String, Readers>>,
+    holds: PhantomData<T>,
+}
+
+impl<T: Serialize + DeserializeOwned + 'static> SavedMap<T> {
+    pub fn named(name: impl Into<String>) -> Self {
+        let (name, readers) = (name.into(), RefCell::default());
+        Self(Rc::new(Many { name, readers, holds: PhantomData }))
+    }
+
+    fn name_of(&self, key: &str) -> String {
+        format!("{}/{key}", self.0.name)
+    }
+
+    pub fn get(&self, key: &str) -> Option<T> {
+        if run::drawing().is_some() {
+            self.0.readers.borrow_mut().entry(key.to_owned()).or_default().add();
+        }
+        let name = self.name_of(key);
+        let Answer::Saved(Some(blob)) = run::ask(Question::Saved(name.clone())) else {
+            return None;
+        };
+        if blob.0.is_empty() {
+            return None;
+        }
+        match decode(&blob.0) {
+            Ok(value) => Some(value),
+            Err(error) => {
+                put_aside(&name, blob, &error);
+                None
+            }
+        }
+    }
+
+    pub fn set(&self, key: &str, value: &T) {
+        if let Some(value) = run::written(&self.name_of(key), value) {
+            self.write(key, value);
+        }
+    }
+
+    pub fn remove(&self, key: &str) {
+        self.write(key, Blob::default());
+    }
+
+    fn write(&self, key: &str, value: Blob) {
+        if run::only_reads("changed a `SavedMap`") {
+            return;
+        }
+        run::order(Op::Save { name: self.name_of(key), value });
+        // Whoever reads it again while being drawn comes back; the entry of others falls out.
+        let readers = self.0.readers.borrow_mut().remove(key);
+        if let Some(readers) = readers {
+            readers.tell();
+        }
+    }
+}
+
+impl<T> Clone for SavedMap<T> {
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
+impl<T: Serialize + DeserializeOwned + 'static> Default for SavedMap<T> {
+    fn default() -> Self {
+        Self::named(plain_name(std::any::type_name::<T>()))
+    }
 }
 
 /// Something that can stand behind a widget: the widget shows it and changes it.

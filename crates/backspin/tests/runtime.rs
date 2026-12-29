@@ -92,12 +92,12 @@ fn two_add_ons_hear_and_call_each_other_in_one_app() {
     let mut game = TestApp::<Game>::named("game");
     let mut counts = game.beside::<Counts>("counts");
     game.pick("End", []);
-    assert_eq!(game.addon().counted.get(), None);
+    assert_eq!(game.addon(|own| own.counted.get()), None);
     game.meet(&mut counts);
-    assert_eq!((counts.addon().wins.get(), game.addon().counted.get()), (1, None), "it is asleep");
+    assert_eq!((counts.addon(|own| own.wins.get()), game.addon(|own| own.counted.get())), (1, None), "it is asleep");
     counts.passes(secs(1));
     game.meet(&mut counts);
-    assert_eq!(game.addon().counted.get(), Some(3));
+    assert_eq!(game.addon(|own| own.counted.get()), Some(3));
     assert!(game.failed().is_empty(), "{:?}", game.failed());
 
     let mut alone = TestApp::<Game>::new();
@@ -246,9 +246,9 @@ fn what_sleeps_wakes_when_the_test_lets_time_pass() {
     let mut app = TestApp::<Keeper>::new();
     app.pick("Remind", []);
     app.passes(mins(9));
-    assert_eq!(app.addon().count.get(), 0);
+    assert_eq!(app.addon(|own| own.count.get()), 0);
     app.passes(mins(31));
-    assert_eq!(app.addon().count.get(), 4);
+    assert_eq!(app.addon(|own| own.count.get()), 4);
 }
 
 #[test]
@@ -267,7 +267,7 @@ struct Matches;
 
 impl Addon for Matches {
     fn setup(app: &mut Setup<Self>) {
-        app.wall("cs2", "By match", |_, clip| clip.scenario.parse::<u32>().ok(), Self::heading);
+        app.wall("cs2", "By match", |_, clip| clip.session.get("scenario").cloned(), Self::heading);
         app.command("Double", Self::double);
         app.may(Permission::MakeClips, "to put the louder copy into the library");
     }
@@ -296,8 +296,9 @@ impl Matches {
 fn three_thousand_clips_make_three_thousand_groups_in_the_order_of_the_wall() {
     let mut app = TestApp::<Matches>::before(|app| {
         for at in 0..3000 {
-            let (scenario, title) = (at.to_string(), format!("Match {at}"));
-            app.clip(Clip { scenario, title, created: Time(1 + at), ..clip("cs2") });
+            let title = format!("Match {at}");
+            let session = [("scenario".to_owned(), at.to_string())].into();
+            app.clip(Clip { session, title, created: Time(1 + at), ..clip("cs2") });
         }
         app.clip(Clip { title: "No match".into(), created: Time(1), ..clip("cs2") });
     });

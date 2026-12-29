@@ -85,6 +85,8 @@ struct Library {
     /// Tracks of clips, and what is written for a copy.
     sounds: RefCell<Vec<(ClipId, Track, Vec<f32>)>>,
     written: RefCell<Vec<f32>>,
+    /// What the game says now (`recorder::now`).
+    said: RefCell<BTreeMap<String, Blob>>,
     /// By folder and path.
     files: RefCell<BTreeMap<(String, String), Vec<u8>>>,
 }
@@ -218,6 +220,15 @@ impl<T: Addon> Default for TestApp<T> {
     }
 }
 
+/// A library somebody can start with: clips with what an add-on wrote on them, and what the add-on
+/// keeps beside. A demo writes both down; the add-on then finds them as its own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sample {
+    pub clips: Vec<Clip>,
+    /// The add-on's saved values, by name.
+    pub saved: Vec<(String, Blob)>,
+}
+
 impl<T: Addon> TestApp<T> {
     pub fn new() -> Self {
         Self::named("test")
@@ -347,12 +358,6 @@ impl<T: Addon> TestApp<T> {
         self.setup.clone()
     }
 
-    /// The add-on itself, to look at what it holds.
-    pub fn addon(&self) -> Rc<T> {
-        let _entered = run::enter(&self.runtime);
-        crate::inject::<T>()
-    }
-
     // What the app knows.
 
     /// Puts a clip into the library. One without an id or a time gets them.
@@ -370,6 +375,15 @@ impl<T: Addon> TestApp<T> {
         drop(clips);
         self.library.world.changed();
         self.tell(ToAddon::Changed(Changed::Clips(vec![id])));
+        id
+    }
+
+    /// The recorder saves a clip: it carries what the game says now, and the add-on hears of it.
+    pub fn saves_clip(&mut self, mut clip: Clip) -> ClipId {
+        let said = self.library.said.borrow().clone();
+        clip.facts.extend(said);
+        let id = self.clip(clip);
+        self.event(&crate::event::ClipSaved(self.clip_now(id)));
         id
     }
 
@@ -472,6 +486,12 @@ impl<T: Addon> TestApp<T> {
         self.fails = Some(which);
     }
 
+    /// The library as the add-on has made it.
+    pub fn sample(&self) -> Sample {
+        let saved = self.library.saved.borrow().clone().into_iter().collect();
+        Sample { clips: self.library.world.clips.borrow().clone(), saved }
+    }
+
     /// The user says no to every question from here on.
     pub fn says_no(&mut self) {
         self.says_no = true;
@@ -504,22 +524,10 @@ impl<T: Addon> TestApp<T> {
         };
         let entered = run::enter(&self.runtime);
         run::spawn("other", Some(Box::pin(work)));
-        let answers = run::go_on();
         drop(entered);
-        let mut next = VecDeque::new();
-        for answer in answers {
-            self.take(answer, &mut next);
-        }
-        self.tell_all(next);
+        self.go_on();
         let result = result.borrow_mut().take();
         result.unwrap_or_else(|| panic!("the other add-on still waits"))
-    }
-
-    pub fn game_starts(&mut self, game: &str) {
-        *self.library.world.running.borrow_mut() = Some(game.to_owned());
-        let run = GameRun { game: game.to_owned(), started: self.library.world.now.get(), ..GameRun::default() };
-        self.event(&crate::event::GameStarted(run));
-        self.tell(ToAddon::Changed(Changed::Running));
     }
 
     pub fn game_ends(&mut self, game: &str) {
@@ -527,6 +535,35 @@ impl<T: Addon> TestApp<T> {
         let ended = self.library.world.now.get();
         let run = GameRun { game: game.to_owned(), ended, ..GameRun::default() };
         self.event(&crate::event::GameEnded(run));
+        self.tell(ToAddon::Changed(Changed::Running));
+    }
+
+    /// Does something with the add-on itself that no place leads to, or looks at what it holds:
+    /// `app.addon(|own| own.count.get())`.
+    pub fn addon<R>(&mut self, use_it: impl FnOnce(&T) -> R) -> R {
+        let entered = run::enter(&self.runtime);
+        let result = use_it(&crate::inject::<T>());
+        drop(entered);
+        self.go_on();
+        result
+    }
+
+    /// Takes what was asked for outside a message.
+    fn go_on(&mut self) {
+        let entered = run::enter(&self.runtime);
+        let answers = run::go_on();
+        drop(entered);
+        let mut next = VecDeque::new();
+        for answer in answers {
+            self.take(answer, &mut next);
+        }
+        self.tell_all(next);
+    }
+
+    pub fn game_starts(&mut self, game: &str) {
+        *self.library.world.running.borrow_mut() = Some(game.to_owned());
+        let run = GameRun { game: game.to_owned(), started: self.library.world.now.get(), ..GameRun::default() };
+        self.event(&crate::event::GameStarted(run));
         self.tell(ToAddon::Changed(Changed::Running));
     }
 
@@ -541,6 +578,42 @@ impl<T: Addon> TestApp<T> {
         let subject = if clips.is_empty() { Subject::None } else { Subject::Clips(clips) };
         let contribution = own.id.clone();
         self.tell(ToAddon::Run { contribution, subject });
+    }
+
+    /// Picks an entry from a menu the add-on makes for these clips (`clip_entries`).
+    ///
+    /// # Panics
+    /// When it shows none of that name.
+    pub fn pick_entry(&mut self, label: &str, clips: impl IntoIterator<Item = ClipId>) {
+        let clips = clips.into_iter().map(|id| self.clip_now(id)).collect();
+        let view = self.show(&Place::ClipMenu, None, Subject::Clips(clips));
+        let menu = match self.shown.get(&view) {
+            Some((_, Content::Menu(entries))) => entries.clone(),
+            _ => Vec::new(),
+        };
+        self.choose(view, &menu, label);
+    }
+
+    /// Picks an entry from the menu of a group on the wall.
+    ///
+    /// # Panics
+    /// When there is no such group or entry.
+    pub fn pick_in_group(&mut self, game: &str, key: &str, label: &str) {
+        let view = self.show(&Place::Wall, None, self.on_the_wall(game));
+        let menu = match self.shown.get(&view) {
+            Some((_, Content::Groups(groups))) => {
+                groups.iter().find(|group| group.key == key).map(|group| group.menu.clone())
+            }
+            _ => None,
+        };
+        self.choose(view, &menu.unwrap_or_else(|| panic!("no group `{key}`")), label);
+    }
+
+    fn choose(&mut self, view: ViewId, menu: &[backspin_contract::view::MenuEntry], label: &str) {
+        let action = entry(menu, label);
+        let action = action.unwrap_or_else(|| panic!("no entry `{label}` to pick"));
+        let revision = self.shown.get(&view).map_or(0, |(revision, _)| *revision);
+        self.tell(ToAddon::Act { view, revision, action, value: Value::None });
     }
 
     fn show(&mut self, place: &Place, title: Option<&str>, subject: Subject) -> ViewId {
@@ -628,12 +701,15 @@ impl<T: Addon> TestApp<T> {
 
     /// How the clips of a game stand on the wall.
     pub fn wall(&mut self, game: &str) -> Vec<Group> {
-        let clips = self.library.find(&Query { game: Some(game.to_owned()), ..Query::default() });
-        let subject = Subject::Library { game: game.to_owned(), clips };
-        match self.look(&Place::Wall, subject) {
+        match self.look(&Place::Wall, self.on_the_wall(game)) {
             Content::Groups(groups) => groups,
             _ => Vec::new(),
         }
+    }
+
+    fn on_the_wall(&self, game: &str) -> Subject {
+        let clips = self.library.find(&Query { game: Some(game.to_owned()), ..Query::default() });
+        Subject::Library { game: game.to_owned(), clips }
     }
 
     /// What the add-on says on a clip's card.
@@ -915,6 +991,14 @@ impl<T: Addon> TestApp<T> {
                 }
                 next.push_back(ToAddon::Changed(Changed::Clips(Vec::new())));
             }
+            Op::Recorder(RecorderOp::Now { name, value }) => {
+                let key = format!("{}/{name}", self.id);
+                let mut said = library.said.borrow_mut();
+                match value.0.is_empty() {
+                    true => said.remove(&key),
+                    false => said.insert(key, value.clone()),
+                };
+            }
             Op::CloseSheet { id } => {
                 let is_it = |own: &Op| matches!(own, Op::Sheet { id: own, .. } if own == id);
                 if let Some(at) = self.open.iter().position(|(_, op)| is_it(op)) {
@@ -1060,6 +1144,16 @@ impl<T: Addon> Shown<'_, T> {
     pub fn change(&mut self, on: On, value: Value) -> &mut Self {
         let action = first(self.tree(), on);
         let action = action.unwrap_or_else(|| panic!("nothing here answers {on:?}"));
+        self.act(action, value)
+    }
+
+    /// Switches the control with this tooltip or name: a select, a toggle.
+    ///
+    /// # Panics
+    /// When nothing of that name can be changed.
+    pub fn set(&mut self, name: &str, value: Value) -> &mut Self {
+        let action = find(self.tree(), name, On::Change);
+        let action = action.unwrap_or_else(|| panic!("nothing called `{name}` can be changed"));
         self.act(action, value)
     }
 

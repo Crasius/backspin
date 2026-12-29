@@ -26,7 +26,7 @@ use std::io;
 use std::os::windows::io::OwnedHandle;
 use std::time::Duration;
 
-use crate::app::WINDOW_TITLE;
+use crate::app::window_title;
 use crate::platform::event::{self, Reset};
 use crate::platform::{AppWindow, Shown};
 
@@ -36,7 +36,9 @@ pub const BACKGROUND_ARG: &str = "--background";
 /// app: past it the first instance has most likely ended.
 const WAIT: Duration = Duration::from_secs(3);
 /// The event of the user's session that says the first instance's window is up.
-const EVENT: &str = r"Local\Backspin.App.WindowUp";
+fn window_up() -> String {
+    format!(r"Local\{}.App.WindowUp", bsp_model::profile::named())
+}
 
 /// The first instance's end of the event that says its window is up (module doc).
 pub struct WindowUp(OwnedHandle);
@@ -44,7 +46,7 @@ pub struct WindowUp(OwnedHandle);
 impl WindowUp {
     /// The event, unset. Take it only with the marker held.
     pub fn of_first() -> io::Result<Self> {
-        Self::cleared(EVENT)
+        Self::cleared(&window_up())
     }
 
     fn cleared(name: &str) -> io::Result<Self> {
@@ -71,9 +73,9 @@ pub fn hand_over(args: impl IntoIterator<Item = OsString>) {
         return;
     }
     // Before the look (module doc). Without the event there is only the look.
-    let up = event::waited(EVENT);
+    let up = event::waited(&window_up());
     let look = || {
-        let window = AppWindow::find(WINDOW_TITLE)?;
+        let window = AppWindow::find(&window_title())?;
         let shown = window.shown();
         Some((window, shown))
     };

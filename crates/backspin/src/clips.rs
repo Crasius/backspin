@@ -72,9 +72,9 @@ impl Find {
         self
     }
 
-    /// Only clips this fact is known of.
+    /// Only clips of which this add-on knows this fact.
     pub fn with_fact<F: Fact>(mut self) -> Self {
-        self.0.fact = Some(F::NAME.to_owned());
+        self.0.fact = Some(format!("{}/{}", crate::id(), F::NAME));
         self
     }
 
@@ -139,10 +139,10 @@ pub trait ClipExt {
     fn picture(&self) -> Picture;
     /// Its picture at a time.
     fn picture_at(&self, at: Span) -> Picture;
-    /// When its first picture was taken; for a video made from other clips, when it was made.
-    fn starts(&self) -> Time;
-    /// When its last picture was played.
+    /// When its last picture was taken.
     fn ends(&self) -> Time;
+    /// What the game said of its session, by the game's own name for it: `clip.session("map")`.
+    fn session(&self, name: &str) -> Option<&str>;
     /// Its moments of a kind, with those that count as it: a headshot is a `kill` too.
     fn moments_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Moment>;
 }
@@ -205,12 +205,12 @@ impl ClipExt for Clip {
         Picture::ClipAt(self.id, at)
     }
 
-    fn starts(&self) -> Time {
-        self.created
+    fn ends(&self) -> Time {
+        self.created + self.length
     }
 
-    fn ends(&self) -> Time {
-        self.starts() + self.length
+    fn session(&self, name: &str) -> Option<&str> {
+        self.session.get(name).map(String::as_str)
     }
 
     fn moments_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Moment> {

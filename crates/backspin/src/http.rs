@@ -96,6 +96,13 @@ impl Request {
         self.header(name, format!("{before}{}", secret.placeholder()))
     }
 
+    /// Trusts this one root certificate (PEM) and no other: for a program on this PC that signs its
+    /// own, `http::get("https://127.0.0.1:2999/..")`.
+    pub fn root(mut self, pem: impl Into<String>) -> Self {
+        self.request.root = Some(pem.into());
+        self
+    }
+
     /// Sends a value as JSON.
     pub fn json(mut self, value: &impl Serialize) -> Self {
         match serde_json::to_vec(value) {

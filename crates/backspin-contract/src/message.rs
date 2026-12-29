@@ -115,16 +115,12 @@ pub mod topic {
     /// A game started or ended. [`super::GameRun`].
     pub const GAME_STARTED: &str = "backspin/game-started";
     pub const GAME_ENDED: &str = "backspin/game-ended";
-    /// A match of a game began or is over, as the add-on of the game says. [`super::GameRun`],
-    /// with the times of the match.
-    pub const MATCH_STARTED: &str = "game/match-started";
-    pub const MATCH_ENDED: &str = "game/match-ended";
     /// The user picked something on a game's source the add-on declared
     /// ([`crate::package::Source`]). [`super::Fed`].
     pub const FED: &str = "backspin/fed";
 }
 
-/// A run of a game, or of one match in it, from its start to its end.
+/// A run of a game, from its start to its end.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct GameRun {
     pub game: String,

@@ -33,6 +33,7 @@ mod scratch;
 pub mod settings_file;
 pub mod steam;
 
+pub use bsp_model::profile::profile;
 pub use paths::{AppPaths, InsideOneDrive, check_clips_folder};
 pub use platform::free_space;
 

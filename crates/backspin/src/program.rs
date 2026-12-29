@@ -23,8 +23,10 @@ pub(crate) fn begin<T: Addon>(id: &str, host: Host) {
     let setup = set_up();
     let this = Rc::new(T::default());
     run::keep_instance(Rc::clone(&this));
-    run::work_for(Rc::new(Runs { this: Rc::clone(&this), setup }));
+    let program: Rc<dyn Program> = Rc::new(Runs { this: Rc::clone(&this), setup });
+    run::work_for(Rc::clone(&program));
     this.started();
+    run::tell_own(&program, crate::event::Started);
 }
 
 /// What the add-on `T` adds, without an instance of it.

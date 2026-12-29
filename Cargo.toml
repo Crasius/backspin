@@ -119,6 +119,9 @@ backspin-macros = { path = "crates/backspin-macros" }
 # What a language file holds; the app, the SDK, its macros and the tool read it alike.
 backspin-words = { path = "crates/backspin-words" }
 ui-view = { path = "crates/ui-view" }
+# The add-ons themselves, in tests of the app alone.
+bsp-addon-stage = { path = "crates/bsp-addon-stage" }
+organise = { path = "addons/organise" }
 # The door to an add-on's module; only the add-on host and its compiler link it.
 bsp-wasm = { path = "crates/bsp-wasm" }
 

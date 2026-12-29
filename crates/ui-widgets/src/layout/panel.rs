@@ -215,16 +215,26 @@ impl Rows {
         words: (&str, Option<&str>),
         controls: impl FnOnce(&mut Ui) -> R,
     ) -> R {
-        self.setting_of(ui, (tokens::SETTINGS_ROW, false), words, controls)
+        self.setting_in(ui, (tokens::SETTINGS_ROW, 1, false), words, controls)
     }
 
-    /// [`Self::setting`] in a row `height` high ([`setting_height`]): a hint that goes on in the
-    /// next line, a control higher than one line. A value of a game's own (`is_own`) wears the
-    /// accent dot before its label.
+    /// [`Self::setting`] in a row `height` high ([`setting_height`]), for words and controls of any
+    /// length and size: a hint that goes on in the next line, a control higher than one line. A
+    /// value of a game's own (`is_own`) wears the accent dot before its label.
     pub fn setting_of<R>(
         &mut self,
         ui: &mut Ui,
         (height, is_own): (f32, bool),
+        words: (&str, Option<&str>),
+        controls: impl FnOnce(&mut Ui) -> R,
+    ) -> R {
+        self.setting_in(ui, (height, usize::MAX, is_own), words, controls)
+    }
+
+    fn setting_in<R>(
+        &mut self,
+        ui: &mut Ui,
+        (height, lines, is_own): (f32, usize, bool),
         (label, hint): (&str, Option<&str>),
         controls: impl FnOnce(&mut Ui) -> R,
     ) -> R {
@@ -244,18 +254,16 @@ impl Rows {
         if let Some(hint) = hint {
             ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(hint));
         }
-        let fits = words_height(ui, (label, hint), room, &palette) <= inner.height();
-        let rows = if fits { usize::MAX } else { 1 };
         let at = (inner.left(), inner.center().y);
-        let (top, is_cut) = paint_label(ui, at, (label, hint), (room, rows), &palette);
+        let (top, is_cut) = paint_label(ui, at, (label, hint), (room, lines), &palette);
         if is_own {
             let line = TypeRole::Label.line_height();
             let dot = pos2(inner.left() - ROW_PAD_X / 2.0, top + line / 2.0);
             ui.painter().circle_filled(dot, tokens::STATUS_DOT / 2.0, palette.accent);
         }
         if is_cut {
-            let whole = hint.map_or_else(|| label.to_owned(), |hint| format!("{label}\n{hint}"));
-            response.on_hover_text(whole);
+            response
+                .on_hover_text(hint.map_or(label.to_owned(), |hint| format!("{label}\n{hint}")));
         }
         answer
     }
@@ -320,49 +328,35 @@ pub fn row_inner(rect: Rect, has_line: bool) -> Rect {
 pub fn setting_height(
     ui: &Ui,
     width: f32,
-    (label, hint): (&str, Option<&str>),
+    words: (&str, Option<&str>),
     controls: egui::Vec2,
 ) -> f32 {
     let palette = theme::palette(ui.ctx());
     let room = (width - 2.0 * ROW_PAD_X - controls.x - CONTROL_GAP).max(1.0);
-    let words = words_height(ui, (label, hint), room, &palette);
+    let (title, hint) = label_lines(ui, words, (room, usize::MAX), &palette);
+    let words = title.size().y + hint.map_or(0.0, |hint| HINT_GAP + hint.size().y);
     let content = words.max(controls.y) + 1.0 + 2.0 * ROW_PAD_Y;
     content.ceil().max(tokens::SETTINGS_ROW)
 }
 
 type Line = std::sync::Arc<egui::Galley>;
 
-/// The height a row's words take in `room`, on as many lines as they may.
-fn words_height(ui: &Ui, words: (&str, Option<&str>), room: f32, palette: &Palette) -> f32 {
-    let (title, hint) = label_lines(ui, words, (room, usize::MAX), palette);
-    title.size().y + hint.map_or(0.0, |hint| HINT_GAP + hint.size().y)
-}
-
-/// A row's label and its hint: each on one line with `rows` of 1, else both on as many as they
-/// take.
+/// A row's label and its hint, each on at most `lines` lines.
 fn label_lines(
     ui: &Ui,
     (label, hint): (&str, Option<&str>),
-    (room, rows): (f32, usize),
+    (room, lines): (f32, usize),
     palette: &Palette,
 ) -> (Line, Option<Line>) {
-    let (font, ink) = (TypeRole::Label.font(), palette.text_primary);
-    let title = if rows == 1 {
-        text::line(ui, label, font, ink, room)
-    } else {
-        text::wrapped(ui, label, (font, ink), (room, rows, Align::LEFT))
+    let of = |words: &str, role: TypeRole, ink: Color32| match lines {
+        1 => text::line(ui, words, role.font(), ink, room),
+        _ => text::wrapped(ui, words, (role.font(), ink), (room, lines, Align::LEFT)),
     };
-    let hint = hint.map(|hint| {
-        let (font, ink) = (TypeRole::Small.font(), palette.text_secondary);
-        if rows == 1 {
-            return text::line(ui, hint, font, ink, room);
-        }
-        text::wrapped(ui, hint, (font, ink), (room, rows, Align::LEFT))
-    });
-    (title, hint)
+    let title = of(label, TypeRole::Label, palette.text_primary);
+    (title, hint.map(|hint| of(hint, TypeRole::Small, palette.text_secondary)))
 }
 
-/// Paints a row's words; their top, and whether one of them was cut.
+/// Draws a row's words; their top, and whether one is cut.
 fn paint_label(
     ui: &Ui,
     (left, middle): (f32, f32),
@@ -374,8 +368,9 @@ fn paint_label(
     let height = title.size().y + hint.as_ref().map_or(0.0, |hint| HINT_GAP + hint.size().y);
     let top = middle - height / 2.0;
     let below = top + title.size().y + HINT_GAP;
-    let is_cut = title.elided || hint.as_ref().is_some_and(|hint| hint.elided);
+    let title_cut = title.elided;
     ui.painter().galley(pos2(left, top), title, palette.text_primary);
+    let is_cut = title_cut || hint.as_ref().is_some_and(|hint| hint.elided);
     if let Some(hint) = hint {
         ui.painter().galley(pos2(left, below), hint, palette.text_secondary);
     }

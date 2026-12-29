@@ -433,6 +433,7 @@ Package
 Setup
   contributions?: Vec<Contribution>
   permissions?: Vec<Wish>
+  rules?: Vec<Rule>
   listens?: Vec<String>
   provides?: Vec<String>
   needs?: Vec<String>
@@ -467,6 +468,17 @@ Permission
   | Storage
   | Input
   | Sound
+Matter
+  | Network
+  | Clips
+  | RemoveVideos
+  | Credentials
+  | Background
+  | Browser
+  | GraphicsCard
+Rule
+  about: Matter
+  rule: String
 Setting
   key?: String
   label?: String

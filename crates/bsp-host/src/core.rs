@@ -776,6 +776,8 @@ impl Core {
             ToHost::Language(language) => {
                 let own = &self.parts.shared.language;
                 *own.write().unwrap_or_else(PoisonError::into_inner) = language;
+                // Their names and titles are in it too.
+                self.is_told_addons = false;
                 self.everybody_hears(&ToAddon::Changed(Changed::Language));
             }
         }
@@ -1616,8 +1618,10 @@ impl Core {
     }
 
     fn states(&self) -> Vec<AddonState> {
+        let language = &self.parts.shared.language;
+        let language = language.read().unwrap_or_else(PoisonError::into_inner).clone();
         let state = |own: &Own| AddonState {
-            package: (*own.package).clone(),
+            package: own.package.in_language(&language),
             folder: own.found.folder.display().to_string(),
             is_on: own.choice.is_on(&own.found),
             condition: self.condition(own),

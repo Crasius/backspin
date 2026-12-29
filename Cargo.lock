@@ -609,6 +609,7 @@ version = "0.7.3"
 dependencies = [
  "backspin",
  "backspin-contract",
+ "backspin-words",
  "bsp-ipc",
  "bsp-model",
  "bsp-store",

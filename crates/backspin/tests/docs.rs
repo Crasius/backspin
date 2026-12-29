@@ -1,5 +1,6 @@
 //! What the pages in `docs/addons` show is compiled: every block of Rust there stands, line by line,
-//! in one of the files beside this one.
+//! in one of the files beside this one. The first add-on is what `backspin new` lays down, which
+//! the test of the tool builds.
 #![expect(dead_code, reason = "the examples are shown, not run")]
 #![expect(
     clippy::cast_precision_loss,
@@ -21,6 +22,11 @@ mod readme;
 mod views;
 
 use std::path::Path;
+
+/// What `backspin new clip-goal page` writes.
+fn first_addon() -> String {
+    include_str!("../../../tools/backspin/templates/page/lib.rs").replace("MyAddon", "ClipGoal")
+}
 
 const COMPILED: [&str; 4] = [
     include_str!("docs/cookbook.rs"),
@@ -54,7 +60,9 @@ fn blocks(page: &str) -> Vec<(usize, String)> {
 
 #[test]
 fn every_example_on_the_pages_is_one_that_compiles() {
-    let compiled: Vec<Vec<&str>> = COMPILED.iter().map(|own| plain(own)).collect();
+    let first = first_addon();
+    let compiled: Vec<Vec<&str>> =
+        COMPILED.into_iter().chain([first.as_str()]).map(plain).collect();
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/addons");
     let mut unknown = Vec::new();
     let mut count = 0;

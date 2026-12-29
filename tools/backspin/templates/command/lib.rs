@@ -14,7 +14,7 @@ struct Watched {
 impl Addon for MyAddon {
     /// What it adds to Backspin. Nothing runs here; it is asked once, when the package is made.
     fn setup(app: &mut Setup<Self>) {
-        app.clip_menu("Mark as watched", Self::watched).icon(Icon::EYE);
+        app.clip_menu(t!("mark"), Self::watched).icon(Icon::EYE);
         app.card(Self::card);
     }
 }
@@ -23,13 +23,13 @@ impl MyAddon {
     /// Takes one `Clip`, so the entry is there for one clip; a `Vec<Clip>` would take a selection.
     fn watched(&self, clip: Clip) {
         clip.set_fact(&Watched { at: app::now() });
-        app::tell("Watched");
+        app::tell(t!("watched"));
     }
 
     /// A small badge on the clip's card. It is drawn again by itself when the fact changes.
     fn card(&self, clip: &Clip) -> Option<CardFace> {
         let watched = clip.fact::<Watched>()?;
-        Some(CardFace::badge(badge(Icon::EYE).hint(format!("Watched {}", watched.at.when()))))
+        Some(CardFace::badge(badge(Icon::EYE).hint(t!("watched_at", when = watched.at.when()))))
     }
 }
 

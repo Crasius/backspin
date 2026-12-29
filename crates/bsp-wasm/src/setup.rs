@@ -9,7 +9,7 @@
 
 use backspin_contract::clip::{Clip, ClipId, Span, Time};
 use backspin_contract::message::{FromAddon, Level, ToAddon, ViewId};
-use backspin_contract::op::{Answer, Question};
+use backspin_contract::op::{Answer, Question, Words};
 use backspin_contract::package::Setup;
 use backspin_contract::place::{Contribution, Place, Subject};
 
@@ -42,6 +42,20 @@ pub(crate) fn ask(engine: &Engine, code: &Code) -> std::result::Result<Setup, Un
     asked_twice(engine, code).map_err(Unusable)
 }
 
+/// What it says to a user who reads the language of `words`.
+pub(crate) fn ask_in(
+    engine: &Engine,
+    code: &Code,
+    words: &Words,
+) -> std::result::Result<Setup, Unusable> {
+    let words = Box::new(words.clone());
+    let pc = move |question| match question {
+        Question::Words => Answer::Words(Some(words.clone())),
+        other => other.unanswered(),
+    };
+    said(engine, code, pc).map_err(Unusable)
+}
+
 fn asked_twice(engine: &Engine, code: &Code) -> Result<Setup> {
     let setup = said(engine, code, |question| question.unanswered())?;
     let elsewhere = said(engine, code, in_use)?;
@@ -56,7 +70,7 @@ fn asked_twice(engine: &Engine, code: &Code) -> Result<Setup> {
     if problems.is_empty() { Ok(setup) } else { Err(problems.join("\n       ")) }
 }
 
-fn said(engine: &Engine, code: &Code, pc: fn(Question) -> Answer) -> Result<Setup> {
+fn said(engine: &Engine, code: &Code, pc: impl Fn(Question) -> Answer + Send + 'static) -> Result<Setup> {
     let made = Instance::new(engine, code, Limits::default(), pc);
     let mut addon = made.map_err(|error| format!("it does not start: {error}"))?;
     let answers =

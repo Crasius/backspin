@@ -10,6 +10,7 @@ use bsp_store::packages::PACKAGE_FILE;
 use serde_json::Value;
 
 use crate::Result;
+use crate::locales::{self, Home};
 
 /// An add-on as its author has it.
 #[derive(Clone, Debug)]
@@ -28,6 +29,8 @@ pub(crate) struct Code {
     pub(crate) root: PathBuf,
     /// Cargo's folder for what it builds.
     pub(crate) target: PathBuf,
+    /// Itself and the crates it shares code with, for their words.
+    pub(crate) homes: Vec<Home>,
 }
 
 /// The add-ons that are meant: the ones named, all of them, or the one we stand in.
@@ -76,7 +79,9 @@ fn in_reach(here: &Path) -> Result<Vec<Project>> {
     let about = metadata(here)?;
     let root = PathBuf::from(text(&about, "workspace_root"));
     let mut own = Vec::new();
-    for package in about["packages"].as_array().into_iter().flatten() {
+    let members = about["workspace_members"].as_array().cloned().unwrap_or_default();
+    let packages = about["packages"].as_array().into_iter().flatten();
+    for package in packages.filter(|own| members.contains(&own["id"])) {
         own.extend(with_code(package, &about)?);
     }
     for folder in std::fs::read_dir(&root).into_iter().flatten().flatten().map(|own| own.path()) {
@@ -91,7 +96,7 @@ fn in_reach(here: &Path) -> Result<Vec<Project>> {
 #[expect(clippy::disallowed_methods, reason = "a tool in a terminal has nothing else to do")]
 fn metadata(here: &Path) -> Result<Value> {
     let mut cargo = Command::new("cargo");
-    cargo.args(["metadata", "--no-deps", "--format-version", "1"]).current_dir(here);
+    cargo.args(["metadata", "--format-version", "1"]).current_dir(here);
     let done = cargo.stderr(Stdio::inherit()).output();
     let done = done.map_err(|error| format!("cargo does not start: {error}"))?;
     if !done.status.success() {
@@ -121,11 +126,14 @@ fn with_code(package: &Value, about: &Value) -> Result<Option<Project>> {
         let known = backspin_contract::icons::ALL.iter().find(|icon| icon.0 == name);
         known.cloned().ok_or_else(|| format!("{}: there is no icon `{name}`", manifest.display()))
     });
+    let (name, description) = locales::about(&folder);
     let package = Package {
-        name: own["name"].as_str().unwrap_or(&id).to_owned(),
+        name: name
+            .or_else(|| own["name"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| id.clone()),
         version: text(package, "version"),
         contract: CONTRACT,
-        description: text(package, "description"),
+        description: description.unwrap_or_else(|| text(package, "description")),
         author,
         icon: icon.transpose()?,
         has_code: true,
@@ -134,7 +142,30 @@ fn with_code(package: &Value, about: &Value) -> Result<Option<Project>> {
     };
     let root = PathBuf::from(text(about, "workspace_root"));
     let target = PathBuf::from(text(about, "target_directory"));
-    Ok(Some(Project { package, folder, code: Some(Code { manifest, root, target }) }))
+    let homes = homes(&package.id, about);
+    Ok(Some(Project { package, folder, code: Some(Code { manifest, root, target, homes }) }))
+}
+
+/// The crate `name` of the workspace and every crate it is built from that brings words.
+fn homes(name: &str, about: &Value) -> Vec<Home> {
+    let packages: Vec<&Value> = about["packages"].as_array().into_iter().flatten().collect();
+    let nodes = about["resolve"]["nodes"].as_array();
+    let mut next: Vec<&Value> =
+        packages.iter().filter(|own| own["name"] == name).map(|own| &own["id"]).collect();
+    let mut met = Vec::new();
+    while let Some(id) = next.pop() {
+        if met.contains(&id) {
+            continue;
+        }
+        met.push(id);
+        let node = nodes.into_iter().flatten().find(|node| node["id"] == *id);
+        next.extend(node.and_then(|node| node["dependencies"].as_array()).into_iter().flatten());
+    }
+    let homes = packages.iter().filter(|own| met.contains(&&own["id"])).map(|own| {
+        let manifest = PathBuf::from(text(own, "manifest_path"));
+        Home { name: text(own, "name"), folder: manifest.parent().unwrap_or(&manifest).to_owned() }
+    });
+    homes.filter(|own| own.folder.join(locales::FOLDER).is_dir()).collect()
 }
 
 /// A package without code is written by hand; the contract is the tool's to say.

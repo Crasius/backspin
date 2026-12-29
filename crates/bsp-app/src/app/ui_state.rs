@@ -45,7 +45,7 @@ pub struct UiState {
     pub library_rail: bool,
     /// How the user wants each game's clips grouped, where they chose.
     pub grouping: Choices,
-    /// The pieces of add-ons the user hid, by `<add-on>/<contribution>` (`super::host::details`).
+    /// The pieces of add-ons the user hid, by `<add-on>/<contribution>` (`super::host::manage::details`).
     pub hidden_pieces: Vec<String>,
     /// The keys the user gave what add-ons do, the latest first (`super::host::keys`): the piece,
     /// and the key as the contract writes it, empty for none.

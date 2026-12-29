@@ -20,8 +20,8 @@ use ui_widgets::layout::page as frame;
 use ui_widgets::layout::panel::{self, Rows, card};
 use ui_widgets::{feedback::states, glyph};
 
-use super::line::State;
 use super::sentences;
+use crate::app::host::line::State;
 
 /// The page's title.
 pub const TITLE: Text = text!("addon.title");

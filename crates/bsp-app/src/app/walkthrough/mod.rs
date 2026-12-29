@@ -247,7 +247,7 @@ impl World {
                 let later = Some(later_wake(&asked_later));
                 ui_theme::test_support::wait::tap(ctx, Arc::clone(&repaint), later);
             })
-            .build_eframe(|cc| App::start(cc, parts));
+            .build_eframe(|cc| crate::app::start(cc, parts));
         harness.state_mut().integrate_for_test();
         let counted_out = wakes.wake();
         harness.state().background.on_count_out(move || counted_out());

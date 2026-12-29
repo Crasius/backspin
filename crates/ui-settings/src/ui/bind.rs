@@ -237,7 +237,7 @@ pub(crate) fn control(
             None
         }
         // The places' and the move's rows draw themselves (`places`, `moving`); a game page and Export draw their own rows
-        // (`super::game`, `super::export`), and the search shows them with Open (`super::search`).
+        // (`super::game`, `super::export`), and the search shows them with Open (`super::table::search`).
         RowId::Places
         | RowId::Move
         | RowId::Targets

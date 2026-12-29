@@ -170,8 +170,8 @@ pub fn open(app: &mut App, ctx: &Context, id: &str) {
     let pages = app.host.places.at(&Contributes::Settings, None);
     let page = pages.iter().find(|page| page.addon == addon);
     let asked = match page {
-        Some(page) => host::list::Asked::Settings(addon, page.contribution.id.clone()),
-        None => host::list::Asked::Open(addon),
+        Some(page) => host::manage::list::Asked::Settings(addon, page.contribution.id.clone()),
+        None => host::manage::list::Asked::Open(addon),
     };
     app.settings_query.clear();
     host::run(app, ctx, asked);

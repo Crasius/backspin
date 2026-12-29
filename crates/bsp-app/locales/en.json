@@ -517,6 +517,7 @@
   },
   "command": {
     "clips": "Clips",
+    "game": "Game",
     "pages": "Pages",
     "search": "What do you want to do?",
     "none": "Nothing found"

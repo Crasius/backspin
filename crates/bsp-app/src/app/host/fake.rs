@@ -53,7 +53,12 @@ impl FakeHost {
 
     /// What the piece `<add-on>/<contribution>` shows.
     pub fn with_view(self, piece: &str, node: Node) -> Self {
-        self.0.views.borrow_mut().insert(piece.to_owned(), Content::View(node));
+        self.with_content(piece, Content::View(node))
+    }
+
+    /// What the piece `<add-on>/<contribution>` answers.
+    pub fn with_content(self, piece: &str, content: Content) -> Self {
+        self.0.views.borrow_mut().insert(piece.to_owned(), content);
         self
     }
 

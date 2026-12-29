@@ -31,10 +31,10 @@ use crate::app::nav::{Page, Section};
 use crate::app::ui_state::UiState;
 use crate::app::{App, MINIMUM_WINDOW, host};
 
-const LARGE: Vec2 = vec2(1440.0, 900.0);
-const SMALL: Vec2 = vec2(MINIMUM_WINDOW[0], MINIMUM_WINDOW[1]);
+pub(super) const LARGE: Vec2 = vec2(1440.0, 900.0);
+pub(super) const SMALL: Vec2 = vec2(MINIMUM_WINDOW[0], MINIMUM_WINDOW[1]);
 
-fn words(text: &str) -> Node {
+pub(super) fn words(text: &str) -> Node {
     Kind::Text { text: text.to_owned(), style: TextStyle::default() }.into()
 }
 
@@ -46,7 +46,7 @@ fn host() -> FakeHost {
 }
 
 /// The app on `host` with a few clips.
-fn start(name: &str, host: &FakeHost, left: &UiState) -> Stage {
+pub(super) fn start(name: &str, host: &FakeHost, left: &UiState) -> Stage {
     let world = World::new(name);
     world.recorder.serve();
     world.write_clips(&[Clip::new(1), Clip::new(2).days_ago(1), Clip::new(3).days_ago(1)]);
@@ -58,7 +58,7 @@ fn start(name: &str, host: &FakeHost, left: &UiState) -> Stage {
     stage
 }
 
-fn click(stage: &mut Stage, role: Role, name: &str) {
+pub(super) fn click(stage: &mut Stage, role: Role, name: &str) {
     stage.harness.get_by_role_and_label(role, name).click();
     stage.settle();
 }

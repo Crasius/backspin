@@ -2,7 +2,6 @@
 //! Settings with its sidebar, or the stage's Viewer or Trim over them. Drawing carries nothing out:
 //! what the user asked for comes back in [`PageOut`].
 
-use backspin_contract::place::Place;
 use bsp_model::game::GameId;
 use egui::{CentralPanel, Frame, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
 use ui_editor::EditorAction;
@@ -114,8 +113,8 @@ fn poll_library(app: &mut App, ctx: &egui::Context, out: &mut PageOut) {
 
 /// The library page in `rect`: its head, the notice under it and the library.
 fn show_library(app: &mut App, ui: &mut Ui, rect: Rect, out: &mut PageOut) {
+    let pages = host::pages::tabs(app);
     let alerts: &[Alert] = if app.words.hidden.is_some() { &[] } else { &app.words.alerts };
-    let pages = host::pages::tabs(&mut app.host, &Place::Page);
     let settings = app.settings.settings();
     let copies = addons::ui::HostCopies {
         addons: &app.addons,
@@ -166,8 +165,8 @@ fn show_own(app: &mut App, ui: &mut Ui, rect: Rect, slot: host::Slot, out: &mut 
     let mut page = ui.new_child(UiBuilder::new().id_salt("page of an add-on").max_rect(rect));
     page.set_clip_rect(rect.intersect(ui.clip_rect()));
     page.spacing_mut().item_spacing = Vec2::ZERO;
+    let pages = host::pages::tabs(app);
     let state = quick::state_line(&app.words.state, &app.settings);
-    let pages = host::pages::tabs(&mut app.host, &Place::Page);
     let mut addons = frame::AddonHead {
         host: &app.host,
         pages: &pages,
@@ -178,7 +177,11 @@ fn show_own(app: &mut App, ui: &mut Ui, rect: Rect, slot: host::Slot, out: &mut 
     let head = frame::library_head(&mut page, quick, None, &mut addons);
     out.take_head(head, app.section);
     let below = rect.with_min_y(page.cursor().top());
-    host::pages::body(app, &mut page, below, slot);
+    let games = pages.iter().find(|tab| tab.has(Page::Own(slot))).map(|tab| tab.games.as_slice());
+    let picked = host::pages::body(app, &mut page, below, slot, games.unwrap_or_default());
+    if let Some(page) = picked {
+        out.nav = Some(Move::Open(page).into());
+    }
 }
 
 /// Settings in `rect` at `current`: the sidebar and ui-settings' page, or what the
@@ -187,8 +190,7 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
     let (bar, content) = frame::sidebar::split(rect);
     let found = app.settings.finds(&app.settings_query);
     let finds_addons = app.settings.finds_addons(&app.settings_query);
-    let own = host::pages::tabs(&mut app.host, &Place::Settings);
-    let items: Vec<(Page, String)> = own.into_iter().map(|tab| (tab.page, tab.title)).collect();
+    let items = host::pages::in_settings(&mut app.host);
     let query = (&mut app.settings_query, found.as_slice());
     let tips = ui_settings::asks_for_tips(&app.settings);
     let pages = frame::sidebar::Pages { own: &items, finds_addons, asks_for_tips: tips };
@@ -215,7 +217,7 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
         Page::OwnSettings(slot) => {
             let title = host::pages::title_of(&app.host, slot);
             let below = host::pages::settings_head(&mut page, content, &title);
-            host::pages::body(app, &mut page, below, slot);
+            host::pages::body(app, &mut page, below, slot, &[]);
         }
         Page::Library | Page::Own(_) => {}
     }

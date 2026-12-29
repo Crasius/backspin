@@ -3,7 +3,7 @@
     "look_of": "Aussehen: {name}",
     "open_page": "Diese Seite in den Einstellungen öffnen",
     "show": "Overlay auf diesem Clip zeigen",
-    "show_key": "Overlay (T)",
+    "show_key": "Overlay auf diesem Clip zeigen (T)",
     "whose": "Wessen Overlay",
     "reset": "Wieder der allgemeineren Wahl folgen"
   },
@@ -284,8 +284,6 @@
     "this_clip": "Diesen Clip",
     "all_games": "Alle Spiele",
     "reset": "Zurücksetzen",
-    "switch": "Eingabe-Overlay",
-    "switch_key": "Eingabe-Overlay (T)",
     "name": "Overlay"
   },
   "menu": {

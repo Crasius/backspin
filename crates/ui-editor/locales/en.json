@@ -3,7 +3,7 @@
     "look_of": "Look of {name}",
     "open_page": "Open this page in the settings",
     "show": "Show the overlay on this clip",
-    "show_key": "Overlay (T)",
+    "show_key": "Show the overlay on this clip (T)",
     "whose": "Whose overlay",
     "reset": "Follow the wider choice again"
   },
@@ -284,8 +284,6 @@
     "this_clip": "This clip",
     "all_games": "All games",
     "reset": "Reset",
-    "switch": "Input overlay",
-    "switch_key": "Input overlay (T)",
     "name": "Overlay"
   },
   "menu": {

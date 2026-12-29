@@ -154,7 +154,7 @@ fn every_shipped_add_on_starts_and_draws_its_pages() {
     stage.open(Page::Library);
     stage.settle();
     shoot(&mut stage, "all-library");
-    let tabs = pages::tabs(&mut stage.harness.state_mut().host, &Place::Page);
+    let tabs = pages::tabs(stage.harness.state_mut());
     for tab in tabs {
         stage.open(tab.page);
         shoot(&mut stage, &format!("all-page-{}", tab.title.to_lowercase().replace(' ', "-")));

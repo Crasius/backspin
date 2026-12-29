@@ -3,7 +3,7 @@
     "look_of": "Aspecto de {name}",
     "open_page": "Abrir esta página en los ajustes",
     "show": "Mostrar la superposición en este clip",
-    "show_key": "Superposición (T)",
+    "show_key": "Mostrar la superposición en este clip (T)",
     "whose": "De quién es la superposición",
     "reset": "Volver a seguir la elección general"
   },
@@ -284,8 +284,6 @@
     "this_clip": "Este clip",
     "all_games": "Todos los juegos",
     "reset": "Restablecer",
-    "switch": "Overlay de inputs",
-    "switch_key": "Overlay de inputs (T)",
     "name": "Overlay"
   },
   "menu": {

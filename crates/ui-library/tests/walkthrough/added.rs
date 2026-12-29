@@ -19,7 +19,7 @@ use bsp_media::RgbaImage;
 use bsp_model::game::GameId;
 use bsp_model::settings::Theme;
 use bsp_store::library::picture;
-use egui::accesskit::Role;
+use egui::accesskit::{Role, Toggled};
 use egui::{Key, Modifiers, MouseWheelUnit, Pos2, Rect, Vec2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -551,6 +551,22 @@ fn a_groups_own_menu_acts_and_an_add_on_that_is_off_leaves_the_plain_wall() {
 }
 
 #[test]
+fn all_clips_is_lit_only_when_nothing_narrows_the_wall_and_takes_away_what_does() {
+    let filter = Filter { search: "round".to_owned(), ..only(LEAGUE) };
+    let (mut harness, _host, _scratch) = stage_of(with_rail(host()), filter, Theme::Dark, BOARD);
+    let is_lit = |harness: &Harness<'_, App>| {
+        let line = harness.get_by_label_contains("All clips, ");
+        line.accesskit_node().toggled() == Some(Toggled::True)
+    };
+    assert!(!is_lit(&harness));
+    harness.get_by_label_contains("All clips, ").click();
+    settle(&mut harness);
+    assert!(is_lit(&harness));
+    let said = headings(&harness);
+    assert!(said.iter().any(|said| said == "Today, 21 clips"), "{said:?}");
+}
+
+#[test]
 fn a_line_of_the_rail_shows_its_clips_at_once_and_follows_its_add_on() {
     let added = with_rail(host());
     let (mut harness, host, _scratch) = stage_of(added, Filter::default(), Theme::Dark, BOARD);
@@ -592,7 +608,19 @@ fn the_grouped_wall_holds_at_every_window_of_the_audit() {
 
 type Scene = fn(&mut Harness<'static, App>);
 
-const SCENES: [(&str, Option<&str>, Scene); 11] = [
+/// Scrolls until all of the card of clip 17 is in view, a group's only one.
+fn to_single(harness: &mut Harness<'static, App>) {
+    harness.hover_at(pos2(6.0, 400.0));
+    let height = harness.ctx.content_rect().height();
+    let is_seen = |harness: &Harness<'_, App>| {
+        cards(harness).iter().any(|(clip, rect)| clip.as_u128() == 17 && rect.bottom() < height)
+    };
+    while !is_seen(harness) {
+        wheel(harness, MouseWheelUnit::Line, 1.0);
+    }
+}
+
+const SCENES: [(&str, Option<&str>, Scene); 13] = [
     ("1-mixed", None, |_| {}),
     ("2-lit", None, |harness| {
         harness.hover_at(card_rect(harness, 3).center());
@@ -619,6 +647,13 @@ const SCENES: [(&str, Option<&str>, Scene); 11] = [
         wheel(harness, MouseWheelUnit::Point, 420.0);
     }),
     ("10-own", Some(VALORANT), |_| {}),
+    ("11-single", None, to_single),
+    ("12-single-lit", None, |harness| {
+        to_single(harness);
+        harness.hover_at(card_rect(harness, 17).center());
+        harness.step();
+        harness.step();
+    }),
     ("6-heading", None, |harness| {
         harness.hover_at(harness.get_by_label_contains("Ahri, Ranked").rect().center());
         harness.step();
@@ -732,4 +767,37 @@ fn headings_of_their_own_may_show_the_same_pictures_and_words() {
     // `settle` looks for ids used twice.
     let (harness, ..) = stage_of((host, addons), only(LEAGUE), Theme::Dark, BOARD);
     assert_eq!(harness.query_all_by_label_contains("12 / 3 / 9").count(), 2);
+}
+
+#[test]
+fn a_single_clip_says_its_groups_result_as_a_word_or_as_its_dot() {
+    // On the card of clip 17: whether the word stands there, and the dot.
+    let result = |harness: &Harness<'_, App>| {
+        let card = card_rect(harness, 17);
+        let (mut has_word, mut has_dot) = (false, false);
+        for clipped in &harness.output().shapes {
+            match &clipped.shape {
+                egui::Shape::Text(text) if card.contains(text.pos) => {
+                    has_word |= text.galley.text() == "Victory";
+                }
+                egui::Shape::Circle(dot) if card.contains(dot.center) => {
+                    has_dot |= dot.fill == ui_theme::theme::DARK.success;
+                }
+                _ => {}
+            }
+        }
+        (has_word, has_dot)
+    };
+    for (line, has_word) in [("ARAM", true), ("Ranked Solo with four friends", false)] {
+        let (host, addons) = host();
+        let mut groups = league();
+        groups[2].heading.line = line.to_owned();
+        host.show("league", "wall", About::Library(LEAGUE.to_owned()), Content::Groups(groups));
+        let (mut harness, ..) = stage_of((host, addons), Filter::default(), Theme::Dark, BOARD);
+        assert_eq!(result(&harness), (has_word, true), "{line}");
+        harness.hover_at(card_rect(&harness, 17).center());
+        harness.step();
+        harness.step();
+        assert_eq!(result(&harness), (true, true), "under the pointer the word says it: {line}");
+    }
 }

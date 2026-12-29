@@ -207,6 +207,8 @@ fn net_the_speed_test_leaves_nothing_in_the_cloud() {
     rig.service.until("every connection sends again", |state| state.stalling == 16);
     running.recorder_says(&in_game());
     rig.service.until("the test gave its space back", |state| state.uploads.is_empty());
+    // What moves by itself reaches the page once a second.
+    running.pass(1);
     let page = running.until(|page| page.overview.going.is_empty());
     assert_eq!(page.speed.found, Some(found), "the old result stands");
     running.stop();

@@ -196,6 +196,10 @@ pub enum FromHost {
         clips: Vec<ClipId>,
         bytes: u64,
         to: String,
+        /// Whether it heard the user's sound or saw their keys by now, and so may send some of
+        /// that; to be allowed to is not yet to know.
+        #[serde(default)]
+        knows_user: bool,
     },
     CancelAsk(u64),
     /// These clips were changed, made or deleted for an add-on; an empty list means any may have.

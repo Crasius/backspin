@@ -148,6 +148,13 @@ pub fn discard(published: &Published) {
     run::order(Op::Storage(StorageOp::Discard(published.files())));
 }
 
+/// Files may have been deleted at a [`Signed`] place, as when a plan ended: takes the copies that
+/// lie there no more out of the clips, also while the storage is closed. A list that fails decides
+/// nothing.
+pub async fn recheck() -> Result {
+    run::work_only(Op::Storage(StorageOp::Recheck)).await
+}
+
 /// How many clips of this library have their video nowhere else.
 pub async fn only_there() -> Result<u32> {
     run::work(Op::Storage(StorageOp::OnlyThere), answer::COUNT).await

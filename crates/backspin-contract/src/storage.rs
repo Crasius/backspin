@@ -44,6 +44,10 @@ pub struct Storage {
     /// The same in two or three words, for the card of a clip that waits for it: `Waits: sign in`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub waits: String,
+    /// Why not even the clips that lie there can be used now, in the user's words: `Sign in to use
+    /// this clip.` Whoever plays one or brings it back reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away: Option<String>,
     /// The space of a place that has a limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<Space>,
@@ -69,6 +73,7 @@ impl Storage {
             line: None,
             closed: None,
             waits: String::new(),
+            away: None,
             space: None,
             cache: None,
             keeps: Vec::new(),
@@ -279,6 +284,10 @@ impl Days {
 pub struct Space {
     pub used: u64,
     pub limit: u64,
+    /// What does not fit is held back only by uploads that ran out of time, which goes by itself:
+    /// the app does not call the place full.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_held: bool,
 }
 
 /// How it goes, for the add-on's own page.
@@ -325,7 +334,9 @@ pub struct StorageState {
     /// Clips on their way into the library.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bringing: Option<Bringing>,
-    /// What the last [`StorageOp::BringBack`] came to, while Backspin runs.
+    /// What the last [`StorageOp::BringBack`] came to, while Backspin runs. A look at a [`Signed`]
+    /// place that Backspin made by itself and that broke off is here too, with no clip and the
+    /// reason; the next one that ends well takes the reason away.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brought: Option<Brought>,
 }
@@ -516,6 +527,10 @@ pub enum StorageOp {
     /// Gives up what [`StorageOp::Publish`] made for a link that did not come to be. A file that is
     /// not of its making stays.
     Discard(Vec<String>),
+    /// The files of a [`Signed`] place may have been deleted there, as when a plan ended: the copies
+    /// whose file its list names no more leave the clips. It is done while the storage is closed too.
+    /// Nothing, or why nobody could tell; then every copy stays.
+    Recheck,
     /// How many clips of this library have their video nowhere else ([`crate::answer::COUNT`]).
     OnlyThere,
     /// The clips of this library whose copies these files are ([`crate::answer::CLIPS_OF`]).
@@ -558,6 +573,9 @@ pub enum MakingStep {
     /// The clip goes up itself, as one the user asked for, and it waits or failed: the app says so
     /// on its card, so the add-on says nothing there.
     Held,
+    /// The video is there, and only the page's pictures still go up: the last step, in which the
+    /// add-on makes the link as soon as it has the files.
+    Linking,
     /// What this version does not know yet.
     #[serde(other)]
     Newer,
@@ -660,6 +678,10 @@ pub struct Begin {
     pub bytes: u64,
     /// The size of every part but the last.
     pub part_bytes: u64,
+    /// The speed test, which is given up instead of finished: that it does not fit is no news about
+    /// the space.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_test: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

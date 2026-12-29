@@ -90,7 +90,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
-| `app::tell(text: impl Into<String>)` | A quiet line at the edge of the window. |
+| `app::tell(text: impl Into<String>)` | A quiet line at the edge of the window: something is done. |
+| `app::note(text: impl Into<String>)` | A quiet line that only says something: nothing was made or changed. |
 | `app::tell_and_open(text: impl Into<String>, opens: Target)` | A quiet line that opens something when it is clicked: a clip that was just made, a page. |
 | `app::confirm(title: impl Into<String>, text: impl Into<String>, yes: impl Into<String>).await -> Result` | Asks before something happens; the handler goes on only when the user says yes. |
 | `app::confirm_danger(title: impl Into<String>, text: impl Into<String>, yes: impl Into<String>).await -> Result` | `confirm` for something that cannot be taken back. |
@@ -181,13 +182,17 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 |---|---|
 | `storage::state() -> StorageState` | How it goes. |
 | `storage::check().await -> Result` | Looks whether the place can be used: writes a small file, reads it back, removes it. |
+| `storage::show()` | The user came to the page: what it shows is looked up now. |
 | `storage::pause(is_paused: bool)` | Holds the clips that go by themselves, or lets them go on. |
 | `storage::try_again()` | Goes on after the place refused, and with the clips that did not go. |
 | `storage::measure()` | Tests how fast the line is; `StorageState::speed` has the result. |
 | `storage::send(clips: impl IntoIterator<Item = ClipId>)` | Sends clips now, however old they are. |
 | `storage::bring_back().await -> Result<u32>` | Puts the clips that lie there and are missing in this library into it; how many. |
 | `storage::publish(clip: ClipId, quality: Quality) -> Publish` | Brings what a public link to the clip plays to a `Signed` place: the clip itself when browsers play it, else a copy made for them. |
+| `storage::plays(clip: ClipId, account: &str) -> Plays` | What public links to the clip play, before one is made: `account` is that of the `Signed` place. |
 | `storage::discard(published: &Published)` | Gives up the files of a link that did not come to be. |
+| `storage::recheck().await -> Result` | Files may have been deleted at a `Signed` place, as when a plan ended: takes the copies that lie there no more out of the clips, also while the storage is closed. |
+| `storage::only_there().await -> Result<u32>` | How many clips of this library have their video nowhere else. |
 | `storage::clips_of(files: Vec<String>).await -> Result<Vec<(String, ClipId)>>` | The clips of this library whose copies these files at the place are. |
 
 ## A place, after the line that adds it

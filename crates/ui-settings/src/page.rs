@@ -15,7 +15,6 @@ mod saved;
 mod wire;
 
 pub use self::addons::{AddonKey, AddonRow, GamePart};
-pub use self::addons::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use self::kinds::{Action, Looks, Page, Section, Setup};
 use self::wire::Wire;
@@ -29,7 +28,7 @@ use bsp_store::AppPaths;
 use bsp_store::games_file;
 use bsp_store::library::view::GameUsage;
 use egui::{Context, Ui};
-use ui_base::platform::{PickExe, PickFolder, PickPicture};
+use ui_base::platform::{PickExe, PickFolder, PickPicture, PickedFolder};
 
 use crate::activity::{ActivityLog, Level};
 use crate::drive::SsdCheck;
@@ -245,15 +244,6 @@ impl SettingsPage {
         }
         crate::ui::page(ui, self, page, query, now);
         self.action.take()
-    }
-
-    /// Opens the folder picker in `start`, for what the shell asks beside the settings.
-    pub fn pick_folder(
-        &self,
-        start: &std::path::Path,
-        ctx: &Context,
-    ) -> std::sync::mpsc::Receiver<ui_base::platform::PickedFolder> {
-        (self.pick_folder)(start, ctx)
     }
 
     /// The parts add-ons have on games' pages, each a tab of its own beside the game's.
@@ -551,9 +541,18 @@ impl SettingsPage {
         self.looks = looks;
     }
 
-    /// The move of clips as it is now; `None` takes its card away.
-    pub fn set_moving(&mut self, moving: Option<Moving>) {
-        self.places.set_moving(moving);
+    /// Opens Change's folder picker in `start`, for a folder the shell asks the user for.
+    pub fn pick_folder(
+        &self,
+        start: &std::path::Path,
+        ctx: &Context,
+    ) -> std::sync::mpsc::Receiver<PickedFolder> {
+        (self.pick_folder)(start, ctx)
+    }
+
+    /// Whether the search `query` finds "Move clips" ([`Action::MoveClips`]).
+    pub fn finds_move(&self, query: &str) -> bool {
+        crate::ui::table::search::finds_move(self, query)
     }
 
     /// The microphone's last level the recorder's meter sent, if any came.

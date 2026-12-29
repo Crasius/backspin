@@ -25,6 +25,8 @@ pub(super) struct PageOut {
     pub(super) editor: Vec<EditorAction>,
     /// What the Add-ons page or an add-on's asked.
     pub(super) host: Option<host::manage::list::Asked>,
+    /// What the card of a storage's page asked.
+    pub(super) moves: Option<addons::ui::move_card::Asked>,
     /// The library head's state button, which opens the quick settings (`quick`).
     pub(super) state: Option<egui::Response>,
 }
@@ -156,6 +158,7 @@ fn show_library(app: &mut App, ui: &mut Ui, rect: Rect, out: &mut PageOut) {
     });
     let below = Rect::from_min_max(pos2(rect.left(), top.cursor().top()), rect.max);
     let mut view = view.with_places(&app.host.places, &mut app.pictures);
+    view.is_covered = app.host.asks.is_open();
     ui_widgets::within(&mut page, below, |ui| library.show(ui, &mut view));
     out.library = view.actions;
 }
@@ -190,7 +193,8 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
     let (bar, content) = frame::sidebar::split(rect);
     let found = app.settings.finds(&app.settings_query);
     let items = host::pages::in_settings(&mut app.host);
-    let query = (&mut app.settings_query, found.as_slice(), None);
+    let moves = addons::ui::places::found_move(app);
+    let query = (&mut app.settings_query, found.as_slice(), moves);
     let tips = ui_settings::asks_for_tips(&app.settings);
     out.nav = frame::sidebar::show(ui, bar, current, query, (&items, tips));
     let mut page = ui.new_child(UiBuilder::new().id_salt(current).max_rect(content));
@@ -206,7 +210,10 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
         Page::Addons => show_addons(app, &mut page, content, out),
         Page::OneAddon(slot) => show_form(app, &mut page, content, slot, out),
         Page::OwnSettings(slot) => {
-            out.host = host::pages::settings_page(app, &mut page, content, slot);
+            let now = ui.input(|input| input.time);
+            let card = addons::ui::move_card::of(app, current, now);
+            (out.host, out.moves) =
+                host::pages::settings_page(app, &mut page, content, (slot, card.as_ref()));
         }
         Page::Library | Page::Own(_) => {}
     }

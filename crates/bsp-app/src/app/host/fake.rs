@@ -40,10 +40,10 @@ struct Inner {
     revision: Cell<u64>,
     is_up: Cell<bool>,
     down: RefCell<Option<String>>,
-    /// The language the app told it.
-    language: RefCell<String>,
     /// It keeps its word on what changed to itself ([`FakeHost::hold`]).
     is_held: Cell<bool>,
+    /// What the app speaks; empty before it said so.
+    language: RefCell<String>,
 }
 
 impl FakeHost {
@@ -171,14 +171,14 @@ impl Link for FakeHost {
                 self.show(*view, &piece);
                 self.0.shown.borrow_mut().push((*view, piece));
             }
+            ToHost::Language(tag) => {
+                self.0.language.borrow_mut().clone_from(tag);
+                self.list();
+            }
             ToHost::Switch { addon, is_on } => self.change(addon, |addon| {
                 addon.is_on = *is_on;
                 addon.condition = Condition::Resting;
             }),
-            ToHost::Language(tag) => {
-                self.0.language.replace(tag.clone());
-                self.list();
-            }
             ToHost::Reload { addon } => {
                 self.change(addon, |addon| addon.condition = Condition::Working);
             }

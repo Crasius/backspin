@@ -212,7 +212,7 @@ fn touched<'d>(
     } else if response.double_clicked() && d.act(node, On::Open, Value::None) {
     } else if response.clicked() {
         if controls::takes_click(node) {
-            controls::clicked(d, node);
+            controls::clicked(d, node, response);
         } else if has_lines {
             set_open(ui, id, !is_open);
         }
@@ -329,7 +329,7 @@ fn tools<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect: 
             menus::show(d, ui, &response, entries);
             is_open |= menu::is_open(ui, &response);
         } else if response.clicked() {
-            controls::clicked(d, tool);
+            controls::clicked(d, tool, &response);
         }
         right -= TOOL;
     }
@@ -519,8 +519,7 @@ fn move_line(d: &Drawer<'_, '_>, at: usize, pressed: &impl Fn(Modifiers, Key) ->
         let Some(to) = to.and_then(|to| lines.get(to)) else { continue };
         let Some(takes) = &to.node.look.takes else { continue };
         let says = if spot == Spot::On { &takes.items } else { &takes.beside };
-        let is_open = !says.is_empty() && !takes.refuses.contains(item);
-        if is_open && pressed(Modifiers::ALT, key) {
+        if !says.is_empty() && pressed(Modifiers::ALT, key) {
             let drop = Drop { item: Some(item.clone()), spot, ..Drop::default() };
             d.act(to.node, On::Drop, Value::Drop(drop));
             return true;

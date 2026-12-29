@@ -118,7 +118,6 @@
     "needs_addon": "Necesita su add-on"
   },
   "fail": {
-    "input": "No se pudieron quitar los datos de inputs {named, select, true {de “{title}”} other {del clip}}: {reason}",
     "star": "No se pudo agregar {named, select, true {“{title}”} other {el clip}} a favoritos: {reason}",
     "unstar": "No se pudo quitar {named, select, true {“{title}”} other {el clip}} de favoritos: {reason}",
     "rename": "No se pudo cambiar el nombre {named, select, true {de “{title}”} other {del clip}}: {reason}",
@@ -136,12 +135,6 @@
   },
   "scan": {
     "lost": "No se pudo leer la carpeta de clips. {why}"
-  },
-  "remove_input": {
-    "title": "¿Quitar los datos de inputs de “{title}”?",
-    "body": "Se eliminan los movimientos del mouse y las teclas grabados con este clip. El video se queda. Esto no se puede deshacer.",
-    "yes": "Quitar datos",
-    "done": "Se quitaron los datos de inputs {named, select, true {de “{title}”} other {del clip}}."
   },
   "deleted": {
     "one": "Se eliminó {named, select, true {“{title}”} other {el clip}} de forma permanente.",
@@ -290,12 +283,10 @@
     "trim": "Recortar",
     "reveal": "Mostrar en carpeta",
     "split": "Dividir en clips",
-    "remove_input": "Quitar datos de inputs",
     "about": "Sobre este clip",
     "organise": "Organizar",
     "make": "Crear",
     "share": "Compartir",
-    "storage": "Almacenamiento",
     "edit_presets": "Editar presets…",
     "own_settings": "Los del juego de cada clip",
     "many": {

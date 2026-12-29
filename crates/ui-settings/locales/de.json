@@ -104,14 +104,13 @@
     "clean_up_also": "löschen alter tage",
     "places": "Kopien außerhalb dieses PCs",
     "places_also": "cloud hochladen backup sicherung online netzwerkfreigabe nas s3",
-    "move_also": "umziehen übertragen kopieren speicher ort cloud netzwerkfreigabe nas s3",
+    "move_hint": "Von einem Speicherort auf diesen PC, in einen Ordner oder in einen anderen Speicher.",
+    "move_also": "umziehen übertragen kopieren zurückholen alle herunterladen exportieren export sichern kündigen abo speicher ort cloud netzwerkfreigabe nas s3 usb",
     "start_with_windows": "Mit Windows starten",
     "start_with_windows_hint": "Startet im Infobereich, bereit zur Aufnahme.",
     "start_with_windows_also": "autostart",
     "theme": "Design",
     "theme_also": "dunkel hell",
-    "look": "Farben",
-    "look_also": "aussehen design",
     "clip_sound": "Ton beim Speichern eines Clips",
     "clip_sound_hint": "Die einzige Rückmeldung, während du spielst.",
     "best_clip": "Besten Clip jedes Tages groß zeigen",
@@ -168,7 +167,9 @@
     "own_licence": "Backspin",
     "language": "Sprache",
     "language_hint": "Wechselt sofort, ohne Neustart.",
-    "language_also": "english deutsch englisch übersetzung language"
+    "language_also": "english deutsch englisch übersetzung language",
+    "look": "Farben",
+    "look_also": "aussehen design"
   },
   "page": {
     "keys": "Tasten",
@@ -505,7 +506,6 @@
     "open": "Öffnen",
     "edit": "Bearbeiten",
     "done": "Fertig",
-    "start": "Starten",
     "undo": "Rückgängig",
     "reset": "Zurücksetzen",
     "remove": "Entfernen",
@@ -561,18 +561,6 @@
     "board": "aufgenommene Tasten",
     "none": "Keine",
     "left_hand": "Linke Hand"
-  },
-  "move": {
-    "keep": "Behalten",
-    "delete": "Löschen",
-    "from": "Von",
-    "to": "Nach",
-    "copies": "Kopien in {place}",
-    "checked": "Sobald in {place} eine geprüfte Kopie liegt.",
-    "when": "Nur solange Backspin offen ist und kein Spiel läuft.",
-    "start": "Verschieben der Clips starten",
-    "yes": "Verschieben und löschen",
-    "moved": "Clips verschoben"
   },
   "place": {
     "only_here": "Nur auf diesem PC",
@@ -756,7 +744,8 @@
     "hint": "Versuch ein anderes Wort, etwa Mikrofon, Bitrate oder Ordner.",
     "title": "Suchergebnisse",
     "none": "Keine Einstellung passt zu „{query}“.",
-    "open": "{page} für {row} öffnen"
+    "open": "{page} für {row} öffnen",
+    "open_move": "Clips verschieben öffnen"
   },
   "language": {
     "system": "Sprache von Windows"

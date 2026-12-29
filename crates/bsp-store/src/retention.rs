@@ -1,6 +1,5 @@
-//! Which clips retention removes (rule `desktop`, Clip library): pure, so it is planned and
-//! tested without a disk; the caller deletes the plan for good with
-//! [`crate::library::delete_clips`].
+//! Which clips retention removes (rule `desktop`, Clip library): [`plan`] is pure, so it is
+//! planned and tested without a disk; [`Limits::enforce`] deletes what it chose for good.
 //!
 //! Rules:
 //! - Only auto clips and long recordings are ever candidates. Manual clips, exports and
@@ -19,8 +18,24 @@
 //!   add-on is back. The plan takes the clips whose video is on this PC
 //!   (`LibraryScan::entries`), so a clip only on a copy is never a candidate, and nothing here
 //!   deletes a copy.
+//!
+//! **Decided again before each delete.** The plan is made over the library in memory, and the app's
+//! move of clips may take a clip's copy away while the plan is carried out: the old entry would
+//! still name that copy, and the video, the last one, would go on its word. So
+//! [`Limits::enforce`] looks at each clip once more on the disk, under the clip's lock and in one
+//! go with its delete (`crate::library::delete_clips_if`): a clip on its way
+//! ([`crate::library::clip_move`]) stays, and so does one that is protected or held by now, or
+//! that would lose more than the plan said.
+//!
+//! The move does its part in the other order. Before it asks a place to delete its copy, it marks
+//! the video that stays here as brought back, under the same lock, and then looks whether that
+//! video is still there. If the limits had the lock first, the video is gone, the move sees that,
+//! and the copy stays. If the move had it first, the limits read the mark. There is no third
+//! order, because neither side can look and act apart. A video the move fetched needs no mark while
+//! the move runs: its clip is written down as on its way before the fetch begins.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use bsp_model::clip::{ClipKind, Label};
 use bsp_model::ids::ClipId;
@@ -28,7 +43,8 @@ use bsp_model::settings::StorageSettings;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
-use crate::library::{ClipEntry, Removes};
+use crate::library::clip_move::on_the_way;
+use crate::library::{ClipEntry, DeleteOutcome, Removes, Trigger, delete_clips_if};
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -113,6 +129,34 @@ pub fn plan(
     RetentionPlan { remove, freed }
 }
 
+/// What the limits ask again of each clip directly before its delete (module doc, Decided again).
+#[derive(Clone, Debug)]
+pub struct Limits {
+    pub usable: UsableAddons,
+    /// The app's file of the clips on their way (`AppPaths::clip_move_file`).
+    pub moving: PathBuf,
+    /// The rule for the log, as [`Trigger::Retention`] names it.
+    pub rule: String,
+}
+
+impl Limits {
+    /// Deletes for good what a plan removes of `entries`, the clips it chose (module doc).
+    pub fn enforce(&self, entries: &[ClipEntry]) -> DeleteOutcome {
+        let trigger = Trigger::Retention { rule: &self.rule };
+        delete_clips_if(entries, trigger, &|seen, now| self.still_takes(seen, now))
+    }
+
+    fn still_takes(&self, seen: &ClipEntry, now: &ClipEntry) -> bool {
+        let now_removes = Removes::by_retention(now);
+        let takes_more =
+            now_removes == Removes::WholeClip && Removes::by_retention(seen) != now_removes;
+        !takes_more
+            && !is_protected(now)
+            && !is_held(now, &self.usable)
+            && !on_the_way(&self.moving).contains(&now.id)
+    }
+}
+
 fn is_protected(entry: &ClipEntry) -> bool {
     let sidecar = &entry.sidecar;
     sidecar.favourite || sidecar.brought_back || sidecar.labels.contains(&Label::Kept)
@@ -126,7 +170,8 @@ fn is_held(entry: &ClipEntry, usable: &UsableAddons) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scratch::{copy_of, entry, sidecar};
+    use crate::library::{KeptReason, scan, update_sidecar};
+    use crate::scratch::{Scratch, copy_of, entry, sidecar, write_clip};
 
     const NOW: i64 = 100 * DAY_MS;
 
@@ -249,6 +294,45 @@ mod tests {
             let plan = plan(&entries, &storage(0, 0, Some(30)), &usable, at(NOW));
             assert_eq!(removes(&plan), [(2, Removes::WholeClip)], "{usable:?}");
             assert_eq!(plan.freed, ByteSize::from_mib(10));
+        }
+    }
+
+    /// What a move changed after the plan was made: the copy at the place is gone and the video is
+    /// marked, or gone without a mark, or the clip is on its way. The old entry still names the copy.
+    /// Each clip keeps its video; one that is as it was loses it.
+    #[test]
+    fn a_clip_that_changed_since_the_plan_is_left_alone() {
+        type Change = fn(&mut bsp_model::clip::Sidecar);
+        let marked: Change = |now| {
+            now.copies.clear();
+            now.brought_back = true;
+        };
+        let cases: [(&str, Change, bool, bool); 4] = [
+            ("as it was", |_| {}, false, false),
+            ("brought back", marked, false, true),
+            ("without its copy", |now| now.copies.clear(), false, true),
+            ("on its way", |_| {}, true, true),
+        ];
+        for (name, change, is_moving, stays) in cases {
+            let scratch = Scratch::new("retention-again");
+            let paths = scratch.paths();
+            write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 0), b"video");
+            let entry = scan(&paths).entries.remove(0);
+            let copy = copy_of(&entry, true);
+            let seen = update_sidecar(&entry, |now| now.copies.push(copy)).unwrap();
+            update_sidecar(&seen, change).unwrap();
+            let moving = paths.clip_move_file();
+            if is_moving {
+                let text = format!(r#"{{"fetched":["{}"]}}"#, seen.id);
+                crate::atomic::write(&moving, text.as_bytes()).unwrap();
+            }
+            let usable = UsableAddons::from_ids([bsp_model::addon::CLOUD_S3]);
+            let limits = Limits { usable, moving, rule: String::new() };
+            let done = limits.enforce(std::slice::from_ref(&seen));
+            assert_eq!(seen.video_path.exists(), stays, "{name}");
+            let why = stays.then_some(&KeptReason::Changed);
+            assert_eq!(done.kept_reason(seen.id), why, "{name}");
+            assert!(seen.sidecar_path.exists(), "{name}");
         }
     }
 

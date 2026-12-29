@@ -57,10 +57,6 @@ struct Guarded<W: ?Sized> {
 }
 
 impl Writes for Guarded<dyn Writes> {
-    fn remove_input(&self, entry: &ClipEntry) -> io::Result<ClipEntry> {
-        self.writes.remove_input(entry)
-    }
-
     fn set_favourite(&self, entry: &ClipEntry, is_favourite: bool) -> io::Result<ClipEntry> {
         self.writes.set_favourite(entry, is_favourite)
     }

@@ -32,6 +32,7 @@ use super::manage::list::{Asked, TITLE};
 use super::parts::AppParts;
 use super::{Host, Slot};
 use crate::app::App;
+use crate::app::addons::ui::move_card::{self, Card};
 use crate::app::nav::Page;
 
 /// The width a word in the head takes at most; the state line needs its own.
@@ -291,20 +292,30 @@ pub fn settings_head(ui: &mut Ui, content: Rect, title: &str) -> Rect {
     content.with_min_y(band.bottom())
 }
 
-/// An add-on's page in the settings, in `content` under its head. Until the add-on has shown
-/// something, and when it stopped or is off, the place says so in the app's words. What the user
-/// asked of it.
-pub fn settings_page(app: &mut App, ui: &mut Ui, content: Rect, slot: Slot) -> Option<Asked> {
-    let Some(added) = added(&app.host, slot) else {
-        let below = settings_head(ui, content, TITLE.get());
+/// The page of `slot` in the settings, in `content` under its head and under the `card` a storage's
+/// page has. Until the add-on has shown something, and when it stopped or is off, the place says so
+/// in the app's words. What the user asked of the add-on and of the card.
+pub fn settings_page(
+    app: &mut App,
+    ui: &mut Ui,
+    content: Rect,
+    (slot, card): (Slot, Option<&Card>),
+) -> (Option<Asked>, Option<move_card::Asked>) {
+    let added = added(&app.host, slot);
+    let title = added.as_ref().map_or_else(|| TITLE.get().to_owned(), |added| title(added));
+    let mut below = settings_head(ui, content, &title);
+    let mut moves = None;
+    if let Some(card) = card {
+        (below, moves) = move_card::show(ui, below, card);
+    }
+    let Some(added) = added else {
         say(ui, below, t!("addons.page_off"));
-        return None;
+        return (None, moves);
     };
-    let below = settings_head(ui, content, &title(&added));
     let addons = app.host.places.addons();
     let addon = addons.iter().find(|own| own.package.id == added.addon);
     let shows = app.host.places.show(&added, About::None).is_some();
-    match addon.map(|own| &own.condition) {
+    let asked = match addon.map(|own| &own.condition) {
         Some(Condition::Paused(why)) => stopped(ui, below, (&added.addon, why)),
         Some(Condition::Stopped(why)) if !shows => stopped(ui, below, (&added.addon, why)),
         _ if !shows => {
@@ -315,7 +326,8 @@ pub fn settings_page(app: &mut App, ui: &mut Ui, content: Rect, slot: Slot) -> O
             draw(app, ui, below, (&added, &About::None), |_, _| {});
             None
         }
-    }
+    };
+    (asked, moves)
 }
 
 /// Why the add-on shows nothing, with the way to start it again under it.

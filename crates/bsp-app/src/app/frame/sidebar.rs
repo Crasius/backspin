@@ -99,7 +99,8 @@ pub fn support_rect(rect: Rect) -> Rect {
 
 /// Draws the sidebar into `rect` with `current` shown, `query` in the search, the pages it `found`,
 /// the page of "Move clips" when it finds that (`moves`),
-/// and the add-ons' pages with their titles (`addon_pages`), with the support link when the build `asks_for_tips`; what the user asked for.
+/// and the add-ons' pages with their titles (`addon_pages`), with the support link when the build
+/// `asks_for_tips`; what the user asked for.
 pub fn show(
     ui: &mut Ui,
     rect: Rect,

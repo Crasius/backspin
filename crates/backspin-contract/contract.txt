@@ -327,6 +327,7 @@ Target
   | Page (String)
   | Settings (String)
   | Clip clip: ClipId at?: Option<Span>
+  | Details (ClipId)
   | Wall (Shows)
   | Url (String)
   | Folder (ClipId)
@@ -548,6 +549,7 @@ Contribution
   title?: String
   icon?: Option<Icon>
   game?: Option<String>
+  title_of_many?: String
   group?: Option<Topic>
   submenu?: Option<String>
   action?: Option<String>
@@ -558,8 +560,15 @@ Contribution
   needs_input?: bool
   needs_filter?: bool
   one_clip?: bool
+  changes_clip?: bool
+  on_selection?: Option<SelectionButton>
   does?: Does
   stands?: Option<[f32;2]>
+SelectionButton
+  label?: String
+  hint?: String
+  name_of_one?: String
+  name_of_many?: String
 Subject
   | None
   | Whether
@@ -624,9 +633,11 @@ Card
 Badge
   icon?: Option<Icon>
   text?: String
+  long_text?: String
   tone?: Tone
   hint?: String
   progress?: Option<f32>
+  step?: Option<[u8;2]>
 
 == storage, generation 1 of its own
 Storage
@@ -807,6 +818,7 @@ Align
   | Center
   | End
   | Stretch
+  | Baseline
 Weight
   | Normal
   | Primary
@@ -830,10 +842,12 @@ Look
   is_renaming?: bool
   disabled_because?: Option<String>
   hint?: String
+  name?: String
   drags?: Option<String>
   takes?: Option<Takes>
   shows?: Option<Shows>
   menu?: Vec<MenuEntry>
+  is_alone?: bool
 Node
   kind?: Kind
   look?: Look
@@ -845,13 +859,25 @@ Shows
   title?: String
   clips?: Vec<ClipId>
   key?: String
+  empty?: Option<Box<EmptyWall>>
+EmptyWall
+  icon?: Option<Icon>
+  title?: String
+  text?: String
+  way?: String
+Counted
+  one?: String
+  many?: String
+Refuses
+  items?: Vec<String>
+  because?: String
+  beside?: Option<bool>
 Takes
-  clips?: String
-  moves?: String
+  clips?: Counted
+  moves?: Counted
   items?: String
   beside?: String
-  refuses?: Vec<String>
-  because?: String
+  refuses?: Vec<Refuses>
 Drop
   clips?: Vec<ClipId>
   item?: Option<String>
@@ -863,12 +889,14 @@ Spot
   | On (and whatever is newer)
 MenuEntry
   label?: String
+  detail?: String
   icon?: Option<Icon>
   disabled_because?: Option<String>
   is_checked?: bool
   is_danger?: bool
   key?: String
   entries?: Vec<MenuEntry>
+  note?: String
   action?: Option<u32>
 On
   | Click
@@ -879,6 +907,9 @@ On
   | Pick
   | Create
   | Open
+  | Remove
+  | Set
+  | Leave
 Reaction
   on: On
   action: u32
@@ -892,6 +923,7 @@ Value
   | Drop (Drop)
   | Range first: u32 count: u32
   | Picked key: String is_on: bool
+  | Set key: String value: u32
   | Placed key: String at: [f32;2] size: [f32;2]
   | Newer (and whatever is newer)
 Choice
@@ -928,6 +960,9 @@ Kind
   | Toggle label?: String is_on: bool
   | Check label: String is_on: bool
   | Field text: String placeholder?: String is_secret?: bool lines?: u16 suggestions?: Vec<String> takes_focus?: bool icon?: Option<Icon>
+  | Opener label: String key?: String
+  | Tokens tokens: Vec<String> placeholder: String
+  | Finder text: String placeholder: String
   | Number value: f64 min: f64 max: f64 step: f64 unit?: String
   | Slider value: f64 min: f64 max: f64 step: f64 unit?: String
   | Select choices: Vec<Choice> chosen?: Option<u32>
@@ -935,7 +970,10 @@ Kind
   | Tabs choices: Vec<Choice> chosen: u32
   | Menu label: String icon?: Option<Icon> entries: Vec<MenuEntry>
   | Item label: String icon?: Option<Icon> trailing?: String starts_closed?: bool
-  | Picker rows: Vec<PickRow> placeholder: String create?: Option<String>
+  | Shelf one: String all: String show: String hide: String
+  | Tick label: String icon?: Option<Icon> is_on: bool hue?: Option<u32> by_itself?: String
+  | Sentence icon?: Option<Icon> start: String phrases?: Vec<Phrase>
+  | Picker rows: Vec<PickRow> placeholder?: String create?: Option<Create> most?: u32 is_one?: bool
   | List count: u32 row_height: f32 first?: u32
   | Clips clips: Vec<ClipId> in_one_line?: bool
   | Player (ClipId)
@@ -953,10 +991,31 @@ Sizing
   | No
   | Free
   | Shape
+Phrase
+  key?: String
+  lead?: String
+  value?: String
+  name?: String
+  hint?: String
+Create
+  label?: String
+  hint?: String
 PickRow
   key?: String
   label?: String
+  path?: String
   icon?: Option<Icon>
   is_on?: Option<bool>
+  is_action?: bool
+  is_danger?: bool
   detail?: String
+  hint?: String
   group?: String
+  count?: Option<Count>
+  choices?: Vec<String>
+  chosen?: u32
+Count
+  value?: u32
+  least?: u32
+  fewer?: String
+  more?: String

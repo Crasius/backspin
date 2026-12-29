@@ -16,7 +16,9 @@
 //! shows a caret and opens its entries beside it when the pointer comes onto it, on its click, on
 //! Right or Enter; Left and Escape close the sub menu and give the focus back to its item, a second
 //! Escape closes the menu. [`open_sub_below`] opens a menu with one sub menu open and its first
-//! entry focused (the X key). An open sub menu belongs to its item's words: it stays with them when
+//! entry focused (the X key). An item with [`Entry::variants`] is a choice itself as well: its click
+//! and Enter pick it, and its sub menu, which opens on the pointer and on Right, holds the other
+//! ways to do the same ("Share link" with a quality). An open sub menu belongs to its item's words: it stays with them when
 //! an entry comes or goes above. There is one level; what would be a second one stands in the same
 //! list under a line of its own ([`Entry::Caption`]).
 //!
@@ -81,7 +83,8 @@ pub struct Item<'a> {
     pub columns: Option<[&'a str; 2]>,
     /// 1 to 9: the digit that picks the item, drawn as a key cap.
     pub digit: Option<u8>,
-    /// The menu that opens beside the item; the item itself is then no choice.
+    /// The menu that opens beside the item; the item itself is then no choice, unless
+    /// `on_pick` makes it one.
     pub sub: Option<&'a Menu<'a>>,
     /// How the item stands, at its right end.
     pub state: Option<State<'a>>,
@@ -94,6 +97,8 @@ pub enum OnPick {
     /// It closes the menu; one with a sub menu opens that and is no choice.
     #[default]
     Close,
+    /// It closes the menu, also for an item with a sub menu ([`Entry::variants`]).
+    CloseAsVariant,
     /// It leaves the menu open ([`Entry::stays_open`]).
     Stay,
 }
@@ -178,9 +183,10 @@ impl<'a> Menu<'a> {
             || !matches!(item, Some(Entry::Item(item)) if item.on_pick == OnPick::Stay)
     }
 
-    /// Whether a pick of `entry` itself chooses it: one without a sub menu.
+    /// Whether a pick of `entry` itself chooses it: one without a sub menu, or one whose sub
+    /// menu holds its variants.
     fn chooses(&self, entry: usize) -> bool {
-        matches!(self.entries.get(entry), Some(Entry::Item(item)) if item.sub.is_none())
+        matches!(self.entries.get(entry), Some(Entry::Item(item)) if item.sub.is_none() || item.on_pick == OnPick::CloseAsVariant)
     }
 }
 
@@ -275,6 +281,13 @@ impl<'a> Entry<'a> {
     #[must_use]
     pub fn submenu(self, menu: &'a Menu<'a>) -> Self {
         self.map(|item| Item { sub: Some(menu), ..item })
+    }
+
+    /// The menu beside the item holds other ways to do what the item does when it is picked
+    /// itself (module doc, Sub menus).
+    #[must_use]
+    pub fn variants(self, menu: &'a Menu<'a>) -> Self {
+        self.map(|item| Item { sub: Some(menu), on_pick: OnPick::CloseAsVariant, ..item })
     }
 
     /// How the item stands, at its right end, in the place of a shortcut.

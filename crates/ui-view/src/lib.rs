@@ -3,6 +3,7 @@
 //! - [`places`]: where something can be added, who did, and what it shows there now.
 //! - [`Painter`]: a view's tree drawn with the app's own widgets, and what the user does to it sent
 //!   back.
+//! - [`popup`]: a small dialog of an add-on's own, under what the user picked in it.
 //! - [`drawing`]: free shapes, in a view or over the player's picture.
 //! - [`looks`]: the colours add-ons bring, for the app or for their own pages.
 //! - [`form`]: an add-on's settings.
@@ -20,6 +21,7 @@ mod nodes;
 pub mod painter;
 pub mod parts;
 pub mod places;
+pub mod popup;
 #[cfg(test)]
 mod tests;
 
@@ -28,6 +30,6 @@ pub use controls::menus::shortcut;
 pub use looks::Looks;
 pub use painter::Painter;
 pub use parts::{NoParts, NoPictures, Parts, Pictures, Shown};
-pub use places::{Added, Asked, For, Kept, Link, Places};
+pub use places::{Added, Asked, For, Kept, Link, Picked, Places};
 
 bsp_i18n::catalog!("en", "de", "es");

@@ -590,13 +590,29 @@ fn a_picture_an_add_on_keeps_anew_is_drawn_anew_under_its_old_name() {
 fn a_small_dialog_goes_with_a_quick_click_beside_it() {
     let host = host().with_view("matches/tags", words("Your tags"));
     let mut stage = start("host-popup", &host, &UiState::default());
-    stage.move_to(egui::pos2(300.0, 300.0));
+    // The user picked it at a button.
+    let gear = stage.harness.get_by_role_and_label(Role::Button, "Settings");
+    gear.focus();
+    let own = gear.rect();
+    stage.settle();
+    let from = stage.harness.ctx.memory(egui::Memory::focused);
+    assert!(from.is_some());
+    stage.harness.state().host.places.picked_at(own, from);
     let op = Op::Sheet {
         id: "tags".to_owned(),
         title: "Tags of 1 clip".to_owned(),
         subject: backspin_contract::Blob::default(),
         is_popup: true,
     };
+    host.say(FromHost::Ask { ask: 2, addon: "matches".to_owned(), op: op.clone() });
+    stage.settle();
+    let words = stage.harness.get_by_label("Your tags").rect();
+    let below = own.bottom()..own.bottom() + 60.0;
+    assert!(below.contains(&words.top()), "it opens under it: {words:?} {own:?}");
+    press(&mut stage, Modifiers::NONE, Key::Escape);
+    assert_eq!(answers(&host, 2), Some(true), "Escape closes it");
+    let focused = stage.harness.ctx.memory(egui::Memory::focused);
+    assert_eq!(focused, from, "and what it was picked at has the keyboard again");
     host.say(FromHost::Ask { ask: 3, addon: "matches".to_owned(), op });
     stage.settle();
     assert!(stage.harness.query_by_label("Your tags").is_some());

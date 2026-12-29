@@ -123,6 +123,13 @@ impl<V> View<V> {
         self
     }
 
+    /// What a screen reader says in place of its words: `All tags` on a button `All`.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.look.name = name.into();
+        self
+    }
+
     /// The icon of a button, a chip, a menu, an item or a field.
     #[must_use]
     pub fn icon(mut self, own: Icon) -> Self {
@@ -130,6 +137,8 @@ impl<V> View<V> {
         | Kind::Chip { icon, .. }
         | Kind::Menu { icon, .. }
         | Kind::Item { icon, .. }
+        | Kind::Tick { icon, .. }
+        | Kind::Sentence { icon, .. }
         | Kind::Field { icon, .. } = &mut self.kind
         {
             *icon = Some(own);
@@ -168,6 +177,32 @@ impl<V> View<V> {
         if let Kind::Button { is_busy, .. } = &mut self.kind {
             *is_busy = own;
         }
+        self
+    }
+
+    /// The place of a [`super::tick`] among its kind: the app gives neighbours different colours.
+    #[must_use]
+    pub fn hue(mut self, own: u32) -> Self {
+        if let Kind::Tick { hue, .. } = &mut self.kind {
+            *hue = Some(own);
+        }
+        self
+    }
+
+    /// Why a [`super::tick`] is on without the user, `Auto`: it cannot be switched then.
+    #[must_use]
+    pub fn by_itself(mut self, own: impl Into<String>) -> Self {
+        if let Kind::Tick { by_itself, .. } = &mut self.kind {
+            *by_itself = own.into();
+        }
+        self
+    }
+
+    /// Stands alone in its place for as long as this says so: the root of a view in which the
+    /// user opened a list to find something in.
+    #[must_use]
+    pub fn alone(mut self, is_alone: bool) -> Self {
+        self.look.is_alone = is_alone;
         self
     }
 

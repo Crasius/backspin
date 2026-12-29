@@ -118,7 +118,6 @@
     "needs_addon": "Needs its add-on"
   },
   "fail": {
-    "input": "Could not remove the input data of {named, select, true {“{title}”} other {the clip}}: {reason}",
     "star": "Could not add {named, select, true {“{title}”} other {the clip}} to favourites: {reason}",
     "unstar": "Could not remove {named, select, true {“{title}”} other {the clip}} from favourites: {reason}",
     "rename": "Could not rename {named, select, true {“{title}”} other {the clip}}: {reason}",
@@ -136,12 +135,6 @@
   },
   "scan": {
     "lost": "Could not read the clips folder. {why}"
-  },
-  "remove_input": {
-    "title": "Remove the input data of “{title}”?",
-    "body": "The mouse movement and key presses recorded with this clip are deleted. The video stays. This cannot be undone.",
-    "yes": "Remove data",
-    "done": "Removed the input data of {named, select, true {“{title}”} other {the clip}}."
   },
   "deleted": {
     "one": "Deleted {named, select, true {“{title}”} other {the clip}} permanently.",
@@ -290,12 +283,10 @@
     "trim": "Trim",
     "reveal": "Show in folder",
     "split": "Split into clips",
-    "remove_input": "Remove input data",
     "about": "About this clip",
     "organise": "Organise",
     "make": "Make",
     "share": "Share",
-    "storage": "Storage",
     "edit_presets": "Edit presets…",
     "own_settings": "Each clip's game's own",
     "many": {

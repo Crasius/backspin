@@ -5,6 +5,7 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::link::{FromHost, ToHost};
 use backspin_contract::op::Op;
 use backspin_contract::place::Contribution;
+use egui::{Id, Rect};
 
 /// The way to the host.
 pub trait Link {
@@ -27,6 +28,14 @@ pub struct Added {
     pub addon: String,
     pub addon_name: String,
     pub contribution: Contribution,
+}
+
+/// Where on the screen something of an add-on was picked ([`super::Places::picked_at`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Picked {
+    pub rect: Rect,
+    /// What gets the focus back when what opens there closes.
+    pub from: Option<Id>,
 }
 
 /// Whom a setting is for: every clip, those of a game, or one clip.

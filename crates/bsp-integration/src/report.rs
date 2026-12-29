@@ -90,7 +90,7 @@ impl ReportFetchDef {
     /// One attempt for the match `query` describes; a query of another type than the fetch's
     /// is [`ReportError::Failed`].
     pub fn fetch(
-        &self,
+        self,
         io: &mut dyn ReportIo,
         query: &LogQuery,
     ) -> Result<MatchReport, ReportError> {

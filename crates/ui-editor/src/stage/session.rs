@@ -15,6 +15,7 @@ use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::library::ClipEntry;
 use egui::Id;
 
+use super::choice::Choice;
 use super::jobs::OpKind;
 use super::overlay::Overlay;
 use super::{Neighbour, Shows};
@@ -268,6 +269,8 @@ pub(super) struct Session {
     pub texts: Texts,
     /// The clip's input overlay; `None` for a clip without input data (`super::overlay`).
     pub overlay: Option<Overlay>,
+    /// Which layers of add-ons stand over the clip.
+    pub choice: Choice,
 }
 
 impl Session {
@@ -309,6 +312,7 @@ impl Session {
             has_levels: false,
             texts: Texts::default(),
             overlay: None,
+            choice: Choice::of(&entry.sidecar),
             neighbour_tips: Default::default(),
             neighbour_meta: Default::default(),
             entry,
@@ -445,7 +449,11 @@ impl Session {
             OpKind::Rename => self.pending_title = None,
             OpKind::Favourite => self.pending_favourite = None,
             OpKind::Cut => self.cut = Cut::Idle,
-            OpKind::Label | OpKind::Delete | OpKind::Overlay | OpKind::RemoveInput => {}
+            OpKind::Label
+            | OpKind::Delete
+            | OpKind::Overlay
+            | OpKind::Layers
+            | OpKind::RemoveInput => {}
         }
     }
 

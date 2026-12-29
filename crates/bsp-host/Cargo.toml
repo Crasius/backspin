@@ -39,7 +39,7 @@ ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
-# The requests of a sign-in (src/sign_in.rs); it has no HTTP client of its own here.
+# The requests of a sign-in (src/net/sign_in.rs); it has no HTTP client of its own here.
 oauth2.workspace = true
 ureq.workspace = true
 

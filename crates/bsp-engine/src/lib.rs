@@ -88,8 +88,8 @@
 //! # Detector
 //!
 //! A session of a game with the source `GameSource::ScreenRules` runs the game's shipped
-//! profile in the user's HUD language (`addons/<id>/game/hud/<code>/`, read with the
-//! game's package) on the conversion thread (`frame::convert`, design in
+//! profile in the user's HUD language (`crates/game-<id>/hud/<language>/`, compiled into the
+//! game's integration crate) on the conversion thread (`frame::convert`, design in
 //! `detect`):
 //!
 //! - **Setup**, once per session on the control thread: `bsp_gpu::RegionStats::new` with the

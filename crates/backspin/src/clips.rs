@@ -13,7 +13,7 @@
 use backspin_contract::clip::{Clip, ClipId, Moment, Span, Time};
 use backspin_contract::op::{Answer, ClipOp, Media, Op, Query, Question};
 use backspin_contract::view::Picture;
-use backspin_contract::{Blob, decode, encode};
+use backspin_contract::{Blob, decode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -108,8 +108,8 @@ pub fn untag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])
 /// Keeps something about several clips at once, each with its own: one change of the library, not
 /// one for every clip.
 pub fn set_facts<F: Fact>(facts: impl IntoIterator<Item = (ClipId, F)>) {
-    let values: Vec<_> =
-        facts.into_iter().map(|(clip, fact)| (clip, Blob(encode(&fact)))).collect();
+    let written = |(clip, fact)| Some((clip, run::written(F::NAME, &fact)?));
+    let values: Vec<_> = facts.into_iter().filter_map(written).collect();
     if !values.is_empty() {
         run::order(Op::Clips(ClipOp::SetFacts { name: F::NAME.to_owned(), values }));
     }
@@ -154,12 +154,14 @@ impl ClipExt for Clip {
     }
 
     fn fact_from<F: Fact>(&self, addon: &str) -> Option<F> {
-        let fact = self.facts.get(&format!("{addon}/{}", F::NAME))?;
-        decode(&fact.0).ok()
+        let name = format!("{addon}/{}", F::NAME);
+        let read = decode(&self.facts.get(&name)?.0);
+        read.inspect_err(|error| run::warn_once(&name, &format!("cannot be read: {error}"))).ok()
     }
 
     fn set_fact<F: Fact>(&self, fact: &F) {
-        let (name, values) = (F::NAME.to_owned(), vec![(self.id, Blob(encode(fact)))]);
+        let Some(value) = run::written(F::NAME, fact) else { return };
+        let (name, values) = (F::NAME.to_owned(), vec![(self.id, value)]);
         run::order(Op::Clips(ClipOp::SetFacts { name, values }));
     }
 

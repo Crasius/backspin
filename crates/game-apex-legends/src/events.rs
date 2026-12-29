@@ -1,4 +1,4 @@
-//! The event kinds Apex Legends declares: what its HUD profiles name (`game/hud/<code>/`, the
+//! The event kinds Apex Legends declares: what its HUD profiles name (`hud/<code>/`, the
 //! notice under the crosshair), each kind with its words, its mark, its shipped clip values and
 //! its weight (`bsp_model::event`, module `def`).
 //!

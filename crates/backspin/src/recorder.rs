@@ -7,7 +7,7 @@
 
 use backspin_contract::clip::{Span, Time};
 use backspin_contract::op::{Happened, Op, RecorderOp};
-use backspin_contract::{Blob, encode};
+use backspin_contract::Blob;
 
 use crate::clips::Fact;
 use crate::error::Result;
@@ -55,8 +55,9 @@ pub async fn record(title: impl Into<String>) -> Result<Recording> {
 /// What the game says now. The recorder writes it into every clip it cuts from here on, so a
 /// saved clip knows its match without anybody being asked.
 pub fn now<F: Fact>(fact: &F) {
-    let (name, value) = (F::NAME.to_owned(), Blob(encode(fact)));
-    run::order(Op::Recorder(RecorderOp::Now { name, value }));
+    if let Some(value) = run::written(F::NAME, fact) {
+        run::order(Op::Recorder(RecorderOp::Now { name: F::NAME.to_owned(), value }));
+    }
 }
 
 /// The game no longer says anything of this: the match is over.

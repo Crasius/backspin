@@ -10,10 +10,10 @@
 //! - **A series** is what the game ranks runs within (KovaaK's: a scenario; Aim Lab: a task in
 //!   one mode). The run itself names it ([`StatsRun::series`]), and scores compare only within
 //!   it. Where a file's name already tells its series, the game says so
-//!   ([`StatsReader::series_prefix`]), and the machinery finds the earlier runs of a series by their
+//!   ([`StatsDef::series_prefix`]), and the machinery finds the earlier runs of a series by their
 //!   names alone, without reading the other files of the folder; where it does not, the prefix is
 //!   empty and every earlier run file is read.
-//! - **A run** ([`StatsRun`]) is what the game crate reads from one file ([`StatsReader::read`]): its
+//! - **A run** ([`StatsRun`]) is what the game crate reads from one file ([`StatsDef::read`]): its
 //!   series, its score (higher is better), how long it took, when it ended if the file says so,
 //!   the title its clip gets and the facets the library files its clips under
 //!   (`bsp_model::clip::facets`). The read is pure: a file name and its text in, a run or why not
@@ -36,78 +36,63 @@ use std::fmt;
 
 use bsp_i18n::t;
 use bsp_model::clip::Facet;
-use bsp_model::kept::{self, Str};
+use bsp_model::event::EventDef;
 use bsp_model::time::{TimeSpan, WallTime};
-use serde::{Deserialize, Serialize};
 
 /// A game's stats files (module doc).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Debug)]
 pub struct StatsDef {
     /// Where the game keeps the files (module doc, The folder).
     pub root: StatsRoot,
     /// The stats folder below the root, one folder name per entry.
-    #[serde(deserialize_with = "kept::texts")]
-    pub folder: &'static [Str],
+    pub folder: &'static [&'static str],
     /// What the game calls a series, for the settings' sentence: "scenario", "task".
-    #[serde(deserialize_with = "kept::text")]
-    pub series_word: Str,
-    /// The game's record of every run, when its folder keeps only the latest (module doc, The
-    /// history).
-    #[serde(default)]
-    pub history: Option<HistoryDef>,
-    /// The id of the kind a highscore of the game is, one of its `Game::events` (module doc, A
-    /// highscore).
-    #[serde(deserialize_with = "kept::text")]
-    pub highscore: Str,
-}
-
-/// How a game's run files are read (module doc, A run): its part of `crate::Code`.
-#[derive(Clone, Copy, Debug)]
-pub struct StatsReader {
+    pub series_word: &'static str,
     /// The start of the names of every run file that can hold a run of the series of the run
     /// file `name`, empty when a name tells nothing of its series; `None` when `name` is no run
     /// file (module doc, A series).
     pub series_prefix: fn(name: &str) -> Option<&str>,
-    /// The run of the run file `name` whose text is `text`.
+    /// The run of the run file `name` whose text is `text` (module doc, A run).
     pub read: fn(name: &str, text: &str) -> Result<StatsRun, StatsError>,
+    /// The game's record of every run, when its folder keeps only the latest (module doc, The
+    /// history).
+    pub history: Option<HistoryDef>,
+    /// The kind a highscore of the game is, one of its `Game::events` (module doc, A
+    /// highscore).
+    pub highscore: &'static EventDef,
 }
 
 /// The folder a game's stats folder and history lie below (module doc, The folder).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatsRoot {
     /// The game's folder under `steamapps\common` of a Steam library, by its name.
-    #[serde(deserialize_with = "kept::text")]
-    SteamInstall(Str),
+    SteamInstall(&'static str),
     /// One folder per player below this path under the user's `AppData\LocalLow`, one folder
     /// name per entry (Unity's persistent data path): the root is the player's folder whose
     /// stats folder was written last.
-    #[serde(deserialize_with = "kept::texts")]
-    LocalLowPlayers(&'static [Str]),
+    LocalLowPlayers(&'static [&'static str]),
 }
 
 /// A game's own database of every run (module doc, The history).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HistoryDef {
     /// The SQLite database below the root, one name per entry.
-    #[serde(deserialize_with = "kept::texts")]
-    pub database: &'static [Str],
+    pub database: &'static [&'static str],
     /// One `SELECT` whose first value is the best score of the runs before a run in its series,
     /// `NULL` when there is none. Its parameters `?1`, `?2`, ... are the run's
     /// [`StatsRun::history`] values in their order.
-    #[serde(deserialize_with = "kept::text")]
-    pub best_earlier: Str,
+    pub best_earlier: &'static str,
 }
 
 /// One value a run hands its game's history statement ([`HistoryDef::best_earlier`]).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HistoryValue {
     Text(String),
     Integer(i64),
 }
 
 /// One finished run, as its game reads it (module doc, A run).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StatsRun {
     /// What the game ranks the run within, as the file states it; two runs compare only when
     /// theirs are equal (module doc, A series).
@@ -130,7 +115,7 @@ pub struct StatsRun {
 }
 
 /// Why a file gave no run.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatsError {
     /// A part the run needs is missing: the game is still writing the file.
     Incomplete,

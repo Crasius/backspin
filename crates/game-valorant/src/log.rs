@@ -37,7 +37,6 @@ use bsp_integration::{LogFact, LogMatch, LogQuery, LogTracker};
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::RoundState;
 use bsp_model::time::{TimeSpan, WallTime};
-use serde::{Deserialize, Serialize};
 
 pub use self::modes::MODES;
 use self::modes::{Mode, map_name};
@@ -47,7 +46,7 @@ use self::modes::{Mode, map_name};
 pub const ROUND_BREAK: TimeSpan = TimeSpan::from_secs(7);
 
 /// What VALORANT's match report needs to find a finished match (module doc, The report query).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RiotMatch {
     /// The match's id: 36 characters of `0-9`, `a-f` and `-`.
     pub id: String,
@@ -74,7 +73,7 @@ impl Match {
         Some(LogMatch {
             started: self.entered,
             key: self.key.clone(),
-            mode: mode.def.key.to_owned(),
+            mode: mode.def,
             mode_value: value.clone(),
             facets: facets.clone(),
         })
@@ -105,7 +104,7 @@ impl LogTracker for ValorantLog {
         let id = self.due.take()?;
         let pd_host = self.pd_host.clone()?;
         let client_version = self.client_version.clone()?;
-        Some(LogQuery::new(&RiotMatch { id, pd_host, client_version }))
+        Some(LogQuery::new(RiotMatch { id, pd_host, client_version }))
     }
 }
 

@@ -7,7 +7,7 @@ use backspin::contract::view::{Kind, Value};
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip};
 use kit_matches::{InMatch, MatchEnded, MatchStarted, Matches, Outcome};
-use league_of_legends::League;
+use league_of_legends::{League, Prefs};
 use serde_json::{Value as Json, json};
 
 const GAME: &str = "league-of-legends";
@@ -68,13 +68,14 @@ fn round(app: &mut TestApp<League>, second: i64, players: &Json, events: &[Json]
 /// A clip the recorder cuts at `second` of the match, with moments at these seconds of it.
 fn cut(app: &mut TestApp<League>, second: i64, moments: &[(&str, i64)]) -> ClipId {
     app.now(BEGAN + secs(second));
+    let from = secs(second - 30);
     let moment = |(kind, at): &(&str, i64)| Moment {
         kind: (*kind).to_owned(),
-        at: secs(*at) - (BEGAN - (BEGAN + secs(30 - second))) - secs(0),
+        at: secs(*at) - from,
         ..Moment::default()
     };
     app.saves_clip(Clip {
-        created: BEGAN + secs(second),
+        created: BEGAN + from,
         length: secs(30),
         moments: moments.iter().map(moment).collect(),
         ..clip(GAME)
@@ -149,10 +150,10 @@ fn a_run_of_kills_has_its_name_and_tells_who_fell() {
 fn a_clip_that_was_cut_without_the_add_on_is_found_by_its_time() {
     let mut app = app();
     // Saved while the add-on was off, and one saved right after the end.
-    let early = app.clip(Clip { created: BEGAN + secs(200), length: secs(40), ..clip(GAME) });
+    let early = app.clip(Clip { created: BEGAN + secs(160), length: secs(40), ..clip(GAME) });
     a_match(&mut app, "Lose");
     app.now(BEGAN + secs(630));
-    let late = app.saves_clip(Clip { created: BEGAN + secs(625), length: secs(40), ..clip(GAME) });
+    let late = app.saves_clip(Clip { created: BEGAN + secs(585), length: secs(40), ..clip(GAME) });
 
     let of = |id| app.clip_now(id).fact::<InMatch>().map(|own| own.of.outcome);
     assert_eq!(of(early), Some(Outcome::Lost));
@@ -299,7 +300,7 @@ fn the_invented_fortnight_has_every_way_a_match_can_end() {
         .flat_map(|group| group.clips.clone())
         .filter_map(|clip| app.card(clip).map(|card| card.title))
         .collect();
-    for title in ["Penta kill", "Quadra kill", "Triple kill", "Double kill", "Killed Zed"] {
+    for title in ["Penta kill", "Quadra kill", "Triple kill", "Double kill", "Killed Lux"] {
         assert!(titles.iter().any(|own| own == title), "{title}: {titles:?}");
     }
     assert!(app.failed().is_empty() && app.logged().iter().all(|(level, _)| {
@@ -311,7 +312,7 @@ fn the_invented_fortnight_has_every_way_a_match_can_end() {
 fn pictures_are_fetched_once_and_a_silent_server_disturbs_nobody() {
     let mut app = app();
     let [_, fight] = a_match(&mut app, "Win");
-    assert!(app.failed().is_empty(), "nobody is told");
+    assert_eq!(app.failed(), [""; 0], "nobody is told");
     assert_eq!(app.card(fight).unwrap().picture, Some(letters("Ahri")));
 
     app.answer_http(200, r#"["16.24.1","16.23.1"]"#);
@@ -338,7 +339,7 @@ mod the_client {
 
     /// The settings as the user switched them.
     fn switch_on(app: &mut TestApp<League>) {
-        app.setting("from_client", true);
+        app.settings(&Prefs { pictures: false, from_client: true });
     }
 
     fn answers(app: &mut TestApp<League>) {
@@ -410,7 +411,7 @@ mod the_client {
         let secret = |text: &str| text.contains("hush") || text.contains("cmlvd");
         assert!(app.logged().iter().all(|(_, line)| !secret(line)));
         let writes = app.did().iter().filter(|op| {
-            matches!(op, Op::Save { .. } | Op::Clips(ClipOp::SetFact { .. }) | Op::Tell { .. })
+            matches!(op, Op::Save { .. } | Op::Clips(ClipOp::SetFacts { .. }) | Op::Tell { .. })
         });
         assert!(writes.map(|op| format!("{op:?}")).all(|write| !secret(&write)));
     }

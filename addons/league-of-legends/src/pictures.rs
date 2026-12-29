@@ -25,7 +25,7 @@ struct Set {
 #[derive(Deserialize)]
 struct Champions {
     /// By the name of the file.
-    data: BTreeMap<String, serde::de::IgnoredAny>,
+    data: BTreeMap<String, serde_json::Value>,
 }
 
 impl Server {

@@ -1,6 +1,6 @@
 //! Deadlock: recorded as `deadlock.exe`, auto clips through screen rules, since the game
 //! has no official local API (rule `detect`; `docs/games.md`, Deadlock). The crate holds data
-//! only: one HUD profile per HUD language under `game/hud/<code>/` (`profile.json`, `manifest.json`
+//! only: one HUD profile per HUD language under `hud/<code>/` (`profile.json`, `manifest.json`
 //! and the 1-bit text masks, DT-08), which `bsp-detect` loads and checks, and the event kinds
 //! those profiles name (module `events`).
 //!
@@ -28,7 +28,7 @@
 //! - **Not built.** A death event, the objectives (Guardian, Walker, Patron and the others),
 //!   Street Brawl's round result, a mode facet and a second source that confirms a kill; why
 //!   not, the numbers, the limits and what is still to be checked: `docs/games.md`, Deadlock.
-//! - **What the HUD rules need of the game's settings** ([`HudNeeds`]):
+//! - **What the HUD rules need of the game's settings** ([`HUD_NEEDS`]):
 //!   - Its language: none required, as for VALORANT.
 //!     The badge words are not translated: German-HUD clips show `KILL` and
 //!     `ASSIST`. The profile was measured on English-HUD footage plus ten badges of
@@ -47,19 +47,16 @@ bsp_i18n::catalog!("en", "de", "es");
 
 use bsp_i18n::text;
 use bsp_integration::{
-    Code, ColourNeed, ElementRole, Game, HudDef, HudElement, HudLanguage, HudNeeds, HudPart,
-    SourceAbout,
+    ColourNeed, ElementRole, Game, HudDef, HudElement, HudNeeds, HudPart, SourceAbout, hud_language,
 };
 use bsp_model::game::GameSource;
 
 /// Deadlock (crate doc).
 pub const GAME: Game = Game {
-    words: &WORDS,
     id: "deadlock",
     name: "Deadlock",
     executables: &["deadlock.exe"],
     steam_app_id: Some(1_422_450),
-    art_credit: None,
     modes: &[],
     rounds: false,
     round_ends: &[],
@@ -90,8 +87,12 @@ pub const GAME: Game = Game {
     log: None,
     report: None,
     hud: Some(HudDef {
-        languages: &[HudLanguage::of("any")],
-        needs: HudNeeds { language: None, colours: ColourNeed::DefaultOnly(None) },
+        languages: &[hud_language!(
+            "any",
+            ["profile.json", "manifest.json", "kill.png", "kil.png", "assist.png", "assis.png"]
+        )],
     }),
-    code: Code::NONE,
 };
+
+/// What Deadlock's HUD rules need of its settings (crate doc).
+pub const HUD_NEEDS: HudNeeds = HudNeeds { language: None, colours: ColourNeed::DefaultOnly(None) };

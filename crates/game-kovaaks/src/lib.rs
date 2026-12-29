@@ -24,19 +24,17 @@ mod stats;
 bsp_i18n::catalog!("en", "de", "es");
 
 use bsp_i18n::text;
-use bsp_integration::{Code, Game, SourceAbout, StatsDef, StatsReader, StatsRoot};
+use bsp_integration::{Game, SourceAbout, StatsDef, StatsRoot};
 use bsp_model::game::GameSource;
 
 pub use stats::{read, series_prefix};
 
 /// KovaaK's (crate doc).
 pub const GAME: Game = Game {
-    words: &WORDS,
     id: "kovaaks",
     name: "KovaaK's",
     executables: &["FPSAimTrainer-Win64-Shipping.exe"],
     steam_app_id: Some(824_270),
-    art_credit: None,
     modes: &[],
     rounds: false,
     round_ends: &[],
@@ -54,11 +52,12 @@ pub const GAME: Game = Game {
         root: StatsRoot::SteamInstall("FPSAimTrainer"),
         folder: &["FPSAimTrainer", "stats"],
         series_word: "scenario",
+        series_prefix,
+        read,
         history: None,
-        highscore: events::HIGHSCORE.id,
+        highscore: &events::HIGHSCORE,
     }),
     log: None,
     report: None,
     hud: None,
-    code: Code { stats: Some(StatsReader { series_prefix, read }), ..Code::NONE },
 };

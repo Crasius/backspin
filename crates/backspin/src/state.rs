@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use backspin_contract::message::ViewId;
+use backspin_contract::message::{Level, ViewId};
 use backspin_contract::op::{Answer, Op, Question};
-use backspin_contract::{Blob, decode, encode};
+use backspin_contract::{Blob, Malformed, decode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -108,7 +108,8 @@ impl<T: Default + 'static> Default for State<T> {
 }
 
 /// A value of the add-on that is still there tomorrow. It is loaded when it is first read and
-/// written whenever it changes.
+/// written whenever it changes. A value that can no longer be read, because its type changed too
+/// much, is kept beside it as `<name>.unreadable`.
 ///
 /// Its name on the disk is the name of its type, so each type is saved once per add-on; a
 /// second one of the same type takes a name of its own with [`Saved::named`].
@@ -129,8 +130,8 @@ impl<T: Serialize + DeserializeOwned + Default + 'static> Saved<T> {
     fn value(&self) -> &RefCell<T> {
         self.0.value.get_or_init(|| {
             let saved = match run::ask(Question::Saved(self.0.name.clone())) {
-                Answer::Saved(Some(Blob(bytes))) => decode(&bytes).unwrap_or_else(|error| {
-                    crate::warn(format!("`{}` could not be read back: {error}", self.0.name));
+                Answer::Saved(Some(blob)) => decode(&blob.0).unwrap_or_else(|error| {
+                    put_aside(&self.0.name, blob, &error);
                     T::default()
                 }),
                 _ => T::default(),
@@ -160,8 +161,9 @@ impl<T: Serialize + DeserializeOwned + Default + 'static> Saved<T> {
             return;
         }
         change(&mut self.value().borrow_mut());
-        let value = Blob(encode(&*self.value().borrow()));
-        run::order(Op::Save { name: self.0.name.clone(), value });
+        if let Some(value) = run::written(&self.0.name, &*self.value().borrow()) {
+            run::order(Op::Save { name: self.0.name.clone(), value });
+        }
         self.0.readers.tell();
     }
 }
@@ -177,6 +179,13 @@ impl<T: Serialize + DeserializeOwned + Default + 'static> Default for Saved<T> {
         let name = std::any::type_name::<T>();
         Self::named(plain_name(name))
     }
+}
+
+/// Keeps what could not be read under a name of its own, before the first change writes over it.
+/// This may happen while a view is being drawn, which is when most values are read first.
+fn put_aside(name: &str, value: Blob, error: &Malformed) {
+    run::log(Level::Error, format!("`{name}` could not be read back and is kept aside: {error}"));
+    run::order_even_now(Op::Save { name: format!("{name}.unreadable"), value });
 }
 
 /// `alloc::vec::Vec<league::Match>` as `Vec-Match`: a type's name without its paths, fit for a
@@ -222,21 +231,26 @@ impl<T: Serialize + DeserializeOwned + 'static> SavedMap<T> {
         if run::drawing().is_some() {
             self.0.readers.borrow_mut().entry(key.to_owned()).or_default().add();
         }
-        let Answer::Saved(Some(Blob(bytes))) = run::ask(Question::Saved(self.name_of(key))) else {
+        let name = self.name_of(key);
+        let Answer::Saved(Some(blob)) = run::ask(Question::Saved(name.clone())) else {
             return None;
         };
-        if bytes.is_empty() {
+        if blob.0.is_empty() {
             return None;
         }
-        decode(&bytes)
-            .inspect_err(|error| {
-                crate::warn(format!("`{}` could not be read back: {error}", self.name_of(key)));
-            })
-            .ok()
+        match decode(&blob.0) {
+            Ok(value) => Some(value),
+            Err(error) => {
+                put_aside(&name, blob, &error);
+                None
+            }
+        }
     }
 
     pub fn set(&self, key: &str, value: &T) {
-        self.write(key, Blob(encode(value)));
+        if let Some(value) = run::written(&self.name_of(key), value) {
+            self.write(key, value);
+        }
     }
 
     pub fn remove(&self, key: &str) {

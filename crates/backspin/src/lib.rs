@@ -93,6 +93,8 @@ pub mod media;
 mod program;
 pub mod recorder;
 mod run;
+#[cfg(test)]
+mod run_tests;
 pub mod settings;
 pub mod setup;
 pub mod sheet;
@@ -154,7 +156,7 @@ pub fn spawn(work: impl Future<Output = Result> + 'static) {
 
 /// The id of this add-on.
 pub fn id() -> String {
-    program::id()
+    run::id()
 }
 
 /// A line in the log.

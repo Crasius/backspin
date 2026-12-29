@@ -10,17 +10,12 @@
 //! - **What a fetch is handed** ([`ReportFetch::Query`]): what the game's live source knows of
 //!   the finished match (its log's [`crate::LogQuery`]: the match's id, the host that serves
 //!   it). A query of another type fails the attempt.
-//! - **A fetch is run again for each step.** A game's code cannot wait (it runs in an add-on), so
-//!   the machinery hands a fetch the answers it has; the first call without one ends the run,
-//!   is made, and the fetch runs again with it (`crate::GameAsk`). A fetch returns at its first
-//!   error, so what it does must follow from its query and the answers alone.
 //! - **One attempt, every step.** The machinery calls the fetch once per attempt and decides
 //!   the next by its error ([`ReportError`]): a report that is not there yet is tried again
 //!   later, refused credentials once more at once, a busy provider after a wait. Each attempt
 //!   runs every step again, so no credential outlives its attempt.
 //! - **Credentials** ([`Secret`]) have no `Debug`, no `Display`, no `Clone` and no serde: they
-//!   exist for one attempt, go into a request header (`crate::Reach`, which prints nothing of
-//!   it) and nowhere else. No error text holds one,
+//!   exist for one attempt, go into a request header and nowhere else. No error text holds one,
 //!   nor a URL, an id or a body ([`ReportError::Failed`] is in the user's words).
 //! - **Only the player's own moments leave the game's crate** ([`MatchReport`]). Its parser
 //!   reads the whole answer and keeps the player's events, one time per round it can time for
@@ -36,27 +31,21 @@ use std::fmt;
 
 use bsp_i18n::t;
 use bsp_model::clip::Facet;
-use bsp_model::event::{EventDef, find};
-use bsp_model::kept::{self, Str};
+use bsp_model::event::EventDef;
 use bsp_model::time::{TimeSpan, WallTime};
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 
 use crate::LogQuery;
 
 /// A game's match report (module doc).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Debug)]
 pub struct ReportDef {
     /// Who answers, in the settings' words: "Riot".
-    #[serde(deserialize_with = "kept::text")]
-    pub provider: Str,
+    pub provider: &'static str,
     /// The only hosts its fetch may reach past this machine: exact DNS names, lowercase.
-    #[serde(deserialize_with = "kept::texts")]
-    pub hosts: &'static [Str],
+    pub hosts: &'static [&'static str],
     /// The one root its provider's loopback API chains to (PEM); `None` for a fetch without a
     /// loopback step.
-    #[serde(default, deserialize_with = "kept::maybe_text")]
-    pub loopback_root: Option<Str>,
+    pub loopback_root: Option<&'static [u8]>,
     /// Whether the report runs while the user has not switched it
     /// (`IntegrationSettings::report_on`): the game's own default.
     pub on_by_default: bool,
@@ -65,19 +54,20 @@ pub struct ReportDef {
     /// How long after an anchor's moment the game's live source sees it (a constant of the
     /// game, measured).
     pub anchor_lag: TimeSpan,
+    pub fetch: ReportFetchDef,
 }
 
 /// One attempt to read a match's report: the game's steps over the machinery's I/O (module
 /// doc, One attempt, every step).
 pub trait ReportFetch: 'static {
     /// What the game's live source hands over for a finished match.
-    type Query: DeserializeOwned;
+    type Query: Send + 'static;
 
     fn fetch(io: &mut dyn ReportIo, of: &Self::Query) -> Result<MatchReport, ReportError>;
 }
 
 /// A game's fetch, erased.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct ReportFetchDef {
     fetch: fn(&mut dyn ReportIo, &LogQuery) -> Result<MatchReport, ReportError>,
 }
@@ -105,7 +95,7 @@ fn fetch<F: ReportFetch>(
     let query = query
         .get::<F::Query>()
         .ok_or_else(|| ReportError::Failed(t!("report.not_described").to_owned()))?;
-    F::fetch(io, &query)
+    F::fetch(io, query)
 }
 
 /// The machinery as a fetch sees it. Every call is checked before anything is opened
@@ -135,7 +125,7 @@ pub trait ReportIo {
 }
 
 /// The folder a file of a fetch lies below.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReportRoot {
     /// The user's `AppData\Local`.
     LocalAppData,
@@ -158,42 +148,11 @@ impl HeaderValue<'_> {
 }
 
 /// An HTTPS answer.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answer {
     pub status: u16,
     /// The seconds its `Retry-After` header names.
     pub retry_after: Option<u32>,
-    #[serde(with = "bytes")]
     pub body: Vec<u8>,
-}
-
-/// A body as one block of bytes and not as a list of numbers.
-mod bytes {
-    use std::fmt;
-
-    use serde::de::{Error, Visitor};
-    use serde::{Deserializer, Serializer};
-
-    pub(super) fn serialize<S: Serializer>(bytes: &[u8], to: S) -> Result<S::Ok, S::Error> {
-        to.serialize_bytes(bytes)
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<u8>, D::Error> {
-        struct Read;
-        impl Visitor<'_> for Read {
-            type Value = Vec<u8>;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("bytes")
-            }
-            fn visit_bytes<E: Error>(self, bytes: &[u8]) -> Result<Vec<u8>, E> {
-                Ok(bytes.to_vec())
-            }
-            fn visit_byte_buf<E: Error>(self, bytes: Vec<u8>) -> Result<Vec<u8>, E> {
-                Ok(bytes)
-            }
-        }
-        from.deserialize_byte_buf(Read)
-    }
 }
 
 impl fmt::Debug for Answer {
@@ -222,7 +181,7 @@ impl Secret {
 }
 
 /// Why an attempt returned no report (module doc, One attempt, every step).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReportError {
     /// The report does not exist yet: try again later.
     NotYet,
@@ -235,11 +194,10 @@ pub enum ReportError {
     Failed(String),
 }
 
-/// What the publisher states of one match, on the report's own clock (module doc). `K` names an
-/// event's kind: the game's definition, or its id while the report is on its way.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MatchReport<K = &'static EventDef> {
-    pub events: Vec<ReportEvent<K>>,
+/// What the publisher states of one match, on the report's own clock (module doc).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MatchReport {
+    pub events: Vec<ReportEvent>,
     pub anchors: Vec<ReportAnchor>,
     /// The report clock's zero on the wall clock, when the report states one.
     pub zero_wall: Option<WallTime>,
@@ -247,43 +205,11 @@ pub struct MatchReport<K = &'static EventDef> {
     pub facets: Vec<Facet>,
 }
 
-impl<K> Default for MatchReport<K> {
-    fn default() -> Self {
-        Self { events: Vec::new(), anchors: Vec::new(), zero_wall: None, facets: Vec::new() }
-    }
-}
-
-impl MatchReport {
-    /// The report with its kinds by their ids.
-    pub fn sent(self) -> MatchReport<String> {
-        self.map(|kind| Some(kind.id.to_owned()))
-    }
-}
-
-impl MatchReport<String> {
-    /// The report with its kinds as the game declares them; an event of any other is left out.
-    pub fn received(self, kinds: &[&'static EventDef]) -> MatchReport {
-        self.map(|id| find(kinds, &id))
-    }
-}
-
-impl<K> MatchReport<K> {
-    fn map<L>(self, name: impl Fn(K) -> Option<L>) -> MatchReport<L> {
-        let Self { events, anchors, zero_wall, facets } = self;
-        let named = |event: ReportEvent<K>| {
-            let ReportEvent { kind, at, round, value } = event;
-            Some(ReportEvent { kind: name(kind)?, at, round, value })
-        };
-        let events = events.into_iter().filter_map(named).collect();
-        MatchReport { events, anchors, zero_wall, facets }
-    }
-}
-
 /// One moment of the player's in a report.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReportEvent<K = &'static EventDef> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReportEvent {
     /// A kind the game declares (`crate::Game::events`).
-    pub kind: K,
+    pub kind: &'static EventDef,
     /// Since the report's zero; `None` for a fact of a round without a time of its own (a
     /// ceremony): it is placed at the live source's end of that round.
     pub at: Option<TimeSpan>,
@@ -294,14 +220,14 @@ pub struct ReportEvent<K = &'static EventDef> {
 }
 
 /// A moment the game's live source also timed (module doc, The report's clock).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReportAnchor {
     pub moment: MatchMoment,
     /// Since the report's zero.
     pub at: TimeSpan,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MatchMoment {
     /// The end of the round of this number.
     RoundEnd(u32),
@@ -317,7 +243,6 @@ mod tests {
     static KILL: EventDef = EventDef { id: "kill", ..BOOKMARK };
 
     /// The test game's query.
-    #[derive(Serialize, Deserialize)]
     struct Named;
 
     /// Returns one report.
@@ -369,9 +294,9 @@ mod tests {
     #[test]
     fn an_erased_fetch_returns_its_report_and_refuses_another_games_query() {
         const DEF: ReportFetchDef = ReportFetchDef::of::<Steps>();
-        let report = DEF.fetch(&mut NoIo, &LogQuery::new(&Named)).unwrap();
+        let report = DEF.fetch(&mut NoIo, &LogQuery::new(Named)).unwrap();
         assert_eq!(report.events.first().and_then(|event| event.at), Some(TimeSpan::from_secs(3)));
-        let other = DEF.fetch(&mut NoIo, &LogQuery::new(&7_u32));
+        let other = DEF.fetch(&mut NoIo, &LogQuery::new(7_u32));
         assert!(matches!(other, Err(ReportError::Failed(_))), "{other:?}");
     }
 

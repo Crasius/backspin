@@ -8,7 +8,7 @@
 //! pipe another user created under our name (squatting) is refused; it also opens the pipe with
 //! identification-level impersonation only.
 //!
-//! The outbox is bounded ([`OUTBOX_CAPACITY`] commands); [`IpcClient::send`] fails with
+//! The outbox is bounded ([`Protocol::COMMANDS`]); [`IpcClient::send`] fails with
 //! [`IpcError::QueueFull`] instead of waiting, so the UI thread never blocks on the recorder.
 
 use std::io;
@@ -20,7 +20,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::IpcError;
-use crate::frame::{FrameDecoder, FrameError, encode};
+use crate::frame::{FrameDecoder, FrameError, encode_as};
 use crate::platform::{Event, EventReset, Open, Pipe, current_user_sid, pipe_owner_sid};
 use crate::protocol::{Notice, Protocol, RecorderPipe};
 use crate::session::{self, SessionEnd, Signals};
@@ -30,8 +30,6 @@ pub type IpcClient = PipeClient<RecorderPipe>;
 /// What the reader thread of a connection to the recorder reports.
 pub type ClientEvent = PipeEvent<Notice>;
 
-/// Commands queued before [`IpcClient::send`] refuses more. Our own limit.
-pub const OUTBOX_CAPACITY: usize = 32;
 /// How long [`PipeClient::connect`] waits for an instance to come free when every one is taken. A client
 /// that just disconnected frees its instance once the server's slot thread listens on it again,
 /// a moment after the close; an app that reconnects at once meets that moment. Our own limit:
@@ -131,7 +129,7 @@ impl<P: Protocol> PipeClient<P> {
         if owner != current_user_sid()? {
             return Err(IpcError::ForeignServer { owner });
         }
-        let (outbox, queued) = sync_channel(OUTBOX_CAPACITY);
+        let (outbox, queued) = sync_channel(P::COMMANDS);
         let events = Arc::new(ClientEvents {
             stop: Event::new(EventReset::Manual)?,
             wake: Event::new(EventReset::Auto)?,
@@ -148,14 +146,14 @@ impl<P: Protocol> PipeClient<P> {
         let reader = thread::Builder::new()
             .name("bsp-ipc-client".to_owned())
             .stack_size(READER_STACK_BYTES)
-            .spawn(move || reader.run::<P::Notice>(on_event))?;
+            .spawn(move || reader.run::<P>(on_event))?;
         let reader = Some(reader);
         Ok(Self { outbox, events, connected, skipped, reader, protocol: PhantomData })
     }
 
     /// Queues `command` without waiting.
     pub fn send(&self, command: &P::Command) -> Result<(), IpcError> {
-        self.send_frame(encode(command)?)
+        self.send_frame(encode_as(P::BODY, command)?)
     }
 
     fn send_frame(&self, frame: Vec<u8>) -> Result<(), IpcError> {
@@ -214,15 +212,20 @@ struct Reader {
 }
 
 impl Reader {
-    fn run<N: serde::de::DeserializeOwned>(mut self, mut on_event: impl FnMut(PipeEvent<N>)) {
+    fn run<P: Protocol>(mut self, mut on_event: impl FnMut(PipeEvent<P::Notice>)) {
         let (queued, skipped) = (&self.queued, &self.skipped);
-        let signals = Signals { stop: &self.events.stop, wake: &self.events.wake };
+        let signals = Signals {
+            stop: &self.events.stop,
+            leave: &self.events.stop,
+            wake: &self.events.wake,
+        };
         let end = session::run(
             &mut self.pipe,
+            P::BODY,
             &signals,
             || queued.try_recv().ok(),
             |decoder: &mut FrameDecoder| {
-                decoder.drain::<N>(|message| match message {
+                decoder.drain::<P::Notice>(|message| match message {
                     Ok(notice) => on_event(PipeEvent::Notice(notice)),
                     Err(_) => {
                         skipped.fetch_add(1, Ordering::Relaxed);

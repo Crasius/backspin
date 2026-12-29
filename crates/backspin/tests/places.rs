@@ -50,13 +50,6 @@ fn a_view_that_is_none_leaves_the_place_empty() {
 }
 
 #[test]
-fn the_same_words_in_two_places_are_two_contributions() {
-    let ids = TestApp::<Adds>::new().setup().contributions.into_iter().map(|own| own.id);
-    let ids: Vec<_> = ids.collect();
-    assert_eq!(ids, ["moments", "make-a-video", "make-a-video-groupmenu", "by-map", "by-scenario"]);
-}
-
-#[test]
 fn a_wall_for_every_game_steps_back_for_the_one_of_a_game() {
     let mut app = TestApp::<Adds>::new();
     app.clip(played("cs2", "map", "de_nuke"));

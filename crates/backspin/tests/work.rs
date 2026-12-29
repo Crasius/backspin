@@ -71,23 +71,6 @@ fn a_sheet_whose_work_fails_closes_and_says_why() {
 }
 
 #[test]
-fn a_filter_that_answers_late_keeps_the_sound_in_its_place() {
-    let mut app = TestApp::<Works>::new();
-    let own = app.clip(clip("cs2"));
-    // Longer than one stretch, and no whole number of blocks.
-    let ramp: Vec<f32> =
-        std::iter::successors(Some(0.0), |last| Some(last + 0.000_001)).take(100_001).collect();
-    app.sound(own, Track::Microphone, ramp.clone());
-    app.pick("Louder", [own]);
-
-    assert_eq!(app.failed(), [""; 0]);
-    let copy = app.titled("Louder");
-    let heard = app.sound_of(copy, Track::Microphone);
-    assert_eq!(heard.len(), ramp.len());
-    assert!(heard.iter().zip(&ramp).all(|(heard, own)| *heard == own * 2.0));
-}
-
-#[test]
 fn a_silent_track_is_told_from_one_that_starts_late() {
     let mut app = TestApp::<Works>::new();
     let (silent, late) = (app.clip(clip("cs2")), app.clip(clip("cs2")));

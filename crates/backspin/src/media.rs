@@ -189,8 +189,8 @@ impl Sound {
     }
 
     /// By how many samples the function answers late; the copy is shifted back by them.
-    pub fn comes_late(mut self, samples: u32) -> Self {
-        self.delay = u64::from(samples);
+    pub fn comes_late(mut self, samples: usize) -> Self {
+        self.delay = samples as u64;
         self
     }
 

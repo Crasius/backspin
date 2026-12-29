@@ -433,7 +433,7 @@ fn is_of(clip: &Clip, of: &Match) -> bool {
     if clip.origin == Origin::Export {
         return false;
     }
-    let from = clip.starts().max(of.started - SAME_START);
+    let from = clip.created.max(of.started - SAME_START);
     let to = clip.ends().min(of.ended + AFTER);
     (to - from).millis() * 2 > clip.length.millis()
 }
@@ -460,7 +460,7 @@ fn settle_clip(clip: &Clip, of: &Match, kills: &[Kill], is_over: bool) {
 /// three.
 fn around(clip: &Clip, kills: &[Kill]) -> Vec<Kill> {
     const SLACK: Span = secs(2);
-    let window = clip.starts() - SLACK..=clip.ends() + SLACK;
+    let window = clip.created - SLACK..=clip.ends() + SLACK;
     let is_in = |kill: &Kill| window.contains(&kill.at);
     let Some(first) = kills.iter().position(is_in) else { return Vec::new() };
     let last = kills.iter().rposition(is_in).unwrap_or(first);

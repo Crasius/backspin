@@ -1,42 +1,77 @@
-//! Every game the app knows: the games with an integration, each from its crate
-//! (`crates/game-<id>`), and the games known by name only, listed here. The recorder, the app and
-//! the tools ask this crate; none of them names a game crate (repo-lint RL005: only this crate
-//! may depend on a `game-*` crate).
+//! Every game this process knows: the games with an integration, each from its package
+//! (`addons/<id>/addon.json`, `game/`), and the games known by name only, listed here. The
+//! recorder, the app and the tools ask this crate; none of them names a game.
 //!
+//! - **From packages.** A program calls [`load`] at its start with the packages of games it found,
+//!   and again whenever the user switched one on or off. A package holds what the game's crate
+//!   declares ([`Game::to_json`]), so nothing here links one. Only the tests and `detect-eval` do
+//!   (feature `from-crates`, module `crates`): they take each crate's `GAME` through the same data
+//!   form, so what they check is what a package says.
+//! - **On and off.** A game whose add-on is off is still known by its name
+//!   ([`Game::by_name_only`]): it is recorded and clipped by hotkey, without auto clips. Its words
+//!   stay, so the clips it made still read right ([`name_words`]).
+//! - **Once per process, never freed.** An event names its kind by a reference
+//!   (`bsp_model::event::EventKind`), so what a package says is read once and stays: a game is
+//!   read when it is first seen, and a package that was replaced counts from the next start.
+//!   Bound: [`MOST_GAMES`] games of at most [`MOST_BYTES`] each; the pictures are not among it
+//!   ([`builtin_art`] says where they lie).
 //! - **Adding a game.** A game with an integration: a crate `crates/game-<id>` exporting a
-//!   `GAME` (`bsp_integration::Game`), its row in the direction table of repo-lint and in rule
-//!   `rust`, one line in [`GAMES`] and one in `ART`: whether it is Steam-only or ships its own
-//!   art (`ART_HEADER` and `ART_HERO` from its `art/` folder and its `ART_CREDIT`,
-//!   [`builtin_art`]); a HUD game one line in `HUD_NEEDS`: its `HUD_NEEDS`, what its screen rules
-//!   need of the game's language and colour mode and where it keeps them ([`hud_needs`]).
-//!   Its `GAME` says what each source delivers and which HUD elements its screen rules
-//!   read (`bsp_integration::SourceAbout`, `HudElement`). A game
-//!   known by name only: one line in [`GAMES`]. The engine, the settings and the status pages
-//!   follow from the `Game` alone; the tests below hold
-//!   every game to the contract, those of `events_tests.rs` its event declarations to their
-//!   rules and those of `about_tests.rs` what it says of its sources to its data.
-//! - **The order** of [`GAMES`] is the catalog's: the settings list the games in it, and an
-//!   executable of two games resolves to the first.
+//!   `GAME` (`bsp_integration::Game`), a package `addons/<id>`, one line in [`ORDER`] and one in
+//!   module `crates`. Its `GAME` says what each source delivers and which HUD elements its screen
+//!   rules read (`bsp_integration::SourceAbout`, `HudElement`). A game known by name only: one
+//!   line in [`LISTED`]. The engine, the settings and the status pages follow from the `Game`
+//!   alone; the tests below hold every game to the contract, those of `events_tests.rs` its event
+//!   declarations to their rules and those of `about_tests.rs` what it says of its sources to its
+//!   data.
+//! - **The order** ([`ORDER`]) is the catalog's: the settings list the games in it, and an
+//!   executable of two games resolves to the first. A game from elsewhere comes after ours.
 //! - **Executable names and Steam app ids** of the games known by name: `docs/games.md`, with
 //!   their sources; a game Steam does not sell (League of Legends, Fortnite, Escape from
 //!   Tarkov) has none and shows its name on a plain tile. The Steam ids of PUBG, Rainbow Six
 //!   Siege, Marvel Rivals and Rocket League are those of their store pages,
 //!   each with a folder of that id in a Steam library cache; Rainbow Six Siege's is not tested.
 
+#[cfg(feature = "from-crates")]
+pub mod crates;
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, PoisonError, RwLock, RwLockReadGuard};
+
 use bsp_i18n::Text;
 use bsp_integration::{Game, HudNeeds};
 use bsp_model::game::{GameCatalog, GameId};
+use serde::Deserialize;
 
-/// Every game, in the catalog's order (crate doc).
-pub static GAMES: &[&Game] = &[
-    &game_cs2::GAME,
-    &game_the_finals::GAME,
-    &game_battlefield_6::GAME,
-    &game_valorant::GAME,
-    &game_apex_legends::GAME,
+/// The most games one process knows (our own number; crate doc, Once per process).
+pub const MOST_GAMES: usize = 128;
+/// The most a game's facts and its HUD files take each (our own number: ours are far below).
+pub const MOST_BYTES: usize = 4 << 20;
+
+/// The catalog's order of our games (crate doc).
+const ORDER: [&str; 17] = [
+    "cs2",
+    "the-finals",
+    "battlefield-6",
+    "valorant",
+    "apex-legends",
+    "fortnite",
+    "overwatch",
+    "league-of-legends",
+    "rocket-league",
+    "pubg",
+    "rainbow-six-siege",
+    "marvel-rivals",
+    "deadlock",
+    "dota-2",
+    "kovaaks",
+    "aimlab",
+    "escape-from-tarkov",
+];
+
+/// The games known by name only.
+static LISTED: &[&Game] = &[
     &Game::listed("fortnite", "Fortnite", &["FortniteClient-Win64-Shipping.exe"], None),
-    &game_overwatch::GAME,
-    &game_league::GAME,
     &Game::listed("rocket-league", "Rocket League", &["RocketLeague.exe"], Some(252_950)),
     &Game::listed("pubg", "PUBG: Battlegrounds", &["TslGame.exe"], Some(578_080)),
     &Game::listed(
@@ -51,34 +86,154 @@ pub static GAMES: &[&Game] = &[
         &["Marvel-Win64-Shipping.exe"],
         Some(2_767_030),
     ),
-    &game_deadlock::GAME,
-    &game_dota2::GAME,
-    &game_kovaaks::GAME,
-    &game_aimlab::GAME,
     &Game::listed("escape-from-tarkov", "Escape from Tarkov", &["EscapeFromTarkov.exe"], None),
 ];
 
+/// What the package of a game's add-on says of it.
+#[derive(Clone, Copy, Debug)]
+pub struct Package<'a> {
+    /// The game as its add-on wrote it ([`Game::to_json`]).
+    pub json: &'a str,
+    /// The package's folder `game`, with the HUD files and the pictures.
+    pub folder: &'a Path,
+    /// Whether the user has the add-on on.
+    pub is_on: bool,
+}
+
+/// A game this process knows.
+#[derive(Clone, Debug)]
+struct Known {
+    /// With its integration, if it has one.
+    whole: &'static Game,
+    /// As it is while its add-on is off.
+    named: &'static Game,
+    is_on: bool,
+    folder: Option<PathBuf>,
+}
+
+impl Known {
+    const fn now(&self) -> &'static Game {
+        if self.is_on { self.whole } else { self.named }
+    }
+}
+
+/// Every game, in the catalog's order. Only [`load`] writes it.
+static KNOWN: LazyLock<RwLock<Vec<Known>>> = LazyLock::new(|| {
+    let listed =
+        LISTED.iter().map(|game| Known { whole: game, named: game, is_on: true, folder: None });
+    let known: Vec<Known> = listed.collect();
+    #[cfg(feature = "from-crates")]
+    let known = crates::with_shipped(known);
+    RwLock::new(sorted(known))
+});
+
+fn known() -> RwLockReadGuard<'static, Vec<Known>> {
+    KNOWN.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `known` in the catalog's order.
+fn sorted(mut known: Vec<Known>) -> Vec<Known> {
+    known.sort_by_key(|game| {
+        let ours = ORDER.iter().position(|own| *own == game.whole.id);
+        (ours.unwrap_or(ORDER.len()), if ours.is_some() { "" } else { game.whole.name })
+    });
+    known
+}
+
+/// Takes the games of `packages` as they are now: each is read when it is first seen, is on or off
+/// as said, and off when its package is gone (crate doc). Of two packages of one game the first
+/// counts. What did not read is said in words for the log, and leaves the others alone.
+pub fn load(packages: &[Package<'_>]) -> Vec<String> {
+    let mut known = KNOWN.write().unwrap_or_else(PoisonError::into_inner);
+    let (now, problems) = taken(known.clone(), packages);
+    *known = now;
+    drop(known);
+    name_words();
+    problems
+}
+
+fn taken(mut known: Vec<Known>, packages: &[Package<'_>]) -> (Vec<Known>, Vec<String>) {
+    let mut problems = Vec::new();
+    let mut on: Vec<(&'static str, bool)> = Vec::new();
+    for package in packages {
+        match read(&mut known, package) {
+            Ok(id) if on.iter().any(|(own, _)| *own == id) => {}
+            Ok(id) => on.push((id, package.is_on)),
+            Err(error) => problems.push(format!("{}: {error}", package.folder.display())),
+        }
+    }
+    for game in known.iter_mut().filter(|game| game.folder.is_some()) {
+        game.is_on = on.iter().any(|(own, is_on)| *own == game.whole.id && *is_on);
+    }
+    (sorted(known), problems)
+}
+
+/// The id of the game of `package`, which is read into `known` when it is new.
+fn read(known: &mut Vec<Known>, package: &Package<'_>) -> io::Result<&'static str> {
+    #[derive(Deserialize)]
+    struct Named {
+        id: String,
+    }
+    let too_much = || io::Error::new(io::ErrorKind::FileTooLarge, "it says too much of its game");
+    if package.json.len() > MOST_BYTES {
+        return Err(too_much());
+    }
+    let Named { id } = serde_json::from_str(package.json)?;
+    let there = known.iter().position(|game| game.whole.id == id);
+    match there {
+        Some(at) if known[at].folder.is_some() => return Ok(known[at].whole.id),
+        None if known.len() >= MOST_GAMES => {
+            return Err(io::Error::new(io::ErrorKind::QuotaExceeded, "there are too many games"));
+        }
+        _ => {}
+    }
+    let mut left = MOST_BYTES;
+    let whole = Game::read(package.json, |folder| {
+        let mut files = Vec::new();
+        for file in std::fs::read_dir(package.folder.join(folder))? {
+            let file = file?;
+            let size = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+            left = left.checked_sub(size).ok_or_else(too_much)?;
+            let name = file.file_name().to_string_lossy().into_owned();
+            files.push((name, std::fs::read(file.path())?));
+        }
+        Ok(files)
+    })?;
+    if let Some(at) = there {
+        known.remove(at);
+    }
+    let named = Box::leak(Box::new(whole.by_name_only()));
+    known.push(Known { whole, named, is_on: true, folder: Some(package.folder.to_owned()) });
+    Ok(whole.id)
+}
+
+/// Every game, in the catalog's order (crate doc).
+pub fn games() -> Vec<&'static Game> {
+    known().iter().map(Known::now).collect()
+}
+
 /// The catalog of every game, without detected ones (`GameCatalog::with_detected` adds those).
 pub fn catalog() -> GameCatalog {
-    GameCatalog::new(GAMES.iter().map(|game| game.profile()).collect())
+    GameCatalog::new(known().iter().map(|game| game.now().profile()).collect())
 }
 
 /// Hands the words of every game's kinds and modes to the model, so the English ones a clip keeps
-/// are said in the language in use (`bsp_model::clip::words`): a program that shows clips or
-/// names them calls it once at its start.
+/// are said in the language in use (`bsp_model::clip::words`), those of a game that is off too.
+/// [`load`] does it; a program without packages calls it once at its start.
 pub fn name_words() {
-    let kinds = GAMES.iter().flat_map(|game| game.events.iter().copied());
-    bsp_model::clip::words::know_games(kinds, GAMES.iter().flat_map(|game| game.modes));
+    let whole: Vec<&'static Game> = known().iter().map(|game| game.whole).collect();
+    let kinds = whole.iter().flat_map(|game| game.events.iter().copied());
+    bsp_model::clip::words::know_games(kinds, whole.iter().flat_map(|game| game.modes));
 }
 
 /// The game of `id`; `None` for a detected game.
 pub fn by_id(id: &GameId) -> Option<&'static Game> {
-    GAMES.iter().copied().find(|game| game.id == id.as_str())
+    known().iter().find(|game| game.whole.id == id.as_str()).map(Known::now)
 }
 
 /// The games with a push integration.
 pub fn gsi_games() -> impl Iterator<Item = &'static Game> {
-    GAMES.iter().copied().filter(|game| game.gsi.is_some())
+    games().into_iter().filter(|game| game.gsi.is_some())
 }
 
 /// The Steam app id of `game` for its art; `None` for a game Steam does not sell and for
@@ -87,107 +242,32 @@ pub fn steam_app_id(game: &GameId) -> Option<u32> {
     by_id(game).and_then(|game| game.steam_app_id)
 }
 
-/// The pictures a game with an integration ships in its crate (`crates/game-<id>/art/`),
-/// each a JPEG.
-#[derive(Clone, Copy, Debug)]
+/// The pictures the package of a game brings.
+#[derive(Clone, Debug)]
 pub struct BuiltinArt {
     /// The tile's picture, the shape of Steam's store header (460 by 215).
-    pub header: &'static [u8],
+    pub header: PathBuf,
     /// The banner's picture, about 1280 wide.
-    pub hero: &'static [u8],
+    pub hero: PathBuf,
     /// Whose pictures they are, in the words their rights' owner asks for; the game page's
     /// banner shows it behind an info sign.
     pub credit: Text,
 }
 
-/// Where an integration's pictures come from when the user chose none.
-#[derive(Clone, Copy, Debug)]
-enum Art {
-    /// It installs only through Steam, so the Steam client keeps its pictures.
-    SteamOnly,
-    /// It also installs without Steam, where no Steam picture exists: it ships its own.
-    Shipped(BuiltinArt),
-}
-
-/// Every integration's art, by its game's id.
-static ART: &[(&str, Art)] = &[
-    (game_cs2::GAME.id, Art::SteamOnly),
-    (game_the_finals::GAME.id, Art::SteamOnly),
-    (game_deadlock::GAME.id, Art::SteamOnly),
-    // Steam or the EA app.
-    (
-        game_battlefield_6::GAME.id,
-        Art::Shipped(BuiltinArt {
-            header: game_battlefield_6::ART_HEADER,
-            hero: game_battlefield_6::ART_HERO,
-            credit: game_battlefield_6::ART_CREDIT,
-        }),
-    ),
-    // Riot's own client only.
-    (
-        game_valorant::GAME.id,
-        Art::Shipped(BuiltinArt {
-            header: game_valorant::ART_HEADER,
-            hero: game_valorant::ART_HERO,
-            credit: game_valorant::ART_CREDIT,
-        }),
-    ),
-    // Riot's own client only.
-    (
-        game_league::GAME.id,
-        Art::Shipped(BuiltinArt {
-            header: game_league::ART_HEADER,
-            hero: game_league::ART_HERO,
-            credit: game_league::ART_CREDIT,
-        }),
-    ),
-    // Steam or Battle.net.
-    (
-        game_overwatch::GAME.id,
-        Art::Shipped(BuiltinArt {
-            header: game_overwatch::ART_HEADER,
-            hero: game_overwatch::ART_HERO,
-            credit: game_overwatch::ART_CREDIT,
-        }),
-    ),
-    // Steam or the EA app.
-    (
-        game_apex_legends::GAME.id,
-        Art::Shipped(BuiltinArt {
-            header: game_apex_legends::ART_HEADER,
-            hero: game_apex_legends::ART_HERO,
-            credit: game_apex_legends::ART_CREDIT,
-        }),
-    ),
-    (game_dota2::GAME.id, Art::SteamOnly),
-    (game_kovaaks::GAME.id, Art::SteamOnly),
-    (game_aimlab::GAME.id, Art::SteamOnly),
-];
-
-/// The built-in art of `game`, shown when neither the user nor Steam has a picture of
-/// it; `None` for a Steam-only integration, a game known by name only and a detected game.
+/// The built-in art of `game`, shown when neither the user nor Steam has a picture of it; `None`
+/// for a game that installs only through Steam, whose client keeps its pictures, for one known by
+/// name only and for a detected one.
 pub fn builtin_art(game: &GameId) -> Option<BuiltinArt> {
-    match ART.iter().find(|(id, _)| *id == game.as_str())?.1 {
-        Art::SteamOnly => None,
-        Art::Shipped(art) => Some(art),
-    }
+    let known = known();
+    let game = known.iter().find(|own| own.whole.id == game.as_str())?;
+    let (credit, folder) = game.whole.art_credit.zip(game.folder.as_ref())?;
+    Some(BuiltinArt { header: folder.join("header.jpg"), hero: folder.join("hero.jpg"), credit })
 }
-
-/// What each HUD game's screen rules need of its settings (crate doc, Adding a game), by its
-/// game's id.
-static HUD_NEEDS: &[(&str, HudNeeds)] = &[
-    (game_the_finals::GAME.id, game_the_finals::HUD_NEEDS),
-    (game_battlefield_6::GAME.id, game_battlefield_6::HUD_NEEDS),
-    (game_deadlock::GAME.id, game_deadlock::HUD_NEEDS),
-    (game_overwatch::GAME.id, game_overwatch::HUD_NEEDS),
-    (game_valorant::GAME.id, game_valorant::HUD_NEEDS),
-    (game_apex_legends::GAME.id, game_apex_legends::HUD_NEEDS),
-];
 
 /// What the screen rules of `game` need of its settings; `None` for a game without
 /// screen rules and a detected game.
 pub fn hud_needs(game: &GameId) -> Option<HudNeeds> {
-    HUD_NEEDS.iter().find(|(id, _)| *id == game.as_str()).map(|(_, needs)| *needs)
+    by_id(game)?.hud.as_ref().map(|hud| hud.needs)
 }
 
 #[cfg(test)]
@@ -212,7 +292,7 @@ mod tests {
         let mut ids = BTreeSet::new();
         let mut executables = BTreeSet::new();
         let mut apps = BTreeSet::new();
-        for game in GAMES {
+        for game in games() {
             assert!(ids.insert(game.id), "{} twice", game.id);
             let slug = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
             assert!(game.id.chars().all(slug), "{} is a slug", game.id);
@@ -231,44 +311,35 @@ mod tests {
         }
     }
 
-    /// Every integration says where its art comes from: a Steam-only one has a Steam app and
-    /// ships none, any other ships two JPEGs (their start of image marker), each within our own
-    /// budget of 150 KB, and a credit; a game known by name only ships none. That each decodes is the settings'
-    /// test (`ui-settings` `ui::art`), where the decoder lives.
+    /// Every integration's art has one place: a game with pictures of its own ships two JPEGs
+    /// (their start of image marker), each within our own budget of 150 KB, and a credit; any
+    /// other has a Steam app; a game known by name only ships none. That each decodes is the
+    /// settings' test (`ui-settings` `ui::art`), where the decoder lives.
     #[test]
     fn every_integration_not_only_on_steam_ships_built_in_art_and_no_other_game_does() {
         const BUDGET: usize = 150 * 1024;
-        let jpeg = |bytes: &[u8]| bytes.starts_with(&[0xFF, 0xD8, 0xFF]) && bytes.len() <= BUDGET;
-        for game in GAMES {
-            let marked = ART.iter().find(|(id, _)| *id == game.id).map(|(_, art)| *art);
-            match marked {
-                None => {
-                    assert!(game.sources().is_empty(), "{}: an integration unmarked", game.id);
-                }
-                Some(Art::SteamOnly) => {
-                    assert!(game.steam_app_id.is_some(), "{}: Steam-only needs its app", game.id);
-                }
-                Some(Art::Shipped(art)) => {
-                    assert!(jpeg(art.header) && jpeg(art.hero), "{}: two JPEGs", game.id);
-                    assert!(!art.credit.get().trim().is_empty(), "{}: a credit", game.id);
-                }
+        let jpeg = |file: &Path| {
+            let bytes = std::fs::read(file).unwrap();
+            bytes.starts_with(&[0xFF, 0xD8, 0xFF]) && bytes.len() <= BUDGET
+        };
+        for game in games() {
+            let art = builtin_art(&game.game_id());
+            if game.sources().is_empty() {
+                assert!(art.is_none(), "{}: known by name only", game.id);
+            } else if let Some(art) = art {
+                assert!(jpeg(&art.header) && jpeg(&art.hero), "{}: two JPEGs", game.id);
+                assert!(!art.credit.get().trim().is_empty(), "{}: a credit", game.id);
+            } else {
+                assert!(game.steam_app_id.is_some(), "{}: Steam-only needs its app", game.id);
             }
         }
     }
 
-    /// Every HUD game and only a HUD game declares what its screen rules need of its settings;
-    /// a Steam manifest needs the game's Steam app, a file below `AppData\Local` one name per
+    /// A Steam manifest needs the game's Steam app, a file below `AppData\Local` one name per
     /// folder.
     #[test]
-    fn every_hud_game_and_only_a_hud_game_declares_its_needs() {
-        for game in GAMES {
-            let entries = HUD_NEEDS.iter().filter(|(id, _)| *id == game.id).count();
-            assert_eq!(
-                entries,
-                usize::from(game.hud.is_some()),
-                "{}: one entry per HUD game",
-                game.id
-            );
+    fn every_hud_game_keeps_its_settings_where_they_can_be_read() {
+        for game in games() {
             let Some(needs) = hud_needs(&GameId::new(game.id)) else { continue };
             let files = [needs.language.map(|s| s.file), needs.colours.setting().map(|s| s.file)];
             for file in files.into_iter().flatten() {
@@ -293,7 +364,7 @@ mod tests {
     /// and a log, since its log hands over the finished match (`bsp_integration::LogQuery`).
     #[test]
     fn every_integration_is_complete() {
-        for game in GAMES {
+        for game in games() {
             if let Some(gsi) = &game.gsi {
                 assert!(game.steam_app_id.is_some(), "{}: no Steam app to route by", game.id);
                 assert!(gsi.components.contains(&"provider"), "{}: the envelope", game.id);
@@ -363,7 +434,7 @@ mod tests {
 
     #[test]
     fn every_report_host_is_in_the_one_table_and_a_lowercase_dns_name() {
-        let declared: Vec<(&str, &[&str])> = GAMES
+        let declared: Vec<(&str, &[&str])> = games()
             .iter()
             .filter_map(|game| Some((game.id, game.report.as_ref()?.hosts)))
             .filter(|(_, hosts)| !hosts.is_empty())
@@ -388,44 +459,66 @@ mod tests {
         }
     }
 
-    /// The names in the folder `dir`, sorted.
-    fn names_in(dir: &std::path::Path) -> Vec<String> {
-        let entries = std::fs::read_dir(dir).unwrap_or_else(|error| panic!("{dir:?}: {error}"));
-        let mut names: Vec<String> =
-            entries.map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
-        names.sort();
-        names
+    /// What the tests take a game through: all it says comes back.
+    #[test]
+    fn every_game_says_in_its_package_what_its_crate_declares() {
+        for game in games().into_iter().filter(|game| !game.sources().is_empty()) {
+            let whole = crates::whole(&game.game_id()).unwrap();
+            assert_eq!(game.to_json().unwrap(), whole.to_json().unwrap(), "{}", game.id);
+            let about = |game: &Game| format!("{:?}", (game.events, game.modes, game.about));
+            assert_eq!(about(game), about(whole), "{}", game.id);
+        }
     }
 
-    /// Every file of every HUD game's `hud/<code>/` folder ships, and nothing else: a mask added
-    /// to a folder but not to the game's `GAME` would leave the manifest's hash check unable to
-    /// find it. A HUD game's crate is `crates/game-<id>` (crate doc, Adding a game), and every
-    /// game crate with a `hud/` folder is a HUD game's. The folders are found at run time, beside
-    /// this crate's (rule `testing`, Placement).
+    const fn package<'a>(json: &'a str, folder: &'a Path, is_on: bool) -> Package<'a> {
+        Package { json, folder, is_on }
+    }
+
+    /// A game is known by its name while its add-on is off or gone, with its integration while it
+    /// is on, and always at the same place in memory; a stranger's package comes last and does
+    /// not take a shipped game's place.
     #[test]
-    fn every_hud_folder_ships_whole() {
-        let here = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo runs the tests");
-        let crates = std::path::PathBuf::from(here).join("..");
-        let mut with_hud = BTreeSet::new();
-        for game in GAMES {
-            let Some(hud) = game.hud.as_ref() else { continue };
-            let folder = format!("game-{}", game.id);
-            let dir = crates.join(&folder).join("hud");
-            let mut codes: Vec<&str> = hud.languages.iter().map(|language| language.code).collect();
-            codes.sort_unstable();
-            assert_eq!(names_in(&dir), codes, "{folder}: one language per folder");
-            for language in hud.languages {
-                let mut shipped: Vec<&str> = language.files.iter().map(|(name, _)| *name).collect();
-                shipped.sort_unstable();
-                let files = names_in(&dir.join(language.code));
-                assert_eq!(files, shipped, "{folder}/hud/{}", language.code);
-            }
-            with_hud.insert(folder);
-        }
-        let folders: BTreeSet<String> = names_in(&crates)
-            .into_iter()
-            .filter(|name| name.starts_with("game-") && crates.join(name).join("hud").is_dir())
-            .collect();
-        assert_eq!(folders, with_hud, "every game crate with a hud folder is a HUD game's");
+    fn a_game_follows_its_add_on_and_is_read_once() {
+        let ours = crates::whole(&GameId::new("the-finals")).unwrap().to_json().unwrap();
+        let folder = crates::folder("the-finals");
+        let on = package(&ours, &folder, true);
+        let named = Game::listed("aaa", "A game", &["a.exe"], None).to_json().unwrap();
+        let fake = Game::listed("the-finals", "Not it", &["b.exe"], None).to_json().unwrap();
+        let nowhere = Path::new("nowhere");
+        let list = [on, package(&named, nowhere, true), package(&fake, nowhere, true)];
+        let (known, problems) = taken(Vec::new(), &list);
+        assert_eq!(problems, Vec::<String>::new());
+        let ids: Vec<&str> = known.iter().map(|game| game.whole.id).collect();
+        assert_eq!(ids, ["the-finals", "aaa"]);
+        let first = known[0].now();
+        assert!(first.hud.is_some() && first.name == "THE FINALS");
+
+        let (known, _) = taken(known, &[Package { is_on: false, ..on }]);
+        assert!(known[0].now().sources().is_empty() && known[0].now().name == "THE FINALS");
+        assert!(!known[1].is_on, "its package is gone");
+        let (known, _) = taken(known, &[on]);
+        assert!(std::ptr::eq(known[0].now(), first), "read once");
+    }
+
+    /// What does not read says so and leaves the others alone: broken text, HUD files that are
+    /// not there, one game too many.
+    #[test]
+    fn a_package_that_does_not_read_is_named_and_the_others_count() {
+        let ours = crates::whole(&GameId::new("the-finals")).unwrap().to_json().unwrap();
+        let named = Game::listed("aaa", "A game", &["a.exe"], None).to_json().unwrap();
+        let list = [
+            package("{", Path::new("broken"), true),
+            package(&ours, Path::new("without-files"), true),
+            package(&named, Path::new("fine"), true),
+        ];
+        let (mut known, problems) = taken(Vec::new(), &list);
+        assert_eq!(known.len(), 1);
+        assert!(problems[0].starts_with("broken") && problems[1].starts_with("without-files"));
+
+        let other = known[0].clone();
+        known.resize(MOST_GAMES, other);
+        let one_more = Game::listed("bbb", "B", &[], None).to_json().unwrap();
+        let (known, problems) = taken(known, &[package(&one_more, Path::new("more"), true)]);
+        assert_eq!((known.len(), problems.len()), (MOST_GAMES, 1));
     }
 }

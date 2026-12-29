@@ -889,6 +889,7 @@ name = "bsp-games"
 version = "0.7.3"
 dependencies = [
  "bsp-detect",
+ "bsp-games",
  "bsp-i18n",
  "bsp-integration",
  "bsp-model",
@@ -903,6 +904,8 @@ dependencies = [
  "game-overwatch",
  "game-the-finals",
  "game-valorant",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

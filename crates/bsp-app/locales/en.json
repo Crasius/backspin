@@ -441,6 +441,7 @@
     "may": {
       "title": "What it may do",
       "internet": "Connect to {host}",
+      "this_pc": "Talk to a program on this PC",
       "send_clips": "Send clips off this PC",
       "storage": "Copy clips to the place you set up",
       "files_of": "Read files of {name}",
@@ -538,5 +539,9 @@
     "done": "Done",
     "skip": "Skip",
     "page": "Page {page} of {pages}"
+  },
+  "addon_keys": {
+    "used_by": "{name} uses {key}.",
+    "no": "{key} does not work here. Take a key of the keyboard."
   }
 }

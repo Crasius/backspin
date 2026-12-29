@@ -506,8 +506,10 @@ version = "0.7.3"
 dependencies = [
  "backspin-contract",
  "backspin-macros",
+ "quote",
  "serde",
  "serde_json",
+ "syn 2.0.119",
 ]
 
 [[package]]

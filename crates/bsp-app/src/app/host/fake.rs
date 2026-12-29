@@ -290,6 +290,7 @@ pub fn settings() -> Vec<Setting> {
 }
 
 /// Every add-on of the pictures, one with a problem.
+#[expect(clippy::too_many_lines, reason = "the played add-ons, one after the other")]
 pub fn addons() -> Vec<AddonState> {
     let matches = Setup {
         contributions: vec![

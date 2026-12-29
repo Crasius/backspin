@@ -162,20 +162,19 @@ fn on(addons: &[AddonState], shelf: Shelf) -> Vec<&AddonState> {
 fn shelves(ui: &mut Ui, addons: &[AddonState], asked: &mut Option<Asked>) {
     let [clips, games, storage, looks] = [Shelf::Clips, Shelf::Games, Shelf::Storage, Shelf::Looks]
         .map(|shelf| (shelf, on(addons, shelf)));
-    let mut state = asked;
-    let right = |ui: &mut Ui, state: &mut &mut Option<Asked>| {
+    let right = |ui: &mut Ui, asked: &mut Option<Asked>| {
         let mut has_above = false;
         for shelf in [&games, &storage, &looks].into_iter().filter(|shelf| !shelf.1.is_empty()) {
             space(ui, std::mem::replace(&mut has_above, true));
-            group(ui, shelf, state);
+            group(ui, shelf, asked);
         }
     };
-    let left = |ui: &mut Ui, state: &mut &mut Option<Asked>| group(ui, &clips, state);
+    let left = |ui: &mut Ui, asked: &mut Option<Asked>| group(ui, &clips, asked);
     let has_right = !(games.1.is_empty() && storage.1.is_empty() && looks.1.is_empty());
     if clips.1.is_empty() {
-        right(ui, &mut state);
+        right(ui, asked);
     } else {
-        frame::columns(ui, &mut state, frame::CARD_MIN, left, has_right.then_some(right));
+        frame::columns(ui, asked, frame::CARD_MIN, left, has_right.then_some(right));
     }
 }
 

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use backspin_contract::CONTRACT;
+use backspin_contract::icons;
 use backspin_contract::package::{PACKAGE_FILE, Package, is_id};
 use serde_json::Value;
 
@@ -18,6 +19,14 @@ pub(crate) struct Project {
     pub(crate) folder: PathBuf,
     /// Its crate; `None` without code.
     pub(crate) code: Option<Code>,
+    /// What its author has to put right first. The others in reach are not held up by it.
+    pub(crate) fault: Option<String>,
+}
+
+impl Project {
+    pub(crate) fn sound(&self) -> Result<&Self> {
+        self.fault.clone().map_or(Ok(self), Err)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -67,7 +76,7 @@ fn in_reach(here: &Path) -> Result<Vec<Project>> {
     if let Some(folder) = here.ancestors().find(|own| own.join(PACKAGE_FILE).is_file())
         && !folder.join("Cargo.toml").exists()
     {
-        return Ok(vec![without_code(folder)?]);
+        return Ok(vec![without_code(folder)]);
     }
     if !here.ancestors().any(|own| own.join("Cargo.toml").is_file()) {
         return Ok(Vec::new());
@@ -76,11 +85,11 @@ fn in_reach(here: &Path) -> Result<Vec<Project>> {
     let root = PathBuf::from(text(&about, "workspace_root"));
     let mut own = Vec::new();
     for package in about["packages"].as_array().into_iter().flatten() {
-        own.extend(with_code(package, &about)?);
+        own.extend(with_code(package, &about));
     }
     for folder in std::fs::read_dir(&root).into_iter().flatten().flatten().map(|own| own.path()) {
         if folder.join(PACKAGE_FILE).is_file() && !folder.join("Cargo.toml").exists() {
-            own.push(without_code(&folder)?);
+            own.push(without_code(&folder));
         }
     }
     own.sort_by(|a, b| a.package.id.cmp(&b.package.id));
@@ -100,25 +109,29 @@ fn metadata(here: &Path) -> Result<Value> {
 }
 
 /// `None` for a crate that is no add-on, like one that several share.
-fn with_code(package: &Value, about: &Value) -> Result<Option<Project>> {
+fn with_code(package: &Value, about: &Value) -> Option<Project> {
     let own = &package["metadata"]["backspin"];
     if own.is_null() {
-        return Ok(None);
+        return None;
     }
     let manifest = PathBuf::from(text(package, "manifest_path"));
     let folder = manifest.parent().unwrap_or(&manifest).to_owned();
     let id = text(package, "name");
-    if !is_id(&id) {
-        return Err(format!(
+    let mut fault = (!is_id(&id)).then(|| {
+        format!(
             "{}: `{id}` is no name for an add-on: small letters and digits, with `-` between words",
             manifest.display()
-        ));
-    }
+        )
+    });
     let author = [&own["author"], &package["authors"][0], &about["metadata"]["backspin"]["author"]];
     let author = author.iter().find_map(|own| own.as_str()).unwrap_or_default().to_owned();
-    let icon = own["icon"].as_str().map(|name| {
-        let known = backspin_contract::icons::ALL.iter().find(|icon| icon.0 == name);
-        known.cloned().ok_or_else(|| format!("{}: there is no icon `{name}`", manifest.display()))
+    let icon = own["icon"].as_str().and_then(|name| {
+        let known = icons::ALL.iter().find(|icon| icon.0 == name).cloned();
+        if known.is_none() {
+            let near = near(name).join(", ");
+            fault = Some(format!("{}: no icon `{name}`; near: {near}", manifest.display()));
+        }
+        known
     });
     let package = Package {
         name: own["name"].as_str().unwrap_or(&id).to_owned(),
@@ -126,31 +139,76 @@ fn with_code(package: &Value, about: &Value) -> Result<Option<Project>> {
         contract: CONTRACT,
         description: text(package, "description"),
         author,
-        icon: icon.transpose()?,
+        icon,
         has_code: true,
         id,
         ..Package::default()
     };
     let root = PathBuf::from(text(about, "workspace_root"));
     let target = PathBuf::from(text(about, "target_directory"));
-    Ok(Some(Project { package, folder, code: Some(Code { manifest, root, target }) }))
+    Some(Project { package, folder, code: Some(Code { manifest, root, target }), fault })
+}
+
+/// The icons whose names are the most like `name`.
+fn near(name: &str) -> Vec<&'static str> {
+    let name = &name.replace('-', "_");
+    let mut all: Vec<_> =
+        icons::ALL.iter().map(|icon| (distance(name, &icon.0), &*icon.0)).collect();
+    all.sort_unstable();
+    all.into_iter().take(4).map(|(_, icon)| icon).collect()
+}
+
+/// How far two names are apart: by the nearest word of `icon`, then by the whole.
+fn distance(name: &str, icon: &str) -> (usize, usize) {
+    let words = icon.split('_').map(|word| edits(name, word));
+    let whole = edits(name, icon);
+    (words.min().unwrap_or(whole).min(whole), whole)
+}
+
+/// The letters to add, drop or change that make `b` of `a`.
+fn edits(a: &str, b: &str) -> usize {
+    let mut row: Vec<usize> = (0..=b.chars().count()).collect();
+    for (line, from) in a.chars().enumerate() {
+        let mut before = std::mem::replace(&mut row[0], line + 1);
+        for (at, to) in b.chars().enumerate() {
+            let changed = before + usize::from(from != to);
+            before = row[at + 1];
+            row[at + 1] = changed.min(before + 1).min(row[at] + 1);
+        }
+    }
+    row[b.chars().count()]
 }
 
 /// A package without code is written by hand; the contract is the tool's to say.
-fn without_code(folder: &Path) -> Result<Project> {
+fn without_code(folder: &Path) -> Project {
     let file = folder.join(PACKAGE_FILE);
-    let place = |error: String| format!("{}: {error}", file.display());
-    let bytes = std::fs::read(&file).map_err(|error| place(error.to_string()))?;
-    let package: Package =
-        serde_json::from_slice(&bytes).map_err(|error| place(error.to_string()))?;
     let name = folder.file_name().unwrap_or_default().to_string_lossy();
-    if !is_id(&package.id) || package.id != name {
-        return Err(place(format!("its `id` is the name of its folder, `{name}`")));
-    }
-    let package = Package { contract: CONTRACT, has_code: false, ..package };
-    Ok(Project { package, folder: folder.to_owned(), code: None })
+    let (package, fault) = match by_hand(&file) {
+        Ok(own) if is_id(&own.id) && own.id == name => (own, None),
+        Ok(own) => (own, Some(format!("its `id` is the name of its folder, `{name}`"))),
+        Err(error) => (Package::default(), Some(error)),
+    };
+    let fault = fault.map(|fault| format!("{}: {fault}", file.display()));
+    let package = Package { id: name.into(), contract: CONTRACT, has_code: false, ..package };
+    Project { package, folder: folder.to_owned(), code: None, fault }
+}
+
+fn by_hand(file: &Path) -> Result<Package> {
+    let bytes = std::fs::read(file).map_err(|error| error.to_string())?;
+    serde_json::from_slice(&bytes).map_err(|error| error.to_string())
 }
 
 fn text(of: &Value, name: &str) -> String {
     of[name].as_str().unwrap_or_default().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_icon_is_told_with_the_ones_near_it() {
+        assert_eq!(near("trofy")[0], "trophy");
+        assert!(near("arrow-dwn").contains(&"arrow_down"));
+    }
 }

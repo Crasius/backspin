@@ -4,13 +4,14 @@
 //! Both are read with `get` and changed with `set`, and every view that read one is drawn again
 //! when it changes. An add-on is one thread, so there is no lock and nothing to wait for.
 
+use std::borrow::Borrow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
 use backspin_contract::message::{Level, ViewId};
-use backspin_contract::op::{Answer, Op, Question};
+use backspin_contract::op::{Answer, Question};
 use backspin_contract::{Blob, Malformed, decode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -162,7 +163,7 @@ impl<T: Serialize + DeserializeOwned + Default + 'static> Saved<T> {
         }
         change(&mut self.value().borrow_mut());
         if let Some(value) = run::written(&self.0.name, &*self.value().borrow()) {
-            run::order(Op::Save { name: self.0.name.clone(), value });
+            run::save(self.0.name.clone(), value);
         }
         self.0.readers.tell();
     }
@@ -185,7 +186,7 @@ impl<T: Serialize + DeserializeOwned + Default + 'static> Default for Saved<T> {
 /// This may happen while a view is being drawn, which is when most values are read first.
 fn put_aside(name: &str, value: Blob, error: &Malformed) {
     run::log(Level::Error, format!("`{name}` could not be read back and is kept aside: {error}"));
-    run::order_even_now(Op::Save { name: format!("{name}.unreadable"), value });
+    run::save(format!("{name}.unreadable"), value);
 }
 
 /// `alloc::vec::Vec<league::Match>` as `Vec-Match`: a type's name without its paths, fit for a
@@ -227,7 +228,8 @@ impl<T: Serialize + DeserializeOwned + 'static> SavedMap<T> {
         format!("{}/{key}", self.0.name)
     }
 
-    pub fn get(&self, key: &str) -> Option<T> {
+    pub fn get(&self, key: impl AsRef<str>) -> Option<T> {
+        let key = key.as_ref();
         if run::drawing().is_some() {
             self.0.readers.borrow_mut().entry(key.to_owned()).or_default().add();
         }
@@ -235,9 +237,6 @@ impl<T: Serialize + DeserializeOwned + 'static> SavedMap<T> {
         let Answer::Saved(Some(blob)) = run::ask(Question::Saved(name.clone())) else {
             return None;
         };
-        if blob.0.is_empty() {
-            return None;
-        }
         match decode(&blob.0) {
             Ok(value) => Some(value),
             Err(error) => {
@@ -247,21 +246,33 @@ impl<T: Serialize + DeserializeOwned + 'static> SavedMap<T> {
         }
     }
 
-    pub fn set(&self, key: &str, value: &T) {
+    /// Keeps `value`, or a borrowed one, under `key`.
+    pub fn set(&self, key: impl AsRef<str>, value: impl Borrow<T>) {
+        let (key, value) = (key.as_ref(), value.borrow());
         if let Some(value) = run::written(&self.name_of(key), value) {
             self.write(key, value);
         }
     }
 
-    pub fn remove(&self, key: &str) {
-        self.write(key, Blob::default());
+    /// Changes what stands under `key`; it begins with the default when nothing does.
+    pub fn update(&self, key: impl AsRef<str>, change: impl FnOnce(&mut T))
+    where
+        T: Default,
+    {
+        let mut value = self.get(&key).unwrap_or_default();
+        change(&mut value);
+        self.set(key, value);
+    }
+
+    pub fn remove(&self, key: impl AsRef<str>) {
+        self.write(key.as_ref(), Blob::default());
     }
 
     fn write(&self, key: &str, value: Blob) {
         if run::only_reads("changed a `SavedMap`") {
             return;
         }
-        run::order(Op::Save { name: self.name_of(key), value });
+        run::save(self.name_of(key), value);
         // Whoever reads it again while being drawn comes back; the entry of others falls out.
         let readers = self.0.readers.borrow_mut().remove(key);
         if let Some(readers) = readers {

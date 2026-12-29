@@ -47,6 +47,21 @@ fn the_app_starts_on_the_library_as_it_was_left_and_asks_the_recorder_for_its_st
     stage.audit("library from the last state");
 }
 
+/// The app of a profile: the installed recorder may run beside it.
+#[test]
+fn a_recorder_that_does_not_start_with_the_app_starts_only_when_asked() {
+    let world = World::new("start-only-when-asked");
+    let mut parts = world.parts();
+    parts.recorder.starts_with_app = false;
+    let mut stage = world.start_with(parts);
+    stage.until("the link to look", |app| *app.link.state() == LinkState::Offline);
+    stage.settle();
+    assert_eq!(stage.world.recorder.starts(), 0);
+    stage.harness.get_by_role_and_label(Role::Button, "Start recorder").click();
+    stage.until("the recorder to answer", |app| app.link.status().is_some());
+    assert_eq!(stage.world.recorder.starts(), 1);
+}
+
 #[test]
 fn a_recorder_that_does_not_run_is_started_once_and_answers() {
     let world = World::new("start-recorder");

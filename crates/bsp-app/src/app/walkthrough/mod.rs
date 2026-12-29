@@ -488,11 +488,10 @@ impl Stage {
         match page {
             Page::Library => "Back to clips".to_owned(),
             Page::Settings(section) => section.label().to_owned(),
-            Page::Addons => crate::app::frame::sidebar::ADDONS.get().to_owned(),
+            Page::Addons | Page::OneAddon(_) => crate::app::frame::sidebar::ADDONS.get().to_owned(),
             Page::Own(slot) | Page::OwnSettings(slot) => {
                 crate::app::host::pages::title_of(&self.harness.state().host, slot)
             }
-            Page::OneAddon(_) => crate::app::frame::sidebar::ADDONS.get().to_owned(),
         }
     }
 

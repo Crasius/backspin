@@ -441,6 +441,7 @@
     "may": {
       "title": "Lo que puede hacer",
       "internet": "Conectarse a {host}",
+      "this_pc": "Hablar con un programa de este PC",
       "send_clips": "Enviar clips fuera de esta PC",
       "storage": "Copiar clips al lugar que configures",
       "files_of": "Leer archivos de {name}",
@@ -538,5 +539,9 @@
     "done": "Listo",
     "skip": "Omitir",
     "page": "Página {page} de {pages}"
+  },
+  "addon_keys": {
+    "used_by": "{name} usa {key}.",
+    "no": "{key} no funciona aquí. Usa una tecla del teclado."
   }
 }

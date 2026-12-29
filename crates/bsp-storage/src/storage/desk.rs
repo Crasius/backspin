@@ -23,7 +23,7 @@ use backspin_contract::op::{Fault, FaultKind};
 use backspin_contract::storage::{
     self as said, Bringing, Check, Doing, Failed, StorageOp, StorageState, Target as Said, Upload,
 };
-use backspin_contract::{Blob, encode};
+use backspin_contract::{Blob, answer};
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::{AfterUpload, LineMeasurement, NetworkLimits, TargetCheck};
 use bsp_cloud::target::Target;
@@ -209,7 +209,7 @@ impl PlaceDesk {
         self.looks.bringing = None;
         for answer in std::mem::take(&mut self.looks.waiting) {
             answer(match added {
-                Ok(added) => Ok(Blob(encode(&count(*added)))),
+                Ok(added) => Ok(answer::COUNT.write(&count(*added))),
                 Err(why) => Err(fault(FaultKind::Failed, why.said())),
             });
         }

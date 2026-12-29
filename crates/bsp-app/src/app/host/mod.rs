@@ -29,6 +29,7 @@ pub mod games;
 pub mod jobs;
 pub mod kept;
 pub mod key_text;
+pub mod keys;
 pub mod line;
 pub mod list;
 pub mod pages;
@@ -127,6 +128,7 @@ pub struct Host {
     was_up: bool,
     /// The language the host was told.
     told: Option<&'static str>,
+    keys: keys::Keys,
 }
 
 impl Host {
@@ -148,6 +150,7 @@ impl Host {
             brought: brought::Brought::new(parts.programs),
             was_up: false,
             told: None,
+            keys: keys::Keys::default(),
         }
     }
 
@@ -239,6 +242,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
         let clips: Option<Vec<ClipId>> = clips.into_iter().map(library_id).collect();
         app.library.read_again(&clips.unwrap_or_default(), &app.background);
     }
+    keys::follow(app, is_new);
     asks::follow(app, ctx);
     jobs::follow(app);
     first::follow(app);

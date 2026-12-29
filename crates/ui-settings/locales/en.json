@@ -36,7 +36,9 @@
     "detection": "Detection",
     "detection_head": "For every game",
     "presets": "Presets",
-    "export_done": "When an export is done"
+    "export_done": "When an export is done",
+    "addon_keys": "Add-ons",
+    "addon_keys_head": "Work while Backspin is in front."
   },
   "row": {
     "codec": "Codec",
@@ -412,7 +414,7 @@
     "colour_blind_on": "Colour-blind on"
   },
   "report": {
-    "on_ssd": "Holds the match on the SSD: up to {gb}\u00a0GB for {min}\u00a0min.",
+    "on_ssd": "Holds the match on the SSD: up to {gb} GB for {min} min.",
     "in_memory": "Buffer in memory: only its last {length} can become clips.",
     "row": "Match data from {provider}",
     "hint": "On: clips come from {provider} after each match, through your {provider} client. Off: {live, select, true {clips come live} other {no auto clips}}.",
@@ -515,7 +517,7 @@
     "setup": "One step in Steam: {step}"
   },
   "size": {
-    "gb": "{gb, number}\u00a0GB"
+    "gb": "{gb, number} GB"
   },
   "button": {
     "close": "Close",

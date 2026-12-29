@@ -7,6 +7,7 @@
 //! `crate::ui::bind::moving`), which the shell runs ([`MoveAsked`]).
 
 use bsp_model::addon::AddonId;
+use bsp_model::settings::Hotkey;
 
 /// A place off this PC that can keep copies of the clips.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +24,26 @@ pub struct GamePart {
     /// The game it is for; without one it is for all.
     pub game: Option<bsp_model::game::GameId>,
     pub title: String,
+}
+
+/// Something an add-on does by a key, a row of the page Keys (`crate::ui::addon_keys`); the shell
+/// says who has which key ([`SettingsPage::set_addon_keys`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddonKey {
+    pub id: String,
+    /// What it does, and whose it is.
+    pub label: String,
+    pub addon: String,
+    pub key: Option<Hotkey>,
+    /// Why it does not have the key it would.
+    pub note: Option<String>,
+}
+
+/// The add-ons' keys and the one the user just changed.
+#[derive(Default)]
+pub(crate) struct AddonKeys {
+    pub all: Vec<AddonKey>,
+    pub asked: Option<(String, Option<Hotkey>)>,
 }
 
 /// Whether a place gets copies.

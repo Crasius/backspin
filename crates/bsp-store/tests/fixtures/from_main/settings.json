@@ -1,0 +1,431 @@
+{
+  "version": 3,
+  "recording": {
+    "codec": "hevc",
+    "frame_rate": 145,
+    "resolution": "native",
+    "rate_control": {
+      "preset": "balanced"
+    },
+    "replay_buffer": 1200000001,
+    "buffer_with_game": false,
+    "buffer_storage": "ssd",
+    "clip_length": 1199999999,
+    "short_clip_length": 300000001,
+    "full_chroma": true,
+    "capture": "game_window",
+    "cursor": true,
+    "sharp_regions": [],
+    "input": false,
+    "input_keys": [
+      3,
+      5,
+      7,
+      16,
+      18,
+      20,
+      30,
+      32,
+      34,
+      43,
+      45,
+      47,
+      57,
+      59
+    ],
+    "input_depth": false
+  },
+  "audio": {
+    "system": true,
+    "microphone": true,
+    "microphone_device": "D:\\Clips",
+    "bitrate": 191999
+  },
+  "per_game": {},
+  "hotkeys": {
+    "bindings": {
+      "save_clip": {
+        "modifiers": 1,
+        "input": {
+          "key": 120
+        }
+      },
+      "save_short_clip": {
+        "modifiers": 5,
+        "input": {
+          "key": 120
+        }
+      },
+      "toggle_replay_buffer": {
+        "modifiers": 2,
+        "input": {
+          "key": 121
+        }
+      },
+      "toggle_recording": {
+        "modifiers": 1,
+        "input": {
+          "key": 121
+        }
+      },
+      "bookmark": {
+        "modifiers": 1,
+        "input": {
+          "key": 119
+        }
+      }
+    }
+  },
+  "storage": {
+    "clips_folder": "D:\\Clips",
+    "auto_clip_budget": 107374182401,
+    "recording_budget": 322122547201,
+    "max_age_days": 60000000
+  },
+  "auto_clips": {
+    "games": {
+      "aimlab": {
+        "events": {
+          "assist": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "death": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "headshot": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "match_win": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "revive": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "round_win": {
+            "pre_roll": 1,
+            "post_roll": 1
+          }
+        }
+      },
+      "battlefield-6": {
+        "events": {
+          "assist": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "death": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "headshot": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "kill": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "match_win": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "multi_kill": {
+            "enabled": true,
+            "least": 6,
+            "tiers": [
+              6
+            ]
+          },
+          "revive": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "round_win": {
+            "pre_roll": 1,
+            "post_roll": 1
+          }
+        }
+      },
+      "cs2": {
+        "events": {
+          "assist": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "death": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "headshot": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "kill": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "match_win": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "multi_kill": {
+            "least": 5,
+            "tiers": [
+              5,
+              6
+            ]
+          },
+          "revive": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "round_win": {
+            "pre_roll": 1,
+            "post_roll": 1
+          }
+        }
+      },
+      "dota-2": {
+        "events": {
+          "assist": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "death": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "headshot": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "kill": {
+            "enabled": false
+          },
+          "match_win": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "multi_kill": {
+            "tiers": [
+              3,
+              4
+            ]
+          },
+          "revive": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "round_win": {
+            "pre_roll": 1,
+            "post_roll": 1
+          }
+        }
+      },
+      "kovaaks": {
+        "events": {
+          "assist": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "death": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "headshot": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "match_win": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "revive": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "round_win": {
+            "pre_roll": 1,
+            "post_roll": 1
+          }
+        }
+      },
+      "league-of-legends": {
+        "events": {
+          "assist": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "death": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "headshot": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "kill": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "match_win": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "multi_kill": {
+            "enabled": true,
+            "tiers": []
+          },
+          "revive": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "round_win": {
+            "pre_roll": 1,
+            "post_roll": 1
+          }
+        }
+      },
+      "the-finals": {
+        "events": {
+          "assist": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "death": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "headshot": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "match_win": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "multi_kill": {
+            "least": 4,
+            "tiers": [
+              4,
+              5,
+              6
+            ]
+          },
+          "revive": {
+            "pre_roll": 1,
+            "post_roll": 1
+          },
+          "round_win": {
+            "pre_roll": 1,
+            "post_roll": 1
+          }
+        },
+        "fight_span": 600000001
+      }
+    },
+    "disabled_games": [],
+    "verdict_labels": true
+  },
+  "integrations": {
+    "installed": [],
+    "gsi_port": 52318,
+    "games": {}
+  },
+  "general": {
+    "start_with_windows": true,
+    "clip_sound": false,
+    "gpu": null,
+    "theme": "dark",
+    "language": "de"
+  },
+  "library": {
+    "best_clip_big": false,
+    "hover_preview": "off",
+    "sort": "newest_first",
+    "tile_size": "large"
+  },
+  "overlay": {
+    "defaults": {
+      "on": true,
+      "mouse": {
+        "on": false,
+        "place": {
+          "x": 9001,
+          "y": 8101,
+          "height": 2205
+        },
+        "style": {
+          "preset": "plate"
+        }
+      },
+      "keys": {
+        "on": false,
+        "place": {
+          "x": 1701,
+          "y": 8401,
+          "height": 408
+        },
+        "style": {
+          "preset": "fill"
+        },
+        "preset": "left_hand"
+      }
+    }
+  },
+  "addons": {
+    "cloud-s3": {
+      "enabled": true
+    }
+  },
+  "export": {
+    "presets": [
+      {
+        "id": "av1",
+        "name": "av1",
+        "limit": {
+          "size": 20000001
+        },
+        "picture": "1440p",
+        "frame_rate": "as_it_fits",
+        "codec": "av1",
+        "sound": "mixed",
+        "sound_bitrate": 128000,
+        "overlay": false
+      },
+      {
+        "id": "hevc",
+        "name": "av1",
+        "limit": {
+          "bitrate": 24000001
+        },
+        "picture": "1080p",
+        "frame_rate": "60",
+        "codec": "av1",
+        "sound": "mixed",
+        "sound_bitrate": 96000,
+        "overlay": false
+      },
+      {
+        "id": "h264",
+        "name": "av1",
+        "limit": {
+          "bitrate": 8000001
+        },
+        "picture": "1440p",
+        "frame_rate": "60",
+        "codec": "av1",
+        "sound": "mixed",
+        "sound_bitrate": 160000,
+        "overlay": false
+      }
+    ],
+    "folder": "D:\\Clips",
+    "reveal": false
+  }
+}

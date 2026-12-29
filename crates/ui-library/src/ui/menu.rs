@@ -683,9 +683,9 @@ mod tests {
     fn the_menu_of_one_clip_stays_as_it_was() {
         let pending = shown(&Facts { is_pending: true, ..one() });
         assert_eq!(pending[3], "Rename F2 (resting: )", "greyed, no reason");
-        assert_eq!(pending[10], "Copy file Ctrl+C");
+        assert_eq!(pending[9], "Copy file Ctrl+C");
         let away = Facts { is_here: false, ..one() };
-        assert_eq!(shown(&away)[11], "Export X (resting: The video is not on this PC.)");
+        assert_eq!(shown(&away)[10], "Export X (resting: The video is not on this PC.)");
         assert!(!allows(&away, Ask::CopyFile), "nor Ctrl+C");
     }
 

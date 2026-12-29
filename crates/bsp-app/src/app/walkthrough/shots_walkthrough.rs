@@ -450,23 +450,11 @@ fn board_wall_edit_the_details_panel_renames_the_hero() {
     let mut shots = day(7, 100, Some((15, "Triple on B site")), &[0, 1, 2, 3, 5, 6, 7, 8, 9]);
     shots.extend(day(6, 200, Some((4, TITLES[4])), &[13, 14, 0, 1, 2, 3, 6, 7, 10]));
     let hero = &mut shots[0].clip;
-    *hero = hero.clone().tagged(&["mirage", "highlight"]).sized(412_000_000);
+    *hero = hero.clone().sized(412_000_000);
     // The tile beside the hero was saved after it, so the hero has a clip before it and Previous
     // clip is live; the wall still opens with the hero.
     let newer = &mut shots[1].clip;
     *newer = newer.clone().at(ago(7, (23, 30)));
-    // The tags by use: clutch, funny, for-video (the suggestions the hero lacks).
-    for (n, tags) in [
-        &["clutch", "funny", "for-video"][..],
-        &["clutch", "funny", "mirage"],
-        &["clutch", "highlight"],
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let shot = &mut shots[11 + n].clip;
-        *shot = shot.clone().tagged(tags);
-    }
     let mut stage = start("shot-edit", &shots, LibrarySettings::default());
     count_as(&mut stage, &[(7, 16), (6, 23)]);
     stage.harness.get_by_label_contains("Triple on B site,").focus();
@@ -493,28 +481,14 @@ fn board_wall_edit_the_details_panel_renames_the_hero() {
     {
         assert!(stage.harness.query_by_label(&format!("{label}: {value}")).is_some(), "{label}");
     }
-    for tag in ["clutch", "funny", "for-video"] {
-        assert!(stage.harness.query_by_label(&format!("+ {tag}")).is_some(), "suggests {tag}");
-    }
-    // The panel's content starts 21 in (its 1 px line and 20 of padding), the picture 320 wide. The
-    // tag field stays in the box's first row after the two chips, up to the box's padding; the
-    // suggestions are one 28 px row 8 under the box, and the facts follow 16 under them: the
-    // favourite is the star in the head, no row of its own, and the head is 34 high.
-    let field = stage.harness.get_by_role_and_label(Role::TextInput, "Add a tag").rect();
-    assert!(field.left() > 1101.0 + 150.0, "after the chips: {field:?}");
-    let row = Rect::from_min_max(pos2(field.left(), 434.0), pos2(1412.0, 462.0));
-    assert_at(field, row, "the tag field");
-    let clutch = stage.harness.get_by_label("+ clutch").rect();
-    assert_at(clutch, board(1101.0, 478.0, vec2(clutch.width(), 28.0)), "the first suggestion");
+    // The panel's content starts 21 in (its 1 px line and 20 of padding), the picture 320 wide.
+    // Under the name follow the facts: the favourite is the star in the head, and tags are an
+    // add-on's.
     let game = stage.harness.get_by_label("Game: Counter-Strike 2").rect();
     assert_at(game, board(1101.0, 522.0, vec2(319.0, 32.0)), "the first fact");
     // The controls end at the panel's padding, 1420: the 320 px picture, a point wider than the
     // panel's 319 of content, does not widen them.
     assert!((game.right() - 1420.0).abs() < 0.01, "the fact's right: {game:?}");
-    assert!((field.right() - (1420.0 - 8.0)).abs() < 0.01, "the tag field's right: {field:?}");
-    // The chips stand 8 inside the box, as the field does (2 lower under the 34 px head).
-    let chip = stage.harness.get_by_role_and_label(Role::Label, "mirage").rect();
-    assert_at(chip, board(1109.0, 434.0, vec2(chip.width(), 28.0)), "the first tag chip");
     for button in ["Previous clip", "Next clip"] {
         let node = stage.harness.get_by_role_and_label(Role::Button, button);
         assert!(!node.accesskit_node().is_disabled(), "{button} is live");

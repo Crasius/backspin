@@ -157,6 +157,51 @@ impl Row for Dot {
     }
 }
 
+/// The points of an [`Shape::Ink`] as every painter draws it: a curve through them, in steps of at
+/// most `step`.
+pub fn curve(points: &[Dot], step: f32) -> Vec<Dot> {
+    /// The most pieces between two points.
+    const MOST: u8 = 16;
+    let mut drawn = Vec::with_capacity(points.len());
+    for (at, &to) in points.iter().enumerate() {
+        let back = |by: usize| at.checked_sub(by).and_then(|at| points.get(at)).copied();
+        if let Some(from) = back(1) {
+            let ends = [back(2).unwrap_or(from), from, to, points.get(at + 1).copied().unwrap_or(to)];
+            let apart = (to.at[0] - from.at[0]).hypot(to.at[1] - from.at[1]);
+            let pieces = (1..MOST).find(|own| f32::from(*own) * step >= apart).unwrap_or(MOST);
+            for piece in 1..pieces {
+                drawn.push(between(ends, f32::from(piece) / f32::from(pieces)));
+            }
+        }
+        drawn.push(to);
+    }
+    drawn
+}
+
+/// The point `t` of the way from the second to the third, on the curve through all four.
+fn between([before, from, to, after]: [Dot; 4], t: f32) -> Dot {
+    let through = |a: f32, b: f32, c: f32, d: f32| {
+        let bend = (2.0 * a - 5.0 * b + 4.0 * c - d) * t + (3.0 * b - a - 3.0 * c + d) * t * t;
+        b + (c - a + bend) * t / 2.0
+    };
+    let [x, y] = [0, 1].map(|axis| {
+        let own = |dot: Dot| if axis == 0 { dot.at[0] } else { dot.at[1] };
+        through(own(before), own(from), own(to), own(after))
+    });
+    let mix = |from: f32, to: f32| from + (to - from) * t;
+    let mut color = [0; 4];
+    for (own, (from, to)) in color.iter_mut().zip(from.color.into_iter().zip(to.color)) {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "between two bytes"
+        )]
+        let mixed = mix(f32::from(from), f32::from(to)).round() as u8;
+        *own = mixed;
+    }
+    Dot { at: [x, y], width: mix(from.width, to.width), color }
+}
+
 /// Which point of a text stands at its place.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Anchor {
@@ -233,5 +278,22 @@ impl Drawing {
     ) -> Self {
         let (text, color) = (text.into(), color.into());
         self.shape(Shape::Text { at, text, size, color, align: Anchor::LeftTop })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_curve_goes_through_its_points_in_small_steps_and_changes_on_its_way() {
+        let dot = |x, y, width, alpha| Dot { at: [x, y], width, color: [255, 0, 0, alpha] };
+        let points = [dot(0.0, 0.0, 1.0, 0), dot(10.0, 0.0, 3.0, 200), dot(10.0, 10.0, 3.0, 200)];
+        let drawn = curve(&points, 2.0);
+        assert_eq!(drawn.len(), 11, "five pieces each");
+        assert_eq!([drawn[0], drawn[5], drawn[10]], points);
+        assert!(drawn[..6].is_sorted_by_key(|dot| dot.color[3]));
+        assert!(drawn[7].at[0] > 10.0, "it swings out of the corner: {:?}", drawn[7]);
+        assert_eq!(curve(&points[..1], 2.0), points[..1]);
     }
 }

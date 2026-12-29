@@ -27,7 +27,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use backspin_contract::clip::{Clip, ClipId, Time};
 use backspin_contract::link::{About, FromHost};
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
-use backspin_contract::op::{Answer, FaultKind, Op, Question};
+use backspin_contract::op::{Answer, Op, Question};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::{Blob, encode};
@@ -40,8 +40,8 @@ use bsp_wasm::{Instance, Limits, thread_time};
 use crate::code::Codes;
 use crate::core::{Event, STORAGE, Stored};
 use crate::http::Lines;
-use crate::keep::Keep;
-use crate::library::{Library, fault};
+use crate::keep::{self, Keep};
+use crate::library::Library;
 use crate::mail::{Letter, Mail};
 use crate::permission;
 use crate::pictures::Pictures;
@@ -344,7 +344,7 @@ impl Runner {
     fn kept(&self, ticket: Ticket, name: &str, written: std::io::Result<()>) {
         let result = written.map(|()| Blob::default()).map_err(|error| {
             tracing::warn!("{}: `{name}` was not kept: {error}", self.run.package.id);
-            fault(FaultKind::Failed, format!("`{name}` was not kept: {error}"))
+            keep::fault_of(&format!("`{name}`"), &error)
         });
         self.run.mail.send(Letter::Message(ToAddon::Done { ticket, result }));
     }

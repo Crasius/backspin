@@ -4,6 +4,10 @@
 //!
 //! - **At most [`MOST`] pieces run at once**, each on one thread; the others wait in their order.
 //!   A thread without work ends after [`IDLE`], so a host that only shows things has none.
+//! - **What takes long waits in a line of its own** ([`Lanes`]), so it never takes the threads of
+//!   requests and files: one video at a time, whoever asks, since the graphics card has few encoder
+//!   sessions and the recorder needs one; and beside it one drawn picture at a time, so a title
+//!   does not wait for somebody's film.
 //! - **Nobody waits for work that nobody wants**: when the add-on drops the ticket, stops or is
 //!   switched off, [`Work::is_cancelled`] turns true and the functions of [`Work::on_cancel`]
 //!   run, which is where a blocked read is torn down. What it answers then is thrown away.
@@ -17,15 +21,14 @@ use std::time::Duration;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::message::Ticket;
-use backspin_contract::op::{Fault, FaultKind, Op};
+use backspin_contract::op::{Fault, FaultKind, MediaOp, Op};
 use backspin_contract::{Blob, encode};
 use serde::Serialize;
 
 use crate::core::Event;
 use crate::library::{Library, fault};
 
-/// Our own bound: an evening's clips on their way to a server and a video in the making leave
-/// room for quick requests.
+/// Our own bound: an evening's clips on their way to a server leave room for quick requests.
 const MOST: usize = 16;
 const IDLE: Duration = Duration::from_secs(10);
 
@@ -161,23 +164,56 @@ impl Work {
 
 type Job = Box<dyn FnOnce() + Send>;
 
-#[derive(Default)]
+/// Where each piece of work waits for its thread (module doc).
+pub(crate) struct Lanes {
+    pub(crate) quick: Pool,
+    pictures: Pool,
+    videos: Pool,
+}
+
+impl Default for Lanes {
+    fn default() -> Self {
+        Self { quick: Pool::of(MOST), pictures: Pool::of(1), videos: Pool::of(1) }
+    }
+}
+
+impl Lanes {
+    pub(crate) const fn of_media(&self, op: &MediaOp) -> &Pool {
+        match op {
+            MediaOp::Compose(_) | MediaOp::Portable { .. } | MediaOp::CopyWithSound { .. } => {
+                &self.videos
+            }
+            MediaOp::Draw { .. } => &self.pictures,
+            MediaOp::ReadSound { .. } | MediaOp::WriteSound { .. } | MediaOp::GiveBack { .. } => {
+                &self.quick
+            }
+        }
+    }
+}
+
 struct Queue {
     jobs: VecDeque<Job>,
     threads: usize,
     idle: usize,
+    /// No more threads than this.
+    most: usize,
 }
 
-/// The threads of the work (module doc).
-#[derive(Clone, Default)]
+/// Threads for work, and the work that waits for them (module doc).
+#[derive(Clone)]
 pub(crate) struct Pool(Arc<(Mutex<Queue>, Condvar)>);
 
 impl Pool {
+    fn of(most: usize) -> Self {
+        let queue = Queue { jobs: VecDeque::new(), threads: 0, idle: 0, most };
+        Self(Arc::new((Mutex::new(queue), Condvar::new())))
+    }
+
     pub(crate) fn run(&self, job: impl FnOnce() + Send + 'static) {
         let (queue, arrived) = &*self.0;
         let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
         queue.jobs.push_back(Box::new(job));
-        if queue.idle >= queue.jobs.len() || queue.threads >= MOST {
+        if queue.idle >= queue.jobs.len() || queue.threads >= queue.most {
             drop(queue);
             arrived.notify_one();
             return;

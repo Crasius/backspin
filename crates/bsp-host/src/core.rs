@@ -55,7 +55,7 @@ use crate::runner::{Life, Run, Shared, Usage};
 use crate::seams::MediaWork;
 use crate::sign_in;
 use crate::times::{Due, Times};
-use crate::work::{Cancel, Key, Pool, Work};
+use crate::work::{Cancel, Key, Lanes, Pool, Work};
 
 pub use storage::Storages;
 pub(crate) use storage::{STORAGE, Stored};
@@ -292,7 +292,7 @@ pub(crate) struct Parts {
 
 pub(crate) struct Core {
     parts: Parts,
-    pool: Pool,
+    lanes: Lanes,
     addons: BTreeMap<String, Own>,
     clients: HashMap<ClientId, Option<Who>>,
     /// By the host's own number.
@@ -346,7 +346,7 @@ impl Core {
     pub(crate) fn new(parts: Parts) -> Self {
         Self {
             parts,
-            pool: Pool::default(),
+            lanes: Lanes::default(),
             addons: BTreeMap::new(),
             clients: HashMap::new(),
             views: HashMap::new(),
@@ -1305,8 +1305,9 @@ impl Core {
             Op::Job { .. } | Op::JobProgress { .. } => self.start_job(&key, op),
             Op::Media(op) if self.behind.is_none() => self.hold(key, op),
             Op::Media(op) => {
-                let media = Arc::clone(&self.parts.media);
-                self.work(key, move |work| media.run(op, work));
+                let cancel = Arc::new(Cancel::default());
+                self.doing(&key, Doing::Work(Arc::clone(&cancel)));
+                self.make(key, cancel, op);
             }
             Op::Recorder(op) => self.start_order(&key, op, recorder),
             Op::Storage(op) => self.storage_op(key, op),
@@ -1424,18 +1425,25 @@ impl Core {
     fn work(&mut self, key: Key, job: impl FnOnce(&Work) -> Result<Blob, Fault> + Send + 'static) {
         let cancel = Arc::new(Cancel::default());
         self.doing(&key, Doing::Work(Arc::clone(&cancel)));
-        self.begin(key, cancel, job);
+        self.begin(&self.lanes.quick, key, cancel, job);
+    }
+
+    /// Begins `op` in its line.
+    fn make(&self, key: Key, cancel: Arc<Cancel>, op: MediaOp) {
+        let media = Arc::clone(&self.parts.media);
+        self.begin(self.lanes.of_media(&op), key, cancel, move |work| media.run(op, work));
     }
 
     fn begin(
         &self,
+        lane: &Pool,
         key: Key,
         cancel: Arc<Cancel>,
         job: impl FnOnce(&Work) -> Result<Blob, Fault> + Send + 'static,
     ) {
         let library = self.parts.shared.library.clone();
         let work = Work::new(key.clone(), cancel, self.parts.events.clone(), library);
-        self.pool.run(move || {
+        lane.run(move || {
             let result = if work.is_cancelled() { Err(Fault::default()) } else { job(&work) };
             // Nobody wants it any more, or it begins again after the game.
             if !work.is_cancelled() {
@@ -1456,8 +1464,7 @@ impl Core {
         }
         let cancel = Arc::new(Cancel::default());
         self.doing(&key, Doing::Media(Arc::clone(&cancel), op.clone()));
-        let media = Arc::clone(&self.parts.media);
-        self.begin(key, cancel, move |work| media.run(op, work));
+        self.make(key, cancel, op);
     }
 
     /// A game began: videos nobody clicked for stop, and begin again after it; or it ended.

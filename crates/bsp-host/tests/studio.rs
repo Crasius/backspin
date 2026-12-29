@@ -7,14 +7,16 @@
 mod support;
 
 use std::path::PathBuf;
+use std::sync::mpsc::{Sender, channel};
 
+use backspin_contract::Blob;
 use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::link::{About, FromHost, Who};
 use backspin_contract::message::{FromAddon, Level, Ticket};
-use backspin_contract::op::{Compose, MediaOp, Op, Part};
+use backspin_contract::op::{Compose, Fault, MediaOp, Op, Part};
 use backspin_contract::package::{Permission, Wish};
 use backspin_contract::view::{Kind, Node, TextStyle};
-use bsp_host::{Host, Seams, StudioWork};
+use bsp_host::{Host, MediaWork, Seams, StudioWork, Work};
 use bsp_media::test_support::write_clip;
 use bsp_model::clip::AudioTrackKind;
 use bsp_store::library::{self, picture};
@@ -99,4 +101,60 @@ fn a_video_an_add_on_makes_is_a_clip_of_the_library() {
             _ => None,
         });
     }
+}
+
+/// Goes on with every video until nobody wants it, and says when one begins.
+struct Endless(Sender<()>);
+
+impl MediaWork for Endless {
+    fn run(&self, op: MediaOp, work: &Work) -> Result<Blob, Fault> {
+        if matches!(op, MediaOp::Compose(_)) {
+            self.0.send(()).unwrap();
+            work.await_cancel();
+        }
+        Ok(Blob::default())
+    }
+
+    fn temp_file(&self, _: &str, _: &str) -> Option<PathBuf> {
+        None
+    }
+
+    fn forget(&self, _: &str) {}
+}
+
+#[test]
+fn videos_that_wait_hold_up_neither_a_picture_nor_a_file() {
+    let place = Place::new("line");
+    let does = |ticket, op| FromAddon::Do { ticket: Ticket(ticket), op };
+    // More than the host has threads for quick work.
+    let mut asks: Vec<_> = (1..=40)
+        .map(|ticket| does(ticket, Op::Media(MediaOp::Compose(Compose::default()))))
+        .collect();
+    let view = Box::new(Node::default());
+    asks.push(does(
+        41,
+        Op::Media(MediaOp::Draw { name: "title".to_owned(), view, size: [640, 360] }),
+    ));
+    let after = vec![does(42, Op::ReadFile { root: "nowhere".to_owned(), path: String::new() })];
+    let mut setup = page();
+    let reason = "It makes videos".to_owned();
+    setup.permissions.push(Wish { permission: Permission::MakeClips, reason: reason.clone() });
+    setup.permissions.push(Wish { permission: Permission::Files("nowhere".to_owned()), reason });
+    asks.extend(after);
+    let says = vec![FromAddon::Log { level: Level::Info, text: DONE.to_owned() }];
+    let module = Module::new(setup.clone()).on("Show", "", asks).on("Done", "", says).made();
+    place.package("maker", &module, Some(setup));
+    let (began, begins) = channel();
+    let seams = Seams { media: Box::new(Endless(began)), ..Seams::default() };
+    let _host = place.host(Limits::default(), seams);
+    let app = place.app(Who::Tool);
+    app.switch("maker", true);
+    app.show(1, "maker", "page", About::None);
+
+    // The picture and the file, which is not there.
+    app.until(is_done);
+    app.until(is_done);
+
+    begins.recv().unwrap();
+    assert!(begins.try_recv().is_err(), "one video at a time");
 }

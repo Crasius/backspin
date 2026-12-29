@@ -168,8 +168,8 @@ fn every_shipped_add_on_starts_and_draws_its_pages() {
 /// What the shipped overlays draw over a clip reaches the video its Export makes, through every
 /// program on the way: the app's menu, the host, the two add-ons, the file of layers and the
 /// recorder as the worker, which lies beside the test's own program. `BSP_SCENE` names a video of
-/// 1280 by 720 at 60 fps to draw over. For the eye the new file stays in the profile's Exports
-/// folder.
+/// 1280 by 720 at 60 fps to draw over, with its own recorded input if there is any beside it. For
+/// the eye the new file stays in the profile's Exports folder.
 #[test]
 #[ignore = "gpu: the recorder encodes; needs the built programs (BSP_HOST_PROGRAMS, and the \
             recorder beside the test), a profile (BACKSPIN_PROFILE) and a video (BSP_SCENE)"]
@@ -188,7 +188,8 @@ fn an_export_holds_what_the_shipped_overlays_draw() {
             hdr: false,
         };
     });
-    std::fs::write(input_path(&video), synthetic::file(20, 7)).unwrap();
+    let hands = std::fs::read(input_path(&scene)).unwrap_or_else(|_| synthetic::file(20, 7));
+    std::fs::write(input_path(&video), hands).unwrap();
 
     let mut stage = start("circle-export", &UiState::default());
     // No window of Explorer opens over whoever sits at this PC.

@@ -1,9 +1,17 @@
 //! Lines a user names, drops on and puts in order, and what a test sees of an add-on that does
 //! not do what the app allows.
 
+#![expect(
+    clippy::unused_self,
+    clippy::needless_pass_by_value,
+    clippy::unused_async,
+    clippy::unused_async_trait_impl,
+    reason = "handlers and views are methods that take what they are handed, as in any add-on"
+)]
+
 use backspin::contract::op::Op;
 use backspin::contract::place::{Place, Subject};
-use backspin::contract::view::{Drop, On, Spot, Value};
+use backspin::contract::view::{Drop, Kind, On, Spot, Value};
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip};
 
@@ -26,6 +34,8 @@ impl Addon for Shelves {
         app.rail("Shelves", Self::rail);
         app.shown_head(Self::head);
         app.command("Tag it", Self::tag_it);
+        app.command("Work", Self::work);
+        app.clip_details("Tags", Self::details);
         app.provide::<Words>();
     }
 }
@@ -42,11 +52,17 @@ impl Shelves {
             .takes_beside("Move here")
             .refuses(["best"], "It cannot go into itself");
         let other = item("Other", ()).drags("other");
-        column((line, other, field(&self.search).on_change(Self::typed)))
+        let menu = [entry("Tag it", Self::tag_it), separator()];
+        let search = field(&self.search).icon(Icon::MAGNIFYING_GLASS).on_change(Self::typed);
+        column((line, other.menu(menu), search))
     }
 
     fn head(&self, key: &str) -> Option<View> {
         (key == "best").then(|| title("The best"))
+    }
+
+    fn details(&self, clip: &Clip) -> View {
+        column(clip.tags.iter().map(chip).collect::<Vec<_>>())
     }
 
     fn hear(&self, what: String) {
@@ -72,6 +88,11 @@ impl Shelves {
 
     fn typed(&self, text: String) {
         self.hear(format!("typed {text}, holds {}", self.search.get()));
+    }
+
+    async fn work(&self) -> Result {
+        let _job = jobs::start("Working");
+        std::future::pending().await
     }
 
     fn tag_it(&self) {
@@ -116,9 +137,34 @@ fn a_field_that_follows_a_value_still_tells_its_handler() {
 }
 
 #[test]
+fn a_search_has_its_icon_and_a_menu_a_line_that_nobody_can_pick() {
+    let mut app = TestApp::<Shelves>::new();
+    let rail = app.place(&Place::Rail, Subject::None);
+    let [_, other, search] = rail.tree().children.as_slice() else { panic!("three nodes") };
+    assert!(
+        matches!(&search.kind, Kind::Field { icon: Some(icon), .. } if *icon == Icon::MAGNIFYING_GLASS)
+    );
+    assert_eq!(
+        other.look.menu.last().map(|line| (line.label.as_str(), line.action)),
+        Some(("", None))
+    );
+}
+
+#[test]
 fn the_head_over_the_wall_knows_what_is_shown() {
     let mut app = TestApp::<Shelves>::new();
     assert!(app.place(&Place::ShownHead, Subject::Shown("best".to_owned())).sees("The best"));
+}
+
+#[test]
+fn a_view_about_a_clip_follows_the_clip() {
+    let mut app = TestApp::<Shelves>::new();
+    let one = app.clip(clip("cs2"));
+    let subject = Subject::Clip(Box::new(app.clip_now(one)));
+    let mut details = app.place(&Place::Details, subject);
+    assert!(!details.sees("ace"));
+    details.outside(|app| app.edit(one, |clip| clip.tags.push("ace".to_owned())));
+    assert!(details.sees("ace"));
 }
 
 #[test]
@@ -128,7 +174,7 @@ fn an_order_that_fails_is_said_although_nobody_waits_for_it() {
     let one = app.clip(clip("cs2"));
     app.pick("Tag it", []);
     assert!(app.failed()[0].contains("app.may(Permission::ChangeClips"), "{:?}", app.failed());
-    assert!(app.clip_now(one).tags.is_empty());
+    assert_eq!(app.clip_now(one).tags, [] as [std::string::String; 0]);
 
     let mut app = TestApp::<Shelves>::new();
     app.fails(|op| matches!(op, Op::Clips(_)));
@@ -141,4 +187,26 @@ fn another_add_on_calls_what_this_one_provides() {
     let mut app = TestApp::<Shelves>::new();
     let words = vec!["ace".to_owned(), "one".to_owned()];
     assert_eq!(app.other(Words.letters(words)).unwrap(), 6);
+}
+
+#[test]
+fn a_test_may_end_while_the_add_on_still_works() {
+    let test = std::thread::spawn(|| {
+        let mut app = TestApp::<Shelves>::new();
+        app.pick("Work", []);
+        assert!(app.holds(|op| matches!(op, Op::Job { .. })));
+    });
+    test.join().unwrap();
+}
+
+#[test]
+fn an_app_that_ends_takes_only_its_own_work_with_it() {
+    let is_job = |op: &Op| matches!(op, Op::Job { .. });
+    let mut first = TestApp::<Shelves>::new();
+    first.pick("Work", []);
+    let mut second = TestApp::<Shelves>::new();
+    second.pick("Work", []);
+    drop(first);
+    second.clip(clip("cs2"));
+    assert!(second.holds(is_job));
 }

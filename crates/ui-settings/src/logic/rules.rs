@@ -171,7 +171,7 @@ pub fn search_words() -> &'static str {
                 words.push(word);
             }
         };
-        for game in bsp_games::GAMES.iter().filter(|game| !game.events.is_empty()) {
+        for game in bsp_games::games().into_iter().filter(|game| !game.events.is_empty()) {
             for def in game.events {
                 add(def.words.many.source().to_lowercase());
             }
@@ -225,7 +225,7 @@ mod tests {
     /// a hint never repeats the label's words in its first ones.
     #[test]
     fn no_rows_hint_restates_its_label() {
-        for game in bsp_games::GAMES {
+        for game in bsp_games::games() {
             for (label, hint, _) in shipped(game.id) {
                 let Some(hint) = hint else { continue };
                 let hint = hint.to_lowercase();

@@ -88,8 +88,8 @@
 //! # Detector
 //!
 //! A session of a game with the source `GameSource::ScreenRules` runs the game's shipped
-//! profile in the user's HUD language (`crates/game-<id>/hud/<language>/`, compiled into the
-//! game's integration crate) on the conversion thread (`frame::convert`, design in
+//! profile in the user's HUD language (`addons/<id>/game/hud/<code>/`, read with the
+//! game's package) on the conversion thread (`frame::convert`, design in
 //! `detect`):
 //!
 //! - **Setup**, once per session on the control thread: `bsp_gpu::RegionStats::new` with the
@@ -196,7 +196,8 @@ mod e2e_tests;
 
 pub use bsp_capture::programs::{RunningProgram, running_programs};
 pub use devices::recording_gpu;
-pub use engine::{Engine, EngineError};
+pub use control::{AddonDoor, TellHost};
+pub use engine::{Engine, EngineError, GameCodes, HostSide};
 
 // The allocation-free tests (RS-ENG-02) count through this allocator; it never ships.
 #[cfg(test)]

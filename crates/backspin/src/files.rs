@@ -41,13 +41,11 @@ pub struct Offered {
 /// Offers a file to other devices at home.
 pub async fn offer(file: Media, title: impl Into<String>) -> Result<Offered> {
     let mut ask = run::work_only(Op::Offer { file, title: title.into() });
-    match ask.progress::<Offer>().await {
-        Some(offer) => Ok(Offered { ask, url: offer.url }),
-        None => {
-            ask.await?;
-            Err(Error::new("This PC is in no home network"))
-        }
+    if let Some(offer) = ask.progress::<Offer>().await {
+        return Ok(Offered { ask, url: offer.url });
     }
+    ask.await?;
+    Err(Error::new("This PC is in no home network"))
 }
 
 impl Offered {

@@ -476,6 +476,7 @@ pub(crate) const GROUPS: &[GroupDef] = &[
                 text!("row.start_with_windows_also"),
             ),
             found(row(RowId::Theme, text!("row.theme"), None), text!("row.theme_also")),
+            found(row(RowId::Look, text!("row.look"), None), text!("row.look_also")),
             row(RowId::ClipSound, text!("row.clip_sound"), Some(text!("row.clip_sound_hint"))),
         ],
         section: Some(Section::General),

@@ -118,6 +118,8 @@
     "start_with_windows_also": "inicio",
     "theme": "Tema",
     "theme_also": "oscuro claro",
+    "look": "Colores",
+    "look_also": "aspecto diseño",
     "clip_sound": "Sonido al guardar un clip",
     "clip_sound_hint": "El único aviso mientras juegas.",
     "best_clip": "Mostrar en grande el mejor clip de cada día",

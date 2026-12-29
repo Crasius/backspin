@@ -128,6 +128,9 @@ pub enum Kind {
     Grid {
         columns: u16,
     },
+    /// Rows below each other whose parts stand in shared columns: the first part of each row is
+    /// as wide as the widest first part, and so on. A part that grows takes what is left.
+    Table,
     /// Children over each other.
     Stack,
     /// Two parts with a handle between them; the first gets `share` of the width until the user
@@ -222,6 +225,9 @@ pub enum Kind {
         /// Takes the keyboard when it appears.
         #[serde(default, skip_serializing_if = "is_default")]
         takes_focus: bool,
+        /// Before the words: a magnifier for a search.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<Icon>,
     },
     Number {
         value: f64,
@@ -418,7 +424,7 @@ pub enum Spot {
     After,
 }
 
-/// An entry of a menu.
+/// An entry of a menu. One without a label is a line between two groups.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MenuEntry {
     pub label: String,
@@ -485,6 +491,7 @@ pub enum Value {
 /// How a node stands in its place, beyond what it is.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "each is one independent word of the SDK")]
 pub struct Look {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gap: Option<Space>,
@@ -589,7 +596,9 @@ impl Node {
 
     fn collect_words<'a>(&'a self, words: &mut Vec<&'a str>) {
         match &self.kind {
-            Kind::Text { text, .. } | Kind::Chip { text, .. } => words.push(text),
+            Kind::Text { text, .. } | Kind::Chip { text, .. } | Kind::Field { text, .. } => {
+                words.push(text);
+            }
             Kind::Section { title } => words.push(title),
             Kind::Setting { label }
             | Kind::Button { label, .. }
@@ -606,7 +615,6 @@ impl Node {
             Kind::Picker { rows, .. } => words.extend(rows.iter().map(|row| row.label.as_str())),
             Kind::Stat { value, label } => words.extend([value.as_str(), label.as_str()]),
             Kind::Empty { title, text, .. } => words.extend([title.as_str(), text.as_str()]),
-            Kind::Field { text, .. } => words.push(text),
             Kind::Select { choices, .. }
             | Kind::Segments { choices, .. }
             | Kind::Tabs { choices, .. } => {

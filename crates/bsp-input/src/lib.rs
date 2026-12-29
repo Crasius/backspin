@@ -22,6 +22,7 @@
 //! - [`trail`] and [`keys`]: the mouse pad and the keyboard at one time, as pure functions of a
 //!   track span and that time, so a seek and playback show the same frame.
 //! - [`mesh`]: both as triangles with a colour per vertex, for egui's painter.
+//! - [`shared`]: a stretch of the track as add-ons get it.
 //! - [`raster`]: the same triangles and the cap labels as pixels, for the export.
 //!
 //! What is stored and what never is (the capture set, the game-in-front rule, the typing guard)
@@ -40,6 +41,7 @@ pub mod look;
 pub mod mesh;
 pub mod raster;
 pub mod sample;
+pub mod shared;
 #[cfg(any(test, feature = "test-support"))]
 pub mod synthetic;
 pub mod track;

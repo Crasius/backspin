@@ -1,4 +1,4 @@
-//! The event kinds Battlefield 6 declares: what its HUD profiles name (`hud/<code>/`,
+//! The event kinds Battlefield 6 declares: what its HUD profiles name (`game/hud/<code>/`,
 //! the score tags), each kind with its words, its mark, its shipped clip values and its weight
 //! (`bsp_model::event`, module `def`).
 //!

@@ -119,8 +119,8 @@ impl<G: MatchGame> Matches<G> {
             face(&kill.victim, 24.0),
             label(&kill.victim.name).one_line(),
             spacer(),
-            small(kill.clock.to_string()).muted().number(),
             row(helpers).gap(Space::Tiny),
+            small(kill.clock.to_string()).muted().number(),
         ))
         .gap(Space::Small)
         .hint(said)

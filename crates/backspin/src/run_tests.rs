@@ -131,10 +131,8 @@ fn a_click_means_what_the_user_saw_up_to_one_picture_back() {
 #[test]
 fn what_a_handler_holds_ends_with_it() {
     begin();
-    let started = run::handle(ToAddon::Run {
-        contribution: "command-wait".into(),
-        subject: Subject::None,
-    });
+    let started =
+        run::handle(ToAddon::Run { contribution: "command-wait".into(), subject: Subject::None });
     let [
         FromAddon::Do { ticket: job, op: Op::Job { .. } },
         FromAddon::Do { ticket: sleep, op: Op::Sleep(_) },

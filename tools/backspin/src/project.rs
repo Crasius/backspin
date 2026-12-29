@@ -11,6 +11,10 @@ use serde_json::Value;
 
 use crate::Result;
 use crate::locales::{self, Home};
+#[cfg(windows)]
+use crate::saves::Watched;
+#[cfg(windows)]
+use crate::stand::Author;
 
 /// An add-on as its author has it.
 #[derive(Clone, Debug)]
@@ -31,6 +35,22 @@ impl Project {
         self.fault.clone().map_or(Ok(self), Err)
     }
 
+    /// Whose views they are, for the one who draws them.
+    #[cfg(windows)]
+    pub(crate) fn author(&self) -> Author {
+        let Package { id, name, .. } = &self.package;
+        Author { id: id.clone(), name: name.clone(), folder: self.folder.clone() }
+    }
+
+    /// What its author changes: all of its workspace, for what several add-ons share counts too.
+    #[cfg(windows)]
+    pub(crate) fn watched(&self) -> Watched {
+        match &self.code {
+            Some(code) => Watched { root: code.root.clone(), target: code.target.clone() },
+            None => Watched { root: self.folder.clone(), target: self.folder.join("target") },
+        }
+    }
+
     /// Whether it lies in a folder `examples`: `--all` leaves it out, by its name it is made.
     fn is_example(&self) -> bool {
         self.folder.parent().is_some_and(|parent| parent.ends_with("examples"))
@@ -46,6 +66,20 @@ pub(crate) struct Code {
     pub(crate) target: PathBuf,
     /// Itself and the crates it shares code with, for their words.
     pub(crate) homes: Vec<Home>,
+}
+
+/// The manifest of the SDK, where the workspace we stand in uses it as a folder and not as a
+/// release: then whoever saves here may be the one who works on it.
+#[cfg(windows)]
+pub(crate) fn sdk() -> Option<PathBuf> {
+    let here = std::env::current_dir().ok()?;
+    if !here.ancestors().any(|own| own.join("Cargo.toml").is_file()) {
+        return None;
+    }
+    let about = metadata(&here).ok()?;
+    let is_sdk = |own: &&Value| own["name"] == "backspin" && own["source"].is_null();
+    let own = about["packages"].as_array()?.iter().find(is_sdk)?;
+    Some(PathBuf::from(text(own, "manifest_path")))
 }
 
 /// The add-ons that are meant: the ones named, all of them but the examples, or the one we stand

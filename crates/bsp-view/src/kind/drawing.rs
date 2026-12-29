@@ -139,6 +139,7 @@ fn part<'d, S: Stage<'d>>(view: &mut View<'d, S>, on: &mut S::Floor, part: &'d P
     let around = traced.as_ref().map_or(frame.rect, |own| own.around);
     let holds = |pos| traced.as_ref().is_some_and(|own| own.holds(pos));
     let is_over = view.reached(on, at, (around, Some(frame)), holds);
+    let listed = view.list_part(on, (at, &part.key), around);
     view.feel(on, at, Some(id), is_over);
     let (seen, rests) = view.paint_of(at);
     if is_over && let Some(cursor) = seen.cursor {
@@ -184,6 +185,7 @@ fn part<'d, S: Stage<'d>>(view: &mut View<'d, S>, on: &mut S::Floor, part: &'d P
     if part.outline.is_some() {
         touch(view, on, (at, id), part, (around, is_over));
     }
+    view.list_part_as_drawn(listed, at);
     view.given = before;
     view.above(on, at, around);
 }

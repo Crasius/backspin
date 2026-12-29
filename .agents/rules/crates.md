@@ -67,7 +67,7 @@ The layer table. A crate depends only on the crates its row allows (normal, opti
 | tool | `tools/detect-eval` | Detector evaluation on recorded clips and profile maintenance (rule `detect`, DT-06, DT-08); never shipped | model, detect, games |
 | tool | `tools/render-icon` | Renders the app icon from its SVG master into the committed `.ico` and window PNG; never shipped | none |
 | tool | `tools/ac-proof` | The anti-cheat proof (rule `anticheat`, AC-02, AC-03): runs the product's own reads against a process and fails when one opens it, holds a handle to it or sends a message to its windows; its ignored test runs it against the pattern window; never shipped | capture; model and testkit only as dev-dependencies |
-| tool | `tools/backspin` | The add-on author's command `cargo backspin` (new, dev, test, shot, pack); never shipped with the app | backspin, backspin-contract, backspin-words, ipc, model, store, wasm, ui-theme, ui-view, ui-widgets |
+| tool | `tools/backspin` | The add-on author's command `cargo backspin` (new, dev, test, preview, shot, pack); never shipped with the app | backspin, backspin-contract, backspin-words, integration, ipc, model, store, view, wasm, ui-theme, ui-view, ui-widgets |
 | tool | `tools/demo-library` | Fills the library of another profile with invented clips and matches; never shipped | backspin, backspin-contract, input, model, store |
 | tool | `tools/sample-clips` | Draws those clips' videos, no footage of anybody; never shipped | engine, model |
 

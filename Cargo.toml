@@ -241,6 +241,12 @@ codegen-units = 16
 panic = "abort"
 strip = true
 
+# The kit's gallery in `backspin preview` says which line each part was made in, as an add-on that is
+# worked on does. No program we ship links the SDK, and the add-ons are a workspace of their own that
+# this does not touch.
+[profile.release.package.backspin]
+debug-assertions = true
+
 # The local ship of the UI programs (`backspin`, the add-ons; scripts/ship.ps1): release
 # without LTO and with incremental codegen. A one-constant change in ui-theme ships in 22 s
 # instead of 259 s, and building the overlay's meshes stays within 3.5 % of thin LTO (best of five,

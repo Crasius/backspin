@@ -4,7 +4,8 @@
 //! backspin new my-addon        a new add-on; asks what it is for
 //! backspin dev                 builds on every save and gives it to the running Backspin
 //! backspin test                its tests
-//! backspin shot                pictures of the views its tests look at
+//! backspin preview             the views its tests look at, in a window, new on every save
+//! backspin shot                pictures of them
 //! backspin pack                the package others can install
 //! ```
 //!
@@ -12,13 +13,15 @@
 //! it. What goes wrong is one sentence with the place; the compiler's own words are passed on as
 //! they are, because they are good.
 //!
-//! The release is packed on Linux, so [`pack`] builds there too; [`dev`] and [`shot`] need Windows.
+//! The release is packed on Linux, so [`pack`] builds there too; [`dev`], [`preview`] and [`shot`] need
+//! Windows.
 //!
 //! The parts: [`project`] finds the add-ons, [`build`] has cargo build them, [`pack`] asks a
-//! module what it adds and writes the package, [`locales`] reads its languages, [`dev`] is the loop,
-//! [`shot`] draws views, [`create`] makes a new one.
+//! module what it adds and writes the package, [`locales`] reads its languages, [`saves`] tells of
+//! every save, [`dev`] is the loop with the running Backspin, [`preview`] the window, [`shot`] draws
+//! into files, both on a [`stand`], and [`create`] makes a new add-on.
 
-#![cfg_attr(not(windows), expect(dead_code, reason = "what `dev` and `shot` alone use"))]
+#![cfg_attr(not(windows), expect(dead_code, reason = "what `dev`, `preview` and `shot` alone use"))]
 
 mod build;
 mod create;
@@ -26,9 +29,15 @@ mod create;
 mod dev;
 mod locales;
 mod pack;
+#[cfg(windows)]
+mod preview;
 mod project;
 #[cfg(windows)]
+mod saves;
+#[cfg(windows)]
 mod shot;
+#[cfg(windows)]
+mod stand;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -44,7 +53,10 @@ backspin: make add-ons for Backspin
                                                   a new add-on in a folder of its name
   backspin dev [name]                             build on every save, in the running Backspin at once
   backspin test [name..]                          run its tests, without Backspin
-  backspin shot [name..] [--light]                pictures of the views its tests show
+  backspin preview [name..] [--light]             a window with the views its tests show and the kit's
+                                                  components, new on every save
+  backspin shot [name..] [--light] [--states hover,focus] [--widths 380,1100]
+                                                  pictures of the views its tests show
   backspin pack [name..] [--all] [--to <folder>]  make its package
 
 Without a name it is the add-on whose folder you are in.
@@ -83,7 +95,9 @@ fn run(args: &[String]) -> Result {
             tests.and(languages)
         }
         #[cfg(windows)]
-        "shot" => shot::shot(&project::find(&asked.names, asked.all)?, asked.is_light),
+        "preview" => preview::preview(&asked.names, asked.pictures.is_light),
+        #[cfg(windows)]
+        "shot" => shot::shot(&project::find(&asked.names, asked.all)?, &asked.pictures),
         "pack" => pack::pack(&project::find(&asked.names, asked.all)?, asked.to.as_deref()),
         "help" | "--help" | "-h" => {
             say(HELP);
@@ -98,8 +112,9 @@ fn run(args: &[String]) -> Result {
 struct Asked {
     names: Vec<String>,
     all: bool,
-    is_light: bool,
     to: Option<PathBuf>,
+    #[cfg(windows)]
+    pictures: shot::Wanted,
 }
 
 impl Asked {
@@ -109,7 +124,20 @@ impl Asked {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--all" => asked.all = true,
-                "--light" => asked.is_light = true,
+                #[cfg(windows)]
+                "--light" => asked.pictures.is_light = true,
+                #[cfg(windows)]
+                "--states" => {
+                    let states =
+                        args.next().ok_or("`--states` needs states behind it: `hover,focus`")?;
+                    asked.pictures.states = shot::read_states(states)?;
+                }
+                #[cfg(windows)]
+                "--widths" => {
+                    let widths =
+                        args.next().ok_or("`--widths` needs widths behind it: `380,1100`")?;
+                    asked.pictures.widths = shot::read_widths(widths)?;
+                }
                 "--to" => {
                     let folder = args.next().ok_or("`--to` needs a folder behind it")?;
                     asked.to = Some(folder.into());

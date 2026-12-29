@@ -6,6 +6,7 @@
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use backspin_contract::drawing::Color as Hue;
@@ -13,8 +14,8 @@ use backspin_contract::view::{
     Button, Cursor, Keys, Kind, Node, On, Reaction, Shows, TextStyle, Value,
 };
 use bsp_view::{
-    Carried, Color, Event, Floating, Group, Id, Landing, Measured, Paint, Pos, Reach, Rect, Rgba,
-    Role, Scrolled, Size, Slide, Stage, Surface, Touch, View, Words, World,
+    Carried, Color, Event, Floating, Group, Id, Landing, Measured, Paint, Pos, Probe, Reach, Rect,
+    Rgba, Role, Scrolled, Size, Slide, Stage, Surface, Touch, View, Words, World,
 };
 
 pub const LETTER: f32 = 7.0;
@@ -55,6 +56,8 @@ pub struct Tiny {
     /// When it wants to be drawn again.
     pub due: Option<f64>,
     pub answers: u64,
+    /// The tool that watches, for the tests of one: a painter has no part in it.
+    pub probe: Option<Rc<Probe>>,
 }
 
 /// What of a floor shows, and whether it lies over the others.
@@ -423,7 +426,8 @@ impl Tiny {
             }
         }
         let answers = self.answers;
-        let mut view = View::new(self, answers);
+        let probe = self.probe.clone();
+        let mut view = View::new(self, answers).watched(probe);
         let id = Id::of("view");
         let page = PAGE.with_right(width);
         let mut floor = Floor { seen: page, is_over: false };

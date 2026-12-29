@@ -127,6 +127,40 @@ pub(crate) fn test_with_shots(own: &Project, folder: &Path) -> Result {
     run_tests(code, &[&own.package.id], Some(folder))
 }
 
+/// Runs the tests of the crate at `manifest`, all of them or those called like `only`, and has them
+/// leave the views they show in `folder`. What went wrong comes back in place of being printed: a
+/// view is there all the same when a test failed behind it.
+#[cfg(windows)]
+#[expect(clippy::disallowed_methods, reason = "the thread that builds has nothing else to do")]
+pub(crate) fn hand_over(manifest: &Path, only: Option<&str>, folder: &Path) -> Result {
+    let mut cargo = Command::new("cargo");
+    // Without the examples in its docs, which show nothing and take the longest.
+    cargo.args(["test", "--quiet", "--no-fail-fast", "--lib", "--tests", "--manifest-path"]);
+    cargo.arg(manifest).args(only).env(backspin::test::SHOTS, folder);
+    cargo.current_dir(manifest.parent().unwrap_or(manifest));
+    let done = cargo.output().map_err(|error| format!("cargo does not start: {error}"))?;
+    if done.status.success() {
+        return Ok(());
+    }
+    let [errors, tests] = [&done.stderr, &done.stdout].map(|own| String::from_utf8_lossy(own));
+    Err(what_failed(&errors, &tests))
+}
+
+/// What of cargo's words says why: the compiler's errors without its warnings, or what the tests
+/// that failed said.
+#[cfg(windows)]
+fn what_failed(errors: &str, tests: &str) -> String {
+    let (errors, tests) = (errors.replace("\r\n", "\n"), tests.replace("\r\n", "\n"));
+    if let Some((_, said)) = tests.split_once("\nfailures:\n") {
+        // The list of names that follows says nothing new.
+        let said = said.split("\nfailures:\n").next().unwrap_or(said);
+        return said.trim().to_owned();
+    }
+    let blocks = errors.split("\n\n").map(str::trim_end);
+    let own: Vec<&str> = blocks.filter(|own| own.trim_start().starts_with("error")).collect();
+    if own.is_empty() { errors.trim().to_owned() } else { own.join("\n\n") }
+}
+
 /// `cargo <verb>` in the workspace of `code`, where its settings hold.
 fn cargo(code: &Code, verb: &str) -> Command {
     let mut cargo = Command::new("cargo");
@@ -139,4 +173,28 @@ fn cargo(code: &Code, verb: &str) -> Command {
 fn succeeds(cargo: &mut Command) -> Result<bool> {
     let done = cargo.status().map_err(|error| format!("cargo does not start: {error}"))?;
     Ok(done.success())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::what_failed;
+
+    #[test]
+    fn an_error_is_told_without_the_warnings_around_it() {
+        let words = "warning: unused variable: `a`\r\n --> src\\lib.rs:3:9\r\n\r\n\
+                     error[E0425]: cannot find value `b`\r\n --> src\\lib.rs:4:5\r\n\r\n\
+                     error: could not compile `clip-goal`";
+        let told = what_failed(words, "");
+        assert!(told.starts_with("error[E0425]") && told.contains("lib.rs:4:5"), "{told}");
+        assert!(told.ends_with("could not compile `clip-goal`") && !told.contains("unused"));
+        assert_eq!(what_failed("cargo has no words for it\n", ""), "cargo has no words for it");
+    }
+
+    #[test]
+    fn a_test_that_failed_is_told_in_its_own_words() {
+        let tests = "running 2 tests\n.F\nfailures:\n\n---- tests::more stdout ----\n\
+                     nothing is called `More`\n\n\nfailures:\n    tests::more\n\ntest result: FAILED.";
+        let told = what_failed("error: test failed, to rerun pass `--lib`", tests);
+        assert_eq!(told, "---- tests::more stdout ----\nnothing is called `More`");
+    }
 }

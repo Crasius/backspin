@@ -9,7 +9,7 @@ use backspin_contract::view::{self, BoardPart, Kind, MenuEntry, Node, On, PickRo
 use backspin_contract::{Blob, encode};
 
 use super::seen::{Eyes, words};
-use super::{Place, SHOTS, Shot, TestApp};
+use super::{Place, SHOTS, TestApp};
 use crate::Addon;
 use crate::action::Carried;
 
@@ -57,8 +57,10 @@ impl<T: Addon> Shown<'_, T> {
         matches!(self.app.shown.get(&self.view), Some((_, Content::Nothing)))
     }
 
-    /// Hands the view over to `backspin shot`, which makes a picture of it; in any other test run
-    /// this does nothing.
+    /// Hands the view over to `backspin shot`, which makes a picture of it, and to `backspin
+    /// preview`; in any other test run this does nothing. It is drawn as it stands in the test: as
+    /// large as it was [`sized`](Shown::sized), with the pointer and the keyboard where they are
+    /// and every clock where it is.
     ///
     /// ```ignore
     /// app.page("week").shot("a full week");
@@ -73,7 +75,11 @@ impl<T: Addon> Shown<'_, T> {
             let mut added = self.app.setup.contributions.iter();
             let own = added.find(|own| Some(&own.id) == contribution);
             let place = own.map_or(Place::Page, |own| own.place.clone());
-            let shot = Shot { place, content: Content::View(self.tree().clone()) };
+            let tree = self.tree().clone();
+            let shot = match self.app.eyes.get(&self.view) {
+                Some(eyes) => eyes.hands_over(place, tree),
+                None => Eyes::default().hands_over(place, tree),
+            };
             let written = std::fs::create_dir_all(&folder)
                 .and_then(|()| std::fs::write(folder.join(format!("{name}.view")), encode(&shot)));
             written.unwrap_or_else(|error| panic!("{}: {error}", folder.display()));
@@ -349,4 +355,21 @@ pub(super) fn entry(entries: &[MenuEntry], name: &str) -> Option<u32> {
 
 pub(super) fn first(node: &Node, on: On) -> Option<u32> {
     node.action(on).or_else(|| node.children.iter().find_map(|child| first(child, on)))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::test::TestApp;
+    use crate::view::kit::{ALL, Gallery};
+
+    /// `backspin preview` runs this one after a save in the SDK, so the kit it shows is the new one.
+    #[test]
+    fn the_kit_is_handed_over() {
+        let mut app = TestApp::<Gallery>::new();
+        for (name, _) in ALL {
+            let page = app.page(name);
+            page.shot(name);
+            assert!(!page.text().is_empty(), "`{name}` shows nothing");
+        }
+    }
 }

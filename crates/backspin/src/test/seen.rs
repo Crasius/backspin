@@ -9,16 +9,19 @@
 use std::time::Duration;
 
 use backspin_contract::drawing::{Part, Shape};
+use backspin_contract::place::{Content, Place};
 use backspin_contract::view::{
-    Around, Behaviour, Button, Cond, Effect, Gesture, Hand, HandAt, Heard, Keys, Kind, Live, Lives,
-    Look, MenuEntry, Need, Node, On, Point, Range, Reaction, State, Value, answering,
+    Around, Behaviour, Button, Cond, Effect, Gesture, Hand, HandAt, Heard, Keys, Kind, Live,
+    LiveValue, Lives, Look, MenuEntry, Need, Node, On, Point, Range, Reaction, State, Value,
+    answering,
 };
 
-use super::Shown;
+use super::{Shot, Shown};
 use crate::Addon;
 use crate::view::Trigger;
 
 /// What a test has the user do with a view, besides the clicks.
+#[derive(Default)]
 pub(super) struct Eyes {
     lives: Lives,
     /// In seconds since the test began.
@@ -26,16 +29,15 @@ pub(super) struct Eyes {
     /// The name of what the pointer is over, and of what has the keyboard.
     hovered: Option<String>,
     focused: Option<String>,
-    size: [f32; 2],
+    /// Where the test says so; [`SIZE`] otherwise.
+    size: Option<[f32; 2]>,
 }
 
-impl Default for Eyes {
-    /// A page of the window the app opens with.
-    fn default() -> Self {
-        let size = [1100.0, 760.0];
-        Self { lives: Lives::default(), now: 0.0, hovered: None, focused: None, size }
-    }
-}
+/// A page of the window the app opens with.
+const SIZE: [f32; 2] = [1100.0, 760.0];
+
+/// In seconds; no clock comes around to the same place in it.
+const MOMENT: f64 = 1e-4;
 
 impl Eyes {
     /// The add-on showed the view anew. Nothing is on its way in a test: what eases is there.
@@ -45,6 +47,35 @@ impl Eyes {
 
     fn does(&mut self, effects: &[Effect]) -> Vec<Heard> {
         effects.iter().filter_map(|own| self.lives.does(own, self.now)).collect()
+    }
+
+    fn size(&self) -> [f32; 2] {
+        self.size.unwrap_or(SIZE)
+    }
+
+    /// `tree` as it is seen now, for somebody who was not there: each value begins where it is.
+    pub fn hands_over(&self, place: Place, mut tree: Node) -> Shot {
+        for own in &mut tree.look.lives {
+            self.begins_here(own);
+        }
+        let (hovered, focused) = (self.hovered.clone(), self.focused.clone());
+        Shot { place, content: Content::View(tree), size: self.size, hovered, focused }
+    }
+
+    #[expect(clippy::cast_possible_truncation, reason = "a clock's share is drawn with it")]
+    fn begins_here(&self, live: &mut Live) {
+        let Some([now, _]) = self.lives.place(&live.key, self.now) else { return };
+        match &mut live.value {
+            LiveValue::Flag(is_on) => *is_on = now != 0.0,
+            LiveValue::Number(at) => *at = now,
+            LiveValue::Clock { is_running, at, .. } => {
+                // The user may have stopped it, or it is over: then it is there a moment later too.
+                let later = self.lives.place(&live.key, self.now + MOMENT);
+                *is_running = later.is_some_and(|[own, _]| own.to_bits() != now.to_bits());
+                *at = now as f32;
+            }
+            LiveValue::Pointer { .. } => {}
+        }
     }
 }
 
@@ -56,7 +87,9 @@ struct Stand<'a> {
     width: f32,
 }
 
-fn is_called(node: &Node, name: &str) -> bool {
+/// Whether a test means `node` by `name`.
+#[doc(hidden)]
+pub fn is_called(node: &Node, name: &str) -> bool {
     super::shown::own_name(node) == name || node.look.hint == name || node.look.name == name
 }
 
@@ -105,7 +138,7 @@ impl Around for Stand<'_> {
     }
 
     fn room(&self) -> [f32; 2] {
-        [self.width, self.eyes.size[1]]
+        [self.width, self.eyes.size()[1]]
     }
 
     fn within(&self, name: &str, cond: &Cond) -> Option<bool> {
@@ -139,7 +172,7 @@ fn walk<'a>(own: &Stand<'_>, node: &'a Node, look: &mut impl FnMut(&'a Node)) {
 
 pub(super) fn words<'a>(tree: &'a Node, eyes: &Eyes) -> Vec<&'a str> {
     let mut words = Vec::new();
-    let root = Stand { node: tree, around: None, eyes, width: eyes.size[0] };
+    let root = Stand { node: tree, around: None, eyes, width: eyes.size()[0] };
     walk(&root, tree, &mut |node| node.own_words(&mut words));
     words
 }
@@ -241,7 +274,7 @@ impl<T: Addon> Shown<'_, T> {
 
     /// The view has so much room, in points. It is 1100 by 760 in a new test.
     pub fn sized(&mut self, width: f32, height: f32) -> &mut Self {
-        self.eyes().size = [width, height];
+        self.eyes().size = Some([width, height]);
         self
     }
 
@@ -306,5 +339,38 @@ impl<T: Addon> Shown<'_, T> {
             Some(action) => self.act(action, Value::Number(to)),
             None => self,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_view_is_handed_over_as_the_test_has_it() {
+        let live = |key: &str, value| Live { key: key.into(), value, ..Live::default() };
+        let clock = |is_running, at| LiveValue::Clock { ms: 8000, is_running, repeats: false, at };
+        let mut tree = Node::default();
+        tree.look.lives = vec![
+            live("runs", clock(true, 0.0)),
+            live("stopped", clock(true, 0.0)),
+            live("over", clock(true, 0.75)),
+            live("open", LiveValue::Flag(false)),
+        ];
+        let mut eyes = Eyes::default();
+        assert_eq!(eyes.hands_over(Place::Page, tree.clone()).size, None, "nobody gave it a room");
+        eyes.look_at(&tree.look.lives);
+        eyes.does(&[Effect::Flip("open".into())]);
+        eyes.now = 2.0;
+        eyes.does(&[Effect::Flip("stopped".into())]);
+        eyes.now = 4.0;
+        (eyes.size, eyes.hovered) = (Some([380.0, 700.0]), Some("Ace".into()));
+        let shot = eyes.hands_over(Place::Page, tree);
+        assert_eq!((shot.size, shot.hovered.as_deref()), (Some([380.0, 700.0]), Some("Ace")));
+        let Content::View(tree) = shot.content else { panic!("a view") };
+        let values: Vec<LiveValue> = tree.look.lives.into_iter().map(|own| own.value).collect();
+        let expected =
+            [clock(true, 0.5), clock(false, 0.25), clock(false, 1.0), LiveValue::Flag(true)];
+        assert_eq!(values, expected);
     }
 }

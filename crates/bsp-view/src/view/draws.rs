@@ -3,6 +3,7 @@
 use backspin_contract::view::{Node, On, State, Value};
 
 use super::{View, parts_beside, takes_click};
+use crate::alive::turned;
 use crate::geometry::{Inset, Rect};
 use crate::id::Id;
 use crate::kind::{Here, Owner, Stands, Widget as _, nature, table, widget};
@@ -25,6 +26,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         }
         table::line_up(self, on, node, id);
         let own = self.own(node);
+        let listed = self.list(on, (node, id), rect);
         let before = self.give(&own, Some(rect.width()));
         self.given.stands = before.holds;
         self.given.holds = before.holds.of_parts(id, parts_beside(node, &own), rect.min);
@@ -35,6 +37,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             }
             None => self.drawn(on, (node, id), rect, own.pad),
         }
+        self.list_as_drawn(listed, self.alive.find(node), node);
         self.given = before;
     }
 
@@ -84,6 +87,9 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             S::inside(view, on, node, id, rect, |view, on| {
                 let here = view.stand(on, (node, id), (rect, pad), look);
                 widget!(node, widget => widget.draw(view, on, here));
+                if is_answering(node) {
+                    view.show_forced(on, (node, at), rect, false);
+                }
             });
         };
         if group.is_none() {
@@ -190,9 +196,17 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let edge = if is_selected { (look::RING, Color::Inverse) } else { (1.0, Color::Line) };
         let edge = is_card.then_some(edge);
         let of = owner.filter(|_| !is_bare).map(|owner| owner.id);
+        // A node that says itself how it looks under the hand is left at that.
+        let says = node.look.when.iter().any(|own| own.on.is_of_the_hand());
+        // What is turned has the ring of the keyboard and no ground of its own.
+        let forced = at.filter(|_| of.is_some() || turned(&node.look).is_some());
+        let is_left = says || of.is_none();
         let Some(seen) = seen else {
             if of.is_some() || fill != Color::Clear || edge.is_some() {
                 self.stage.paint(on, Paint::Plate { rect, round, fill, of, edge });
+            }
+            if let Some(at) = forced {
+                self.show_forced(on, (node, at), rect, is_left);
             }
             return owner;
         };
@@ -204,11 +218,12 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let corners = seen.corners(ground.corners);
         let surface = seen.surface(rect, &ground);
         self.stage.paint(on, Paint::Surface(&surface));
-        // A node that says itself how it looks under the hand is left at that.
-        let says = node.look.when.iter().any(|own| own.on.is_of_the_hand());
         let is_felt = of.is_some() && !says;
         if let Some(id) = owner.filter(|_| !is_bare).map(|owner| owner.id) {
             self.stage.paint(on, Paint::Felt { rect, corners, of: id, is_felt });
+        }
+        if let Some(at) = forced {
+            self.show_forced(on, (node, at), rect, is_left);
         }
         owner
     }

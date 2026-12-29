@@ -2,37 +2,116 @@
 //!
 //! A test says `app.page("week").shot("a full week")`; it already has the clips and the state that
 //! make the view worth a look. This runs the tests with a folder for what they show, and draws
-//! each with the app's own widgets, off the screen. The add-on's pictures are its own; a clip's
-//! picture is a painted one.
+//! each off the screen ([`crate::stand`]): once as it is in the app, or once for every state and
+//! width that is asked for.
 
-use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use backspin::test::Shot;
-use backspin_contract::clip::ClipId;
-use backspin_contract::link::{About, FromHost, ToHost};
-use backspin_contract::place::{Content, Contribution, Place};
-use backspin_contract::view::{Picture, Shows};
-use backspin_contract::{Blob, decode, encode};
+use backspin::test::{Shot, is_called};
+use backspin_contract::decode;
+use backspin_contract::place::{Content, Place};
+use backspin_contract::view::{LiveValue, Node, State};
 use bsp_model::settings::Theme;
-use egui::{Color32, ColorImage, Context, Rect, TextureHandle, TextureOptions, Ui, Vec2, vec2};
+use bsp_view::Forced;
+use egui::{Context, Ui, Vec2, vec2};
 use egui_kittest::Harness;
-use ui_theme::theme::{self, tokens};
-use ui_view::{Added, Kept, Link, Painter, Parts, Pictures, Places, Shown};
+use ui_theme::theme;
 
 use crate::project::Project;
+use crate::stand::{Stand, around};
 use crate::{Result, build, say};
 
 /// A page as it is in a window of common size, and what stands beside something else.
 const PAGE: Vec2 = Vec2::new(1100.0, 720.0);
 const PART: Vec2 = Vec2::new(380.0, 460.0);
-/// A clip on the wall.
-const CLIP: Vec2 = Vec2::new(208.0, 117.0);
+/// What kittest leaves free around all it draws, both sides together.
+const PANEL: Vec2 = Vec2::splat(16.0);
+/// A tip opens a moment after the pointer came: so many frames of kittest are longer than that.
+const TIP: usize = 4;
 
-/// Draws what the tests of `projects` show, dark or light.
-pub(crate) fn shot(projects: &[Project], is_light: bool) -> Result {
+/// How the pictures are to be.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Wanted {
+    pub is_light: bool,
+    /// Empty for one as it is.
+    pub states: Vec<State>,
+    /// Empty for the one it has in the app.
+    pub widths: Vec<u16>,
+}
+
+/// What stands behind `--states`: names as in `.when(..)`, or as in the name of a file.
+pub(crate) fn read_states(words: &str) -> Result<Vec<State>> {
+    let named = |word: &str| {
+        let word = word.trim();
+        let is_it =
+            |own: &State| state_name(*own) == word || format!("{own:?}").eq_ignore_ascii_case(word);
+        // `focus` is the one with its ring: that is what a picture of the focus is asked for.
+        let named = State::ALL.into_iter().find(|own| state_name(*own) == word);
+        named.or_else(|| State::ALL.into_iter().find(is_it)).ok_or_else(|| {
+            let all = State::ALL.map(state_name).join(", ");
+            format!("there is no state `{word}`; there is {all}")
+        })
+    };
+    words.split(',').map(named).collect()
+}
+
+/// What stands behind `--widths`, in points.
+pub(crate) fn read_widths(words: &str) -> Result<Vec<u16>> {
+    let one = |word: &str| match word.trim().parse() {
+        Ok(own @ 100..=4000) => Ok(own),
+        _ => Err(format!("`{word}` is no width from 100 to 4000: `--widths 380,1100`")),
+    };
+    words.split(',').map(one).collect()
+}
+
+/// A state as it stands in a command and in the name of a file: `hover`, `game-runs`.
+pub(crate) fn state_name(own: State) -> String {
+    match own {
+        State::FocusSeen => return "focus".to_owned(),
+        State::Focus => return "focus-by-pointer".to_owned(),
+        _ => {}
+    }
+    let mut name = String::new();
+    for letter in format!("{own:?}").chars() {
+        if letter.is_uppercase() && !name.is_empty() {
+            name.push('-');
+        }
+        name.extend(letter.to_lowercase());
+    }
+    name
+}
+
+impl Wanted {
+    /// The pictures of one view: what follows its name, its state and its size. The width stands
+    /// first and has four digits, so a sorted folder has the states of one width beside each other.
+    fn pictures(&self, usual: Vec2) -> Vec<(String, Option<State>, Vec2)> {
+        let mut sizes: Vec<(String, Vec2)> = Vec::new();
+        for own in &self.widths {
+            sizes.push((format!("-{own:04}"), vec2(f32::from(*own), usual.y)));
+        }
+        if sizes.is_empty() {
+            sizes.push((String::new(), usual));
+        }
+        let mut states: Vec<(String, Option<State>)> = Vec::new();
+        for own in &self.states {
+            states.push((format!("-{}", state_name(*own)), Some(*own)));
+        }
+        if states.is_empty() {
+            states.push((String::new(), None));
+        }
+        let mut all = Vec::new();
+        for (width, size) in &sizes {
+            for (state, own) in &states {
+                all.push((format!("{width}{state}"), *own, *size));
+            }
+        }
+        all
+    }
+}
+
+/// Draws what the tests of `projects` show.
+pub(crate) fn shot(projects: &[Project], wanted: &Wanted) -> Result {
     for own in projects {
         let Some(code) = &own.code else { continue };
         let folder = code.target.join("shots").join(&own.package.id);
@@ -42,39 +121,100 @@ pub(crate) fn shot(projects: &[Project], is_light: bool) -> Result {
                 .map_err(|error| format!("{}: {error}", folder.display()))?;
         }
         build::test_with_shots(own, &folder)?;
-        let views = fs::read_dir(&folder).into_iter().flatten().flatten().map(|file| file.path());
-        let mut views: Vec<_> =
-            views.filter(|file| file.extension().is_some_and(|ending| ending == "view")).collect();
-        views.sort();
+        let views = handed_over(&folder)?;
         if views.is_empty() {
             return Err(format!(
                 "{}: no test shows anything yet: app.page(\"..\").shot(\"a name\")",
                 own.package.id
             ));
         }
-        for view in views {
-            let bytes = fs::read(&view).map_err(|error| error.to_string())?;
-            let shot = decode::<Shot>(&bytes).map_err(|error| error.to_string())?;
-            let name = view.file_stem().unwrap_or_default().to_string_lossy();
-            say(draw(own, shot, is_light, &folder, &name)?.display());
-            // Only the picture is for people. One that stays is overwritten by the next run.
-            let _stays = fs::remove_file(&view);
+        for View { name, place, mut node, pose } in views {
+            let given = pose.size.map(|own| own + around(&place) + PANEL);
+            let usual = given.unwrap_or(if place == Place::Page { PAGE } else { PART });
+            stop_clocks(&mut node);
+            for (what, state, size) in wanted.pictures(usual) {
+                let forced = pose.forced().and(Forced::all(state));
+                let stand = Stand::new(&own.author(), (&place, &node), forced);
+                let file = folder.join(format!("{name}{what}.png"));
+                say(draw(stand, size, wanted.is_light, &file)?.display());
+            }
         }
     }
     Ok(())
 }
 
-fn draw(own: &Project, shot: Shot, is_light: bool, folder: &Path, name: &str) -> Result<PathBuf> {
-    let size = if shot.place == Place::Page { PAGE } else { PART };
-    let contribution = Contribution::new("view", shot.place, own.package.name.as_str());
-    let added =
-        Added { addon: own.package.id.clone(), addon_name: own.package.name.clone(), contribution };
-    let stage = Stage {
-        places: Places::new(Box::new(Answers::with(&shot.content)), Box::new(NothingKept)),
-        added,
-        art: Art { folder: own.folder.clone(), made: HashMap::new() },
-        parts: Stand,
-    };
+/// A view a test handed over.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct View {
+    pub name: String,
+    pub place: Place,
+    pub node: Node,
+    pub pose: Pose,
+}
+
+/// What a test did to a view, beside what the add-on made of it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Pose {
+    /// The room it gave the view itself.
+    pub size: Option<Vec2>,
+    pub hovered: Option<String>,
+    pub focused: Option<String>,
+}
+
+impl Pose {
+    /// The pointer and the keyboard, where the test has them.
+    pub fn forced(&self) -> Forced {
+        let on = |state, name: &Option<String>| match name {
+            Some(name) => Forced::all([state]).called(name, is_called),
+            None => Forced::default(),
+        };
+        on(State::Hover, &self.hovered).and(on(State::FocusSeen, &self.focused))
+    }
+}
+
+/// A picture has no time of its own: a clock stands where the test left it.
+fn stop_clocks(node: &mut Node) {
+    for own in &mut node.look.lives {
+        if let LiveValue::Clock { is_running, .. } = &mut own.value {
+            *is_running = false;
+        }
+    }
+}
+
+/// The views the tests left in `folder`, by their names. Only a picture is for people, so the files
+/// go; one that stays is overwritten by the next run.
+pub(crate) fn handed_over(folder: &Path) -> Result<Vec<View>> {
+    let files = fs::read_dir(folder).into_iter().flatten().flatten().map(|file| file.path());
+    let mut files: Vec<_> =
+        files.filter(|file| file.extension().is_some_and(|ending| ending == "view")).collect();
+    files.sort();
+    let mut views = Vec::new();
+    for file in files {
+        let wrong = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
+        let bytes = fs::read(&file).map_err(|error| wrong(&error))?;
+        let shot = decode::<Shot>(&bytes).map_err(|error| wrong(&error))?;
+        let Shot { place, content, size, hovered, focused } = shot;
+        let pose = Pose { size: size.map(Vec2::from), hovered, focused };
+        let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        // An empty place is a view without anything in it.
+        let node = if let Content::View(node) = content { node } else { Node::default() };
+        views.push(View { name, place, node, pose });
+        let _stays = fs::remove_file(&file);
+    }
+    Ok(views)
+}
+
+fn draw(stand: Stand, size: Vec2, is_light: bool, file: &Path) -> Result<PathBuf> {
+    let mut harness = stands(stand, size, is_light);
+    // Kittest would draw a pointer of its own into it.
+    harness.set_render_cursor(false);
+    let image = harness.render().map_err(|error| format!("{}: {error}", file.display()))?;
+    image.save(file).map_err(|error| format!("{}: {error}", file.display()))?;
+    Ok(file.to_owned())
+}
+
+/// `stand` in a window of its own off the screen, at rest.
+fn stands(stand: Stand, size: Vec2, is_light: bool) -> Harness<'static, Stand> {
     let (theme, base) = if is_light {
         (Theme::Light, egui::Theme::Light)
     } else {
@@ -88,157 +228,85 @@ fn draw(own: &Project, shot: Shot, is_light: bool, folder: &Path, name: &str) ->
             theme::install(ctx, theme, true);
             ui_widgets::install(ctx);
         })
-        .build_ui_state(|ui, stage: &mut Stage| stage.frame(ui), stage);
+        .build_ui_state(|ui: &mut Ui, stand: &mut Stand| stand.show(ui), stand);
     harness.run();
-    // Kittest would draw a pointer of its own into it.
-    harness.set_render_cursor(false);
-    let image = harness.render().map_err(|error| format!("{name}: {error}"))?;
-    let path = folder.join(format!("{name}.png"));
-    image.save(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(path)
+    harness.run_steps(TIP);
+    harness
 }
 
-/// One view in a window of its own.
-struct Stage {
-    places: Places,
-    added: Added,
-    art: Art,
-    parts: Stand,
-}
+#[cfg(test)]
+mod tests {
+    use backspin_contract::view::{Amount, Follows, Kind, Length, Live, Room, TextStyle};
+    use bsp_view::Drawn;
 
-impl Stage {
-    fn frame(&mut self, ui: &mut Ui) {
-        self.places.begin_frame();
-        let mut painter =
-            Painter { places: &self.places, pictures: &mut self.art, parts: &mut self.parts };
-        if self.added.contribution.place == Place::Page {
-            painter.page(ui, &self.added, &About::None);
-        } else {
-            let inner = ui.max_rect().shrink(16.0);
-            ui_widgets::within(ui, inner, |ui| painter.view(ui, &self.added, &About::None));
-        }
-    }
-}
+    use super::*;
+    use crate::stand::Author;
 
-/// A count of tiles as a factor of points.
-fn points(count: usize) -> f32 {
-    u16::try_from(count).unwrap_or(u16::MAX).into()
-}
-
-/// The host's side: whatever is asked for is the one view.
-struct Answers {
-    content: Blob,
-    waiting: RefCell<VecDeque<FromHost>>,
-}
-
-impl Answers {
-    fn with(content: &Content) -> Self {
-        Self { content: Blob(encode(content)), waiting: RefCell::default() }
-    }
-}
-
-impl Link for Answers {
-    fn send(&self, message: ToHost) {
-        if let ToHost::Show { view, .. } = message {
-            let content = self.content.clone();
-            self.waiting.borrow_mut().push_back(FromHost::Shown { view, revision: 1, content });
+    #[test]
+    fn states_are_named_as_in_the_code_or_as_in_a_file() {
+        let read = |words: &str| read_states(words).unwrap();
+        assert_eq!(read("hover,focus"), [State::Hover, State::FocusSeen]);
+        assert_eq!(read("GameRuns, game-runs"), [State::GameRuns, State::GameRuns]);
+        assert!(read_states("hovered").unwrap_err().contains("hover, pressed, focus"));
+        for state in State::ALL {
+            assert_eq!(read(&state_name(state)), [state]);
         }
     }
 
-    fn receive(&self) -> Option<FromHost> {
-        self.waiting.borrow_mut().pop_front()
-    }
-}
-
-struct NothingKept;
-
-impl Kept for NothingKept {
-    fn load(&self, _: &str) -> Option<Vec<u8>> {
-        None
-    }
-
-    fn keep(&self, _: &str, _: &[u8]) {}
-}
-
-/// The add-on's own pictures from its folder; every other one is painted.
-struct Art {
-    folder: PathBuf,
-    made: HashMap<Picture, Option<TextureHandle>>,
-}
-
-impl Pictures for Art {
-    fn picture(&mut self, ctx: &Context, _: &str, picture: &Picture, _: Vec2) -> Shown {
-        let folder = &self.folder;
-        let made = self.made.entry(picture.clone()).or_insert_with(|| {
-            let image = match picture {
-                Picture::Asset(path) => read(&folder.join(path))?,
-                other => painted(&format!("{other:?}")),
-            };
-            Some(ctx.load_texture("shot", image, TextureOptions::LINEAR))
-        });
-        made.as_ref().map_or(Shown::Missing, |own| Shown::Ready(own.id(), own.size_vec2()))
-    }
-}
-
-fn read(file: &Path) -> Option<ColorImage> {
-    let image = image::open(file).ok()?.to_rgba8();
-    let size = [usize::try_from(image.width()).ok()?, usize::try_from(image.height()).ok()?];
-    Some(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
-}
-
-/// Two colours into each other, others for every name.
-fn painted(name: &str) -> ColorImage {
-    let seed = name.bytes().fold(7_u8, |sum, byte| sum.wrapping_mul(31) ^ byte);
-    let mut image = ColorImage::filled([64, 36], Color32::BLACK);
-    for (at, pixel) in image.pixels.iter_mut().enumerate() {
-        let part = u8::try_from(at / 64 * 3).unwrap_or(0);
-        *pixel = Color32::from_rgb(seed / 2 + part / 2, 90 - part / 2, 140 - seed / 3 + part / 3);
-    }
-    image
-}
-
-/// The app's own big parts, as plain surfaces.
-struct Stand;
-
-impl Parts for Stand {
-    fn clips(&mut self, ui: &mut Ui, clips: &[ClipId], in_one_line: bool) {
-        let gap = 12.0;
-        let across = columns(ui.available_width(), gap);
-        let from = ui.max_rect().min;
-        for at in 0..if in_one_line { clips.len().min(across) } else { clips.len() } {
-            let step = CLIP + Vec2::splat(gap);
-            let place = [at % across, at / across].map(points);
-            let rect = Rect::from_min_size(from + vec2(place[0], place[1]) * step, CLIP);
-            let shade = 40 + u8::try_from(at % 5 * 9).unwrap_or(0);
-            ui.painter().rect_filled(rect, tokens::RADIUS_TILE, Color32::from_rgb(shade, 60, 84));
-        }
+    #[test]
+    fn there_is_a_picture_for_every_state_in_every_width_and_the_names_sort() {
+        let names = |wanted: &Wanted| -> Vec<String> {
+            wanted.pictures(PART).into_iter().map(|own| own.0).collect()
+        };
+        assert_eq!(names(&Wanted::default()), [""]);
+        let states = read_states("focus,hover").unwrap();
+        let widths = read_widths("380,1100").unwrap();
+        let all = names(&Wanted { states: states.clone(), widths, is_light: false });
+        assert_eq!(all, ["-0380-focus", "-0380-hover", "-1100-focus", "-1100-hover"]);
+        let hover_too = Wanted { states, ..Wanted::default() };
+        let one = hover_too.pictures(PART);
+        assert_eq!(one[1], ("-hover".to_owned(), Some(State::Hover), PART));
+        assert!(read_widths("wide").is_err() && read_widths("20").is_err());
     }
 
-    fn clips_height(
-        &mut self,
-        _: &Context,
-        clips: &[ClipId],
-        in_one_line: bool,
-        width: f32,
-    ) -> f32 {
-        let lines = if in_one_line { 1 } else { clips.len().div_ceil(columns(width, 12.0)) };
-        points(lines) * (CLIP.y + 12.0)
+    /// `page.sized(300.0, 400.0).hovers("Ace").passes(..).shot(..)`: the picture has all of it.
+    #[test]
+    fn a_view_is_drawn_as_its_test_has_it() {
+        let text = |words: &str| Node::from(Kind::text(words, TextStyle::Label));
+        let row = |words| {
+            let mut own = Node { children: vec![text(words)], ..Kind::Card.into() };
+            own.look.group = words.to_owned();
+            own
+        };
+        let amount = Amount { at: 9.0, follows: None };
+        let follows = Follows {
+            key: "t".into(),
+            along: vec![[0.0, 0.0], [1.0, 200.0]],
+            ..Default::default()
+        };
+        let mut bar = row("time");
+        let width = Amount { follows: Some(Box::new(follows)), ..amount };
+        bar.look.room = Some(Box::new(Room {
+            width: Some(Length { to: width, ..Default::default() }),
+            ..Default::default()
+        }));
+        let mut node = Node { children: vec![row("Ace"), row("Zed"), bar], ..Kind::Column.into() };
+        let clock = LiveValue::Clock { ms: 10_000, is_running: true, repeats: false, at: 0.25 };
+        node.look.lives = vec![Live { key: "t".into(), value: clock, ..Live::default() }];
+        stop_clocks(&mut node);
+        let pose =
+            Pose { size: Some(vec2(300.0, 400.0)), hovered: Some("Ace".into()), focused: None };
+        let author = Author { id: "a".into(), name: "A".into(), folder: PathBuf::new() };
+        let stand = Stand::new(&author, (&Place::Page, &node), pose.forced());
+        stand.lists(true);
+        let mut harness = stands(stand, vec2(300.0, 400.0) + around(&Place::Page) + PANEL, false);
+        let _before = harness.state().drawn();
+        harness.step();
+        let drawn = harness.state().drawn();
+        let is_hovered = |own: &&Drawn| own.kind == "Card" && own.states.contains(&State::Hover);
+        assert_eq!(drawn.iter().filter(is_hovered).count(), 1);
+        assert!((drawn[0].room.x - 300.0).abs() < 0.5, "{:?}", drawn[0].room);
+        let bar = drawn.iter().rev().find(|own| own.kind == "Card").unwrap();
+        assert!((bar.size.x - 50.0).abs() < 0.5, "a quarter of the time: {:?}", bar.size);
     }
-
-    fn player(&mut self, ui: &mut Ui, _: ClipId) {
-        ui.painter().rect_filled(ui.max_rect(), tokens::RADIUS_MEDIUM, Color32::BLACK);
-    }
-
-    fn show_on_wall(&mut self, _: &str, _: &Shows) {}
-
-    fn on_wall(&self, _: &str) -> Option<String> {
-        None
-    }
-
-    fn close(&mut self) {}
-}
-
-#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a few columns")]
-fn columns(width: f32, gap: f32) -> usize {
-    (((width + gap) / (CLIP.x + gap)) as usize).max(1)
 }

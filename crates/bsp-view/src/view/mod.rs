@@ -38,6 +38,7 @@ use crate::hands::under::Under;
 use crate::id::{Id, Mix};
 use crate::kind::{Gives, Stands, Widget, column, nature, table, widget};
 use crate::paint::surface::{Group, Rgba};
+use crate::probe::Probe;
 use crate::stage::Stage;
 use crate::{look, state};
 
@@ -77,6 +78,8 @@ pub struct View<'d, S> {
     pub(crate) given: Given,
     /// In so many seconds something is due.
     pub(crate) due: Option<f64>,
+    /// The tool that watches it ([`Self::watched`]).
+    pub(crate) probe: Option<Rc<Probe>>,
 }
 
 /// What a node hands down to what stands in it.
@@ -253,6 +256,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             groups: Vec::new(),
             given: Given::default(),
             due: None,
+            probe: None,
         }
     }
 

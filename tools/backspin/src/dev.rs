@@ -6,8 +6,8 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::path::Path;
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -20,15 +20,13 @@ use bsp_ipc::PipeEvent;
 use bsp_ipc::host::{HostClient, host_pipe_name};
 use bsp_store::AppPaths;
 use bsp_wasm::Engine;
-use notify::{Event, EventKind, RecursiveMode, Watcher};
 
 use crate::build::{self, Speed};
 use crate::pack::{self, Made};
-use crate::project::{self, Project};
+use crate::project;
+use crate::saves::Saves;
 use crate::{Result, complain, say};
 
-/// An editor saves in several steps; what comes this soon after the first belongs to it.
-const ONE_SAVE: Duration = Duration::from_millis(60);
 /// How long the host may take to say who it is.
 const HELLO: Duration = Duration::from_secs(5);
 
@@ -37,8 +35,7 @@ pub(crate) fn dev(names: &[String]) -> Result {
     let [own] = &projects[..] else {
         return Err("`dev` works on one add-on at a time".to_owned());
     };
-    let (told, saves) = channel();
-    let _watcher = watch(own, told)?;
+    let mut saves = Saves::of(&[own.watched()])?;
     let engine = Engine::new().map_err(|error| error.to_string())?;
     let mut backspin = Backspin::new(&own.package.id)?;
     let mut last = Vec::new();
@@ -48,7 +45,7 @@ pub(crate) fn dev(names: &[String]) -> Result {
             Ok(()) => {}
             Err(error) => complain(error),
         }
-        if !next_save(&saves) {
+        if saves.next().is_none() {
             return Ok(());
         }
     }
@@ -68,34 +65,6 @@ fn round(engine: &Engine, names: &[String], last: &mut Vec<u8>, to: &mut Backspi
     to.takes(&made)?;
     *last = print;
     Ok(())
-}
-
-/// Tells about every save in the add-on's workspace: what several add-ons share counts too.
-fn watch(own: &Project, told: Sender<()>) -> Result<impl Watcher> {
-    let (root, target) = match &own.code {
-        Some(code) => (code.root.clone(), code.target.clone()),
-        None => (own.folder.clone(), own.folder.join("target")),
-    };
-    let is_source = move |path: &PathBuf| !path.starts_with(&target);
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
-        let Ok(event) = event else { return };
-        if !matches!(event.kind, EventKind::Access(_)) && event.paths.iter().any(&is_source) {
-            // The loop has ended when nobody listens.
-            let _ended = told.send(());
-        }
-    })
-    .map_err(|error| error.to_string())?;
-    watcher.watch(&root, RecursiveMode::Recursive).map_err(|error| error.to_string())?;
-    Ok(watcher)
-}
-
-/// Waits for the next save, and takes all that belongs to it.
-fn next_save(saves: &Receiver<()>) -> bool {
-    if saves.recv().is_err() {
-        return false;
-    }
-    while saves.recv_timeout(ONE_SAVE).is_ok() {}
-    true
 }
 
 /// The Backspin that runs, or the one that will.

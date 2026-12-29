@@ -339,6 +339,32 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_rail_and_the_grouping_of_a_game_come_back_at_the_next_start() {
+        let world = World::new("ui-state-wall");
+        let file = world.scratch.paths().ui_state_file();
+        let sources = || {
+            let parts = world.parts();
+            ui_library::Sources {
+                paths: parts.paths,
+                clock: parts.clock,
+                utc_offset_minutes: parts.utc_offset_minutes,
+                pictures: parts.pictures,
+                writes: parts.writes,
+            }
+        };
+        let library = UiState::default().library(sources()).with_rail(false).with_grouping(ui_library::Choices(
+            [("cs2".to_owned(), "matches/wall-by-match-cs2".to_owned())].into(),
+        ));
+        let mut state = UiState::default();
+        state.keep_library(&library);
+        assert!(UiState::default().differs(&state));
+        write(&file, &state, (1, &Mutex::new(0)));
+        let again = json_file::load_json::<UiState>(&file).value.library(sources());
+        assert!(!again.is_rail_open());
+        assert_eq!(again.grouping(), library.grouping());
+    }
+
+    #[test]
     fn a_game_a_tag_and_a_sub_filter_alone_are_each_a_change_to_write() {
         use bsp_model::clip::{ClipKind, Facet, FacetKind};
         use bsp_model::game::GameId;

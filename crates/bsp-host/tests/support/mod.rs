@@ -56,19 +56,8 @@ impl Place {
     /// Puts a package among the shipped ones: `wasm`, and the setup it says or the one given.
     pub fn package(&self, id: &str, wasm: &[u8], setup: Option<Setup>) -> Package {
         let folder = self.root.join("programs").join(SHIPPED_FOLDER).join(id);
-        fs::create_dir_all(&folder).unwrap();
         let setup = setup.unwrap_or_else(|| Engine::new().unwrap().setup_of(wasm).unwrap());
-        let package = Package {
-            id: id.to_owned(),
-            name: id.to_owned(),
-            contract: CONTRACT,
-            has_code: true,
-            setup,
-            ..Package::default()
-        };
-        fs::write(folder.join(PACKAGE_FILE), serde_json::to_vec(&package).unwrap()).unwrap();
-        fs::write(folder.join(CODE_FILE), wasm).unwrap();
-        package
+        write_package(&folder, id, wasm, setup)
     }
 
     /// A clip with a video of `bytes` bytes.
@@ -95,16 +84,24 @@ impl Place {
     }
 
     pub fn app(&self, who: Who) -> App {
-        let (seen, notices) = channel();
-        let client = HostClient::connect(&self.pipe, move |event| {
-            if let PipeEvent::Notice(notice) = event {
-                let _over = seen.send(notice);
-            }
-        });
-        let app = App { client: client.unwrap(), notices };
-        app.send(ToHost::Hello { who, contract: CONTRACT });
-        app
+        App::connect(&self.pipe, who).expect("the host is there")
     }
+}
+
+/// Writes a package into its folder.
+pub fn write_package(folder: &Path, id: &str, wasm: &[u8], setup: Setup) -> Package {
+    fs::create_dir_all(folder).unwrap();
+    let package = Package {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        contract: CONTRACT,
+        has_code: true,
+        setup,
+        ..Package::default()
+    };
+    fs::write(folder.join(PACKAGE_FILE), serde_json::to_vec(&package).unwrap()).unwrap();
+    fs::write(folder.join(CODE_FILE), wasm).unwrap();
+    package
 }
 
 impl Drop for Place {
@@ -120,6 +117,19 @@ pub struct App {
 }
 
 impl App {
+    /// Joins the host at `pipe`; `None` while there is none.
+    pub fn connect(pipe: &str, who: Who) -> Option<Self> {
+        let (seen, notices) = channel();
+        let client = HostClient::connect(pipe, move |event| {
+            if let PipeEvent::Notice(notice) = event {
+                let _over = seen.send(notice);
+            }
+        });
+        let app = Self { client: client.ok()?, notices };
+        app.send(ToHost::Hello { who, contract: CONTRACT });
+        Some(app)
+    }
+
     pub fn send(&self, message: ToHost) {
         self.client.send(&message).unwrap();
     }
@@ -161,6 +171,11 @@ impl App {
             }
             _ => None,
         })
+    }
+
+    /// Waits for the next content of any view.
+    pub fn shown_any(&self) {
+        self.until(|notice| matches!(notice, FromHost::Shown { .. }).then_some(()));
     }
 
     pub fn answer(&self, ask: u64, result: Vec<u8>) {

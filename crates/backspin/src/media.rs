@@ -109,7 +109,12 @@ impl Video {
 }
 
 /// A copy any phone and any site can play: H.264 with one stereo track.
-pub async fn portable(clip: &Clip, max_height: u32, max_bytes: Option<u64>, job: &Job) -> Result<Media> {
+pub async fn portable(
+    clip: &Clip,
+    max_height: u32,
+    max_bytes: Option<u64>,
+    job: &Job,
+) -> Result<Media> {
     let op = MediaOp::Portable { clip: clip.id, max_height, max_bytes };
     let mut made = run::work(Op::Media(op));
     while let Some(part) = made.progress::<f32>().await {
@@ -216,7 +221,8 @@ impl<F: FnMut(&mut [f32])> Changed<F> {
             }
         }
         let title = title.into();
-        run::work(Op::Media(MediaOp::CopyWithSound { clip: own.clip, track: own.track, title })).await
+        run::work(Op::Media(MediaOp::CopyWithSound { clip: own.clip, track: own.track, title }))
+            .await
     }
 }
 

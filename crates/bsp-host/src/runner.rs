@@ -36,9 +36,11 @@ use bsp_wasm::{Instance, Limits, thread_time};
 
 use crate::code::Codes;
 use crate::core::Event;
+use crate::http::Lines;
 use crate::keep::Keep;
 use crate::library::{Library, fault};
 use crate::mail::{Letter, Mail};
+use crate::pictures::Pictures;
 
 /// How many bits of a revision are the add-on's own; the start stands above them.
 const OWN_BITS: u32 = 32;
@@ -56,6 +58,8 @@ pub(crate) struct Shared {
     pub(crate) running: RwLock<Option<String>>,
     pub(crate) language: RwLock<String>,
     pub(crate) limits: Limits,
+    pub(crate) lines: Lines,
+    pub(crate) pictures: Pictures,
 }
 
 /// What an add-on holds and used, for the Add-ons page.
@@ -294,15 +298,15 @@ impl Runner {
 /// What a letter is about, with the clips filled in; `None` when its one clip is gone.
 fn subject(about: About, library: &Library) -> Option<Subject> {
     let clip = |id: ClipId| library.get(id).map(|held| Box::new(held.clip.clone()));
+    let held = |ids: &[ClipId]| -> Vec<Clip> {
+        let clips = library.clips();
+        ids.iter().filter_map(|id| clips.get(*id)).map(|held| held.clip.clone()).collect()
+    };
     Some(match about {
         About::None => Subject::None,
         About::Game(game) => Subject::Game(game),
         About::Clip(id) => Subject::Clip(clip(id)?),
-        About::Clips(ids) => {
-            let clips = library.clips();
-            let own = ids.iter().filter_map(|id| clips.get(*id));
-            Subject::Clips(own.map(|held| held.clip.clone()).collect::<Vec<Clip>>())
-        }
+        About::Clips(ids) => Subject::Clips(held(&ids)),
         About::Library(game) => {
             let clips = library.clips().of_game(&game);
             Subject::Library { game, clips }
@@ -313,6 +317,7 @@ fn subject(about: About, library: &Library) -> Option<Subject> {
             Subject::Frames { clip: clip(id)?, size, from, step_us, count }
         }
         About::Shown(key) => Subject::Shown(key),
+        About::Wall { clips, filter } => Subject::Wall { clips: held(&clips), filter },
         About::Own(own) => Subject::Own(own),
     })
 }

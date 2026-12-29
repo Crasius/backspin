@@ -386,6 +386,9 @@ fn answer(program: &Rc<dyn Program>, call: u64, interface: &str, method: &str, a
 }
 
 fn outside_changed(changed: &Changed) {
+    if matches!(changed, Changed::Clips(_)) {
+        crate::input::forget();
+    }
     let outside = match changed {
         Changed::Clips(_) => Outside::Clips,
         Changed::Settings => Outside::Settings,
@@ -422,6 +425,8 @@ pub(crate) fn ask(question: Question) -> Answer {
         Question::Running => Some(Outside::Running),
         Question::Words => Some(Outside::Words),
         Question::Now | Question::Offset(_) | Question::Saved(_) => None,
+        // What was recorded changes only with its clip, and the view is about that.
+        Question::AboutInput(_) | Question::Input { .. } => None,
     };
     if let (Some(view), Some(outside)) = (drawing(), outside) {
         with(|own| own.readers.borrow_mut().entry(outside).or_default().insert(view));
@@ -445,6 +450,8 @@ pub(crate) fn nothing(question: &Question) -> Answer {
         Question::HasSecret(_) => Answer::HasSecret(false),
         Question::Running => Answer::Running(None),
         Question::Words => Answer::Words(None),
+        Question::AboutInput(_) => Answer::AboutInput(None),
+        Question::Input { .. } => Answer::Input(None),
     }
 }
 

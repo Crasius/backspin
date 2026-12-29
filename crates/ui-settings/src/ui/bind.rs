@@ -99,6 +99,17 @@ pub(crate) fn group(ui: &mut Ui, page: &mut SettingsPage, group: &GroupDef, now:
     }
 }
 
+/// `rows` in a card without a title.
+pub(crate) fn rows(ui: &mut Ui, page: &mut SettingsPage, rows: &[RowDef], now: f64) {
+    card::card(ui, None, |ui, card| {
+        for def in rows {
+            if table::shows(page, def) {
+                row(ui, page, card, def, now);
+            }
+        }
+    });
+}
+
 /// One row (module doc): its words, its control and its message.
 pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, def: &RowDef, now: f64) {
     if def.id == RowId::Folder && page.view.folder.is_some() {

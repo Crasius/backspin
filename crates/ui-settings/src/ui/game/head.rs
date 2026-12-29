@@ -42,7 +42,7 @@ pub(crate) fn show(
     let back = back_link(ui, page, rect);
     // The tabs stand beside the way back while the widest actions of this game's tabs fit after
     // them, so a change of tab never moves the tabs.
-    let labels: Vec<&str> = tabs.iter().map(|tab| tab.label()).collect();
+    let labels: Vec<&str> = tabs.iter().map(|tab| tab.label(page)).collect();
     let tabs_width = tabs::tabs_width(ui, &labels);
     let needed = back.width() + GAP + tabs_width + GAP + actions_width(ui, page, tile, tabs);
     let wide = needed <= rect.width();
@@ -60,7 +60,7 @@ pub(crate) fn show(
     row.spacing_mut().item_spacing.x = tokens::SPACE_S;
     if tab == Tab::AutoClips {
         rule_actions(&mut row, page, &tile.game.id, rect.width(), now);
-    } else {
+    } else if !matches!(tab, Tab::Own(_)) {
         own_actions(&mut row, page, tile, now);
     }
 }
@@ -98,12 +98,11 @@ fn actions_width(ui: &Ui, page: &SettingsPage, tile: &Tile, tabs: &[Tab]) -> f32
 
 /// The page's tabs; a click shows another.
 fn tab_row(ui: &mut Ui, page: &mut SettingsPage, tabs: &[Tab], tab: Tab) {
-    let labels: Vec<&str> = tabs.iter().map(|tab| tab.label()).collect();
+    let labels: Vec<&str> = tabs.iter().map(|tab| tab.label(page)).collect();
     let mut selected = tabs.iter().position(|other| *other == tab).unwrap_or(0);
     let id = ui.make_persistent_id("ui-settings game tabs");
-    if tabs::tabs(ui, id, &labels, &mut selected)
-        && let Some(chosen) = tabs.get(selected)
-    {
+    let changed = tabs::tabs(ui, id, &labels, &mut selected);
+    if changed && let Some(chosen) = tabs.get(selected) {
         page.view.tab = *chosen;
     }
 }

@@ -14,6 +14,7 @@ pub mod quick;
 mod saved;
 mod wire;
 
+pub use self::addons::GamePart;
 pub use self::addons::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use self::kinds::{Action, Looks, Page, Section, Setup};
@@ -133,6 +134,9 @@ pub struct SettingsPage {
     /// The places off this PC that keep copies of the clips (`addons`).
     pub(crate) places: addons::Places,
     pub(crate) looks: Looks,
+    /// The add-ons' parts of games' pages ([`Self::set_game_parts`]).
+    pub(crate) parts: Vec<GamePart>,
+    pub(crate) part_at: Option<(GameId, usize, egui::Rect)>,
 }
 
 impl SettingsPage {
@@ -217,6 +221,8 @@ impl SettingsPage {
             keyboards: input::Keyboards::default(),
             places: addons::Places::default(),
             looks: Looks::default(),
+            parts: Vec::new(),
+            part_at: None,
         }
     }
 
@@ -245,6 +251,26 @@ impl SettingsPage {
         }
         crate::ui::page(ui, self, page, query, now);
         self.action.take()
+    }
+
+    /// Opens the folder picker in `start`, for what the shell asks beside the settings.
+    pub fn pick_folder(
+        &self,
+        start: &std::path::Path,
+        ctx: &Context,
+    ) -> std::sync::mpsc::Receiver<ui_base::platform::PickedFolder> {
+        (self.pick_folder)(start, ctx)
+    }
+
+    /// The parts add-ons have on games' pages, each a tab of its own beside the game's.
+    pub fn set_game_parts(&mut self, parts: Vec<GamePart>) {
+        self.parts = parts;
+    }
+
+    /// The part whose tab [`Self::show`] left empty for the shell this frame: the game, the place
+    /// in the list the shell gave, and where the part goes.
+    pub fn shown_part(&mut self) -> Option<(GameId, usize, egui::Rect)> {
+        self.part_at.take()
     }
 
     /// Takes the size of the monitor the window is on, when egui knows it and it changed.

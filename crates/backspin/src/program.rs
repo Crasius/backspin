@@ -1,7 +1,6 @@
 //! An add-on at work: its struct, what its `setup` said, and the way from a message to a method.
 
 use std::any::Any;
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use backspin_contract::package;
@@ -13,38 +12,33 @@ use crate::action::Task;
 use crate::run::{self, Calling, Draw, Host, Program};
 use crate::setup::Setup;
 
-thread_local! {
-    static ID: RefCell<String> = const { RefCell::new(String::new()) };
-}
-
-pub(crate) fn id() -> String {
-    ID.with(|id| id.borrow().clone())
-}
-
 struct Runs<T> {
     this: Rc<T>,
     setup: Setup<T>,
 }
 
-/// Starts the add-on `T` on this thread.
+/// Starts the add-on `T` in the current runtime.
 pub(crate) fn begin<T: Addon>(id: &str, host: Host) {
-    ID.with(|own| id.clone_into(&mut own.borrow_mut()));
-    run::forget_instances();
-    let mut setup = Setup::new();
-    T::setup(&mut setup);
+    run::begin(id, host);
+    let setup = set_up();
     let this = Rc::new(T::default());
     run::keep_instance(Rc::clone(&this));
     let program: Rc<dyn Program> = Rc::new(Runs { this: Rc::clone(&this), setup });
-    run::begin(Rc::clone(&program), host);
+    run::work_for(Rc::clone(&program));
     this.started();
     run::tell_own(&program, crate::event::Started);
 }
 
 /// What the add-on `T` adds, without an instance of it.
 pub(crate) fn setup_of<T: Addon>() -> package::Setup {
-    let mut setup = Setup::<T>::new();
+    said(&set_up::<T>())
+}
+
+fn set_up<T: Addon>() -> Setup<T> {
+    let mut setup = Setup::new();
     T::setup(&mut setup);
-    said(&setup)
+    setup.tell_apart();
+    setup
 }
 
 fn said<T>(setup: &Setup<T>) -> package::Setup {

@@ -30,6 +30,9 @@ bsp-ipc.workspace = true
 bsp-addon.workspace = true
 # The byte source a clip an add-on serves is read through, and its stored layout.
 bsp-media.workspace = true
+# What add-ons show and ask, from the add-on host (src/app/host/).
+backspin-contract.workspace = true
+ui-view.workspace = true
 # The GPU the app decodes on follows the settings.
 bsp-decode.workspace = true
 ui-theme.workspace = true
@@ -41,6 +44,8 @@ ui-settings.workspace = true
 ui-editor.workspace = true
 eframe.workspace = true
 egui.workspace = true
+# The pictures of an add-on's package (src/app/host/pictures.rs).
+image.workspace = true
 serde.workspace = true
 tracing.workspace = true
 # The window's HWND for Copy file: the clipboard needs its owner window (src/platform/).

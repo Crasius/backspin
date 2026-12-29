@@ -418,11 +418,12 @@ mod tests {
         super::super::install(&ctx, bsp_model::settings::Theme::Dark, true);
         let (look, _) = Look::read(&named([("frame", "#1a1210")]), &Named::new(), None);
         let look = Arc::new(look);
-        drop(ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let inside = scoped(ui, &look, |ui| (palette(ui.ctx()), ui.visuals().panel_fill));
             assert_eq!(inside, (look.dark, look.dark.frame));
             assert_eq!((palette(ui.ctx()), ui.visuals().panel_fill), (DARK, DARK.frame));
-        }));
+        });
+        output.textures_delta.clear();
         wear(&ctx, Some(&look));
         assert_eq!(palette(&ctx), look.dark);
         assert_eq!(ctx.style_of(Theme::Dark).visuals.panel_fill, look.dark.frame);

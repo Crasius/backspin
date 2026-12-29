@@ -167,14 +167,11 @@ fn draw_picture(
     if !ui.is_rect_visible(rect) {
         return;
     }
-    let (shown, name) = match picture {
+    let (shown, letters) = match picture {
         Picture::Letters(name) => (Shown::Missing, name),
-        _ => {
-            let pictures = &mut d.painter.pictures;
-            (pictures.picture(ui.ctx(), &d.added.addon, picture, rect.size()), hint)
-        }
+        _ => (d.painter.pictures.picture(ui.ctx(), &d.added.addon, picture, rect.size()), hint),
     };
-    paint_picture(ui, (rect, node.look.is_round), shown, name, &d.palette);
+    paint_picture(ui, (rect, node.look.is_round), shown, letters, &d.palette);
 }
 
 /// Paints a picture as every view shows one ([`draw_picture`]).

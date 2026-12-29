@@ -1,0 +1,20 @@
+[package]
+name = "bsp-addon-compile"
+description = "Turns an add-on's module into machine code of this PC, and asks a module what it adds. It runs for a moment and ends, so the compiler is never part of a program that stays."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "backspin-addon-compile"
+path = "src/main.rs"
+
+[dependencies]
+backspin-contract.workspace = true
+bsp-wasm = { workspace = true, features = ["compile"] }
+serde_json.workspace = true

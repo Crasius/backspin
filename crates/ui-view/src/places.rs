@@ -338,12 +338,20 @@ impl Places {
 
     /// Who adds something to a place, in order; with a game, those for that game or for all.
     pub fn at(&self, place: &Place, game: Option<&str>) -> Vec<Rc<Added>> {
+        let mut added = self.at_every_game(place);
+        added.retain(|added| {
+            let own = added.contribution.game.as_deref();
+            own.is_none_or(|own| Some(own) == game)
+        });
+        added
+    }
+
+    /// Everything at a place whatever its game, for a page that sorts it by game itself.
+    pub fn at_every_game(&self, place: &Place) -> Vec<Rc<Added>> {
         let hidden = self.hidden.borrow();
         let fits = |added: &&Rc<Added>| {
             let own = &added.contribution;
-            own.place == *place
-                && own.game.as_deref().is_none_or(|own| Some(own) == game)
-                && !hidden.contains(&format!("{}/{}", added.addon, own.id))
+            own.place == *place && !hidden.contains(&format!("{}/{}", added.addon, own.id))
         };
         self.added.borrow().iter().filter(fits).cloned().collect()
     }
@@ -527,22 +535,7 @@ mod tests {
     fn page() -> (ByHand, Places, Rc<Added>, ViewId) {
         let host = ByHand::default();
         let places = Places::new(Box::new(host.clone()), Box::new(NothingKept));
-        let own = Contribution {
-            id: "page".to_owned(),
-            place: Place::Page,
-            title: "Matches".to_owned(),
-            icon: None,
-            game: None,
-            submenu: None,
-            key: None,
-            order: 0,
-            needs_video: false,
-            needs_track: None,
-            one_clip: false,
-            asks: false,
-            runs: false,
-            stands: None,
-        };
+        let own = Contribution::new("page", Place::Page, "Matches");
         let setup = Setup { contributions: vec![own], ..Setup::default() };
         let package = Package { id: "matches".to_owned(), setup, ..Package::default() };
         let addons = vec![AddonState { package, is_on: true, ..AddonState::default() }];
@@ -591,9 +584,9 @@ mod tests {
     fn a_list_from_before_a_switch_does_not_turn_it_back_and_a_failure_does() {
         let (host, places, ..) = page();
         let says = |is_on| {
-            let addons = places.addons();
-            let addons = addons.iter().map(|addon| AddonState { is_on, ..addon.clone() });
-            host.next.borrow_mut().push_back(FromHost::Addons(addons.collect()));
+            let mut addons = places.addons().to_vec();
+            addons.iter_mut().for_each(|addon| addon.is_on = is_on);
+            host.next.borrow_mut().push_back(FromHost::Addons(addons));
             places.begin_frame();
             places.addons()[0].is_on
         };

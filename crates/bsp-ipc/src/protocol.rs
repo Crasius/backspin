@@ -39,11 +39,23 @@ use bsp_model::time::TimeSpan;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::frame::Body;
+
 /// The messages of one pipe: what its clients send, what its server sends, and the server's
 /// answer to a message it cannot decode.
 pub trait Protocol: 'static {
     type Command: Serialize + DeserializeOwned + Send + 'static;
     type Notice: Serialize + DeserializeOwned + Send + fmt::Debug + 'static;
+
+    /// How its messages are written.
+    const BODY: Body = Body::Json;
+    /// Commands a client queues before [`crate::PipeClient::send`] refuses more; the default is
+    /// our own limit.
+    const COMMANDS: usize = 32;
+    /// What the server does with a notice for a client that does not read: drop it once so many
+    /// wait (the recorder never waits on the app, and its next status says it all), or keep every
+    /// one (`None`), because each says something of its own.
+    const NOTICES: Option<usize> = Some(crate::server::OUTBOX_CAPACITY);
 
     /// The answer to a command that does not decode (another version's, or garbage); the
     /// connection stays.

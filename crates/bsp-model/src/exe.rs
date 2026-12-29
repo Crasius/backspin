@@ -15,5 +15,9 @@
 pub const APP: &str = "Backspin.exe";
 /// The recorder: the tray, the hotkeys and the replay buffer (`bsp-recorder`).
 pub const RECORDER: &str = "Backspin Recorder.exe";
+/// The add-on host (`bsp-host`), which runs the add-ons of the platform.
+pub const HOST: &str = "Backspin Host.exe";
+/// Compiles an add-on's code for the host (`bsp-addon-compile`).
+pub const ADDON_COMPILER: &str = "Backspin Add-on Compiler.exe";
 /// What the file name of every add-on's program starts with (`bsp_addon::manifest::EXE_PREFIX`).
 pub const ADDON_PREFIX: &str = bsp_addon::manifest::EXE_PREFIX;

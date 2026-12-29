@@ -2,6 +2,8 @@
 
 use std::io::Write;
 
+use backspin::prelude::*;
+use backspin::test::TestApp;
 use backspin_contract::place::Place;
 use backspin_contract::view::{Kind, Node, TextStyle, Tone};
 use bsp_model::settings::Theme;
@@ -12,6 +14,37 @@ use crate::tests::gallery;
 use crate::tests::match_row;
 
 const FRAMES: usize = 400;
+
+struct Curve {
+    places: Vec<[f32; 2]>,
+}
+
+impl Default for Curve {
+    fn default() -> Self {
+        let place = |at: u16| {
+            let high = (f32::from(at) / 40.0).sin().mul_add(0.4, 0.5);
+            [f32::from(at) / 2_000.0, high + f32::from(at % 7) / 70.0]
+        };
+        Self { places: (0..2_000).map(place).collect() }
+    }
+}
+
+impl Addon for Curve {
+    fn setup(app: &mut Setup<Self>) {
+        app.page("curve", "Curve", Self::page);
+    }
+}
+
+impl Curve {
+    fn page(&self) -> View {
+        let line = path([0.0, 0.5]).lines(self.places.iter().copied());
+        drawing(Drawing::new(1.0, 1.0))
+            .spread_out()
+            .area("line", |own| own.path(line).edge(2.0, Tone::Accent))
+            .width(share(1.0))
+            .height(400.0)
+    }
+}
 
 /// Each frame is the whole of it: egui's own pass, the lookup of the view, layout and shapes.
 #[test]
@@ -24,7 +57,9 @@ fn cost_of_a_frame() -> std::io::Result<()> {
     };
     let names = (0..60).map(|at| text(TextStyle::Label, &format!("Row {at}"))).collect();
     let list = Kind::list(100_000, 40.0, 0);
-    let cases: [(&str, Node); 5] = [
+    let chart = TestApp::<Curve>::new().page("curve").tree().clone();
+    let cases: [(&str, Node); 6] = [
+        ("a line through 2 000 places", chart),
         ("nothing", node(Kind::Column, Vec::new())),
         ("a page", page(38)),
         ("a page ten times as long", page(380)),

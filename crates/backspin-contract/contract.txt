@@ -108,6 +108,7 @@ Blob is written by hand
 == link
 About
   | None
+  | Whether
   | Game (String)
   | Clip (ClipId)
   | Clips (Vec<ClipId>)
@@ -250,10 +251,14 @@ Answer
   | Saved (Option<Blob>)
   | HasSecret (bool)
   | Running (Option<String>)
-  | Words (Option<Blob>)
+  | Words (Option<Box<Words>>)
   | Storage (Option<Box<StorageState>>)
   | AboutInput (Option<Box<input::About>>)
   | Input (Option<Box<input::Input>>)
+Words
+  language?: String
+  messages?: Messages
+Messages = std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>
 Query
   game?: Option<String>
   from?: Option<Time>
@@ -387,6 +392,7 @@ Package
   icon?: Option<Icon>
   has_code?: bool
   setup?: Setup (its fields stand here)
+  translations?: BTreeMap<String, BTreeMap<String, String>>
 Setup
   contributions?: Vec<Contribution>
   permissions?: Vec<Wish>
@@ -486,6 +492,7 @@ Contribution
   stands?: Option<[f32;2]>
 Subject
   | None
+  | Whether
   | Game (String)
   | Clip (Box<Clip>)
   | Clips (Vec<Clip>)
@@ -591,7 +598,6 @@ StorageState
   run?: Option<Upload>
   failed?: Option<(u32, String)>
   speed?: Option<u32>
-  found?: Found
 Doing
   | NotReady
   | Looking
@@ -606,24 +612,17 @@ Check
   | Passed can_delete: bool free: Option<u64>
   | Failed (String)
 Upload
-  done: u32
-  total: u32
-  part: f32
-  left: Option<Span>
-Found
-  is_looking: bool
-  done: u32
-  total: u32
-  added: u32
+  sent?: u64
+  total?: u64
+  part?: f32
+  rate?: Option<u64>
+  left?: Option<Span>
 StorageOp
   | Check
   | Pause (bool)
   | TryAgain
   | Measure
   | Send (Vec<ClipId>)
-  | Find
-  | Put name: String file: Media
-  | Remove (String)
 Begin
   name: String
   bytes: u64

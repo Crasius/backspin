@@ -1,9 +1,13 @@
 {
   "addon": {
     "name": "Etiquetas automáticas",
-    "description": "Etiqueta los clips nuevos por modo, mapa y mejores kills."
+    "description": "Etiqueta clips por campeón, mapa, resultado y mejores kills."
   },
   "settings": {
+    "who": {
+      "name": "Campeón, héroe o mapa",
+      "hint": "Lo que distingue a una partida, por ejemplo ahri o nuke."
+    },
     "mode": {
       "name": "Modo",
       "hint": "Por ejemplo competitive o deathmatch."
@@ -11,6 +15,10 @@
     "map": {
       "name": "Mapa",
       "hint": "Por ejemplo de_mirage."
+    },
+    "result": {
+      "name": "Resultado",
+      "hint": "Por ejemplo victory o defeat, cuando termina la partida."
     },
     "scenario": {
       "name": "Escenario",

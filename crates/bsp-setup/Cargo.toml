@@ -1,6 +1,6 @@
 [package]
 name = "bsp-setup"
-description = "The Windows setup of Backspin: one program that carries the base and every add-on as a payload on its own file's tail, installs them per user with the add-ons the user picks, changes the add-ons and updates the base when run again, and uninstalls; with a headless mode for tests and scripted installs."
+description = "The Windows setup of Backspin: one program that carries the base and every add-on as a payload on its own file's tail, installs them per user, updates them when run again, and uninstalls; with a headless mode for tests and scripted installs."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,9 +18,10 @@ path = "src/main.rs"
 [dependencies]
 # The base's program names (`bsp_model::exe`).
 bsp-model.workspace = true
-# An add-on's manifest, read from the payload and from an installed package.
-bsp-addon.workspace = true
-# The language the user chose in the app, when its settings are there (src/language.rs).
+# How an add-on's id is spelt.
+backspin-contract.workspace = true
+# The language the user chose in the app, when its settings are there (src/language.rs), and where
+# the add-ons lie.
 bsp-store.workspace = true
 bsp-i18n.workspace = true
 serde_json.workspace = true

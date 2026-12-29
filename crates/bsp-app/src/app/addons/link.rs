@@ -1,11 +1,10 @@
 //! One add-on's control link: the thread that reaches the add-on, the handshake, and the board that
 //! keeps what the add-on pushed, so the app's frame reads memory and never a pipe.
 //!
-//! - **Off the UI thread** (requirement c). The link thread dials ([`Dial`]): the pipe, and when
-//!   no add-on serves it, the add-on's program started and the pipe tried again. It sends
-//!   [`ToAddon::Hello`] and then sleeps until the app wants it to dial again or to stop.
+//! - **Off the UI thread.** The link thread dials ([`Dial`]), sends [`ToStorage::Hello`] and then
+//!   sleeps until the app wants it to dial again or to stop.
 //! - **The handshake.** The add-on's answer arrives on the transport's reader thread
-//!   ([`Board::take`]): a `Welcome` with a contract this build speaks and the add-on's own id
+//!   ([`Board::take`]): a `Welcome` with this build's version and the storage's own id
 //!   makes the link [`LinkState::Ready`]; anything else makes it [`LinkState::Refused`] and the
 //!   connection is dropped. Before `Ready` the app sends nothing else.
 //! - **What the add-on pushes** (status, slots, a job's progress and end, a stream's tracks and
@@ -29,38 +28,21 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use bsp_addon::manifest::Manifest;
-use bsp_addon::message::action::{Action, UPLOAD_NOW};
-use bsp_addon::message::slot::{MAX_LINKS, MAX_SLOTS, Phase};
-use bsp_addon::message::{
-    ClipOffer, ClipSlot, FromAddon, Links, Outcome, Progress, Status, Step, StreamState, ToAddon,
-    Track,
-};
 use bsp_i18n::{Kept, kept, language};
+use bsp_ipc::storage::VERSION;
+use bsp_ipc::storage::message::action::{Action, UPLOAD_NOW};
+use bsp_ipc::storage::message::slot::{MAX_SLOTS, Phase};
+use bsp_ipc::storage::message::{
+    ClipOffer, ClipSlot, FromStorage, Outcome, Progress, Status, StreamState, ToStorage, Track,
+};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
+use super::Storage;
 use super::stream::PipeStream;
-
-/// An add-on as the app runs it: from an accepted manifest.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Addon {
-    pub id: String,
-    /// Its manifest, for its name in the language in use.
-    pub manifest: Arc<Manifest>,
-    /// Its program, inside its package folder.
-    pub exe: Option<std::path::PathBuf>,
-}
-
-impl Addon {
-    /// Its name in the language in use.
-    pub fn name(&self) -> &str {
-        self.manifest.name_in(language().tag)
-    }
-}
 
 /// What a transport hands the link.
 pub enum Incoming {
-    Message(FromAddon),
+    Message(FromStorage),
     /// The connection ended; why, in words.
     Gone(Kept),
 }
@@ -70,12 +52,12 @@ pub type Deliver = Box<dyn FnMut(Incoming) + Send>;
 
 /// The sending end of a connection. Never waits.
 pub trait Wire: Send {
-    fn send(&self, message: &ToAddon) -> Result<(), String>;
+    fn send(&self, message: &ToStorage) -> Result<(), String>;
 }
 
 /// Reaches an add-on; blocks, so only the link thread calls it.
 pub trait Dial: Send + Sync {
-    fn dial(&self, addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, Kept>;
+    fn dial(&self, storage: &Storage, deliver: Deliver) -> Result<Box<dyn Wire>, Kept>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,21 +75,15 @@ pub enum LinkState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
     /// Job `job` on `clip` ended: what it did and the toast's sentence, or why it failed.
-    /// `copies` is text it made for the user, which goes on the clipboard; `slots` is
-    /// [`Board::slots_seen`] at that moment.
+    /// `slots` is [`Board::slots_seen`] at that moment.
     Finished {
         job: u64,
         clip: Option<String>,
         result: Result<(Outcome, Option<String>), Kept>,
-        copies: Option<String>,
         slots: u64,
     },
     /// The add-on changed `clip` on the disk.
     Changed(String),
-    /// Open view `open` failed or the add-on ended under it.
-    ViewFailed { open: u32, sentence: Kept },
-    /// Sheet `open` closed itself: `done`, or cancelled.
-    ViewResult { open: u32, done: bool },
 }
 
 /// A running job.
@@ -117,8 +93,6 @@ pub struct Job {
     pub clip: Option<String>,
     pub action: String,
     pub progress: Option<Progress>,
-    /// The step `progress` counts, of a job in steps.
-    pub step: Option<Step>,
 }
 
 /// The answer to an `OpenStream`: the tracks, or the sentence and whether "Try again" helps.
@@ -130,17 +104,11 @@ pub struct Board {
     pub state: Option<LinkState>,
     pub status: Option<Status>,
     pub slots: Vec<ClipSlot>,
-    /// The add-on makes public links now.
-    pub can_share: bool,
-    /// The clips with a public link, each with whether that is blocked.
-    pub links: HashMap<String, bool>,
     pub jobs: Vec<Job>,
     pub notes: Vec<Note>,
     /// Streams waiting for `Opened`, and the tracks of open ones.
     pub opening: Vec<(u32, Sender<Opened>)>,
     pub streams: Vec<(u32, Vec<PipeStream>)>,
-    /// Open views, to fail when the add-on ends.
-    pub views: Vec<u32>,
     /// The number of the app's last `ClipActions` ask (`super::Addons::ask_offers`; module doc).
     pub ask: u64,
     /// The offers of the clips of the last ask, by clip: those that came for it, and those of
@@ -174,60 +142,44 @@ impl Board {
             }
         };
         match message {
-            FromAddon::Welcome { contract, manifest } => {
-                if !bsp_addon::speaks(contract) {
-                    return self.refuse(kept!("link.contract", contract));
+            FromStorage::Welcome { version, id: own } => {
+                if version != VERSION {
+                    return self.refuse(kept!("link.contract", contract = version));
                 }
-                if manifest.id != id {
-                    return self.refuse(kept!("link.other_id", id = format!("{:?}", manifest.id)));
+                if own != id {
+                    return self.refuse(kept!("link.other_id", id = format!("{own:?}")));
                 }
                 self.state = Some(LinkState::Ready);
             }
-            FromAddon::Refused { reason } => return self.refuse(reason.into()),
-            FromAddon::Status(status) => self.status = Some(status),
-            FromAddon::Slots(slots) => self.take_slots(slots),
-            FromAddon::Links(Links { can_share, mut clips }) => {
-                clips.truncate(MAX_LINKS);
-                self.can_share = can_share;
-                self.links = clips.into_iter().map(|link| (link.clip, link.blocked)).collect();
-            }
-            FromAddon::Progress { job, progress, step } => {
+            FromStorage::Refused { reason } => return self.refuse(reason.into()),
+            FromStorage::Status(status) => self.status = Some(status),
+            FromStorage::Slots(slots) => self.take_slots(slots),
+            FromStorage::Progress { job, progress } => {
                 if let Some(running) = self.jobs.iter_mut().find(|running| running.number == job) {
-                    (running.progress, running.step) = (Some(progress), step);
+                    running.progress = Some(progress);
                 }
             }
-            FromAddon::Done { job, outcome, sentence, copies } => {
-                self.finish(job, Ok((outcome, sentence)), copies);
+            FromStorage::Done { job, outcome, sentence } => {
+                self.finish(job, Ok((outcome, sentence)));
             }
-            FromAddon::Failed { job, sentence } => self.finish(job, Err(sentence.into()), None),
-            FromAddon::ViewFailed { open, sentence } => {
-                self.views.retain(|view| *view != open);
-                self.notes.push(Note::ViewFailed { open, sentence: sentence.into() });
-            }
-            FromAddon::Opened { stream, tracks } => self.answer(stream, Ok(tracks)),
-            FromAddon::StreamFailed { stream, sentence, retry } => {
+            FromStorage::Failed { job, sentence } => self.finish(job, Err(sentence.into())),
+            FromStorage::Opened { stream, tracks } => self.answer(stream, Ok(tracks)),
+            FromStorage::StreamFailed { stream, sentence, retry } => {
                 self.answer(stream, Err((sentence.into(), retry)));
             }
-            FromAddon::StreamState { stream, state: StreamState::Lost { sentence } } => {
+            FromStorage::StreamState { stream, state: StreamState::Lost { sentence } } => {
                 tracing::info!("add-on {id}: stream {stream} lost: {sentence}");
                 let lost = self.streams.iter().filter(|(open, _)| *open == stream);
                 for track in lost.flat_map(|(_, tracks)| tracks) {
                     track.lose(Some(&sentence));
                 }
             }
-            FromAddon::ClipChanged { clip } => self.notes.push(Note::Changed(clip)),
-            FromAddon::CommandFailed { what, reason } => {
+            FromStorage::ClipChanged { clip } => self.notes.push(Note::Changed(clip)),
+            FromStorage::CommandFailed { what, reason } => {
                 tracing::warn!("add-on {id}: {what} failed: {reason}");
             }
-            FromAddon::Actions { ask, offers } => self.offered(ask, offers),
-            FromAddon::ViewResult { open, done } => {
-                if self.views.contains(&open) {
-                    self.notes.push(Note::ViewResult { open, done });
-                }
-            }
-            FromAddon::Started { .. }
-            | FromAddon::ViewOpened { .. }
-            | FromAddon::StreamState { .. } => {}
+            FromStorage::Actions { ask, offers } => self.offered(ask, offers),
+            FromStorage::Started { .. } | FromStorage::StreamState { .. } => {}
         }
         true
     }
@@ -267,13 +219,8 @@ impl Board {
         false
     }
 
-    /// Job `job` ended; only one the app runs is noted, so no other text reaches the clipboard.
-    fn finish(
-        &mut self,
-        job: u64,
-        result: Result<(Outcome, Option<String>), Kept>,
-        copies: Option<String>,
-    ) {
+    /// Job `job` ended; only one the app runs is noted.
+    fn finish(&mut self, job: u64, result: Result<(Outcome, Option<String>), Kept>) {
         if let Some(at) = self.jobs.iter().position(|running| running.number == job) {
             let ended = self.jobs.swap_remove(at);
             let clip = ended.clip;
@@ -281,7 +228,7 @@ impl Board {
                 self.queued.retain(|queued| Some(queued) != clip.as_ref());
             }
             let slots = self.slots_seen;
-            self.notes.push(Note::Finished { job, clip, result, copies, slots });
+            self.notes.push(Note::Finished { job, clip, result, slots });
         }
     }
 
@@ -298,7 +245,7 @@ impl Board {
             let result = Err(sentence.clone());
             let slots = self.slots_seen;
             let (job, clip) = (job.number, job.clip);
-            self.notes.push(Note::Finished { job, clip, result, copies: None, slots });
+            self.notes.push(Note::Finished { job, clip, result, slots });
         }
         for (_, waiting) in self.opening.drain(..) {
             let _gave_up = waiting.send(Err((sentence.clone(), true)));
@@ -308,15 +255,10 @@ impl Board {
                 track.lose(None);
             }
         }
-        for open in std::mem::take(&mut self.views) {
-            self.notes.push(Note::ViewFailed { open, sentence: sentence.clone() });
-        }
         self.state = Some(LinkState::Gone(sentence));
         self.asked.clear();
         self.watching = false;
         self.slots.clear();
-        self.can_share = false;
-        self.links.clear();
         self.queued.clear();
         self.slots_came = false;
     }
@@ -324,11 +266,10 @@ impl Board {
 
 enum Control {
     Redial,
-    /// Drop the connection: refused, or the link closes (`shutdown`: tell the add-on to end).
+    /// Drop the connection: refused or gone.
     Drop,
-    Stop {
-        shutdown: bool,
-    },
+    /// The link closes.
+    Stop,
 }
 
 /// The board and what a waiting worker wakes on (module doc).
@@ -359,34 +300,34 @@ pub(super) fn time_left(clock: &dyn Clock, due: Timestamp) -> Option<Duration> {
 
 /// The UI's side of one link (module doc).
 pub struct Link {
-    pub addon: Addon,
+    pub storage: Storage,
     shared: Arc<Shared>,
     wire: Arc<Mutex<Option<Box<dyn Wire>>>>,
     control: Sender<Control>,
 }
 
 impl Link {
-    /// Starts the link thread for `addon`; `wake` asks the app for a frame.
-    pub fn start(addon: Addon, dial: Arc<dyn Dial>, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+    /// Starts the link thread for `storage`; `wake` asks the app for a frame.
+    pub fn start(storage: Storage, dial: Arc<dyn Dial>, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         let shared = Arc::new(Shared::default());
         let wire: Arc<Mutex<Option<Box<dyn Wire>>>> = Arc::new(Mutex::new(None));
         let (control, controls) = mpsc::channel();
         let job = LinkThread {
-            addon: addon.clone(),
+            storage: storage.clone(),
             dial,
             wake,
             shared: Arc::clone(&shared),
             wire: Arc::clone(&wire),
             control: control.clone(),
         };
-        let name = format!("addon-link-{}", addon.id);
+        let name = format!("storage-link-{}", storage.id);
         let thread = std::thread::Builder::new().name(name).spawn(move || job.run(&controls));
         // The thread ends by itself once the link closes; nothing joins it.
         if let Err(error) = thread {
             shared.board().state =
                 Some(LinkState::Gone(kept!("link.no_thread", error = error.to_string())));
         }
-        Self { addon, shared, wire, control }
+        Self { storage, shared, wire, control }
     }
 
     pub fn board(&self) -> MutexGuard<'_, Board> {
@@ -414,8 +355,8 @@ impl Link {
     }
 
     /// Sends `message` once the link is ready; else the sentence why not.
-    pub fn send(&self, message: &ToAddon) -> Result<(), Kept> {
-        let name = self.addon.name();
+    pub fn send(&self, message: &ToStorage) -> Result<(), Kept> {
+        let name = &self.storage.name;
         match self.state() {
             LinkState::Ready => {}
             LinkState::Connecting => return Err(kept!("link.starting", name = name)),
@@ -438,21 +379,16 @@ impl Link {
             let _closing = self.control.send(Control::Redial);
         }
     }
-
-    /// Ends the link; `shutdown` also tells the add-on to end (it was switched off).
-    pub fn close(&self, shutdown: bool) {
-        let _gone = self.control.send(Control::Stop { shutdown });
-    }
 }
 
 impl Drop for Link {
     fn drop(&mut self) {
-        let _gone = self.control.send(Control::Stop { shutdown: false });
+        let _gone = self.control.send(Control::Stop);
     }
 }
 
 struct LinkThread {
-    addon: Addon,
+    storage: Storage,
     dial: Arc<dyn Dial>,
     wake: Arc<dyn Fn() + Send + Sync>,
     shared: Arc<Shared>,
@@ -465,16 +401,10 @@ impl LinkThread {
         loop {
             self.connect();
             (self.wake)();
-            let next = controls.recv().unwrap_or(Control::Stop { shutdown: false });
+            let next = controls.recv().unwrap_or(Control::Stop);
             let wire = self.wire.lock().unwrap_or_else(PoisonError::into_inner).take();
             match next {
-                Control::Stop { shutdown } => {
-                    if let (true, Some(wire)) = (shutdown, &wire) {
-                        // The add-on may be gone already; then there is nobody to tell.
-                        let _gone = wire.send(&ToAddon::Shutdown);
-                    }
-                    return;
-                }
+                Control::Stop => return,
                 Control::Drop => {
                     drop(wire);
                     // Refused: stay down until the link closes or is asked to dial again.
@@ -492,7 +422,7 @@ impl LinkThread {
         self.shared.board().state = Some(LinkState::Connecting);
         let (shared, wake, control) =
             (Arc::clone(&self.shared), Arc::clone(&self.wake), self.control.clone());
-        let id = self.addon.id.clone();
+        let id = self.storage.id.to_string();
         let deliver: Deliver = Box::new(move |incoming| {
             let mut board = shared.board();
             if !board.take(&id, incoming) {
@@ -503,11 +433,11 @@ impl LinkThread {
             shared.changed.notify_all();
             wake();
         });
-        match self.dial.dial(&self.addon, deliver) {
+        match self.dial.dial(&self.storage, deliver) {
             Ok(wire) => {
                 let language = language().tag;
-                let hello = ToAddon::Hello {
-                    contracts: bsp_addon::SPOKEN.to_vec(),
+                let hello = ToStorage::Hello {
+                    version: VERSION,
                     base_version: env!("CARGO_PKG_VERSION").to_owned(),
                     language: Some(language.to_owned()),
                 };

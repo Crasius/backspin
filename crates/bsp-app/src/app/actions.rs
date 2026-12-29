@@ -15,24 +15,21 @@
 //! (the menu of a selected clip for the selection's sample too); a picked entry runs as an add-on
 //! job (an entry for the selection as one job per selected clip; a clip on which that action
 //! already runs is left alone, and a job that ends without a sentence, as one does for a clip its
-//! add-on had nothing to do for, toasts nothing; the text a job made for the user, a link, goes on
-//! the clipboard with its end, and its toast opens it), opens the add-on's sheet over the app
-//! (`addons::ui::sheet`) or puts the entry's text on the clipboard, and "also there" of the delete
-//! dialog deletes the clip here only once the add-on reports the copy gone (`addons::deletes`). A
+//! add-on had nothing to do for, toasts nothing), and "also there" of the delete dialog deletes the
+//! clip here only once the add-on reports the copy gone (`addons::deletes`). A
 //! clip that needs its add-on leads to the Add-ons page; a clip whose video is not here loads
 //! nothing ahead.
 //!
 //! Only these actions of the user toast here (UW-02): a copied file (the library's Copy file and
 //! the Viewer's Copy alike put the file itself on the clipboard), a file that could not be copied
-//! or dragged out (`drag_out`), an add-on entry's copied text, and an Explorer that would not open,
-//! with the path to copy instead. The editor toasts its own (a saved clip, a failed write).
+//! or dragged out (`drag_out`), and an Explorer that would not open, with the path to copy instead. The editor toasts its own (a saved clip, a failed write).
 
 use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
 
-use bsp_addon::message::Outcome;
-use bsp_addon::message::action::{Does, UPLOAD_NOW};
 use bsp_i18n::t;
+use bsp_ipc::storage::message::Outcome;
+use bsp_ipc::storage::message::action::UPLOAD_NOW;
 use bsp_model::ids::ClipId;
 use ui_editor::EditorAction;
 use ui_library::{Action, AddonAsk, SettingsSection};
@@ -202,10 +199,9 @@ pub fn run_library_actions(
     }
 }
 
-/// Carries out an add-on's entry the user picked (module doc): the host's own Stop ends the app's
-/// job on the clip; an entry that opens a sheet opens it over the app; one that copies text copies
-/// it; any other runs as a job, unless the same action of that add-on already runs on the clip (a
-/// selection picked twice). A refused start toasts why.
+/// Carries out a storage's entry the user picked (module doc): the app's own Stop ends its job on
+/// the clip; any other runs as a job, unless the same action of that storage already runs on the
+/// clip (a selection picked twice). A refused start toasts why.
 fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
     let now = ctx.input(|input| input.time);
     let clip = ask.clip.to_string();
@@ -216,29 +212,12 @@ fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
     if ask.then_delete {
         return deletes::add(app, ctx, ask);
     }
-    let does = app.addons.offer(&ask.addon, &clip, &ask.action).map(|offer| offer.does);
     let runs = app.addons.job_on(&clip);
     let runs = runs.is_some_and(|(addon, _, action)| addon == ask.addon && action == ask.action);
-    let started = match does {
-        Some(Does::OpensSheet { view }) => {
-            let sheet = &mut app.addons_kept.sheet;
-            super::addons::ui::sheet::open(
-                ctx,
-                &mut app.addons,
-                sheet,
-                (&ask.addon, &view, ask.clip),
-            )
-        }
-        Some(Does::CopiesText { text, sentence }) => {
-            let open = opens(&text);
-            ctx.copy_text(text);
-            let said = sentence.unwrap_or_else(|| t!("files.copied_text").to_owned());
-            app.toasts.success(now, said, open);
-            Ok(())
-        }
-        _ if runs => Ok(()),
-        _ => app.addons.start(&ask.addon, &ask.action, Some(clip), ask.choice).map(|_job| ()),
-    };
+    if runs {
+        return;
+    }
+    let started = app.addons.start(&ask.addon, &ask.action, Some(clip));
     if let Err(sentence) = started {
         let sentence = sentence.said();
         let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), sentence.clone()));
@@ -250,29 +229,13 @@ fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
 /// it again, as the card's "Try again" asks.
 fn try_upload_again(app: &mut App, ctx: &egui::Context, id: ClipId) {
     let Some(on) = app.addons.live(&id.to_string()) else { return };
-    let ask = AddonAsk {
-        clip: id,
-        addon: on.addon,
-        action: UPLOAD_NOW.to_owned(),
-        choice: None,
-        then_delete: false,
-    };
+    let ask =
+        AddonAsk { clip: id, addon: on.addon, action: UPLOAD_NOW.to_owned(), then_delete: false };
     run_addon(app, ctx, ask);
 }
 
-/// What the Add-ons page asked: an add-on's page, an add-on started again, or the question before
-/// one is uninstalled.
-pub fn on_addons_page(app: &mut App, ctx: &egui::Context, asked: super::addons::ui::list::Asked) {
-    use super::addons::ui::list::Asked;
-    match asked {
-        Asked::Open(at) => navigate(app, ctx, Move::Open(Page::Addon(at))),
-        Asked::Restart(id) => app.addons.restart(&id),
-        Asked::Uninstall(at) => super::addons::ui::uninstall::ask(app, at),
-    }
-}
-
 /// What an add-on's link noted (`addons`): a job's end with its toast, a clip the add-on
-/// changed on the disk, which the library reads again, or a sheet that closed itself. The end of a copy's delete the delete
+/// changed on the disk, which the library reads again. The end of a copy's delete the delete
 /// dialog asked for deletes the clip here too, and only a delete that went well.
 pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
     let now = ctx.input(|input| input.time);
@@ -293,32 +256,21 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
         return;
     }
     match note {
-        Note::Finished { clip, result: Ok((outcome, sentence)), copies, .. } => {
-            let open = copies.as_deref().and_then(opens);
-            if let Some(text) = copies {
-                ctx.copy_text(text);
-            }
+        Note::Finished { clip, result: Ok((outcome, sentence)), .. } => {
             let id = clip.as_deref().and_then(|clip| clip.parse::<ClipId>().ok());
-            match (outcome, id) {
-                (Outcome::Deleted, Some(id)) => {
-                    app.stage.deleted(ctx, &app.library, id);
-                    app.library.remove(id);
+            if matches!(outcome, Outcome::Changed | Outcome::ChangedInPart) {
+                // The video may have left this PC: the stage lets go of it first.
+                if let Some(id) = id {
+                    app.stage.let_go(id);
                 }
-                (Outcome::Changed | Outcome::ChangedInPart, id) => {
-                    // The video may have left this PC: the stage lets go of it first.
-                    if let Some(id) = id {
-                        app.stage.let_go(id);
-                    }
-                    app.library.refresh(&app.background);
-                }
-                _ => {}
+                app.library.refresh(&app.background);
             }
             match sentence {
                 // Not all of what the user asked for was done: the sentence says what stayed.
                 Some(sentence) if outcome == Outcome::ChangedInPart => {
                     app.toasts.warning(now, sentence, None);
                 }
-                Some(sentence) if !is_one_of_many => app.toasts.success(now, sentence, open),
+                Some(sentence) if !is_one_of_many => app.toasts.success(now, sentence, None),
                 _ => {}
             }
         }
@@ -337,17 +289,6 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
             );
         }
         Note::Changed(_) => app.library.refresh(&app.background),
-        Note::ViewResult { open, done } => {
-            let sheet = &mut app.addons_kept.sheet;
-            if super::addons::ui::sheet::closed(ctx, &mut app.addons, sheet, open) {
-                tracing::info!(
-                    "An add-on's sheet closed ({}).",
-                    if done { "done" } else { "cancelled" }
-                );
-            }
-        }
-        // `Addons::poll` marks a failed view on the view itself.
-        Note::ViewFailed { .. } => {}
     }
 }
 

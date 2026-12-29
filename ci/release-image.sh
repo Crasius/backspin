@@ -57,10 +57,7 @@ if "$work/crane" config "$image" > "$work/config"; then
 fi
 
 section builds
-programs="app recorder setup"
-for dir in crates/addon-*/; do programs="$programs $(basename "$dir")"; done
-# shellcheck disable=SC2086 # names without blanks
-sh ci/build-release.sh --compile $programs
+sh ci/build-release.sh --compile app recorder host compiler addons setup
 git rev-parse HEAD > "$root/ci-image-commit"
 du -sh "$root"
 

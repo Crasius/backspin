@@ -5,16 +5,15 @@
 
 use std::sync::Arc;
 
-use bsp_addon::message::action::{Action, DELETE_REMOTE, Does};
-use bsp_addon::message::{FromAddon, Outcome, ToAddon};
+use bsp_ipc::storage::message::action::{Action, DELETE_REMOTE};
+use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::Settings;
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 
-use super::addons_walkthrough::ready_with;
+use super::copies_walkthrough::ready_with;
 use super::selection_walkthrough::{invoked, spoken, toasts};
 use super::{Clip, Stage, World};
 use crate::app::addons::fake::{self, FakeDial};
@@ -28,18 +27,13 @@ const WHY: &str = "The cloud storage refused it.";
 
 /// An add-on that offers the delete of every copy and leaves the end of its jobs to the test.
 fn dial() -> Arc<FakeDial> {
-    FakeDial::new(Arc::new(|message: &ToAddon| match message {
-        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-            contract: bsp_addon::CONTRACT,
-            manifest: Box::new(fake::manifest(ID)),
-        }],
-        ToAddon::ClipActions { ask, clips, .. } => {
+    FakeDial::new(Arc::new(|message: &ToStorage| match message {
+        ToStorage::Hello { .. } => fake::hello(ID),
+        ToStorage::ClipActions { ask, clips, .. } => {
             let delete = Action {
                 id: DELETE_REMOTE.to_owned(),
                 label: "Delete in the cloud storage".to_owned(),
-                icon: None,
                 disabled: None,
-                does: Does::Runs,
             };
             fake::offers(*ask, clips, |_| Some(vec![delete.clone()]))
         }
@@ -50,7 +44,7 @@ fn dial() -> Arc<FakeDial> {
 /// The jobs the add-on was given, each with its clip, in their order.
 fn jobs(dial: &FakeDial) -> Vec<(u64, u128)> {
     let sent = dial.sent().into_iter().filter_map(|sent| match sent {
-        ToAddon::Invoke { job, clip: Some(clip), .. } => {
+        ToStorage::Invoke { job, clip: Some(clip), .. } => {
             Some((job, clip.parse::<ClipId>().ok()?.as_u128()))
         }
         _ => None,
@@ -60,13 +54,12 @@ fn jobs(dial: &FakeDial) -> Vec<(u64, u128)> {
 
 fn end(dial: &FakeDial, (job, clip): (u64, u128)) {
     dial.push(if clip == KEPT {
-        FromAddon::Failed { job, sentence: WHY.to_owned() }
+        FromStorage::Failed { job, sentence: WHY.to_owned() }
     } else {
-        FromAddon::Done {
+        FromStorage::Done {
             job,
             outcome: Outcome::Changed,
             sentence: Some("The clip was deleted in the cloud storage.".to_owned()),
-            copies: None,
         }
     });
 }
@@ -88,9 +81,6 @@ fn started(dial: &Arc<FakeDial>) -> Stage {
         };
         bsp_store::library::update_sidecar(&entry, |sidecar| sidecar.copies.push(copy)).unwrap();
     }
-    let mut settings = Settings::default();
-    settings.addons.set_enabled(AddonId::cloud_s3(), true);
-    world.write_settings(&settings);
     ready_with(world, dial)
 }
 

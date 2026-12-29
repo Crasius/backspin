@@ -1,5 +1,5 @@
-//! One recorder, one app and one program per add-on per user session (rule `desktop`,
-//! Processes and rights); an add-on's name is `crate::addon_instance`.
+//! One recorder, one app, one host and one keeper per storage per user session (rule `desktop`,
+//! Processes and rights); a storage's name is `crate::storage_instance`.
 
 use std::io;
 
@@ -22,7 +22,7 @@ pub struct SingleInstance {
 }
 
 impl SingleInstance {
-    /// The marker for `name` ([`RECORDER`], [`APP`], [`crate::addon_instance`]) in this
+    /// The marker for `name` ([`RECORDER`], [`APP`], [`crate::storage_instance`]) in this
     /// session's namespace (`Local\Backspin.<name>`, with the
     /// profile: `bsp_model::profile`); `None` when another process of this
     /// session holds it.

@@ -14,10 +14,10 @@ use std::time::Duration;
 use backspin_contract::CONTRACT;
 use backspin_contract::link::{AddonState, Condition, FromHost, ToHost, Who};
 use backspin_contract::message::Level;
+use backspin_contract::package::COMPILED_FILE;
 use bsp_ipc::PipeEvent;
 use bsp_ipc::host::{HostClient, host_pipe_name};
 use bsp_store::AppPaths;
-use bsp_store::packages::COMPILED_FILE;
 use bsp_wasm::Engine;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 

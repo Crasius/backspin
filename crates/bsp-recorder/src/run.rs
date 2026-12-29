@@ -27,8 +27,7 @@
 //! 8. The control loop on the calling thread ([`ControlLoop`]): it starts the pipeline through
 //!    the caller's [`StartPipeline`], lists the running programs through the caller's
 //!    [`ListPrograms`] when an app asks (on a thread of its own per listing), tests a
-//!    graphics card's codecs through [`CheckProcess`], starts the background add-ons that are switched on
-//!    ([`background_addons`]) and runs until `Shutdown`, Quit (the tray's, or a
+//!    graphics card's codecs through [`CheckProcess`] and runs until `Shutdown`, Quit (the tray's, or a
 //!    `WM_CLOSE` from Windows or a tool) or the end of the Windows session.
 //!
 //! On exit the parts stop in reverse order: the pipeline and a running-programs listing (inside
@@ -41,22 +40,19 @@
 //! shows a window and never takes the focus in any case (AC-05, UI-11), so the flag only goes
 //! to the log.
 
-use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ExitCode};
+use std::process::ExitCode;
 use std::sync::Arc;
 
 use bsp_i18n::Language;
 use bsp_input::{Capture, InputLog};
 use bsp_ipc::{IpcServer, RECORDER, SingleInstance, default_pipe_name, host_pipe_name};
-use bsp_model::addon::AddonSettings;
 use bsp_model::control::Pipeline;
 use bsp_model::control::codec_test::TestedGpu;
 use bsp_model::settings::{HotkeyAction, HotkeySettings};
 use bsp_model::time::{Clock, QpcClock};
 use bsp_store::AppPaths;
-use bsp_store::addons::{self, Discovered};
 use bsp_store::logging::{self, RECORDER_LOG};
 use bsp_store::{games_file, profile, settings_file};
 use tracing::{debug, error, info, warn};
@@ -69,7 +65,7 @@ use crate::control::{
     ControlLoop, ControlSetup, Desktop, ListPrograms, PipelineStart, StartPipeline, VERSION,
     longest_replay_buffer,
 };
-use crate::host::HostLink;
+use crate::host::{HostLink, Needs};
 use crate::input::InputCapture;
 use crate::platform;
 use crate::process::{self, CpuSetChoice};
@@ -161,7 +157,6 @@ pub fn run(
         analog,
         sound: ClipSound::new(),
         queue: queue.clone(),
-        addons: HashMap::new(),
         paths: paths.clone(),
         programs_dir,
         host: host.clone(),
@@ -238,7 +233,13 @@ fn load_games(paths: &AppPaths, programs: &Path, host: Option<&HostLink>) {
         warn!("a game was not read: {problem}");
     }
     if let Some(host) = host {
-        host.needs(on.iter().any(|own| own.package.has_code));
+        host.needs(if on.iter().any(|own| own.package.setup.works_in_background) {
+            Needs::Always
+        } else if on.iter().any(|own| own.package.has_code) {
+            Needs::Games
+        } else {
+            Needs::Nothing
+        });
     }
 }
 
@@ -262,8 +263,6 @@ struct WindowsDesktop {
     analog: Option<Analog>,
     sound: ClipSound,
     queue: ControlQueue,
-    /// The add-on programs this recorder started, by id, to tell whether they still run.
-    addons: HashMap<String, Child>,
     paths: AppPaths,
     programs_dir: PathBuf,
     host: Option<HostLink>,
@@ -343,93 +342,5 @@ impl Desktop for WindowsDesktop {
 
     fn load_games(&mut self) {
         load_games(&self.paths, &self.programs_dir, self.host.as_ref());
-    }
-
-    /// Starts the background add-ons discovery finds beside the recorder and `switches` has
-    /// on, each unless the one started before still runs. An add-on the app started is not
-    /// seen here: the second one then steps aside at its single-instance check, before it
-    /// reads or opens anything.
-    fn start_addons(&mut self, switches: &AddonSettings) {
-        let exe = std::env::current_exe();
-        let Some(dir) = exe.as_deref().ok().and_then(Path::parent) else {
-            warn!("no add-on was started: the recorder's folder is unknown");
-            return;
-        };
-        let found = addons::discover(dir);
-        for (id, folder, exe) in background_addons(&found, switches) {
-            let child = self.addons.get_mut(id);
-            if child.is_some_and(|child| matches!(child.try_wait(), Ok(None))) {
-                continue;
-            }
-            match platform::start_addon(folder, exe) {
-                Ok(child) => {
-                    info!("started the add-on {id}");
-                    self.addons.insert(id.to_owned(), child);
-                }
-                // The folder is outside the app's data folders, so the log does not name it.
-                Err(e) => warn!("the add-on {id} was not started: {e}"),
-            }
-        }
-    }
-}
-
-/// The background add-ons of `found` that run here and are switched on in `switches`: each
-/// one's id, package folder and program file name.
-fn background_addons<'a>(
-    found: &'a [Discovered],
-    switches: &'a AddonSettings,
-) -> impl Iterator<Item = (&'a str, &'a Path, &'a str)> {
-    found.iter().filter(|found| found.runs_here()).filter_map(|found| {
-        let manifest = found.manifest.as_ref().ok()?;
-        let exe = manifest.exe.as_deref()?;
-        let wanted = manifest.background && switches.enabled(&manifest.id);
-        wanted.then_some((manifest.id.as_str(), found.folder.as_path(), exe))
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use bsp_addon::manifest::Manifest;
-    use bsp_model::addon::AddonId;
-
-    use super::*;
-
-    fn found(id: &str, background: bool) -> Discovered {
-        let manifest = Manifest {
-            id: id.to_owned(),
-            name: id.to_owned(),
-            description: String::new(),
-            version: "1.0.0".to_owned(),
-            author: String::new(),
-            contract: bsp_addon::CONTRACT,
-            exe: Some(format!("Backspin {id}.exe")),
-            background,
-            hosts: bsp_addon::manifest::Hosts::Nowhere,
-            permissions: Vec::new(),
-            own_window: false,
-            views: Vec::new(),
-            capabilities: Vec::new(),
-            translations: std::collections::BTreeMap::new(),
-        };
-        Discovered { folder: Path::new("addons").join(id), manifest: Ok(manifest) }
-    }
-
-    #[test]
-    fn only_background_add_ons_that_are_switched_on_and_run_here_start() {
-        let mut refused = found("refused", true);
-        refused.manifest = Err(addons::Refusal::TooLarge);
-        let mut newer = found("newer", true);
-        if let Ok(manifest) = &mut newer.manifest {
-            manifest.contract += 1;
-        }
-        let all =
-            [found("cloud-s3", true), found("viewer", false), found("off", true), refused, newer];
-        let mut switches = AddonSettings::default();
-        for id in ["cloud-s3", "viewer", "refused", "newer"] {
-            switches.set_enabled(AddonId::new(id).unwrap(), true);
-        }
-        let started: Vec<_> = background_addons(&all, &switches).collect();
-        let folder = Path::new("addons").join("cloud-s3");
-        assert_eq!(started, [("cloud-s3", folder.as_path(), "Backspin cloud-s3.exe")]);
     }
 }

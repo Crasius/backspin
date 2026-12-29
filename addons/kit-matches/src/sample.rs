@@ -1,10 +1,12 @@
 //! Invented matches for a demo library: the add-on plays them through in a test's app, so what
 //! comes out is what it would have made of real ones.
 
+use backspin::clips::Fact;
+use backspin::contract::{Blob, encode};
 use backspin::prelude::*;
 use backspin::test::TestApp;
 
-use crate::known::{Detail, Kda, Kill, Match, Outcome, Part};
+use crate::known::{Detail, InMatch, Kda, Kill, Match, Outcome, Part};
 use crate::{MatchGame, Matches};
 
 /// A clip of an invented match.
@@ -79,6 +81,15 @@ pub fn play<G: MatchGame>(app: &mut TestApp<G>, of: &Match, detail: &Detail, cut
     say_until(app, of.length);
     say(app, of.length, if of.outcome.is_told() { of.outcome } else { Outcome::Running });
     app.game_ends(G::GAME);
+}
+
+/// `clip` as the add-on of its game leaves it in the library: a clip of the match `of`. For the
+/// tests of an add-on that only reads matches.
+pub fn in_match(clip: Clip, of: &Match) -> Clip {
+    let fact = InMatch { of: of.clone(), ..InMatch::default() };
+    let mut facts = clip.facts;
+    facts.insert(format!("{}/{}", clip.game, InMatch::NAME), Blob(encode(&fact)));
+    Clip { facts, ..clip }
 }
 
 /// How much of `whole` there is after `at` of `length`.

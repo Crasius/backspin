@@ -69,7 +69,14 @@ impl FakeHost {
         self
     }
 
+    /// The add-ons as they are now.
+    pub fn addons(&self) -> Vec<AddonState> {
+        self.0.addons.borrow().clone()
+    }
+
+    /// What an app that starts now gets: the host greets it anew.
     pub fn parts(&self) -> HostParts {
+        self.rest();
         let host = self.clone();
         let starts = self.0.addons.borrow().iter().any(|addon| addon.is_on);
         HostParts {
@@ -208,6 +215,21 @@ fn addon(id: &str, (name, icon): (&str, &str), description: &str, setup: Setup) 
         ..Package::default()
     };
     AddonState { package, is_on: true, is_ours: true, ..AddonState::default() }
+}
+
+/// A shipped add-on that keeps clips elsewhere, with a page in the settings. Its engine is there
+/// while it is on.
+pub fn storage(id: &str, name: &str, is_on: bool) -> AddonState {
+    let setup = Setup {
+        contributions: vec![
+            Contribution::new("place", Place::Storage, name),
+            Contribution::new("settings", Place::Settings, name),
+        ],
+        permissions: vec![may(Permission::SendClips, "keep a copy of your clips there")],
+        ..Setup::default()
+    };
+    let storage = Some(bsp_store::packages::name_in_sidecars(id).to_owned());
+    AddonState { is_on, storage, ..addon(id, (name, "cloud"), "Keeps clips.", setup) }
 }
 
 fn game(id: &str, name: &str, description: &str) -> AddonState {

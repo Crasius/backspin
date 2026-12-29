@@ -259,9 +259,7 @@ pub struct S3Target {
     /// `https://<host>`, without a trailing slash; one typed without a scheme gets `https://`
     /// (`crate::target::s3::endpoint::with_scheme`).
     pub endpoint: String,
-    /// The region signed for; empty takes the one the endpoint names, else `us-east-1`. The
-    /// settings page writes the endpoint's own for a provider with a pattern
-    /// (`crate::target::s3::endpoint::region_of`).
+    /// The region signed for; empty takes the one the endpoint names, else `us-east-1`.
     pub region: String,
     pub bucket: String,
     /// The folder in the bucket the objects go under, without slashes at its ends; empty is
@@ -396,9 +394,6 @@ pub struct LineMeasurement {
     pub interface: u64,
     /// The rate the target took an upload at.
     pub upload: Bitrate,
-    /// The rate a copy in the cloud was read at; `None` until there is a verified copy to read.
-    #[serde(default)]
-    pub download: Option<Bitrate>,
 }
 
 impl NetworkLimits {

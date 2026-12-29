@@ -9,6 +9,10 @@
       "hint": "En Discord: ajustes del canal, Integraciones, Webhooks, Copiar URL de webhook."
     },
     "with_title": "Escribir el título del clip en el mensaje",
+    "with_match": {
+      "name": "Escribir en el mensaje cómo fue la partida",
+      "hint": "Por ejemplo Ahri 5/1/7 · Victoria."
+    },
     "largest": {
       "name": "Archivo más grande",
       "hint": "Un clip más grande se envía como una copia más pequeña."
@@ -22,11 +26,6 @@
     }
   },
   "send": "Enviar a Discord",
-  "sure": {
-    "title": "¿Enviar este clip a Discord?",
-    "detail": "Todos en el canal pueden verlo.",
-    "yes": "Enviar"
-  },
   "sending": "Enviando a Discord",
   "sent": "El clip está en tu canal",
   "sent_on": "Enviado a Discord: {day}",

@@ -1,8 +1,8 @@
 //! The connecting end of a pipe: [`PipeClient`] connects to a server's pipe, queues commands
 //! without waiting, and hands every notice and the final disconnect to one callback on its
 //! reader thread. Reconnecting is the caller's job: after [`PipeEvent::Disconnected`] it connects
-//! anew. The app and the add-ons reach the recorder with [`IpcClient`]; the app reaches an
-//! add-on with [`crate::AddonClient`].
+//! anew. The app and the storages reach the recorder with [`IpcClient`]; the app reaches a
+//! storage with [`crate::StorageClient`].
 //!
 //! Before it trusts a server the client checks that the pipe's owner is the current user, so a
 //! pipe another user created under our name (squatting) is refused; it also opens the pipe with

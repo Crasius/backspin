@@ -11,10 +11,11 @@
 //!   nobody else waits for it but the threads that asked.
 //! - **When there is a line.** Only while an add-on with code is on ([`HostLink::needs`]): from the
 //!   first thing there is to say, which is that a game runs, until [`IDLE`] after the last game
-//!   ended. So a recorder that waits for a game holds no host up.
+//!   ended. So a recorder that waits for a game holds no host up. While an add-on works in the
+//!   background the line is always there: that is how such an add-on runs from the sign-in on.
 //! - **A host that ends** takes along what its add-ons said ([`FromHost::Silent`] of all of them).
-//!   While a game runs it is started again at once, unless it did not live [`LIVES`]: then the
-//!   next thing to say tries again, at most every [`LIVES`].
+//!   While a line is wanted it is started again at once, unless it did not live [`LIVES`]: then
+//!   the next thing to say tries again, at most every [`LIVES`].
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
@@ -63,10 +64,22 @@ struct Line {
 
 enum Do {
     Say(Box<ToHost>),
-    Needs(bool),
+    Needs(Needs),
     /// The connection ended; why, for the log.
     Ended(String),
     Close,
+}
+
+/// What the add-ons that are on need of the line (module doc, When there is a line).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Needs {
+    /// None has code.
+    #[default]
+    Nothing,
+    /// The line while a game runs.
+    Games,
+    /// The line all the time: one works in the background.
+    Always,
 }
 
 impl HostLink {
@@ -86,7 +99,7 @@ impl HostLink {
             client: None,
             sent: HashSet::new(),
             running: Vec::new(),
-            is_needed: false,
+            needs: Needs::Nothing,
             since: clock.now(),
             clock,
             tried: None,
@@ -102,9 +115,9 @@ impl HostLink {
         *self.0.heard.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(heard));
     }
 
-    /// Whether any add-on with code is on (module doc, When there is a line).
-    pub fn needs(&self, is_needed: bool) {
-        self.0.does(Do::Needs(is_needed));
+    /// What the add-ons that are on need.
+    pub fn needs(&self, needs: Needs) {
+        self.0.does(Do::Needs(needs));
     }
 
     /// Tells the host something; never waits.
@@ -198,7 +211,7 @@ struct Keeper {
     sent: HashSet<u64>,
     /// The games that run, as the engine said last.
     running: Vec<GameRun>,
-    is_needed: bool,
+    needs: Needs,
     /// When the connection was made.
     since: Timestamp,
     /// When the host was last looked for in vain, or did not live long.
@@ -212,7 +225,7 @@ struct Keeper {
 impl Keeper {
     fn run(mut self) {
         loop {
-            let is_idle = self.client.is_some() && self.running.is_empty();
+            let is_idle = self.client.is_some() && !self.is_wanted();
             let next = match self.later.pop_front() {
                 Some(next) => Ok(next),
                 None if is_idle => self.does.recv_timeout(IDLE),
@@ -220,7 +233,7 @@ impl Keeper {
             };
             match next {
                 Ok(Do::Say(message)) => self.say(&message),
-                Ok(Do::Needs(is_needed)) => self.needs(is_needed),
+                Ok(Do::Needs(needs)) => self.needs(needs),
                 Ok(Do::Ended(why)) => self.ended(&why),
                 Err(RecvTimeoutError::Timeout) => {
                     self.client = None;
@@ -234,11 +247,19 @@ impl Keeper {
         }
     }
 
-    fn needs(&mut self, is_needed: bool) {
-        let is_new = is_needed && !self.is_needed;
-        self.is_needed = is_needed;
-        if is_new && !self.running.is_empty() {
-            // It is on since this moment, and its game runs already.
+    /// Whether there has to be a line without anything to say.
+    fn is_wanted(&self) -> bool {
+        match self.needs {
+            Needs::Nothing => false,
+            Needs::Games => !self.running.is_empty(),
+            Needs::Always => true,
+        }
+    }
+
+    fn needs(&mut self, needs: Needs) {
+        self.needs = needs;
+        if self.client.is_none() && self.is_wanted() {
+            // One is on since this moment: its game runs already, or it works without one.
             self.say(&ToHost::Running(self.running.clone()));
         }
     }
@@ -248,7 +269,8 @@ impl Keeper {
             self.running.clone_from(runs);
         }
         // That no game runs is no reason to start a host.
-        if self.client.is_none() && matches!(message, ToHost::Running(runs) if runs.is_empty()) {
+        let is_silence = matches!(message, ToHost::Running(runs) if runs.is_empty());
+        if self.client.is_none() && is_silence && !self.is_wanted() {
             return;
         }
         let ask = if let ToHost::Heard { ask, .. } = message { Some(*ask) } else { None };
@@ -277,7 +299,7 @@ impl Keeper {
     /// The connection, made if there is none and one is needed.
     fn reach(&mut self) -> Result<&HostClient, String> {
         if self.client.is_none() {
-            if !self.is_needed {
+            if self.needs == Needs::Nothing {
                 return Err("no add-on is on".to_owned());
             }
             if self.tried.is_some_and(|tried| self.clock.now().since(tried) < LIVES) {
@@ -355,7 +377,7 @@ impl Keeper {
         self.line.hear(FromHost::Silent(String::new()));
         let now = self.clock.now();
         self.tried = (now.since(self.since) < LIVES).then_some(now);
-        if !self.running.is_empty() {
+        if self.is_wanted() {
             self.say(&ToHost::Running(self.running.clone()));
         }
     }

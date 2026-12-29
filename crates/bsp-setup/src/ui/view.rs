@@ -9,14 +9,14 @@ use ui_theme::theme::{self, tokens};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::field::text_field;
 use ui_widgets::controls::slider::progress_bar;
-use ui_widgets::controls::toggles::{switch, switch_disabled};
 use ui_widgets::layout::{dialog, panel};
 
 use super::{Page, Setup, Work};
 use crate::install::Progress;
+use crate::session::Existing;
 
-/// The window's size (our own: the card of three add-ons and the foot without scrolling).
-pub const SIZE: Vec2 = vec2(560.0, 600.0);
+/// The window's size (our own).
+pub const SIZE: Vec2 = vec2(560.0, 320.0);
 /// The padding around a page.
 const PAD: i8 = 24;
 /// The folder field's width in its row.
@@ -65,8 +65,8 @@ fn choose(setup: &mut Setup, ui: &mut Ui) {
         Some(found) => {
             dialog::title(ui, t!("choose.installed_title"));
             let installed = found.version.as_deref().unwrap_or(t!("choose.unknown"));
-            let line = if installed == version {
-                t!("choose.same", version)
+            let line = if is_same(found) {
+                t!("choose.version", version)
             } else {
                 t!("choose.update", installed, version)
             };
@@ -86,11 +86,13 @@ fn choose(setup: &mut Setup, ui: &mut Ui) {
             });
         }
     });
-    dialog::gap(ui);
-    addons_card(setup, ui);
     let is_installed = existing.is_some();
     let (apply, uninstall) = dialog::foot(ui, |ui| {
-        let words = if is_installed { t!("choose.apply") } else { t!("choose.install") };
+        let words = match &existing {
+            None => t!("choose.install"),
+            Some(found) if is_same(found) => t!("choose.repair"),
+            Some(_) => t!("choose.update_now"),
+        };
         let enabled = !setup.dir_text.trim().is_empty();
         let apply = ui.add_enabled_ui(enabled, |ui| Button::primary(words).show(ui)).inner;
         let uninstall = is_installed
@@ -109,18 +111,9 @@ fn choose(setup: &mut Setup, ui: &mut Ui) {
     }
 }
 
-fn addons_card(setup: &mut Setup, ui: &mut Ui) {
-    panel::card(ui, Some(t!("choose.what")), |ui, rows| {
-        rows.setting(ui, ("Backspin", Some(t!("choose.base"))), |ui| {
-            switch_disabled(ui, true, "Backspin");
-        });
-        for row in &mut setup.rows {
-            let (name, line) = (row.package.name.clone(), row.package.line.clone());
-            rows.setting(ui, (&name, Some(&line)), |ui| {
-                switch(ui, &mut row.is_on, &name);
-            });
-        }
-    });
+/// Whether the install `found` has this setup's version.
+fn is_same(found: &Existing) -> bool {
+    found.version.as_deref() == Some(env!("CARGO_PKG_VERSION"))
 }
 
 fn confirm_uninstall(setup: &mut Setup, ui: &mut Ui) {
@@ -154,7 +147,7 @@ fn done(setup: &mut Setup, ui: &mut Ui, work: Work) {
         return;
     }
     let is_new = work == Work::Install;
-    let title = if is_new { t!("done.installed") } else { t!("done.changed") };
+    let title = if is_new { t!("done.installed") } else { t!("done.updated") };
     dialog::title(ui, title);
     dialog::text(ui, t!("done.find"));
     let (start, close) = dialog::foot(ui, |ui| {
@@ -172,7 +165,7 @@ fn done(setup: &mut Setup, ui: &mut Ui, work: Work) {
 fn failed(setup: &mut Setup, ui: &mut Ui, work: Work, reason: &str) {
     let title = match work {
         Work::Uninstall => t!("failed.not_removed"),
-        Work::Install | Work::Change => t!("failed.not_finished"),
+        Work::Install | Work::Update => t!("failed.not_finished"),
     };
     dialog::title(ui, title);
     dialog::text(ui, reason);
@@ -191,7 +184,7 @@ fn failed(setup: &mut Setup, ui: &mut Ui, work: Work, reason: &str) {
 fn working(ui: &mut Ui, work: Work, progress: Progress) {
     let title = match work {
         Work::Install => t!("working.install"),
-        Work::Change => t!("working.change"),
+        Work::Update => t!("working.update"),
         Work::Uninstall => t!("working.uninstall"),
     };
     let (step, fraction) = match progress {

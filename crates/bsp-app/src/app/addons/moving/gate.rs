@@ -5,8 +5,8 @@
 
 use std::time::Duration;
 
-use bsp_addon::message::status::{Activity, Status};
-use bsp_i18n::{Kept, kept, language, t};
+use bsp_i18n::{Kept, kept, t};
+use bsp_ipc::storage::message::status::{Activity, Status};
 use bsp_model::addon::AddonId;
 use bsp_model::units::ByteSize;
 
@@ -134,10 +134,7 @@ pub fn free_in(status: &Status) -> Option<u64> {
 
 /// The place `id` by its add-on's name.
 pub fn name_of(addons: &Addons, id: &AddonId) -> String {
-    let found = addons.listed().iter().find(|found| found.id() == Some(id.as_str()));
-    let named = found
-        .and_then(|found| Some(found.manifest.as_ref().ok()?.name_in(language().tag).to_owned()));
-    named.unwrap_or_else(|| id.as_str().to_owned())
+    addons.storage(id.as_str()).map_or_else(|| id.to_string(), |own| own.name.clone())
 }
 
 /// The place that takes `step`.

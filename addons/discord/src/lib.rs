@@ -11,6 +11,8 @@ struct Prefs {
     webhook: Secret,
     #[setting(default = true)]
     with_title: bool,
+    #[setting(default = true)]
+    with_match: bool,
     #[setting(default = Largest::Any)]
     largest: Largest,
 }
@@ -53,7 +55,6 @@ impl Discord {
     async fn send(&self, clip: Clip) -> Result {
         let prefs = settings::<Prefs>();
         prefs.webhook.ask_once().await?;
-        app::confirm(t!("sure.title"), t!("sure.detail"), t!("sure.yes")).await?;
 
         let job = jobs::start(t!("sending"));
         let largest = prefs.largest.bytes();
@@ -62,8 +63,9 @@ impl Discord {
             false => clip.video(),
         };
         let mut post = http::post(&prefs.webhook).file("file", "clip.mp4", video).progress(&job);
-        if prefs.with_title && !clip.title.is_empty() {
-            post = post.field("content", &clip.title);
+        let words = message(&clip, &prefs);
+        if !words.is_empty() {
+            post = post.field("content", &words);
         }
         match post.any_status().await?.status() {
             200..=299 => {}
@@ -88,12 +90,22 @@ impl Discord {
     }
 }
 
+/// What stands above the video.
+fn message(clip: &Clip, prefs: &Prefs) -> String {
+    let title = prefs.with_title.then(|| clip.title.clone());
+    let of = kit_matches::match_of(clip).filter(|_| prefs.with_match).map(kit_matches::told);
+    let lines = title.into_iter().chain(of).filter(|line| !line.is_empty());
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 backspin::export!(Discord);
 
 #[cfg(test)]
 mod tests {
     use backspin::contract::op::{Body, Op};
     use backspin::test::{TestApp, clip};
+    use kit_matches::sample::in_match;
+    use kit_matches::{Kda, Match, Outcome, Thing};
 
     use super::*;
 
@@ -111,6 +123,33 @@ mod tests {
         assert_eq!(app.requests()[0].url, "{webhook}");
         let hint = &app.card(ace).unwrap().badges[0].hint;
         assert_eq!(hint, "Sent to Discord on Tuesday, 14 November");
+    }
+
+    #[test]
+    fn the_message_says_how_the_match_went() {
+        let of = Match {
+            who: Thing::new("champion-Ahri", "Ahri"),
+            kda: Kda::new(5, 1, 7),
+            outcome: Outcome::Won,
+            ..Match::default()
+        };
+        let says = |with_title, with_match| {
+            let mut app = TestApp::<Discord>::new();
+            app.settings(&Prefs { with_title, with_match, ..Prefs::default() });
+            app.secret("webhook");
+            app.answer_http(200, "");
+            let ace = Clip { title: "Ace".into(), ..clip("league-of-legends") };
+            let ace = app.clip(in_match(ace, &of));
+            app.pick("Send to Discord", [ace]);
+            assert_eq!(app.failed(), [""; 0]);
+            match &app.requests()[0].body {
+                Body::Form { fields, .. } => fields.clone(),
+                other => panic!("no form: {other:?}"),
+            }
+        };
+        assert_eq!(says(true, true)[0].1, "Ace\nAhri 5/1/7 · Victory");
+        assert_eq!(says(true, false)[0].1, "Ace");
+        assert!(says(false, false).is_empty());
     }
 
     #[test]
@@ -133,7 +172,26 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_sent_when_the_user_says_no() {
+    fn the_user_is_asked_once_for_each_channel() {
+        let mut app = TestApp::<Discord>::new();
+        let mut asked_after_a_clip = |is_new_channel| {
+            if is_new_channel {
+                app.secret("webhook");
+            }
+            app.answer_http(200, "");
+            let own = app.clip(clip("cs2"));
+            app.pick("Send to Discord", [own]);
+            assert_eq!(app.failed(), [""; 0]);
+            app.questions().len()
+        };
+        assert_eq!(asked_after_a_clip(true), 1);
+        assert_eq!(asked_after_a_clip(false), 1);
+        assert_eq!(asked_after_a_clip(true), 2);
+        assert_eq!(asked_after_a_clip(false), 2);
+    }
+
+    #[test]
+    fn a_no_is_asked_once_and_the_clip_stays_here() {
         let mut app = TestApp::<Discord>::new();
         app.secret("webhook");
         app.says_no();
@@ -141,7 +199,7 @@ mod tests {
 
         app.pick("Send to Discord", [ace]);
 
-        assert_eq!(app.requests().len(), 0);
+        assert_eq!(app.questions(), ["May clips go to {webhook}?"]);
         assert_eq!(app.failed(), [""; 0]);
         assert!(app.card(ace).is_none());
     }

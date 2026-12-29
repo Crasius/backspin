@@ -11,8 +11,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use crate::boundary::base::BASE_ROOTS;
-use crate::boundary::decoders::addon_roots;
+use crate::boundary::base::{BASE_ROOTS, HOST_ROOT};
 use crate::boundary::links::{Links, TREE_ARGS};
 
 /// A failure to read the repository; the tool exits with 2.
@@ -63,9 +62,8 @@ pub struct Repo {
     pub crates: Vec<Crate>,
     /// What the base binaries link, external crates included (module `links`).
     pub links: Links,
-    /// What the add-ons' programs link, all of them in one resolve: their features unify there,
-    /// which can only add packages, so a ban on a package misses none (RL020).
-    pub addon_links: Links,
+    /// What the add-on host links (RL020).
+    pub host_links: Links,
 }
 
 impl Repo {
@@ -110,8 +108,8 @@ impl Repo {
             .filter(|name| crates.iter().any(|c| c.name == *name))
             .collect();
         let links = tree_of(&base, &root)?;
-        let addon_links = tree_of(&addon_roots(&crates), &root)?;
-        Ok(Repo { root, rust_files, budget_folders, crate_manifests, crates, links, addon_links })
+        let host_links = tree_of(&[HOST_ROOT], &root)?;
+        Ok(Repo { root, rust_files, budget_folders, crate_manifests, crates, links, host_links })
     }
 
     pub fn read(&self, path: &str) -> Result<String, RepoError> {

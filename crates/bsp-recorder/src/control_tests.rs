@@ -10,7 +10,6 @@ use std::thread::{self, JoinHandle};
 
 use bsp_input::{Capture, InputLog};
 use bsp_ipc::{ClientEvent, Command, IpcClient, IpcServer, Notice, RunningProgram};
-use bsp_model::addon::{AddonId, AddonSettings};
 use bsp_model::clip::ClipKind;
 use bsp_model::clip::overlay::KeySet;
 use bsp_model::control::codec_test::{CodecVerdict, TestedGpu};
@@ -131,7 +130,6 @@ enum DesktopCall {
     /// The games were read anew.
     Games,
     /// The add-ons switched on when the desktop was asked to start the background ones.
-    Addons(Vec<AddonId>),
     /// The desktop was dropped; whether the pipeline had shut down by then.
     Gone {
         pipeline_down: bool,
@@ -190,10 +188,6 @@ impl Desktop for FakeDesktop {
 
     fn load_games(&mut self) {
         self.record(DesktopCall::Games);
-    }
-
-    fn start_addons(&mut self, switches: &AddonSettings) {
-        self.record(DesktopCall::Addons(switches.switched_on().cloned().collect()));
     }
 }
 
@@ -678,38 +672,6 @@ fn a_short_clip_takes_the_length_of_the_game_that_runs() {
     assert_eq!(short_clip("the-finals"), Some(TimeSpan::from_secs(30)));
 
     harness.stop(|h| h.push(ControlMsg::Quit));
-}
-
-/// The recorder's part in the add-ons: it asks for the background ones at each
-/// settings reload while one is switched on, with the switches, and never while none is.
-#[test]
-fn the_background_add_ons_are_asked_for_only_while_one_is_switched_on() {
-    let harness = Harness::start("addon-start", 0);
-    let _started = harness.started();
-    let asked = |harness: &Harness| {
-        let calls = harness.desktop.try_iter().filter_map(|call| match call {
-            DesktopCall::Addons(on) => Some(on),
-            _ => None,
-        });
-        calls.inspect(|on| assert_eq!(on, &[AddonId::cloud_s3()], "the switches")).count()
-    };
-    let reload = |harness: &Harness, enabled: bool| {
-        let mut settings = Settings::default();
-        settings.addons.set_enabled(AddonId::cloud_s3(), enabled);
-        settings_file::save(&harness.scratch.paths(), &settings).unwrap();
-        harness.send(&Command::ReloadSettings);
-        // The pipeline gets the settings after the desktop did.
-        assert!(matches!(harness.calls.recv().unwrap(), Call::Apply(_)));
-    };
-    reload(&harness, false);
-    assert_eq!(asked(&harness), 0, "off at the start and after a reload: never asked for");
-    reload(&harness, true);
-    assert_eq!(asked(&harness), 1, "switched on");
-    reload(&harness, true);
-    assert_eq!(asked(&harness), 1, "still on: asked again, the desktop knows whether one runs");
-    reload(&harness, false);
-    assert_eq!(asked(&harness), 0, "switched off: the add-on ends itself");
-    harness.stop(|h| h.send(&Command::Shutdown));
 }
 
 #[test]

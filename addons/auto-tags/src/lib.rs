@@ -1,7 +1,8 @@
-//! Puts words on new clips by itself: the mode, the map, the best run of kills. A word you take
-//! off stays off.
+//! Puts words on new clips by itself: who you played, the mode, the map, how the match ended, the
+//! best run of kills. A word you take off stays off.
 
 use backspin::prelude::*;
+use kit_matches::{MatchEnded, Outcome};
 
 #[derive(Default)]
 struct AutoTags;
@@ -9,9 +10,13 @@ struct AutoTags;
 #[derive(Settings)]
 struct Prefs {
     #[setting(default = true)]
+    who: bool,
+    #[setting(default = true)]
     mode: bool,
     #[setting(default = true)]
     map: bool,
+    #[setting(default = true)]
+    result: bool,
     #[setting(default = true)]
     scenario: bool,
     #[setting(default = true)]
@@ -29,6 +34,7 @@ impl Addon for AutoTags {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
         app.on(Self::clip_saved);
+        app.on(Self::match_ended);
         app.command(t!("tag_all"), Self::tag_all).icon(Icon::TAG);
         app.works_in_background();
         app.may(Permission::ChangeClips, t!("may.change_clips"));
@@ -38,6 +44,14 @@ impl Addon for AutoTags {
 impl AutoTags {
     fn clip_saved(&self, ClipSaved(clip): ClipSaved) {
         tag(&clip);
+    }
+
+    /// The clips of this match learn how it went. Some games tell the result only later, so the
+    /// matches of the day before it are looked at again.
+    fn match_ended(&self, MatchEnded { game, of }: MatchEnded) {
+        for clip in clips::find().game(game).since(of.started - hours(24)).all() {
+            tag(&clip);
+        }
     }
 
     fn tag_all(&self) {
@@ -64,17 +78,31 @@ fn tag(clip: &Clip) -> bool {
 /// What the settings want said of a clip.
 fn words(clip: &Clip) -> Vec<String> {
     let prefs = settings::<Prefs>();
+    let of = kit_matches::match_of(clip);
+    let who = of.as_ref().map(|of| of.who.name.as_str());
+    let mode = clip.session("mode").or(of.as_ref().map(|of| of.mode.as_str()));
     // A tag has no language: it is searched for, and rules name it.
+    let result = of.as_ref().and_then(|of| match of.outcome {
+        Outcome::Draw => Some("draw"),
+        Outcome::Remake => Some("remake"),
+        own if own.won() => Some("victory"),
+        own if own.lost() => Some("defeat"),
+        _ => None,
+    });
     let run = kit_moments::run_name(&clip.game, kit_moments::kills_in_a_row(clip));
     let run = run.map(Text::in_english);
     let all = [
-        (prefs.mode, clip.session("mode")),
+        (prefs.who, who),
+        (prefs.mode, mode),
         (prefs.map, clip.session("map")),
+        (prefs.result, result),
         (prefs.scenario, clip.session("scenario")),
         (prefs.kills, run),
     ];
     let wanted = all.into_iter().filter(|(is_wanted, _)| *is_wanted);
-    wanted.filter_map(|(_, word)| word.map(spelled)).collect()
+    let mut words: Vec<_> = wanted.filter_map(|(_, word)| word.map(spelled)).collect();
+    words.retain(|word| !word.is_empty());
+    words
 }
 
 /// `Triple kill` as `triple-kill`, the way tags are written.
@@ -87,6 +115,8 @@ backspin::export!(AutoTags);
 #[cfg(test)]
 mod tests {
     use backspin::test::{TestApp, clip};
+    use kit_matches::sample::in_match;
+    use kit_matches::{Match, Thing};
 
     use super::*;
 
@@ -118,6 +148,25 @@ mod tests {
         });
         app.pick("Tag all clips", []);
         assert_eq!(app.clip_now(own).tags, ["popcorn"]);
+    }
+
+    #[test]
+    fn a_clip_of_a_match_learns_the_result_when_it_is_over() {
+        let of = |outcome| Match {
+            id: "now".into(),
+            who: Thing::new("champion-LeeSin", "Lee Sin"),
+            mode: "Ranked Solo".into(),
+            outcome,
+            ..Match::default()
+        };
+        let mut app = TestApp::<AutoTags>::new();
+        let own = app.saves_clip(in_match(clip("cs2"), &of(Outcome::Running)));
+        assert_eq!(app.clip_now(own).tags, ["lee-sin", "ranked-solo"]);
+
+        let won = of(Outcome::Won);
+        app.changes(own, |clip| *clip = in_match(clip.clone(), &won));
+        app.event(&MatchEnded { game: "cs2".into(), of: won.clone() });
+        assert_eq!(app.clip_now(own).tags, ["lee-sin", "ranked-solo", "victory"]);
     }
 
     #[test]

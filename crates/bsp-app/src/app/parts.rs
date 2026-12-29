@@ -20,6 +20,7 @@ use ui_player::stills::{RgbaImage, StillError};
 
 use super::addons::dial::PipeDial;
 use super::addons::link::Dial;
+use super::addons::{self, Storage};
 use super::exports::layers::Layers;
 use super::host::HostParts;
 use super::link::{Pause, Recorder};
@@ -31,31 +32,23 @@ use crate::second_start::WindowUp;
 /// The format of the editor's strip pixels on disk; a new layout takes the next number.
 const STRIP_FORMAT: u32 = 1;
 
-/// The add-ons the app found and how it reaches them (`super::addons`).
+/// The storages the app starts with and how it reaches them (`super::addons`).
 pub struct AddonParts {
-    pub found: Vec<bsp_store::addons::Discovered>,
+    pub storages: Vec<Storage>,
     pub dial: Arc<dyn Dial>,
 }
 
 impl AddonParts {
-    /// The packages in `addons\` beside the running app, reached over their pipes; their programs
-    /// start from their folders as the recorder does (`platform::start_addon`).
-    pub fn beside_app() -> Self {
-        let found = std::env::current_exe()
-            .ok()
-            .and_then(|exe| {
-                let folder = exe.parent()?;
-                // What is left of an add-on the user uninstalled (`addons::ui::uninstall`).
-                bsp_store::addons::sweep(folder);
-                Some(bsp_store::addons::discover(folder))
-            })
-            .unwrap_or_default();
-        Self { found, dial: Arc::new(PipeDial::new(Box::new(platform::start_addon))) }
+    /// The storages on the disk, reached over their pipes.
+    fn on_disk(paths: &AppPaths) -> Self {
+        let exe = std::env::current_exe().unwrap_or_default();
+        let programs = exe.parent().unwrap_or(Path::new(""));
+        Self { storages: addons::on_disk(paths, programs), ..Self::none() }
     }
 
-    /// No add-on: nothing is found and nothing dials.
+    /// No storage.
     pub fn none() -> Self {
-        Self { found: Vec::new(), dial: Arc::new(PipeDial::new(Box::new(|_| Ok(())))) }
+        Self { storages: Vec::new(), dial: Arc::new(PipeDial) }
     }
 }
 
@@ -75,8 +68,8 @@ pub struct Parts {
     pub editor_files: Arc<dyn ClipFiles>,
     /// Retention's delete.
     pub delete: Delete,
-    /// The add-ons beside the app and how they are reached: their pipes in the app; none in a
-    /// shot start and the walkthroughs, which pass the in-memory add-on where they need one.
+    /// The storages and how they are reached: their pipes in the app; none in a shot start and the
+    /// walkthroughs, which pass one in memory where they need it.
     pub addons: AddonParts,
     /// The way to the add-on host and what its views showed last (`super::host`).
     pub host: HostParts,
@@ -142,6 +135,7 @@ impl Parts {
         let is_new = !paths.ui_state_file().exists();
         let mut parts = Self::on_disk(paths, recorder);
         parts.ui_state.value.setup_seen = !is_new;
+        parts.addons = AddonParts::on_disk(&parts.paths);
         parts.host = HostParts::beside_app(&parts.paths);
         parts.language = bsp_i18n::system_language();
         parts
@@ -154,7 +148,7 @@ impl Parts {
     }
 
     /// These parts with every write next to a clip refused ([`crate::shot`]): the library's, the
-    /// editor's, and retention's delete; and no add-on is found.
+    /// editor's, and retention's delete; and there is no add-on.
     pub fn without_clip_writes(self) -> Self {
         let refused = Arc::new(crate::shot::NoWrites);
         Self {
@@ -195,7 +189,7 @@ impl Parts {
             editor_files: Arc::new(DiskFiles { export }),
             layers,
             delete: retention::delete_for_good,
-            addons: AddonParts::beside_app(),
+            addons: AddonParts::none(),
             host: HostParts::none(),
             recorder,
             editor_sound: Sound::Device,

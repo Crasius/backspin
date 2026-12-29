@@ -2,9 +2,9 @@
 //! and everything they link. Two rules keep add-on code out of it; both read what the base links
 //! (module `links`):
 //!
-//! - **RL019 base-links.** No package in the closure is the add-on kit, an add-on's program
-//!   (`addon-*`), a web view ([`WEB_VIEWS`]) or a script or bytecode engine ([`ENGINES`]): the
-//!   base runs only code it shipped, and add-on code runs in the add-on's own program. A network
+//! - **RL019 base-links.** No package in the closure is one of the add-on host's
+//!   ([`HOST_CRATES`]), a web view ([`WEB_VIEWS`]) or a script or bytecode engine ([`ENGINES`]): the
+//!   base runs only code it shipped, and add-on code runs in `Backspin Host.exe`. A network
 //!   client is no finding: any crate may link one (RL017, which banned that, is retired).
 //! - **RL018 library-loading.** The base loads a driver's library from System32 by a literal
 //!   name, or Intel's VPL runtime from its Driver Store folder, and nothing by a name or folder it
@@ -29,10 +29,10 @@ use crate::tree::Source;
 
 /// The members whose binaries are the base: the app and the recorder.
 pub const BASE_ROOTS: &[&str] = &["bsp-app", "bsp-recorder"];
-/// The add-on kit: what an add-on's program links, never the base.
-pub const ADDON_KIT: &str = "bsp-addon-kit";
-/// The prefix of every add-on's program crate.
-pub const ADDON_PREFIX: &str = "addon-";
+/// The add-on host: the member whose binary runs the add-ons.
+pub const HOST_ROOT: &str = "bsp-host";
+/// What only the add-on host links: itself, the door to an add-on's code, the storages.
+pub const HOST_CRATES: &[&str] = &[HOST_ROOT, "bsp-wasm", "bsp-storage"];
 /// Web view crates.
 pub const WEB_VIEWS: &[&str] =
     &["wry", "webview2-com", "webview2-com-sys", "webview2", "web-view", "cef", "tauri"];
@@ -124,10 +124,8 @@ pub const DRIVER_STORE_LOADERS: &[(&str, &str)] = &[(
 /// Why the base may not link a package, or `None` when it may.
 fn refused(linked: &Linked) -> Option<String> {
     let name = linked.name.as_str();
-    if name == ADDON_KIT {
-        Some(format!("{name} is the add-on kit, which only an add-on's program links"))
-    } else if name.starts_with(ADDON_PREFIX) {
-        Some(format!("{name} is an add-on's program"))
+    if HOST_CRATES.contains(&name) {
+        Some(format!("{name} is the add-on host's"))
     } else if WEB_VIEWS.contains(&name) {
         Some(format!("{name} is a web view"))
     } else if ENGINES.contains(&name) {
@@ -156,9 +154,8 @@ pub fn check_links(crates: &[Crate], links: &Links) -> Vec<Finding> {
                     &manifest,
                     format!(
                         "{root} links {chain}; {why}. The base links no web view, script engine or \
-                         add-on code: the feature goes into an add-on's program \
-                         (crates/addon-<id>), which the base starts and never links (rule desktop, \
-                         Processes and rights)"
+                         add-on code: the feature goes into the add-on host (crates/bsp-host), \
+                         which the base starts and never links (rule desktop, Processes and rights)"
                     ),
                 ));
             }
@@ -366,7 +363,7 @@ mod tests {
     }
 
     fn members() -> Vec<Crate> {
-        ["bsp-app", "bsp-recorder", "ui-base", "bsp-events", "bsp-addon-kit", "addon-cloud-s3"]
+        ["bsp-app", "bsp-recorder", "ui-base", "bsp-events", "bsp-storage", "bsp-host"]
             .into_iter()
             .map(member)
             .collect()
@@ -379,22 +376,22 @@ mod tests {
             .collect()
     }
 
-    /// Today's shape: the add-on links the cloud crate and its client, the base links a TLS
+    /// Today's shape: the host links the cloud crate and its client, the base links a TLS
     /// stack, a hyper server and eframe's loader through glutin. No finding.
     fn todays_graph() -> Vec<(&'static str, &'static [&'static str])> {
         vec![
-            ("bsp-app", &["ui-base", "bsp-addon"]),
+            ("bsp-app", &["ui-base", "backspin-contract"]),
             ("ui-base", &["eframe"]),
             ("eframe", &["glutin"]),
             ("glutin", &["libloading"]),
             ("libloading", &[]),
-            ("bsp-addon", &[]),
+            ("backspin-contract", &[]),
             ("bsp-recorder", &["bsp-events"]),
             ("bsp-events", &["rustls", "hyper"]),
             ("rustls", &[]),
             ("hyper", &[]),
-            ("addon-cloud-s3", &["bsp-addon-kit", "bsp-cloud"]),
-            ("bsp-addon-kit", &["bsp-addon"]),
+            ("bsp-host", &["bsp-storage"]),
+            ("bsp-storage", &["bsp-cloud"]),
             ("bsp-cloud", &["ureq"]),
             ("ureq", &[]),
         ]
@@ -417,9 +414,9 @@ mod tests {
         let app = "crates/bsp-app/Cargo.toml".to_owned();
         let recorder = "crates/bsp-recorder/Cargo.toml".to_owned();
         for (from, named, root) in [
-            ("bsp-addon", "bsp-addon-kit", &app),
-            ("bsp-events", "addon-share", &recorder),
-            ("bsp-addon", "wry", &app),
+            ("backspin-contract", "bsp-storage", &app),
+            ("bsp-events", "bsp-host", &recorder),
+            ("backspin-contract", "wry", &app),
             ("bsp-events", "rquickjs", &recorder),
             ("ui-base", "wasmtime", &app),
         ] {
@@ -439,7 +436,7 @@ mod tests {
         let mut graph = todays_graph();
         graph.push(("plugin-host", &["libloading"]));
         let app = graph.iter_mut().find(|(name, _)| *name == "bsp-app").unwrap();
-        app.1 = &["ui-base", "bsp-addon", "plugin-host"];
+        app.1 = &["ui-base", "backspin-contract", "plugin-host"];
         assert_eq!(
             found(&Links::of(&graph)),
             [(Rule::LibraryLoading, "crates/bsp-app/Cargo.toml".to_owned())]
@@ -494,7 +491,7 @@ mod tests {
         );
         let crate_path = "let lib = unsafe { libloading::Library::new(path) }?;\n";
         assert_eq!(source_lines("crates/bsp-app/tests/t.rs", crate_path), [1], "tests too");
-        assert_eq!(source_lines("crates/addon-x/src/main.rs", SYSTEM_LOAD), Vec::<usize>::new());
+        assert_eq!(source_lines("crates/bsp-host/src/main.rs", SYSTEM_LOAD), Vec::<usize>::new());
         let text = "// LoadLibraryW is named in a comment\nlet s = \"GetProcAddress\";\n";
         assert_eq!(source_lines("crates/bsp-app/src/lib.rs", text), Vec::<usize>::new());
     }

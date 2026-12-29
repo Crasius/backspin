@@ -177,7 +177,7 @@ main-checks:
 
 # ---------------- build ----------------
 # The release programs (ci/build-release.sh): in the merge request that sets a new version, which
-# scripts/set-version.ps1 writes into every add-on's addon.json, beside its checks. The tag publishes
+# brings its section of CHANGELOG.md in the same change, beside its checks. The tag publishes
 # them. Also in a tag's pipeline that has to prove everything, and by hand on main.
 # Each job runs its parts one after the other; what two of them share compiles once. They run in the
 # release image, which holds the dependencies already compiled, and only in one that was built from
@@ -201,14 +201,14 @@ release-part:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        - crates/addon-*/addon.json
+        - CHANGELOG.md
     - if: $CI_COMMIT_TAG && $PROVE == "all"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")
   parallel:
     matrix:
-      # Every crates/addon-* is a part; the layout stops when one is missing here.
+      # The layout stops when a part is missing here.
       # Three jobs of about the same length. A fourth made a release no faster.
-      - PARTS: ["app setup", "recorder addon-backspin-cloud", "addon-cloud-s3 addon-share"]
+      - PARTS: ["app setup", "recorder", "host compiler addons"]
   artifacts:
     # The tag's publish reads them.
     expire_in: 14 days

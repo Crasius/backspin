@@ -161,8 +161,7 @@
   "measure": {
     "stopped": "se detuvo la medición",
     "no_counters": "No se pueden leer los contadores del adaptador de red: {error}.",
-    "nothing_sent": "La subida al destino no transfirió ningún byte.",
-    "nothing_read": "La lectura desde el destino no transfirió ningún byte."
+    "nothing_sent": "La subida al destino no transfirió ningún byte."
   },
   "stream": {
     "buffering": "Cargando",

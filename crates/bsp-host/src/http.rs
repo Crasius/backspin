@@ -23,6 +23,8 @@
 //! - **Nothing is sent twice.** A request that changes something and broke off after it was on its
 //!   way may have arrived: that fault is [`FaultKind::Lost`], and whether to try again is the
 //!   user's to say.
+//! - **A request has a time of its own** (`HttpRequest::timeout`): so long the server may take to
+//!   begin its answer once it has everything. The request ends with its add-on before that.
 //! - A body tells how far it is, from 0 to 1.
 //!
 //! The rules of the connection (timeouts, certificates, no proxy, IPv4 first) are
@@ -32,18 +34,20 @@
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Cursor, ErrorKind, Read};
+use std::net::Shutdown;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Body, Fault, FaultKind, FormFile, HttpReply, HttpRequest, Media};
 use backspin_contract::{Blob, answer};
-use bsp_cloud::http::{Line, Timeouts};
+use bsp_cloud::http::{Line, PER_IO, Timeouts};
 use bsp_cloud::secret::Secret;
 use bsp_events::poll::GetError;
 use bsp_i18n::t;
 use ring::digest;
-use ureq::http::Uri;
+use ureq::http::{Request, Uri};
 use ureq::{SendBody, Timeout};
 
 use crate::code::hex;
@@ -384,8 +388,10 @@ pub(crate) fn send(
     work: &Work,
 ) -> Result<Blob, Fault> {
     let mut filled = filled(&request, &own.keep, work)?;
+    let wait = u64::try_from(request.timeout.unwrap_or(HttpRequest::WAIT).millis());
+    let wait = Duration::from_millis(wait.unwrap_or_default().max(1));
     if let Some(root) = &request.root {
-        return on_this_pc(&filled, root, own, work);
+        return on_this_pc(&filled, (root, wait), own, work);
     }
     let mut content = Content::of(std::mem::take(&mut request.body), media, work)?;
     // The token of a sign-in may end before its time: a new one, once, where it was refused.
@@ -394,7 +400,7 @@ pub(crate) fn send(
         let address = Address::read(&filled.url)?;
         own.hosts.check(&address.host)?;
         may_go(&address, &filled, (&content.clips, content.of_clips), own, work)?;
-        let reply = once(&filled, &address, &content, lines, work)?;
+        let reply = once(&filled, &address, &content, (lines, wait), work)?;
         let refused = |name: &String| own.keep.sign_ins().refused(name);
         if reply.status == 401
             && std::mem::take(&mut may_renew)
@@ -451,14 +457,14 @@ fn once(
     filled: &Filled,
     address: &Address,
     content: &Content,
-    lines: &Lines,
+    (lines, wait): (&Lines, Duration),
     work: &Work,
 ) -> Result<HttpReply, Fault> {
     let changes = !matches!(filled.method.as_str(), "GET" | "HEAD" | "OPTIONS");
     let line = lines.take(!changes);
     let hung = Arc::clone(&line);
     work.on_cancel(move || hung.hang_up());
-    let mut head = ureq::http::Request::builder().method(filled.method.as_str());
+    let mut head = Request::builder().method(filled.method.as_str());
     head = head.uri(address.uri.clone());
     for (name, value, _) in &filled.headers {
         head = head.header(name.as_str(), value.as_str());
@@ -468,12 +474,18 @@ fn once(
     }
     let bad = |_| fault(FaultKind::Failed, "The request has a header that is none");
     let agent = line.agent();
-    let run = if content.pieces.is_empty() {
-        agent.run(head.body(SendBody::none()).map_err(bad)?)
-    } else {
+    if !content.pieces.is_empty() {
         head = head.header("content-length", content.length);
+    }
+    let head = agent.configure_request(head.body(()).map_err(bad)?);
+    // The wait for the answer is one read, which may take as long.
+    let head = head.timeout_recv_response(Some(wait)).timeout_per_read(Some(wait.max(PER_IO)));
+    let (head, ()) = head.build().into_parts();
+    let run = if content.pieces.is_empty() {
+        agent.run(Request::from_parts(head, SendBody::none()))
+    } else {
         let mut reader = Reader::new(content, work);
-        agent.run(head.body(SendBody::from_reader(&mut reader)).map_err(bad)?)
+        agent.run(Request::from_parts(head, SendBody::from_reader(&mut reader)))
     };
     let failed = |error: ureq::Error| {
         work.check()?;
@@ -526,12 +538,18 @@ fn broken(error: &ureq::Error, host: &str, changes: bool) -> Fault {
             fault(FaultKind::Failed, "The request is not one that can be sent")
         }
         _ if changes => fault(FaultKind::Lost, t!("net.unsure", host)),
+        ureq::Error::Timeout(_) => never_left(t!("net.late", host)),
         _ => never_left(t!("net.broke_off", host)),
     }
 }
 
 /// A question to a program on this PC whose certificate comes from its own root.
-fn on_this_pc(filled: &Filled, root: &str, own: &Own, work: &Work) -> Result<Blob, Fault> {
+fn on_this_pc(
+    filled: &Filled,
+    (root, wait): (&str, Duration),
+    own: &Own,
+    work: &Work,
+) -> Result<Blob, Fault> {
     let address = Address::read(&filled.url)?;
     own.hosts.check(&address.host)?;
     may_go(&address, filled, (&[], 0), own, work)?;
@@ -543,12 +561,21 @@ fn on_this_pc(filled: &Filled, root: &str, own: &Own, work: &Work) -> Result<Blo
     let path = address.uri.path_and_query().map_or("/", |own| own.as_str());
     let headers: Vec<(&str, &str)> =
         filled.headers.iter().map(|(name, value, _)| (name.as_str(), value.as_str())).collect();
-    let got = bsp_events::poll::get_pinned((port, root), path, &headers);
+    let got = bsp_events::poll::get_pinned((port, root), path, &headers, wait, |socket| {
+        work.on_cancel(move || {
+            // It fails only for one that is closed.
+            let _closed = socket.shutdown(Shutdown::Both);
+        });
+    });
+    work.check()?;
     let (status, body) = match got {
         Ok(body) => (200, body),
         Err(GetError::Status(status)) => (status, Vec::new()),
         Err(GetError::Unreachable) => {
             return Err(fault(FaultKind::Unreachable, t!("net.this_pc")));
+        }
+        Err(GetError::Late) => {
+            return Err(fault(FaultKind::Unreachable, t!("net.this_pc_late")));
         }
         Err(error) => return Err(fault(FaultKind::Failed, error.to_string())),
     };

@@ -324,6 +324,8 @@ pub(crate) struct Core {
     leaving: HashSet<(String, u64)>,
     /// The folders of removed add-ons, until nothing of them runs ([`Core::clear_away`]).
     removed: HashMap<String, PathBuf>,
+    /// Packages on their way into the user's folder.
+    installing: usize,
     /// The last number given: a start, a view, a question, a job, a call.
     number: u64,
     is_told_addons: bool,
@@ -366,6 +368,7 @@ impl Core {
             behind: None,
             leaving: HashSet::new(),
             removed: HashMap::new(),
+            installing: 0,
             number: 0,
             is_told_addons: true,
             is_told_jobs: true,
@@ -1076,18 +1079,20 @@ impl Core {
 
     // Packages that come and go.
 
-    fn install(&self, client: ClientId, path: &Path) {
+    fn install(&mut self, client: ClientId, path: &Path) {
         let ours = self.addons.iter().filter(|(_, own)| own.found.is_ours);
         let ours: HashSet<String> = ours.map(|(id, _)| id.clone()).collect();
         let (path, paths) = (path.to_owned(), self.parts.paths.clone());
         let events = self.parts.events.clone();
-        self.pool.run(move || {
+        self.installing += 1;
+        self.lanes.quick.run(move || {
             let result = files::install(&path, &paths, |id| ours.contains(id));
             let _ending = events.send(Event::Installed { client, result });
         });
     }
 
     fn installed(&mut self, client: ClientId, result: Result<Found, String>) {
+        self.installing -= 1;
         match result {
             Ok(found) => {
                 let id = found.package.id.clone();
@@ -1100,6 +1105,10 @@ impl Core {
                 let (addon, what, detail) = (String::new(), "install".to_owned(), String::new());
                 self.send(client, &FromHost::Failed { addon, what, text, detail });
             }
+        }
+        let removed: Vec<String> = self.removed.keys().cloned().collect();
+        for id in removed {
+            self.clear_away(&id);
         }
     }
 
@@ -1116,9 +1125,10 @@ impl Core {
         self.is_told_addons = false;
     }
 
-    /// Deletes what a removed add-on leaves, once no thread of it reads there any more.
+    /// Deletes what a removed add-on leaves, once no thread of it reads there any more, and none
+    /// is putting it there again.
     fn clear_away(&mut self, id: &str) {
-        if self.leaving.iter().any(|(own, _)| own == id) {
+        if self.installing > 0 || self.leaving.iter().any(|(own, _)| own == id) {
             return;
         }
         let Some(folder) = self.removed.remove(id) else { return };

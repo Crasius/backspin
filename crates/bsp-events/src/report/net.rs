@@ -188,5 +188,5 @@ pub(super) fn loopback_get(
 ) -> Result<Vec<u8>, GetError> {
     let root = PinnedRoot::from_pem(root_pem).map_err(GetError::Tls)?;
     let mut client = ApiClient::new(port, root, timeouts).map_err(GetError::Tls)?;
-    client.fetch_with(path, Some(header)).map(<[u8]>::to_vec)
+    client.fetch_with(path, &[header]).map(<[u8]>::to_vec)
 }

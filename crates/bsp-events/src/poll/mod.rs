@@ -46,3 +46,16 @@ pub use trackers::PollTrackers;
 pub(crate) use client::tests::{ca, recording_server};
 pub(crate) use client::{ApiClient, Timeouts};
 pub(crate) use verify::PinnedRoot;
+
+/// The body of one GET of `path` on `127.0.0.1:port` with `headers`, when the server's certificate
+/// chains to `root_pem` and it answers 200: a request of the add-on host
+/// (`HttpRequest::root` of the contract).
+pub fn get_pinned(
+    (port, root_pem): (u16, &[u8]),
+    path: &str,
+    headers: &[(&str, &str)],
+) -> Result<Vec<u8>, GetError> {
+    let root = PinnedRoot::from_pem(root_pem).map_err(GetError::Tls)?;
+    let mut client = ApiClient::new(port, root, Timeouts::LOOPBACK).map_err(GetError::Tls)?;
+    client.fetch_with(path, headers).map(<[u8]>::to_vec)
+}

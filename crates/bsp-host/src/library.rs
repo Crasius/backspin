@@ -105,6 +105,14 @@ impl Library {
         self.clips().get(id).cloned()
     }
 
+    /// A library of one clip with this video.
+    #[cfg(test)]
+    pub(crate) fn with(id: ClipId, video: PathBuf) -> Self {
+        let own = Self::default();
+        own.set(Clips::new(vec![Arc::new(Held { clip: Clip { id, ..Clip::default() }, video })]));
+        own
+    }
+
     fn set(&self, clips: Clips) {
         *self.0.now.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(clips));
         self.0.loaded.notify_all();
@@ -130,8 +138,11 @@ enum Work {
     Look(Vec<ClipId>),
     /// The recorder wrote a new clip.
     Saved(PathBuf),
-    /// Somebody made a clip for an add-on: it is new for the app too.
-    Made(PathBuf),
+    /// Somebody made a clip for an add-on: it is new for the app too. The answer is that the
+    /// library has it.
+    Made(PathBuf, Sender<()>),
+    /// The host itself changed this one.
+    Touched(ClipId),
     Change {
         addon: String,
         op: ClipOp,
@@ -164,9 +175,18 @@ impl Librarian {
         self.send(Work::Saved(video));
     }
 
-    /// A clip was made for an add-on; its sidecar stands beside `video`.
+    /// A clip was made for an add-on; its sidecar stands beside `video`. It is in the library when
+    /// this returns.
     pub fn made(&self, video: PathBuf) {
-        self.send(Work::Made(video));
+        let (done, is_done) = channel();
+        self.send(Work::Made(video, done));
+        // Without the thread the host ends.
+        let _ending = is_done.recv();
+    }
+
+    /// The host changed something of a clip: the app hears of it.
+    pub(crate) fn touched(&self, clip: ClipId) {
+        self.send(Work::Touched(clip));
     }
 
     pub(crate) fn change(
@@ -201,7 +221,14 @@ impl Desk {
                     self.tell(clips, false);
                 }
                 Work::Saved(video) => self.add(&video, false),
-                Work::Made(video) => self.add(&video, true),
+                Work::Made(video, done) => {
+                    self.add(&video, true);
+                    let _nobody_waits = done.send(());
+                }
+                Work::Touched(clip) => {
+                    self.look(&[clip]);
+                    self.tell(vec![clip], true);
+                }
                 Work::Change { addon, op, done } => {
                     let changed = self.change(&addon, &op);
                     if let Ok(clips) = &changed

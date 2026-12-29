@@ -101,6 +101,8 @@ pub(crate) enum Event {
         place: String,
     },
     Clips(ClipsChanged),
+    /// The recorder wrote a clip.
+    Saved(PathBuf),
     Game(Option<GameRun>),
     Fed {
         addon: String,
@@ -332,6 +334,7 @@ impl Core {
                 }
             }
             Event::Clips(changed) => self.clips_changed(changed),
+            Event::Saved(video) => self.parts.librarian.saved(video),
             Event::Game(run) => self.game_changed(run),
             Event::Fed { addon, fed } => {
                 let (topic, data) = (topic::FED.to_owned(), Blob(encode(&fed)));
@@ -359,6 +362,7 @@ impl Core {
     fn put(&mut self, found: Found, choice: Choice) {
         let id = found.package.id.clone();
         self.close(&id);
+        self.parts.shared.pictures.package(&id, &found.folder);
         let keep = Keep::open(&self.parts.paths, &found.package, (self.parts.secrets)(&id));
         let condition = match &found.problem {
             Some(why) => Condition::Cannot(why.clone()),
@@ -859,10 +863,17 @@ impl Core {
                 self.answer(&key, done(written));
                 self.changed(&key.addon, Changed::Settings);
             }
-            // The app looks for the picture itself and deletes with its own question.
-            Op::Clips(ClipOp::SetPicture { .. } | ClipOp::Delete(_)) => {
-                self.ask_app(key, op);
+            Op::Clips(ClipOp::SetPicture { clip, picture }) => {
+                let (shared, librarian) =
+                    (Arc::clone(&self.parts.shared), self.parts.librarian.clone());
+                self.work(key, move |work| {
+                    shared.pictures.set(work.addon(), clip, &picture)?;
+                    librarian.touched(clip);
+                    Ok(Blob::default())
+                });
             }
+            // The app deletes with its own question.
+            Op::Clips(ClipOp::Delete(_)) => self.ask_app(key, op),
             Op::Clips(op) => {
                 self.open.insert(key.clone(), Doing::Work(Arc::default()));
                 let (events, addon) = (self.parts.events.clone(), key.addon.clone());
@@ -878,19 +889,22 @@ impl Core {
                     destinations: own.choice.destinations.clone(),
                 };
                 let media = Arc::clone(&self.parts.media);
-                self.work(key, move |work| http::send(request, &own, &*media, work));
+                let shared = Arc::clone(&self.parts.shared);
+                self.work(key, move |work| http::send(request, &own, &shared.lines, &*media, work));
             }
             Op::ReadFile { root, path } => {
                 let paths = self.parts.paths.clone();
-                self.work(key, move |_| files::read(&files::root(&root, &paths)?, &path));
+                self.work(key, move |_| files::read_in(&root, &paths, &path));
             }
             Op::ListFiles { root, path } => {
                 let paths = self.parts.paths.clone();
-                self.work(key, move |_| files::list(&files::root(&root, &paths)?, &path));
+                self.work(key, move |_| files::list_in(&root, &paths, &path));
             }
             Op::Offer { file, title } => {
                 let media = Arc::clone(&self.parts.media);
-                self.work(key, move |work| offer::serve(&file, &title, &*media, work));
+                self.work(key, move |work| {
+                    offer::serve(&http::path_of(&file, &*media, work)?, &title, work)
+                });
             }
             Op::Job { title } => {
                 let id = self.next_number();

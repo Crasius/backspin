@@ -85,16 +85,60 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// The folder a permission names (`Permission::Files`).
-pub(crate) fn root(name: &str, _paths: &AppPaths) -> Result<PathBuf, Fault> {
+/// The folder a permission names (`Permission::Files`):
+///
+/// - `appdata:Name`: a program's data of this user (`%APPDATA%`, else `%LOCALAPPDATA%`).
+/// - `steam:730/game/csgo`: a folder in the game of that Steam app.
+/// - `riot:league_of_legends`: the install folder the Riot Client wrote down for a product.
+/// - `backspin:earlier`: what the app kept before an add-on did, one file ([`EARLIER`]).
+pub(crate) fn root(name: &str, paths: &AppPaths) -> Result<PathBuf, Fault> {
     let missing = || fault(FaultKind::Missing, format!("There is no `{name}` on this PC"));
     match name.split_once(':') {
         Some(("appdata", folder)) => {
-            let data = std::env::var_os("APPDATA").ok_or_else(missing)?;
-            Ok(PathBuf::from(data).join(folder))
+            let own = ["APPDATA", "LOCALAPPDATA"].into_iter().filter_map(std::env::var_os);
+            let mut own = own.filter_map(|data| below(Path::new(&data), folder).ok());
+            own.next().ok_or_else(missing)
         }
+        Some(("steam", place)) => {
+            let (app, folder) = place.split_once('/').unwrap_or((place, ""));
+            let app = app.parse().map_err(|_| missing())?;
+            let steam = bsp_store::steam::steam_folder().ok_or_else(missing)?;
+            let game = bsp_events::steam_app_folder(&steam, app).ok_or_else(missing)?;
+            below(&game, folder)
+        }
+        Some(("riot", product)) => riot_folder(product).ok_or_else(missing),
+        Some(("backspin", "earlier")) => Ok(paths.config_dir().to_owned()),
         _ => Err(missing()),
     }
+}
+
+/// The one file of `backspin:earlier`.
+const EARLIER: &str = "collections.json";
+
+/// Where a product of Riot is installed: the Riot Client writes it into a settings file per
+/// product \[measured: `league_of_legends`, `valorant`\].
+fn riot_folder(product: &str) -> Option<PathBuf> {
+    let is_name = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_';
+    if product.is_empty() || !product.bytes().all(is_name) {
+        return None;
+    }
+    let data = PathBuf::from(std::env::var_os("ProgramData")?);
+    let own = format!("{product}.live");
+    let file = data.join("Riot Games/Metadata").join(&own);
+    let text = fs::read_to_string(file.join(format!("{own}.product_settings.yaml"))).ok()?;
+    installed_at(&text)
+}
+
+/// The path of the line `product_install_full_path: "C:/Riot Games/League of Legends"`; only one
+/// on a drive of this PC.
+fn installed_at(settings: &str) -> Option<PathBuf> {
+    let line = settings.lines().find_map(|line| line.strip_prefix("product_install_full_path:"))?;
+    let path = PathBuf::from(line.trim().trim_matches('"'));
+    let is_on_a_drive = matches!(
+        path.components().next(),
+        Some(Component::Prefix(own)) if matches!(own.kind(), std::path::Prefix::Disk(_))
+    );
+    (is_on_a_drive && path.is_absolute()).then_some(path)
 }
 
 /// `path` below the folder `root`, both as they really lie on the disk.
@@ -112,7 +156,28 @@ fn below(root: &Path, path: &str) -> Result<PathBuf, Fault> {
     Ok(file)
 }
 
-pub(crate) fn read(root: &Path, path: &str) -> Result<Blob, Fault> {
+/// What an add-on may read of a root: all of it, but for the app's own folder.
+fn is_open(root: &str, path: &str) -> bool {
+    root != "backspin:earlier" || path == EARLIER
+}
+
+/// A file of the root `name`.
+pub(crate) fn read_in(name: &str, paths: &AppPaths, path: &str) -> Result<Blob, Fault> {
+    if !is_open(name, path) {
+        return Err(fault(FaultKind::NotAllowed, format!("`{path}` is not for add-ons")));
+    }
+    read(&root(name, paths)?, path)
+}
+
+/// The names in a folder of the root `name`.
+pub(crate) fn list_in(name: &str, paths: &AppPaths, path: &str) -> Result<Blob, Fault> {
+    if !is_open(name, path) {
+        return Ok(Blob(encode(&[EARLIER])));
+    }
+    list(&root(name, paths)?, path)
+}
+
+fn read(root: &Path, path: &str) -> Result<Blob, Fault> {
     let file = below(root, path)?;
     let failed = |error: io::Error| fault(FaultKind::Failed, format!("`{path}`: {error}"));
     if fs::metadata(&file).map_err(failed)?.len() > MOST_BYTES {
@@ -121,7 +186,7 @@ pub(crate) fn read(root: &Path, path: &str) -> Result<Blob, Fault> {
     fs::read(&file).map(Blob).map_err(failed)
 }
 
-pub(crate) fn list(root: &Path, path: &str) -> Result<Blob, Fault> {
+fn list(root: &Path, path: &str) -> Result<Blob, Fault> {
     let folder = below(root, path)?;
     let listing = fs::read_dir(folder)
         .map_err(|error| fault(FaultKind::Failed, format!("`{path}`: {error}")))?;
@@ -170,6 +235,32 @@ mod tests {
         assert!(put_in(&from, &scratch.paths).is_err());
         package(&from, "../tags", "1");
         assert!(put_in(&from, &scratch.paths).is_err());
+    }
+
+    #[test]
+    fn of_the_folder_of_the_app_an_add_on_reads_the_old_collections_alone() {
+        let scratch = Scratch::new("earlier");
+        let config = scratch.paths.config_dir();
+        fs::write(config.join(EARLIER), "[]").unwrap();
+        fs::write(config.join("settings.json"), "{}").unwrap();
+        let own = |path: &str| read_in("backspin:earlier", &scratch.paths, path);
+
+        assert_eq!(own(EARLIER).unwrap(), Blob(b"[]".to_vec()));
+        assert_eq!(own("settings.json").unwrap_err().kind, FaultKind::NotAllowed);
+        let names = list_in("backspin:earlier", &scratch.paths, "").unwrap();
+        assert_eq!(names, Blob(encode(&[EARLIER])));
+        assert!(root("backspin:else", &scratch.paths).is_err());
+    }
+
+    #[test]
+    fn a_riot_game_lies_where_its_settings_say_when_that_is_a_drive() {
+        let own =
+            |path: &str| installed_at(&format!("a: 1\nproduct_install_full_path: \"{path}\"\n"));
+        assert_eq!(own("D:/Riot Games/LoL"), Some(PathBuf::from("D:/Riot Games/LoL")));
+        assert_eq!(own("//server/share"), None);
+        assert_eq!(own("LoL"), None);
+        assert_eq!(installed_at("a: 1"), None);
+        assert_eq!(riot_folder("../x"), None);
     }
 
     #[test]

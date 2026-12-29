@@ -36,9 +36,11 @@ use bsp_wasm::{Instance, Limits, thread_time};
 
 use crate::code::Codes;
 use crate::core::Event;
+use crate::http::Lines;
 use crate::keep::Keep;
 use crate::library::{Library, fault};
 use crate::mail::{Letter, Mail};
+use crate::pictures::Pictures;
 
 /// How many bits of a revision are the add-on's own; the start stands above them.
 const OWN_BITS: u32 = 32;
@@ -56,6 +58,8 @@ pub(crate) struct Shared {
     pub(crate) running: RwLock<Option<String>>,
     pub(crate) language: RwLock<String>,
     pub(crate) limits: Limits,
+    pub(crate) lines: Lines,
+    pub(crate) pictures: Pictures,
 }
 
 /// What an add-on holds and used, for the Add-ons page.

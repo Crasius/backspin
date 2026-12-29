@@ -20,8 +20,8 @@ use std::time::Duration;
 use backspin_contract::op::{Fault, FaultKind, Offer};
 use backspin_contract::{Blob, answer};
 
-use crate::http::unguessable;
 use crate::library::fault;
+use crate::net::http::unguessable;
 use crate::work::Work;
 
 /// A request's head is a few hundred bytes; a caller that sends more is no browser.

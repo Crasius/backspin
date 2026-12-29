@@ -132,6 +132,8 @@ thiserror = "2"
 # the wall is two functions of bytes, and Rust's library needs six system functions. A compiled
 # module is refused by another version, so both programs take exactly this one.
 wasmtime = { version = "=48.0.12", default-features = false, features = ["runtime", "std"] }
+# Small modules written as text, for the tests of the sandbox and of the host.
+wat = "1"
 # Unicode's plural rules as compiled data (bsp-i18n): which amounts a language calls one, few or
 # many; the other two read a language's tag and a number's digits for it.
 fixed_decimal = { version = "0.7", default-features = false }

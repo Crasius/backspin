@@ -30,7 +30,7 @@ use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use backspin_contract::Blob;
 use backspin_contract::op::{Fault, FaultKind, Op, Target};
@@ -39,6 +39,7 @@ use bsp_cloud::KeyStore;
 use bsp_cloud::http::{Line, Timeouts};
 use bsp_cloud::secret::Secret;
 use bsp_i18n::t;
+use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_store::json_file;
 use bsp_store::packages::file_name;
 use oauth2::basic::{BasicClient, BasicErrorResponse, BasicErrorResponseType, BasicTokenResponse};
@@ -51,8 +52,8 @@ use oauth2::{
 use ureq::http::Response;
 
 use crate::core::{Event, clock};
-use crate::http::{Address, Own};
 use crate::library::fault;
+use crate::net::http::{Address, Own};
 use crate::work::Work;
 
 /// The longest one request for tokens takes (our own).
@@ -75,7 +76,7 @@ struct Held {
     service: SignIn,
     refresh: Option<Secret>,
     /// The access token and until when it is used.
-    access: Option<(Secret, Instant)>,
+    access: Option<(Secret, Timestamp)>,
 }
 
 /// The sign-ins of one add-on (module doc).
@@ -194,7 +195,8 @@ impl SignIns {
         }
         let lasts = tokens.expires_in().unwrap_or(LASTS).saturating_sub(EARLY);
         let access = Secret::new(tokens.access_token().secret().clone());
-        own.access = Some((copy(&access), clock() + lasts));
+        let lasts = i64::try_from(lasts.as_millis()).unwrap_or(i64::MAX);
+        own.access = Some((copy(&access), clock() + TimeSpan::from_millis(lasts)));
         Ok(access)
     }
 

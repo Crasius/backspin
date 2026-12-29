@@ -25,3 +25,7 @@ windows = { workspace = true, features = [
     "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }
+
+[build-dependencies]
+# The icon and the version details of Backspin Add-on Compiler.exe (build.rs).
+winresource.workspace = true

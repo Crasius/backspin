@@ -225,7 +225,7 @@ impl ReportIo for Machinery {
             Err(GetError::Status(401 | 403)) => Err(ReportError::Denied),
             Err(GetError::Status(status)) => Err(self
                 .fail(format!("loopback: status {status}"), t!("report.local_refused", provider))),
-            Err(GetError::Unreachable) => {
+            Err(GetError::Unreachable | GetError::Late) => {
                 Err(self
                     .fail("loopback: no answer".to_owned(), t!("report.local_silent", provider)))
             }

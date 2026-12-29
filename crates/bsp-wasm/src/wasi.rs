@@ -115,13 +115,20 @@ mod tests {
 
     use backspin_contract::message::ToAddon;
 
-    use crate::{Engine, Instance, Limits, Trap, Unusable};
+    use crate::{Engine, Instance, Limits, Unusable};
 
     /// A module with 32 MB that runs `code` at every message and answers with nothing.
-    #[expect(clippy::unwrap_in_result, reason = "the module of the test is sound")]
     fn module(table: &str, code: &str) -> Result<Instance, Unusable> {
+        let engine = Engine::new()?;
+        // What a call may work is far less than filling 4 GB takes.
+        let limits = Limits { work: Duration::from_millis(200), ..Limits::default() };
+        let code = engine.module(&written(table, code))?;
+        Instance::new(&engine, &code, limits, |question| question.unanswered())
+    }
+
+    fn written(table: &str, code: &str) -> Vec<u8> {
         let wasi = r#"(import "wasi_snapshot_preview1""#;
-        let module = wat::parse_str(format!(
+        let text = format!(
             r#"(module
               {wasi} "random_get" (func $random (param i32 i32) (result i32)))
               {wasi} "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
@@ -132,18 +139,13 @@ mod tests {
               (func (export "backspin_handle") (param i32) (result i64)
                 {code}
                 (i64.or (i64.shl (i64.const 8) (i64.const 32)) (i64.const 1))))"#
-        ))
-        .expect("the module is written right");
-        let engine = Engine::new()?;
-        // What a call may work is far less than filling 4 GB takes.
-        let limits = Limits { work: Duration::from_millis(200), ..Limits::default() };
-        let code = engine.module(&module)?;
-        Instance::new(&engine, &code, limits, |question| question.unanswered())
+        );
+        wat::parse_str(text).expect("the module is written right")
     }
 
-    #[expect(clippy::unwrap_in_result, reason = "the module of the test is sound")]
-    fn run(code: &str) -> Result<(), Trap> {
-        module("", code).expect("it can start").handle(&ToAddon::Setup).map(drop)
+    fn run(code: &str) {
+        let mut own = module("", code).expect("it starts");
+        own.handle(&ToAddon::Setup).expect("it finds what it looks for");
     }
 
     #[test]
@@ -152,12 +154,10 @@ mod tests {
         run("(if (i32.ne (call $random (i32.const 0) (i32.const -1)) (i32.const 21))
                (then unreachable))
              (if (i32.ne (call $random (i32.const -1) (i32.const 8)) (i32.const 21))
-               (then unreachable))")
-        .unwrap();
+               (then unreachable))");
         run("(if (call $random (i32.const 64) (i32.const 32)) (then unreachable))
              (if (i64.eq (i64.load (i32.const 64)) (i64.load (i32.const 72))) (then unreachable))
-             (if (i64.eqz (i64.load (i32.const 88))) (then unreachable))")
-        .unwrap();
+             (if (i64.eqz (i64.load (i32.const 88))) (then unreachable))");
     }
 
     #[test]
@@ -167,15 +167,13 @@ mod tests {
              (i32.store (i32.const 76) (i32.const 0x1000000))
              (if (call $write (i32.const 2) (i32.const 64) (i32.const 2) (i32.const 80))
                (then unreachable))
-             (if (i32.ne (i32.load (i32.const 80)) (i32.const 8192)) (then unreachable))")
-        .unwrap();
+             (if (i32.ne (i32.load (i32.const 80)) (i32.const 8192)) (then unreachable))");
         // Two short ones are taken whole.
         run("(i32.store (i32.const 68) (i32.const 5))
              (i32.store (i32.const 76) (i32.const 7))
              (if (call $write (i32.const 2) (i32.const 64) (i32.const 2) (i32.const 80))
                (then unreachable))
-             (if (i32.ne (i32.load (i32.const 80)) (i32.const 12)) (then unreachable))")
-        .unwrap();
+             (if (i32.ne (i32.load (i32.const 80)) (i32.const 12)) (then unreachable))");
     }
 
     #[test]

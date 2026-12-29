@@ -14,9 +14,11 @@
     "not_found": "No se encontró {host}",
     "silent": "{host} no responde",
     "no_trust": "{host} no tiene un certificado de confianza",
+    "late": "{host} no respondió a tiempo",
     "broke_off": "{host} interrumpió su respuesta",
     "unsure": "{host} no dijo si llegó; revisa ahí antes de enviarlo de nuevo",
-    "this_pc": "El programa de esta PC no responde"
+    "this_pc": "El programa de esta PC no responde",
+    "this_pc_late": "El programa de esta PC no respondió a tiempo"
   },
   "sign_in": {
     "nobody": "Nadie ha iniciado sesión",

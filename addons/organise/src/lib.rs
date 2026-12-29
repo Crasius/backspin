@@ -46,7 +46,7 @@ struct Filed {
 impl Addon for Organise {
     fn setup(app: &mut Setup<Self>) {
         // Collections and tags were a part of Backspin.
-        app.on_at_first();
+        app.enabled_by_default();
         app.rail(t!("rail.title"), Self::rail).icon(Icon::STACK);
         app.shown_head(Self::head);
         let new = app.command(t!("collection.new"), Self::create.with(None));
@@ -64,10 +64,7 @@ impl Addon for Organise {
 impl Organise {
     /// Changes the collections, or says why not and leaves them.
     fn change<R>(&self, change: impl FnOnce(&mut Tree) -> Result<R, Refusal>) -> Result<R> {
-        let mut changed = self.shelf.get();
-        let result = change(&mut changed.tree)?;
-        self.shelf.set(changed);
-        Ok(result)
+        Ok(self.shelf.try_update(|shelf| change(&mut shelf.tree))?)
     }
 
     /// Makes one, shows it and asks for its name.

@@ -106,8 +106,10 @@ impl<T> Context<T> for Option<T> {
     }
 }
 
-/// Ends the handler with an error: `bail!("No clip in this match")`.
+/// Ends the handler with an error, as `throw` does: `bail!("No clip in this match")`,
+/// `bail!("{name} is taken")` or, in the user's language, `bail!(t!("fail.taken", name))`.
 #[macro_export]
 macro_rules! bail {
-    ($($text:tt)*) => { return Err($crate::Error::new(format!($($text)*))) };
+    ($text:literal $($more:tt)*) => { return Err($crate::Error::new(format!($text $($more)*))) };
+    ($text:expr) => { return Err($crate::Error::new($text)) };
 }

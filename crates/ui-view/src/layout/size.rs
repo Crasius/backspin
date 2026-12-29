@@ -2,8 +2,9 @@
 //! stand in the [`Drawer`].
 
 use backspin_contract::link::About;
-use backspin_contract::view::{Kind, Node};
+use backspin_contract::view::{Align, Kind, Node};
 use egui::{Id, Rect, Ui, pos2, vec2};
+use ui_theme::theme::tokens;
 
 use super::column::stacked;
 use super::grid::{CELL_MIN, grid};
@@ -11,7 +12,7 @@ use super::row::{goes_on, parts_of, row_widths, wrapped};
 use super::{address, children, gaps, list, split, table};
 use crate::controls::{self, picker};
 use crate::look;
-use crate::nodes::{items, settings, shows, words};
+use crate::nodes::{found, items, sentence, settings, shelf, shows, words};
 use crate::painter::{self, Drawer};
 
 /// How wide a part of the app likes to be: a list, clips, the player.
@@ -33,6 +34,7 @@ pub(crate) fn wide<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) 
             let all: Vec<f32> = all.into_iter().map(|(at, id)| wide(d, ui, at, id)).collect();
             all.iter().sum::<f32>() + gaps(all.len(), look::gap(node))
         }
+        _ if controls::is_control(node) => controls::size(ui, node).x,
         Kind::Text { .. } | Kind::Icon(_) | Kind::Picture(_) | Kind::Chip { .. } => {
             words::wide(d, ui, node)
         }
@@ -46,9 +48,12 @@ pub(crate) fn wide<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) 
         Kind::Item { .. } => items::wide(d, ui, node, id),
         Kind::Setting { .. } => settings::wide(d, ui, node, id),
         Kind::Picker { .. } => picker::WIDTH,
+        Kind::Opener { .. } | Kind::Tokens { .. } | Kind::Finder { .. } | Kind::Tick { .. } => {
+            found::WIDTH
+        }
+        Kind::Sentence { .. } => sentence::wide(d, ui, node, id),
         Kind::List { .. } | Kind::Clips { .. } | Kind::Player(_) | Kind::Region { .. } => APP_PART,
         Kind::Split { .. } => 2.0 * APP_PART,
-        _ if controls::is_control(node) => controls::size(ui, node).x,
         _ => children(node, id).map(|(at, id)| wide(d, ui, at, id)).fold(0.0, f32::max),
     };
     let most = node.look.max_width.unwrap_or(f32::INFINITY);
@@ -71,12 +76,19 @@ pub(crate) fn least<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id)
         Kind::Nothing | Kind::Spacer | Kind::Divider => 0.0,
         Kind::Text { .. } | Kind::Item { .. } => wide(d, ui, node, id).min(words::LEAST),
         Kind::Icon(_) | Kind::Picture(_) | Kind::Chip { .. } | Kind::Qr(_) => wide(d, ui, node, id),
+        Kind::Row if node.look.align == Align::Baseline => wide(d, ui, node, id).min(words::LEAST),
         Kind::Row => {
             let all = parts_of(d, node, id);
             let all: Vec<f32> = all.into_iter().map(|(at, id)| least(d, ui, at, id)).collect();
             all.iter().sum::<f32>() + gaps(all.len(), look::gap(node)) + inner
         }
+        _ if controls::is_control(node) => controls::least(node, wide(d, ui, node, id)),
         Kind::Picker { .. }
+        | Kind::Opener { .. }
+        | Kind::Tokens { .. }
+        | Kind::Finder { .. }
+        | Kind::Tick { .. }
+        | Kind::Sentence { .. }
         | Kind::List { .. }
         | Kind::Clips { .. }
         | Kind::Player(_)
@@ -86,7 +98,6 @@ pub(crate) fn least<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id)
         Kind::Progress(_) | Kind::Skeleton | Kind::Drawing(_) | Kind::Board { .. } => {
             wide(d, ui, node, id).min(words::LEAST)
         }
-        _ if controls::is_control(node) => controls::least(node, wide(d, ui, node, id)),
         _ => children(node, id).map(|(at, id)| least(d, ui, at, id)).fold(0.0, f32::max) + inner,
     }
 }
@@ -107,6 +118,7 @@ pub(crate) fn high<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id, 
     let own = match &node.kind {
         Kind::Nothing | Kind::Spacer => 0.0,
         Kind::Divider => 1.0,
+        _ if controls::is_control(node) => controls::size(ui, node).y,
         Kind::Text { .. } | Kind::Icon(_) | Kind::Picture(_) | Kind::Chip { .. } => {
             words::high(d, ui, node, inner)
         }
@@ -145,7 +157,13 @@ pub(crate) fn high<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id, 
         Kind::Section { .. } => settings::SECTION_HEAD + stacked(d, ui, node, id, inner),
         Kind::Item { .. } => items::high(d, ui, node, id, inner),
         Kind::List { count, row_height, .. } => list::height(*count, *row_height),
-        Kind::Picker { .. } => picker::height(node),
+        Kind::Picker { .. } => picker::height(ui, node, id),
+        Kind::Opener { .. } => tokens::HEAD_CONTROL,
+        Kind::Tick { .. } => found::TICK,
+        Kind::Tokens { .. } => found::tokens_high(ui, node, inner),
+        Kind::Finder { .. } => found::finder_high(d, ui, node, id, inner),
+        Kind::Sentence { .. } => sentence::HEIGHT,
+        Kind::Shelf { .. } => shelf::high(d, ui, node, id, inner),
         Kind::Clips { clips, in_one_line } => {
             d.painter.parts.clips_height(ui.ctx(), clips, *in_one_line, inner)
         }
@@ -154,7 +172,6 @@ pub(crate) fn high<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id, 
             let about = About::Own(subject.clone());
             painter::region_height(d, ui, (name, &about), (inner, look::gap(node)))
         }
-        _ if controls::is_control(node) => controls::size(ui, node).y,
         _ => stacked(d, ui, node, id, inner),
     };
     let own = (own + 2.0 * pad).ceil();

@@ -22,6 +22,17 @@ pub trait Pictures {
     fn picture(&mut self, ctx: &Context, addon: &str, picture: &Picture, size: Vec2) -> Shown;
 }
 
+/// The line over an add-on's own for everything there is ([`Parts::everything`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Everything {
+    pub label: String,
+    /// What a screen reader says of it.
+    pub name: String,
+    pub count: String,
+    /// It stands there now.
+    pub is_shown: bool,
+}
+
 /// The app's own parts a view can hold.
 pub trait Parts {
     /// Clips as the library shows them, from the top left of `ui` and as wide as it.
@@ -45,6 +56,16 @@ pub trait Parts {
     /// The [`Shows::key`] of what the wall shows of `addon` right now: its node is lit, and Shift
     /// takes clips that are dropped somewhere else out of it.
     fn on_wall(&self, addon: &str) -> Option<String>;
+
+    /// The app's own first line over the lines of a [`Kind::Shelf`], where it has one.
+    ///
+    /// [`Kind::Shelf`]: backspin_contract::view::Kind::Shelf
+    fn everything(&self) -> Option<Everything> {
+        None
+    }
+
+    /// Its line was clicked: whatever narrows the wall goes.
+    fn show_everything(&mut self) {}
 
     /// Closes what the view stands in, when it is a sheet or a popover: a picker's Enter.
     fn close(&mut self);

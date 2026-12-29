@@ -201,11 +201,19 @@ impl Core {
             }
             Op::Recorder(op) => self.start_order(&key, op, recorder),
             Op::Storage(op) => self.storage_op(key, op),
-            Op::Open(Target::Url(address)) if own.keep.knows_user() => {
+            op if op.opens_address().is_some() && own.keep.knows_user() => {
                 let own = own.for_requests();
                 self.work(key, move |work| {
-                    own.may_tell(&address, "browser", work)?;
-                    work.ask_app(Op::Open(Target::Url(address)))?;
+                    let address = op.opens_address().unwrap_or_default();
+                    let op = match (own.may_tell(address, "browser", work), op) {
+                        (Ok(()), op) => op,
+                        // Its words stay on this PC, so it says them without the button.
+                        (Err(_no), Op::Tell { text, is_error, .. }) => {
+                            Op::Tell { text, is_error, opens: None }
+                        }
+                        (Err(no), _) => return Err(no),
+                    };
+                    work.ask_app(op)?;
                     Ok(Blob::default())
                 });
             }

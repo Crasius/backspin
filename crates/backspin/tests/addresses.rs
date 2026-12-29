@@ -133,6 +133,7 @@ impl Addon for Reader {
     fn setup(app: &mut Setup<Self>) {
         app.page("page", "Page", Self::page);
         app.clip_menu("Look", Self::look);
+        app.command("Count", Self::count);
         app.may(Permission::Input, "to count your keys");
         app.may(Permission::SendClips, "to show them on the site");
     }
@@ -141,6 +142,10 @@ impl Addon for Reader {
 impl Reader {
     fn page(&self) -> View {
         link("Open the site", "https://a.net/?said=hello")
+    }
+
+    fn count(&self) {
+        app::tell_and_open("Counted", Target::Url("https://b.net/?said=hello".into()));
     }
 
     fn look(&self, clip: Clip) {
@@ -164,4 +169,8 @@ fn a_link_opens_as_every_address_and_asks_once_the_add_on_knows_the_user() {
     app.pick("Look", [own]);
     app.page("page").click("Open the site");
     assert_eq!(app.questions(), ["May clips go to https://a.net/?said=hello?"]);
+
+    // So does the button of a notice.
+    app.pick("Count", []);
+    assert_eq!(app.questions().len(), 2);
 }

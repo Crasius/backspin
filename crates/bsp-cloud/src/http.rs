@@ -37,8 +37,8 @@
 //! Every agent's resolver ([`Ipv4First`]) therefore puts a host's IPv4 addresses first, in the
 //! system's order; IPv6 is still tried after them, so a network without IPv4 connects as before.
 //!
-//! # Where an add-on's request may end
-//! A name says nothing about where it leads. So the line of the add-ons ([`Line::for_add_ons`]) looks
+//! # Where a request may end
+//! A name says nothing about where it leads, and add-ons name the hosts here. So every agent looks
 //! at the addresses a name has when it is dialled ([`may_be_dialled`]): never one that is valid on
 //! this cable alone (link-local, where a cloud keeps the keys of its machines), and over plain `http`
 //! only one at home ([`is_at_home`]).
@@ -106,18 +106,12 @@ impl Timeouts {
     };
 }
 
-/// An agent as the module doc says, `https` only unless `https_only` is false, on the
-/// [`Ipv4First`] resolver, with the product's [`Timeouts`].
-pub fn agent(https_only: bool) -> Agent {
-    agent_bounded(https_only, Timeouts::PRODUCT)
-}
-
-/// [`agent`] with the bounds `timeouts`.
-pub fn agent_bounded(https_only: bool, timeouts: Timeouts) -> Agent {
+/// An agent as the module doc says, `https` only unless `https_only` is false.
+fn agent(https_only: bool, timeouts: Timeouts) -> Agent {
     Agent::with_parts(
         config(https_only, timeouts),
         DefaultConnector::default(),
-        Ipv4First(DefaultResolver::default()),
+        Guarded(Ipv4First(DefaultResolver::default())),
     )
 }
 
@@ -125,48 +119,19 @@ pub fn agent_bounded(https_only: bool, timeouts: Timeouts) -> Agent {
 #[derive(Debug)]
 pub struct Line {
     agent: Mutex<Agent>,
-    /// Makes the next one when this one is hung up.
-    kind: Kind,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Kind {
-    Ours { https_only: bool, timeouts: Timeouts },
-    ForAddOns,
-}
-
-impl Kind {
-    fn agent(self) -> Agent {
-        match self {
-            Self::Ours { https_only, timeouts } => agent_bounded(https_only, timeouts),
-            Self::ForAddOns => Agent::with_parts(
-                config(false, Timeouts::PRODUCT),
-                DefaultConnector::default(),
-                Guarded(Ipv4First(DefaultResolver::default())),
-            ),
-        }
-    }
+    https_only: bool,
+    timeouts: Timeouts,
 }
 
 impl Line {
     pub fn new(https_only: bool, timeouts: Timeouts) -> Self {
-        Self::of(Kind::Ours { https_only, timeouts })
-    }
-
-    /// A line for the requests of add-ons (module doc, Where an add-on's request may end).
-    pub fn for_add_ons() -> Self {
-        Self::of(Kind::ForAddOns)
-    }
-
-    fn of(kind: Kind) -> Self {
-        Self { agent: Mutex::new(kind.agent()), kind }
+        Self { agent: Mutex::new(agent(https_only, timeouts)), https_only, timeouts }
     }
 
     /// The line whose first calls go through `agent`, until it is hung up.
     #[cfg(test)]
     pub(crate) fn over(agent: Agent) -> Self {
-        let kind = Kind::Ours { https_only: false, timeouts: Timeouts::PRODUCT };
-        Self { agent: Mutex::new(agent), kind }
+        Self { agent: Mutex::new(agent), https_only: false, timeouts: Timeouts::PRODUCT }
     }
 
     /// The agent for a call that starts now.
@@ -176,7 +141,7 @@ impl Line {
 
     /// Closes every connection and fails the calls in flight (module doc, Hanging up).
     pub fn hang_up(&self) {
-        let fresh = self.kind.agent();
+        let fresh = agent(self.https_only, self.timeouts);
         let old = {
             let mut agent = self.agent.lock().unwrap_or_else(PoisonError::into_inner);
             std::mem::replace(&mut *agent, fresh)
@@ -211,7 +176,7 @@ pub fn is_at_home(address: IpAddr) -> bool {
     }
 }
 
-/// Whether an add-on's request may go there, `is_plain` over `http` (module doc).
+/// Whether a request may go there, `is_plain` over `http` (module doc).
 fn may_be_dialled(address: IpAddr, is_plain: bool) -> bool {
     let address = address.to_canonical();
     let is_near = match address {
@@ -254,7 +219,7 @@ impl<R: Resolver> Resolver for Guarded<R> {
     }
 }
 
-/// The configuration of [`agent_bounded`].
+/// The configuration of an agent.
 pub fn config(https_only: bool, timeouts: Timeouts) -> Config {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
@@ -419,6 +384,17 @@ mod tests {
             for url in ["http://lamp.local/", "https://lamp.local/"] {
                 assert_eq!(dialled(url, &[shut]), [""; 0], "{url} {shut}");
             }
+        }
+    }
+
+    /// Every line looks where it dials, also after it was hung up. No computer has this address.
+    #[test]
+    fn a_line_is_guarded_from_its_first_call_on() {
+        let line = Line::new(false, Timeouts::PRODUCT);
+        for _ in 0..2 {
+            let error = line.agent().get("http://0.0.0.0:9/").call().unwrap_err();
+            assert!(matches!(&error, ureq::Error::Other(why) if why.is::<Shut>()), "{error}");
+            line.hang_up();
         }
     }
 

@@ -228,6 +228,49 @@ fn a_strangers_storage_is_asked_about_by_its_host_and_after_a_no_only_by_a_click
     assert_eq!(asked(&app).1, "store.example");
 }
 
+/// Regression: a yes to a stranger's storage held for every host a later version of it asked for.
+#[test]
+fn a_yes_to_a_strangers_storage_ends_when_it_may_reach_another_host() {
+    let place = Place::new("more-hosts");
+    let version = |hosts: &[&str]| {
+        let signed = Signed { account: "a".to_owned() };
+        let content = Content::Storage(Box::new(Storage::new("Backspin Cloud", signed)));
+        let (view, content) = (ViewId(ASKED), Blob(encode(&content)));
+        let hosts = hosts.iter().map(|host| Permission::Internet((*host).to_owned()));
+        let own = [Permission::Storage, Permission::SendClips];
+        let permissions: Vec<_> = own.into_iter().chain(hosts).collect();
+        let storage = Contribution::new("storage", Where::Storage, "Backspin Cloud");
+        let setup = may(&permissions, vec![storage]);
+        let shown = vec![FromAddon::Shown { view, revision: 1, content }];
+        let module = Module::new(setup.clone()).on("Show", "", shown).made();
+        write_package(&place.paths.user_packages_dir().join("cloudy"), "cloudy", &module, setup);
+    };
+    version(&["store.example"]);
+    let (seams, _pipe) = storages("hosts-1", KeyStore::in_memory());
+    let host: Host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    app.switch("cloudy", true);
+    let (ask, to) = asked(&app);
+    assert_eq!(to, "store.example");
+    app.answer(ask, encode(&true));
+    app.state("cloudy", |own| own.storage.is_some());
+    drop((app, host));
+
+    version(&["store.example", "more.example"]);
+    let (seams, _pipe) = storages("hosts-2", KeyStore::in_memory());
+    let _host: Host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    let to = app.until(|notice| match notice {
+        FromHost::AskToSend { to, .. } => Some(to),
+        FromHost::Addons(own) | FromHost::Welcome { addons: own, .. } => {
+            assert!(own.iter().all(|own| own.storage.is_none()), "it goes on without a question");
+            None
+        }
+        _ => None,
+    });
+    assert_eq!(to, "more.example, store.example");
+}
+
 /// What an add-on heard or saw may go along with the clips, so the question says it.
 #[test]
 fn the_question_says_whether_the_add_on_heard_or_saw_the_user() {

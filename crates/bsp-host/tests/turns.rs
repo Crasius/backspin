@@ -175,6 +175,43 @@ fn an_add_on_that_knows_the_user_asks_before_it_opens_a_page_or_a_sign_in() {
     }
 }
 
+/// Regression: the button of a notice opened an address of an add-on that knows the user, and
+/// nobody was asked. After a no the notice says its words and has no button.
+#[test]
+fn a_notice_offers_an_address_of_who_knows_the_user_only_after_a_yes() {
+    let place = Place::new("knows-notice");
+    let wish = |permission| Wish { permission, reason: "for the test".to_owned() };
+    let own = Setup { permissions: vec![wish(Permission::SendClips)], ..setup() };
+    let opens = Some(Target::Url("https://one.example/?said=hello".to_owned()));
+    let notice = Op::Tell { text: "Done".to_owned(), is_error: false, opens: opens.clone() };
+    let module = Module::new(own.clone()).on("Show", "", vec![shown()]);
+    let module = module.on("Act", "", vec![does(1, notice)]).made();
+    place.package("own", &module, Some(own));
+    let data = place.paths.addon_data_dir("own");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("knows-user"), "").unwrap();
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.switch("own", true);
+    let no = Fault { kind: FaultKind::Declined, text: "No".to_owned() };
+    for (word, button) in [(Err(no), None), (Ok(Blob(encode(&true))), opens)] {
+        click(&app, "own");
+        let ask = app.until(|notice| match notice {
+            FromHost::AskToSend { ask, to, .. } => {
+                assert_eq!(to, "one.example");
+                Some(ask)
+            }
+            FromHost::Ask { op, .. } => panic!("nobody was asked: {op:?}"),
+            _ => None,
+        });
+        app.send(ToHost::Answer { ask, result: word });
+        let (ask, op) = asked(&app);
+        let Op::Tell { text, opens, .. } = op else { panic!("it says something: {op:?}") };
+        assert_eq!((text.as_str(), opens), ("Done", button));
+        app.answer(ask, encode(&()));
+    }
+}
+
 #[test]
 fn a_question_comes_up_where_the_click_was() {
     let place = Place::new("window");

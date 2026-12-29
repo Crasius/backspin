@@ -201,6 +201,8 @@ impl Reply {
     /// The JSON of the answer as a type.
     pub fn json<T: DeserializeOwned>(&self) -> Result<T> {
         let read = serde_json::from_slice(&self.0.body.0);
-        read.map_err(|error| Error::from(error).context("The answer has another form than expected"))
+        read.map_err(|error| {
+            Error::from(error).context("The answer has another form than expected")
+        })
     }
 }

@@ -22,7 +22,9 @@ pub enum Question {
     Clip(ClipId),
     Clips(Query),
     /// Its settings; with a game, as they hold for that game.
-    Settings { game: Option<String> },
+    Settings {
+        game: Option<String>,
+    },
     /// A value it saved, by name.
     Saved(String),
     /// Whether a secret is set. Its value never comes back to an add-on.
@@ -75,12 +77,24 @@ pub enum Op {
 
     // Its own data.
     /// Keeps a value under a name; an empty blob removes it.
-    Save { name: String, value: Blob },
-    SaveSettings { game: Option<String>, value: Blob },
+    Save {
+        name: String,
+        value: Blob,
+    },
+    SaveSettings {
+        game: Option<String>,
+        value: Blob,
+    },
     /// Asks the user for a secret in a dialog of the app, or sets one from a field. Nothing.
-    SetSecret { name: String, value: Option<String> },
+    SetSecret {
+        name: String,
+        value: Option<String>,
+    },
     /// Keeps a picture; the app shows it as [`Picture::Kept`].
-    KeepPicture { name: String, data: Blob },
+    KeepPicture {
+        name: String,
+        data: Blob,
+    },
 
     // Clips.
     Clips(ClipOp),
@@ -89,32 +103,64 @@ pub enum Op {
     /// [`HttpReply`]
     Http(HttpRequest),
     /// A file of a declared folder ([`Permission::Files`]). [`Blob`]
-    ReadFile { root: String, path: String },
+    ReadFile {
+        root: String,
+        path: String,
+    },
     /// The names in a declared folder. `Vec<String>`
-    ListFiles { root: String, path: String },
+    ListFiles {
+        root: String,
+        path: String,
+    },
     /// Serves one clip on the home network until the ticket is dropped. First an [`Offer`] as
     /// progress, then, when it was fetched once, nothing.
-    Offer { file: Media, title: String },
+    Offer {
+        file: Media,
+        title: String,
+    },
 
     // The user.
     /// `bool`
-    Confirm { title: String, text: String, yes: String, is_danger: bool },
+    Confirm {
+        title: String,
+        text: String,
+        yes: String,
+        is_danger: bool,
+    },
     /// A quiet line at the edge of the window. Nothing.
-    Tell { text: String, is_error: bool, opens: Option<Target> },
+    Tell {
+        text: String,
+        is_error: bool,
+        opens: Option<Target>,
+    },
     /// Opens something. Nothing.
     Open(Target),
     Copy(String),
     /// `Option<String>`, the folder the user picked.
-    PickFolder { title: String },
+    PickFolder {
+        title: String,
+    },
     /// A dialog of its own; the ticket ends when it closes. The view comes through `Show`.
-    Sheet { id: String, title: String, subject: Blob },
-    CloseSheet { id: String },
+    Sheet {
+        id: String,
+        title: String,
+        subject: Blob,
+    },
+    CloseSheet {
+        id: String,
+    },
 
     // Work the user can watch.
     /// A line in the activity list until the ticket is dropped.
-    Job { title: String },
+    Job {
+        title: String,
+    },
     /// How far the job of that ticket is, 0 to 1.
-    JobProgress { job: u64, part: Option<f32>, text: String },
+    JobProgress {
+        job: u64,
+        part: Option<f32>,
+        text: String,
+    },
 
     // Pictures and sound.
     Media(MediaOp),
@@ -124,19 +170,40 @@ pub enum Op {
 
     // Other add-ons.
     /// Calls a method of an interface another add-on provides. The method's result as a blob.
-    Call { interface: String, method: String, args: Blob },
+    Call {
+        interface: String,
+        method: String,
+        args: Blob,
+    },
 }
 
 /// What can be done to clips.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ClipOp {
-    Tag { clips: Vec<ClipId>, add: Vec<String>, remove: Vec<String> },
-    SetTitle { clip: ClipId, title: String },
-    SetFavourite { clips: Vec<ClipId>, is_on: bool },
+    Tag {
+        clips: Vec<ClipId>,
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
+    SetTitle {
+        clip: ClipId,
+        title: String,
+    },
+    SetFavourite {
+        clips: Vec<ClipId>,
+        is_on: bool,
+    },
     /// Keeps what the add-on knows about a clip, under its own id; an empty blob removes it.
-    SetFact { clip: ClipId, name: String, value: Blob },
+    SetFact {
+        clip: ClipId,
+        name: String,
+        value: Blob,
+    },
     /// Uses a picture as the clip's own.
-    SetPicture { clip: ClipId, picture: Picture },
+    SetPicture {
+        clip: ClipId,
+        picture: Picture,
+    },
     /// Moves clips to the bin after the app asked the user.
     Delete(Vec<ClipId>),
 }
@@ -147,9 +214,15 @@ pub enum Target {
     /// A page of an add-on (its own when the id has no `/`).
     Page(String),
     Settings(String),
-    Clip { clip: ClipId, at: Option<Span> },
+    Clip {
+        clip: ClipId,
+        at: Option<Span>,
+    },
     /// The wall with these clips only.
-    Wall { title: String, clips: Vec<ClipId> },
+    Wall {
+        title: String,
+        clips: Vec<ClipId>,
+    },
     /// An address in the browser.
     Url(String),
     /// A clip's file in Windows' Explorer.
@@ -180,7 +253,10 @@ pub enum Body {
     Bytes(Blob),
     File(Media),
     /// `multipart/form-data`: fields, then files as field name, file name and file.
-    Form { fields: Vec<(String, String)>, files: Vec<(String, String, Media)> },
+    Form {
+        fields: Vec<(String, String)>,
+        files: Vec<(String, String, Media)>,
+    },
 }
 
 /// Answers at any status; an error is only a request that got no answer.
@@ -282,14 +358,23 @@ pub struct Cover {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum RecorderOp {
     /// Saves the last `length` as a clip, as the key does.
-    SaveClip { length: Option<Span> },
-    Bookmark { label: String },
+    SaveClip {
+        length: Option<Span>,
+    },
+    Bookmark {
+        label: String,
+    },
     /// Records until the ticket is dropped. The user's own recording goes first: while one runs
     /// this is refused at once ([`FaultKind::Busy`]), and it never ends one. A recording the
     /// user stops by hand is over: the add-on's next one starts with the next run of the game.
-    Record { title: String },
+    Record {
+        title: String,
+    },
     /// What the game says now; written into every clip that is cut from here on.
-    Now { name: String, value: Blob },
+    Now {
+        name: String,
+        value: Blob,
+    },
     /// Something happened in the game.
     Moments(Vec<Happened>),
 }

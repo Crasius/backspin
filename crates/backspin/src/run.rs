@@ -142,7 +142,9 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
     let Some(program) = with(|own| own.program.borrow().clone()) else { return Vec::new() };
     match message {
         ToAddon::Setup => say(FromAddon::Setup(Box::new(program.setup()))),
-        ToAddon::Show { view, contribution, subject } => show(&program, view, contribution, subject),
+        ToAddon::Show { view, contribution, subject } => {
+            show(&program, view, contribution, subject)
+        }
         ToAddon::Hide(view) => with(|own| {
             own.views.borrow_mut().remove(&view);
         }),
@@ -173,7 +175,11 @@ fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: 
         Some(sheet) => (Rc::clone(&sheet.draw), Rc::clone(&sheet.owner)),
         None => match program.draw(&contribution) {
             Some(draw) => (draw, program.owner()),
-            None => return crate::warn(format!("The app asked for `{contribution}`, which is not in `setup`")),
+            None => {
+                return crate::warn(format!(
+                    "The app asked for `{contribution}`, which is not in `setup`"
+                ));
+            }
         },
     };
     let live = Live {
@@ -213,9 +219,8 @@ fn act(view: ViewId, revision: u64, action: u32, value: Value) {
 /// Draws what is stale and runs what is awake until nothing is left to do.
 fn settle() {
     loop {
-        let task = with(|own| {
-            own.awake.0.lock().unwrap_or_else(PoisonError::into_inner).pop_first()
-        });
+        let task =
+            with(|own| own.awake.0.lock().unwrap_or_else(PoisonError::into_inner).pop_first());
         if let Some(task) = task {
             poll(task);
             continue;
@@ -344,7 +349,9 @@ pub(crate) fn drawing() -> Option<ViewId> {
 /// Has these views drawn again.
 pub(crate) fn redraw(views: impl IntoIterator<Item = ViewId>) {
     let drawing = drawing();
-    with(|own| own.stale.borrow_mut().extend(views.into_iter().filter(|view| Some(*view) != drawing)));
+    with(|own| {
+        own.stale.borrow_mut().extend(views.into_iter().filter(|view| Some(*view) != drawing))
+    });
 }
 
 /// Adds a message to what comes back from this turn.

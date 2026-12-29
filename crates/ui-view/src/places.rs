@@ -172,7 +172,8 @@ impl Places {
         }
         added.sort_by_key(|added| added.contribution.order);
         // A view of an add-on that is off is gone at once.
-        let is_off = |key: &&Key| !addons.iter().any(|addon| addon.is_on && addon.package.id == key.0);
+        let is_off =
+            |key: &&Key| !addons.iter().any(|addon| addon.is_on && addon.package.id == key.0);
         let gone: Vec<Key> = self.open.borrow().keys().filter(is_off).cloned().collect();
         for key in gone {
             self.close(&key);

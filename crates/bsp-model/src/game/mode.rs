@@ -10,12 +10,16 @@
 //!   integration status carries (`SourceState::ModeOff`); labels may change, keys never do.
 
 use bsp_i18n::Text;
+use serde::{Deserialize, Serialize};
+
+use crate::kept::{self, Str};
 
 /// One match mode of a game (module doc).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModeDef {
     /// The settings file's key (`competitive`).
-    pub key: &'static str,
+    #[serde(deserialize_with = "kept::text")]
+    pub key: Str,
     /// The mode's name on its switch and in the summary ("Competitive and Premier").
     pub label: Text,
     /// The match in a sentence: "Auto clips are off in {this}." In a language with cases it has

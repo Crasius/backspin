@@ -2,7 +2,7 @@
 //! `r5apex.exe`), auto clips through screen rules. The game's own event stream, the `LiveAPI`,
 //! sends events only in custom matches, and the game writes no log or match file to read
 //! (rule `detect`, DT-01; `docs/games.md`, Apex Legends). The crate holds data only: one HUD
-//! profile per HUD language under `hud/<code>/` (`profile.json`, `manifest.json` and the 1-bit
+//! profile per HUD language under `game/hud/<code>/` (`profile.json`, `manifest.json` and the 1-bit
 //! text masks, DT-08), which `bsp-detect` loads and checks, and the event kinds those profiles
 //! name (module `events`).
 //!
@@ -11,7 +11,7 @@
 //!   white words `KNOCKED DOWN`, the skull and `ELIMINATED`, `ASSIST, KNOCKED DOWN` or
 //!   `ASSIST, ELIMINATION`, then the enemy's name, red for the player's own knock or elimination
 //!   and white for an assist; or `SQUAD WIPE` and the points it brings. The English profile
-//!   (`hud/en/`, version 2) reads the words with their names (`bsp_detect::banner`): beside the
+//!   (`game/hud/en/`, version 2) reads the words with their names (`bsp_detect::banner`): beside the
 //!   knock and elimination words a name in red or in any bright colour, since enemy names can show
 //!   pink, yellow or white; the assist words read whole even where a 1080p picture sets `ASSIST,`
 //!   apart from the rest (an action's own word gap). Control's `+<n> RATINGS KILLED <name>` and
@@ -25,7 +25,7 @@
 //! - **Not built.** A death event, the match win, the ranked points, a mode
 //!   facet and the `LiveAPI` for custom matches; why not, the numbers per mode, the limits and
 //!   what is still to be checked: `docs/games.md`, Apex Legends.
-//! - **What the HUD rules need of the game's settings** ([`HUD_NEEDS`]): the language
+//! - **What the HUD rules need of the game's settings** ([`HudNeeds`]): the language
 //!   Steam runs the game in, read from its app manifest; an install from the EA app keeps it in
 //!   the EA app's settings, not known where, so its page shows the language list alone. The
 //!   knock, elimination, assist and squad wipe lines read whatever the name's colour, so every
@@ -39,28 +39,21 @@ pub mod events;
 
 bsp_i18n::catalog!("en", "de", "es");
 
-use bsp_i18n::{Text, text};
-use bsp_integration::language::steam_manifest_language;
+use bsp_i18n::text;
 use bsp_integration::{
-    ColourNeed, ElementRole, Fact, FactKind, Game, HudDef, HudElement, HudNeeds, HudPart, Setting,
-    SettingFile, SourceAbout, hud_language,
+    Code, ColourNeed, ElementRole, Fact, FactKind, Game, HudDef, HudElement, HudLanguage, HudNeeds,
+    HudPart, Setting, SettingFile, SettingRead, SourceAbout,
 };
 use bsp_model::game::GameSource;
 
-/// The tile's built-in picture for an install from the EA app, which leaves no Steam
-/// art: Steam's library header of the game, 460 by 215, from a Steam library cache.
-pub const ART_HEADER: &[u8] = include_bytes!("../art/header.jpg");
-/// The banner's built-in picture: Steam's library hero of the game, scaled to 1280 wide.
-pub const ART_HERO: &[u8] = include_bytes!("../art/hero.jpg");
-/// The credit of the built-in art: whose pictures they are.
-pub const ART_CREDIT: Text = text!("credit");
-
 /// Apex Legends (crate doc).
 pub const GAME: Game = Game {
+    words: &WORDS,
     id: "apex-legends",
     name: "Apex Legends",
     executables: &["r5apex.exe", "r5apex_dx12.exe"],
     steam_app_id: Some(1_172_470),
+    art_credit: Some(text!("credit")),
     modes: &[],
     rounds: false,
     round_ends: &[],
@@ -95,33 +88,14 @@ pub const GAME: Game = Game {
     log: None,
     report: None,
     hud: Some(HudDef {
-        languages: &[hud_language!(
-            "en",
-            [
-                "profile.json",
-                "manifest.json",
-                "knocked.png",
-                "eliminated.png",
-                "eliminated_kill_leader.png",
-                "eliminated_plain.png",
-                "killed.png",
-                "kill_assist.png",
-                "assist_elimination.png",
-                "assist_elimination_plain.png",
-                "assist_knocked.png",
-                "squad_wipe.png"
-            ]
-        )],
+        languages: &[HudLanguage::of("en")],
+        needs: HudNeeds {
+            language: Some(Setting {
+                file: SettingFile::SteamManifest,
+                read: SettingRead::SteamLanguage,
+            }),
+            colours: ColourNeed::Any,
+        },
     }),
+    code: Code::NONE,
 };
-
-/// What Apex Legends' HUD rules need of its settings (crate doc).
-pub const HUD_NEEDS: HudNeeds = HudNeeds {
-    language: Some(Setting { file: SettingFile::SteamManifest, read: steam_language }),
-    colours: ColourNeed::Any,
-};
-
-/// Steam's language of the game from its app manifest's text.
-fn steam_language(text: &str) -> Option<String> {
-    steam_manifest_language(text).map(str::to_owned)
-}

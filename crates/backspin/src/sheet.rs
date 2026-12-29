@@ -59,11 +59,8 @@ pub fn open<S: Sheet>(title: impl Into<String>, sheet: S) {
     run::open_sheet(id.clone(), Rc::new(open));
 
     let running = run::spawn(id.clone(), Some(Box::pin(async move { sheet.run().await })));
-    let closed = run::work_only(Op::Sheet {
-        id: id.clone(),
-        title: title.into(),
-        subject: Blob::default(),
-    });
+    let closed =
+        run::work_only(Op::Sheet { id: id.clone(), title: title.into(), subject: Blob::default() });
     run::keep_instance(Rc::new(Newest(id.clone())));
     let wait = async move {
         let result = closed.await;

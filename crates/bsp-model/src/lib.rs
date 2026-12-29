@@ -30,6 +30,8 @@ pub mod event;
 pub mod exe;
 pub mod game;
 pub mod ids;
+pub mod kept;
+#[cfg_attr(not(windows), path = "platform/portable.rs")]
 mod platform;
 #[cfg(any(test, feature = "test-support"))]
 pub mod scratch;

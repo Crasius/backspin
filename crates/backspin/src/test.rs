@@ -78,9 +78,7 @@ impl Library {
                 Answer::Settings(settings.get(&game).or_else(|| settings.get(&None)).cloned())
             }
             Question::Saved(name) => Answer::Saved(self.saved.borrow().get(&name).cloned()),
-            Question::HasSecret(name) => {
-                Answer::HasSecret(self.secrets.borrow().contains(&name))
-            }
+            Question::HasSecret(name) => Answer::HasSecret(self.secrets.borrow().contains(&name)),
             Question::Running => Answer::Running(self.running.borrow().clone()),
             Question::Words => Answer::Words(None),
         }
@@ -226,7 +224,11 @@ impl<T: Addon> TestApp<T> {
 
     pub fn game_starts(&mut self, game: &str) {
         *self.library.running.borrow_mut() = Some(game.to_owned());
-        let run = GameRun { game: game.to_owned(), started: self.library.now.get(), ..GameRun::default() };
+        let run = GameRun {
+            game: game.to_owned(),
+            started: self.library.now.get(),
+            ..GameRun::default()
+        };
         self.event(&crate::event::GameStarted(run));
         self.tell(ToAddon::Changed(Changed::Running));
     }
@@ -412,7 +414,8 @@ impl<T: Addon> TestApp<T> {
 
     fn work(&mut self, ticket: Ticket, op: Op, next: &mut VecDeque<ToAddon>) {
         self.did.push(op.clone());
-        let mut progress = |data: Vec<u8>| next.push_back(ToAddon::Progress { ticket, data: Blob(data) });
+        let mut progress =
+            |data: Vec<u8>| next.push_back(ToAddon::Progress { ticket, data: Blob(data) });
         let result = match &op {
             Op::Job { .. } | Op::Sheet { .. } => return self.open.push((ticket, op)),
             Op::Offer { .. } => {
@@ -562,7 +565,8 @@ fn find(node: &Node, name: &str, on: On) -> Option<u32> {
         Kind::Menu { entries, .. } => entry(entries, name),
         _ => None,
     });
-    in_menu.or_else(|| node.children.iter().chain(&node.tools).find_map(|child| find(child, name, on)))
+    in_menu
+        .or_else(|| node.children.iter().chain(&node.tools).find_map(|child| find(child, name, on)))
 }
 
 fn entry(entries: &[backspin_contract::view::MenuEntry], name: &str) -> Option<u32> {

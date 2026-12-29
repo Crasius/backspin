@@ -58,7 +58,8 @@ fn said(field: &Field) -> syn::Result<Says> {
                 }
                 "step" => {
                     let step: Expr = meta.value()?.parse()?;
-                    says.drawn.push(quote! { step: ::core::option::Option::Some(f64::from(#step)), });
+                    says.drawn
+                        .push(quote! { step: ::core::option::Option::Some(f64::from(#step)), });
                 }
                 "unit" => {
                     let unit: Lit = meta.value()?.parse()?;
@@ -93,9 +94,8 @@ fn last_name(ty: &Type) -> String {
     path.path.segments.last().map(|last| last.ident.to_string()).unwrap_or_default()
 }
 
-const DRAWN: &[&str] = &[
-    "bool", "String", "Secret", "u8", "u16", "u32", "u64", "usize", "i32", "i64", "f32", "f64",
-];
+const DRAWN: &[&str] =
+    &["bool", "String", "Secret", "u8", "u16", "u32", "u64", "usize", "i32", "i64", "f32", "f64"];
 
 pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
     let named = match &input.data {

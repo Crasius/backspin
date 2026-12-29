@@ -134,7 +134,11 @@ impl<V> View<V> {
 
     /// Puts these clips on the wall when it is clicked, at once and without asking the add-on.
     #[must_use]
-    pub fn shows(mut self, title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>) -> Self {
+    pub fn shows(
+        mut self,
+        title: impl Into<String>,
+        clips: impl IntoIterator<Item = ClipId>,
+    ) -> Self {
         let (title, clips) = (title.into(), clips.into_iter().collect());
         self.look.shows = Some(Shows { title, clips });
         self

@@ -4,9 +4,9 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use backspin_contract::Blob;
 use backspin_contract::package;
 use backspin_contract::place::Subject;
-use backspin_contract::Blob;
 
 use crate::Addon;
 use crate::action::Task;

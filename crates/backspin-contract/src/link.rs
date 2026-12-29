@@ -47,31 +47,75 @@ pub enum Who {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToHost {
     /// First, once.
-    Hello { who: Who, contract: u32 },
-    Show { view: ViewId, addon: String, contribution: String, about: About },
+    Hello {
+        who: Who,
+        contract: u32,
+    },
+    Show {
+        view: ViewId,
+        addon: String,
+        contribution: String,
+        about: About,
+    },
     Hide(ViewId),
-    Act { view: ViewId, revision: u64, action: u32, value: Value },
-    Run { addon: String, contribution: String, about: About },
+    Act {
+        view: ViewId,
+        revision: u64,
+        action: u32,
+        value: Value,
+    },
+    Run {
+        addon: String,
+        contribution: String,
+        about: About,
+    },
     /// The answer to a [`FromHost::Ask`].
-    Answer { ask: u64, result: Result<Blob, Fault> },
+    Answer {
+        ask: u64,
+        result: Result<Blob, Fault>,
+    },
     /// How far the work of a [`FromHost::Ask`] is.
-    Progress { ask: u64, data: Blob },
+    Progress {
+        ask: u64,
+        data: Blob,
+    },
     /// These clips changed; an empty list means anything may have.
     ClipsChanged(Vec<ClipId>),
-    Switch { addon: String, is_on: bool },
+    Switch {
+        addon: String,
+        is_on: bool,
+    },
     /// The user takes a permission back, or gives it again.
-    Allow { addon: String, permission: crate::package::Permission, is_allowed: bool },
+    Allow {
+        addon: String,
+        permission: crate::package::Permission,
+        is_allowed: bool,
+    },
     /// The values of the add-on's settings, as an encoded map from key to value.
-    SaveSettings { addon: String, game: Option<String>, values: Blob },
+    SaveSettings {
+        addon: String,
+        game: Option<String>,
+        values: Blob,
+    },
     /// A secret the user typed; an empty one removes it.
-    SetSecret { addon: String, name: String, value: String },
+    SetSecret {
+        addon: String,
+        name: String,
+        value: String,
+    },
     CancelJob(u64),
     /// Puts a package (a folder or a file) into the user's add-ons.
-    Install { path: String },
+    Install {
+        path: String,
+    },
     /// Takes an add-on out; what it knows about clips stays.
-    Remove { addon: String },
+    Remove {
+        addon: String,
+    },
     /// Loads an add-on again from its folder: `backspin dev` built it anew.
-    Reload { addon: String },
+    Reload {
+        addon: String,
+    },
     /// The user's language, `en`.
     Language(String),
 }
@@ -79,22 +123,41 @@ pub enum ToHost {
 /// From the host to the app.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FromHost {
-    Welcome { contract: u32, addons: Vec<AddonState> },
+    Welcome {
+        contract: u32,
+        addons: Vec<AddonState>,
+    },
     /// The add-ons as they are now, the whole list.
     Addons(Vec<AddonState>),
     /// What a view shows: an encoded [`crate::place::Content`], in order and never put together.
     /// An empty one means: as before, with this revision for its actions.
-    Shown { view: ViewId, revision: u64, content: Blob },
+    Shown {
+        view: ViewId,
+        revision: u64,
+        content: Blob,
+    },
     /// The add-on behind a view stopped; its last content may stay until it is back.
     Resting(ViewId),
     /// Something only the app can do for an add-on: ask the user, open a page or a sheet, tell.
-    Ask { ask: u64, addon: String, op: Op },
+    Ask {
+        ask: u64,
+        addon: String,
+        op: Op,
+    },
     CancelAsk(u64),
     Jobs(Vec<JobState>),
     /// Something the user started in an add-on did not work.
-    Failed { addon: String, what: String, text: String },
+    Failed {
+        addon: String,
+        what: String,
+        text: String,
+    },
     /// A line an add-on wrote, for `backspin dev`.
-    Log { addon: String, level: crate::message::Level, text: String },
+    Log {
+        addon: String,
+        level: crate::message::Level,
+        text: String,
+    },
 }
 
 /// An add-on as the user knows it.

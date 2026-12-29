@@ -109,9 +109,9 @@ use backspin_contract::message::Level;
 pub use backspin_contract as contract;
 pub use backspin_macros::data;
 pub use error::{Context, Error, Result};
-pub use setup::Setup;
 #[doc(hidden)]
 pub use serde;
+pub use setup::Setup;
 pub use state::{Saved, State};
 
 /// An add-on: one struct, made once, that lives while the add-on is switched on.
@@ -192,9 +192,7 @@ macro_rules! export {
 pub mod prelude {
     pub use crate::action::{Dropped, With};
     pub use crate::clips::{ClipExt, Fact, fact};
-    pub use crate::contract::clip::{
-        Clip, ClipId, Moment, Origin, Span, Time, millis, mins, secs,
-    };
+    pub use crate::contract::clip::{Clip, ClipId, Moment, Origin, Span, Time, millis, mins, secs};
     pub use crate::contract::drawing::{Anchor, Color, Drawing, Shape};
     pub use crate::contract::message::GameRun;
     pub use crate::contract::op::{Media, Target, Track};
@@ -214,8 +212,7 @@ pub mod prelude {
         spacer, split, stack, stat, submenu, switch, tabs, text, text_field, title, toggle, wrap,
     };
     pub use crate::{
-        data,
-        Addon, Context, Error, Result, Saved, State, app, bail, clips, files, http, info, inject,
-        jobs, media, recorder, sheet, spawn, warn,
+        Addon, Context, Error, Result, Saved, State, app, bail, clips, data, files, http, info,
+        inject, jobs, media, recorder, sheet, spawn, warn,
     };
 }

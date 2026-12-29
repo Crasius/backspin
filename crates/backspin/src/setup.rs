@@ -230,11 +230,9 @@ impl<T: 'static> Setup<T> {
 
     /// Above the wall while its game is picked: `.game("..")` says which.
     pub fn wall_head(&mut self, view: impl Fn(&T, &str) -> View + 'static) -> More<'_> {
-        self.show(named(&view), Place::WallHead, "", move |this, subject, handlers| {
-            match subject {
-                Subject::Game(game) => Content::View(view(this, game).into_node(handlers)),
-                _ => Content::Nothing,
-            }
+        self.show(named(&view), Place::WallHead, "", move |this, subject, handlers| match subject {
+            Subject::Game(game) => Content::View(view(this, game).into_node(handlers)),
+            _ => Content::Nothing,
         })
     }
 
@@ -279,12 +277,13 @@ impl<T: 'static> Setup<T> {
         title: &str,
         make: impl Fn(&T, &[Clip]) -> Vec<Entry> + 'static,
     ) -> More<'_> {
-        let more = self.show(slug(title), Place::ClipMenu, title, move |this, subject, handlers| {
-            match subject {
-                Subject::Clips(clips) => Content::Menu(entries(make(this, clips), handlers)),
-                _ => Content::Nothing,
-            }
-        });
+        let more =
+            self.show(slug(title), Place::ClipMenu, title, move |this, subject, handlers| {
+                match subject {
+                    Subject::Clips(clips) => Content::Menu(entries(make(this, clips), handlers)),
+                    _ => Content::Nothing,
+                }
+            });
         more.0.asks = true;
         more
     }

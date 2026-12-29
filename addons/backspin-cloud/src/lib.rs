@@ -166,7 +166,8 @@ impl ProvideSigns for Cloud {
     async fn list(&self) -> Result<Vec<Stored>> {
         let stored = service::list().await?;
         // Asked after the list: that of another account, signed in meanwhile, judges no clip here.
-        let account = name_of(&service::account().await?.email);
+        let account = service::account().await.map_err(|unread| unread.why)?;
+        let account = name_of(&account.email);
         if account != self.known.read(|known| known.account.clone()) {
             return Err(Error::of(FaultKind::Busy, t!("why.other_account")));
         }

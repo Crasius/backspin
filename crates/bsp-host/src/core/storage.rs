@@ -245,7 +245,7 @@ fn layers(events: Sender<Event>, is_over: Arc<AtomicBool>) -> DrawsLayers {
     })
 }
 
-fn nobody(answer: &SyncSender<Result<Blob, Fault>>) {
+pub(super) fn nobody(answer: &SyncSender<Result<Blob, Fault>>) {
     // It has room for the add-on's answer and for this one; the first counts.
     let _hung_up = answer.try_send(Err(fault(FaultKind::Unreachable, GONE)));
 }

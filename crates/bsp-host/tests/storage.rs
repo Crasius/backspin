@@ -21,7 +21,7 @@ use backspin_contract::op::{Fault, HttpRequest, Op, Question, SignIn, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
 use backspin_contract::storage::{Folder, STORAGE, Signed, Storage, StorageOp};
-use backspin_contract::view::Tone;
+use backspin_contract::view::{Kind, Node, On, Tone, Value};
 use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::TargetId;
@@ -705,8 +705,57 @@ fn a_sign_in_in_the_browser_gives_requests_a_token_that_is_renewed() {
     assert!(again.starts_with("GET /account") && again.contains("Bearer access-2"), "{again}");
 }
 
-/// The shipped add-on from its settings to its page: the user types a folder, says yes to it, and
-/// moves a clip; the page says how many are there.
+/// What `node` or something in it does on `on`, where a setting or a button is called `name`.
+fn action(node: &Node, name: &str, on: On) -> Option<u32> {
+    let mut inside = node.children.iter().chain(&node.tools);
+    match &node.kind {
+        Kind::Setting { label } if label == name => inside.find_map(|own| own.action(on)),
+        Kind::Button { label, .. } if label == name => node.action(on),
+        _ => inside.find_map(|own| action(own, name, on)),
+    }
+}
+
+/// The page of view 1 as the app would have it.
+#[derive(Default)]
+struct Page {
+    revision: u64,
+    node: Node,
+}
+
+impl Page {
+    fn heard(&mut self, revision: u64, content: &[u8]) {
+        self.revision = revision;
+        // Nothing says "as before".
+        if !content.is_empty() {
+            let Content::View(node) = decode(content).unwrap() else { panic!("it is a page") };
+            self.node = node;
+        }
+    }
+
+    fn has(&self, part: &str) -> bool {
+        format!("{:?}", self.node).contains(part)
+    }
+
+    /// Waits until something in it reads `part`.
+    fn until(&mut self, app: &App, part: &str) {
+        while !self.has(part) {
+            let (revision, content) = app.until(|notice| match notice {
+                FromHost::Shown { revision, content, .. } => Some((revision, content)),
+                _ => None,
+            });
+            self.heard(revision, &content.0);
+        }
+    }
+
+    fn does(&self, app: &App, (name, on): (&str, On), value: Value) {
+        let action = action(&self.node, name, on).expect("the page has it");
+        app.send(ToHost::Act { view: ViewId(1), revision: self.revision, action, value });
+    }
+}
+
+/// The shipped add-on from its settings to its page: the user types a folder, saves it and moves a
+/// clip; the page says how many are there. Nobody asks whether clips may go to a place the user
+/// typed in themself.
 #[test]
 #[ignore = "needs the modules of addons/"]
 fn the_network_share_works_from_its_settings_to_its_page() {
@@ -724,36 +773,32 @@ fn the_network_share_works_from_its_settings_to_its_page() {
     app.switch("network-share", true);
     let at = package.setup.contributions.iter().find(|own| own.place == Where::Settings);
     app.show(1, "network-share", &at.expect("it has a page").id, About::None);
-    let page = |app: &App, words: &str| {
-        while !format!("{:?}", app.shown(1).1).contains(words) {}
-    };
-    page(&app, "No folder yet");
 
-    let values = serde_json::json!({ "folder": nas.display().to_string() });
-    let (addon, values) = ("network-share".to_owned(), Blob(encode(&values)));
-    app.send(ToHost::SaveSettings { addon, game: None, values });
-    let (ask, _) = asked(&app);
-    app.answer(ask, encode(&true));
+    let mut page = Page::default();
+    page.until(&app, "Set up where clips go to start.");
+    let folder = nas.display().to_string();
+    page.does(&app, ("Folder", On::Change), Value::Text(folder.clone()));
+    page.until(&app, &format!("{folder:?}"));
+    page.does(&app, ("Save and test", On::Click), Value::None);
     // The page may say so before the host does, so one wait takes both.
-    let (mut name, mut works) = (None, false);
+    let mut name = None;
     app.until(|notice| {
         match notice {
             FromHost::Addons(addons) => {
                 name = addons.into_iter().find_map(|own| own.storage).or(name.take());
             }
-            FromHost::Shown { content, .. } => {
-                let content: Content = decode(&content.0).unwrap();
-                works |= format!("{content:?}").contains("It works");
-            }
+            FromHost::Shown { revision, content, .. } => page.heard(revision, &content.0),
+            FromHost::AskToSend { to, .. } => panic!("the user is asked for {to}"),
             _ => {}
         }
-        (works && name.is_some()).then_some(())
+        (page.has("Reachable and writable") && name.is_some()).then_some(())
     });
     assert_eq!(name.as_deref(), Some("share"));
     // It is loaded again under its open page, which goes on.
     app.send(ToHost::Reload { addon: "network-share".to_owned() });
-    page(&app, "It works");
+    page = Page::default();
+    page.until(&app, "Reachable and writable");
     moves_clip(&pipe, CLIP);
     assert_eq!(videos_in(&nas).len(), 1);
-    page(&app, r#"value: "1", label: "copied""#);
+    page.until(&app, r#"value: Some("1"), label: "On the share""#);
 }

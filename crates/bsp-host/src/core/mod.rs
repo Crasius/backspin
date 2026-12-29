@@ -324,9 +324,7 @@ impl Core {
             }
             self.tell();
         }
-        // The end of the line is the answer: with one from here too, the recorder would count the same
-        // end twice on its question.
-        self.calls.clear();
+        self.end_calls();
         let ids: Vec<String> = self.addons.keys().cloned().collect();
         for id in ids {
             self.close(&id);

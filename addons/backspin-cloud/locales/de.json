@@ -97,7 +97,6 @@
     "not_allowed": "Dein Plan enthält das Teilen von Links nicht.",
     "not_allowed_none": "Dein Plan enthält das Teilen von Links nicht. Es wurde kein Link erstellt.",
     "signed_out": "Melde dich in den Einstellungen bei Backspin Cloud an, um Clips zu teilen.",
-    "watched": "über seinen Link wird er dort noch angesehen",
     "still_works": "Der Link funktioniert noch: {error}.",
     "not_made": "Es wurde kein Link erstellt: {error}.",
     "being_made": "Ein Link zu diesem Clip wird gerade erstellt.",
@@ -114,19 +113,14 @@
     "small": "Klein"
   },
   "note": {
-    "not_saved": "Die Einstellungen wurden nicht gespeichert: {error}.",
-    "not_started": "Die Anmeldung ist nicht gestartet: {error}.",
     "cancelled": "Die Anmeldung wurde abgebrochen.",
-    "ended": "Deine Anmeldung ist abgelaufen. Melde dich erneut an, um weiterzumachen.",
-    "no_browser": "Dein Browser ließ sich nicht öffnen: {error}.",
-    "nobody_back": "Aus dem Browser kam nichts zurück. Starte erneut."
+    "ended": "Deine Anmeldung ist abgelaufen. Melde dich erneut an, um weiterzumachen."
   },
   "waits": {
     "signed_out": "Melde dich bei Backspin Cloud an, um hochzuladen.",
     "no_answer": "Backspin Cloud antwortet nicht. Backspin versucht es von selbst erneut.",
     "unread": "Backspin Cloud hat noch nicht geantwortet.",
     "no_plan": "Wähle einen Plan, um hochzuladen.",
-    "no_recorder": "Der Recorder hat noch nicht gemeldet, dass kein Spiel läuft.",
     "away": "Melde dich in den Einstellungen bei Backspin Cloud an, um diesen Clip zu nutzen."
   },
   "badge": {
@@ -181,21 +175,15 @@
     "unfinished": "Unfertige Uploads auflisten",
     "clear": "Unfertigen Upload entfernen",
     "resume": "Upload fortsetzen",
-    "part": "Teil senden",
     "where": "Ziel der Teile abfragen",
-    "ask": "Clip anfordern",
-    "read": "Clip lesen",
-    "sign_in": "Anmelden"
+    "ask": "Clip anfordern"
   },
   "why": {
     "answered": "{what}: {why} (HTTP {status})",
-    "not_by_name": "Uploads lassen sich nicht nach dem Namen eines Clips auflisten",
     "no_clip": "diesen Clip gibt es nicht",
     "signed_out": "du bist bei Backspin Cloud abgemeldet",
     "foreign_link": "seine Adresse gehört nicht zu Backspin Cloud",
     "unreadable": "die Antwort war nicht zu verstehen",
-    "no_call": "diesen Aufruf gibt es nicht",
-    "broke_off": "die Antwort brach ab",
     "no_plan": "es läuft kein Plan",
     "no_links": "der Plan enthält keine Links",
     "full": "der Speicher ist voll",
@@ -208,22 +196,6 @@
     "service_busy": "der Dienst kann das gerade nicht",
     "missing": "in Backspin Cloud nicht vorhanden",
     "service_refused": "der Dienst hat es abgelehnt",
-    "no_address": "die Adresse des Dienstes lässt sich nicht aufrufen",
-    "no_refresh_token": "in der Antwort des Dienstes fehlt der Schlüssel zum Erneuern der Anmeldung",
-    "no_sign_in": "der Dienst kann dich gerade nicht anmelden",
-    "foreign_address": "der Dienst nannte eine Adresse, die nicht zu Backspin Cloud gehört",
-    "not_open": "der Upload ist nicht mehr offen",
-    "no_part_address": "der Dienst nannte die Adresse eines Teils nicht",
-    "finished_before": "der Upload wurde schon abgeschlossen",
-    "stopped": "gestoppt",
-    "bytes_not_taken": "der Speicher hat die Daten nicht angenommen",
-    "address_not_taken": "der Speicher hat die Adresse nicht angenommen",
-    "replaced": "wurde ersetzt",
-    "ends_before": "endet vor dieser Stelle",
-    "store_busy": "der Speicher kann das gerade nicht",
-    "store_refused": "der Speicher hat es abgelehnt",
-    "other_length": "der Dienst erwartet eine andere Länge",
-    "whole_clip": "der Speicher hat statt eines Teils den ganzen Clip gesendet",
     "other_account": "ein anderes Konto hat sich angemeldet",
     "of_call": "{what}: {why}"
   },

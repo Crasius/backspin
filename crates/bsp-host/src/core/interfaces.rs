@@ -14,6 +14,7 @@ use backspin_contract::package::Permission;
 use bsp_ipc::ClientId;
 
 use super::operations::Doing;
+use super::storage::nobody;
 use super::{Core, Own};
 use crate::library::fault;
 use crate::permission;
@@ -116,6 +117,17 @@ impl Core {
             Caller::Storage(answer) => {
                 // It does not wait any more when it was stopped meanwhile.
                 let _hung_up = answer.try_send(result);
+            }
+        }
+    }
+
+    /// Nobody answers the calls any more. For the recorder the end of the line says so: with an
+    /// answer too it would count the same end twice on its question. A storage's thread hears it
+    /// here, because the host's end waits for that thread.
+    pub(super) fn end_calls(&mut self) {
+        for (_, call) in self.calls.drain() {
+            if let Caller::Storage(answer) = call.caller {
+                nobody(&answer);
             }
         }
     }

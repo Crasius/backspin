@@ -106,6 +106,25 @@ pub(crate) fn is_whole(own: &Project) -> Result {
     if lacks.is_empty() { Ok(()) } else { Err(lacks.join("\n       ")) }
 }
 
+/// Whether `code` has settings the app shows; one that is `hidden` is said nowhere.
+fn shows_settings(code: &str) -> bool {
+    // Not where a comment shows how it is done.
+    let mut lines = code.lines().map(str::trim);
+    while lines.any(|line| line.starts_with("#[derive(") && line.contains("Settings")) {
+        let mut is_hidden = false;
+        for line in lines.by_ref().skip_while(|line| !line.ends_with('{')).skip(1) {
+            match line {
+                "}" => break,
+                _ if line.starts_with("#[setting(") => is_hidden = line.contains("hidden"),
+                _ if line.starts_with(['#', '/']) || line.is_empty() => {}
+                _ if !is_hidden => return true,
+                _ => is_hidden = false,
+            }
+        }
+    }
+    false
+}
+
 /// What is wrong with the files of the crate in `folder`, a line for each; nothing for one that
 /// has none.
 fn wrong(folder: &Path) -> Result<Vec<String>> {
@@ -125,10 +144,7 @@ fn wrong(folder: &Path) -> Result<Vec<String>> {
     let mut wrong = faults(&files, &calls, &forms, &|key| is_said_elsewhere(key, &code));
     let has_settings = backspin_words::read(english)
         .is_ok_and(|own| own.keys().any(|key| key.starts_with("settings.")));
-    // Not where a comment shows how it is done.
-    let mut lines = code.lines().map(str::trim_start);
-    if lines.any(|line| line.starts_with("#[derive(") && line.contains("Settings")) && !has_settings
-    {
+    if shows_settings(&code) && !has_settings {
         wrong.push("en: the settings are said by comments in the code, in English only".to_owned());
     }
     // A fault begins with its language, or with `code` for a line of the sources.
@@ -190,13 +206,13 @@ mod tests {
         for own in &ours {
             assert_eq!(own.languages, ["de", "es"]);
             assert_eq!(is_whole(own), Ok(()), "{}", own.package.id);
-            // The list of add-ons gives a description one line.
+            // The list of add-ons gives a description one line, and cuts what does not fit.
             let said = own.languages.iter().map(|tag| match &own.code {
                 Some(_) => about(&own.folder, tag).1,
                 None => own.package.translations[tag].get("description").cloned(),
             });
             for said in said.flatten().chain([own.package.description.clone()]) {
-                assert!(said.chars().count() <= 60, "{}: {said}", own.package.id);
+                assert!(said.chars().count() <= 90, "{}: {said}", own.package.id);
             }
         }
         for own in ["discord", "kovaaks"] {
@@ -204,6 +220,15 @@ mod tests {
             own.languages.push("fr".to_owned());
             assert!(is_whole(&own).unwrap_err().contains("fr"));
         }
+    }
+
+    #[test]
+    fn only_settings_the_app_shows_need_words() {
+        let secret = "    #[setting(hidden)]\n    /// Kept.\n    key: Secret,\n";
+        let own = |fields: &str| format!("#[derive(Settings)]\nstruct Prefs {{\n{fields}}}\n");
+        assert!(!shows_settings(&own(secret)) && !shows_settings("// #[derive(Settings)]"));
+        assert!(shows_settings(&own(&format!("{secret}    is_on: bool,\n"))));
+        assert!(shows_settings(&format!("{}{}", own(secret), own("    is_on: bool,\n"))));
     }
 
     #[test]

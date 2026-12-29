@@ -222,7 +222,7 @@ fn pressed(d: &mut Drawer<'_, '_>, ui: &mut Ui, node: &Node) -> Option<Response>
     let button = if is_wide { button.min_width(ui.available_width()) } else { button };
     let response = button.show(ui);
     if response.clicked() {
-        clicked(d, node);
+        clicked(d, node, &response);
     }
     Some(response)
 }
@@ -418,12 +418,14 @@ fn choose(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, id: Id, (theirs, now): (usiz
     d.act(node, On::Change, Value::Index(u32::try_from(now).unwrap_or(u32::MAX)));
 }
 
-/// What a click on any node does.
-pub(crate) fn clicked(d: &mut Drawer<'_, '_>, node: &Node) {
+/// What a click on any node does, which is drawn at `response`.
+pub(crate) fn clicked(d: &mut Drawer<'_, '_>, node: &Node, response: &Response) {
     if let Some(shows) = &node.look.shows {
         d.painter.parts.show_on_wall(&d.added.addon, shows);
     }
-    d.act(node, On::Click, Value::None);
+    if d.act(node, On::Click, Value::None) {
+        d.painter.places.picked_at(response.rect, Some(response.id));
+    }
 }
 
 /// Whether a click on a node does something.
@@ -481,7 +483,7 @@ pub(crate) fn surface<'d>(
         if response.double_clicked() && node.action(On::Open).is_some() {
             d.act(node, On::Open, Value::None);
         } else if response.clicked() && takes_click(node) {
-            clicked(d, node);
+            clicked(d, node, &response);
         }
         response
     });

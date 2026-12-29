@@ -1,7 +1,8 @@
 //! An add-on's menus as the app's own: the same popup, the same keys.
 //!
 //! The app's menu opens one menu beside an entry; what an add-on nests deeper stands in that one,
-//! after a line.
+//! after a line. An entry with an action and entries is picked itself or as one of them
+//! ([`Entry::variants`]).
 
 use backspin_contract::view::{MenuEntry, Value};
 use egui::{Context, Key, KeyboardShortcut, Modifiers, Response, Ui};
@@ -14,6 +15,7 @@ use crate::painter::Drawer;
 pub(crate) fn show(d: &Drawer<'_, '_>, ui: &Ui, owner: &Response, entries: &[MenuEntry]) {
     if let Some(action) = pick(ui, owner, entries) {
         d.run(action, Value::None);
+        d.painter.places.picked_at(owner.rect, Some(owner.id));
     }
 }
 
@@ -26,22 +28,35 @@ pub(crate) fn pick(ui: &Ui, owner: &Response, entries: &[MenuEntry]) -> Option<u
     }
     let below: Vec<Vec<&MenuEntry>> = entries.iter().map(|entry| flat(&entry.entries)).collect();
     let made: Vec<Vec<Entry<'_>>> =
-        below.iter().map(|below| below.iter().map(|entry| item(entry)).collect()).collect();
-    let menus: Vec<Menu<'_>> = made.iter().map(|made| Menu::new(made)).collect();
+        entries.iter().zip(&below).map(|(entry, below)| beside(entry, below)).collect();
+    let menus: Vec<Menu<'_>> = entries
+        .iter()
+        .zip(&made)
+        .map(|(entry, made)| {
+            let note = Some(entry.note.as_str()).filter(|note| !note.is_empty());
+            Menu { note, ..Menu::new(made) }
+        })
+        .collect();
     let all: Vec<Entry<'_>> = entries
         .iter()
         .zip(&menus)
-        .map(
-            |(entry, menu)| {
-                if menu.entries.is_empty() { item(entry) } else { item(entry).submenu(menu) }
-            },
-        )
+        .map(|(entry, menu)| match entry.action {
+            _ if menu.entries.is_empty() => item(entry, false),
+            Some(_) => item(entry, false).variants(menu),
+            None => item(entry, false).submenu(menu),
+        })
         .collect();
     let Pick { entry, sub } = menu::show(ui, owner, &Menu::new(&all))?;
     match sub {
         Some(sub) => below.get(entry)?.get(sub)?.action,
         None => entries.get(entry)?.action,
     }
+}
+
+/// What stands beside `entry`: the ways it runs all have room for the check mark.
+fn beside<'a>(entry: &MenuEntry, below: &[&'a MenuEntry]) -> Vec<Entry<'a>> {
+    let is_way = entry.action.is_some();
+    below.iter().map(|entry| item(entry, is_way)).collect()
 }
 
 /// The entries of a menu with those below them behind it.
@@ -57,16 +72,19 @@ fn flat(entries: &[MenuEntry]) -> Vec<&MenuEntry> {
     all
 }
 
-fn item(entry: &MenuEntry) -> Entry<'_> {
+fn item(entry: &MenuEntry, is_way: bool) -> Entry<'_> {
     if entry.label.is_empty() {
         return Entry::Separator;
     }
-    let mut item = if entry.is_checked {
-        Entry::check(&entry.label, true)
+    let mut item = if entry.is_checked || is_way {
+        Entry::check(&entry.label, entry.is_checked)
     } else {
         let item = Entry::item(&entry.label);
         entry.icon.as_ref().map_or(item, |icon| item.with_icon(look::icon(icon)))
     };
+    if !entry.detail.is_empty() {
+        item = item.columns("", &entry.detail);
+    }
     if !entry.key.is_empty() {
         item = item.shortcut(&entry.key);
     }

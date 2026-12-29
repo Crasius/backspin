@@ -202,6 +202,13 @@ pub(super) struct Details {
     pub saved_by: String,
 }
 
+/// The side panel of a clip: it starts at its top the first time it shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Aside {
+    New,
+    Shown,
+}
+
 pub(super) struct Session {
     pub entry: ClipEntry,
     /// What the clip's copies do now, as the app last said (`Editor::set_copy_line`).
@@ -251,8 +258,7 @@ pub(super) struct Session {
     pub drag: Option<Drag>,
     pub hover: Hover,
     pub name: Name,
-    /// The side panel showed this clip already: it starts at its top.
-    pub has_aside_shown: bool,
+    pub aside: Aside,
 
     pub delete: Delete,
     pub cut: Cut,
@@ -295,7 +301,7 @@ impl Session {
             drag: None,
             hover: Hover::default(),
             name: Name::default(),
-            has_aside_shown: false,
+            aside: Aside::New,
 
             delete: Delete::Idle,
             cut: Cut::Idle,

@@ -217,9 +217,6 @@ fn the_filter_of_the_wall_is_kept_as_rules_and_changed_by_its_words() {
     app.clip(ace(&["best"]));
     app.clip(ace(&[]));
     app.clip(clip("valorant"));
-    app.use_tool("Save as collection", WallFilter::default(), []);
-    assert_eq!(app.failed().len(), 1, "a filter of nothing is no collection");
-
     let filter = WallFilter { game: Some("cs2".into()), ..WallFilter::default() };
     app.use_tool("Save as collection", filter, []);
     let id = opened(&app);

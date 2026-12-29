@@ -4891,6 +4891,7 @@ version = "0.7.3"
 dependencies = [
  "bsp-engine",
  "bsp-model",
+ "image",
  "resvg",
  "serde",
  "serde_json",

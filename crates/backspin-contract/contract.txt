@@ -483,6 +483,7 @@ Contribution
   order?: i32
   needs_video?: bool
   needs_track?: Option<Track>
+  needs_filter?: bool
   one_clip?: bool
   asks?: bool
   runs?: bool

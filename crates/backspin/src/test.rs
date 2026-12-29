@@ -783,7 +783,7 @@ impl<T: Addon> TestApp<T> {
     /// Uses a button above the wall while it shows these clips, narrowed so.
     ///
     /// # Panics
-    /// When the add-on has none of that title.
+    /// When the add-on has none of that title, or the app would not show it: it needs a filter.
     pub fn use_tool(
         &mut self,
         title: &str,
@@ -794,6 +794,8 @@ impl<T: Addon> TestApp<T> {
         let is_it = |own: &&Contribution| own.place == Place::WallTool && own.title == title;
         let own = setup.contributions.iter().find(is_it);
         let own = own.unwrap_or_else(|| panic!("`setup` adds no tool called `{title}`"));
+        let is_there = !own.needs_filter || filter != WallFilter::default();
+        assert!(is_there, "`{title}` is not there without a filter");
         let clips = clips.into_iter().map(|id| self.clip_now(id)).collect();
         let subject = Subject::Wall { clips, filter };
         self.tell(ToAddon::Run { contribution: own.id.clone(), subject });

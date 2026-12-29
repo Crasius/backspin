@@ -94,20 +94,20 @@ fn a_click_on_what_an_earlier_start_drew_does_nothing() {
 }
 
 #[test]
-fn an_add_on_that_floods_the_app_waits_alone() {
+fn a_flood_costs_the_app_the_newest_of_a_view_and_the_others_nothing() {
     let place = Place::new("flood");
     let (_host, app) = started(&place, Limits::default(), 1 << 20, "");
     let (revision, _) = app.shown(1);
-    // Far more than the app reads meanwhile and than the host lets wait for it.
+    // Far more than the app reads meanwhile.
     for _ in 0..200 {
         click(&app, revision);
     }
 
     place.app(Who::Tool).state("bad", |own| own.condition == Condition::Working);
 
-    for _ in 0..200 {
-        app.shown(1);
-    }
+    // Whatever the clicks showed comes before what is asked for after them.
+    app.show(2, "bad", "page", About::None);
+    app.shown(2);
 }
 
 #[test]

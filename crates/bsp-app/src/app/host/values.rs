@@ -96,7 +96,8 @@ fn row(
     let id = &addon.package.id;
     let values = standing(addon);
     let is_set = addon.secrets.contains(&setting.key);
-    let words = (setting.label.as_str(), (!setting.hint.is_empty()).then_some(setting.hint.as_str()));
+    let words =
+        (setting.label.as_str(), (!setting.hint.is_empty()).then_some(setting.hint.as_str()));
     let room = control_size(&setting.kind, ui.available_width());
     let height = panel::setting_height(ui, ui.available_width(), words, room);
     rows.setting_of(ui, height, words, |ui| {
@@ -148,7 +149,8 @@ fn control(
             changed.then_some(SettingValue::Switch(is_on))
         }
         SettingKind::Number { min, max, step, unit } => {
-            let current = if let Some(SettingValue::Number(number)) = value { *number } else { *min };
+            let current =
+                if let Some(SettingValue::Number(number)) = value { *number } else { *min };
             if !unit.is_empty() {
                 let ink = theme::palette(ui.ctx()).text_secondary;
                 let words = egui::RichText::new(unit).font(TypeRole::Small.font()).color(ink);

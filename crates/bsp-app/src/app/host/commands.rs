@@ -256,9 +256,9 @@ fn draw(app: &mut App, ctx: &Context, search: &mut Search) -> Outcome {
 
 fn line(ui: &mut Ui, index: usize, entry: &Entry, is_chosen: bool) -> egui::Response {
     let palette = theme::palette(ui.ctx());
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(Role::ListBoxOption, true, is_chosen, &entry.label));
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    response
+        .widget_info(|| WidgetInfo::selected(Role::ListBoxOption, true, is_chosen, &entry.label));
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -293,8 +293,7 @@ fn line(ui: &mut Ui, index: usize, entry: &Entry, is_chosen: bool) -> egui::Resp
 
 fn nothing(ui: &mut Ui) {
     let palette = theme::palette(ui.ctx());
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
     let words = t!("command.none");
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, words));
     let ink = palette.text_secondary;

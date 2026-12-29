@@ -24,6 +24,7 @@
 pub(super) mod facts;
 pub(super) mod front;
 
+use backspin_contract::message::GameRun;
 use bsp_capture::GameSighting;
 use bsp_model::game::GameId;
 use bsp_model::settings::Settings;
@@ -40,6 +41,8 @@ use super::session::Session;
 
 /// The control thread's state of one running game (module doc).
 pub(super) struct Run {
+    /// The run as the add-ons know it (`super::addons`, Runs).
+    pub(super) told: GameRun,
     /// The game's window and process the watcher sees now.
     pub(super) sighting: GameSighting,
     /// When the game was seen in its current process: the start of its push integrations'
@@ -64,10 +67,15 @@ pub(super) struct Run {
 impl Run {
     /// The run of `sighting`, seen at `now`, on the settings `sent`; its session has no game yet
     /// and its policy knows no game (`super::clips::name_game`).
-    pub(super) fn new(sighting: GameSighting, sent: &Settings, now: Timestamp) -> Self {
+    pub(super) fn new(
+        sighting: GameSighting,
+        sent: &Settings,
+        (told, now): (GameRun, Timestamp),
+    ) -> Self {
         let settings = sent.for_game(&sighting.game);
         let policy = TriggerPolicy::new(&settings.auto_clips, settings.recording.replay_buffer);
         Self {
+            told,
             sighting,
             game_since: now,
             began: now,

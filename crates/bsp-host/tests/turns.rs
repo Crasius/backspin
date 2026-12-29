@@ -9,10 +9,10 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
-use backspin_contract::clip::ClipId;
+use backspin_contract::clip::{ClipId, Time};
 use backspin_contract::link::{About, Condition, FromHost, GAME_INTERFACE, ToHost, Who};
-use backspin_contract::message::{FromAddon, GameRun, Ticket, ViewId};
-use backspin_contract::op::{Fault, MediaOp, Op, RecorderOp, Target};
+use backspin_contract::message::{FromAddon, GameRun, Level, RunId, Ticket, ViewId, topic};
+use backspin_contract::op::{ClipOp, Fault, MediaOp, Op, RecorderOp, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
 use backspin_contract::view::{Kind, Node, TextStyle, Value};
@@ -22,6 +22,9 @@ use bsp_wasm::Limits;
 use support::module::{ASKED, Module};
 use support::{App, Place, write_package};
 
+/// The one in `clip.json`.
+const CLIP: u128 = 0x0a1b_2c3d_4e5f_4a6b_8c7d_9e0f_1a2b_3c4d;
+
 fn setup() -> Setup {
     let wish = |permission| Wish { permission, reason: String::new() };
     Setup {
@@ -30,6 +33,7 @@ fn setup() -> Setup {
             wish(Permission::Game),
             wish(Permission::Record),
             wish(Permission::MakeClips),
+            wish(Permission::ChangeClips),
         ],
         ..Setup::default()
     }
@@ -39,6 +43,11 @@ fn setup() -> Setup {
 fn reader() -> Setup {
     let games = vec![r#"{"id":"game","name":"A game"}"#.to_owned()];
     Setup { provides: vec![GAME_INTERFACE.to_owned()], games, ..setup() }
+}
+
+/// A run of the game `game`; zero for one that goes on.
+fn run(id: u64, ended: i64) -> GameRun {
+    GameRun { id: RunId(id), game: "game".into(), ended: Time(ended), ..GameRun::default() }
 }
 
 fn does(ticket: u64, op: Op) -> FromAddon {
@@ -188,7 +197,9 @@ fn a_strangers_add_on_reads_a_game_only_while_none_of_ours_does() {
         let (game, data) = ("game".to_owned(), Blob::default());
         recorder.send(ToHost::Heard { ask, game, data });
         recorder.until(|notice| match notice {
-            FromHost::Read { ask: own, result } if own == ask => Some(result.unwrap().0),
+            FromHost::Step { answer: Some(own), .. } if own.ask == ask => {
+                Some(own.result.unwrap().0)
+            }
             _ => None,
         })
     };
@@ -339,13 +350,46 @@ fn a_video_nobody_clicked_for_waits_for_the_end_of_the_game() {
     let (revision, _) = app.shown(1);
     assert_eq!(begins.recv().unwrap(), ClipId(1));
 
-    recorder.send(ToHost::Running(Some(GameRun { game: "game".into(), ..GameRun::default() })));
+    recorder.send(ToHost::Running(vec![run(1, 0)]));
     app.send(ToHost::Act { view: ViewId(1), revision, action: 0, value: Value::None });
     assert_eq!(begins.recv().unwrap(), ClipId(2), "a click does not wait");
     ends.send(()).unwrap();
-    recorder.send(ToHost::Running(None));
+    recorder.send(ToHost::Running(Vec::new()));
 
     assert_eq!(begins.recv().unwrap(), ClipId(1), "it begins again after the game");
+}
+
+#[test]
+fn a_game_is_over_once_and_after_its_last_clip_is_in_the_library() {
+    let place = Place::new("over");
+    let setup = Setup { listens: vec![topic::GAME_ENDED.to_owned()], ..reader() };
+    // At each end it says a line and marks the clip, which it can only when the library has it.
+    let clips = vec![ClipId(CLIP)];
+    let line = FromAddon::Log { level: Level::Info, text: "over".to_owned() };
+    let mark = does(1, Op::Clips(ClipOp::SetFavourite { clips, is_on: true }));
+    let module = Module::new(setup.clone()).on("Event", "", vec![line, mark]);
+    place.package("game", &module.made(), Some(setup));
+    let _host = place.host(Limits::default(), Seams::default());
+    let (tool, recorder) = (place.app(Who::Tool), place.app(Who::Recorder));
+    tool.switch("game", true);
+
+    // Away and back again is no end, and neither is a window that is closed.
+    let other = GameRun { id: RunId(2), game: "other".into(), ..GameRun::default() };
+    recorder.send(ToHost::Running(vec![run(1, 0)]));
+    recorder.send(ToHost::Running(vec![other.clone(), run(1, 0)]));
+    recorder.send(ToHost::Running(vec![run(1, 0), other.clone()]));
+    recorder.send(ToHost::Running(vec![run(1, 99), other.clone()]));
+    place.clip(CLIP, include_str!("clip.json"), 1);
+    let video = place.paths.clips_dir().join("cs2").join(format!("clip {CLIP}.mp4"));
+    recorder.send(ToHost::Saved(video.display().to_string()));
+    recorder.send(ToHost::Running(vec![other]));
+
+    let mut ends = 0;
+    tool.until(|notice| {
+        ends += usize::from(matches!(notice, FromHost::Log { .. }));
+        matches!(notice, FromHost::ClipsChanged(_)).then_some(())
+    });
+    assert_eq!(ends, 1);
 }
 
 #[test]
@@ -379,7 +423,7 @@ fn a_window_that_does_not_read_holds_up_no_game() {
     app.shown(1);
     let (game, data) = ("game".to_owned(), Blob::default());
     recorder.send(ToHost::Heard { ask: 1, game, data });
-    recorder.until(|notice| matches!(notice, FromHost::Read { .. }).then_some(()));
+    recorder.until(|notice| matches!(notice, FromHost::Step { answer: Some(_), .. }).then_some(()));
 
     drop(reads_on);
     for view in 0..50 {

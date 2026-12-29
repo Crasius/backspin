@@ -22,7 +22,10 @@ fn in_use(question: Question) -> Answer {
         Question::Clip(id) => Answer::Clip(Some(Box::new(clip(id)))),
         Question::Clips(_) => Answer::Clips(vec![clip(ClipId(1))]),
         Question::HasSecret(_) => Answer::HasSecret(true),
-        Question::Running => Answer::Running(Some("cs2".to_owned())),
+        Question::Running => {
+            let (id, game, game_name) = (RunId(1), "cs2".to_owned(), "Counter-Strike 2".to_owned());
+            Answer::Running(vec![GameRun { id, game, game_name, ..GameRun::default() }])
+        }
         other => other.unanswered(),
     }
 }

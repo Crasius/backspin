@@ -187,6 +187,7 @@ impl Report {
 mod tests {
     use bsp_model::control::RunningGame;
     use bsp_model::game::GameId;
+    use bsp_model::ids::RecordingId;
 
     use super::*;
 
@@ -196,7 +197,12 @@ mod tests {
         let game = GameId::new("cs2");
         for state in [
             RecorderState::Idle { game: game.clone() },
-            RecorderState::Recording { game, buffering: false, elapsed: TimeSpan::ZERO },
+            RecorderState::Recording {
+                game,
+                id: RecordingId(1),
+                buffering: false,
+                elapsed: TimeSpan::ZERO,
+            },
         ] {
             assert_eq!(status_interval(&state), Some(TimeSpan::from_secs(1)), "{state:?}");
         }

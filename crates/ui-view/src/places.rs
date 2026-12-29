@@ -208,7 +208,6 @@ impl Places {
             FromHost::Resting(_)
             | FromHost::Log { .. }
             // The recorder's own; the app has another pipe.
-            | FromHost::Read { .. }
             | FromHost::Step { .. }
             | FromHost::Order { .. }
             | FromHost::Release(_)

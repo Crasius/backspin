@@ -14,9 +14,11 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use bsp_engine::Engine;
+use bsp_engine::{Engine, HostSide, RunBook};
+use bsp_integration::{GameAnswer, GameAsk, GameCode};
 use bsp_ipc::RunningProgram;
 use bsp_model::control::Pipeline;
+use bsp_recorder::host::HostLink;
 use bsp_recorder::{Launch, PipelineStart};
 
 fn main() -> ExitCode {
@@ -31,7 +33,9 @@ fn main() -> ExitCode {
     }
     // Without the data folders there is no log to report to, so the exit code is all there is.
     let Ok(launch) = Launch::from_env() else { return ExitCode::FAILURE };
-    bsp_recorder::run(launch, start_engine, Arc::new(running_programs))
+    let runs = RunBook::default();
+    let start = move |start: PipelineStart<'_>| start_engine(start, runs.clone());
+    bsp_recorder::run(launch, start, Arc::new(running_programs))
 }
 
 /// The programs that draw with the GPU now, as the engine hands them on from `bsp-capture`, for
@@ -41,11 +45,43 @@ fn running_programs() -> Vec<RunningProgram> {
     listed.map(|program| RunningProgram { path: program.path.into(), name: program.name }).collect()
 }
 
+/// The engine's side of the add-ons: the games' code runs in their host. `runs` is the recorder's
+/// one book of them, for every engine it starts.
+fn host_side(host: Option<&HostLink>, runs: RunBook) -> HostSide {
+    let Some(host) = host.cloned() else {
+        return HostSide { codes: Arc::new(|_| Arc::new(NoHost)), tell: Arc::new(|_| {}), runs };
+    };
+    let codes = host.clone();
+    HostSide {
+        codes: Arc::new(move |game| codes.code(game)),
+        tell: Arc::new(move |said| host.tell(said)),
+        runs,
+    }
+}
+
+/// The code of a game without a line to the add-on host.
+struct NoHost;
+
+impl GameCode for NoHost {
+    fn ask(&self, _: GameAsk) -> GameAnswer {
+        GameAnswer::Gone("the add-on host does not run".to_owned())
+    }
+}
+
 /// Starts the engine for the recorder's control loop, which applies the settings right after,
 /// and hands it the reader of the input log the window thread writes.
-fn start_engine(start: PipelineStart<'_>) -> Result<Box<dyn Pipeline>, String> {
-    let engine = Engine::start(start.paths.clone(), Arc::clone(start.clock), start.sink)
-        .map_err(|e| e.to_string())?;
+fn start_engine(start: PipelineStart<'_>, runs: RunBook) -> Result<Box<dyn Pipeline>, String> {
+    let engine = Engine::start(
+        start.paths.clone(),
+        Arc::clone(start.clock),
+        start.sink,
+        host_side(start.host, runs),
+    )
+    .map_err(|e| e.to_string())?;
     engine.set_input(start.input);
+    if let Some(host) = start.host {
+        let door = engine.door();
+        host.listen(move |said| door.say(said));
+    }
     Ok(Box::new(engine))
 }

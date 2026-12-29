@@ -7,18 +7,31 @@
 //!
 //! The host starts it for a module that has no compiled file, or one of another engine; the tool
 //! `backspin pack` starts it for both. An error is one line on standard error and exit code 1.
+//!
+//! What it reads is a stranger's, and a small module can be endless work for a compiler. So before
+//! it reads anything it bounds itself: [`WORK`] of processor time and [`MEMORY`], after which
+//! Windows ends it.
+
+mod platform;
 
 use std::error::Error;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use bsp_wasm::Engine;
 
+/// Our own bounds: the largest module a package may hold takes a small part of both.
+const WORK: Duration = Duration::from_secs(60);
+const MEMORY: usize = 1 << 30;
+
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let bounded = platform::bound(WORK, MEMORY);
     let done = match args.as_slice() {
+        _ if bounded.is_err() => Err("Windows gave the compiler no bounds".into()),
         [flag, wasm] if flag == "--setup" => print_setup(Path::new(wasm)),
         [wasm, code] => compile(Path::new(wasm), Path::new(code)),
         _ => Err("usage: <addon.wasm> <addon.cwasm> | --setup <addon.wasm>".into()),

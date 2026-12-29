@@ -23,7 +23,9 @@ pub(crate) use clip_lock::HeldMutex;
 pub(crate) use clipboard::copy_files;
 pub(crate) use drag::drag_files;
 pub(crate) use icon::program_icon;
-pub(crate) use jpeg::{Rgba, decode as decode_jpeg, encode as encode_jpeg};
+pub(crate) use jpeg::{
+    Rgba, decode as decode_jpeg, encode as encode_jpeg, size as size_of_picture,
+};
 pub(crate) use known_folder::{KnownFolder, known_folder};
 pub(crate) use registry::steam_path;
 pub(crate) use replace::replace_file;

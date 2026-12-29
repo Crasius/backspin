@@ -141,14 +141,6 @@
       "rail": "Riel"
     }
   },
-  "collection": {
-    "unknown": "Esta colección ya no existe.",
-    "empty": "Una colección necesita un nombre.",
-    "long": "El nombre de una colección tiene como máximo {most} caracteres.",
-    "taken": "“{name}” ya está aquí.",
-    "cycle": "Una colección no puede ir dentro de sí misma ni de una de sus subcolecciones.",
-    "nameless": "Colección"
-  },
   "level": {
     "silent": "Habla para ver el nivel.",
     "quiet": "Muy bajo",

@@ -68,3 +68,15 @@ pub(super) fn set_overlay(settings: &mut SettingsPage, overlay: OverlaySettings,
         settings.commit(Field::Overlay, When::Now, now);
     }
 }
+
+/// As [`set_overlay`], for the switches of the layers over the clips.
+pub(super) fn set_layers(
+    settings: &mut SettingsPage,
+    layers: bsp_model::settings::LayerSettings,
+    now: f64,
+) {
+    if settings.draft.layers != layers {
+        settings.draft.layers = layers;
+        settings.commit(Field::Overlay, When::Now, now);
+    }
+}

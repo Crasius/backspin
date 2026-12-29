@@ -10,6 +10,7 @@
 //!   frames the pointer has left are not painted any more.
 //! - **Until an answer is there** the last drawing stays: a layer never blinks. A clip starts with
 //!   none.
+//! - **Only what the user switched on** is asked for and drawn ([`super::choice`]).
 //! - **The add-on paints for one size** ([`crate::logic::layers`]), whatever the window: sizing the
 //!   window or the layer asks for nothing again.
 //! - **The app moves it.** A drawing as large as the picture covers it. A smaller one stands where the
@@ -26,8 +27,9 @@ use std::rc::Rc;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
-use backspin_contract::place::{Content, Place as At};
+use backspin_contract::place::Content;
 use bsp_model::clip::overlay::Place;
+use bsp_model::settings::LayerSettings;
 use egui::{Id, Rect, Ui};
 use ui_overlay::layer::Layer;
 use ui_overlay::rules;
@@ -37,8 +39,9 @@ use ui_view::{Added, Places};
 
 use super::act::Intent;
 use super::adds::{Name, name_of};
+use super::session::Session;
 use super::video::Frame;
-use super::{Shows, Stage, overlay};
+use super::{Shows, Stage, choice, overlay};
 use crate::logic::keys::Command;
 use crate::logic::layers::{STRETCH, Steps, size_for, stand};
 
@@ -50,8 +53,8 @@ const AHEAD: u64 = 2;
 pub(super) struct Layers {
     /// Where the user put them.
     pub places: BTreeMap<Name, Place>,
-    /// Whether an add-on has a layer for the open clip's game.
-    pub is_there: bool,
+    /// The layers that can stand over the open clip (`super::choice::over`).
+    pub over: Vec<Rc<Added>>,
     held: HashMap<Name, Held>,
 }
 
@@ -63,6 +66,14 @@ struct Held {
 }
 
 impl Layers {
+    /// Whether one of them stands over the clip of `session` now; `None` where there are none.
+    pub fn is_over(&self, session: &Session, defaults: &LayerSettings) -> Option<bool> {
+        let shown = choice::shown(session, defaults);
+        let mut over = self.over.iter();
+        (!self.over.is_empty())
+            .then(|| over.any(|own| shown.shows(&own.addon, &own.contribution.id)))
+    }
+
     /// Puts a layer that is being dragged back; whether one was.
     pub fn escape(&mut self) -> bool {
         for (name, held) in &mut self.held {
@@ -140,9 +151,10 @@ impl Ask {
 /// Draws the layers over the picture in `room` and takes what the user does to them.
 pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect, frame: Frame) {
     let Some(places) = stage.painter.as_ref().map(|painter| painter.places) else { return };
-    let game = stage.session.entry.sidecar.game.as_str();
-    let all = places.at(&At::Overlay, Some(game));
-    stage.layers.is_there = !all.is_empty();
+    let shown = choice::shown(stage.session, stage.layer_defaults);
+    let over = stage.layers.over.iter();
+    let all: Vec<_> =
+        over.filter(|own| shown.shows(&own.addon, &own.contribution.id)).cloned().collect();
     if all.is_empty() || stage.session.shows == Shows::Nothing {
         return;
     }
@@ -192,10 +204,7 @@ fn put(
     }
     let id = Id::unique(("layer", name));
     stage.sliders.push(id);
-    let title = match added.contribution.title.as_str() {
-        "" => added.addon_name.as_str(),
-        title => title,
-    };
+    let title = choice::title_of(added);
     let Some(held) = stage.layers.held.get_mut(name) else { return Rect::NOTHING };
     let now = stage.tick.now;
     let (after, response) = held.layer.handle(ui, (id, title), (place, extent), picture, now);

@@ -316,12 +316,6 @@ fn the_viewer_uses_the_height_of_the_card_and_scrolls_only_the_details() {
         let rows = [
             (Role::Label, "Size: 412\u{a0}MB"),
             (Role::Heading, "Overlay"),
-            (Role::Heading, "Moments"),
-            (Role::Button, "Jump to the kill at 0:12"),
-            (Role::Button, "Jump to the headshot at 0:17"),
-            (Role::Button, "Jump to the kill at 0:26"),
-            (Role::Button, "Jump to the headshot at 0:32"),
-            (Role::Button, "Jump to the round won at 0:40"),
             (Role::Heading, "Listening mix"),
             (Role::Slider, "Microphone volume"),
             (Role::Button, "Export"),
@@ -345,10 +339,8 @@ fn check_detail_spacing(rig: &Rig) {
     let mouse = rect_of(rig, Role::ComboBox, "Mouse look");
     let keys = rect_of(rig, Role::ComboBox, "Keys look");
     assert!(keys.top() - mouse.bottom() >= 12.0, "controls too close: {mouse:?} {keys:?}");
-    let moment = rect_of(rig, Role::Button, "Jump to the kill at 0:12");
     let game = rect_of(rig, Role::Switch, "Game");
     let mic = rect_of(rig, Role::Switch, "Microphone");
-    assert!(moment.height() >= 44.0);
     assert!(mic.center().y - game.center().y >= 44.0);
 }
 
@@ -365,7 +357,6 @@ fn scroll_details(rig: &mut Rig, tone: &str) {
     let mouse = rect_of(rig, Role::ComboBox, "Mouse look");
     assert!(mouse.bottom() < before[2].top(), "the first dropdown stays above Export");
     let mix = |rig: &Rig| rect_of(rig, Role::Slider, "Microphone volume");
-    assert!(mix(rig).top() > before[2].bottom(), "the mix starts below the fold");
     rig.harness.hover_at(rig.places().aside.center());
     rig.harness.event(egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,

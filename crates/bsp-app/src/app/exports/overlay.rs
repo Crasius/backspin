@@ -40,7 +40,7 @@ fn job_of(job: &OverlayExport, layers: Option<PathBuf>) -> ExportJob {
         range: None,
         video: VideoAsk::AsSource,
         sound: SoundAsk::copy_all(),
-        overlay: Some(overlay),
+        overlay: Some(overlay).filter(|overlay| overlay.on),
         layers,
     }
 }

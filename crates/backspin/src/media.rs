@@ -12,6 +12,7 @@
 
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
+use std::rc::{Rc, Weak};
 
 use backspin_contract::Blob;
 use backspin_contract::clip::{Clip, ClipId, Span};
@@ -20,7 +21,7 @@ use backspin_contract::view::Picture;
 
 use crate::error::{Error, Result};
 use crate::jobs::Progress;
-use crate::run;
+use crate::run::{self, Runtime};
 use crate::view::IntoView;
 
 /// Two seconds of sound at a time: the add-on's other work gets its turn between two.
@@ -109,8 +110,43 @@ impl Video {
     }
 }
 
+/// A file the app holds for the add-on, to send it or to offer it: a clip's own video
+/// (`clip.video()`), or a copy made for it ([`portable`]). The copy is there as long as this or a
+/// clone of it is; a request or an offer that has it keeps it too.
+#[derive(Clone, Debug)]
+pub struct File {
+    pub(crate) media: Media,
+    _made: Option<Rc<Made>>,
+}
+
+impl From<Media> for File {
+    fn from(media: Media) -> Self {
+        Self { media, _made: None }
+    }
+}
+
+/// A copy that goes when this does.
+struct Made {
+    name: String,
+    /// Another add-on can be the current one by then, and the runtime can be gone.
+    runtime: Weak<Runtime>,
+}
+
+impl std::fmt::Debug for Made {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        let Some(own) = self.runtime.upgrade() else { return };
+        let _entered = run::enter(&own);
+        run::order_even_now(Op::Media(MediaOp::GiveBack { name: std::mem::take(&mut self.name) }));
+    }
+}
+
 /// A copy any phone and any site can play: H.264 with one stereo track, at most 1080 lines high.
-/// It is gone when the add-on ends.
 ///
 /// ```ignore
 /// let copy = media::portable(&clip).at_most(10_000_000).progress(&job).await?;
@@ -148,13 +184,22 @@ impl Portable {
 }
 
 impl IntoFuture for Portable {
-    type Output = Result<Media>;
+    type Output = Result<File>;
     type IntoFuture = Pin<Box<dyn Future<Output = Self::Output>>>;
 
     fn into_future(self) -> Self::IntoFuture {
         let Self { clip, max_height, max_bytes, shown } = self;
         let made = MediaOp::Portable { clip, max_height, max_bytes };
-        Box::pin(async move { run::work(Op::Media(made)).with_progress(shown).await })
+        Box::pin(async move {
+            let media = run::work(Op::Media(made)).with_progress(shown).await?;
+            let held = match &media {
+                Media::Temp(name) => {
+                    Some(Rc::new(Made { name: name.clone(), runtime: run::current() }))
+                }
+                Media::Clip(_) | Media::Picture(_) => None,
+            };
+            Ok(File { media, _made: held })
+        })
     }
 }
 

@@ -37,14 +37,14 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ("game-*", &["bsp-model", "bsp-integration"], &[]),
     (
         "bsp-games",
-        &["bsp-model", "bsp-integration", "bsp-store", "game-*"],
-        &["backspin-contract", "bsp-detect"],
+        &["bsp-model", "bsp-integration", "bsp-store", "backspin-contract", "game-*"],
+        &["bsp-detect"],
     ),
     // The clip trigger policy, pure: the engine's runs, the match report's replay and the app's
     // split of a long recording decide by it.
     ("bsp-policy", &["bsp-model"], &[]),
     // An add-on's view as a picture, without a window: for an export and for what add-ons make.
-    ("bsp-draw", &["backspin-contract", "bsp-input"], &[]),
+    ("bsp-draw", &["backspin-contract"], &[]),
     // The sandbox around an add-on's module, and the program that compiles a module and ends: the
     // compiler is in no program that stays.
     ("bsp-wasm", &["backspin-contract"], &[]),

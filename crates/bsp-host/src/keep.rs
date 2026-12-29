@@ -25,9 +25,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use backspin_contract::op::{Fault, FaultKind, origin_of};
+use backspin_contract::op::{Fault, FaultKind, SignIn, origin_of};
 use backspin_contract::package::{Entered, Package, SettingKind};
-use backspin_contract::storage::SignIn;
 use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;

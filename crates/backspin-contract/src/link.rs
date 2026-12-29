@@ -207,6 +207,14 @@ pub enum FromHost {
         #[serde(default)]
         knows_user: bool,
     },
+    /// Draws what add-ons show over the clip into `file`, as the app's own exports have it: a video
+    /// of the clip is made outside the app. The answer is an encoded `bool`, whether anything is
+    /// drawn; only then the file is there, and it is the host's.
+    Draw {
+        ask: u64,
+        clip: ClipId,
+        file: String,
+    },
     CancelAsk(u64),
     /// These clips were changed, made or deleted for an add-on; an empty list means any may have.
     /// The app reads them again.
@@ -317,6 +325,7 @@ pub enum Condition {
 
 /// Work of an add-on the user can watch.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct JobState {
     pub id: u64,
     pub addon: String,

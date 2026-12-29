@@ -204,7 +204,7 @@ impl ClipExt for Clip {
     }
 
     fn picture_at(&self, at: Span) -> Picture {
-        Picture::ClipAt(self.id, at)
+        Picture::ClipAt { clip: self.id, at }
     }
 
     fn ends(&self) -> Time {

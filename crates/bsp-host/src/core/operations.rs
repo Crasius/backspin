@@ -178,12 +178,10 @@ impl Core {
                 self.work(key, move |work| http::send(request, &own, &shared.lines, &*media, work));
             }
             Op::ReadFile { root, path } => {
-                let paths = self.parts.paths.clone();
-                self.work(key, move |_| files::read_in(&root, &paths, &path));
+                self.work(key, move |_| files::read_in(&root, &path));
             }
             Op::ListFiles { root, path } => {
-                let paths = self.parts.paths.clone();
-                self.work(key, move |_| files::list_in(&root, &paths, &path));
+                self.work(key, move |_| files::list_in(&root, &path));
             }
             Op::Offer { file, title } => {
                 let media = Arc::clone(&self.parts.media);

@@ -29,6 +29,7 @@ impl PlaceDesk {
         let (way, account, post) = (self.way.clone(), self.target_id(), self.post.clone());
         let files = Arc::clone(&self.links.files);
         let (exporter, film_strip) = (Arc::clone(&self.links.exporter), self.links.film_strip);
+        let layers = Arc::clone(&self.links.layers);
         // In a box both ends can reach: a thread that does not start leaves it with the answer.
         let answer = Arc::new(Mutex::new(Some(answer)));
         let reply = Arc::clone(&answer);
@@ -48,6 +49,7 @@ impl PlaceDesk {
                 paths: &site.paths,
                 exporter: exporter.as_ref(),
                 film_strip,
+                layers: &layers,
                 files: &files,
                 account: &account,
                 hands: &hands,

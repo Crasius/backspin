@@ -18,12 +18,13 @@
 
 use std::collections::BTreeSet;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Sender, SyncSender};
+use std::sync::mpsc::{Sender, SyncSender, sync_channel};
 use std::sync::{Arc, PoisonError, RwLock};
 
-use backspin_contract::link::About;
+use backspin_contract::clip::ClipId;
+use backspin_contract::link::{About, FromHost};
 use backspin_contract::message::{Changed, ToAddon, ViewId};
 use backspin_contract::op::{Fault, FaultKind, host_of};
 use backspin_contract::package::{Entered, Package, Permission};
@@ -40,7 +41,7 @@ use bsp_model::time::{Clock, QpcClock};
 use bsp_storage::copies::hands::{FilmStrip, film_strip};
 use bsp_storage::export::{Exporter, Program};
 use bsp_storage::pacing::Pacing;
-use bsp_storage::storage::{Asked, Ground, Signs, Storage};
+use bsp_storage::storage::{Asked, DrawsLayers, Ground, Signs, Storage};
 use bsp_store::packages::name_in_sidecars;
 
 use super::asks::{Ask, Asker};
@@ -54,6 +55,9 @@ use crate::permission::{self, Hosts};
 use crate::runner::mail::Letter;
 use crate::takeover;
 use crate::work::{Cancel, Key, Work};
+
+/// What a call says that nobody answers any more.
+const GONE: &str = "Backspin ends";
 
 /// The view a storage's place is asked with. The app's views count from one.
 pub(crate) const STORAGE: ViewId = ViewId(0);
@@ -217,9 +221,30 @@ impl Signs for Signer {
     }
 }
 
+/// What add-ons draw over a clip, asked of the app from a storage's thread
+/// (`bsp_storage::storage::DrawsLayers`).
+fn layers(events: Sender<Event>, is_over: Arc<AtomicBool>) -> DrawsLayers {
+    Arc::new(move |clip, file, stop| {
+        let (answer, heard) = sync_channel(2);
+        let (own, clip) = (answer.clone(), backspin_contract::clip::ClipId(clip.as_u128()));
+        let is_sent = events.send(Event::Draw { clip, file: file.to_owned(), answer }).is_ok();
+        if !is_sent || is_over.load(Ordering::SeqCst) {
+            nobody(&own);
+        }
+        let (events, file) = (events.clone(), file.to_owned());
+        stop.on_stop(move || {
+            nobody(&own);
+            // The host ends when nobody hears it.
+            let _ending = events.send(Event::DrawNoMore(file));
+        });
+        let said = heard.recv().unwrap_or_else(|_| Err(fault(FaultKind::Unreachable, GONE)))?;
+        decode(&said.0).map_err(|error| fault(FaultKind::Failed, error.to_string()))
+    })
+}
+
 fn nobody(answer: &SyncSender<Result<Blob, Fault>>) {
     // It has room for the add-on's answer and for this one; the first counts.
-    let _hung_up = answer.try_send(Err(fault(FaultKind::Unreachable, "Backspin ends")));
+    let _hung_up = answer.try_send(Err(fault(FaultKind::Unreachable, GONE)));
 }
 
 #[expect(clippy::multiple_inherent_impl, reason = "the core's part for storages")]
@@ -348,6 +373,7 @@ impl Core {
             events: events.clone(),
             is_over: Arc::clone(&self.is_ending),
         };
+        let draws = layers(events.clone(), Arc::clone(&self.is_ending));
         let librarian = self.parts.librarian.clone();
         let in_sidecars = name_in_sidecars(id);
         let named = format!("{in_sidecars}{}", storages.named);
@@ -372,6 +398,7 @@ impl Core {
                 signs: Arc::new(signer),
                 exporter: storages.exporter,
                 film_strip: storages.film_strip,
+                layers: draws,
                 tell: Arc::new(move |state| {
                     let (addon, is_up) = (addon.clone(), state.is_some());
                     *stored.write().unwrap_or_else(PoisonError::into_inner) =
@@ -563,15 +590,81 @@ impl Core {
         self.returned(caller, Err(fault(FaultKind::Failed, text)));
     }
 
+    /// Has the app draw the layers of `clip` into `file` for a storage that waits.
+    pub(super) fn draw(
+        &mut self,
+        clip: ClipId,
+        file: PathBuf,
+        answer: SyncSender<Result<Blob, Fault>>,
+    ) {
+        let Some(client) = self.window(None) else {
+            let text = t!("storage.no_window");
+            let _hung_up = answer.try_send(Err(fault(FaultKind::Unreachable, text)));
+            return;
+        };
+        let (ask, path) = (self.next_number(), file.display().to_string());
+        self.asks.insert(ask, Ask { asker: Asker::Layers(file, answer), client });
+        self.send(client, &FromHost::Draw { ask, clip, file: path });
+    }
+
+    /// The storage that asked for `file` waits no longer.
+    pub(super) fn draw_no_more(&mut self, file: &Path) {
+        let is_it = |own: &Ask| matches!(&own.asker, Asker::Layers(own, _) if own == file);
+        let ask = self.asks.iter().find_map(|(ask, own)| is_it(own).then_some(*ask));
+        if let Some(ask) = ask {
+            self.close_ask(ask);
+        }
+    }
+
     /// Ends every storage; `events` is what may still wait for an answer.
     pub(super) fn end_storages(&mut self, events: &std::sync::mpsc::Receiver<Event>) {
         // From here on every call hears that nobody answers, those that wait too.
         self.is_ending.store(true, Ordering::SeqCst);
         while let Ok(event) = events.try_recv() {
-            if let Event::Sign { answer, .. } = event {
+            if let Event::Sign { answer, .. } | Event::Draw { answer, .. } = event {
                 nobody(&answer);
             }
         }
+        for ask in self.asks.values() {
+            if let Asker::Layers(_, answer) = &ask.asker {
+                nobody(answer);
+            }
+        }
         self.storages.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use backspin_contract::encode;
+
+    use super::*;
+
+    #[test]
+    fn a_storage_waits_for_the_layers_until_the_app_answers_it_stops_or_backspin_ends() {
+        let (events, heard) = channel();
+        let is_over = Arc::new(AtomicBool::new(false));
+        let layers = layers(events, Arc::clone(&is_over));
+        let (id, file) = (bsp_model::ids::ClipId::from_u128(7), Path::new("layers.bin"));
+        let stop = StopSignal::default();
+        std::thread::scope(|scope| {
+            let waits = scope.spawn(|| layers(id, file, &stop));
+            let Ok(Event::Draw { clip, file: at, answer }) = heard.recv() else { panic!("asked") };
+            assert_eq!((clip, at.as_path()), (ClipId(7), file));
+            answer.send(Ok(Blob(encode(&true)))).unwrap();
+            assert_eq!(waits.join().unwrap(), Ok(true));
+
+            let waits = scope.spawn(|| layers(id, file, &stop));
+            let Ok(Event::Draw { answer: _asked, .. }) = heard.recv() else { panic!("asked") };
+            stop.stop();
+            assert_eq!(waits.join().unwrap().unwrap_err().kind, FaultKind::Unreachable);
+            let is_told = |event| matches!(event, Event::DrawNoMore(own) if own == file);
+            assert!(heard.iter().take(2).any(is_told), "the app draws for nobody");
+        });
+        is_over.store(true, Ordering::SeqCst);
+        let gone = layers(id, file, &StopSignal::default());
+        assert_eq!(gone.unwrap_err().kind, FaultKind::Unreachable, "nobody answers any more");
     }
 }

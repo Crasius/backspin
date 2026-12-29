@@ -17,10 +17,10 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use backspin_contract::link::{About, FromHost, ToHost, Who};
 use backspin_contract::message::{FromAddon, Ticket, ViewId};
-use backspin_contract::op::{Fault, HttpRequest, Op, Question, Target};
+use backspin_contract::op::{Fault, HttpRequest, Op, Question, SignIn, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
-use backspin_contract::storage::{Folder, SignIn, Signed, Storage, StorageOp};
+use backspin_contract::storage::{Folder, STORAGE, Signed, Storage, StorageOp};
 use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::S3Keys;
@@ -48,7 +48,13 @@ fn may(permissions: &[Permission], contributions: Vec<Contribution>) -> Setup {
     let wish =
         |own: &Permission| Wish { permission: own.clone(), reason: "for the test".to_owned() };
     let permissions = permissions.iter().map(wish).collect();
-    Setup { permissions, contributions, works_in_background: true, ..Setup::default() }
+    Setup {
+        permissions,
+        contributions,
+        works_in_background: true,
+        storage: STORAGE,
+        ..Setup::default()
+    }
 }
 
 /// Storages with pipes of this test's own. The recorder's is one nobody serves, so nothing goes by

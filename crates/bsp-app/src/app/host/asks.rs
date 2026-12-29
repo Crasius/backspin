@@ -118,6 +118,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
     }
     for gone in app.host.places.take_cancelled() {
         app.host.asks.cancel(gone);
+        app.exports.stop_drawing(gone);
     }
     let now = ctx.input(|input| input.time);
     for (addon, words) in app.host.places.take_failed() {

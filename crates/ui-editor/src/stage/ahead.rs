@@ -5,7 +5,8 @@
 //! (`crate::strips`); as a neighbour it gets its kept strip and no first frame, so its missing
 //! video is never opened (such a job once failed on every open and filled the log).
 
-use super::{Editor, remote};
+use super::{Editor, Tick, remote};
+use crate::firsts::FirstKey;
 use crate::strips::{Stores, StripKey};
 
 /// The strips of the open clip first, then its neighbours'.
@@ -29,4 +30,21 @@ pub(super) fn firsts(editor: &mut Editor) {
     for neighbour in session.neighbours.iter().flatten().filter(|neighbour| neighbour.here) {
         editor.firsts.want(&neighbour.entry, jobs);
     }
+}
+
+/// Lets go of the strips and first frames of clips that are no longer the open one or its
+/// neighbours.
+pub(super) fn keep(editor: &mut Editor, tick: Tick) {
+    let Some(session) = &editor.session else { return };
+    let height = editor.strip_height;
+    let mut strips = [StripKey::of(&session.entry, height); 3];
+    let mut firsts = [FirstKey::of(&session.entry); 3];
+    for (slot, neighbour) in session.neighbours.iter().enumerate() {
+        if let Some(neighbour) = neighbour {
+            strips[slot + 1] = StripKey::of(&neighbour.entry, height);
+            firsts[slot + 1] = FirstKey::of(&neighbour.entry);
+        }
+    }
+    editor.strips.keep_only(&strips, (tick.pass, tick.now));
+    editor.firsts.keep_only(&firsts, (tick.pass, tick.now));
 }

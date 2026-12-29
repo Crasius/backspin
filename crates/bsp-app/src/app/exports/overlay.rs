@@ -40,7 +40,6 @@ fn job_of(job: &OverlayExport, layers: PathBuf) -> ExportJob {
         range: None,
         video: VideoAsk::AsSource,
         sound: SoundAsk::copy_all(),
-        overlay: None,
         layers: Some(layers),
     }
 }
@@ -118,8 +117,6 @@ const fn failure(reason: bsp_ipc::ExportFailure) -> ExportFailure {
         bsp_ipc::ExportFailure::TenBit => ExportFailure::TenBit,
         // The editor words every decoder refusal as one.
         bsp_ipc::ExportFailure::Undecodable(_) => ExportFailure::NoDecoder,
-        bsp_ipc::ExportFailure::NoInput => ExportFailure::NoInput,
-        bsp_ipc::ExportFailure::NothingToDraw => ExportFailure::NothingToDraw,
         // The clip's own codec on a graphics card without it: no encoder for this clip.
         bsp_ipc::ExportFailure::NoEncoder | bsp_ipc::ExportFailure::NoCodec => {
             ExportFailure::NoEncoder

@@ -174,11 +174,6 @@ impl fmt::Display for Span {
     }
 }
 
-/// The fact under which a clip says in which collections the user put it before collections
-/// became an add-on: the list of their ids, 32 hex digits each. Backspin reads it from the clip's
-/// own file and never writes it.
-pub const EARLIER_COLLECTIONS: &str = "backspin/collections";
-
 /// How a clip came to be.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Origin {
@@ -199,77 +194,70 @@ pub enum Origin {
 /// One clip of the library. It is a copy of what was true when the add-on was told; what
 /// changes it goes through the methods the SDK adds.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Clip {
     pub id: ClipId,
     /// The game's id (`league-of-legends`); empty for a clip of no game.
-    #[serde(default)]
     pub game: String,
-    #[serde(default)]
     pub game_name: String,
-    #[serde(default)]
     pub title: String,
     /// When its first picture was taken.
-    #[serde(default)]
     pub created: Time,
-    #[serde(default)]
     pub length: Span,
-    #[serde(default)]
     pub origin: Origin,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub favourite: bool,
     /// The size of its file.
-    #[serde(default)]
     pub bytes: u64,
     /// Whether its video lies on this PC; a clip moved to a storage does not.
-    #[serde(default)]
     pub is_here: bool,
     /// The tracks of its sound.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tracks: Vec<Track>,
     /// Whether a storage has a copy of it.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub has_copy: bool,
     /// What the game said of its session, each under the game's own name for it: `map`: `Mirage`.
     /// Backspin carries the words and gives none a meaning.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub session: BTreeMap<String, String>,
     /// The words the user or an add-on put on it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     /// What happens in it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub moments: Vec<Moment>,
     /// What add-ons know about it, by `<add-on>/<name>`. Backspin keeps these and never reads
     /// them; the SDK reads one as its type (`clip.fact::<T>()`).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub facts: BTreeMap<String, Blob>,
 }
 
 /// Something that happens at a time in a clip.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Moment {
     /// The kind, in the words of whoever found it (`kill`, `highscore`).
     pub kind: String,
     /// The kinds it is as well: a `headshot` counts as a `kill` ([`Moment::is`]).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub counts_as: Vec<String>,
     /// What the user reads: `Triple kill`.
-    #[serde(default)]
     pub label: String,
     /// How many of them it stands for, when it sums up others: a streak of three kills is one
     /// moment with 3. Zero for what is just itself.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub count: u32,
     pub at: Span,
     /// How long it goes on; zero for a point.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub length: Span,
     /// How much it matters against the others, 0 to 100: where little fits, the heavier ones stay.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub weight: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<Icon>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub tone: Tone,
 }
 

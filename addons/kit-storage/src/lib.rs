@@ -116,7 +116,7 @@ fn headline(own: &StorageState) -> (String, Tone) {
             return (t!("state.copying_clips", count = own.going.len()), Tone::Accent);
         }
         Doing::Testing => t!("state.testing"),
-        Doing::Waiting => t!("state.waiting"),
+        Doing::Waiting | Doing::Newer => t!("state.waiting"),
         Doing::Stopped => return (t!("state.stopped").to_owned(), Tone::Bad),
     };
     (words.to_owned(), Tone::default())
@@ -132,7 +132,7 @@ fn going(run: &Upload) -> View {
 
 fn found(own: &StorageState) -> View {
     match &own.check {
-        Check::None => small(t!("found.nothing")),
+        Check::None | Check::Newer => small(t!("found.nothing")),
         Check::Running => small(t!("found.running")),
         // The headline's reason says it already.
         Check::Failed(why) if *why == own.because => small(t!("found.fails")),

@@ -17,6 +17,7 @@ mod canvas;
 pub mod layer;
 mod layout;
 mod plain;
+mod raster;
 pub mod reel;
 mod shapes;
 mod text;

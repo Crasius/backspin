@@ -147,8 +147,7 @@ fn walk(from: &Path, to: Option<&Path>, room: &mut Room) -> io::Result<()> {
 /// - `appdata:Name`: a program's data of this user (`%APPDATA%`, else `%LOCALAPPDATA%`).
 /// - `steam:730/game/csgo`: a folder in the game of that Steam app.
 /// - `riot:league_of_legends`: the install folder the Riot Client wrote down for a product.
-/// - `backspin:earlier`: what the app kept before an add-on did, one file ([`EARLIER`]).
-pub(crate) fn root(name: &str, paths: &AppPaths) -> Result<PathBuf, Fault> {
+pub(crate) fn root(name: &str) -> Result<PathBuf, Fault> {
     let missing = || fault(FaultKind::Missing, format!("There is no `{name}` on this PC"));
     match name.split_once(':') {
         Some(("appdata", folder)) => {
@@ -164,13 +163,9 @@ pub(crate) fn root(name: &str, paths: &AppPaths) -> Result<PathBuf, Fault> {
             below(&game, folder)
         }
         Some(("riot", product)) => riot_folder(product).ok_or_else(missing),
-        Some(("backspin", "earlier")) => Ok(paths.config_dir().to_owned()),
         _ => Err(missing()),
     }
 }
-
-/// The one file of `backspin:earlier`.
-const EARLIER: &str = "collections.json";
 
 /// Where a product of Riot is installed: the Riot Client writes it into a settings file per
 /// product \[measured: `league_of_legends`, `valorant`\].
@@ -213,25 +208,14 @@ fn below(root: &Path, path: &str) -> Result<PathBuf, Fault> {
     Ok(file)
 }
 
-/// What an add-on may read of a root: all of it, but for the app's own folder.
-fn is_open(root: &str, path: &str) -> bool {
-    root != "backspin:earlier" || path == EARLIER
-}
-
 /// A file of the root `name`.
-pub(crate) fn read_in(name: &str, paths: &AppPaths, path: &str) -> Result<Blob, Fault> {
-    if !is_open(name, path) {
-        return Err(fault(FaultKind::NotAllowed, format!("`{path}` is not for add-ons")));
-    }
-    read(&root(name, paths)?, path)
+pub(crate) fn read_in(name: &str, path: &str) -> Result<Blob, Fault> {
+    read(&root(name)?, path)
 }
 
 /// The names in a folder of the root `name`.
-pub(crate) fn list_in(name: &str, paths: &AppPaths, path: &str) -> Result<Blob, Fault> {
-    if !is_open(name, path) {
-        return Ok(answer::NAMES.write(&vec![EARLIER.to_owned()]));
-    }
-    list(&root(name, paths)?, path)
+pub(crate) fn list_in(name: &str, path: &str) -> Result<Blob, Fault> {
+    list(&root(name)?, path)
 }
 
 fn read(root: &Path, path: &str) -> Result<Blob, Fault> {
@@ -346,21 +330,6 @@ mod tests {
         }
         let said = put_in(&works.folder, &scratch.paths).unwrap_err();
         assert!(said.contains("too large"), "{said}");
-    }
-
-    #[test]
-    fn of_the_folder_of_the_app_an_add_on_reads_the_old_collections_alone() {
-        let scratch = Scratch::new("earlier");
-        let config = scratch.paths.config_dir();
-        fs::write(config.join(EARLIER), "[]").unwrap();
-        fs::write(config.join("settings.json"), "{}").unwrap();
-        let own = |path: &str| read_in("backspin:earlier", &scratch.paths, path);
-
-        assert_eq!(answer::FILE.read(&own(EARLIER).unwrap()).unwrap().0, b"[]");
-        assert_eq!(own("settings.json").unwrap_err().kind, FaultKind::NotAllowed);
-        let names = list_in("backspin:earlier", &scratch.paths, "").unwrap();
-        assert_eq!(answer::NAMES.read(&names).unwrap(), [EARLIER]);
-        assert!(root("backspin:else", &scratch.paths).is_err());
     }
 
     #[test]

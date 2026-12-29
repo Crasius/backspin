@@ -8,7 +8,8 @@
     "not_allowed": "You do not let this add-on keep your clips",
     "refused": "You did not let clips go there",
     "asks": "Backspin asks you first whether clips may go there",
-    "no_place": "No place is set up yet"
+    "no_place": "No place is set up yet",
+    "no_window": "Backspin's window is not open, and add-ons draw over this clip"
   },
   "net": {
     "not_found": "{host} was not found",

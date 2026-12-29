@@ -6,6 +6,10 @@
 //! app's window, the credentials (`bsp-cloud`, the add-on host). A child process inherits the
 //! variable, so the programs of one profile find each other and nobody else.
 //!
+//! Programs built with `BACKSPIN_BUILT_FOR=v2` have that profile without the variable too: however
+//! a prototype is started (`scripts/v2.ps1`), it is never the user's own Backspin. A ship and a
+//! release are built without it.
+//!
 //! With a profile nothing outside its own folders is written: the recorder neither starts with
 //! Windows nor puts a file into a game's folder, and it leaves the keys of the installed one
 //! alone (`bsp-recorder`, module `beside`).
@@ -21,8 +25,19 @@ pub const VARIABLE: &str = "BACKSPIN_PROFILE";
 /// The profile of this process, read once; `None` for the product.
 pub fn profile() -> Option<&'static str> {
     static PROFILE: OnceLock<Option<String>> = OnceLock::new();
-    let read = || std::env::var_os(VARIABLE).and_then(|name| spelled(&name.to_string_lossy()));
+    let read = || {
+        let named = std::env::var_os(VARIABLE);
+        chosen(
+            named.map(|name| name.to_string_lossy().into_owned()),
+            option_env!("BACKSPIN_BUILT_FOR"),
+        )
+    };
     PROFILE.get_or_init(read).as_deref()
+}
+
+/// The profile named at the start, else the one the program was built for.
+fn chosen(named: Option<String>, built_for: Option<&str>) -> Option<String> {
+    named.as_deref().and_then(spelled).or_else(|| built_for.and_then(spelled))
 }
 
 /// `Backspin` for the product, `Backspin-v2` with the profile `v2`: what every name of ours that
@@ -61,5 +76,14 @@ mod tests {
             assert_eq!(with("Backspin", spelled(given).as_deref()), name, "{given:?}");
         }
         assert_eq!(with("Backspin", spelled("  ").as_deref()), "Backspin");
+    }
+
+    #[test]
+    fn a_prototype_is_never_the_product_however_it_is_started() {
+        let named = |name: &str| Some(name.to_owned());
+        assert_eq!(chosen(None, Some("v2")).as_deref(), Some("v2"), "started by hand");
+        assert_eq!(chosen(named(" "), Some("v2")).as_deref(), Some("v2"));
+        assert_eq!(chosen(named("test"), Some("v2")).as_deref(), Some("test"));
+        assert_eq!(chosen(None, None), None, "the product");
     }
 }

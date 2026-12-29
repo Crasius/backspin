@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +12,15 @@ use crate::scratch::{Scratch, sidecar, write_clip};
 /// Longer than one step, and no whole number of sectors.
 const LENGTH: usize = STEP + 12_345;
 
+thread_local! {
+    static FLUSHED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The seam of [`super::flush`], which a test's folder skips.
+pub fn note_flushed(path: &Path) {
+    FLUSHED.with_borrow_mut(|flushed| flushed.push(path.to_owned()));
+}
+
 fn on(_: u64) -> bool {
     true
 }
@@ -22,8 +31,8 @@ fn world(name: &str) -> (Scratch, ClipEntry, PathBuf) {
     let video: Vec<u8> = (0..LENGTH).map(|n| u8::try_from(n % 251).unwrap()).collect();
     let clip = sidecar(1, "cs2", ClipKind::Auto, 1_000);
     let path = write_clip(&scratch.paths(), "Round 1", &clip, &video);
-    fs::write(picture::picture_path(&path), b"picture").unwrap();
-    fs::write(input::input_path(&path), b"input").unwrap();
+    fs::write(picture_path(&path), b"picture").unwrap();
+    fs::write(input_path(&path), b"input").unwrap();
     let root = scratch.path().join("nas");
     fs::create_dir_all(&root).unwrap();
     let entry = read_entry(&path).unwrap();
@@ -115,11 +124,25 @@ fn a_proof_reads_every_byte() {
 fn a_proof_completes_what_belongs_to_the_clip() {
     let (_scratch, entry, root) = world("folder-complete");
     let video = copy_to_folder(&root, &entry, &entry.sidecar, &on).unwrap();
-    fs::remove_file(input::input_path(&video)).unwrap();
+    fs::remove_file(input_path(&video)).unwrap();
     let tagged = Sidecar { tags: vec!["ace".to_owned()], ..entry.sidecar.clone() };
     assert!(prove_in_folder(&root, &entry, &tagged, &on).unwrap());
     assert_eq!(files(&root), WHOLE);
     assert_eq!(read_entry(&video).unwrap().sidecar.tags, ["ace"]);
+}
+
+/// The copy at the place the clip leaves goes on this yes, so what the folder holds is on its disk
+/// under its names by then, not only in a cache.
+#[test]
+fn a_proof_flushes_the_placed_clip_first() {
+    let (_scratch, entry, root) = world("folder-flush");
+    copy_to_folder(&root, &entry, &entry.sidecar, &on).unwrap();
+    FLUSHED.take();
+    assert!(prove_in_folder(&root, &entry, &entry.sidecar, &on).unwrap());
+    let name = |path: &PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
+    let mut flushed: Vec<String> = FLUSHED.take().iter().map(name).collect();
+    flushed.sort();
+    assert_eq!(flushed, WHOLE);
 }
 
 #[test]

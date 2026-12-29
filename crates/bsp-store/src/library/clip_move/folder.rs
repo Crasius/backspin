@@ -16,7 +16,11 @@
 //!   and time. The time tells it from a copy another program did not finish, and may be
 //!   `TIME_SLACK_MS` off, since a FAT drive keeps two seconds.
 //! - **Proven** ([`prove_in_folder`]): the video in the folder is read whole and compared with the
-//!   one here at that moment, and what belongs to the clip is made complete.
+//!   one here at that moment, what belongs to the clip is made complete, and all of it is flushed
+//!   under its names. A rename alone may still be in a cache when the power goes, and the copy at
+//!   the place the clip leaves is deleted on this yes.
+//! - **Brought up to date** ([`renew_in_folder`]) before the clip leaves the library: the user may
+//!   have tagged it since the proof.
 //! - **The folder that is away** ([`CopyError::Away`]) is told from a clip that does not go: the
 //!   folder itself is never created.
 
@@ -31,7 +35,9 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 use serde::Deserialize;
 
-use crate::library::{ClipEntry, input, picture, wall_time};
+use crate::library::input::input_path;
+use crate::library::picture::picture_path;
+use crate::library::{ClipEntry, wall_time};
 use crate::paths::game_folder_name;
 use crate::{at_path, atomic};
 
@@ -119,13 +125,21 @@ pub fn prove_in_folder(
         for video in taken(root, entry) {
             let is_there = is_whole(&slot(&video, entry.id), entry);
             if is_there && is_same(&entry.video_path, &video, told)? {
-                complete(&video, entry, sidecar)?;
+                settle(&video, entry, sidecar)?;
                 return Ok(true);
             }
         }
         Ok(false)
     };
     prove().map_err(|error| failed(root, error))
+}
+
+/// Writes `sidecar` and what else belongs to the clip `entry` to its copy in the folder `root` as
+/// it is here now (module doc); fails when the folder does not have the clip.
+pub fn renew_in_folder(root: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> Result<(), CopyError> {
+    let video = find_in_folder(root, entry)?
+        .ok_or_else(|| CopyError::Failed(at_path(io::ErrorKind::NotFound.into(), root)))?;
+    settle(&video, entry, sidecar).map_err(|error| failed(root, error))
 }
 
 /// The videos the clip `entry` may be in the folder `root`, by its names there in order.
@@ -161,7 +175,7 @@ fn slot(video: &Path, id: ClipId) -> Slot {
             (ByteSize::from_bytes(found.len()), modified)
         }));
     }
-    let beside = [picture::picture_path(video), input::input_path(video)];
+    let beside = [picture_path(video), input_path(video)];
     let is_taken = video.exists() || sidecar.exists() || beside.iter().any(|path| path.exists());
     if is_taken { Slot::Other } else { Slot::Free }
 }
@@ -210,7 +224,7 @@ fn takes(path: &Path) -> io::Result<bool> {
 /// clip's: `sidecar`, the picture and the input track it has here.
 fn complete(video: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> io::Result<()> {
     let mut files = vec![(video.with_extension("json"), serde_json::to_vec_pretty(sidecar)?)];
-    for beside in [picture::picture_path, input::input_path] {
+    for beside in [picture_path, input_path] {
         let here = beside(&entry.video_path);
         match fs::read(&here) {
             Ok(bytes) => files.push((beside(video), bytes)),
@@ -225,6 +239,21 @@ fn complete(video: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> io::Result<()
         atomic::write(&path, &bytes)?;
         if fs::read(&path).map_err(|error| at_path(error, &path))? != bytes {
             return Err(unlike(&path));
+        }
+    }
+    Ok(())
+}
+
+/// [`complete`], and everything of the clip at `video` is on the folder's disk under its names.
+fn settle(video: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> io::Result<()> {
+    complete(video, entry, sidecar)?;
+    let beside = [video.with_extension("json"), picture_path(video), input_path(video)];
+    for path in std::iter::once(video.to_owned()).chain(beside) {
+        // Windows flushes a file only through a handle that may write.
+        match OpenOptions::new().write(true).open(&path) {
+            Ok(file) => flush(&path, &file).map_err(|error| at_path(error, &path))?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound && path != video => {}
+            Err(error) => return Err(at_path(error, &path)),
         }
     }
     Ok(())
@@ -247,12 +276,15 @@ fn write_checked(from: &Path, temp: &Path, told: Told<'_>) -> io::Result<()> {
         gone += read as u64;
     }
     copy.set_modified(modified)?;
-    flush(&copy)?;
+    flush(temp, &copy)?;
     drop(copy);
     if is_same(from, temp, &|_| told(gone))? { Ok(()) } else { Err(unlike(temp)) }
 }
 
-fn flush(file: &File) -> io::Result<()> {
+#[cfg_attr(not(test), expect(unused_variables, reason = "the tests ask which file it was"))]
+fn flush(path: &Path, file: &File) -> io::Result<()> {
+    #[cfg(test)]
+    tests::note_flushed(path);
     #[cfg(any(test, feature = "test-support"))]
     if bsp_model::scratch::is_declared() {
         return Ok(());

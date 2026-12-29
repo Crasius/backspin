@@ -152,6 +152,10 @@ impl Parts for Stage {
         self.wall.clear();
     }
 
+    fn shown_count(&self) -> String {
+        "12 clips".to_owned()
+    }
+
     fn close(&mut self) {
         self.is_closed = true;
     }

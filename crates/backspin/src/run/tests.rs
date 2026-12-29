@@ -19,11 +19,14 @@ struct Counter {
     other: State<u32>,
     looks_at_other: State<bool>,
     drawn: Cell<u32>,
+    twice: Memo<u32>,
+    worked: Cell<u32>,
 }
 
 impl Addon for Counter {
     fn setup(app: &mut Setup<Self>) {
         app.page("count", "Count", Self::page);
+        app.page("twice", "Twice", |own| text(own.twice().to_string()));
         app.page("day", "Day", |_| text(t!("month.may")));
         app.command("Wait", Self::wait);
     }
@@ -40,6 +43,16 @@ impl Counter {
     /// Adds one to what the button was drawn with.
     fn add(&self, drawn_with: u32) {
         self.count.set(drawn_with + 1);
+    }
+
+    /// Twice the first value, and in it what time it is.
+    fn twice(&self) -> u32 {
+        let work = || {
+            self.worked.set(self.worked.get() + 1);
+            app::now();
+            self.count.get() * 2
+        };
+        *self.twice.get(work)
     }
 
     async fn wait(&self) -> Result {
@@ -100,6 +113,24 @@ fn a_view_is_drawn_again_only_for_what_it_read_the_last_time() {
     own.other.set(4);
     run::go_on();
     assert_eq!(own.drawn.get(), before, "it does not look at it any more");
+}
+
+#[test]
+fn what_was_worked_out_holds_for_all_until_what_it_read_changes() {
+    begin();
+    let twice = |view| ToAddon::Show { view, contribution: "twice".into(), subject: Subject::None };
+    run::handle(twice(VIEW));
+    run::handle(twice(ViewId(2)));
+    let own = counter();
+    assert_eq!((own.twice(), own.worked.get()), (0, 1), "once for two views and a handler");
+    own.other.set(1);
+    assert_eq!(shown(&run::go_on()).len(), 0);
+    own.count.set(2);
+    let four = vec!["4".to_owned()];
+    assert_eq!(shown(&run::go_on()), [(2, four.clone()), (2, four)], "its readers follow");
+    assert_eq!(own.worked.get(), 2);
+    run::handle(ToAddon::Changed(Changed::Day));
+    assert_eq!(own.worked.get(), 3, "it asked for the time");
 }
 
 #[test]

@@ -35,9 +35,11 @@ pub(crate) fn wide<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) 
             all.iter().sum::<f32>() + gaps(all.len(), look::gap(node))
         }
         _ if controls::is_control(node) => controls::size(ui, node).x,
-        Kind::Text { .. } | Kind::Icon(_) | Kind::Picture(_) | Kind::Chip { .. } => {
-            words::wide(d, ui, node)
-        }
+        Kind::Text { .. }
+        | Kind::ShownCount
+        | Kind::Icon(_)
+        | Kind::Picture(_)
+        | Kind::Chip { .. } => words::wide(d, ui, node),
         Kind::Stat { .. }
         | Kind::Progress(_)
         | Kind::Skeleton
@@ -74,7 +76,9 @@ pub(crate) fn least<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id)
     let inner = 2.0 * look::pad(node);
     match &node.kind {
         Kind::Nothing | Kind::Spacer | Kind::Divider => 0.0,
-        Kind::Text { .. } | Kind::Item { .. } => wide(d, ui, node, id).min(words::LEAST),
+        Kind::Text { .. } | Kind::ShownCount | Kind::Item { .. } => {
+            wide(d, ui, node, id).min(words::LEAST)
+        }
         Kind::Icon(_) | Kind::Picture(_) | Kind::Chip { .. } | Kind::Qr(_) => wide(d, ui, node, id),
         Kind::Row if node.look.align == Align::Baseline => wide(d, ui, node, id).min(words::LEAST),
         Kind::Row => {
@@ -119,9 +123,11 @@ pub(crate) fn high<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id, 
         Kind::Nothing | Kind::Spacer => 0.0,
         Kind::Divider => 1.0,
         _ if controls::is_control(node) => controls::size(ui, node).y,
-        Kind::Text { .. } | Kind::Icon(_) | Kind::Picture(_) | Kind::Chip { .. } => {
-            words::high(d, ui, node, inner)
-        }
+        Kind::Text { .. }
+        | Kind::ShownCount
+        | Kind::Icon(_)
+        | Kind::Picture(_)
+        | Kind::Chip { .. } => words::high(d, ui, node, inner),
         Kind::Stat { .. }
         | Kind::Progress(_)
         | Kind::Skeleton

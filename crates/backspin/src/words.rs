@@ -143,6 +143,12 @@ pub fn in_english<T>(say: impl FnOnce() -> T) -> T {
     say()
 }
 
+/// `words`, such as the name of a kind of moment, as they read inside a sentence: in small letters,
+/// but for German, which writes a noun large wherever it stands.
+pub fn inside(words: &str) -> String {
+    if language() == "de" { words.to_owned() } else { words.to_lowercase() }
+}
+
 /// The user's language, `de`: for a server that answers in it. For words there is [`t!`].
 pub fn language() -> String {
     in_use().map_or_else(|| "en".to_owned(), |own| own.words.language.clone())

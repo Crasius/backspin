@@ -540,7 +540,7 @@ fn a_click_that_shows_clips_needs_no_answer_and_stays_lit() {
         title: "Aces".into(),
         clips: vec![ClipId(1)],
         key: "aces".into(),
-        empty: None,
+        ..Shows::default()
     });
     let mut harness = bench(node(Kind::Column, vec![line]));
     harness.get_by_label("Aces").click();

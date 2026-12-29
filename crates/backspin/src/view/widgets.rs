@@ -368,7 +368,7 @@ pub fn phrase(
 /// Small words in one box with a field behind them: `.on_remove(..)` and `.on_submit(..)`.
 pub fn tokens(own: impl IntoIterator<Item = impl Into<String>>) -> View<String> {
     let tokens = own.into_iter().map(Into::into).collect();
-    View::of(Kind::Tokens { tokens, placeholder: String::new() })
+    View::of(Kind::Tokens { tokens, placeholder: String::new(), takes_focus: false })
 }
 
 /// Looks like a search field and opens something when it is clicked; `key` does the same.
@@ -448,6 +448,11 @@ pub fn pick_row(
 /// Clips as the library shows them, with their pictures and menus.
 pub fn clips(clips: impl IntoIterator<Item = ClipId>) -> View {
     View::of(Kind::Clips { clips: clips.into_iter().collect(), in_one_line: false })
+}
+
+/// `6 clips`: how many the wall shows now, with what the user narrowed. For what stands over it.
+pub fn shown_count() -> View {
+    View::of(Kind::ShownCount)
 }
 
 /// The app's player with a clip.

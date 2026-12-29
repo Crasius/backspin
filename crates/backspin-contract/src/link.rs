@@ -146,6 +146,8 @@ pub enum ToHost {
     },
     /// The user's language, `en`.
     Language(String),
+    /// A new day began where the user is.
+    Day,
     /// From the recorder, whenever it changes: every game that runs, the one in front first; one the
     /// user only switched away from stays in it. A game that was closed stays with its
     /// [`GameRun::ended`] set until its last clips are told of ([`ToHost::Saved`]) or have failed. So

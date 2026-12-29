@@ -1,6 +1,6 @@
 //! Children side by side: who gets the width, and what happens where there is not enough of it.
 
-use backspin_contract::view::{Align, Kind, Node};
+use backspin_contract::view::{Align, Kind, Node, TextStyle};
 use egui::{Id, Rect, Ui, pos2, vec2};
 
 use super::{address, child_id, children, draw, gaps, gives_way, grows, high, least, wide};
@@ -183,6 +183,7 @@ pub(super) fn row<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: I
 fn stands_on_one_line(node: &Node) -> bool {
     let mut styles = node.children.iter().filter_map(|child| match &child.kind {
         Kind::Text { style, .. } => Some(*style),
+        Kind::ShownCount => Some(TextStyle::Body),
         _ => None,
     });
     let first = styles.next();

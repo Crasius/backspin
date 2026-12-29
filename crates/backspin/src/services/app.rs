@@ -72,7 +72,7 @@ pub fn open_clip_at(clip: ClipId, at: Span) {
 /// Shows these clips on the wall under a title.
 pub fn open_wall(title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>) {
     let (title, clips) = (title.into(), clips.into_iter().collect());
-    open(Target::Wall(Shows { title, clips, key: String::new(), empty: None }));
+    open(Target::Wall(Shows { title, clips, clears_filter: true, ..Shows::default() }));
 }
 
 /// Opens an address in the browser.
@@ -95,7 +95,7 @@ pub async fn sleep(span: Span) -> Result {
     run::work_only(Op::Sleep(span)).await
 }
 
-/// What time it is.
+/// What time it is. A view that asks is drawn again on a new day, not with every second.
 pub fn now() -> Time {
     match run::ask(Question::Now) {
         Answer::Now(now) => now,

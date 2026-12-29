@@ -293,7 +293,7 @@ impl Runner {
             match taken {
                 Taken::Letter(letter) => {
                     let by = self.behind(&letter);
-                    if let Some(mut message) = self.opened(letter) {
+                    if let Some(mut message) = self.opened(*letter) {
                         for ahead in ahead_of(&mut message) {
                             self.give(&ahead, by)?;
                         }

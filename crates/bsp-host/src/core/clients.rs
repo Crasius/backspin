@@ -183,6 +183,7 @@ impl Core {
                 self.is_told_addons = false;
                 self.everybody_hears(&ToAddon::Changed(Changed::Language));
             }
+            ToHost::Day => self.everybody_hears(&ToAddon::Changed(Changed::Day)),
         }
     }
 

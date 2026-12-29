@@ -82,7 +82,14 @@ impl<T: Addon> TestApp<T> {
             self.asleep.retain(|(_, own)| *own != ticket);
             self.tell(ToAddon::Done { ticket, result: Ok(Blob::default()) });
         }
-        self.library.world.now.set(now);
+        let before = self.library.world.now.replace(now);
+        let day = |time: Time| {
+            let there = time.0 + i64::from(self.library.world.offset.get()) * 60_000;
+            there.div_euclid(24 * 60 * 60_000)
+        };
+        if day(before) != day(now) {
+            self.tell(ToAddon::Changed(Changed::Day));
+        }
     }
 
     /// Lets time pass: `app.passes(mins(5))`. What sleeps wakes in its turn.

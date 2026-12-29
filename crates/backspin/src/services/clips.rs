@@ -115,6 +115,16 @@ pub fn untag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])
     run::order(Op::Clips(ClipOp::Tag { clips, add: Vec::new(), remove }));
 }
 
+/// Takes words off a clip and puts others on, in one change: with all it has in `remove` it has
+/// `add` afterwards, in that order.
+pub fn retag(clip: ClipId, remove: &[impl AsRef<str>], add: &[impl AsRef<str>]) {
+    let all = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
+    let remove: Vec<&str> = remove.iter().map(AsRef::as_ref).collect();
+    let add: Vec<&str> = add.iter().map(AsRef::as_ref).collect();
+    let (add, remove) = (all(&add), all(&remove));
+    run::order(Op::Clips(ClipOp::Tag { clips: vec![clip], add, remove }));
+}
+
 /// Keeps something about several clips at once, each with its own: one change of the library, not
 /// one for every clip.
 pub fn set_facts<F: Fact>(facts: impl IntoIterator<Item = (ClipId, F)>) {

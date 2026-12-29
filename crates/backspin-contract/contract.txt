@@ -158,6 +158,7 @@ ToHost
   | Remove addon: String
   | Reload addon: String
   | Language (String)
+  | Day
   | Running (Vec<GameRun>)
   | Heard ask: u64 game: String data: Blob
   | Saved (String)
@@ -236,6 +237,7 @@ Changed
   | Saved (String)
   | Running
   | Language
+  | Day
   | Storage
   | Newer (and whatever is newer)
 FromAddon
@@ -602,6 +604,7 @@ WallFilter
   only_favourites?: bool
   kept?: Option<Kept>
   session?: BTreeMap<String, String>
+  shown?: Option<String>
 MomentFilter
   kind?: String
   at_least?: u32
@@ -873,6 +876,7 @@ Shows
   clips?: Vec<ClipId>
   key?: String
   empty?: Option<Box<EmptyWall>>
+  clears_filter?: bool
 EmptyWall
   icon?: Option<Icon>
   title?: String
@@ -959,6 +963,7 @@ Kind
   | Spacer
   | Divider
   | Text text: String style?: TextStyle
+  | ShownCount
   | Icon (Icon)
   | Picture (Picture)
   | Chip text: String icon?: Option<Icon>
@@ -974,7 +979,7 @@ Kind
   | Check label: String is_on: bool
   | Field text: String placeholder?: String is_secret?: bool lines?: u16 suggestions?: Vec<String> takes_focus?: bool icon?: Option<Icon>
   | Opener label: String key?: String
-  | Tokens tokens: Vec<String> placeholder: String
+  | Tokens tokens: Vec<String> placeholder: String takes_focus?: bool
   | Finder text: String placeholder: String
   | Number value: f64 min: f64 max: f64 step: f64 unit?: String
   | Slider value: f64 min: f64 max: f64 step: f64 unit?: String

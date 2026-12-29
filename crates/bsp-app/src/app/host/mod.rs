@@ -123,6 +123,8 @@ pub struct Host {
     was_up: bool,
     /// The language the host was told.
     told: Option<&'static str>,
+    /// The day of the last pass.
+    day: Option<ui_library::logic::words::Day>,
     keys: keys::Keys,
     found: search::Found,
 }
@@ -146,6 +148,7 @@ impl Host {
             brought: Brought::new(parts.programs),
             was_up: false,
             told: None,
+            day: None,
             keys: keys::Keys::default(),
             found: search::Found::default(),
         }
@@ -240,6 +243,10 @@ pub fn follow(app: &mut App, ctx: &Context) {
     } else if app.host.places.is_known() && app.host.told != Some(tag) {
         app.host.told = Some(tag);
         app.host.places.send(ToHost::Language(tag.to_owned()));
+    }
+    let today = app.library.today();
+    if app.host.day.replace(today).is_some_and(|before| before != today) {
+        app.host.places.send(ToHost::Day);
     }
     if let Some(clips) = app.host.places.take_changed_clips() {
         app.pictures.clips_changed(&clips);

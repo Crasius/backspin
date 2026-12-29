@@ -79,6 +79,8 @@ pub enum Changed {
     Saved(String),
     Running,
     Language,
+    /// A new day began where the user is.
+    Day,
     /// How its storage does; while clips go up at most once a second.
     Storage,
     /// Something this version does not know yet, so nothing here has read it.

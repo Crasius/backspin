@@ -111,6 +111,13 @@ pub(crate) struct Runtime {
     sheets: RefCell<BTreeMap<String, Rc<OpenSheet>>>,
     /// What was warned of, so a wall of clips says it once; at most [`MOST_WARNED`].
     warned: RefCell<BTreeSet<String>>,
+    /// What was worked out and still holds, by the name it read things under.
+    memos: RefCell<BTreeMap<ViewId, Weak<dyn Forgets>>>,
+}
+
+/// Something that was worked out of values and is worked out again when one of them changes.
+pub(crate) trait Forgets {
+    fn forget(&self);
 }
 
 /// Something outside the add-on that a view can read.
@@ -121,6 +128,7 @@ enum Outside {
     Running,
     Words,
     Storage,
+    Day,
 }
 
 /// A view on the screen.
@@ -524,6 +532,7 @@ fn outside_changed(changed: &Changed) {
         Changed::Running => Outside::Running,
         Changed::Language => Outside::Words,
         Changed::Storage => Outside::Storage,
+        Changed::Day => Outside::Day,
         // Only this add-on writes what it saved, and it tells its readers itself.
         Changed::Saved(_) => return,
         Changed::Newer => return passed_over("a change"),
@@ -537,12 +546,40 @@ pub(crate) fn drawing() -> Option<ViewId> {
     with(|own| own.drawing.get())
 }
 
-/// Has these views drawn again.
+/// Has these views drawn again. What was worked out is forgotten, and its readers go on.
 pub(crate) fn redraw(views: impl IntoIterator<Item = ViewId>) {
     let drawing = drawing();
-    with(|own| {
-        own.stale.borrow_mut().extend(views.into_iter().filter(|view| Some(*view) != drawing));
+    for view in views {
+        let memo = with(|own| own.memos.borrow_mut().remove(&view));
+        if let Some(memo) = memo {
+            if let Some(memo) = memo.upgrade() {
+                memo.forget();
+            }
+        } else if Some(view) != drawing {
+            with(|own| own.stale.borrow_mut().insert(view));
+        }
+    }
+}
+
+/// Runs `work`, whose reads count as those of `memo` under the name `id`; a new one without.
+pub(crate) fn work_out<T>(
+    id: Option<ViewId>,
+    memo: Weak<dyn Forgets>,
+    work: impl FnOnce() -> T,
+) -> (ViewId, T) {
+    // The app counts its views from the other end.
+    let id = id.unwrap_or_else(|| ViewId(u64::MAX - next()));
+    let before = with(|own| {
+        own.memos.borrow_mut().insert(id, memo);
+        own.reads_words.set(None);
+        own.drawing.replace(Some(id))
     });
+    let result = work();
+    with(|own| {
+        own.reads_words.set(None);
+        own.drawing.set(before);
+    });
+    (id, result)
 }
 
 /// Adds a message to what comes back from this turn.
@@ -558,9 +595,9 @@ pub(crate) fn ask(question: Question) -> Answer {
         Question::Running => Some(Outside::Running),
         Question::Words => Some(Outside::Words),
         Question::Storage => Some(Outside::Storage),
+        Question::Now => Some(Outside::Day),
         // What was recorded changes only with its clip, and the view is about that.
-        Question::Now
-        | Question::Offset(_)
+        Question::Offset(_)
         | Question::Saved(_)
         | Question::AboutInput(_)
         | Question::Input { .. } => None,

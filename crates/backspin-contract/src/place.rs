@@ -335,6 +335,9 @@ pub struct WallFilter {
     /// [`Clip::session`]
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub session: BTreeMap<String, String>,
+    /// The key of what this add-on itself shows there ([`crate::view::Shows::key`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shown: Option<String>,
 }
 
 /// Only clips with enough moments of one kind.

@@ -364,6 +364,7 @@ impl Link for Stage {
                 self.0.language.replace(language);
                 self.everybody_hears(&ToAddon::Changed(Changed::Language));
             }
+            ToHost::Day => self.everybody_hears(&ToAddon::Changed(Changed::Day)),
             _ => {}
         }
     }

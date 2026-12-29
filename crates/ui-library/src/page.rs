@@ -329,10 +329,15 @@ impl Library {
         self.head_changes.append(&mut changes);
     }
 
+    /// The day it is where the user is.
+    pub fn today(&self) -> Day {
+        Day::of(self.sources.clock.wall_now(), self.offset_minutes)
+    }
+
     /// One frame's [`Page`] over the page's parts.
     fn page(&mut self) -> Page<'_> {
         let now = self.sources.clock.wall_now();
-        let today = Day::of(now, self.offset_minutes);
+        let today = self.today();
         Page {
             model: &self.model,
             derived: &mut self.derived,

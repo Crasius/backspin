@@ -163,7 +163,8 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
                 menu::toggle_below(ui, &owner);
             }
             menus::show(d, ui, &owner, entries);
-            menus::keys(d, ui, entries, ui.is_enabled());
+            let is_listening = menu::is_open(ui, &owner) || d.listens(ui);
+            menus::keys(d, ui, entries, ui.is_enabled() && is_listening);
             Some(owner)
         }
         Kind::Toggle { label, is_on } => Some(toggle(d, ui, node, id, (label, *is_on))),
@@ -218,7 +219,8 @@ fn pressed(d: &mut Drawer<'_, '_>, ui: &mut Ui, node: &Node) -> Option<Response>
         return Some(response);
     }
     if let Kind::Link { url, .. } = &node.kind {
-        if url.starts_with("https://") || url.starts_with("http://") {
+        // As an add-on's `Op::Open` has it.
+        if url.starts_with("https://") {
             d.painter.parts.open_url(url);
         }
     } else {

@@ -28,8 +28,8 @@ const TITLE: Span = millis(2_500);
 impl Addon for Highlights {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.group_menu(t!("make"), Self::make).icon(Icon::FILM_STRIP).needs_video();
-        app.clip_menu(t!("make"), Self::make).icon(Icon::FILM_STRIP).needs_video();
+        app.group_menu(t!("make"), Self::make).group(Topic::Make).needs_video();
+        app.clip_menu(t!("make"), Self::make).group(Topic::Make).needs_video();
         app.on(Self::match_ended);
         app.on(Self::game_ended);
         app.works_in_background();

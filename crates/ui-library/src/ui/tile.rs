@@ -595,7 +595,7 @@ fn keys(ui: &Ui, tile: &Tile<'_>, response: &Response, has_keyboard: bool) -> Op
     if keys::plain_key(ctx, Key::X) {
         if menu::allows(&facts, Ask::Export(0)) {
             let [_, more] = picture::plates(tile.rect);
-            menu::open_export_below(ui, response, more);
+            menu::open_export_below(ui, response, more, &facts);
         }
         return None;
     }

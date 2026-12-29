@@ -1,5 +1,7 @@
-//! A tile's menu: Play, Select, Edit details, Rename; Favourite,
-//! Trim, Show in folder, Copy file, Export, Re-encode; Delete, each with its key where it has one.
+//! A tile's menu, what is alike side by side whoever adds it ([`blocks`]): Play, Select, Edit
+//! details, Rename; Favourite and what else sorts the clip; Trim, Export and what makes a new video;
+//! what gives it to somebody, and what it belongs to; Show in folder, the storages, Remove input
+//! data; Delete, each with its key where it has one.
 //! Select (Space) adds the clip to the multi-selection, so a selection can start without Ctrl or
 //! the keyboard; on a selected clip it reads Deselect and drops that clip. It opens at the pointer
 //! on a secondary click, or below the tile's More plate from the plate (whose second click closes
@@ -8,10 +10,15 @@
 //! key rests where its item rests ([`allows`]).
 //!
 //! A clip whose video is not on this PC has no Show in folder, no Copy file and no Export; one
-//! that needs its add-on cannot play; the writes rest while one of the clip's runs. The add-ons'
-//! entries for the clip (`super::card`) stand after Export under their own separator, disabled
-//! with their reason where the add-on says so; the delete of a copy is the delete dialog's
-//! choice, not an entry.
+//! that needs its add-on cannot play; the writes rest while one of the clip's runs. The storages'
+//! entries for the clip (`super::card`) stand after Show in folder, disabled with their reason where
+//! the add-on says so; the delete of a copy is the delete dialog's choice, not an entry.
+//!
+//! **One of a kind stands by itself, more fold into one line** (`rows`): with Discord and the phone
+//! beside it Copy file stands under Share, with a video to make beside it Re-encode under Make. What
+//! sorts a clip is used daily, so two of them stay in sight, and so do all entries of a single
+//! storage; those of several stand under Storage. Without add-ons nothing folds. An entry that does not say what it belongs to stands last before
+//! Delete, under a separator of its own.
 //!
 //! **The menu of a selected clip** (an action started on one clip of a multi-selection is done for
 //! every selected clip where it can be, else its entry is greyed). Opened on a clip of a selection
@@ -40,7 +47,7 @@
 //! its game's auto clip rules make of it beside it, and the recording stays. It rests as Export
 //! does: without the video here and on a selection.
 //!
-//! **Re-encode** stands right after Export: the clip, or each selected clip, encoded again smaller
+//! **Re-encode** stands after Export: the clip, or each selected clip, encoded again smaller
 //! in its own place, from one of four templates beside it. The top one is the clip's game's
 //! recording settings as they are now; a template a single clip is already at or below rests. It is
 //! a write, so it rests while one runs, and it stands also for a clip only on a copy, which the app
@@ -51,14 +58,13 @@
 //! and on one clip alone: the mouse and the keys recorded with it go for good, the video stays. The
 //! page asks the disk when the menu opens ([`super::Input`]), so the entry is there a frame later.
 //!
-//! **What other add-ons put here** (`super::added::menu`) stands last before Delete, under a
-//! separator of its own.
-//!
 //! **Export** opens one entry per preset beside it, with what the clip becomes and its digit, then
 //! "Edit presets…" (`bsp_model::settings::columns` decides the columns and which entries rest). X
 //! on the tile opens the menu with it open ([`open_export_below`]); 1 to 9 then pick a preset.
 
-use backspin_contract::place::Place;
+pub(in crate::ui) mod rows;
+
+use backspin_contract::place::{Place, Topic};
 use bsp_i18n::{Text, t, text};
 use bsp_model::clip::VideoCodec;
 use bsp_model::game::GameId;
@@ -66,8 +72,9 @@ use bsp_model::ids::ClipId;
 use bsp_model::settings::{Columns, ExportPreset, RecordingSettings, Taken, Template, columns};
 use egui::{Response, Ui};
 use ui_view::Places;
-use ui_widgets::controls::menu::{self, Entry, Menu, Pick};
+use ui_widgets::controls::menu::{self, Entry};
 
+use self::rows::{Row, fold, joined};
 use super::added::menu as added;
 use super::card::{self, Copies, Offer};
 use super::tile::Ask;
@@ -148,8 +155,8 @@ pub(super) struct Export<'a> {
 /// The recording settings of a game, as the app knows them now.
 pub type Recordings<'a> = &'a dyn Fn(&GameId) -> RecordingSettings;
 
-/// Where Export stands among the app's own entries.
-const EXPORT_AT: usize = 9;
+/// How many lines that sort a clip stand side by side before they fold (module doc).
+const SORTS: usize = 2;
 /// Why a template rests on one clip that is already at or below it.
 const SMALL_ALREADY: Text = text!("menu.why.small_already");
 
@@ -264,49 +271,109 @@ pub(super) fn allows(facts: &Facts<'_>, ask: Ask) -> bool {
     rest(Some(ask), facts) == Rest::No
 }
 
-/// The menu's items in order, with their keys, each resting where [`rest`] says, and what a click
-/// on each asks; Export is a stand-in here, to which [`show`] gives its presets.
-fn entries<'w>(words: &'w Words, facts: &Facts<'_>) -> [(Entry<'w>, Option<Ask>); 12] {
-    let is_starred = facts.many.map_or(facts.is_favourite, |many| many.is_all_starred);
-    let select = if facts.is_selected { t!("menu.deselect") } else { t!("menu.select") };
-    let mut items = [
-        (Entry::item(t!("menu.play")).shortcut("Enter"), Some(Ask::Open)),
-        (Entry::item(select).shortcut("Space"), Some(Ask::Toggle)),
-        (Entry::item(t!("menu.details")).shortcut("I"), Some(Ask::Details)),
-        (Entry::item(t!("menu.rename")).shortcut("F2"), Some(Ask::Rename)),
-        (Entry::Separator, None),
-        (Entry::item(&words.star).shortcut("F"), Some(Ask::Favourite(!is_starred))),
-        (Entry::item(t!("menu.trim")), Some(Ask::Trim)),
-        (Entry::item(t!("menu.reveal")), Some(Ask::Reveal)),
-        (Entry::item(&words.copy).shortcut("Ctrl+C"), Some(Ask::CopyFile)),
-        (Entry::item(&words.export).shortcut("X"), None),
-        (Entry::Separator, None),
-        (Entry::item(&words.delete).shortcut("Del").danger(), Some(Ask::Delete)),
-    ];
-    for (at, (entry, ask)) in items.iter_mut().enumerate() {
-        let asked = if at == EXPORT_AT { Some(Ask::Export(0)) } else { *ask };
-        *entry = rest(asked, facts).on(*entry);
-    }
-    items
+/// What the menu's lines say, made once a frame while it is open.
+struct Made {
+    words: Words,
+    /// What each preset makes of the clip.
+    choices: Vec<Columns>,
+    /// Re-encode's templates; none where it is left out.
+    recodes: Option<Vec<(String, Option<Text>)>>,
+    offers: Vec<Offer>,
+    lines: Vec<added::Line>,
 }
 
-/// Export's presets, each with its number, and the way to edit them.
-fn preset_rows<'a>(facts: &Facts<'a>, choices: &'a [Columns]) -> Vec<Entry<'a>> {
-    facts
-        .export
-        .presets
-        .iter()
-        .zip(choices)
-        .zip(1_u8..)
-        .map(|((preset, choice), digit)| {
-            let entry = Entry::item(preset.label()).columns(&choice.picture, &choice.size);
-            match &choice.why {
-                Some(why) => entry.digit(digit).disabled_because(why),
-                None => entry.digit(digit),
-            }
-        })
-        .chain([Entry::Separator, Entry::item(t!("menu.edit_presets"))])
-        .collect()
+impl Made {
+    fn of(facts: &Facts<'_>) -> Self {
+        let Export { presets, taken, recordings, .. } = facts.export;
+        let offers = facts.copies.map(|copies| in_menu(copies, facts.clip, facts.joined));
+        Self {
+            words: Words::of(facts),
+            choices: presets.iter().map(|preset| columns(preset, &taken)).collect(),
+            recodes: recordings.map(|recordings| templates(facts, recordings)),
+            offers: offers.unwrap_or_default(),
+            lines: lines(facts),
+        }
+    }
+}
+
+/// The menu's lines in order, what is alike in one block (module doc), each resting where [`rest`]
+/// says, and what a pick of each asks.
+fn blocks<'a>(made: &'a Made, facts: &Facts<'a>) -> Vec<Vec<Row<'a, Ask>>> {
+    let row =
+        |label: &'a str, ask: Ask| Row::new(rest(Some(ask), facts).on(Entry::item(label)), ask);
+    let keyed = |label: &'a str, key: &'a str, ask: Ask| {
+        let row = row(label, ask);
+        Row { entry: row.entry.shortcut(key), ..row }
+    };
+    let added = |topic: Option<Topic>, is_alone: bool| {
+        let rows = added::of_topic(&made.lines, topic.as_ref(), is_alone);
+        rows.into_iter().map(|row| row.map(|(index, sub)| Ask::Added(index, sub)))
+    };
+    let words = &made.words;
+    let is_starred = facts.many.map_or(facts.is_favourite, |many| many.is_all_starred);
+    let select = if facts.is_selected { t!("menu.deselect") } else { t!("menu.select") };
+    let first = vec![
+        keyed(t!("menu.play"), "Enter", Ask::Open),
+        keyed(select, "Space", Ask::Toggle),
+        keyed(t!("menu.details"), "I", Ask::Details),
+        keyed(t!("menu.rename"), "F2", Ask::Rename),
+    ];
+
+    let mut sorts = vec![keyed(&words.star, "F", Ask::Favourite(!is_starred))];
+    let own = added(Some(Topic::Organise), true).collect();
+    sorts.extend(fold(t!("menu.organise"), SORTS, own));
+
+    let mut cuts = vec![row(t!("menu.trim"), Ask::Trim), export_row(made, facts)];
+    if facts.is_recording {
+        cuts.push(row(t!("menu.split"), Ask::Split));
+    }
+    let recode = made.recodes.as_ref().map(|recodes| recode_row(words, facts, recodes));
+    let makes = added(Some(Topic::Make), recode.is_none()).chain(recode).collect();
+    cuts.extend(fold(t!("menu.make"), 1, makes));
+
+    let copy = keyed(&words.copy, "Ctrl+C", Ask::CopyFile);
+    let mut gives = fold(
+        t!("menu.share"),
+        1,
+        added(Some(Topic::Share), false).chain(std::iter::once(copy)).collect(),
+    );
+    let about = added(Some(Topic::About), true).collect();
+    gives.extend(fold(added::about_word(&made.lines), 1, about));
+
+    let mut files = vec![row(t!("menu.reveal"), Ask::Reveal)];
+    let storages = made.offers.iter().enumerate().map(offer_row).collect();
+    let is_one = made.offers.windows(2).all(|two| matches!(two, [a, b] if a.addon == b.addon));
+    files.extend(fold(t!("menu.storage"), if is_one { usize::MAX } else { 1 }, storages));
+    if facts.has_input && facts.many.is_none() {
+        files.push(row(t!("menu.remove_input"), Ask::RemoveInput));
+    }
+
+    let delete = keyed(&words.delete, "Del", Ask::Delete);
+    let mut all = vec![first];
+    all.extend(joined([sorts, cuts, gives, files]));
+    all.push(added(None, true).collect());
+    all.push(vec![Row { entry: delete.entry.danger(), ..delete }]);
+    all
+}
+
+/// Export with its presets beside it, each with its number, and the way to edit them.
+fn export_row<'a>(made: &'a Made, facts: &Facts<'a>) -> Row<'a, Ask> {
+    let entry = Entry::item(&made.words.export).shortcut("X");
+    let rests = rest(Some(Ask::Export(0)), facts);
+    if rests != Rest::No {
+        return Row::opens(rests.on(entry), Vec::new());
+    }
+    let presets = facts.export.presets.iter().zip(&made.choices).zip(1_u8..);
+    let presets = presets.enumerate().map(|(index, ((preset, choice), digit))| {
+        let entry = Entry::item(preset.label()).columns(&choice.picture, &choice.size);
+        let entry = match &choice.why {
+            Some(why) => entry.digit(digit).disabled_because(why),
+            None => entry.digit(digit),
+        };
+        (entry, Some(Ask::Export(index)))
+    });
+    let edit = (Entry::item(t!("menu.edit_presets")), Some(Ask::EditPresets));
+    Row::opens(entry, presets.chain([(Entry::Separator, None), edit]).collect())
 }
 
 /// The menu of the tile `owner` while it is open; what the user chose (module doc).
@@ -315,104 +382,40 @@ pub(super) fn show(ui: &Ui, owner: &Response, facts: &Facts<'_>) -> Option<Ask> 
     if !is_opening {
         return None;
     }
-    let offers =
-        facts.copies.map(|copies| in_menu(copies, facts.clip, facts.joined)).unwrap_or_default();
-    let shown = facts.export.presets;
-    let choices: Vec<Columns> =
-        shown.iter().map(|preset| columns(preset, &facts.export.taken)).collect();
-    let presets = preset_rows(facts, &choices);
-    let sub = Menu::new(&presets);
-    let words = Words::of(facts);
-    let mut rows: Vec<(Entry<'_>, Option<Ask>)> = entries(&words, facts).into_iter().collect();
-    if let Some((export, _)) = rows.get_mut(EXPORT_AT)
-        && matches!(export, Entry::Item(item) if item.is_enabled)
-    {
-        *export = export.submenu(&sub);
-    }
-    if facts.is_recording {
-        let split = Entry::item(t!("menu.split"));
-        let split = rest(Some(Ask::Split), facts).on(split);
-        rows.insert(EXPORT_AT + 1, (split, Some(Ask::Split)));
-    }
-    let recodes = facts.export.recordings.map(|recordings| templates(facts, recordings));
-    let recode_items = recodes.as_deref().map(recode_entries).unwrap_or_default();
-    let recode_sub = Menu::new(&recode_items);
-    if recodes.is_some() {
-        rows.insert(EXPORT_AT + 1, (recode_row(&words, facts, &recode_sub), None));
-    }
-    if facts.has_input && facts.many.is_none() {
-        // The last of the app's own, before the separator that stands over Delete.
-        let remove = rest(Some(Ask::RemoveInput), facts).on(Entry::item(t!("menu.remove_input")));
-        rows.insert(rows.len() - 2, (remove, Some(Ask::RemoveInput)));
-    }
-    let lines = lines(facts);
-    let line_entries = added::beside(&lines);
-    let line_menus = added::menus(&line_entries);
-    if !lines.is_empty() {
-        // Before the separator that stands over Delete.
-        let at = rows.len() - 2;
-        let own = added::rows(&lines, &line_menus).into_iter().enumerate();
-        let own = own.map(|(index, row)| (row, Some(Ask::Added(index, None))));
-        let own: Vec<_> = std::iter::once((Entry::Separator, None)).chain(own).collect();
-        rows.splice(at..at, own);
-    }
-    if !offers.is_empty() {
-        // Before the separator that stands over Delete.
-        let at = rows.len() - 2;
-        let added = offers.iter().enumerate().map(addon_row);
-        let added: Vec<_> = std::iter::once((Entry::Separator, None)).chain(added).collect();
-        rows.splice(at..at, added);
-    }
-    // Re-encode stands right after Export (module doc, Re-encode).
-    let recode_at = EXPORT_AT + 1;
-    let shown: Vec<Entry<'_>> = rows.iter().map(|(entry, _)| *entry).collect();
-    match menu::show(ui, owner, &Menu::new(&shown))? {
-        Pick { entry, sub: Some(at) } if entry == EXPORT_AT => {
-            Some(if at < choices.len() { Ask::Export(at) } else { Ask::EditPresets })
-        }
-        Pick { entry, sub: Some(at) } if entry == recode_at && recodes.is_some() => {
-            Some(Ask::Recode(at))
-        }
-        Pick { entry, sub } => match (rows.into_iter().nth(entry).and_then(|(_, ask)| ask), sub) {
-            (Some(Ask::Added(index, _)), sub) => Some(Ask::Added(index, sub)),
-            (ask, None) => ask,
-            (_, Some(_)) => None,
-        },
-    }
+    rows::show(ui, owner, blocks(&Made::of(facts), facts))
 }
 
 /// The row of the add-ons' entry `offer`, at `index` of the menu's offers.
-fn addon_row((index, offer): (usize, &Offer)) -> (Entry<'_>, Option<Ask>) {
+fn offer_row((index, offer): (usize, &Offer)) -> Row<'_, Ask> {
     let entry = Entry::item(&offer.label);
     let entry = match &offer.disabled {
         Some(why) => entry.disabled_because(why),
         None => entry,
     };
-    (entry, Some(Ask::Addon(index)))
+    Row::new(entry, Ask::Addon(index))
 }
 
-/// Re-encode's entry on the menu `facts` describe, its templates in `sub` (module doc).
-fn recode_row<'w>(words: &'w Words, facts: &Facts<'_>, sub: &'w Menu<'w>) -> Entry<'w> {
-    let recode = Entry::item(&words.recode);
-    match rest(Some(Ask::Recode(0)), facts) {
-        Rest::No => recode.submenu(sub),
-        rests => rests.on(recode),
+/// Re-encode with its templates beside it, from what [`templates`] says of each (module doc).
+fn recode_row<'a>(
+    words: &'a Words,
+    facts: &Facts<'_>,
+    recodes: &'a [(String, Option<Text>)],
+) -> Row<'a, Ask> {
+    let entry = Entry::item(&words.recode);
+    let rests = rest(Some(Ask::Recode(0)), facts);
+    if rests != Rest::No {
+        return Row::opens(rests.on(entry), Vec::new());
     }
-}
-
-/// The entries of Re-encode's templates, from what [`templates`] says of each.
-fn recode_entries(shown: &[(String, Option<Text>)]) -> Vec<Entry<'_>> {
-    shown
-        .iter()
-        .zip(Template::ALL)
-        .map(|((detail, why), template)| {
-            let entry = Entry::item(template.name()).columns(detail, "");
-            match why {
-                Some(why) => entry.disabled_because(why.get()),
-                None => entry,
-            }
-        })
-        .collect()
+    let templates = recodes.iter().zip(Template::ALL).enumerate();
+    let templates = templates.map(|(index, ((detail, why), template))| {
+        let entry = Entry::item(template.name()).columns(detail, "");
+        let entry = match why {
+            Some(why) => entry.disabled_because(why.get()),
+            None => entry,
+        };
+        (entry, Some(Ask::Recode(index)))
+    });
+    Row::opens(entry, templates.collect())
 }
 
 /// Re-encode's templates in [`Template::ALL`]'s order (module doc, Re-encode): what each makes,
@@ -495,8 +498,8 @@ fn anchored(owner: &Response, from: egui::Rect) -> Response {
 
 /// Opens the menu of `owner` below `from`, the More plate's rect, with Export's presets open and
 /// the first focused: X.
-pub(super) fn open_export_below(ui: &Ui, owner: &Response, from: egui::Rect) {
-    menu::open_sub_below(ui, &anchored(owner, from), EXPORT_AT);
+pub(super) fn open_export_below(ui: &Ui, owner: &Response, from: egui::Rect, facts: &Facts<'_>) {
+    menu::open_sub_below(ui, &anchored(owner, from), &Words::of(facts).export);
 }
 
 /// Whether the menu of `owner` is open.
@@ -514,7 +517,7 @@ mod tests {
     use bsp_model::settings::Taken;
     use ui_widgets::controls::menu::Entry;
 
-    use super::{Ask, Export, Facts, Many, Words, allows, entries, in_menu, takes};
+    use super::{Ask, Export, Facts, Made, Many, allows, blocks, in_menu, takes};
     use crate::ui::card::{Copies, DELETE_REMOTE, Live, Offer};
 
     /// The menu of a clip here, without a write running, outside any selection.
@@ -550,42 +553,43 @@ mod tests {
         Facts { is_selected: true, many: Some(THREE), ..one() }
     }
 
-    /// Each item as "label key", "label key (resting: why)" or "-".
+    /// Each item as "label key", "label key (resting: why)" or "-" between two blocks.
     fn shown(facts: &Facts<'_>) -> Vec<String> {
-        let words = Words::of(facts);
-        entries(&words, facts)
-            .iter()
-            .map(|(entry, _)| match entry {
-                Entry::Item(item) => {
-                    let text = format!("{} {}", item.label, item.shortcut.unwrap_or_default());
-                    let text = text.trim_end();
-                    if item.is_enabled {
-                        text.to_owned()
-                    } else {
-                        format!("{text} (resting: {})", item.why.unwrap_or_default())
-                    }
+        let made = Made::of(facts);
+        let said = |entry: &Entry<'_>| match entry {
+            Entry::Item(item) => {
+                let text = format!("{} {}", item.label, item.shortcut.unwrap_or_default());
+                let text = text.trim_end();
+                if item.is_enabled {
+                    text.to_owned()
+                } else {
+                    format!("{text} (resting: {})", item.why.unwrap_or_default())
                 }
-                Entry::Separator => "-".to_owned(),
-            })
-            .collect()
+            }
+            _ => "-".to_owned(),
+        };
+        let blocks = blocks(&made, facts).into_iter().filter(|block| !block.is_empty());
+        let blocks: Vec<Vec<String>> =
+            blocks.map(|block| block.iter().map(|row| said(&row.entry)).collect()).collect();
+        blocks.join(&"-".to_owned())
+    }
+
+    /// What the line at `at` asks on the menu `facts` describe, separators left out.
+    fn asks(facts: &Facts<'_>, at: usize) -> Option<Ask> {
+        blocks(&Made::of(facts), facts).into_iter().flatten().nth(at)?.pick
     }
 
     /// What Favourite asks on the menu `facts` describe.
     fn star(facts: &Facts<'_>) -> Option<Ask> {
-        let words = Words::of(facts);
-        entries(&words, facts)[5].1
+        asks(facts, 4)
     }
 
     /// A running write does not rest the Select entry, on one clip or on a selection.
     #[test]
     fn a_running_write_does_not_rest_the_select_entry() {
-        let select = |facts: &Facts<'_>| {
-            let words = Words::of(facts);
-            entries(&words, facts)[1].1
-        };
         let saving = Facts { many: Some(Many { is_any_pending: true, ..THREE }), ..three() };
         assert_eq!(shown(&saving)[1], "Deselect Space", "a selection's write does not rest it");
-        assert_eq!(select(&saving), Some(Ask::Toggle));
+        assert_eq!(asks(&saving, 1), Some(Ask::Toggle));
         assert!(allows(&Facts { is_pending: true, ..one() }, Ask::Toggle));
     }
 
@@ -604,9 +608,10 @@ mod tests {
                 "-".to_owned(),
                 "Favourite 3 clips F".to_owned(),
                 format!("Trim {one_at_a_time}"),
-                "Show in folder".to_owned(),
-                "Copy 3 files Ctrl+C".to_owned(),
                 "Export 3 clips X".to_owned(),
+                "-".to_owned(),
+                "Copy 3 files Ctrl+C".to_owned(),
+                "Show in folder".to_owned(),
                 "-".to_owned(),
                 "Delete 3 clips Del".to_owned(),
             ]
@@ -631,20 +636,20 @@ mod tests {
     fn a_selection_rests_its_files_away_from_here_and_its_writes_while_one_saves() {
         let away = shown(&Facts { many: Some(Many { is_all_here: false, ..THREE }), ..three() });
         let not_here = "(resting: A selected clip's video is not on this PC.)";
-        for at in [7, 8, 9] {
+        for at in [7, 9, 10] {
             assert!(away[at].ends_with(not_here), "{}", away[at]);
         }
-        assert_eq!(away[11], "Delete 3 clips Del", "a delete takes clips only on a copy too");
+        assert_eq!(away[12], "Delete 3 clips Del", "a delete takes clips only on a copy too");
         let apart = shown(&Facts { many: Some(Many { is_one_folder: false, ..THREE }), ..three() });
-        assert!(apart[7].ends_with("(resting: The selected clips are in different folders.)"));
-        assert_eq!(apart[8], "Copy 3 files Ctrl+C");
+        assert!(apart[10].ends_with("(resting: The selected clips are in different folders.)"));
+        assert_eq!(apart[9], "Copy 3 files Ctrl+C");
         let saving = Facts { many: Some(Many { is_any_pending: true, ..THREE }), ..three() };
         let rows = shown(&saving);
         let why = "(resting: A change to a selected clip is still being saved.)";
-        for at in [5, 11] {
+        for at in [5, 12] {
             assert!(rows[at].ends_with(why), "{}", rows[at]);
         }
-        assert_eq!(rows[8], "Copy 3 files Ctrl+C", "a copy writes nothing");
+        assert_eq!(rows[9], "Copy 3 files Ctrl+C", "a copy writes nothing");
         // The keys rest where the entries rest.
         assert!(!allows(&saving, Ask::Favourite(true)) && !allows(&saving, Ask::Delete));
         assert!(!allows(&three(), Ask::Rename) && !allows(&three(), Ask::Details));
@@ -657,9 +662,9 @@ mod tests {
     fn the_menu_of_one_clip_stays_as_it_was() {
         let pending = shown(&Facts { is_pending: true, ..one() });
         assert_eq!(pending[3], "Rename F2 (resting: )", "greyed, no reason");
-        assert_eq!(pending[8], "Copy file Ctrl+C");
+        assert_eq!(pending[9], "Copy file Ctrl+C");
         let away = Facts { is_here: false, ..one() };
-        assert_eq!(shown(&away)[9], "Export X (resting: The video is not on this PC.)");
+        assert_eq!(shown(&away)[7], "Export X (resting: The video is not on this PC.)");
         assert!(!allows(&away, Ask::CopyFile), "nor Ctrl+C");
     }
 

@@ -115,7 +115,8 @@ pub struct Contribution {
     /// Only for one clip, not for a selection of several.
     #[serde(default, skip_serializing_if = "is_default")]
     pub one_clip: bool,
-    /// Whether the add-on decides per subject, so the app asks before it shows the entry.
+    /// Whether the add-on decides per subject, so the app asks before it shows the entry. A page
+    /// is asked with [`Subject::Whether`] before it stands in the navigation.
     #[serde(default, skip_serializing_if = "is_default")]
     pub asks: bool,
     /// Whether it runs when picked, or only shows something.
@@ -154,6 +155,9 @@ impl Contribution {
 pub enum Subject {
     #[default]
     None,
+    /// Only whether the contribution is there now ([`Contribution::asks`]): [`Content::Nothing`]
+    /// says no, anything else yes.
+    Whether,
     Game(String),
     Clip(Box<Clip>),
     Clips(Vec<Clip>),

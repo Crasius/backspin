@@ -25,6 +25,8 @@ use crate::{Blob, is_default};
 pub enum About {
     #[default]
     None,
+    /// Only whether it is there now ([`crate::place::Subject::Whether`]).
+    Whether,
     Game(String),
     Clip(ClipId),
     Clips(Vec<ClipId>),

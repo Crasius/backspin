@@ -63,7 +63,7 @@ fn started(place: &Place, op: MediaOp) -> (Host, App) {
 #[test]
 fn a_picture_an_add_on_draws_is_kept_for_it() {
     let place = Place::new("draws");
-    let words = Kind::Text { text: "Best of today".to_owned(), style: TextStyle::Display };
+    let words = Kind::text("Best of today", TextStyle::Display);
     let view = Box::new(Node::from(words));
     let op = MediaOp::Draw { name: "cover".to_owned(), view, size: [640, 360] };
     let (_host, app) = started(&place, op);

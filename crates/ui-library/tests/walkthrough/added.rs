@@ -285,7 +285,7 @@ fn collections(aces: &[u128]) -> Content {
 
 /// A line of words as a view.
 fn line(words: &str) -> Content {
-    let kind = Kind::Text { text: words.to_owned(), style: TextStyle::Body };
+    let kind = Kind::text(words, TextStyle::Body);
     Content::View(Node::from(kind))
 }
 

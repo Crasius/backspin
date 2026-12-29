@@ -83,7 +83,7 @@ pub fn stand_in() -> Node {
     // The title stands on the very line main's stand-in had it on, for the pictures: a section's
     // tool, whose middle is the head's.
     let title = Node {
-        look: Look { width: Some(192.0), ..Look::default() },
+        look: Box::new(Look { width: Some(192.0), ..Look::default() }),
         tools: vec![node(Kind::text(text, style))],
         ..node(Kind::Section { title: String::new() })
     };

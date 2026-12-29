@@ -113,7 +113,7 @@ impl Host {
 }
 
 fn text(words: &str, style: TextStyle) -> Node {
-    Node::from(Kind::Text { text: words.into(), style })
+    Node::from(Kind::text(words, style))
 }
 
 fn column(children: Vec<Node>) -> Node {
@@ -123,9 +123,10 @@ fn column(children: Vec<Node>) -> Node {
 /// "0:26  Ritter  AK-47" as a line.
 fn kill(time: &str, who: &str, how: &str) -> Node {
     let mut how = text(how, TextStyle::Small);
-    how.look = Look { is_muted: true, ..Look::default() };
+    how.look = Box::new(Look { is_muted: true, ..Look::default() });
     let mut time = text(time, TextStyle::Small);
-    time.look = Look { is_muted: true, is_number: true, width: Some(32.0), ..Look::default() };
+    time.look =
+        Box::new(Look { is_muted: true, is_number: true, width: Some(32.0), ..Look::default() });
     let children = vec![time, text(who, TextStyle::Body), Node::from(Kind::Spacer), how];
     Node { children, ..Node::from(Kind::Row) }
 }
@@ -502,7 +503,8 @@ fn tags(is_alone: bool) -> Vec<(Contribution, Content)> {
         is_busy: false,
     };
     let mut undo = click(Node::from(undo), On::Click, 2);
-    undo.look = Look { hint: "Undo (Ctrl+Z)".into(), key: "Ctrl+Z".into(), ..Look::default() };
+    undo.look =
+        Box::new(Look { hint: "Undo (Ctrl+Z)".into(), key: "Ctrl+Z".into(), ..Look::default() });
     let finder = Kind::Finder { text: String::new(), placeholder: "Find a tag".into() };
     let mut root = column(vec![text("Tags", TextStyle::Heading)]);
     if is_alone {

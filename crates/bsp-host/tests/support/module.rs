@@ -139,7 +139,7 @@ fn spelled(bytes: &[u8]) -> String {
 /// A module that shows `size` bytes of text in every view, and at an `Act` runs `act` and shows
 /// it again.
 pub fn showing(size: usize, act: &str) -> Vec<u8> {
-    let kind = Kind::Text { text: "x".repeat(size), style: TextStyle::default() };
+    let kind = Kind::text("x".repeat(size), TextStyle::default());
     let content = Blob(encode(&Content::View(Node { kind, ..Node::default() })));
     let shown = || {
         let content = content.clone();

@@ -99,7 +99,7 @@ fn an_addon_gets_a_video_a_copy_and_other_sound_from_the_real_worker() {
     )
     .unwrap();
 
-    let words = Kind::Text { text: "Best of today".to_owned(), style: TextStyle::Display };
+    let words = Kind::text("Best of today", TextStyle::Display);
     let moment = Kind::Picture(Picture::ClipAt { clip: ClipId(1), at: secs(1) });
     let children = vec![moment.into(), words.into()];
     let view = Box::new(Node { children, ..Node::from(Kind::Stack) });

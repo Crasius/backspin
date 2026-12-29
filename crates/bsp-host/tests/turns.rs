@@ -406,7 +406,7 @@ fn an_add_on_nobody_looks_at_rests_once_nothing_of_it_is_open() {
 fn a_view_of_a_long_list_gets_the_clip_that_changed_alone() {
     let place = Place::new("update");
     let says = |text: &str| {
-        let kind = Kind::Text { text: text.to_owned(), style: TextStyle::default() };
+        let kind = Kind::text(text, TextStyle::default());
         let content = Blob(encode(&Content::View(Node { kind, ..Node::default() })));
         vec![FromAddon::Shown { view: ViewId(ASKED), revision: 1, content }]
     };

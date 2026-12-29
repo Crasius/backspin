@@ -172,7 +172,7 @@ fn a_video_from_parts_is_a_clip_with_its_moments_its_cover_and_nothing_left_besi
         Ok(said(&notices.map(|notice| notice.to_line().unwrap())))
     };
     let (studio, library) = studio(&dir, &clips, Box::new(act));
-    let title = Kind::Text { text: "Best of today".to_owned(), style: TextStyle::Title };
+    let title = Kind::text("Best of today", TextStyle::Title);
     let view = Box::new(Node::from(title));
     let draw = MediaOp::Draw { name: "cover".to_owned(), view, size: [1_280, 720] };
     assert_eq!(run(&studio, draw, &Cancel::default()), Ok(Made::Nothing));

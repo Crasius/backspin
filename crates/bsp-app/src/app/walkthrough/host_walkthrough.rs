@@ -65,7 +65,7 @@ fn press(stage: &mut Stage, modifiers: Modifiers, key: Key) {
 fn an_add_ons_page_stands_beside_the_clips_until_it_is_switched_off() {
     let host = host();
     let mut stage = start("host-pages", &host, &UiState::default());
-    click(&mut stage, Role::Tab, "Matches");
+    click(&mut stage, Role::Tab, "Match history");
     assert!(matches!(stage.page(), Page::Own(_)));
     assert!(stage.harness.query_by_label("Three wins today").is_some(), "its view is the page");
     assert!(stage.harness.query_by_label("Search clips or tags").is_none(), "nothing of the wall");
@@ -76,10 +76,11 @@ fn an_add_ons_page_stands_beside_the_clips_until_it_is_switched_off() {
     let off = ToHost::Switch { addon: "matches".to_owned(), is_on: false };
     assert!(told.contains(&off), "{told:?}");
     stage.open(Page::Library);
-    assert!(stage.harness.query_by_role_and_label(Role::Tab, "Matches").is_none());
+    assert!(stage.harness.query_by_role_and_label(Role::Tab, "Match history").is_none());
     assert!(stage.harness.query_by_role_and_label(Role::Tab, "Aim training").is_some());
-    press(&mut stage, Modifiers::ALT, Key::ArrowLeft);
-    press(&mut stage, Modifiers::ALT, Key::ArrowLeft);
+    for _ in ["Add-ons", "Settings", "its page"] {
+        press(&mut stage, Modifiers::ALT, Key::ArrowLeft);
+    }
     assert_eq!(stage.page(), Page::Library, "the way back to its page leads home");
 }
 
@@ -103,11 +104,11 @@ fn an_add_ons_own_page_says_and_changes_what_it_adds_and_may_do() {
 
     stage.open(Page::Addons);
     click(&mut stage, Role::Button, "About Matches");
-    switch(&mut stage, "Matches");
+    switch(&mut stage, "Match history");
     let hidden = &stage.harness.state().ui_state.hidden_pieces;
     assert_eq!(*hidden, ["matches/matches"], "its page alone is hidden");
     stage.open(Page::Library);
-    assert!(stage.harness.query_by_role_and_label(Role::Tab, "Matches").is_none());
+    assert!(stage.harness.query_by_role_and_label(Role::Tab, "Match history").is_none());
 }
 
 #[test]

@@ -177,7 +177,11 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         &["bsp-testkit"],
     ),
     // How the user moves and sizes a layer on the player's picture: no window, no player, no store.
-    ("ui-overlay", &["bsp-model", "ui-theme", "ui-widgets"], &[]),
+    (
+        "ui-overlay",
+        &["backspin-contract", "bsp-model", "bsp-input", "ui-theme", "ui-view", "ui-widgets"],
+        &["bsp-addon-stage", "bsp-store"],
+    ),
     (
         "ui-library",
         &[
@@ -221,11 +225,13 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-integration",
             "bsp-games",
             "bsp-input",
+            "ui-view",
             "ui-theme",
             "ui-base",
             "ui-widgets",
+            "ui-overlay",
         ],
-        &["bsp-testkit"],
+        &["backspin-contract", "bsp-addon-stage", "bsp-testkit"],
     ),
     // Layer 10: the app (bin backspin, shipped as Backspin.exe), on every ui-* crate.
     (
@@ -240,16 +246,18 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-decode",
             "backspin-contract",
             "bsp-draw",
+            "bsp-input",
             "ui-theme",
             "ui-base",
             "ui-widgets",
             "ui-view",
+            "ui-overlay",
             "ui-player",
             "ui-library",
             "ui-editor",
             "ui-settings",
         ],
-        &["bsp-addon-stage", "bsp-input", "bsp-testkit"],
+        &["bsp-addon-stage", "bsp-testkit"],
     ),
     // The setup (bin backspin-setup, shipped as Backspin Setup.exe): its own
     // window on the app's theme and widgets; it links no program it installs.

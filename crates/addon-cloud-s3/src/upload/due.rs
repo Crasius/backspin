@@ -34,7 +34,8 @@
 //! before the add-on took it) goes after it: the same read lists those clips ([`Due::behind`]).
 //!
 //! A clip the app moves from one storage place to another (`bsp_store::library::clip_move`) is
-//! the move's: it goes up only when it is asked for.
+//! the move's: it goes up only when it is asked for. That ask is the app's, so it does not clear
+//! the mark of a clip the user brought back, whose video stays on this PC after the move.
 //!
 //! A clip whose upload ended or that the user stopped leaves the plan of the last read at
 //! once ([`Due::ended`], [`Due::stop`]): during a game no new read follows, and the old plan
@@ -47,7 +48,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bsp_addon_kit::beside::Behind;
-use bsp_addon_kit::library::mark_brought_back;
+use bsp_addon_kit::library::clear_marks;
 use bsp_cloud::measure::KnownCopy;
 use bsp_cloud::plan::FailedUpload;
 use bsp_cloud::plan::{self, Plan, PlanInput};
@@ -178,7 +179,7 @@ impl Due {
         let mut entries = scan.entries;
         // After the scan: a video it found that is here only for the app's move is listed by now.
         let moving = clip_move::on_the_way(&self.paths.clip_move_file());
-        self.clear_marks(&mut entries);
+        clear_marks(&mut entries, &self.asked, &moving);
         let mut plan = self.plan_over(&entries, cloud, target, now);
         plan.due.retain(|due| due.asked || !moving.contains(&due.clip));
         self.use_up(&plan);
@@ -197,22 +198,6 @@ impl Due {
         };
         self.asked.retain(planned);
         self.complete.retain(planned);
-    }
-
-    /// Clears the mark of every clip of `entries` the user brought back and now asked for
-    /// (module doc). A mark that cannot be cleared stays: the asked clip goes up all the same,
-    /// and the next read tries again while the ask lasts.
-    fn clear_marks(&self, entries: &mut [ClipEntry]) {
-        let asked =
-            |entry: &&mut ClipEntry| entry.sidecar.brought_back && self.asked.contains(&entry.id);
-        for entry in entries.iter_mut().filter(asked) {
-            match mark_brought_back(&entry.sidecar_path, entry.id, false) {
-                Ok(_) => entry.sidecar.brought_back = false,
-                Err(error) => {
-                    tracing::warn!("Clip {} stays marked as brought back: {error}", entry.id);
-                }
-            }
-        }
     }
 
     /// The plan over `entries`: what is due without the clips the user stopped and, of the

@@ -271,7 +271,7 @@ fn is_onedrive_name(name: &str) -> bool {
 /// The folder name of a game. Ids are slugs, but one read from a sidecar or a message could hold
 /// anything, so every character outside `a-z0-9-_` becomes `_` (no `..`, no separators), and
 /// Windows device names get a leading `_`.
-fn game_folder_name(game: &GameId) -> String {
+pub(crate) fn game_folder_name(game: &GameId) -> String {
     let mut name: String = game
         .as_str()
         .chars()

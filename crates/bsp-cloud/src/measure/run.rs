@@ -164,6 +164,7 @@ fn upload_rate(probe: &Probe<'_>, counters: &mut dyn Counters) -> Result<Bitrate
         size: ByteSize::from_bytes(each.as_bytes().saturating_mul(connections)),
         part_size: PART,
         checksum: false,
+        clip: None,
     };
     let part = made_up(usize::try_from(PART.as_bytes()).unwrap_or(0));
     let md5 = Md5::of(&part);

@@ -241,7 +241,7 @@ fn remove_from_pc(site: &Site, (entry, copy): (&ClipEntry, &CloudCopy), line: &d
     crate::upload::work::keep_picture(&*site.clock, entry, "Remove from this PC");
     crate::upload::work::keep_strip(&site.paths, entry);
     let why = "the user removed it from this PC";
-    release_video(line, &copy.target, AfterUpload::Remove, entry, why)
+    release_video(line, &copy.target, (AfterUpload::Remove, &|_| true), entry, why)
         .map_err(|stays| kept!("clip.video_stays", why = stays.words()))?;
     // The video is gone either way; a mark that stays holds nothing of a clip only on its copy.
     if let Err(error) = mark_brought_back(&entry.sidecar_path, entry.id, false) {

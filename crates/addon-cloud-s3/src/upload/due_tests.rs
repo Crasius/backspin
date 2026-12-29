@@ -255,8 +255,11 @@ fn a_clip_on_its_way_to_another_place_goes_only_when_asked_for() {
     for id in [1, 2] {
         let video = paths.clips_dir().join(format!("{id}.mp4"));
         std::fs::write(&video, b"video").unwrap();
-        library::write_new(&clip(id, 90).sidecar, &video).unwrap();
+        let mut sidecar = clip(id, 90).sidecar;
+        sidecar.brought_back = id == 1;
+        library::write_new(&sidecar, &video).unwrap();
     }
+    let video = paths.clips_dir().join("1.mp4");
     let (moved, other) = (ClipId::from_u128(1), ClipId::from_u128(2));
     let text = format!(r#"{{"from":"share","current":"{moved}","fetched":["{moved}"]}}"#);
     std::fs::write(paths.clip_move_file(), text).unwrap();
@@ -269,5 +272,7 @@ fn a_clip_on_its_way_to_another_place_goes_only_when_asked_for() {
     assert_eq!(planned(&mut due), [(other, false)]);
     due.ask(moved);
     assert_eq!(planned(&mut due), [(moved, true), (other, false)]);
+    let marked = library::read_entry(&video).unwrap().sidecar.brought_back;
+    assert!(marked, "the move's ask is not the user's: the video they brought back stays");
     let _cleaned = std::fs::remove_dir_all(&dir);
 }

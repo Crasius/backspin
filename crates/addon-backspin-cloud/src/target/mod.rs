@@ -344,7 +344,13 @@ impl Target for CloudTarget {
         // Before a byte goes: no list of the cloud can have the object yet.
         self.ways.known.began(&upload);
         self.parts.open(&upload, count);
-        Ok(Session { object: upload.clone(), upload_id: Some(upload), held, checksum: false })
+        Ok(Session {
+            object: upload.clone(),
+            upload_id: Some(upload),
+            held,
+            checksum: false,
+            clip: None,
+        })
     }
 
     fn send(&self, session: &Session, piece: Piece<'_>) -> Result<PieceDone, TargetError> {
@@ -494,7 +500,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The upload `id` as it can be given up.
 fn session_of(id: String) -> Session {
-    Session { object: id.clone(), upload_id: Some(id), held: Vec::new(), checksum: false }
+    Session {
+        object: id.clone(),
+        upload_id: Some(id),
+        held: Vec::new(),
+        checksum: false,
+        clip: None,
+    }
 }
 
 /// What the add-on clears at its start (`bsp_addon_kit::copies::Sweep`): the journals too old to

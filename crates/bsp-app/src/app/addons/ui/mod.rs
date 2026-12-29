@@ -27,12 +27,17 @@
 //!   `uninstall` its question and what a yes does.
 //! - `page`: an add-on's page in the settings, hosted in the section's place.
 //! - `places`: the storage add-ons as the places Storage's "Where clips go" lists, and its picks.
-//! - `storage`: what the clips use on a storage add-on's targets, at the top of its page.
+//! - `storage`: what the clips use on a storage add-on's targets; `move_card` shows it at the top
+//!   of the add-on's page, or the move of its clips; `move_window` is where a move starts,
+//!   and `move_rows` has the rows of both.
 //! - `sheet`: an add-on's sheet in a modal of the app's over the library or the Viewer.
 //! - [`copy_line`]: the Viewer's line of what the open clip's copies do, in the card's words.
 
 mod details;
 pub mod list;
+pub mod move_card;
+mod move_rows;
+pub mod move_window;
 pub mod page;
 pub mod places;
 pub mod sheet;

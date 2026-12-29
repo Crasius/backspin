@@ -12,7 +12,8 @@
 //!   search.
 //! - **Add-ons**, under the sections and a gap: the Add-ons item, then one item per page an
 //!   add-on that runs brings into the settings, by the page's title (`nav`, Add-ons). While the
-//!   search holds a word they show only when their words hold it.
+//!   search holds a word they show only when their words hold it, or when it finds "Move clips",
+//!   which stands on the page the shell names.
 //! - **Support**, pinned to the sidebar's foot inside its padding: one quiet 32 px "Buy me a
 //!   coffee" link, the 16 px cup and 13 px words in the secondary colour, lifted to the tint on the
 //!   items' hover fill under the pointer, the address in its tooltip. A click asks the shell for
@@ -96,14 +97,15 @@ pub fn support_rect(rect: Rect) -> Rect {
     )
 }
 
-/// Draws the sidebar into `rect` with `current` shown, `query` in the search, the pages it `found`
+/// Draws the sidebar into `rect` with `current` shown, `query` in the search, the pages it `found`,
+/// the page of "Move clips" when it finds that (`moves`),
 /// and the add-ons' pages (`addon_pages`: their place in the host's list and title), with the
 /// support link when the build `asks_for_tips`; what the user asked for.
 pub fn show(
     ui: &mut Ui,
     rect: Rect,
     current: Page,
-    (query, found): (&mut String, &[Section]),
+    (query, found, moves): (&mut String, &[Section], Option<Page>),
     (addon_pages, asks_for_tips): (&[(usize, String)], bool),
 ) -> Option<Asked> {
     let palette = theme::palette(ui.ctx());
@@ -135,7 +137,7 @@ pub fn show(
             let area = ScrollArea::vertical().id_salt("settings sidebar items");
             area.auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                if let Some(page) = pages(ui, (current, query, found), addon_pages, width) {
+                if let Some(page) = pages(ui, (current, query, found, moves), addon_pages, width) {
                     picked = Some(page);
                 }
             });
@@ -151,7 +153,7 @@ pub fn show(
 /// `query` in the search; the page picked. A pick while searching empties the search.
 fn pages(
     ui: &mut Ui,
-    (current, query, found): (Page, &mut String, &[Section]),
+    (current, query, found, moves): (Page, &mut String, &[Section], Option<Page>),
     addon_pages: &[(usize, String)],
     width: f32,
 ) -> Option<Page> {
@@ -174,7 +176,7 @@ fn pages(
             }
         }
     }
-    let addons = addon_items(ui, (current, query.trim()), addon_pages, width);
+    let addons = addon_items(ui, (current, query.trim(), moves), addon_pages, width);
     if shown == 0 && addons.is_none_or(|(count, _)| count == 0) {
         none_found(ui, width, &palette);
     }
@@ -189,17 +191,18 @@ fn pages(
 /// search; how many it drew and the page picked. `None` while the search finds none of them.
 fn addon_items(
     ui: &mut Ui,
-    (current, query): (Page, &str),
+    (current, query, moves): (Page, &str, Option<Page>),
     addon_pages: &[(usize, String)],
     width: f32,
 ) -> Option<(usize, Option<Page>)> {
     let query = query.to_lowercase();
     let holds = |words: &str| query.is_empty() || words.to_lowercase().contains(&query);
     let mut items: Vec<(&str, Page)> = Vec::with_capacity(addon_pages.len() + 1);
-    if holds(ADDONS.get()) || addon_pages.iter().any(|(_, title)| holds(title)) {
+    let shows = |(at, title): &&(usize, String)| holds(title) || moves == Some(Page::Addon(*at));
+    if holds(ADDONS.get()) || moves.is_some() || addon_pages.iter().any(|page| shows(&page)) {
         items.push((ADDONS.get(), Page::Addons));
     }
-    for (at, title) in addon_pages.iter().filter(|(_, title)| holds(title)) {
+    for (at, title) in addon_pages.iter().filter(shows) {
         items.push((title.as_str(), Page::Addon(*at)));
     }
     if items.is_empty() {

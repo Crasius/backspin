@@ -163,7 +163,8 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
     }
     let pace = with.seat.pace(with.clock);
     let transfer = with.seat.transfer(with.target, &pace);
-    let upload = BesideUpload { copy: &copy, video, files: &files, checksum: with.checksum };
+    let upload =
+        BesideUpload { clip: entry.id, copy: &copy, video, files: &files, checksum: with.checksum };
     let (now, sent) = transfer.upload_beside(&upload);
     if now == on_file {
         return sent.and(dropped);

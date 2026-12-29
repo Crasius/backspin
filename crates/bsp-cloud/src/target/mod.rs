@@ -43,6 +43,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::CloudCopy;
 use crate::settings::TargetCheck;
+use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
 
@@ -151,6 +152,9 @@ pub struct ObjectPlan {
     pub part_size: ByteSize,
     /// The upload sends a CRC64NVME with every piece and for the whole object.
     pub checksum: bool,
+    /// The clip it belongs to; `None` for the object of a test. A target whose files other programs
+    /// can put there too replaces none of another clip.
+    pub clip: Option<ClipId>,
 }
 
 impl ObjectPlan {
@@ -176,6 +180,8 @@ pub struct Session {
     /// The pieces the target holds of a resumed upload.
     pub held: Vec<HeldPiece>,
     pub checksum: bool,
+    /// The clip of its plan ([`ObjectPlan::clip`]); `None` for an upload that is only given up.
+    pub clip: Option<ClipId>,
 }
 
 /// A piece the target holds of an unfinished upload.

@@ -60,7 +60,7 @@ The app shows an add-on's name before its program runs, so `addon.json` holds th
 
 ```json
 "translations": {
-  "de": { "name": "Netzwerkfreigabe (NAS)", "titles": { "settings": "Netzwerkfreigabe" } }
+  "de": { "name": "Netzwerkfreigabe (NAS)", "titles": { "settings": "Netzwerk (NAS)" } }
 }
 ```
 

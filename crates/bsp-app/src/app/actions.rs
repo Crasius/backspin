@@ -109,7 +109,10 @@ pub fn run_settings_action(app: &mut App, ctx: &egui::Context, action: ui_settin
         // The Games page's "Leave a tip" opens what the sidebar's support link opens.
         ui_settings::Action::OpenSupport => on_frame(app, ctx, Asked::OpenLink(SUPPORT_URL)),
         ui_settings::Action::Place(asked) => places::run(app, ctx, asked),
-        ui_settings::Action::Move(asked) => moving::view::run(app, ctx, asked),
+        ui_settings::Action::MoveClips => {
+            app.settings_query.clear();
+            navigate(app, ctx, Move::Open(places::page_with_clips(app)));
+        }
     }
 }
 

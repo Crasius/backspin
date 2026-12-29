@@ -6,7 +6,7 @@ use bsp_addon::message::Outcome;
 use bsp_i18n::{Kept, kept, t};
 use egui::Context;
 
-use super::fail;
+use super::ends::fail;
 use super::gate::{self, Wait, is_ready, place_name};
 use super::step::Place;
 use crate::app::App;

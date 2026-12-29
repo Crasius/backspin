@@ -426,6 +426,7 @@ fn net_unfinished_uploads_no_journal_names_are_aborted() {
         size: ByteSize::from_bytes(4 * SMALL_PART),
         part_size: ByteSize::from_bytes(SMALL_PART),
         checksum: false,
+        clip: None,
     };
     let kept = target.begin(&plan("kept"), None).unwrap();
     let stray = target.begin(&plan("stray"), None).unwrap();

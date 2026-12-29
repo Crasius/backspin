@@ -11,7 +11,7 @@ use bsp_store::settings_file::SettingsLoad;
 use ui_base::platform::{PickExe, PickFolder, PickPicture};
 use ui_base::runtime::Spawner;
 
-use super::addons::{MoveAsked, PlaceAsked};
+use super::addons::PlaceAsked;
 use crate::drive::DriveCheck;
 use crate::free::FreeSpace;
 use crate::logic::backdrop::Backdrops;
@@ -160,6 +160,6 @@ pub enum Action {
     OpenSupport,
     /// Storage's "Where clips go": a place was picked, or its line's button pressed.
     Place(PlaceAsked),
-    /// Storage's "Move clips".
-    Move(MoveAsked),
+    /// Open the page with "Move clips": the search found it.
+    MoveClips,
 }

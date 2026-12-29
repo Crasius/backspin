@@ -1,37 +1,36 @@
-//! What the clips use on a storage add-on's targets, drawn by the host at the top of the add-on's
-//! page (`super::page`), so every add-on with the `target` capability has it without code of its
-//! own. The figures are what Backspin put there, by the sizes the clips' copies recorded
-//! (`bsp_store::library::view::storage_by_target`); nothing asks the add-on or the target.
+//! What the clips use on the storage add-ons' targets, for the card at the top of each one's page
+//! (`super::move_card`). The figures are what Backspin put there, by the sizes the clips' copies
+//! recorded (`bsp_store::library::view::storage_by_target`); nothing asks the add-on or the target.
 //!
-//! - **One line per target** of the add-on, the largest first: its label, then the clips there
-//!   and their size and, where some of them have no video on this PC, how many live only there
-//!   and the room that saves on this disk. A part that is zero is left out.
-//! - **No copies yet**: one quiet line, "No clips stored here yet.", so the page says where its
-//!   figures will stand.
+//! - **What an add-on holds** ([`Held`]): the clips it has a checked copy of, which are those a move
+//!   takes (`super::super::moving`), and how many of them live only there.
+//! - **One line per target** ([`Stored`]), the largest first: its label, the copies there and their
+//!   size and, where some of them have no video on this PC, how many live only there and the room
+//!   that saves on this disk. A part that is zero is left out.
 //! - **The words are built when the library changes** ([`Figures::follow`], from the app's
 //!   `after_library`), never per frame (RS-PERF-01, UR-02): when its number of clips changes and
 //!   each time its work (a scan, a read of a clip) settles, since a copy made or a video gone
-//!   changes no count. A line too long for the page is cut with an ellipsis and says the whole
-//!   as its tooltip.
+//!   changes no count. [`Figures::revision`] tells who counts the clips anew.
 
 use bsp_i18n::{Text, t, text};
 use bsp_model::addon::AddonId;
 use bsp_store::library::view::{KindUsage, TargetUsage, storage_by_target};
-use egui::accesskit::Role;
-use egui::{Id, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_library::Library;
-use ui_theme::text;
-use ui_theme::theme::{self, tokens::TypeRole};
-use ui_widgets::layout::page as frame;
+
+use super::places::size;
 
 /// What the page says when the add-on holds no copy.
 pub const NONE_YET: Text = text!("stored.none");
-/// Between two targets' lines.
-const LINE_GAP: f32 = ui_theme::theme::tokens::SPACE_XS;
-/// Between a line's label and its figures.
-const LABEL_GAP: f32 = ui_theme::theme::tokens::SPACE_S;
-/// The most of a line's width its label takes while the figures need room.
-const LABEL_SHARE: f32 = 0.5;
+
+/// The clips an add-on has a checked copy of (module doc).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    addon: AddonId,
+    /// "1,461 clips, 312 GB".
+    pub clips: String,
+    /// "18 only there, saving 6.1 GB on this PC".
+    pub alone: Option<String>,
+}
 
 /// One target's line (module doc), its words built once.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +40,7 @@ pub struct Stored {
     pub label: String,
     /// "42 clips, 12.4 GB; 18 only there, saving 6.1 GB on this PC".
     pub figures: String,
-    /// The whole line, for screen readers and the tooltip of a cut line.
+    /// The whole line.
     pub said: String,
 }
 
@@ -49,6 +48,9 @@ pub struct Stored {
 #[derive(Default)]
 pub struct Figures {
     lines: Vec<Stored>,
+    held: Vec<Held>,
+    /// How often they were built.
+    revision: u64,
     /// The library's number of clips the lines were built from.
     count: Option<usize>,
     /// Whether the library had work running last pass.
@@ -67,6 +69,8 @@ impl Figures {
         self.count = Some(count);
         let usage = storage_by_target(library.entries(), |entry| library.is_here(entry.id));
         self.lines = lines(usage);
+        self.held = held(library);
+        self.revision += 1;
     }
 
     /// In another language the figures are written again with the next [`Self::follow`].
@@ -77,6 +81,57 @@ impl Figures {
     pub fn lines(&self) -> &[Stored] {
         &self.lines
     }
+
+    /// What the add-on `addon` holds; `None` without a clip a move takes.
+    pub fn held(&self, addon: &str) -> Option<&Held> {
+        self.held.iter().find(|held| held.addon.as_str() == addon)
+    }
+
+    /// The add-on that holds the most.
+    pub fn fullest(&self) -> Option<&AddonId> {
+        self.held.first().map(|held| &held.addon)
+    }
+
+    /// Another number each time the library's clips were counted again.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
+/// What every add-on holds, the one with the most bytes first.
+fn held(library: &Library) -> Vec<Held> {
+    let mut all: Vec<(AddonId, KindUsage, KindUsage)> = Vec::new();
+    for entry in library.entries() {
+        let is_here = library.is_here(entry.id);
+        let copies = &entry.sidecar.copies;
+        for (at, copy) in copies.iter().enumerate().filter(|(_, copy)| copy.stands_for_video) {
+            // One clip, also with copies in two targets of the add-on.
+            if copies[..at].iter().any(|one| one.addon == copy.addon && one.stands_for_video) {
+                continue;
+            }
+            let place = all.iter().position(|(addon, ..)| *addon == copy.addon);
+            let place = place.unwrap_or_else(|| {
+                all.push((copy.addon.clone(), KindUsage::default(), KindUsage::default()));
+                all.len() - 1
+            });
+            let (_, clips, alone) = &mut all[place];
+            for usage in [Some(clips), (!is_here).then_some(alone)].into_iter().flatten() {
+                usage.count = usage.count.saturating_add(1);
+                usage.bytes = usage.bytes.saturating_add(entry.size);
+            }
+        }
+    }
+    all.sort_by(|(a, x, _), (b, y, _)| y.bytes.cmp(&x.bytes).then(a.as_str().cmp(b.as_str())));
+    all.into_iter()
+        .map(|(addon, clips, alone)| Held {
+            addon,
+            clips: t!("stored.clips", count = clips.count, size = size(clips.bytes.as_bytes())),
+            alone: (alone.count > 0).then(|| {
+                let saved = size(alone.bytes.as_bytes());
+                t!("stored.alone", alone = alone.count, saved = saved)
+            }),
+        })
+        .collect()
 }
 
 /// The lines of `usage`, in its order (largest first).
@@ -99,54 +154,6 @@ fn figures(stored: KindUsage, only_there: KindUsage) -> String {
     }
     let (alone, saved) = (only_there.count, only_there.bytes.to_string());
     t!("stored.clips_alone", count, size, alone, saved)
-}
-
-/// Draws the lines of `addon` from `stored` at the top of `rect`, the page's body, in the
-/// settings page frame's padding (`ui_widgets::layout::page`); the rect under them, where the
-/// add-on's view goes with its own padding.
-pub fn show(ui: &mut Ui, rect: Rect, stored: &[Stored], addon: &str) -> Rect {
-    let palette = theme::palette(ui.ctx());
-    let left = rect.left() + f32::from(frame::PAD_SIDE);
-    let room = (rect.width() - 2.0 * f32::from(frame::PAD_SIDE)).max(0.0);
-    let height = text::normal_line_height(ui.ctx(), &TypeRole::Label.font());
-    let mut top = rect.top() + f32::from(frame::PAD_TOP);
-    let mut any = false;
-    let here = stored.iter().filter(|line| line.addon.as_str() == addon);
-    for (index, line) in here.enumerate() {
-        if any {
-            top += LINE_GAP;
-        }
-        any = true;
-        let band = Rect::from_min_size(pos2(left, top), vec2(room, height));
-        let (primary, secondary) = (palette.text_primary, palette.text_secondary);
-        let label =
-            text::line(ui, &line.label, TypeRole::Label.font(), primary, room * LABEL_SHARE);
-        let after_label = (room - label.size().x - LABEL_GAP).max(0.0);
-        let figures = text::line(ui, &line.figures, TypeRole::Body.font(), secondary, after_label);
-        let is_cut = label.elided || figures.elided;
-        let response = ui.interact(band, Id::unique("stored").with((addon, index)), Sense::hover());
-        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &line.said));
-        let middle = band.center().y;
-        let figures_at =
-            pos2(band.left() + label.size().x + LABEL_GAP, middle - figures.size().y / 2.0);
-        ui.painter().galley(pos2(band.left(), middle - label.size().y / 2.0), label, primary);
-        ui.painter().galley(figures_at, figures, secondary);
-        if is_cut {
-            response.on_hover_text(&line.said);
-        }
-        top += height;
-    }
-    if !any {
-        let band = Rect::from_min_size(pos2(left, top), vec2(room, height));
-        let words =
-            text::line(ui, NONE_YET.get(), TypeRole::Body.font(), palette.text_secondary, room);
-        let response = ui.interact(band, Id::unique("stored none"), Sense::hover());
-        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, NONE_YET.get()));
-        let at = pos2(band.left(), band.center().y - words.size().y / 2.0);
-        ui.painter().galley(at, words, palette.text_secondary);
-        top += height;
-    }
-    Rect::from_min_max(pos2(rect.left(), top), rect.max)
 }
 
 #[cfg(test)]

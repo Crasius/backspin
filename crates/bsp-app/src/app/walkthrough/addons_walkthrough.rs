@@ -348,16 +348,15 @@ fn a_storage_add_ons_page_says_what_the_clips_use_there() {
     stage.settle();
     stage.open(Page::Addon(0));
     let size = |bytes| bsp_model::units::ByteSize::from_bytes(bytes);
-    let line = |only: u32, saved: u64| {
-        format!(
-            "{}: 2 clips, {}; {only} only there, saving {} on this PC",
-            b2.1,
-            size(kept + gone),
-            size(saved)
-        )
+    let there = format!("2 clips, {}", size(kept + gone));
+    let line =
+        |only: u32, saved: u64| format!("{only} only there, saving {} on this PC", size(saved));
+    // What lives only there stands under what is there.
+    let under = |stage: &Stage| {
+        let row = stage.harness.get_by_role_and_label(Role::Label, &there);
+        row.accesskit_node().description()
     };
-    let said = line(1, gone);
-    assert!(shows(&stage, &said), "the target's line: {said}");
+    assert_eq!(under(&stage), Some(line(1, gone)));
     assert!(!shows(&stage, "Network share · NAS"), "another add-on's copy is not this page's");
     assert!(!shows(&stage, storage::NONE_YET.get()));
 
@@ -383,8 +382,7 @@ fn a_storage_add_ons_page_says_what_the_clips_use_there() {
     stage.until("the library to read the clip again", |app| !app.library.is_here(id));
     stage.settle();
     stage.open(Page::Addon(0));
-    let said = line(2, kept + gone);
-    assert!(shows(&stage, &said), "the figures follow: {said}");
+    assert_eq!(under(&stage), Some(line(2, kept + gone)), "the figures follow");
 }
 
 /// The add-on in memory for the library: its menu holds the copy's delete, which goes well.

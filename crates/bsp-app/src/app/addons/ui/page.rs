@@ -3,8 +3,8 @@
 //! leaves.
 //!
 //! - **The head** ([`head`]): the app's page head with the add-on's title over the view.
-//! - **Storage**: an add-on with the `target` capability gets what the clips use on its targets
-//!   between the head and its view (`super::storage`).
+//! - **Storage**: an add-on with the `target` capability gets the card of its clips and of a move
+//!   of them between the head and its view (`super::move_card`).
 //! - **Opening** waits for the add-on's link to be ready; until then, and while the view
 //!   opens, the place says so in the app's words (`super::super::view::page`). The link wakes the
 //!   app at each change of its state (`super::super::link`), so the page asks for no frame.
@@ -23,8 +23,8 @@ use ui_widgets::layout::panel;
 use super::super::Addons;
 use super::super::link::LinkState;
 use super::super::view::page::PageState;
+use super::move_card::{self, Card};
 use super::settings_pages;
-use super::storage::Stored;
 
 /// The page whose view is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,37 +46,46 @@ pub fn head(ui: &mut Ui, content: Rect, at: Option<usize>, pages: &[(usize, Stri
 }
 
 /// Draws the page of the add-on at `at` into `rect` (module doc); `held` is the view open now,
-/// `stored` what the clips use on every add-on's targets.
+/// `card` that of a storage add-on. What the user asked of the card.
 pub fn show(
     ui: &mut Ui,
     rect: Rect,
     addons: &mut Addons,
-    (held, stored): (&mut Option<Held>, &[Stored]),
+    (held, card): (&mut Option<Held>, Option<&Card>),
     at: usize,
-) {
+) -> Option<move_card::Asked> {
     if held.is_some_and(|held| held.at != at) {
         leave(ui.ctx(), addons, held);
     }
+    let (rect, asked) = match card {
+        Some(card) => move_card::show(ui, rect, card),
+        None => (rect, None),
+    };
     let Some((_, view, _)) = settings_pages(addons).into_iter().find(|(place, ..)| *place == at)
     else {
         words(ui, rect, t!("addons.page_off"));
-        return;
+        return asked;
     };
-    let Some(found) = addons.listed().get(at) else { return };
-    let Some(id) = found.id().map(str::to_owned) else { return };
-    let manifest = found.manifest.as_ref().ok();
-    let rect = if manifest.is_some_and(|manifest| manifest.targets().next().is_some()) {
-        super::storage::show(ui, rect, stored, &id)
-    } else {
-        rect
-    };
-    let ready = addons.link(&id).is_some_and(|link| link.state() == LinkState::Ready);
+    let id = addons.listed().get(at)?.id()?.to_owned();
+    own_view(ui, rect, addons, held, (at, &id, &view));
+    asked
+}
+
+/// The add-on's own `view` in `rect`, opened when it is not yet.
+fn own_view(
+    ui: &mut Ui,
+    rect: Rect,
+    addons: &mut Addons,
+    held: &mut Option<Held>,
+    (at, id, view): (usize, &str, &str),
+) {
+    let ready = addons.link(id).is_some_and(|link| link.state() == LinkState::Ready);
     if held.is_none() {
         if !ready {
             words(ui, rect, t!("addons.page_starting"));
             return;
         }
-        match addons.open_view(&id, &view, None) {
+        match addons.open_view(id, view, None) {
             Ok(open) => *held = Some(Held { at, open }),
             Err(sentence) => {
                 words(ui, rect, &sentence.said());
@@ -95,7 +104,7 @@ pub fn show(
             ui_widgets::within(ui, below, |ui| Button::secondary(t!("start_again")).show(ui));
         if again.clicked() {
             leave(ui.ctx(), addons, held);
-            addons.restart(&id);
+            addons.restart(id);
         }
     }
 }

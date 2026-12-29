@@ -1,220 +1,208 @@
-//! "Move clips" in Settings, Storage: what it shows ([`of`], built with the places while a settings
-//! page shows) and what the user asks of it ([`run`]).
+//! A move that runs, waits or ended, on the pages of its places: what the card shows ([`of`]) and
+//! what the user asks of it ([`run`]). `plan` has the window that starts one.
 //!
-//! - **The plan** counts the clips a move would take ([`Facts::moves`]) and the room they need: the
-//!   clips the second place is not recorded to hold. The recorded ones are named: the move only
-//!   checks them there. With the delete, a first place that says it may not delete takes no move. A place that says its space must have that room; one
-//!   that does not is named, because then only its own refusal tells. Nothing is counted before
-//!   the library read the clips.
-//! - **A move** says one thing at a time: why it holds or waits, else what it does with the clip on
-//!   its way. The clips that failed follow, the latest [`FAILED_SHOWN`] with their reasons.
+//! - **How far it is**: the clips of all, one bar over the bytes, the clip on its way with the part
+//!   of its own way that is behind it ([`part_of_way`]), so the bar never stands for the length of
+//!   a large clip, and about how long the rest takes (`super::pace`).
+//! - **One line at a time** says why it holds or waits, else what it does with the clip on its way.
+//!   The clips that failed follow, the latest [`FAILED_SHOWN`] with their reasons.
+//! - **The end** stays until the user closes it, with "Open folder" for a folder.
 
+use bsp_addon::message::{Phase, Progress};
 use bsp_i18n::t;
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use egui::Context;
 use ui_library::logic::upload;
 use ui_library::logic::words::title;
-use ui_settings::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving, PlaceTone, Standing};
+use ui_theme::theme::icons::Icon;
 
-use super::super::link::LinkState;
-use super::super::ui::places::{places, size};
-use super::gate::{Fix, free_in, name_of, place_name};
-use super::holds;
-use super::run::{Run, UNREAD};
-use super::step::{Facts, Place, Step};
+use super::super::ui::places::size;
+use super::gate::{Fix, goes_name, name_of, place_name};
+use super::plan::goes_icon;
+use super::run::{Goes, Run, UNREAD};
+use super::step::{Goal, Place, Step};
+use super::{Doing, holds};
 use crate::app::App;
+use crate::app::actions::open_folder;
 
 /// Failed clips the card names (our own); it counts the others.
 const FAILED_SHOWN: usize = 3;
 
-/// What the user picked for the next move; a place that is not on any more gives way.
-#[derive(Default)]
-pub struct Choice {
-    from: Option<AddonId>,
-    to: Option<AddonId>,
-    delete: bool,
+/// What the user asked of a move.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    Stop,
+    /// Go on after a hold or a stop, the clips that failed again too.
+    Continue,
+    /// Take a move that ended off the page.
+    Close,
+    /// Start the add-on of this place again, which the move waits for.
+    StartAgain(AddonId),
+    OpenFolder,
 }
 
-/// The clips a move takes, oldest first.
-struct Load {
-    clips: Vec<ClipId>,
-    bytes: u64,
-    /// The clips recorded in the second place already.
-    recorded: usize,
-    /// The bytes that are not in the second place yet.
-    new_bytes: u64,
+/// What the card shows of a move.
+pub struct Shown {
+    pub from: (Icon, String),
+    pub to: (Icon, String),
+    /// "640 of 1,461 clips".
+    pub title: String,
+    /// The part of the bytes that went, 0 to 1, and in words.
+    pub fraction: f32,
+    pub amount: String,
+    /// What the bar shows, for screen readers.
+    pub bar: String,
+    pub lines: Vec<Line>,
+    /// The buttons, the one that goes on first: the label, the accessible name and what it asks.
+    pub buttons: Vec<(&'static str, String, Asked)>,
 }
 
-/// What the card shows now; `None` without two places that are on and without a move.
-pub fn of(app: &App) -> Option<Moving> {
-    if let Some(run) = &app.moves.run {
-        return Some(Moving::Run(shown(app, run)));
-    }
-    let places = on(app);
-    let (from, to) = picked(app, &places)?;
-    Some(Moving::Plan(plan(app, places, (from, to))))
+pub struct Line {
+    pub words: String,
+    pub tone: Tone,
 }
 
-/// The places that are on, in the order of their names.
-fn on(app: &App) -> Vec<(AddonId, String)> {
-    let is_on = |place: &ui_settings::Place| matches!(place.standing, Standing::On(_));
-    let places = places(app).into_iter().filter(is_on);
-    places.map(|place| (place.id, place.name)).collect()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Good,
+    Quiet,
+    Warning,
 }
 
-/// The two places of the next move in `places`: the user's, else the place with the most clips to
-/// move and the first other one.
-fn picked(app: &App, places: &[(AddonId, String)]) -> Option<(usize, usize)> {
-    let at = |id: &Option<AddonId>| places.iter().position(|(place, _)| Some(place) == id.as_ref());
-    let holds = |at: &usize| {
-        let entries = app.library.entries().iter();
-        let id = places.get(*at).map(|(id, _)| id);
-        entries.filter(|entry| entry.sidecar.copies.iter().any(|c| Some(&c.addon) == id)).count()
-    };
-    let from = at(&app.moves.choice.from);
-    let from = from.or_else(|| (0..places.len()).rev().max_by_key(holds))?;
-    let to = at(&app.moves.choice.to).filter(|to| *to != from);
-    let to = to.or_else(|| (0..places.len()).find(|at| *at != from))?;
-    Some((from, to))
+/// The move as the page of the add-on `page` shows it, when it is one of its places.
+pub fn of(app: &App, page: &str, now: f64) -> Option<Shown> {
+    let run = app.moves.run.as_ref()?;
+    let is_its = |id: &AddonId| id.as_str() == page;
+    (is_its(&run.from) || run.to.place().is_some_and(is_its)).then(|| shown(app, run, now))
 }
 
-fn load(app: &App, (from, to): (&AddonId, &AddonId)) -> Load {
-    let mut clips = Vec::new();
-    let (mut recorded, mut bytes, mut new_bytes) = (0, 0_u64, 0_u64);
-    for entry in app.library.entries() {
-        let is_here = app.library.is_here(entry.id);
-        let facts = Facts::of(entry, is_here, (from.as_str(), to.as_str()));
-        if !facts.moves() {
-            continue;
-        }
-        clips.push((entry.sidecar.created, entry.id));
-        bytes = bytes.saturating_add(entry.size.as_bytes());
-        if facts.is_in_y() {
-            recorded += 1;
-        } else {
-            new_bytes = new_bytes.saturating_add(entry.size.as_bytes());
-        }
-    }
-    clips.sort_unstable();
-    Load { clips: clips.into_iter().map(|(_, id)| id).collect(), recorded, bytes, new_bytes }
+/// Why the last move did not go on, while no other started.
+pub fn unread(app: &App) -> Option<&'static str> {
+    (app.moves.is_unread && app.moves.run.is_none()).then(|| UNREAD.get())
 }
 
-fn plan(app: &App, places: Vec<(AddonId, String)>, (from, to): (usize, usize)) -> MovePlan {
-    let delete = app.moves.choice.delete;
-    let mut plan = MovePlan {
-        places,
-        from,
-        to,
-        is_delete: delete,
-        amount: t!("moves.reading").to_owned(),
-        can_start: false,
-        warning: None,
-        question: Vec::new(),
-    };
-    if app.library.is_loading() {
-        return plan;
-    }
-    let (Some((x, x_name)), Some((y, y_name))) = (plan.places.get(from), plan.places.get(to))
-    else {
-        return plan;
-    };
-    let load = load(app, (x, y));
-    if load.clips.is_empty() {
-        plan.amount = t!("moves.nothing", from = x_name);
-        return plan;
-    }
-    let amount = t!("moves.amount", count = load.clips.len(), size = size(load.bytes));
-    let trouble = trouble(app, (x, x_name), (y, y_name), &load);
-    let can_start = trouble.is_none();
-    let unread = app.moves.is_unread.then(|| UNREAD.get().to_owned());
-    let warning = trouble.or(unread).or_else(|| note(app, (y, y_name), &load));
-    let question = vec![
-        t!("moves.question", count = load.clips.len(), to = y_name),
-        t!("moves.question_deletes", from = x_name, to = y_name),
-    ];
-    MovePlan { amount, can_start, warning, question, ..plan }
-}
-
-/// Why the move of `load` from the place `x` to the place `y` cannot start.
-fn trouble(
-    app: &App,
-    (x, x_name): (&AddonId, &str),
-    (y, y_name): (&AddonId, &str),
-    load: &Load,
-) -> Option<String> {
-    let is_ready = |id: &AddonId| {
-        app.addons.link(id.as_str()).map(|link| link.state()) == Some(LinkState::Ready)
-    };
-    if let Some((_, name)) = [(x, x_name), (y, y_name)].into_iter().find(|(id, _)| !is_ready(id)) {
-        return Some(t!("moves.not_running", name = name));
-    }
-    let may_delete = app.addons.status(x.as_str()).and_then(|status| status.can_delete);
-    if app.moves.choice.delete && may_delete == Some(false) {
-        return Some(t!("moves.may_not_delete", from = x_name));
-    }
-    let free = app.addons.status(y.as_str()).as_ref().and_then(free_in)?;
-    (free < load.new_bytes).then(|| {
-        let (free, needs) = (size(free), size(load.new_bytes));
-        t!("moves.too_little", name = y_name, free = free, needs = needs)
-    })
-}
-
-/// What the user should know of the move of `load` to the place `y` before it starts.
-fn note(app: &App, (y, y_name): (&AddonId, &str), load: &Load) -> Option<String> {
-    let recorded = (load.recorded > 0)
-        .then(|| t!("moves.already_there", count = load.recorded, name = y_name));
-    let is_unsaid = app.addons.status(y.as_str()).as_ref().and_then(free_in).is_none();
-    let space = (is_unsaid && load.new_bytes > 0).then(|| {
-        let needs = size(load.new_bytes);
-        t!("moves.space_unsaid", name = y_name, needs = needs)
-    });
-    let notes: Vec<String> = [recorded, space].into_iter().flatten().collect();
-    (!notes.is_empty()).then(|| notes.join(" "))
-}
-
-fn shown(app: &App, run: &Run) -> MoveRun {
-    let [from, to] = [&run.from, &run.to].map(|id| name_of(&app.addons, id));
-    #[expect(clippy::cast_precision_loss, reason = "a bar's length, not a byte count")]
-    let fraction = if run.bytes == 0 { 1.0 } else { run.done_bytes as f32 / run.bytes as f32 };
-    let mut lines = Vec::new();
-    lines.push(state(app, run));
-    if app.moves.waits.is_some() && !run.stopping {
-        // The wait's own button is taken by its fix; the way out of the move stays.
-        if lines.iter().any(|line| line.fix.as_ref().is_some_and(|fix| fix.2 != MoveAsked::Stop)) {
-            lines.push(MoveLine { words: left(run), tone: PlaceTone::Quiet, fix: Some(stop()) });
-        }
-    } else if run.held.is_some() || (run.ended && has_more(run)) {
-        let fix = Some(if run.ended { close() } else { stop() });
-        let words = if run.ended && run.waiting.is_empty() && run.current.is_none() {
-            t!("moves.stay").to_owned()
-        } else {
-            left(run)
-        };
-        lines.push(MoveLine { words, tone: PlaceTone::Quiet, fix });
-    }
+fn shown(app: &App, run: &Run, now: f64) -> Shown {
+    let mut lines = vec![state(app, run)];
     lines.extend(left_here(app, run));
-    for failed in run.failed.iter().rev().take(FAILED_SHOWN) {
-        let words = t!("moves.failed_clip", clip = &failed.title, reason = &failed.reason);
-        lines.push(MoveLine { words, tone: PlaceTone::Warning, fix: None });
-    }
-    let more = run.failed.len().saturating_sub(FAILED_SHOWN);
-    if more > 0 {
-        let words = t!("moves.more_failed", count = more);
-        lines.push(MoveLine { words, tone: PlaceTone::Warning, fix: None });
-    }
-    MoveRun {
+    lines.extend(failures(run));
+    let went = run.done_bytes.saturating_add(on_its_way(app, run)).min(run.bytes);
+    #[expect(clippy::cast_precision_loss, reason = "a bar's length, not a byte count")]
+    let fraction = if run.bytes == 0 { 1.0 } else { went as f32 / run.bytes as f32 };
+    let from = Goes::Place(run.from.clone());
+    Shown {
+        from: (goes_icon(app, &from), name_of(&app.addons, &run.from)),
+        to: (goes_icon(app, &run.to), goes_path(app, &run.to)),
         title: t!("moves.title", done = run.done, count = run.clips),
-        places: t!("moves.places", from = from, to = to),
         fraction,
-        amount: t!("moves.bytes", done = size(run.done_bytes), all = size(run.bytes)),
+        amount: amount(app, run, (went, now)),
+        bar: t!("moves.moved", deletes = run.delete),
         lines,
+        buttons: buttons(app, run),
     }
+}
+
+/// The place a move goes to as its row shows it: a folder by its whole path.
+fn goes_path(app: &App, to: &Goes) -> String {
+    let folder = to.folder().map(|folder| folder.display().to_string());
+    folder.unwrap_or_else(|| goes_name(&app.addons, to))
+}
+
+/// Whether every clip had its turn and some failed: the first line counts them then.
+fn is_over_in_part(run: &Run) -> bool {
+    run.ended && run.waiting.is_empty() && run.current.is_none() && !run.failed.is_empty()
+}
+
+fn failed_count(run: &Run) -> Line {
+    let words = t!("moves.failed", count = run.failed.len(), deletes = run.delete);
+    Line { words, tone: Tone::Warning }
+}
+
+/// The clips that failed: how many, unless the first line says it or why the move holds, and the
+/// reasons of the last ones, quiet under it.
+fn failures(run: &Run) -> Vec<Line> {
+    let quiet = |words| Line { words, tone: Tone::Quiet };
+    let is_told = run.failed.is_empty() || run.held.is_some() || is_over_in_part(run);
+    let reasons = run.failed.iter().rev().take(FAILED_SHOWN).map(|failed| {
+        quiet(t!("moves.failed_clip", clip = &failed.title, reason = &failed.reason))
+    });
+    let more = run.failed.len().saturating_sub(FAILED_SHOWN);
+    let more = (more > 0).then(|| quiet(t!("moves.more_failed", count = more)));
+    (!is_told).then(|| failed_count(run)).into_iter().chain(reasons).chain(more).collect()
+}
+
+/// "137 GB of 312 GB, about 32 min left".
+fn amount(app: &App, run: &Run, (went, now): (u64, f64)) -> String {
+    let bytes = t!("moves.bytes", done = size(went), all = size(run.bytes));
+    if run.ended || run.held.is_some() {
+        return bytes;
+    }
+    let part = went.saturating_sub(run.done_bytes);
+    let left = app.moves.pace.left(now, (run.bytes.saturating_sub(went), part));
+    match left {
+        Some(left) => format!("{bytes}, {}. {}", time_left(left), t!("moves.keep_open")),
+        None => format!("{bytes}. {}", t!("moves.keep_open")),
+    }
+}
+
+/// About how long `secs` seconds are, for a person who plans by it.
+fn time_left(secs: f64) -> String {
+    let (minutes, hours) = ((secs / 60.0).round(), (secs / 3600.0).round());
+    let whole = |value: f64| ui_theme::narrow(value);
+    if secs < 60.0 {
+        t!("moves.left_moment").to_owned()
+    } else if minutes < 90.0 {
+        t!("moves.left_minutes", count = format!("{:.0}", whole(minutes)))
+    } else {
+        t!("moves.left_hours", count = format!("{:.0}", whole(hours)))
+    }
+}
+
+/// The bytes of the clip on its way that count as gone.
+fn on_its_way(app: &App, run: &Run) -> u64 {
+    let entry = run.current.and_then(|clip| app.library.entry(clip));
+    let Some(entry) = entry.filter(|_| !app.moves.is_putting_away()) else { return 0 };
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a part of the clip's size between none and all of it, for a bar"
+    )]
+    let bytes =
+        (entry.size.as_bytes() as f64 * f64::from(app.moves.way.part.clamp(0.0, 1.0))) as u64;
+    bytes
+}
+
+/// How much of the way of the clip on its way is behind it, 0 to 1: a clip that is fetched and then
+/// copied has two halves.
+pub fn part_of_way(app: &App) -> f32 {
+    let Some(run) = &app.moves.run else { return 0.0 };
+    let Some((clip, step)) = run.current.zip(app.moves.way.step) else { return 0.0 };
+    let part = || went(app, clip);
+    let copies_from = if app.moves.way.is_fetched { 0.5 } else { 0.0 };
+    match step {
+        Step::Fetch(_) if run.to.goal() == Goal::ThisPc => part(),
+        Step::Fetch(_) => part() / 2.0,
+        Step::Upload | Step::Copy => copies_from + part() * (1.0 - copies_from),
+        _ if app.moves.way.is_uploaded => 1.0,
+        _ => 0.0,
+    }
+}
+
+/// How far the step on `clip` is, by the app's own copy or by what its add-on says.
+fn went(app: &App, clip: ClipId) -> f32 {
+    if let Doing::Working { worker, .. } = &app.moves.doing {
+        let size = app.library.entry(clip).map_or(0, |entry| entry.size.as_bytes());
+        #[expect(clippy::cast_precision_loss, reason = "a bar's length, not a byte count")]
+        return worker.gone() as f32 / size.max(1) as f32;
+    }
+    let slot = app.addons.live(&clip.to_string()).map(|on| on.slot);
+    slot.and_then(|slot| slot.progress).map_or(0.0, Progress::fraction)
 }
 
 /// The videos a move that ended fetched and could not take off this PC again: "Close" forgets that
 /// they were the move's, so the card names them before.
-fn left_here(app: &App, run: &Run) -> Option<MoveLine> {
+fn left_here(app: &App, run: &Run) -> Option<Line> {
     let here = run.fetched.iter().filter(|clip| run.ended && app.library.is_here(**clip));
     let names: Vec<String> = here
         .filter_map(|clip| app.library.entry(*clip))
@@ -227,71 +215,68 @@ fn left_here(app: &App, run: &Run) -> Option<MoveLine> {
     } else {
         t!("moves.left_here_more", clips = clips, more = more.len())
     };
-    (!names.is_empty()).then_some(MoveLine { words, tone: PlaceTone::Warning, fix: None })
+    (!names.is_empty()).then_some(Line { words, tone: Tone::Warning })
 }
 
-fn has_more(run: &Run) -> bool {
+/// Whether "Continue" would find something to do.
+pub fn has_more(run: &Run) -> bool {
     !run.failed.is_empty() || !run.waiting.is_empty() || run.current.is_some()
 }
 
-/// How many clips wait.
-fn left(run: &Run) -> String {
-    let left = run.waiting.len() + run.failed.len() + usize::from(run.current.is_some());
-    t!("moves.left", count = left)
-}
-
-fn close() -> (&'static str, String, MoveAsked) {
-    (t!("close"), t!("moves.close").to_owned(), MoveAsked::Close)
-}
-
-fn stop() -> (&'static str, String, MoveAsked) {
-    (t!("copies.stop"), t!("moves.stop").to_owned(), MoveAsked::Stop)
-}
-
-/// The first line: what the move does, or why not, with the button that fits.
-fn state(app: &App, run: &Run) -> MoveLine {
-    let line = |words: String, tone, fix| MoveLine { words, tone, fix };
-    let go_on = |label: &'static str| Some((label, t!("moves.go_on", label), MoveAsked::Continue));
-    let (quiet, warning) = (PlaceTone::Quiet, PlaceTone::Warning);
+fn buttons(app: &App, run: &Run) -> Vec<(&'static str, String, Asked)> {
+    let deletes = run.delete;
+    let go_on = |label: &'static str| (label, t!("moves.go_on", label, deletes), Asked::Continue);
+    let stop = (t!("copies.stop"), t!("moves.stop", deletes), Asked::Stop);
     if run.ended {
-        return if !run.waiting.is_empty() || run.current.is_some() {
-            line(t!("moves.stopped").to_owned(), quiet, go_on(t!("moves.continue")))
-        } else if run.failed.is_empty() {
-            line(t!("moves.all_done").to_owned(), PlaceTone::Good, Some(close()))
+        let close = (t!("close"), t!("moves.close", deletes), Asked::Close);
+        let first = if !run.waiting.is_empty() || run.current.is_some() {
+            Some(go_on(t!("moves.continue")))
+        } else if !run.failed.is_empty() {
+            Some(go_on(t!("try_again")))
         } else {
-            let words = t!("moves.failed", count = run.failed.len());
-            line(words, warning, go_on(t!("try_again")))
+            run.to.folder().map(|_| {
+                (t!("moves.open_folder"), t!("moves.open_folder").to_owned(), Asked::OpenFolder)
+            })
+        };
+        return first.into_iter().chain([close]).collect();
+    }
+    if run.held.is_some() {
+        return vec![go_on(t!("moves.continue")), stop];
+    }
+    let fix = app.moves.waits.as_ref().and_then(|wait| wait.fix.as_ref());
+    let again = fix.map(|Fix::StartAgain(id)| {
+        let name = t!("start_again_name", name = name_of(&app.addons, id));
+        (t!("start_again"), name, Asked::StartAgain(id.clone()))
+    });
+    again.into_iter().chain((!run.stopping).then_some(stop)).collect()
+}
+
+/// The first line: what the move does, or why not.
+fn state(app: &App, run: &Run) -> Line {
+    let line = |words: String, tone| Line { words, tone };
+    if run.ended {
+        return if is_over_in_part(run) {
+            failed_count(run)
+        } else if !run.waiting.is_empty() || run.current.is_some() {
+            line(t!("moves.stopped").to_owned(), Tone::Quiet)
+        } else {
+            line(t!("moves.all_done", deletes = run.delete), Tone::Good)
         };
     }
     if let Some(why) = &run.held {
-        return line(why.said(), warning, go_on(t!("moves.continue")));
+        return line(why.said(), Tone::Warning);
     }
     if let Some(wait) = &app.moves.waits {
-        let fix = match &wait.fix {
-            Some(Fix::StartAgain(id)) => {
-                let name = t!("start_again_name", name = name_of(&app.addons, id));
-                Some((t!("start_again"), name, MoveAsked::StartAgain(id.clone())))
-            }
-            Some(Fix::StartRecorder) => Some((
-                t!("moves.start"),
-                t!("moves.start_recorder").to_owned(),
-                MoveAsked::StartRecorder,
-            )),
-            None if run.stopping => None,
-            None => Some(stop()),
-        };
-        let tone = if wait.fix.is_some() || wait.is_trouble { warning } else { quiet };
+        let tone = if wait.fix.is_some() || wait.is_trouble { Tone::Warning } else { Tone::Quiet };
         let words = if run.stopping {
             t!("moves.stopping_why", why = &wait.words)
         } else {
             wait.words.clone()
         };
-        return line(words, tone, fix);
+        return line(words, tone);
     }
-    if run.stopping {
-        return line(t!("moves.stopping").to_owned(), quiet, None);
-    }
-    line(doing(app, run), quiet, Some(stop()))
+    let words = if run.stopping { t!("moves.stopping").to_owned() } else { doing(app, run) };
+    line(words, Tone::Quiet)
 }
 
 /// What the move does with the clip on its way.
@@ -301,113 +286,59 @@ fn doing(app: &App, run: &Run) -> String {
     };
     let name = app.library.entry(clip).map_or_else(String::new, |entry| title(&entry.sidecar));
     let (x, y) = (place_name(app, Place::X), place_name(app, Place::Y));
-    let live = app.addons.live(&clip.to_string());
-    let slot = live.as_ref().map(|on| &on.slot);
-    let part = slot.and_then(|slot| slot.progress).map(|part| upload::percent(part.fraction()));
-    let with_part = |words: String| match &part {
-        Some(part) => format!("{words} {part}"),
-        None => words,
+    let with_part = |words: String| match went(app, clip) {
+        0.0 => words,
+        part => format!("{words} {}", upload::percent(part)),
     };
     match app.moves.way.step {
         Some(Step::Fetch(_)) => with_part(t!("moves.getting", clip = name, from = x)),
         Some(Step::Upload) => {
-            use bsp_addon::message::Phase;
             // The add-on's own words for what holds the upload back ("Your storage is full.").
+            let slot = app.addons.live(&clip.to_string()).map(|on| on.slot);
             let waits = slot.filter(|slot| slot.phase == Some(Phase::Waiting));
-            match waits.and_then(|slot| slot.line.as_ref()) {
-                Some(said) => t!("moves.waits", clip = name, why = &said.text),
+            match waits.and_then(|slot| slot.line) {
+                Some(said) => t!("moves.waits", clip = name, why = said.text),
                 None => with_part(t!("moves.copying", clip = name, to = y)),
             }
         }
+        Some(Step::Copy) => with_part(t!("moves.copying", clip = name, to = y)),
         Some(Step::Prove) => t!("moves.checking_in", clip = name, place = y),
         Some(Step::Delete) => t!("moves.deleting", clip = name, from = x),
-        Some(Step::Remove(_)) => {
-            t!("moves.removing", clip = name)
-        }
-        Some(Step::Done | Step::Nowhere) | None => {
+        Some(Step::Remove(_) | Step::Leave) => t!("moves.removing", clip = name),
+        Some(Step::Done | Step::Nowhere | Step::Differs) | None => {
             t!("moves.checking", clip = name)
         }
     }
 }
 
 /// Carries out what the user asked of the move.
-pub fn run(app: &mut App, ctx: &Context, asked: MoveAsked) {
+pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
     match asked {
-        MoveAsked::From(id) => {
-            // Picking the other place turns the two around.
-            if let Some((from, to)) = picked_ids(app)
-                && to == id
-            {
-                app.moves.choice.to = Some(from);
-            }
-            app.moves.choice.from = Some(id);
-        }
-        MoveAsked::To(id) => {
-            if let Some((from, to)) = picked_ids(app) {
-                app.moves.choice.from = Some(if from == id { to } else { from });
-            }
-            app.moves.choice.to = Some(id);
-        }
-        MoveAsked::Delete(delete) => app.moves.choice.delete = delete,
-        MoveAsked::Start => start(app),
-        MoveAsked::Stop => {
+        Asked::Stop => {
             if let Some(run) = app.moves.run.as_mut().filter(|run| !run.ended) {
                 run.stopping = true;
                 run.held = None;
                 app.moves.unsaved = true;
             }
         }
-        MoveAsked::Continue => {
+        Asked::Continue => {
             if let Some(run) = &mut app.moves.run {
                 run.go_on();
                 app.moves.unsaved = true;
             }
         }
-        MoveAsked::Close => {
-            if let Some(ended) = app.moves.run.take_if(|run| run.ended) {
-                // The first place is empty now; the card goes on with the user's own pick.
-                app.moves.choice =
-                    Choice { from: Some(ended.from), to: Some(ended.to), delete: ended.delete };
-                app.moves.unsaved = true;
+        Asked::Close => {
+            if app.moves.run.as_ref().is_some_and(|run| run.ended) {
+                app.moves.put_down();
             }
         }
-        MoveAsked::StartAgain(id) => app.addons.restart(id.as_str()),
-        MoveAsked::StartRecorder => app.link.start_recorder(),
+        Asked::StartAgain(id) => app.addons.restart(id.as_str()),
+        Asked::OpenFolder => {
+            let folder = app.moves.run.as_ref().and_then(|run| run.to.folder());
+            if let Some(folder) = folder {
+                open_folder(&mut app.toasts, ctx, folder);
+            }
+        }
     }
     ctx.request_repaint();
-}
-
-fn picked_ids(app: &App) -> Option<(AddonId, AddonId)> {
-    let places = on(app);
-    let (from, to) = picked(app, &places)?;
-    Some((places.get(from)?.0.clone(), places.get(to)?.0.clone()))
-}
-
-/// Starts the move the card shows, if it still can.
-fn start(app: &mut App) {
-    let Some(Moving::Plan(plan)) = of(app).filter(|_| app.moves.run.is_none()) else { return };
-    if !plan.can_start {
-        return;
-    }
-    let Some((from, to)) = picked_ids(app) else { return };
-    let load = load(app, (&from, &to));
-    app.moves.in_a_row = 0;
-    app.moves.is_unread = false;
-    app.moves.unsaved = true;
-    app.moves.run = Some(Run {
-        from,
-        to,
-        delete: plan.is_delete,
-        clips: load.clips.len(),
-        bytes: load.bytes,
-        done: 0,
-        done_bytes: 0,
-        waiting: load.clips.into(),
-        current: None,
-        fetched: Vec::new(),
-        failed: Vec::new(),
-        held: None,
-        stopping: false,
-        ended: false,
-    });
 }

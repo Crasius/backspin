@@ -12,6 +12,7 @@ use std::io::Cursor;
 use std::path::Path;
 
 use bsp_i18n::text;
+use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 
 use super::book::{Part, read_part};
@@ -39,8 +40,8 @@ pub(super) struct Sent {
     pub(super) mark: Option<u64>,
 }
 
-/// The uploads of files beside a video, over a transfer (module doc).
-pub(super) struct Small<'t, 'a>(pub(super) &'t Transfer<'a>);
+/// The uploads of files beside the video of a clip, over a transfer (module doc).
+pub(super) struct Small<'t, 'a>(pub(super) &'t Transfer<'a>, pub(super) ClipId);
 
 impl<'a> std::ops::Deref for Small<'_, 'a> {
     type Target = Transfer<'a>;
@@ -109,6 +110,7 @@ impl Small<'_, '_> {
             size: plan.size(),
             part_size: plan.part_size(),
             checksum,
+            clip: Some(self.1),
         };
         let mut backoff = self.backoff();
         let session = self.attempt_on_lane(&mut backoff, text!("call.begin"), || {

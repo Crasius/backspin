@@ -227,7 +227,7 @@
   },
   "ended": {
     "deleting": "Dein Plan ist beendet. Deine Clips in Backspin Cloud werden gerade gelöscht.",
-    "until": "Dein Plan ist beendet. Deine Clips lassen sich bis {until} abspielen, danach werden sie aus Backspin Cloud gelöscht.",
+    "until": "Dein Plan ist beendet. Deine Clips lassen sich bis {until} abspielen, danach werden sie aus Backspin Cloud gelöscht. Mit „Clips verschieben…“ oben holst du sie vorher heraus.",
     "none_left": "Dein Plan ist beendet. In Backspin Cloud sind keine Clips mehr."
   },
   "plays": {

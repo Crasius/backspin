@@ -555,7 +555,7 @@ impl Stage {
 /// Whether anything still runs or waits in `app` that another thread ends with a wake: the link
 /// that has not settled, the workers, the library reading its folder, the editor's jobs, retention,
 /// the settings' write and loads, the recorder's answer to a quick setting, an add-on view's answer
-/// to a frame-in, and the hover preview's copy, bytes or picture.
+/// to a frame-in, the hover preview's copy, bytes or picture, and the move's own work.
 fn unsettled(app: &App) -> bool {
     let link = app.link.state();
     let link_runs = matches!(link, LinkState::Connecting | LinkState::Starting)
@@ -576,6 +576,7 @@ fn unsettled(app: &App) -> bool {
         || app.quick.pending.is_some()
         || !app.addons.views_answered()
         || app.preview.is_waiting()
+        || app.moves.is_working()
 }
 
 /// What the window would answer at `at` from the title bar the last frame published: the

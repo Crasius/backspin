@@ -112,7 +112,8 @@
     "clean_up_also": "delete age days",
     "places": "Copies off this PC",
     "places_also": "cloud upload backup online network share nas s3",
-    "move_also": "migrate transfer copy storage place cloud network share nas s3",
+    "move_hint": "From a storage place to this PC, a folder or another storage.",
+    "move_also": "migrate transfer copy bring back download all export backup leave cancel subscription storage place cloud network share nas s3 usb",
     "start_with_windows": "Start with Windows",
     "start_with_windows_hint": "Starts in the tray, ready to record.",
     "start_with_windows_also": "startup",
@@ -524,7 +525,6 @@
     "open": "Open",
     "edit": "Edit",
     "done": "Done",
-    "start": "Start",
     "undo": "Undo",
     "redo": "Redo",
     "reset": "Reset",
@@ -582,18 +582,6 @@
     "board": "keys to record",
     "none": "None",
     "left_hand": "Left hand"
-  },
-  "move": {
-    "keep": "Keep",
-    "delete": "Delete",
-    "from": "From",
-    "to": "To",
-    "copies": "Copies in {place}",
-    "checked": "Once {place} has a checked copy.",
-    "when": "Only while Backspin is open and no game runs.",
-    "start": "Start moving the clips",
-    "yes": "Move and delete",
-    "moved": "Clips moved"
   },
   "overlay": {
     "edit": "Open the overlay editor",
@@ -788,7 +776,8 @@
     "hint": "Try another word, such as microphone, bitrate or folder.",
     "title": "Search results",
     "none": "No setting matches “{query}”.",
-    "open": "Open {page} for {row}"
+    "open": "Open {page} for {row}",
+    "open_move": "Open Move clips"
   },
   "language": {
     "system": "Windows language"

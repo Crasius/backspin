@@ -106,6 +106,8 @@ struct PageOut {
     editor: Vec<EditorAction>,
     /// What the Add-ons page asked.
     addons: Option<addons::ui::list::Asked>,
+    /// What the card of a storage add-on's page asked.
+    moves: Option<addons::ui::move_card::Asked>,
     /// The library head's state button, which opens the quick settings (`quick`).
     state: Option<egui::Response>,
 }
@@ -380,8 +382,8 @@ impl App {
             let now = self.clock.wall_now();
             let settings = self.settings.settings();
             let addons = self.addons.usable(&settings.addons);
-            let (entries, link) = (self.library.entries_here(), &self.link);
-            let storage = &settings.storage;
+            let (entries, link) = (self.moves.others(self.library.entries_here()), &self.link);
+            let storage = (&settings.storage, self.paths.clip_move_file());
             self.retention.start((&entries, &addons), storage, now, link, ctx, &self.background);
         }
         let count = self.library.entries().len();
@@ -543,7 +545,8 @@ impl App {
             .into_iter()
             .map(|(at, _, title)| (at, title))
             .collect();
-        let query = (&mut self.settings_query, found.as_slice());
+        let moves = addons::ui::places::found_move(self);
+        let query = (&mut self.settings_query, found.as_slice(), moves);
         let tips = ui_settings::asks_for_tips(&self.settings);
         out.nav = frame::sidebar::show(ui, bar, current, query, (&addon_pages, tips));
         let mut page = ui.new_child(UiBuilder::new().id_salt(current).max_rect(content));
@@ -557,11 +560,13 @@ impl App {
                 let at = if let Page::Addon(at) = current { Some(at) } else { None };
                 let body = addons::ui::page::head(&mut page, content, at, &addon_pages);
                 let mut below = page.new_child(UiBuilder::new().max_rect(body));
+                let now = ui.input(|input| input.time);
                 if let Some(at) = at {
-                    let kept = (&mut self.addons_kept.page, self.addons_kept.storage.lines());
-                    addons::ui::page::show(&mut below, body, &mut self.addons, kept, at);
+                    let card = addons::ui::move_card::of(self, at, now);
+                    let kept = (&mut self.addons_kept.page, card.as_ref());
+                    out.moves =
+                        addons::ui::page::show(&mut below, body, &mut self.addons, kept, at);
                 } else {
-                    let now = ui.input(|input| input.time);
                     out.addons =
                         addons::ui::list::show(&mut below, &self.addons, &mut self.settings, now);
                 }
@@ -618,6 +623,7 @@ impl eframe::App for App {
         if let Some(asked) = out.addons {
             actions::on_addons_page(self, &ctx, asked);
         }
+        addons::ui::move_window::show(self, &ctx, out.moves);
         addons::ui::uninstall::show(self, &ctx);
         if let Some(asked) = quick {
             quick::run(self, &ctx, asked);

@@ -44,7 +44,13 @@ fn whole() -> Input {
 }
 
 fn frames(clip: Clip, from: i64) -> Subject {
-    Subject::Frames { clip: Box::new(clip), size: [1920.0, 1080.0], from: Span(from), step_us: 500_000, count: 3 }
+    Subject::Frames {
+        clip: Box::new(clip),
+        size: [1920.0, 1080.0],
+        from: Span(from),
+        step_us: 500_000,
+        count: 3,
+    }
 }
 
 #[test]
@@ -52,7 +58,11 @@ fn a_layer_sees_the_input_up_to_its_frame_and_what_was_true_before() {
     let mut app = TestApp::<Layer>::new();
     let id = app.clip(clip("cs2"));
     let own = app.library().remove(0);
-    assert!(app.frames(frames(own.clone(), 0)).iter().all(|own| own.shapes.is_empty() && own.size == [0.0; 2]));
+    assert!(
+        app.frames(frames(own.clone(), 0))
+            .iter()
+            .all(|own| own.shapes.is_empty() && own.size == [0.0; 2])
+    );
 
     app.input(id, About { has_mouse: true, has_keys: true, ..About::default() }, whole());
     let sizes = |app: &mut TestApp<Layer>, from| -> Vec<[f32; 2]> {

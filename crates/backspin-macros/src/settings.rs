@@ -1,16 +1,83 @@
 //! `#[derive(Settings)]` and `#[derive(Choices)]`: the page of the settings from the struct.
 //!
-//! A field's comment is what the user reads: its first line the name, the rest the hint. The
+//! What the user reads stands in `locales/en.json` under the field's name ([`Words`]); in a crate
+//! without languages it is the field's comment, the first line the name and the rest the hint. The
 //! attribute `#[setting(..)]` says more: `default`, `range`, `step`, `unit`, `placeholder`,
 //! `group`, `needs`, `per_game`, `folder`, `key`.
 
 use proc_macro2::TokenStream;
 use quote::quote;
+use std::rc::Rc;
 use syn::spanned::Spanned;
-use syn::{Attribute, Data, DeriveInput, Expr, ExprLit, Field, Fields, Ident, Lit, Meta, Type};
+
+use syn::{
+    Attribute, Data, DeriveInput, Expr, ExprLit, Field, Fields, Ident, Lit, LitStr, Meta, Type,
+};
+
+use crate::words::{self, English};
+
+/// Where the words of a field or a variant come from.
+///
+/// With languages it is `settings.<field>`, `choices.<enum>.<variant>` or `groups.<group>` of the
+/// file: the name alone, or `{"name": "..", "hint": "..", "unit": "..", "placeholder": ".."}`.
+struct Words {
+    english: Option<Rc<English>>,
+}
+
+impl Words {
+    fn of_this_crate(at: &Ident) -> syn::Result<Self> {
+        let english = words::english().map_err(|error| syn::Error::new(at.span(), error))?;
+        Ok(Self { english })
+    }
+
+    /// The name and the hint of `key`, else of the comment on it.
+    fn name_and_hint(
+        &self,
+        key: &str,
+        own: &Ident,
+        attrs: &[Attribute],
+    ) -> syn::Result<(TokenStream, TokenStream)> {
+        let Some(english) = &self.english else {
+            let (label, hint) = commented(attrs);
+            let label = if label.is_empty() { from_name(&own.to_string()) } else { label };
+            return Ok((quote! { #label }, quote! { #hint }));
+        };
+        let wrong = |error| syn::Error::new(own.span(), error);
+        let name = format!("{key}.name");
+        let name = if english.has(&name) { &name } else { key };
+        let hint = self.more(key, "hint").map_err(wrong)?;
+        Ok((english.say(name).map_err(wrong)?, hint.unwrap_or_else(|| quote! { "" })))
+    }
+
+    /// One more word of `key`, when the file has it.
+    fn more(&self, key: &str, what: &str) -> Result<Option<TokenStream>, String> {
+        let key = format!("{key}.{what}");
+        let english = self.english.as_ref().filter(|english| english.has(&key));
+        english.map(|english| english.say(&key)).transpose()
+    }
+
+    /// The heading of a group: `groups.<group>`, else the word itself.
+    fn group(&self, group: &LitStr) -> syn::Result<TokenStream> {
+        let Some(english) = &self.english else { return Ok(quote! { #group }) };
+        let said = english.say(&format!("groups.{}", group.value()));
+        said.map_err(|error| syn::Error::new(group.span(), error))
+    }
+}
+
+/// `ByItself` as `by_itself`, as keys are written.
+fn as_key(name: &Ident) -> String {
+    let mut key = String::new();
+    for letter in name.to_string().chars() {
+        if letter.is_uppercase() && !key.is_empty() {
+            key.push('_');
+        }
+        key.extend(letter.to_lowercase());
+    }
+    key
+}
 
 /// The words of a doc comment: the first line, and the rest in one.
-fn words(attrs: &[Attribute]) -> (String, String) {
+fn commented(attrs: &[Attribute]) -> (String, String) {
     let lines = attrs.iter().filter_map(|attr| {
         let Meta::NameValue(own) = &attr.meta else { return None };
         let Expr::Lit(ExprLit { lit: Lit::Str(text), .. }) = &own.value else { return None };
@@ -34,7 +101,7 @@ fn from_name(name: &str) -> String {
 struct Says {
     default: Option<Expr>,
     drawn: Vec<TokenStream>,
-    group: String,
+    group: Option<LitStr>,
     needs: Option<String>,
     is_per_game: bool,
     is_choice: bool,
@@ -71,7 +138,7 @@ fn said(field: &Field) -> syn::Result<Says> {
                 }
                 "folder" => says.drawn.push(quote! { is_folder: true, }),
                 "key" => says.drawn.push(quote! { is_key: true, }),
-                "group" => says.group = meta.value()?.parse::<syn::LitStr>()?.value(),
+                "group" => says.group = Some(meta.value()?.parse()?),
                 "needs" => says.needs = Some(meta.value()?.parse::<syn::LitStr>()?.value()),
                 "per_game" => says.is_per_game = true,
                 "choice" => says.is_choice = true,
@@ -106,14 +173,21 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
         _ => return Err(syn::Error::new_spanned(&input.ident, "settings are a struct")),
     };
     let ident = &input.ident;
+    let words = Words::of_this_crate(ident)?;
     let (mut fields, mut values, mut names, mut keys, mut types) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for field in own {
         let Some(name) = &field.ident else { continue };
         let (key, ty) = (name.to_string(), &field.ty);
-        let (label, hint) = words(&field.attrs);
-        let label = if label.is_empty() { from_name(&key) } else { label };
-        let says = said(field)?;
+        let place = format!("settings.{key}");
+        let (label, hint) = words.name_and_hint(&place, name, &field.attrs)?;
+        let mut says = said(field)?;
+        for (what, own) in [("unit", quote! { unit }), ("placeholder", quote! { placeholder })] {
+            let word = words.more(&place, what);
+            if let Some(word) = word.map_err(|error| syn::Error::new(name.span(), error))? {
+                says.drawn.push(quote! { #own: #word, });
+            }
+        }
         let known = last_name(ty);
         let kind = if says.is_choice || !DRAWN.contains(&known.as_str()) {
             quote! { ::backspin::settings::draws::choice::<#ty>() }
@@ -125,7 +199,9 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
                 )
             }
         };
-        let (group, per_game) = (&says.group, says.is_per_game);
+        let group = says.group.as_ref().map(|group| words.group(group)).transpose()?;
+        let group = group.unwrap_or_else(|| quote! { "" });
+        let per_game = says.is_per_game;
         let needs = says.needs.as_ref().map_or_else(
             || quote! { ::core::option::Option::None },
             |needs| quote! { ::core::option::Option::Some(#needs.to_owned()) },
@@ -228,6 +304,7 @@ pub(crate) fn derive_choices(input: &DeriveInput) -> syn::Result<TokenStream> {
         return Err(syn::Error::new_spanned(&input.ident, "choices are an enum"));
     };
     let ident = &input.ident;
+    let words = Words::of_this_crate(ident)?;
     let (mut names, mut labels, mut hints) = (Vec::new(), Vec::new(), Vec::new());
     let variants: Vec<_> = data.variants.iter().map(|variant| &variant.ident).collect();
     for variant in &data.variants {
@@ -235,8 +312,9 @@ pub(crate) fn derive_choices(input: &DeriveInput) -> syn::Result<TokenStream> {
             return Err(syn::Error::new(variant.fields.span(), "a choice holds nothing"));
         }
         let name = variant.ident.to_string();
-        let (label, hint) = words(&variant.attrs);
-        labels.push(if label.is_empty() { from_name(&name) } else { label });
+        let place = format!("choices.{}.{}", as_key(ident), as_key(&variant.ident));
+        let (label, hint) = words.name_and_hint(&place, &variant.ident, &variant.attrs)?;
+        labels.push(label);
         hints.push(hint);
         names.push(name);
     }

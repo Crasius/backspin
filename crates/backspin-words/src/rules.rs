@@ -48,5 +48,14 @@ pub fn forms(tag: &str, by: By) -> &'static [&'static str] {
     }
 }
 
+/// What parts a number's whole from its fraction, and its thousands, in the language `tag`.
+pub const fn signs(tag: &str) -> (char, char) {
+    match tag.as_bytes() {
+        b"de" => (',', '.'),
+        // The Spanish of Mexico, Central America and the Caribbean writes them as English does.
+        _ => ('.', ','),
+    }
+}
+
 /// The languages these rules know.
 pub const KNOWN: [&str; 3] = ["en", "de", "es"];

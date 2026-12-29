@@ -112,6 +112,7 @@ fn the_rules_of_add_ons_are_those_of_unicode() {
     let parted = (0..=40).flat_map(|n| [format!("{}.{}", n / 10, n % 10), format!("{n}.50")]);
     let digits: Vec<String> = whole.chain(parted).collect();
     for language in &LANGUAGES {
+        assert_eq!(rules::signs(language.tag), (language.decimal, language.group));
         for by in [By::Amount, By::Rank] {
             let mut own = rules::forms(language.tag, by).to_vec();
             let mut theirs = forms(language, by);

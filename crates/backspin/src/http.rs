@@ -23,6 +23,7 @@ use crate::error::{Error, Result};
 use crate::jobs::Progress;
 use crate::run;
 use crate::settings::Secret;
+use crate::words::t;
 
 /// An address: words, or a secret that holds one.
 pub trait Address {
@@ -158,13 +159,13 @@ impl Request {
         let host = if self.asked.secrets.is_empty() {
             host_of(&self.asked.url).to_owned()
         } else {
-            "The server".to_owned()
+            t!("http.the_server").to_owned()
         };
         let sent = run::work::<HttpReply>(Op::Http(self.asked));
         let reply = Reply(sent.with_progress(self.shown).await?);
         if !self.takes_any_status && reply.status() >= 400 {
             let answer = Error::new(reply.text());
-            return Err(answer.context(format!("{host} answered {}", reply.status())));
+            return Err(answer.context(t!("http.answered", host, status = reply.status())));
         }
         Ok(reply)
     }
@@ -204,8 +205,6 @@ impl Reply {
     /// The JSON of the answer as a type.
     pub fn json<T: DeserializeOwned>(&self) -> Result<T> {
         let read = serde_json::from_slice(&self.0.body.0);
-        read.map_err(|error| {
-            Error::from(error).context("The answer has another form than expected")
-        })
+        read.map_err(|error| Error::from(error).context(t!("http.other_form")))
     }
 }

@@ -252,9 +252,7 @@ impl<T: 'static> Setup<T> {
         title: impl Into<String>,
         view: impl Fn(&T) -> V + 'static,
     ) -> More<'_> {
-        self.show(name, place, title, move |this, _, handlers| {
-            shown(view(this), handlers)
-        })
+        self.show(name, place, title, move |this, _, handlers| shown(view(this), handlers))
     }
 
     // The window.
@@ -467,9 +465,7 @@ impl<T: 'static> Setup<T> {
         view: impl Fn(&T, &Clip) -> V + 'static,
     ) -> More<'_> {
         self.show(named(&view), place, title, move |this, subject, handlers| {
-            clip_of(subject).map_or(Content::Nothing, |clip| {
-                shown(view(this, clip), handlers)
-            })
+            clip_of(subject).map_or(Content::Nothing, |clip| shown(view(this, clip), handlers))
         })
     }
 

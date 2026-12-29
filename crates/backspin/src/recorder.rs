@@ -12,6 +12,7 @@ use backspin_contract::op::{Happened, Op, RecorderOp};
 use crate::clips::Fact;
 use crate::error::Result;
 use crate::run::{self, Ask};
+use crate::words::t;
 
 /// Saves what just happened as a clip, as the key does.
 pub async fn save_clip() -> Result {
@@ -47,7 +48,7 @@ pub async fn record(title: impl Into<String>) -> Result<Recording> {
         return Ok(Recording(ask));
     }
     ask.await?;
-    Err(crate::Error::new("The recording ended before it began"))
+    Err(crate::Error::new(t!("no.recording")))
 }
 
 /// What the game says now. The recorder writes it into every clip it cuts from here on, so a

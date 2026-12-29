@@ -3,7 +3,7 @@
   "name": "Overwatch",
   "version": "1.0.0",
   "contract": 3,
-  "description": "Auto clips of your eliminations, read from the notice below the crosshair.",
+  "description": "Auto clips of your eliminations.",
   "author": "Northbyte",
   "has_code": false,
   "contributions": [],

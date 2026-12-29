@@ -79,7 +79,8 @@ pub enum IpcError {
     Io(#[from] std::io::Error),
 }
 
-/// `\\.\pipe\Backspin.<user name>`: one recorder per user.
+/// `\\.\pipe\Backspin.<user name>`: one recorder per user and profile
+/// ([`bsp_model::profile`]).
 pub fn default_pipe_name() -> std::io::Result<String> {
-    Ok(format!(r"\\.\pipe\Backspin.{}", platform::current_user_name()?))
+    Ok(format!(r"\\.\pipe\{}.{}", bsp_model::profile::named(), platform::current_user_name()?))
 }

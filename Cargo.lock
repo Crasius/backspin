@@ -572,6 +572,7 @@ version = "0.7.3"
 dependencies = [
  "rmp-serde",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -707,6 +708,7 @@ dependencies = [
 name = "bsp-app"
 version = "0.7.3"
 dependencies = [
+ "backspin-contract",
  "bsp-addon",
  "bsp-decode",
  "bsp-games",
@@ -719,6 +721,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "image",
  "raw-window-handle",
  "serde",
  "serde_json",
@@ -729,6 +732,7 @@ dependencies = [
  "ui-player",
  "ui-settings",
  "ui-theme",
+ "ui-view",
  "ui-widgets",
  "windows-sys 0.61.2",
  "winresource",
@@ -5199,7 +5203,12 @@ name = "ui-view"
 version = "0.7.3"
 dependencies = [
  "backspin-contract",
+ "bsp-model",
+ "egui",
+ "egui_kittest",
  "tracing",
+ "ui-theme",
+ "ui-widgets",
 ]
 
 [[package]]

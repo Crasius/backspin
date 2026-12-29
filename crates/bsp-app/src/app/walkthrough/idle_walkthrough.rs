@@ -72,3 +72,19 @@ fn a_minimized_window_takes_the_news_without_asking_for_a_frame() {
     stage.check_frame();
     stage.audit("library after the news of a minimized window");
 }
+
+#[test]
+fn a_minimized_window_gives_its_memory_back_once() {
+    let stage = started("memory");
+    let ctx = &stage.harness.ctx;
+    let mut watch = crate::app::ui_state::WindowWatch::new(None);
+    let mut pass = |input: &RawInput| {
+        let mut went_down = false;
+        let _output = ctx.run_logic(input, |ctx| went_down = watch.went_down(ctx));
+        went_down
+    };
+    let up = RawInput::default();
+    let passes = [&up, &minimized(), &minimized(), &up, &minimized()].map(&mut pass);
+    assert_eq!(passes, [false, true, false, false, true]);
+    assert!(crate::platform::give_memory_back());
+}

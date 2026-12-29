@@ -1,0 +1,119 @@
+//! What add-ons' views showed last, kept over a restart, so the first frame is whole without a
+//! host ([`ui_view::Kept`]).
+//!
+//! All of it is read once, before the window opens, and written by one thread. **Bound:** at most
+//! [`MOST`] views of at most [`LARGEST`] bytes; a larger one is not kept, and a folder with more
+//! starts empty. It holds nothing that cannot be shown again, so a file that does not read is no
+//! view, and a write that fails costs a moment of the next start.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Sender};
+
+use ui_view::Kept;
+
+const MOST: usize = 200;
+const LARGEST: usize = 256 * 1024;
+
+/// Keeps nothing.
+pub struct Nothing;
+
+impl Kept for Nothing {
+    fn load(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn keep(&self, _: &str, _: &[u8]) {}
+}
+
+/// The views in a folder.
+pub struct Folder {
+    views: RefCell<HashMap<String, Vec<u8>>>,
+    writes: Option<Sender<(String, Vec<u8>)>>,
+}
+
+impl Folder {
+    /// Reads `folder` and starts its writer.
+    pub fn open(folder: PathBuf) -> Self {
+        let views = read(&folder);
+        let (writes, written) = mpsc::channel::<(String, Vec<u8>)>();
+        let writer = std::thread::Builder::new().name("kept-views".to_owned()).spawn(move || {
+            // Of what waits, the newest of each view is enough.
+            while let Ok(first) = written.recv() {
+                let mut waiting = HashMap::from([first]);
+                waiting.extend(written.try_iter());
+                for (name, content) in waiting {
+                    let _not_kept = bsp_store::atomic::write(&folder.join(name), &content);
+                }
+            }
+        });
+        Self { views: RefCell::new(views), writes: writer.is_ok().then_some(writes) }
+    }
+}
+
+fn read(folder: &Path) -> HashMap<String, Vec<u8>> {
+    let Ok(files) = std::fs::read_dir(folder) else { return HashMap::new() };
+    let files: Vec<PathBuf> = files.flatten().map(|file| file.path()).collect();
+    if files.len() > MOST {
+        let _still_there = std::fs::remove_dir_all(folder);
+        return HashMap::new();
+    }
+    let read = |file: PathBuf| {
+        let name = file.file_name()?.to_str()?.to_owned();
+        Some((name, std::fs::read(&file).ok()?))
+    };
+    files.into_iter().filter_map(read).collect()
+}
+
+/// A view's name as a file's: what a file name cannot hold is written as its number.
+fn file_name(key: &str) -> String {
+    let mut name = String::with_capacity(key.len());
+    for c in key.chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_') {
+            name.push(c);
+        } else {
+            let _never_fails = write!(name, "%{:x}", u32::from(c));
+        }
+    }
+    name
+}
+
+impl Kept for Folder {
+    fn load(&self, key: &str) -> Option<Vec<u8>> {
+        self.views.borrow().get(&file_name(key)).cloned()
+    }
+
+    fn keep(&self, key: &str, content: &[u8]) {
+        let name = file_name(key);
+        let mut views = self.views.borrow_mut();
+        let is_same = views.get(&name).is_some_and(|known| known == content);
+        let has_room = views.len() < MOST || views.contains_key(&name);
+        if is_same || content.len() > LARGEST || !has_room {
+            return;
+        }
+        views.insert(name.clone(), content.to_vec());
+        if let Some(writes) = &self.writes {
+            // The writer ends only with the app.
+            let _ended = writes.send((name, content.to_vec()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_view_is_there_again_after_a_restart_and_only_under_its_own_name() {
+        let folder = std::env::temp_dir().join(format!("bsp-kept-views-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let key = "matches/Card/league-of-legends";
+        std::fs::write(folder.join(file_name(key)), b"last").unwrap();
+        let kept = Folder::open(folder.clone());
+        assert_eq!(kept.load(key).as_deref(), Some(b"last".as_slice()));
+        assert_eq!(kept.load("matches/card/league-of-legends"), None, "another view");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}

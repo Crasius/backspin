@@ -37,7 +37,8 @@ pub enum ToAddon {
     Act { view: ViewId, revision: u64, action: u32, value: Value },
     /// A contribution that runs was picked: a menu entry, a command, a tool.
     Run { contribution: String, subject: Subject },
-    /// An operation ended.
+    /// An operation ended. Every [`FromAddon::Do`] gets exactly one, also when nobody waits for
+    /// it, unless it was cancelled.
     Done { ticket: Ticket, result: Result<Blob, Fault> },
     /// An operation goes on: how far it is, or a first part of its result.
     Progress { ticket: Ticket, data: Blob },
@@ -67,16 +68,36 @@ pub enum FromAddon {
     /// What a view shows, the whole of it: an encoded [`crate::place::Content`]. The host passes
     /// it on to the app without opening it. Empty when it looks as before and only a click on it
     /// may mean something newer.
-    Shown { view: ViewId, revision: u64, content: Blob },
-    Do { ticket: Ticket, op: Op },
+    Shown {
+        view: ViewId,
+        revision: u64,
+        content: Blob,
+    },
+    Do {
+        ticket: Ticket,
+        op: Op,
+    },
     /// The add-on no longer wants the result.
     Cancel(Ticket),
-    Publish { topic: String, data: Blob },
+    Publish {
+        topic: String,
+        data: Blob,
+    },
     /// The result of a [`ToAddon::Call`].
-    Returned { call: u64, result: Result<Blob, Fault> },
-    Log { level: Level, text: String },
+    Returned {
+        call: u64,
+        result: Result<Blob, Fault>,
+    },
+    Log {
+        level: Level,
+        text: String,
+    },
     /// Something the user started did not work. The app shows `text`, the log keeps `detail`.
-    Failed { what: String, text: String, detail: String },
+    Failed {
+        what: String,
+        text: String,
+        detail: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

@@ -97,14 +97,14 @@ pub fn support_rect(rect: Rect) -> Rect {
 }
 
 /// Draws the sidebar into `rect` with `current` shown, `query` in the search, the pages it `found`
-/// and the add-ons' pages (`addon_pages`: their place in the host's list and title), with the
+/// and the add-ons' pages (`addon_pages`: each with its title), with the
 /// support link when the build `asks_for_tips`; what the user asked for.
 pub fn show(
     ui: &mut Ui,
     rect: Rect,
     current: Page,
     (query, found): (&mut String, &[Section]),
-    (addon_pages, asks_for_tips): (&[(usize, String)], bool),
+    (addon_pages, asks_for_tips): (&[(Page, String)], bool),
 ) -> Option<Asked> {
     let palette = theme::palette(ui.ctx());
     ui.painter().rect_filled(rect, 0, palette.deep);
@@ -152,7 +152,7 @@ pub fn show(
 fn pages(
     ui: &mut Ui,
     (current, query, found): (Page, &mut String, &[Section]),
-    addon_pages: &[(usize, String)],
+    addon_pages: &[(Page, String)],
     width: f32,
 ) -> Option<Page> {
     let palette = theme::palette(ui.ctx());
@@ -190,7 +190,7 @@ fn pages(
 fn addon_items(
     ui: &mut Ui,
     (current, query): (Page, &str),
-    addon_pages: &[(usize, String)],
+    addon_pages: &[(Page, String)],
     width: f32,
 ) -> Option<(usize, Option<Page>)> {
     let query = query.to_lowercase();
@@ -199,8 +199,8 @@ fn addon_items(
     if holds(ADDONS.get()) || addon_pages.iter().any(|(_, title)| holds(title)) {
         items.push((ADDONS.get(), Page::Addons));
     }
-    for (at, title) in addon_pages.iter().filter(|(_, title)| holds(title)) {
-        items.push((title.as_str(), Page::Addon(*at)));
+    for (page, title) in addon_pages.iter().filter(|(_, title)| holds(title)) {
+        items.push((title.as_str(), *page));
     }
     if items.is_empty() {
         return None;
@@ -211,7 +211,10 @@ fn addon_items(
         if index > 0 {
             ui.add_space(ITEM_GAP);
         }
-        if item(ui, (label, None), *page == current, width).clicked() && *page != current {
+        // An add-on's own page belongs to the list it was opened from.
+        let is_in = matches!((*page, current), (Page::Addons, Page::OneAddon(_)));
+        let is_current = is_in || *page == current;
+        if item(ui, (label, None), is_current, width).clicked() && *page != current {
             picked = Some(*page);
         }
     }

@@ -1,6 +1,5 @@
-//! The settings' Add-ons page: every package discovery found, under the app's page head, as one
-//! list by name in the settings pages' frame (`ui_widgets::layout::page`), so that fifteen add-ons
-//! read at a glance.
+//! The add-ons of the contract before on the Add-ons page (`crate::app::host::list`), which has them
+//! under Storage until they moved over: every package discovery found, as one card by name.
 //!
 //! - **A row** has the add-on's icon, its name, one line under it, its switch and a chevron. The
 //!   line says what the add-on is for; while the add-on has something to say (it works, waits,
@@ -19,15 +18,13 @@ use bsp_i18n::{Text, language, t, text};
 use bsp_model::addon::AddonId;
 use bsp_store::addons::Discovered;
 use egui::accesskit::Role;
-use egui::{Align, Id, Layout, Rect, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
+use egui::{Align, Id, Layout, Rect, Sense, Ui, UiBuilder, WidgetInfo, pos2};
 use ui_settings::SettingsPage;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::Button;
-use ui_widgets::controls::chips::Tone;
 use ui_widgets::controls::toggles::{switch, switch_disabled};
 use ui_widgets::glyph;
-use ui_widgets::layout::page as frame;
 use ui_widgets::layout::panel::{self, Rows, card};
 
 use super::super::Addons;
@@ -36,7 +33,6 @@ use super::{details, page_icon, settings_pages, standing};
 
 /// The page's title, which the app's page head shows.
 pub const TITLE: Text = text!("addons.title");
-const NONE: Text = text!("addons.none");
 /// Between a row's icon and its words, and between the controls at its right end.
 const GAP: f32 = tokens::SPACE_M;
 /// Between a row's name and the line under it, as in every settings row.
@@ -65,16 +61,11 @@ pub(super) struct Shown<'a> {
     found: &'a Discovered,
 }
 
-/// Draws the page into `ui` (module doc); the switches change `settings` at `now`.
-pub fn show(ui: &mut Ui, addons: &Addons, settings: &mut SettingsPage, now: f64) -> Option<Asked> {
+/// Draws the card with every add-on (module doc); the switches change `settings` at `now`.
+pub fn rows(ui: &mut Ui, addons: &Addons, settings: &mut SettingsPage, now: f64) -> Option<Asked> {
     let shown = by_name(addons);
     let mut asked = None;
-    frame::area("addons page").show(ui, |ui| {
-        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        if shown.is_empty() {
-            panel::message(ui, NONE.get(), Tone::Neutral, None);
-            return;
-        }
+    ui.push_id("add-ons of the contract before", |ui| {
         card(ui, None, |ui, rows| {
             let open_id = Id::unique("add-on details");
             let open: Option<String> = ui.data(|data| data.get_temp(open_id)).flatten();

@@ -16,11 +16,12 @@ use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, Vie
 use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::view::Value;
-use backspin_contract::{Blob, decode, encode};
+use backspin_contract::{Blob, decode, encode, name_of};
 use serde::de::DeserializeOwned;
 
 use crate::action::{Handler, Task};
 use crate::error::{Error, Result};
+use crate::event::{Event, SettingsChanged};
 use crate::sheet::OpenSheet;
 
 /// Draws a place for its subject; the handlers of what it drew go into the list.
@@ -53,6 +54,8 @@ pub(crate) struct Runtime {
     out: RefCell<Vec<FromAddon>>,
     tickets: Cell<u64>,
     waiting: RefCell<HashMap<Ticket, Rc<RefCell<Waiting>>>>,
+    /// What was asked for without waiting, until it is done: its failure is said all the same.
+    ordered: RefCell<HashMap<Ticket, String>>,
     tasks: RefCell<HashMap<u64, Job>>,
     awake: Arc<Awake>,
     views: RefCell<HashMap<ViewId, Live>>,
@@ -124,6 +127,7 @@ pub(crate) fn begin(program: Rc<dyn Program>, host: Host) {
         own.program.replace(Some(program));
         own.out.take();
         own.waiting.take();
+        own.ordered.take();
         own.tasks.take();
         own.views.take();
         own.stale.take();
@@ -161,10 +165,22 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
         ToAddon::Call { call, interface, method, args } => {
             answer(&program, call, &interface, &method, args);
         }
-        ToAddon::Changed(changed) => outside_changed(&changed),
+        ToAddon::Changed(changed) => {
+            outside_changed(&changed);
+            if changed == Changed::Settings {
+                tell_own(&program, SettingsChanged);
+            }
+        }
     }
     settle();
     with(|own| own.out.take())
+}
+
+/// Tells the add-on something of its own.
+pub(crate) fn tell_own<E: Event>(program: &Rc<dyn Program>, event: E) {
+    for task in program.event(E::TOPIC, &event.write()) {
+        spawn(E::TOPIC, Some(task));
+    }
 }
 
 fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: Subject) {
@@ -233,13 +249,15 @@ fn poll(id: u64) {
             own.tasks.borrow_mut().insert(id, job);
         }),
         Poll::Ready(Ok(())) => {}
-        // What the user declined is no failure.
-        Poll::Ready(Err(error)) if error.kind() == Some(FaultKind::Declined) => {}
-        Poll::Ready(Err(error)) => say(FromAddon::Failed {
-            what: job.what,
-            text: error.text().to_owned(),
-            detail: error.detail(),
-        }),
+        Poll::Ready(Err(error)) => failed(job.what, &error),
+    }
+}
+
+fn failed(what: String, error: &Error) {
+    // What the user declined is no failure.
+    if error.kind() != Some(FaultKind::Declined) {
+        let (text, detail) = (error.text().to_owned(), error.detail());
+        say(FromAddon::Failed { what, text, detail });
     }
 }
 
@@ -292,7 +310,13 @@ fn draw(view: ViewId) {
 }
 
 fn done(ticket: Ticket, result: std::result::Result<Blob, Fault>) {
-    let Some(waiting) = with(|own| own.waiting.borrow().get(&ticket).cloned()) else { return };
+    let Some(waiting) = with(|own| own.waiting.borrow().get(&ticket).cloned()) else {
+        let what = with(|own| own.ordered.borrow_mut().remove(&ticket));
+        if let (Some(what), Err(fault)) = (what, result) {
+            failed(what, &Error::from(fault));
+        }
+        return;
+    };
     let mut waiting = waiting.borrow_mut();
     waiting.result = Some(result);
     if let Some(waker) = waiting.waker.take() {
@@ -359,7 +383,7 @@ pub(crate) fn ask(question: Question) -> Answer {
         Question::Settings { .. } | Question::HasSecret(_) => Some(Outside::Settings),
         Question::Running => Some(Outside::Running),
         Question::Words => Some(Outside::Words),
-        Question::Now | Question::Saved(_) => None,
+        Question::Now | Question::Offset(_) | Question::Saved(_) => None,
     };
     if let (Some(view), Some(outside)) = (drawing(), outside) {
         with(|own| own.readers.borrow_mut().entry(outside).or_default().insert(view));
@@ -375,6 +399,7 @@ pub(crate) fn ask(question: Question) -> Answer {
 pub(crate) fn nothing(question: &Question) -> Answer {
     match question {
         Question::Now => Answer::Now(backspin_contract::clip::Time(0)),
+        Question::Offset(_) => Answer::Offset(0),
         Question::Clip(_) => Answer::Clip(None),
         Question::Clips(_) => Answer::Clips(Vec::new()),
         Question::Settings { .. } => Answer::Settings(None),
@@ -383,6 +408,12 @@ pub(crate) fn nothing(question: &Question) -> Answer {
         Question::Running => Answer::Running(None),
         Question::Words => Answer::Words(None),
     }
+}
+
+/// Goes on with what was started from outside a message: a test.
+pub(crate) fn go_on() -> Vec<FromAddon> {
+    settle();
+    with(|own| own.out.take())
 }
 
 fn next() -> u64 {
@@ -397,13 +428,13 @@ pub(crate) fn order(op: Op) {
     if is_refused(&op) {
         return;
     }
-    say(FromAddon::Do { ticket: Ticket(next()), op });
+    let ticket = Ticket(next());
+    with(|own| own.ordered.borrow_mut().insert(ticket, name_of(&op)));
+    say(FromAddon::Do { ticket, op });
 }
 
 fn is_refused(op: &Op) -> bool {
-    let words = format!("{op:?}");
-    let words = words.split([' ', '(', '{']).next().unwrap_or_default();
-    only_reads(&format!("asked for `{words}`"))
+    drawing().is_some() && only_reads(&format!("asked for `{}`", name_of(op)))
 }
 
 /// Whether a view is being drawn, which may only read; then `what` it did instead is said to the

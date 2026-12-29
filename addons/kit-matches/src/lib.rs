@@ -11,9 +11,9 @@
 //!
 //! impl MatchGame for League {
 //!     const GAME: &'static str = "league-of-legends";
-//!     const PAGE: &'static str = "League matches";
-//!     const SEARCH: &'static str = "Champion";
-//!     const EMPTY: &'static str = "Play a match and it stands here with its clips.";
+//!     const PAGE: Text = text!("page.title");         // League matches
+//!     const SEARCH: Text = text!("page.search");      // Champion
+//!     const EMPTY: Text = text!("page.empty");        // Play a match and it stands here ..
 //! }
 //!
 //! // Whenever the game says something:
@@ -22,6 +22,10 @@
 //!
 //! Backspin itself knows nothing of matches; what stands here is a library like any other, and
 //! an add-on of yours can use it too.
+//!
+//! **In every language.** A match is kept for good, on clips too, so what is kept of it (a mode,
+//! the name of a number, a team, a run of kills) is in English ([`Text::in_english`]).
+//! [`MatchGame::WORDS`] names those words, and the user reads them in their language.
 //!
 //! Other add-ons: a clip's match is `clip.fact_from::<InMatch>("league-of-legends")`, and
 //! [`MatchStarted`] and [`MatchEnded`] are events to listen to.
@@ -49,11 +53,13 @@ pub trait MatchGame: Addon {
     /// Backspin's word for the game: `league-of-legends`.
     const GAME: &'static str;
     /// What the page is called: `League matches`.
-    const PAGE: &'static str;
+    const PAGE: Text;
     /// What the search looks for: `Champion`.
-    const SEARCH: &'static str;
+    const SEARCH: Text;
     /// What stands on the page before the first match.
-    const EMPTY: &'static str;
+    const EMPTY: Text;
+    /// Every word this game writes into its matches (crate doc, In every language).
+    const WORDS: &'static [Text];
 
     /// Whether what the game says now, `silent` after the last word, is still of the match
     /// `last`. For a game with a clock of its own this is right as it is.
@@ -77,19 +83,19 @@ pub fn install<G: MatchGame>(app: &mut Setup<G>) {
     let own = Matches::<G>::own;
     app.wall(
         G::GAME,
-        "By match",
+        t!("wall.by_match"),
         move |_, clip| own().key(clip),
         move |_, clips| own().heading(clips),
     );
     app.wall_head(move |_, _| own().head()).id("last-match").game(G::GAME);
     app.card(move |_, clip| own().card(clip)).id("match-line").game(G::GAME);
     app.moments(move |_, clip| own().marks(clip)).id("kills").game(G::GAME);
-    app.page(PAGE_ID, G::PAGE, move |_| own().page())
+    app.page(PAGE_ID, G::PAGE.get(), move |_| own().page())
         .icon(Icon::TROPHY)
         .when(move |_| own().has_matches());
-    app.clip_entries("Match", move |_, clips| own().clip_entries(clips)).game(G::GAME);
+    app.clip_entries(t!("wall.menu"), move |_, clips| own().clip_entries(clips)).game(G::GAME);
 
-    app.may(Permission::Game, "to write the match on the clips you save");
+    app.may(Permission::Game, t!("may.game"));
     app.on(move |_: &G, saved: ClipSaved| own().clip_saved(saved));
     app.on(move |_: &G, ended: GameEnded| own().game_ended(ended));
     app.on(move |_: &G, _: Started| own().get_pictures());

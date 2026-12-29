@@ -1,0 +1,9 @@
+{
+  "addon": {
+    "name": "My addon",
+    "description": "Wozu es gut ist, in einem Satz."
+  },
+  "week": "{clips} von {goal} Clips diese Woche",
+  "less": "Einer weniger",
+  "more": "Einer mehr"
+}

@@ -9,6 +9,7 @@
 //! What the user sees of it is the library `kit-matches`.
 
 pub mod client;
+mod kept;
 pub mod live;
 pub mod pictures;
 pub mod sample;
@@ -29,13 +30,8 @@ pub struct League {
 
 #[derive(Settings)]
 pub struct Prefs {
-    /// Pictures of champions and items
-    /// They come from Riot's public picture server. Nothing about you is sent.
     #[setting(default = true)]
     pub pictures: bool,
-    /// Add matches from the League client
-    /// Reads your last 20 matches with their queue and damage from the client on this PC. Riot
-    /// does not support this for other programs, so an update of the client can end it.
     pub from_client: bool,
 }
 
@@ -49,20 +45,18 @@ impl Addon for League {
         app.on(Self::starts);
         app.on(Self::game_ended);
         app.on(Self::settings_changed);
-        app.may_reach("ddragon.leagueoflegends.com", "to show champions and items");
-        app.may_reach("127.0.0.1", "to ask the League client on this PC, when you switch it on");
-        app.may(
-            Permission::Files(client::FOLDER.to_owned()),
-            "to find the League client, when you switch it on",
-        );
+        app.may_reach("ddragon.leagueoflegends.com", t!("may.pictures"));
+        app.may_reach("127.0.0.1", t!("may.client"));
+        app.may(Permission::Files(client::FOLDER.to_owned()), t!("may.files"));
     }
 }
 
 impl MatchGame for League {
     const GAME: &'static str = "league-of-legends";
-    const PAGE: &'static str = "League matches";
-    const SEARCH: &'static str = "Champion or queue";
-    const EMPTY: &'static str = "Play a match and it stands here with its clips.";
+    const PAGE: Text = text!("page.title");
+    const SEARCH: Text = text!("page.search");
+    const EMPTY: Text = text!("page.empty");
+    const WORDS: &'static [Text] = kept::ALL;
 
     async fn picture(&self, of: &Thing) -> Result<Option<Vec<u8>>> {
         if !settings::<Prefs>().pictures {
@@ -96,7 +90,7 @@ impl League {
             Matches::<Self>::own().get_pictures();
         }
         if prefs.from_client && !self.read_client().await {
-            app::tell("Start the League client once, then your past matches are added");
+            app::tell(t!("start_client"));
         }
     }
 

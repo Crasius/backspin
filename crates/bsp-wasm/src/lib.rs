@@ -31,6 +31,8 @@ mod wasi;
 use std::path::Path;
 use std::time::Duration;
 
+#[cfg(feature = "compile")]
+use backspin_contract::package::Setup;
 use wasmtime::{Config, Module};
 
 pub use instance::{Instance, Limits, Trap};
@@ -103,18 +105,24 @@ impl Engine {
     /// What the add-on `wasm` adds: runs its `setup` on two PCs that have nothing in common, and
     /// refuses one that does not say the same on both, or something the app cannot use.
     #[cfg(feature = "compile")]
-    pub fn setup_of(&self, wasm: &[u8]) -> Result<backspin_contract::package::Setup, Unusable> {
+    pub fn setup_of(&self, wasm: &[u8]) -> Result<Setup, Unusable> {
         setup::ask(self, &self.module(wasm)?)
     }
 
     /// [`Engine::setup_of`] for a package that is being made: shows every place once too, and
-    /// refuses a view that stops, or that writes where it may only read.
+    /// refuses a view that stops, or that writes where it may only read. Behind it stands the same
+    /// `setup` for a user of each of `languages`.
     #[cfg(feature = "compile")]
-    pub fn try_out(&self, wasm: &[u8]) -> Result<backspin_contract::package::Setup, Unusable> {
+    pub fn try_out(
+        &self,
+        wasm: &[u8],
+        languages: &[backspin_contract::op::Words],
+    ) -> Result<(Setup, Vec<Setup>), Unusable> {
         let code = self.module(wasm)?;
         let setup = setup::ask(self, &code)?;
         setup::try_places(self, &code, &setup)?;
-        Ok(setup)
+        let theirs = languages.iter().map(|words| setup::ask_in(self, &code, words));
+        Ok((setup, theirs.collect::<Result<_, _>>()?))
     }
 
     /// The compiled module in `file`, mapped into memory. A file of another version of the

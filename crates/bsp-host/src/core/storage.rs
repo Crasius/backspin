@@ -30,6 +30,7 @@ use backspin_contract::{Blob, answer, decode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
 use bsp_cloud::wait::StopSignal;
+use bsp_i18n::t;
 use bsp_ipc::{default_pipe_name, storage_instance, storage_pipe_name};
 use bsp_model::addon::AddonId;
 use bsp_model::time::{Clock, QpcClock};
@@ -312,9 +313,9 @@ impl Core {
         let is_refused = kept.refused.is_some()
             && kept.refused.as_ref() == unasked.as_ref().map(|place| &place.key);
         let closed = match &unasked {
-            _ if !is_allowed => Some("You do not let this add-on keep your clips"),
-            Some(_) if is_refused => Some("You did not let clips go there"),
-            Some(_) => Some("Backspin asks you first whether clips may go there"),
+            _ if !is_allowed => Some(t!("storage.not_allowed")),
+            Some(_) if is_refused => Some(t!("storage.refused")),
+            Some(_) => Some(t!("storage.asks")),
             None => None,
         };
         if let Some(why) = closed {
@@ -404,7 +405,7 @@ impl Core {
             self.settle(&key.addon);
         }
         if !self.storages.contains_key(&key.addon) {
-            let text = "No place is set up yet";
+            let text = t!("storage.no_place");
             return self.answer(&key, Err(fault(FaultKind::Failed, text)));
         }
         let (cancel, stop) = (Arc::<Cancel>::default(), Arc::new(StopSignal::new()));

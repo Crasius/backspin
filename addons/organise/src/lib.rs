@@ -60,21 +60,18 @@ impl Addon for Organise {
     fn setup(app: &mut Setup<Self>) {
         // Collections and tags were a part of Backspin.
         app.on_at_first();
-        app.rail("Collections", Self::rail).icon(Icon::STACK);
+        app.rail(t!("rail.title"), Self::rail).icon(Icon::STACK);
         app.shown_head(Self::head);
-        let new = app.command("New collection", Self::create.with(None));
+        let new = app.command(t!("collection.new"), Self::create.with(None));
         new.id("new-collection").key("Ctrl+N").icon(Icon::PLUS);
-        app.clip_menu("Add to collection…", Self::pick_collections).key("C").icon(Icon::STACK);
-        app.clip_menu("Tags…", Self::pick_tags).key("T").icon(Icon::TAG);
-        app.clip_details("Tags", Self::tags);
-        let save = app.wall_tool("Save as collection", Self::save_filter);
+        app.clip_menu(t!("pick.menu"), Self::pick_collections).key("C").icon(Icon::STACK);
+        app.clip_menu(t!("tags.menu"), Self::pick_tags).key("T").icon(Icon::TAG);
+        app.clip_details(t!("tags.title"), Self::tags);
+        let save = app.wall_tool(t!("collection.save_filter"), Self::save_filter);
         save.needs_filter().icon(Icon::FUNNEL_SIMPLE);
         app.provide::<Tags>();
-        app.may(Permission::ChangeClips, "to put your tags on clips");
-        app.may(
-            Permission::Files(EARLIER_FOLDER.to_owned()),
-            "to take over the collections you already have",
-        );
+        app.may(Permission::ChangeClips, t!("may.change_clips"));
+        app.may(Permission::Files(EARLIER_FOLDER.to_owned()), t!("may.files"));
     }
 
     fn started(&self) {
@@ -89,7 +86,7 @@ impl Addon for Organise {
 async fn take_over() -> Result {
     let earlier = match files::read_json::<Tree>(EARLIER_FOLDER, EARLIER_FILE).await {
         Err(error) if error.kind() == Some(FaultKind::Missing) => Tree::default(),
-        other => other.context("Your earlier collections could not be read")?,
+        other => other.context(t!("collection.earlier"))?,
     };
     inject::<Organise>().shelf.update(|shelf| {
         shelf.tree.join(earlier.collections);
@@ -114,7 +111,7 @@ impl Organise {
 
     fn create_with(&self, parent: Option<Id>, rules: Option<Rules>) -> Result {
         let id = self.change(|tree| {
-            let id = tree.create_numbered(parent, "New collection")?;
+            let id = tree.create_numbered(parent, t!("collection.new"))?;
             tree.set_rules(id, rules.unwrap_or_default())?;
             Ok(id)
         })?;
@@ -139,21 +136,13 @@ impl Organise {
         let tree = self.shelf.read(|shelf| shelf.tree.clone());
         let own = tree.get(id).ok_or(Refusal::Gone)?;
         let inside: Vec<String> = tree.below(id).iter().map(|own| own.name.clone()).collect();
-        let inside = match inside.len() {
-            0 => String::new(),
-            1 => format!("The collection in it, {}, goes with it. ", inside.concat()),
-            count => {
-                let names = rules::list("and", inside.into_iter());
-                format!("The {count} collections in it, {names}, go with it. ")
-            }
-        };
-        let clips = match shown.clips(id).len() {
-            0 => "No clip is in it.".to_owned(),
-            1 => "The clip stays in your library.".to_owned(),
-            count => format!("The {count} clips stay in your library."),
-        };
-        let title = format!("Delete “{}”?", own.name);
-        app::confirm_danger(title, inside + &clips, "Delete collection").await?;
+        let mut text = t!("delete.clips", count = shown.clips(id).len());
+        if !inside.is_empty() {
+            let (count, names) = (inside.len(), rules::all_of(inside.into_iter()));
+            text = format!("{} {text}", t!("delete.inside", count, names));
+        }
+        let title = t!("delete.title", name = &own.name);
+        app::confirm_danger(title, text, t!("delete.yes")).await?;
         self.change(|tree| tree.delete(id))
     }
 
@@ -199,14 +188,14 @@ fn filed(clip: &Clip) -> Vec<Id> {
 
 /// `1 clip`, `3 clips`
 fn count_of(clips: usize) -> String {
-    if clips == 1 { "1 clip".to_owned() } else { format!("{clips} clips") }
+    t!("clips", count = clips)
 }
 
 /// A row to pick from that holds for `held` of `all` clips.
 fn share_row(key: &str, label: &str, held: usize, all: usize) -> PickRow {
     let is_mixed = held > 0 && held < all;
     let row = pick_row(key, label, (!is_mixed).then_some(held > 0));
-    if is_mixed { row.detail(format!("{held} of {all}")) } else { row }
+    if is_mixed { row.detail(t!("share", held, all)) } else { row }
 }
 
 backspin::export!(Organise);

@@ -66,23 +66,23 @@ fn run_of(kills: &[Kill], at: usize) -> Vec<&Kill> {
     run
 }
 
-/// What a clip is called by its kills: `Triple kill`, `Killed Zed`, `4 kills`.
-pub fn title(clip: &Clip, kills: &[Kill]) -> Option<String> {
-    let shown = told(clip, kills).into_iter().filter_map(|(_, at)| kills.get(at));
-    let own: Vec<&Kill> = shown.filter(|kill| kill.part == Part::Kill).collect();
-    let best = own.iter().filter(|kill| !kill.run.is_empty()).max_by_key(|kill| kill.nth);
-    match (best, own.as_slice()) {
-        (Some(best), _) => Some(best.run.clone()),
-        (None, []) => None,
-        (None, [one]) => Some(format!("Killed {}", one.victim.name)),
-        (None, [one, other]) => {
-            Some(format!("Killed {} and {}", one.victim.name, other.victim.name))
-        }
-        (None, many) => Some(format!("{} kills", many.len())),
-    }
-}
-
 impl<G: MatchGame> Matches<G> {
+    /// What a clip is called by its kills: `Triple kill`, `Killed Zed`, `4 kills`.
+    pub(crate) fn title(&self, clip: &Clip, kills: &[Kill]) -> Option<String> {
+        let shown = told(clip, kills).into_iter().filter_map(|(_, at)| kills.get(at));
+        let own: Vec<&Kill> = shown.filter(|kill| kill.part == Part::Kill).collect();
+        let best = own.iter().filter(|kill| !kill.run.is_empty()).max_by_key(|kill| kill.nth);
+        match (best, own.as_slice()) {
+            (Some(best), _) => Some(self.said(&best.run).to_owned()),
+            (None, []) => None,
+            (None, [one]) => Some(t!("kill.one", victim = &one.victim.name)),
+            (None, [one, other]) => {
+                Some(t!("kill.two", first = &one.victim.name, second = &other.victim.name))
+            }
+            (None, many) => Some(t!("kill.many", count = many.len())),
+        }
+    }
+
     /// Names for the kills on the player's timeline, and who fell while the pointer rests on one.
     pub(crate) fn marks(&self, clip: &Clip) -> Vec<Mark> {
         let Some(InMatch { kills, .. }) = self.of_clip(clip) else { return Vec::new() };
@@ -90,11 +90,11 @@ impl<G: MatchGame> Matches<G> {
             let kill = kills.get(at)?;
             let killer = kill.killer.as_ref().map(|killer| killer.name.as_str());
             let label = match (kill.part, killer) {
-                (Part::Kill, _) if !kill.run.is_empty() => kill.run.clone(),
-                (Part::Kill, _) => format!("Killed {}", kill.victim.name),
-                (Part::Death, Some(killer)) => format!("Killed by {killer}"),
-                (Part::Death, None) => "Died".to_owned(),
-                (Part::Assist, _) => format!("Helped kill {}", kill.victim.name),
+                (Part::Kill, _) if !kill.run.is_empty() => self.said(&kill.run).to_owned(),
+                (Part::Kill, _) => t!("kill.one", victim = &kill.victim.name),
+                (Part::Death, Some(killer)) => t!("kill.by", killer),
+                (Part::Death, None) => t!("kill.died").to_owned(),
+                (Part::Assist, _) => t!("kill.helped", victim = &kill.victim.name),
             };
             let rows: Vec<View> =
                 run_of(&kills, at).into_iter().map(|kill| self.kill_row(kill)).collect();
@@ -110,8 +110,8 @@ impl<G: MatchGame> Matches<G> {
         let helpers: Vec<View> = kill.helpers.iter().map(|helper| face(helper, 18.0)).collect();
         let killer = kill.killer.as_ref();
         let said = match killer {
-            Some(killer) => format!("{} killed {}", killer.name, kill.victim.name),
-            None => format!("{} died", kill.victim.name),
+            Some(killer) => t!("kill.told", killer = &killer.name, victim = &kill.victim.name),
+            None => t!("kill.fell", victim = &kill.victim.name),
         };
         row((
             killer.map(|killer| face(killer, 24.0)),

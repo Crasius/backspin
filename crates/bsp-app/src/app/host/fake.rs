@@ -206,6 +206,7 @@ fn addon(id: &str, (name, icon): (&str, &str), description: &str, setup: Setup) 
         icon: Some(Icon(icon.to_owned().into())),
         has_code: true,
         setup,
+        ..Package::default()
     };
     AddonState { package, is_on: true, is_ours: true, ..AddonState::default() }
 }

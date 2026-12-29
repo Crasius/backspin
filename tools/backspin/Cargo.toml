@@ -19,6 +19,7 @@ path = "src/main.rs"
 # What a test hands over to be drawn.
 backspin.workspace = true
 backspin-contract.workspace = true
+backspin-words.workspace = true
 # Compiles a module and asks it what it adds.
 bsp-wasm = { workspace = true, features = ["compile"] }
 serde_json.workspace = true

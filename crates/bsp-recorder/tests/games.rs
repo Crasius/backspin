@@ -94,6 +94,7 @@ impl Stage {
             secrets: Box::new(|_| KeyStore::in_memory()),
             limits: Limits::default(),
             seams: Seams::default(),
+            language: &bsp_i18n::LANGUAGES[0],
             stays: true,
         });
         let host = host.unwrap();

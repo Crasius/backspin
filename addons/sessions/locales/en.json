@@ -1,0 +1,19 @@
+{
+  "addon": {
+    "name": "Sessions",
+    "description": "Groups your clips by evening, and aim training by scenario."
+  },
+  "settings": {
+    "turns_at": {
+      "name": "A new evening starts at",
+      "hint": "What you play after midnight still belongs to the evening before."
+    }
+  },
+  "by_evening": "By evening",
+  "by_scenario": "By scenario",
+  "from_to": "{from} to {to}",
+  "clips": "{count, plural, one {# clip} other {# clips}}",
+  "kills": "{count, plural, one {# kill} other {# kills}}",
+  "last_on": "{count, plural, one {# clip} other {# clips}} · last on {day}",
+  "night": "Night to {day}"
+}

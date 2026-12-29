@@ -8,20 +8,12 @@ struct AutoTags;
 
 #[derive(Settings)]
 struct Prefs {
-    /// Mode
-    /// Such as competitive or deathmatch.
     #[setting(default = true)]
     mode: bool,
-    /// Map
-    /// Such as de_mirage.
     #[setting(default = true)]
     map: bool,
-    /// Scenario
-    /// What you trained in KovaaK's or Aim Lab.
     #[setting(default = true)]
     scenario: bool,
-    /// Kills in a row
-    /// Such as triple-kill or ace.
     #[setting(default = true)]
     kills: bool,
 }
@@ -37,9 +29,9 @@ impl Addon for AutoTags {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
         app.on(Self::clip_saved);
-        app.command("Tag all clips", Self::tag_all).icon(Icon::TAG);
+        app.command(t!("tag_all"), Self::tag_all).icon(Icon::TAG);
         app.works_in_background();
-        app.may(Permission::ChangeClips, "to put the words on your clips");
+        app.may(Permission::ChangeClips, t!("may.change_clips"));
     }
 }
 
@@ -50,11 +42,7 @@ impl AutoTags {
 
     fn tag_all(&self) {
         let tagged = clips::find().all().iter().filter(|clip| tag(clip)).count();
-        app::tell(match tagged {
-            0 => "Every clip has its words already".to_owned(),
-            1 => "One clip got new words".to_owned(),
-            _ => format!("{tagged} clips got new words"),
-        });
+        app::tell(t!("tagged", count = tagged));
     }
 }
 
@@ -76,7 +64,9 @@ fn tag(clip: &Clip) -> bool {
 /// What the settings want said of a clip.
 fn words(clip: &Clip) -> Vec<String> {
     let prefs = settings::<Prefs>();
+    // A tag has no language: it is searched for, and rules name it.
     let run = kit_moments::run_name(&clip.game, kit_moments::kills_in_a_row(clip));
+    let run = run.map(Text::in_english);
     let all = [
         (prefs.mode, clip.session("mode")),
         (prefs.map, clip.session("map")),

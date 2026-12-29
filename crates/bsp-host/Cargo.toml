@@ -21,6 +21,9 @@ base64.workspace = true
 bsp-cloud.workspace = true
 # Steam's libraries, and a server on this PC that signs its own certificate.
 bsp-events.workspace = true
+# The names of the moments, in the user's language (src/library.rs).
+bsp-games.workspace = true
+bsp-i18n.workspace = true
 # What was recorded of the mouse and the keys in a clip.
 bsp-input.workspace = true
 bsp-ipc.workspace = true
@@ -42,6 +45,7 @@ ureq.workspace = true
 
 [dev-dependencies]
 bsp-cloud = { workspace = true, features = ["test-support"] }
+bsp-i18n = { workspace = true, features = ["test-support"] }
 # A clip with a picture and sound for the export worker (tests/studio.rs).
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }

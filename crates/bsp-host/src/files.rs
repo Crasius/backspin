@@ -15,6 +15,7 @@ use std::sync::{Mutex, PoisonError};
 use backspin_contract::op::{Fault, FaultKind};
 use backspin_contract::package::is_id;
 use backspin_contract::{Blob, answer};
+use bsp_i18n::t;
 use bsp_store::AppPaths;
 use bsp_store::packages::{self, Found, PACKAGE_FILE};
 
@@ -39,24 +40,24 @@ pub(crate) fn install(
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     // The picker may name the file inside.
     let from = if from.ends_with(PACKAGE_FILE) { from.parent().unwrap_or(from) } else { from };
-    let package = packages::described(from).ok_or("This is no add-on")??;
+    let package = packages::described(from).ok_or_else(|| t!("install.none").to_owned())??;
     let id = package.id;
     if !is_id(&id) {
-        return Err("The add-on has no usable id".to_owned());
+        return Err(t!("install.no_id").to_owned());
     }
     if is_shipped(&id) {
-        return Err(format!("{} comes with Backspin already", package.name));
+        return Err(t!("install.shipped", name = package.name.as_str()));
     }
     let to = paths.user_packages_dir().join(&id);
     let failed = |error: io::Error| {
         tracing::error!("{id} was not installed: {error}");
         match error.kind() {
-            io::ErrorKind::FileTooLarge => format!("{} is too large for an add-on", package.name),
-            _ => format!("{} could not be copied", package.name),
+            io::ErrorKind::FileTooLarge => t!("install.too_large", name = package.name.as_str()),
+            _ => t!("install.not_copied", name = package.name.as_str()),
         }
     };
     let judged = |folder: &Path| {
-        let found = packages::read(folder, false).ok_or("This is no add-on")?;
+        let found = packages::read(folder, false).ok_or_else(|| t!("install.none").to_owned())?;
         found.problem.clone().map_or(Ok(found), Err)
     };
     // A developer builds right into its place.

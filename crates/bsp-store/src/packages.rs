@@ -25,6 +25,7 @@ use backspin_contract::CONTRACT;
 pub use backspin_contract::package::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE};
 use backspin_contract::package::{Package, Permission, is_id};
 use backspin_contract::place::Place;
+use bsp_i18n::t;
 use bsp_model::addon::{AddonId, AddonSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -117,7 +118,7 @@ pub fn described(folder: &Path) -> Option<Result<Package, String>> {
     };
     Some(read.map_err(|error| {
         tracing::warn!("{} does not read: {error}", file.display());
-        "Its description is damaged".to_owned()
+        t!("package.damaged").to_owned()
     }))
 }
 
@@ -141,22 +142,18 @@ pub fn read(folder: &Path, is_ours: bool) -> Option<Found> {
 
 fn problem_of(package: &Package, folder: &Path, name: &str) -> Option<String> {
     if !is_id(&package.id) || package.id != name {
-        return Some(format!("Its folder is not named like it (`{}`)", package.id));
+        return Some(t!("package.folder", name = package.id.as_str()));
     }
     if package.contract != CONTRACT {
         let is_newer = package.contract > CONTRACT;
-        let text = if is_newer {
-            "It needs a newer Backspin"
-        } else {
-            "It was made for an older Backspin"
-        };
+        let text = if is_newer { t!("package.newer") } else { t!("package.older") };
         return Some(text.to_owned());
     }
     if fs::metadata(folder.join(CODE_FILE)).is_ok_and(|own| own.len() > MOST_CODE) {
-        return Some("Its code is larger than 16 MB".to_owned());
+        return Some(t!("package.too_large").to_owned());
     }
     let problem = package.setup.problems().into_iter().next()?;
-    Some(format!("Its description is wrong: {problem}"))
+    Some(t!("package.wrong", problem))
 }
 
 /// The file name for something an add-on named: small letters, digits, `-`, `_` and `.` stay, every

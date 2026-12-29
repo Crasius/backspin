@@ -1,0 +1,23 @@
+{
+  "addon": {
+    "name": "Aufs Handy senden",
+    "description": "Bringt einen Clip aufs Handy, mit einem Code zum Scannen."
+  },
+  "settings": {
+    "quality": "Qualität"
+  },
+  "choices": {
+    "quality": {
+      "full": "1080p",
+      "small": "720p, schneller übertragen"
+    }
+  },
+  "copying": "Eine Kopie für dein Handy wird erstellt",
+  "scan": "Scanne das mit der Kamera deines Handys.",
+  "network": "Dein Handy muss im selben Netzwerk sein wie dieser PC.",
+  "fetched": "Das Video ist auf deinem Handy.",
+  "close": "Schließen",
+  "may": {
+    "home_network": "um den Clip an dein Handy zu geben, solange der Code offen ist"
+  }
+}

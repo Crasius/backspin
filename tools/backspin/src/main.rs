@@ -15,7 +15,7 @@
 //! The release is packed on Linux, so [`pack`] builds there too; [`dev`] and [`shot`] need Windows.
 //!
 //! The parts: [`project`] finds the add-ons, [`build`] has cargo build them, [`pack`] asks a
-//! module what it adds and writes the package, [`dev`] is the loop, [`shot`] draws views, [`create`] makes a new
+//! module what it adds and writes the package, [`locales`] reads its languages, [`dev`] is the loop, [`shot`] draws views, [`create`] makes a new
 //! one.
 
 #![cfg_attr(not(windows), expect(dead_code, reason = "what `dev` and `shot` alone use"))]
@@ -24,6 +24,7 @@ mod build;
 mod create;
 #[cfg(windows)]
 mod dev;
+mod locales;
 mod pack;
 mod project;
 #[cfg(windows)]
@@ -72,7 +73,12 @@ fn run(args: &[String]) -> Result {
     match command {
         #[cfg(windows)]
         "dev" => dev::dev(&asked.names),
-        "test" => build::test(&project::find(&asked.names, asked.all)?),
+        "test" => {
+            let projects = project::find(&asked.names, asked.all)?;
+            // Both are told, so nobody mends the one to hear of the other.
+            let languages = locales::test(&projects);
+            build::test(&projects).and(languages)
+        }
         #[cfg(windows)]
         "shot" => shot::shot(&project::find(&asked.names, asked.all)?, asked.is_light),
         "pack" => pack::pack(&project::find(&asked.names, asked.all)?, asked.to.as_deref()),

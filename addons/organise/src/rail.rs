@@ -46,7 +46,7 @@ impl Organise {
             let shown = Shown::new(tree, &clips, app::now());
             lines(tree, None, &shown, naming)
         });
-        let new = button("").icon(Icon::PLUS).quiet().hint("New collection");
+        let new = button("").icon(Icon::PLUS).quiet().hint(t!("collection.new"));
         column((collections, tag_lines(&clips))).tools(new.on_click(Self::create.with(None)))
     }
 
@@ -77,16 +77,16 @@ impl Organise {
     }
 
     fn put(&self, target: Id, carried: Carried) -> Result {
-        let id = carried.item.parse().context("Only a collection can go here")?;
+        let id = carried.item.parse().context(t!("rail.only_collections"))?;
         self.change(|tree| tree.put(id, carried.spot, target))
     }
 
     /// What can be done with a collection, on its line and in its head.
     pub(crate) fn entries(id: Id) -> [Entry; 3] {
         [
-            entry("Rename", Self::start_rename.with(id)).key("F2"),
-            entry("New collection inside", Self::create.with(Some(id))).key("Ctrl+Shift+N"),
-            entry("Delete…", Self::delete.with(id)).key("Del").danger(),
+            entry(t!("collection.rename"), Self::start_rename.with(id)).key("F2"),
+            entry(t!("collection.new_inside"), Self::create.with(Some(id))).key("Ctrl+Shift+N"),
+            entry(t!("collection.delete"), Self::delete.with(id)).key("Del").danger(),
         ]
     }
 }
@@ -98,9 +98,9 @@ fn lines(tree: &Tree, parent: Option<Id>, shown: &Shown, naming: Option<Id>) -> 
             button("")
                 .icon(Icon::PLUS)
                 .quiet()
-                .hint("New collection inside")
+                .hint(t!("collection.new_inside"))
                 .on_click(Organise::create.with(Some(id))),
-            menu("", Organise::entries(id)).icon(Icon::DOTS_THREE).hint("More"),
+            menu("", Organise::entries(id)).icon(Icon::DOTS_THREE).hint(t!("rail.more")),
         );
         item(&own.name, lines(tree, Some(id), shown, naming))
             .key(id)
@@ -111,11 +111,11 @@ fn lines(tree: &Tree, parent: Option<Id>, shown: &Shown, naming: Option<Id>) -> 
             .menu(Organise::entries(id))
             .renamed(Organise::rename.with(id))
             .renaming(naming == Some(id))
-            .takes_clips(format!("Add to {path}"), Organise::add_clips.with(id))
-            .moves_clips(format!("Move to {path}"), Organise::move_clips.with(id))
+            .takes_clips(t!("rail.add_to", path = &path), Organise::add_clips.with(id))
+            .moves_clips(t!("rail.move_to", path = &path), Organise::move_clips.with(id))
             .drags(id)
-            .takes_items(format!("Move into {path}"), Organise::put.with(id))
-            .takes_beside("Move here")
+            .takes_items(t!("rail.move_into", path = &path), Organise::put.with(id))
+            .takes_beside(t!("rail.move_here"))
             .refuses(tree.up_from(id).map(|own| own.id), Refusal::IntoItself.to_string())
     };
     tree.children(parent).map(line).collect()
@@ -131,8 +131,8 @@ fn tag_lines(clips: &[Clip]) -> Option<View> {
             .key(&key)
             .trailing(own.len())
             .shows(key, &tag, own)
-            .takes_clips(format!("Tag with {tag}"), Organise::tag_dropped.with(tag))
+            .takes_clips(t!("rail.tag_with", tag = &tag), Organise::tag_dropped.with(tag))
     };
     let lines: Vec<View> = tags::in_use(clips).into_iter().map(line).collect();
-    (!lines.is_empty()).then(|| item("Tags", lines).key("tags").icon(Icon::TAG).closed())
+    (!lines.is_empty()).then(|| item(t!("rail.tags"), lines).key("tags").icon(Icon::TAG).closed())
 }

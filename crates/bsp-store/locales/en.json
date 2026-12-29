@@ -10,5 +10,13 @@
   },
   "picture": {
     "no_picture": "the file is no JPEG or PNG"
+  },
+  "package": {
+    "damaged": "Its description is damaged",
+    "folder": "Its folder is not named like it (`{name}`)",
+    "newer": "It needs a newer Backspin",
+    "older": "It was made for an older Backspin",
+    "too_large": "Its code is larger than 16 MB",
+    "wrong": "Its description is wrong: {problem}"
   }
 }

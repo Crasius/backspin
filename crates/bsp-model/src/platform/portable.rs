@@ -23,3 +23,8 @@ pub(crate) fn filetime_now() -> u64 {
 pub(crate) const fn utc_offset_minutes() -> i32 {
     0
 }
+
+/// UTC, as [`utc_offset_minutes`].
+pub(crate) const fn utc_offset_minutes_at(_unix_millis: i64) -> i32 {
+    0
+}

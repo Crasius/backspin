@@ -42,6 +42,7 @@ pub(crate) fn line_up<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: I
         }
     }
     for (_, row) in rows() {
+        d.lined.insert(address(row));
         for (part, (width, least)) in row.children.iter().zip(&columns) {
             d.widths.insert(address(part), *width);
             d.leasts.insert(address(part), *least);

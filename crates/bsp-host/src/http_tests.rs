@@ -14,7 +14,6 @@ use backspin_contract::{decode, encode};
 use bsp_cloud::KeyStore;
 
 use super::*;
-use crate::keep::By;
 use crate::library::Library;
 use crate::scratch::Scratch;
 use crate::work::{Cancel, Key};
@@ -93,7 +92,7 @@ impl Setting {
         let setup = Setup { permissions, ..Setup::default() };
         let package = Package { id: "own".into(), setup, ..Package::default() };
         let keep = Keep::open(&scratch.paths, &package, KeyStore::in_memory());
-        keep.set_secret("token", TOKEN.into(), By::User).unwrap();
+        keep.set_secret("token", TOKEN.into()).unwrap();
         let own =
             Own { keep: Arc::new(keep), hosts: Hosts::of(&package, &[]), places: Arc::default() };
         let (send, events) = channel();
@@ -328,12 +327,9 @@ fn a_request_goes_to_the_address_the_user_entered_and_nowhere_a_server_sends_it(
     let other = format!("http://{}/new", elsewhere.local_addr().unwrap());
     let (port, serving) = server(vec![to("/moved", 307), ok("on"), to(&other, 307)]);
     let request = || HttpRequest { secrets: vec!["lamp".into()], ..get("{lamp}/on".into()) };
-    let enter = |lamp: &str, by| setting.own.keep.set_secret("lamp", lamp.into(), by).unwrap();
 
     let own = format!("http://127.0.0.1:{port}");
-    enter(&own, By::AddOn);
-    assert_eq!(setting.send(request()).unwrap_err().kind, FaultKind::NotAllowed);
-    enter(&own, By::User);
+    setting.own.keep.set_secret("lamp", own).unwrap();
     assert_eq!(setting.send(request()).unwrap().body, Blob(b"on".to_vec()));
 
     let sent_on = setting.send(request()).unwrap_err();
@@ -366,7 +362,7 @@ fn a_server_at_home_without_https_sends_nothing_on() {
 fn an_entered_address_is_shut_where_a_cloud_keeps_its_keys_and_over_http_outside() {
     let setting = Setting::with("http-shut", Permission::Entered("lamp".into()));
     for lamp in ["http://169.254.169.254", "https://169.254.169.254", "http://203.0.113.7"] {
-        setting.own.keep.set_secret("lamp", lamp.into(), By::User).unwrap();
+        setting.own.keep.set_secret("lamp", lamp.into()).unwrap();
         let request = HttpRequest { secrets: vec!["lamp".into()], ..get("{lamp}/x".into()) };
         let shut = setting.send(request).unwrap_err();
         assert_eq!(shut.kind, FaultKind::NotAllowed, "{lamp}: {shut}");

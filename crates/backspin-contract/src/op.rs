@@ -151,10 +151,14 @@ pub enum Op {
         game: Option<String>,
         value: Blob,
     },
-    /// Asks the user for a secret in a dialog of the app, or sets one from a field.
-    SetSecret {
+    /// Asks the user for a secret in a dialog of the app. Its value goes to the app alone, so there
+    /// is no operation with one: a secret comes from the user or from a sign-in.
+    AskSecret {
         name: String,
-        value: Option<String>,
+    },
+    /// Forgets a secret.
+    ForgetSecret {
+        name: String,
     },
     /// Has the user sign in to a service in the browser; the secret of that name is set then.
     SignIn(SignIn),

@@ -230,8 +230,8 @@ fn bucket(paths: &AppPaths, store: &KeyStore, keep: &Keep) -> io::Result<Known> 
     };
     let TargetKind::S3(own) = target.kind;
     if let Some(keys) = store.load(&target.id)? {
-        keep.set_secret("key_id", keys.access_key_id().to_owned(), By::User)?;
-        keep.set_secret("key", keys.secret_key().to_owned(), By::User)?;
+        keep.set_secret("key_id", keys.access_key_id().to_owned())?;
+        keep.set_secret("key", keys.secret_key().to_owned())?;
     }
     put(
         &mut values,
@@ -272,7 +272,7 @@ fn folder(paths: &AppPaths, store: &KeyStore, keep: &Keep) -> io::Result<Known> 
         && let Some((user, password)) = login.expose().split_once('\n')
     {
         (folder.user, folder.password) = (user.to_owned(), "password".to_owned());
-        keep.set_secret("password", password.to_owned(), By::User)?;
+        keep.set_secret("password", password.to_owned())?;
         entry = Some(SHARE.to_owned());
     }
     put(

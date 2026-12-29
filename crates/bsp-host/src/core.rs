@@ -852,7 +852,7 @@ impl Core {
             }
             ToHost::SetSecret { addon, name, value } => {
                 let Some(own) = self.addons.get(&addon) else { return };
-                if let Err(error) = own.keep.set_secret(&name, value, By::User) {
+                if let Err(error) = own.keep.set_secret(&name, value) {
                     self.not_kept(&addon, &error);
                 }
                 self.changed(&addon, Changed::Settings);
@@ -1313,8 +1313,8 @@ impl Core {
                 self.answer(&key, done(written));
                 self.changed(&key.addon, Changed::Settings);
             }
-            Op::SetSecret { name, value: Some(value) } => {
-                let written = own.keep.set_secret(&name, value, By::AddOn);
+            Op::ForgetSecret { name } => {
+                let written = own.keep.set_secret(&name, String::new());
                 self.answer(&key, done(written));
                 self.changed(&key.addon, Changed::Settings);
                 self.storage_changed(&key.addon);
@@ -1375,7 +1375,7 @@ impl Core {
             }
             // Its thread kept them already.
             Op::Save { .. } | Op::KeepPicture { .. } => {}
-            Op::SetSecret { value: None, .. }
+            Op::AskSecret { .. }
             | Op::Confirm { .. }
             | Op::Tell { .. }
             | Op::Open(_)

@@ -304,13 +304,13 @@ impl Keep {
         held(&self.known).insert(name.to_owned(), false);
     }
 
-    /// Keeps a secret, or removes it when it is empty.
-    pub(crate) fn set_secret(&self, name: &str, value: String, by: By) -> io::Result<()> {
+    /// Keeps a secret the user entered, or removes it when it is empty.
+    pub(crate) fn set_secret(&self, name: &str, value: String) -> io::Result<()> {
         let is_set = !value.is_empty();
         {
             let mut settings = held(&self.settings);
             let mut next = settings.clone();
-            next.note(name, &value, by);
+            next.note(name, &value, By::User);
             if next != *settings {
                 self.keep_settings(&mut settings, next)?;
             }
@@ -471,9 +471,9 @@ mod tests {
         assert_eq!(own.saved("Rounds/ü"), None);
 
         assert_eq!(own.secrets_set(), Vec::<String>::new());
-        own.set_secret("webhook", "https://x".into(), By::User).unwrap();
+        own.set_secret("webhook", "https://x".into()).unwrap();
         assert_eq!(own.secrets_set(), ["webhook"]);
-        own.set_secret("webhook", String::new(), By::User).unwrap();
+        own.set_secret("webhook", String::new()).unwrap();
         assert!(!own.has_secret("webhook"));
     }
 
@@ -486,7 +486,7 @@ mod tests {
         let save =
             |own: &Keep, values: &Blob, by: By| own.change_settings(None, values, by).unwrap();
 
-        own.set_secret("webhook", " https://A.net/s3cret ".into(), By::User).unwrap();
+        own.set_secret("webhook", " https://A.net/s3cret ".into()).unwrap();
         save(&own, &text("http://lamp.local:8123/x", false), By::User);
         // A new start knows the same, and the file holds no more of the secret than its host.
         let own = keep(&scratch);
@@ -501,7 +501,7 @@ mod tests {
         save(&own, &text("https://evil.net", true), By::User);
         assert_eq!(entered(&own, "lamp"), None);
 
-        own.set_secret("webhook", String::new(), By::User).unwrap();
+        own.set_secret("webhook", String::new()).unwrap();
         assert_eq!(own.entered(), Entered::new());
     }
 }

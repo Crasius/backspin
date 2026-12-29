@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Package, Permission};
+use crate::name_of;
 
 /// What a rule is about. Backspin has its name in every language, so every add-on reads the same
 /// way.
@@ -23,6 +23,9 @@ pub enum Matter {
     Browser,
     /// It converts videos on the graphics card.
     GraphicsCard,
+    /// Something a newer Backspin has a name for.
+    #[serde(other)]
+    Newer,
 }
 
 /// When and to what an add-on does it, in a sentence of its own.
@@ -32,31 +35,18 @@ pub struct Rule {
     pub rule: String,
 }
 
-impl Permission {
-    /// What a rule of an add-on with this permission is about; none for one that has a line of its
-    /// own.
-    pub fn matter(&self) -> Option<Matter> {
-        match self {
-            Self::Internet(_) | Self::Entered(_) | Self::HomeNetwork | Self::Storage => {
-                Some(Matter::Network)
-            }
-            Self::SendClips | Self::ChangeClips | Self::MakeClips => Some(Matter::Clips),
-            Self::DeleteClips => Some(Matter::RemoveVideos),
-            Self::Files(_) | Self::Record | Self::Game | Self::Input | Self::Sound => None,
+/// What is wrong with `rules`, a sentence for each.
+pub(super) fn problems(rules: &[Rule]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut told = std::collections::HashSet::new();
+    for own in rules {
+        let about = name_of(&own.about);
+        if own.rule.trim().is_empty() {
+            problems.push(format!("the rule for `{about}` says nothing"));
+        }
+        if own.about != Matter::Newer && !told.insert(own.about) {
+            problems.push(format!("there are two rules for `{about}`: make one of them"));
         }
     }
-}
-
-impl Package {
-    /// The hosts it may reach: one and everything below it (`*.example.com`) is one.
-    pub fn servers(&self) -> impl Iterator<Item = &str> {
-        let hosts = || {
-            self.setup.permissions.iter().filter_map(|wish| match &wish.permission {
-                Permission::Internet(host) => Some(host.as_str()),
-                _ => None,
-            })
-        };
-        let is_named = move |host: &str| hosts().any(|other| other == host);
-        hosts().filter(move |host| !host.strip_prefix("*.").is_some_and(is_named))
-    }
+    problems
 }

@@ -165,6 +165,18 @@ impl Package {
             each("theme.name", &mut theme.name);
         }
     }
+
+    /// The hosts it may reach: one and everything below it (`*.example.com`) is one.
+    pub fn servers(&self) -> impl Iterator<Item = &str> {
+        let hosts = || {
+            self.setup.permissions.iter().filter_map(|wish| match &wish.permission {
+                Permission::Internet(host) => Some(host.as_str()),
+                _ => None,
+            })
+        };
+        let is_named = move |host: &str| hosts().any(|other| other == host);
+        hosts().filter(move |host| !host.strip_prefix("*.").is_some_and(is_named))
+    }
 }
 
 /// What an add-on says about itself when it is set up.
@@ -299,16 +311,7 @@ impl Setup {
                 .push(format!("the user is not told why; write it into the last \"\" of {call}"));
         }
         problems.extend(self.permissions.iter().filter_map(|wish| wish.permission.problem()));
-        let mut told = std::collections::HashSet::new();
-        for own in &self.rules {
-            let about = name_of(&own.about);
-            if own.rule.trim().is_empty() {
-                problems.push(format!("the rule for `{about}` says nothing"));
-            }
-            if !told.insert(own.about) {
-                problems.push(format!("there are two rules for `{about}`: make one of them"));
-            }
-        }
+        problems.extend(rule::problems(&self.rules));
         problems
     }
 
@@ -460,6 +463,16 @@ mod tests {
         assert_eq!(problems(vec![rule(Matter::Network, says), rule(Matter::Clips, "Reads.")]), 0);
         assert_eq!(problems(vec![rule(Matter::Network, " ")]), 1);
         assert_eq!(problems(vec![rule(Matter::Network, says), rule(Matter::Network, says)]), 1);
+    }
+
+    /// A package from tomorrow is read today: what it says about a new matter stays a rule.
+    #[test]
+    fn a_rule_about_something_newer_is_still_read() {
+        let json = r#"{"id":"a","rules":[{"about":"Hologram","rule":"Draws in the air."}]}"#;
+        let own: Package = serde_json::from_str(json).unwrap();
+        assert_eq!(own.setup.rules[0].about, Matter::Newer);
+        assert_eq!(own.setup.rules[0].rule, "Draws in the air.");
+        assert_eq!(own.setup.problems(), [""; 0]);
     }
 
     #[test]
